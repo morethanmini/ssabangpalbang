@@ -1,0 +1,848 @@
+pipeline {
+    agent any
+
+    options {
+        disableConcurrentBuilds(abortPrevious: true)
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 90, unit: 'MINUTES')
+        skipDefaultCheckout(true)
+    }
+
+    environment {
+        LOCAL_COMPOSE_FILE = 'infra/docker-compose.local.yml'
+        PROD_COMPOSE_FILE = 'infra/docker-compose.prod.yml'
+        REPORT_KAFKA_COMPOSE_FILE = 'infra/docker-compose.report-kafka-e2e.yml'
+        REPORT_BACKEND_COMPOSE_FILE = 'infra/docker-compose.report-backend-e2e.yml'
+        LOCAL_VERIFY_ENV_FILE = 'infra/.env.example'
+        PROD_VERIFY_ENV_FILE = 'infra/.env.prod.example'
+        NODE_VERIFY_IMAGE = 'node:22-bookworm-slim'
+        VERIFY_LABEL_KEY = 'com.ssabangpalbang.verify-run'
+        GITLAB_STATUS_NAME = 'develop-ci'
+    }
+
+    stages {
+        stage('Validate Agent Capabilities') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    echo '===== VALIDATE DEVELOP CI AGENT ====='
+
+                    for REQUIRED_COMMAND in \
+                        bash git tar mktemp env grep sed tr cut docker
+                    do
+                        command -v "$REQUIRED_COMMAND" >/dev/null
+                    done
+
+                    if ! java -version 2>&1 | grep -Eq 'version "(17|21)([.]|")'; then
+                        echo 'Branch CI requires host Java 17 or 21 for Gradle/Testcontainers.' >&2
+                        java -version >&2 || true
+                        exit 1
+                    fi
+
+                    docker version >/dev/null
+                    docker compose version >/dev/null
+
+                    echo 'Develop CI agent capabilities are available.'
+                    echo 'Gradle will reuse or provision the required Java 17 toolchain.'
+                '''
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                script {
+                    def checkoutVars = checkout scm
+
+                    env.VERIFY_COMMIT = (
+                        checkoutVars.GIT_COMMIT ?: sh(
+                            script: 'git rev-parse --verify HEAD',
+                            returnStdout: true
+                        )
+                    ).trim()
+                    env.VERIFY_CHECKOUT_BRANCH =
+                        checkoutVars.GIT_BRANCH ?: ''
+                    env.VERIFY_SCM_BRANCH = sh(
+                        script: '''#!/usr/bin/env bash
+                            set -Eeuo pipefail
+                            VERIFY_BRANCH="${VERIFY_CHECKOUT_BRANCH:-${GIT_BRANCH:-${BRANCH_NAME:-}}}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#refs/heads/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#refs/remotes/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#remotes/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#origin/}"
+                            printf '%s' "$VERIFY_BRANCH"
+                        ''',
+                        returnStdout: true
+                    ).trim()
+                    env.VERIFY_WEBHOOK_BRANCH = sh(
+                        script: '''#!/usr/bin/env bash
+                            set -Eeuo pipefail
+                            VERIFY_BRANCH="${gitlabSourceBranch:-${gitlabBranch:-}}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#refs/heads/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#refs/remotes/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#remotes/}"
+                            VERIFY_BRANCH="${VERIFY_BRANCH#origin/}"
+                            printf '%s' "$VERIFY_BRANCH"
+                        ''',
+                        returnStdout: true
+                    ).trim()
+                    env.VERIFY_SHORT_COMMIT =
+                        env.VERIFY_COMMIT.take(12)
+                    env.VERIFY_JOB_SLUG = sh(
+                        script: '''#!/usr/bin/env bash
+                            set -Eeuo pipefail
+                            printf '%s' "$JOB_NAME" \
+                              | tr '[:upper:]' '[:lower:]' \
+                              | sed \
+                                  -e 's/[^a-z0-9]/-/g' \
+                                  -e 's/--*/-/g' \
+                                  -e 's/^-//' \
+                                  -e 's/-$//' \
+                              | cut -c1-32
+                        ''',
+                        returnStdout: true
+                    ).trim()
+                    env.VERIFY_JOB_HASH = sh(
+                        script: '''#!/usr/bin/env bash
+                            set -Eeuo pipefail
+                            printf '%s' "$JOB_NAME" \
+                              | git hash-object --stdin \
+                              | cut -c1-12
+                        ''',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!env.VERIFY_JOB_SLUG) {
+                        env.VERIFY_JOB_SLUG = 'job'
+                    }
+
+                    env.VERIFY_JOB_KEY =
+                        "${env.VERIFY_JOB_SLUG}-${env.VERIFY_JOB_HASH}"
+                    env.VERIFY_RUN_LABEL =
+                        "${env.VERIFY_JOB_HASH}-${env.VERIFY_COMMIT}-${env.BUILD_NUMBER}"
+                    env.BACKEND_VERIFY_IMAGE =
+                        "ssabangpalbang-backend:verify-${env.VERIFY_JOB_KEY}-${env.VERIFY_COMMIT}-${env.BUILD_NUMBER}"
+                    env.AI_VERIFY_IMAGE =
+                        "ssabangpalbang-ai:verify-${env.VERIFY_JOB_KEY}-${env.VERIFY_COMMIT}-${env.BUILD_NUMBER}"
+                    env.AI_TEST_CONTAINER =
+                        "ssabangpalbang-ai-verify-${env.VERIFY_JOB_KEY}-${env.VERIFY_SHORT_COMMIT}-${env.BUILD_NUMBER}"
+                    env.FRONTEND_TEST_CONTAINER =
+                        "ssabangpalbang-frontend-verify-${env.VERIFY_JOB_KEY}-${env.VERIFY_SHORT_COMMIT}-${env.BUILD_NUMBER}"
+                }
+
+                script {
+                    env.VERIFY_GITLAB_STATUS_STARTED = 'true'
+                    retry(3) {
+                        updateGitlabCommitStatus(
+                            name: env.GITLAB_STATUS_NAME,
+                            state: 'running'
+                        )
+                    }
+                }
+
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    if [ -n "${gitlabActionType:-}" ]; then
+                        VERIFY_WEBHOOK_ACTION="$(
+                            printf '%s' "$gitlabActionType" \
+                              | tr '[:lower:]' '[:upper:]'
+                        )"
+
+                        if [ "$VERIFY_WEBHOOK_ACTION" != PUSH ]; then
+                            echo "Develop CI refuses webhook action: $gitlabActionType" >&2
+                            exit 1
+                        fi
+                    fi
+
+                    if [ "${VERIFY_SCM_BRANCH:-}" != develop ]; then
+                        echo "Develop CI refuses SCM branch: ${VERIFY_SCM_BRANCH:-<empty>}" >&2
+                        exit 1
+                    fi
+
+                    if [ -n "${VERIFY_WEBHOOK_BRANCH:-}" ] && \
+                       [ "${VERIFY_WEBHOOK_BRANCH:-}" != develop ]; then
+                        echo "Develop CI refuses webhook branch: ${VERIFY_WEBHOOK_BRANCH:-}" >&2
+                        exit 1
+                    fi
+
+                    DEVELOP_COMMIT="$(
+                        git rev-parse --verify 'refs/remotes/origin/develop^{commit}'
+                    )"
+
+                    if [ "$VERIFY_COMMIT" != "$DEVELOP_COMMIT" ]; then
+                        echo 'Checkout SHA does not match refs/remotes/origin/develop.' >&2
+                        exit 1
+                    fi
+
+                    case "$VERIFY_COMMIT" in
+                        ''|*[!0-9a-f]*)
+                            echo 'Checkout did not produce a lowercase hexadecimal commit SHA.' >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    if [ "${#VERIFY_COMMIT}" -ne 40 ]; then
+                        echo 'Checkout commit SHA must contain exactly 40 characters.' >&2
+                        exit 1
+                    fi
+
+                    case "$BUILD_NUMBER" in
+                        ''|*[!0-9]*)
+                            echo 'Jenkins BUILD_NUMBER must be numeric.' >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    BACKEND_VERIFY_TAG="${BACKEND_VERIFY_IMAGE#*:}"
+                    AI_VERIFY_TAG="${AI_VERIFY_IMAGE#*:}"
+
+                    if [ "${#BACKEND_VERIFY_TAG}" -gt 128 ] || \
+                       [ "${#AI_VERIFY_TAG}" -gt 128 ]; then
+                        echo 'Verification image tag exceeds the Docker tag length limit.' >&2
+                        exit 1
+                    fi
+
+                    case "$BACKEND_VERIFY_IMAGE" in
+                        "ssabangpalbang-backend:verify-$VERIFY_JOB_KEY-$VERIFY_COMMIT-$BUILD_NUMBER")
+                            ;;
+                        *)
+                            echo 'Backend verification image does not match the allowed tag format.' >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    case "$AI_VERIFY_IMAGE" in
+                        "ssabangpalbang-ai:verify-$VERIFY_JOB_KEY-$VERIFY_COMMIT-$BUILD_NUMBER")
+                            ;;
+                        *)
+                            echo 'AI verification image does not match the allowed tag format.' >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    case "$FRONTEND_TEST_CONTAINER" in
+                        "ssabangpalbang-frontend-verify-$VERIFY_JOB_KEY-$VERIFY_SHORT_COMMIT-$BUILD_NUMBER")
+                            ;;
+                        *)
+                            echo 'Frontend verification container does not match the allowed name format.' >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    echo '===== CHECKED OUT COMMIT ====='
+                    git log -1 --oneline
+                    echo "Verify commit: $VERIFY_COMMIT"
+                    echo "SCM branch: ${VERIFY_SCM_BRANCH:-<empty>}"
+                    if [ -n "${VERIFY_WEBHOOK_BRANCH:-}" ]; then
+                        echo "Webhook branch: ${VERIFY_WEBHOOK_BRANCH:-}"
+                    fi
+                    echo "Verify Job key: $VERIFY_JOB_KEY"
+                '''
+            }
+        }
+
+        stage('Validate Configuration') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    VERIFY_CONFIG_ROOT="$(mktemp -d)"
+                    cleanup_config_root() {
+                        rm -rf -- "$VERIFY_CONFIG_ROOT"
+                    }
+                    trap cleanup_config_root EXIT
+                    trap 'exit 130' INT
+                    trap 'exit 143' TERM
+
+                    echo '===== VALIDATE TRACKED INPUTS ====='
+                    for VERIFY_PATH in \
+                        "$LOCAL_COMPOSE_FILE" \
+                        "$PROD_COMPOSE_FILE" \
+                        "$REPORT_KAFKA_COMPOSE_FILE" \
+                        "$REPORT_BACKEND_COMPOSE_FILE" \
+                        "$LOCAL_VERIFY_ENV_FILE" \
+                        "$PROD_VERIFY_ENV_FILE" \
+                        Jenkinsfile.verify \
+                        frontend/package.json \
+                        frontend/package-lock.json \
+                        backend/Dockerfile \
+                        backend/build.gradle \
+                        backend/settings.gradle \
+                        backend/gradlew \
+                        backend/gradle/wrapper/gradle-wrapper.jar \
+                        backend/gradle/wrapper/gradle-wrapper.properties \
+                        ai/Dockerfile \
+                        infra/postgres/Dockerfile \
+                        ai/pytest.ini \
+                        ai/tests \
+                        contracts \
+                        backend/src/main/resources/data/checklist/ssabang_field_visit_checklist_raw_v3_300.json \
+                        backend/src/test/resources/contracts \
+                        infra/scripts/backup-postgres.sh \
+                        infra/scripts/restore-postgres-isolated.sh \
+                        infra/scripts/tests/test_backup_restore_guards.py
+                    do
+                        git cat-file -e "$VERIFY_COMMIT:$VERIFY_PATH"
+                    done
+
+                    echo '===== EXTRACT COMPOSE INPUTS FROM CHECKOUT COMMIT ====='
+                    git archive --format=tar "$VERIFY_COMMIT" -- \
+                        "$LOCAL_COMPOSE_FILE" \
+                        "$PROD_COMPOSE_FILE" \
+                        "$REPORT_KAFKA_COMPOSE_FILE" \
+                        "$REPORT_BACKEND_COMPOSE_FILE" \
+                        "$LOCAL_VERIFY_ENV_FILE" \
+                        "$PROD_VERIFY_ENV_FILE" \
+                        backend/Dockerfile \
+                        ai/Dockerfile \
+                        infra/postgres/Dockerfile \
+                      | tar -xf - -C "$VERIFY_CONFIG_ROOT"
+
+                    echo '===== VALIDATE TRACKED SHELL SCRIPTS ====='
+                    git ls-tree -r --name-only "$VERIFY_COMMIT" -- infra \
+                      | while IFS= read -r VERIFY_SCRIPT
+                        do
+                            case "$VERIFY_SCRIPT" in
+                                *.sh)
+                                    echo "Checking $VERIFY_SCRIPT"
+                                    git show "$VERIFY_COMMIT:$VERIFY_SCRIPT" \
+                                      | bash -n
+                                    ;;
+                            esac
+                        done
+
+                    echo '===== VALIDATE BACKEND TEST BUILD CONTRACT ====='
+                    git show "$VERIFY_COMMIT:backend/Dockerfile" \
+                      | grep -Fqx \
+                          'RUN ./gradlew clean test bootJar --no-daemon'
+                    git show "$VERIFY_COMMIT:backend/settings.gradle" \
+                      | grep -Fqx \
+                          "    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'"
+                    git show "$VERIFY_COMMIT:backend/build.gradle" \
+                      | grep -Fqx \
+                          '        languageVersion = JavaLanguageVersion.of(17)'
+
+                    echo '===== VALIDATE LOCAL COMPOSE RENDER ONLY ====='
+                    env -i \
+                      PATH="$PATH" \
+                      docker compose \
+                      --env-file "$VERIFY_CONFIG_ROOT/$LOCAL_VERIFY_ENV_FILE" \
+                      -f "$VERIFY_CONFIG_ROOT/$LOCAL_COMPOSE_FILE" \
+                      config --quiet
+
+                    echo '===== VALIDATE PRODUCTION COMPOSE RENDER ONLY ====='
+                    env -i \
+                      PATH="$PATH" \
+                      BACKEND_IMAGE="$BACKEND_VERIFY_IMAGE" \
+                      docker compose \
+                      --env-file "$VERIFY_CONFIG_ROOT/$PROD_VERIFY_ENV_FILE" \
+                      -f "$VERIFY_CONFIG_ROOT/$PROD_COMPOSE_FILE" \
+                      config --quiet
+
+                    echo '===== VALIDATE REPORT KAFKA E2E COMPOSE RENDER ONLY ====='
+                    env -i \
+                      PATH="$PATH" \
+                      docker compose \
+                      --env-file /dev/null \
+                      -f "$VERIFY_CONFIG_ROOT/$REPORT_KAFKA_COMPOSE_FILE" \
+                      config --quiet
+
+                    echo '===== VALIDATE REPORT BACKEND E2E COMPOSE RENDER ONLY ====='
+                    env -i \
+                      PATH="$PATH" \
+                      REPORT_BACKEND_E2E_DB_NAME=ssabangpalbang_ci \
+                      REPORT_BACKEND_E2E_DB_PORT=15432 \
+                      REPORT_BACKEND_E2E_REDIS_PORT=16379 \
+                      REPORT_BACKEND_E2E_KAFKA_PORT=19093 \
+                      REPORT_BACKEND_E2E_BACKEND_PORT=18080 \
+                      REPORT_BACKEND_E2E_JAR_HOST_PATH=/tmp/ssabangpalbang-ci.jar \
+                      REPORT_BACKEND_E2E_JWT_SECRET=ci-render-only-jwt-secret \
+                      REPORT_BACKEND_E2E_INTERNAL_TOKEN=ci-render-only-internal-token \
+                      REPORT_BACKEND_E2E_PG_VOLUME="ssabangpalbang-ci-pg-$BUILD_NUMBER" \
+                      REPORT_BACKEND_E2E_KAFKA_VOLUME="ssabangpalbang-ci-kafka-$BUILD_NUMBER" \
+                      docker compose \
+                      --env-file /dev/null \
+                      -f "$VERIFY_CONFIG_ROOT/$REPORT_BACKEND_COMPOSE_FILE" \
+                      config --quiet
+
+                    echo 'Develop CI configuration is valid.'
+                '''
+            }
+        }
+
+        stage('Preflight Isolation') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    echo '===== REFUSE PRE-EXISTING VERIFICATION ARTIFACTS ====='
+
+                    docker version >/dev/null
+
+                    for VERIFY_IMAGE in \
+                        "$BACKEND_VERIFY_IMAGE" \
+                        "$AI_VERIFY_IMAGE"
+                    do
+                        if ! VERIFY_IMAGE_ID="$(
+                            docker image ls \
+                              --quiet \
+                              --no-trunc \
+                              "$VERIFY_IMAGE"
+                        )"; then
+                            echo "Failed to check verification image name: $VERIFY_IMAGE" >&2
+                            exit 1
+                        fi
+
+                        if [ -n "$VERIFY_IMAGE_ID" ]; then
+                            echo "Verification image already exists; refusing to overwrite it: $VERIFY_IMAGE" >&2
+                            exit 1
+                        fi
+                    done
+
+                    for VERIFY_CONTAINER in \
+                        "$AI_TEST_CONTAINER" \
+                        "$FRONTEND_TEST_CONTAINER"
+                    do
+                        if ! VERIFY_CONTAINER_ID="$(
+                            docker container ls \
+                              --all \
+                              --quiet \
+                              --no-trunc \
+                              --filter "name=^/${VERIFY_CONTAINER}$"
+                        )"; then
+                            echo "Failed to check verification container name: $VERIFY_CONTAINER" >&2
+                            exit 1
+                        fi
+
+                        if [ -n "$VERIFY_CONTAINER_ID" ]; then
+                            echo "Verification container already exists; refusing to overwrite it: $VERIFY_CONTAINER" >&2
+                            exit 1
+                        fi
+                    done
+
+                    echo 'Verification artifact names are unused.'
+                '''
+
+                script {
+                    env.VERIFY_PREFLIGHT_PASSED = 'true'
+                }
+            }
+        }
+
+        stage('Run Frontend Checks') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    FRONTEND_ARCHIVE="$(mktemp)"
+                    cleanup_frontend_archive() {
+                        rm -f -- "$FRONTEND_ARCHIVE"
+                    }
+                    trap cleanup_frontend_archive EXIT
+                    trap 'exit 130' INT
+                    trap 'exit 143' TERM
+
+                    echo '===== CREATE ISOLATED NODE 22 FRONTEND CONTAINER ====='
+                    docker pull "$NODE_VERIFY_IMAGE"
+                    docker create \
+                      --name "$FRONTEND_TEST_CONTAINER" \
+                      --label "$VERIFY_LABEL_KEY=$VERIFY_RUN_LABEL" \
+                      --user node \
+                      --cap-drop ALL \
+                      --security-opt no-new-privileges:true \
+                      --network bridge \
+                      --no-healthcheck \
+                      --cpus 2.0 \
+                      --memory 4g \
+                      --pids-limit 512 \
+                      --env CI=true \
+                      --env NODE_OPTIONS=--max-old-space-size=3072 \
+                      --env EXPO_PUBLIC_MAPBOX_TOKEN=pk.ci_bundle_validation_only \
+                      --env EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:8080 \
+                      --env EXPO_PUBLIC_WS_URL=ws://127.0.0.1:8080/ws \
+                      --entrypoint /bin/sh \
+                      "$NODE_VERIFY_IMAGE" \
+                      -c 'while :; do sleep 3600; done' \
+                      >/dev/null
+
+                    ACTUAL_VERIFY_LABEL="$(
+                        docker container inspect \
+                          --format '{{index .Config.Labels "com.ssabangpalbang.verify-run"}}' \
+                          "$FRONTEND_TEST_CONTAINER"
+                    )"
+                    ACTUAL_MOUNT_COUNT="$(
+                        docker container inspect \
+                          --format '{{len .Mounts}}' \
+                          "$FRONTEND_TEST_CONTAINER"
+                    )"
+
+                    if [ "$ACTUAL_VERIFY_LABEL" != "$VERIFY_RUN_LABEL" ] || \
+                       [ "$ACTUAL_MOUNT_COUNT" -ne 0 ]; then
+                        echo 'Frontend container does not match the expected label/no-mount policy.' >&2
+                        exit 1
+                    fi
+
+                    echo '===== COPY TRACKED FRONTEND INPUT ====='
+                    git archive --format=tar "$VERIFY_COMMIT" -- \
+                    frontend \
+                    infra/nginx/www/share/report-open.js \
+                    infra/nginx/www/share/report.html \
+                    infra/nginx/www/share/report.webmanifest \
+                    infra/nginx/ssabangpalbang.conf \
+                    > "$FRONTEND_ARCHIVE"
+
+                    docker cp "$FRONTEND_ARCHIVE" \
+                    "$FRONTEND_TEST_CONTAINER:/tmp/frontend.tar"
+
+                    docker start "$FRONTEND_TEST_CONTAINER" >/dev/null
+
+                    docker exec "$FRONTEND_TEST_CONTAINER" \
+                    /bin/sh -c \
+                    'tar -xf /tmp/frontend.tar -C /home/node && rm -f /tmp/frontend.tar'
+
+                    echo '===== INSTALL LOCKED FRONTEND DEPENDENCIES ====='
+                    docker exec --workdir /home/node/frontend \
+                      "$FRONTEND_TEST_CONTAINER" npm ci
+
+                    docker network disconnect bridge \
+                      "$FRONTEND_TEST_CONTAINER"
+                    ACTUAL_FRONTEND_NETWORK_COUNT="$(
+                        docker container inspect \
+                          --format '{{len .NetworkSettings.Networks}}' \
+                          "$FRONTEND_TEST_CONTAINER"
+                    )"
+
+                    if [ "$ACTUAL_FRONTEND_NETWORK_COUNT" -ne 0 ]; then
+                        echo 'Frontend container must be offline after npm ci.' >&2
+                        exit 1
+                    fi
+
+                    echo '===== RUN FRONTEND LINT ====='
+                    docker exec --workdir /home/node/frontend \
+                      "$FRONTEND_TEST_CONTAINER" npm run lint
+
+                    echo '===== RUN FRONTEND TYPECHECK ====='
+                    docker exec --workdir /home/node/frontend \
+                      "$FRONTEND_TEST_CONTAINER" npm run typecheck
+
+                    echo '===== RUN FRONTEND NODE TESTS ====='
+                    docker exec --workdir /home/node/frontend \
+                      "$FRONTEND_TEST_CONTAINER" npm test
+
+                    echo '===== EXPORT EXPO ANDROID BUNDLE ====='
+                    docker exec --workdir /home/node/frontend \
+                      "$FRONTEND_TEST_CONTAINER" \
+                      /home/node/frontend/node_modules/.bin/expo export \
+                        --platform android \
+                        --output-dir /tmp/expo-dist
+                '''
+            }
+        }
+
+        stage('Build Verification Images') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    echo '===== BUILD BACKEND VERIFICATION IMAGE ====='
+                    git archive --format=tar "$VERIFY_COMMIT:backend" \
+                      | docker build \
+                          --file Dockerfile \
+                          --label "$VERIFY_LABEL_KEY=$VERIFY_RUN_LABEL" \
+                          --tag "$BACKEND_VERIFY_IMAGE" \
+                          -
+
+                    echo '===== BUILD AI VERIFICATION IMAGE ====='
+                    git archive --format=tar "$VERIFY_COMMIT:ai" \
+                      | docker build \
+                          --file Dockerfile \
+                          --label "$VERIFY_LABEL_KEY=$VERIFY_RUN_LABEL" \
+                          --tag "$AI_VERIFY_IMAGE" \
+                          -
+
+                    for VERIFY_IMAGE in \
+                        "$BACKEND_VERIFY_IMAGE" \
+                        "$AI_VERIFY_IMAGE"
+                    do
+                        ACTUAL_VERIFY_LABEL="$(
+                            docker image inspect \
+                              --format '{{index .Config.Labels "com.ssabangpalbang.verify-run"}}' \
+                              "$VERIFY_IMAGE"
+                        )"
+
+                        if [ "$ACTUAL_VERIFY_LABEL" != "$VERIFY_RUN_LABEL" ]; then
+                            echo "Built image has an unexpected Run label: $VERIFY_IMAGE" >&2
+                            exit 1
+                        fi
+                    done
+                '''
+            }
+        }
+
+        stage('Run AI Tests') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -Eeuo pipefail
+
+                    echo '===== CREATE ISOLATED AI TEST CONTAINER ====='
+                    docker create \
+                      --name "$AI_TEST_CONTAINER" \
+                      --label "$VERIFY_LABEL_KEY=$VERIFY_RUN_LABEL" \
+                      --network none \
+                      --no-healthcheck \
+                      --env STT_ENABLED=false \
+                      --env STT_KAFKA_ENABLED=false \
+                      --env RAG_ENABLED=false \
+                      --env AI_REPORT_DB_ENABLED=false \
+                      --cpus 1.0 \
+                      --memory 2g \
+                      --pids-limit 256 \
+                      --entrypoint /bin/sh \
+                      "$AI_VERIFY_IMAGE" \
+                      -c 'while :; do sleep 3600; done' \
+                      >/dev/null
+
+                    ACTUAL_VERIFY_LABEL="$(
+                        docker container inspect \
+                          --format '{{index .Config.Labels "com.ssabangpalbang.verify-run"}}' \
+                          "$AI_TEST_CONTAINER"
+                    )"
+
+                    if [ "$ACTUAL_VERIFY_LABEL" != "$VERIFY_RUN_LABEL" ]; then
+                        echo 'AI test container has an unexpected Run label.' >&2
+                        exit 1
+                    fi
+
+                    ACTUAL_NETWORK_MODE="$(
+                        docker container inspect \
+                          --format '{{.HostConfig.NetworkMode}}' \
+                          "$AI_TEST_CONTAINER"
+                    )"
+                    ACTUAL_MOUNT_COUNT="$(
+                        docker container inspect \
+                          --format '{{len .Mounts}}' \
+                          "$AI_TEST_CONTAINER"
+                    )"
+
+                    if [ "$ACTUAL_NETWORK_MODE" != none ] || \
+                       [ "$ACTUAL_MOUNT_COUNT" -ne 0 ]; then
+                        echo 'AI test container isolation does not match network-none/no-mount policy.' >&2
+                        exit 1
+                    fi
+
+                    echo '===== COPY TRACKED TEST INPUTS ====='
+                    git archive --format=tar "$VERIFY_COMMIT" -- \
+                        ai/pytest.ini \
+                        ai/tests \
+                        contracts \
+                        backend/src/main/resources/data/checklist/ssabang_field_visit_checklist_raw_v3_300.json \
+                        backend/src/test/resources/contracts \
+                        infra/scripts/backup-postgres.sh \
+                        infra/scripts/restore-postgres-isolated.sh \
+                        infra/scripts/tests/test_backup_restore_guards.py \
+                      | docker cp - "$AI_TEST_CONTAINER:/"
+
+                    docker start "$AI_TEST_CONTAINER" >/dev/null
+
+                    echo '===== RUN FASTAPI PYTEST WITHOUT NETWORK ====='
+                    docker exec \
+                      --workdir /ai \
+                      --env PYTHONPATH=/app \
+                      "$AI_TEST_CONTAINER" \
+                      python -m pytest \
+                        -c /ai/pytest.ini \
+                        -q /ai/tests
+
+                    echo '===== RUN INFRA BACKUP/RESTORE GUARD TESTS WITHOUT NETWORK ====='
+                    docker exec \
+                      --workdir / \
+                      "$AI_TEST_CONTAINER" \
+                      python -c 'import sys, unittest; suite = unittest.defaultTestLoader.discover("/infra/scripts/tests", pattern="test_backup_restore_guards.py"); count = suite.countTestCases(); print(f"Discovered infra guard tests: {count}"); result = unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(0 if count > 0 and result.wasSuccessful() else 1)'
+                '''
+            }
+        }
+
+    }
+
+    post {
+        always {
+            sh '''#!/usr/bin/env bash
+                set +x
+                set -u
+
+                CLEANUP_FAILED=false
+
+                if [ "${VERIFY_PREFLIGHT_PASSED:-false}" != true ]; then
+                    echo 'Preflight did not pass; no current-Run Docker artifacts will be removed.'
+                    exit 0
+                fi
+
+                echo '===== CLEAN CURRENT VERIFICATION CONTAINERS ====='
+
+                for VERIFY_CONTAINER in \
+                    "${AI_TEST_CONTAINER:-}" \
+                    "${FRONTEND_TEST_CONTAINER:-}"
+                do
+                    [ -n "$VERIFY_CONTAINER" ] || continue
+
+                    case "$VERIFY_CONTAINER" in
+                        "ssabangpalbang-ai-verify-${VERIFY_JOB_KEY:-}-${VERIFY_SHORT_COMMIT:-}-${BUILD_NUMBER:-}"|\
+                        "ssabangpalbang-frontend-verify-${VERIFY_JOB_KEY:-}-${VERIFY_SHORT_COMMIT:-}-${BUILD_NUMBER:-}")
+                            ;;
+                        *)
+                            echo "Refusing to inspect an unexpected container name: $VERIFY_CONTAINER"
+                            CLEANUP_FAILED=true
+                            continue
+                            ;;
+                    esac
+
+                    VERIFY_CONTAINER_ID=""
+                    if ! VERIFY_CONTAINER_ID="$(
+                        docker container ls \
+                          --all \
+                          --quiet \
+                          --no-trunc \
+                          --filter "name=^/${VERIFY_CONTAINER}$"
+                    )"; then
+                        echo "Failed to list verification container: $VERIFY_CONTAINER"
+                        CLEANUP_FAILED=true
+                        continue
+                    fi
+
+                    [ -n "$VERIFY_CONTAINER_ID" ] || continue
+
+                    ACTUAL_VERIFY_LABEL="$(
+                        docker container inspect \
+                          --format '{{index .Config.Labels "com.ssabangpalbang.verify-run"}}' \
+                          "$VERIFY_CONTAINER_ID" 2>/dev/null
+                    )"
+
+                    if [ -z "${VERIFY_RUN_LABEL:-}" ] || \
+                       [ "$ACTUAL_VERIFY_LABEL" != "$VERIFY_RUN_LABEL" ]; then
+                        echo "Refusing to remove a container with an unexpected Run label: $VERIFY_CONTAINER"
+                        CLEANUP_FAILED=true
+                    elif ! docker container rm --force --volumes \
+                        "$VERIFY_CONTAINER_ID" >/dev/null; then
+                        echo "Failed to remove verification container: $VERIFY_CONTAINER"
+                        CLEANUP_FAILED=true
+                    fi
+                done
+
+                echo '===== CLEAN CURRENT VERIFICATION IMAGES ====='
+
+                for VERIFY_IMAGE in \
+                    "${BACKEND_VERIFY_IMAGE:-}" \
+                    "${AI_VERIFY_IMAGE:-}"
+                do
+                    [ -n "$VERIFY_IMAGE" ] || continue
+
+                    case "$VERIFY_IMAGE" in
+                        "ssabangpalbang-backend:verify-${VERIFY_JOB_KEY:-}-${VERIFY_COMMIT:-}-${BUILD_NUMBER:-}"|\
+                        "ssabangpalbang-ai:verify-${VERIFY_JOB_KEY:-}-${VERIFY_COMMIT:-}-${BUILD_NUMBER:-}")
+                            ;;
+                        *)
+                            echo "Refusing to inspect an unexpected image tag: $VERIFY_IMAGE"
+                            CLEANUP_FAILED=true
+                            continue
+                            ;;
+                    esac
+
+                    if ! VERIFY_IMAGE_ID="$(
+                        docker image ls \
+                          --quiet \
+                          --no-trunc \
+                          "$VERIFY_IMAGE"
+                    )"; then
+                        echo "Failed to list verification image: $VERIFY_IMAGE"
+                        CLEANUP_FAILED=true
+                        continue
+                    fi
+
+                    if [ -z "$VERIFY_IMAGE_ID" ]; then
+                        continue
+                    fi
+
+                    ACTUAL_VERIFY_LABEL="$(
+                        docker image inspect \
+                          --format '{{index .Config.Labels "com.ssabangpalbang.verify-run"}}' \
+                          "$VERIFY_IMAGE_ID" 2>/dev/null
+                    )"
+
+                    if [ -z "${VERIFY_RUN_LABEL:-}" ] || \
+                       [ "$ACTUAL_VERIFY_LABEL" != "$VERIFY_RUN_LABEL" ]; then
+                        echo "Refusing to remove an image with an unexpected Run label: $VERIFY_IMAGE"
+                        CLEANUP_FAILED=true
+                        continue
+                    fi
+
+                    if ! docker image rm "$VERIFY_IMAGE_ID" >/dev/null; then
+                        echo "Failed to remove verification image: $VERIFY_IMAGE"
+                        CLEANUP_FAILED=true
+                    fi
+                done
+
+                if [ "$CLEANUP_FAILED" = true ]; then
+                    echo 'Develop CI cleanup failed.'
+                    exit 1
+                fi
+            '''
+        }
+
+        success {
+            script {
+                if (env.VERIFY_GITLAB_STATUS_STARTED == 'true') {
+                    retry(3) {
+                        updateGitlabCommitStatus(
+                            name: env.GITLAB_STATUS_NAME,
+                            state: 'success'
+                        )
+                    }
+                }
+            }
+            echo 'Develop CI succeeded without deploying production resources.'
+        }
+
+        failure {
+            script {
+                if (env.VERIFY_GITLAB_STATUS_STARTED == 'true') {
+                    retry(3) {
+                        updateGitlabCommitStatus(
+                            name: env.GITLAB_STATUS_NAME,
+                            state: 'failed'
+                        )
+                    }
+                }
+            }
+            echo 'Develop CI failed. Check the failed stage and Console Output.'
+        }
+
+        unstable {
+            script {
+                if (env.VERIFY_GITLAB_STATUS_STARTED == 'true') {
+                    retry(3) {
+                        updateGitlabCommitStatus(
+                            name: env.GITLAB_STATUS_NAME,
+                            state: 'failed'
+                        )
+                    }
+                }
+            }
+            echo 'Develop CI is unstable. Check the failed stage and Console Output.'
+        }
+
+        aborted {
+            script {
+                if (env.VERIFY_GITLAB_STATUS_STARTED == 'true') {
+                    retry(3) {
+                        updateGitlabCommitStatus(
+                            name: env.GITLAB_STATUS_NAME,
+                            state: 'canceled'
+                        )
+                    }
+                }
+            }
+            echo 'Develop CI was canceled, usually because a newer develop push arrived.'
+        }
+    }
+}

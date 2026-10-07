@@ -1,0 +1,743 @@
+pipeline {
+    agent any
+
+    options {
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 30, unit: 'MINUTES')
+        skipDefaultCheckout(true)
+    }
+
+    environment {
+        COMPOSE_FILE = 'infra/docker-compose.prod.yml'
+        PROD_ENV_FILE = '/run/secrets/ssabangpalbang.env'
+        HTTP_BASE_URL = 'http://i15a701.p.ssafy.io'
+        HTTPS_BASE_URL = 'https://i15a701.p.ssafy.io'
+        SMOKE_SCRIPT = 'infra/scripts/prod-smoke-test.sh'
+        LOG_SANITIZER = 'infra/scripts/sanitize-deploy-logs.sh'
+        // /var/jenkins_home is already the persistent volume of the
+        // containerized Jenkins controller. No extra host path is required.
+        DEPLOY_STATE_DIR = '/var/jenkins_home/ssabangpalbang/deployments'
+        LEGACY_DEPLOY_STATE_DIR = '/var/lib/ssabangpalbang/deployments'
+        NGINX_DIAGNOSTICS =
+            '/usr/local/sbin/ssabang-nginx-diagnostics'
+
+        STT_ENABLED = 'true'
+        STT_KAFKA_ENABLED = 'true'
+        STT_RELIABILITY_ENABLED = 'true'
+
+        AUDIO_STORE_PROVIDER = 'media-gateway'
+        MEDIA_GATEWAY_ENABLED = 'true'
+
+        MEDIA_GATEWAY_BASE_URL =
+            credentials('ssabangpalbang-media-gateway-base-url')
+
+        MEDIA_GATEWAY_INTERNAL_TOKEN =
+            credentials('ssabangpalbang-media-gateway-internal-token')
+
+        FCM_SERVICE_ACCOUNT_JSON =
+            credentials('ssabangpalbang-firebase-service-account-json')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    checkout scm
+
+                    env.DEPLOY_COMMIT = sh(
+                        script: 'git rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+                    env.BACKEND_IMAGE =
+                        "ssabangpalbang-backend:${env.DEPLOY_COMMIT}-${env.BUILD_NUMBER}"
+                }
+
+                sh '''
+                    set -eu
+
+                    echo "===== CHECKED OUT COMMIT ====="
+                    git branch --show-current || true
+                    git log -1 --oneline
+                    echo "Backend image: $BACKEND_IMAGE"
+                '''
+            }
+        }
+
+        stage('Validate Configuration') {
+            steps {
+                sh '''
+                    set +x
+                    set -eu
+
+                    echo "===== CHECK PROD ENV ====="
+                    test -r "$PROD_ENV_FILE"
+                    if [ "$(stat -c '%u' "$PROD_ENV_FILE")" != 0 ] || \
+                       [ "$(stat -c '%a' "$PROD_ENV_FILE")" != 640 ]; then
+                        echo "Production environment file must be root-owned with mode 0640."
+                        exit 1
+                    fi
+                    echo "Production environment file is readable."
+
+                    read_env_value() {
+                        sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" \
+                          "$PROD_ENV_FILE" \
+                          | tail -n 1 \
+                          | tr -d '\r'
+                    }
+
+                    normalize_env_value() {
+                        # Keep capture backslashes doubled so Groovy passes them through to sed.
+                        printf '%s' "$1" \
+                          | sed \
+                              -e 's/^[[:space:]]*//' \
+                              -e 's/[[:space:]]*$//' \
+                              -e 's/^"\\(.*\\)"$/\\1/' \
+                              -e "s/^'\\(.*\\)'$/\\1/" \
+                              -e 's/^[[:space:]]*//' \
+                              -e 's/[[:space:]]*$//'
+                    }
+
+                    normalize_compose_scalar() {
+                        normalize_env_value "$(
+                            printf '%s' "$1" \
+                              | sed -e 's/[[:space:]]#.*$//'
+                        )"
+                    }
+
+                    is_placeholder_value() {
+                        NORMALIZED_PLACEHOLDER_VALUE="$(
+                            printf '%s' "$1" \
+                              | sed \
+                                  -e 's/^"//' \
+                                  -e 's/"$//' \
+                                  -e "s/^'//" \
+                                  -e "s/'$//" \
+                              | tr '[:upper:]' '[:lower:]'
+                        )"
+
+                        case "$NORMALIZED_PLACEHOLDER_VALUE" in
+                            change_me*|changeme*|replace_with*|placeholder*)
+                                unset NORMALIZED_PLACEHOLDER_VALUE
+                                return 0
+                                ;;
+                        esac
+
+                        unset NORMALIZED_PLACEHOLDER_VALUE
+                        return 1
+                    }
+
+                    MISSING_ENV_NAMES=""
+                    INVALID_ENV_NAMES=""
+
+                    for REQUIRED_ENV_NAME in \
+                        JWT_SECRET \
+                        POSTGRES_DB \
+                        POSTGRES_USER \
+                        POSTGRES_PASSWORD \
+                        REDIS_PASSWORD \
+                        KAFKA_CLUSTER_ID \
+                        STT_PROVIDER \
+                        STT_MODEL \
+                        STT_OPENAI_API_KEY \
+                        STT_OPENAI_BASE_URL
+                    do
+                        REQUIRED_ENV_VALUE="$(
+                            read_env_value "$REQUIRED_ENV_NAME"
+                        )"
+
+                        REQUIRED_ENV_VALUE="$(
+                            normalize_env_value "$REQUIRED_ENV_VALUE"
+                        )"
+
+                        case "$REQUIRED_ENV_VALUE" in
+                            ''|'""'|"''")
+                                MISSING_ENV_NAMES="${MISSING_ENV_NAMES} ${REQUIRED_ENV_NAME}"
+                                ;;
+                        esac
+
+                        if is_placeholder_value "$REQUIRED_ENV_VALUE"; then
+                            INVALID_ENV_NAMES="${INVALID_ENV_NAMES} ${REQUIRED_ENV_NAME}"
+                        fi
+                    done
+
+                    STT_PROVIDER_VALUE="$(
+                        normalize_compose_scalar "$(read_env_value STT_PROVIDER)"
+                    )"
+                    STT_MODEL_VALUE="$(
+                        normalize_compose_scalar "$(read_env_value STT_MODEL)"
+                    )"
+                    STT_OPENAI_BASE_URL_VALUE="$(
+                        normalize_compose_scalar "$(
+                            read_env_value STT_OPENAI_BASE_URL
+                        )" \
+                          | sed 's:/*$::'
+                    )"
+                    STT_OPENAI_API_KEY_VALUE="$(
+                        normalize_env_value "$(read_env_value STT_OPENAI_API_KEY)"
+                    )"
+                    AI_API_KEY_VALUE="$(
+                        normalize_env_value "$(read_env_value AI_API_KEY)"
+                    )"
+                    GMS_KEY_VALUE="$(
+                        normalize_env_value "$(read_env_value GMS_KEY)"
+                    )"
+
+                    if [ "$STT_PROVIDER_VALUE" != openai ]; then
+                        INVALID_ENV_NAMES="${INVALID_ENV_NAMES} STT_PROVIDER"
+                    fi
+
+                    if [ "$STT_MODEL_VALUE" != whisper-1 ]; then
+                        INVALID_ENV_NAMES="${INVALID_ENV_NAMES} STT_MODEL"
+                    fi
+
+                    if [ "$STT_OPENAI_BASE_URL_VALUE" != "https://api.openai.com/v1" ]; then
+                        INVALID_ENV_NAMES="${INVALID_ENV_NAMES} STT_OPENAI_BASE_URL"
+                    fi
+
+                    if { [ -n "$AI_API_KEY_VALUE" ] && \
+                         [ "$STT_OPENAI_API_KEY_VALUE" = "$AI_API_KEY_VALUE" ]; } || \
+                       { [ -n "$GMS_KEY_VALUE" ] && \
+                         [ "$STT_OPENAI_API_KEY_VALUE" = "$GMS_KEY_VALUE" ]; }; then
+                        INVALID_ENV_NAMES="${INVALID_ENV_NAMES} STT_OPENAI_API_KEY(shared)"
+                    fi
+
+                    for OPTIONAL_ENV_NAME in \
+                        KAKAO_REST_API_KEY \
+                        NAVER_CLIENT_ID \
+                        NAVER_CLIENT_SECRET \
+                        AI_REPORT_DB_USER \
+                        AI_REPORT_DB_PASSWORD
+                    do
+                        OPTIONAL_ENV_VALUE="$(
+                            read_env_value "$OPTIONAL_ENV_NAME"
+                        )"
+
+                        OPTIONAL_ENV_VALUE="$(
+                            normalize_env_value "$OPTIONAL_ENV_VALUE"
+                        )"
+
+                        case "$OPTIONAL_ENV_VALUE" in
+                            ''|'""'|"''")
+                                echo "Optional production integration is disabled: $OPTIONAL_ENV_NAME"
+                                ;;
+                            *)
+                                if is_placeholder_value "$OPTIONAL_ENV_VALUE"; then
+                                    INVALID_ENV_NAMES="${INVALID_ENV_NAMES} ${OPTIONAL_ENV_NAME}"
+                                fi
+                                ;;
+                        esac
+                    done
+
+                    NAVER_CLIENT_ID_VALUE="$(
+                        normalize_env_value "$(read_env_value NAVER_CLIENT_ID)"
+                    )"
+                    NAVER_CLIENT_SECRET_VALUE="$(
+                        normalize_env_value "$(read_env_value NAVER_CLIENT_SECRET)"
+                    )"
+
+                    if { [ -n "$NAVER_CLIENT_ID_VALUE" ] && \
+                         [ -z "$NAVER_CLIENT_SECRET_VALUE" ]; } || \
+                       { [ -z "$NAVER_CLIENT_ID_VALUE" ] && \
+                         [ -n "$NAVER_CLIENT_SECRET_VALUE" ]; }; then
+                        echo "NAVER_CLIENT_ID and NAVER_CLIENT_SECRET must be configured together."
+                        exit 1
+                    fi
+
+                    require_ai_database_credentials_if_enabled() {
+                        FEATURE_FLAG_NAME="$1"
+                        FEATURE_FLAG_VALUE="$(
+                            normalize_env_value "$(
+                                read_env_value "$FEATURE_FLAG_NAME"
+                            )" \
+                              | tr '[:upper:]' '[:lower:]' \
+                              | tr -d '[:space:]'
+                        )"
+
+                        case "${FEATURE_FLAG_VALUE:-false}" in
+                            0|false|no|off)
+                                echo "Optional AI database feature is disabled: $FEATURE_FLAG_NAME"
+                                ;;
+                            1|true|yes|on)
+                                for AI_DATABASE_ENV_NAME in \
+                                    AI_REPORT_DB_USER \
+                                    AI_REPORT_DB_PASSWORD
+                                do
+                                    AI_DATABASE_ENV_VALUE="$(
+                                        read_env_value "$AI_DATABASE_ENV_NAME"
+                                    )"
+                                    AI_DATABASE_ENV_VALUE="$(
+                                        normalize_env_value \
+                                          "$AI_DATABASE_ENV_VALUE"
+                                    )"
+                                    case "$AI_DATABASE_ENV_VALUE" in
+                                        ''|'""'|"''")
+                                            MISSING_ENV_NAMES="${MISSING_ENV_NAMES} ${AI_DATABASE_ENV_NAME}"
+                                            ;;
+                                    esac
+                                done
+                                ;;
+                            *)
+                                INVALID_ENV_NAMES="${INVALID_ENV_NAMES} ${FEATURE_FLAG_NAME}"
+                                ;;
+                        esac
+                    }
+
+                    require_ai_database_credentials_if_enabled \
+                      AI_REPORT_DB_ENABLED
+                    require_ai_database_credentials_if_enabled RAG_ENABLED
+
+                    if [ -n "$MISSING_ENV_NAMES" ]; then
+                        echo "Missing required production environment names:$MISSING_ENV_NAMES"
+                        exit 1
+                    fi
+
+                    if [ -n "$INVALID_ENV_NAMES" ]; then
+                        echo "Invalid or placeholder production environment names:$INVALID_ENV_NAMES"
+                        exit 1
+                    fi
+
+                    if [ -z "${MEDIA_GATEWAY_BASE_URL:-}" ]; then
+                        echo "MEDIA_GATEWAY_BASE_URL is missing."
+                        exit 1
+                    fi
+
+                    if [ -z "${MEDIA_GATEWAY_INTERNAL_TOKEN:-}" ]; then
+                        echo "MEDIA_GATEWAY_INTERNAL_TOKEN is missing."
+                        exit 1
+                    fi
+
+                    if is_placeholder_value "$MEDIA_GATEWAY_BASE_URL" || \
+                       is_placeholder_value "$MEDIA_GATEWAY_INTERNAL_TOKEN"; then
+                        echo "Media Gateway Jenkins credentials contain placeholder values."
+                        exit 1
+                    fi
+
+                    FCM_ENABLED_VALUE="$(
+                        normalize_env_value "$(read_env_value FCM_ENABLED)" \
+                          | tr '[:upper:]' '[:lower:]' \
+                          | tr -d '[:space:]'
+                    )"
+
+                    case "${FCM_ENABLED_VALUE:-false}" in
+                        true)
+                            if [ -z "${FCM_SERVICE_ACCOUNT_JSON:-}" ]; then
+                                echo "FCM service account Jenkins credential is missing."
+                                exit 1
+                            fi
+
+                            echo "FCM service account Jenkins credential is available."
+                            ;;
+                        false)
+                            echo "FCM_ENABLED must be true for production deployment."
+                            exit 1
+                            ;;
+                        *)
+                            echo "FCM_ENABLED must be true or false."
+                            exit 1
+                            ;;
+                    esac
+
+                    unset REQUIRED_ENV_VALUE
+                    unset OPTIONAL_ENV_VALUE
+                    unset AI_DATABASE_ENV_VALUE FEATURE_FLAG_VALUE
+                    unset NAVER_CLIENT_ID_VALUE NAVER_CLIENT_SECRET_VALUE
+                    unset STT_PROVIDER_VALUE STT_MODEL_VALUE
+                    unset STT_OPENAI_BASE_URL_VALUE
+                    unset STT_OPENAI_API_KEY_VALUE AI_API_KEY_VALUE GMS_KEY_VALUE
+                    unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY
+                    unset STT_OPENAI_BASE_URL
+                    set -x
+
+                    echo "===== CHECK DEPLOYMENT STATE DIRECTORY ====="
+                    umask 027
+                    mkdir -p "$DEPLOY_STATE_DIR"
+                    chmod 0750 "$DEPLOY_STATE_DIR"
+                    test -d "$DEPLOY_STATE_DIR"
+                    test -w "$DEPLOY_STATE_DIR"
+
+                    if [ ! -r "$DEPLOY_STATE_DIR/last-success.env" ] && \
+                       [ -r "$LEGACY_DEPLOY_STATE_DIR/last-success.env" ]; then
+                        cp \
+                          "$LEGACY_DEPLOY_STATE_DIR/last-success.env" \
+                          "$DEPLOY_STATE_DIR/last-success.env"
+                        chmod 0640 "$DEPLOY_STATE_DIR/last-success.env"
+                        echo "Legacy deployment metadata was migrated to Jenkins home."
+                    fi
+
+                    echo "===== VALIDATE OPERATIONS SCRIPTS ====="
+                    bash -n "$SMOKE_SCRIPT"
+                    bash -n "$LOG_SANITIZER"
+
+                    echo "===== VALIDATE DOCKER COMPOSE ====="
+                    docker compose \
+                      --env-file "$PROD_ENV_FILE" \
+                      -f "$COMPOSE_FILE" \
+                      config --quiet
+
+                    echo "===== OPTIONAL HOST NGINX VALIDATION ====="
+                    if [ -x "$NGINX_DIAGNOSTICS" ]; then
+                        if ! "$NGINX_DIAGNOSTICS" >/dev/null; then
+                            echo "Host Nginx helper reported an invalid configuration."
+                            exit 1
+                        fi
+                    else
+                        echo "Host Nginx helper is not mounted in this Jenkins container; skipping."
+                    fi
+
+                    echo "Production configuration is valid."
+                '''
+            }
+        }
+
+        stage('Build and Test') {
+            steps {
+                sh '''
+                    set -eu
+                    unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY
+                    unset STT_OPENAI_BASE_URL
+
+                    echo "===== BUILD PRODUCTION IMAGES ====="
+
+                    docker compose \
+                      --env-file "$PROD_ENV_FILE" \
+                      -f "$COMPOSE_FILE" \
+                      build postgres app ai
+
+                    docker image inspect "$BACKEND_IMAGE" >/dev/null
+
+                    echo "===== VERIFY STT OFFLINE CONTRACT (NO NETWORK) ====="
+
+                    ai_test_container="ssabangpalbang-ai-offline-test-${BUILD_NUMBER}"
+                    cleanup_ai_test_container() {
+                        docker rm -f "$ai_test_container" >/dev/null 2>&1 || true
+                    }
+                    cleanup_ai_test_container
+                    trap cleanup_ai_test_container EXIT INT TERM
+
+                    docker create \
+                      --name "$ai_test_container" \
+                      --network none \
+                      --entrypoint python \
+                      ssabangpalbang-ai:prod \
+                      -m pytest -q \
+                      /app/tests/test_stt_config.py \
+                      /app/tests/test_openai_whisper_stt_provider.py \
+                      /app/tests/test_openai_whisper_stt_live_check.py \
+                      >/dev/null
+
+                    docker cp ai/tests "$ai_test_container:/app/tests"
+                    docker cp ai/pytest.ini "$ai_test_container:/app/pytest.ini"
+                    docker start --attach "$ai_test_container"
+
+                    ai_test_exit_code="$(
+                        docker inspect \
+                          --format '{{.State.ExitCode}}' \
+                          "$ai_test_container"
+                    )"
+                    if [ "$ai_test_exit_code" -ne 0 ]; then
+                        echo "Offline STT contract tests failed."
+                        exit "$ai_test_exit_code"
+                    fi
+                '''
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh '''
+                    set -eu
+                    unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY
+                    unset STT_OPENAI_BASE_URL
+
+                    echo "===== DEPLOY PRODUCTION CONTAINERS ====="
+
+                    docker compose \
+                      --env-file "$PROD_ENV_FILE" \
+                      -f "$COMPOSE_FILE" \
+                      up -d --no-build
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    set -eu
+                    unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY
+                    unset STT_OPENAI_BASE_URL
+
+                    wait_for_service_health() {
+                        SERVICE_NAME="$1"
+                        MAX_ATTEMPTS="$2"
+                        RETRY_DELAY="$3"
+                        ATTEMPT=1
+
+                        select_current_service_container() {
+                            docker compose \
+                              --env-file "$PROD_ENV_FILE" \
+                              -f "$COMPOSE_FILE" \
+                              ps --all -q "$1" 2>/dev/null \
+                              | while IFS= read -r CANDIDATE_CONTAINER
+                                do
+                                    [ -n "$CANDIDATE_CONTAINER" ] || continue
+                                    docker inspect \
+                                      --format '{{.Created}} {{.Id}}' \
+                                      "$CANDIDATE_CONTAINER" 2>/dev/null || true
+                                done \
+                              | sort -r \
+                              | awk 'NR == 1 { print $2 }'
+                        }
+
+                        while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+                            SERVICE_CONTAINER="$(
+                                select_current_service_container \
+                                  "$SERVICE_NAME"
+                            )"
+
+                            if [ -n "$SERVICE_CONTAINER" ]; then
+                                SERVICE_HEALTH="$(
+                                    docker inspect \
+                                      --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+                                      "$SERVICE_CONTAINER" 2>/dev/null || true
+                                )"
+                            else
+                                SERVICE_HEALTH="missing"
+                            fi
+
+                            if [ "$SERVICE_HEALTH" = "healthy" ]; then
+                                echo "$SERVICE_NAME is healthy."
+                                return 0
+                            fi
+
+                            case "$SERVICE_HEALTH" in
+                                unhealthy|exited|dead)
+                                    echo "$SERVICE_NAME reached terminal state: $SERVICE_HEALTH"
+                                    return 1
+                                    ;;
+                            esac
+
+                            echo "$SERVICE_NAME startup waiting: $SERVICE_HEALTH ($ATTEMPT/$MAX_ATTEMPTS)"
+                            ATTEMPT=$((ATTEMPT + 1))
+
+                            if [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; then
+                                sleep "$RETRY_DELAY"
+                            fi
+                        done
+
+                        echo "$SERVICE_NAME did not become healthy."
+                        return 1
+                    }
+
+                    echo "===== VERIFY DATA SERVICES ====="
+                    wait_for_service_health postgres 3 5
+                    wait_for_service_health redis 3 5
+                    wait_for_service_health kafka 3 10
+
+                    echo "===== WAIT FOR SPRING BOOT ====="
+                    wait_for_service_health app 30 10
+
+                    echo "===== WAIT FOR FASTAPI ====="
+                    wait_for_service_health ai 40 15
+
+                    echo "===== CONTAINER STATUS ====="
+                    docker compose \
+                      --env-file "$PROD_ENV_FILE" \
+                      -f "$COMPOSE_FILE" \
+                      ps --all
+
+                    echo "===== EXTERNAL NGINX SMOKE TEST ====="
+                    bash "$SMOKE_SCRIPT"
+                '''
+            }
+        }
+
+        stage('Record Successful Deployment') {
+            steps {
+                sh '''
+                    set -eu
+                    umask 027
+
+                    METADATA_TEMP="$(
+                        mktemp "$DEPLOY_STATE_DIR/.last-success.XXXXXX"
+                    )"
+
+                    {
+                        echo "BUILD_NUMBER=$BUILD_NUMBER"
+                        echo "GIT_COMMIT=$DEPLOY_COMMIT"
+                        echo "BACKEND_IMAGE=$BACKEND_IMAGE"
+                        echo "DEPLOYED_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+                    } > "$METADATA_TEMP"
+
+                    chmod 0640 "$METADATA_TEMP"
+
+                    mv "$METADATA_TEMP" \
+                      "$DEPLOY_STATE_DIR/last-success.env"
+
+                    echo "Successful deployment metadata recorded."
+                '''
+            }
+        }
+
+        stage('Retain Recent Backend Images') {
+            steps {
+                sh '''
+                    set -eu
+
+                    IMAGE_LIST="$(mktemp)"
+                    trap 'rm -f "$IMAGE_LIST"' EXIT
+
+                    docker image ls \
+                      --filter 'reference=ssabangpalbang-backend:*' \
+                      --format '{{.Repository}}:{{.Tag}}' \
+                      | grep -E '^ssabangpalbang-backend:[0-9a-f]{40}-[0-9]+$' \
+                      > "$IMAGE_LIST" || true
+
+                    awk 'NR > 5 { print }' "$IMAGE_LIST" \
+                      | while IFS= read -r OLD_BACKEND_IMAGE
+                        do
+                            [ -n "$OLD_BACKEND_IMAGE" ] || continue
+                            docker image rm "$OLD_BACKEND_IMAGE" || true
+                        done
+
+                    docker builder prune \
+                      --force \
+                      --filter 'until=168h' >/dev/null || true
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Jenkins pipeline and production deployment succeeded.'
+        }
+
+        failure {
+            echo 'Jenkins pipeline failed. Printing safe deployment diagnostics.'
+
+            sh '''#!/usr/bin/env bash
+                set +x
+                set -u
+                set -o pipefail
+                unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY
+                unset STT_OPENAI_BASE_URL
+
+                echo "===== CONTAINER STATUS ====="
+
+                if [ -r "$PROD_ENV_FILE" ]; then
+                    select_current_service_container() {
+                        docker compose \
+                          --env-file "$PROD_ENV_FILE" \
+                          -f "$COMPOSE_FILE" \
+                          ps --all -q "$1" 2>/dev/null \
+                          | while IFS= read -r CANDIDATE_CONTAINER
+                            do
+                                [ -n "$CANDIDATE_CONTAINER" ] || continue
+                                docker inspect \
+                                  --format '{{.Created}} {{.Id}}' \
+                                  "$CANDIDATE_CONTAINER" 2>/dev/null || true
+                            done \
+                          | sort -r \
+                          | awk 'NR == 1 { print $2 }'
+                    }
+
+                    docker compose \
+                      --env-file "$PROD_ENV_FILE" \
+                      -f "$COMPOSE_FILE" \
+                      ps --all || true
+
+                    echo "===== CONTAINER HEALTH ====="
+
+                    for SERVICE_NAME in postgres redis kafka app ai
+                    do
+                        SERVICE_CONTAINER="$(
+                            select_current_service_container \
+                              "$SERVICE_NAME"
+                        )"
+
+                        if [ -n "$SERVICE_CONTAINER" ]; then
+                            docker inspect \
+                              --format 'service='"$SERVICE_NAME"' state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} image={{.Config.Image}}' \
+                              "$SERVICE_CONTAINER" || true
+                        else
+                            echo "service=$SERVICE_NAME state=missing"
+                        fi
+                    done
+
+                    echo "===== SPRING BOOT AND FASTAPI LOGS ====="
+
+                    if [ -r "$LOG_SANITIZER" ]; then
+                        if SANITIZED_LOG_FILE="$(mktemp)"; then
+                            if {
+                                LOG_COLLECTION_FAILED=false
+
+                                for LOG_SERVICE_NAME in app ai
+                                do
+                                    LOG_CONTAINER="$(
+                                        select_current_service_container \
+                                          "$LOG_SERVICE_NAME"
+                                    )"
+
+                                    if [ -z "$LOG_CONTAINER" ]; then
+                                        echo "service=$LOG_SERVICE_NAME logs=missing"
+                                        continue
+                                    fi
+
+                                    echo "===== service=$LOG_SERVICE_NAME container=$LOG_CONTAINER ====="
+
+                                    if ! docker logs \
+                                        --tail=200 "$LOG_CONTAINER" 2>&1; then
+                                        echo "service=$LOG_SERVICE_NAME log collection failed"
+                                        LOG_COLLECTION_FAILED=true
+                                    fi
+                                done
+
+                                [ "$LOG_COLLECTION_FAILED" = false ]
+                            } | bash "$LOG_SANITIZER" \
+                                > "$SANITIZED_LOG_FILE"; then
+                                cat "$SANITIZED_LOG_FILE"
+                            else
+                                echo "Sanitized container log collection failed."
+                            fi
+
+                            rm -f "$SANITIZED_LOG_FILE"
+                            unset SANITIZED_LOG_FILE
+                        else
+                            echo "Sanitized container log collection failed."
+                        fi
+                    else
+                        echo "Safe container log sanitizer is unavailable; raw logs were not printed."
+                    fi
+                else
+                    echo "Production environment file is not readable."
+                fi
+
+                echo "===== NGINX AND CERTIFICATE DIAGNOSTICS ====="
+
+                if [ -x "$NGINX_DIAGNOSTICS" ]; then
+                    if ! "$NGINX_DIAGNOSTICS"; then
+                        echo "Nginx diagnostic helper failed."
+                    fi
+                else
+                    echo "Nginx diagnostic helper is not mounted in this Jenkins container."
+                fi
+
+                echo "===== LAST SUCCESSFUL DEPLOYMENT ====="
+
+                if [ -r "$DEPLOY_STATE_DIR/last-success.env" ]; then
+                    grep -E \
+                      '^(BUILD_NUMBER|GIT_COMMIT|BACKEND_IMAGE|DEPLOYED_AT)=' \
+                      "$DEPLOY_STATE_DIR/last-success.env" || true
+                elif [ -r "$LEGACY_DEPLOY_STATE_DIR/last-success.env" ]; then
+                    echo "Using legacy deployment metadata."
+                    grep -E \
+                      '^(BUILD_NUMBER|GIT_COMMIT|BACKEND_IMAGE|DEPLOYED_AT)=' \
+                      "$LEGACY_DEPLOY_STATE_DIR/last-success.env" || true
+                else
+                    echo "No successful deployment metadata was found."
+                fi
+            '''
+        }
+    }
+}
