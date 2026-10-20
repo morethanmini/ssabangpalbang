@@ -24,8 +24,8 @@ public class BusinessAuditLog {
     @Column(name = "business_id", nullable = false, updatable = false)
     private Long businessId;
 
-    @Column(name = "application_id", nullable = false, updatable = false)
-    private Long applicationId;
+    @Column(name = "business_version", updatable = false)
+    private Long businessVersion;
 
     @Column(name = "actor_member_id", nullable = false, updatable = false)
     private Long actorMemberId;
@@ -36,13 +36,13 @@ public class BusinessAuditLog {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    public static BusinessAuditLog draftCreated(Long businessId, Long applicationId,
-                                                Long actorMemberId, Instant now) {
+    public static BusinessAuditLog record(Long businessId, Long actorMemberId, String action,
+                                          Long businessVersion, Instant now) {
         BusinessAuditLog log = new BusinessAuditLog();
         log.businessId = businessId;
-        log.applicationId = applicationId;
+        log.businessVersion = businessVersion;
         log.actorMemberId = actorMemberId;
-        log.action = "CREATE_DRAFT";
+        log.action = action;
         log.createdAt = now;
         return log;
     }

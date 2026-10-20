@@ -1,5 +1,7 @@
 # BE-039 Business Draft API Implementation Plan
 
+> **이전 계획 보관본 — 재실행하지 않음.** 사업자 직접 신청 기능은 사용자 요청에 따라 관리자 업체 관리로 대체했다. 현재 계약은 [API 문서](../../API.md#관리자-업체-관리-be-039)를 참고한다. 아래 항목과 검증 기록은 이전 구현의 이력이다.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 활성 회원의 사업자 초안 생성과 안전한 재시도를 지원하는 POST /api/v1/businesses를 구현한다.

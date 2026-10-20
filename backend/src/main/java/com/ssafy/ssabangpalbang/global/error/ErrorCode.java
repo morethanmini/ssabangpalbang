@@ -4,10 +4,25 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
-    BUSINESS_DRAFT_REQUEST_CONFLICT(
+    ADMIN_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "ADMIN_ACCESS_DENIED",
+            "관리자 권한이 필요합니다."
+    ),
+    BUSINESS_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "BUSINESS_NOT_FOUND",
+            "업체 정보를 찾을 수 없습니다."
+    ),
+    BUSINESS_VERSION_CONFLICT(
             HttpStatus.CONFLICT,
-            "BUSINESS_DRAFT_REQUEST_CONFLICT",
-            "동일한 요청 ID로 다른 사업자 유형을 생성할 수 없습니다."
+            "BUSINESS_VERSION_CONFLICT",
+            "업체 정보가 변경되었습니다. 다시 조회한 후 수정해 주세요."
+    ),
+    BUSINESS_REQUEST_CONFLICT(
+            HttpStatus.CONFLICT,
+            "BUSINESS_REQUEST_CONFLICT",
+            "동일한 요청 ID로 다른 업체 정보를 등록할 수 없습니다."
     ),
     APARTMENT_BOUNDS_REQUIRED(
             HttpStatus.BAD_REQUEST,

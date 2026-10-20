@@ -101,7 +101,10 @@ Authorization: Bearer {accessToken}
 
 | Method | URI | API | 상태 | 담당자 |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/businesses` | 사업자 등록 초안 생성 (BE-039 1차) | 구현 (PostgreSQL 검증 대기) | 박재명 |
+| `POST` | `/api/v1/admin/businesses` | 관리자 업체 등록 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
+| `GET` | `/api/v1/admin/businesses` | 관리자 업체 목록 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
+| `GET` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 상세 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
+| `PUT` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 수정 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
 | `POST` | `/api/v1/auth/signup` | 회원가입 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/login` | 일반 로그인 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/social-login` | 네이버/카카오 간편 로그인 | 완료 | 박재명 |
@@ -234,73 +237,133 @@ Authorization: Bearer {accessToken}
 
 ## 상세 API 명세
 
-## 사업자 등록 초안 생성 (BE-039 1차)
+## 관리자 업체 관리 (BE-039)
 
-`POST /api/v1/businesses` — Bearer Access Token 필수. 활성 회원만 호출 가능.
+계약한 업체 정보를 운영자가 등록·수정하는 API다. 업체가 직접 회원가입하거나 신청·심사를 거치지 않는다.
+업체 등록과 광고 등록·게시를 분리하며, 이 API로 업체를 등록해도 광고가 자동 노출되지 않는다.
 
-### Request
+### 접근 권한
 
-```json
-{
-  "businessType": "MOVING_PARTNER",
-  "clientRequestId": "09e6346d-0a68-45f0-986f-f8839a749687"
-}
+- 모든 요청에 Bearer Access Token이 필요하다.
+- 회원이 활성 상태이고 삭제되지 않았으며, `admin_member`에 등록되어 있어야 한다.
+- JWT나 요청 본문의 역할 값은 관리자 권한의 근거로 사용하지 않는다. 매 요청마다 DB 권한을 확인한다.
+- 어느 관리자든 업체를 조회·수정할 수 있고 등록자·최종 수정자·변경 이력을 별도로 기록한다.
+- 일반 회원을 자동 승격하지 않는다. 초기 운영자 지정은 운영 DB 권한을 가진 담당자가 실제 회원을 확인한 뒤 수행한다.
+  아래 `:member_id`는 실행 전에 지정해야 하는 자리표시자다.
+
+```sql
+INSERT INTO admin_member (member_id, created_at)
+SELECT id, now() FROM member
+WHERE id = :member_id AND status = 'ACTIVE' AND deleted_at IS NULL
+ON CONFLICT (member_id) DO NOTHING;
 ```
 
-- 두 필드는 필수다. `clientRequestId`는 하이픈을 포함한 36자 UUID 문자열이다.
-- `businessType`: `DEVELOPER_ADVERTISER`(분양 광고주), `MOVING_PARTNER`(이사),
-  `INTERIOR_PARTNER`(인테리어), `REAL_ESTATE_BROKER`(공인중개사).
-- 소유자는 인증 회원으로 결정한다. 클라이언트가 소유 회원·승인 상태·신청 버전을 전달해도 사용하지 않는다.
-- 등록 시작용 API다. 상호·사업자번호·연락처·서비스 지역·증빙 입력은 후속 API 범위다.
+- 업체 연락처는 관리자 전용 정보다. 추후 공개 광고 응답에 이 DTO를 그대로 재사용하지 않는다.
 
-### Response
+### 업체 등록
 
-최초 생성: `201 BUSINESS_DRAFT_CREATED`
+`POST /api/v1/admin/businesses`
 
 ```json
 {
-  "success": true,
-  "code": "BUSINESS_DRAFT_CREATED",
-  "message": "사업자 등록 초안이 생성되었습니다.",
-  "data": {
-    "businessId": 1,
-    "applicationId": 1,
+  "clientRequestId": "09e6346d-0a68-45f0-986f-f8839a749687",
+  "details": {
     "businessType": "MOVING_PARTNER",
-    "applicationStatus": "DRAFT",
-    "applicationVersion": 1,
-    "createdAt": "2026-10-20T10:02:03.123456+09:00"
-  },
-  "timestamp": "2026-10-20T10:02:03.123456+09:00"
+    "businessName": "싸방 이사",
+    "businessRegistrationNumber": "1234567890",
+    "contactName": "담당자",
+    "contactPhone": "010-1234-5678",
+    "contactEmail": "contact@example.com"
+  }
 }
 ```
 
-같은 회원·요청 ID·유형 재요청: `200 BUSINESS_DRAFT_ALREADY_CREATED`,
-메시지 `이미 생성된 사업자 등록 초안입니다.`와 기존 `data` 반환.
-생성 시각과 ID는 변하지 않으며 신청서·감사 이력도 추가되지 않는다.
-공통 응답의 `timestamp`는 현재 응답 시각이므로 재요청 때 달라질 수 있다.
+- `clientRequestId`: 필수, 하이픈을 포함한 36자 UUID. 같은 등록의 재시도에는 같은 값을 사용한다.
+- `details`: 필수. 유형·상호(최대 150자)·담당자명(최대 100자)·전화번호(최대 30자)는 필수.
+- 유형: `DEVELOPER_ADVERTISER`(분양 광고주), `MOVING_PARTNER`(이사),
+  `INTERIOR_PARTNER`(인테리어), `REAL_ESTATE_BROKER`(공인중개사).
+- 사업자번호는 선택 입력이며 입력 시 숫자 10자리다. 실존·유효 사업자 검증을 의미하지 않는다.
+- 이메일은 선택 입력이며 입력 시 이메일 형식·최대 254자를 검사한다.
+- 문자열의 앞뒤 공백은 제거하며 빈 선택 값은 null로 저장한다.
+- 최초 등록은 `201 BUSINESS_CREATED`, 동일 관리자·요청 ID·최초 등록 내용 재시도는 `200 BUSINESS_ALREADY_CREATED`.
+- 재시도 비교에는 최초 등록 내용의 해시를 사용한다. 이후 업체를 수정했더라도 원래 요청의 재시도는
+  현재 업체 정보를 반환하며 이전 내용으로 되돌리지 않는다. 감사 이력도 추가하지 않는다.
+- 같은 관리자·요청 ID를 다른 내용에 재사용하면 409. 다른 관리자의 동일 UUID는 별개 요청이다.
 
-### 처리·예외 기준
+공통 응답의 `data` 예시:
 
-- 회원 행 잠금 후 소유 회원·요청 ID로 재시도를 판별한다. 다른 회원의 동일 UUID는 별개 요청이다.
-- 사업자 계정·버전 1 DRAFT 신청서·CREATE_DRAFT 감사 이력을 단일 트랜잭션으로 저장하며 실패 시 모두 롤백한다.
-- 재요청도 현재 회원의 활성 여부를 먼저 검사한다.
+```json
+{
+  "businessId": 1,
+  "details": {
+    "businessType": "MOVING_PARTNER",
+    "businessName": "싸방 이사",
+    "businessRegistrationNumber": "1234567890",
+    "contactName": "담당자",
+    "contactPhone": "010-1234-5678",
+    "contactEmail": "contact@example.com"
+  },
+  "version": 0,
+  "createdByMemberId": 10,
+  "updatedByMemberId": 10,
+  "createdAt": "2026-10-20T10:02:03.123456+09:00",
+  "updatedAt": "2026-10-20T10:02:03.123456+09:00"
+}
+```
+
+### 목록·상세 조회
+
+- `GET /api/v1/admin/businesses?page=0&size=20`: 최신 ID 순 목록.
+  page는 0 이상, size는 1~100이며 page × size는 2,147,483,647 이하여야 한다.
+  응답 data는 `items`, `page`, `size`, `totalElements`, `hasNext`.
+- `GET /api/v1/admin/businesses/{businessId}`: 등록 응답과 같은 업체 상세 data.
+- 과거 셀프서비스 신청 초안(업체 정보가 비어 있는 기존 데이터)은 조회·수정 대상에서 제외한다.
+
+### 업체 수정
+
+`PUT /api/v1/admin/businesses/{businessId}`
+
+```json
+{
+  "version": 0,
+  "details": {
+    "businessType": "INTERIOR_PARTNER",
+    "businessName": "싸방 인테리어",
+    "businessRegistrationNumber": null,
+    "contactName": "새 담당자",
+    "contactPhone": "02-123-4567",
+    "contactEmail": null
+  }
+}
+```
+
+- 상세 조회 시 받은 `version`과 전체 `details`를 전달한다. 선택 값 null은 기존 값을 비운다.
+- 업체 행을 잠근 뒤 버전을 검사한다. 오래된 버전이면 409로 거절해 다른 관리자의 변경을 보호한다.
+- 성공 시 `200 BUSINESS_UPDATED`와 현재 version·최종 수정자를 포함한 상세 data 반환.
+- 업체 생성·수정과 감사 이력은 한 트랜잭션으로 처리한다. 이력 저장 실패 시 업체 변경도 롤백한다.
+- 감사 이력에는 행위자·업체·행위(CREATE_BUSINESS/UPDATE_BUSINESS)·버전·시각을 저장한다.
+
+### 예외·범위
 
 | HTTP | code | 조건 |
 | --- | --- | --- |
-| 400 | `COMMON_INVALID_REQUEST` | 누락·지원하지 않는 유형·잘못된 UUID·잘못된 JSON |
+| 400 | `COMMON_INVALID_REQUEST` | 필수 값 누락·형식 오류·페이지 범위 오류·잘못된 JSON |
 | 401 | 기존 인증 오류 코드 | 인증 토큰 없음·오류·만료 |
+| 403 | `ADMIN_ACCESS_DENIED` | 관리자 미등록 또는 권한 회수 |
 | 403 | `AUTH_MEMBER_WITHDRAWN` | 탈퇴 또는 삭제된 회원 |
 | 404 | `MEMBER_NOT_FOUND` | 인증 토큰의 회원이 존재하지 않음 |
-| 409 | `BUSINESS_DRAFT_REQUEST_CONFLICT` | 같은 회원·요청 ID를 다른 사업자 유형에 재사용 |
+| 404 | `BUSINESS_NOT_FOUND` | 업체 없음 또는 과거 신청 초안 |
+| 409 | `BUSINESS_REQUEST_CONFLICT` | 생성 요청 ID를 다른 내용으로 재사용 |
+| 409 | `BUSINESS_VERSION_CONFLICT` | 수정 요청 버전이 현재 버전과 다름 |
 
-### 프론트 연동·범위
-
-- 새 등록 시작 시 UUID를 한 번 생성하고, 네트워크 실패로 재시도할 때 같은 UUID·유형을 유지한다.
-- 200과 201 모두 반환된 사업자·신청서 ID를 사용한다. 별개 등록을 시작할 때만 새 UUID를 사용한다.
-- 초안 생성은 승인·계약·광고/매물 노출·실제 청구를 허용하지 않는다.
+- 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서·DRAFT·승인 상태를 생성하지 않는다.
+- V38은 수정하지 않고 V39로 스키마를 확장한다. 기존 신청서·감사 이력은 삭제하지 않고 보존한다.
+- V39는 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
+  배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.
+- 관리자 화면, 계약 파일·상태 관리, 광고/매물 등록·노출·일시중지·기간 관리는 후속 범위다.
 - PM-018의 가격, 중복 문의 판정 기간, 이의제기 기간, 계약 기간·노출량·지역 범위,
   청구 주기, 취소·환불 산식, 연락처 확인 방식, 실제 청구 승인 조건은 미정이다.
-  이번 API에는 이 값의 필드나 운영 기본값을 추가하지 않는다.
+  이번 API에는 임의의 운영 기본값이나 청구 기능을 추가하지 않는다.
 - 기술적 재시도 중복 방지는 상업적 문의 중복 판정 정책과 별개다.
 
 ---

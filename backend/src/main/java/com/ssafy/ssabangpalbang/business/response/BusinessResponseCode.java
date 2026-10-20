@@ -7,8 +7,11 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum BusinessResponseCode implements ResponseCode {
-    BUSINESS_DRAFT_CREATED("BUSINESS_DRAFT_CREATED", "사업자 등록 초안이 생성되었습니다."),
-    BUSINESS_DRAFT_ALREADY_CREATED("BUSINESS_DRAFT_ALREADY_CREATED", "이미 생성된 사업자 등록 초안입니다.");
+    BUSINESS_CREATED("BUSINESS_CREATED", "업체 정보를 등록했습니다."),
+    BUSINESS_ALREADY_CREATED("BUSINESS_ALREADY_CREATED", "이미 등록된 업체 정보입니다."),
+    BUSINESS_GET_SUCCESS("BUSINESS_GET_SUCCESS", "업체 정보를 조회했습니다."),
+    BUSINESS_LIST_SUCCESS("BUSINESS_LIST_SUCCESS", "업체 목록을 조회했습니다."),
+    BUSINESS_UPDATED("BUSINESS_UPDATED", "업체 정보를 수정했습니다.");
 
     private final String code;
     private final String message;
