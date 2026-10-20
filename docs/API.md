@@ -101,7 +101,7 @@ Authorization: Bearer {accessToken}
 
 | Method | URI | API | 상태 | 담당자 |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/businesses` | 사업자 등록 초안 생성 (BE-039 1차) | 구현·검증 중 | 박재명 |
+| `POST` | `/api/v1/businesses` | 사업자 등록 초안 생성 (BE-039 1차) | 구현 (PostgreSQL 검증 대기) | 박재명 |
 | `POST` | `/api/v1/auth/signup` | 회원가입 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/login` | 일반 로그인 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/social-login` | 네이버/카카오 간편 로그인 | 완료 | 박재명 |

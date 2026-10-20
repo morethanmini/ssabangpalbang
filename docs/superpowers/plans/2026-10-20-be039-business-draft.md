@@ -57,7 +57,35 @@
 - [ ] **Step 5: Write PostgreSQL verification tests and run them.**
   Use real PostgreSQL with the repository's PostGIS/pgvector image and Flyway migrations. Verify request uniqueness, version uniqueness, foreign keys, two simultaneous service calls returning one created/one replay, and rollback on injected database audit failure. Run backend/gradlew.bat postgresTest --tests '*BusinessDraftPostgresTest' --console=plain. Expected: all execute and pass, not skip. If Docker cannot start, record the exact blocker and leave this verification incomplete.
   Attempted: class initialization failed with "Could not find a valid Docker environment". Docker Desktop's backend log reports a sailor-ingest.sock rename access error. Five PostgreSQL scenarios are written and compile, but actual PostgreSQL verification remains incomplete.
-- [ ] **Step 6: Document and run regression verification.**
+- [x] **Step 6: Document and run regression verification.**
   Add API catalog and detailed request/replay/error/PM-018 scope sections. Run backend/gradlew.bat test --console=plain and git diff --check. Expected: full default backend suite and diff check pass; report any baseline failures separately by test name without widening feature scope.
-- [ ] **Step 7: Commit and review.**
+- [x] **Step 7: Commit and review.**
   Commit only the scoped implementation, tests and docs. Run one fresh-context whole-branch review. Fix important findings with a failing regression test first; rerun the affected tests and full default suite. Do not push or merge.
+
+## Verification result — 2026-10-20
+
+- Initial RED: four valid business types expected 201 but returned 404 before implementation.
+- BusinessDraftHttpTest: 23 passed; BusinessDraftServiceTest: 7 passed; no skipped tests in these classes.
+- Full default backend suite: 2,284 total, 2,247 passed, 37 skipped, 0 failures/errors; BUILD SUCCESSFUL (5m 26s).
+- git diff --check passed.
+- Fresh independent whole-branch review: no observed Critical/Important/Minor code findings.
+- PostgreSQL: five scenarios are implemented and compile, but Testcontainers initialization failed because Docker is unavailable. Migration, PostgreSQL constraints/concurrency/rollback remain unverified. The task is not declared fully verified or ready to merge/deploy.
+- No remote push, merge, deployment, production data changes or Jira completion performed.
+
+### Remaining verification
+
+From backend/ with JDK 17 and a functioning Docker engine:
+
+```powershell
+$env:JAVA_HOME = 'C:/Program Files/Java/jdk-17'
+./gradlew.bat postgresTest --tests '*BusinessDraftPostgresTest' --console=plain
+```
+
+### Scope decisions retained after review
+
+- The application repository is nested under the document workspace, so an ignored manual worktree is used. It is not managed through the app's worktree attachment mechanism.
+- The initial RED run targets valid create requests so missing tables cannot hide the absent-route failure; all HTTP cases ran after implementation.
+- PM-018 commercial values are intentionally absent; price, duplicate-lead and objection policies require team agreement before implementation.
+- Edit/submit/approve/expose/bill and replay after later state changes remain future API work, including their own replay contracts.
+- Distinct UUIDs may create separate businesses. Limits on multiple businesses and business-number duplication must be decided before subsequent registration validation.
+- Physical member deletion is not introduced; existing withdrawal is soft deletion. Any future physical deletion requires an explicit business/audit retention policy.
