@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-07-31
+> 최종 갱신: 2026-10-20
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -101,6 +101,7 @@ Authorization: Bearer {accessToken}
 
 | Method | URI | API | 상태 | 담당자 |
 | --- | --- | --- | --- | --- |
+| `POST` | `/api/v1/businesses` | 사업자 등록 초안 생성 (BE-039 1차) | 구현·검증 중 | 박재명 |
 | `POST` | `/api/v1/auth/signup` | 회원가입 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/login` | 일반 로그인 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/social-login` | 네이버/카카오 간편 로그인 | 완료 | 박재명 |
@@ -232,6 +233,75 @@ Authorization: Bearer {accessToken}
 | `PUT` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 | 완료 | 박재명 |
 
 ## 상세 API 명세
+
+## 사업자 등록 초안 생성 (BE-039 1차)
+
+`POST /api/v1/businesses` — Bearer Access Token 필수. 활성 회원만 호출 가능.
+
+### Request
+
+```json
+{
+  "businessType": "MOVING_PARTNER",
+  "clientRequestId": "09e6346d-0a68-45f0-986f-f8839a749687"
+}
+```
+
+- 두 필드는 필수다. `clientRequestId`는 하이픈을 포함한 36자 UUID 문자열이다.
+- `businessType`: `DEVELOPER_ADVERTISER`(분양 광고주), `MOVING_PARTNER`(이사),
+  `INTERIOR_PARTNER`(인테리어), `REAL_ESTATE_BROKER`(공인중개사).
+- 소유자는 인증 회원으로 결정한다. 클라이언트가 소유 회원·승인 상태·신청 버전을 전달해도 사용하지 않는다.
+- 등록 시작용 API다. 상호·사업자번호·연락처·서비스 지역·증빙 입력은 후속 API 범위다.
+
+### Response
+
+최초 생성: `201 BUSINESS_DRAFT_CREATED`
+
+```json
+{
+  "success": true,
+  "code": "BUSINESS_DRAFT_CREATED",
+  "message": "사업자 등록 초안이 생성되었습니다.",
+  "data": {
+    "businessId": 1,
+    "applicationId": 1,
+    "businessType": "MOVING_PARTNER",
+    "applicationStatus": "DRAFT",
+    "applicationVersion": 1,
+    "createdAt": "2026-10-20T10:02:03.123456+09:00"
+  },
+  "timestamp": "2026-10-20T10:02:03.123456+09:00"
+}
+```
+
+같은 회원·요청 ID·유형 재요청: `200 BUSINESS_DRAFT_ALREADY_CREATED`,
+메시지 `이미 생성된 사업자 등록 초안입니다.`와 기존 `data` 반환.
+생성 시각과 ID는 변하지 않으며 신청서·감사 이력도 추가되지 않는다.
+공통 응답의 `timestamp`는 현재 응답 시각이므로 재요청 때 달라질 수 있다.
+
+### 처리·예외 기준
+
+- 회원 행 잠금 후 소유 회원·요청 ID로 재시도를 판별한다. 다른 회원의 동일 UUID는 별개 요청이다.
+- 사업자 계정·버전 1 DRAFT 신청서·CREATE_DRAFT 감사 이력을 단일 트랜잭션으로 저장하며 실패 시 모두 롤백한다.
+- 재요청도 현재 회원의 활성 여부를 먼저 검사한다.
+
+| HTTP | code | 조건 |
+| --- | --- | --- |
+| 400 | `COMMON_INVALID_REQUEST` | 누락·지원하지 않는 유형·잘못된 UUID·잘못된 JSON |
+| 401 | 기존 인증 오류 코드 | 인증 토큰 없음·오류·만료 |
+| 403 | `AUTH_MEMBER_WITHDRAWN` | 탈퇴 또는 삭제된 회원 |
+| 404 | `MEMBER_NOT_FOUND` | 인증 토큰의 회원이 존재하지 않음 |
+| 409 | `BUSINESS_DRAFT_REQUEST_CONFLICT` | 같은 회원·요청 ID를 다른 사업자 유형에 재사용 |
+
+### 프론트 연동·범위
+
+- 새 등록 시작 시 UUID를 한 번 생성하고, 네트워크 실패로 재시도할 때 같은 UUID·유형을 유지한다.
+- 200과 201 모두 반환된 사업자·신청서 ID를 사용한다. 별개 등록을 시작할 때만 새 UUID를 사용한다.
+- 초안 생성은 승인·계약·광고/매물 노출·실제 청구를 허용하지 않는다.
+- PM-018의 가격, 중복 문의 판정 기간, 이의제기 기간, 계약 기간·노출량·지역 범위,
+  청구 주기, 취소·환불 산식, 연락처 확인 방식, 실제 청구 승인 조건은 미정이다.
+  이번 API에는 이 값의 필드나 운영 기본값을 추가하지 않는다.
+- 기술적 재시도 중복 방지는 상업적 문의 중복 판정 정책과 별개다.
 
 ---
 

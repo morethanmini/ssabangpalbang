@@ -4,6 +4,11 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BUSINESS_DRAFT_REQUEST_CONFLICT(
+            HttpStatus.CONFLICT,
+            "BUSINESS_DRAFT_REQUEST_CONFLICT",
+            "동일한 요청 ID로 다른 사업자 유형을 생성할 수 없습니다."
+    ),
     APARTMENT_BOUNDS_REQUIRED(
             HttpStatus.BAD_REQUEST,
             "APARTMENT_BOUNDS_REQUIRED",
