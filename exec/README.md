@@ -559,8 +559,8 @@ bash infra/scripts/prod-smoke-test.sh
 
 | 파일 | 역할 | Git 포함 |
 |---|---|---|
-| `infra/.env.example` | 로컬 환경변수 템플릿 | Yes |
-| `infra/.env.local` | 개발자의 실제 로컬 값 | No |
+| `infra/.env.example` | Backend·AI 공통 로컬 환경변수 템플릿 | Yes |
+| `infra/.env.local` | Backend·AI 개발자의 실제 로컬 값 | No |
 | `infra/.env.prod.example` | 운영 변수 템플릿 | Yes |
 | `/run/secrets/ssabangpalbang.env` | 운영 실제 값 | No |
 | `frontend/.env.example` | Android 개발 공개 설정 | Yes |
@@ -569,7 +569,6 @@ bash infra/scripts/prod-smoke-test.sh
 | `frontend/app.config.ts` | Android package·권한·딥링크·빌드 검증 | Yes |
 | `frontend/eas.json` | APK/AAB 빌드 프로필 | Yes |
 | `backend/src/main/resources/application*.yaml` | Spring profile 설정 | Yes |
-| `ai/.env.example` | FastAPI 단독 실행 템플릿 | Yes |
 | `infra/docker-compose.local.yml` | 로컬 인프라·AI | Yes |
 | `infra/docker-compose.prod.yml` | 운영 전체 스택 | Yes |
 
