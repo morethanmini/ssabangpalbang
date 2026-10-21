@@ -142,8 +142,10 @@ PostgreSQL, Redis, Kafka가 모두 `healthy`이면 정상입니다.
 
 ## 챗봇(RAG) 로컬 설정
 
-Docker Compose로 AI를 실행할 때 사용하는 환경파일은 `infra/.env.local` 하나입니다.
-`ai/.env.local`은 Docker 이미지에 포함되지 않으므로 컨테이너에서는 읽히지 않습니다.
+AI 설정은 Python 직접 실행과 Docker Compose 실행 모두 `infra/.env.local` 하나에서 관리합니다.
+Python은 코드 위치를 기준으로 이 파일을 찾아 읽으므로 실행 디렉터리에 영향을 받지 않습니다.
+Docker Compose는 `--env-file infra/.env.local`로 지정한 값을 컨테이너에 전달합니다.
+이미 주입된 프로세스 환경변수가 파일보다 우선하며, `ai/.env.local`과 `ai/.env`는 읽지 않습니다.
 
 챗봇을 사용할 개발자는 개인 `infra/.env.local`에 다음 값을 입력합니다. 실제 API 키는
 각자 발급받아 입력하고 Git, MR, 채팅, 로그에 남기지 않습니다.
@@ -163,12 +165,10 @@ RAG_ENABLED=true
 ### GMS 3모델 비교 설정
 
 Gemini 3.5 Flash, GPT-5.4 mini, Claude Sonnet 4.6을 비교할 때도 실제 비밀값은
-`GMS_KEY` 하나만 사용합니다. 실행 방식에 따라 다음 중 한 파일에만 저장합니다.
-
-- AI를 로컬 Python으로 직접 실행하면 `ai/.env.example`을 `ai/.env.local`로 복사하고
-  그 파일의 `GMS_KEY`에만 실제 값을 넣습니다.
-- Docker Compose로 AI를 실행하면 `infra/.env.example`을 `infra/.env.local`로 복사하고
-  그 파일의 `GMS_KEY`에만 실제 값을 넣습니다. `ai/.env.local`은 컨테이너에 전달되지 않습니다.
+`GMS_KEY` 하나만 사용합니다. `infra/.env.example`을 `infra/.env.local`로 복사하고
+그 파일의 `GMS_KEY`에만 실제 값을 넣습니다. Python 직접 실행, Docker Compose,
+모델 비교의 `--env-file ../infra/.env.local` 모두 같은 설정을 사용합니다.
+기존 AI 전용 환경파일을 사용했다면 개인 설정값을 `infra/.env.local`로 옮깁니다.
 
 모델명과 endpoint는 비밀값이 아닙니다. Gemini 전체 endpoint는 예시 파일에 설정되어 있습니다.
 GPT와 Claude의 URL은 제공된 curl 예시에서 가려져 있으므로 코드가 추정하지 않습니다.

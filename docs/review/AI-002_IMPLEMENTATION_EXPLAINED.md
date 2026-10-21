@@ -65,7 +65,7 @@ GPU, Jupyter, 로컬 Hugging Face/PyTorch 모델은 사용하지 않는다. Fast
 
 ## Provider
 
-환경변수 (`ai/.env.local`, Git ignore됨):
+환경변수 (`infra/.env.local`, Python 직접 실행과 Docker Compose 공통, Git ignore됨):
 
 - `AI_PROVIDER` (기본/권장 `gms-gemini`)
 - `AI_API_BASE_URL` (예: `https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com`)
@@ -145,7 +145,7 @@ cd backend
 ```
 
 실제 유료 LLM API는 자동 테스트에서 호출하지 않는다. 로컬 E2E smoke에서만
-`ai/.env.local`의 GMS Key로 최소 횟수 호출한다.
+`infra/.env.local`의 GMS Key로 최소 횟수 호출한다.
 
 ## 로컬 E2E smoke 결과 (2026-07-29)
 

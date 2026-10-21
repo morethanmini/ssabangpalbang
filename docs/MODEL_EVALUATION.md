@@ -244,8 +244,8 @@ runner는 retrieval Hit@K/MRR, v1 사실 검사, 중복 없는 raw `usedSources`
   policy SHA-256 values plus policy seed are recorded in `summary.json`.
 - `--env-file` is mandatory. Before it is read, every DB/embedder/web key is
   set to a controlled empty/default value; only those named keys are copied
-  from that file. Ambient variables and `ai/.env*` therefore cannot redirect
-  the dependency targets. GMS/model variables are ignored.
+  from that file. Ambient variables and the shared `infra/.env.local` therefore
+  cannot redirect the dependency targets. GMS/model variables are ignored.
 - The scripted provider accepts a call only when the system prompt is the
   production prompt and the complete user prompt exactly reconstructs the
   active question and numbered report/web blocks from runtime state.

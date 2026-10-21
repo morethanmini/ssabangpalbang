@@ -1,6 +1,7 @@
-"""Load local environment files for the AI service.
+"""Load the shared local environment file for the AI service.
 
-Order: process env > ai/.env.local > ai/.env
+Order: process env > infra/.env.local.
+Containers receive their environment from Compose instead of reading a file.
 Never log secret values.
 """
 
@@ -13,13 +14,12 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-_AI_ROOT = Path(__file__).resolve().parents[1]
+LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / "infra" / ".env.local"
 
 
 def load_ai_env() -> None:
-    """Load dotenv files if present. Existing process env wins."""
-    load_dotenv(_AI_ROOT / ".env.local", override=False)
-    load_dotenv(_AI_ROOT / ".env", override=False)
+    """Load only infra/.env.local if present. Existing process env wins."""
+    load_dotenv(LOCAL_ENV_FILE, override=False)
 
 
 def env_bool(name: str, default: bool) -> bool:

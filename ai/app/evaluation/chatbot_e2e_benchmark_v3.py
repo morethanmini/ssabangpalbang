@@ -740,9 +740,9 @@ def load_isolated_dependency_env(env_file: Path) -> None:
 
     Every protected key is first installed in ``os.environ`` with a controlled
     empty/default value.  The production settings helpers may subsequently
-    inspect ``ai/.env*``, but python-dotenv cannot fill keys that already exist,
-    so neither ambient values nor repository dotenv fallbacks can redirect the
-    run.  GMS/model keys are intentionally ignored.
+    inspect ``infra/.env.local``, but python-dotenv cannot fill keys that
+    already exist, so neither ambient values nor the shared dotenv file can
+    redirect the run. GMS/model keys are intentionally ignored.
     """
     if not env_file.is_file():
         raise ValueError("env file does not exist")
