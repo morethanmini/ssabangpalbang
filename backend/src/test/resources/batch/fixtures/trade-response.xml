@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- S15P31F104-164 통합 테스트용 국토부 아파트 매매 실거래 API 응답 형식. 값은 모두 가짜이고 서비스 키가 없다. -->
+<response>
+  <header>
+    <resultCode>000</resultCode>
+    <resultMsg>OK</resultMsg>
+  </header>
+  <body>
+    <items>{{items}}</items>
+    <numOfRows>1000</numOfRows>
+    <pageNo>{{pageNo}}</pageNo>
+    <totalCount>{{totalCount}}</totalCount>
+  </body>
+</response>
