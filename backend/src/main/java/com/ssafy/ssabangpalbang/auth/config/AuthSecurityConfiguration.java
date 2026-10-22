@@ -107,11 +107,14 @@ public class AuthSecurityConfiguration {
                         ).permitAll()
                         .requestMatchers(
                                 HttpMethod.GET,
-                                "/account/delete"
+                                "/account/delete",
+                                "/account/delete/oauth/*",
+                                "/account/delete/oauth/*/callback"
                         ).permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,
-                                "/account/delete"
+                                "/account/delete",
+                                "/account/delete/social"
                         ).permitAll()
                         .requestMatchers(
                                 PUBLIC_DOCUMENTATION_PATHS

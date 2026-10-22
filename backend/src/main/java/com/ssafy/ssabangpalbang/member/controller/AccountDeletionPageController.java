@@ -1,7 +1,9 @@
 package com.ssafy.ssabangpalbang.member.controller;
 
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.auth.domain.SocialProvider;
 import com.ssafy.ssabangpalbang.member.service.WebAccountDeletionService;
+import com.ssafy.ssabangpalbang.member.service.WebSocialAccountDeletionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -11,11 +13,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.HtmlUtils;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -38,6 +42,7 @@ public class AccountDeletionPageController {
                     + "form-action 'self'; frame-ancestors 'none'";
 
     private final WebAccountDeletionService webAccountDeletionService;
+    private final WebSocialAccountDeletionService webSocialAccountDeletionService;
 
     @Value("${ssabangpalbang.account-deletion.contact-email:}")
     private String contactEmail;
@@ -77,13 +82,101 @@ public class AccountDeletionPageController {
         }
     }
 
+    @GetMapping(PATH + "/oauth/{provider}")
+    @Operation(summary = "소셜 본인 확인 시작 — 네이버·카카오 로그인 화면으로 이동")
+    public ResponseEntity<String> startSocial(@PathVariable String provider) {
+        try {
+            String authorizeUrl = webSocialAccountDeletionService.authorizeUrl(
+                    SocialProvider.from(provider)
+            );
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .location(URI.create(authorizeUrl))
+                    .cacheControl(CacheControl.noStore())
+                    .build();
+        } catch (BusinessException exception) {
+            return html(
+                    exception.getErrorCode().getStatus(),
+                    formPage(socialErrorMessage(exception))
+            );
+        }
+    }
+
+    @GetMapping(value = PATH + "/oauth/{provider}/callback", produces = MediaType.TEXT_HTML_VALUE)
+    @Operation(summary = "소셜 본인 확인 콜백 — 확인되면 탈퇴 확인 화면")
+    public ResponseEntity<String> socialCallback(
+            @PathVariable String provider,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String error
+    ) {
+        if (error != null) {
+            return html(
+                    HttpStatus.UNAUTHORIZED,
+                    formPage("간편 로그인을 취소했거나 동의하지 않았어요. 다시 시도해 주세요.")
+            );
+        }
+        try {
+            String token = webSocialAccountDeletionService.verify(
+                    SocialProvider.from(provider),
+                    code,
+                    state
+            );
+            return html(HttpStatus.OK, socialConfirmPage(token));
+        } catch (BusinessException exception) {
+            return html(
+                    exception.getErrorCode().getStatus(),
+                    formPage(socialErrorMessage(exception))
+            );
+        }
+    }
+
+    @PostMapping(
+            value = PATH + "/social",
+            consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+            produces = MediaType.TEXT_HTML_VALUE
+    )
+    @Operation(summary = "소셜 본인 확인 후 계정 삭제 요청 접수")
+    public ResponseEntity<String> confirmSocial(
+            @RequestParam(required = false) String token,
+            @RequestParam(required = false) String confirmationText,
+            @RequestParam(defaultValue = "false") boolean deleteContents
+    ) {
+        try {
+            WebAccountDeletionService.Result result =
+                    webSocialAccountDeletionService.confirm(
+                            token,
+                            confirmationText,
+                            deleteContents
+                    );
+            return html(HttpStatus.OK, resultPage(result));
+        } catch (BusinessException exception) {
+            return html(
+                    exception.getErrorCode().getStatus(),
+                    formPage(socialErrorMessage(exception))
+            );
+        }
+    }
+
+    private String socialErrorMessage(BusinessException exception) {
+        return switch (exception.getErrorCode()) {
+            case AUTH_SOCIAL_AUTHENTICATION_FAILED, AUTH_SOCIAL_PROVIDER_INVALID ->
+                    "간편 로그인 확인에 실패했어요. 처음부터 다시 시도해 주세요.";
+            case AUTH_LOGIN_FAILED ->
+                    "이 간편 로그인으로 가입한 계정을 찾지 못했거나 확인 시간(10분)이 지났어요. "
+                            + "처음부터 다시 시도해 주세요.";
+            case MEMBER_WITHDRAW_CONFIRMATION_INVALID ->
+                    "확인 문구가 달라 요청하지 않았어요. 간편 로그인부터 다시 시도해 주세요.";
+            default -> errorMessage(exception);
+        };
+    }
+
     private String errorMessage(BusinessException exception) {
         return switch (exception.getErrorCode()) {
             case MEMBER_WITHDRAW_CONFIRMATION_INVALID ->
                     "확인 문구 칸에 회원탈퇴를 정확히 입력해 주세요.";
             case AUTH_LOGIN_FAILED ->
-                    "이메일 또는 비밀번호를 확인해 주세요. 네이버·카카오로 가입한 계정은 "
-                            + "앱의 설정에서 회원 탈퇴를 해 주세요.";
+                    "이메일 또는 비밀번호를 확인해 주세요. 네이버·카카오로 가입했다면 "
+                            + "아래 간편 로그인으로 확인해 주세요.";
             case MEMBER_WITHDRAWAL_FIELD_SESSION_IN_PROGRESS ->
                     "진행 중인 임장이 있어요. 임장을 마친 뒤 다시 요청해 주세요.";
             case MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER ->
@@ -118,8 +211,32 @@ public class AccountDeletionPageController {
                     작성한 게시글·댓글도 함께 삭제</label>
                   <button type="submit">계정 삭제 요청</button>
                 </form>
+                <p class="divider">네이버·카카오로 가입했다면</p>
+                <div class="social">
+                  <a class="kakao" href="%s/oauth/kakao">카카오로 본인 확인</a>
+                  <a class="naver" href="%s/oauth/naver">네이버로 본인 확인</a>
+                </div>
                 %s
-                """.formatted(error, PATH, contactSection()));
+                """.formatted(error, PATH, PATH, PATH, contactSection()));
+    }
+
+    private String socialConfirmPage(String token) {
+        return layout("""
+                <h1>본인 확인이 끝났어요</h1>
+                <p>아래에서 확인 문구를 입력하면 계정 삭제를 요청해요. 이 화면은 10분 동안만 유효해요.</p>
+                <ul>
+                  <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
+                  <li>작성한 게시글·댓글은 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.</li>
+                </ul>
+                <form method="post" action="%s/social">
+                  <input type="hidden" name="token" value="%s">
+                  <label>확인 문구 (회원탈퇴 입력)<input type="text" name="confirmationText" required></label>
+                  <label class="check"><input type="checkbox" name="deleteContents" value="true">
+                    작성한 게시글·댓글도 함께 삭제</label>
+                  <button type="submit">계정 삭제 요청</button>
+                </form>
+                %s
+                """.formatted(PATH, HtmlUtils.htmlEscape(token), contactSection()));
     }
 
     private String resultPage(WebAccountDeletionService.Result result) {
@@ -173,6 +290,12 @@ public class AccountDeletionPageController {
                                color: #fff; font-size: 16px; }
                       .error { padding: 12px; border-radius: 8px; background: #fee2e2; color: #991b1b; }
                       .contact { margin-top: 24px; font-size: 14px; color: #475569; }
+                      .divider { margin-top: 24px; font-size: 14px; color: #475569; }
+                      .social { display: grid; gap: 8px; }
+                      .social a { display: block; padding: 12px; border-radius: 8px; text-align: center;
+                                  text-decoration: none; font-size: 16px; }
+                      .social .kakao { background: #fee500; color: #191919; }
+                      .social .naver { background: #03c75a; color: #fff; }
                     </style>
                   </head>
                   <body>

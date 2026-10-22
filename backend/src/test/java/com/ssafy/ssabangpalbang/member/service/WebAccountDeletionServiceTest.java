@@ -167,6 +167,7 @@ class WebAccountDeletionServiceTest {
     private void stubMember(Member member) {
         when(memberRepository.findByEmail("dain@example.com"))
                 .thenReturn(Optional.of(member));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
     }
 
     private Member member(String passwordHash) {

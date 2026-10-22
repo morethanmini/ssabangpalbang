@@ -47,11 +47,22 @@ public class WebAccountDeletionService {
     ) {
         memberWithdrawalService.validateConfirmationText(confirmationText);
         Member member = verifyOwner(email, password);
+        return requestFor(member.getId(), deleteContents);
+    }
 
+    /**
+     * 본인 확인을 마친 회원의 웹 탈퇴를 접수한다. 비밀번호·소셜 로그인 경로가 같이 쓴다.
+     */
+    @Transactional
+    public Result requestFor(Long memberId, boolean deleteContents) {
+        Member member = memberRepository.findById(memberId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.AUTH_LOGIN_FAILED
+                ));
         if (member.getStatus() != MemberStatus.ACTIVE) {
             return memberWithdrawalRepository
                     .findForUpdateByMemberIdAndStatus(
-                            member.getId(),
+                            memberId,
                             MemberWithdrawalStatus.PENDING
                     )
                     .map(pending -> new Result(
@@ -68,7 +79,7 @@ public class WebAccountDeletionService {
 
         MemberWithdrawalResponse response =
                 memberWithdrawalService.requestWithdrawal(
-                        member.getId(),
+                        memberId,
                         MemberWithdrawalChannel.WEB,
                         deleteContents
                 );

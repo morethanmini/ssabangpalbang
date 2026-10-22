@@ -1,10 +1,12 @@
 package com.ssafy.ssabangpalbang.member.controller;
 
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
+import com.ssafy.ssabangpalbang.auth.domain.SocialProvider;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.service.WebAccountDeletionService;
+import com.ssafy.ssabangpalbang.member.service.WebSocialAccountDeletionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -41,6 +43,9 @@ class AccountDeletionPageControllerTest {
     @MockitoBean
     private WebAccountDeletionService webAccountDeletionService;
 
+    @MockitoBean
+    private WebSocialAccountDeletionService webSocialAccountDeletionService;
+
     @Test
     void 로그인하지_않아도_삭제_요청_페이지를_연다() throws Exception {
         mockMvc.perform(get("/account/delete"))
@@ -59,6 +64,79 @@ class AccountDeletionPageControllerTest {
                 )));
 
         verifyNoInteractions(jwtTokenProvider, webAccountDeletionService);
+    }
+
+    @Test
+    void 소셜_본인_확인을_시작하면_제공자_로그인_화면으로_보낸다() throws Exception {
+        when(webSocialAccountDeletionService.authorizeUrl(SocialProvider.KAKAO))
+                .thenReturn("https://kauth.kakao.com/oauth/authorize?state=s");
+
+        mockMvc.perform(get("/account/delete/oauth/kakao"))
+                .andExpect(status().isFound())
+                .andExpect(header().string(
+                        "Location",
+                        "https://kauth.kakao.com/oauth/authorize?state=s"
+                ));
+    }
+
+    @Test
+    void 소셜_콜백이_확인되면_확인_토큰을_담은_탈퇴_확인_화면을_보여준다() throws Exception {
+        when(webSocialAccountDeletionService.verify(
+                SocialProvider.NAVER,
+                "code",
+                "state"
+        )).thenReturn("confirm-token");
+
+        mockMvc.perform(get("/account/delete/oauth/naver/callback")
+                        .param("code", "code")
+                        .param("state", "state"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("본인 확인이 끝났어요")))
+                .andExpect(content().string(containsString(
+                        "<input type=\"hidden\" name=\"token\" value=\"confirm-token\">"
+                )))
+                .andExpect(content().string(containsString(
+                        "action=\"/account/delete/social\""
+                )));
+    }
+
+    @Test
+    void 사용자가_소셜_로그인을_취소하면_확인하지_않고_안내한다() throws Exception {
+        mockMvc.perform(get("/account/delete/oauth/kakao/callback")
+                        .param("error", "access_denied"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(containsString("간편 로그인을 취소했거나")));
+
+        verifyNoInteractions(webSocialAccountDeletionService);
+    }
+
+    @Test
+    void 소셜_확인_토큰으로_탈퇴를_접수한다() throws Exception {
+        when(webSocialAccountDeletionService.confirm("confirm-token", "회원탈퇴", false))
+                .thenReturn(new WebAccountDeletionService.Result(
+                        false,
+                        OffsetDateTime.parse("2026-11-05T10:00:00+09:00")
+                ));
+
+        mockMvc.perform(post("/account/delete/social")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("token", "confirm-token")
+                        .param("confirmationText", "회원탈퇴"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("계정 삭제 요청을 접수했어요")));
+    }
+
+    @Test
+    void 확인_토큰이_만료됐으면_처음부터_다시_하라고_안내한다() throws Exception {
+        when(webSocialAccountDeletionService.confirm("expired", "회원탈퇴", false))
+                .thenThrow(new BusinessException(ErrorCode.AUTH_LOGIN_FAILED));
+
+        mockMvc.perform(post("/account/delete/social")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("token", "expired")
+                        .param("confirmationText", "회원탈퇴"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(containsString("확인 시간(10분)이 지났어요")));
     }
 
     @Test
