@@ -180,7 +180,6 @@ class Be033ErdV7ConstraintPostgresTest {
             "checklist_generation_progress(session_id,member_id,attempt_id)",
             "apartment_ingest_task(run_key,lawd_code)",
             "transaction_ingest_task(run_key,lawd_code,deal_ym)",
-            "apartment_match_rule(apt_seq,apt_dong)",
             "batch_job_instance(job_name,job_key)"
     );
 
@@ -274,7 +273,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_post_comment_post_created_active", "idx_stt_dispatch_outbox_ready",
             "idx_stt_audio_cleanup_ready", "idx_route_waypoint_item_checklist_item",
             "idx_field_visit_close_vote_session_id", "idx_notification_recipient_read_sent",
-            "idx_member_review_reviewee_created"
+            "idx_member_review_reviewee_created",
+            // V40: 살아 있는 수동 매칭 규칙끼리만 (apt_seq, apt_dong) 중복 금지(V38 UNIQUE 제약 대체)
+            "uq_apartment_match_rule_active_apt_seq_dong"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -393,7 +394,8 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_route_waypoint_item_checklist_item", index("field_visit_route_waypoint_item", false, "btree", List.of("checklist_item_id"), List.of())),
             Map.entry("idx_field_visit_close_vote_session_id", index("field_visit_close_vote", false, "btree", List.of("field_session_id"), List.of())),
             Map.entry("idx_notification_recipient_read_sent", index("notification", false, "btree", List.of("recipient_id", "is_read", "sent_at desc", "id desc"), List.of())),
-            Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of()))
+            Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of())),
+            Map.entry("uq_apartment_match_rule_active_apt_seq_dong", index("apartment_match_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("deleted_at is null")))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

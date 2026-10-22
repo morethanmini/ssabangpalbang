@@ -45,3 +45,11 @@
 - source_spec: `docs/review/spec-batch-ingest-schema.md`
   summary: 실거래 정리 SQL 실행부터 TransactionSyncJob 전체 재적재 완료까지 비거나 달라지는 화면·API를 docs/BATCH_INGEST.md 재적재 절차에 모두 적는다.
   evidence: 현재 절차 문서는 영향 화면을 일부만 적었다. apartment_transaction을 읽는 코드는 ApartmentService, ApartmentBoundsQueryRepository(지도 영역 조회), MemberFavoriteApartmentService에도 있어 정리~재적재 동안 이 기능들의 응답도 비거나 달라진다.
+
+- source_spec: `docs/review/spec-apartment-matcher.md`
+  summary: 207 관리자 화면에서 수동 규칙 삭제는 ApartmentMatchRuleDeletionService를, 결손 재처리는 TransactionGapReprocessor를 호출하도록 연결한다(호출자 트랜잭션 밖, 규칙 커밋 후).
+  evidence: 두 서비스는 161·D2에서 서비스 메서드만 만들었고 REST·화면이 없다. 규칙 삭제는 그 규칙으로 붙은 거래를 행 삭제 후 PENDING 결손으로 옮긴다.
+
+- source_spec: `docs/review/spec-apartment-matcher.md`
+  summary: 207에서 수동 등록하는 아파트에 legal_dong_code를 필수로 받거나, 재처리가 umdCd 없는 떼어낸 결손을 수동 규칙으로 처리할 수 있게 한다.
+  evidence: 규칙 삭제로 떼어낸 결손 payload의 umdCd는 아파트 legal_dong_code에서 오는데 NULL 허용이다. 매처가 umdCd 형식 검사를 수동 규칙보다 먼저 해서, 같은 키 규칙을 다시 만들어도 재처리가 INVALID_FIELD로 남고 그 월을 다시 수집해야 풀린다.

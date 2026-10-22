@@ -173,6 +173,7 @@ STT 신뢰성 마이그레이션은 최초 브랜치 작업에서 `V12`로 추�
 
 - `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙
 - `V39__add_spring_batch_metadata.sql`: Spring Batch 5.2.6 메타데이터(`batch_*` 6개 테이블, 시퀀스 3개)
+- `V40__add_apartment_match_rule_soft_delete.sql`: 수동 매칭 규칙 소프트 삭제(`deleted_at`, 살아 있는 규칙끼리만 부분 UNIQUE, 아래 "V40 수동 매칭 규칙 소프트 삭제")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -261,12 +262,13 @@ erDiagram
 
     APARTMENT_MATCH_RULE {
         BIGINT id PK
-        VARCHAR_20 apt_seq UK
-        VARCHAR_30 apt_dong UK
+        VARCHAR_20 apt_seq "살아 있는 규칙끼리 (apt_seq, apt_dong) 부분 UNIQUE"
+        VARCHAR_30 apt_dong
         BIGINT apartment_id FK
         BIGINT created_by "member.id, FK 없음, NULL 허용"
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
+        TIMESTAMPTZ deleted_at "V40 소프트 삭제, NULL이면 살아 있는 규칙"
     }
 
     APARTMENT {
@@ -311,8 +313,22 @@ erDiagram
 | `ingest_gap` | CHECK | `ck_ingest_gap_resolution` | `PENDING`이면 `resolved_at`·`resolved_by` NULL, 아니면 둘 다 NOT NULL |
 | `ingest_gap` | UNIQUE INDEX | `uq_ingest_gap_pending` | `(data_type, gap_key) WHERE status = 'PENDING'` |
 | `ingest_gap` | INDEX | `idx_ingest_gap_status_type_reason` | `(status, data_type, reason_code)` |
-| `apartment_match_rule` | UNIQUE | `uk_apartment_match_rule_apt_seq_dong` | `(apt_seq, apt_dong)` |
+| `apartment_match_rule` | UNIQUE | `uk_apartment_match_rule_apt_seq_dong` | `(apt_seq, apt_dong)`. **V40에서 제거**(아래 부분 UNIQUE 인덱스로 대체) |
 | `apartment_match_rule` | FK | `fk_apartment_match_rule_apartment` | `apartment_id -> apartment.id` |
+
+### V40 수동 매칭 규칙 소프트 삭제
+
+`V40__add_apartment_match_rule_soft_delete.sql`(2026-10-21 사용자 결정 D2). 관리자가 지운 규칙은 행을 남기고
+`deleted_at`만 채운다. 매처는 살아 있는 규칙(`deleted_at IS NULL`)만 수동 매칭에 쓰고, 지운 규칙은 "그 aptSeq(+동)
+거래를 그 아파트에 자동 매칭하지 않는다"는 표시로 쓴다([BATCH_INGEST.md](BATCH_INGEST.md) 9.2·9.7).
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_match_rule` | 컬럼 | `deleted_at` | `TIMESTAMPTZ` NULL 허용. 규칙 삭제 시각 |
+| `apartment_match_rule` | UNIQUE INDEX | `uq_apartment_match_rule_active_apt_seq_dong` | `(apt_seq, apt_dong) WHERE deleted_at IS NULL`. 같은 키의 삭제된 규칙은 여러 개 쌓일 수 있다 |
+| `apartment_match_rule` | UNIQUE 제거 | `uk_apartment_match_rule_apt_seq_dong` | V38 제약을 내렸다 |
+
+기존 행은 모두 살아 있는 규칙으로 남는다(V38 UNIQUE를 지켜 온 데이터라 새 인덱스와 충돌하지 않는다).
 
 ### V38 적용 시 기존 데이터
 
