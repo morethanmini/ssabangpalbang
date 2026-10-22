@@ -19,6 +19,13 @@ spring:
         size: ${SCHEDULING_POOL_SIZE:4}
       thread-name-prefix: scheduler-
 
+  # 적재 Job은 명시적으로 실행한다. BATCH_* 메타 스키마는 Flyway(V39)만 관리한다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+
   kafka:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -58,6 +65,39 @@ management:
 logging:
   level:
     root: INFO
+
+# 공공데이터·카카오 적재 클라이언트 공용(ApartmentSyncJob, TransactionSyncJob). 키는 환경변수로만 주입한다.
+dataload:
+  connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
+  read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
+
+# 적재 Job(S15P31F104-158~). lawd-codes 기본값은 서울 25개 구(BatchIngestProperties.SEOUL_LAWD_CODES).
+batch:
+  ingest:
+    apartment:
+      chunk-size: ${BATCH_INGEST_APARTMENT_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_APARTMENT_RETRY_LIMIT:3}
+      # 재시도 전 대기(ms). 시도마다 2배(1s → 2s). 429·일시 장애가 곧바로 재발하지 않게 한다.
+      retry-backoff-ms: ${BATCH_INGEST_APARTMENT_RETRY_BACKOFF_MS:1000}
+    transaction:
+      # 서울은 구·월당 수백~2천 건이라 Partition 1개가 Chunk 1~2개다.
+      chunk-size: ${BATCH_INGEST_TRANSACTION_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·429·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_TRANSACTION_RETRY_LIMIT:3}
+      retry-backoff-ms: ${BATCH_INGEST_TRANSACTION_RETRY_BACKOFF_MS:1000}
+      # fromYm~toYm 최대 개월 수(포함). 20년.
+      max-months: ${BATCH_INGEST_TRANSACTION_MAX_MONTHS:240}
+  # 적재 파이프라인(S15P31F104-163). 아파트 → 실거래를 app 컨테이너 안에서 실행한다(인스턴스 1개 전제).
+  # 정기 실행은 기본 꺼짐. 운영은 재적재 runbook(docs/BATCH_INGEST.md 13절)을 마친 뒤 BATCH_SCHEDULE_ENABLED=true로 켠다.
+  schedule:
+    enabled: ${BATCH_SCHEDULE_ENABLED:false}
+    # Asia/Seoul 기준. 기본 매일 04:00.
+    cron: "${BATCH_SCHEDULE_CRON:0 0 4 * * *}"
+    # 실거래 수집 개월 수(이번 달 포함). 3이면 이번 달 - 2개월 ~ 이번 달.
+    recent-months: ${BATCH_SCHEDULE_RECENT_MONTHS:3}
+  # /internal/v1/batch/** Bearer Token. 비어 있으면 내부 배치 API는 모든 요청을 401로 거절한다.
+  internal-token: ${BATCH_INTERNAL_TOKEN:}
 
 jwt:
   secret: ${JWT_SECRET}

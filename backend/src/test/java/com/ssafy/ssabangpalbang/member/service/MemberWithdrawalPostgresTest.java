@@ -101,14 +101,14 @@ class MemberWithdrawalPostgresTest {
     }
 
     @Test
-    void V38이_적용되고_회원당_처리_대기_탈퇴는_하나뿐이다() {
-        Integer v38Applied = jdbcTemplate.queryForObject("""
+    void V41이_적용되고_회원당_처리_대기_탈퇴는_하나뿐이다() {
+        Integer v41Applied = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
                 FROM flyway_schema_history
-                WHERE version = '38'
+                WHERE version = '41'
                   AND success = TRUE
                 """, Integer.class);
-        assertThat(v38Applied).isEqualTo(1);
+        assertThat(v41Applied).isEqualTo(1);
 
         Long memberId = insertWithdrawnMember("dup@example.com", "중복탈퇴");
         insertWithdrawal(memberId, false, Duration.ofDays(1));
