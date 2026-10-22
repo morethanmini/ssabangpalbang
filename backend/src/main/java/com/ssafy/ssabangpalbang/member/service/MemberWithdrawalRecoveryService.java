@@ -71,6 +71,19 @@ public class MemberWithdrawalRecoveryService {
         member.restore();
     }
 
+    /**
+     * 유예 중이라 복구할 수 있는 회원인지. 비밀번호를 잊은 회원이 재설정 후 복구할 수 있게 한다.
+     */
+    @Transactional(readOnly = true)
+    public boolean isRestorable(Long memberId) {
+        return memberWithdrawalRepository
+                .existsByMemberIdAndStatusAndPurgeScheduledAtAfter(
+                        memberId,
+                        MemberWithdrawalStatus.PENDING,
+                        clock.instant()
+                );
+    }
+
     @Transactional(readOnly = true)
     public boolean isPendingEmail(String email) {
         return memberWithdrawalRepository.existsPendingByMemberEmail(email);
