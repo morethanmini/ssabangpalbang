@@ -51,6 +51,9 @@
 | `GET` | `/api/v1/auth/check-email` | 이메일 중복 확인 |
 | `GET` | `/api/v1/auth/check-nickname` | 닉네임 중복 확인 |
 | `GET` | `/report/{reportId}` | 카카오톡 등 외부 공유 링크의 앱 연결 페이지. 리포트 데이터는 반환하지 않음 |
+| `GET`, `POST` | `/account/delete` | 앱 없이 쓰는 계정 삭제 요청 웹 페이지(HTML). 이메일·비밀번호로 본인 확인 |
+| `GET` | `/account/delete/oauth/{provider}`, `/account/delete/oauth/{provider}/callback` | 계정 삭제 페이지의 네이버·카카오 본인 확인 시작·콜백 |
+| `POST` | `/account/delete/social` | 소셜 본인 확인 후 계정 삭제 요청 접수 |
 
 운영·개발 지원 경로인 `GET /actuator/health`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`도 인증 없이 접근할 수 있다.
 
@@ -2973,6 +2976,11 @@ Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 �
 - 이메일 없음·비밀번호 불일치·소셜 전용 계정은 구분하지 않고 같은 안내로 거절한다. 소셜 전용 계정은 앱에서 탈퇴하도록 안내한다.
 - 접수는 앱 회원 탈퇴와 같은 절차(`member_withdrawal.channel = WEB`, 14일 유예 후 파기)를 따른다. 진행 중인 임장·운영 중인 스터디장은 앱과 같이 제한한다.
 - 이미 탈퇴 유예 중이면 새로 접수하지 않고 파기 예정 시각을 보여준다(처리 상태 확인).
+- 비밀번호가 없는 네이버·카카오 가입자는 소셜 본인 확인을 쓴다.
+    1. `GET /account/delete/oauth/{kakao|naver}` — 일회용 `state`(Redis, 10분)를 저장하고 제공자 로그인 화면으로 302.
+    2. `GET /account/delete/oauth/{provider}/callback?code&state` — `state`를 꺼내 지우고 맞는지 확인한 뒤 인가 코드로 소셜 계정을 확인한다. 가입된 소셜 계정이면 일회용 확인 토큰(Redis, 10분)을 담은 확인 화면을 보여준다. 제공자가 `error`를 돌려주면(취소·미동의) 확인하지 않는다.
+    3. `POST /account/delete/social`(`token`, `confirmationText`, `deleteContents`) — 확인 토큰을 꺼내 지우고 비밀번호 경로와 같은 절차로 접수한다.
+- 소셜 콜백 주소는 앱 로그인용(`/oauth/{provider}/callback`)과 다른 웹 전용 주소라 각 제공자 콘솔에 따로 등록한다. 주소의 앞부분은 `ssabangpalbang.account-deletion.public-base-url`(기본 `http://127.0.0.1:8080`)이다.
 - 입력값은 응답 HTML에 다시 넣지 않는다. CSP `form-action 'self'; frame-ancestors 'none'`, `Cache-Control: no-store`.
 - 문의처는 `ssabangpalbang.account-deletion.contact-email`이 설정돼 있을 때만 표시한다.
 
