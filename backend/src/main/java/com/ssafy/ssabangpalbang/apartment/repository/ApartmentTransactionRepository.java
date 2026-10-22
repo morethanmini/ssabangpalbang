@@ -16,12 +16,15 @@ public interface ApartmentTransactionRepository extends JpaRepository<ApartmentT
 
     boolean existsByDedupKey(String dedupKey);
 
+    // PostgreSQL은 `? is null`만으로는 날짜 파라미터의 타입을 정하지 못한다(could not determine data type).
+    // 기간 조건이 있으면 그래서 오류가 났으므로 날짜는 명시적으로 형변환한다.
     @Query("""
             select t from ApartmentTransaction t
             where t.apartmentId = :apartmentId
               and t.canceled = false
               and (:areaMin is null or t.exclusiveArea between :areaMin and :areaMax)
-              and (:startDate is null or t.dealDate between :startDate and :endDate)
+              and (cast(:startDate as LocalDate) is null
+                   or t.dealDate between cast(:startDate as LocalDate) and cast(:endDate as LocalDate))
             """)
     Page<ApartmentTransaction> search(
             @Param("apartmentId") Long apartmentId,
