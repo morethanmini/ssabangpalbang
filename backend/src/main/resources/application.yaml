@@ -66,7 +66,7 @@ logging:
   level:
     root: INFO
 
-# 공공데이터·카카오 적재 클라이언트 공용(dataload 프로필, ApartmentSyncJob). 키는 환경변수로만 주입한다.
+# 공공데이터·카카오 적재 클라이언트 공용(ApartmentSyncJob, TransactionSyncJob). 키는 환경변수로만 주입한다.
 dataload:
   connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
   read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
@@ -88,6 +88,16 @@ batch:
       retry-backoff-ms: ${BATCH_INGEST_TRANSACTION_RETRY_BACKOFF_MS:1000}
       # fromYm~toYm 최대 개월 수(포함). 20년.
       max-months: ${BATCH_INGEST_TRANSACTION_MAX_MONTHS:240}
+  # 적재 파이프라인(S15P31F104-163). 아파트 → 실거래를 app 컨테이너 안에서 실행한다(인스턴스 1개 전제).
+  # 정기 실행은 기본 꺼짐. 운영은 재적재 runbook(docs/BATCH_INGEST.md 13절)을 마친 뒤 BATCH_SCHEDULE_ENABLED=true로 켠다.
+  schedule:
+    enabled: ${BATCH_SCHEDULE_ENABLED:false}
+    # Asia/Seoul 기준. 기본 매일 04:00.
+    cron: "${BATCH_SCHEDULE_CRON:0 0 4 * * *}"
+    # 실거래 수집 개월 수(이번 달 포함). 3이면 이번 달 - 2개월 ~ 이번 달.
+    recent-months: ${BATCH_SCHEDULE_RECENT_MONTHS:3}
+  # /internal/v1/batch/** Bearer Token. 비어 있으면 내부 배치 API는 모든 요청을 401로 거절한다.
+  internal-token: ${BATCH_INTERNAL_TOKEN:}
 
 jwt:
   secret: ${JWT_SECRET}
