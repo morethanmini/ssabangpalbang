@@ -9,6 +9,7 @@ import { ApiError } from '@/api/client';
 import { AuthProvider } from '@/auth/AuthProvider';
 
 import { App } from './App';
+import './global.css';
 import { theme } from './theme';
 
 const queryClient = new QueryClient({

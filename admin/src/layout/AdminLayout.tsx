@@ -1,9 +1,11 @@
-import { LogoutOutlined, UserOutlined } from '@ant-design/icons';
-import { Button, Flex, Layout, Menu, Typography, type MenuProps } from 'antd';
+import { LogoutOutlined, RightOutlined } from '@ant-design/icons';
+import { Avatar, Button, Flex, Layout, Menu, Typography, type MenuProps } from 'antd';
 import { useMemo } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 
 import { useAuth } from '@/auth/context';
+import { BRAND } from '@/brand';
+import { BrandMark } from '@/components/BrandMark';
 import { buildVisibleMenu, findActiveMenuPath } from '@/menu';
 import { ADMIN_ROUTES, HOME_MENU_ICON, MENU_GROUPS } from '@/routes';
 
@@ -34,44 +36,83 @@ export function AdminLayout() {
   }, [session]);
 
   const activePath = findActiveMenuPath(location.pathname, ADMIN_ROUTES) ?? '/';
-  const openGroup = ADMIN_ROUTES.find((route) => route.path === activePath)?.menu;
+  const activeRoute = ADMIN_ROUTES.find((route) => route.path === activePath);
+  const openGroup = activeRoute?.menu;
+  const activeGroup = MENU_GROUPS.find((group) => group.key === openGroup);
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Sider width={232} theme="light" style={{ borderRight: '1px solid #f0f0f0' }}>
-        <Flex align="center" style={{ height: 64, paddingInline: 20 }}>
-          <Typography.Text strong style={{ fontSize: 17 }}>
-            싸방팔방 관리자
-          </Typography.Text>
-        </Flex>
+      <Sider
+        width={240}
+        style={{
+          borderRight: `1px solid ${BRAND.divider}`,
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
+          overflow: 'auto',
+        }}
+      >
+        <Link to="/" style={{ display: 'block', padding: '24px 24px 20px' }}>
+          <BrandMark />
+        </Link>
         <Menu
           mode="inline"
           items={items}
           selectedKeys={[activePath]}
           defaultOpenKeys={openGroup ? [openGroup] : MENU_GROUPS.map((group) => group.key)}
-          style={{ borderInlineEnd: 'none' }}
+          style={{ borderInlineEnd: 'none', paddingBottom: 24 }}
         />
       </Sider>
       <Layout>
         <Header
           style={{
-            background: '#fff',
-            borderBottom: '1px solid #f0f0f0',
-            paddingInline: 24,
+            position: 'sticky',
+            top: 0,
+            zIndex: 10,
+            backdropFilter: 'blur(12px)',
+            borderBottom: `1px solid ${BRAND.divider}`,
+            paddingInline: 28,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'flex-end',
+            justifyContent: 'space-between',
             gap: 12,
           }}
         >
-          <Typography.Text type="secondary">
-            <UserOutlined /> {session?.name}
-          </Typography.Text>
-          <Button icon={<LogoutOutlined />} onClick={() => void logout()}>
-            로그아웃
-          </Button>
+          {/* 현재 위치(메뉴 묶음 › 화면). 큰 제목은 각 화면의 PageHeader 가 그립니다. */}
+          <Flex align="center" gap={8} style={{ fontSize: 14 }}>
+            {activeGroup && (
+              <>
+                <span style={{ color: BRAND.muted }}>{activeGroup.label}</span>
+                <RightOutlined style={{ fontSize: 10, color: BRAND.placeholder }} />
+              </>
+            )}
+            <span style={{ color: BRAND.darkGreen, fontWeight: 700 }}>
+              {activeRoute?.title ?? '홈'}
+            </span>
+          </Flex>
+          <Flex align="center" gap={12}>
+            <Flex
+              align="center"
+              gap={8}
+              style={{
+                background: BRAND.softBackground,
+                borderRadius: 999,
+                padding: '4px 12px 4px 4px',
+              }}
+            >
+              <Avatar size={28} style={{ background: BRAND.primary, fontWeight: 700 }}>
+                {session?.name.slice(0, 1)}
+              </Avatar>
+              <Typography.Text style={{ color: BRAND.label, fontWeight: 600 }}>
+                {session?.name}
+              </Typography.Text>
+            </Flex>
+            <Button type="text" icon={<LogoutOutlined />} onClick={() => void logout()}>
+              로그아웃
+            </Button>
+          </Flex>
         </Header>
-        <Content style={{ padding: 24 }}>
+        <Content style={{ padding: 28 }}>
           <Outlet />
         </Content>
       </Layout>

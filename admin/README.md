@@ -37,7 +37,8 @@ src/
 ├─ App.tsx             라우트 표 → 공통 레이아웃 + 화면마다 권한 문지기
 ├─ routes.tsx          ★ 화면 목록표 (화면 추가는 여기 한 줄)
 ├─ menu.ts             라우트 표 → 권한별 왼쪽 메뉴
-├─ theme.ts            브랜드 색(#13B26E)
+├─ brand.ts            앱과 같은 브랜드 색 (색 하드코딩 금지, 여기서 가져다 쓰기)
+├─ theme.ts            Ant Design 테마 (민트·그린 톤)
 ├─ api/
 │  ├─ client.ts        ★ 공통 API 클라이언트 (쿠키 세션·응답 형식·401/403 처리)
 │  ├─ auth.ts          관리자 로그인·내 정보·로그아웃
@@ -47,6 +48,7 @@ src/
 │  ├─ access.ts        접근 판단(허용·로그인 필요·403) — 문지기와 메뉴가 같은 기준 사용
 │  ├─ AuthProvider.tsx 세션 복구(booting)·로그인·로그아웃·세션 만료 시 캐시 비우기
 │  └─ RequireAccess.tsx 라우트 문지기
+├─ components/         BrandMark(영문 로고)·PageHeader(화면 큰 제목)·FullPageSpinner
 ├─ layout/AdminLayout.tsx 왼쪽 메뉴 + 상단 바 + 본문
 └─ pages/              로그인·홈·403·404·준비 중 화면
 ```
@@ -101,6 +103,8 @@ export function AdCampaignListPage() {
 ```
 
 - 표·폼·버튼은 Ant Design 컴포넌트를 그대로 씁니다. 직접 CSS 를 거의 쓰지 않아도 됩니다.
+- 화면 맨 위 큰 제목은 `<PageHeader title="분양 광고" extra={<Button type="primary">등록</Button>} />` 로 통일합니다(앱 탭 제목과 같은 Noto Sans KR Black).
+- 색은 `src/brand.ts` 의 `BRAND` 에서 가져다 씁니다. 화면에 색 코드를 직접 쓰지 마세요.
 - 쿼리 키는 `['admin', <메뉴>, ...]` 로 시작합니다. 로그아웃·세션 만료 때 전부 비워집니다.
 
 ### 3. 라우트 표에 한 줄 — `src/routes.tsx`
