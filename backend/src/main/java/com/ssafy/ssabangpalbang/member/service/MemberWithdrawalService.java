@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawal;
 import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalChannel;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalStatus;
 import com.ssafy.ssabangpalbang.member.dto.request.MemberWithdrawalRequest;
 import com.ssafy.ssabangpalbang.member.dto.response.MemberWithdrawalResponse;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
@@ -74,8 +75,14 @@ public class MemberWithdrawalService {
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.MEMBER_NOT_FOUND
                 ));
+        // 웹 경로는 잠그기 전에 회원을 읽어 둬서, 잠금 뒤에도 영속성 컨텍스트의 옛 상태가 보일 수 있다.
+        // 중복 제출이 원장 unique 위반(500)으로 끝나지 않게 원장을 새로 조회해 함께 확인한다.
         if (member.getStatus() == MemberStatus.WITHDRAWN
-                || member.getDeletedAt() != null) {
+                || member.getDeletedAt() != null
+                || memberWithdrawalRepository.existsByMemberIdAndStatus(
+                        memberId,
+                        MemberWithdrawalStatus.PENDING
+                )) {
             throw new BusinessException(ErrorCode.MEMBER_ALREADY_WITHDRAWN);
         }
 

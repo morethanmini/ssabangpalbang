@@ -36,6 +36,11 @@ public interface MemberWithdrawalRepository
             """)
     boolean existsPendingByMemberEmail(@Param("email") String email);
 
+    boolean existsByMemberIdAndStatus(
+            Long memberId,
+            MemberWithdrawalStatus status
+    );
+
     boolean existsByMemberIdAndStatusAndPurgeScheduledAtAfter(
             Long memberId,
             MemberWithdrawalStatus status,
