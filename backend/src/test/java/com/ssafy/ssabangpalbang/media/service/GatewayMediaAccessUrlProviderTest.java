@@ -147,7 +147,8 @@ class GatewayMediaAccessUrlProviderTest {
                 "photo/2026/07/final.jpg",
                 "image/jpeg",
                 100L,
-                null
+                null,
+                "\"etag\""
         );
         ReflectionTestUtils.setField(file, "id", id);
         return file;

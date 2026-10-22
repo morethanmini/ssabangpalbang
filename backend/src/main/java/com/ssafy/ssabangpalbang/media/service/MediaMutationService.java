@@ -35,6 +35,7 @@ public class MediaMutationService {
     private final ObjectProvider<MediaGatewayClient> clientProvider;
     private final MediaGatewayProperties properties;
     private final Clock clock;
+    private final FileDerivativeService derivativeService;
 
     @Transactional
     public MediaPrepareResponse prepare(
@@ -182,7 +183,8 @@ public class MediaMutationService {
                         ? file.getCreatedAt().plus(
                                 properties.sttRetention()
                         )
-                        : null
+                        : null,
+                verification.etag()
         );
         return new CompletionResult(file.getId(), false);
     }
@@ -219,6 +221,9 @@ public class MediaMutationService {
 
         Instant now = clock.instant();
         file.markDeleted(now);
+        if (file.getFileUsage() == FileUsage.FIELD_PHOTO) {
+            derivativeService.retireForDeletedSource(file.getId());
+        }
         return new MediaDeleteResponse(
                 file.getId(),
                 file.getUploadStatus(),

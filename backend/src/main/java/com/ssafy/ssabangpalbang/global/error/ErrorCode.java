@@ -446,6 +446,31 @@ public enum ErrorCode implements ResponseCode {
             "MEDIA_GATEWAY_UNAVAILABLE",
             "파일 저장소에 일시적으로 연결할 수 없습니다."
     ),
+    MEDIA_DERIVATIVE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MEDIA_DERIVATIVE_NOT_FOUND",
+            "사진 사본 정보를 찾을 수 없습니다."
+    ),
+    MEDIA_DERIVATIVE_SOURCE_INVALID(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_SOURCE_INVALID",
+            "사본을 만들 수 없는 원본 파일입니다."
+    ),
+    MEDIA_DERIVATIVE_FILE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "MEDIA_DERIVATIVE_FILE_INVALID",
+            "사본으로 연결할 수 없는 파일입니다."
+    ),
+    MEDIA_DERIVATIVE_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_STATE_CONFLICT",
+            "현재 상태에서 처리할 수 없는 사진 사본입니다."
+    ),
+    MEDIA_DERIVATIVE_SOURCE_CHANGED(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_SOURCE_CHANGED",
+            "사본 생성 중 원본 파일이 변경되었습니다."
+    ),
 
     APARTMENT_NOT_FOUND(
             HttpStatus.NOT_FOUND,
