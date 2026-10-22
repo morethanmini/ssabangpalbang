@@ -38,6 +38,8 @@ class ReportProgressServiceTest {
     private ReportRepository reportRepository;
 
     private ReportProcessingTokenIssuer tokenIssuer;
+    private final com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder executionRecorder =
+            org.mockito.Mockito.mock(com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder.class);
     private ReportProgressService service;
     private Report report;
     private ReportProcessingToken token;
@@ -49,7 +51,8 @@ class ReportProgressServiceTest {
                 reportRepository,
                 tokenIssuer,
                 new ReportInternalProperties("internal", LEASE_DURATION),
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                executionRecorder
         );
         token = tokenIssuer.issue();
         report = Report.create(7L, 3L, 100L);
@@ -169,6 +172,19 @@ class ReportProgressServiceTest {
         );
 
         assertStale(request(1, ReportWorkerProgressStage.NORMALIZATION));
+    }
+
+    @Test
+    void 진행_단계는_현재_처리권_시도로_기록하고_만료된_처리권은_기록하지_않는다() {
+        service.updateProgress(
+                REPORT_ID,
+                request(1, ReportWorkerProgressStage.STT_VALIDATION)
+        );
+        assertStale(request(2, ReportWorkerProgressStage.STT_VALIDATION));
+
+        org.mockito.Mockito.verify(executionRecorder)
+                .reportProgress(REPORT_ID, 1, "STT_VALIDATION");
+        org.mockito.Mockito.verifyNoMoreInteractions(executionRecorder);
     }
 
     private ReportProgressRequest request(

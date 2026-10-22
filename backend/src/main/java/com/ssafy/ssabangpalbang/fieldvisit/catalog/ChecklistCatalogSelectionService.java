@@ -104,7 +104,8 @@ public class ChecklistCatalogSelectionService {
                     catalog,
                     scored,
                     context,
-                    ChecklistFallbackReason.CATALOG_INSUFFICIENT_CANDIDATES
+                    ChecklistFallbackReason.CATALOG_INSUFFICIENT_CANDIDATES,
+                    false
             );
         }
 
@@ -120,7 +121,8 @@ public class ChecklistCatalogSelectionService {
                             context.targetItemCount()
                     );
             if (!validation.valid()) {
-                return catalogFallback(input, catalog, scored, context, validation.reason());
+                return catalogFallback(input, catalog, scored, context,
+                        validation.reason(), true);
             }
             ChecklistAiGenerateResponse snapshot = snapshotAssembler.toGenerateResponse(
                     response.itemCodes(),
@@ -216,9 +218,10 @@ public class ChecklistCatalogSelectionService {
             ChecklistCatalog catalog,
             List<ChecklistCandidateScorer.ScoredCandidate> scored,
             ChecklistSelectionContext context,
-            ChecklistFallbackReason reason
+            ChecklistFallbackReason reason,
+            boolean aiCalled
     ) {
-        return catalogFallback(input, catalog, scored, context, reason, null);
+        return catalogFallback(input, catalog, scored, context, reason, null, aiCalled);
     }
 
     private GeneratedChecklistContent catalogFallback(
@@ -228,6 +231,18 @@ public class ChecklistCatalogSelectionService {
             ChecklistSelectionContext context,
             ChecklistFallbackReason reason,
             Exception exception
+    ) {
+        return catalogFallback(input, catalog, scored, context, reason, exception, true);
+    }
+
+    private GeneratedChecklistContent catalogFallback(
+            ChecklistPersonalizationInput input,
+            ChecklistCatalog catalog,
+            List<ChecklistCandidateScorer.ScoredCandidate> scored,
+            ChecklistSelectionContext context,
+            ChecklistFallbackReason reason,
+            Exception exception,
+            boolean aiCalled
     ) {
         if (exception == null) {
             log.warn("Using catalog fallback checklist. reason={}", reason);
@@ -245,7 +260,9 @@ public class ChecklistCatalogSelectionService {
                     || selected.size() < ChecklistSelectResponseValidator.MIN_ITEMS) {
                 return hardcodedFallback(
                         input,
-                        ChecklistFallbackReason.CATALOG_INSUFFICIENT_CANDIDATES
+                        ChecklistFallbackReason.CATALOG_INSUFFICIENT_CANDIDATES,
+                        reason,
+                        aiCalled
                 );
             }
             if (selected.size() > context.targetItemCount()) {
@@ -256,13 +273,16 @@ public class ChecklistCatalogSelectionService {
                     .toList();
             ChecklistAiGenerateResponse snapshot =
                     snapshotAssembler.toGenerateResponse(itemCodes, catalog);
-            return GeneratedChecklistContent.fallback(snapshot, reason);
+            return GeneratedChecklistContent.fallback(snapshot, reason,
+                    aiCalled, "CATALOG",
+                    List.of(new GeneratedChecklistContent.FallbackStep("CATALOG", reason)));
         } catch (RuntimeException fallbackException) {
             log.warn(
                     "Catalog fallback failed; using hardcoded fallback. cause={}",
                     fallbackException.toString()
             );
-            return hardcodedFallback(input, ChecklistFallbackReason.CATALOG_FALLBACK_FAILED);
+            return hardcodedFallback(input, ChecklistFallbackReason.CATALOG_FALLBACK_FAILED,
+                    reason, aiCalled);
         }
     }
 
@@ -270,10 +290,36 @@ public class ChecklistCatalogSelectionService {
             ChecklistPersonalizationInput input,
             ChecklistFallbackReason reason
     ) {
+        return hardcodedFallback(input, reason, null);
+    }
+
+    private GeneratedChecklistContent hardcodedFallback(
+            ChecklistPersonalizationInput input,
+            ChecklistFallbackReason reason,
+            ChecklistFallbackReason previous
+    ) {
+        return hardcodedFallback(input, reason, previous,
+                previous != null && previous.name().startsWith("AI_"));
+    }
+
+    private GeneratedChecklistContent hardcodedFallback(
+            ChecklistPersonalizationInput input,
+            ChecklistFallbackReason reason,
+            ChecklistFallbackReason previous,
+            boolean aiCalled
+    ) {
         log.warn("Using hardcoded fallback checklist. reason={}", reason);
+        List<GeneratedChecklistContent.FallbackStep> trail = new ArrayList<>();
+        if (previous != null) {
+            trail.add(new GeneratedChecklistContent.FallbackStep("CATALOG", previous));
+        }
+        trail.add(new GeneratedChecklistContent.FallbackStep("HARDCODED", reason));
         return GeneratedChecklistContent.fallback(
                 hardcodedFallbackProvider.create(input),
-                reason
+                reason,
+                aiCalled,
+                "HARDCODED",
+                trail
         );
     }
 

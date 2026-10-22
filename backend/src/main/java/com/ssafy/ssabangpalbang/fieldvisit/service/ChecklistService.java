@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionWriter;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistAnswer;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
@@ -39,6 +41,7 @@ public class ChecklistService {
     private final ChecklistAnswerRepository checklistAnswerRepository;
     private final FieldRecordCountRepository fieldRecordCountRepository;
     private final ChecklistGenerationProgressService generationProgressService;
+    private final AiExecutionRecorder executionRecorder;
 
     public GenerateResult generate(
             Long studyId,
@@ -54,9 +57,13 @@ public class ChecklistService {
                 );
 
         Long sessionId = participation.session().getId();
+        AiExecutionWriter.ChecklistStart executionStart = null;
         try {
             Optional<Checklist> existing = checklistRepository
                     .findBySessionIdAndMemberId(sessionId, memberId);
+            executionStart = executionRecorder.beginChecklist(studyId, sessionId,
+                    memberId, attemptId, requestedAttemptId != null
+                            && !requestedAttemptId.isBlank(), existing.isPresent());
             if (existing.isPresent()) {
                 GenerateResult result = new GenerateResult(
                         HttpStatus.OK,
@@ -89,7 +96,10 @@ public class ChecklistService {
                         ChecklistGenerationStage.AI_GENERATION
                 );
             }
+            long generationStarted = System.nanoTime();
             GeneratedChecklistContent content = aiOrchestrator.resolve(personalization);
+            long generationMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - generationStarted);
             generationProgressService.advance(
                     sessionId,
                     memberId,
@@ -104,6 +114,7 @@ public class ChecklistService {
             );
 
             GenerateResult result;
+            boolean concurrentResult = false;
             try {
                 ChecklistWriter.SavedChecklist saved = checklistWriter.save(
                         sessionId,
@@ -119,6 +130,7 @@ public class ChecklistService {
                         loadGenerateResponse(studyId, memberId, saved.checklist(), saved.items())
                 );
             } catch (DataIntegrityViolationException exception) {
+                concurrentResult = true;
                 Checklist concurrent = checklistRepository
                         .findBySessionIdAndMemberId(sessionId, memberId)
                         .orElseThrow(() -> exception);
@@ -139,8 +151,13 @@ public class ChecklistService {
                     attemptId,
                     ChecklistGenerationStage.COMPLETED
             );
+            executionRecorder.finishChecklist(executionStart, content,
+                    !concurrentResult && (executionStart == null || executionStart.adopted()),
+                    concurrentResult,
+                    generationMillis);
             return result;
         } catch (RuntimeException exception) {
+            executionRecorder.failChecklist(executionStart);
             generationProgressService.fail(sessionId, memberId, attemptId);
             throw exception;
         }
