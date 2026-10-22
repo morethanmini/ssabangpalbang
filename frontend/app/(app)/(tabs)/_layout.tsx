@@ -15,12 +15,16 @@ import {
   WishlistIcon,
   MyIcon,
 } from '@/components/icons/NavIcons';
+import { isCoreTrack } from '@/lib/releaseTrack';
+
+// core 빌드는 홈(날씨·임장·스터디)과 커뮤니티 탭이 없어 지도가 첫 탭입니다.
+const INITIAL_TAB = isCoreTrack ? 'map' : 'home';
 
 // Tabs의 initialRouteName prop은 런타임(React Navigation)에만 적용됩니다.
 // index.tsx가 없는 그룹의 맨 경로(/(app)/(tabs))가 라우트 매니페스트 단계에서도
 // 정상 해석되려면 Expo Router 전용 unstable_settings로 따로 선언해야 합니다.
 export const unstable_settings = {
-  initialRouteName: 'home',
+  initialRouteName: INITIAL_TAB,
 };
 
 /**
@@ -65,7 +69,7 @@ export default function TabsLayout() {
 
   return (
     <Tabs
-      initialRouteName="home"
+      initialRouteName={INITIAL_TAB}
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: false,
@@ -82,15 +86,25 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="community"
-        options={{
-          tabBarButton: renderTabButton('커뮤니티', (color) => <CommunityIcon color={color} />),
-        }}
+        // href: null 이면 탭 바에서 빠지고 탭 이동으로도 열리지 않습니다.
+        // expo-router 는 href 와 tabBarButton 을 함께 쓰면 렌더 오류를 내므로 둘 중 하나만 넘깁니다.
+        options={
+          isCoreTrack
+            ? { href: null }
+            : {
+                tabBarButton: renderTabButton('커뮤니티', (color) => (
+                  <CommunityIcon color={color} />
+                )),
+              }
+        }
       />
       <Tabs.Screen
         name="home"
-        options={{
-          tabBarButton: renderTabButton('홈', (color) => <HomeIcon color={color} />),
-        }}
+        options={
+          isCoreTrack
+            ? { href: null }
+            : { tabBarButton: renderTabButton('홈', (color) => <HomeIcon color={color} />) }
+        }
       />
       <Tabs.Screen
         name="wishlist"

@@ -19,6 +19,7 @@ import { useAuthStore } from '@/store/authStore';
 import { signup, SignupError, type SignupErrorField } from '@/features/auth/api/signup';
 import { takePostAuthRoute } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   SignupConsentFields,
   type SignupConsents,
@@ -175,7 +176,9 @@ export default function SignupScreen() {
     try {
       const data = await signup({ email, password, nickname });
       await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-      router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+      router.replace(
+        data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+      );
     } catch (err) {
       if (err instanceof SignupError && err.field) {
         setFieldErrors((prev) => ({ ...prev, [err.field as SignupErrorField]: err.message }));

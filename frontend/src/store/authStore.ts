@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { discardFieldTrack } from '@/features/field/fieldTrackRunner';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import { tokenStorage } from '@/lib/tokenStorage';
 
 /**
@@ -87,10 +88,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await tokenStorage.save(accessToken, refreshToken);
       // status 와 onboardingRequired 를 같은 set() 으로 원자적으로 바꿔, authenticated
       // 로 바뀌는 렌더에서 플래그가 이미 확정돼 있게 합니다 (레이스 방지).
+      // core 빌드는 온보딩 답변을 쓰는 기능(AI 체크리스트·임장 캐릭터)이 없어 건너뜁니다.
       set((state) => ({
         accessToken,
         status: 'authenticated',
-        onboardingRequired: !onboardingCompleted,
+        onboardingRequired: !onboardingCompleted && !isCoreTrack,
         sessionVersion: state.sessionVersion + 1,
       }));
     }),

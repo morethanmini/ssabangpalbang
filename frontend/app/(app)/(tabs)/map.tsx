@@ -76,6 +76,7 @@ import {
   MAP_TAB_MIN_ZOOM_LEVEL,
 } from '@/lib/mapBounds';
 import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 type Coordinate = [number, number];
 
@@ -520,8 +521,10 @@ export default function MapScreen() {
   // 목록 행의 선택 하이라이트 배선은 남겨 두되(다시 필요해질 수 있음) 값은 항상 null 입니다.
   const [selectedApartment] = useState<ApartmentMapItem | null>(null);
   const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  // core 빌드는 위치를 쓰지 않습니다. 확인 단계 없이 '권한 없음'으로 시작해 서울 기본
+  // 카메라에서 바로 조회하고, 권한 요청·내 위치 버튼·위치 안내 카드는 띄우지 않습니다.
   const [locationPermissionState, setLocationPermissionState] =
-    useState<LocationPermissionState>('checking');
+    useState<LocationPermissionState>(isCoreTrack ? 'denied' : 'checking');
   const [canAskLocationPermissionAgain, setCanAskLocationPermissionAgain] = useState(true);
   const [isLocationServiceEnabled, setIsLocationServiceEnabled] = useState<boolean | null>(null);
   const [isFollowingUser, setIsFollowingUser] = useState(false);
@@ -728,6 +731,8 @@ export default function MapScreen() {
   }, [handleLocationPermissionPress, hasLocationPermission, isLocationServiceEnabled]);
 
   useEffect(() => {
+    if (isCoreTrack) return;
+
     const requestInitialLocationPermission = async () => {
       const current = await Location.getForegroundPermissionsAsync();
       let result = current;
@@ -790,6 +795,8 @@ export default function MapScreen() {
   }, [pendingFollowActivation]);
 
   useEffect(() => {
+    if (isCoreTrack) return;
+
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') return;
 
@@ -1383,10 +1390,10 @@ export default function MapScreen() {
       return (
         <Text style={styles.sheetPlaceholder}>
           {isSearching
-            ? `'${searchKeyword}'와 일치하는 아파트가 없습니다. 다른 검색어를 입력해 보세요.`
+            ? `'${searchKeyword}'와 일치하는 아파트가 없습니다. 현재는 서울 지역만 지원해요. 다른 검색어를 입력해 보세요.`
             : isNearby
               ? `${nearbyPrefix} 안에 등록된 아파트가 없습니다. '지도 영역'으로 넓혀 보세요.`
-              : '현재 영역에 표시할 아파트가 없습니다. 지도를 옮기거나 확대해 보세요.'}
+              : '현재 영역에 표시할 아파트가 없습니다. 현재는 서울 지역만 지원해요. 지도를 옮기거나 확대해 보세요.'}
         </Text>
       );
     }
@@ -1692,38 +1699,39 @@ export default function MapScreen() {
         </View>
 
 
-        {(locationPermissionState === 'denied' || isLocationServiceEnabled === false) && (
-          <View style={styles.locationPermissionCard}>
-            <View style={styles.locationPermissionCopy}>
-              <Text style={styles.locationPermissionTitle}>
-                {isLocationServiceEnabled === false
-                  ? '휴대폰 위치 기능이 꺼져 있어요'
-                  : '현재 위치를 표시할 수 없어요'}
-              </Text>
-              <Text style={styles.locationPermissionDescription}>
-                {isLocationServiceEnabled === false
-                  ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
-                  : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
-              </Text>
+        {!isCoreTrack &&
+          (locationPermissionState === 'denied' || isLocationServiceEnabled === false) && (
+            <View style={styles.locationPermissionCard}>
+              <View style={styles.locationPermissionCopy}>
+                <Text style={styles.locationPermissionTitle}>
+                  {isLocationServiceEnabled === false
+                    ? '휴대폰 위치 기능이 꺼져 있어요'
+                    : '현재 위치를 표시할 수 없어요'}
+                </Text>
+                <Text style={styles.locationPermissionDescription}>
+                  {isLocationServiceEnabled === false
+                    ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
+                    : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleLocationPermissionPress}
+                style={({ pressed }) => [
+                  styles.locationPermissionButton,
+                  pressed && styles.locationPermissionButtonPressed,
+                ]}
+              >
+                <Text style={styles.locationPermissionButtonText}>
+                  {isLocationServiceEnabled === false
+                    ? '위치 켜기'
+                    : canAskLocationPermissionAgain
+                      ? '다시 요청'
+                      : '설정 열기'}
+                </Text>
+              </Pressable>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleLocationPermissionPress}
-              style={({ pressed }) => [
-                styles.locationPermissionButton,
-                pressed && styles.locationPermissionButtonPressed,
-              ]}
-            >
-              <Text style={styles.locationPermissionButtonText}>
-                {isLocationServiceEnabled === false
-                  ? '위치 켜기'
-                  : canAskLocationPermissionAgain
-                    ? '다시 요청'
-                    : '설정 열기'}
-              </Text>
-            </Pressable>
-          </View>
-        )}
+          )}
       </View>
 
       {/*
@@ -1752,16 +1760,18 @@ export default function MapScreen() {
           <Text style={styles.dimensionLabel}>{is3dEnabled ? '3D' : '2D'}</Text>
         </GlassIconButton>
 
-        <GlassIconButton
-          accessibilityLabel={isFollowingUser ? '위치 추적 끄기' : '내 위치로 이동'}
-          onPress={handleLocateMePress}
-        >
-          <Ionicons
-            color={CONTROL_ICON_COLOR}
-            name="locate-outline"
-            size={GLASS_ICON_BUTTON_ICON_SIZE}
-          />
-        </GlassIconButton>
+        {!isCoreTrack && (
+          <GlassIconButton
+            accessibilityLabel={isFollowingUser ? '위치 추적 끄기' : '내 위치로 이동'}
+            onPress={handleLocateMePress}
+          >
+            <Ionicons
+              color={CONTROL_ICON_COLOR}
+              name="locate-outline"
+              size={GLASS_ICON_BUTTON_ICON_SIZE}
+            />
+          </GlassIconButton>
+        )}
 
         <GlassIconButton
           accessibilityLabel="지도 시설 필터 열기"
@@ -1865,7 +1875,9 @@ export default function MapScreen() {
           >
             <SheetHandleIconBadge iconName="business" />
             <View style={styles.sheetHeading}>
-              <Text style={styles.sheetTitle}>{isSearching ? '검색 결과' : '내 주변 아파트'}</Text>
+              <Text style={styles.sheetTitle}>
+                {isSearching ? '검색 결과' : isCoreTrack ? '지도 속 아파트' : '내 주변 아파트'}
+              </Text>
               <Text style={styles.sheetSubtitle}>{sheetSubtitle}</Text>
             </View>
             <Ionicons
