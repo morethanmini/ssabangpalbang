@@ -318,9 +318,10 @@ class BatchIngestSchemaPostgresTest {
     void 수동_매칭_규칙은_aptSeq와_동_조합당_1건이고_아파트_FK만_검증한다() {
         insertMatchRule("11680-4220", "", 10L, null);
 
+        // V40: 살아 있는 규칙(deleted_at IS NULL)끼리만 중복을 막는 부분 UNIQUE 인덱스
         assertConstraintViolation(
                 () -> insertMatchRule("11680-4220", "", 11L, null),
-                "23505", "uk_apartment_match_rule_apt_seq_dong"
+                "23505", "uq_apartment_match_rule_active_apt_seq_dong"
         );
         insertMatchRule("11680-4220", "101", 11L, null);
         assertConstraintViolation(
@@ -360,6 +361,35 @@ class BatchIngestSchemaPostgresTest {
                 RETURNING apt_dong
                 """, String.class);
         assertThat(defaultDong).isEmpty();
+    }
+
+    @Test
+    void V40_삭제된_규칙은_같은_키로_여러_개_쌓일_수_있고_살아_있는_규칙은_키당_1건이다() {
+        assertThat(appliedVersions()).contains("40");
+        insertMatchRule("11680-4230", "", 10L, null);
+        jdbcTemplate.update("UPDATE apartment_match_rule SET deleted_at = now() WHERE apt_seq = '11680-4230'");
+        insertMatchRule("11680-4230", "", 10L, null);
+        jdbcTemplate.update("""
+                UPDATE apartment_match_rule SET deleted_at = now()
+                WHERE apt_seq = '11680-4230' AND deleted_at IS NULL
+                """);
+        insertMatchRule("11680-4230", "", 11L, null);
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM apartment_match_rule WHERE apt_seq = '11680-4230' AND deleted_at IS NOT NULL
+                """, Integer.class)).isEqualTo(2);
+        assertConstraintViolation(
+                () -> insertMatchRule("11680-4230", "", 10L, null),
+                "23505", "uq_apartment_match_rule_active_apt_seq_dong"
+        );
+        assertThat(indexDefinition("uq_apartment_match_rule_active_apt_seq_dong"))
+                .startsWith("CREATE UNIQUE INDEX")
+                .contains("(apt_seq, apt_dong)")
+                .contains("WHERE (deleted_at IS NULL)");
+        Integer oldUnique = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM pg_constraint WHERE conname = 'uk_apartment_match_rule_apt_seq_dong'
+                """, Integer.class);
+        assertThat(oldUnique).as("V38 UNIQUE 제약은 V40에서 내렸다").isZero();
     }
 
     @Test

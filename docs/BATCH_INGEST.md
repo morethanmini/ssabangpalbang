@@ -2,7 +2,7 @@
 
 S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·재적재 규칙이다.
 스키마 정본은 Flyway `V38__add_batch_ingest_schema.sql`,
-`V39__add_spring_batch_metadata.sql`이다. Job·Matcher·Writer 구현은 158~161에서
+`V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이다. Job·Matcher·Writer 구현은 158~161에서
 이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
 
 ## 1. 스키마 구성
@@ -14,6 +14,7 @@ S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·�
 | `transaction_ingest_task` | V38 | 실거래 적재 작업 원장. `(run_key, lawd_code, deal_ym)`당 1행 |
 | `ingest_gap` | V38 | 결손 원장. 저장하지 못한 원본과 사유 |
 | `apartment_match_rule` | V38 | 관리자 수동 매칭 규칙 `(apt_seq, apt_dong) → apartment_id`. `created_by`(관리자 `member.id`)는 FK 없음(아래) |
+| `apartment_match_rule.deleted_at` | V40 | 규칙 소프트 삭제. `(apt_seq, apt_dong)` UNIQUE를 살아 있는 규칙(`deleted_at IS NULL`)끼리만 막는 부분 UNIQUE 인덱스 `uq_apartment_match_rule_active_apt_seq_dong`로 바꿨다(9.7) |
 | `batch_*` 테이블 6개, 시퀀스 3개 | V39 | Spring Batch 5.2.6 JobRepository 메타데이터(원본 스크립트 그대로) |
 
 `apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
@@ -364,3 +365,117 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 - 기본정보 응답의 `resultCode`가 아예 없는 다른 형식 오류 응답은 정상 응답으로 해석된다(item이 없으면 결손).
 - Chunk 크기(1000)가 구별 단지 수보다 커서, 처리 중 외부 API가 재시도 끝에 실패하면 그 구의 결과가 모두 롤백된다.
 - 목록에서 장기간 사라진 단지의 표시 정책, 좌표 전체 재검증 주기는 정하지 않았다.
+
+## 9. 단지 매칭 (S15P31F104-159)
+
+실거래 1건을 `apartment.id`에 연결하거나, 연결하지 못한 사유를 돌려주는 순수 Java 모듈이다
+(`batch/matching`). TransactionSyncJob(160), 결손 재처리(161), 관리자 수동 매칭(207)이 같은 모듈을 쓴다.
+기존 `dataload-tx` 적재기(`ApartmentTransactionDataLoadService`)의 매칭은 바꾸지 않았다(163에서 제거).
+
+### 9.1 구성과 사용법
+
+| 요소 | 역할 |
+| --- | --- |
+| `ApartmentMatchSnapshotLoader.load()` | 스프링 빈. `apartment`(id, name, address, dong_name, legal_dong_code, district_code) 1회 + `apartment_match_rule` 1회 조회로 스냅샷을 만든다. 규칙 조회는 지운 규칙도 함께 읽는다(`deleted_at IS NOT NULL AS deleted`, V40) |
+| `ApartmentMatchSnapshot` | 불변 인덱스: 살아 있는 수동 규칙 `(aptSeq, aptDong) → id`, 지운 규칙 `(aptSeq, aptDong) → 아파트 id 집합`, 도로명 키 → 후보, `법정동\|이름키` → 후보, 법정동 → 후보. 후보는 id 오름차순 |
+| `new ApartmentMatcher(snapshot).match(TradeMatchInput)` | 상태 없는 POJO. 매칭 중 DB를 조회하지 않는다 |
+| `MatchResult.Matched(apartmentId, method, matcherVersion)` | `method` → `apartment_transaction.match_method`, `matcherVersion` → `matcher_version` |
+| `MatchResult.Unmatched(reasonCode, detail, candidateIds, matcherVersion)` | `reasonCode`(`GapReasonCode`) → `ingest_gap.reason_code`, `detail`(1,000자 이내) → `reason_detail`, `matcherVersion` → `matcher_version` |
+
+- 스냅샷은 Job 1회 실행 동안 한 번 만들어 쓴다. 빈 범위(`@JobScope`, `JobExecutionListener` 등)는 160에서 정한다.
+  스냅샷을 Spring Batch `ExecutionContext`에 넣지 않는다(DB에 직렬화된다).
+- 스냅샷을 만든 뒤 추가·변경된 아파트와 수동 규칙은 **다음 실행부터** 반영된다.
+- `TradeMatchInput`은 국토부 실거래 API 원문 필드(`sggCd, umdCd, umdNm, aptNm, aptSeq, aptDong, roadNm,
+  roadNmBonbun, roadNmBubun`)를 그대로 받는다. 정규화는 매처가 한다.
+- 같은 입력과 같은 스냅샷이면 항상 같은 결과다. 아파트 3,381건 규모 스냅샷으로 거래 200,000건을 매칭하는
+  단위 테스트가 10초 제한 안에서 돈다(합성 데이터, 인덱스 조회만 쓰는지 확인하는 용도).
+
+### 9.2 매칭 순서
+
+먼저 `sggCd`·`umdCd`를 검사한다(앞뒤 공백 제거 후 5자리 숫자). 아니면 다른 단계 없이 `INVALID_FIELD`다.
+수동 규칙이 있어도 이 검사가 먼저다.
+
+| 순서 | `match_method` | 키 | 비고 |
+| --- | --- | --- | --- |
+| 1 | `MANUAL_RULE` | `(aptSeq, aptDong)`, 없으면 `(aptSeq, '')` | 살아 있는 규칙(`deleted_at IS NULL`)만 쓴다. `aptSeq`가 비면 건너뛴다. 앞뒤 공백은 양쪽 모두 제거한다 |
+| 2 | `ROAD_ADDRESS` | `sggCd\|도로명\|본번\|부번` | 실거래는 `RoadAddressKey.fromParts(roadNm, roadNmBonbun, roadNmBubun)`, 아파트는 `district_code` + `RoadAddressKey.fromFullAddress(address)`. 도로명이 `로`·`길`로 끝나지 않는 주소(지번 주소)는 인덱스에 없다 |
+| 3 | `NAME` | `sggCd+umdCd(10자리)\|이름키` | 아파트는 `legal_dong_code`. 이름키가 비면 건너뛴다 |
+| 4 | `NAME_PARTIAL` | 같은 법정동 안에서 이름키가 서로 포함 관계 | 양쪽 이름키가 모두 2자 이상일 때만 비교한다 |
+
+각 단계의 후보 처리:
+
+- 후보 0개: 다음 단계로 간다.
+- 후보 1개: 그 단계의 방식으로 매칭한다.
+- 후보 2개 이상: 거래 이름키와 **같은** 이름키를 가진 후보만 남긴다. 1개면 그 단계의 방식으로 매칭하고,
+  0개 또는 2개 이상이면 **다음 단계로 넘어가지 않고** `AMBIGUOUS_MATCH`로 끝낸다. 첫 번째·가장 가까운 후보를
+  임의로 고르지 않는다.
+- `aptSeq` 하나만으로는 매칭하지 않는다(수동 규칙 제외). 한 aptSeq가 두 단지에 걸린 실제 사례가 있다
+  (`11500-49` 등촌우성 101동·102동, 도로명 115/103 → 도로명 단계에서 갈린다).
+- 실거래로 `apartment` 행을 만들거나 aptSeq→apartment 매핑을 자동 저장하지 않는다.
+
+**지운 수동 규칙(2026-10-21 사용자 결정 D2, V40):** 관리자가 지운 규칙은 행이 남고(`deleted_at`), "그 aptSeq(+동)
+거래를 그 아파트에 자동 매칭하지 않는다"는 표시가 된다. 잘못 연결해서 지운 규칙이 도로명·단지명 자동 매칭으로 같은
+아파트에 다시 붙지 않게 하기 위해서다.
+
+- 2~4단계(자동 매칭) 결과가 거래 키 `(aptSeq, aptDong)` 또는 `(aptSeq, '')`의 지운 규칙이 가리키던 아파트면
+  `APARTMENT_NOT_FOUND`로 끝낸다(`detail`에 `삭제된 수동 매칭 규칙`, 단계, apartmentId). 두 키의 지운 규칙이 모두
+  있으면 금지 대상은 합집합이다.
+- 다른 아파트로의 자동 매칭, `AMBIGUOUS_MATCH`는 막지 않는다. `aptSeq`가 빈 거래와 다른 aptSeq 거래도 막지 않는다.
+- 같은 키에 살아 있는 규칙이 있으면 1단계에서 그 규칙으로 매칭된다(관리자가 같은 규칙을 다시 만들면 다시 붙는다).
+- 같은 키의 지운 규칙은 여러 개 쌓일 수 있다(살아 있는 규칙끼리만 부분 UNIQUE). 금지 판정은 아파트별이다.
+
+### 9.3 단지명 정규화(이름키)
+
+입력은 아파트 `name` + `dong_name`, 실거래 `aptNm` + `umdNm`이다. 이전 실측 스크립트 `Get-NameKey`
+(`probe-matching-addr.ps1`) 규칙을 순서 그대로 옮겼다(`ApartmentNameKey`).
+
+1. 앞뒤 공백 제거
+2. `\d+\s*동\s*[~\-,][^)]*동` 제거(예: `101동~105동`)
+3. `\([^)]*\)`, `（[^）]*）` 제거
+4. 공백 전부 제거
+5. `[·,．.\-_/]` 제거
+6. 끝의 `아파트` 제거
+7. `제(\d)` → `$1`, `(\d)\s*차` → `$1`, `(\d)\s*단지` → `$1`, 끝의 `단지` 제거
+8. 동 이름에서 끝 `동`을 뗀 값으로 시작하고 그보다 길면 그 접두를 제거(예: 동 `역삼동`, `역삼개나리` → `개나리`)
+
+예: `래미안대치팰리스(1단지)`와 `래미안 대치팰리스 아파트`는 모두 `래미안대치팰리스`다.
+8단계 때문에 `역삼개나리푸르지오`(umdNm `역삼동`)와 `개나리푸르지오`(dong_name `역삼동`)는 같은 키가 되어
+`NAME`으로 매칭된다. 동 접두가 아닌 이름 차이(예: umdNm `도곡동`의 `역삼개나리푸르지오`)만 `NAME_PARTIAL`로 간다.
+
+### 9.4 실패 사유
+
+| `reason_code` | 조건 | `candidateIds` |
+| --- | --- | --- |
+| `INVALID_FIELD` | `sggCd` 또는 `umdCd`가 없거나 5자리 숫자가 아님 | 빈 목록 |
+| `AMBIGUOUS_MATCH` | 한 단계에서 후보가 2개 이상이고 이름키로 하나를 확정하지 못함 | 그 단계의 후보 id 오름차순 최대 5개 |
+| `APARTMENT_NOT_FOUND` | 모든 단계에서 후보가 없음(K-apt 미등록 단지 포함), 또는 자동 매칭 결과가 지운 수동 규칙의 아파트(9.2) | 빈 목록 |
+
+- `APARTMENT_NOT_REGISTERED`는 쓰지 않는다(2026-10-20 폐지). K-apt 미등록 단지도 관리자가 아파트를 수동 등록한 뒤
+  `apartment_match_rule`로 연결할 대상이라 따로 구분하지 않는다(4절).
+- `detail`(→ `reason_detail`)에는 검토용으로 시도한 키(`rule=`, `road=`, `name=`, `partial=`)와, `AMBIGUOUS_MATCH`면
+  단계(`stage=`)·후보 수·같은 이름 후보 수·거래 이름키를 남긴다. 1,000자에서 자른다. 서비스 키는 들어가지 않는다.
+- 사유 enum은 `batch/gap/GapReasonCode`(data_type `TRANSACTION`: `APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`,
+  `INVALID_FIELD`, `PARSE_ERROR`)이다. 아파트 결손 사유는 158의 `ApartmentGapReason`이다.
+
+### 9.5 `matcher_version`
+
+- 현재 값은 `match-v1`(`ApartmentMatcher.MATCHER_VERSION`)이다. 모든 `Matched`·`Unmatched`에 담긴다.
+- 매칭 단계·후보 처리·이름키 정규화 규칙을 바꾸면 올린다(`match-v2` …, 컬럼 20자 이내).
+  같은 거래가 어떤 규칙으로 연결됐는지 `apartment_transaction`·`ingest_gap`에서 구분하기 위해서다.
+- 지운 규칙의 자동 매칭 금지(9.2, 2026-10-21)는 `match-v1`에 포함한다. v1이 아직 배포·재적재 전이고, 지운 규칙이
+  없으면 결과가 같기 때문이다. 배포 후 규칙을 바꾸면 버전을 올린다.
+
+### 9.6 평가 테스트
+
+`ApartmentMatcherEvaluationTest`(`@Tag("matching-eval")`)는 실제 API 응답으로 만든 픽스처가 있을 때 단계별
+매칭 건수·비율과 사유별 미매칭 건수를 출력하고, 도로명 단계 비율이 이전 실측(강남구 `11680`, 2026-06,
+82.5%)과 ±1%p 안인지 확인한다. 픽스처는 공공데이터 키 사용 승인 후 수집하며, 지금은 없어 건너뛴다.
+
+- 기본 `./gradlew test`와 `postgresTest`에서는 제외된다. 실행: `./gradlew matchingEvalTest
+  [-PmatchingEvalDir=<폴더>]`(기본 `backend/src/test/resources/matching-eval`).
+- 폴더 구성(JSON 배열, 필드명은 record 컴포넌트 이름):
+  - `apartments.json`: `{id, name, address, dongName, legalDongCode, districtCode}` — 해당 구 `apartment` 행
+  - `trades.json`: `{sggCd, umdCd, umdNm, aptNm, aptSeq, aptDong, roadNm, roadNmBonbun, roadNmBubun}` — 실거래 API 항목
+  - `match-rules.json`(선택): `{aptSeq, aptDong, apartmentId, deleted}`(`deleted`는 생략하면 `false`, 살아 있는 규칙)
+- 픽스처에 서비스 키·요청 URL을 넣지 않는다. 82.5%는 이전 스크립트(같은 키의 첫 단지 선택) 기준이라 이 모듈 값과
+  조금 다를 수 있다. 눈에 띄게 낮으면 규칙 이식 오류를 먼저 의심한다.
