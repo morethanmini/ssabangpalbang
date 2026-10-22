@@ -182,7 +182,7 @@ public class AccountDeletionPageController {
             case MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER ->
                     "운영 중인 스터디의 스터디장이에요. 스터디를 정리한 뒤 다시 요청해 주세요.";
             case MEMBER_ALREADY_WITHDRAWN ->
-                    "이미 탈퇴 처리가 끝난 계정이에요.";
+                    "이미 탈퇴를 요청했거나 처리가 끝난 계정이에요.";
             default -> exception.getErrorCode().getMessage();
         };
     }
