@@ -80,6 +80,14 @@ batch:
       retry-limit: ${BATCH_INGEST_APARTMENT_RETRY_LIMIT:3}
       # 재시도 전 대기(ms). 시도마다 2배(1s → 2s). 429·일시 장애가 곧바로 재발하지 않게 한다.
       retry-backoff-ms: ${BATCH_INGEST_APARTMENT_RETRY_BACKOFF_MS:1000}
+    transaction:
+      # 서울은 구·월당 수백~2천 건이라 Partition 1개가 Chunk 1~2개다.
+      chunk-size: ${BATCH_INGEST_TRANSACTION_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·429·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_TRANSACTION_RETRY_LIMIT:3}
+      retry-backoff-ms: ${BATCH_INGEST_TRANSACTION_RETRY_BACKOFF_MS:1000}
+      # fromYm~toYm 최대 개월 수(포함). 20년.
+      max-months: ${BATCH_INGEST_TRANSACTION_MAX_MONTHS:240}
 
 jwt:
   secret: ${JWT_SECRET}

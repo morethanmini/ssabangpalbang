@@ -101,6 +101,103 @@ public class IngestTaskLedgerRepository {
         return rows.stream().findFirst();
     }
 
+    public void createTransactionTaskIfAbsent(String runKey, String lawdCode, String dealYm) {
+        jdbcTemplate.update("""
+                INSERT INTO transaction_ingest_task (run_key, lawd_code, deal_ym, status)
+                VALUES (?, ?, ?, 'PENDING')
+                ON CONFLICT (run_key, lawd_code, deal_ym) DO NOTHING
+                """, runKey, lawdCode, dealYm);
+    }
+
+    /**
+     * 실거래 원장을 RUNNING으로 바꾸고 id를 돌려준다. 카운터·page_count는 0으로 되돌린다(마지막 실행 기준).
+     * PENDING이 아닌 행(이전 실행이 있던 행)이면 retry_count를 올린다.
+     */
+    public long startTransactionTask(String runKey, String lawdCode, String dealYm, Long jobExecutionId) {
+        createTransactionTaskIfAbsent(runKey, lawdCode, dealYm);
+        Long id = jdbcTemplate.queryForObject("""
+                UPDATE transaction_ingest_task
+                SET status = 'RUNNING',
+                    job_execution_id = ?,
+                    fetched_count = 0,
+                    matched_count = 0,
+                    inserted_count = 0,
+                    updated_count = 0,
+                    gap_count = 0,
+                    page_count = 0,
+                    retry_count = retry_count + CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END,
+                    started_at = now(),
+                    finished_at = NULL,
+                    last_error_code = NULL,
+                    last_error_message = NULL,
+                    updated_at = now()
+                WHERE run_key = ? AND lawd_code = ? AND deal_ym = ?
+                RETURNING id
+                """, Long.class, jobExecutionId, runKey, lawdCode, dealYm);
+        if (id == null) {
+            throw new IllegalStateException("실거래 작업 원장을 시작하지 못했습니다.");
+        }
+        return id;
+    }
+
+    /** Chunk 커밋과 같은 트랜잭션에서 호출한다. */
+    public void addTransactionCounts(long taskId, int fetched, int matched, int inserted, int updated, int gap) {
+        jdbcTemplate.update("""
+                UPDATE transaction_ingest_task
+                SET fetched_count = fetched_count + ?,
+                    matched_count = matched_count + ?,
+                    inserted_count = inserted_count + ?,
+                    updated_count = updated_count + ?,
+                    gap_count = gap_count + ?,
+                    updated_at = now()
+                WHERE id = ?
+                """, fetched, matched, inserted, updated, gap, taskId);
+    }
+
+    /**
+     * @param pageCount 호출한 API 페이지 수. null이면(조회 전 실패 등) 기존 값을 유지한다
+     */
+    public Optional<TransactionTaskCounts> finishTransactionTask(
+            String runKey,
+            String lawdCode,
+            String dealYm,
+            boolean success,
+            Integer pageCount,
+            String errorCode,
+            String errorMessage
+    ) {
+        List<TransactionTaskCounts> rows = jdbcTemplate.query("""
+                        UPDATE transaction_ingest_task
+                        SET status = ?,
+                            page_count = COALESCE(CAST(? AS INTEGER), page_count),
+                            finished_at = now(),
+                            last_error_code = ?,
+                            last_error_message = ?,
+                            updated_at = now()
+                        WHERE run_key = ? AND lawd_code = ? AND deal_ym = ?
+                        RETURNING id, fetched_count, matched_count, inserted_count, updated_count,
+                                  gap_count, page_count
+                        """,
+                (resultSet, rowNumber) -> new TransactionTaskCounts(
+                        resultSet.getLong("id"),
+                        resultSet.getInt("fetched_count"),
+                        resultSet.getInt("matched_count"),
+                        resultSet.getInt("inserted_count"),
+                        resultSet.getInt("updated_count"),
+                        resultSet.getInt("gap_count"),
+                        resultSet.getInt("page_count")
+                ),
+                success ? "DONE" : "FAILED",
+                pageCount,
+                success ? null : errorCode,
+                success ? null : truncate(errorMessage),
+                runKey,
+                lawdCode,
+                dealYm
+        );
+        return rows.stream().findFirst();
+    }
+
     static String truncate(String message) {
         if (message == null || message.length() <= ERROR_MESSAGE_MAX_LENGTH) {
             return message;
@@ -109,5 +206,16 @@ public class IngestTaskLedgerRepository {
     }
 
     public record ApartmentTaskCounts(long id, int fetched, int inserted, int updated, int gap) {
+    }
+
+    public record TransactionTaskCounts(
+            long id,
+            int fetched,
+            int matched,
+            int inserted,
+            int updated,
+            int gap,
+            int pageCount
+    ) {
     }
 }

@@ -22,6 +22,7 @@ public class BatchIngestProperties {
 
     private List<String> lawdCodes = new ArrayList<>(SEOUL_LAWD_CODES);
     private final Apartment apartment = new Apartment();
+    private final Transaction transaction = new Transaction();
 
     public List<String> getLawdCodes() {
         return lawdCodes;
@@ -33,6 +34,10 @@ public class BatchIngestProperties {
 
     public Apartment getApartment() {
         return apartment;
+    }
+
+    public Transaction getTransaction() {
+        return transaction;
     }
 
     public static class Apartment {
@@ -65,6 +70,50 @@ public class BatchIngestProperties {
 
         public void setRetryBackoffMs(long retryBackoffMs) {
             this.retryBackoffMs = retryBackoffMs;
+        }
+    }
+
+    /** TransactionSyncJob(S15P31F104-160) 설정({@code batch.ingest.transaction.*}). */
+    public static class Transaction {
+
+        private int chunkSize = 1000;
+        /** 외부 API 호출 최대 시도 횟수(첫 호출 포함). 일시 장애(타임아웃·5xx·429·네트워크)에만 적용한다. */
+        private int retryLimit = 3;
+        /** 재시도 전 대기(ms). 시도마다 2배로 늘린다(기본 1s → 2s). 0이면 대기하지 않는다. */
+        private long retryBackoffMs = 1000;
+        /** 한 번에 실행할 수 있는 최대 계약월 수({@code fromYm~toYm} 포함 개수). */
+        private int maxMonths = 240;
+
+        public int getChunkSize() {
+            return chunkSize;
+        }
+
+        public void setChunkSize(int chunkSize) {
+            this.chunkSize = chunkSize;
+        }
+
+        public int getRetryLimit() {
+            return retryLimit;
+        }
+
+        public void setRetryLimit(int retryLimit) {
+            this.retryLimit = retryLimit;
+        }
+
+        public long getRetryBackoffMs() {
+            return retryBackoffMs;
+        }
+
+        public void setRetryBackoffMs(long retryBackoffMs) {
+            this.retryBackoffMs = retryBackoffMs;
+        }
+
+        public int getMaxMonths() {
+            return maxMonths;
+        }
+
+        public void setMaxMonths(int maxMonths) {
+            this.maxMonths = maxMonths;
         }
     }
 }
