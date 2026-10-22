@@ -222,6 +222,8 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 
 4. **정리**: 한 트랜잭션으로 실행한다. `RESTART IDENTITY`는 쓰지 않는다(외부 로그·캐시에 남은 옛 `id`와
    새 `id`가 겹치지 않게 한다).
+   실행 전에 같은 `psql` 세션에서 `SELECT current_database(), inet_server_port();`로 대상 DB를 확인한다. `psql`에는
+   `-h`·`-p`·`-d`를 항상 명시한다(기본 접속 대상에 실행하지 않는다).
 
    ```sql
    BEGIN;
@@ -245,7 +247,9 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
    매칭률·결손 건수는 실제 실행 결과로만 보고한다.
 7. **후속**: 재적재가 끝나면 `match_method` NOT NULL 전환을 별도 마이그레이션으로 진행한다.
 
-로컬에서 절차를 확인할 때는 원본 로컬 DB가 아니라 복제본이나 덤프에 적용한다.
+로컬에서 절차를 확인할 때는 원본 로컬 DB가 아니라 복제본이나 덤프에 적용한다. 복제본 만들기·대상 확인·원본 정지·정리 절차는
+[`docs/review/BATCH_INGEST_VERIFICATION.md`](review/BATCH_INGEST_VERIFICATION.md) 5.2를 따른다(로컬 DB에 다른 브랜치의
+V38~V40이 있으면 정렬 방법은 사용자 승인 후 정한다).
 
 ## 8. ApartmentSyncJob (S15P31F104-158)
 
@@ -669,6 +673,12 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 - 한 Partition 응답을 모두 메모리에 올린다. 10,000건을 넘으면 경고 로그만 남긴다.
 - 매칭 스냅샷 생성이 실패하면(예: 앞뒤 공백만 다른 수동 규칙이 서로 다른 단지를 가리킴, 9절·159 검토 m8) 거래가 있는
   Partition이 모두 `UNKNOWN`으로 실패한다.
+- **저장된 거래 + 같은 키 `PARSE_ERROR`(2026-10-22 사용자 결정 U1)**: 이전에 저장된 거래가 다음 수집에서 같은 키로
+  `PARSE_ERROR`(예: 가격 해석 실패)만 오면(같은 Partition에 정상 쌍둥이 없음, 10.5 흡수 대상 아님) 저장 행은 유지하고(지우지
+  않는다) 같은 키의 PENDING 결손도 유지한다. 결손은 응답이 깨졌다는 신호로 남긴다. Writer·`TradeNormalizer` 동작은 바꾸지
+  않았고, D2 떼어내기(10.5)는 매칭 실패에만 적용한다. 다음 수집에서 정상 값이 오면 UPSERT(변경없음 포함)와 같은 Chunk에서
+  그 키의 결손이 `RESOLVED`(`BATCH`)로 닫힌다(10.5 기존 동작). 정합성 점검 I5는 이 경우(`PENDING`·`PARSE_ERROR`·같은 키
+  저장 행)만 위반에서 뺀다(14.2).
 
 ## 11. 실거래 결손 재처리 (S15P31F104-161)
 
@@ -1074,3 +1084,48 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   `transactionStatus`는 null이다.
 - Job 중지 API는 없다. 관리자 화면 실행·재시작 버튼은 207, 사용자 화면 표시는 BE-005다.
 - 실행 결과 알림(실패 시 메신저 등)은 없다. 로그(`[batch-pipeline]`, `[batch-schedule]`)와 `/status`로 확인한다.
+
+## 14. 정합성 점검 (S15P31F104-164)
+
+서비스 데이터·작업 원장·결손 원장·Spring Batch 메타가 서로 맞는지 보는 SQL이다. 통합 테스트와 운영·리허설이 같은 파일을
+쓴다. 검증 결과·리허설 절차·측정 항목·발견 사항은 [`docs/review/BATCH_INGEST_VERIFICATION.md`](review/BATCH_INGEST_VERIFICATION.md)에 있다.
+
+### 14.1 파일과 실행
+
+- 파일: `backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql`(Flyway 경로 밖, 마이그레이션으로 실행되지 않음).
+- **SELECT만 한다.** 쿼리 1개 = 불변식 1개이며 위반 행을 돌려준다. 모든 쿼리가 0행이면 정상이다.
+- 적재 Job이 실행 중이 아닐 때 돌린다(`/internal/v1/batch/status`의 `latestRun.finishedAt`이 채워진 뒤).
+
+  ```bash
+  psql -h <host> -p <port> -U <user> -d <db> -v ON_ERROR_STOP=1 \
+    -f backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql
+  ```
+
+- 결과 열: `invariant`(I1~I8), `subject`(위반 대상 테이블·id·runKey 등), `detail`(비교한 값). I7·I8은 행이 많을 수 있어
+  요약 1행(건수·id 범위)으로 돌려준다.
+
+### 14.2 불변식
+
+| 번호 | 내용 | 위반이면 |
+| --- | --- | --- |
+| I1 | 실거래 원장 `DONE`: `fetched = matched + gap`, `matched ≥ inserted + updated`(5절) | Writer 카운터 누적 결함. 원장 id로 해당 Partition을 확인한다 |
+| I2 | 아파트 원장 `DONE`: `fetched ≥ inserted + updated + gap`(8.6) | 위와 같다 |
+| I3 | 원장 `DONE` ↔ 같은 runKey·Partition의 마지막 Worker Step 실행 `COMPLETED`, `FAILED` ↔ `FAILED` | 원장과 메타가 어긋남. Job 실행 중이면 잠깐 나올 수 있어 끝난 뒤 다시 본다. 원장 `job_execution_id`가 메타에 없으면(메타 정리) 비교하지 않는다 |
+| I4 | `RUNNING` 원장은 그 `job_execution_id`가 실행 중(`STARTING`·`STARTED`·`STOPPING`)일 때만 있다 | 고립 원장. 그 실행이 `FAILED`면 같은 runKey `restart`로 그 Partition이 다시 돌며 원장이 바뀐다. 원장 종료 기록 실패는 리스너가 Step을 `FAILED`로 바꾸고 원장을 `FAILED`로 다시 기록하므로(12.3, 164-D 수정) 보통 이 위반으로 남지 않는다. 재기록까지 실패한 경우만 남고 `restart`로 고친다. 강제 종료 직후에는 메타도 실행 중이라 여기서 안 나오고 기동 시 정리(12.4)가 맡는다 |
+| I5 | `PENDING` 실거래 결손의 `gap_key`가 `apartment_transaction.dedup_key`에 없다 | 저장됐는데 결손이 열려 있음. 164-A(PARSE_ERROR 쌍둥이, 10.5 흡수)·164-B(저장 거래의 매칭 실패, 10.5 떼어내기)는 고쳤다. **예외**: `reason_code = PARSE_ERROR`인 PENDING은 같은 키 저장 행이 있어도 위반이 아니다(2026-10-22 사용자 결정 U1, 10.7. 저장 행 유지 + 응답 깨짐 신호, 다음 수집에서 정상 값이 오면 닫힌다). 수집 Job 실행 중 관리자 규칙 삭제(9.7)는 다음 수집에서 풀린다 |
+| I6 | 같은 `(data_type, gap_key)`의 `PENDING`은 최대 1행(`uq_ingest_gap_pending`) | 인덱스가 빠졌는지 확인한다 |
+| I7 | `apartment_transaction`의 모든 행은 `match_method`·`apt_seq` NOT NULL | 7절 정리·재적재 전이면 정상(기존 행). 재적재 후 0행이면 `match_method` NOT NULL 전환 근거 |
+| I8 | `apartment_transaction.apartment_id`는 모두 존재하는 `apartment.id` | FK가 보장. 나오면 FK가 빠졌는지 확인한다 |
+
+불변식 9(재적재 전후 `apartment.id` 집합이 줄지 않음)는 실행 전 스냅샷이 필요해 파일에 없다. 리허설·재적재 전에 대상 DB에
+`CREATE TABLE verify_apartment_id_before AS SELECT id FROM apartment;`를 만들고(운영은 별도 승인 후), 끝난 뒤
+`SELECT id FROM verify_apartment_id_before EXCEPT SELECT id FROM apartment;`가 0행인지 본다.
+
+### 14.3 파일 형식 규칙
+
+`IngestConsistencyChecker`(테스트)가 이 파일을 그대로 읽어 실행한다. 쿼리를 고칠 때 아래를 지킨다.
+
+- 각 쿼리 바로 앞 주석 줄에 `-- [I1]` 같은 표시를 둔다. 쿼리는 줄 끝 세미콜론으로 끝낸다.
+- 결과 열은 `invariant`, `subject`, `detail` 세 개다.
+- 문자열 안에 세미콜론·주석 기호(`--`)를 쓰지 않고, 줄 중간 주석을 두지 않는다.
+- 불변식을 더하면 `IngestConsistencyChecker.INVARIANTS`와 `IngestConsistencyCheckerPostgresTest`(위반 주입 테스트)를 같이 고친다.

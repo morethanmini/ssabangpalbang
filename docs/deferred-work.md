@@ -65,3 +65,7 @@
 - source_spec: `docs/review/spec-apartment-matcher.md`
   summary: 207에서 수동 등록하는 아파트에 legal_dong_code를 필수로 받거나, 재처리가 umdCd 없는 떼어낸 결손을 수동 규칙으로 처리할 수 있게 한다.
   evidence: 규칙 삭제로 떼어낸 결손 payload의 umdCd는 아파트 legal_dong_code에서 오는데 NULL 허용이다. 매처가 umdCd 형식 검사를 수동 규칙보다 먼저 해서, 같은 키 규칙을 다시 만들어도 재처리가 INVALID_FIELD로 남고 그 월을 다시 수집해야 풀린다.
+
+- source_spec: `docs/review/spec-batch-ingest-verification.md`
+  summary: 실측 리허설 전에 로컬 DB 복제본의 flyway_schema_history에서 다른 브랜치가 쓴 V38~V40을 확인하고 정렬 방법을 사용자와 정한다(Ask First).
+  evidence: 로컬 DB에 같은 번호의 다른 마이그레이션이 있으면 Flyway validate가 실패하거나 같은 이름 테이블 생성이 실패한다. 164 AC4(실측 리허설)는 157~163 머지와 이 정렬 후 진행한다.
