@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.apartment.dataload;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptTradeClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
+import com.ssafy.ssabangpalbang.apartment.dataload.dto.TradeFetchResult;
 import com.ssafy.ssabangpalbang.apartment.dataload.support.RoadAddressKey;
 import com.ssafy.ssabangpalbang.apartment.dataload.support.TransactionFieldMapper;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
@@ -22,6 +23,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * 옛 실거래 적재기(dataload-tx). 옛 dedup_key(가격 포함)로 저장하므로 V38 이후에는 실행하지 않는다.
+ * 실거래 적재는 TransactionSyncJob(S15P31F104-160)을 쓴다. 이 클래스는 163에서 제거할 때까지 컴파일만 유지한다.
+ */
 @Service
 @Profile("dataload-tx")
 public class ApartmentTransactionDataLoadService {
@@ -88,7 +93,9 @@ public class ApartmentTransactionDataLoadService {
 
     private void loadCombination(String sigunguCode, String dealYearMonth, Map<String, Long> apartmentIndex) {
         int callsBefore = client.getCallCount();
-        List<AptTradeItem> items = client.find(sigunguCode, dealYearMonth);
+        // 클라이언트가 장애를 예외로 던지므로(160) 실패한 조합은 load()의 catch에서 안전한 메시지로 남는다.
+        TradeFetchResult fetched = client.fetch(sigunguCode, dealYearMonth);
+        List<AptTradeItem> items = fetched.items();
         int inserted = 0;
         int duplicated = 0;
         int matchFailed = 0;
@@ -144,7 +151,7 @@ public class ApartmentTransactionDataLoadService {
             }
         }
 
-        log.info("[dataload-tx] {} {} · 거래 {}건", sigunguCode, dealYearMonth, client.getLastTotalCount());
+        log.info("[dataload-tx] {} {} · 거래 {}건", sigunguCode, dealYearMonth, fetched.totalCount());
         log.info("[dataload-tx]   INSERT {} · 중복 {} · 매칭실패 {}", inserted, duplicated, matchFailed);
         log.info("[dataload-tx]   해제 거래 {}건", canceled);
         log.info("[dataload-tx]   매칭 실패 단지(상위 20): {}", String.join(", ", failedNames));

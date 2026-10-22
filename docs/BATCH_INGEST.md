@@ -47,8 +47,9 @@ S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·�
 | 실행 식별자 | `*_ingest_task.run_key` | `yyyyMMdd_NNN`(하루 999회까지) | 배치가 생성 |
 | 시각 | 모든 `*_at` | `TIMESTAMPTZ`. 날짜 경계는 Asia/Seoul 기준 | — |
 
-`cdealDay`의 원문 형식(예: `yy.MM.dd`)은 160에서 XML 픽스처로 확정해 파서에 반영한다.
-해제일을 파싱하지 못해도 `is_canceled`는 `cdealType` 기준으로 정한다.
+`cdealDay`의 원문 형식은 `yy.MM.dd`(예: `26.09.20` → `2026-09-20`)로 가정해 파서에 반영했다(160).
+실제 응답으로는 아직 확인하지 못했다(10.7). 해제일을 파싱하지 못해도 `is_canceled`는 `cdealType` 기준으로
+정하고 `canceled_date`만 NULL로 둔다(결손 아님).
 
 ## 3. 키 규칙
 
@@ -83,7 +84,7 @@ aptSeq|계약일(yyyy-MM-dd)|전용면적(소수 2자리)|층|aptDong
 
 알려진 한계:
 
-- 같은 날 같은 단지·동·층·전용면적의 거래가 2건이면 1행으로 합쳐진다(가격을 키에서 뺀 대가).
+- 같은 날 같은 단지·동·층·전용면적의 거래가 2건이면 1행으로 합쳐진다(가격을 키에서 뺀 대가). 남는 1건의 규칙은 10.5.
 - API 응답에서 거래가 사라진 경우(삭제)는 반영하지 않는다. 해제는 `cdealType`으로만 반영한다.
 
 ### 3.2 단지 매칭 키(참고)
@@ -199,7 +200,8 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 > `dedup_key`와 겹치지 않으므로, 언제 실행하든 같은 거래가 중복 INSERT된다.
 >
 > **`TransactionSyncJob`은 아래 4단계 정리 SQL을 실행하기 전에는 실행하지 않는다.** 옛 키 행과 새 키 행이
-> 함께 쌓여 같은 거래가 중복된다.
+> 함께 쌓여 같은 거래가 중복된다. Job에는 이를 막는 차단 장치가 없다(2026-10-20 사용자 결정). 운영·로컬 모두
+> 사람이 순서를 지킨다(10절).
 
 1. **배포**: V38·V39가 적용된 버전을 배포한다. 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
    `dataload-tx` 프로필은 163에서 제거될 때까지 실행하지 않는다.
@@ -479,3 +481,139 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
   - `match-rules.json`(선택): `{aptSeq, aptDong, apartmentId, deleted}`(`deleted`는 생략하면 `false`, 살아 있는 규칙)
 - 픽스처에 서비스 키·요청 URL을 넣지 않는다. 82.5%는 이전 스크립트(같은 키의 첫 단지 선택) 기준이라 이 모듈 값과
   조금 다를 수 있다. 눈에 띄게 낮으면 규칙 이식 오류를 먼저 의심한다.
+
+## 10. TransactionSyncJob (S15P31F104-160)
+
+국토부 아파트 매매 실거래를 `apartment_transaction`에 반복 적재하는 Job이다. 기존 `dataload-tx` 프로필
+`ApartmentTransactionDataLoadService`는 옛 키로 저장하므로 V38 이후 실행하지 않는다(7절, 163에서 제거).
+이 Job도 **7절 정리 SQL을 실행한 뒤에만** 실행한다. 차단 장치는 두지 않았다.
+
+### 10.1 구성
+
+| 요소 | 내용 |
+| --- | --- |
+| Job | `transactionSyncJob`. identifying 파라미터 `runKey`(`yyyyMMdd_NNN`), `fromYm`, `toYm`(`yyyyMM`). 실행 경로·runKey 생성·ApartmentSyncJob 뒤 순서 실행은 163 |
+| 파라미터 검증 | 형식, `fromYm ≤ toYm`, `toYm ≤ 현재 월(Asia/Seoul)`, `fromYm ≥ 200601`, 기간(양 끝 포함) ≤ `batch.ingest.transaction.max-months`. 어기면 `JobParametersInvalidException`으로 시작을 거부한다(원장 행도 만들지 않는다) |
+| Manager Step | `transactionSyncManagerStep`. `batch.ingest.lawd-codes × [fromYm..toYm]`마다 Partition 1개를 만들고 `transaction_ingest_task` 행을 `PENDING`으로 미리 만든다(`ON CONFLICT DO NOTHING`). 이름은 `{lawdCode}_{dealYm}` |
+| Worker Step | `transactionSyncWorkerStep:{lawdCode}_{dealYm}`. Partition은 `SyncTaskExecutor`로 **순차 실행**한다. 실행 순서는 보장하지 않는다 |
+| Reader | `open`에서 실거래 API를 모든 페이지(`numOfRows=1000`) 조회해 메모리에 올린다. 조회는 재시도 템플릿으로 감싼다. 호출 페이지 수를 StepExecutionContext(`pageCount`)에 남긴다. 같은 dedup_key 거래(쌍둥이)는 Partition 전체를 보고 정한 1건으로 바꿔 내보낸다(10.5, 항목 수는 그대로). 상태를 저장하지 않아 실패한 Partition은 처음부터 다시 처리한다 |
+| Processor | `TradeNormalizer`(정규화·dedup_key·필드 오류 분류) → `TradeMatchInput` → `ApartmentMatcher`(9절). 결과는 저장 대상(`Upsert`) 또는 결손(`Gap`)이며 항목을 거르지 않는다. `@JobScope` 빈이라 매칭 스냅샷을 JobExecution마다 한 번 만든다 |
+| Writer | Chunk 1개 = 트랜잭션 1개. Chunk 내 중복 키 합치기 → `apartment_transaction` 다중 VALUES UPSERT → 결손 해결 → 결손 기록 → 원장 카운터 누적 |
+| 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터·`page_count` 0, `job_execution_id`, `started_at`), 종료 시 `page_count`와 `DONE`/`FAILED` |
+
+수동 확인(163 전): **로컬 DB 복제본**에서 7절 정리 SQL을 먼저 실행하고, `batch.ingest.lawd-codes=11680`으로 둔 뒤
+`JobLauncher`로 `transactionSyncJob`을 `runKey`·`fromYm=toYm=` 한 달로 실행한다. 운영 DB에서는 실행하지 않는다.
+
+### 10.2 설정
+
+| 키 | 기본값 | 설명 |
+| --- | --- | --- |
+| `batch.ingest.lawd-codes` | 서울 25개 구 | 8.2와 같다 |
+| `batch.ingest.transaction.chunk-size` | `1000` | 서울은 구·월당 수백~2천 건이라 Partition 1개가 Chunk 1~2개다. Writer는 한 문장에 최대 1,000행씩 나눠 UPSERT한다(바인드 파라미터 한도) |
+| `batch.ingest.transaction.retry-limit` | `3` | 외부 API 호출 **최대 시도 횟수(첫 호출 포함)**. 일시 장애에만 적용한다(8.5 표와 같은 분류) |
+| `batch.ingest.transaction.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배. `0`이면 대기하지 않는다 |
+| `batch.ingest.transaction.max-months` | `240` | 한 번에 실행할 수 있는 계약월 수(양 끝 포함) |
+| `dataload.request-delay-ms` 등 | 8.2 | 공용 HTTP 빈·호출 간격 |
+
+호출량: 서울 25개 구 × 월 수 × 페이지 수. 2021-07~2026-09 전체 재적재는 약 1,575 Partition이며 페이지 2개 이상인
+달을 포함해도 공공데이터 일 한도(10,000회) 안이다(스펙 추정, 실측 아님).
+
+### 10.3 실거래 API 응답 해석(`AptTradeClient.fetch`)
+
+| 응답 | 처리 |
+| --- | --- |
+| `resultCode` `00`·`000`, `totalCount=0` | 빈 결과, `page_count=1`, Partition `DONE`·카운터 0 |
+| `resultCode=03`(NODATA) | 위와 같다 |
+| 페이지를 끝까지 읽음(빈 페이지 또는 누적 ≥ `totalCount`) 후 읽은 건수 ≠ `totalCount` | `ExternalApiException`(응답 해석 실패, 재시도 안 함). Partition `FAILED`, 결손 없음 |
+| 게이트웨이 봉투(`returnAuthMsg`/`returnReasonCode`, 예: 한도 22·키 30) | `ExternalApiException`(`resultCode=사유코드`). 01·02·04·05만 재시도 |
+| 그 밖의 `resultCode` | 위와 같다 |
+| `resultCode` 없음, `totalCount` 없음·음수, XML 파싱 실패, 빈 본문 | `ExternalApiException`(응답 해석 실패, 재시도 안 함) |
+| 타임아웃·연결 실패, HTTP 5xx·429 | `ExternalApiException`(재시도) |
+
+- 외부 API 장애를 빈 결과로 바꾸지 않는다. 예외는 원본 예외를 cause로 붙이지 않고 서비스 키·URL을 메시지에 넣지 않는다(8.7).
+- 재시도는 `fetch` 1회(그 지역·월의 전체 페이지) 단위다. 2페이지에서 일시 장애가 나 재시도하면 1페이지부터 다시 부른다.
+- 파싱 필드: 8절 이전 필드 + `aptDong`, `cdealDay`, `umdNm`. 값은 앞뒤 공백을 제거하고 빈 값은 null이다.
+
+### 10.4 정규화와 결손 분류(`TradeNormalizer`)
+
+먼저 키를 만들 수 있는지 보고, 다음으로 숫자 값을, 마지막으로 매처를 본다.
+
+| 순서 | 조건 | 결과 | `gap_key` |
+| --- | --- | --- | --- |
+| 1 | `aptSeq` 비었거나 20자 초과, `aptDong` 30자 초과, 계약일 없음·날짜 아님 | `INVALID_FIELD` | `RAW:` 키 |
+| 2 | `dedup_key` 200자 초과 | `INVALID_FIELD` | `RAW:` 키 |
+| 3 | 가격 없음·숫자 아님·음수, 면적·층 값이 있는데 숫자 아님(면적은 음수·정수부 6자리 초과 포함) | `PARSE_ERROR` | dedup_key(해석하지 못한 값은 원문 그대로 키에 들어간다) |
+| 4 | 매처 `Unmatched`(`APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, `sggCd`·`umdCd` 오류 `INVALID_FIELD`) | 매처 사유, `reason_detail`=매처 detail | dedup_key |
+
+- 면적·층이 비어 있으면 결손이 아니다. 키에는 빈 문자열, 컬럼에는 NULL이 들어간다(3.1). 가격은 NULL로 저장하지 않는다.
+- 저장 값: 가격 만 원 정수, 면적 `NUMERIC(8,2)` HALF_UP, 층 정수, `is_canceled = cdealType 있음`,
+  `canceled_date = 해제일 때만 cdealDay(yy.MM.dd) 파싱`(실패 시 NULL), `apt_seq`·`apt_dong`은 trim(동 없으면 빈 문자열).
+- 결손 payload(`ingest_gap.payload`, 키 정렬 JSON): `{sggCd, umdCd, umdNm, aptNm, aptSeq, aptDong, dealYear, dealMonth,
+  dealDay, dealAmount, excluUseAr, floor, cdealType, cdealDay, roadNm, roadNmBonbun, roadNmBubun}` 중 값이 있는 필드.
+  API 원문 필드명·원문 값(trim)이라 161 재처리가 이 payload만으로 다시 정규화·매칭할 수 있다. 서비스 키는 없다.
+- 필드 오류 결손(1~3)은 매처를 거치지 않아 `matcher_version`이 NULL이다. 매처 결손(4)은 매처 버전이 들어간다.
+
+### 10.5 UPSERT
+
+```sql
+INSERT INTO apartment_transaction AS t (apartment_id, deal_date, exclusive_area, price, floor, is_canceled,
+    canceled_date, dedup_key, apt_seq, apt_dong, match_method, matcher_version, collected_at, updated_at)
+VALUES (...), (...)
+ON CONFLICT (dedup_key) DO UPDATE SET apartment_id, price, is_canceled, canceled_date, apt_seq, apt_dong,
+    match_method, matcher_version = EXCLUDED.*, updated_at = now()
+WHERE (t.그 컬럼들) IS DISTINCT FROM (EXCLUDED.그 컬럼들)
+RETURNING t.dedup_key, (t.xmax = 0) AS inserted
+```
+
+- `collected_at`은 처음 저장할 때만 정한다. `deal_date`·`exclusive_area`·`floor`는 키의 일부라 갱신 대상이 아니다.
+- 재수집 때 매칭 결과(수동 규칙 추가 등)가 바뀌면 `apartment_id`·`match_method`·`matcher_version`도 갱신한다(207 검수 반영).
+- 같은 Chunk 안의 같은 dedup_key는 **마지막 1건만** UPSERT한다(한 문장에 같은 키가 두 번 있으면
+  `ON CONFLICT ... cannot affect row a second time`).
+- "마지막"은 API 응답 순서가 아니라 아래 안정 정렬의 마지막이다. 응답 순서는 보장되지 않아 응답 순서를 쓰면 재수집마다
+  남는 값이 바뀌고 `updated`가 생긴다. Reader(`TradeDuplicateResolver`)가 Partition(구·월) 전체에서 같은 dedup_key로
+  정규화되는 거래를 모아 정렬 순서상 마지막 1건을 고르고, 쌍둥이 자리마다 그 1건을 넣어 내보낸다(항목 수 유지).
+  1. 해제 거래가 앞, 해제되지 않은 거래가 뒤
+  2. 가격 오름차순
+  3. 해제일 오름차순(없으면 앞)
+  4. 원문 필드 전체 문자열 사전순(여기까지 같으면 원문이 모두 같다)
+
+  즉 남는 1건은 **해제되지 않은 거래 중 가격이 가장 큰 거래**다(모두 해제면 가격이 가장 큰 해제 거래). 쌍둥이가 Chunk 경계에
+  걸려도 두 Chunk가 같은 값을 쓰므로 두 번째 Chunk는 변경없음이고, 응답 순서가 바뀐 재수집도 변경없음이다.
+  숫자 해석에 실패한 거래(`PARSE_ERROR`, `gap_key` = dedup_key) 중 같은 Partition에 dedup_key가 같은 정상 거래가 있는
+  것도 쌍둥이로 보고 남는 1건으로 바꾼다(2026-10-21, 164-A). 바뀐 항목은 정상 거래로 처리돼 `matched`로 세고
+  `fetched = matched + gap`은 그대로다. 결손으로 두면 같은 키가 저장 거래와 PENDING 결손에 동시에 남아(불변식 5)
+  Chunk 순서에 따라 RESOLVED·PENDING이 갈리고 재수집마다 거짓 RESOLVED 이력이 쌓였다. 같은 키의 정상 거래가 없는
+  `PARSE_ERROR`와 키를 만들 수 없는 거래(`INVALID_FIELD`, RAW 키)는 바꾸지 않는다. 매칭 필드가 서로 다른 쌍둥이는
+  남는 1건의 매칭 결과를 함께 따른다.
+- 저장(INSERT·UPDATE·변경없음 모두)한 dedup_key의 PENDING 결손은 같은 트랜잭션에서 `RESOLVED`(`BATCH`)로 닫는다.
+- **저장돼 있던 거래가 이번 수집에서 단지 매칭에 실패하면 단지에서 떼어낸다**(2026-10-21 사용자 결정 D2, 164-B).
+  결손 사유가 매칭 실패(`APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, 매처의 `INVALID_FIELD`: gap_key가 RAW 키가 아닌 것)면
+  같은 Chunk 트랜잭션에서 그 `dedup_key` 행을 삭제한 뒤 같은 키로 PENDING 결손을 기록한다. `apartment_id`가 NOT
+  NULL이라 미매칭 거래를 행으로 둘 수 없고, 옛 연결을 남기면 같은 키가 저장 거래와 PENDING 결손에 동시에 남는다.
+  수동 규칙이 SQL로 지워졌거나, 지운 규칙의 아파트로만 자동 매칭되거나(9.2), K-apt 주소가 바뀌어 도로명 키가 달라진
+  경우다. 원장에는 결손(`gap`)으로만 센다(삭제 카운터는 없다). 정규화 결손(`PARSE_ERROR`, RAW 키 `INVALID_FIELD`)은
+  매칭 실패가 아니라 행을 지우지 않는다(10.7, 사용자 결정 U1). 관리자가 규칙을 지우는 경로는 9.7이다.
+- Writer 순서: UPSERT → 저장 키 결손 해결 → 매칭 실패 거래 행 삭제 → 결손 기록 → 원장 카운터. 모두 같은 Chunk
+  트랜잭션이라 중간에 실패하면 전부 롤백된다.
+- 매칭 실패 거래로 `apartment` 행을 만들지 않는다. 거래마다 단지를 DB에서 조회하지 않는다(스냅샷만 쓴다).
+
+### 10.6 원장 카운터와 오류 코드
+
+- 카운터는 **마지막 실행 기준**이다(시작 시 0). Chunk 커밋과 같은 트랜잭션에서 더한다.
+  - `fetched_count` = Reader가 내보낸 거래 수 = `matched_count + gap_count`
+  - `matched_count`: 저장 대상이 된 거래 수. 1건으로 합쳐진 쌍둥이 거래도 모두 센다
+  - `inserted_count`/`updated_count`: `RETURNING` 기준. 합쳐진 쌍둥이 건·변경없음은 세지 않는다(Chunk 경계에 걸린 쌍둥이의 두 번째 쓰기는 변경없음)
+  - `page_count`: 종료 시 Reader가 남긴 호출 페이지 수(조회 실패로 값이 없으면 0 유지)
+- `last_error_code`: `EXTERNAL_API_FAILED`(실거래 API 예외), `DB_ERROR`, `UNKNOWN`. 분류·안전한 메시지 규칙은 8.5·8.7과 같다.
+- 한 Partition이 실패해도 다른 Partition은 계속 실행되고 Job은 `FAILED`로 끝난다. 같은 runKey 재시작·고립 RUNNING은 162.
+
+### 10.7 확인하지 못한 가정과 알려진 한계
+
+- **미확인 가정**(실제 API 응답으로 확인하기 전, 공공데이터 키 승인 후 확인): `cdealDay` 형식 `yy.MM.dd`,
+  실거래 API의 NODATA `resultCode=03`(K-apt API·공공데이터 공통 코드 기준), `aptDong`이 동 번호 문자열(앞뒤 공백 제거만 한다).
+  다르면 `TradeNormalizer`·`AptTradeClient`를 고치고 이 절을 갱신한다.
+- 같은 단지·동·층·날짜에 면적을 소수 2자리로 반올림하면 같아지는 거래(예: 84.9612㎡·84.9588㎡)는 1건으로 합쳐진다(수용한 한계).
+  남는 1건은 10.5 정렬 규칙으로 정해지며 나머지 쌍둥이의 가격·해제 정보는 저장되지 않는다.
+- 한 Partition 응답을 모두 메모리에 올린다. 10,000건을 넘으면 경고 로그만 남긴다.
+- 매칭 스냅샷 생성이 실패하면(예: 앞뒤 공백만 다른 수동 규칙이 서로 다른 단지를 가리킴, 9절·159 검토 m8) 거래가 있는
+  Partition이 모두 `UNKNOWN`으로 실패한다.
