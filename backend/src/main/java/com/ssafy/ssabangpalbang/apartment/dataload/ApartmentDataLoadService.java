@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.apartment.dataload;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptBasisInfoClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptListClient;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.KakaoGeocodingClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptBasisInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptDetailInfo;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 @Service
 @Profile("dataload")
@@ -73,7 +75,7 @@ public class ApartmentDataLoadService {
         int basicCallsBefore = basisInfoClient.getBasicCallCount();
         int detailCallsBefore = basisInfoClient.getDetailCallCount();
         int geocodingCallsBefore = geocodingClient.getCallCount();
-        List<AptListItem> apartments = listClient.findBySigunguCode(code);
+        List<AptListItem> apartments = orEmpty(() -> listClient.findBySigunguCode(code), List.of());
         if (apartments.isEmpty()) {
             log.warn("[dataload] {} 단지목록이 비어 있어 건너뜁니다.", code);
             return;
@@ -89,13 +91,15 @@ public class ApartmentDataLoadService {
         log.info("[dataload] {} 처리 시작 · 대상 {}개", code, apartments.size());
         for (AptListItem item : apartments) {
             try {
-                Optional<AptBasisInfo> basic = basisInfoClient.getBasic(item.kaptCode());
+                Optional<AptBasisInfo> basic =
+                        orEmpty(() -> basisInfoClient.getBasic(item.kaptCode()), Optional.empty());
                 if (basic.isEmpty()) {
                     basicFailures++;
                     continue;
                 }
-                AptDetailInfo detail = basisInfoClient.getDetail(item.kaptCode())
-                        .orElse(new AptDetailInfo(null, null));
+                AptDetailInfo detail = orEmpty(
+                        () -> basisInfoClient.getDetail(item.kaptCode()), Optional.<AptDetailInfo>empty()
+                ).orElse(new AptDetailInfo(null, null));
                 Optional<Coordinate> coordinate = findCoordinate(basic.get());
                 if (coordinate.isEmpty()) {
                     coordinateFailures.add(item.kaptName());
@@ -139,14 +143,25 @@ public class ApartmentDataLoadService {
     }
 
     private Optional<Coordinate> findCoordinate(AptBasisInfo basic) {
-        Optional<Coordinate> coordinate = geocodingClient.find(basic.doroJuso());
+        Optional<Coordinate> coordinate =
+                orEmpty(() -> geocodingClient.find(basic.doroJuso()), Optional.empty());
         if (coordinate.isPresent()) {
             return coordinate;
         }
         if (basic.kaptAddr() == null || basic.kaptAddr().equals(basic.doroJuso())) {
             return Optional.empty();
         }
-        return geocodingClient.find(basic.kaptAddr());
+        return orEmpty(() -> geocodingClient.find(basic.kaptAddr()), Optional.empty());
+    }
+
+    // 클라이언트가 장애를 예외로 던지게 바뀌었지만, 163에서 제거될 이 적재기는 예전처럼 빈 결과로 보고 계속한다.
+    private <T> T orEmpty(Supplier<T> call, T empty) {
+        try {
+            return call.get();
+        } catch (ExternalApiException exception) {
+            log.warn("[dataload] {}", exception.getMessage());
+            return empty;
+        }
     }
 
     private ApartmentMaster toMaster(

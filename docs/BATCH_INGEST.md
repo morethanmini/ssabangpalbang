@@ -1,0 +1,366 @@
+# 아파트·실거래 배치 적재 규칙
+
+S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·재적재 규칙이다.
+스키마 정본은 Flyway `V38__add_batch_ingest_schema.sql`,
+`V39__add_spring_batch_metadata.sql`이다. Job·Matcher·Writer 구현은 158~161에서
+이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
+
+## 1. 스키마 구성
+
+| 대상 | 마이그레이션 | 역할 |
+| --- | --- | --- |
+| `apartment_transaction` 추가 컬럼 | V38 | `apt_seq`, `apt_dong`, `canceled_date`, `match_method`, `matcher_version`, `updated_at` |
+| `apartment_ingest_task` | V38 | 아파트(K-apt) 적재 작업 원장. `(run_key, lawd_code)`당 1행 |
+| `transaction_ingest_task` | V38 | 실거래 적재 작업 원장. `(run_key, lawd_code, deal_ym)`당 1행 |
+| `ingest_gap` | V38 | 결손 원장. 저장하지 못한 원본과 사유 |
+| `apartment_match_rule` | V38 | 관리자 수동 매칭 규칙 `(apt_seq, apt_dong) → apartment_id`. `created_by`(관리자 `member.id`)는 FK 없음(아래) |
+| `batch_*` 테이블 6개, 시퀀스 3개 | V39 | Spring Batch 5.2.6 JobRepository 메타데이터(원본 스크립트 그대로) |
+
+`apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
+함께 지워지지 않도록 하기 위해서이며, `ingest_gap.resolved_by`와 같은 방식이다. 데모 리셋은 V38의 원장·결손·규칙
+테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다).
+단, 데모 리셋은 member id를 1부터 다시 매기므로 보존된 `created_by`·`resolved_by='ADMIN:{id}'`가 리셋 후 다른
+회원을 가리킬 수 있다. 데모 환경에서만 생기는 일이며, 리셋 후 이 값은 감사 근거로 쓰지 않는다.
+
+설정:
+
+- `spring.batch.job.enabled=false`: 애플리케이션 기동 시 Job을 실행하지 않는다.
+  Job은 스케줄러·관리 API 등에서 명시적으로 실행한다.
+- `spring.batch.jdbc.initialize-schema=never`(기본·로컬·운영): `batch_*` 스키마는 Flyway만 관리한다.
+  `test` 프로필(H2, Flyway 꺼짐)만 `embedded`로 Batch가 H2 스키마를 만든다.
+- `@EnableBatchProcessing`은 쓰지 않는다(Spring Boot 자동 구성이 꺼진다).
+- spring-batch 버전을 올려 메타 스키마가 바뀌면 V39를 고치지 않고 새 버전 마이그레이션을 추가한다.
+
+## 2. 단위와 형식
+
+| 항목 | 컬럼 | 단위·형식 | 원본(국토부 실거래 API) |
+| --- | --- | --- | --- |
+| 거래금액 | `price BIGINT` | 만 원. 쉼표·공백 제거 후 정수 | `dealAmount`(예: `"125,000"` → `125000`) |
+| 전용면적 | `exclusive_area NUMERIC(8,2)` | ㎡, 소수 2자리 반올림(HALF_UP) | `excluUseAr` |
+| 계약일 | `deal_date DATE` | `yyyy-MM-dd` | `dealYear`·`dealMonth`·`dealDay` |
+| 층 | `floor INT` | 정수(지하는 음수) | `floor` |
+| 해제 여부 | `is_canceled BOOLEAN` | `cdealType`이 비어 있지 않으면 `true` | `cdealType` |
+| 해제일 | `canceled_date DATE` | `yyyy-MM-dd`. 해제가 아니면 NULL | `cdealDay` |
+| 계약년월 | `transaction_ingest_task.deal_ym` | `yyyyMM` | 요청 파라미터 `DEAL_YMD` |
+| 지역 | `*_ingest_task.lawd_code` | 시군구 코드 5자리 | 요청 파라미터 `LAWD_CD` |
+| 실행 식별자 | `*_ingest_task.run_key` | `yyyyMMdd_NNN`(하루 999회까지) | 배치가 생성 |
+| 시각 | 모든 `*_at` | `TIMESTAMPTZ`. 날짜 경계는 Asia/Seoul 기준 | — |
+
+`cdealDay`의 원문 형식(예: `yy.MM.dd`)은 160에서 XML 픽스처로 확정해 파서에 반영한다.
+해제일을 파싱하지 못해도 `is_canceled`는 `cdealType` 기준으로 정한다.
+
+## 3. 키 규칙
+
+### 3.1 실거래 `dedup_key`
+
+```text
+aptSeq|계약일(yyyy-MM-dd)|전용면적(소수 2자리)|층|aptDong
+```
+
+- 각 값은 앞뒤 공백을 제거한다. 값이 없는 필드는 빈 문자열로 둔다(구분자 `|`는 유지).
+- 전용면적은 2절의 정규화(소수 2자리) 결과 문자열을 쓴다(`84.9` → `84.90`).
+- 거래금액·해제 여부·등기일(`rgstDate`)은 키에 넣지 않는다.
+- 예: `11680-4220|2026-09-15|84.97|12|101`, 동이 없으면 `11680-4220|2026-09-15|84.97|12|`.
+- `apartment_transaction.dedup_key`는 `VARCHAR(200) UNIQUE`다. 200자를 넘으면 저장하지 않고
+  `INVALID_FIELD` 결손으로 기록한다.
+- `aptSeq`가 비었거나(trim 후) 컬럼 길이를 넘으면(`apt_seq` 20자, `apt_dong` 30자) 저장하지 않고
+  `INVALID_FIELD` 결손으로 기록하며, `gap_key`는 `RAW:` 키를 쓴다(3.3). 빈 `aptSeq`로 키를 만들면 서로 다른
+  단지의 거래가 같은 키로 덮어써지고, `apartment_match_rule.apt_seq`도 NOT NULL이라 수동 규칙으로 연결할 수 없다.
+- 계약일이 없거나 날짜로 바꿀 수 없으면 키를 만들 수 없으므로 결손으로 기록한다(3.3).
+
+같은 키가 다시 오면(정정·해제) 새 행을 만들지 않고 같은 행을 갱신한다.
+
+| 변경 | 처리 |
+| --- | --- |
+| 가격 정정 | `price` 갱신 |
+| 해제(`cdealType` 값 생김) | `is_canceled=true`, `canceled_date` 갱신 |
+| 매칭 결과 변경 | `apartment_id`, `match_method`, `matcher_version` 갱신 |
+| 값이 모두 같음 | 갱신하지 않음(`updated_count`에 세지 않음) |
+
+값이 바뀐 행은 `updated_at`을 갱신한다. 구현은 `INSERT ... ON CONFLICT (dedup_key) DO UPDATE ... WHERE`
+(값이 다를 때만)로 한다.
+
+알려진 한계:
+
+- 같은 날 같은 단지·동·층·전용면적의 거래가 2건이면 1행으로 합쳐진다(가격을 키에서 뺀 대가).
+- API 응답에서 거래가 사라진 경우(삭제)는 반영하지 않는다. 해제는 `cdealType`으로만 반영한다.
+
+### 3.2 단지 매칭 키(참고)
+
+```text
+lawd_code|도로명|건물본번|건물부번
+```
+
+- 건물번호는 숫자로 바꿔 선행 0을 없애고, 부번이 없으면 `0`이다(`역삼로|314|0`).
+- 후보가 여러 개면 단지명으로 비교한다. 단지명 기반 2·3순위 규칙은 9절(S15P31F104-159)이다.
+- 매칭 순서: `apartment_match_rule`(`apt_seq`+`apt_dong` 일치 → `apt_seq`+`''`(단지 전체)) →
+  도로명 주소 키 → 법정동+단지명 → 같은 법정동 단지명 부분일치(9절). 사용한 방식은 `match_method`
+  (`MANUAL_RULE`, `ROAD_ADDRESS`, `NAME`, `NAME_PARTIAL`)에 남긴다.
+- 자동 aptSeq→apartment 매핑 테이블은 두지 않는다. 미매칭은 억지로 매칭하지 않고 결손으로 남긴다.
+
+### 3.3 결손 `gap_key`
+
+| `data_type` | 키를 계산할 수 있을 때 | 계산할 수 없을 때 |
+| --- | --- | --- |
+| `TRANSACTION` | 3.1의 `dedup_key` | `RAW:` + sha256(정규화 payload JSON) |
+| `APARTMENT` | 단지코드(`kaptCode` = `apartment.complex_code`) | `RAW:` + sha256(정규화 payload JSON) |
+
+실거래에서 "계산할 수 없을 때"는 계약일이 없거나 날짜로 바꿀 수 없을 때, `aptSeq`가 비었을 때,
+`aptSeq`(20자)·`aptDong`(30자)·`dedup_key`(200자)가 길이를 넘을 때다. 이때 `reason_code`는 `INVALID_FIELD`다.
+아파트에서 "계산할 수 없을 때"는 단지목록 항목에 `kaptCode`가 없을 때이며, `reason_code`는 `INVALID_FIELD`다(8.5).
+`RAW:` 키는 68자라 `gap_key VARCHAR(200)`을 넘지 않는다.
+
+`RAW:` 키의 정규화 JSON:
+
+1. API 항목 1건을 `필드명 → 문자열 값` 객체로 만든다. 값은 앞뒤 공백을 제거하고, null·빈 값 필드는 뺀다.
+2. 필드명을 사전순으로 정렬하고 공백 없이 직렬화한다(`{"aptNm":"…","dealDay":"…"}`).
+3. UTF-8 바이트의 SHA-256을 소문자 16진수 64자로 쓴다. 결과 키는 `RAW:` 포함 68자다.
+
+서비스 키 등 요청 파라미터의 비밀값은 payload와 키 계산에 넣지 않는다.
+
+## 4. 결손 원장 `ingest_gap`
+
+`reason_code`는 CHECK 없이 Java enum으로 관리한다. 미매칭 사유는 두 가지뿐이다. K-apt 미등록 단지를
+따로 구분하지 않고 `APARTMENT_NOT_FOUND`로 기록한다.
+
+| `data_type` | `reason_code` | 의미 |
+| --- | --- | --- |
+| `TRANSACTION` | `APARTMENT_NOT_FOUND` | 단지를 찾지 못함(K-apt 미등록 단지 포함, 미매칭은 모두 이 값) |
+| `TRANSACTION` | `AMBIGUOUS_MATCH` | 후보가 여러 개이고 단지명으로도 하나를 확정하지 못함 |
+| `TRANSACTION` | `INVALID_FIELD` | 필수 필드 누락·형식 오류, `aptSeq` 빈 값, `aptSeq` 20자·`aptDong` 30자 초과, `dedup_key` 200자 초과(3.1) |
+| `TRANSACTION` | `PARSE_ERROR` | 응답 항목을 해석하지 못함 |
+| `APARTMENT` | `BASIC_INFO_NOT_FOUND` | 기본정보 API에 단지가 없음 |
+| `APARTMENT` | `GEOCODING_FAILED` | 좌표를 얻지 못함 |
+
+K-apt에 없는 단지의 거래(`APARTMENT_NOT_FOUND`)는 207 관리자 화면에서 아파트를 수동 등록(`complex_code` 예:
+`MANUAL-{aptSeq}`)한 뒤 `apartment_match_rule`로 연결해 해결한다.
+
+상태 전이:
+
+| 상태 | `resolved_at` | `resolved_by` | 전이 |
+| --- | --- | --- | --- |
+| `PENDING` | NULL | NULL | 최초 기록·재관측 |
+| `RESOLVED` | NOT NULL | `BATCH` 또는 `ADMIN:{member_id}` | 재처리 성공(`BATCH`), 관리자 수동 매칭(`ADMIN:n`) |
+| `IGNORED` | NOT NULL | `BATCH` 또는 `ADMIN:{member_id}` | 관리자가 처리 대상에서 제외 |
+
+- 같은 `(data_type, gap_key)`의 `PENDING`은 1건만 있다(부분 UNIQUE `uq_ingest_gap_pending`).
+  다시 관측되면 `INSERT ... ON CONFLICT (data_type, gap_key) WHERE status = 'PENDING' DO UPDATE`로
+  `last_seen_at`, `payload`, `reason_code`, `reason_detail`, `task_type`, `task_id`, `matcher_version`을 갱신한다.
+- 해결(`RESOLVED`/`IGNORED`)된 뒤 같은 결손이 다시 나오면 새 `PENDING` 행을 만든다. 이력은 덮지 않는다.
+- `task_type`/`task_id`는 마지막으로 기록한 작업을 가리킨다. `GAP_REPROCESS`는 결손 재처리 작업이다.
+  다형 참조라 FK가 없다.
+- `retry_count`, `last_retried_at`은 결손 재처리를 시도할 때 올린다.
+
+## 5. 작업 원장과 카운터
+
+원장 상태: `PENDING → RUNNING → DONE | FAILED`. 실패한 행을 다시 실행하면 같은 행을 `RUNNING`으로
+돌리고 `retry_count`를 올린다. 실패 정보는 `last_error_code`, `last_error_message`(1000자 이내,
+서비스 키·URL 원문 제외)에 남긴다.
+
+실거래(`transaction_ingest_task`) 카운터 관계:
+
+```text
+fetched_count = matched_count + gap_count
+matched_count >= inserted_count + updated_count   (차이 = 값이 같아 갱신하지 않은 건수)
+```
+
+- `fetched_count`: API에서 받은 원본 거래 수(모든 페이지 합).
+- `matched_count`: 필드 검증과 단지 매칭을 통과해 저장 대상이 된 거래 수.
+- `inserted_count`: 새 `dedup_key`로 저장한 수. `updated_count`: 같은 키 행의 값을 바꾼 수.
+- `gap_count`: `ingest_gap`에 기록(신규 또는 `last_seen_at` 갱신)한 수.
+- `page_count`: 호출한 API 페이지 수.
+
+아파트(`apartment_ingest_task`) 카운터 관계(8.6):
+
+```text
+fetched_count = inserted_count + updated_count + 변경없음 + gap_count
+fetched_count >= inserted_count + updated_count + gap_count   (차이 = 값이 같아 갱신하지 않은 단지 수)
+```
+
+## 6. 업무 원장과 Spring Batch 메타의 역할
+
+| 구분 | 업무 원장(`*_ingest_task`, `ingest_gap`) | Batch 메타(`batch_*`) |
+| --- | --- | --- |
+| 목적 | 업무 단위(지역·월) 처리 이력, 마지막 성공 수집 시각(BE-005), 결손 검수 | Job/Step 재시작, 실행 파라미터, 실행 컨텍스트 |
+| 단위 | `run_key` × `lawd_code`(× `deal_ym`) | JobInstance / JobExecution / StepExecution |
+| 보존 | 계속 보존 | 보존 기간 후 정리 가능 |
+| 연결 | `job_execution_id BIGINT`(FK 없음) | — |
+
+조회 화면·API는 업무 원장만 읽는다. Batch 메타는 운영 진단용이다.
+
+## 7. 기존 실거래 정리와 전체 재적재
+
+V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 있지 않아 새 `dedup_key`를 다시 계산할 수
+없으므로, 배포 후 아래 순서로 정리하고 전체를 다시 적재한다.
+
+> **V38 배포 이후 기존 `dataload-tx` 프로필은 163에서 제거될 때까지 실행하지 않는다(정리·재적재가
+> 끝난 뒤에도 금지).** 기존 적재기는 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새
+> `dedup_key`와 겹치지 않으므로, 언제 실행하든 같은 거래가 중복 INSERT된다.
+>
+> **`TransactionSyncJob`은 아래 4단계 정리 SQL을 실행하기 전에는 실행하지 않는다.** 옛 키 행과 새 키 행이
+> 함께 쌓여 같은 거래가 중복된다.
+
+1. **배포**: V38·V39가 적용된 버전을 배포한다. 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
+   `dataload-tx` 프로필은 163에서 제거될 때까지 실행하지 않는다.
+2. **백업**: `apartment_transaction`을 덤프한다(예: `pg_dump -t apartment_transaction`).
+3. **사전 확인**: 실거래 `id`를 참조하는 데이터가 없어야 한다.
+
+   ```sql
+   SELECT count(*) FROM apartment_transaction;
+   -- 아래 결과의 source_type은 APARTMENT, REPORT만 있어야 한다.
+   -- 실거래 id를 source_id로 쓰는 유형이 있으면 중단하고 재적재 절차를 다시 정한다.
+   SELECT source_type, count(*) FROM apartment_rag_document GROUP BY source_type;
+   -- apartment_transaction을 참조하는 FK가 없어야 한다(0행).
+   SELECT conname, conrelid::regclass
+   FROM pg_constraint
+   WHERE contype = 'f' AND confrelid = 'apartment_transaction'::regclass;
+   ```
+
+4. **정리**: 한 트랜잭션으로 실행한다. `RESTART IDENTITY`는 쓰지 않는다(외부 로그·캐시에 남은 옛 `id`와
+   새 `id`가 겹치지 않게 한다).
+
+   ```sql
+   BEGIN;
+   DELETE FROM ingest_gap WHERE data_type = 'TRANSACTION';
+   TRUNCATE apartment_transaction;
+   COMMIT;
+   ```
+
+   정리부터 재적재 완료까지 실거래 조회 API는 빈 목록을 반환하므로 점검 시간에 진행한다.
+5. **재적재**: `ApartmentSyncJob`으로 단지를 최신화한 뒤 `TransactionSyncJob`을 전체 기간으로 실행한다.
+6. **사후 확인**:
+
+   ```sql
+   SELECT count(*) FROM apartment_transaction;
+   SELECT count(*) FROM apartment_transaction WHERE match_method IS NULL;  -- 0이어야 한다
+   SELECT reason_code, count(*) FROM ingest_gap
+   WHERE data_type = 'TRANSACTION' AND status = 'PENDING'
+   GROUP BY reason_code;
+   ```
+
+   매칭률·결손 건수는 실제 실행 결과로만 보고한다.
+7. **후속**: 재적재가 끝나면 `match_method` NOT NULL 전환을 별도 마이그레이션으로 진행한다.
+
+로컬에서 절차를 확인할 때는 원본 로컬 DB가 아니라 복제본이나 덤프에 적용한다.
+
+## 8. ApartmentSyncJob (S15P31F104-158)
+
+K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기존 `dataload` 프로필
+`ApartmentDataLoadService`는 163에서 제거될 때까지 남아 있다(동작 변경 없음).
+
+### 8.1 구성
+
+| 요소 | 내용 |
+| --- | --- |
+| Job | `apartmentSyncJob`. identifying 파라미터 `runKey`(`yyyyMMdd_NNN`, 형식이 다르면 실행 전에 거부). runKey 생성·실행 경로는 163 |
+| Manager Step | `apartmentSyncManagerStep`. `batch.ingest.lawd-codes`마다 Partition 1개를 만들고 원장 행을 `PENDING`으로 미리 만든다(`ON CONFLICT DO NOTHING`) |
+| Worker Step | `apartmentSyncWorkerStep:lawd-{lawd_code}`. Partition은 `SyncTaskExecutor`로 **순차 실행**한다(공공데이터 호출 한도·간격 준수). 실행 순서는 보장하지 않는다 |
+| Reader | 단지목록 API를 `open`에서 한 번 조회한다. 같은 `kaptCode`는 첫 항목만 남긴다(경고 로그 1회). `kaptCode`가 없는 항목도 내보내 Processor가 결손으로 남긴다. 상태를 저장하지 않아 실패한 Partition은 처음부터 다시 처리한다 |
+| Processor | 기본정보 → 상세정보 → (필요 시) 좌표. 결과는 저장 대상(`Upsert`) 또는 결손(`Gap`)이며 항목을 거르지 않는다 |
+| Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
+| 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터 0, `job_execution_id`, `started_at`), 종료 시 `DONE`/`FAILED` |
+
+수동 확인(163 전): 키가 있는 로컬 DB에서 `batch.ingest.lawd-codes=11680`으로 두고 `JobLauncher`로
+`apartmentSyncJob`을 `runKey` 하나와 함께 실행한다. 운영 DB에서는 실행하지 않는다.
+
+### 8.2 설정
+
+| 키 | 기본값 | 설명 |
+| --- | --- | --- |
+| `batch.ingest.lawd-codes` | 서울 25개 구 | 5자리 숫자가 아니면 Partition을 만들기 전에 실패한다 |
+| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 수 분간 점유한다. API 서버 안에서 실행하게 되면(163) 낮춘다 |
+| `batch.ingest.apartment.retry-limit` | `3` | 외부 API 호출 1건당 **최대 시도 횟수(첫 호출 포함)**. 일시 장애에만 적용한다(8.5) |
+| `batch.ingest.apartment.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배로 늘린다(1s → 2s). `0`이면 대기하지 않는다 |
+| `dataload.connect-timeout` | `5s` | 공공데이터·카카오 공용 HTTP 빈(`publicDataRestTemplate`) |
+| `dataload.read-timeout` | `15s` | 위와 같음 |
+| `dataload.request-delay-ms` | `120` | 호출마다 두는 간격. 재시도 대기와 별개로 항상 둔다 |
+
+서비스 키는 `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY` 환경변수로만 주입한다(`public-data.service-key`,
+`kakao.rest-api-key`).
+
+### 8.3 좌표 재조회 조건
+
+카카오 주소 검색은 아래 경우에만 호출한다. 그 외에는 기존 좌표를 그대로 넘긴다(8.4).
+
+| 경우 | 좌표 조회 | 찾지 못하면 |
+| --- | --- | --- |
+| 신규 단지(`complex_code`가 DB에 없음) | 도로명(`doroJuso`) → 지번(`kaptAddr`, 도로명과 다를 때만) | 저장하지 않고 `GEOCODING_FAILED` 결손 |
+| 기존 단지의 정규화 주소가 바뀜 | 위와 같음 | 기존 좌표 유지, 다른 필드는 갱신(결손 아님) |
+| 기존 단지, 주소 동일 | 호출하지 않음 | — |
+
+- 저장 주소는 `doroJuso`, 없으면 `kaptAddr`이다. 비교 대상은 기존 `apartment.address`다.
+- 정규화(`ApartmentAddressNormalizer`): 괄호 참고항목(`(역삼동, 래미안)`)을 지우고 연속 공백을 하나로 줄인 뒤
+  앞뒤 공백을 없앤다. 새 주소가 없으면 기존 주소를 유지하므로 "바뀌지 않음"으로 본다.
+
+### 8.4 UPSERT와 null 유지 규칙
+
+- 키는 `complex_code`다. `apartment.id`를 바꾸지 않고, 목록에서 사라진 단지를 삭제하지 않는다.
+- 컬럼: `complex_code, name, address, district_code, district_name, dong_name, legal_dong_code,
+  longitude, latitude, household_count, completion_year_month, parking_space_count, updated_at`.
+- `name`을 제외한 모든 컬럼은 새 값이 null이면 기존 값을 유지한다(`COALESCE(EXCLUDED.x, apartment.x)`).
+  좌표도 null로 덮어쓰지 않는다.
+- 단, PostgreSQL은 `ON CONFLICT` 판정 전에 제안 행의 NOT NULL을 검사한다. 그래서 NOT NULL 컬럼인 좌표와
+  `name`은 Processor가 항상 채운다. 다시 찾지 않았거나 찾지 못한 기존 단지는 기존 좌표를, `kaptName`이 빈
+  기존 단지는 기존 이름을 넘긴다. `kaptName`이 빈 신규 단지는 저장하지 않고 결손으로 남긴다(8.5).
+- 값 정규화는 기존 `ApartmentFieldMapper`를 따른다. 세대수 `kaptdaCnt=0`은 값 없음(null)이라 기존 세대수가 남는다.
+  상세정보(주차) 응답이 없으면 주차 대수는 null이라 기존 값이 남는다.
+- 값이 실제로 바뀐 경우에만 UPDATE한다(`WHERE (...) IS DISTINCT FROM (...)`). 이때만 `updated_at`이 바뀐다.
+- `RETURNING (xmax = 0)`이 참이면 INSERT, 거짓이면 UPDATE다. 반환되지 않은 행은 변경없음이다.
+
+### 8.5 오류 분류
+
+| 상황 | 처리 | 원장 `last_error_code` | 결손 `reason_code` |
+| --- | --- | --- | --- |
+| 단지목록 0건(정상 응답, `resultCode=03` 포함) | Partition `DONE`, 카운터 0 | — | — |
+| 단지목록 호출 실패·오류 응답 | Partition `FAILED`. 다른 Partition은 계속, Job은 `FAILED` | `LIST_FETCH_FAILED` | — |
+| 기본·상세·좌표 호출 실패(재시도 후) | Partition `FAILED`. 커밋된 Chunk는 유지 | `EXTERNAL_API_FAILED` | — |
+| DB 오류 | Partition `FAILED`. 해당 Chunk 롤백 | `DB_ERROR` | — |
+| 그 밖의 예외 | Partition `FAILED` | `UNKNOWN` | — |
+| 기본정보 응답이 빈 본문 | 장애로 본다. Partition `FAILED`(재시도 안 함) | `EXTERNAL_API_FAILED` | — |
+| 목록 항목에 `kaptCode` 없음 | 결손 기록 후 계속(`gap_key`는 `RAW:` 키, 3.3) | — | `INVALID_FIELD` |
+| 신규 단지의 `kaptName` 없음 | 결손 기록 후 계속(외부 호출 없음) | — | `INVALID_FIELD` |
+| 기존 단지의 `kaptName` 없음 | 기존 이름 유지, 나머지 갱신 | — | — |
+| 기본정보 응답에 단지 없음(item 없음, `resultCode=03`) | 결손 기록 후 계속 | — | `BASIC_INFO_NOT_FOUND` |
+| 신규 단지 좌표를 도로명·지번 모두로 못 찾음 | 결손 기록 후 계속 | — | `GEOCODING_FAILED` |
+| 상세정보 없음 | 실패 아님(주차 null → 기존 값 유지) | — | — |
+
+외부 API 예외(`ExternalApiException`) 분류:
+
+| 원인 | 재시도 |
+| --- | --- |
+| 타임아웃·연결 실패(`ResourceAccessException`) | 예 |
+| HTTP 5xx, 429 | 예 |
+| 공공데이터 `resultCode` 01·02·04·05(일시 장애) | 예 |
+| HTTP 4xx(429 제외), 그 밖의 `resultCode`(키 오류 30, 한도 초과 22 등), 응답 해석 실패 | 아니오(바로 실패) |
+
+- 재시도는 Chunk 단위가 아니라 외부 호출 1건 단위로 한다(Chunk 재시도는 Chunk 전체의 외부 호출을 다시 한다).
+- 일시 장애를 결손으로 바꾸지 않는다. 결손은 "정상 응답인데 데이터가 없음"에만 쓴다.
+- 실패한 Partition의 재실행(같은 runKey 재시작)은 162에서 다룬다.
+
+### 8.6 결손과 원장 카운터
+
+- 결손: `data_type='APARTMENT'`, `gap_key=kaptCode`(없으면 `RAW:` 키), `task_type='APARTMENT_INGEST'`, `task_id`=이번 원장 id.
+  payload는 `{kaptCode, kaptName, bjdCode, as2, as3, doroJuso, kaptAddr}` 중 값이 있는 필드다(키 정렬, 서비스 키 없음).
+  같은 PENDING이 있으면 4절 규칙대로 `last_seen_at` 등만 갱신한다.
+- 저장(INSERT·UPDATE·변경없음 모두)에 성공한 단지의 PENDING 결손은 같은 Chunk 트랜잭션에서
+  `RESOLVED`, `resolved_by='BATCH'`, `resolved_at=now()`로 닫는다.
+- 카운터는 **마지막 실행 기준**이다. Worker Step 시작 시 0으로 되돌리고 Chunk 커밋과 같은 트랜잭션에서 더한다.
+  - `fetched_count`: Reader가 내보낸 항목 수(중복 `kaptCode` 제외, `kaptCode` 없는 항목 포함)
+  - `inserted_count` / `updated_count`: 8.4의 INSERT / 실제 값이 바뀐 UPDATE
+  - `gap_count`: 결손으로 기록(신규 또는 `last_seen_at` 갱신)한 단지 수
+  - 실패한 Partition은 커밋된 Chunk까지의 값이 남는다.
+- 같은 원장 행이 `PENDING`이 아닌 상태에서 다시 시작되면 `retry_count`를 1 올린다.
+
+### 8.7 서비스 키 노출 방지
+
+- `RestClientException.getMessage()`에는 요청 URL(공공데이터 `serviceKey` 포함)이 들어갈 수 있다. 클라이언트는
+  이를 `ExternalApiException`으로 바꾸면서 **원본 예외를 cause로 붙이지 않고** API 이름, HTTP 상태, 예외 클래스 이름만
+  메시지에 남긴다. Spring Batch가 실패 예외 스택을 로그와 `batch_step_execution.exit_message`에 남기기 때문이다.
+- 원장 `last_error_message`(1,000자 절단)에는 위 안전한 메시지만 쓴다. DB 오류·그 밖의 예외는 예외 클래스 이름만 쓴다.
+- 재시도 로그도 같은 안전한 메시지만 남긴다.
+
+### 8.8 알려진 한계
+
+- 기본정보 응답의 `resultCode`가 아예 없는 다른 형식 오류 응답은 정상 응답으로 해석된다(item이 없으면 결손).
+- Chunk 크기(1000)가 구별 단지 수보다 커서, 처리 중 외부 API가 재시도 끝에 실패하면 그 구의 결과가 모두 롤백된다.
+- 목록에서 장기간 사라진 단지의 표시 정책, 좌표 전체 재검증 주기는 정하지 않았다.

@@ -44,6 +44,9 @@ dependencies {
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.flywaydb:flyway-database-postgresql'
 
+    // 실거래·아파트 적재 Job(S15P31F104-157~). 메타 스키마는 Flyway V39로 관리하고 기동 시 Job은 실행하지 않는다.
+    implementation 'org.springframework.boot:spring-boot-starter-batch'
+
     // S3Presigner는 별도 아티팩트가 아니라 이 s3 모듈에 포함되어 있다.
     runtimeOnly 'org.postgresql:postgresql'
 
@@ -56,6 +59,7 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.kafka:spring-kafka-test'
     testImplementation 'io.rest-assured:rest-assured'
+    testImplementation 'org.springframework.batch:spring-batch-test'
 
     // 커밋 3: (sender_id, client_message_id) partial unique index를
     // 실제 PostgreSQL 환경에서 검증하기 위한 Testcontainers 의존성(테스트 전용).

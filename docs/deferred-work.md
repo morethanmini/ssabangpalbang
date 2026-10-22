@@ -41,3 +41,7 @@
 - source_spec: `docs/spec-inf-006-nginx-https.md`
   summary: FastAPI와 커스텀 PostgreSQL 이미지에도 Build 단위 불변 태그와 호환 가능한 다중 서비스 복구 단위를 적용한다.
   evidence: INF-006은 Spring Boot Backend 이미지만 최근 성공 Build로 복구하도록 범위를 고정했지만 기존 Pipeline은 AI와 PostgreSQL 이미지도 함께 빌드하므로, 두 이미지가 변경되는 배포에는 별도의 버전 메타데이터와 호환성 검증이 필요하다.
+
+- source_spec: `docs/review/spec-batch-ingest-schema.md`
+  summary: 실거래 정리 SQL 실행부터 TransactionSyncJob 전체 재적재 완료까지 비거나 달라지는 화면·API를 docs/BATCH_INGEST.md 재적재 절차에 모두 적는다.
+  evidence: 현재 절차 문서는 영향 화면을 일부만 적었다. apartment_transaction을 읽는 코드는 ApartmentService, ApartmentBoundsQueryRepository(지도 영역 조회), MemberFavoriteApartmentService에도 있어 정리~재적재 동안 이 기능들의 응답도 비거나 달라진다.
