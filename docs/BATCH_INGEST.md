@@ -242,3 +242,125 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 7. **후속**: 재적재가 끝나면 `match_method` NOT NULL 전환을 별도 마이그레이션으로 진행한다.
 
 로컬에서 절차를 확인할 때는 원본 로컬 DB가 아니라 복제본이나 덤프에 적용한다.
+
+## 8. ApartmentSyncJob (S15P31F104-158)
+
+K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기존 `dataload` 프로필
+`ApartmentDataLoadService`는 163에서 제거될 때까지 남아 있다(동작 변경 없음).
+
+### 8.1 구성
+
+| 요소 | 내용 |
+| --- | --- |
+| Job | `apartmentSyncJob`. identifying 파라미터 `runKey`(`yyyyMMdd_NNN`, 형식이 다르면 실행 전에 거부). runKey 생성·실행 경로는 163 |
+| Manager Step | `apartmentSyncManagerStep`. `batch.ingest.lawd-codes`마다 Partition 1개를 만들고 원장 행을 `PENDING`으로 미리 만든다(`ON CONFLICT DO NOTHING`) |
+| Worker Step | `apartmentSyncWorkerStep:lawd-{lawd_code}`. Partition은 `SyncTaskExecutor`로 **순차 실행**한다(공공데이터 호출 한도·간격 준수). 실행 순서는 보장하지 않는다 |
+| Reader | 단지목록 API를 `open`에서 한 번 조회한다. 같은 `kaptCode`는 첫 항목만 남긴다(경고 로그 1회). `kaptCode`가 없는 항목도 내보내 Processor가 결손으로 남긴다. 상태를 저장하지 않아 실패한 Partition은 처음부터 다시 처리한다 |
+| Processor | 기본정보 → 상세정보 → (필요 시) 좌표. 결과는 저장 대상(`Upsert`) 또는 결손(`Gap`)이며 항목을 거르지 않는다 |
+| Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
+| 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터 0, `job_execution_id`, `started_at`), 종료 시 `DONE`/`FAILED` |
+
+수동 확인(163 전): 키가 있는 로컬 DB에서 `batch.ingest.lawd-codes=11680`으로 두고 `JobLauncher`로
+`apartmentSyncJob`을 `runKey` 하나와 함께 실행한다. 운영 DB에서는 실행하지 않는다.
+
+### 8.2 설정
+
+| 키 | 기본값 | 설명 |
+| --- | --- | --- |
+| `batch.ingest.lawd-codes` | 서울 25개 구 | 5자리 숫자가 아니면 Partition을 만들기 전에 실패한다 |
+| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 수 분간 점유한다. API 서버 안에서 실행하게 되면(163) 낮춘다 |
+| `batch.ingest.apartment.retry-limit` | `3` | 외부 API 호출 1건당 **최대 시도 횟수(첫 호출 포함)**. 일시 장애에만 적용한다(8.5) |
+| `batch.ingest.apartment.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배로 늘린다(1s → 2s). `0`이면 대기하지 않는다 |
+| `dataload.connect-timeout` | `5s` | 공공데이터·카카오 공용 HTTP 빈(`publicDataRestTemplate`) |
+| `dataload.read-timeout` | `15s` | 위와 같음 |
+| `dataload.request-delay-ms` | `120` | 호출마다 두는 간격. 재시도 대기와 별개로 항상 둔다 |
+
+서비스 키는 `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY` 환경변수로만 주입한다(`public-data.service-key`,
+`kakao.rest-api-key`).
+
+### 8.3 좌표 재조회 조건
+
+카카오 주소 검색은 아래 경우에만 호출한다. 그 외에는 기존 좌표를 그대로 넘긴다(8.4).
+
+| 경우 | 좌표 조회 | 찾지 못하면 |
+| --- | --- | --- |
+| 신규 단지(`complex_code`가 DB에 없음) | 도로명(`doroJuso`) → 지번(`kaptAddr`, 도로명과 다를 때만) | 저장하지 않고 `GEOCODING_FAILED` 결손 |
+| 기존 단지의 정규화 주소가 바뀜 | 위와 같음 | 기존 좌표 유지, 다른 필드는 갱신(결손 아님) |
+| 기존 단지, 주소 동일 | 호출하지 않음 | — |
+
+- 저장 주소는 `doroJuso`, 없으면 `kaptAddr`이다. 비교 대상은 기존 `apartment.address`다.
+- 정규화(`ApartmentAddressNormalizer`): 괄호 참고항목(`(역삼동, 래미안)`)을 지우고 연속 공백을 하나로 줄인 뒤
+  앞뒤 공백을 없앤다. 새 주소가 없으면 기존 주소를 유지하므로 "바뀌지 않음"으로 본다.
+
+### 8.4 UPSERT와 null 유지 규칙
+
+- 키는 `complex_code`다. `apartment.id`를 바꾸지 않고, 목록에서 사라진 단지를 삭제하지 않는다.
+- 컬럼: `complex_code, name, address, district_code, district_name, dong_name, legal_dong_code,
+  longitude, latitude, household_count, completion_year_month, parking_space_count, updated_at`.
+- `name`을 제외한 모든 컬럼은 새 값이 null이면 기존 값을 유지한다(`COALESCE(EXCLUDED.x, apartment.x)`).
+  좌표도 null로 덮어쓰지 않는다.
+- 단, PostgreSQL은 `ON CONFLICT` 판정 전에 제안 행의 NOT NULL을 검사한다. 그래서 NOT NULL 컬럼인 좌표와
+  `name`은 Processor가 항상 채운다. 다시 찾지 않았거나 찾지 못한 기존 단지는 기존 좌표를, `kaptName`이 빈
+  기존 단지는 기존 이름을 넘긴다. `kaptName`이 빈 신규 단지는 저장하지 않고 결손으로 남긴다(8.5).
+- 값 정규화는 기존 `ApartmentFieldMapper`를 따른다. 세대수 `kaptdaCnt=0`은 값 없음(null)이라 기존 세대수가 남는다.
+  상세정보(주차) 응답이 없으면 주차 대수는 null이라 기존 값이 남는다.
+- 값이 실제로 바뀐 경우에만 UPDATE한다(`WHERE (...) IS DISTINCT FROM (...)`). 이때만 `updated_at`이 바뀐다.
+- `RETURNING (xmax = 0)`이 참이면 INSERT, 거짓이면 UPDATE다. 반환되지 않은 행은 변경없음이다.
+
+### 8.5 오류 분류
+
+| 상황 | 처리 | 원장 `last_error_code` | 결손 `reason_code` |
+| --- | --- | --- | --- |
+| 단지목록 0건(정상 응답, `resultCode=03` 포함) | Partition `DONE`, 카운터 0 | — | — |
+| 단지목록 호출 실패·오류 응답 | Partition `FAILED`. 다른 Partition은 계속, Job은 `FAILED` | `LIST_FETCH_FAILED` | — |
+| 기본·상세·좌표 호출 실패(재시도 후) | Partition `FAILED`. 커밋된 Chunk는 유지 | `EXTERNAL_API_FAILED` | — |
+| DB 오류 | Partition `FAILED`. 해당 Chunk 롤백 | `DB_ERROR` | — |
+| 그 밖의 예외 | Partition `FAILED` | `UNKNOWN` | — |
+| 기본정보 응답이 빈 본문 | 장애로 본다. Partition `FAILED`(재시도 안 함) | `EXTERNAL_API_FAILED` | — |
+| 목록 항목에 `kaptCode` 없음 | 결손 기록 후 계속(`gap_key`는 `RAW:` 키, 3.3) | — | `INVALID_FIELD` |
+| 신규 단지의 `kaptName` 없음 | 결손 기록 후 계속(외부 호출 없음) | — | `INVALID_FIELD` |
+| 기존 단지의 `kaptName` 없음 | 기존 이름 유지, 나머지 갱신 | — | — |
+| 기본정보 응답에 단지 없음(item 없음, `resultCode=03`) | 결손 기록 후 계속 | — | `BASIC_INFO_NOT_FOUND` |
+| 신규 단지 좌표를 도로명·지번 모두로 못 찾음 | 결손 기록 후 계속 | — | `GEOCODING_FAILED` |
+| 상세정보 없음 | 실패 아님(주차 null → 기존 값 유지) | — | — |
+
+외부 API 예외(`ExternalApiException`) 분류:
+
+| 원인 | 재시도 |
+| --- | --- |
+| 타임아웃·연결 실패(`ResourceAccessException`) | 예 |
+| HTTP 5xx, 429 | 예 |
+| 공공데이터 `resultCode` 01·02·04·05(일시 장애) | 예 |
+| HTTP 4xx(429 제외), 그 밖의 `resultCode`(키 오류 30, 한도 초과 22 등), 응답 해석 실패 | 아니오(바로 실패) |
+
+- 재시도는 Chunk 단위가 아니라 외부 호출 1건 단위로 한다(Chunk 재시도는 Chunk 전체의 외부 호출을 다시 한다).
+- 일시 장애를 결손으로 바꾸지 않는다. 결손은 "정상 응답인데 데이터가 없음"에만 쓴다.
+- 실패한 Partition의 재실행(같은 runKey 재시작)은 162에서 다룬다.
+
+### 8.6 결손과 원장 카운터
+
+- 결손: `data_type='APARTMENT'`, `gap_key=kaptCode`(없으면 `RAW:` 키), `task_type='APARTMENT_INGEST'`, `task_id`=이번 원장 id.
+  payload는 `{kaptCode, kaptName, bjdCode, as2, as3, doroJuso, kaptAddr}` 중 값이 있는 필드다(키 정렬, 서비스 키 없음).
+  같은 PENDING이 있으면 4절 규칙대로 `last_seen_at` 등만 갱신한다.
+- 저장(INSERT·UPDATE·변경없음 모두)에 성공한 단지의 PENDING 결손은 같은 Chunk 트랜잭션에서
+  `RESOLVED`, `resolved_by='BATCH'`, `resolved_at=now()`로 닫는다.
+- 카운터는 **마지막 실행 기준**이다. Worker Step 시작 시 0으로 되돌리고 Chunk 커밋과 같은 트랜잭션에서 더한다.
+  - `fetched_count`: Reader가 내보낸 항목 수(중복 `kaptCode` 제외, `kaptCode` 없는 항목 포함)
+  - `inserted_count` / `updated_count`: 8.4의 INSERT / 실제 값이 바뀐 UPDATE
+  - `gap_count`: 결손으로 기록(신규 또는 `last_seen_at` 갱신)한 단지 수
+  - 실패한 Partition은 커밋된 Chunk까지의 값이 남는다.
+- 같은 원장 행이 `PENDING`이 아닌 상태에서 다시 시작되면 `retry_count`를 1 올린다.
+
+### 8.7 서비스 키 노출 방지
+
+- `RestClientException.getMessage()`에는 요청 URL(공공데이터 `serviceKey` 포함)이 들어갈 수 있다. 클라이언트는
+  이를 `ExternalApiException`으로 바꾸면서 **원본 예외를 cause로 붙이지 않고** API 이름, HTTP 상태, 예외 클래스 이름만
+  메시지에 남긴다. Spring Batch가 실패 예외 스택을 로그와 `batch_step_execution.exit_message`에 남기기 때문이다.
+- 원장 `last_error_message`(1,000자 절단)에는 위 안전한 메시지만 쓴다. DB 오류·그 밖의 예외는 예외 클래스 이름만 쓴다.
+- 재시도 로그도 같은 안전한 메시지만 남긴다.
+
+### 8.8 알려진 한계
+
+- 기본정보 응답의 `resultCode`가 아예 없는 다른 형식 오류 응답은 정상 응답으로 해석된다(item이 없으면 결손).
+- Chunk 크기(1000)가 구별 단지 수보다 커서, 처리 중 외부 API가 재시도 끝에 실패하면 그 구의 결과가 모두 롤백된다.
+- 목록에서 장기간 사라진 단지의 표시 정책, 좌표 전체 재검증 주기는 정하지 않았다.
