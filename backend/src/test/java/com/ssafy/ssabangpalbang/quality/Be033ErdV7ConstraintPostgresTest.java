@@ -122,7 +122,12 @@ class Be033ErdV7ConstraintPostgresTest {
             "batch_step_execution(job_execution_id)->batch_job_execution(job_execution_id)",
             "batch_step_execution_context(step_execution_id)->batch_step_execution(step_execution_id)",
             "batch_job_execution_context(job_execution_id)->batch_job_execution(job_execution_id)",
-            "member_withdrawal(member_id)->member(id)"
+            "member_withdrawal(member_id)->member(id)",
+            // V43 file_derivative(29), V44 ai_execution(208)
+            "file_derivative(source_file_id)->file_meta(id)",
+            "file_derivative(derivative_file_id)->file_meta(id)",
+            "ai_execution_attempt(run_id)->ai_execution_run(id)",
+            "ai_execution_event(run_id)->ai_execution_run(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -181,7 +186,12 @@ class Be033ErdV7ConstraintPostgresTest {
             "checklist_generation_progress(session_id,member_id,attempt_id)",
             "apartment_ingest_task(run_key,lawd_code)",
             "transaction_ingest_task(run_key,lawd_code,deal_ym)",
-            "batch_job_instance(job_name,job_key)"
+            "batch_job_instance(job_name,job_key)",
+            "file_derivative(source_file_id,derivative_kind,version)",
+            "file_derivative(derivative_file_id)",
+            "ai_execution_run(run_key)",
+            "ai_execution_attempt(run_id,attempt_no)",
+            "ai_execution_event(dedup_key)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -251,7 +261,20 @@ class Be033ErdV7ConstraintPostgresTest {
             "ingest_gap.ck_ingest_gap_resolution",
             "member_withdrawal.member_withdrawal_channel_check",
             "member_withdrawal.member_withdrawal_status_check",
-            "member_withdrawal.member_withdrawal_check"
+            "member_withdrawal.member_withdrawal_check",
+            "file_derivative.ck_file_derivative_kind",
+            "file_derivative.ck_file_derivative_status",
+            "file_derivative.ck_file_derivative_version_positive",
+            "file_derivative.ck_file_derivative_not_self",
+            "file_derivative.ck_file_derivative_ready_has_file",
+            "ai_execution_run.ck_ai_execution_run_feature_type",
+            "ai_execution_run.ck_ai_execution_run_trigger_type",
+            "ai_execution_run.ck_ai_execution_run_status",
+            "ai_execution_run.ck_ai_execution_run_fallback_tier",
+            "ai_execution_run.ck_ai_execution_run_attempt_count",
+            "ai_execution_attempt.ck_ai_execution_attempt_attempt_no",
+            "ai_execution_attempt.ck_ai_execution_attempt_attempt_kind",
+            "ai_execution_attempt.ck_ai_execution_attempt_status"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -283,7 +306,14 @@ class Be033ErdV7ConstraintPostgresTest {
             "uq_member_withdrawal_member_pending",
             "idx_member_withdrawal_status_purge_scheduled_at",
             "idx_social_account_member_id",
-            "idx_follow_following_id"
+            "idx_follow_following_id",
+            "idx_file_derivative_source_file_id",
+            "idx_ai_execution_run_feature_requested",
+            "idx_ai_execution_run_status_requested",
+            "idx_ai_execution_run_report",
+            "idx_ai_execution_run_session_member",
+            "idx_ai_execution_event_run_occurred",
+            "uq_ai_execution_open_report"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -353,7 +383,20 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ingest_gap.ck_ingest_gap_resolution", List.of("status", "pending", "resolved_at is null", "resolved_by is null", "resolved_at is not null", "resolved_by is not null")),
             Map.entry("member_withdrawal.member_withdrawal_channel_check", List.of("channel", "app", "web")),
             Map.entry("member_withdrawal.member_withdrawal_status_check", List.of("status", "pending", "cancelled", "completed")),
-            Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at"))
+            Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at")),
+            Map.entry("file_derivative.ck_file_derivative_kind", List.of("derivative_kind", "public_redacted", "thumbnail")),
+            Map.entry("file_derivative.ck_file_derivative_status", List.of("status", "pending", "ready", "review_required", "failed")),
+            Map.entry("file_derivative.ck_file_derivative_version_positive", List.of("version >= 1")),
+            Map.entry("file_derivative.ck_file_derivative_not_self", List.of("derivative_file_id is null", "derivative_file_id <> source_file_id")),
+            Map.entry("file_derivative.ck_file_derivative_ready_has_file", List.of("status", "ready", "review_required", "derivative_file_id is not null")),
+            Map.entry("ai_execution_run.ck_ai_execution_run_feature_type", List.of("feature_type", "checklist", "report")),
+            Map.entry("ai_execution_run.ck_ai_execution_run_trigger_type", List.of("trigger_type", "user_request", "user_retry", "unknown")),
+            Map.entry("ai_execution_run.ck_ai_execution_run_status", List.of("status", "pending", "in_progress", "succeeded", "failed")),
+            Map.entry("ai_execution_run.ck_ai_execution_run_fallback_tier", List.of("fallback_tier", "none", "catalog", "hardcoded", "deterministic")),
+            Map.entry("ai_execution_run.ck_ai_execution_run_attempt_count", List.of("attempt_count >= 0")),
+            Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_no", List.of("attempt_no >= 1")),
+            Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_kind", List.of("attempt_kind", "first", "retry", "lease_reclaim")),
+            Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -410,7 +453,14 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
             Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
             Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
-            Map.entry("idx_follow_following_id", index("follow", false, "btree", List.of("following_id"), List.of()))
+            Map.entry("idx_follow_following_id", index("follow", false, "btree", List.of("following_id"), List.of())),
+            Map.entry("idx_file_derivative_source_file_id", index("file_derivative", false, "btree", List.of("source_file_id"), List.of())),
+            Map.entry("idx_ai_execution_run_feature_requested", index("ai_execution_run", false, "btree", List.of("feature_type", "requested_at desc"), List.of())),
+            Map.entry("idx_ai_execution_run_status_requested", index("ai_execution_run", false, "btree", List.of("status", "requested_at desc"), List.of())),
+            Map.entry("idx_ai_execution_run_report", index("ai_execution_run", false, "btree", List.of("report_id"), List.of())),
+            Map.entry("idx_ai_execution_run_session_member", index("ai_execution_run", false, "btree", List.of("field_session_id", "member_id"), List.of())),
+            Map.entry("idx_ai_execution_event_run_occurred", index("ai_execution_event", false, "btree", List.of("run_id", "occurred_at", "id"), List.of())),
+            Map.entry("uq_ai_execution_open_report", index("ai_execution_run", true, "btree", List.of("report_id"), List.of("feature_type", "report", "status", "pending", "in_progress")))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
