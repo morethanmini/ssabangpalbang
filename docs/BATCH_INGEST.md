@@ -142,16 +142,17 @@ K-apt에 없는 단지의 거래(`APARTMENT_NOT_FOUND`)는 207 관리자 화면�
 | 상태 | `resolved_at` | `resolved_by` | 전이 |
 | --- | --- | --- | --- |
 | `PENDING` | NULL | NULL | 최초 기록·재관측 |
-| `RESOLVED` | NOT NULL | `BATCH` 또는 `ADMIN:{member_id}` | 재처리 성공(`BATCH`), 관리자 수동 매칭(`ADMIN:n`) |
+| `RESOLVED` | NOT NULL | `BATCH` 또는 `ADMIN:{member_id}` | 재처리 성공(`BATCH`), 관리자 수동 매칭·관리자 재처리(`ADMIN:n`) |
 | `IGNORED` | NOT NULL | `BATCH` 또는 `ADMIN:{member_id}` | 관리자가 처리 대상에서 제외 |
 
 - 같은 `(data_type, gap_key)`의 `PENDING`은 1건만 있다(부분 UNIQUE `uq_ingest_gap_pending`).
   다시 관측되면 `INSERT ... ON CONFLICT (data_type, gap_key) WHERE status = 'PENDING' DO UPDATE`로
   `last_seen_at`, `payload`, `reason_code`, `reason_detail`, `task_type`, `task_id`, `matcher_version`을 갱신한다.
 - 해결(`RESOLVED`/`IGNORED`)된 뒤 같은 결손이 다시 나오면 새 `PENDING` 행을 만든다. 이력은 덮지 않는다.
-- `task_type`/`task_id`는 마지막으로 기록한 작업을 가리킨다. `GAP_REPROCESS`는 결손 재처리 작업이다.
-  다형 참조라 FK가 없다.
-- `retry_count`, `last_retried_at`은 결손 재처리를 시도할 때 올린다.
+- `task_type`/`task_id`는 마지막으로 기록한 수집 작업을 가리킨다. 다형 참조라 FK가 없다.
+  `GAP_REPROCESS`는 현재 미사용이다(재처리 실행 원장이 생기면 사용). 161 재처리는 `task_type`·`task_id`를 바꾸지
+  않는다(11.3).
+- `retry_count`, `last_retried_at`은 결손 재처리를 시도할 때 올린다(11절).
 
 ## 5. 작업 원장과 카운터
 
@@ -482,6 +483,49 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 - 픽스처에 서비스 키·요청 URL을 넣지 않는다. 82.5%는 이전 스크립트(같은 키의 첫 단지 선택) 기준이라 이 모듈 값과
   조금 다를 수 있다. 눈에 띄게 낮으면 규칙 이식 오류를 먼저 의심한다.
 
+### 9.7 수동 매칭 규칙 삭제 `ApartmentMatchRuleDeletionService.delete(ruleId, deletedBy)` (207 제공)
+
+관리자 화면·API(207)가 호출할 서비스 메서드다(REST·화면은 207). 2026-10-21 사용자 결정 D2. 한 트랜잭션에서:
+
+1. `deletedBy`가 `ADMIN:{memberId}` 형식이 아니면 `IllegalArgumentException`이고 아무것도 바꾸지 않는다.
+2. 규칙 행을 `FOR UPDATE`로 잠근다. 없으면 `NOT_FOUND`, 이미 지운 규칙이면 `ALREADY_DELETED`(변경 없음).
+3. 규칙을 소프트 삭제한다(`deleted_at = now()`).
+4. 그 규칙으로 붙어 있던 실거래를 잠그고 단지에서 떼어낸다: `match_method = 'MANUAL_RULE'`, 같은 `apt_seq`·같은
+   `apartment_id`이고, 동 규칙이면 같은 `apt_dong`, 단지 전체 규칙이면 살아 있는 동 규칙이 따로 있는 동의 거래는
+   뺀다(그 거래는 동 규칙으로 붙었다). `apartment_id`가 NOT NULL이라 **행을 삭제**하고, 같은 거래를
+   `ingest_gap` PENDING(`TRANSACTION`, `APARTMENT_NOT_FOUND`, `gap_key` = 저장돼 있던 `dedup_key`, `task_type`·
+   `task_id`·`matcher_version` NULL, `reason_detail`에 ruleId·apartmentId·deletedBy)으로 기록한다.
+5. 결과 `RuleDeletionResult(status, ruleId, detachedTransactions)`. 삭제자는 로그와 `reason_detail`에만 남는다
+   (규칙 행에 삭제자 컬럼은 없다).
+
+결손 payload는 저장돼 있던 행 값으로 다시 만든 10.4 계약 형식이다(`TradePayloadReader`가 읽는다): `aptSeq`,
+`aptDong`, `dealYear`·`dealMonth`·`dealDay`, `dealAmount`(만 원 정수), `excluUseAr`(소수 2자리), `floor`, 해제면
+`cdealType='O'`·`cdealDay`(`yy.MM.dd`). 매처 형식 검사(9.2)를 통과하도록 `sggCd`·`umdCd`는 붙어 있던 아파트의
+`legal_dong_code`(10자리)에서 가져온다(없으면 `district_code`로 `sggCd`만). 원본 API 항목은 남아 있지 않으므로
+단지명·도로명은 넣지 않는다. 그래서 다시 정규화하면 같은 `dedup_key`가 나오고,
+
+- 결손 재처리(11절)는 같은 키에 살아 있는 수동 규칙이 새로 생기면 같은 `dedup_key`로 다시 저장하고 `RESOLVED`로 닫는다.
+  규칙이 없으면 `APARTMENT_NOT_FOUND`로 남는다(`retry_count+1`). 이 결손은 `task_id`가 NULL이라 Job 마지막 Step의
+  자동 재처리에서도 빠지지 않는다.
+- **예외(재처리로 풀리지 않음)**: 붙어 있던 아파트의 `legal_dong_code`가 NULL이거나 10자리 숫자가 아니면 payload에
+  `umdCd`가 없다(`district_code`도 5자리 숫자가 아니면 `sggCd`도 없다). 매처는 `sggCd`·`umdCd` 형식 검사를 수동 규칙보다
+  먼저 하므로(9.2), 같은 키의 규칙을 다시 만들어도 재처리는 `INVALID_FIELD`로 다시 실패한다(`PENDING` 유지,
+  `reason_code`가 `INVALID_FIELD`로 바뀌고 `retry_count+1`). 이 결손은 아래처럼 그 월을 다시 수집해야 풀린다(API 원문
+  `umdCd`로 매칭돼 같은 `dedup_key`로 저장되면 Writer가 닫는다). 코드는 바꾸지 않았다(2026-10-22, 164 감사 N2).
+- 그 월을 다시 수집하면 API 원문으로 자동 매칭을 다시 한다. 지운 규칙의 아파트로는 붙지 않고(9.2), 다른 아파트로
+  매칭되면 저장되고 결손이 닫힌다.
+
+같은 일이 관리자 서비스를 거치지 않고 생기는 경우(규칙 행을 SQL로 지움, 주소 변경으로 도로명 키가 바뀜 등)에는
+재수집 Writer가 처리한다: 저장돼 있던 거래가 이번 수집에서 단지 매칭에 실패하면 같은 Chunk 트랜잭션에서 행을 지우고
+같은 키로 PENDING 결손을 남긴다(10.5).
+
+호출 조건과 한계:
+
+- 수집 Job이 실행 중이면 그 Job의 스냅샷(Job 시작 시점)에는 지운 규칙이 아직 살아 있어, 그 Job이 같은 거래를 다시
+  `MANUAL_RULE`로 붙이고 결손을 닫을 수 있다. 다음 수집에서 다시 떼어진다(9.2 금지 표시 + 10.5).
+- 동 규칙을 지웠는데 같은 aptSeq의 살아 있는 단지 전체 규칙이 있으면, 떼어낸 거래는 다음 재처리·수집에서 단지 전체
+  규칙으로 다시 붙는다(떼어내기는 지운 규칙으로 붙은 거래만 기준으로 한다).
+
 ## 10. TransactionSyncJob (S15P31F104-160)
 
 국토부 아파트 매매 실거래를 `apartment_transaction`에 반복 적재하는 Job이다. 기존 `dataload-tx` 프로필
@@ -500,6 +544,7 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 | Processor | `TradeNormalizer`(정규화·dedup_key·필드 오류 분류) → `TradeMatchInput` → `ApartmentMatcher`(9절). 결과는 저장 대상(`Upsert`) 또는 결손(`Gap`)이며 항목을 거르지 않는다. `@JobScope` 빈이라 매칭 스냅샷을 JobExecution마다 한 번 만든다 |
 | Writer | Chunk 1개 = 트랜잭션 1개. Chunk 내 중복 키 합치기 → `apartment_transaction` 다중 VALUES UPSERT → 결손 해결 → 결손 기록 → 원장 카운터 누적 |
 | 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터·`page_count` 0, `job_execution_id`, `started_at`), 종료 시 `page_count`와 `DONE`/`FAILED` |
+| 결손 재처리 Step | `transactionGapReprocessStep`(161). Manager Step이 성공(모든 Partition 성공)했을 때만 마지막에 실행한다. 11절 |
 
 수동 확인(163 전): **로컬 DB 복제본**에서 7절 정리 SQL을 먼저 실행하고, `batch.ingest.lawd-codes=11680`으로 둔 뒤
 `JobLauncher`로 `transactionSyncJob`을 `runKey`·`fromYm=toYm=` 한 달로 실행한다. 운영 DB에서는 실행하지 않는다.
@@ -565,6 +610,8 @@ WHERE (t.그 컬럼들) IS DISTINCT FROM (EXCLUDED.그 컬럼들)
 RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 ```
 
+- SQL은 `TransactionUpsertRepository`에 있고 Writer와 결손 재처리(11절)가 같이 쓴다. 한 호출에 같은 dedup_key가 두 번
+  들어오면 `IllegalArgumentException`이므로 호출자가 먼저 합친다.
 - `collected_at`은 처음 저장할 때만 정한다. `deal_date`·`exclusive_area`·`floor`는 키의 일부라 갱신 대상이 아니다.
 - 재수집 때 매칭 결과(수동 규칙 추가 등)가 바뀌면 `apartment_id`·`match_method`·`matcher_version`도 갱신한다(207 검수 반영).
 - 같은 Chunk 안의 같은 dedup_key는 **마지막 1건만** UPSERT한다(한 문장에 같은 키가 두 번 있으면
@@ -617,3 +664,128 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 - 한 Partition 응답을 모두 메모리에 올린다. 10,000건을 넘으면 경고 로그만 남긴다.
 - 매칭 스냅샷 생성이 실패하면(예: 앞뒤 공백만 다른 수동 규칙이 서로 다른 단지를 가리킴, 9절·159 검토 m8) 거래가 있는
   Partition이 모두 `UNKNOWN`으로 실패한다.
+
+## 11. 실거래 결손 재처리 (S15P31F104-161)
+
+수동 매칭 규칙(207)이 추가되거나 매처·정규화 규칙(159·160)이 바뀌어도, 수집 범위(최근 N개월) 밖 월의 결손은 다시
+수집되지 않아 PENDING으로 남는다. 재처리는 결손 `payload`만으로 다시 정규화·매칭해 이런 결손을 닫는다.
+**공공데이터 API를 호출하지 않으며, 별도 수집 Job(세 번째 Job)을 만들지 않는다.**
+
+### 11.1 실행 시점과 서비스 계약
+
+| 실행 | 범위 | `resolved_by` |
+| --- | --- | --- |
+| TransactionSyncJob 마지막 Step `transactionGapReprocessStep`(Tasklet) | PENDING 실거래 결손 전체에서 같은 JobExecution의 수집 Partition이 기록·재관측한 결손을 뺀 것 | `BATCH` |
+| 관리자 화면(207)이 서비스 호출 | 전체, 단지(`aptSeq`) 또는 결손 id 목록(제외 없음) | `ADMIN:{memberId}` |
+
+- 서비스: `TransactionGapReprocessor.reprocess(ReprocessScope scope, String resolvedBy): ReprocessResult`.
+  범위는 `ReprocessScope.all()`, `byAptSeq(aptSeq)`(payload의 `aptSeq`, 앞뒤 공백 제거 후 비교),
+  `byGapIds(ids)`, `allExceptJobExecution(jobExecutionId)`(Job 마지막 Step 전용, 아래). `resolvedBy`가 `BATCH`·`ADMIN:{숫자}`(V38 CHECK 형식)가 아니면 `IllegalArgumentException`이고
+  아무것도 처리하지 않는다. 관리자 REST API·화면은 207에서 만든다.
+- **호출 조건: 호출자 트랜잭션 밖에서, 수동 규칙(`apartment_match_rule`)·아파트 등록을 커밋한 뒤 호출해야 한다.**
+  묶음 트랜잭션은 `REQUIRES_NEW`라 별도 커넥션에서 매칭 스냅샷을 만든다. 호출자가 아직 커밋하지 않은 규칙은 보이지 않아
+  오류 없이 해결 0건(대상 결손은 다시 실패로 `retry_count+1`)으로 끝난다. 호출자가 같은 트랜잭션에서 `ingest_gap` 행을
+  잠갔다면 그 행은 `SKIP LOCKED`로 조용히 건너뛴다. 207은 "규칙 저장 트랜잭션 커밋 → 재처리 호출" 순서로 구현한다
+  (예: 규칙 저장 서비스와 재처리 호출을 분리하거나 `@TransactionalEventListener(AFTER_COMMIT)`에서 호출).
+- 호출 스레드의 활성 트랜잭션을 거부하는 가드(`TransactionSynchronizationManager.isActualTransactionActive()`)는 두지
+  않았다. 마지막 Step의 Tasklet도 `ResourcelessTransactionManager` 트랜잭션 안에서 실행돼 이 값이 `true`라(확인함),
+  가드를 두면 정상 경로인 Job 마지막 Step이 실패한다. 호출 조건은 문서·Javadoc 계약으로만 지킨다.
+- 마지막 Step은 Manager Step(모든 Partition)이 성공했을 때만 실행된다. Partition이 하나라도 실패하면 실행되지 않고
+  Job은 `FAILED`다. 재처리 Step이 실패해도 Job은 `FAILED`이며 이미 커밋된 묶음은 유지된다.
+- Job 파라미터는 바뀌지 않았다. 재처리 Step은 수집 기간 밖 월의 결손도 대상으로 하므로 수집 기간과 무관하다(제외 대상은 아래).
+- **자동 재처리의 제외 대상**: 마지막 Step은 `ReprocessScope.allExceptJobExecution(이 Step의 JobExecution id)`로
+  호출해, 같은 실행의 수집 Partition이 방금 기록·재관측한 결손을 뺀다. SQL 조건은
+  `NOT EXISTS (SELECT 1 FROM transaction_ingest_task t WHERE ingest_gap.task_type = 'TRANSACTION_INGEST' AND t.id = ingest_gap.task_id AND t.job_execution_id = :jobExecutionId)`다.
+  수집이 결손을 재관측하면 `upsertPending`이 `task_id`를 그 실행 원장으로 바꾸므로 시각 비교 없이 정확하다. `task_id`가
+  NULL이거나 다른 원장 유형(`APARTMENT_INGEST`·`GAP_REPROCESS`)인 결손은 빼지 않는다(`NOT IN`·`NOT (A AND B)`는
+  NULL 때문에 행이 빠질 수 있어 `NOT EXISTS`를 쓴다). 이유: 그 결손은 같은 코드와 Job 시작 때 만든 매칭 스냅샷으로 방금
+  매칭에 실패했으므로, 다시 돌려도 결과가 같고 `retry_count`만 오른다(재적재 후 실행마다 약 3만 건의 불필요한 UPDATE).
+  관리자 호출(`all`·`byAptSeq`·`byGapIds`)은 아무것도 빼지 않는다.
+- **한계**: Job 시작(매칭 스냅샷 생성) 뒤에 커밋된 수동 규칙·아파트는 이번 실행의 수집 결손에 반영되지 않고, 다음 수집
+  실행(재관측 또는 그 실행의 마지막 Step)이나 관리자 재처리에서 반영된다. 실패한 JobExecution을 재시작하면 이전 실행에서
+  이미 완료된 Partition의 원장은 `job_execution_id`가 이전 값이라 그 결손은 빠지지 않고 다시 시도된다(`retry_count`만 더
+  오르고 정합성 문제는 없다).
+
+### 11.2 대상
+
+- `data_type='TRANSACTION'`이고 `status='PENDING'`인 결손. 사유(`APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`,
+  `INVALID_FIELD`, `PARSE_ERROR`)는 가리지 않는다.
+- `RESOLVED`·`IGNORED`는 건드리지 않는다(IGNORED를 자동으로 되살리지 않는다). 결손 행을 삭제하지 않는다.
+- 수동 규칙 삭제로 떼어낸 거래의 결손(9.7, `task_type`·`task_id` NULL)도 대상이다. payload에 단지명·도로명이 없어 같은 키의
+  살아 있는 수동 규칙이 생겨야 해결된다. 붙어 있던 아파트의 `legal_dong_code`가 없어 payload에 `umdCd`가 없으면 규칙이
+  있어도 `INVALID_FIELD`로 남고 그 월을 다시 수집해야 풀린다(9.7 예외).
+- **아파트 결손(`data_type='APARTMENT'`)은 대상이 아니다.** payload에 기본정보·좌표가 없어 API를 다시 불러야 하므로,
+  다음 ApartmentSyncJob이 그 단지를 저장하면 8.6의 자동 해결로 닫힌다.
+
+### 11.3 처리 규칙
+
+| 순서 | 내용 |
+| --- | --- |
+| 1 | 결손을 id 오름차순으로 **500건씩** 잠근다: `... WHERE data_type='TRANSACTION' AND status='PENDING' AND id > :직전 묶음 마지막 id ORDER BY id LIMIT 500 FOR UPDATE OF ingest_gap SKIP LOCKED`(Job 마지막 Step은 11.1의 제외 조건이 더 붙는다). 묶음 1개 = 트랜잭션 1개(`REQUIRES_NEW`, 호출자 트랜잭션과 무관) |
+| 2 | 첫 묶음에서 매칭 스냅샷을 새로 만든다(아파트 1회 + 수동 규칙 1회 조회). 대상이 0건이면 만들지 않고 집계 0으로 끝난다 |
+| 3 | payload → `AptTradeItem`(`TradePayloadReader`, 10.4의 17개 필드) → `TransactionSyncProcessor`(= 160의 `TradeNormalizer` + 159 `ApartmentMatcher`). 규칙을 복제하지 않는다 |
+| 4 | 성공한 결손: 묶음 안 같은 dedup_key는 마지막 1건만 남겨 `apartment_transaction` UPSERT(10.5와 같은 SQL) → 결손을 **id로** `RESOLVED`, `resolved_at=now()`, `resolved_by` |
+| 5 | 다시 실패한 결손: `PENDING` 유지, `retry_count+1`, `last_retried_at=now()`, `reason_code`·`reason_detail`·`matcher_version`을 이번 결과로 갱신(예: `APARTMENT_NOT_FOUND` → `AMBIGUOUS_MATCH`, 필드 오류는 `matcher_version` NULL) |
+| 6 | 4·5를 같은 묶음 트랜잭션에서 커밋하고 다음 묶음으로 간다. 잠근 행 수가 500보다 적으면 끝낸다 |
+
+- **id로 해결하는 이유**: `INVALID_FIELD`·`PARSE_ERROR` 결손은 `gap_key`가 `RAW:` 해시라, 정규화가 고쳐져 새
+  dedup_key가 나오면 키가 달라진다. 키로 닫으면 이런 결손이 영영 닫히지 않는다.
+- 다시 실패해도 `gap_key`·`payload`·`last_seen_at`·`task_type`·`task_id`는 바꾸지 않는다(관측 이력은 수집만 갱신한다).
+  `RAW:` 결손이 이제는 dedup_key를 만들 수 있지만 여전히 매칭에 실패하면 `gap_key`는 `RAW:` 그대로다(11.6).
+- 매칭 실패 거래로 `apartment` 행을 만들지 않는다.
+- 묶음은 `id > 직전 묶음 마지막 id`로 이어 가므로 한 번의 실행에서 같은 결손을 두 번 처리하지 않는다(다시 실패해 PENDING으로
+  남은 결손을 같은 실행에서 다시 집지 않는다).
+
+### 11.4 원자성·동시성·오류
+
+- 실거래 UPSERT와 결손 `RESOLVED`는 같은 트랜잭션이다. UPSERT가 실패하거나, UPSERT 뒤 결손 갱신(`RESOLVED`·재시도
+  기록)이 실패하면 그 묶음 전체(실거래·결손 모두)가 롤백된다. UPSERT 없이 `RESOLVED`만 남는 경우는 없다.
+- 묶음 처리 중 예외(DB 오류 등)가 나면 그 묶음을 롤백하고 **재처리를 멈춘다**(다음 묶음을 처리하지 않는다).
+  Postgres는 오류가 난 트랜잭션을 더 쓸 수 없고, 원인을 모른 채 계속하지 않기 위해서다. 매칭 실패는 오류가 아니다.
+- 잠긴 행(다른 재처리가 처리 중)은 기다리지 않고 건너뛴다(`SKIP LOCKED`). 자동·관리자 재처리가 겹쳐도 각 결손은 한 번만
+  처리된다.
+- **수집 Writer와 재처리가 동시에 돌면 교착(deadlock)이 날 수 있다.** 잠금 순서가 반대다: 수집 Writer는
+  `apartment_transaction` UPSERT → `ingest_gap` 갱신, 재처리는 `ingest_gap` 잠금(`FOR UPDATE`) → `apartment_transaction`
+  UPSERT. 같은 dedup_key·같은 결손을 서로 잡으면 PostgreSQL이 교착을 감지해 한쪽 트랜잭션을 롤백한다(SQLState `40P01`).
+  롤백된 쪽은 그 Chunk·묶음 전체가 원상으로 돌아가므로 데이터는 손상되지 않는다. 다만 그 쪽 Step(수집 Partition 또는 재처리)은
+  실패한다. Job 안에서는 재처리 Step이 Partition이 모두 끝난 뒤에 돌아 겹치지 않고, 겹치는 경우는 수집 Job 실행 중
+  관리자 재처리(207)를 호출할 때다.
+- **이월(162/207)**: 수집 Job(TransactionSyncJob) 실행 중에는 관리자 재처리를 차단한다(실행 중 Job 확인 후 거부). 161에서는
+  차단 장치를 두지 않았다.
+- payload가 10.4 계약과 다르면(객체가 아님, 값이 문자열이 아님) 그 결손은 바꾸지 않고 건너뛰며 경고 로그에 결손 id만 남긴다.
+- 묶음 오류 로그(`[batch-gap-reprocess] 결손 재처리 묶음 실패로 중단합니다`)에는 범위·`afterId`·묶음 크기·예외 클래스명·
+  SQLState(원인 사슬에 있으면, 없으면 `-`)만 남긴다. 예외 메시지와 스택은 남기지 않는다. PostgreSQL 오류 Detail
+  (`Failing row contains (...)`)에 payload·행 값이 담길 수 있어서다. 원인 분석은 SQLState와 DB 서버 로그로 한다.
+
+### 11.5 결과 집계
+
+`ReprocessResult(targeted, resolved, stillFailed, skipped, failedWithError)`. 별도 원장(실행 이력) 테이블은 두지 않는다.
+
+| 값 | 의미 |
+| --- | --- |
+| `targeted` | 잠가 처리를 시도한 결손 수(오류로 롤백된 묶음 포함) |
+| `resolved` | `RESOLVED`로 닫은 수(커밋된 묶음만) |
+| `stillFailed` | 다시 실패해 `retry_count`를 올린 수(커밋된 묶음만) |
+| `skipped` | payload를 읽지 못한 결손 + id 범위에서 대상이 아니었던 id(없음·PENDING 아님·아파트 결손·다른 실행이 잠금 중·중단으로 도달 못함) |
+| `failedWithError` | 롤백된 묶음의 결손 수. 0보다 크면 중단된 것이다. 잠금 조회 자체가 실패하면 1(`targeted`에는 더하지 않음) |
+
+- 로그: `[batch-gap-reprocess] 결손 재처리 종료: scope=…, resolvedBy=…, 대상=…, 해결=…, …`(결손 id 목록·payload는 남기지 않는다). 마지막 Step은 `scope=all(exceptJobExecution=N)`으로 남는다.
+- 마지막 Step의 StepExecution: `readCount`=대상, `writeCount`=해결, `filterCount`=여전히 실패, `readSkipCount`=건너뜀,
+  ExecutionContext `gapReprocess.{targeted,resolved,stillFailed,skipped,failedWithError}`. `failedWithError>0`이면
+  Step은 예외로 `FAILED`(메시지에 집계만, 비밀값 없음).
+- `transaction_ingest_task` 카운터는 수집분만 센다. 재처리 결과는 원장 카운터에 더하지 않는다.
+
+### 11.6 payload 보관과 알려진 한계
+
+- payload는 공공데이터 원문 필드만 담는다(개인정보·서비스 키 없음, 10.4). `RESOLVED`·`IGNORED` 행도 해결 이력으로 보관한다.
+  보관 기간 정리는 운영 후 결정한다.
+- 마지막 Step은 같은 실행이 수집한 결손을 빼므로(11.1), 매 실행 다시 관측되는 결손의 `retry_count`는 오르지 않는다.
+  수집 범위 밖으로 밀려난 월의 결손처럼 이번 실행이 관측하지 않은 결손만 실행마다 재시도되어 `retry_count`가 1씩 오른다.
+  `retry_count`는 "재처리 시도 횟수"이지 실패 심각도가 아니다.
+- 다시 실패한 `RAW:` 결손이 이제 dedup_key를 만들 수 있게 됐다면, 다음 수집에서 같은 거래가 dedup_key `gap_key`로 새
+  PENDING 행을 만들 수 있다(같은 거래의 PENDING 2행). 매칭에 성공하면 재처리가 둘 다 id로 닫는다(수집 Writer는 키가 같은
+  행만 닫는다).
+- `byAptSeq`는 `payload ->> 'aptSeq'`를 인덱스 없이 PENDING 실거래 결손 안에서 찾는다. 결손이 수만 건이어도
+  상태 인덱스로 좁힌 뒤 비교하므로 관리자 단건 호출에는 충분하다고 보지만 실측은 하지 않았다(164).
+- 결손이 수만 건일 때 마지막 Step 소요 시간은 실측 전이다(스펙 추정: 결손 4만 건 수십 초, 164에서 측정).
+- 같은 묶음 안에서 두 결손이 같은 dedup_key로 해결되면 UPSERT는 마지막 값 1건이고 두 결손 모두 `RESOLVED`다.

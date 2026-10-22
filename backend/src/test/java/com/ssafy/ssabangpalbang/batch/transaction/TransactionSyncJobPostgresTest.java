@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.batch.transaction;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptTradeClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
@@ -15,6 +16,7 @@ import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.JobParametersBuilder;
 import org.springframework.batch.core.JobParametersInvalidException;
+import org.springframework.batch.core.StepExecution;
 import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,6 +37,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.ssafy.ssabangpalbang.batch.transaction.TradeItemFixture.trade;
@@ -46,7 +49,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * S15P31F104-160 TransactionSyncJob 인수 조건을 실제 PostgreSQL(Flyway V39까지)에서 검증한다.
+ * S15P31F104-160 TransactionSyncJob 인수 조건과 161 마지막 Step(결손 재처리) 실행 조건을 실제 PostgreSQL(Flyway V39까지)에서
+ * 검증한다.
  * 실거래 API 클라이언트는 mock이다(실제 공공데이터 API를 호출하지 않는다). 응답 값은 모두 가짜다.
  */
 @Tag("postgres")
@@ -165,7 +169,7 @@ class TransactionSyncJobPostgresTest {
     }
 
     @Test
-    void 같은_응답을_새_runKey로_재수집하면_변경이_없고_결손은_last_seen_at만_갱신된다() throws Exception {
+    void 같은_응답을_새_runKey로_재수집하면_실거래는_변경이_없고_결손은_PENDING_그대로_last_seen_at이_갱신된다() throws Exception {
         givenTrades(GANGNAM, standardTrades());
         run();
         List<Map<String, Object>> before = transactionRows();
@@ -442,6 +446,152 @@ class TransactionSyncJobPostgresTest {
         )).isInstanceOf(JobParametersInvalidException.class);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM transaction_ingest_task", Integer.class))
                 .isZero();
+    }
+
+    @Test
+    void 모든_Partition이_성공하면_마지막에_결손_재처리_Step이_돌아_수집_범위_밖_월의_결손을_해결하고_이번_실행의_수집_결손은_건너뛴다()
+            throws Exception {
+        givenTrades(GANGNAM, standardTrades());
+        long target = apartmentIds.get(0);
+        long oldGap = oldMonthGap("T160J-OLD");
+        jdbcTemplate.update(
+                "INSERT INTO apartment_match_rule (apt_seq, apt_dong, apartment_id) VALUES ('T160J-OLD', '', ?)",
+                target
+        );
+
+        JobExecution execution = run();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        StepExecution reprocessStep = step(execution, TransactionSyncJobConfig.GAP_REPROCESS_STEP_NAME);
+        assertThat(reprocessStep.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(reprocessStep.getReadCount()).isEqualTo(1);
+        assertThat(reprocessStep.getWriteCount()).isEqualTo(1);
+        assertThat(reprocessStep.getFilterCount()).isZero();
+        assertThat(reprocessStep.getExecutionContext().getInt("gapReprocess.resolved")).isEqualTo(1);
+        assertThat(reprocessStep.getExecutionContext().getInt("gapReprocess.targeted")).isEqualTo(1);
+        assertThat(transaction("T160J-OLD")).containsEntry("apartment_id", target)
+                .containsEntry("match_method", "MANUAL_RULE")
+                .containsEntry("deal_date", Date.valueOf(LocalDate.of(2019, 1, 15)));
+        assertThat(jdbcTemplate.queryForMap("SELECT status, resolved_by FROM ingest_gap WHERE id = ?", oldGap))
+                .containsEntry("status", "RESOLVED")
+                .containsEntry("resolved_by", "BATCH");
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT retry_count FROM ingest_gap WHERE data_type = 'TRANSACTION' AND status = 'PENDING'
+                """, Integer.class)).as("이번 실행이 기록한 결손은 재처리하지 않는다").hasSize(UNMATCHED).containsOnly(0);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM ingest_gap
+                WHERE data_type = 'TRANSACTION' AND status = 'PENDING' AND last_retried_at IS NOT NULL
+                """, Integer.class)).isZero();
+        assertThat(task(execution, GANGNAM)).as("원장 카운터는 수집분만 센다")
+                .containsEntry("inserted_count", MATCHED)
+                .containsEntry("gap_count", UNMATCHED);
+    }
+
+    @Test
+    void 이전_실행이_기록한_결손은_다음_실행이_재관측하지_않으면_마지막_Step에서_재처리되고_재관측하면_다시_빠진다() throws Exception {
+        givenTrades(GANGNAM, standardTrades());
+        run();
+
+        givenTrades(GANGNAM, List.of());
+        JobExecution notObserved = run();
+
+        StepExecution retried = step(notObserved, TransactionSyncJobConfig.GAP_REPROCESS_STEP_NAME);
+        assertThat(retried.getReadCount()).isEqualTo(UNMATCHED);
+        assertThat(retried.getWriteCount()).isZero();
+        assertThat(retried.getFilterCount()).isEqualTo(UNMATCHED);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT retry_count FROM ingest_gap WHERE data_type = 'TRANSACTION' AND status = 'PENDING'
+                """, Integer.class)).hasSize(UNMATCHED).containsOnly(1);
+
+        givenTrades(GANGNAM, standardTrades());
+        JobExecution reobserved = run();
+
+        StepExecution skipped = step(reobserved, TransactionSyncJobConfig.GAP_REPROCESS_STEP_NAME);
+        assertThat(skipped.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(skipped.getReadCount()).as("재관측하면 task_id가 이번 실행 원장으로 바뀌어 빠진다").isZero();
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT retry_count FROM ingest_gap WHERE data_type = 'TRANSACTION' AND status = 'PENDING'
+                """, Integer.class)).hasSize(UNMATCHED).containsOnly(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM ingest_gap g
+                JOIN transaction_ingest_task t ON t.id = g.task_id
+                WHERE g.data_type = 'TRANSACTION' AND g.status = 'PENDING' AND t.job_execution_id = ?
+                """, Integer.class, reobserved.getId())).isEqualTo(UNMATCHED);
+    }
+
+    @Test
+    void Partition이_하나라도_실패하면_결손_재처리_Step은_실행되지_않는다() throws Exception {
+        when(tradeClient.fetch(GANGNAM, DEAL_YM)).thenThrow(ExternalApiException.resultCode(
+                ErrorCode.EXTERNAL_API_FAILED, "실거래 API", "22"
+        ));
+        long oldGap = oldMonthGap("T160J-OLD");
+        jdbcTemplate.update(
+                "INSERT INTO apartment_match_rule (apt_seq, apt_dong, apartment_id) VALUES ('T160J-OLD', '', ?)",
+                apartmentIds.get(0)
+        );
+
+        JobExecution execution = run();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(execution.getStepExecutions()).extracting(StepExecution::getStepName)
+                .doesNotContain(TransactionSyncJobConfig.GAP_REPROCESS_STEP_NAME);
+        assertThat(jdbcTemplate.queryForMap("SELECT status, retry_count FROM ingest_gap WHERE id = ?", oldGap))
+                .containsEntry("status", "PENDING")
+                .containsEntry("retry_count", 0);
+        assertThat(transactionCount()).isZero();
+    }
+
+    @Test
+    void 결손_재처리_묶음이_DB_오류면_Step과_Job이_FAILED다() throws Exception {
+        long oldGap = oldMonthGap("T160J-OLD");
+        jdbcTemplate.update(
+                "INSERT INTO apartment_match_rule (apt_seq, apt_dong, apartment_id) VALUES ('T160J-OLD', '', ?)",
+                apartmentIds.get(0)
+        );
+        // 테스트용 제약 위반 주입: 재처리의 결손 RESOLVED 갱신만 실패한다.
+        jdbcTemplate.execute("""
+                ALTER TABLE ingest_gap
+                    ADD CONSTRAINT ck_test_161_job_fail CHECK (NOT (status = 'RESOLVED' AND gap_key LIKE 'T160J-OLD|%'))
+                    NOT VALID
+                """);
+        JobExecution execution;
+        try {
+            execution = run();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE ingest_gap DROP CONSTRAINT ck_test_161_job_fail");
+        }
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
+        StepExecution reprocessStep = step(execution, TransactionSyncJobConfig.GAP_REPROCESS_STEP_NAME);
+        assertThat(reprocessStep.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(reprocessStep.getExecutionContext().getInt("gapReprocess.failedWithError")).isEqualTo(1);
+        assertThat(step(execution, TransactionSyncJobConfig.MANAGER_STEP_NAME).getStatus())
+                .isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM ingest_gap WHERE id = ?", String.class, oldGap))
+                .isEqualTo("PENDING");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM apartment_transaction WHERE apt_seq = 'T160J-OLD'", Integer.class
+        )).isZero();
+    }
+
+    /** 수집 범위(202609) 밖인 2019-01 계약 거래의 미매칭 결손. payload는 160 Writer와 같은 형식이다. */
+    private long oldMonthGap(String aptSeq) throws Exception {
+        Map<String, String> payload = new TreeMap<>(TradeNormalizer.payload(
+                trade().aptSeq(aptSeq).aptName("옛미등록").road("없는길", "00099").dealMonth("1").build()
+        ));
+        payload.put("dealYear", "2019");
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO ingest_gap (data_type, task_type, gap_key, payload, reason_code, matcher_version)
+                VALUES ('TRANSACTION', 'TRANSACTION_INGEST', ?, CAST(? AS jsonb), 'APARTMENT_NOT_FOUND', 'match-v1')
+                RETURNING id
+                """, Long.class, aptSeq + "|2019-01-15|84.96|12|101", new ObjectMapper().writeValueAsString(payload));
+    }
+
+    private static StepExecution step(JobExecution execution, String stepName) {
+        return execution.getStepExecutions().stream()
+                .filter(step -> step.getStepName().equals(stepName))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Step이 실행되지 않았습니다: " + stepName));
     }
 
     private JobExecution run() throws Exception {

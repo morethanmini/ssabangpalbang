@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
 import com.ssafy.ssabangpalbang.batch.BatchIngestProperties;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSyncJobConfig;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
+import com.ssafy.ssabangpalbang.batch.gap.TransactionGapReprocessor;
 import com.ssafy.ssabangpalbang.batch.ledger.IngestTaskLedgerRepository;
 import com.ssafy.ssabangpalbang.batch.ledger.TransactionPartitionLedgerListener;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshotLoader;
@@ -17,13 +18,13 @@ import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
+import org.springframework.batch.support.transaction.ResourcelessTransactionManager;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.SyncTaskExecutor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -40,6 +41,9 @@ import java.time.Clock;
  *       한 Partition이 실패해도 나머지는 실행되고 Job은 FAILED로 끝난다.</li>
  *   <li>매칭 스냅샷은 JobExecution마다 한 번 만든다(@JobScope Processor가 매처를 갖는다).
  *       스냅샷을 {@code ExecutionContext}에 넣지 않는다(DB에 직렬화된다).</li>
+ *   <li>마지막 Step {@code transactionGapReprocessStep}(161)이 PENDING 실거래 결손을 저장된 payload로
+ *       재처리한다(API 호출 없음, docs/BATCH_INGEST.md 11절). 같은 JobExecution의 수집 Partition이 기록·재관측한
+ *       결손은 뺀다({@link TransactionGapReprocessTasklet}).</li>
  *   <li>정리 SQL 전에는 실행하지 않는다(docs/BATCH_INGEST.md 7절). 실행 차단 장치는 두지 않는다(사용자 결정).</li>
  * </ul>
  */
@@ -50,11 +54,17 @@ public class TransactionSyncJobConfig {
     public static final String JOB_NAME = "transactionSyncJob";
     public static final String MANAGER_STEP_NAME = "transactionSyncManagerStep";
     public static final String WORKER_STEP_NAME = "transactionSyncWorkerStep";
+    public static final String GAP_REPROCESS_STEP_NAME = "transactionGapReprocessStep";
 
+    /**
+     * Partition Step이 모두 성공(COMPLETED)해야 마지막 결손 재처리 Step(161)으로 넘어간다. Partition이 하나라도
+     * 실패하면 Manager Step이 FAILED라 재처리 Step은 실행되지 않고 Job은 FAILED다.
+     */
     @Bean
     public Job transactionSyncJob(
             JobRepository jobRepository,
             Step transactionSyncManagerStep,
+            Step transactionGapReprocessStep,
             BatchIngestProperties properties,
             Clock clock
     ) {
@@ -63,6 +73,21 @@ public class TransactionSyncJobConfig {
                         clock, properties.getTransaction().getMaxMonths()
                 ))
                 .start(transactionSyncManagerStep)
+                .next(transactionGapReprocessStep)
+                .build();
+    }
+
+    /** 묶음 트랜잭션은 재처리 서비스가 직접 연다. Step 자체는 DB 트랜잭션을 잡지 않는다. */
+    @Bean
+    public Step transactionGapReprocessStep(
+            JobRepository jobRepository,
+            TransactionGapReprocessor transactionGapReprocessor
+    ) {
+        return new StepBuilder(GAP_REPROCESS_STEP_NAME, jobRepository)
+                .tasklet(
+                        new TransactionGapReprocessTasklet(transactionGapReprocessor),
+                        new ResourcelessTransactionManager()
+                )
                 .build();
     }
 
@@ -135,12 +160,12 @@ public class TransactionSyncJobConfig {
 
     @Bean
     public TransactionSyncWriter transactionSyncWriter(
-            JdbcTemplate jdbcTemplate,
+            TransactionUpsertRepository transactionUpsertRepository,
             IngestGapRepository gapRepository,
             IngestTaskLedgerRepository ledgerRepository,
             ObjectMapper objectMapper
     ) {
-        return new TransactionSyncWriter(jdbcTemplate, gapRepository, ledgerRepository, objectMapper);
+        return new TransactionSyncWriter(transactionUpsertRepository, gapRepository, ledgerRepository, objectMapper);
     }
 
     @Bean
