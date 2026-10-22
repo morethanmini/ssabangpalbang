@@ -351,6 +351,8 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 - 도메인 테이블(report, checklist, member 등)에 FK를 두지 않는다. 이력이 업무 데이터의 삭제·파기를 막지 않게 하기 위해서다.
   `member_id`는 회원 ID 숫자만 담는다. 탈퇴 파기 후에는 익명화된 회원 행을 가리킨다.
 - 보존기간은 정해지지 않았다(Jira 미정 정책).
+- 체크리스트의 `client_attempt_id`와 `run_key`에는 클라이언트가 보낸 생성 시도 ID(`X-Checklist-Generation-Attempt-Id`, 최대 64자)가
+  그대로 들어간다. `checklist_generation_progress.attempt_id`와 같은 값이다. 관리자 API로 내보낼 때는 `run_key`를 응답에서 뺀다.
 
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
