@@ -114,7 +114,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "member_review(reviewer_id)->member(id)",
             "member_review(reviewee_id)->member(id)",
             "checklist_generation_progress(session_id)->field_session(id)",
-            "checklist_generation_progress(member_id)->member(id)"
+            "checklist_generation_progress(member_id)->member(id)",
+            "member_withdrawal(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -220,7 +221,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "member_review.ck_member_review_rating",
             "member_review.ck_member_review_not_self",
             "checklist_generation_progress.checklist_generation_progress_status_check",
-            "checklist_generation_progress.checklist_generation_progress_progress_rate_check"
+            "checklist_generation_progress.checklist_generation_progress_progress_rate_check",
+            "member_withdrawal.member_withdrawal_channel_check",
+            "member_withdrawal.member_withdrawal_status_check",
+            "member_withdrawal.member_withdrawal_check"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -246,7 +250,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_post_comment_post_created_active", "idx_stt_dispatch_outbox_ready",
             "idx_stt_audio_cleanup_ready", "idx_route_waypoint_item_checklist_item",
             "idx_field_visit_close_vote_session_id", "idx_notification_recipient_read_sent",
-            "idx_member_review_reviewee_created"
+            "idx_member_review_reviewee_created",
+            "uq_member_withdrawal_member_pending",
+            "idx_member_withdrawal_status_purge_scheduled_at"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -298,7 +304,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("member_review.ck_member_review_rating", List.of("rating", "1", "5")),
             Map.entry("member_review.ck_member_review_not_self", List.of("reviewer_id", "reviewee_id", "<>")),
             Map.entry("checklist_generation_progress.checklist_generation_progress_status_check", List.of("status", "in_progress", "done", "failed")),
-            Map.entry("checklist_generation_progress.checklist_generation_progress_progress_rate_check", List.of("progress_rate", "0", "100"))
+            Map.entry("checklist_generation_progress.checklist_generation_progress_progress_rate_check", List.of("progress_rate", "0", "100")),
+            Map.entry("member_withdrawal.member_withdrawal_channel_check", List.of("channel", "app", "web")),
+            Map.entry("member_withdrawal.member_withdrawal_status_check", List.of("status", "pending", "cancelled", "completed")),
+            Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -350,7 +359,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_route_waypoint_item_checklist_item", index("field_visit_route_waypoint_item", false, "btree", List.of("checklist_item_id"), List.of())),
             Map.entry("idx_field_visit_close_vote_session_id", index("field_visit_close_vote", false, "btree", List.of("field_session_id"), List.of())),
             Map.entry("idx_notification_recipient_read_sent", index("notification", false, "btree", List.of("recipient_id", "is_read", "sent_at desc", "id desc"), List.of())),
-            Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of()))
+            Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of())),
+            Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
+            Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
