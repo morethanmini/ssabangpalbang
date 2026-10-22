@@ -252,7 +252,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_field_visit_close_vote_session_id", "idx_notification_recipient_read_sent",
             "idx_member_review_reviewee_created",
             "uq_member_withdrawal_member_pending",
-            "idx_member_withdrawal_status_purge_scheduled_at"
+            "idx_member_withdrawal_status_purge_scheduled_at",
+            "idx_social_account_member_id",
+            "idx_follow_following_id"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -361,7 +363,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_notification_recipient_read_sent", index("notification", false, "btree", List.of("recipient_id", "is_read", "sent_at desc", "id desc"), List.of())),
             Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of())),
             Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
-            Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of()))
+            Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
+            Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
+            Map.entry("idx_follow_following_id", index("follow", false, "btree", List.of("following_id"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
