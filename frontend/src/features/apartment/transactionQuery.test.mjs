@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import * as ts from 'typescript';
+
+const source = await readFile(new URL('./transactionQuery.ts', import.meta.url), 'utf8');
+const { outputText } = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022,
+  },
+});
+const { buildAreaChips, periodToParams, resolveTransactionListState } = await import(
+  `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
+);
+
+test('전체 기간은 날짜 파라미터를 보내지 않는다', () => {
+  assert.deepEqual(periodToParams('ALL', new Date(2026, 9, 22)), {});
+});
+
+test('최근 1년·3년은 양 끝 포함 기준으로 1년(3년) 전 다음 날부터이며 toDate는 서버에 맡긴다', () => {
+  assert.deepEqual(periodToParams('ONE_YEAR', new Date(2026, 9, 22)), {
+    fromDate: '2025-10-23',
+  });
+  assert.deepEqual(periodToParams('THREE_YEARS', new Date(2026, 0, 1)), {
+    fromDate: '2023-01-02',
+  });
+});
+
+test('윤일에서 1년 전은 2월 말일 다음 날인 3월 1일부터다', () => {
+  assert.deepEqual(periodToParams('ONE_YEAR', new Date(2028, 1, 29)), {
+    fromDate: '2027-03-01',
+  });
+});
+
+test('월말에서 1년 전 다음 날은 다음 달 1일이다', () => {
+  assert.deepEqual(periodToParams('ONE_YEAR', new Date(2026, 11, 31)), {
+    fromDate: '2026-01-01',
+  });
+});
+
+test('면적 칩은 최신 거래 면적과 조회 결과를 합쳐 중복 없이 오름차순이다', () => {
+  assert.deepEqual(
+    buildAreaChips(84.8, [59.97, 84.8, null, 84.80000001, 114.5]),
+    [59.97, 84.8, 114.5],
+  );
+});
+
+test('면적 칩은 null·0 이하·숫자가 아닌 값을 버린다', () => {
+  assert.deepEqual(buildAreaChips(null, [0, -3, Number.NaN, null]), []);
+  assert.deepEqual(buildAreaChips(undefined, [59.9]), [59.9]);
+});
+
+test('목록 상태는 로딩 → 오류 → 빈 결과 → 목록 순으로 정한다', () => {
+  assert.equal(
+    resolveTransactionListState({ isError: false, isPending: true, itemCount: 0 }),
+    'loading',
+  );
+  assert.equal(
+    resolveTransactionListState({ isError: true, isPending: false, itemCount: 3 }),
+    'error',
+  );
+  assert.equal(
+    resolveTransactionListState({ isError: false, isPending: false, itemCount: 0 }),
+    'empty',
+  );
+  assert.equal(
+    resolveTransactionListState({ isError: false, isPending: false, itemCount: 2 }),
+    'ready',
+  );
+});
