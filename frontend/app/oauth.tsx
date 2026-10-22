@@ -1,5 +1,6 @@
 import { Redirect } from 'expo-router';
 
+import { APP_HOME_ROUTE } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { SplashScreen } from '@/components/SplashScreen';
 
@@ -22,7 +23,7 @@ export default function OAuthRedirectScreen() {
 
   if (status === 'authenticated') {
     return (
-      <Redirect href={onboardingRequired ? '/(auth)/onboarding' : '/(app)/(tabs)/home'} />
+      <Redirect href={onboardingRequired ? '/(auth)/onboarding' : APP_HOME_ROUTE} />
     );
   }
 

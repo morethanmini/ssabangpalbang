@@ -52,6 +52,7 @@ import {
   unfavoriteReport,
 } from '@/features/member/api/favorites';
 import { apartmentImageSource } from '@/lib/apartmentImage';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 
 // 배경 상단 우측 민트 블러 원(radial 글로우) — 커뮤니티 화면과 동일한 방식.
@@ -176,11 +177,14 @@ function apartmentToCard(item: FavoriteApartment, imageIndex: number): CardVM {
       value: transaction ? formatCompactPrice(transaction.price) : '정보 없음',
       sub: areaAndDate,
     },
-    right: {
-      label: '연결된 탐색',
-      value: `모집 스터디 ${item.recruitingStudyCount}`,
-      sub: `완료 리포트 ${item.completedReportCount}`,
-    },
+    // core 빌드에는 스터디·리포트가 없어 '연결된 탐색' 대신 찜한 날을 보여 줍니다.
+    right: isCoreTrack
+      ? { label: '찜한 날', value: formatSavedDate(item.favoritedAt) || '—' }
+      : {
+          label: '연결된 탐색',
+          value: `모집 스터디 ${item.recruitingStudyCount}`,
+          sub: `완료 리포트 ${item.completedReportCount}`,
+        },
     savedAt: item.favoritedAt,
     favorite: { kind: 'apartment', id: item.apartmentId },
   };
@@ -404,7 +408,8 @@ export default function WishlistScreen() {
   const reportsQuery = useInfiniteQuery({
     queryKey: ['member', 'me', 'favorite-reports', sessionVersion, { size: PAGE_SIZE }],
     queryFn: ({ pageParam }) => getFavoriteReports(pageParam, PAGE_SIZE),
-    enabled: accessToken !== null,
+    // core 빌드는 리포트 탭이 없어 조회하지 않습니다.
+    enabled: accessToken !== null && !isCoreTrack,
     initialPageParam: 0,
     getNextPageParam: (lastPage) =>
       lastPage.page + 1 < lastPage.totalPages ? lastPage.page + 1 : undefined,
@@ -543,29 +548,31 @@ export default function WishlistScreen() {
         ) : null}
       </View>
 
-      {/* 탭 — 장소/리포트 + 애니메이션 밑줄. */}
-      <View style={styles.tabsWrap}>
-        <View style={styles.tabsRow} onLayout={(event) => setTabsWidth(event.nativeEvent.layout.width)}>
-          {(['PLACES', 'REPORTS'] as const).map((tab) => {
-            const selected = activeTab === tab;
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                key={tab}
-                onPress={() => selectTab(tab)}
-                style={styles.tabButton}
-              >
-                <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>
-                  {tab === 'PLACES' ? '장소' : '리포트'}{' '}
-                  <Text style={styles.tabCount}>{tab === 'PLACES' ? placeCount : reportCount}</Text>
-                </Text>
-              </Pressable>
-            );
-          })}
-          <Animated.View style={[styles.tabUnderline, { width: tabsWidth / 2 }, underlineStyle]} />
+      {/* 탭 — 장소/리포트 + 애니메이션 밑줄. core 빌드는 장소 탭 하나라 탭 줄을 숨깁니다. */}
+      {!isCoreTrack && (
+        <View style={styles.tabsWrap}>
+          <View style={styles.tabsRow} onLayout={(event) => setTabsWidth(event.nativeEvent.layout.width)}>
+            {(['PLACES', 'REPORTS'] as const).map((tab) => {
+              const selected = activeTab === tab;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  key={tab}
+                  onPress={() => selectTab(tab)}
+                  style={styles.tabButton}
+                >
+                  <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>
+                    {tab === 'PLACES' ? '장소' : '리포트'}{' '}
+                    <Text style={styles.tabCount}>{tab === 'PLACES' ? placeCount : reportCount}</Text>
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Animated.View style={[styles.tabUnderline, { width: tabsWidth / 2 }, underlineStyle]} />
+          </View>
         </View>
-      </View>
+      )}
 
       {/* 콘텐츠 — 겹쳐(스택) / 목록. */}
       <View style={styles.content} onLayout={(event) => setStackHeight(event.nativeEvent.layout.height)}>
@@ -817,13 +824,15 @@ function EmptyWishlist({
         >
           <Text style={styles.ctaButtonText}>지도 둘러보기</Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/(app)/(tabs)/community')}
-          style={({ pressed }) => [styles.ctaButtonGhost, pressed && styles.pressed]}
-        >
-          <Text style={styles.ctaButtonGhostText}>커뮤니티 가기</Text>
-        </Pressable>
+        {!isCoreTrack && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/(app)/(tabs)/community')}
+            style={({ pressed }) => [styles.ctaButtonGhost, pressed && styles.pressed]}
+          >
+            <Text style={styles.ctaButtonGhostText}>커뮤니티 가기</Text>
+          </Pressable>
+        )}
       </View>
     </View>
   );

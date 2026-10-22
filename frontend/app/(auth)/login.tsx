@@ -19,6 +19,8 @@ import { useAuthStore } from '@/store/authStore';
 import { useSocialSignupStore } from '@/store/socialSignupStore';
 import { login, LoginError, type LoginErrorField } from '@/features/auth/api/login';
 import { socialLogin, SocialLoginError } from '@/features/auth/api/socialLogin';
+import { formatPurgeDate } from '@/features/member/api/withdrawal';
+import { appAlert } from '@/components/AppDialog';
 import {
   authorizeWithProvider,
   OAuthCancelledError,
@@ -30,6 +32,7 @@ import {
   usePendingAppLinkStore,
 } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   BUTTON_BACKGROUND_COLOR,
   ERROR_BACKGROUND_COLOR,
@@ -120,7 +123,20 @@ export default function LoginScreen() {
     if (reportId) capturePendingPath(`/open/report/${reportId}`);
   }, [capturePendingPath, params.returnToReportId]);
 
-  const handleSocialLogin = async (provider: SocialProvider) => {
+  // 탈퇴 유예(14일) 중인 계정이면 복구할지 묻고, 복구를 고르면 같은 로그인을 restoreWithdrawal로 다시 보낸다.
+  const askRestoreWithdrawal = (purgeScheduledAt: string | undefined, onRestore: () => void) => {
+    const purgeDate = formatPurgeDate(purgeScheduledAt);
+    appAlert(
+      '탈퇴 처리 중인 계정이에요',
+      `${purgeDate ? `${purgeDate}에 개인정보가 파기될 예정이에요.\n` : ''}지금 복구하고 로그인할까요?`,
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '복구하고 로그인', onPress: onRestore },
+      ],
+    );
+  };
+
+  const handleSocialLogin = async (provider: SocialProvider, restoreWithdrawal = false) => {
     if (isSubmitting || socialLoadingProvider) return;
 
     setFormError(undefined);
@@ -133,12 +149,15 @@ export default function LoginScreen() {
         authorizationCode,
         redirectUri: provider === 'KAKAO' ? redirectUri : undefined,
         state: provider === 'NAVER' ? state : undefined,
+        restoreWithdrawal,
       });
 
       if (!data.signupRequired) {
         // 일반 로그인 성공 처리와 동일: 토큰 저장 후 온보딩 완료 여부로 분기
         await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-        router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+        router.replace(
+          data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+        );
         return;
       }
 
@@ -153,7 +172,10 @@ export default function LoginScreen() {
       if (err instanceof OAuthCancelledError) {
         return; // 사용자가 직접 취소한 경우는 에러로 취급하지 않습니다.
       }
-      if (err instanceof OAuthProviderNotConfiguredError || err instanceof SocialLoginError) {
+      if (err instanceof SocialLoginError && err.code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+        // 인가 코드는 한 번만 쓸 수 있어서, 복구할 때는 간편 로그인부터 다시 받는다.
+        askRestoreWithdrawal(err.purgeScheduledAt, () => void handleSocialLogin(provider, true));
+      } else if (err instanceof OAuthProviderNotConfiguredError || err instanceof SocialLoginError) {
         setFormError(err.message);
       } else {
         setFormError('간편 로그인에 실패했습니다. 잠시 후 다시 시도해주세요.');
@@ -163,7 +185,7 @@ export default function LoginScreen() {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (restoreWithdrawal = false) => {
     if (isSubmitting || socialLoadingProvider) return;
 
     const validationErrors = validate(email);
@@ -174,11 +196,15 @@ export default function LoginScreen() {
 
     setIsSubmitting(true);
     try {
-      const data = await login({ email, password });
+      const data = await login({ email, password, restoreWithdrawal });
       await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-      router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+      router.replace(
+        data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+      );
     } catch (err) {
-      if (err instanceof LoginError && err.field) {
+      if (err instanceof LoginError && err.code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+        askRestoreWithdrawal(err.purgeScheduledAt, () => void handleSubmit(true));
+      } else if (err instanceof LoginError && err.field) {
         setFieldErrors((prev) => ({ ...prev, [err.field as LoginErrorField]: err.message }));
       } else if (err instanceof LoginError) {
         setFormError(err.message);
@@ -205,7 +231,11 @@ export default function LoginScreen() {
           <View style={styles.headerRow}>
             <View>
               <Text style={styles.title}>로그인</Text>
-              <Text style={styles.subtitle}>싸방팔방에서 임장을 이어가보세요.</Text>
+              <Text style={styles.subtitle}>
+                {isCoreTrack
+                  ? '관심 단지와 실거래를 확인해 보세요.'
+                  : '싸방팔방에서 임장을 이어가보세요.'}
+              </Text>
             </View>
           </View>
 
@@ -234,7 +264,7 @@ export default function LoginScreen() {
               autoComplete="password"
               textContentType="password"
               returnKeyType="done"
-              onSubmitEditing={handleSubmit}
+              onSubmitEditing={() => void handleSubmit()}
             />
 
             <Link href="/(auth)/signup" style={styles.signupLink}>
@@ -293,7 +323,7 @@ export default function LoginScreen() {
 
         <View style={[styles.bottomBar, { paddingBottom: Math.max(24, insets.bottom + 8) }]}>
           <Pressable
-            onPress={handleSubmit}
+            onPress={() => void handleSubmit()}
             disabled={isSubmitting || !!socialLoadingProvider}
             style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
           >

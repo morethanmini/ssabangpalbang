@@ -18,6 +18,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
 @Getter
 @Entity
@@ -129,6 +130,28 @@ public class Member {
     public void withdraw(Instant withdrawnAt) {
         this.status = MemberStatus.WITHDRAWN;
         this.deletedAt = Objects.requireNonNull(withdrawnAt);
+    }
+
+    public void restore() {
+        this.status = MemberStatus.ACTIVE;
+        this.deletedAt = null;
+    }
+
+    /**
+     * 파기 시점에 식별 정보를 지운다. 이메일·닉네임은 unique라 임의 값으로 바꿔
+     * 같은 이메일로 다시 가입할 수 있게 한다.
+     */
+    public void anonymize() {
+        String token = UUID.randomUUID().toString().replace("-", "");
+        this.email = "withdrawn-" + token + "@deleted.invalid";
+        this.nickname = "탈퇴회원#" + token.substring(0, 12);
+        this.passwordHash = null;
+        this.profileImageUrl = null;
+        this.selectedCharacterId = DEFAULT_CHARACTER_ID;
+        this.ageGroup = null;
+        this.ageGroupPublicAgreed = false;
+        this.serviceNotificationAgreed = false;
+        this.adNotificationAgreed = false;
     }
 
     private static String normalizeEmail(String email) {

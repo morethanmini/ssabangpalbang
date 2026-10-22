@@ -17,6 +17,33 @@ const BUILD_PROFILE = (
   'development'
 ).toLowerCase();
 const IS_RELEASE_BUILD = BUILD_PROFILE === 'preview' || BUILD_PROFILE === 'production';
+// Google Play 단계별 출시 트랙 (PLAY-CORE-001/002, FE-017). JS 쪽 판단은 src/lib/releaseTrack.ts 와 같은 기준입니다.
+const IS_CORE_TRACK = process.env.EXPO_PUBLIC_RELEASE_TRACK?.trim().toLowerCase() === 'core';
+/**
+ * core(GPS 없는 선행 버전)에서는 위치·임장·사진/음성·푸시 기능이 없으므로, 라이브러리가
+ * 자동으로 붙이는 권한까지 merged manifest 에서 제거합니다(tools:node="remove").
+ * 검사 기준: docs/ANDROID_PERMISSION_CHECK.md, scripts/check-android-permissions.mjs
+ */
+const CORE_BLOCKED_PERMISSIONS = [
+  'android.permission.ACCESS_FINE_LOCATION',
+  'android.permission.ACCESS_COARSE_LOCATION',
+  'android.permission.ACCESS_BACKGROUND_LOCATION',
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_LOCATION',
+  'android.permission.ACTIVITY_RECOGNITION',
+  'android.permission.CAMERA',
+  'android.permission.RECORD_AUDIO',
+  'android.permission.MODIFY_AUDIO_SETTINGS',
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+  'android.permission.ACCESS_MEDIA_LOCATION',
+  'android.permission.READ_EXTERNAL_STORAGE',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.SYSTEM_ALERT_WINDOW',
+  'com.google.android.c2dm.permission.RECEIVE',
+] as const;
 const PLACEHOLDER_PATTERN = /(change_?me|replace_?with|placeholder)/i;
 const ANDROID_PACKAGE = 'com.ssafy.ssabangpalbang';
 const REQUIRED_RELEASE_PUBLIC_VALUES = [
@@ -126,7 +153,7 @@ function validateGoogleServicesJson(): string | undefined {
 
 function validateReleaseEnvironment(): string | undefined {
   if (!IS_RELEASE_BUILD) {
-    return process.env.GOOGLE_SERVICES_JSON?.trim() || undefined;
+    return IS_CORE_TRACK ? undefined : process.env.GOOGLE_SERVICES_JSON?.trim() || undefined;
   }
 
   requireReleaseUrl('EXPO_PUBLIC_API_BASE_URL', 'https:');
@@ -140,6 +167,12 @@ function validateReleaseEnvironment(): string | undefined {
     );
   }
 
+  // 출시 트랙 오타(예: 'cor')가 조용히 전체 기능(gps) 빌드로 나가지 않게 막습니다.
+  const releaseTrack = process.env.EXPO_PUBLIC_RELEASE_TRACK?.trim();
+  if (releaseTrack && releaseTrack !== 'core' && releaseTrack !== 'gps') {
+    throw new Error(`[${BUILD_PROFILE}] EXPO_PUBLIC_RELEASE_TRACK must be either core or gps.`);
+  }
+
   const demoMode = requireReleaseValue('EXPO_PUBLIC_DEMO_MODE_ENABLED').toLowerCase();
   if (demoMode !== 'false') {
     throw new Error(
@@ -147,7 +180,8 @@ function validateReleaseEnvironment(): string | undefined {
     );
   }
 
-  return validateGoogleServicesJson();
+  // core 는 푸시 알림(FCM)을 쓰지 않아 google-services.json 을 요구하지도, 넣지도 않습니다.
+  return IS_CORE_TRACK ? undefined : validateGoogleServicesJson();
 }
 
 // google-services.json 은 credential 취급하며 Git에 커밋하지 않습니다.
@@ -173,38 +207,45 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: ANDROID_PACKAGE,
     versionCode: 1,
-    intentFilters: [
-      {
-        action: 'VIEW',
-        autoVerify: true,
-        category: ['BROWSABLE', 'DEFAULT'],
-        data: {
-          scheme: 'https',
-          host: 'i15a701.p.ssafy.io',
-          pathPrefix: '/open/report/',
-        },
-      },
-    ],
+    // core 에는 리포트 공유가 없어 공개 리포트 앱 링크를 선언하지 않습니다 (FE-018).
+    intentFilters: IS_CORE_TRACK
+      ? []
+      : [
+          {
+            action: 'VIEW',
+            autoVerify: true,
+            category: ['BROWSABLE', 'DEFAULT'],
+            data: {
+              scheme: 'https',
+              host: 'i15a701.p.ssafy.io',
+              pathPrefix: '/open/report/',
+            },
+          },
+        ],
     // edgeToEdgeEnabled 는 SDK 57 에서 제거되었습니다 — Android 16 이 강제하므로
     // 옵션 자체가 없어졌습니다. 지정하면 경고가 납니다. RN 0.86 을 고른 이유입니다 (§4.2).
     ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
-    permissions: [
-      'android.permission.INTERNET',
-      'android.permission.ACCESS_FINE_LOCATION', // §6.4 — 포그라운드만
-      'android.permission.ACCESS_COARSE_LOCATION',
-      'android.permission.POST_NOTIFICATIONS', // §6.5 — Android 13+
-      'android.permission.CAMERA', // §6.6
-      'android.permission.RECORD_AUDIO',
-    ],
+    permissions: IS_CORE_TRACK
+      ? ['android.permission.INTERNET']
+      : [
+          'android.permission.INTERNET',
+          'android.permission.ACCESS_FINE_LOCATION', // §6.4 — 포그라운드만
+          'android.permission.ACCESS_COARSE_LOCATION',
+          'android.permission.POST_NOTIFICATIONS', // §6.5 — Android 13+
+          'android.permission.CAMERA', // §6.6
+          'android.permission.RECORD_AUDIO',
+        ],
     adaptiveIcon: {
       foregroundImage: './assets/branding/adaptive-icon.png',
       backgroundColor: '#FFFFFF',
     },
-    blockedPermissions: [
-      // 백그라운드 위치 추적은 범위 밖입니다 (§6.4). 임장 궤적은 사용자가 알림으로
-      // 확인할 수 있는 포그라운드 서비스(foregroundServiceType=location)로만 모읍니다.
-      'android.permission.ACCESS_BACKGROUND_LOCATION',
-    ],
+    blockedPermissions: IS_CORE_TRACK
+      ? [...CORE_BLOCKED_PERMISSIONS]
+      : [
+          // 백그라운드 위치 추적은 범위 밖입니다 (§6.4). 임장 궤적은 사용자가 알림으로
+          // 확인할 수 있는 포그라운드 서비스(foregroundServiceType=location)로만 모읍니다.
+          'android.permission.ACCESS_BACKGROUND_LOCATION',
+        ],
   },
 
   plugins: [
@@ -243,7 +284,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         // 알림이 떠 있는 동안에만 위치가 들어오므로 백그라운드 위치 권한은 계속 쓰지
         // 않습니다 — blockedPermissions 의 ACCESS_BACKGROUND_LOCATION 은 그대로 둡니다.
         isAndroidBackgroundLocationEnabled: false,
-        isAndroidForegroundServiceEnabled: true,
+        // core 는 임장 궤적 수집이 없어 위치 포그라운드 서비스를 켜지 않습니다.
+        isAndroidForegroundServiceEnabled: !IS_CORE_TRACK,
       },
     ],
 
@@ -320,6 +362,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: './assets/branding/transparent.png',
       },
     ],
+    // core 에서 라이브러리 기본 위치 포그라운드 서비스 선언까지 제거 (FE-017).
+    ...(IS_CORE_TRACK ? ['./plugins/with-core-manifest-cleanup'] : []),
   ],
 
   experiments: {

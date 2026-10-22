@@ -2,12 +2,11 @@ package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Profile;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -18,14 +17,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * K-apt 시군구 단지목록 API. 정상 응답의 0건(또는 NODATA)만 빈 목록이고,
+ * 호출 실패·오류 응답은 {@link ExternalApiException}({@code LIST_FETCH_FAILED})으로 던진다.
+ */
 @Component
-@Profile("dataload")
 public class AptListClient {
 
-    private static final Logger log = LoggerFactory.getLogger(AptListClient.class);
+    private static final String API_NAME = "단지목록 API";
     private static final String URL =
             "https://apis.data.go.kr/1613000/AptListService3/getSigunguAptList3";
     private static final int PAGE_SIZE = 1000;
+    private static final String NO_DATA_RESULT_CODE = "03";
 
     private final RestTemplate restTemplate;
     private final String serviceKey;
@@ -35,7 +38,7 @@ public class AptListClient {
 
     @Autowired
     public AptListClient(
-            RestTemplate restTemplate,
+            @Qualifier("publicDataRestTemplate") RestTemplate restTemplate,
             @Value("${public-data.service-key:}") String serviceKey,
             DataLoadProperties properties
     ) {
@@ -54,8 +57,15 @@ public class AptListClient {
         int page = 1;
         while (true) {
             JsonNode body = get(uri(sigunguCode, page));
-            if (body == null || isError(body)) {
-                return List.of();
+            if (body == null) {
+                throw ExternalApiException.invalidResponse(ErrorCode.LIST_FETCH_FAILED, API_NAME, "빈 응답");
+            }
+            String resultCode = resultCode(body);
+            if (NO_DATA_RESULT_CODE.equals(resultCode)) {
+                return result;
+            }
+            if (isError(resultCode)) {
+                throw ExternalApiException.resultCode(ErrorCode.LIST_FETCH_FAILED, API_NAME, resultCode);
             }
             JsonNode responseBody = body.path("response").path("body");
             lastTotalCount = responseBody.path("totalCount").asInt(0);
@@ -88,8 +98,8 @@ public class AptListClient {
             callCount.incrementAndGet();
             return restTemplate.getForObject(uri, JsonNode.class);
         } catch (RestClientException exception) {
-            log.warn("[dataload] 단지목록 조회 실패: {}", exception.getMessage());
-            return null;
+            // 원본 메시지에는 serviceKey가 포함된 URL이 들어갈 수 있다.
+            throw ExternalApiException.from(ErrorCode.LIST_FETCH_FAILED, API_NAME, exception);
         } finally {
             delay();
         }
@@ -103,13 +113,12 @@ public class AptListClient {
         return PublicDataUri.build(builder, serviceKey);
     }
 
-    private boolean isError(JsonNode root) {
-        String resultCode = root.path("response").path("header").path("resultCode").asText();
-        boolean error = !resultCode.isBlank() && !"00".equals(resultCode) && !"000".equals(resultCode);
-        if (error) {
-            log.warn("[dataload] 단지목록 API 오류: {}", resultCode);
-        }
-        return error;
+    static String resultCode(JsonNode root) {
+        return root.path("response").path("header").path("resultCode").asText();
+    }
+
+    static boolean isError(String resultCode) {
+        return !resultCode.isBlank() && !"00".equals(resultCode) && !"000".equals(resultCode);
     }
 
     private AptListItem toItem(JsonNode node) {

@@ -1,12 +1,12 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.ssafy.ssabangpalbang.apartment.dataload.dto.TradeFetchResult;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
@@ -27,25 +27,32 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * 국토부 아파트 매매 실거래 API(XML). 정상 응답의 0건(또는 NODATA)만 빈 결과이고,
+ * 호출 실패·오류 응답·건수 불일치는 {@link ExternalApiException}({@code EXTERNAL_API_FAILED})으로 던진다.
+ *
+ * <p>페이지를 끝까지 읽은 뒤 읽은 건수가 {@code totalCount}와 다르면 일부만 읽은 것이므로 실패로 본다.
+ * 예외 메시지에는 서비스 키·요청 URL을 넣지 않는다({@link ExternalApiException}).
+ */
 @Component
-@Profile("dataload-tx")
 public class AptTradeClient {
 
-    private static final Logger log = LoggerFactory.getLogger(AptTradeClient.class);
+    private static final String API_NAME = "실거래 API";
     private static final String URL =
             "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev";
     private static final String USER_AGENT = "ssabangpalbang-dataload/1.0";
     private static final int PAGE_SIZE = 1000;
+    // 공공데이터포털 공통 결과코드 NODATA_ERROR. 실거래 API 실제 응답으로는 아직 확인하지 못한 가정이다(160 Ask First).
+    private static final String NO_DATA_RESULT_CODE = "03";
 
     private final RestTemplate restTemplate;
     private final String serviceKey;
     private final long delayMs;
     private final AtomicInteger callCount = new AtomicInteger();
-    private int lastTotalCount;
 
     @Autowired
     public AptTradeClient(
-            RestTemplate restTemplate,
+            @Qualifier("publicDataRestTemplate") RestTemplate restTemplate,
             @Value("${public-data.service-key:}") String serviceKey,
             DataLoadProperties properties
     ) {
@@ -58,34 +65,42 @@ public class AptTradeClient {
         this.delayMs = delayMs;
     }
 
-    public List<AptTradeItem> find(String sigunguCode, String dealYearMonth) {
+    /**
+     * 한 지역·계약월의 거래를 모든 페이지({@code numOfRows=1000})에서 읽는다.
+     *
+     * @throws ExternalApiException 호출 실패, 오류 응답, 응답 해석 실패, 읽은 건수 ≠ {@code totalCount}
+     */
+    public TradeFetchResult fetch(String lawdCode, String dealYearMonth) {
         List<AptTradeItem> result = new ArrayList<>();
-        lastTotalCount = 0;
+        int totalCount = 0;
         int page = 1;
         while (true) {
-            Document document = get(uri(sigunguCode, dealYearMonth, page));
-            if (document == null || isError(document)) {
-                return List.of();
+            Element root = get(uri(lawdCode, dealYearMonth, page)).getDocumentElement();
+            String resultCode = checkResultCode(root);
+            if (NO_DATA_RESULT_CODE.equals(resultCode)) {
+                break;
             }
-            lastTotalCount = parseInt(text(document.getDocumentElement(), "totalCount"), 0);
+            totalCount = totalCount(root);
             int before = result.size();
-            NodeList items = document.getElementsByTagName("item");
+            NodeList items = root.getElementsByTagName("item");
             for (int index = 0; index < items.getLength(); index++) {
                 Node node = items.item(index);
                 if (node instanceof Element element) {
                     result.add(toItem(element));
                 }
             }
-            if (result.size() == before || result.size() >= lastTotalCount) {
+            if (result.size() == before || result.size() >= totalCount) {
                 break;
             }
             page++;
         }
-        return result;
-    }
-
-    public int getLastTotalCount() {
-        return lastTotalCount;
+        if (result.size() != totalCount) {
+            throw ExternalApiException.invalidResponse(
+                    ErrorCode.EXTERNAL_API_FAILED, API_NAME,
+                    "건수 불일치(totalCount=%d, fetched=%d, pages=%d)".formatted(totalCount, result.size(), page)
+            );
+        }
+        return new TradeFetchResult(result, totalCount, page);
     }
 
     public int getCallCount() {
@@ -93,16 +108,24 @@ public class AptTradeClient {
     }
 
     private Document get(URI uri) {
+        String xml;
         try {
             callCount.incrementAndGet();
             RequestEntity<Void> request = RequestEntity.get(uri)
                     .accept(MediaType.APPLICATION_XML)
                     .header(HttpHeaders.USER_AGENT, USER_AGENT)
                     .build();
-            String xml = restTemplate.exchange(request, String.class).getBody();
-            if (xml == null || xml.isBlank()) {
-                return null;
-            }
+            xml = restTemplate.exchange(request, String.class).getBody();
+        } catch (RestClientException exception) {
+            // 원본 메시지에는 serviceKey가 포함된 URL이 들어갈 수 있어 안전한 메시지로 바꾼다.
+            throw ExternalApiException.from(ErrorCode.EXTERNAL_API_FAILED, API_NAME, exception);
+        } finally {
+            delay();
+        }
+        if (xml == null || xml.isBlank()) {
+            throw ExternalApiException.invalidResponse(ErrorCode.EXTERNAL_API_FAILED, API_NAME, "빈 응답");
+        }
+        try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
@@ -110,36 +133,47 @@ public class AptTradeClient {
             factory.setXIncludeAware(false);
             factory.setExpandEntityReferences(false);
             return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
-        } catch (RestClientException exception) {
-            log.warn("[dataload-tx] 실거래 API 조회 실패: {}", exception.getMessage());
-            return null;
         } catch (Exception exception) {
-            log.warn("[dataload-tx] 실거래 XML 파싱 실패: {}", exception.getMessage());
-            return null;
-        } finally {
-            delay();
+            throw ExternalApiException.invalidResponse(
+                    ErrorCode.EXTERNAL_API_FAILED, API_NAME,
+                    "XML 파싱 실패, exception=" + exception.getClass().getSimpleName()
+            );
         }
     }
 
-    private boolean isError(Document document) {
-        Element root = document.getDocumentElement();
-        String authMessage = text(root, "returnAuthMsg");
-        if (authMessage != null) {
-            log.warn("[dataload-tx] 공공데이터포털 오류: {} (reasonCode={})",
-                    authMessage, text(root, "returnReasonCode"));
-            return true;
+    /** 정상(00·000) 또는 NODATA면 결과코드를 돌려주고, 그 밖에는 던진다. */
+    private String checkResultCode(Element root) {
+        // 게이트웨이 오류(한도 초과 22, 미등록 키 30 등)는 OpenAPI_ServiceResponse 봉투로 온다.
+        if (text(root, "returnAuthMsg") != null || text(root, "returnReasonCode") != null) {
+            throw ExternalApiException.resultCode(
+                    ErrorCode.EXTERNAL_API_FAILED, API_NAME, text(root, "returnReasonCode")
+            );
         }
-
         String resultCode = text(root, "resultCode");
         if (resultCode == null) {
-            log.warn("[dataload-tx] 실거래 API 응답에 resultCode가 없습니다.");
-            return true;
+            throw ExternalApiException.invalidResponse(
+                    ErrorCode.EXTERNAL_API_FAILED, API_NAME, "resultCode 없음"
+            );
         }
-        boolean error = !"00".equals(resultCode) && !"000".equals(resultCode);
-        if (error) {
-            log.warn("[dataload-tx] 실거래 API 오류: {}", resultCode);
+        if ("00".equals(resultCode) || "000".equals(resultCode) || NO_DATA_RESULT_CODE.equals(resultCode)) {
+            return resultCode;
         }
-        return error;
+        throw ExternalApiException.resultCode(ErrorCode.EXTERNAL_API_FAILED, API_NAME, resultCode);
+    }
+
+    private int totalCount(Element root) {
+        String value = text(root, "totalCount");
+        try {
+            int totalCount = Integer.parseInt(value);
+            if (totalCount < 0) {
+                throw new NumberFormatException();
+            }
+            return totalCount;
+        } catch (NumberFormatException exception) {
+            throw ExternalApiException.invalidResponse(
+                    ErrorCode.EXTERNAL_API_FAILED, API_NAME, "totalCount 해석 실패"
+            );
+        }
     }
 
     private AptTradeItem toItem(Element item) {
@@ -149,7 +183,8 @@ public class AptTradeClient {
                 text(item, "dealAmount"), text(item, "excluUseAr"), text(item, "floor"),
                 text(item, "cdealType"), text(item, "roadNm"),
                 text(item, "roadNmBonbun"), text(item, "roadNmBubun"),
-                text(item, "sggCd"), text(item, "umdCd")
+                text(item, "sggCd"), text(item, "umdCd"),
+                text(item, "aptDong"), text(item, "cdealDay"), text(item, "umdNm")
         );
     }
 
@@ -162,17 +197,9 @@ public class AptTradeClient {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private int parseInt(String value, int fallback) {
-        try {
-            return value == null ? fallback : Integer.parseInt(value);
-        } catch (NumberFormatException exception) {
-            return fallback;
-        }
-    }
-
-    private URI uri(String sigunguCode, String dealYearMonth, int page) {
+    private URI uri(String lawdCode, String dealYearMonth, int page) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(URL)
-                .queryParam("LAWD_CD", sigunguCode)
+                .queryParam("LAWD_CD", lawdCode)
                 .queryParam("DEAL_YMD", dealYearMonth)
                 .queryParam("pageNo", page)
                 .queryParam("numOfRows", PAGE_SIZE);

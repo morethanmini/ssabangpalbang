@@ -48,7 +48,11 @@ import {
   updateNotificationSettings,
 } from '@/features/member/api/notificationSettings';
 import type { MyProfile } from '@/features/member/api/myPage';
-import { MemberWithdrawalError, withdrawMember } from '@/features/member/api/withdrawal';
+import {
+  formatPurgeDate,
+  MemberWithdrawalError,
+  withdrawMember,
+} from '@/features/member/api/withdrawal';
 import {
   isNotificationPermissionGranted,
   requestNotificationPermission,
@@ -56,6 +60,7 @@ import {
 } from '@/features/notification/fcmToken';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { queryClient } from '@/lib/queryClient';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 
@@ -196,6 +201,8 @@ export default function SettingsScreen() {
   const accessToken = useAuthStore((state) => state.accessToken);
   const [activeSheet, setActiveSheet] = useState<ConfirmationSheet>(null);
   const [withdrawalText, setWithdrawalText] = useState('');
+  // 작성한 게시글·댓글도 파기 시점에 함께 지울지(기본은 남기고 작성자만 "탈퇴한 회원"으로)
+  const [deleteContents, setDeleteContents] = useState(false);
   const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
@@ -216,7 +223,8 @@ export default function SettingsScreen() {
   const notificationSettingsQuery = useQuery({
     queryKey: notificationSettingsQueryKey,
     queryFn: ({ signal }) => getNotificationSettings(sessionVersion, signal),
-    enabled: Boolean(accessToken) && !isTemporaryDevelopmentSession,
+    // core 빌드는 푸시 알림을 쓰지 않아 알림 설정을 조회·표시하지 않습니다.
+    enabled: Boolean(accessToken) && !isTemporaryDevelopmentSession && !isCoreTrack,
   });
   const notificationSettings = isTemporaryDevelopmentSession
     ? DEVELOPMENT_NOTIFICATION_SETTINGS
@@ -434,6 +442,7 @@ export default function SettingsScreen() {
     if (isLoggingOut || isWithdrawing || withdrawalRequestInFlight.current) return;
     setActiveSheet(null);
     setWithdrawalText('');
+    setDeleteContents(false);
     setWithdrawalError(null);
   };
 
@@ -474,10 +483,14 @@ export default function SettingsScreen() {
     setWithdrawalError(null);
 
     try {
-      await withdrawMember(withdrawalText.trim());
+      const result = await withdrawMember(withdrawalText.trim(), deleteContents);
       const signedOut = await clearLocalMemberSession();
       if (signedOut) {
-        appAlert('회원 탈퇴 완료', '회원 탈퇴가 완료되었습니다.');
+        const purgeDate = formatPurgeDate(result.purgeScheduledAt);
+        appAlert(
+          '탈퇴 요청 완료',
+          `${purgeDate ? `${purgeDate}에` : '14일 뒤에'} 개인정보를 파기해요.\n그 전에 다시 로그인하면 계정을 복구할 수 있어요.`,
+        );
       }
     } catch (error) {
       if (error instanceof AuthSessionExpiredError) {
@@ -538,106 +551,115 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.introTextArea}>
             <Text style={styles.introTitle}>필요한 설정만 간단하게</Text>
-            <Text style={styles.introDescription}>알림과 계정 상태를 여기서 관리할 수 있어요.</Text>
-          </View>
-        </View>
-
-        <SectionTitle>알림</SectionTitle>
-        <View style={styles.card}>
-          <NotificationRow
-            description="스터디 일정과 활동 소식을 받아요."
-            icon="notifications-outline"
-            isDisabled={
-              isNotificationQueryLoading ||
-              notificationSettingsMutation.isPending ||
-              !notificationSettings
-            }
-            isLoading={
-              isNotificationQueryLoading || pendingNotificationField === 'serviceNotificationAgreed'
-            }
-            onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
-            title="서비스 알림"
-            value={serviceNotificationAgreed}
-          />
-          <View style={styles.divider} />
-          <NotificationRow
-            description="이벤트와 혜택 소식을 받아요."
-            icon="gift-outline"
-            isDisabled={
-              isNotificationQueryLoading ||
-              notificationSettingsMutation.isPending ||
-              !notificationSettings
-            }
-            isLoading={
-              isNotificationQueryLoading || pendingNotificationField === 'adNotificationAgreed'
-            }
-            onPress={() => toggleNotificationSetting('adNotificationAgreed')}
-            title="혜택·광고성 알림"
-            value={adNotificationAgreed}
-          />
-        </View>
-
-        {notificationSettingsQuery.isError &&
-        !notificationSettingsQuery.data &&
-        !isTemporaryDevelopmentSession ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void notificationSettingsQuery.refetch()}
-            style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
-          >
-            <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
-            <Text style={styles.inlineNoticeText}>알림 상태를 불러오지 못했어요.</Text>
-            <Text style={styles.inlineNoticeAction}>다시 시도</Text>
-          </Pressable>
-        ) : null}
-
-        {notificationNotice?.tone === 'success' ? (
-          <View
-            accessibilityLiveRegion="polite"
-            style={[styles.inlineNotice, styles.successNotice]}
-          >
-            <Ionicons color={DARK_GREEN_COLOR} name="checkmark-circle-outline" size={17} />
-            <Text style={[styles.inlineNoticeText, styles.successNoticeText]}>
-              {notificationNotice.message}
+            <Text style={styles.introDescription}>
+              {isCoreTrack
+                ? '약관과 계정 상태를 여기서 관리할 수 있어요.'
+                : '알림과 계정 상태를 여기서 관리할 수 있어요.'}
             </Text>
           </View>
-        ) : notificationNotice?.tone === 'error' ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              submitNotificationUpdate(
-                'serviceNotificationAgreed' in notificationNotice.retryRequest
-                  ? 'serviceNotificationAgreed'
-                  : 'adNotificationAgreed',
-                notificationNotice.retryRequest,
-              )
-            }
-            style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
-          >
-            <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
-            <Text style={styles.inlineNoticeText}>{notificationNotice.message}</Text>
-            <Text style={styles.inlineNoticeAction}>다시 시도</Text>
-          </Pressable>
-        ) : null}
+        </View>
 
-        {serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={openDeviceNotificationSettings}
-            style={({ pressed }) => [styles.permissionNotice, pressed && styles.pressed]}
-          >
-            <View style={styles.permissionNoticeIcon}>
-              <Ionicons color={DARK_GREEN_COLOR} name="notifications-off-outline" size={18} />
+        {!isCoreTrack && (
+          <>
+            <SectionTitle>알림</SectionTitle>
+            <View style={styles.card}>
+              <NotificationRow
+                description="스터디 일정과 활동 소식을 받아요."
+                icon="notifications-outline"
+                isDisabled={
+                  isNotificationQueryLoading ||
+                  notificationSettingsMutation.isPending ||
+                  !notificationSettings
+                }
+                isLoading={
+                  isNotificationQueryLoading ||
+                  pendingNotificationField === 'serviceNotificationAgreed'
+                }
+                onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
+                title="서비스 알림"
+                value={serviceNotificationAgreed}
+              />
+              <View style={styles.divider} />
+              <NotificationRow
+                description="이벤트와 혜택 소식을 받아요."
+                icon="gift-outline"
+                isDisabled={
+                  isNotificationQueryLoading ||
+                  notificationSettingsMutation.isPending ||
+                  !notificationSettings
+                }
+                isLoading={
+                  isNotificationQueryLoading || pendingNotificationField === 'adNotificationAgreed'
+                }
+                onPress={() => toggleNotificationSetting('adNotificationAgreed')}
+                title="혜택·광고성 알림"
+                value={adNotificationAgreed}
+              />
             </View>
-            <View style={styles.permissionNoticeContent}>
-              <Text style={styles.permissionNoticeTitle}>기기 알림 권한이 꺼져 있어요</Text>
-              <Text style={styles.permissionNoticeText}>
-                권한을 허용해야 알림을 받을 수 있어요.
-              </Text>
-            </View>
-            <Text style={styles.permissionNoticeAction}>기기 설정</Text>
-          </Pressable>
-        ) : null}
+
+            {notificationSettingsQuery.isError &&
+            !notificationSettingsQuery.data &&
+            !isTemporaryDevelopmentSession ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void notificationSettingsQuery.refetch()}
+                style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
+              >
+                <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
+                <Text style={styles.inlineNoticeText}>알림 상태를 불러오지 못했어요.</Text>
+                <Text style={styles.inlineNoticeAction}>다시 시도</Text>
+              </Pressable>
+            ) : null}
+
+            {notificationNotice?.tone === 'success' ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={[styles.inlineNotice, styles.successNotice]}
+              >
+                <Ionicons color={DARK_GREEN_COLOR} name="checkmark-circle-outline" size={17} />
+                <Text style={[styles.inlineNoticeText, styles.successNoticeText]}>
+                  {notificationNotice.message}
+                </Text>
+              </View>
+            ) : notificationNotice?.tone === 'error' ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  submitNotificationUpdate(
+                    'serviceNotificationAgreed' in notificationNotice.retryRequest
+                      ? 'serviceNotificationAgreed'
+                      : 'adNotificationAgreed',
+                    notificationNotice.retryRequest,
+                  )
+                }
+                style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
+              >
+                <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
+                <Text style={styles.inlineNoticeText}>{notificationNotice.message}</Text>
+                <Text style={styles.inlineNoticeAction}>다시 시도</Text>
+              </Pressable>
+            ) : null}
+
+            {serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={openDeviceNotificationSettings}
+                style={({ pressed }) => [styles.permissionNotice, pressed && styles.pressed]}
+              >
+                <View style={styles.permissionNoticeIcon}>
+                  <Ionicons color={DARK_GREEN_COLOR} name="notifications-off-outline" size={18} />
+                </View>
+                <View style={styles.permissionNoticeContent}>
+                  <Text style={styles.permissionNoticeTitle}>기기 알림 권한이 꺼져 있어요</Text>
+                  <Text style={styles.permissionNoticeText}>
+                    권한을 허용해야 알림을 받을 수 있어요.
+                  </Text>
+                </View>
+                <Text style={styles.permissionNoticeAction}>기기 설정</Text>
+              </Pressable>
+            ) : null}
+          </>
+        )}
 
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
@@ -744,7 +766,10 @@ export default function SettingsScreen() {
                   <View style={styles.warningBox}>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
-                      <Text style={styles.warningText}>탈퇴한 계정은 다시 사용할 수 없어요.</Text>
+                      <Text style={styles.warningText}>
+                        탈퇴 후 14일 동안은 다시 로그인하면 복구할 수 있고, 그 뒤에는 개인정보를
+                        파기해요.
+                      </Text>
                     </View>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
@@ -758,6 +783,19 @@ export default function SettingsScreen() {
                         운영 중인 스터디나 임장이 있으면 탈퇴가 제한될 수 있어요.
                       </Text>
                     </View>
+                  </View>
+
+                  <View style={styles.deleteContentsRow}>
+                    <Text style={styles.deleteContentsText}>작성한 게시글·댓글도 함께 삭제</Text>
+                    <Switch
+                      accessibilityLabel="작성한 게시글과 댓글도 함께 삭제"
+                      disabled={isWithdrawing}
+                      ios_backgroundColor={BORDER_COLOR}
+                      onValueChange={setDeleteContents}
+                      thumbColor={SURFACE_COLOR}
+                      trackColor={{ false: BORDER_COLOR, true: ERROR_COLOR }}
+                      value={deleteContents}
+                    />
                   </View>
 
                   <Text style={styles.withdrawalLabel}>
@@ -1106,6 +1144,18 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: ERROR_BACKGROUND_COLOR,
     gap: 10,
+  },
+  deleteContentsRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
+  },
+  deleteContentsText: {
+    color: TEXT_COLOR,
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
   },
   warningRow: {
     flexDirection: 'row',

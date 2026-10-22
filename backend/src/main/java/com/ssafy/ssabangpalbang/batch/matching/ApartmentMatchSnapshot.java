@@ -1,0 +1,201 @@
+package com.ssafy.ssabangpalbang.batch.matching;
+
+import com.ssafy.ssabangpalbang.apartment.dataload.support.RoadAddressKey;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 매칭용 불변 인덱스. Job 1회 실행 동안 쓰며, 생성 후 바뀌지 않는다.
+ * 모든 후보 목록은 apartment id 오름차순이다(같은 입력이면 항상 같은 결과).
+ * Spring Batch {@code ExecutionContext}에 넣지 않는다(DB에 직렬화된다).
+ *
+ * <p>수동 규칙은 살아 있는 규칙(수동 매칭)과 지운 규칙(자동 매칭 금지 표시, 2026-10-21 사용자 결정 D2)으로 나눠 둔다.
+ */
+public final class ApartmentMatchSnapshot {
+
+    private final Map<RuleKey, Long> manualRules;
+    private final Map<RuleKey, Set<Long>> deletedRules;
+    private final Map<String, List<Candidate>> roadIndex;
+    private final Map<String, List<Candidate>> nameIndex;
+    private final Map<String, List<Candidate>> legalDongIndex;
+    private final int apartmentCount;
+
+    private ApartmentMatchSnapshot(
+            Map<RuleKey, Long> manualRules,
+            Map<RuleKey, Set<Long>> deletedRules,
+            Map<String, List<Candidate>> roadIndex,
+            Map<String, List<Candidate>> nameIndex,
+            Map<String, List<Candidate>> legalDongIndex,
+            int apartmentCount
+    ) {
+        this.manualRules = manualRules;
+        this.deletedRules = deletedRules;
+        this.roadIndex = roadIndex;
+        this.nameIndex = nameIndex;
+        this.legalDongIndex = legalDongIndex;
+        this.apartmentCount = apartmentCount;
+    }
+
+    public static ApartmentMatchSnapshot of(Collection<ApartmentRow> apartments, Collection<MatchRuleRow> rules) {
+        Objects.requireNonNull(apartments, "apartments");
+        Objects.requireNonNull(rules, "rules");
+        List<ApartmentRow> sorted = apartments.stream()
+                .sorted(Comparator.comparingLong(ApartmentRow::id))
+                .toList();
+
+        Map<String, List<Candidate>> road = new HashMap<>();
+        Map<String, List<Candidate>> name = new HashMap<>();
+        Map<String, List<Candidate>> legalDong = new HashMap<>();
+        for (ApartmentRow apartment : sorted) {
+            Candidate candidate = new Candidate(
+                    apartment.id(), ApartmentNameKey.of(apartment.name(), apartment.dongName())
+            );
+            String lawdCode = trim(apartment.districtCode());
+            String roadPart = RoadAddressKey.fromFullAddress(apartment.address());
+            if (!lawdCode.isEmpty() && !roadPart.isEmpty()) {
+                road.computeIfAbsent(roadKey(lawdCode, roadPart), key -> new ArrayList<>()).add(candidate);
+            }
+            String legalDongCode = trim(apartment.legalDongCode());
+            if (!legalDongCode.isEmpty()) {
+                legalDong.computeIfAbsent(legalDongCode, key -> new ArrayList<>()).add(candidate);
+                if (!candidate.nameKey().isEmpty()) {
+                    name.computeIfAbsent(nameKey(legalDongCode, candidate.nameKey()), key -> new ArrayList<>())
+                            .add(candidate);
+                }
+            }
+        }
+
+        Map<RuleKey, Long> manual = rules.stream()
+                .filter(rule -> !rule.deleted())
+                .collect(Collectors.toMap(
+                        rule -> new RuleKey(trim(rule.aptSeq()), trim(rule.aptDong())),
+                        MatchRuleRow::apartmentId,
+                        (first, second) -> {
+                            // DB 부분 UNIQUE(apt_seq, apt_dong)는 원문 기준이라, 앞뒤 공백만 다른 규칙이 서로 다른 단지를
+                            // 가리킬 수 있다. 임의로 고르지 않고 스냅샷 생성을 실패시킨다.
+                            if (!first.equals(second)) {
+                                throw new IllegalStateException(
+                                        "앞뒤 공백을 제거하면 같은 수동 매칭 규칙이 서로 다른 단지를 가리킵니다: "
+                                                + first + ", " + second
+                                );
+                            }
+                            return first;
+                        }
+                ));
+        // 같은 키의 지운 규칙은 여러 개일 수 있다(만들고 지우기를 반복). 금지 판정은 아파트별이다.
+        Map<RuleKey, Set<Long>> deleted = new HashMap<>();
+        for (MatchRuleRow rule : rules) {
+            if (rule.deleted()) {
+                deleted.computeIfAbsent(new RuleKey(trim(rule.aptSeq()), trim(rule.aptDong())), key -> new HashSet<>())
+                        .add(rule.apartmentId());
+            }
+        }
+
+        return new ApartmentMatchSnapshot(
+                Map.copyOf(manual),
+                deleted.entrySet().stream().collect(Collectors.toUnmodifiableMap(
+                        Map.Entry::getKey,
+                        entry -> Set.copyOf(entry.getValue())
+                )),
+                freeze(road),
+                freeze(name),
+                freeze(legalDong),
+                sorted.size()
+        );
+    }
+
+    static String roadKey(String lawdCode, String roadPart) {
+        return lawdCode + "|" + roadPart;
+    }
+
+    static String nameKey(String legalDongCode, String normalizedName) {
+        return legalDongCode + "|" + normalizedName;
+    }
+
+    /** 살아 있는 수동 규칙 apartment id. 없으면 null. */
+    Long manualRule(String aptSeq, String aptDong) {
+        return manualRules.get(new RuleKey(aptSeq, aptDong));
+    }
+
+    /** 이 키에서 지운 규칙이 가리키던 apartment id(자동 매칭 금지 대상). 없으면 빈 집합. */
+    Set<Long> deletedRuleApartments(String aptSeq, String aptDong) {
+        return deletedRules.getOrDefault(new RuleKey(aptSeq, aptDong), Set.of());
+    }
+
+    List<Candidate> byRoadKey(String key) {
+        return roadIndex.getOrDefault(key, List.of());
+    }
+
+    List<Candidate> byNameKey(String key) {
+        return nameIndex.getOrDefault(key, List.of());
+    }
+
+    List<Candidate> byLegalDong(String legalDongCode) {
+        return legalDongIndex.getOrDefault(legalDongCode, List.of());
+    }
+
+    public int apartmentCount() {
+        return apartmentCount;
+    }
+
+    /** 살아 있는 수동 규칙 수. */
+    public int ruleCount() {
+        return manualRules.size();
+    }
+
+    /** 지운 규칙(자동 매칭 금지 표시) 수. 같은 키·같은 아파트로 여러 번 지운 규칙은 1건으로 센다. */
+    public int deletedRuleCount() {
+        return deletedRules.values().stream().mapToInt(Set::size).sum();
+    }
+
+    private static Map<String, List<Candidate>> freeze(Map<String, List<Candidate>> index) {
+        return index.entrySet().stream().collect(Collectors.toUnmodifiableMap(
+                Map.Entry::getKey,
+                entry -> List.copyOf(entry.getValue())
+        ));
+    }
+
+    static String trim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    /** {@code apartment}에서 매칭에 필요한 컬럼. */
+    public record ApartmentRow(
+            long id,
+            String name,
+            String address,
+            String dongName,
+            String legalDongCode,
+            String districtCode
+    ) {
+    }
+
+    /**
+     * {@code apartment_match_rule} 1행. {@code aptDong}이 빈 문자열이면 단지 전체 규칙이다.
+     *
+     * @param deleted {@code deleted_at IS NOT NULL}(지운 규칙). 수동 매칭에 쓰지 않고 자동 매칭 금지 표시로만 쓴다
+     */
+    public record MatchRuleRow(String aptSeq, String aptDong, long apartmentId, boolean deleted) {
+
+        /** 살아 있는 규칙. */
+        public MatchRuleRow(String aptSeq, String aptDong, long apartmentId) {
+            this(aptSeq, aptDong, apartmentId, false);
+        }
+    }
+
+    /** 인덱스 항목. {@code nameKey}는 {@link ApartmentNameKey#of(String, String)} 결과다. */
+    record Candidate(long id, String nameKey) {
+    }
+
+    private record RuleKey(String aptSeq, String aptDong) {
+    }
+}

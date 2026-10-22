@@ -68,9 +68,11 @@ type ApartmentDetailSceneProps = {
   detail: ApartmentDetail;
   favoritePending: boolean;
   onBack: () => void;
-  onOpenChatbot: () => void;
-  onOpenReports: () => void;
-  onOpenStudies: () => void;
+  /** 없으면 챗봇 FAB 를 그리지 않습니다 (core 빌드). */
+  onOpenChatbot?: () => void;
+  /** 둘 다 없으면 스터디·리포트 버튼 줄 대신 실거래 출처를 보여 줍니다 (core 빌드). */
+  onOpenReports?: () => void;
+  onOpenStudies?: () => void;
   onShare: () => void;
   onToggleFavorite: () => void;
   transactions: ApartmentTransaction[];
@@ -377,63 +379,76 @@ export function ApartmentDetailScene({
       <ApartmentFactBubbles detail={detail} transactions={transactions} />
 
       {/* 임장 지도와 동일한 드래그+탭 챗봇 FAB(팔방이 스프라이트). 탭하면 상담이 열리고 드래그로 이동한다. */}
-      <ChatbotFab
-        bottom={Math.max(178, insets.bottom + 168)}
-        onPress={onOpenChatbot}
-        right={16}
-      />
+      {onOpenChatbot !== undefined && (
+        <ChatbotFab
+          bottom={Math.max(178, insets.bottom + 168)}
+          onPress={onOpenChatbot}
+          right={16}
+        />
+      )}
 
-      <View style={[styles.actionsRow, { bottom: Math.max(98, insets.bottom + 88) }]}>
-        <Pressable
-          accessibilityLabel={`함께 임장하기, 모집 스터디 ${detail.recruitingStudyCount ?? 0}개`}
-          accessibilityRole="button"
-          onPress={onOpenStudies}
-          style={({ pressed }) => [
-            styles.actionButton,
-            styles.studyAction,
-            pressed && styles.actionPressed,
-          ]}
-        >
-          {/* 색은 초록으로 유지하되 유리(블러+틴트+rim) 재질로. */}
-          <GlassSurface blurTint="light" radius={21} showRim tint="#13B26E" tintOpacity={0.22} />
-          <View style={[styles.actionIconTile, styles.studyIconTile]}>
-            <Ionicons color={DARK_GREEN_COLOR} name="people-outline" size={19} />
-          </View>
-          <View style={styles.actionCopy}>
-            <Text numberOfLines={1} style={styles.studyActionTitle}>
-              함께 임장하기
-            </Text>
-            <Text numberOfLines={1} style={styles.studyActionMeta}>
-              {`스터디 ${detail.recruitingStudyCount ?? 0}개`}
-            </Text>
-          </View>
-        </Pressable>
+      {onOpenStudies === undefined && onOpenReports === undefined ? (
+        <View style={[styles.sourceNote, { bottom: Math.max(98, insets.bottom + 88) }]}>
+          <Text style={styles.sourceNoteText}>
+            실거래 출처: 국토교통부 아파트 매매 실거래가 공개자료(공공데이터포털)
+          </Text>
+          <Text style={styles.sourceNoteText}>
+            현재 매물 호가·시세가 아니며, 신고 시점에 따라 최근 거래가 늦게 반영될 수 있어요.
+          </Text>
+        </View>
+      ) : (
+        <View style={[styles.actionsRow, { bottom: Math.max(98, insets.bottom + 88) }]}>
+          <Pressable
+            accessibilityLabel={`함께 임장하기, 모집 스터디 ${detail.recruitingStudyCount ?? 0}개`}
+            accessibilityRole="button"
+            onPress={onOpenStudies}
+            style={({ pressed }) => [
+              styles.actionButton,
+              styles.studyAction,
+              pressed && styles.actionPressed,
+            ]}
+          >
+            {/* 색은 초록으로 유지하되 유리(블러+틴트+rim) 재질로. */}
+            <GlassSurface blurTint="light" radius={21} showRim tint="#13B26E" tintOpacity={0.22} />
+            <View style={[styles.actionIconTile, styles.studyIconTile]}>
+              <Ionicons color={DARK_GREEN_COLOR} name="people-outline" size={19} />
+            </View>
+            <View style={styles.actionCopy}>
+              <Text numberOfLines={1} style={styles.studyActionTitle}>
+                함께 임장하기
+              </Text>
+              <Text numberOfLines={1} style={styles.studyActionMeta}>
+                {`스터디 ${detail.recruitingStudyCount ?? 0}개`}
+              </Text>
+            </View>
+          </Pressable>
 
-        <Pressable
-          accessibilityLabel={`현장 기록 보기, 완료 리포트 ${detail.completedReportCount ?? 0}개`}
-          accessibilityRole="button"
-          onPress={onOpenReports}
-          style={({ pressed }) => [
-            styles.actionButton,
-            styles.reportAction,
-            pressed && styles.actionPressed,
-          ]}
-        >
-          {/* 색은 보라로 유지하되 유리(블러+틴트+rim) 재질로. */}
-          <GlassSurface blurTint="light" radius={21} showRim tint="#804FD0" tintOpacity={0.2} />
-          <View style={[styles.actionIconTile, styles.reportIconTile]}>
-            <Ionicons color={SCENE_COLORS.report} name="document-text-outline" size={19} />
-          </View>
-          <View style={styles.actionCopy}>
-            <Text numberOfLines={1} style={styles.reportActionTitle}>
-              현장 기록 보기
-            </Text>
-            <Text numberOfLines={1} style={styles.reportActionMeta}>
-              {`리포트 ${detail.completedReportCount ?? 0}개`}
-            </Text>
-          </View>
-        </Pressable>
-      </View>
+          <Pressable
+            accessibilityLabel={`현장 기록 보기, 완료 리포트 ${detail.completedReportCount ?? 0}개`}
+            accessibilityRole="button"
+            onPress={onOpenReports}
+            style={({ pressed }) => [
+              styles.actionButton,
+              styles.reportAction,
+              pressed && styles.actionPressed,
+            ]}
+          >
+            {/* 색은 보라로 유지하되 유리(블러+틴트+rim) 재질로. */}
+            <GlassSurface blurTint="light" radius={21} showRim tint="#804FD0" tintOpacity={0.2} />
+            <View style={[styles.actionIconTile, styles.reportIconTile]}>
+              <Ionicons color={SCENE_COLORS.report} name="document-text-outline" size={19} />
+            </View>
+            <View style={styles.actionCopy}>
+              <Text numberOfLines={1} style={styles.reportActionTitle}>
+                현장 기록 보기
+              </Text>
+              <Text numberOfLines={1} style={styles.reportActionMeta}>
+                {`리포트 ${detail.completedReportCount ?? 0}개`}
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      )}
 
     </View>
   );
@@ -575,6 +590,23 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(255,255,255,0.86)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 7,
+  },
+  sourceNote: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 21,
+    gap: 2,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+  },
+  sourceNoteText: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: 'rgba(21,35,27,0.68)',
   },
   actionsRow: {
     position: 'absolute',

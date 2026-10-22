@@ -55,6 +55,11 @@ public enum ErrorCode implements ResponseCode {
             "AUTH_EMAIL_DUPLICATED",
             "이미 사용 중인 이메일입니다."
     ),
+    AUTH_EMAIL_WITHDRAWAL_PENDING(
+            HttpStatus.CONFLICT,
+            "AUTH_EMAIL_WITHDRAWAL_PENDING",
+            "탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다."
+    ),
     AUTH_NICKNAME_DUPLICATED(
             HttpStatus.CONFLICT,
             "AUTH_NICKNAME_DUPLICATED",
@@ -69,6 +74,11 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.FORBIDDEN,
             "AUTH_MEMBER_WITHDRAWN",
             "탈퇴 처리된 회원입니다."
+    ),
+    AUTH_MEMBER_WITHDRAWAL_PENDING(
+            HttpStatus.FORBIDDEN,
+            "AUTH_MEMBER_WITHDRAWAL_PENDING",
+            "탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다."
     ),
     AUTH_PASSWORD_LOGIN_NOT_AVAILABLE(
             HttpStatus.CONFLICT,
@@ -280,6 +290,11 @@ public enum ErrorCode implements ResponseCode {
             "COMMON_METHOD_NOT_ALLOWED",
             "지원하지 않는 HTTP 메서드입니다."
     ),
+    TOO_MANY_REQUESTS(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "COMMON_TOO_MANY_REQUESTS",
+            "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+    ),
     INTERNAL_SERVER_ERROR(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "COMMON_INTERNAL_SERVER_ERROR",
@@ -431,6 +446,31 @@ public enum ErrorCode implements ResponseCode {
             "MEDIA_GATEWAY_UNAVAILABLE",
             "파일 저장소에 일시적으로 연결할 수 없습니다."
     ),
+    MEDIA_DERIVATIVE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MEDIA_DERIVATIVE_NOT_FOUND",
+            "사진 사본 정보를 찾을 수 없습니다."
+    ),
+    MEDIA_DERIVATIVE_SOURCE_INVALID(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_SOURCE_INVALID",
+            "사본을 만들 수 없는 원본 파일입니다."
+    ),
+    MEDIA_DERIVATIVE_FILE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "MEDIA_DERIVATIVE_FILE_INVALID",
+            "사본으로 연결할 수 없는 파일입니다."
+    ),
+    MEDIA_DERIVATIVE_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_STATE_CONFLICT",
+            "현재 상태에서 처리할 수 없는 사진 사본입니다."
+    ),
+    MEDIA_DERIVATIVE_SOURCE_CHANGED(
+            HttpStatus.CONFLICT,
+            "MEDIA_DERIVATIVE_SOURCE_CHANGED",
+            "사본 생성 중 원본 파일이 변경되었습니다."
+    ),
 
     APARTMENT_NOT_FOUND(
             HttpStatus.NOT_FOUND,
@@ -579,6 +619,36 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.FORBIDDEN,
             "REPORT_INTERNAL_ACCESS_DENIED",
             "내부 API에 접근할 권한이 없습니다."
+    ),
+    BATCH_INTERNAL_AUTHENTICATION_FAILED(
+            HttpStatus.UNAUTHORIZED,
+            "BATCH_INTERNAL_AUTHENTICATION_FAILED",
+            "내부 배치 API 인증이 필요합니다."
+    ),
+    BATCH_INTERNAL_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "BATCH_INTERNAL_ACCESS_DENIED",
+            "내부 배치 API에 접근할 권한이 없습니다."
+    ),
+    BATCH_JOB_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_JOB_ALREADY_RUNNING",
+            "적재 작업이 이미 실행 중입니다."
+    ),
+    BATCH_JOB_ALREADY_COMPLETED(
+            HttpStatus.CONFLICT,
+            "BATCH_JOB_ALREADY_COMPLETED",
+            "이미 완료된 실행입니다. 새로 실행해 주세요."
+    ),
+    BATCH_RUN_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "BATCH_RUN_NOT_FOUND",
+            "실행 기록을 찾을 수 없습니다."
+    ),
+    BATCH_RUN_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "BATCH_RUN_INVALID",
+            "실행 요청 값을 확인해 주세요."
     ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
