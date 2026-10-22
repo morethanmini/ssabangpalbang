@@ -284,7 +284,8 @@ URI: /api/v1/auth/signup
 - 광고성 알림 동의 기본값은 `false`다.
 - 회원가입 성공 시 Access Token과 Refresh Token을 발급한다.
 - `member_preference`가 아직 없으므로 `onboardingCompleted`는 `false`다.
-- 탈퇴 회원이 사용하던 이메일·닉네임의 재사용 여부는 회원 탈퇴 정책을 따른다.
+- 탈퇴 유예 기간(14일) 안인 계정의 이메일이면 `AUTH_EMAIL_WITHDRAWAL_PENDING`으로 거절한다. 로그인해서 복구하도록 안내한다.
+- 유예 기간이 지나 파기된 회원의 이메일·닉네임은 익명화되므로 다시 가입할 수 있다.
 
 ### Response
 
@@ -342,6 +343,18 @@ URI: /api/v1/auth/signup
   "success":false,
   "code":"AUTH_EMAIL_DUPLICATED",
   "message":"이미 사용 중인 이메일입니다.",
+  "data":null,
+  "timestamp":"2026-07-24T14:40:00+09:00"
+}
+```
+
+#### 409 Conflict — 탈퇴 유예 중인 계정의 이메일
+
+```
+{
+  "success":false,
+  "code":"AUTH_EMAIL_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다.",
   "data":null,
   "timestamp":"2026-07-24T14:40:00+09:00"
 }
@@ -814,6 +827,7 @@ URI: /api/v1/auth/login
 | --- | --- | --- | --- |
 | `email` | String | Y | 가입한 이메일 |
 | `password` | String | Y | 계정 비밀번호 |
+| `restoreWithdrawal` | Boolean | N | 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 `false` |
 
 ### 처리 기준
 
@@ -821,6 +835,8 @@ URI: /api/v1/auth/login
 - 이메일에 해당하는 회원이 존재하는지 확인한다.
 - 저장된 비밀번호 해시와 입력한 비밀번호를 비교한다.
 - `status = ACTIVE`인 회원만 로그인할 수 있다.
+- 탈퇴 유예 기간(14일) 안의 회원은 비밀번호가 일치하면 `AUTH_MEMBER_WITHDRAWAL_PENDING`을 반환한다. `restoreWithdrawal = true`로 다시 요청하면 회원을 `ACTIVE`로 복구하고 로그인한다.
+- 유예 기간이 지났거나 파기된 회원은 `AUTH_MEMBER_WITHDRAWN`으로 거절한다.
 - 소셜 계정만 존재하고 비밀번호가 없는 회원은 일반 로그인을 사용할 수 없다.
 - 로그인 성공 시 Access Token과 Refresh Token을 새로 발급한다.
 - `member_preference` 존재 여부로 온보딩 완료 여부를 판단한다.
@@ -890,6 +906,22 @@ URI: /api/v1/auth/login
 }
 ```
 
+#### 403 Forbidden — 탈퇴 유예 중인 회원
+
+탈퇴 후 14일 유예 기간 안이면 반환한다. 사용자가 복구를 선택하면 같은 요청에 `restoreWithdrawal: true`를 붙여 다시 보낸다.
+
+```
+{
+  "success":false,
+  "code":"AUTH_MEMBER_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.",
+  "data": {
+    "purgeScheduledAt":"2026-08-07T15:45:00+09:00"
+  },
+  "timestamp":"2026-07-24T14:45:00+09:00"
+}
+```
+
 #### 409 Conflict — 일반 로그인 불가 계정
 
 ```
@@ -925,6 +957,10 @@ URI: /api/v1/auth/login
 로그인 성공
 → onboardingCompleted = false
 → 온보딩 화면 이동
+
+AUTH_MEMBER_WITHDRAWAL_PENDING
+→ purgeScheduledAt과 함께 "계정을 복구할까요?" 안내
+→ 복구 선택 시 restoreWithdrawal = true로 다시 로그인
 ```
 
 ---
@@ -974,6 +1010,7 @@ URI: /api/v1/auth/social-login
 | `authorizationCode` | String | Y | 소셜 제공자가 발급한 인가 코드 |
 | `redirectUri` | String | 조건부 | `KAKAO`일 때 필수. OAuth 인증 요청에서 사용한 Redirect URI |
 | `state` | String | 조건부 | `NAVER`일 때 필수. OAuth 인증 요청에서 생성하고 콜백에서 확인한 원본 상태값 |
+| `restoreWithdrawal` | Boolean | N | 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 `false`. 인가 코드는 한 번만 쓸 수 있어 복구 요청은 소셜 인증부터 다시 받는다 |
 
 ### 소셜 제공자
 
@@ -993,7 +1030,7 @@ URI: /api/v1/auth/social-login
 - `provider + socialUserId` 조합으로 기존 `social_account`를 조회한다.
 - 기존 소셜 계정이 존재하면 연결된 회원으로 로그인한다.
 - 연결된 회원의 `status`가 `ACTIVE`인 경우에만 로그인할 수 있다.
-- 연결된 회원의 상태가 `WITHDRAWN`이면 로그인을 차단한다.
+- 연결된 회원의 상태가 `WITHDRAWN`이면 로그인을 차단한다. 단 탈퇴 유예 기간(14일) 안이면 `AUTH_MEMBER_WITHDRAWAL_PENDING`을 반환하고, `restoreWithdrawal = true` 요청이면 복구 후 로그인한다.
 - 기존 회원 로그인에 성공하면 Access Token과 Refresh Token을 발급한다.
 - `member_preference` 존재 여부로 온보딩 완료 여부를 판단한다.
 - 기존 소셜 계정이 없으면 회원을 즉시 생성하지 않는다.
@@ -1152,6 +1189,22 @@ URI: /api/v1/auth/social-login
   "code":"AUTH_MEMBER_WITHDRAWN",
   "message":"탈퇴 처리된 회원입니다.",
   "data":null,
+  "timestamp":"2026-07-24T15:50:00+09:00"
+}
+```
+
+#### 403 Forbidden — 탈퇴 유예 중인 회원
+
+탈퇴 후 14일 유예 기간 안이면 반환한다. 사용자가 복구를 선택하면 같은 요청에 `restoreWithdrawal: true`를 붙여 다시 보낸다.
+
+```
+{
+  "success":false,
+  "code":"AUTH_MEMBER_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.",
+  "data": {
+    "purgeScheduledAt":"2026-08-07T15:45:00+09:00"
+  },
   "timestamp":"2026-07-24T15:50:00+09:00"
 }
 ```
@@ -2680,11 +2733,11 @@ URI: /api/v1/members/me
 담당자: 박재명
 연동여부: Yes
 
-회원 계정을 물리 삭제하지 않고 탈퇴 상태로 변경하고 인증·알림 수신 수단을 폐기한다.
+회원 계정을 탈퇴 상태로 변경하고 인증·알림 수신 수단을 폐기한다.
 
-로그인한 회원을 물리적으로 삭제하지 않고 탈퇴 상태로 변경한다.
+탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글, 댓글, 임장 기록과 리포트 근거는 서비스 데이터의 관계를 유지하기 위해 보존하며, 화면에는 작성자를 `탈퇴한 사용자`로 표시한다.
+회원이 작성한 게시글, 댓글, 임장 기록과 리포트 근거는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 게시글·댓글도 삭제한다.
 
 ### Request
 
@@ -2698,7 +2751,8 @@ URI: /api/v1/members/me
 ```
 {
   "refreshToken": "refresh-token",
-  "confirmationText": "회원탈퇴"
+  "confirmationText": "회원탈퇴",
+  "deleteContents": false
 }
 ```
 
@@ -2706,6 +2760,7 @@ URI: /api/v1/members/me
 | --- | --- | --- | --- |
 | `refreshToken` | String | Y | 폐기할 현재 Refresh Token |
 | `confirmationText` | String | Y | 탈퇴 확인 문구 `회원탈퇴` |
+| `deleteContents` | Boolean | N | 작성한 게시글·댓글도 함께 삭제할지 여부. 생략하면 `false` |
 
 #### Request Header
 
@@ -2722,6 +2777,13 @@ Authorization: Bearer {accessToken}
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
 - 작성 게시글·댓글·현장 기록은 보존하되 공개 화면에서 회원 정보를 비식별화한다.
+- `member_withdrawal`에 탈퇴 요청을 `PENDING`으로 기록하고 파기 예정 시각(`purgeScheduledAt` = 요청 시각 + 14일)을 저장한다.
+- 파기 예정 시각 전에 로그인해서 복구하면 회원은 `ACTIVE`, 원장은 `CANCELLED`가 된다. 이미 거절·제외된 스터디 신청·멤버 관계는 되돌리지 않는다.
+- 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
+    - 이메일·닉네임을 임의 값으로 바꾸고 비밀번호 해시·연령대·알림 동의를 지운다(`status`는 `WITHDRAWN` 유지).
+    - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), 수신 `notification`, `fcm_token`을 삭제한다.
+    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제한다.
+- 채팅·챗봇 대화·사진·음성 등 GPS/후속 단계 데이터의 파기는 해당 기능 출시 범위에서 추가한다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
 ### Response
@@ -2735,7 +2797,8 @@ Authorization: Bearer {accessToken}
   "message": "회원 탈퇴가 완료되었습니다.",
   "data": {
     "memberId": 1,
-    "withdrawnAt": "2026-07-24T15:45:00+09:00"
+    "withdrawnAt": "2026-07-24T15:45:00+09:00",
+    "purgeScheduledAt": "2026-08-07T15:45:00+09:00"
   },
   "timestamp": "2026-07-24T15:45:00+09:00"
 }
@@ -2747,6 +2810,7 @@ Authorization: Bearer {accessToken}
 | --- | --- | --- |
 | `memberId` | Long | 탈퇴 처리된 회원 ID |
 | `withdrawnAt` | String | 회원 탈퇴 처리 시각 |
+| `purgeScheduledAt` | String | 개인정보 파기 예정 시각. 이 시각 전에 로그인하면 복구할 수 있다 |
 
 ---
 
