@@ -66,7 +66,15 @@ Authorization: Bearer {accessToken}
 - Access Token이 없거나 올바르지 않으면 `401 AUTH_ACCESS_TOKEN_INVALID`을 반환한다.
 - 만료된 Access Token은 `401 AUTH_ACCESS_TOKEN_EXPIRED`를 반환한다.
 - Refresh Token은 일반 보호 API의 인증 수단으로 사용할 수 없다.
+- 탈퇴한 회원(`status != ACTIVE` 또는 `deleted_at` 있음)의 Access Token은 서명·만료가 유효해도 `403 AUTH_MEMBER_WITHDRAWN`을 반환한다. 인증 직후 공통 필터가 회원 상태를 확인한다.
 - 소유권, 스터디장 여부, 현재 참여 상태, 원본 근거 접근 권한 등 세부 권한은 각 API의 서비스 정책으로 추가 검증한다.
+
+### 공개 요청 횟수 제한
+
+비밀번호를 받거나 메일을 보내는 공개 `POST` 요청은 IP별로 1분에 10회까지 받는다. 넘으면 `429 COMMON_TOO_MANY_REQUESTS`와 `Retry-After: 60` 헤더를 반환한다.
+
+- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`
+- IP는 nginx가 넣는 `X-Real-IP`를 쓴다. Redis 장애 시에는 제한 없이 통과시킨다.
 
 ### 회원 공개 정보 정책
 
