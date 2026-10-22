@@ -1,8 +1,8 @@
 # 데이터베이스 ERD
 
 DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Flyway
-마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 STT 비동기 처리 영역과
-아파트·실거래 배치 적재 영역을 정리한다.
+마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 STT 비동기 처리 영역,
+아파트·실거래 배치 적재 영역, AI 실행 이력 영역을 정리한다.
 
 ## STT 비동기 처리
 
@@ -340,3 +340,68 @@ erDiagram
 - 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다. 163 이전 버전을 V38 이후 DB에 띄워 그 프로필로 실행하면 안 된다
   (재적재 완료 후에도 금지). 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새 `dedup_key`와 겹치지 않으므로
   같은 거래가 중복 INSERT된다.
+
+## AI 실행 이력 (ADMIN-002 A0)
+
+`V44__create_ai_execution_history.sql`(S15P31F104-208). 체크리스트 생성과 리포트 생성의 실행 사실을
+Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·중복·결과)로 남긴다. 관리자 API·화면은 이후 단계
+(BE-071·FE-035 이후)에서 이 테이블을 읽는다.
+
+- 코드·숫자만 저장한다. 프롬프트·생성 본문·처리 토큰과 그 해시·예외 메시지·이메일/닉네임은 저장하지 않는다.
+- 도메인 테이블(report, checklist, member 등)에 FK를 두지 않는다. 이력이 업무 데이터의 삭제·파기를 막지 않게 하기 위해서다.
+  `member_id`는 회원 ID 숫자만 담는다. 탈퇴 파기 후에는 익명화된 회원 행을 가리킨다.
+- 보존기간은 정해지지 않았다(Jira 미정 정책).
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `ai_execution_run` | `run_key` UNIQUE, `feature_type`(CHECKLIST/REPORT), `trigger_type`(USER_REQUEST/USER_RETRY/UNKNOWN), `status`(PENDING/IN_PROGRESS/SUCCEEDED/FAILED), `reuse_type`, `ai_called`, `result_adopted`, `fallback_tier`, `first_reason_code`, `final_reason_code`, `attempt_count` | 체크리스트는 `CHECKLIST:{session}:{member}:{attemptId}`, 리포트는 `REPORT:{reportId}:{순번}`. UNKNOWN은 요청 기록이 실패해 처리권 획득 기록이 Run을 연 경우다 |
+| `ai_execution_attempt` | `(run_id, attempt_no)` UNIQUE, `attempt_kind`(FIRST/RETRY/LEASE_RECLAIM), `status`, `failed_stage`, `error_code`, `retryable` | 모델·프롬프트·배포 버전과 토큰·비용 컬럼은 FastAPI 계약 이후 채운다(현재 NULL) |
+| `ai_execution_event` | `dedup_key` UNIQUE, `event_type`, `stage`, `reason_code`, `fallback_tier`, `ai_called`, `detail_json` | 같은 사실을 두 번 기록하지 않는다. 시도가 없는 중복 요청의 Event는 `attempt_no`가 NULL이고 요청별 deliveryId로 구분한다 |
+
+### 기록 방식
+
+- 리포트: 요청(세션 종료·재시도의 BEFORE_COMMIT)·획득·진행·완료·실패 기록이 리포트 업무 트랜잭션 안에서 JDBC savepoint 뒤에 실행된다.
+  업무와 함께 커밋·롤백되고, 기록 SQL이 실패하면 savepoint까지만 되돌려 업무는 계속된다.
+- 체크리스트: 생성 요청에 업무 트랜잭션이 없어 시작·종료를 각각 짧은 별도 트랜잭션으로 기록한다. 종료 기록은 Attempt·Run·Event를 한 트랜잭션에 넣는다.
+- Run 결과는 그 Run의 현재 Attempt만 바꾼다(`attempt_count`·`IN_PROGRESS` 조건 갱신). 늦게 끝난 이전 시도는 `STALE_ATTEMPT_*` Event만 남긴다.
+- 기록 실패는 사용자 응답을 바꾸지 않고 `AI execution history unavailable. code=<단계>_FAILED` 경고 로그만 남긴다.
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `ai_execution_run` | UNIQUE | `uq_ai_execution_run_run_key` | `(run_key)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_feature_type` | `feature_type IN (CHECKLIST, REPORT)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_trigger_type` | `trigger_type IN (USER_REQUEST, USER_RETRY, UNKNOWN)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_status` | `status IN (PENDING, IN_PROGRESS, SUCCEEDED, FAILED)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_fallback_tier` | `fallback_tier IN (NONE, CATALOG, HARDCODED, DETERMINISTIC)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_attempt_count` | `attempt_count >= 0` |
+| `ai_execution_run` | UNIQUE INDEX | `uq_ai_execution_open_report` | `(report_id) WHERE feature_type = 'REPORT' AND status IN (PENDING, IN_PROGRESS)` — 리포트당 열린 Run 1개 |
+| `ai_execution_run` | INDEX | `idx_ai_execution_run_feature_requested`, `idx_ai_execution_run_status_requested` | `(feature_type, requested_at DESC)`, `(status, requested_at DESC)` |
+| `ai_execution_run` | INDEX | `idx_ai_execution_run_report`, `idx_ai_execution_run_session_member` | `(report_id)`, `(field_session_id, member_id)` |
+| `ai_execution_attempt` | FK | `fk_ai_execution_attempt_run` | `run_id -> ai_execution_run.id` |
+| `ai_execution_attempt` | UNIQUE | `uq_ai_execution_attempt` | `(run_id, attempt_no)` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_attempt_no` | `attempt_no >= 1` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_attempt_kind` | `attempt_kind IN (FIRST, RETRY, LEASE_RECLAIM)` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_status` | `status IN (IN_PROGRESS, SUCCEEDED, FAILED)` |
+| `ai_execution_event` | FK | `fk_ai_execution_event_run` | `run_id -> ai_execution_run.id` |
+| `ai_execution_event` | UNIQUE | `uq_ai_execution_event_dedup_key` | `(dedup_key)` |
+| `ai_execution_event` | INDEX | `idx_ai_execution_event_run_occurred` | `(run_id, occurred_at, id)` |
+
+### 정합성 점검
+
+`backend/src/main/resources/db/ops/ai_execution_consistency_check.sql`(읽기 전용, Flyway 경로 밖). 모든 쿼리가 0행이면 정상이다.
+이력 테이블을 만든 마이그레이션 적용 이후의 업무 행만 본다.
+
+| 불변식 | 내용 |
+| --- | --- |
+| I1 | 처리권을 한 번 이상 준 리포트에는 REPORT Run이 있다 |
+| I2 | 리포트 상태와 최신 Run 상태가 대응한다(DONE↔SUCCEEDED, 나머지는 같은 이름) |
+| I3 | Run의 `attempt_count` = Attempt 행 수, 진행 중 Attempt는 Run당 최대 1개 |
+| I4 | 리포트당 열린 Run은 최대 1개 |
+| I5 | 체크리스트마다 같은 세션·회원의 성공한 CHECKLIST Run이 있다 |
+| I6 | 시도를 거쳐 끝난 CHECKLIST Run은 최종 Attempt의 결과 Event가 정확히 1개다 |
+
+조회 서비스(`AiExecutionQueryService`)는 정체 기준(`ai.execution.checklist-stale-after` 기본 5분,
+`ai.execution.report-stale-after` 기본 1시간)을 넘긴 열린 Run을 `INCOMPLETE`(결과 unknown)로 표시한다.
+Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL로만 찾을 수 있다.
