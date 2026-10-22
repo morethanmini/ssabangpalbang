@@ -76,7 +76,8 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
 async function readAuthenticationFailure(
   response: Response,
 ): Promise<ApiEnvelope<unknown> | null> {
-  if (response.status !== 401) {
+  // 403은 탈퇴 회원 토큰(AUTH_MEMBER_WITHDRAWN)을 가려내려고 함께 읽습니다.
+  if (response.status !== 401 && response.status !== 403) {
     return null;
   }
   return readEnvelope<unknown>(response.clone());
@@ -225,7 +226,10 @@ export async function authenticatedFetch(
   const firstResponse = await send(accessToken);
   const authenticationFailure = await readAuthenticationFailure(firstResponse);
   assertCurrentSession(expectedSessionVersion);
-  if (authenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID') {
+  if (
+    authenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID' ||
+    authenticationFailure?.code === 'AUTH_MEMBER_WITHDRAWN'
+  ) {
     return expireSession(expectedSessionVersion, authenticationFailure.message);
   }
   if (authenticationFailure?.code !== 'AUTH_ACCESS_TOKEN_EXPIRED') {
@@ -248,7 +252,8 @@ export async function authenticatedFetch(
   assertCurrentSession(expectedSessionVersion);
   if (
     retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID' ||
-    retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_EXPIRED'
+    retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_EXPIRED' ||
+    retryAuthenticationFailure?.code === 'AUTH_MEMBER_WITHDRAWN'
   ) {
     return expireSession(
       expectedSessionVersion,
