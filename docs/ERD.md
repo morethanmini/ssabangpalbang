@@ -337,6 +337,6 @@ erDiagram
 - 기존 행은 `aptDong`이 없어 새 `dedup_key`를 계산할 수 없으므로, 배포 후
   [BATCH_INGEST.md](BATCH_INGEST.md) 7절의 정리·전체 재적재 절차를 따른다. 정리 전에는 `TransactionSyncJob`을
   실행하지 않는다.
-- 기존 `dataload-tx` 프로필은 V38 배포 이후 163에서 제거될 때까지 실행하지 않는다(재적재 완료 후에도 금지).
-  옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새 `dedup_key`와 겹치지 않으므로 같은 거래가
-  중복 INSERT된다.
+- 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다. 163 이전 버전을 V38 이후 DB에 띄워 그 프로필로 실행하면 안 된다
+  (재적재 완료 후에도 금지). 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새 `dedup_key`와 겹치지 않으므로
+  같은 거래가 중복 INSERT된다.

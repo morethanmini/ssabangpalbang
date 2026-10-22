@@ -196,16 +196,16 @@ fetched_count >= inserted_count + updated_count + gap_count   (차이 = 값이 �
 V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 있지 않아 새 `dedup_key`를 다시 계산할 수
 없으므로, 배포 후 아래 순서로 정리하고 전체를 다시 적재한다.
 
-> **V38 배포 이후 기존 `dataload-tx` 프로필은 163에서 제거될 때까지 실행하지 않는다(정리·재적재가
-> 끝난 뒤에도 금지).** 기존 적재기는 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새
+> **옛 `dataload-tx` 프로필 적재기는 163에서 제거했다.** 163 이전 버전을 V38 이후 DB에 띄워 그 프로필로 실행하면
+> 안 된다(정리·재적재가 끝난 뒤에도 금지). 옛 적재기는 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새
 > `dedup_key`와 겹치지 않으므로, 언제 실행하든 같은 거래가 중복 INSERT된다.
 >
 > **`TransactionSyncJob`은 아래 4단계 정리 SQL을 실행하기 전에는 실행하지 않는다.** 옛 키 행과 새 키 행이
 > 함께 쌓여 같은 거래가 중복된다. Job에는 이를 막는 차단 장치가 없다(2026-10-20 사용자 결정). 운영·로컬 모두
 > 사람이 순서를 지킨다(10절).
 
-1. **배포**: V38·V39가 적용된 버전을 배포한다. 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
-   `dataload-tx` 프로필은 163에서 제거될 때까지 실행하지 않는다.
+1. **배포**: V38~V40이 적용된 버전을 배포한다. 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
+   정기 실행(`BATCH_SCHEDULE_ENABLED`)은 끈 채로 둔다(13.7). 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다.
 2. **백업**: `apartment_transaction`을 덤프한다(예: `pg_dump -t apartment_transaction`).
 3. **사전 확인**: 실거래 `id`를 참조하는 데이터가 없어야 한다.
 
@@ -249,8 +249,8 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 
 ## 8. ApartmentSyncJob (S15P31F104-158)
 
-K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기존 `dataload` 프로필
-`ApartmentDataLoadService`는 163에서 제거될 때까지 남아 있다(동작 변경 없음).
+K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `dataload` 프로필 `ApartmentDataLoadService`는
+163에서 제거됐다.
 
 ### 8.1 구성
 
@@ -264,15 +264,18 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 | Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
 | 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터 0, `job_execution_id`, `started_at`), 종료 시 `DONE`/`FAILED` |
 
-수동 확인(163 전): 키가 있는 로컬 DB에서 `batch.ingest.lawd-codes=11680`으로 두고 `JobLauncher`로
-`apartmentSyncJob`을 `runKey` 하나와 함께 실행한다. 운영 DB에서는 실행하지 않는다.
+수동 확인(로컬): 7절 정리 SQL을 마친 **로컬 DB 복제본**에서 `batch.ingest.lawd-codes=11680`으로 두고 앱을 띄운 뒤
+내부 API 파이프라인(`POST /internal/v1/batch/pipelines`, 13.3·13.5)으로 실행한다. 아파트 Job만 실행하는 경로는 없고
+파이프라인이 실거래 Job까지 이어서 실행하므로 7절 정리 전 DB에서는 실행하지 않는다. 실패한 Partition은 같은 runKey
+`restart`(12.2)로 다시 실행한다. `JobLauncher`로 직접 실행하지 않는다(12.5 동시 실행 차단을 거치지 않는다). 운영 DB에서는
+실행하지 않는다.
 
 ### 8.2 설정
 
 | 키 | 기본값 | 설명 |
 | --- | --- | --- |
 | `batch.ingest.lawd-codes` | 서울 25개 구 | 5자리 숫자가 아니면 Partition을 만들기 전에 실패한다 |
-| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 수 분간 점유한다. API 서버 안에서 실행하게 되면(163) 낮춘다 |
+| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 수 분간 점유한다. 배치는 API 서버(`app`) 안에서 돌지만(13.1) 1000을 유지한다(2026-10-22 사용자 결정, 커넥션 점유는 감수) |
 | `batch.ingest.apartment.retry-limit` | `3` | 외부 API 호출 1건당 **최대 시도 횟수(첫 호출 포함)**. 일시 장애에만 적용한다(8.5) |
 | `batch.ingest.apartment.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배로 늘린다(1s → 2s). `0`이면 대기하지 않는다 |
 | `dataload.connect-timeout` | `5s` | 공공데이터·카카오 공용 HTTP 빈(`publicDataRestTemplate`) |
@@ -373,7 +376,7 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 
 실거래 1건을 `apartment.id`에 연결하거나, 연결하지 못한 사유를 돌려주는 순수 Java 모듈이다
 (`batch/matching`). TransactionSyncJob(160), 결손 재처리(161), 관리자 수동 매칭(207)이 같은 모듈을 쓴다.
-기존 `dataload-tx` 적재기(`ApartmentTransactionDataLoadService`)의 매칭은 바꾸지 않았다(163에서 제거).
+옛 `dataload-tx` 적재기(`ApartmentTransactionDataLoadService`)는 163에서 제거됐다.
 
 ### 9.1 구성과 사용법
 
@@ -528,8 +531,8 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 
 ## 10. TransactionSyncJob (S15P31F104-160)
 
-국토부 아파트 매매 실거래를 `apartment_transaction`에 반복 적재하는 Job이다. 기존 `dataload-tx` 프로필
-`ApartmentTransactionDataLoadService`는 옛 키로 저장하므로 V38 이후 실행하지 않는다(7절, 163에서 제거).
+국토부 아파트 매매 실거래를 `apartment_transaction`에 반복 적재하는 Job이다. 옛 `dataload-tx` 프로필
+`ApartmentTransactionDataLoadService`는 옛 키로 저장해 163에서 제거됐다(7절).
 이 Job도 **7절 정리 SQL을 실행한 뒤에만** 실행한다. 차단 장치는 두지 않았다.
 
 ### 10.1 구성
@@ -546,8 +549,10 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 기�
 | 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터·`page_count` 0, `job_execution_id`, `started_at`), 종료 시 `page_count`와 `DONE`/`FAILED` |
 | 결손 재처리 Step | `transactionGapReprocessStep`(161). Manager Step이 성공(모든 Partition 성공)했을 때만 마지막에 실행한다. 11절 |
 
-수동 확인(163 전): **로컬 DB 복제본**에서 7절 정리 SQL을 먼저 실행하고, `batch.ingest.lawd-codes=11680`으로 둔 뒤
-`JobLauncher`로 `transactionSyncJob`을 `runKey`·`fromYm=toYm=` 한 달로 실행한다. 운영 DB에서는 실행하지 않는다.
+수동 확인(로컬): **로컬 DB 복제본**에서 7절 정리 SQL을 먼저 실행하고, `batch.ingest.lawd-codes=11680`으로 둔 채 앱을
+띄운 뒤 내부 API 파이프라인(`POST /internal/v1/batch/pipelines` `{"fromYm":"…","toYm":"…"}`, 같은 한 달)으로 실행한다
+(아파트 Job 뒤 같은 runKey로 실거래 Job, 13.3). 실패한 Partition은 같은 runKey `restart`(12.2)로 다시 실행한다. `JobLauncher`로
+직접 실행하지 않는다(12.5). 운영 DB에서는 실행하지 않는다.
 
 ### 10.2 설정
 
@@ -794,8 +799,8 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 
 - 코드: `batch/run/IngestJobRunner`(재시작·동시 실행 차단), `InterruptedExecutionRecovery`(기동 시 정리),
   `IngestTaskLedgerRepository.failRunningTasks`.
-- 실행 경로(REST·관리자·스케줄)와 새 runKey 생성은 163이다. 163은 `IngestJobRunner`에 새 실행(`startNew`)을 추가하고
-  같은 잠금·검사를 쓴다. 162 시점에는 코드에서만 호출할 수 있다.
+- 실행 경로(내부 API·스케줄)와 새 runKey 생성은 163이다. 163은 `IngestJobRunner`에 파이프라인 실행(`startPipeline`, 13.3)을
+  추가했고 같은 잠금·검사를 쓴다. 재시작은 내부 API `POST /internal/v1/batch/jobs/{jobName}/restart`로 호출한다.
 
 ### 12.1 전제: 배치를 실행하는 인스턴스는 하나
 
@@ -803,7 +808,7 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 (현재 운영 compose 기준). 두 번째 프로세스가 같은 DB로 기동하면, 그 프로세스의 기동 시 정리가 다른 프로세스에서
 실행 중인 Job을 `FAILED`로 바꾸고 JVM 잠금도 서로 보지 못한다. 로컬에서 운영·공용 DB에 붙은 서버를 하나 더 띄우는 것도
 같은 문제다. 인스턴스를 늘리기로 하면 DB 잠금(잠금 테이블 등)과 시간 기준 고립 판정을 먼저 만든다.
-`dataload`·`dataload-tx`·`demoseed`처럼 `ApplicationRunner`에서 컨텍스트를 닫는 단발 실행은 기동 완료 이벤트가
+`demoseed`처럼 `ApplicationRunner`에서 컨텍스트를 닫는 단발 실행은 기동 완료 이벤트가
 발생하지 않아 정리가 돌지 않는다.
 
 ### 12.2 재시작 `IngestJobRunner.restart(jobName, runKey): RunResult`
@@ -813,8 +818,8 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 | Job 이름이 `apartmentSyncJob`·`transactionSyncJob`이 아님, runKey 없음 | `INVALID` | null |
 | 그 Job 이름·runKey의 실행 기록 없음(Batch 메타를 지운 경우 포함) | `NOT_FOUND` | null |
 | 같은 runKey로 파라미터(기간)가 다른 `transactionSyncJob` 실행이 둘 이상 | `INVALID` | null |
-| 마지막 실행 `COMPLETED` | `ALREADY_COMPLETED`(새 runKey로 실행한다) | 완료된 실행 |
-| 마지막 실행이 실행 중, 또는 두 적재 Job 중 하나가 실행 중 | `ALREADY_RUNNING` | 실행 중인 실행 |
+| 마지막 실행 `COMPLETED` | `ALREADY_COMPLETED`(새 runKey로 실행한다) | 완료된 실행. 등록 단계에서 Spring Batch가 거절한 경우(`JobInstanceAlreadyCompleteException`)는 null |
+| 마지막 실행이 실행 중, 또는 두 적재 Job 중 하나가 실행 중 | `ALREADY_RUNNING` | 실행 중인 실행. 파이프라인이 두 Job 사이를 기다리는 중이거나 등록 단계에서 거절된 경우(`JobExecutionAlreadyRunningException`)는 **null** |
 | 마지막 실행 `ABANDONED`·`UNKNOWN`, 파라미터 검증 실패 | `INVALID` | null |
 | 마지막 실행 `FAILED`·`STOPPED` | `STARTED` | 새 실행 |
 
@@ -889,8 +894,183 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 ### 12.6 확인 절차와 알려진 한계
 
 - 수동 확인(로컬): 실거래 Job을 2개월 범위로 실행하다 프로세스를 강제 종료하고 재기동해, 로그의 정리 건수와
-  `restart` 후 원장(`retry_count`, 카운터)·실거래 행 수를 확인한다(162에서는 실행 경로가 없어 미실시, 163 이후).
+  `restart` 후 원장(`retry_count`, 카운터)·실거래 행 수를 확인한다(162에서는 실행 경로가 없어 미실시. 163 이후 내부 API 파이프라인·`restart`로 할 수 있으나 아직 하지 않았다).
 - Job 중지(stop) 명령은 없다. `STOPPED` 재시작 분기는 Spring Batch 상태 규칙을 따르기 위한 것이다.
 - Batch 메타를 보존 기간 후 정리하면(6절) 그 runKey는 `NOT_FOUND`가 된다. 원장은 남는다.
 - runKey 조회는 Batch 메타 테이블(`BATCH_JOB_EXECUTION_PARAMS`, 기본 접두사 `BATCH_`)을 직접 읽는다.
   `spring.batch.jdbc.table-prefix`를 바꾸면 `BatchMetadataQueryRepository`도 바꿔야 한다.
+
+## 13. 실행·스케줄·갱신 상태 (S15P31F104-163)
+
+- 코드: `batch/run/IngestJobRunner.startPipeline`(파이프라인), `RunKeyGenerator`, `IngestPipelineExecutor`,
+  `IngestScheduler`, `batch/web/BatchInternalController`(+ `BatchInternalAuthenticationFilter`,
+  `batch/config/BatchInternalSecurityConfiguration`), `batch/status/IngestStatusQueryService`. 설정은 `BatchRunProperties`
+  (`batch.schedule.*`, `batch.internal-token`).
+- 옛 `dataload`·`dataload-tx` 프로필 적재기(`ApartmentDataLoadRunner`·`ApartmentDataLoadService`·
+  `ApartmentTransactionDataLoadRunner`·`ApartmentTransactionDataLoadService`)와 `dataload.sigungu-codes`·
+  `deal-year-months`·`dry-run` 설정을 지웠다. 그 프로필로 기동해도 적재기가 없어 아무것도 적재하지 않는다. API 클라이언트·
+  공용 매퍼와 `dataload.request-delay-ms`·타임아웃 설정은 남는다.
+
+### 13.1 실행 위치와 전제
+
+- 배치는 **백엔드 앱(`app` 컨테이너) 안에서** 돈다. 같은 이미지로 배치 컨테이너를 따로 띄우지 않는다. 같은 앱이라
+  기존 스케줄러(FCM 테스트 푸시, STT outbox·정리·감시, 스터디 일정 알림, 챗봇 답변 복구)와 Kafka STT 리스너가 2벌로 돈다.
+- API 서버(= 배치 인스턴스)는 1대라는 12.1 전제를 그대로 쓴다. 서버를 늘리기로 하면 먼저 배치 전용 진입점을 분리한다
+  (Ask First).
+- 기동 시 Job을 자동 실행하지 않는다(`spring.batch.job.enabled=false`). 정기 실행 시각이나 수동 호출로만 실행한다.
+
+### 13.2 runKey 생성 `RunKeyGenerator`
+
+- 형식 `yyyyMMdd_NNN`, 날짜는 **Asia/Seoul**. 그날 두 원장(`apartment_ingest_task`, `transaction_ingest_task`)과
+  Batch 메타(`BATCH_JOB_EXECUTION_PARAMS`의 `runKey`)에서 가장 큰 번호 + 1이다. Partition 전에 실패한 실행은 메타에만
+  남으므로 둘 다 본다.
+- 생성은 `IngestJobRunner` 잠금 안에서 한다. 같은 날 두 번째 실행은 `_002`다. 하루 999회까지다(원장 CHECK·Job 검증과
+  같음). 넘으면 `INVALID`다.
+- 한 파이프라인은 두 Job에 **같은 runKey**를 쓴다. JobInstance는 Job 이름이 달라 겹치지 않는다.
+
+### 13.3 파이프라인 `IngestJobRunner.startPipeline(fromYm, toYm, trigger): PipelineResult`
+
+요청 스레드는 아래 판정 뒤 파이프라인 전용 단일 스레드(`ingest-pipeline-*`)에 후속 작업을 등록하고, 아파트 Job을 등록한 뒤
+바로 돌아온다. 아파트 Job 종료 대기와 실거래 Job 실행은 그 스레드에서 한다. 후속 작업 등록을 아파트 Job 등록보다 먼저 해서,
+실행기가 거절하면 아무것도 실행하지 않는다.
+
+| 판정(순서대로) | `status` | 실행 |
+| --- | --- | --- |
+| 기간이 160 실거래 파라미터 검증(`yyyyMM`, `fromYm ≤ toYm ≤ 이번 달`, `≥ 200601`, `≤ max-months`)에 맞지 않음 | `INVALID` | 없음 |
+| 적재 Job이 실행 중이거나 파이프라인이 진행 중(두 Job 사이 대기 포함) | `ALREADY_RUNNING` | 없음 |
+| 파이프라인 실행기가 등록을 거절함(서버 종료 중, 163 m5) | `INVALID`(400, 메시지 "서버가 종료 중이라…") | 없음 |
+| 아파트 Job 등록 거절(이미 실행 중, 파라미터 오류 등) | `ALREADY_RUNNING`·`INVALID` | 없음 |
+| 아파트 Job 등록 | `STARTED`(runKey, 아파트 jobExecutionId) | 아래 순서로 진행 |
+
+아파트 Job이 끝난 뒤:
+
+| 아파트 Job 결과 | 실거래 Job(`runKey`, `fromYm`, `toYm`) |
+| --- | --- |
+| `COMPLETED` | 실행 |
+| `FAILED`, 완료된 아파트 Partition이 1개 이상(일부만 실패) | 실행. 경고 로그 `[batch-pipeline] 아파트 Job 실패 Partition이 있지만 실거래 Job을 실행합니다 · runKey=… · 실패 Partition=[lawd-11650]` |
+| `FAILED`, 완료된 아파트 Partition이 0개(모든 Partition 실패, Partition 단계 전 실패 포함) | 실행하지 않음(2026-10-21 사용자 결정 D3). 경고 로그 `[batch-pipeline] 아파트 Job의 모든 Partition이 실패해 실거래 Job을 실행하지 않습니다` |
+| `STOPPED`·`ABANDONED`·`UNKNOWN` | 실행하지 않음(경고 로그) |
+
+- 아파트 일부 실패여도 실거래를 갱신한다(2026-10-21 승인). 아파트는 구별로 커밋되므로 실패한 구는 이전 단지 데이터로
+  매칭된다. 그 구의 신규 단지 반영만 하루 늦다. 실패한 아파트 Partition은 같은 runKey로 `restart`한다(12.2).
+- 모든 아파트 Partition이 실패한 날(키 누락·K-apt 전면 장애 등)은 실거래 API 호출만 쓰지 않도록 실거래를 건너뛴다.
+  **조치: 원인(키 등)을 고친 뒤 `restart` 없이 새 파이프라인만 실행한다**(`POST /internal/v1/batch/pipelines`, 아파트·실거래가
+  새 runKey로 함께 돈다). 실패한 runKey의 아파트 Job을 `restart`한 뒤 새 파이프라인을 또 돌리면 아파트 Job이 두 번 돌아
+  기본정보·상세 API 일 한도(10,000회, 13.4 호출량)를 넘을 수 있다. 그 runKey의 실거래 실행 기록은 없어 실거래 `restart`는
+  `NOT_FOUND`다. 실패한 runKey의 아파트 원장·실행은 `FAILED`로 남는다(정상, 점검 SQL I3·I4 위반 아님).
+- 대기 중 Batch 메타 조회(`jobExplorer`)가 실패하면(일시 DB 오류 등) 끝난 것으로 보지 않고 같은 간격(2초)으로 다시 조회한다
+  (163 m1). 로그는 `[batch-pipeline] 실행 상태 조회 실패, 다시 조회합니다 · … · 연속 n회 · {예외 클래스} · sqlState=…`이며
+  첫 실패와 이후 30회마다 1줄, 복구되면 1줄이다. DB가 계속 안 되면 파이프라인은 기다린다(12.4 메타 고착과 같은 조치).
+- 실거래 Job 등록 직전에 실행 중 검사를 다시 한다. 다른 적재 Job이 실행 중이면 실거래를 건너뛰고 경고 로그를 남긴다.
+- 파이프라인이 진행 중인 동안에는 `restart`도 `ALREADY_RUNNING`이다(12.2 표에 더해지는 경우).
+- `trigger`(`SCHEDULE`·`MANUAL`)는 로그 구분용이며 JobParameters에 넣지 않는다.
+
+### 13.4 정기 실행 `IngestScheduler`
+
+- `batch.schedule.enabled=true`일 때만 빈이 생긴다(기본 `false`). `SchedulingConfigurer`로 cron 작업을 등록하며, cron은
+  `BatchRunProperties`의 정규화된 `batch.schedule.cron`(빈 값이면 `0 0 4 * * *`), 시간대는 Asia/Seoul이다.
+  `BATCH_SCHEDULE_CRON=`(빈 값)으로 켜도 기동이 실패하지 않는다(163 m3, 이전 `@Scheduled` placeholder 방식은 기동 실패).
+  cron 형식이 틀리면 기동이 실패한다.
+- 기간: `toYm` = 이번 달(Asia/Seoul), `fromYm` = 이번 달 − (`recent-months` − 1). 기본 3개월이다.
+  예: 2026-10-22 04:00 → `202608~202610`, 2027-01-05 → `202611~202701`. 아파트 Job도 매일 실행한다(2026-10-21 승인).
+- 이전 실행이 진행 중이면 이번 회차를 건너뛰고 `[batch-schedule] 이전 실행이 진행 중이라 이번 회차를 건너뜁니다` 경고만
+  남긴다. 예외도 스케줄러 밖으로 던지지 않는다(오류 로그).
+- 호출량: 아파트 Job은 매일 기본·상세 약 6,800회(`AptBasisInfoServiceV4` 일 한도 10,000)를 쓴다. 한도에 걸리는 것이
+  실측되면 아파트 Job만 주 1회로 나누는 것을 검토한다(Ask First).
+
+| 환경변수 | 속성 | 기본 | 설명 |
+| --- | --- | --- | --- |
+| `BATCH_SCHEDULE_ENABLED` | `batch.schedule.enabled` | `false` | 정기 실행. 재적재(13.7) 뒤에 켠다 |
+| `BATCH_SCHEDULE_CRON` | `batch.schedule.cron` | `0 0 4 * * *` | Asia/Seoul. 빈 값이면 기본값 |
+| `BATCH_SCHEDULE_RECENT_MONTHS` | `batch.schedule.recent-months` | `3` | 1 이상, 이번 달 포함 |
+| `BATCH_INTERNAL_TOKEN` | `batch.internal-token` | 빈 값 | 내부 배치 API Token. 비면 모든 요청 401 |
+| `PUBLIC_DATA_SERVICE_KEY` | `public-data.service-key` | 빈 값 | 운영 필수. 운영 compose `app`에 전달한다. 비면 아파트 Partition이 모두 실패하고 파이프라인은 실거래 Job을 실행하지 않는다(13.3 D3). `/status`는 `apartmentStatus=FAILED`·`transactionStatus=null`이다(13.6). 키를 채워 재기동한 뒤 `restart` 없이 새 파이프라인만 실행한다(13.3) |
+| `KAKAO_REST_API_KEY` | `kakao.rest-api-key` | 빈 값 | 기존 키(좌표 조회) |
+
+### 13.5 내부 배치 API(요약)
+
+상세 계약은 `docs/API.md`의 "내부 배치 적재 API"다. 프론트엔드·사용자용이 아니다.
+
+| Method | URI | 성공 | 실패 |
+| --- | --- | --- | --- |
+| `POST` | `/internal/v1/batch/pipelines` `{fromYm, toYm}` | 202 `{runKey, status: STARTED}` | 409 `ALREADY_RUNNING`(`jobExecutionId`는 null일 수 있다), 400(기간 오류, 그날 runKey 999개 소진, 서버 종료 중 거절), 401 |
+| `POST` | `/internal/v1/batch/jobs/{jobName}/restart` `{runKey}` | 202 | 409 `ALREADY_RUNNING`·`ALREADY_COMPLETED`(`jobExecutionId`는 null일 수 있다, 12.2), 404 `NOT_FOUND`, 400 `INVALID`, 401 |
+| `GET` | `/internal/v1/batch/status?lawdCode=` | 200 수집 상태(13.6) | 400, 401 |
+
+- 인증은 `Authorization: Bearer {BATCH_INTERNAL_TOKEN}`만 허용한다. 사용자 Access Token은 검증하지 않고 401이다.
+  `BATCH_INTERNAL_TOKEN`이 비면 앱은 정상 기동하고(경고 로그 1회) 모든 내부 배치 요청이 401이다. Token 값과
+  Authorization 헤더는 로그·응답에 남기지 않는다.
+- 노출 범위(2026-10-21 확인): 운영 nginx(`infra/nginx/ssabangpalbang.conf`)는 `/api/`, OAuth 콜백, `/actuator/health`,
+  `/ws`만 백엔드로 프록시하고 나머지는 404다. `app` 포트는 `127.0.0.1:8080`에만 묶여 있다. 같은 compose 네트워크의 `ai`
+  컨테이너는 `app:8080`에 닿을 수 있으나 배치 Token이 없다.
+- 서버에서 호출하는 예. Token은 셸 환경변수로만 넘기고 명령 기록·문서에 값을 남기지 않는다.
+
+  ```bash
+  curl -sS -X POST http://127.0.0.1:8080/internal/v1/batch/pipelines \
+    -H "Authorization: Bearer ${BATCH_INTERNAL_TOKEN}" -H "Content-Type: application/json" \
+    -d '{"fromYm":"202609","toYm":"202610"}'
+  curl -sS http://127.0.0.1:8080/internal/v1/batch/status -H "Authorization: Bearer ${BATCH_INTERNAL_TOKEN}"
+  ```
+
+### 13.6 수집 상태 `IngestStatusQueryService.getStatus(lawdCode)` (BE-005 제공)
+
+| 필드 | 계산 | 비고 |
+| --- | --- | --- |
+| `latestDealDate` | `max(apartment_transaction.deal_date)`, `is_canceled = false`만 | 없으면 null |
+| `coveredFromYm`·`coveredToYm` | `DONE` 실거래 원장의 `min(deal_ym)`·`max(deal_ym)` | 지역 필터와 무관. 없으면 null |
+| `lastSuccessByLawdMonth[]` | `DONE` 실거래 원장의 `(lawd_code, deal_ym)`별 `max(finished_at)` | `lawdCode`로 거른다. 지역·월 오름차순 |
+| `latestRun` | 적재 Job 실행에 쓰인 **가장 큰 runKey** 기준(runKey는 문자열 순서 = 생성 순서) | 실행 기록이 없으면 null. 어제 runKey를 오늘 `restart`해도 오늘 runKey가 보인다(163 m7) |
+| `latestRun.apartmentStatus`·`transactionStatus` | 그 runKey의 Job별 마지막 실행 `BatchStatus` | 실행이 없으면 null(시작 전·건너뜀) |
+| `latestRun.failedPartitions` | 그 runKey의 `FAILED` 원장 수(아파트 + 실거래) | 재시작으로 `DONE`이 되면 줄어든다 |
+| `latestRun.startedAt`·`finishedAt` | 그 runKey 실행들의 첫 시작 시각·마지막 종료 시각 | 실행 중인 Job이 있으면 `finishedAt` null |
+| `pendingGaps` | `ingest_gap` `PENDING`의 `reason_code`별 건수(아파트·실거래) | 사유 코드 오름차순 |
+
+- **실패한 실행은 마지막 성공 시각을 바꾸지 않는다.** `DONE` 원장만 보므로 마지막 실행이 실패해도 지역·월별 값은 이전
+  성공 값이고, 실패 정보는 `latestRun`에 담긴다.
+- 시각은 모두 Asia/Seoul 오프셋이다. `latestRun` 시각은 Batch 메타(`TIMESTAMP`, JVM 기본 시간대로 기록)를 JVM 기본
+  시간대로 해석한다(운영 `app`은 `TZ=Asia/Seoul`).
+- **`/status` 해석(운영)**:
+  - `latestRun.finishedAt`이 null이면 그 runKey의 Job이 실행 중이다. 파이프라인이 두 Job 사이(아파트 종료 직후, 실거래
+    등록 전 몇 초)이면 `finishedAt`은 아파트 종료 시각, `transactionStatus`는 null이다.
+  - `apartmentStatus`가 `FAILED`이고 `transactionStatus`가 null이며 `finishedAt`이 채워져 있으면 아파트 Partition이 모두
+    실패해 실거래를 건너뛴 것이다(13.3 D3). 원장 `apartment_ingest_task.last_error_code`로 원인을 본다.
+  - 위 경우(아파트 Partition 모두 실패·실거래 건너뜀)는 `restart`하지 않고 원인을 고친 뒤 새 파이프라인만 실행한다(13.3).
+  - 그 밖에 `failedPartitions` > 0이면 같은 runKey로 `restart`한다(12.2). 재시작이 성공하면 줄어든다.
+  - 오래 `finishedAt=null`인데 원장 `updated_at`이 바뀌지 않으면 메타 고착을 의심한다(12.4, 재기동으로 정리).
+  - `latestRun`은 가장 큰 runKey만 보여 준다. 이전 runKey의 재시작 결과는 원장(`*_ingest_task`의 그 runKey)으로 본다.
+- 사용자 화면용 REST API(`/api/v1/...`)는 만들지 않았다. BE-005(S15P31F104-22)가 이 서비스를 주입해 쓴다. 다른 필드·형식이
+  필요하면 Ask First다.
+
+### 13.7 재적재 운영 절차(runbook)
+
+7절(정리 SQL)과 함께 본다. **정리 SQL 전에는 파이프라인·스케줄을 실행하지 않는다.** 정리 SQL은 사람이 실행하며
+코드·마이그레이션에서 자동 실행하지 않는다.
+
+1. **스케줄 끈 채 배포**: 서버 `.env.prod`의 `BATCH_SCHEDULE_ENABLED`를 비우거나 `false`로 두고, `BATCH_INTERNAL_TOKEN`
+   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40이 포함된 버전을 배포한다.
+   기동 로그에 `[batch-schedule] 적재 정기 실행 켜짐`이 **없는지** 확인한다.
+   `PUBLIC_DATA_SERVICE_KEY`가 비면 파이프라인의 아파트 Partition이 모두 실패해 실거래는 실행되지 않는다(13.3 D3). 키를 채워 재기동한 뒤 `restart` 없이 새 파이프라인만 실행한다(13.3).
+2. **재적재 기간 기록**: 정리 전에 기존 범위를 남긴다(`SELECT min(deal_date), max(deal_date) FROM apartment_transaction;`).
+   `fromYm`은 이 최소 계약월, `toYm`은 이번 달로 정한다(최대 240개월. 넘으면 기간을 나눠 여러 번 실행한다).
+3. **백업·사전 확인·정리 SQL**: 7절 2~4단계를 그대로 실행한다.
+4. **전체 기간 파이프라인 실행**: `POST /internal/v1/batch/pipelines` `{"fromYm":"…","toYm":"…"}` → 202와 runKey를 기록한다.
+   409면 실행 중인 작업이 끝난 뒤 다시 요청한다.
+5. **진행·결과 확인**: `GET /internal/v1/batch/status`의 `latestRun`이 그 runKey이고 `finishedAt`이 채워질 때까지 기다린다.
+   `apartmentStatus`·`transactionStatus`가 `FAILED`면 `POST /internal/v1/batch/jobs/{jobName}/restart` `{"runKey":"…"}`로
+   실패 Partition만 다시 실행한다. 단 `apartmentStatus=FAILED`이고 `transactionStatus=null`(아파트 Partition 모두 실패,
+   13.3)이면 `restart`하지 않고 원인을 고친 뒤 4단계 파이프라인을 새로 실행한다. 이어서 7절 6단계 사후 확인 SQL을 실행하고, 매칭률·결손 수는 실제 결과로만 보고한다.
+6. **스케줄 켬**: `.env.prod`에 `BATCH_SCHEDULE_ENABLED=true`를 넣고 실행 중인 Job이 없을 때 재배포(재기동)한다
+   (실행 중에 재기동하면 12.4 기동 시 정리 후 `restart`가 필요하다). 기동 로그에서 `[batch-schedule] 적재 정기 실행 켜짐`을
+   확인한다.
+7. **다음 날 확인**: 04:00 이후 `/status`의 `latestRun`이 그날 `_001`이고 `finishedAt`이 채워졌는지 본다.
+
+### 13.8 알려진 한계
+
+- 배치 인스턴스 1개 전제(12.1). 다중 인스턴스는 지원하지 않는다.
+- 메타가 실행 중으로 고착되면(12.4) 재기동 외 해소 방법이 없다. 그동안 파이프라인 스레드는 그 실행을 계속 기다린다.
+- 파이프라인이 아파트 Job 종료를 기다리는 중에 서버가 내려가면 실거래 Job은 실행되지 않는다. 그 runKey의 실거래 실행
+  기록이 없어 `restart`할 수 없으므로(`NOT_FOUND`) 새 파이프라인을 실행한다(아파트 Job도 다시 돈다).
+- 아파트 Job이 끝난 뒤 실거래 Job이 등록되기 전 몇 초 동안 `latestRun.finishedAt`은 아파트 종료 시각이고
+  `transactionStatus`는 null이다.
+- Job 중지 API는 없다. 관리자 화면 실행·재시작 버튼은 207, 사용자 화면 표시는 BE-005다.
+- 실행 결과 알림(실패 시 메신저 등)은 없다. 로그(`[batch-pipeline]`, `[batch-schedule]`)와 `/status`로 확인한다.

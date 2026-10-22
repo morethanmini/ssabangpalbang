@@ -8,7 +8,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * 공공데이터·카카오 적재 클라이언트 전용 HTTP 빈. dataload 프로필과 ApartmentSyncJob이 함께 쓴다.
+ * 공공데이터·카카오 적재 클라이언트 전용 HTTP 빈. ApartmentSyncJob·TransactionSyncJob이 쓴다.
  * 타임아웃이 없으면 응답 지연 시 Partition이 무기한 멈추므로 connect/read 타임아웃을 항상 건다.
  */
 @Configuration
