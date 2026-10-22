@@ -113,6 +113,13 @@ export async function socialSignup(
         { field: 'email' },
       );
     }
+    if (code === 'AUTH_EMAIL_WITHDRAWAL_PENDING') {
+      throw new SocialSignupError(
+        code,
+        body?.message || '탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다.',
+        { field: 'email' },
+      );
+    }
     if (code === 'AUTH_NICKNAME_DUPLICATED') {
       throw new SocialSignupError(code, body?.message || '이미 사용 중인 닉네임입니다.', {
         field: 'nickname',
