@@ -254,6 +254,8 @@ services:
 
       # 탈퇴 회원 개인정보 파기 스케줄러(S15P31F104-123). 기본은 꺼짐, 운영 확인 후 true로 켠다.
       SSABANGPALBANG_MEMBER_PURGE_ENABLED: ${SSABANGPALBANG_MEMBER_PURGE_ENABLED:-false}
+      # 웹 계정 삭제(S15P31F104-122) 간편 로그인 본인 확인 콜백의 공개 주소. 비면 앱 로컬 기본값(127.0.0.1)이 쓰여 콜백이 깨진다.
+      SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-https://i15a701.p.ssafy.io}
       TZ: Asia/Seoul
 
     secrets:

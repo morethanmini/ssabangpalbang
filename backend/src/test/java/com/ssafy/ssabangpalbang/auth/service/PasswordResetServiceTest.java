@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.service.MemberWithdrawalRecoveryService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +55,9 @@ class PasswordResetServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
+
     private PasswordResetService passwordResetService;
 
     @BeforeEach
@@ -63,7 +67,8 @@ class PasswordResetServiceTest {
                 passwordEncoder,
                 passwordResetCodeStore,
                 eventPublisher,
-                VALIDATOR
+                VALIDATOR,
+                memberWithdrawalRecoveryService
         );
     }
 
@@ -142,6 +147,49 @@ class PasswordResetServiceTest {
         passwordResetService.requestPasswordReset(request);
 
         verifyNoInteractions(passwordResetCodeStore, eventPublisher);
+    }
+
+    @Test
+    void 탈퇴_유예_중인_회원은_복구할_수_있게_코드를_발송한다() {
+        PasswordResetCodeRequest request =
+                new PasswordResetCodeRequest("dain@example.com");
+        Member member = member(1L, "encoded-password", MemberStatus.WITHDRAWN);
+
+        when(memberRepository.findByEmail("dain@example.com"))
+                .thenReturn(Optional.of(member));
+        when(memberWithdrawalRecoveryService.isRestorable(1L)).thenReturn(true);
+        when(passwordResetCodeStore.isWithinCooldown("dain@example.com"))
+                .thenReturn(false);
+
+        passwordResetService.requestPasswordReset(request);
+
+        verify(passwordResetCodeStore).saveCode(
+                eq("dain@example.com"),
+                any(String.class),
+                eq(Duration.ofMinutes(10))
+        );
+    }
+
+    @Test
+    void 탈퇴_유예_중인_회원은_코드가_유효하면_비밀번호를_재설정한다() {
+        PasswordResetConfirmRequest request = new PasswordResetConfirmRequest(
+                "dain@example.com",
+                "123456",
+                "Ssafy5678"
+        );
+        Member member = member(1L, "old-encoded", MemberStatus.WITHDRAWN);
+
+        when(passwordResetCodeStore.matches("dain@example.com", "123456"))
+                .thenReturn(true);
+        when(memberRepository.findByEmail("dain@example.com"))
+                .thenReturn(Optional.of(member));
+        when(memberWithdrawalRecoveryService.isRestorable(1L)).thenReturn(true);
+        when(passwordEncoder.encode("Ssafy5678")).thenReturn("new-encoded");
+
+        passwordResetService.confirmPasswordReset(request);
+
+        assertThat(member.getPasswordHash()).isEqualTo("new-encoded");
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.WITHDRAWN);
     }
 
     @Test

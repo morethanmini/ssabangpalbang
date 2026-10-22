@@ -106,6 +106,17 @@ public class AuthSecurityConfiguration {
                                 "/actuator/health"
                         ).permitAll()
                         .requestMatchers(
+                                HttpMethod.GET,
+                                "/account/delete",
+                                "/account/delete/oauth/*",
+                                "/account/delete/oauth/*/callback"
+                        ).permitAll()
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/account/delete",
+                                "/account/delete/social"
+                        ).permitAll()
+                        .requestMatchers(
                                 PUBLIC_DOCUMENTATION_PATHS
                         ).permitAll()
                         .anyRequest().authenticated()

@@ -225,6 +225,31 @@ class MemberWithdrawalServiceTest {
     }
 
     @Test
+    void 잠근_회원이_옛_상태로_보여도_처리_대기_원장이_있으면_409이다() {
+        Member staleActiveMember = activeMember();
+        when(memberRepository.findByIdForUpdate(MEMBER_ID))
+                .thenReturn(Optional.of(staleActiveMember));
+        when(memberWithdrawalRepository.existsByMemberIdAndStatus(
+                MEMBER_ID,
+                MemberWithdrawalStatus.PENDING
+        )).thenReturn(true);
+
+        BusinessException exception = catchThrowableOfType(
+                () -> service.requestWithdrawal(
+                        MEMBER_ID,
+                        MemberWithdrawalChannel.WEB,
+                        false
+                ),
+                BusinessException.class
+        );
+
+        assertThat(exception.getErrorCode())
+                .isEqualTo(ErrorCode.MEMBER_ALREADY_WITHDRAWN);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
+        verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
+    }
+
+    @Test
     void 진행_중인_임장에_참여하면_스터디와_세션을_담아_409이다() {
         Member member = activeMember();
         FieldParticipantRepository.InProgressParticipation participation =
@@ -250,11 +275,8 @@ class MemberWithdrawalServiceTest {
                 .containsEntry("studyId", 10L)
                 .containsEntry("sessionId", 5L);
         verify(studyRepository, never()).findBlockingLeaderStudyIds(MEMBER_ID);
-        verifyNoInteractions(
-                fcmTokenRepository,
-                refreshTokenStore,
-                memberWithdrawalRepository
-        );
+        verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
     }
 
     @Test
@@ -279,11 +301,8 @@ class MemberWithdrawalServiceTest {
         );
         assertThat(exception.getData())
                 .containsEntry("studyIds", List.of(10L, 14L));
-        verifyNoInteractions(
-                fcmTokenRepository,
-                refreshTokenStore,
-                memberWithdrawalRepository
-        );
+        verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
     }
 
     private void stubValidRequest(Member member) {
