@@ -21363,6 +21363,10 @@ URI: /api/v1/apartments/{apartmentId}/transactions
 
 거래 가격은 만 원, 전용면적은 ㎡ 단위로 통일한다.
 
+조회 조건(면적 허용 범위, 기간, 거래 종류, 단위, 정렬)의 규칙은 `ApartmentTransactionSearchCondition`·`TransactionSort` 한곳에서 정하며, 상세 화면과 후속 AI 챗봇(AI-001)이 같은 규칙을 쓴다. 챗봇 연계는 아직 없다(S15P31F104-21).
+
+**현재는 매매만 제공한다.** 전세·월세는 적재하지 않으므로 받지 않으며, 응답의 `criteria.supportedDealTypes`가 `["SALE"]`이다. 화면은 "매매 기준, 전월세 미제공"을 안내한다.
+
 ### Request
 
 - HTTP Method: `GET`
@@ -21373,9 +21377,21 @@ URI: /api/v1/apartments/{apartmentId}/transactions
 
 ```
 GET /api/v1/apartments/15/transactions?exclusiveArea=84.95&year=2026&sort=DEAL_DATE_DESC&page=0&size=20
+GET /api/v1/apartments/15/transactions?exclusiveArea=84.8&fromDate=2023-10-23&toDate=2026-10-22&sort=PRICE_DESC
 ```
 
-기존 정렬·면적·연도 필터를 유지한다.
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `exclusiveArea` | Double | N | 전용면적(㎡). 0보다 커야 하며 `±0.05㎡` 범위로 거른다. 없으면 모든 면적 |
+| `year` | Integer | N | 계약 연도. 1988 ~ 올해. `fromDate`·`toDate`와 함께 쓸 수 없다 |
+| `fromDate` | String(`YYYY-MM-DD`) | N | 계약일 시작(포함). 1988-01-01 이후. 없고 `toDate`만 있으면 1988-01-01 |
+| `toDate` | String(`YYYY-MM-DD`) | N | 계약일 끝(포함). 오늘 이전. 없고 `fromDate`만 있으면 오늘 |
+| `sort` | String | N | `DEAL_DATE_DESC`(기본), `DEAL_DATE_ASC`, `PRICE_DESC`, `PRICE_ASC`, `AREA_DESC`, `AREA_ASC` |
+| `page` | Integer | N | 0부터, 기본 0 |
+| `size` | Integer | N | 1 ~ 100, 기본 20 |
+
+- 기존 정렬·면적·연도 필터는 그대로다. `fromDate`·`toDate`는 S15P31F104-21에서 추가했다(추가만 함).
+- 화면 기간 프리셋: 최근 1년·최근 3년(1년·3년 전 다음 날 ~ 오늘), 전체(날짜 파라미터 없음).
 
 #### Request Header
 
@@ -21520,14 +21536,20 @@ GET /api/v1/apartments/25/transactions
 - `year`가 전달되면 해당 연도에 계약된 거래만 반환한다.
 - 허용 범위는 공공데이터가 제공되는 최초 연도부터 현재 연도까지다.
 - 미래 연도는 허용하지 않는다.
-- 현재 MVP에서는 연도 단위 필터만 제공한다.
-- 월 단위 필터가 필요하면 이후 `month` Query Parameter를 추가할 수 있다.
+- 기간은 `year` 또는 `fromDate`·`toDate` 중 하나로만 지정한다. 함께 주면 `400 APARTMENT_TRANSACTION_PERIOD_INVALID`(`field=year`).
+- `fromDate`·`toDate`는 양 끝을 포함한다. `fromDate`가 `toDate`보다 늦으면 `field=fromDate`, `toDate`가 미래면 `field=toDate`, `fromDate`가 1988-01-01보다 이르면 `field=fromDate`로 `400 APARTMENT_TRANSACTION_PERIOD_INVALID`를 반환한다.
+- 날짜 형식이 `YYYY-MM-DD`가 아니면 `400 COMMON_INVALID_REQUEST`(`field`=파라미터 이름)를 반환한다.
 
 ---
 
+- 정렬 값이 같으면 같은 방향의 보조 기준으로 순서를 고정한다.
+  - 거래일 정렬: 거래일 → 수집 시각(`collected_at`) → `transactionId`. 아파트 상세·검색의 최신 거래(`latestTransaction`)와 같은 기준이라, 면적·기간 필터 없이 조회하면 같은 날 거래가 여러 건이어도 `DEAL_DATE_DESC` 첫 항목과 최신 거래가 같다(필터를 주면 그 조건 안의 최신 거래다).
+  - 가격·면적 정렬: 해당 값 → `transactionId`.
+- 응답 `criteria`는 서버가 실제로 적용한 조건이다(면적 범위 `areaMin`·`areaMax`, 기간 `fromDate`·`toDate`, `dealType`, `supportedDealTypes`, 단위, 정렬). 주지 않은 조건은 `null`이며, `year`를 주면 그 해 1월 1일 ~ 12월 31일로 채운다.
 - 가격 통계는 현재 적용된 `exclusiveArea`, `year` 조건을 기준으로 계산한다.
 - 페이지에 포함된 거래만이 아니라 전체 조회 조건의 거래를 기준으로 계산한다.
 - 실거래가 없으면 가격 요약값은 `null`로 반환한다.
+- (S15P31F104-21 기준) 가격 통계는 아직 응답에 구현되지 않았다. 명세 유지 여부는 담당자 확인 중이다.
 
 ---
 
@@ -21538,6 +21560,8 @@ GET /api/v1/apartments/25/transactions
 ```
 exclusiveArea
 year
+fromDate
+toDate
 sort
 size
 ```
@@ -21572,21 +21596,50 @@ size
         "price": 245000,
         "priceUnit": "TEN_THOUSAND_KRW",
         "exclusiveArea": 84.80,
-        "floor": 15
+        "floor": 15,
+        "dealType": "SALE",
+        "areaUnit": "SQUARE_METER"
       }
     ],
     "totalElements": 12,
     "page": 0,
     "size": 20,
-    "totalPages": 1
+    "totalPages": 1,
+    "criteria": {
+      "areaMin": 84.75,
+      "areaMax": 84.85,
+      "fromDate": "2023-10-23",
+      "toDate": "2026-10-22",
+      "dealType": "SALE",
+      "supportedDealTypes": ["SALE"],
+      "priceUnit": "TEN_THOUSAND_KRW",
+      "areaUnit": "SQUARE_METER",
+      "sort": "DEAL_DATE_DESC"
+    }
   },
   "timestamp": "2026-07-24T17:25:00+09:00"
 }
 ```
 
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `content[].dealType` | String | 거래 종류. 현재 `SALE`(매매)뿐 |
+| `content[].areaUnit` | String | 면적 단위 `SQUARE_METER` |
+| `criteria` | Object | 서버가 적용한 조회 조건. 주지 않은 조건은 `null` |
+| `criteria.areaMin`·`areaMax` | Number | 요청 면적 `-0.05`·`+0.05`㎡ |
+| `criteria.fromDate`·`toDate` | String | 적용 기간(양 끝 포함) |
+| `criteria.supportedDealTypes` | String[] | 제공하는 거래 종류. 현재 `["SALE"]` |
+| `criteria.sort` | String | 적용 정렬 |
+
 ### Exception
 
-- `400 APARTMENT_TRANSACTION_FILTER_INVALID`
+- `400 APARTMENT_TRANSACTION_FILTER_INVALID` (명세상 코드. 현재 구현은 아래 세부 코드로 응답하며, 정리 여부는 담당자 확인 중)
+- `400 APARTMENT_ID_INVALID`
+- `400 APARTMENT_TRANSACTION_AREA_INVALID`
+- `400 APARTMENT_TRANSACTION_YEAR_INVALID`
+- `400 APARTMENT_TRANSACTION_PERIOD_INVALID`
+- `400 APARTMENT_TRANSACTION_SORT_INVALID`
+- `400 COMMON_INVALID_REQUEST`
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `404 APARTMENT_NOT_FOUND`
 - `500 COMMON_INTERNAL_SERVER_ERROR`
@@ -21641,6 +21694,23 @@ size
     "reason": "현재 연도보다 이후의 거래는 조회할 수 없습니다."
   },
   "timestamp": "2026-07-22T10:30:00+09:00"
+}
+```
+
+---
+
+#### 400 Bad Request — 잘못된 조회 기간
+
+```json
+{
+  "success": false,
+  "code": "APARTMENT_TRANSACTION_PERIOD_INVALID",
+  "message": "조회 기간을 확인해 주세요.",
+  "data": {
+    "field": "fromDate",
+    "reason": "시작일은 종료일보다 늦을 수 없습니다."
+  },
+  "timestamp": "2026-10-22T10:30:00+09:00"
 }
 ```
 
