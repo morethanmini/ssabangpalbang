@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.member.repository;
 
 import com.ssafy.ssabangpalbang.member.domain.Member;
+import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -53,6 +54,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     Optional<Member> findByEmail(String email);
 
     boolean existsByEmail(String email);
+
+    boolean existsByIdAndStatusAndDeletedAtIsNull(Long id, MemberStatus status);
 
     boolean existsByNickname(String nickname);
 
