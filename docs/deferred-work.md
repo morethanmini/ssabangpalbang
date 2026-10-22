@@ -46,6 +46,18 @@
   summary: 실거래 정리 SQL 실행부터 TransactionSyncJob 전체 재적재 완료까지 비거나 달라지는 화면·API를 docs/BATCH_INGEST.md 재적재 절차에 모두 적는다.
   evidence: 현재 절차 문서는 영향 화면을 일부만 적었다. apartment_transaction을 읽는 코드는 ApartmentService, ApartmentBoundsQueryRepository(지도 영역 조회), MemberFavoriteApartmentService에도 있어 정리~재적재 동안 이 기능들의 응답도 비거나 달라진다.
 
+- source_spec: `docs/review/spec-ingest-gap-reprocess.md`
+  summary: 수집 Job(TransactionSyncJob) 실행 중에는 관리자 재처리(207)를 막는다(advisory lock 등). 필요하면 재처리 호출 시 호출자 트랜잭션 진입을 거부하는 가드(DataSource 리소스 바인딩 확인)도 207 착수 때 정한다.
+  evidence: 수집 Writer(apartment_transaction → ingest_gap)와 재처리(ingest_gap → apartment_transaction)의 잠금 순서가 반대라 동시에 돌면 교착이 나 한쪽이 롤백된다. 재처리 묶음이 REQUIRES_NEW라 호출자가 커밋하지 않은 수동 규칙은 보이지 않고 오류 없이 해결 0건이 된다.
+
+- source_spec: `docs/review/spec-ingest-gap-reprocess.md`
+  summary: 결손 재처리 실행 이력(운영 원장)과 RESOLVED/IGNORED 결손 보관 기간 정리를 정한다(163/164).
+  evidence: 재처리 결과는 StepExecution과 로그에만 남고 task_type='GAP_REPROCESS'는 쓰이지 않는다. 마지막 Step은 같은 실행의 수집 결손을 제외하지만(161 라운드 2) 이전 실행의 PENDING 결손은 매 실행 retry_count를 갱신하므로, 결손이 수만 건이면 테이블 bloat·WAL 증가를 실측해야 한다.
+
+- source_spec: `docs/review/spec-ingest-gap-reprocess.md`
+  summary: 163 재실행·모니터링 정책이 재처리 Step 실패(transactionGapReprocessStep)를 수집 Partition 실패와 구분하게 한다.
+  evidence: 재처리 Step만 실패해도 모든 Partition이 성공했는데 Job이 FAILED가 되므로, 구분하지 않으면 불필요하게 공공 API를 다시 호출한다.
+
 - source_spec: `docs/review/spec-apartment-matcher.md`
   summary: 207 관리자 화면에서 수동 규칙 삭제는 ApartmentMatchRuleDeletionService를, 결손 재처리는 TransactionGapReprocessor를 호출하도록 연결한다(호출자 트랜잭션 밖, 규칙 커밋 후).
   evidence: 두 서비스는 161·D2에서 서비스 메서드만 만들었고 REST·화면이 없다. 규칙 삭제는 그 규칙으로 붙은 거래를 행 삭제 후 PENDING 결손으로 옮긴다.
