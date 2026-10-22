@@ -54,6 +54,22 @@ public class MemberWithdrawalService {
         validateConfirmationText(request.confirmationText());
         validateRefreshTokenOwner(memberId, request.refreshToken());
 
+        return requestWithdrawal(
+                memberId,
+                MemberWithdrawalChannel.APP,
+                request.deleteContentsOrDefault()
+        );
+    }
+
+    /**
+     * 본인 확인을 마친 회원의 탈퇴를 접수한다. 앱(Refresh Token)과 웹 삭제 페이지(비밀번호)가 같이 쓴다.
+     */
+    @Transactional
+    public MemberWithdrawalResponse requestWithdrawal(
+            Long memberId,
+            MemberWithdrawalChannel channel,
+            boolean deleteContents
+    ) {
         Member member = memberRepository.findByIdForUpdate(memberId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.MEMBER_NOT_FOUND
@@ -85,8 +101,8 @@ public class MemberWithdrawalService {
         MemberWithdrawal withdrawal = memberWithdrawalRepository.save(
                 MemberWithdrawal.request(
                         memberId,
-                        MemberWithdrawalChannel.APP,
-                        request.deleteContentsOrDefault(),
+                        channel,
+                        deleteContents,
                         withdrawnAt
                 )
         );
@@ -101,7 +117,7 @@ public class MemberWithdrawalService {
         );
     }
 
-    private void validateConfirmationText(String confirmationText) {
+    void validateConfirmationText(String confirmationText) {
         if (!CONFIRMATION_TEXT.equals(confirmationText)) {
             throw new BusinessException(
                     ErrorCode.MEMBER_WITHDRAW_CONFIRMATION_INVALID,
