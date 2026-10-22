@@ -7,10 +7,13 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawal;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalChannel;
 import com.ssafy.ssabangpalbang.member.dto.request.MemberWithdrawalRequest;
 import com.ssafy.ssabangpalbang.member.dto.response.MemberWithdrawalResponse;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplicationStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberRole;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
@@ -33,6 +36,7 @@ public class MemberWithdrawalService {
     private static final String CONFIRMATION_TEXT = "회원탈퇴";
 
     private final MemberRepository memberRepository;
+    private final MemberWithdrawalRepository memberWithdrawalRepository;
     private final StudyRepository studyRepository;
     private final StudyApplicationRepository studyApplicationRepository;
     private final StudyMemberRepository studyMemberRepository;
@@ -78,11 +82,23 @@ public class MemberWithdrawalService {
                 .forEach(studyMember -> studyMember.remove(withdrawnAt));
 
         member.withdraw(withdrawnAt);
+        MemberWithdrawal withdrawal = memberWithdrawalRepository.save(
+                MemberWithdrawal.request(
+                        memberId,
+                        MemberWithdrawalChannel.APP,
+                        request.deleteContentsOrDefault(),
+                        withdrawnAt
+                )
+        );
         fcmTokenRepository.deleteAllByMemberId(memberId);
         memberRepository.flush();
         refreshTokenStore.revokeAll(memberId);
 
-        return MemberWithdrawalResponse.of(memberId, withdrawnAt);
+        return MemberWithdrawalResponse.of(
+                memberId,
+                withdrawnAt,
+                withdrawal.getPurgeScheduledAt()
+        );
     }
 
     private void validateConfirmationText(String confirmationText) {

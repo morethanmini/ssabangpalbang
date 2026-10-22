@@ -85,6 +85,13 @@ export async function signup(request: SignupRequest): Promise<SignupResponseData
     if (code === 'AUTH_EMAIL_DUPLICATED') {
       throw new SignupError(code, body?.message || '이미 사용 중인 이메일입니다.', 'email');
     }
+    if (code === 'AUTH_EMAIL_WITHDRAWAL_PENDING') {
+      throw new SignupError(
+        code,
+        body?.message || '탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다.',
+        'email',
+      );
+    }
     if (code === 'AUTH_NICKNAME_DUPLICATED') {
       throw new SignupError(code, body?.message || '이미 사용 중인 닉네임입니다.', 'nickname');
     }

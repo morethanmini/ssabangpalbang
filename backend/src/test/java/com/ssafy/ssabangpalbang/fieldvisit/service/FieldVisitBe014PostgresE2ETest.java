@@ -447,7 +447,7 @@ class FieldVisitBe014PostgresE2ETest {
             try {
                 memberWithdrawalService.withdraw(
                         memberId,
-                        new MemberWithdrawalRequest(refreshToken, "회원탈퇴")
+                        new MemberWithdrawalRequest(refreshToken, "회원탈퇴", null)
                 );
                 return new WithdrawalAttempt(true, null);
             } catch (BusinessException exception) {
@@ -712,6 +712,13 @@ class FieldVisitBe014PostgresE2ETest {
                 + "(SELECT id FROM study WHERE title = 'be014-study')");
         jdbcTemplate.update("DELETE FROM study WHERE title = 'be014-study'");
         jdbcTemplate.update("DELETE FROM apartment WHERE name = 'BE014-APT'");
+        jdbcTemplate.update("""
+                DELETE FROM member_withdrawal
+                WHERE member_id IN (
+                    SELECT id FROM member
+                    WHERE email LIKE 'be014-%@test.local'
+                )
+                """);
         jdbcTemplate.update("DELETE FROM member WHERE email LIKE 'be014-%@test.local'");
     }
 

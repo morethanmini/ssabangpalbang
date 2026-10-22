@@ -121,7 +121,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "batch_job_execution_params(job_execution_id)->batch_job_execution(job_execution_id)",
             "batch_step_execution(job_execution_id)->batch_job_execution(job_execution_id)",
             "batch_step_execution_context(step_execution_id)->batch_step_execution(step_execution_id)",
-            "batch_job_execution_context(job_execution_id)->batch_job_execution(job_execution_id)"
+            "batch_job_execution_context(job_execution_id)->batch_job_execution(job_execution_id)",
+            "member_withdrawal(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -247,7 +248,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "ingest_gap.ck_ingest_gap_task_type",
             "ingest_gap.ck_ingest_gap_status",
             "ingest_gap.ck_ingest_gap_resolved_by",
-            "ingest_gap.ck_ingest_gap_resolution"
+            "ingest_gap.ck_ingest_gap_resolution",
+            "member_withdrawal.member_withdrawal_channel_check",
+            "member_withdrawal.member_withdrawal_status_check",
+            "member_withdrawal.member_withdrawal_check"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -275,7 +279,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_field_visit_close_vote_session_id", "idx_notification_recipient_read_sent",
             "idx_member_review_reviewee_created",
             // V40: 살아 있는 수동 매칭 규칙끼리만 (apt_seq, apt_dong) 중복 금지(V38 UNIQUE 제약 대체)
-            "uq_apartment_match_rule_active_apt_seq_dong"
+            "uq_apartment_match_rule_active_apt_seq_dong",
+            "uq_member_withdrawal_member_pending",
+            "idx_member_withdrawal_status_purge_scheduled_at",
+            "idx_social_account_member_id",
+            "idx_follow_following_id"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -342,7 +350,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ingest_gap.ck_ingest_gap_task_type", List.of("task_type is null", "apartment_ingest", "transaction_ingest", "gap_reprocess")),
             Map.entry("ingest_gap.ck_ingest_gap_status", List.of("status", "pending", "resolved", "ignored")),
             Map.entry("ingest_gap.ck_ingest_gap_resolved_by", List.of("resolved_by", "^(batch|admin:[0-9]+)$")),
-            Map.entry("ingest_gap.ck_ingest_gap_resolution", List.of("status", "pending", "resolved_at is null", "resolved_by is null", "resolved_at is not null", "resolved_by is not null"))
+            Map.entry("ingest_gap.ck_ingest_gap_resolution", List.of("status", "pending", "resolved_at is null", "resolved_by is null", "resolved_at is not null", "resolved_by is not null")),
+            Map.entry("member_withdrawal.member_withdrawal_channel_check", List.of("channel", "app", "web")),
+            Map.entry("member_withdrawal.member_withdrawal_status_check", List.of("status", "pending", "cancelled", "completed")),
+            Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -395,7 +406,11 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_field_visit_close_vote_session_id", index("field_visit_close_vote", false, "btree", List.of("field_session_id"), List.of())),
             Map.entry("idx_notification_recipient_read_sent", index("notification", false, "btree", List.of("recipient_id", "is_read", "sent_at desc", "id desc"), List.of())),
             Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of())),
-            Map.entry("uq_apartment_match_rule_active_apt_seq_dong", index("apartment_match_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("deleted_at is null")))
+            Map.entry("uq_apartment_match_rule_active_apt_seq_dong", index("apartment_match_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("deleted_at is null"))),
+            Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
+            Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
+            Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
+            Map.entry("idx_follow_following_id", index("follow", false, "btree", List.of("following_id"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

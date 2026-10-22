@@ -55,6 +55,11 @@ public enum ErrorCode implements ResponseCode {
             "AUTH_EMAIL_DUPLICATED",
             "이미 사용 중인 이메일입니다."
     ),
+    AUTH_EMAIL_WITHDRAWAL_PENDING(
+            HttpStatus.CONFLICT,
+            "AUTH_EMAIL_WITHDRAWAL_PENDING",
+            "탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다."
+    ),
     AUTH_NICKNAME_DUPLICATED(
             HttpStatus.CONFLICT,
             "AUTH_NICKNAME_DUPLICATED",
@@ -69,6 +74,11 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.FORBIDDEN,
             "AUTH_MEMBER_WITHDRAWN",
             "탈퇴 처리된 회원입니다."
+    ),
+    AUTH_MEMBER_WITHDRAWAL_PENDING(
+            HttpStatus.FORBIDDEN,
+            "AUTH_MEMBER_WITHDRAWAL_PENDING",
+            "탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다."
     ),
     AUTH_PASSWORD_LOGIN_NOT_AVAILABLE(
             HttpStatus.CONFLICT,

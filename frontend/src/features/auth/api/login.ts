@@ -3,6 +3,8 @@ import { env } from '@/lib/env';
 export interface LoginRequest {
   email: string;
   password: string;
+  /** 탈퇴 유예(14일) 중인 계정을 복구하고 로그인할지 */
+  restoreWithdrawal?: boolean;
 }
 
 export interface LoginResponseData {
@@ -35,12 +37,23 @@ export type LoginErrorField = 'email' | 'password';
 export class LoginError extends Error {
   code: string;
   field?: LoginErrorField;
+  /** AUTH_MEMBER_WITHDRAWAL_PENDING일 때 개인정보 파기 예정 시각(ISO) */
+  purgeScheduledAt?: string;
 
-  constructor(code: string, message: string, field?: LoginErrorField) {
+  constructor(code: string, message: string, field?: LoginErrorField, purgeScheduledAt?: string) {
     super(message);
     this.code = code;
     this.field = field;
+    this.purgeScheduledAt = purgeScheduledAt;
   }
+}
+
+export function readPurgeScheduledAt(data: unknown): string | undefined {
+  if (typeof data === 'object' && data !== null && 'purgeScheduledAt' in data) {
+    const value = (data as { purgeScheduledAt: unknown }).purgeScheduledAt;
+    return typeof value === 'string' ? value : undefined;
+  }
+  return undefined;
 }
 
 function isValidationErrorData(data: unknown): data is ValidationErrorData {
@@ -87,6 +100,14 @@ export async function login(request: LoginRequest): Promise<LoginResponseData> {
     }
     if (code === 'AUTH_MEMBER_WITHDRAWN') {
       throw new LoginError(code, body?.message || '탈퇴 처리된 회원입니다.');
+    }
+    if (code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+      throw new LoginError(
+        code,
+        body?.message || '탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.',
+        undefined,
+        readPurgeScheduledAt(body?.data),
+      );
     }
     if (code === 'AUTH_PASSWORD_LOGIN_NOT_AVAILABLE') {
       throw new LoginError(code, body?.message || '간편 로그인을 이용해 주세요.');
