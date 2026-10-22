@@ -30,6 +30,7 @@ import {
   usePendingAppLinkStore,
 } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   BUTTON_BACKGROUND_COLOR,
   ERROR_BACKGROUND_COLOR,
@@ -138,7 +139,9 @@ export default function LoginScreen() {
       if (!data.signupRequired) {
         // 일반 로그인 성공 처리와 동일: 토큰 저장 후 온보딩 완료 여부로 분기
         await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-        router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+        router.replace(
+          data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+        );
         return;
       }
 
@@ -176,7 +179,9 @@ export default function LoginScreen() {
     try {
       const data = await login({ email, password });
       await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-      router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+      router.replace(
+        data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+      );
     } catch (err) {
       if (err instanceof LoginError && err.field) {
         setFieldErrors((prev) => ({ ...prev, [err.field as LoginErrorField]: err.message }));
@@ -205,7 +210,11 @@ export default function LoginScreen() {
           <View style={styles.headerRow}>
             <View>
               <Text style={styles.title}>로그인</Text>
-              <Text style={styles.subtitle}>싸방팔방에서 임장을 이어가보세요.</Text>
+              <Text style={styles.subtitle}>
+                {isCoreTrack
+                  ? '관심 단지와 실거래를 확인해 보세요.'
+                  : '싸방팔방에서 임장을 이어가보세요.'}
+              </Text>
             </View>
           </View>
 

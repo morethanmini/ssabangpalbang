@@ -6,6 +6,7 @@ import { ActiveFieldVisitReturnButton } from '@/features/field/ActiveFieldVisitR
 import { parsePendingReportId } from '@/features/navigation/pendingAppLinkStore';
 import { useFcmTokenRegistration } from '@/features/notification/useFcmTokenRegistration';
 import { usePushNotificationSync } from '@/features/notification/usePushNotificationSync';
+import { APP_HOME_ROUTE, isCoreTrack, isPathBlockedInCore } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 
 export default function AppLayout() {
@@ -13,11 +14,19 @@ export default function AppLayout() {
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
   const pathname = usePathname();
 
-  useFcmTokenRegistration(status === 'authenticated', sessionVersion);
-  usePushNotificationSync(status === 'authenticated', sessionVersion);
+  // core 빌드는 푸시 알림을 쓰지 않습니다 — 권한 요청·FCM 토큰 등록을 하지 않습니다.
+  const pushEnabled = status === 'authenticated' && !isCoreTrack;
+  useFcmTokenRegistration(pushEnabled, sessionVersion);
+  usePushNotificationSync(pushEnabled, sessionVersion);
 
   if (status === 'loading') {
     return <SplashScreen />;
+  }
+
+  // core 빌드에서 제외한 화면(스터디·임장·채팅·커뮤니티·리포트·챗봇 등)은
+  // 딥링크나 남은 이동 코드로 들어와도 첫 화면(지도)으로 돌려보냅니다.
+  if (isCoreTrack && isPathBlockedInCore(pathname)) {
+    return <Redirect href={APP_HOME_ROUTE} />;
   }
 
   if (status === 'unauthenticated') {
@@ -75,7 +84,7 @@ function renderAppStack() {
         <Stack.Screen name="chat/[roomId]" options={{ headerShown: false }} />
         <Stack.Screen name="chatbot" options={{ title: 'AI 상담' }} />
       </Stack>
-      <ActiveFieldVisitReturnButton />
+      {!isCoreTrack && <ActiveFieldVisitReturnButton />}
     </View>
   );
 }

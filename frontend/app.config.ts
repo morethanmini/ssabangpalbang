@@ -140,6 +140,12 @@ function validateReleaseEnvironment(): string | undefined {
     );
   }
 
+  // 출시 트랙 오타(예: 'cor')가 조용히 전체 기능(gps) 빌드로 나가지 않게 막습니다.
+  const releaseTrack = process.env.EXPO_PUBLIC_RELEASE_TRACK?.trim();
+  if (releaseTrack && releaseTrack !== 'core' && releaseTrack !== 'gps') {
+    throw new Error(`[${BUILD_PROFILE}] EXPO_PUBLIC_RELEASE_TRACK must be either core or gps.`);
+  }
+
   const demoMode = requireReleaseValue('EXPO_PUBLIC_DEMO_MODE_ENABLED').toLowerCase();
   if (demoMode !== 'false') {
     throw new Error(
