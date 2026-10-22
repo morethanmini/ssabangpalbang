@@ -789,3 +789,108 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   상태 인덱스로 좁힌 뒤 비교하므로 관리자 단건 호출에는 충분하다고 보지만 실측은 하지 않았다(164).
 - 결손이 수만 건일 때 마지막 Step 소요 시간은 실측 전이다(스펙 추정: 결손 4만 건 수십 초, 164에서 측정).
 - 같은 묶음 안에서 두 결손이 같은 dedup_key로 해결되면 UPSERT는 마지막 값 1건이고 두 결손 모두 `RESOLVED`다.
+
+## 12. 작업 실패·재실행 (S15P31F104-162)
+
+- 코드: `batch/run/IngestJobRunner`(재시작·동시 실행 차단), `InterruptedExecutionRecovery`(기동 시 정리),
+  `IngestTaskLedgerRepository.failRunningTasks`.
+- 실행 경로(REST·관리자·스케줄)와 새 runKey 생성은 163이다. 163은 `IngestJobRunner`에 새 실행(`startNew`)을 추가하고
+  같은 잠금·검사를 쓴다. 162 시점에는 코드에서만 호출할 수 있다.
+
+### 12.1 전제: 배치를 실행하는 인스턴스는 하나
+
+기동 시 정리와 동시 실행 차단은 **같은 DB를 쓰며 배치를 실행하는 애플리케이션 프로세스가 하나**라는 전제다
+(현재 운영 compose 기준). 두 번째 프로세스가 같은 DB로 기동하면, 그 프로세스의 기동 시 정리가 다른 프로세스에서
+실행 중인 Job을 `FAILED`로 바꾸고 JVM 잠금도 서로 보지 못한다. 로컬에서 운영·공용 DB에 붙은 서버를 하나 더 띄우는 것도
+같은 문제다. 인스턴스를 늘리기로 하면 DB 잠금(잠금 테이블 등)과 시간 기준 고립 판정을 먼저 만든다.
+`dataload`·`dataload-tx`·`demoseed`처럼 `ApplicationRunner`에서 컨텍스트를 닫는 단발 실행은 기동 완료 이벤트가
+발생하지 않아 정리가 돌지 않는다.
+
+### 12.2 재시작 `IngestJobRunner.restart(jobName, runKey): RunResult`
+
+| 상황 | `status` | `jobExecutionId` |
+| --- | --- | --- |
+| Job 이름이 `apartmentSyncJob`·`transactionSyncJob`이 아님, runKey 없음 | `INVALID` | null |
+| 그 Job 이름·runKey의 실행 기록 없음(Batch 메타를 지운 경우 포함) | `NOT_FOUND` | null |
+| 같은 runKey로 파라미터(기간)가 다른 `transactionSyncJob` 실행이 둘 이상 | `INVALID` | null |
+| 마지막 실행 `COMPLETED` | `ALREADY_COMPLETED`(새 runKey로 실행한다) | 완료된 실행 |
+| 마지막 실행이 실행 중, 또는 두 적재 Job 중 하나가 실행 중 | `ALREADY_RUNNING` | 실행 중인 실행 |
+| 마지막 실행 `ABANDONED`·`UNKNOWN`, 파라미터 검증 실패 | `INVALID` | null |
+| 마지막 실행 `FAILED`·`STOPPED` | `STARTED` | 새 실행 |
+
+- 같은 JobParameters(= 같은 JobInstance)로 다시 실행한다. `transactionSyncJob`은 `fromYm`·`toYm`도 이전 값 그대로다.
+- **완료 Partition 건너뛰기는 Spring Batch 재시작에 맡긴다.** Partition 이름이 결정적(`lawd-{lawdCode}`,
+  `{lawdCode}_{dealYm}`)이라 이전 실행에서 `COMPLETED`인 작업자 Step은 다시 만들지 않고, 실패·미실행 Partition만 처음부터
+  다시 처리한다(Reader는 상태를 저장하지 않는다. 이미 커밋된 행은 UPSERT 멱등성으로 변경없음이 된다). 원장을 보고 따로
+  건너뛰지 않으며, 커밋된 실거래·아파트 행을 지우지 않는다.
+- 실거래 Job의 Partition이 모두 성공하고 마지막 결손 재처리 Step(11절)만 실패했다면, 재시작은 Partition을 건너뛰고
+  재처리 Step만 다시 실행한다. 이때 이전 실행의 Partition이 기록한 결손은 "이번 실행의 수집 결손"이 아니므로 재처리
+  대상에 들어간다(11.1, `retry_count`만 오를 수 있다).
+- `STARTED`는 실행을 등록했다는 뜻이다. Job은 전용 스레드(`ingest-job-*`)에서 진행되고 `restart`는 바로 돌아온다.
+  결과는 Batch 메타와 원장으로 확인한다.
+- Partition 목록은 재시작 시점의 `batch.ingest.lawd-codes`로 다시 만든다. 재시작 전에 설정을 바꾸지 않는다
+  (추가한 지역은 새 Partition으로 실행되고, 뺀 지역의 실패 Partition은 다시 실행되지 않는다).
+
+### 12.3 원장과 카운터(마지막 실행 기준)
+
+- 다시 실행된 Partition의 원장은 리스너 규칙(5절)대로 같은 행을 `RUNNING`으로 돌리고 `retry_count+1`, 카운터·
+  `page_count`를 0부터 다시 센다. `job_execution_id`는 재시작 실행 id로 바뀐다. 건너뛴 Partition의 `DONE` 원장은
+  바뀌지 않는다(`updated_at` 포함).
+- 카운터는 **"이 runKey가 실제로 넣은 행 수"가 아니라 "마지막 실행이 한 일"**이다. 예: 1,350건 Partition이 두 번째
+  Chunk 쓰기에서 실패하면 첫 Chunk 1,000행은 커밋돼 있다. 재시작하면 1,350건을 처음부터 다시 읽어 원장은
+  `fetched=1350, matched=1350, inserted=350, updated=0, retry_count=1`이다(1,000건은 변경없음). 실거래 행은 1,350행이다.
+- 결손도 같은 `gap_key`로 다시 관측돼 PENDING 행이 늘지 않는다(`last_seen_at`만 갱신, 원장 `gap_count`는 재관측 수).
+- **원장 종료 기록이 실패할 때**(164-D 수정): Worker Step이 끝날 때 원장 `DONE`/`FAILED` 기록이 DB 오류로 실패하면 리스너가
+  StepExecution을 `FAILED`로 바꾸고(예외는 실패 목록에 넣는다) 원장을 `FAILED`·`last_error_code='DB_ERROR'`로 한 번 더
+  기록해 본다. Spring Batch 5.2.6 `AbstractStep`은 afterStep 뒤 StepExecution을 저장하므로 이 상태가 남아 Manager Step·Job이
+  `FAILED`가 되고, 원인을 해결한 뒤 같은 runKey로 `restart`하면 그 Partition만 다시 실행된다. 재기록까지 실패하면 원장은
+  `RUNNING`으로 남지만 Job이 `FAILED`라 `restart`로 복구된다(그 사이 점검 SQL I4 위반으로 보인다). 로그는 예외 클래스와
+  SQLState만 남긴다.
+
+### 12.4 기동 시 정리 `InterruptedExecutionRecovery`
+
+`ApplicationReadyEvent`에서 `IngestJobRunner`와 같은 잠금을 잡고 한 번 실행한다.
+
+1. `apartmentSyncJob`·`transactionSyncJob`의 `STARTING`·`STARTED`·`STOPPING` 실행을 찾는다
+   (`JobExplorer.findRunningJobExecutions`). 이 JVM이 이미 등록한 실행은 건너뛴다.
+2. 그 실행의 runKey로 아파트·실거래 원장의 `RUNNING` 행을 `FAILED`, `last_error_code='INTERRUPTED'`,
+   `finished_at`=정리 시각으로 바꾼다(카운터·`retry_count`는 그대로).
+3. 실행 중 상태인 Step 실행과 Job 실행을 `FAILED`, ExitStatus `FAILED`(`exit_message`에 `interrupted by restart`),
+   `end_time`=정리 시각으로 바꾼다.
+4. 정리 건수를 남긴다: `[batch-recovery] 중단된 실행을 FAILED로 정리 · job=… · jobExecutionId=… · runKey=…`,
+   `[batch-recovery] 기동 시 중단 실행 정리 · 실행 N건 · Step 실행 N건 · 원장 N건`.
+
+- 바꾸지 않는 것: 다른 Job 이름의 실행, `COMPLETED`·`FAILED`·`STOPPED` 실행, `DONE`·`PENDING`·`FAILED` 원장,
+  실행 중 실행과 runKey가 다른 `RUNNING` 원장.
+- 시간 기준(예: 30분 이상 갱신 없음)은 쓰지 않는다. 아파트 Job의 Chunk(1,000건, 외부 호출 포함 수 분)와 겹쳐 오판할 수
+  있고, 12.1 전제에서는 기동 시점에 실행 중인 배치가 있을 수 없다.
+- 원장을 먼저, 메타를 나중에 바꾼다. 도중에 실패하면 메타가 실행 중으로 남아 다음 기동에서 다시 정리된다.
+  정리 실패는 `[batch-recovery] 기동 시 중단 실행 정리 실패, 원인 해결 후 재기동이 필요합니다 · {예외 클래스} · sqlState={SQLState}`
+  오류 로그만 남기고 기동은 계속한다(이때 재시작은 `ALREADY_RUNNING`으로 거절된다).
+- **메타가 실행 중(`STARTING`·`STARTED`·`STOPPING`)으로 고착되면 재기동으로만 푼다.** 기동 시 정리가 실패했거나, Job의
+  마지막 메타 갱신이 DB 오류로 실패해 실행이 끝났는데도 메타가 실행 중으로 남은 경우다. 이때 `restart`·새 파이프라인은
+  `ALREADY_RUNNING`이고, 진행 중인 파이프라인은 그 실행이 끝나기를 계속 기다린다. 확인: `/status`의 `latestRun`이 오래
+  `finishedAt=null`이고 원장 `finished_at`·`updated_at`이 더 이상 바뀌지 않으며 서버 로그에 진행 로그가 없다. 조치: DB 원인을
+  해결한 뒤 애플리케이션을 재기동하면 기동 시 정리가 그 실행을 `FAILED`·원장을 `INTERRUPTED`로 바꾸고, 그 뒤 `restart`한다.
+  Batch 메타를 SQL로 직접 고치지 않는다.
+- 정리 후 그 runKey는 `restart`로 이어서 실행한다.
+- 원장 `last_error_code` 값에 `INTERRUPTED`(서버 중단으로 정리됨)가 추가된다(10.6의 `EXTERNAL_API_FAILED`·`DB_ERROR`·`UNKNOWN`과 함께).
+
+### 12.5 동시 실행 차단
+
+- 두 적재 Job은 **합쳐서** 한 번에 하나만 실행한다. 실거래 Job은 시작할 때 아파트 매칭 스냅샷을 만들어, 아파트 동기화가
+  도는 중이면 반쯤 갱신된 아파트로 매칭하기 때문이다.
+- `IngestJobRunner`는 JVM 잠금(`ReentrantLock`)을 잡고 `JobExplorer.findRunningJobExecutions`로 두 Job의 실행 중
+  실행을 확인한 뒤, 없으면 실행을 등록(JobExecution 저장)하고 잠금을 푼다. 검사만으로는 두 요청이 동시에 "실행 중 없음"을
+  볼 수 있어 검사부터 등록까지를 같은 잠금 안에서 한다. 실행 중이면 기다리지 않고 `ALREADY_RUNNING`을 돌려준다.
+- `IngestJobRunner`를 거치지 않고 `JobLauncher`로 직접 실행하면 차단되지 않는다. 운영 실행 경로(163)는 반드시
+  `IngestJobRunner`를 쓴다(테스트는 실패 실행을 만들 때만 `JobLauncher`를 직접 쓴다).
+
+### 12.6 확인 절차와 알려진 한계
+
+- 수동 확인(로컬): 실거래 Job을 2개월 범위로 실행하다 프로세스를 강제 종료하고 재기동해, 로그의 정리 건수와
+  `restart` 후 원장(`retry_count`, 카운터)·실거래 행 수를 확인한다(162에서는 실행 경로가 없어 미실시, 163 이후).
+- Job 중지(stop) 명령은 없다. `STOPPED` 재시작 분기는 Spring Batch 상태 규칙을 따르기 위한 것이다.
+- Batch 메타를 보존 기간 후 정리하면(6절) 그 runKey는 `NOT_FOUND`가 된다. 원장은 남는다.
+- runKey 조회는 Batch 메타 테이블(`BATCH_JOB_EXECUTION_PARAMS`, 기본 접두사 `BATCH_`)을 직접 읽는다.
+  `spring.batch.jdbc.table-prefix`를 바꾸면 `BatchMetadataQueryRepository`도 바꿔야 한다.

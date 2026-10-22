@@ -198,6 +198,36 @@ public class IngestTaskLedgerRepository {
         return rows.stream().findFirst();
     }
 
+    /**
+     * runKey의 {@code RUNNING} 원장(아파트·실거래 모두)을 {@code FAILED}로 바꾼다. 서버 중단으로 남은 행을 기동 시
+     * 정리할 때 쓴다(S15P31F104-162). 카운터·{@code retry_count}는 그대로 두고, 재시작하면 리스너 규칙대로
+     * {@code retry_count+1}, 카운터 0부터 다시 센다. {@code DONE}·{@code FAILED}·{@code PENDING} 행은 바꾸지 않는다.
+     *
+     * @return 바꾼 행 수(두 원장 합)
+     */
+    public int failRunningTasks(String runKey, String errorCode, String errorMessage) {
+        String message = truncate(errorMessage);
+        int apartment = jdbcTemplate.update("""
+                UPDATE apartment_ingest_task
+                SET status = 'FAILED',
+                    finished_at = now(),
+                    last_error_code = ?,
+                    last_error_message = ?,
+                    updated_at = now()
+                WHERE run_key = ? AND status = 'RUNNING'
+                """, errorCode, message, runKey);
+        int transaction = jdbcTemplate.update("""
+                UPDATE transaction_ingest_task
+                SET status = 'FAILED',
+                    finished_at = now(),
+                    last_error_code = ?,
+                    last_error_message = ?,
+                    updated_at = now()
+                WHERE run_key = ? AND status = 'RUNNING'
+                """, errorCode, message, runKey);
+        return apartment + transaction;
+    }
+
     static String truncate(String message) {
         if (message == null || message.length() <= ERROR_MESSAGE_MAX_LENGTH) {
             return message;
