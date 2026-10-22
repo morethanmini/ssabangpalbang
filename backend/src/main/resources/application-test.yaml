@@ -6,6 +6,14 @@ spring:
   flyway:
     enabled: false
 
+  # Flyway가 꺼진 H2에서도 Job 테스트가 BATCH_* 메타 테이블을 쓸 수 있게 한다.
+  # 테스트 클래스패스의 application.yaml이 main 설정을 가리므로 job.enabled도 여기서 끈다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: embedded
+
   datasource:
     url: jdbc:h2:mem:ssabangpalbang;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
     username: sa

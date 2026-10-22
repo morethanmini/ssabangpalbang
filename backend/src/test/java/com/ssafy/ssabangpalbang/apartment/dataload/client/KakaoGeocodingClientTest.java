@@ -1,16 +1,23 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class KakaoGeocodingClientTest {
@@ -48,6 +55,35 @@ class KakaoGeocodingClientTest {
                 .andRespond(withSuccess("{\"documents\":[]}", MediaType.APPLICATION_JSON));
 
         assertThat(client.find("없는 주소")).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void unauthorizedIsNonRetryableFailure() {
+        server.expect(requestTo(containsString("query=")))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.find("서울 강남구")
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.EXTERNAL_API_FAILED);
+        assertThat(exception.isRetryable()).isFalse();
+        assertThat(exception.getHttpStatus()).isEqualTo(401);
+        assertThat(exception.getMessage()).doesNotContain("kakao-test-key");
+        server.verify();
+    }
+
+    @Test
+    void timeoutIsRetryableFailure() {
+        server.expect(requestTo(containsString("query=")))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.find("서울 강남구")
+        );
+
+        assertThat(exception.isRetryable()).isTrue();
         server.verify();
     }
 }

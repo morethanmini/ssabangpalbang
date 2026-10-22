@@ -44,6 +44,9 @@ dependencies {
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.flywaydb:flyway-database-postgresql'
 
+    // 실거래·아파트 적재 Job(S15P31F104-157~). 메타 스키마는 Flyway V39로 관리하고 기동 시 Job은 실행하지 않는다.
+    implementation 'org.springframework.boot:spring-boot-starter-batch'
+
     // S3Presigner는 별도 아티팩트가 아니라 이 s3 모듈에 포함되어 있다.
     runtimeOnly 'org.postgresql:postgresql'
 
@@ -56,6 +59,7 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.kafka:spring-kafka-test'
     testImplementation 'io.rest-assured:rest-assured'
+    testImplementation 'org.springframework.batch:spring-batch-test'
 
     // 커밋 3: (sender_id, client_message_id) partial unique index를
     // 실제 PostgreSQL 환경에서 검증하기 위한 Testcontainers 의존성(테스트 전용).
@@ -72,7 +76,7 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform {
-        excludeTags 'postgres', 'stt-kafka-e2e'
+        excludeTags 'postgres', 'stt-kafka-e2e', 'matching-eval'
     }
     // production ENTRYPOINT와 동일하게 Asia/Seoul로 고정한다.
     // Docker build(UTC JVM)에서 TIMESTAMP WITHOUT TIME ZONE + Instant 비교가 깨지지 않게 한다.
@@ -95,6 +99,27 @@ tasks.register('postgresTest', Test) {
     maxParallelForks = 1
     // Spring Boot + embedded Kafka postgres 스위트는 기본 512m에서 OOM이 난다.
     maxHeapSize = '2g'
+    shouldRunAfter test
+}
+
+// 단지 매칭 평가 테스트(S15P31F104-159). 실제 API 응답 픽스처가 있을 때만 의미가 있고, 없으면 건너뛴다.
+// `./gradlew matchingEvalTest [-PmatchingEvalDir=<픽스처 폴더>]`. 형식은 docs/BATCH_INGEST.md 9.6.
+tasks.register('matchingEvalTest', Test) {
+    description = 'Runs apartment matcher evaluation against recorded fixtures (skipped when absent).'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'matching-eval'
+    }
+    systemProperty 'user.timezone', 'Asia/Seoul'
+    systemProperty 'matching.eval.dir',
+            findProperty('matchingEvalDir') ?: "${projectDir}/src/test/resources/matching-eval"
+    // 픽스처 유무에 따라 결과가 달라지므로 캐시된 결과를 재사용하지 않는다.
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+    }
     shouldRunAfter test
 }
 
