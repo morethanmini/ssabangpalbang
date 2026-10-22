@@ -1,0 +1,234 @@
+package com.ssafy.ssabangpalbang.batch.apartment;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
+import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.IngestDataType;
+import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.IngestTaskType;
+import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.PendingGap;
+import com.ssafy.ssabangpalbang.batch.ledger.ApartmentPartitionLedgerListener;
+import com.ssafy.ssabangpalbang.batch.ledger.IngestTaskLedgerRepository;
+import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.scope.context.StepContext;
+import org.springframework.batch.core.scope.context.StepSynchronizationManager;
+import org.springframework.batch.item.Chunk;
+import org.springframework.batch.item.ItemWriter;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+
+/**
+ * Chunk 1개를 한 트랜잭션(Step의 Chunk 트랜잭션)에서 기록한다.
+ *
+ * <ol>
+ *   <li>{@code apartment} 다중 VALUES UPSERT. 키는 {@code complex_code}, {@code id}는 바꾸지 않는다.
+ *       {@code name} 외의 값은 새 값이 null이면 기존 값을 유지하고, 실제로 바뀐 행만 UPDATE한다.
+ *       {@code RETURNING (xmax = 0)}으로 INSERT/UPDATE를 구분하고, 반환되지 않은 행은 변경없음이다.</li>
+ *   <li>저장에 성공한 단지의 PENDING 결손을 {@code RESOLVED}({@code resolved_by='BATCH'})로 닫는다.</li>
+ *   <li>결손 단지를 PENDING으로 기록(또는 {@code last_seen_at} 갱신)한다.</li>
+ *   <li>원장 카운터를 누적한다.</li>
+ * </ol>
+ */
+public class ApartmentSyncWriter implements ItemWriter<ApartmentSyncItem> {
+
+    private static final String UPSERT_PREFIX = """
+            INSERT INTO apartment AS a (
+                complex_code, name, address, district_code, district_name, dong_name,
+                legal_dong_code, longitude, latitude, household_count,
+                completion_year_month, parking_space_count, created_at, updated_at
+            ) VALUES
+            """;
+    private static final String UPSERT_ROW = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())";
+    private static final String UPSERT_SUFFIX = """
+
+            ON CONFLICT (complex_code) DO UPDATE SET
+                name = EXCLUDED.name,
+                address = COALESCE(EXCLUDED.address, a.address),
+                district_code = COALESCE(EXCLUDED.district_code, a.district_code),
+                district_name = COALESCE(EXCLUDED.district_name, a.district_name),
+                dong_name = COALESCE(EXCLUDED.dong_name, a.dong_name),
+                legal_dong_code = COALESCE(EXCLUDED.legal_dong_code, a.legal_dong_code),
+                longitude = COALESCE(EXCLUDED.longitude, a.longitude),
+                latitude = COALESCE(EXCLUDED.latitude, a.latitude),
+                household_count = COALESCE(EXCLUDED.household_count, a.household_count),
+                completion_year_month = COALESCE(EXCLUDED.completion_year_month, a.completion_year_month),
+                parking_space_count = COALESCE(EXCLUDED.parking_space_count, a.parking_space_count),
+                updated_at = now()
+            WHERE (
+                a.name, a.address, a.district_code, a.district_name, a.dong_name,
+                a.legal_dong_code, a.longitude, a.latitude, a.household_count,
+                a.completion_year_month, a.parking_space_count
+            ) IS DISTINCT FROM (
+                EXCLUDED.name,
+                COALESCE(EXCLUDED.address, a.address),
+                COALESCE(EXCLUDED.district_code, a.district_code),
+                COALESCE(EXCLUDED.district_name, a.district_name),
+                COALESCE(EXCLUDED.dong_name, a.dong_name),
+                COALESCE(EXCLUDED.legal_dong_code, a.legal_dong_code),
+                COALESCE(EXCLUDED.longitude, a.longitude),
+                COALESCE(EXCLUDED.latitude, a.latitude),
+                COALESCE(EXCLUDED.household_count, a.household_count),
+                COALESCE(EXCLUDED.completion_year_month, a.completion_year_month),
+                COALESCE(EXCLUDED.parking_space_count, a.parking_space_count)
+            )
+            RETURNING a.complex_code, (a.xmax = 0) AS inserted
+            """;
+
+    private final JdbcTemplate jdbcTemplate;
+    private final IngestGapRepository gapRepository;
+    private final IngestTaskLedgerRepository ledgerRepository;
+    private final ObjectMapper objectMapper;
+
+    public ApartmentSyncWriter(
+            JdbcTemplate jdbcTemplate,
+            IngestGapRepository gapRepository,
+            IngestTaskLedgerRepository ledgerRepository,
+            ObjectMapper objectMapper
+    ) {
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate);
+        this.gapRepository = Objects.requireNonNull(gapRepository);
+        this.ledgerRepository = Objects.requireNonNull(ledgerRepository);
+        this.objectMapper = Objects.requireNonNull(objectMapper);
+    }
+
+    @Override
+    public void write(Chunk<? extends ApartmentSyncItem> chunk) {
+        write(currentTaskId(), chunk.getItems());
+    }
+
+    /** Chunk 트랜잭션 안에서 호출해야 한다. 원장 카운터에 더한 값을 돌려준다. */
+    public WriteResult write(long taskId, List<? extends ApartmentSyncItem> items) {
+        List<ApartmentSyncItem.Upsert> upserts = new ArrayList<>();
+        List<ApartmentSyncItem.Gap> gaps = new ArrayList<>();
+        for (ApartmentSyncItem item : items) {
+            if (item instanceof ApartmentSyncItem.Upsert upsert) {
+                upserts.add(upsert);
+            } else if (item instanceof ApartmentSyncItem.Gap gap) {
+                gaps.add(gap);
+            }
+        }
+
+        int inserted = 0;
+        int updated = 0;
+        if (!upserts.isEmpty()) {
+            List<Boolean> changedRows = jdbcTemplate.query(
+                    connection -> upsertStatement(connection, upserts),
+                    (resultSet, rowNumber) -> resultSet.getBoolean("inserted")
+            );
+            for (Boolean insertedRow : changedRows) {
+                if (Boolean.TRUE.equals(insertedRow)) {
+                    inserted++;
+                } else {
+                    updated++;
+                }
+            }
+            gapRepository.resolveByBatch(
+                    IngestDataType.APARTMENT,
+                    upserts.stream().map(ApartmentSyncItem.Upsert::complexCode).toList()
+            );
+        }
+        if (!gaps.isEmpty()) {
+            gapRepository.upsertPending(gaps.stream().map(gap -> toPendingGap(taskId, gap)).toList());
+        }
+
+        WriteResult result = new WriteResult(items.size(), inserted, updated, gaps.size());
+        ledgerRepository.addApartmentCounts(
+                taskId, result.fetched(), result.inserted(), result.updated(), result.gap()
+        );
+        return result;
+    }
+
+    private PreparedStatement upsertStatement(
+            Connection connection,
+            List<ApartmentSyncItem.Upsert> upserts
+    ) throws SQLException {
+        StringBuilder sql = new StringBuilder(UPSERT_PREFIX);
+        for (int index = 0; index < upserts.size(); index++) {
+            sql.append(index == 0 ? "    " : ",\n    ").append(UPSERT_ROW);
+        }
+        sql.append(UPSERT_SUFFIX);
+        PreparedStatement statement = connection.prepareStatement(sql.toString());
+        int parameter = 1;
+        for (ApartmentSyncItem.Upsert upsert : upserts) {
+            statement.setString(parameter++, upsert.complexCode());
+            statement.setString(parameter++, upsert.name());
+            setString(statement, parameter++, upsert.address());
+            setString(statement, parameter++, upsert.districtCode());
+            setString(statement, parameter++, upsert.districtName());
+            setString(statement, parameter++, upsert.dongName());
+            setString(statement, parameter++, upsert.legalDongCode());
+            setDouble(statement, parameter++, upsert.longitude());
+            setDouble(statement, parameter++, upsert.latitude());
+            setInteger(statement, parameter++, upsert.householdCount());
+            setString(statement, parameter++, upsert.completionYearMonth());
+            setInteger(statement, parameter++, upsert.parkingSpaceCount());
+        }
+        return statement;
+    }
+
+    private PendingGap toPendingGap(long taskId, ApartmentSyncItem.Gap gap) {
+        return new PendingGap(
+                IngestDataType.APARTMENT,
+                IngestTaskType.APARTMENT_INGEST,
+                taskId,
+                gap.gapKey(),
+                toJson(gap.payload()),
+                gap.reason().name(),
+                gap.reason().detail(),
+                null
+        );
+    }
+
+    private String toJson(Map<String, String> payload) {
+        try {
+            return objectMapper.writeValueAsString(new TreeMap<>(payload));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("결손 payload를 JSON으로 바꾸지 못했습니다.", exception);
+        }
+    }
+
+    private static long currentTaskId() {
+        StepContext context = StepSynchronizationManager.getContext();
+        if (context == null) {
+            throw new IllegalStateException("Step 실행 컨텍스트 밖에서 호출했습니다.");
+        }
+        StepExecution stepExecution = context.getStepExecution();
+        return stepExecution.getExecutionContext().getLong(ApartmentPartitionLedgerListener.TASK_ID_KEY);
+    }
+
+    private static void setString(PreparedStatement statement, int index, String value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.VARCHAR);
+        } else {
+            statement.setString(index, value);
+        }
+    }
+
+    private static void setDouble(PreparedStatement statement, int index, Double value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.DOUBLE);
+        } else {
+            statement.setDouble(index, value);
+        }
+    }
+
+    private static void setInteger(PreparedStatement statement, int index, Integer value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.INTEGER);
+        } else {
+            statement.setInt(index, value);
+        }
+    }
+
+    /** {@code fetched = inserted + updated + 변경없음 + gap} */
+    public record WriteResult(int fetched, int inserted, int updated, int gap) {
+    }
+}

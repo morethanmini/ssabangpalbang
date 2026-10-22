@@ -590,6 +590,36 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_INTERNAL_ACCESS_DENIED",
             "내부 API에 접근할 권한이 없습니다."
     ),
+    BATCH_INTERNAL_AUTHENTICATION_FAILED(
+            HttpStatus.UNAUTHORIZED,
+            "BATCH_INTERNAL_AUTHENTICATION_FAILED",
+            "내부 배치 API 인증이 필요합니다."
+    ),
+    BATCH_INTERNAL_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "BATCH_INTERNAL_ACCESS_DENIED",
+            "내부 배치 API에 접근할 권한이 없습니다."
+    ),
+    BATCH_JOB_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_JOB_ALREADY_RUNNING",
+            "적재 작업이 이미 실행 중입니다."
+    ),
+    BATCH_JOB_ALREADY_COMPLETED(
+            HttpStatus.CONFLICT,
+            "BATCH_JOB_ALREADY_COMPLETED",
+            "이미 완료된 실행입니다. 새로 실행해 주세요."
+    ),
+    BATCH_RUN_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "BATCH_RUN_NOT_FOUND",
+            "실행 기록을 찾을 수 없습니다."
+    ),
+    BATCH_RUN_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "BATCH_RUN_INVALID",
+            "실행 요청 값을 확인해 주세요."
+    ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
             "STALE_PROCESSING_TOKEN",

@@ -1,0 +1,22 @@
+<item>
+  <aptDong>{{aptDong}}</aptDong>
+  <aptNm>{{aptNm}}</aptNm>
+  <aptSeq>{{aptSeq}}</aptSeq>
+  <buildYear>2005</buildYear>
+  <cdealDay>{{cdealDay}}</cdealDay>
+  <cdealType>{{cdealType}}</cdealType>
+  <dealAmount>{{dealAmount}}</dealAmount>
+  <dealDay>{{dealDay}}</dealDay>
+  <dealMonth>{{dealMonth}}</dealMonth>
+  <dealYear>{{dealYear}}</dealYear>
+  <dealingGbn>중개거래</dealingGbn>
+  <excluUseAr>{{excluUseAr}}</excluUseAr>
+  <floor>{{floor}}</floor>
+  <rgstDate> </rgstDate>
+  <roadNm>{{roadNm}}</roadNm>
+  <roadNmBonbun>{{roadNmBonbun}}</roadNmBonbun>
+  <roadNmBubun>{{roadNmBubun}}</roadNmBubun>
+  <sggCd>{{sggCd}}</sggCd>
+  <umdCd>{{umdCd}}</umdCd>
+  <umdNm>{{umdNm}}</umdNm>
+</item>
