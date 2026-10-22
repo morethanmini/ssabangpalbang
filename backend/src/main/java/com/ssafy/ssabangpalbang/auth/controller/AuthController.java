@@ -277,7 +277,9 @@ public class AuthController {
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "403",
-                    description = "탈퇴 처리된 회원"
+                    description = "탈퇴 처리된 회원(AUTH_MEMBER_WITHDRAWN) 또는 "
+                            + "탈퇴 유예 중인 회원(AUTH_MEMBER_WITHDRAWAL_PENDING, "
+                            + "data.purgeScheduledAt 포함 — restoreWithdrawal=true로 다시 요청하면 복구 후 로그인)"
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "409",
@@ -313,7 +315,9 @@ public class AuthController {
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "403",
-                    description = "탈퇴한 회원"
+                    description = "탈퇴한 회원(AUTH_MEMBER_WITHDRAWN) 또는 "
+                            + "탈퇴 유예 중인 회원(AUTH_MEMBER_WITHDRAWAL_PENDING, "
+                            + "data.purgeScheduledAt 포함 — restoreWithdrawal=true로 다시 요청하면 복구 후 로그인)"
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "503",
@@ -351,7 +355,7 @@ public class AuthController {
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "409",
-                    description = "이메일, 닉네임 또는 소셜 계정 중복"
+                    description = "이메일, 닉네임 또는 소셜 계정 중복. 탈퇴 유예 중인 계정의 이메일이면 AUTH_EMAIL_WITHDRAWAL_PENDING"
             )
     })
     public ResponseEntity<ApiResponse<SocialSignupResponse>> socialSignup(
@@ -385,7 +389,7 @@ public class AuthController {
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "409",
-                    description = "이메일 또는 닉네임 중복"
+                    description = "이메일 또는 닉네임 중복. 탈퇴 유예 중인 계정의 이메일이면 AUTH_EMAIL_WITHDRAWAL_PENDING"
             )
     })
     public ResponseEntity<ApiResponse<SignupResponse>> signup(

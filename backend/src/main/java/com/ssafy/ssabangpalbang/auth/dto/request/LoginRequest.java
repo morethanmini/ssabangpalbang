@@ -13,7 +13,10 @@ public record LoginRequest(
         String email,
 
         @NotBlank(message = "비밀번호는 필수입니다.")
-        String password
+        String password,
+
+        // 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 false.
+        Boolean restoreWithdrawal
 ) {
 
     public LoginRequest {
@@ -24,5 +27,9 @@ public record LoginRequest(
 
     public String normalizedEmail() {
         return email.toLowerCase(Locale.ROOT);
+    }
+
+    public boolean restoreWithdrawalOrDefault() {
+        return Boolean.TRUE.equals(restoreWithdrawal);
     }
 }

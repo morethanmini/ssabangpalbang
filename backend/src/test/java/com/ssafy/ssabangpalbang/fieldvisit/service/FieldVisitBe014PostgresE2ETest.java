@@ -447,7 +447,7 @@ class FieldVisitBe014PostgresE2ETest {
             try {
                 memberWithdrawalService.withdraw(
                         memberId,
-                        new MemberWithdrawalRequest(refreshToken, "회원탈퇴")
+                        new MemberWithdrawalRequest(refreshToken, "회원탈퇴", null)
                 );
                 return new WithdrawalAttempt(true, null);
             } catch (BusinessException exception) {
