@@ -113,14 +113,22 @@ class Be033ErdV7ConstraintPostgresTest {
             "member_review(study_id)->study(id)",
             "member_review(reviewer_id)->member(id)",
             "member_review(reviewee_id)->member(id)",
+            "member_review_tag(review_id)->member_review(id)",
             "checklist_generation_progress(session_id)->field_session(id)",
-            "checklist_generation_progress(member_id)->member(id)"
+            "checklist_generation_progress(member_id)->member(id)",
+            "apartment_match_rule(apartment_id)->apartment(id)",
+            "batch_job_execution(job_instance_id)->batch_job_instance(job_instance_id)",
+            "batch_job_execution_params(job_execution_id)->batch_job_execution(job_execution_id)",
+            "batch_step_execution(job_execution_id)->batch_job_execution(job_execution_id)",
+            "batch_step_execution_context(step_execution_id)->batch_step_execution(step_execution_id)",
+            "batch_job_execution_context(job_execution_id)->batch_job_execution(job_execution_id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
             "field_visit_route_waypoint(route_id)->field_visit_route(id)",
             "field_visit_route_waypoint_item(waypoint_id)->field_visit_route_waypoint(id)",
-            "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)"
+            "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
+            "member_review_tag(review_id)->member_review(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -168,7 +176,12 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_image(object_key)",
             "field_visit_close_vote(field_session_id,field_participant_id)",
             "member_review(study_id,reviewer_id,reviewee_id)",
-            "checklist_generation_progress(session_id,member_id,attempt_id)"
+            "member_review_tag(review_id,tag_code)",
+            "checklist_generation_progress(session_id,member_id,attempt_id)",
+            "apartment_ingest_task(run_key,lawd_code)",
+            "transaction_ingest_task(run_key,lawd_code,deal_ym)",
+            "apartment_match_rule(apt_seq,apt_dong)",
+            "batch_job_instance(job_name,job_key)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -220,7 +233,22 @@ class Be033ErdV7ConstraintPostgresTest {
             "member_review.ck_member_review_rating",
             "member_review.ck_member_review_not_self",
             "checklist_generation_progress.checklist_generation_progress_status_check",
-            "checklist_generation_progress.checklist_generation_progress_progress_rate_check"
+            "checklist_generation_progress.checklist_generation_progress_progress_rate_check",
+            "apartment_transaction.ck_apartment_transaction_match_method",
+            "apartment_ingest_task.ck_apartment_ingest_task_run_key",
+            "apartment_ingest_task.ck_apartment_ingest_task_lawd_code",
+            "apartment_ingest_task.ck_apartment_ingest_task_status",
+            "apartment_ingest_task.ck_apartment_ingest_task_counts",
+            "transaction_ingest_task.ck_transaction_ingest_task_run_key",
+            "transaction_ingest_task.ck_transaction_ingest_task_lawd_code",
+            "transaction_ingest_task.ck_transaction_ingest_task_deal_ym",
+            "transaction_ingest_task.ck_transaction_ingest_task_status",
+            "transaction_ingest_task.ck_transaction_ingest_task_counts",
+            "ingest_gap.ck_ingest_gap_data_type",
+            "ingest_gap.ck_ingest_gap_task_type",
+            "ingest_gap.ck_ingest_gap_status",
+            "ingest_gap.ck_ingest_gap_resolved_by",
+            "ingest_gap.ck_ingest_gap_resolution"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -298,7 +326,22 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("member_review.ck_member_review_rating", List.of("rating", "1", "5")),
             Map.entry("member_review.ck_member_review_not_self", List.of("reviewer_id", "reviewee_id", "<>")),
             Map.entry("checklist_generation_progress.checklist_generation_progress_status_check", List.of("status", "in_progress", "done", "failed")),
-            Map.entry("checklist_generation_progress.checklist_generation_progress_progress_rate_check", List.of("progress_rate", "0", "100"))
+            Map.entry("checklist_generation_progress.checklist_generation_progress_progress_rate_check", List.of("progress_rate", "0", "100")),
+            Map.entry("apartment_transaction.ck_apartment_transaction_match_method", List.of("match_method is null", "manual_rule", "road_address", "name", "name_partial")),
+            Map.entry("apartment_ingest_task.ck_apartment_ingest_task_run_key", List.of("run_key", "^[0-9]{8}_[0-9]{3}$")),
+            Map.entry("apartment_ingest_task.ck_apartment_ingest_task_lawd_code", List.of("lawd_code", "^[0-9]{5}$")),
+            Map.entry("apartment_ingest_task.ck_apartment_ingest_task_status", List.of("status", "pending", "running", "done", "failed")),
+            Map.entry("apartment_ingest_task.ck_apartment_ingest_task_counts", List.of("fetched_count >= 0", "inserted_count >= 0", "updated_count >= 0", "gap_count >= 0", "retry_count >= 0")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_run_key", List.of("run_key", "^[0-9]{8}_[0-9]{3}$")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_lawd_code", List.of("lawd_code", "^[0-9]{5}$")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_deal_ym", List.of("deal_ym", "^[0-9]{4}(0[1-9]|1[0-2])$")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_status", List.of("status", "pending", "running", "done", "failed")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_counts", List.of("fetched_count >= 0", "matched_count >= 0", "inserted_count >= 0", "updated_count >= 0", "gap_count >= 0", "page_count >= 0", "retry_count >= 0")),
+            Map.entry("ingest_gap.ck_ingest_gap_data_type", List.of("data_type", "apartment", "transaction")),
+            Map.entry("ingest_gap.ck_ingest_gap_task_type", List.of("task_type is null", "apartment_ingest", "transaction_ingest", "gap_reprocess")),
+            Map.entry("ingest_gap.ck_ingest_gap_status", List.of("status", "pending", "resolved", "ignored")),
+            Map.entry("ingest_gap.ck_ingest_gap_resolved_by", List.of("resolved_by", "^(batch|admin:[0-9]+)$")),
+            Map.entry("ingest_gap.ck_ingest_gap_resolution", List.of("status", "pending", "resolved_at is null", "resolved_by is null", "resolved_at is not null", "resolved_by is not null"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(

@@ -19,6 +19,13 @@ spring:
         size: ${SCHEDULING_POOL_SIZE:4}
       thread-name-prefix: scheduler-
 
+  # 적재 Job은 명시적으로 실행한다. BATCH_* 메타 스키마는 Flyway(V39)만 관리한다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+
   kafka:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
