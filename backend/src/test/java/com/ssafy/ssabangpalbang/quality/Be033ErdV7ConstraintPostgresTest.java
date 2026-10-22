@@ -113,6 +113,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "member_review(study_id)->study(id)",
             "member_review(reviewer_id)->member(id)",
             "member_review(reviewee_id)->member(id)",
+            "member_review_tag(review_id)->member_review(id)",
             "checklist_generation_progress(session_id)->field_session(id)",
             "checklist_generation_progress(member_id)->member(id)",
             "member_withdrawal(member_id)->member(id)"
@@ -121,7 +122,8 @@ class Be033ErdV7ConstraintPostgresTest {
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
             "field_visit_route_waypoint(route_id)->field_visit_route(id)",
             "field_visit_route_waypoint_item(waypoint_id)->field_visit_route_waypoint(id)",
-            "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)"
+            "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
+            "member_review_tag(review_id)->member_review(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -169,6 +171,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_image(object_key)",
             "field_visit_close_vote(field_session_id,field_participant_id)",
             "member_review(study_id,reviewer_id,reviewee_id)",
+            "member_review_tag(review_id,tag_code)",
             "checklist_generation_progress(session_id,member_id,attempt_id)"
     );
 
