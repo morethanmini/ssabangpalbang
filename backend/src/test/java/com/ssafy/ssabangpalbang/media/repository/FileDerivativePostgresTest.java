@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * V39 file_derivative 제약과 조회 쿼리를 실제 PostgreSQL에서 검증한다(BE-009).
+ * V43 file_derivative 제약과 조회 쿼리를 실제 PostgreSQL에서 검증한다(BE-009).
  * 기본 test 태스크에서는 제외되고 {@code ./gradlew postgresTest}로 실행한다.
  */
 @Tag("postgres")

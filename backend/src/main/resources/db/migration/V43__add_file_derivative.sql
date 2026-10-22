@@ -6,7 +6,7 @@ ALTER TABLE file_meta
     ADD COLUMN content_etag VARCHAR(200);
 
 COMMENT ON COLUMN file_meta.content_etag IS
-    'BE-009 업로드 완료 검증 시 게이트웨이가 돌려준 최종 객체 ETag. 사본 재처리 전후 원본 불변 확인용. V39 이전 파일은 NULL.';
+    'BE-009 업로드 완료 검증 시 게이트웨이가 돌려준 최종 객체 ETag. 사본 재처리 전후 원본 불변 확인용. V43 이전 파일은 NULL.';
 
 CREATE TABLE file_derivative (
     id                 BIGSERIAL PRIMARY KEY,
