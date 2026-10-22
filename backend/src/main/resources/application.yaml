@@ -66,6 +66,21 @@ logging:
   level:
     root: INFO
 
+# 공공데이터·카카오 적재 클라이언트 공용(dataload 프로필, ApartmentSyncJob). 키는 환경변수로만 주입한다.
+dataload:
+  connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
+  read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
+
+# 적재 Job(S15P31F104-158~). lawd-codes 기본값은 서울 25개 구(BatchIngestProperties.SEOUL_LAWD_CODES).
+batch:
+  ingest:
+    apartment:
+      chunk-size: ${BATCH_INGEST_APARTMENT_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_APARTMENT_RETRY_LIMIT:3}
+      # 재시도 전 대기(ms). 시도마다 2배(1s → 2s). 429·일시 장애가 곧바로 재발하지 않게 한다.
+      retry-backoff-ms: ${BATCH_INGEST_APARTMENT_RETRY_BACKOFF_MS:1000}
+
 jwt:
   secret: ${JWT_SECRET}
   access-token-expiration: 30m
