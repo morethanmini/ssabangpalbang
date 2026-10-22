@@ -26,7 +26,8 @@ public class AiExecutionRecorder {
             return writer.beginChecklist(studyId, sessionId, memberId, attemptId,
                     clientProvided, existing, UUID.randomUUID().toString());
         } catch (RuntimeException exception) {
-            log.warn("AI execution history unavailable. code=CHECKLIST_BEGIN_FAILED");
+            log.warn("AI execution history unavailable. code=CHECKLIST_BEGIN_FAILED type={}",
+                    exception.getClass().getSimpleName());
             return null;
         }
     }

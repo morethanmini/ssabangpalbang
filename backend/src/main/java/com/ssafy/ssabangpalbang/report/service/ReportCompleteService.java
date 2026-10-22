@@ -1,8 +1,8 @@
 package com.ssafy.ssabangpalbang.report.service;
 
-import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.domain.Report;

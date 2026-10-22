@@ -3,6 +3,9 @@ package com.ssafy.ssabangpalbang.aiexecution;
 import com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistFallbackReason;
 import com.ssafy.ssabangpalbang.fieldvisit.service.GeneratedChecklistContent;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -24,7 +27,8 @@ import static org.mockito.Mockito.when;
 class AiExecutionRecorderTest {
 
     @Test
-    void recordingFailureNeverChangesUserResult() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void recordingFailureNeverChangesUserResultAndLogsOnlyCodes(CapturedOutput output) {
         AiExecutionWriter writer = mock(AiExecutionWriter.class);
         when(writer.beginChecklist(eq(1L), eq(2L), eq(3L), eq("attempt"), eq(true), eq(false),
                 anyString())).thenThrow(new IllegalStateException("internal secret"));
@@ -37,6 +41,11 @@ class AiExecutionRecorderTest {
         doThrow(new IllegalStateException("internal secret"))
                 .when(writer).ensureReportRun(1L, 2L);
         assertThatCode(() -> recorder.reportRequested(1L, 2L)).doesNotThrowAnyException();
+        assertThat(output.getOut() + output.getErr())
+                .contains("code=CHECKLIST_BEGIN_FAILED type=IllegalStateException",
+                        "code=REPORT_PROGRESS_FAILED type=IllegalStateException",
+                        "code=REPORT_REQUEST_FAILED type=IllegalStateException")
+                .doesNotContain("internal secret");
     }
 
     @Test

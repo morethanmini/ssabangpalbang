@@ -289,6 +289,41 @@ class AiExecutionWriterPostgresTest {
     }
 
     @Test
+    void resultOfAProcessingAttemptWhoseAcquireWasNotRecordedNeverClosesTheOlderAttempt() {
+        writer.acquireReport(1L, 2L, 12L, 1, false);
+        // The acquire record for processing attempt 2 (lease reclaim) was lost.
+
+        writer.reportProgress(12L, 2, "NORMALIZATION");
+        writer.completeReport(12L, 2, 1, 0);
+
+        long runId = jdbc.sql("SELECT id FROM ai_execution_run WHERE report_id=12")
+                .query(Long.class).single();
+        var timeline = query.getTimeline(runId).orElseThrow();
+        assertThat(timeline.run().status()).isEqualTo("IN_PROGRESS");
+        assertThat(timeline.attempts()).singleElement()
+                .extracting(AiExecutionQueryService.Attempt::status).isEqualTo("IN_PROGRESS");
+        assertThat(timeline.events().stream()
+                .filter(e -> List.of("PROGRESS", "COMPLETED").contains(e.eventType())))
+                .hasSize(2).allMatch(e -> e.attemptNo() == null);
+    }
+
+    @Test
+    void reportProgressKeepsTheRunFreshForRecordState() {
+        writer.acquireReport(1L, 2L, 13L, 1, false);
+        long runId = jdbc.sql("SELECT id FROM ai_execution_run WHERE report_id=13")
+                .query(Long.class).single();
+        jdbc.sql("UPDATE ai_execution_run SET updated_at = now() - INTERVAL '2 hours' WHERE id = :id")
+                .param("id", runId).update();
+        assertThat(query.getTimeline(runId).orElseThrow().run().recordState())
+                .isEqualTo(AiExecutionQueryService.RecordState.INCOMPLETE);
+
+        writer.reportProgress(13L, 1, "STT_VALIDATION");
+
+        assertThat(query.getTimeline(runId).orElseThrow().run().recordState())
+                .isEqualTo(AiExecutionQueryService.RecordState.IN_PROGRESS);
+    }
+
+    @Test
     void concurrentSameChecklistAttemptCreatesOnlyOneProcessingAttempt() throws Exception {
         var pool = Executors.newFixedThreadPool(2);
         var ready = new CountDownLatch(2);

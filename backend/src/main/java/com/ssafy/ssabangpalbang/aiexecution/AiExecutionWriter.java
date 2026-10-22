@@ -50,7 +50,9 @@ public class AiExecutionWriter {
                 rs.getLong("id"), rs.getString("status"), rs.getInt("attempt_count"),
                 rs.getTimestamp("started_at") == null ? null :
                         rs.getTimestamp("started_at").toInstant())).single();
-        ChecklistStart delivery = new ChecklistStart(run.id(), 0, false, deliveryId);
+        // A delivery without an attempt still generates and may save the checklist the user
+        // gets, so its result counts as adopted unless it loses the save (concurrent result).
+        ChecklistStart delivery = new ChecklistStart(run.id(), 0, true, deliveryId);
         if (existing) {
             // Only a run created by this request is classified as reuse. A run that generated
             // or is still generating keeps its own result; this delivery is an event only.
@@ -114,6 +116,7 @@ public class AiExecutionWriter {
         String tier = content.fallback() ? content.fallbackTier() : "NONE";
         String resultType = concurrentResult ? "CONCURRENT_RESULT" : "CHECKLIST_RESULT";
         if (start.attemptNo() > 0) {
+            lockRun(start.runId());
             jdbc.sql("""
                     UPDATE ai_execution_attempt SET status='SUCCEEDED', finished_at=now()
                     WHERE run_id=:id AND attempt_no=:attempt AND status='IN_PROGRESS'
@@ -153,6 +156,7 @@ public class AiExecutionWriter {
         if (start == null) return;
         String type = "FAILED";
         if (start.attemptNo() > 0) {
+            lockRun(start.runId());
             jdbc.sql("""
                     UPDATE ai_execution_attempt SET status='FAILED', finished_at=now(),
                         error_code='GENERATE_FAILED'
@@ -167,6 +171,12 @@ public class AiExecutionWriter {
         insertEvents(List.of(new EventRow(start.runId(),
                 start.attemptNo() == 0 ? null : start.attemptNo(), type, null,
                 "GENERATE_FAILED", null, null, null, key(start, "failed", null))));
+    }
+
+    /** Run row first, then attempt rows: the same order as beginChecklist, so no deadlock. */
+    private void lockRun(long runId) {
+        jdbc.sql("SELECT id FROM ai_execution_run WHERE id=:id FOR UPDATE")
+                .param("id", runId).query(Long.class).optional();
     }
 
     /** Called in the request transaction after its changes are flushed. */
@@ -213,30 +223,38 @@ public class AiExecutionWriter {
     }
 
     public void reportProgress(Long reportId, int processingAttempt, String stage) {
-        RunAttempt current = currentReportAttempt(reportId);
+        RunAttempt current = currentReportAttempt(reportId, processingAttempt);
         if (current == null) return;
-        insertEvents(List.of(new EventRow(current.runId(), current.attemptNo(), "PROGRESS",
+        if (current.tracked()) {
+            // Progress keeps the attempt alive for recordState while the lease is renewed.
+            jdbc.sql("UPDATE ai_execution_run SET updated_at=now() WHERE id=:id")
+                    .param("id", current.runId()).update();
+        }
+        insertEvents(List.of(new EventRow(current.runId(), current.eventAttemptNo(), "PROGRESS",
                 stage, null, null, null, null,
                 "report:" + reportId + ":" + processingAttempt + ":progress:" + stage)));
     }
 
     public void completeReport(Long reportId, int processingAttempt, int sufficient, int insufficient) {
-        RunAttempt current = currentReportAttempt(reportId);
+        RunAttempt current = currentReportAttempt(reportId, processingAttempt);
         if (current == null) return;
-        int finished = jdbc.sql("""
-                UPDATE ai_execution_attempt SET status='SUCCEEDED', finished_at=now()
-                WHERE run_id=:id AND attempt_no=:attempt AND status='IN_PROGRESS'
-                """).param("id", current.runId()).param("attempt", current.attemptNo()).update();
-        if (finished > 0) {
-            closeReportRun(current, "SUCCEEDED");
+        if (current.tracked()) {
+            int finished = jdbc.sql("""
+                    UPDATE ai_execution_attempt SET status='SUCCEEDED', finished_at=now()
+                    WHERE run_id=:id AND attempt_no=:attempt AND status='IN_PROGRESS'
+                    """).param("id", current.runId()).param("attempt", current.attemptNo())
+                    .update();
+            if (finished > 0) {
+                closeReportRun(current, "SUCCEEDED");
+            }
         }
         jdbc.sql("""
                 INSERT INTO ai_execution_event (run_id, attempt_no, event_type, detail_json, dedup_key)
-                VALUES (:id, :attempt, 'COMPLETED',
+                VALUES (:id, CAST(:attempt AS integer), 'COMPLETED',
                     jsonb_build_object('sufficient_categories', CAST(:sufficient AS integer),
                         'insufficient_categories', CAST(:insufficient AS integer)), :key)
                 ON CONFLICT (dedup_key) DO NOTHING
-                """).param("id", current.runId()).param("attempt", current.attemptNo())
+                """).param("id", current.runId()).param("attempt", current.eventAttemptNo())
                 .param("sufficient", sufficient).param("insufficient", insufficient)
                 .param("key", "report:" + reportId + ":" + processingAttempt + ":complete")
                 .update();
@@ -244,19 +262,22 @@ public class AiExecutionWriter {
 
     public void failReport(Long reportId, int processingAttempt, String stage,
                            String errorCode, boolean retryable) {
-        RunAttempt current = currentReportAttempt(reportId);
+        RunAttempt current = currentReportAttempt(reportId, processingAttempt);
         if (current == null) return;
-        int finished = jdbc.sql("""
-                UPDATE ai_execution_attempt SET status='FAILED', finished_at=now(),
-                    failed_stage=:stage, error_code=:code, retryable=:retryable
-                WHERE run_id=:id AND attempt_no=:attempt AND status='IN_PROGRESS'
-                """).param("stage", stage).param("code", errorCode).param("retryable", retryable)
-                .param("id", current.runId()).param("attempt", current.attemptNo()).update();
-        if (finished > 0) {
-            closeReportRun(current, "FAILED");
+        if (current.tracked()) {
+            int finished = jdbc.sql("""
+                    UPDATE ai_execution_attempt SET status='FAILED', finished_at=now(),
+                        failed_stage=:stage, error_code=:code, retryable=:retryable
+                    WHERE run_id=:id AND attempt_no=:attempt AND status='IN_PROGRESS'
+                    """).param("stage", stage).param("code", errorCode)
+                    .param("retryable", retryable)
+                    .param("id", current.runId()).param("attempt", current.attemptNo()).update();
+            if (finished > 0) {
+                closeReportRun(current, "FAILED");
+            }
         }
-        insertEvents(List.of(new EventRow(current.runId(), current.attemptNo(), "FAILED", stage,
-                errorCode, null, null, null,
+        insertEvents(List.of(new EventRow(current.runId(), current.eventAttemptNo(), "FAILED",
+                stage, errorCode, null, null, null,
                 "report:" + reportId + ":" + processingAttempt + ":failed")));
     }
 
@@ -294,14 +315,26 @@ public class AiExecutionWriter {
                 .query(Long.class).single();
     }
 
-    private RunAttempt currentReportAttempt(Long reportId) {
+    /**
+     * The open run and its current attempt. The attempt is tracked for this processing attempt
+     * only when its ACQUIRED record exists; otherwise the acquire record for this processing
+     * attempt was lost, so the result is recorded as an event without an attempt and the run
+     * state is left for the consistency check (I2) to report.
+     */
+    private RunAttempt currentReportAttempt(Long reportId, int processingAttempt) {
         return jdbc.sql("""
-                SELECT r.id, r.attempt_count FROM ai_execution_run r
+                SELECT r.id, r.attempt_count,
+                    EXISTS (SELECT 1 FROM ai_execution_event e
+                            WHERE e.dedup_key=:acquired AND e.run_id=r.id
+                                AND e.attempt_no=r.attempt_count) AS tracked
+                FROM ai_execution_run r
                 WHERE r.report_id=:id AND r.feature_type='REPORT'
                     AND r.status='IN_PROGRESS'
-                FOR UPDATE
-                """).param("id", reportId).query((rs, row) ->
-                new RunAttempt(rs.getLong(1), rs.getInt(2))).optional().orElse(null);
+                FOR UPDATE OF r
+                """).param("id", reportId)
+                .param("acquired", "report:" + reportId + ":acquire:" + processingAttempt)
+                .query((rs, row) -> new RunAttempt(rs.getLong(1), rs.getInt(2),
+                        rs.getBoolean(3))).optional().orElse(null);
     }
 
     /**
@@ -353,11 +386,16 @@ public class AiExecutionWriter {
     /**
      * @param attemptNo  0 when this delivery did not start an attempt (in-flight duplicate or
      *                   reuse); its events then carry a null attempt_no
+     * @param adopted    whether a checklist saved by this request counts as the adopted result
      * @param deliveryId random per request, used only in dedup keys
      */
     public record ChecklistStart(long runId, int attemptNo, boolean adopted, String deliveryId) { }
     private record RunRow(long id, String status, int attemptCount, Instant startedAt) { }
-    private record RunAttempt(long runId, int attemptNo) { }
+    private record RunAttempt(long runId, int attemptNo, boolean tracked) {
+        Integer eventAttemptNo() {
+            return tracked ? attemptNo : null;
+        }
+    }
     private record ReportRequest(long reportId, boolean retry) { }
     private record Duration(long millis, boolean adopted) { }
     private record EventRow(long runId, Integer attemptNo, String type, String stage,

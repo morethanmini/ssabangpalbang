@@ -215,6 +215,9 @@ class AiExecutionReportFlowPostgresTest {
     void 실패_후_재시도는_요청_트랜잭션에서_새_Run을_열고_이전_Run을_보존한다() {
         seed("COMPLETED");
         ReportAcquireResponse first = acquire();
+        String tokenHash = jdbc.queryForObject(
+                "SELECT processing_token_hash FROM report WHERE id = ?", String.class,
+                first.reportId());
         failService.fail(first.reportId(), failRequest(first));
 
         retryService.retry(memberId, first.reportId());
@@ -228,6 +231,9 @@ class AiExecutionReportFlowPostgresTest {
                 WHERE run_id = ? AND event_type = 'FAILED'
                 """, String.class, runs.get(0))).isEqualTo("NORMALIZATION/NORMALIZATION_FAILED");
         assertThat(runState(runs.get(1))).isEqualTo("USER_RETRY/PENDING/0");
+        assertThat(tokenHash).hasSize(64);
+        assertThat(historyDump()).doesNotContain(
+                first.processingToken(), tokenHash, "리포트 입력 정규화에 실패했습니다.");
         verify(reportRequestPort, times(1)).request(any());
 
         ReportAcquireResponse second = acquire();
@@ -341,6 +347,15 @@ class AiExecutionReportFlowPostgresTest {
 
     private void dropRejectTrigger(String table) {
         jdbc.execute("DROP TRIGGER IF EXISTS reject_ai_execution_test_" + table + " ON " + table);
+    }
+
+    /** Every history row as text, to prove tokens, their hashes and messages are never stored. */
+    private String historyDump() {
+        return jdbc.queryForObject("""
+                SELECT COALESCE((SELECT string_agg(r::text, '|') FROM ai_execution_run r), '')
+                    || COALESCE((SELECT string_agg(a::text, '|') FROM ai_execution_attempt a), '')
+                    || COALESCE((SELECT string_agg(e::text, '|') FROM ai_execution_event e), '')
+                """, String.class);
     }
 
     private String reportStatus(Long reportId) {
