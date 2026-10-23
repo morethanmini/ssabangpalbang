@@ -32,6 +32,7 @@ import {
 import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
 import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/favorites';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 /** 화면 내 목록 시트에서 한 번에 노출할 최대 건수. API 허용 범위(1~100) 안입니다. */
 const LIST_SIZE = 100;
@@ -219,9 +220,10 @@ export default function ApartmentDetailScreen() {
           detail={detail}
           favoritePending={favoriteMutation.isPending}
           onBack={() => router.back()}
-          onOpenChatbot={() => setIsChatOpen(true)}
-          onOpenReports={() => setActivePanel('reports')}
-          onOpenStudies={() => setActivePanel('studies')}
+          // core 빌드는 AI 챗봇·스터디·리포트가 없어 해당 진입점을 넘기지 않습니다.
+          onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
+          onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
+          onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
           onShare={() => void handleShare()}
           onToggleFavorite={() => favoriteMutation.mutate()}
           transactions={transactionsQuery.data?.content ?? []}
@@ -250,12 +252,14 @@ export default function ApartmentDetailScreen() {
       {content}
       <FloatingTabBar activeTab="map" />
 
-      <ChatbotModal
-        apartmentId={apartmentId}
-        apartmentName={detail?.name}
-        onClose={() => setIsChatOpen(false)}
-        open={isChatOpen}
-      />
+      {!isCoreTrack && (
+        <ChatbotModal
+          apartmentId={apartmentId}
+          apartmentName={detail?.name}
+          onClose={() => setIsChatOpen(false)}
+          open={isChatOpen}
+        />
+      )}
     </View>
   );
 }

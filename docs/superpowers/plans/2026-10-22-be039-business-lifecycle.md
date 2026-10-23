@@ -47,8 +47,8 @@ BusinessAvailabilityService.isDisplayEligible(id): boolean.
 - [x] 노출 가능 여부 및 모든 허용/금지 전이 테스트.
 - [x] gradlew test --tests '*AdminBusiness*' --tests '*BusinessAvailability*': 최종 58건 PASS 확인.
 - [x] PostgreSQL V39 업그레이드/삭제 FK 보존/경합 테스트 추가 및 postgresTest 실행 시도.
-- [ ] Docker Linux engine 준비 후 PostgreSQL 마이그레이션·잠금·제약 테스트 통과 확인.
-  현재 컨테이너 초기화 실패로 테스트 본문 미실행. 검증 기록 참조.
+- [x] Docker Linux engine 준비 후 PostgreSQL 마이그레이션·잠금·제약 테스트 통과 확인.
+  10/23 Docker 사용 가능. 기존/최신 develop 통합 상태 모두 13건 통과. 검증 기록 참조.
 
 ### Task 3: 문서 및 최종 검증
 
@@ -59,3 +59,18 @@ docs/contracts/admin-session-be071.md, docs/review/BE-039_VERIFICATION.md.
 - [x] gradlew test 전체 실행. postgresTest 결과와 환경 제약 별도 기록.
 - [x] diff --check, 독립 리뷰 및 필요한 회귀 테스트 후 검증 기록 작성.
 - [x] push/merge 없이 로컬 변경과 미연동/미검증 항목을 인계한다.
+
+### Task 4: 2026-10-23 최신 develop 통합 및 잔여 검증
+
+- [x] 기존 로컬 변경을 ca5d3aa로 보존. 원격 push/merge 없음.
+- [x] Docker가 사용 가능해져 기존 PostgreSQL 테스트 13건 실행 성공.
+- [x] develop 6e12d2b를 로컬 통합하고 ERD의 관리자·배치·AI 설명 모두 보존.
+- [x] BusinessMigrationVersionTest에서 실제 Flyway 중복 V38 해석 실패(RED) 확인.
+- [x] 미공유 BE-039 V38/39/40만 V48/49/50으로 이동. 공유된 마이그레이션 변경 없음.
+- [x] 최신 develop 통합 상태에서 HTTP·인증 차단·PostgreSQL 테스트 통과(59건 + 13건).
+- [x] 전체 backend test 및 독립 리뷰(2,656 성공/37 skipped/실패·오류 0; 리뷰 결함 없음).
+- [x] 검증 기록 갱신. BE-071 미연동 차단과 미정 정책은 유지.
+
+Ruling: 기존 계획의 V38/V39/V40 유지 문구는 당시 브랜치 기준이다. 최신 develop에서 이미 해당 번호를
+사용하므로 아직 공유하지 않은 BE-039 파일만 새 번호로 이동한다. 로컬/실험 DB가 구 BE-039 버전을 적용했다면
+그 DB는 별도 이관 검토 대상이며, 체크섬 조작·repair·운영 DB 초기화는 하지 않는다.

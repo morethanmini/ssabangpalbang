@@ -1,17 +1,26 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class AptListClientTest {
+
+    private static final String SERVICE_KEY = "test-key";
 
     private MockRestServiceServer server;
     private AptListClient client;
@@ -20,7 +29,7 @@ class AptListClientTest {
     void setUp() {
         RestTemplate restTemplate = new RestTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
-        client = new AptListClient(restTemplate, "test-key", 0);
+        client = new AptListClient(restTemplate, SERVICE_KEY, 0);
     }
 
     @Test
@@ -57,13 +66,89 @@ class AptListClientTest {
     }
 
     @Test
-    void returnsEmptyListOnServiceKeyError() {
+    void returnsEmptyListWhenTotalCountIsZero() {
+        server.expect(requestTo(containsString("sigunguCode=11680")))
+                .andRespond(withSuccess(response(0, ""), MediaType.APPLICATION_JSON));
+
+        assertThat(client.findBySigunguCode("11680")).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void returnsEmptyListOnNoDataResultCode() {
+        server.expect(requestTo(containsString("sigunguCode=11680")))
+                .andRespond(withSuccess("""
+                        {"response":{"header":{"resultCode":"03","resultMsg":"NODATA_ERROR"}}}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(client.findBySigunguCode("11680")).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void throwsNonRetryableListFetchFailureOnServiceKeyError() {
         server.expect(requestTo(containsString("serviceKey=test-key")))
                 .andRespond(withSuccess("""
                         {"response":{"header":{"resultCode":"30","resultMsg":"SERVICE_KEY_ERROR"}}}
                         """, MediaType.APPLICATION_JSON));
 
-        assertThat(client.findBySigunguCode("11680")).isEmpty();
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.findBySigunguCode("11680")
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.LIST_FETCH_FAILED);
+        assertThat(exception.isRetryable()).isFalse();
+        assertThat(exception.getMessage()).contains("resultCode=30");
+        server.verify();
+    }
+
+    @Test
+    void timeoutBecomesRetryableFailureWithoutServiceKeyInMessage() {
+        server.expect(requestTo(containsString("serviceKey=test-key")))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.findBySigunguCode("11680")
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.LIST_FETCH_FAILED);
+        assertThat(exception.isRetryable()).isTrue();
+        assertThat(exception.getHttpStatus()).isNull();
+        assertThat(exception.getMessage())
+                .contains("ResourceAccessException", "SocketTimeoutException")
+                .doesNotContain("serviceKey")
+                .doesNotContain(SERVICE_KEY)
+                .doesNotContain("apis.data.go.kr");
+        assertThat(exception.getCause()).isNull();
+        server.verify();
+    }
+
+    @Test
+    void serverErrorIsRetryableAndKeepsHttpStatus() {
+        server.expect(requestTo(containsString("sigunguCode=11680")))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.findBySigunguCode("11680")
+        );
+
+        assertThat(exception.isRetryable()).isTrue();
+        assertThat(exception.getHttpStatus()).isEqualTo(503);
+        assertThat(exception.getMessage()).contains("status=503").doesNotContain(SERVICE_KEY);
+        server.verify();
+    }
+
+    @Test
+    void clientErrorIsNotRetryable() {
+        server.expect(requestTo(containsString("sigunguCode=11680")))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.findBySigunguCode("11680")
+        );
+
+        assertThat(exception.isRetryable()).isFalse();
+        assertThat(exception.getHttpStatus()).isEqualTo(403);
         server.verify();
     }
 

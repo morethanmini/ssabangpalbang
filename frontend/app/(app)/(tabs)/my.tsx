@@ -25,6 +25,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   GlassIconButton,
   GLASS_ICON_BUTTON_ICON_SIZE,
@@ -1872,8 +1873,12 @@ export default function MyScreen() {
   const memberReviewsQuery = useQuery({
     queryKey: myPageQueryKeys.reviewSummary(profileMemberId ?? -1, sessionVersion),
     queryFn: () => getMemberReviews(profileMemberId as number, undefined, 1),
+    // core 빌드에는 스터디원 리뷰(UGC)가 없어 조회하지 않습니다.
     enabled:
-      !isTemporaryDevelopmentSession && typeof profileMemberId === 'number' && profileMemberId > 0,
+      !isCoreTrack &&
+      !isTemporaryDevelopmentSession &&
+      typeof profileMemberId === 'number' &&
+      profileMemberId > 0,
   });
   const studiesQuery = useInfiniteQuery({
     queryKey: myPageQueryKeys.studies(sessionVersion, myPageDataSource),
@@ -1881,7 +1886,8 @@ export default function MyScreen() {
       isTemporaryDevelopmentSession
         ? getDevelopmentMyStudies(pageParam, 20)
         : getMyStudies(pageParam, 20),
-    enabled: true,
+    // core 빌드는 스터디·리포트·팔로잉 섹션이 없어 조회하지 않습니다.
+    enabled: !isCoreTrack,
     initialPageParam: 0,
     getNextPageParam: (lastPage) =>
       lastPage.page + 1 < lastPage.totalPages ? lastPage.page + 1 : undefined,
@@ -1892,7 +1898,7 @@ export default function MyScreen() {
       isTemporaryDevelopmentSession
         ? getDevelopmentMyReports(pageParam, 20)
         : getMyReports(pageParam, 20),
-    enabled: true,
+    enabled: !isCoreTrack,
     initialPageParam: 0,
     getNextPageParam: (lastPage) =>
       lastPage.page + 1 < lastPage.totalPages ? lastPage.page + 1 : undefined,
@@ -1903,7 +1909,7 @@ export default function MyScreen() {
       isTemporaryDevelopmentSession
         ? getDevelopmentMyFollowings(pageParam, 20)
         : getMyFollowings(pageParam, 20),
-    enabled: true,
+    enabled: !isCoreTrack,
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (lastPage) =>
       lastPage.hasNext ? (lastPage.nextCursor ?? undefined) : undefined,
@@ -2230,13 +2236,15 @@ export default function MyScreen() {
                   <Text numberOfLines={1} style={styles.profileMeta}>
                     {isTemporaryDevelopmentSession
                       ? '생활 편의와 보행을 살펴봐요'
-                      : profile
+                      : isCoreTrack
+                        ? '관심 단지와 실거래를 한곳에서 확인해요'
+                        : profile
                         ? profileMeta(profile.ageGroup, profile.fieldVisitCompletedCount)
                         : profileQuery.isError
                           ? '네트워크 연결을 확인해 주세요.'
                           : '잠시만 기다려 주세요.'}
                   </Text>
-                  {reviewSummary.likeReceivedCount > 0 ? (
+                  {!isCoreTrack && reviewSummary.likeReceivedCount > 0 ? (
                     <View
                       accessibilityLabel={`좋아요 ${reviewSummary.likeReceivedCount}`}
                       style={styles.profileMetaLike}
@@ -2248,7 +2256,7 @@ export default function MyScreen() {
                     </View>
                   ) : null}
                 </View>
-                <ProfileReputation topTags={reviewSummary.topTags} />
+                {!isCoreTrack && <ProfileReputation topTags={reviewSummary.topTags} />}
               </View>
               {profileQuery.isError && !isTemporaryDevelopmentSession ? (
                 <Pressable
@@ -2274,97 +2282,102 @@ export default function MyScreen() {
           </View>
         </View>
 
-        <CalendarCard
-          enabled={!isTemporaryDevelopmentSession}
-          onOpenStudy={(studyId) =>
-            navigateOnce({ pathname: '/(app)/study/[id]', params: { id: String(studyId) } })
-          }
-          sessionVersion={sessionVersion}
-        />
-        <SectionSelector
-          onSelect={selectSection}
-          sections={sections}
-          selectedSection={selectedSection}
-        />
-
-        <ScrollView
-          accessibilityLabel="마이페이지 콘텐츠"
-          horizontal
-          nestedScrollEnabled
-          onLayout={handleCarouselLayout}
-          onMomentumScrollEnd={handleSwipeEnd}
-          pagingEnabled
-          ref={carouselRef}
-          showsHorizontalScrollIndicator={false}
-          style={[
-            styles.carousel,
-            carouselPageHeights[selectedSection] !== undefined && {
-              height: carouselPageHeights[selectedSection],
-            },
-          ]}
-        >
-          <View
-            onLayout={(event) => handleCarouselPageLayout('studies', event)}
-            style={[styles.carouselPage, { width: pageWidth }]}
-          >
-            <StudyList
-              isError={studiesQuery.isError}
-              isFetchingNextPage={studiesQuery.isFetchingNextPage}
-              isPending={studiesQuery.isPending}
-              onOpen={(studyId) =>
+        {/* core 빌드는 임장 달력·스터디·리포트·팔로잉이 없어 프로필과 설정만 남깁니다. */}
+        {!isCoreTrack && (
+          <>
+            <CalendarCard
+              enabled={!isTemporaryDevelopmentSession}
+              onOpenStudy={(studyId) =>
                 navigateOnce({ pathname: '/(app)/study/[id]', params: { id: String(studyId) } })
               }
-              onReview={setReviewStudy}
-              onRetry={() => void studiesQuery.refetch()}
-              studies={studies}
+              sessionVersion={sessionVersion}
             />
-          </View>
-          <View
-            onLayout={(event) => handleCarouselPageLayout('reports', event)}
-            style={[styles.carouselPage, { width: pageWidth }]}
-          >
-            <ReportList
-              isError={reportsQuery.isError}
-              isFetchingNextPage={reportsQuery.isFetchingNextPage}
-              isPending={reportsQuery.isPending}
-              onOpenReport={(selectedReportId) => {
-                if (isTemporaryDevelopmentSession) {
-                  appAlert(
-                    '샘플 리포트예요',
-                    '실제 완료 리포트에서 상세 화면을 확인할 수 있어요.',
-                  );
-                  return;
-                }
-                navigateOnce({
-                  pathname: '/(app)/report/[reportId]',
-                  params: { reportId: String(selectedReportId) },
-                });
-              }}
-              onRetry={() => void reportsQuery.refetch()}
-              reports={reports}
+            <SectionSelector
+              onSelect={selectSection}
+              sections={sections}
+              selectedSection={selectedSection}
             />
-          </View>
-          <View
-            onLayout={(event) => handleCarouselPageLayout('following', event)}
-            style={[styles.carouselPage, { width: pageWidth }]}
-          >
-            <FollowingList
-              followings={followings}
-              isError={followingsQuery.isError}
-              isFetchingNextPage={followingsQuery.isFetchingNextPage}
-              isPending={followingsQuery.isPending}
-              onMessage={openMessage}
-              onOpen={openMember}
-              onRetry={() => void followingsQuery.refetch()}
-              onUnfollow={confirmUnfollow}
-              updatingMemberId={
-                unfollowMutation.isPending ? (unfollowMutation.variables?.memberId ?? null) : null
-              }
-            />
-          </View>
-        </ScrollView>
+
+            <ScrollView
+              accessibilityLabel="마이페이지 콘텐츠"
+              horizontal
+              nestedScrollEnabled
+              onLayout={handleCarouselLayout}
+              onMomentumScrollEnd={handleSwipeEnd}
+              pagingEnabled
+              ref={carouselRef}
+              showsHorizontalScrollIndicator={false}
+              style={[
+                styles.carousel,
+                carouselPageHeights[selectedSection] !== undefined && {
+                  height: carouselPageHeights[selectedSection],
+                },
+              ]}
+            >
+              <View
+                onLayout={(event) => handleCarouselPageLayout('studies', event)}
+                style={[styles.carouselPage, { width: pageWidth }]}
+              >
+                <StudyList
+                  isError={studiesQuery.isError}
+                  isFetchingNextPage={studiesQuery.isFetchingNextPage}
+                  isPending={studiesQuery.isPending}
+                  onOpen={(studyId) =>
+                    navigateOnce({ pathname: '/(app)/study/[id]', params: { id: String(studyId) } })
+                  }
+                  onReview={setReviewStudy}
+                  onRetry={() => void studiesQuery.refetch()}
+                  studies={studies}
+                />
+              </View>
+              <View
+                onLayout={(event) => handleCarouselPageLayout('reports', event)}
+                style={[styles.carouselPage, { width: pageWidth }]}
+              >
+                <ReportList
+                  isError={reportsQuery.isError}
+                  isFetchingNextPage={reportsQuery.isFetchingNextPage}
+                  isPending={reportsQuery.isPending}
+                  onOpenReport={(selectedReportId) => {
+                    if (isTemporaryDevelopmentSession) {
+                      appAlert(
+                        '샘플 리포트예요',
+                        '실제 완료 리포트에서 상세 화면을 확인할 수 있어요.',
+                      );
+                      return;
+                    }
+                    navigateOnce({
+                      pathname: '/(app)/report/[reportId]',
+                      params: { reportId: String(selectedReportId) },
+                    });
+                  }}
+                  onRetry={() => void reportsQuery.refetch()}
+                  reports={reports}
+                />
+              </View>
+              <View
+                onLayout={(event) => handleCarouselPageLayout('following', event)}
+                style={[styles.carouselPage, { width: pageWidth }]}
+              >
+                <FollowingList
+                  followings={followings}
+                  isError={followingsQuery.isError}
+                  isFetchingNextPage={followingsQuery.isFetchingNextPage}
+                  isPending={followingsQuery.isPending}
+                  onMessage={openMessage}
+                  onOpen={openMember}
+                  onRetry={() => void followingsQuery.refetch()}
+                  onUnfollow={confirmUnfollow}
+                  updatingMemberId={
+                    unfollowMutation.isPending ? (unfollowMutation.variables?.memberId ?? null) : null
+                  }
+                />
+              </View>
+            </ScrollView>
+          </>
+        )}
       </ScrollView>
-      {reviewStudy ? (
+      {!isCoreTrack && reviewStudy ? (
         <ReviewSheet
           isPreview={isTemporaryDevelopmentSession}
           key={reviewStudy.studyId}

@@ -72,10 +72,7 @@ kakao:
   rest-api-key: ${KAKAO_REST_API_KEY:}
 
 dataload:
-  sigungu-codes: []
-  deal-year-months: []
   request-delay-ms: 120
-  dry-run: false
 
 sbpb:
   schedule-reminder:

@@ -9,13 +9,19 @@ from fastapi import FastAPI, Request, Response, status
 
 from app.api.chatbot import router as chatbot_router
 from app.api.checklist import router as checklist_router
+from app.api.photo_quality import router as photo_quality_router
 from app.api.rag_index import router as rag_index_router
 from app.config import (
+    PhotoJobSettings,
     ReportDatabaseSettings,
     ReportWorkerSettings,
     SttSettings,
     is_report_database_enabled,
     load_ai_env,
+)
+from app.messaging.photo_job_runtime import (
+    PhotoJobRuntime,
+    create_photo_job_runtime,
 )
 from app.messaging.report_runtime import ReportRuntime, create_report_runtime
 from app.messaging.stt_runtime import SttRuntime, create_stt_runtime
@@ -43,20 +49,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.stt_runtime = runtime
 
     report_runtime: ReportRuntime | None = None
+    photo_job_runtime: PhotoJobRuntime | None = None
     try:
         report_settings = ReportWorkerSettings.from_env()
         if report_settings.enabled:
             report_runtime = create_report_runtime(report_settings)
             await report_runtime.start()
             app.state.report_runtime = report_runtime
+        photo_job_settings = PhotoJobSettings.from_env()
+        if photo_job_settings.enabled:
+            photo_job_runtime = create_photo_job_runtime(photo_job_settings)
+            await photo_job_runtime.start()
+            app.state.photo_job_runtime = photo_job_runtime
         yield
     finally:
         try:
-            if report_runtime is not None:
-                await report_runtime.stop()
+            if photo_job_runtime is not None:
+                await photo_job_runtime.stop()
         finally:
-            if runtime is not None:
-                await runtime.stop()
+            try:
+                if report_runtime is not None:
+                    await report_runtime.stop()
+            finally:
+                if runtime is not None:
+                    await runtime.stop()
 
 
 app = FastAPI(
@@ -69,6 +85,7 @@ app = FastAPI(
 app.include_router(checklist_router)
 app.include_router(chatbot_router)
 app.include_router(rag_index_router)
+app.include_router(photo_quality_router)
 
 
 @app.get("/health")
@@ -95,7 +112,14 @@ def health(
         else None
     )
 
-    overall_ok = stt_healthy and report_healthy
+    photo_job_settings = PhotoJobSettings.from_env()
+    photo_job_runtime = getattr(request.app.state, "photo_job_runtime", None)
+    photo_job_healthy = (
+        not photo_job_settings.enabled
+        or (photo_job_runtime is not None and photo_job_runtime.is_healthy())
+    )
+
+    overall_ok = stt_healthy and report_healthy and photo_job_healthy
     if not overall_ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     payload: dict[str, object] = {
@@ -106,6 +130,8 @@ def health(
         "ragEnabled": is_rag_enabled(),
         "reportWorkerEnabled": report_settings.enabled,
         "reportWorkerHealthy": report_healthy,
+        "photoJobEnabled": photo_job_settings.enabled,
+        "photoJobHealthy": photo_job_healthy,
     }
     if report_health is not None:
         payload.update(

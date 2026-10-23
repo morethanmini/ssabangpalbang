@@ -19,6 +19,13 @@ spring:
         size: ${SCHEDULING_POOL_SIZE:4}
       thread-name-prefix: scheduler-
 
+  # 적재 Job은 명시적으로 실행한다. BATCH_* 메타 스키마는 Flyway(V39)만 관리한다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+
   kafka:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -59,6 +66,39 @@ logging:
   level:
     root: INFO
 
+# 공공데이터·카카오 적재 클라이언트 공용(ApartmentSyncJob, TransactionSyncJob). 키는 환경변수로만 주입한다.
+dataload:
+  connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
+  read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
+
+# 적재 Job(S15P31F104-158~). lawd-codes 기본값은 서울 25개 구(BatchIngestProperties.SEOUL_LAWD_CODES).
+batch:
+  ingest:
+    apartment:
+      chunk-size: ${BATCH_INGEST_APARTMENT_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_APARTMENT_RETRY_LIMIT:3}
+      # 재시도 전 대기(ms). 시도마다 2배(1s → 2s). 429·일시 장애가 곧바로 재발하지 않게 한다.
+      retry-backoff-ms: ${BATCH_INGEST_APARTMENT_RETRY_BACKOFF_MS:1000}
+    transaction:
+      # 서울은 구·월당 수백~2천 건이라 Partition 1개가 Chunk 1~2개다.
+      chunk-size: ${BATCH_INGEST_TRANSACTION_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·429·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_TRANSACTION_RETRY_LIMIT:3}
+      retry-backoff-ms: ${BATCH_INGEST_TRANSACTION_RETRY_BACKOFF_MS:1000}
+      # fromYm~toYm 최대 개월 수(포함). 20년.
+      max-months: ${BATCH_INGEST_TRANSACTION_MAX_MONTHS:240}
+  # 적재 파이프라인(S15P31F104-163). 아파트 → 실거래를 app 컨테이너 안에서 실행한다(인스턴스 1개 전제).
+  # 정기 실행은 기본 꺼짐. 운영은 재적재 runbook(docs/BATCH_INGEST.md 13절)을 마친 뒤 BATCH_SCHEDULE_ENABLED=true로 켠다.
+  schedule:
+    enabled: ${BATCH_SCHEDULE_ENABLED:false}
+    # Asia/Seoul 기준. 기본 매일 04:00.
+    cron: "${BATCH_SCHEDULE_CRON:0 0 4 * * *}"
+    # 실거래 수집 개월 수(이번 달 포함). 3이면 이번 달 - 2개월 ~ 이번 달.
+    recent-months: ${BATCH_SCHEDULE_RECENT_MONTHS:3}
+  # /internal/v1/batch/** Bearer Token. 비어 있으면 내부 배치 API는 모든 요청을 401로 거절한다.
+  internal-token: ${BATCH_INTERNAL_TOKEN:}
+
 jwt:
   secret: ${JWT_SECRET}
   access-token-expiration: 30m
@@ -86,6 +126,12 @@ ssabangpalbang:
   apartment:
     image:
       public-base-url: ${APARTMENT_IMAGE_PUBLIC_BASE_URL:}
+  # AI-002 GPU 비식별화 처리기 폴링 창구(/internal/v1/deidentification). 꺼져 있으면 모두 거절.
+  deidentification:
+    enabled: ${DEIDENTIFICATION_ENABLED:false}
+    token: ${DEIDENTIFICATION_INTERNAL_TOKEN:}
+    lease-duration: ${DEIDENTIFICATION_LEASE_DURATION:10m}
+    max-attempts: ${DEIDENTIFICATION_MAX_ATTEMPTS:3}
   report:
     internal:
       token: ${REPORT_INTERNAL_TOKEN:}
@@ -182,6 +228,25 @@ ssabangpalbang:
         cleanup-max-attempts: ${STT_CLEANUP_MAX_ATTEMPTS:10}
         cleanup-retry-initial-delay: ${STT_CLEANUP_RETRY_INITIAL_DELAY:30s}
         cleanup-retry-max-delay: ${STT_CLEANUP_RETRY_MAX_DELAY:1h}
+    # BE-015 사진 작업 큐(AI-003 품질 점검). 꺼져 있으면 작업을 만들지 않는다.
+    photo-job:
+      enabled: ${PHOTO_JOB_ENABLED:false}
+      request-topic: ${PHOTO_JOB_REQUEST_TOPIC:field-visit.photo-job.request.v1}
+      result-topic: ${PHOTO_JOB_RESULT_TOPIC:field-visit.photo-job.result.v1}
+      result-dlt-topic: ${PHOTO_JOB_RESULT_DLT_TOPIC:field-visit.photo-job.result.dlt.v1}
+      consumer-group: ${PHOTO_JOB_BACKEND_CONSUMER_GROUP:ssabangpalbang-backend-photo-job-v1}
+      publish-timeout: ${PHOTO_JOB_PUBLISH_TIMEOUT:10s}
+      result-retry-backoff: ${PHOTO_JOB_RESULT_RETRY_BACKOFF:2s}
+      result-max-retries: ${PHOTO_JOB_RESULT_MAX_RETRIES:5}
+      outbox-poll-interval: ${PHOTO_JOB_OUTBOX_POLL_INTERVAL:1s}
+      batch-size: ${PHOTO_JOB_BATCH_SIZE:50}
+      dispatch-max-attempts: ${PHOTO_JOB_DISPATCH_MAX_ATTEMPTS:10}
+      dispatch-retry-initial-delay: ${PHOTO_JOB_DISPATCH_RETRY_INITIAL_DELAY:1s}
+      dispatch-retry-max-delay: ${PHOTO_JOB_DISPATCH_RETRY_MAX_DELAY:1m}
+      watchdog-interval: ${PHOTO_JOB_WATCHDOG_INTERVAL:30s}
+      pending-timeout: ${PHOTO_JOB_PENDING_TIMEOUT:5m}
+      processing-timeout: ${PHOTO_JOB_PROCESSING_TIMEOUT:5m}
+      max-user-retries: ${PHOTO_JOB_MAX_USER_RETRIES:3}
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com

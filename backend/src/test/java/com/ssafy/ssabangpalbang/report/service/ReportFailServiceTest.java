@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.domain.Report;
@@ -47,6 +48,8 @@ class ReportFailServiceTest {
             new ReportProcessingTokenIssuer();
     private final ReportFailurePayloadHasher payloadHasher =
             new ReportFailurePayloadHasher();
+    private final AiExecutionRecorder executionRecorder =
+            org.mockito.Mockito.mock(AiExecutionRecorder.class);
     private ReportFailService service;
     private ReportProcessingToken token;
 
@@ -57,7 +60,8 @@ class ReportFailServiceTest {
                 evidenceWriteRepository,
                 tokenIssuer,
                 payloadHasher,
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                executionRecorder
         );
         token = tokenIssuer.issue();
     }
@@ -335,6 +339,35 @@ class ReportFailServiceTest {
         Report report = Report.create(7L, 3L, 100L);
         ReflectionTestUtils.setField(report, "id", REPORT_ID);
         return report;
+    }
+
+    @Test
+    void 실패는_단계_코드_재시도_여부와_함께_한_번만_기록한다() {
+        Report report = activeReport();
+        ReportFailRequest request = request(true);
+        stubReport(report);
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+
+        service.fail(REPORT_ID, request);
+        service.fail(REPORT_ID, request);
+
+        verify(executionRecorder, times(1)).reportFailed(
+                REPORT_ID, 1, "NORMALIZATION", "NORMALIZATION_FAILED", true);
+    }
+
+    @Test
+    void 만료된_처리권의_실패는_기록하지_않는다() {
+        stubReport(activeReport());
+
+        assertStale(request(
+                token.rawValue(),
+                2,
+                ReportWorkerProgressStage.NORMALIZATION,
+                ReportWorkerErrorCode.NORMALIZATION_FAILED,
+                true
+        ));
+
+        verifyNoInteractions(executionRecorder);
     }
 
     private void stubReport(Report report) {

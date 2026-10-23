@@ -31,6 +31,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.service.MemberWithdrawalRecoveryService;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Size;
@@ -65,6 +66,7 @@ public class AuthService {
     private final SocialOAuthClientRegistry socialOAuthClientRegistry;
     private final SocialSignupTokenStore socialSignupTokenStore;
     private final Validator validator;
+    private final MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
 
     @Transactional
     public void logout(Long memberId, LogoutRequest request) {
@@ -117,7 +119,7 @@ public class AuthService {
         return TokenReissueResponse.from(tokens);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public LoginResponse login(LoginRequest request) {
         Member member = memberRepository.findByEmail(
                         request.normalizedEmail()
@@ -127,7 +129,11 @@ public class AuthService {
                 ));
 
         validatePasswordLogin(member, request.password());
-        validateActiveMember(member);
+        validateActiveOrRestore(
+                member.getId(),
+                member.getStatus(),
+                request.restoreWithdrawalOrDefault()
+        );
 
         boolean onboardingCompleted =
                 memberRepository.existsPreferenceByMemberId(member.getId());
@@ -160,7 +166,10 @@ public class AuthService {
                         provider,
                         socialUser.socialUserId()
                 )
-                .map(this::loginExistingSocialMember)
+                .map(member -> loginExistingSocialMember(
+                        member,
+                        request.restoreWithdrawalOrDefault()
+                ))
                 .orElseGet(() -> requireSocialSignup(
                         provider,
                         socialUser
@@ -296,9 +305,14 @@ public class AuthService {
     }
 
     private SocialLoginResult loginExistingSocialMember(
-            SocialMemberSnapshot member
+            SocialMemberSnapshot member,
+            boolean restoreWithdrawal
     ) {
-        validateActiveMember(member.status());
+        validateActiveOrRestore(
+                member.memberId(),
+                member.status(),
+                restoreWithdrawal
+        );
 
         boolean onboardingCompleted =
                 memberRepository.existsPreferenceByMemberId(member.memberId());
@@ -400,6 +414,11 @@ public class AuthService {
 
     private void validateUniqueMember(String email, String nickname) {
         if (memberRepository.existsByEmail(email)) {
+            if (memberWithdrawalRecoveryService.isPendingEmail(email)) {
+                throw new BusinessException(
+                        ErrorCode.AUTH_EMAIL_WITHDRAWAL_PENDING
+                );
+            }
             throw new BusinessException(ErrorCode.AUTH_EMAIL_DUPLICATED);
         }
         if (memberRepository.existsByNickname(nickname)) {
@@ -453,12 +472,22 @@ public class AuthService {
         }
     }
 
-    private void validateActiveMember(Member member) {
-        validateActiveMember(member.getStatus());
+    private void validateActiveOrRestore(
+            Long memberId,
+            MemberStatus status,
+            boolean restoreWithdrawal
+    ) {
+        if (status == MemberStatus.ACTIVE) {
+            return;
+        }
+        memberWithdrawalRecoveryService.restoreOrReject(
+                memberId,
+                restoreWithdrawal
+        );
     }
 
-    private void validateActiveMember(MemberStatus status) {
-        if (status != MemberStatus.ACTIVE) {
+    private void validateActiveMember(Member member) {
+        if (member.getStatus() != MemberStatus.ACTIVE) {
             throw new BusinessException(ErrorCode.AUTH_MEMBER_WITHDRAWN);
         }
     }

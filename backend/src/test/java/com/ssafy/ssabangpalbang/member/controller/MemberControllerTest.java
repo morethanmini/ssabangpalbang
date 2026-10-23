@@ -107,7 +107,8 @@ class MemberControllerTest {
                 any(MemberWithdrawalRequest.class)
         )).thenReturn(new MemberWithdrawalResponse(
                 1L,
-                OffsetDateTime.parse("2026-07-30T15:45:00+09:00")
+                OffsetDateTime.parse("2026-07-30T15:45:00+09:00"),
+                OffsetDateTime.parse("2026-08-13T15:45:00+09:00")
         ));
 
         mockMvc.perform(delete("/api/v1/members/me")
@@ -128,6 +129,8 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.data.memberId").value(1L))
                 .andExpect(jsonPath("$.data.withdrawnAt")
                         .value("2026-07-30T15:45:00+09:00"))
+                .andExpect(jsonPath("$.data.purgeScheduledAt")
+                        .value("2026-08-13T15:45:00+09:00"))
                 .andExpect(jsonPath("$.timestamp").exists());
     }
 

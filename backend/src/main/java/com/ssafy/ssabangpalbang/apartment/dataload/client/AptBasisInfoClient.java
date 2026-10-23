@@ -2,12 +2,12 @@ package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptBasisInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptDetailInfo;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -17,12 +17,16 @@ import java.net.URI;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * K-apt 기본·상세정보 API. 정상 응답에 item이 없거나 NODATA면 {@link Optional#empty()},
+ * 호출 실패·오류 응답은 {@link ExternalApiException}({@code EXTERNAL_API_FAILED})으로 던진다.
+ */
 @Component
-@Profile("dataload")
 public class AptBasisInfoClient {
 
-    private static final Logger log = LoggerFactory.getLogger(AptBasisInfoClient.class);
+    private static final String API_NAME = "단지정보 API";
     private static final String BASE_URL = "https://apis.data.go.kr/1613000/AptBasisInfoServiceV4/";
+    private static final String NO_DATA_RESULT_CODE = "03";
 
     private final RestTemplate restTemplate;
     private final String serviceKey;
@@ -30,14 +34,19 @@ public class AptBasisInfoClient {
     private final AtomicInteger basicCallCount = new AtomicInteger();
     private final AtomicInteger detailCallCount = new AtomicInteger();
 
+    @Autowired
     public AptBasisInfoClient(
-            RestTemplate restTemplate,
+            @Qualifier("publicDataRestTemplate") RestTemplate restTemplate,
             @Value("${public-data.service-key:}") String serviceKey,
             DataLoadProperties properties
     ) {
+        this(restTemplate, serviceKey, properties.getRequestDelayMs());
+    }
+
+    public AptBasisInfoClient(RestTemplate restTemplate, String serviceKey, long delayMs) {
         this.restTemplate = restTemplate;
         this.serviceKey = serviceKey;
-        this.delayMs = properties.getRequestDelayMs();
+        this.delayMs = delayMs;
     }
 
     public Optional<AptBasisInfo> getBasic(String complexCode) {
@@ -71,24 +80,29 @@ public class AptBasisInfoClient {
                         .queryParam("kaptCode", complexCode),
                 serviceKey
         );
+        JsonNode root;
         try {
             counter.incrementAndGet();
-            JsonNode root = restTemplate.getForObject(uri, JsonNode.class);
-            if (root == null) {
-                return Optional.empty();
-            }
-            String resultCode = root.path("response").path("header").path("resultCode").asText();
-            if (!resultCode.isBlank() && !"00".equals(resultCode) && !"000".equals(resultCode)) {
-                return Optional.empty();
-            }
-            JsonNode item = root.path("response").path("body").path("item");
-            return item.isObject() ? Optional.of(item) : Optional.empty();
+            root = restTemplate.getForObject(uri, JsonNode.class);
         } catch (RestClientException exception) {
-            log.warn("[dataload] 단지정보 조회 실패({}): {}", complexCode, exception.getMessage());
-            return Optional.empty();
+            // 원본 메시지에는 serviceKey가 포함된 URL이 들어갈 수 있다.
+            throw ExternalApiException.from(ErrorCode.EXTERNAL_API_FAILED, API_NAME, exception);
         } finally {
             delay();
         }
+        if (root == null) {
+            // 빈 본문은 "단지 없음"이 아니라 장애다(결손으로 바꾸면 구 전체가 BASIC_INFO_NOT_FOUND로 쌓인다).
+            throw ExternalApiException.invalidResponse(ErrorCode.EXTERNAL_API_FAILED, API_NAME, "빈 응답");
+        }
+        String resultCode = AptListClient.resultCode(root);
+        if (NO_DATA_RESULT_CODE.equals(resultCode)) {
+            return Optional.empty();
+        }
+        if (AptListClient.isError(resultCode)) {
+            throw ExternalApiException.resultCode(ErrorCode.EXTERNAL_API_FAILED, API_NAME, resultCode);
+        }
+        JsonNode item = root.path("response").path("body").path("item");
+        return item.isObject() ? Optional.of(item) : Optional.empty();
     }
 
     private String text(JsonNode node, String field) {

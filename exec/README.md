@@ -544,7 +544,9 @@ bash infra/scripts/prod-smoke-test.sh
 | 이메일 재설정 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | 미설정 시 메일 기능만 실패 |
 | 카카오 로그인·지도 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | Client Secret 기능을 켠 경우에만 Secret 필요 |
 | 네이버 로그인 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 둘을 함께 설정 |
-| 아파트 공공데이터 | `PUBLIC_DATA_SERVICE_KEY` | 로컬 `dataload`·`dataload-tx` profile 전용. 현재 운영 Compose에는 주입되지 않음 |
+| 아파트 공공데이터 | `PUBLIC_DATA_SERVICE_KEY` | **운영 필수.** 아파트·실거래 적재 배치(`app` 컨테이너 안에서 실행)가 쓴다. 운영 Compose `app`에 주입된다. 비어 있으면 적재 파이프라인의 아파트 Partition이 모두 실패하고 실거래 Job은 실행되지 않는다(내부 API `/status`에서 `apartmentStatus=FAILED`, `transactionStatus=null`). 키를 채워 재배포한 뒤 재시작(`restart`) 없이 새 파이프라인만 실행한다(`docs/BATCH_INGEST.md` 13.3·13.6. 아파트 Job을 재시작한 뒤 새 파이프라인을 또 돌리면 아파트 Job이 두 번 돌아 공공데이터 일 한도를 넘을 수 있다) |
+| 적재 배치 내부 API | `BATCH_INTERNAL_TOKEN` | **운영 필수.** `/internal/v1/batch/**`(수동 실행·재시작·상태 조회) Bearer Token. 충분히 긴 임의 값. 비어 있으면 앱은 기동하지만 내부 배치 API가 모두 401이다 |
+| 적재 배치 정기 실행 | `BATCH_SCHEDULE_ENABLED`, `BATCH_SCHEDULE_CRON`, `BATCH_SCHEDULE_RECENT_MONTHS` | 기본 꺼짐(`false`), cron 기본 매일 04:00(Asia/Seoul, 빈 값이면 기본값), 최근 개월 수 기본 3. 재적재 runbook(`docs/BATCH_INGEST.md` 13.7)을 마친 뒤 `BATCH_SCHEDULE_ENABLED=true`로 켠다 |
 | 기상청 특보 | `KMA_WEATHER_ALERT_SERVICE_KEY` | Backend 설정은 지원하지만 현재 운영 Compose에는 주입되지 않아 운영에서는 특보가 unavailable로 처리됨 |
 | FCM(로컬 Backend 직접 실행) | `FCM_ENABLED`, `FCM_SERVICE_ACCOUNT_PATH` | 서비스 계정 JSON의 로컬 파일 경로 |
 | FCM(운영) | `FCM_ENABLED`, `FCM_SERVICE_ACCOUNT_JSON` | Jenkins Secret Text로 JSON을 주입하며 컨테이너 내부 PATH는 `/run/secrets/firebase-service-account.json`으로 고정 |

@@ -7,10 +7,14 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawal;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalChannel;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalStatus;
 import com.ssafy.ssabangpalbang.member.dto.request.MemberWithdrawalRequest;
 import com.ssafy.ssabangpalbang.member.dto.response.MemberWithdrawalResponse;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplication;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplicationStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
@@ -22,8 +26,10 @@ import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -31,6 +37,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,6 +52,7 @@ class MemberWithdrawalServiceTest {
     private static final Instant NOW = Instant.parse("2026-07-30T06:45:00Z");
 
     private MemberRepository memberRepository;
+    private MemberWithdrawalRepository memberWithdrawalRepository;
     private StudyRepository studyRepository;
     private StudyApplicationRepository studyApplicationRepository;
     private StudyMemberRepository studyMemberRepository;
@@ -57,6 +65,7 @@ class MemberWithdrawalServiceTest {
     @BeforeEach
     void setUp() {
         memberRepository = mock(MemberRepository.class);
+        memberWithdrawalRepository = mock(MemberWithdrawalRepository.class);
         studyRepository = mock(StudyRepository.class);
         studyApplicationRepository = mock(StudyApplicationRepository.class);
         studyMemberRepository = mock(StudyMemberRepository.class);
@@ -67,6 +76,7 @@ class MemberWithdrawalServiceTest {
 
         service = new MemberWithdrawalService(
                 memberRepository,
+                memberWithdrawalRepository,
                 studyRepository,
                 studyApplicationRepository,
                 studyMemberRepository,
@@ -103,7 +113,7 @@ class MemberWithdrawalServiceTest {
 
         MemberWithdrawalResponse response = service.withdraw(
                 MEMBER_ID,
-                request("회원탈퇴")
+                new MemberWithdrawalRequest(REFRESH_TOKEN, "회원탈퇴", true)
         );
 
         assertThat(member.getStatus()).isEqualTo(MemberStatus.WITHDRAWN);
@@ -118,6 +128,20 @@ class MemberWithdrawalServiceTest {
         assertThat(response.withdrawnAt().toInstant()).isEqualTo(NOW);
         assertThat(response.withdrawnAt().getOffset())
                 .isEqualTo(ZoneOffset.ofHours(9));
+        assertThat(response.purgeScheduledAt().toInstant())
+                .isEqualTo(NOW.plus(Duration.ofDays(14)));
+
+        ArgumentCaptor<MemberWithdrawal> withdrawalCaptor =
+                ArgumentCaptor.forClass(MemberWithdrawal.class);
+        verify(memberWithdrawalRepository).save(withdrawalCaptor.capture());
+        MemberWithdrawal withdrawal = withdrawalCaptor.getValue();
+        assertThat(withdrawal.getMemberId()).isEqualTo(MEMBER_ID);
+        assertThat(withdrawal.getChannel())
+                .isEqualTo(MemberWithdrawalChannel.APP);
+        assertThat(withdrawal.isDeleteContents()).isTrue();
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(MemberWithdrawalStatus.PENDING);
+        assertThat(withdrawal.getRequestedAt()).isEqualTo(NOW);
 
         var order = inOrder(
                 fcmTokenRepository,
@@ -193,6 +217,35 @@ class MemberWithdrawalServiceTest {
 
         assertThat(exception.getErrorCode())
                 .isEqualTo(ErrorCode.MEMBER_ALREADY_WITHDRAWN);
+        verifyNoInteractions(
+                fcmTokenRepository,
+                refreshTokenStore,
+                memberWithdrawalRepository
+        );
+    }
+
+    @Test
+    void 잠근_회원이_옛_상태로_보여도_처리_대기_원장이_있으면_409이다() {
+        Member staleActiveMember = activeMember();
+        when(memberRepository.findByIdForUpdate(MEMBER_ID))
+                .thenReturn(Optional.of(staleActiveMember));
+        when(memberWithdrawalRepository.existsByMemberIdAndStatus(
+                MEMBER_ID,
+                MemberWithdrawalStatus.PENDING
+        )).thenReturn(true);
+
+        BusinessException exception = catchThrowableOfType(
+                () -> service.requestWithdrawal(
+                        MEMBER_ID,
+                        MemberWithdrawalChannel.WEB,
+                        false
+                ),
+                BusinessException.class
+        );
+
+        assertThat(exception.getErrorCode())
+                .isEqualTo(ErrorCode.MEMBER_ALREADY_WITHDRAWN);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
         verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
     }
 
@@ -223,6 +276,7 @@ class MemberWithdrawalServiceTest {
                 .containsEntry("sessionId", 5L);
         verify(studyRepository, never()).findBlockingLeaderStudyIds(MEMBER_ID);
         verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
     }
 
     @Test
@@ -248,6 +302,7 @@ class MemberWithdrawalServiceTest {
         assertThat(exception.getData())
                 .containsEntry("studyIds", List.of(10L, 14L));
         verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
+        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
     }
 
     private void stubValidRequest(Member member) {
@@ -259,6 +314,8 @@ class MemberWithdrawalServiceTest {
                 .thenReturn(Optional.empty());
         when(studyRepository.findBlockingLeaderStudyIds(MEMBER_ID))
                 .thenReturn(List.of());
+        when(memberWithdrawalRepository.save(any(MemberWithdrawal.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     private Member activeMember() {
@@ -266,6 +323,10 @@ class MemberWithdrawalServiceTest {
     }
 
     private MemberWithdrawalRequest request(String confirmationText) {
-        return new MemberWithdrawalRequest(REFRESH_TOKEN, confirmationText);
+        return new MemberWithdrawalRequest(
+                REFRESH_TOKEN,
+                confirmationText,
+                null
+        );
     }
 }

@@ -1,0 +1,29 @@
+package com.ssafy.ssabangpalbang.media.deidentification;
+
+import com.ssafy.ssabangpalbang.global.response.ResponseCode;
+
+public enum DeidentificationResponseCode implements ResponseCode {
+
+    DEID_TASK_CLAIMED("DEID_TASK_CLAIMED", "비식별화 작업을 맡았습니다."),
+    DEID_UPLOAD_ISSUED("DEID_UPLOAD_ISSUED", "가린 사본 업로드 주소를 발급했습니다."),
+    DEID_TASK_COMPLETED("DEID_TASK_COMPLETED", "비식별화 결과를 저장했습니다."),
+    DEID_TASK_FAILED("DEID_TASK_FAILED", "비식별화 실패를 기록했습니다.");
+
+    private final String code;
+    private final String message;
+
+    DeidentificationResponseCode(String code, String message) {
+        this.code = code;
+        this.message = message;
+    }
+
+    @Override
+    public String getCode() {
+        return code;
+    }
+
+    @Override
+    public String getMessage() {
+        return message;
+    }
+}

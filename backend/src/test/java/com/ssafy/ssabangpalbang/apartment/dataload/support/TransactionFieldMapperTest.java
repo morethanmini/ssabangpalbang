@@ -55,7 +55,8 @@ class TransactionFieldMapperTest {
     private AptTradeItem item(String area) {
         return new AptTradeItem(
                 "삼성동롯데아파트", "11680-168", "2026", "6", "4", "235,000",
-                area, "2", "", "학동로", "00432", "00000", "11680", "10500"
+                area, "2", "", "학동로", "00432", "00000", "11680", "10500",
+                null, null, null
         );
     }
 }

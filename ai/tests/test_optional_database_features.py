@@ -70,6 +70,7 @@ def test_health_stays_up_without_optional_database_credentials(
     monkeypatch.setenv("RAG_ENABLED", "false")
     monkeypatch.setenv("STT_ENABLED", "false")
     monkeypatch.setenv("REPORT_WORKER_ENABLED", "false")
+    monkeypatch.setenv("PHOTO_JOB_ENABLED", "false")
     monkeypatch.delenv("AI_REPORT_DB_USER", raising=False)
     monkeypatch.delenv("AI_REPORT_DB_PASSWORD", raising=False)
     monkeypatch.delenv("RAG_DB_USER", raising=False)
@@ -87,6 +88,8 @@ def test_health_stays_up_without_optional_database_credentials(
         "ragEnabled": False,
         "reportWorkerEnabled": False,
         "reportWorkerHealthy": True,
+        "photoJobEnabled": False,
+        "photoJobHealthy": True,
     }
 
 

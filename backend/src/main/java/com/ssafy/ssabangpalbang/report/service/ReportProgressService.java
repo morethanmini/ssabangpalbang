@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.config.ReportInternalProperties;
@@ -23,6 +24,7 @@ public class ReportProgressService {
     private final ReportProcessingTokenIssuer tokenIssuer;
     private final ReportInternalProperties properties;
     private final Clock clock;
+    private final AiExecutionRecorder executionRecorder;
 
     @Transactional
     public void updateProgress(
@@ -52,5 +54,7 @@ public class ReportProgressService {
         }
 
         report.updateProgress(targetStage, now.plus(properties.leaseDuration()));
+        executionRecorder.reportProgress(reportId, request.processingAttempt(),
+                targetStage.name());
     }
 }

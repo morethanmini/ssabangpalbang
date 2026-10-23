@@ -1,14 +1,15 @@
 # 데이터베이스 ERD
 
 DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Flyway
-마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 관리자 업체 및 STT 비동기 처리 영역을
-정리한다.
+마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 관리자 업체 및 STT 비동기 처리 영역,
+아파트·실거래 배치 적재 영역, AI 실행 이력 영역을 정리한다.
 
 ## 관리자 업체 관리 (BE-039)
 
-- V38: 업체 및 과거 셀프서비스 신청/감사 이력.
-- V39: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V40: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
+- V48: 업체 및 과거 셀프서비스 신청/감사 이력.
+- V49: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
+- V50: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
+- 미공유 BE-039 브랜치의 기존 V38/39/40을 develop V47 이후로 이동했다. 공유된 배치·회원·사진·AI 마이그레이션은 유지한다.
 - 관리자 웹 세션 테이블은 BE-071 범위이며 여기서 임의 정의하지 않는다.
 
 ```mermaid
@@ -68,7 +69,7 @@ erDiagram
 ```
 
 - BUSINESS_ACCOUNT 유일성: (created_by_member_id, client_request_id). 사업자번호 유일성/실존 검증은 별개.
-- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V40 초기값은 기존 row 포함 DRAFT.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V50 초기값은 기존 row 포함 DRAFT.
 - deleted_at과 deleted_by_member_id는 둘 다 null 또는 둘 다 값이 있어야 한다.
 - 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
 - BUSINESS_AUDIT_LOG action: 기존 CREATE_DRAFT/CREATE_BUSINESS/UPDATE_BUSINESS +
@@ -245,3 +246,242 @@ STT 신뢰성 마이그레이션은 최초 브랜치 작업에서 `V12`로 추�
   보정 절차를 합의해야 한다.
 - `flyway repair`만 실행하면 이미 생성된 테이블과 현재 `V14`의 충돌을 해결하지
   못하므로 단독 대응으로 사용하지 않는다.
+
+## 아파트·실거래 배치 적재
+
+- `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙
+- `V39__add_spring_batch_metadata.sql`: Spring Batch 5.2.6 메타데이터(`batch_*` 6개 테이블, 시퀀스 3개)
+- `V40__add_apartment_match_rule_soft_delete.sql`: 수동 매칭 규칙 소프트 삭제(`deleted_at`, 살아 있는 규칙끼리만 부분 UNIQUE, 아래 "V40 수동 매칭 규칙 소프트 삭제")
+
+키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
+
+```mermaid
+erDiagram
+    APARTMENT ||--o{ APARTMENT_TRANSACTION : "apartment_id"
+    APARTMENT ||--o{ APARTMENT_MATCH_RULE : "apartment_id"
+
+    APARTMENT_TRANSACTION {
+        BIGINT id PK
+        BIGINT apartment_id FK
+        DATE deal_date
+        NUMERIC_8_2 exclusive_area
+        BIGINT price
+        INT floor
+        BOOLEAN is_canceled
+        VARCHAR_200 dedup_key UK
+        TIMESTAMPTZ collected_at
+        VARCHAR_20 apt_seq "V38"
+        VARCHAR_30 apt_dong "V38"
+        DATE canceled_date "V38"
+        VARCHAR_20 match_method "V38, NULL 허용"
+        VARCHAR_20 matcher_version "V38"
+        TIMESTAMPTZ updated_at "V38"
+    }
+
+    APARTMENT_INGEST_TASK {
+        BIGINT id PK
+        VARCHAR_12 run_key UK
+        VARCHAR_5 lawd_code UK
+        BIGINT job_execution_id "FK 없음"
+        VARCHAR_10 status
+        INT fetched_count
+        INT inserted_count
+        INT updated_count
+        INT gap_count
+        INT retry_count
+        TIMESTAMPTZ started_at
+        TIMESTAMPTZ finished_at
+        VARCHAR_50 last_error_code
+        VARCHAR_1000 last_error_message
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    TRANSACTION_INGEST_TASK {
+        BIGINT id PK
+        VARCHAR_12 run_key UK
+        VARCHAR_5 lawd_code UK
+        VARCHAR_6 deal_ym UK
+        BIGINT job_execution_id "FK 없음"
+        VARCHAR_10 status
+        INT fetched_count
+        INT matched_count
+        INT inserted_count
+        INT updated_count
+        INT gap_count
+        INT page_count
+        INT retry_count
+        TIMESTAMPTZ started_at
+        TIMESTAMPTZ finished_at
+        VARCHAR_50 last_error_code
+        VARCHAR_1000 last_error_message
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    INGEST_GAP {
+        BIGINT id PK
+        VARCHAR_20 data_type
+        VARCHAR_30 task_type
+        BIGINT task_id "다형 참조, FK 없음"
+        VARCHAR_200 gap_key
+        JSONB payload
+        VARCHAR_50 reason_code
+        VARCHAR_1000 reason_detail
+        VARCHAR_20 matcher_version
+        VARCHAR_10 status
+        INT retry_count
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ last_seen_at
+        TIMESTAMPTZ last_retried_at
+        TIMESTAMPTZ resolved_at
+        VARCHAR_30 resolved_by
+    }
+
+    APARTMENT_MATCH_RULE {
+        BIGINT id PK
+        VARCHAR_20 apt_seq "살아 있는 규칙끼리 (apt_seq, apt_dong) 부분 UNIQUE"
+        VARCHAR_30 apt_dong
+        BIGINT apartment_id FK
+        BIGINT created_by "member.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+        TIMESTAMPTZ deleted_at "V40 소프트 삭제, NULL이면 살아 있는 규칙"
+    }
+
+    APARTMENT {
+        BIGINT id PK
+    }
+```
+
+`transaction_ingest_task.job_execution_id`·`apartment_ingest_task.job_execution_id`는
+`batch_job_execution.job_execution_id`를 논리적으로 가리키지만 FK를 두지 않는다. Batch 메타는
+보존 기간 후 정리할 수 있고 업무 원장은 계속 남아야 하기 때문이다.
+
+`apartment_match_rule.created_by`는 규칙을 만든 관리자 `member.id`를 담지만 FK를 두지 않는다.
+데모 리셋(`TRUNCATE member CASCADE`)에 규칙이 함께 지워지지 않도록 하기 위해서이며,
+`ingest_gap.resolved_by`(`ADMIN:{member_id}` 문자열)와 같은 방식이다. 데모 리셋은 `member`를
+`RESTART IDENTITY`로 비우므로, 리셋 후 보존된 `created_by`와 `resolved_by`의 `ADMIN:n`은 재시딩된
+다른 회원을 가리킬 수 있다(데모 환경 한정, 이 값을 신뢰하지 않는다). 데모 리셋
+(`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
+`apartment_match_rule`을 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+
+### V38 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_transaction` | CHECK | `ck_apartment_transaction_match_method` | `match_method IS NULL OR IN (MANUAL_RULE, ROAD_ADDRESS, NAME, NAME_PARTIAL)` |
+| `apartment_transaction` | INDEX | `idx_apartment_transaction_apt_seq` | `(apt_seq)` |
+| `apartment_ingest_task` | UNIQUE | `uk_apartment_ingest_task_run_lawd` | `(run_key, lawd_code)` |
+| `apartment_ingest_task` | CHECK | `ck_apartment_ingest_task_run_key` | `run_key ~ '^[0-9]{8}_[0-9]{3}$'` |
+| `apartment_ingest_task` | CHECK | `ck_apartment_ingest_task_lawd_code` | `lawd_code ~ '^[0-9]{5}$'` |
+| `apartment_ingest_task` | CHECK | `ck_apartment_ingest_task_status` | `status IN (PENDING, RUNNING, DONE, FAILED)` |
+| `apartment_ingest_task` | CHECK | `ck_apartment_ingest_task_counts` | 모든 카운터 `>= 0` |
+| `transaction_ingest_task` | UNIQUE | `uk_transaction_ingest_task_run_lawd_ym` | `(run_key, lawd_code, deal_ym)` |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_run_key` | `run_key ~ '^[0-9]{8}_[0-9]{3}$'` |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_lawd_code` | `lawd_code ~ '^[0-9]{5}$'` |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_deal_ym` | `deal_ym ~ '^[0-9]{4}(0[1-9]\|1[0-2])$'` |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_status` | `status IN (PENDING, RUNNING, DONE, FAILED)` |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_counts` | 모든 카운터 `>= 0` |
+| `transaction_ingest_task` | INDEX | `idx_transaction_ingest_task_last_success` | `(lawd_code, deal_ym, status, finished_at DESC)` |
+| `ingest_gap` | CHECK | `ck_ingest_gap_data_type` | `data_type IN (APARTMENT, TRANSACTION)` |
+| `ingest_gap` | CHECK | `ck_ingest_gap_task_type` | `task_type IS NULL OR IN (APARTMENT_INGEST, TRANSACTION_INGEST, GAP_REPROCESS)` |
+| `ingest_gap` | CHECK | `ck_ingest_gap_status` | `status IN (PENDING, RESOLVED, IGNORED)` |
+| `ingest_gap` | CHECK | `ck_ingest_gap_resolved_by` | `resolved_by ~ '^(BATCH\|ADMIN:[0-9]+)$'` |
+| `ingest_gap` | CHECK | `ck_ingest_gap_resolution` | `PENDING`이면 `resolved_at`·`resolved_by` NULL, 아니면 둘 다 NOT NULL |
+| `ingest_gap` | UNIQUE INDEX | `uq_ingest_gap_pending` | `(data_type, gap_key) WHERE status = 'PENDING'` |
+| `ingest_gap` | INDEX | `idx_ingest_gap_status_type_reason` | `(status, data_type, reason_code)` |
+| `apartment_match_rule` | UNIQUE | `uk_apartment_match_rule_apt_seq_dong` | `(apt_seq, apt_dong)`. **V40에서 제거**(아래 부분 UNIQUE 인덱스로 대체) |
+| `apartment_match_rule` | FK | `fk_apartment_match_rule_apartment` | `apartment_id -> apartment.id` |
+
+### V40 수동 매칭 규칙 소프트 삭제
+
+`V40__add_apartment_match_rule_soft_delete.sql`(2026-10-21 사용자 결정 D2). 관리자가 지운 규칙은 행을 남기고
+`deleted_at`만 채운다. 매처는 살아 있는 규칙(`deleted_at IS NULL`)만 수동 매칭에 쓰고, 지운 규칙은 "그 aptSeq(+동)
+거래를 그 아파트에 자동 매칭하지 않는다"는 표시로 쓴다([BATCH_INGEST.md](BATCH_INGEST.md) 9.2·9.7).
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_match_rule` | 컬럼 | `deleted_at` | `TIMESTAMPTZ` NULL 허용. 규칙 삭제 시각 |
+| `apartment_match_rule` | UNIQUE INDEX | `uq_apartment_match_rule_active_apt_seq_dong` | `(apt_seq, apt_dong) WHERE deleted_at IS NULL`. 같은 키의 삭제된 규칙은 여러 개 쌓일 수 있다 |
+| `apartment_match_rule` | UNIQUE 제거 | `uk_apartment_match_rule_apt_seq_dong` | V38 제약을 내렸다 |
+
+기존 행은 모두 살아 있는 규칙으로 남는다(V38 UNIQUE를 지켜 온 데이터라 새 인덱스와 충돌하지 않는다).
+
+### V38 적용 시 기존 데이터
+
+- `apartment`는 변경하지 않는다. `apartment.id`를 참조하는 데이터도 그대로다.
+- 기존 `apartment_transaction` 행은 유지되고 새 컬럼은 NULL, `updated_at`은 V38 적용 시각이다.
+- 기존 행은 `aptDong`이 없어 새 `dedup_key`를 계산할 수 없으므로, 배포 후
+  [BATCH_INGEST.md](BATCH_INGEST.md) 7절의 정리·전체 재적재 절차를 따른다. 정리 전에는 `TransactionSyncJob`을
+  실행하지 않는다.
+- 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다. 163 이전 버전을 V38 이후 DB에 띄워 그 프로필로 실행하면 안 된다
+  (재적재 완료 후에도 금지). 옛 키(`sggCd|umdCd|aptSeq|날짜|면적|층|가격`)를 만들어 새 `dedup_key`와 겹치지 않으므로
+  같은 거래가 중복 INSERT된다.
+
+## AI 실행 이력 (ADMIN-002 A0)
+
+`V47__create_ai_execution_history.sql`(S15P31F104-208). 체크리스트 생성과 리포트 생성의 실행 사실을
+Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·중복·결과)로 남긴다. 관리자 API·화면은 이후 단계
+(BE-071·FE-035 이후)에서 이 테이블을 읽는다.
+
+- 코드·숫자만 저장한다. 프롬프트·생성 본문·처리 토큰과 그 해시·예외 메시지·이메일/닉네임은 저장하지 않는다.
+- 도메인 테이블(report, checklist, member 등)에 FK를 두지 않는다. 이력이 업무 데이터의 삭제·파기를 막지 않게 하기 위해서다.
+  `member_id`는 회원 ID 숫자만 담는다. 탈퇴 파기 후에는 익명화된 회원 행을 가리킨다.
+- 보존기간은 정해지지 않았다(Jira 미정 정책).
+- 체크리스트의 `client_attempt_id`와 `run_key`에는 클라이언트가 보낸 생성 시도 ID(`X-Checklist-Generation-Attempt-Id`, 최대 64자)가
+  그대로 들어간다. `checklist_generation_progress.attempt_id`와 같은 값이다. 관리자 API로 내보낼 때는 `run_key`를 응답에서 뺀다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `ai_execution_run` | `run_key` UNIQUE, `feature_type`(CHECKLIST/REPORT), `trigger_type`(USER_REQUEST/USER_RETRY/UNKNOWN), `status`(PENDING/IN_PROGRESS/SUCCEEDED/FAILED), `reuse_type`, `ai_called`, `result_adopted`, `fallback_tier`, `first_reason_code`, `final_reason_code`, `attempt_count` | 체크리스트는 `CHECKLIST:{session}:{member}:{attemptId}`, 리포트는 `REPORT:{reportId}:{순번}`. UNKNOWN은 요청 기록이 실패해 처리권 획득 기록이 Run을 연 경우다 |
+| `ai_execution_attempt` | `(run_id, attempt_no)` UNIQUE, `attempt_kind`(FIRST/RETRY/LEASE_RECLAIM), `status`, `failed_stage`, `error_code`, `retryable` | 모델·프롬프트·배포 버전과 토큰·비용 컬럼은 FastAPI 계약 이후 채운다(현재 NULL) |
+| `ai_execution_event` | `dedup_key` UNIQUE, `event_type`, `stage`, `reason_code`, `fallback_tier`, `ai_called`, `detail_json` | 같은 사실을 두 번 기록하지 않는다. 시도가 없는 중복 요청의 Event는 `attempt_no`가 NULL이고 요청별 deliveryId로 구분한다 |
+
+### 기록 방식
+
+- 리포트: 요청(세션 종료·재시도의 BEFORE_COMMIT)·획득·진행·완료·실패 기록이 리포트 업무 트랜잭션 안에서 JDBC savepoint 뒤에 실행된다.
+  업무와 함께 커밋·롤백되고, 기록 SQL이 실패하면 savepoint까지만 되돌려 업무는 계속된다.
+- 체크리스트: 생성 요청에 업무 트랜잭션이 없어 시작·종료를 각각 짧은 별도 트랜잭션으로 기록한다. 종료 기록은 Attempt·Run·Event를 한 트랜잭션에 넣는다.
+- Run 결과는 그 Run의 현재 Attempt만 바꾼다(`attempt_count`·`IN_PROGRESS` 조건 갱신). 늦게 끝난 이전 시도는 `STALE_ATTEMPT_*` Event만 남긴다.
+- 기록 실패는 사용자 응답을 바꾸지 않고 `AI execution history unavailable. code=<단계>_FAILED` 경고 로그만 남긴다.
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `ai_execution_run` | UNIQUE | `uq_ai_execution_run_run_key` | `(run_key)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_feature_type` | `feature_type IN (CHECKLIST, REPORT)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_trigger_type` | `trigger_type IN (USER_REQUEST, USER_RETRY, UNKNOWN)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_status` | `status IN (PENDING, IN_PROGRESS, SUCCEEDED, FAILED)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_fallback_tier` | `fallback_tier IN (NONE, CATALOG, HARDCODED, DETERMINISTIC)` |
+| `ai_execution_run` | CHECK | `ck_ai_execution_run_attempt_count` | `attempt_count >= 0` |
+| `ai_execution_run` | UNIQUE INDEX | `uq_ai_execution_open_report` | `(report_id) WHERE feature_type = 'REPORT' AND status IN (PENDING, IN_PROGRESS)` — 리포트당 열린 Run 1개 |
+| `ai_execution_run` | INDEX | `idx_ai_execution_run_feature_requested`, `idx_ai_execution_run_status_requested` | `(feature_type, requested_at DESC)`, `(status, requested_at DESC)` |
+| `ai_execution_run` | INDEX | `idx_ai_execution_run_report`, `idx_ai_execution_run_session_member` | `(report_id)`, `(field_session_id, member_id)` |
+| `ai_execution_attempt` | FK | `fk_ai_execution_attempt_run` | `run_id -> ai_execution_run.id` |
+| `ai_execution_attempt` | UNIQUE | `uq_ai_execution_attempt` | `(run_id, attempt_no)` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_attempt_no` | `attempt_no >= 1` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_attempt_kind` | `attempt_kind IN (FIRST, RETRY, LEASE_RECLAIM)` |
+| `ai_execution_attempt` | CHECK | `ck_ai_execution_attempt_status` | `status IN (IN_PROGRESS, SUCCEEDED, FAILED)` |
+| `ai_execution_event` | FK | `fk_ai_execution_event_run` | `run_id -> ai_execution_run.id` |
+| `ai_execution_event` | UNIQUE | `uq_ai_execution_event_dedup_key` | `(dedup_key)` |
+| `ai_execution_event` | INDEX | `idx_ai_execution_event_run_occurred` | `(run_id, occurred_at, id)` |
+
+### 정합성 점검
+
+`backend/src/main/resources/db/ops/ai_execution_consistency_check.sql`(읽기 전용, Flyway 경로 밖). 모든 쿼리가 0행이면 정상이다.
+이력 테이블을 만든 마이그레이션 적용 이후의 업무 행만 본다.
+
+| 불변식 | 내용 |
+| --- | --- |
+| I1 | 처리권을 한 번 이상 준 리포트에는 REPORT Run이 있다 |
+| I2 | 리포트 상태와 최신 Run 상태가 대응한다(DONE↔SUCCEEDED, 나머지는 같은 이름) |
+| I3 | Run의 `attempt_count` = Attempt 행 수, 진행 중 Attempt는 Run당 최대 1개 |
+| I4 | 리포트당 열린 Run은 최대 1개 |
+| I5 | 체크리스트마다 같은 세션·회원의 성공한 CHECKLIST Run이 있다 |
+| I6 | 시도를 거쳐 끝난 CHECKLIST Run은 최종 Attempt의 결과 Event가 정확히 1개다 |
+
+조회 서비스(`AiExecutionQueryService`)는 정체 기준(`ai.execution.checklist-stale-after` 기본 5분,
+`ai.execution.report-stale-after` 기본 1시간)을 넘긴 열린 Run을 `INCOMPLETE`(결과 unknown)로 표시한다.
+Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL로만 찾을 수 있다.

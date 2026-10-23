@@ -44,7 +44,7 @@
   삭제보다 먼저 완료된 조회/재시도는 당시의 유효한 정보를 반환할 수 있으며 삭제 복원은 하지 않음.
   DB CHECK는 값/필수 메타데이터를 보장하고 전체 전이 그래프는 서비스에서 검사. 운영 DB 직접 수정 API는 없음.
 
-## PostgreSQL 실행 결과 (현재 미검증)
+## PostgreSQL 실행 결과 (2026-10-22 미검증 기록)
 
 `./gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`
 
@@ -52,3 +52,34 @@
 - 테스트 컨테이너 생성 전에 실패했으므로 **DB 테스트 본문은 실행되지 않음**.
 - V40 마이그레이션/실제 PostgreSQL 잠금/제약/FK/감사 롤백을 통과했다고 주장하지 않는다.
 - Docker Linux engine 준비 후 위 명령을 다시 실행해야 한다. 운영 DB에서 대신 시험하지 않는다.
+
+## 2026-10-23 재개 및 최신 develop 통합
+
+- 사용자 지시에 따라 APK 빌드는 클라우드에서 계속하고, 대기 중 BE-039의 잔여 검증을 진행한다.
+- 기존 변경을 로컬 `ca5d3aa`로 보존. 원격 push/merge 및 Jira 완료 변경 없음.
+- Docker Linux engine 29.8.0 사용 가능 확인. 기존 브랜치 PostgreSQL 테스트 13건 모두 성공,
+  실패/오류/skipped 0건. 테스트 컨테이너만 사용하고 운영 DB에는 접속하지 않았다.
+- develop `6e12d2b`의 BE-017 접근 방어·회원 탈퇴·배치·사진·AI 이력 변경을 통합한다.
+- Flyway 실제 classpath 해석 테스트가 중복 V38로 실패하여 번호 충돌을 재현했다.
+  아직 공유되지 않은 BE-039의 V38/39/40을 V48/49/50으로 이동하고 기존 develop 마이그레이션은 보존했다.
+- 기존 BE-039를 시험 적용한 별도 DB가 있다면 이관 검토가 필요하다. flyway repair, checksum 변경,
+  운영 DB 초기화는 수행하지 않는다.
+- 최신 develop 통합 후 회귀 결과는 아래에 추가한다. 기존 13건 성공은 통합 후 성공을 대체하지 않는다.
+
+### 통합 후 확인 결과
+
+- `gradlew.bat test --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --tests '*BusinessMigrationVersionTest' --console=plain`
+  성공. HTTP 56건, verifier 부재 차단 1건, 노출 조건 1건, Flyway 해석 1건: 총 59건, 실패/오류/skipped 0건.
+- `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`
+  성공. 13건, 실패/오류/skipped 0건. 실제 V48/V49→V50 이관, 감사 롤백,
+  생성 중복·수정 경합·삭제/생성 재시도·삭제/수정 양방향 순서 검증 포함.
+- 독립 읽기 전용 리뷰에서 확인된 Critical/Important/Minor 결함 없음.
+- 리뷰 제외 범위에 대한 판단: BE-071 세션/CSRF/CORS/회수 E2E는 담당 연동 작업으로 남기고 운영 차단 유지.
+  외부 광고/매물 소비자 노출 연동 및 미정 상업 정책은 후속 범위이며 이 코드만으로 게시하지 않는다.
+  구 BE-039 버전을 적용한 별도 실험 DB는 이관 검토 전 그대로 보존한다. 테스트 결과는 직접 확인한다.
+- 전체 `gradlew.bat test --console=plain` BUILD SUCCESSFUL (3분 47초).
+  JUnit XML 387개, 총 2,693건 중 2,656건 성공, 37건 skipped, 실패/오류 0건.
+  skipped는 기존 로컬 인프라 연결·repository 등의 선택형 통합 테스트이며 성공 건수에 넣지 않는다.
+  별도 PostgreSQL 13건도 성공했으나 모든 PostgreSQL suite를 실행한 결과는 아니다.
+- `git diff --check` 통과. develop의 기존 SQL은 변경 없이 보존하고 V48/V49/V50만 추가한다.
+- BE-071 실제 세션/CSRF/CORS/회수 E2E는 아직 수행하지 않았으며, 운영 코드는 verifier 부재 시 계속 차단한다.

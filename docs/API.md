@@ -7,6 +7,10 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### FE-020 광고 UI 연동 (2026-10-23)
+
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 광고 조회·신고 접수 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+
 ## 공통 계약
 
 ### Base URL
@@ -51,6 +55,9 @@
 | `GET` | `/api/v1/auth/check-email` | 이메일 중복 확인 |
 | `GET` | `/api/v1/auth/check-nickname` | 닉네임 중복 확인 |
 | `GET` | `/report/{reportId}` | 카카오톡 등 외부 공유 링크의 앱 연결 페이지. 리포트 데이터는 반환하지 않음 |
+| `GET`, `POST` | `/account/delete` | 앱 없이 쓰는 계정 삭제 요청 웹 페이지(HTML). 이메일·비밀번호로 본인 확인 |
+| `GET` | `/account/delete/oauth/{provider}`, `/account/delete/oauth/{provider}/callback` | 계정 삭제 페이지의 네이버·카카오 본인 확인 시작·콜백 |
+| `POST` | `/account/delete/social` | 소셜 본인 확인 후 계정 삭제 요청 접수 |
 
 운영·개발 지원 경로인 `GET /actuator/health`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`도 인증 없이 접근할 수 있다.
 
@@ -64,7 +71,15 @@ Authorization: Bearer {accessToken}
 - Access Token이 없거나 올바르지 않으면 `401 AUTH_ACCESS_TOKEN_INVALID`을 반환한다.
 - 만료된 Access Token은 `401 AUTH_ACCESS_TOKEN_EXPIRED`를 반환한다.
 - Refresh Token은 일반 보호 API의 인증 수단으로 사용할 수 없다.
+- 탈퇴한 회원(`status != ACTIVE` 또는 `deleted_at` 있음)의 Access Token은 서명·만료가 유효해도 `403 AUTH_MEMBER_WITHDRAWN`을 반환한다. 인증 직후 공통 필터가 회원 상태를 확인한다.
 - 소유권, 스터디장 여부, 현재 참여 상태, 원본 근거 접근 권한 등 세부 권한은 각 API의 서비스 정책으로 추가 검증한다.
+
+### 공개 요청 횟수 제한
+
+비밀번호를 받거나 메일을 보내는 공개 `POST` 요청은 IP별로 1분에 10회까지 받는다. 넘으면 `429 COMMON_TOO_MANY_REQUESTS`와 `Retry-After: 60` 헤더를 반환한다.
+
+- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`
+- IP는 nginx가 넣는 `X-Real-IP`를 쓴다. Redis 장애 시에는 제한 없이 통과시킨다.
 
 ### 회원 공개 정보 정책
 
@@ -194,6 +209,9 @@ Authorization: Bearer {accessToken}
 | `GET` | `/internal/v1/reports/{reportId}/input` | AI-004 정규화 입력 원본 조회 | 완료 | 박재명 |
 | `PUT` | `/internal/v1/reports/{reportId}/complete` | AI 리포트 결과·근거 완료 저장 | 완료 | 박재명 |
 | `PUT` | `/internal/v1/reports/{reportId}/fail` | AI 리포트 실패 정보 저장 | 완료 | 박재명 |
+| `POST` | `/internal/v1/batch/pipelines` | 적재 파이프라인(아파트 → 실거래) 수동 실행 (내부 전용) | 진행 중 | 최태선 |
+| `POST` | `/internal/v1/batch/jobs/{jobName}/restart` | 실패한 적재 Job 재시작 (내부 전용) | 진행 중 | 최태선 |
+| `GET` | `/internal/v1/batch/status` | 적재 수집 상태 조회 (내부 전용) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/reports/{reportId}/retry` | 실패한 리포트 재생성 요청 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences/{sourceId}` | 리포트 근거 원문 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences` | 리포트 근거 목록 조회 | 완료 | 박재명 |
@@ -417,9 +435,9 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 
 - 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
   business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
-- V38/V39는 수정하지 않고 V40으로 생명주기·논리 삭제·감사 메타데이터를 확장한다.
+- V48/V49 위에 V50으로 생명주기·논리 삭제·감사 메타데이터를 확장한다. 미공유 BE-039의 V38/39/40은 최신 develop의 번호 충돌을 피해 V48/49/50으로 이동했다.
   기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
-- V39는 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
+- V49는 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.
 - 관리자 로그인·화면, 계약 파일, 광고/매물 자체의 등록·심사·게시·기간 관리는 후속 범위다.
 - PM-018의 가격, 중복 문의 판정 기간, 이의제기 기간, 계약 기간·노출량·지역 범위,
@@ -478,7 +496,8 @@ URI: /api/v1/auth/signup
 - 광고성 알림 동의 기본값은 `false`다.
 - 회원가입 성공 시 Access Token과 Refresh Token을 발급한다.
 - `member_preference`가 아직 없으므로 `onboardingCompleted`는 `false`다.
-- 탈퇴 회원이 사용하던 이메일·닉네임의 재사용 여부는 회원 탈퇴 정책을 따른다.
+- 탈퇴 유예 기간(14일) 안인 계정의 이메일이면 `AUTH_EMAIL_WITHDRAWAL_PENDING`으로 거절한다. 로그인해서 복구하도록 안내한다.
+- 유예 기간이 지나 파기된 회원의 이메일·닉네임은 익명화되므로 다시 가입할 수 있다.
 
 ### Response
 
@@ -536,6 +555,18 @@ URI: /api/v1/auth/signup
   "success":false,
   "code":"AUTH_EMAIL_DUPLICATED",
   "message":"이미 사용 중인 이메일입니다.",
+  "data":null,
+  "timestamp":"2026-07-24T14:40:00+09:00"
+}
+```
+
+#### 409 Conflict — 탈퇴 유예 중인 계정의 이메일
+
+```
+{
+  "success":false,
+  "code":"AUTH_EMAIL_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정의 이메일입니다. 로그인하면 계정을 복구할 수 있습니다.",
   "data":null,
   "timestamp":"2026-07-24T14:40:00+09:00"
 }
@@ -616,7 +647,7 @@ URI: /api/v1/auth/password-reset/request
 - 코드는 Redis에 이메일 기준 TTL 10분으로 저장하며, 재요청 시 최신 코드로 덮어쓴다.
 - 코드 원문은 응답 본문에 절대 포함하지 않는다.
 - 같은 이메일로 최근 발송 후 60초 동안은 재발송을 억제하되, 응답은 동일하게 `200`을 유지한다.
-- 미가입·소셜 전용(비밀번호 없음)·탈퇴 회원이면 아무 동작 없이 조용히 종료한다.
+- 미가입·소셜 전용(비밀번호 없음)·탈퇴 회원이면 아무 동작 없이 조용히 종료한다. 단 탈퇴 유예 기간(14일) 안의 회원은 재설정 후 로그인으로 복구할 수 있도록 코드를 발송한다.
 - 발송 채널은 이메일이며, 로컬/테스트 환경에서는 코드가 서버 로그로 출력된다(운영 로그에는 출력하지 않는다).
 
 ### Response
@@ -691,7 +722,7 @@ URI: /api/v1/auth/password-reset/confirm
 ### 처리 기준
 
 - Redis에 저장된 이메일 기준 코드와 일치하는지 검증한다. 없거나 만료·불일치면 실패한다.
-- 이메일과 비밀번호로 로그인 가능한 `ACTIVE` 회원을 재확인한다.
+- 이메일과 비밀번호로 로그인 가능한 `ACTIVE` 회원을 재확인한다. 탈퇴 유예 기간 안의 회원도 재설정할 수 있다(회원 상태는 바뀌지 않고, 이후 `restoreWithdrawal = true` 로그인으로 복구).
 - 새 비밀번호는 회원가입과 동일한 정책(8~64자, 영문·숫자 포함)으로 검증한다.
 - 검증을 통과하면 새 비밀번호를 단방향 암호화해 `password_hash`에 저장한다.
 - 사용한 재설정 코드를 삭제하고, 해당 회원의 기존 Refresh Token을 모두 무효화한다.
@@ -1008,6 +1039,7 @@ URI: /api/v1/auth/login
 | --- | --- | --- | --- |
 | `email` | String | Y | 가입한 이메일 |
 | `password` | String | Y | 계정 비밀번호 |
+| `restoreWithdrawal` | Boolean | N | 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 `false` |
 
 ### 처리 기준
 
@@ -1015,6 +1047,8 @@ URI: /api/v1/auth/login
 - 이메일에 해당하는 회원이 존재하는지 확인한다.
 - 저장된 비밀번호 해시와 입력한 비밀번호를 비교한다.
 - `status = ACTIVE`인 회원만 로그인할 수 있다.
+- 탈퇴 유예 기간(14일) 안의 회원은 비밀번호가 일치하면 `AUTH_MEMBER_WITHDRAWAL_PENDING`을 반환한다. `restoreWithdrawal = true`로 다시 요청하면 회원을 `ACTIVE`로 복구하고 로그인한다.
+- 유예 기간이 지났거나 파기된 회원은 `AUTH_MEMBER_WITHDRAWN`으로 거절한다.
 - 소셜 계정만 존재하고 비밀번호가 없는 회원은 일반 로그인을 사용할 수 없다.
 - 로그인 성공 시 Access Token과 Refresh Token을 새로 발급한다.
 - `member_preference` 존재 여부로 온보딩 완료 여부를 판단한다.
@@ -1084,6 +1118,22 @@ URI: /api/v1/auth/login
 }
 ```
 
+#### 403 Forbidden — 탈퇴 유예 중인 회원
+
+탈퇴 후 14일 유예 기간 안이면 반환한다. 사용자가 복구를 선택하면 같은 요청에 `restoreWithdrawal: true`를 붙여 다시 보낸다.
+
+```
+{
+  "success":false,
+  "code":"AUTH_MEMBER_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.",
+  "data": {
+    "purgeScheduledAt":"2026-08-07T15:45:00+09:00"
+  },
+  "timestamp":"2026-07-24T14:45:00+09:00"
+}
+```
+
 #### 409 Conflict — 일반 로그인 불가 계정
 
 ```
@@ -1119,6 +1169,10 @@ URI: /api/v1/auth/login
 로그인 성공
 → onboardingCompleted = false
 → 온보딩 화면 이동
+
+AUTH_MEMBER_WITHDRAWAL_PENDING
+→ purgeScheduledAt과 함께 "계정을 복구할까요?" 안내
+→ 복구 선택 시 restoreWithdrawal = true로 다시 로그인
 ```
 
 ---
@@ -1168,6 +1222,7 @@ URI: /api/v1/auth/social-login
 | `authorizationCode` | String | Y | 소셜 제공자가 발급한 인가 코드 |
 | `redirectUri` | String | 조건부 | `KAKAO`일 때 필수. OAuth 인증 요청에서 사용한 Redirect URI |
 | `state` | String | 조건부 | `NAVER`일 때 필수. OAuth 인증 요청에서 생성하고 콜백에서 확인한 원본 상태값 |
+| `restoreWithdrawal` | Boolean | N | 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 `false`. 인가 코드는 한 번만 쓸 수 있어 복구 요청은 소셜 인증부터 다시 받는다 |
 
 ### 소셜 제공자
 
@@ -1187,7 +1242,7 @@ URI: /api/v1/auth/social-login
 - `provider + socialUserId` 조합으로 기존 `social_account`를 조회한다.
 - 기존 소셜 계정이 존재하면 연결된 회원으로 로그인한다.
 - 연결된 회원의 `status`가 `ACTIVE`인 경우에만 로그인할 수 있다.
-- 연결된 회원의 상태가 `WITHDRAWN`이면 로그인을 차단한다.
+- 연결된 회원의 상태가 `WITHDRAWN`이면 로그인을 차단한다. 단 탈퇴 유예 기간(14일) 안이면 `AUTH_MEMBER_WITHDRAWAL_PENDING`을 반환하고, `restoreWithdrawal = true` 요청이면 복구 후 로그인한다.
 - 기존 회원 로그인에 성공하면 Access Token과 Refresh Token을 발급한다.
 - `member_preference` 존재 여부로 온보딩 완료 여부를 판단한다.
 - 기존 소셜 계정이 없으면 회원을 즉시 생성하지 않는다.
@@ -1346,6 +1401,22 @@ URI: /api/v1/auth/social-login
   "code":"AUTH_MEMBER_WITHDRAWN",
   "message":"탈퇴 처리된 회원입니다.",
   "data":null,
+  "timestamp":"2026-07-24T15:50:00+09:00"
+}
+```
+
+#### 403 Forbidden — 탈퇴 유예 중인 회원
+
+탈퇴 후 14일 유예 기간 안이면 반환한다. 사용자가 복구를 선택하면 같은 요청에 `restoreWithdrawal: true`를 붙여 다시 보낸다.
+
+```
+{
+  "success":false,
+  "code":"AUTH_MEMBER_WITHDRAWAL_PENDING",
+  "message":"탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.",
+  "data": {
+    "purgeScheduledAt":"2026-08-07T15:45:00+09:00"
+  },
   "timestamp":"2026-07-24T15:50:00+09:00"
 }
 ```
@@ -2874,11 +2945,11 @@ URI: /api/v1/members/me
 담당자: 박재명
 연동여부: Yes
 
-회원 계정을 물리 삭제하지 않고 탈퇴 상태로 변경하고 인증·알림 수신 수단을 폐기한다.
+회원 계정을 탈퇴 상태로 변경하고 인증·알림 수신 수단을 폐기한다.
 
-로그인한 회원을 물리적으로 삭제하지 않고 탈퇴 상태로 변경한다.
+탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글, 댓글, 임장 기록과 리포트 근거는 서비스 데이터의 관계를 유지하기 위해 보존하며, 화면에는 작성자를 `탈퇴한 사용자`로 표시한다.
+회원이 작성한 게시글, 댓글, 임장 기록과 리포트 근거는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 게시글·댓글도 삭제한다.
 
 ### Request
 
@@ -2892,7 +2963,8 @@ URI: /api/v1/members/me
 ```
 {
   "refreshToken": "refresh-token",
-  "confirmationText": "회원탈퇴"
+  "confirmationText": "회원탈퇴",
+  "deleteContents": false
 }
 ```
 
@@ -2900,6 +2972,7 @@ URI: /api/v1/members/me
 | --- | --- | --- | --- |
 | `refreshToken` | String | Y | 폐기할 현재 Refresh Token |
 | `confirmationText` | String | Y | 탈퇴 확인 문구 `회원탈퇴` |
+| `deleteContents` | Boolean | N | 작성한 게시글·댓글도 함께 삭제할지 여부. 생략하면 `false` |
 
 #### Request Header
 
@@ -2916,6 +2989,13 @@ Authorization: Bearer {accessToken}
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
 - 작성 게시글·댓글·현장 기록은 보존하되 공개 화면에서 회원 정보를 비식별화한다.
+- `member_withdrawal`에 탈퇴 요청을 `PENDING`으로 기록하고 파기 예정 시각(`purgeScheduledAt` = 요청 시각 + 14일)을 저장한다.
+- 파기 예정 시각 전에 로그인해서 복구하면 회원은 `ACTIVE`, 원장은 `CANCELLED`가 된다. 이미 거절·제외된 스터디 신청·멤버 관계는 되돌리지 않는다.
+- 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
+    - 이메일·닉네임을 임의 값으로 바꾸고 비밀번호 해시·연령대·알림 동의를 지운다(`status`는 `WITHDRAWN` 유지).
+    - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), 수신 `notification`, `fcm_token`을 삭제한다.
+    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제한다.
+- 채팅·챗봇 대화·사진·음성 등 GPS/후속 단계 데이터의 파기는 해당 기능 출시 범위에서 추가한다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
 ### Response
@@ -2929,7 +3009,8 @@ Authorization: Bearer {accessToken}
   "message": "회원 탈퇴가 완료되었습니다.",
   "data": {
     "memberId": 1,
-    "withdrawnAt": "2026-07-24T15:45:00+09:00"
+    "withdrawnAt": "2026-07-24T15:45:00+09:00",
+    "purgeScheduledAt": "2026-08-07T15:45:00+09:00"
   },
   "timestamp": "2026-07-24T15:45:00+09:00"
 }
@@ -2941,6 +3022,7 @@ Authorization: Bearer {accessToken}
 | --- | --- | --- |
 | `memberId` | Long | 탈퇴 처리된 회원 ID |
 | `withdrawnAt` | String | 회원 탈퇴 처리 시각 |
+| `purgeScheduledAt` | String | 개인정보 파기 예정 시각. 이 시각 전에 로그인하면 복구할 수 있다 |
 
 ---
 
@@ -3074,6 +3156,52 @@ Access Token이 없거나 유효하지 않은 경우
 → 탈퇴를 중단
 → 응답에 포함된 스터디 또는 임장 화면으로 이동할 수 있도록 안내
 ```
+
+---
+
+## 계정 삭제 요청 웹 페이지
+
+Method: GET, POST
+URI: /account/delete
+담당자: 이상민
+
+Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 지운 사용자도 브라우저만으로 계정 삭제를 요청하고 처리 상태를 확인할 수 있다. JSON API가 아니라 백엔드가 HTML을 직접 응답한다. 운영에서는 nginx `location = /account/delete`가 백엔드로 넘긴다.
+
+### Request
+
+- `GET /account/delete`: 안내와 입력 폼. 인증 필요 없음
+- `POST /account/delete`: `application/x-www-form-urlencoded`. 인증 필요 없음
+
+| 필드 | 필수 | 설명 |
+| --- | --- | --- |
+| `email` | Y | 가입한 이메일 |
+| `password` | Y | 계정 비밀번호 |
+| `confirmationText` | Y | 확인 문구 `회원탈퇴` |
+| `deleteContents` | N | `true`면 작성 게시글·댓글도 파기 시점에 삭제 |
+
+### 처리 기준
+
+- 본인 확인은 앱 로그인과 같은 이메일·비밀번호로 한다. 가입 시 이메일 인증이 없어 이메일 코드만으로는 계정 소유를 증명할 수 없다.
+- 이메일 없음·비밀번호 불일치·소셜 전용 계정은 구분하지 않고 같은 안내로 거절한다. 소셜 전용 계정은 앱에서 탈퇴하도록 안내한다.
+- 접수는 앱 회원 탈퇴와 같은 절차(`member_withdrawal.channel = WEB`, 14일 유예 후 파기)를 따른다. 진행 중인 임장·운영 중인 스터디장은 앱과 같이 제한한다.
+- 이미 탈퇴 유예 중이면 새로 접수하지 않고 파기 예정 시각을 보여준다(처리 상태 확인).
+- 비밀번호가 없는 네이버·카카오 가입자는 소셜 본인 확인을 쓴다.
+    1. `GET /account/delete/oauth/{kakao|naver}` — 일회용 `state`(Redis, 10분)를 저장하고 제공자 로그인 화면으로 302.
+    2. `GET /account/delete/oauth/{provider}/callback?code&state` — `state`를 꺼내 지우고 맞는지 확인한 뒤 인가 코드로 소셜 계정을 확인한다. 가입된 소셜 계정이면 일회용 확인 토큰(Redis, 10분)을 담은 확인 화면을 보여준다. 제공자가 `error`를 돌려주면(취소·미동의) 확인하지 않는다.
+    3. `POST /account/delete/social`(`token`, `confirmationText`, `deleteContents`) — 확인 토큰을 꺼내 지우고 비밀번호 경로와 같은 절차로 접수한다.
+- 소셜 콜백 주소는 앱 로그인용(`/oauth/{provider}/callback`)과 다른 웹 전용 주소라 각 제공자 콘솔에 따로 등록한다. 주소의 앞부분은 `ssabangpalbang.account-deletion.public-base-url`(기본 `http://127.0.0.1:8080`)이다.
+- 입력값은 응답 HTML에 다시 넣지 않는다. CSP `form-action 'self'; frame-ancestors 'none'`, `Cache-Control: no-store`.
+- 문의처는 `ssabangpalbang.account-deletion.contact-email`이 설정돼 있을 때만 표시한다.
+
+### Response
+
+| 상황 | HTTP | 화면 |
+| --- | --- | --- |
+| 접수 | 200 | "계정 삭제 요청을 접수했어요" + 파기 예정 시각 |
+| 이미 유예 중 | 200 | "이미 계정 삭제를 요청한 계정이에요" + 파기 예정 시각 |
+| 확인 문구 불일치 | 400 | 폼 + 안내 |
+| 본인 확인 실패 | 401 | 폼 + 안내 |
+| 진행 중인 임장 / 운영 중인 스터디장 / 이미 파기됨 | 409 | 폼 + 안내 |
 
 ---
 
@@ -21487,8 +21615,11 @@ GET /api/v1/apartments/25/transactions
 
 - 전세·월세 거래가 별도 테이블에 존재하더라도 현재 API에서는 반환하지 않는다.
 - 거래 해제·취소된 건은 목록에서 제외한다.
-- 동일한 거래가 공공데이터 중복 적재로 여러 번 저장되지 않도록 고유 식별값 또는 복합 유니크 조건을 적용한다.
-- 공공데이터 정정으로 거래 내용이 변경된 경우 최신 정정 데이터를 기준으로 반환한다.
+- 같은 거래는 `apartment_transaction.dedup_key`(UNIQUE) = `aptSeq|계약일(yyyy-MM-dd)|전용면적(소수 2자리 반올림)|층|aptDong`으로 한 행만 저장한다. 거래금액·해제 여부는 키에 넣지 않는다. 같은 날 같은 단지·동·층·전용면적 거래가 2건이면 1행으로 합쳐진다(알려진 한계, `docs/BATCH_INGEST.md` 3.1·10.5). 합쳐질 때 남는 1건은 해제되지 않은 거래 중 가격이 가장 큰 거래이고(모두 해제면 가격이 가장 큰 해제 거래), 나머지 거래의 가격·해제 정보는 저장되지 않는다(`docs/BATCH_INGEST.md` 10.5·10.7).
+- 공공데이터에서 가격이 정정되면 새 행을 만들지 않고 같은 행의 `price`를 갱신하므로, 목록은 최신 정정 값을 반환한다.
+- 거래가 해제되면(원천 `cdealType` 값 생김) 같은 행의 `is_canceled=true`, `canceled_date`(해제일)를 갱신하고 목록에서 제외한다.
+- 이미 저장된 거래가 그 계약월 재수집에서 단지 매칭에 실패하거나(K-apt 주소 변경, 수동 매칭 규칙을 SQL로 지움 등), 관리자가 그 거래를 붙인 수동 매칭 규칙을 삭제하면(관리자 기능은 S15P31F104-207 예정) 그 거래 행은 **삭제되어 목록에서 빠지고** 결손(`ingest_gap` PENDING)으로 옮겨진다(2026-10-21 결정 D2, `docs/BATCH_INGEST.md` 9.7·10.5). 같은 키의 수동 규칙을 다시 만들면 결손 재처리로 다시 저장돼 목록에 돌아온다. 이때 새 행이 만들어지므로 `transactionId`는 이전 값과 다르다. 붙어 있던 단지에 법정동 코드(`legal_dong_code`)가 없으면 규칙을 다시 만들어도 재처리로 풀리지 않고 그 계약월을 다시 수집해야 돌아온다.
+- 위 `dedup_key`·정정·해제·매칭 실패 거래 삭제 기준은 **재적재(`docs/BATCH_INGEST.md` 7절 정리 SQL 후 13.7 절차에 따라 내부 배치 파이프라인 `POST /internal/v1/batch/pipelines` 실행) 이후 적용**된다. 재적재 전 데이터는 옛 키(거래금액 포함)로 저장돼 있어 정정 거래가 중복되거나 해제가 반영되지 않을 수 있다.
 
 ---
 
@@ -21615,10 +21746,10 @@ size
 ---
 
 - 실거래 데이터는 외부 공공데이터를 정기적으로 수집하여 저장한다.
-- 동일한 거래가 중복 저장되지 않도록 원천 거래 식별값을 관리한다.
-- 거래 해제 데이터가 추가로 수집되면 해당 거래를 정상 목록에서 제외한다.
+- 동일한 거래가 중복 저장되지 않도록 위 `dedup_key`로 관리한다(재적재 이후 적용).
+- 거래 해제 데이터가 추가로 수집되면 같은 행에 해제를 반영하고 정상 목록에서 제외한다(재적재 이후 적용).
 - 데이터 적재 시각은 사용자에게 표시할 거래일과 구분한다.
-- 필요한 경우 응답에 `dataUpdatedAt`을 포함하여 데이터 기준 시각을 안내한다.
+- 필요한 경우 응답에 `dataUpdatedAt`을 포함하여 데이터 기준 시각을 안내한다. 현재 응답에는 `dataUpdatedAt`이 없고, 수집 기준 시각(최신 거래일·마지막 성공 수집 시각)을 사용자에게 제공하는 REST API도 아직 없다(BE-005 S15P31F104-22 예정, 내부 확인용은 `GET /internal/v1/batch/status`).
 
 ---
 
@@ -34476,6 +34607,327 @@ URI: /report/{reportId}
 - 익명 리포트 조회 API를 재도입하지 않는다.
 - `report.public_id`, `report.visibility`를 재도입하지 않는다.
 - 폐기된 `GET /api/v1/reports/public/{publicId}`를 호출하지 않는다.
+
+---
+
+## 내부 배치 적재 API 공통 정책
+
+S15P31F104-163. 아파트·실거래 적재 파이프라인을 운영자(추후 207 관리자 화면)가 실행·재시작하고 수집 상태를 확인하는
+**내부 전용** API다. 프론트엔드 앱이 호출하는 API가 아니다. 적재 규칙·운영 절차는 `docs/BATCH_INGEST.md` 12·13절이 정본이다.
+
+- 경로는 `/internal/v1/batch/**`이며 nginx는 `/internal`을 외부로 프록시하지 않는다(서버 내부 `127.0.0.1:8080`에서만 호출).
+- 인증은 `Authorization: Bearer {BATCH_INTERNAL_TOKEN}`만 허용한다. 사용자 Access Token은 검증하지 않고 `401`이다.
+- `BATCH_INTERNAL_TOKEN`이 비어 있으면 앱은 정상 기동하고 모든 요청을 `401 BATCH_INTERNAL_AUTHENTICATION_FAILED`로 거절한다.
+- Spring Security는 `/internal/v1/batch/**` 전용 체인을 사용자 JWT 체인보다 먼저 적용한다.
+- 내부 Token은 환경변수로만 주입하며 Query Parameter, 코드, 로그, 응답에 남기지 않는다.
+- 응답은 공통 5필드 `ApiResponse<T>`이고 `Cache-Control: no-store`다(성공·실행 결과 오류·인증 오류 모두). 실행 결과가 성공이
+  아니면 HTTP 오류 상태와 함께 `data.status`에 실행 결과(`ALREADY_RUNNING` 등)를 담는다.
+- 실행 결과 오류(`BATCH_JOB_ALREADY_RUNNING`·`BATCH_JOB_ALREADY_COMPLETED`·`BATCH_RUN_NOT_FOUND`·`BATCH_RUN_INVALID`)의
+  최상위 `message`는 오류 코드 기본 메시지가 아니라 실행기가 만든 운영자용 설명이다(예: `적재 Job이 실행 중입니다 · job=… · jobExecutionId=…`).
+  이때 `data`에는 값이 null인 항목을 넣지 않는다(항목 순서는 보장하지 않는다). 성공(`202`) 응답의 `data`는 null 항목도 `null`로 포함한다.
+- 실행 요청은 등록만 하고 바로 `202 Accepted`를 반환한다. 결과는 `GET /internal/v1/batch/status`와 원장으로 확인한다.
+- 적재 Job(`apartmentSyncJob`, `transactionSyncJob`)은 합쳐서 한 번에 하나만 실행한다.
+
+#### 공통 Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | Authorization 없음, Bearer 형식 아님, Token 불일치, 사용자 Access Token, 설정 Token 비어 있음. `message`는 `내부 배치 API 인증이 필요합니다.`, `data`는 null |
+| `403` | `BATCH_INTERNAL_ACCESS_DENIED` | 내부 API 접근 권한 없음(현재 인증 성공 시 발생하지 않음) |
+| `400` | `COMMON_INVALID_REQUEST` | 요청 본문·파라미터 형식 오류(`fromYm` `202613`, `runKey` 형식 등). `data`는 `{ "field", "reason" }`(본문 JSON을 읽을 수 없으면 null) |
+
+---
+
+## 적재 파이프라인 수동 실행
+
+Domain: Internal Batch
+Method: POST
+Progress: 진행 중
+URI: /internal/v1/batch/pipelines
+담당자: 최태선
+연동여부: 내부 운영 전용(관리자 화면 연동은 207)
+
+새 runKey(`yyyyMMdd_NNN`, Asia/Seoul 날짜, 그날 최대 번호 + 1)를 만들고 `apartmentSyncJob(runKey)` →
+`transactionSyncJob(runKey, fromYm, toYm)`을 순서대로 실행한다. 정기 실행(`BATCH_SCHEDULE_ENABLED=true`일 때만, 기본 꺼짐.
+기본 매일 04:00 KST, 이번 달 포함 최근 3개월)도 같은 실행 로직(`IngestJobRunner.startPipeline`)을 쓴다(`docs/BATCH_INGEST.md` 13.4).
+
+### Request
+
+```http
+POST /internal/v1/batch/pipelines
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+Content-Type: application/json
+```
+
+```json
+{
+  "fromYm": "202107",
+  "toYm": "202610"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `fromYm` | String | Y | 실거래 수집 시작 계약월 `yyyyMM`(포함), `200601` 이상 |
+| `toYm` | String | Y | 실거래 수집 종료 계약월 `yyyyMM`(포함), 이번 달(Asia/Seoul) 이하, `fromYm` 이상. 기간(양 끝 포함)은 최대 240개월(기본값, `batch.ingest.transaction.max-months`) |
+
+### 처리 기준
+
+- 기간 검증은 `transactionSyncJob` 파라미터 검증과 같다. 맞지 않으면 아무것도 실행하지 않고 `400 BATCH_RUN_INVALID`다.
+  그날 runKey 999개를 다 썼거나, 서버 종료 중이라 파이프라인 실행기가 등록을 거절해도 아무것도 실행하지 않고 `400 BATCH_RUN_INVALID`다.
+- 적재 Job이 실행 중이거나 파이프라인이 진행 중(두 Job 사이 대기 포함)이면 아무것도 실행하지 않고 `409`다.
+  기간 오류는 실행 중 검사보다 먼저 판정하므로, 실행 중이어도 기간이 틀리면 `400`이다.
+- 아파트 Job을 등록하면 바로 `202`를 반환한다. 아파트 Job이 `COMPLETED`이거나, `FAILED`라도 완료된 아파트 Partition이
+  1개 이상(일부 Partition만 실패)이면 실거래 Job을 같은 runKey로 실행한다.
+- 아파트 Partition이 모두 실패했거나 Partition 단계 전에 실패했으면(공공데이터 키 누락·K-apt 전면 장애 등, 2026-10-21
+  사용자 결정 D3) 실거래 Job을 실행하지 않는다. 이때 `/status`는 `apartmentStatus=FAILED`, `transactionStatus=null`이며,
+  조치는 원인(키 등)을 고친 뒤 재시작 없이 이 API로 새 파이프라인만 실행하는 것이다(`docs/BATCH_INGEST.md` 13.3·13.6.
+  아파트 Job을 재시작한 뒤 새 파이프라인을 또 돌리면 아파트 Job이 두 번 돌아 공공데이터 일 한도를 넘을 수 있다).
+  그 runKey는 실거래 실행 기록이 없어 `transactionSyncJob` 재시작은 `404 BATCH_RUN_NOT_FOUND`다.
+- 아파트 Job이 `STOPPED`·`ABANDONED`·`UNKNOWN`으로 끝나면 실거래 Job을 실행하지 않는다. 실거래 Job 등록 직전에 다른 적재 Job이
+  실행 중이면 실거래 Job을 건너뛴다(경고 로그만 남는다).
+
+### Response
+
+#### 202 Accepted
+
+```json
+{
+  "success": true,
+  "code": "BATCH_PIPELINE_STARTED",
+  "message": "적재 파이프라인을 시작했습니다.",
+  "data": {
+    "jobName": null,
+    "runKey": "20261022_001",
+    "status": "STARTED",
+    "jobExecutionId": 42,
+    "message": "적재 파이프라인을 시작했습니다 · runKey=20261022_001 · 아파트 jobExecutionId=42"
+  },
+  "timestamp": "2026-10-22T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `jobName` | String, nullable | 파이프라인은 항상 `null`(재시작 응답과 같은 DTO) |
+| `runKey` | String | 새 runKey. 두 Job이 같은 값을 쓴다 |
+| `status` | String | `STARTED` |
+| `jobExecutionId` | Long | 등록한 아파트 Job 실행 id |
+| `message` | String | 운영자용 설명 |
+
+#### Exception
+
+오류 응답의 `data`는 `status`와 `jobExecutionId`(있을 때만)를 담는다. 파이프라인 오류에는 `runKey`·`jobName`이 없다.
+
+| HTTP | code | `data.status` | 상황 |
+| --- | --- | --- | --- |
+| `409` | `BATCH_JOB_ALREADY_RUNNING` | `ALREADY_RUNNING` | 적재 Job 실행 중 또는 파이프라인 진행 중. `data.jobExecutionId`는 실행 중인 실행. 다음 2가지 경우에는 없다: ① 파이프라인이 두 Job 사이(아파트 Job 종료 후 실거래 Job 등록 전)를 기다리는 중, ② 아파트 Job 등록 단계에서 Spring Batch가 거절한 경우(`JobExecutionAlreadyRunningException`) |
+| `400` | `BATCH_RUN_INVALID` | `INVALID` | 기간 범위 오류(미래 월, `fromYm > toYm`, `200601` 이전, 240개월 초과), 그날 runKey 999개 소진, 서버 종료 중이라 파이프라인 실행기가 등록을 거절함, 아파트 Job 등록 거절(파라미터 오류 등). 모두 아무것도 실행하지 않음 |
+| `400` | `COMMON_INVALID_REQUEST` | — | 필드 누락·`yyyyMM` 형식 아님 |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | — | 공통 정책 |
+
+```json
+{
+  "success": false,
+  "code": "BATCH_JOB_ALREADY_RUNNING",
+  "message": "적재 Job이 실행 중입니다 · job=apartmentSyncJob · jobExecutionId=42",
+  "data": {
+    "status": "ALREADY_RUNNING",
+    "jobExecutionId": 42
+  },
+  "timestamp": "2026-10-22T10:00:05+09:00"
+}
+```
+
+---
+
+## 실패한 적재 Job 재시작
+
+Domain: Internal Batch
+Method: POST
+Progress: 진행 중
+URI: /internal/v1/batch/jobs/{jobName}/restart
+담당자: 최태선
+연동여부: 내부 운영 전용(관리자 화면 연동은 207)
+
+같은 runKey의 실패한 실행을 같은 JobParameters로 재시작한다. 완료된 Partition은 건너뛰고 실패·미실행 Partition만 다시
+처리한다(`docs/BATCH_INGEST.md` 12.2).
+
+### Request
+
+```http
+POST /internal/v1/batch/jobs/transactionSyncJob/restart
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+Content-Type: application/json
+```
+
+```json
+{
+  "runKey": "20261022_001"
+}
+```
+
+| 위치 | 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- | --- |
+| Path | `jobName` | String | Y | `apartmentSyncJob` 또는 `transactionSyncJob` |
+| Body | `runKey` | String | Y | `yyyyMMdd_NNN` |
+
+### 처리 기준
+
+판정은 `docs/BATCH_INGEST.md` 12.2 표와 같다.
+
+| 상황 | `data.status` | `data.jobExecutionId` |
+| --- | --- | --- |
+| Job 이름이 `apartmentSyncJob`·`transactionSyncJob`이 아님 | `INVALID` | 없음 |
+| 그 Job 이름·runKey의 실행 기록 없음(Batch 메타를 지운 경우, 아파트 전체 실패로 실거래를 건너뛴 runKey의 `transactionSyncJob` 포함) | `NOT_FOUND` | 없음 |
+| 같은 runKey로 파라미터(기간)가 다른 `transactionSyncJob` 실행이 둘 이상 | `INVALID` | 없음 |
+| 마지막 실행 `COMPLETED` | `ALREADY_COMPLETED` | 완료된 실행. 등록 단계에서 Spring Batch가 거절한 경우(`JobInstanceAlreadyCompleteException`)는 없음 |
+| 마지막 실행이 실행 중, 다른 적재 Job이 실행 중, 파이프라인 진행 중 | `ALREADY_RUNNING` | 실행 중인 실행. 파이프라인이 두 Job 사이를 기다리는 중이거나 등록 단계에서 거절된 경우(`JobExecutionAlreadyRunningException`)는 없음 |
+| 마지막 실행 `ABANDONED`·`UNKNOWN`, 재시작 거절(`JobRestartException`)·파라미터 검증 실패 | `INVALID` | 없음 |
+| 마지막 실행 `FAILED`·`STOPPED` | `STARTED`(`202`) | 새 실행 |
+
+### Response
+
+#### 202 Accepted
+
+```json
+{
+  "success": true,
+  "code": "BATCH_JOB_RESTARTED",
+  "message": "적재 작업을 재시작했습니다.",
+  "data": {
+    "jobName": "transactionSyncJob",
+    "runKey": "20261022_001",
+    "status": "STARTED",
+    "jobExecutionId": 45,
+    "message": "재시작했습니다 · job=transactionSyncJob · runKey=20261022_001 · jobExecutionId=45"
+  },
+  "timestamp": "2026-10-22T11:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `jobName` | String | 요청한 Job 이름 |
+| `runKey` | String | 요청한 runKey |
+| `status` | String | `STARTED` |
+| `jobExecutionId` | Long | 새로 등록한 재시작 실행 id |
+| `message` | String | 운영자용 설명 |
+
+#### Exception
+
+오류 응답의 `data`는 `jobName`, `runKey`(요청 값), `status`, `jobExecutionId`(있을 때만, 위 처리 기준 표)를 담는다.
+
+| HTTP | code | `data.status` | 상황 |
+| --- | --- | --- | --- |
+| `409` | `BATCH_JOB_ALREADY_RUNNING` | `ALREADY_RUNNING` | 그 runKey 실행 중, 다른 적재 Job 실행 중, 파이프라인 진행 중(두 Job 사이 대기 포함) |
+| `409` | `BATCH_JOB_ALREADY_COMPLETED` | `ALREADY_COMPLETED` | 마지막 실행이 `COMPLETED`. 다시 돌리려면 새 파이프라인을 실행한다 |
+| `404` | `BATCH_RUN_NOT_FOUND` | `NOT_FOUND` | 그 Job 이름·runKey의 실행 기록 없음(Batch 메타 정리, 실거래를 건너뛴 runKey의 `transactionSyncJob` 포함) |
+| `400` | `BATCH_RUN_INVALID` | `INVALID` | 적재 Job 이름이 아님, 같은 runKey로 기간이 다른 실행이 둘 이상, `ABANDONED`·`UNKNOWN`, 재시작 거절·파라미터 검증 실패 |
+| `400` | `COMMON_INVALID_REQUEST` | — | `runKey` 누락·형식 오류 |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | — | 공통 정책 |
+
+```json
+{
+  "success": false,
+  "code": "BATCH_JOB_ALREADY_COMPLETED",
+  "message": "이미 완료된 runKey입니다. 다시 실행하려면 새 runKey로 실행하세요 · job=transactionSyncJob · runKey=20261022_001",
+  "data": {
+    "jobName": "transactionSyncJob",
+    "runKey": "20261022_001",
+    "status": "ALREADY_COMPLETED",
+    "jobExecutionId": 45
+  },
+  "timestamp": "2026-10-22T12:00:00+09:00"
+}
+```
+
+---
+
+## 적재 수집 상태 조회
+
+Domain: Internal Batch
+Method: GET
+Progress: 진행 중
+URI: /internal/v1/batch/status
+담당자: 최태선
+연동여부: 내부 운영 전용. 사용자 화면 표시는 BE-005(S15P31F104-22)가 같은 서비스(`IngestStatusQueryService`)를 주입해 쓸 예정이며, 사용자용 REST API(`/api/v1/...`)는 아직 없다(`docs/BATCH_INGEST.md` 13.6)
+
+### Request
+
+```http
+GET /internal/v1/batch/status?lawdCode=11680
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `lawdCode` | String | N | 시군구 코드 5자리. `lastSuccessByLawdMonth`만 이 지역으로 거른다 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "BATCH_STATUS_SUCCESS",
+  "message": "적재 수집 상태를 조회했습니다.",
+  "data": {
+    "latestDealDate": "2026-10-20",
+    "coveredFromYm": "202107",
+    "coveredToYm": "202610",
+    "lastSuccessByLawdMonth": [
+      { "lawdCode": "11680", "dealYm": "202610", "finishedAt": "2026-10-22T04:20:00+09:00" }
+    ],
+    "latestRun": {
+      "runKey": "20261022_001",
+      "apartmentStatus": "COMPLETED",
+      "transactionStatus": "FAILED",
+      "failedPartitions": 1,
+      "startedAt": "2026-10-22T04:00:00+09:00",
+      "finishedAt": "2026-10-22T04:40:00+09:00"
+    },
+    "pendingGaps": {
+      "AMBIGUOUS_MATCH": 3,
+      "APARTMENT_NOT_FOUND": 412
+    }
+  },
+  "timestamp": "2026-10-22T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `latestDealDate` | String(`yyyy-MM-dd`), nullable | 해제되지 않은 실거래의 최신 계약일 |
+| `coveredFromYm`·`coveredToYm` | String, nullable | `DONE` 실거래 원장의 최소·최대 계약월 `yyyyMM`. `lawdCode`와 무관 |
+| `lastSuccessByLawdMonth[]` | Array | 지역·계약월별 마지막 성공 수집 시각(`DONE` 원장 `max(finished_at)`). 실패한 실행은 값을 바꾸지 않는다. 지역·월 오름차순. 없으면 빈 배열 |
+| `lastSuccessByLawdMonth[].lawdCode` | String | 시군구 코드 5자리 |
+| `lastSuccessByLawdMonth[].dealYm` | String | 계약월 `yyyyMM` |
+| `lastSuccessByLawdMonth[].finishedAt` | String(ISO-8601), nullable | 그 지역·월의 마지막 성공 수집 종료 시각 |
+| `latestRun` | Object, nullable | 적재 Job 실행에 쓰인 가장 큰 runKey(runKey 문자열 순서 = 생성 순서, 163 m7)의 실행 결과. 어제 runKey를 오늘 재시작해도 오늘 runKey가 보인다. 실행 기록이 없으면 null |
+| `latestRun.runKey` | String | 그 runKey(`yyyyMMdd_NNN`) |
+| `latestRun.apartmentStatus`·`transactionStatus` | String, nullable | 그 runKey의 Job별 마지막 실행 상태(Spring Batch `BatchStatus`: `STARTING`·`STARTED`·`STOPPING`·`STOPPED`·`COMPLETED`·`FAILED`·`ABANDONED`·`UNKNOWN`). 그 Job 실행이 없으면 null(시작 전, 두 Job 사이 대기, 아파트 Partition 전체 실패로 실거래를 건너뜀) |
+| `latestRun.failedPartitions` | Integer | 그 runKey의 `FAILED` 원장 수(아파트 + 실거래). 재시작으로 `DONE`이 되면 줄어든다 |
+| `latestRun.startedAt`·`finishedAt` | String(ISO-8601), nullable | 첫 시작·마지막 종료 시각. 실행 중인 Job이 있으면 `finishedAt` null |
+| `pendingGaps` | Object | `PENDING` 결손 수(사유 코드 → 건수(Long), 아파트·실거래 모두, 사유 코드 오름차순). 없으면 `{}` |
+
+시각은 모두 Asia/Seoul 오프셋이다. 위 예시 값은 형식 예시이며 실제 수집 결과가 아니다.
+
+`latestRun` 해석(`docs/BATCH_INGEST.md` 13.6):
+
+- `apartmentStatus=FAILED`, `transactionStatus=null`, `finishedAt`이 채워져 있으면 아파트 Partition이 모두 실패해 실거래를
+  건너뛴 것이다(D3). 재시작하지 않고 원인을 고친 뒤 새 파이프라인만 실행한다.
+- 그 밖에 `failedPartitions` > 0이면 같은 runKey로 재시작한다.
+- 파이프라인이 두 Job 사이(아파트 종료 직후 몇 초)이면 `finishedAt`은 아파트 종료 시각, `transactionStatus`는 null이다.
+- 이전 runKey의 재시작 결과는 `latestRun`에 보이지 않는다. 원장(`*_ingest_task`의 그 runKey)으로 확인한다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `lawdCode`가 숫자 5자리가 아님 |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
 
 ---
 
