@@ -274,6 +274,56 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void sourcesJson의_sourceAt을_기준_시점_observedAt으로_돌려준다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"WEB","sourceId":null,"reportId":null,
+                  "title":"공개 자료","sectionLabel":null,"url":"https://example.com/a",
+                  "sourceAt":"2026-10-01"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,
+                  "title":"임장 리포트","sectionLabel":"교통","url":null,
+                  "sourceAt":"2026-09-30T10:15:00+09:00"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::observedAt)
+                .containsExactly("2026-10-01", "2026-09-30T10:15:00+09:00");
+        // 기존 필드 값은 그대로다.
+        assertThat(sources.get(0).sourceType()).isEqualTo("WEB");
+        assertThat(sources.get(0).url()).isEqualTo("https://example.com/a");
+        assertThat(sources.get(1).sourceId()).isEqualTo(48L);
+        assertThat(sources.get(1).sectionLabel()).isEqualTo("교통");
+    }
+
+    @Test
+    void sourceAt이_없거나_이전에_저장된_행은_observedAt이_null이다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REPORT","sourceId":48,"reportId":48,
+                  "title":"임장 리포트","sectionLabel":"교통","url":null},
+                 {"sourceType":"WEB","title":"공개 자료","url":"https://example.com/b",
+                  "sourceAt":null}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).hasSize(2);
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::observedAt)
+                .containsOnlyNulls();
+    }
+
+    @Test
     void 깨진_sourcesJson은_예외_없이_빈_배열로_대체한다() {
         ChatbotMessage message = message(
                 1L, ChatbotMessageRole.ASSISTANT,
