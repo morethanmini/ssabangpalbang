@@ -16,17 +16,41 @@ public interface ApartmentTransactionRepository extends JpaRepository<ApartmentT
 
     boolean existsByDedupKey(String dedupKey);
 
-    // PostgreSQL은 `? is null`만으로는 날짜 파라미터의 타입을 정하지 못한다(could not determine data type).
-    // 기간 조건이 있으면 그래서 오류가 났으므로 날짜는 명시적으로 형변환한다.
+    /** 기간 조건이 없을 때 쓰는 전체 범위. */
+    LocalDate UNBOUNDED_START = LocalDate.of(1, 1, 1);
+    LocalDate UNBOUNDED_END = LocalDate.of(9999, 12, 31);
+
+    /**
+     * 기간이 없으면 전체 범위로 바꿔 조회한다. 날짜 null을 쿼리로 넘기면 PostgreSQL에서
+     * `? is null`은 타입을 정하지 못하고(could not determine data type), 형변환을 붙여도
+     * null이 bytea로 바인딩되면 `cannot cast type bytea to date`로 실패한다.
+     */
+    default Page<ApartmentTransaction> search(
+            Long apartmentId,
+            BigDecimal areaMin,
+            BigDecimal areaMax,
+            LocalDate startDate,
+            LocalDate endDate,
+            Pageable pageable
+    ) {
+        return searchWithin(
+                apartmentId,
+                areaMin,
+                areaMax,
+                startDate == null ? UNBOUNDED_START : startDate,
+                endDate == null ? UNBOUNDED_END : endDate,
+                pageable
+        );
+    }
+
     @Query("""
             select t from ApartmentTransaction t
             where t.apartmentId = :apartmentId
               and t.canceled = false
               and (:areaMin is null or t.exclusiveArea between :areaMin and :areaMax)
-              and (cast(:startDate as LocalDate) is null
-                   or t.dealDate between cast(:startDate as LocalDate) and cast(:endDate as LocalDate))
+              and t.dealDate between :startDate and :endDate
             """)
-    Page<ApartmentTransaction> search(
+    Page<ApartmentTransaction> searchWithin(
             @Param("apartmentId") Long apartmentId,
             @Param("areaMin") BigDecimal areaMin,
             @Param("areaMax") BigDecimal areaMax,
