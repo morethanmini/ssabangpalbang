@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.dto.response.FieldRecordListResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.response.FieldRecordMutationResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -59,6 +60,7 @@ public class FieldRecordService {
     private final FileMetaRepository fileMetaRepository;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
     private final MemberRepository memberRepository;
+    private final PhotoJobEnqueuer photoJobEnqueuer;
 
     public CreateResult create(
             Long studyId,
@@ -288,6 +290,7 @@ public class FieldRecordService {
         assertEditable(record);
 
         Instant now = Instant.now();
+        Long previousPhotoFileId = record.getPhotoFileId();
         if (request.checklistItemId() != null
                 && !request.checklistItemId().equals(record.getChecklistItemId())) {
             validateOwnedItem(
@@ -331,6 +334,9 @@ public class FieldRecordService {
         }
 
         FieldRecord saved = fieldRecordRepository.save(record);
+        if (!Objects.equals(previousPhotoFileId, saved.getPhotoFileId())) {
+            photoJobEnqueuer.onPhotoReplaced(saved);
+        }
         return toMutationResponse(studyId, memberId, saved, true);
     }
 
@@ -369,6 +375,7 @@ public class FieldRecordService {
 
         record.softDelete(Instant.now());
         FieldRecord saved = fieldRecordRepository.save(record);
+        photoJobEnqueuer.onRecordDeleted(saved.getId());
         return new MutationResult(
                 HttpStatus.OK,
                 FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS,

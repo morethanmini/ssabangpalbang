@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -32,6 +33,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -63,6 +65,7 @@ class ReportCompleteServiceTest {
     private final ReportProcessingTokenIssuer tokenIssuer =
             new ReportProcessingTokenIssuer();
     private ReportCompletionPayloadHasher payloadHasher;
+    private final AiExecutionRecorder executionRecorder = mock(AiExecutionRecorder.class);
     private ReportCompleteService service;
     private Report report;
     private ReportProcessingToken token;
@@ -82,7 +85,8 @@ class ReportCompleteServiceTest {
                 ),
                 objectMapper,
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                eventPublisher
+                eventPublisher,
+                executionRecorder
         );
         token = tokenIssuer.issue();
         report = Report.create(7L, 3L, 100L);
@@ -255,6 +259,34 @@ class ReportCompleteServiceTest {
                 ErrorCode.STALE_PROCESSING_TOKEN
         );
         verify(evidenceWriteRepository, never()).countByReportId(REPORT_ID);
+    }
+
+    @Test
+    void 완료는_현재_처리권_시도와_범주_충분_여부_개수로_기록한다() {
+        ReportCompleteRequest request = request("완료 결과", 1, token.rawValue());
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0);
+    }
+
+    @Test
+    void 멱등_재전송과_만료된_처리권은_기록하지_않는다() {
+        assertError(
+                request("완료 결과", 2, token.rawValue()),
+                ErrorCode.STALE_PROCESSING_TOKEN
+        );
+        ReportCompleteRequest request = request("완료 결과", 1, token.rawValue());
+        completeReport(request);
+
+        service.complete(REPORT_ID, request);
+
+        verifyNoInteractions(executionRecorder);
     }
 
     private void completeReport(ReportCompleteRequest request) {
