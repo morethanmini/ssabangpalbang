@@ -83,3 +83,16 @@
   별도 PostgreSQL 13건도 성공했으나 모든 PostgreSQL suite를 실행한 결과는 아니다.
 - `git diff --check` 통과. develop의 기존 SQL은 변경 없이 보존하고 V48/V49/V50만 추가한다.
 - BE-071 실제 세션/CSRF/CORS/회수 E2E는 아직 수행하지 않았으며, 운영 코드는 verifier 부재 시 계속 차단한다.
+
+## MR 게시 전 최종 확인 (2026-10-23)
+
+- develop `de6b1b2`의 공개 리포트 개인정보 가림 변경을 로컬 통합했다.
+  검증 코드 기준 커밋: `5fcbf0f` (이 절 추가는 문서만 변경).
+- 통합 전 전체 suite 강제 재실행도 성공했으며, 위 최신 코드 기준으로 전체 suite를 다시 실행했다.
+- `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (7분 47초).
+  390개 JUnit XML, 총 2,823건 중 2,786건 성공, 기존 선택형 통합 테스트 37건 skipped, 실패/오류 0건.
+- `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --rerun --console=plain`:
+  최신 코드 기준 13건 성공, 실패/오류/skipped 0건.
+- `git diff origin/develop...HEAD --check` 통과. 변경 파일에서 환경변수 파일·인증서·APK/AAB는 제외됐고
+  제한된 비밀키 패턴 검사에서 일치 항목 없음. 기존 개발 브랜치를 덮어쓰는 force push는 사용하지 않는다.
+- MR 범위는 BE-039이며 APK 빌드 설정 브랜치는 별도 유지. BE-071 운영 인증 연동 전 차단과 미정 정책은 유지한다.
