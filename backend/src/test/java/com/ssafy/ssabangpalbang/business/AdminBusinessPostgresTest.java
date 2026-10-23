@@ -83,7 +83,7 @@ class AdminBusinessPostgresTest {
 
     @Test
     void flywaySchemaAndReplayKeepDatabasePrecision() {
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '50' AND success", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '51' AND success", Long.class))
                 .isEqualTo(1L);
         var request = request();
         var first = service.create(request);
@@ -163,12 +163,12 @@ class AdminBusinessPostgresTest {
     }
 
     @Test
-    void upgradingV48PreservesOldApplicationsWithoutGrantingAdmin() {
+    void upgradingV49PreservesOldApplicationsWithoutGrantingAdmin() {
         String db = "be039_upgrade_" + UUID.randomUUID().toString().replace("-", "");
         jdbc.execute("CREATE DATABASE " + db);
         String url = "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + db;
         Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
-                .locations("classpath:db/migration").target("48").load().migrate();
+                .locations("classpath:db/migration").target("49").load().migrate();
         var old = new JdbcTemplate(new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()));
         long member = old.queryForObject("""
                 INSERT INTO member (email, password_hash, nickname) VALUES ('old@example.com', 'unused', 'old') RETURNING id
@@ -231,12 +231,12 @@ class AdminBusinessPostgresTest {
     }
 
     @Test
-    void upgradingV49KeepsCompanyUnpublishedAndOldAuditIntact() {
-        String db = "be039_v49_" + UUID.randomUUID().toString().replace("-", "");
+    void upgradingV50KeepsCompanyUnpublishedAndOldAuditIntact() {
+        String db = "be039_v50_" + UUID.randomUUID().toString().replace("-", "");
         jdbc.execute("CREATE DATABASE " + db);
         String url = "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + db;
         Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
-                .locations("classpath:db/migration").target("49").load().migrate();
+                .locations("classpath:db/migration").target("50").load().migrate();
         var old = new JdbcTemplate(new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()));
         long member = old.queryForObject("""
                 INSERT INTO member(email, password_hash, nickname) VALUES ('v39@example.com', 'unused', 'v39') RETURNING id

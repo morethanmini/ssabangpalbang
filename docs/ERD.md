@@ -2,15 +2,15 @@
 
 DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Flyway
 마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 관리자 업체 및 STT 비동기 처리 영역,
-아파트·실거래 배치 적재 영역, AI 실행 이력 영역을 정리한다.
+아파트·실거래 배치 적재 영역, AI 실행 이력 영역, 관리자 웹 계정 영역을 정리한다.
 
 ## 관리자 업체 관리 (BE-039)
 
-- V48: 업체 및 과거 셀프서비스 신청/감사 이력.
-- V49: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V50: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
-- 미공유 BE-039 브랜치의 기존 V38/39/40을 develop V47 이후로 이동했다. 공유된 배치·회원·사진·AI 마이그레이션은 유지한다.
-- 관리자 웹 세션 테이블은 BE-071 범위이며 여기서 임의 정의하지 않는다.
+- V49: 업체 및 과거 셀프서비스 신청/감사 이력.
+- V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
+- V51: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
+- develop의 BE-071 V48을 보존하고 미병합 BE-039의 V48/49/50만 V49/50/51로 이동했다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션은 수정하지 않는다.
+- BE-071의 admin_account와 아래의 member/admin_member는 별도 식별자다. 감사 행위자·권한 모델과 경로를 연결하기 전에는 업체 API를 개방하지 않는다.
 
 ```mermaid
 erDiagram
@@ -69,7 +69,7 @@ erDiagram
 ```
 
 - BUSINESS_ACCOUNT 유일성: (created_by_member_id, client_request_id). 사업자번호 유일성/실존 검증은 별개.
-- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V50 초기값은 기존 row 포함 DRAFT.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V51 초기값은 기존 row 포함 DRAFT.
 - deleted_at과 deleted_by_member_id는 둘 다 null 또는 둘 다 값이 있어야 한다.
 - 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
 - BUSINESS_AUDIT_LOG action: 기존 CREATE_DRAFT/CREATE_BUSINESS/UPDATE_BUSINESS +
@@ -485,3 +485,30 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 조회 서비스(`AiExecutionQueryService`)는 정체 기준(`ai.execution.checklist-stale-after` 기본 5분,
 `ai.execution.report-stale-after` 기본 1시간)을 넘긴 열린 Run을 `INCOMPLETE`(결과 unknown)로 표시한다.
 Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL로만 찾을 수 있다.
+
+## 관리자 웹 계정 (BE-071)
+
+`V48__create_admin_account.sql`(S15P31F104-211). 관리자 웹 전용 계정·권한·감사 이력이다. 앱 회원(`member`)과 분리해
+앱 Access Token으로는 관리자 API를 쓸 수 없게 한다. 세션은 DB가 아니라 Redis(`admin:session:{세션 ID 해시}`)에 둔다.
+
+- 관리자 상태·권한은 요청마다 이 테이블에서 다시 읽는다. 정지(`DISABLED`)·권한 삭제가 다음 요청부터 반영된다.
+- 관리자 계정은 지우지 않고 `DISABLED`로 바꾼다. 감사 이력 FK가 삭제를 막는다(이력 보존).
+- 감사 이력 보존 기간은 정해지지 않았다(PM-010).
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `admin_account` | `login_id` UNIQUE, `password_hash`(BCrypt), `name`, `status`(ACTIVE/DISABLED) | 첫 관리자는 서버 기동 시 환경변수로 만든다 |
+| `admin_account_permission` | PK `(admin_account_id, permission)`, `permission`(COMMUNITY/BM/APARTMENT/REVIEW/AI_OPS) | 관리자 웹 메뉴 묶음 권한. 계정을 지우면 함께 지워진다(CASCADE) |
+| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `created_at` | 로그인 성공·실패·잠금·로그아웃. 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `admin_account` | UNIQUE | `uq_admin_account_login_id` | `(login_id)` |
+| `admin_account` | CHECK | `ck_admin_account_status` | `status IN (ACTIVE, DISABLED)` |
+| `admin_account_permission` | FK | (자동 이름) | `admin_account_id -> admin_account.id ON DELETE CASCADE` |
+| `admin_account_permission` | CHECK | `ck_admin_account_permission_permission` | `permission IN (COMMUNITY, BM, APARTMENT, REVIEW, AI_OPS)` |
+| `admin_audit_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT)` — 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
+| `admin_audit_log` | INDEX | `idx_admin_audit_log_admin_account_created` | `(admin_account_id, created_at)` |

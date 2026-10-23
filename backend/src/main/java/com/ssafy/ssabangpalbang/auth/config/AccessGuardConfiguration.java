@@ -34,7 +34,8 @@ public class AccessGuardConfiguration {
                 "/api/v1/auth/social-signup",
                 "/api/v1/auth/password-reset/*",
                 "/account/delete",
-                "/account/delete/social"
+                "/account/delete/social",
+                "/api/v1/admin/auth/login"
         );
         registration.setOrder(SecurityProperties.DEFAULT_FILTER_ORDER - 1);
         return registration;

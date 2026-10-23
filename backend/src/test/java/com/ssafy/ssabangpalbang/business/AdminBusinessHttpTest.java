@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier;
+import com.ssafy.ssabangpalbang.admin.service.AdminAccessService;
 import com.ssafy.ssabangpalbang.business.service.AdminBusinessService;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
@@ -504,13 +505,12 @@ class AdminBusinessHttpTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @ComponentScan({"com.ssafy.ssabangpalbang.business.controller", "com.ssafy.ssabangpalbang.business.service",
-            "com.ssafy.ssabangpalbang.admin.service"})
+    @ComponentScan({"com.ssafy.ssabangpalbang.business.controller", "com.ssafy.ssabangpalbang.business.service"})
     @EntityScan({"com.ssafy.ssabangpalbang.member", "com.ssafy.ssabangpalbang.business.domain",
             "com.ssafy.ssabangpalbang.admin.domain"})
     @EnableJpaRepositories({"com.ssafy.ssabangpalbang.member.repository", "com.ssafy.ssabangpalbang.business.repository",
             "com.ssafy.ssabangpalbang.admin.repository"})
-    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class})
+    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class, AdminAccessService.class})
     static class TestApplication {
         @Bean Clock clock() { return Clock.fixed(Instant.parse("2026-10-20T04:00:00.123456789Z"), ZoneOffset.UTC); }
     }

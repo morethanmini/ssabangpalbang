@@ -78,8 +78,30 @@ Authorization: Bearer {accessToken}
 
 비밀번호를 받거나 메일을 보내는 공개 `POST` 요청은 IP별로 1분에 10회까지 받는다. 넘으면 `429 COMMON_TOO_MANY_REQUESTS`와 `Retry-After: 60` 헤더를 반환한다.
 
-- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`
+- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`, `/api/v1/admin/auth/login`
 - IP는 nginx가 넣는 `X-Real-IP`를 쓴다. Redis 장애 시에는 제한 없이 통과시킨다.
+
+### 관리자 웹 인증 정책
+
+`/api/v1/admin/**`는 앱 JWT와 분리된 관리자 웹 전용 세션으로만 호출한다(BE-071). 앱 Access Token은 관리자 계정이어도 관리자 API에서 `401`이다.
+
+- 로그인하면 `SSBP_ADMIN_SESSION` 쿠키(`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/admin`, 브라우저를 닫으면 삭제)를 발급한다. 세션은 서버(Redis)에 두고 요청이 없으면 30분, 로그인 후 최대 8시간에 끝난다(`ssabangpalbang.admin.session.*`로 조정).
+- 관리자 상태·권한은 요청마다 다시 확인한다. 계정 정지·권한 회수는 다음 요청부터 반영되고, 로그아웃한 세션 쿠키는 바로 `401`이다.
+- 변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 없거나 다르면 `403 COMMON_FORBIDDEN`. 로그인 요청만 예외다.
+- 권한은 경로로 정한다. 관리자 API를 만들 때 아래 경로에 맞추면 권한 검사가 붙는다. 표에 없는 관리자 경로는 모두 거부한다.
+
+| 경로 | 필요 권한 |
+| --- | --- |
+| `/api/v1/admin/auth/me`, `/api/v1/admin/auth/logout` | 로그인한 관리자 |
+| `/api/v1/admin/community/**` | `COMMUNITY` |
+| `/api/v1/admin/bm/**` | `BM` |
+| `/api/v1/admin/apartment/**` | `APARTMENT` |
+| `/api/v1/admin/review/**` | `REVIEW` |
+| `/api/v1/admin/ai-ops/**` | `AI_OPS` |
+
+- 세션이 없거나 끝났으면 `401 AUTH_ACCESS_TOKEN_INVALID`, 권한이 없으면 `403 COMMON_FORBIDDEN`.
+- 컨트롤러에서는 `@AuthenticationPrincipal AdminPrincipal`로 관리자 ID·이름·권한을 받는다.
+- 첫 관리자는 서버 기동 시 `SSABANGPALBANG_ADMIN_BOOTSTRAP_LOGIN_ID`·`SSABANGPALBANG_ADMIN_BOOTSTRAP_PASSWORD`(12자 이상)로 한 명 만든다. 같은 아이디가 있으면 만들지 않는다.
 
 ### 회원 공개 정보 정책
 
@@ -255,6 +277,9 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/members/me/favorite-reports` | 내가 찜한 리포트 목록 조회 | 완료 | 박재명 |
 | `DELETE` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 해제 | 완료 | 박재명 |
 | `PUT` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 | 완료 | 박재명 |
+| `POST` | `/api/v1/admin/auth/login` | 관리자 로그인 | 진행 중 | 이상민 |
+| `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
+| `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 
 ## 상세 API 명세
 
@@ -435,15 +460,19 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 
 - 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
   business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
-- V48/V49 위에 V50으로 생명주기·논리 삭제·감사 메타데이터를 확장한다. 미공유 BE-039의 V38/39/40은 최신 develop의 번호 충돌을 피해 V48/49/50으로 이동했다.
+- V49/V50 위에 V51로 생명주기·논리 삭제·감사 메타데이터를 확장한다. develop의 BE-071 V48은 보존하고 미병합 BE-039의 V48/49/50만 V49/50/51로 이동했다.
   기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
-- V49는 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
+- V50은 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.
 - 관리자 로그인·화면, 계약 파일, 광고/매물 자체의 등록·심사·게시·기간 관리는 후속 범위다.
 - PM-018의 가격, 중복 문의 판정 기간, 이의제기 기간, 계약 기간·노출량·지역 범위,
   청구 주기, 취소·환불 산식, 연락처 확인 방식, 실제 청구 승인 조건은 미정이다.
   이번 API에는 임의의 운영 기본값이나 청구 기능을 추가하지 않는다.
 - 기술적 재시도 중복 방지는 상업적 문의 중복 판정 정책과 별개다.
+- BE-071 병합 후에도 이 API는 개방되지 않는다. 실제 관리자 주체는 별도 admin_account이고,
+  허용 BM 경로는 `/api/v1/admin/bm/**`다. 기존 businesses 경로는 보안 체인에서 401/403으로,
+  서비스 직접 호출은 verifier 부재로 차단된다. 동일 숫자의 adminId/memberId를 임의 매핑하지 않는다.
+  실제 주체·감사 FK·경로 연결은 `docs/contracts/admin-session-be071.md`의 후속 범위를 따른다.
 
 ---
 
@@ -34987,6 +35016,95 @@ Authorization: Bearer {BATCH_INTERNAL_TOKEN}
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `lawdCode`가 숫자 5자리가 아님 |
 | `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+
+---
+
+## 관리자 로그인
+
+Method: POST
+URI: /api/v1/admin/auth/login
+담당자: 이상민
+
+관리자 웹 전용 로그인이다. 앱 회원 로그인과 계정·세션이 분리돼 있다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+
+### Request
+
+```json
+{
+  "loginId": "admin",
+  "password": "********"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `loginId` | String | Y | 관리자 아이디. 앞뒤 공백 제거, 50자 이하 |
+| `password` | String | Y | 128자 이하 |
+
+### Response
+
+`Set-Cookie: SSBP_ADMIN_SESSION=...; Path=/api/v1/admin; Secure; HttpOnly; SameSite=Strict`
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_LOGIN_SUCCESS",
+  "message": "관리자 로그인에 성공했습니다.",
+  "data": {
+    "adminId": 1,
+    "name": "관리자",
+    "permissions": ["COMMUNITY", "BM", "APARTMENT", "REVIEW", "AI_OPS"]
+  },
+  "timestamp": "2026-10-23T14:00:00+09:00"
+}
+```
+
+### 처리 기준
+
+- 없는 아이디·비밀번호 불일치·정지된 계정은 구분하지 않고 같은 `401`로 거절한다.
+- 같은 아이디로 연속 5번 실패하면 15분 잠긴다(맞는 비밀번호도 거절). 성공하면 실패 횟수를 지운다. IP별 공개 요청 제한도 함께 적용된다.
+- 성공·실패·잠금·로그아웃은 `admin_audit_log`에 아이디·IP·시각과 함께 남는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락·길이 초과 |
+| `401` | `AUTH_LOGIN_FAILED` | 아이디·비밀번호 불일치 또는 정지된 계정 ("아이디 또는 비밀번호를 확인해 주세요.") |
+| `429` | `COMMON_TOO_MANY_REQUESTS` | 연속 실패로 잠김 또는 IP별 요청 제한 |
+
+---
+
+## 관리자 세션 확인
+
+Method: GET
+URI: /api/v1/admin/auth/me
+담당자: 이상민
+
+관리자 웹이 처음 열릴 때 세션이 살아 있는지 확인한다. 응답 `data`는 로그인 응답과 같다(`code: ADMIN_SESSION_FOUND`).
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료·로그아웃·정지된 계정 |
+
+---
+
+## 관리자 로그아웃
+
+Method: POST
+URI: /api/v1/admin/auth/logout
+담당자: 이상민
+
+서버에서 세션을 지우고 `SSBP_ADMIN_SESSION` 쿠키를 만료시킨다(`Max-Age=0`). 같은 쿠키로 다시 요청하면 `401`이다. `X-XSRF-TOKEN` 헤더가 필요하다. 응답 `code: ADMIN_LOGOUT_SUCCESS`, `data: null`.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료 |
+| `403` | `COMMON_FORBIDDEN` | XSRF 토큰 없음·불일치 |
 
 ---
 

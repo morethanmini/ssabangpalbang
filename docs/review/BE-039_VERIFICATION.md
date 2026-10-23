@@ -96,3 +96,28 @@
 - `git diff origin/develop...HEAD --check` 통과. 변경 파일에서 환경변수 파일·인증서·APK/AAB는 제외됐고
   제한된 비밀키 패턴 검사에서 일치 항목 없음. 기존 개발 브랜치를 덮어쓰는 force push는 사용하지 않는다.
 - MR 범위는 BE-039이며 APK 빌드 설정 브랜치는 별도 유지. BE-071 운영 인증 연동 전 차단과 미정 정책은 유지한다.
+
+## MR !29 충돌 수정 — BE-071 병합 이후 (2026-10-23)
+
+- 원인: develop `c0ba8c2`의 ERD 소개 문장 동시 수정 및 V48 관리자 계정 SQL과 BE-039 V48 중복.
+- RED 재현: 실제 Flyway 리소스 해석에서 `Found more than one migration with version 48` 확인.
+  BE-039 HTTP 테스트도 admin.service 전체 스캔으로 새 AdminAuthService가 유입되어
+  AdminSessionStore 빈 누락으로 실패했다.
+- 수정: ERD 양쪽 설명을 보존하고 develop V48 SQL은 유지. BE-039만 V49/V50/V51로 이동하고
+  이관 테스트의 기준 버전을 맞췄다. HTTP 테스트 구성은 AdminAccessService만 명시적으로 import하여
+  업체 테스트에 별도 인증 서비스/부트스트랩을 끌어들이지 않는다. 운영 보안 설정은 변경하지 않았다.
+- 범위 판단: 실제 BE-071은 member와 분리된 admin_account 및 `/api/v1/admin/bm/**`를 사용한다.
+  앱 회원 기반 감사 FK/기존 경로를 임의 매핑하지 않으며, verifier 미연결과 경로 차단을 유지한다.
+  실제 인증 연결은 후속 작업으로 계약 문서에 차이를 명시한다.
+- 기존 BE-039 번호를 적용한 별도 DB는 이관 검토 대상이다. repair·체크섬 수정·운영 DB 초기화 없음.
+- 충돌 수정 후 검증 결과:
+  - `gradlew.bat test --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --tests '*BusinessMigrationVersionTest' --tests '*AdminSecurityPolicyTest' --console=plain`:
+    BUILD SUCCESSFUL. 5개 클래스, 68건 성공, 실패/오류/skipped 0건.
+  - `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`:
+    BUILD SUCCESSFUL. 13건 성공, 실패/오류/skipped 0건. V49/V50→V51 이관 및 동시성/롤백 회귀 포함.
+  - `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (6분 49초).
+    JUnit XML 394개, 총 2,845건 중 2,808건 성공, 기존 선택형 통합 테스트 37건 skipped, 실패/오류 0건.
+    별도 PostgreSQL 13건은 이 전체 suite 수에 포함되지 않는다.
+  - `git diff --cached --check` 통과 및 미해결 Git 충돌 파일 없음.
+    develop V48 SQL의 Git blob 일치를 확인했으며 기존 develop 마이그레이션 변경 없음.
+- 위 검증은 BE-071 실제 세션과 업체 API의 인증 연결 완료를 뜻하지 않는다. 기존 차단은 유지한다.

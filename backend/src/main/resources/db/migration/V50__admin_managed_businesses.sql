@@ -1,4 +1,4 @@
--- Preserve V48 history; retire self-service applications without deleting their records.
+-- Preserve V49 business history; retire self-service applications without deleting their records.
 -- No automatic admin grants and no agreement/advertising/billing defaults.
 CREATE TABLE admin_member (
     member_id BIGINT PRIMARY KEY REFERENCES member(id),

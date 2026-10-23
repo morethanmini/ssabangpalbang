@@ -2,14 +2,27 @@
 
 담당 경계: BE-039 박재명 / BE-071 이상민. Jira S15P31F104-170 / S15P31F104-211.
 
+## BE-071 병합 후 확인된 연결 차이 (2026-10-23)
+
+- develop `c0ba8c2`에 관리자 웹 인증이 병합됐다. 실제 주체는 앱 회원과 분리된
+  `admin_account`의 `AdminPrincipal.adminId`이며, BE-039의 기존 `memberId`가 아니다.
+- BE-071은 쿠키 세션과 CSRF를 사용하며 BM 허용 경로는 `/api/v1/admin/bm/**`이다.
+  기존 `/api/v1/admin/businesses`는 허용 경로 밖이므로 보안 체인이 거부한다.
+- 운영 `AdminSessionVerifier` 구현 빈도 아직 없어 서비스 직접 호출은 계속 차단된다.
+  기존 포트는 아래에 기록하지만 현재 BE-071과 연결 완료된 계약이 아니다.
+- 충돌 해결에서 관리자 ID를 같은 숫자의 앱 회원 ID로 간주하거나 앱 JWT·임시 헤더로 우회하지 않는다.
+- 후속 연결 시 사업자/감사 FK의 주체, 권한 검증·잠금 순서, BM 경로 및 API 계약을 함께 정리하고
+  정상 관리자/앱 JWT/CSRF/권한 회수 E2E를 검증해야 한다. 이번 충돌 수정에 임의로 포함하지 않는다.
+
 ## 지금 적용되는 차단
 
 BE-039은 관리자 로그인·세션 발급을 구현하지 않는다. 운영 코드에 AdminSessionVerifier 구현 빈이
 없으므로 업체 API는 사용할 수 없다. 앱 JWT를 가진 관리자도 예외가 아니다.
-기존 SecurityFilterChain이 인증 없는 요청은 401로 거부하고, 인증된 앱 요청이 서비스에 도달하더라도
-ADMIN_SESSION_REQUIRED(403)로 거부한다. 이 경계를 느슨하게 하는 임시 헤더/role/프로필 설정은 없다.
+BE-071 보안 체인이 미허용 경로 및 유효 세션 없는 요청을 401/403으로 거부한다.
+서비스에 직접 도달하더라도 ADMIN_SESSION_REQUIRED(403)로 거부한다.
+이 경계를 느슨하게 하는 임시 헤더/role/프로필 설정은 없다.
 
-## BE-071 제공 지점
+## 기존 BE-039 포트 (현재 BE-071 미연결)
 
 `com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier` 인터페이스의
 `Long requireVerifiedMemberId()`를 구현한 Spring 빈 **정확히 1개**를 제공한다.
@@ -33,8 +46,8 @@ ADMIN_SESSION_REQUIRED(403)로 거부한다. 이 경계를 느슨하게 하는 �
 5. 세션 회수/관리자 권한 회수와 진행 중 요청의 경계. 기존 DB 권한 잠금 순서는
    member → admin_member → business_account이므로 반대 순서의 잠금을 추가하지 않는다.
 
-쿠키/토큰 방식, 세션 기간, 추가 인증 및 상세 관리자 역할 정책은 **팀 합의 필요**.
-BE-039은 이를 임의 지정하지 않는다.
+BE-071이 이미 구현한 쿠키 세션·CSRF·권한 정책을 약화하지 않는다. BE-039의 기존 회원 기반
+행위자/FK를 실제 관리자 계정 모델로 연결하는 방식은 후속 설계·구현이 필요하다.
 
 ## 연결 검증 체크리스트
 
