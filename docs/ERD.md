@@ -169,6 +169,27 @@ STT 신뢰성 마이그레이션은 최초 브랜치 작업에서 `V12`로 추�
 - `flyway repair`만 실행하면 이미 생성된 테이블과 현재 `V14`의 충돌을 해결하지
   못하므로 단독 대응으로 사용하지 않는다.
 
+### V51 받아쓰기 구간 (AI-007, S15P31F104-43)
+
+- `V51__add_field_record_transcript_segment.sql`: STT 현장 기록의 구간별 시작·종료 시각(녹음 시작 기준 밀리초)과 문장.
+  녹음 1개 = 현장 기록 1개는 그대로이고, 구간은 그 기록에 딸린다. 상세는 `docs/STT_LONG_AUDIO.md`.
+- STT 문장을 고치거나 기록을 지우면(soft delete) `FieldRecordService`가 그 기록의 구간을 지운다.
+
+```mermaid
+erDiagram
+    FIELD_RECORD ||--o{ FIELD_RECORD_TRANSCRIPT_SEGMENT : "field_record_id (ON DELETE CASCADE)"
+
+    FIELD_RECORD_TRANSCRIPT_SEGMENT {
+        BIGINT id PK
+        BIGINT field_record_id FK
+        INT seq "UK(field_record_id, seq), 0부터"
+        INT start_ms
+        INT end_ms "start_ms 이상"
+        VARCHAR_2000 text_content
+        TIMESTAMPTZ created_at
+    }
+```
+
 ## 아파트·실거래 배치 적재
 
 - `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙

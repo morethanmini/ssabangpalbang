@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
 import com.ssafy.ssabangpalbang.media.repository.FileMetaRepository;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
@@ -55,7 +56,8 @@ class FieldRecordListServiceTest {
                 mock(FileMetaRepository.class),
                 urlProvider,
                 memberRepository,
-                mock(PhotoJobEnqueuer.class)
+                mock(PhotoJobEnqueuer.class),
+                mock(FieldRecordTranscriptSegmentRepository.class)
         );
 
         FieldSession session = mock(FieldSession.class);

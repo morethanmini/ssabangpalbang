@@ -13,6 +13,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -61,6 +62,7 @@ public class FieldRecordService {
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
     private final MemberRepository memberRepository;
     private final PhotoJobEnqueuer photoJobEnqueuer;
+    private final FieldRecordTranscriptSegmentRepository transcriptSegmentRepository;
 
     public CreateResult create(
             Long studyId,
@@ -328,7 +330,12 @@ public class FieldRecordService {
                     throw new BusinessException(ErrorCode.FIELD_RECORD_UPDATE_FIELD_INVALID);
                 }
                 if (request.textContent() != null) {
+                    String previousText = record.getTextContent();
                     record.updateTextContent(requireNonBlankText(request.textContent()), now);
+                    if (!Objects.equals(previousText, record.getTextContent())) {
+                        // 고친 문장과 받아쓰기 구간(AI-007)이 더는 맞지 않는다.
+                        transcriptSegmentRepository.deleteByFieldRecordId(record.getId());
+                    }
                 }
             }
         }
@@ -376,6 +383,9 @@ public class FieldRecordService {
         record.softDelete(Instant.now());
         FieldRecord saved = fieldRecordRepository.save(record);
         photoJobEnqueuer.onRecordDeleted(saved.getId());
+        if (saved.getSourceType() == FieldRecordSourceType.STT) {
+            transcriptSegmentRepository.deleteByFieldRecordId(saved.getId());
+        }
         return new MutationResult(
                 HttpStatus.OK,
                 FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS,

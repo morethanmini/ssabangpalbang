@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -47,6 +48,7 @@ class FieldRecordMutationServiceTest {
     private MediaAccessUrlProvider urlProvider;
     private FieldPhotoValidator fieldPhotoValidator;
     private PhotoJobEnqueuer photoJobEnqueuer;
+    private FieldRecordTranscriptSegmentRepository transcriptSegmentRepository;
     private FieldRecordService service;
 
     @BeforeEach
@@ -59,6 +61,7 @@ class FieldRecordMutationServiceTest {
         urlProvider = mock(MediaAccessUrlProvider.class);
         fieldPhotoValidator = mock(FieldPhotoValidator.class);
         photoJobEnqueuer = mock(PhotoJobEnqueuer.class);
+        transcriptSegmentRepository = mock(FieldRecordTranscriptSegmentRepository.class);
         when(urlProvider.issueAll(any())).thenReturn(Map.of());
         when(fieldRecordCountRepository.countByAuthorAndItemIds(any(), anyCollection()))
                 .thenReturn(Map.of(501L, 1, 502L, 0));
@@ -73,7 +76,8 @@ class FieldRecordMutationServiceTest {
                 mock(FileMetaRepository.class),
                 urlProvider,
                 memberRepository,
-                photoJobEnqueuer
+                photoJobEnqueuer,
+                transcriptSegmentRepository
         );
 
         FieldSession session = mock(FieldSession.class);
@@ -121,6 +125,23 @@ class FieldRecordMutationServiceTest {
 
         assertThat(response.textContent()).isEqualTo("교정문");
         assertThat(response.sourceType()).isEqualTo("STT");
+        verify(transcriptSegmentRepository).deleteByFieldRecordId(901L);
+    }
+
+    @Test
+    void STT_같은_문장으로_수정하면_받아쓰기_구간을_지우지_않는다() {
+        FieldRecord record = FieldRecord.reconstructStt(
+                100L, 501L, 42L, "원문", FieldRecord.STT_STATUS_DONE,
+                "STT:same", Instant.now()
+        );
+        ReflectionTestUtils.setField(record, "id", 902L);
+        when(fieldRecordRepository.findByIdAndSessionIdForUpdate(902L, 100L))
+                .thenReturn(Optional.of(record));
+        when(fieldRecordRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.update(7L, 42L, 902L, new FieldRecordUpdateRequest(null, " 원문 ", null));
+
+        verify(transcriptSegmentRepository, never()).deleteByFieldRecordId(any());
     }
 
     @Test
@@ -360,6 +381,7 @@ class FieldRecordMutationServiceTest {
 
         var deleted = service.delete(7L, 42L, 914L);
         assertThat(deleted.responseCode()).isEqualTo(FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS);
+        verify(transcriptSegmentRepository).deleteByFieldRecordId(914L);
     }
 
     private static FieldRecord photoRecord(
