@@ -28,14 +28,10 @@ import {
   getApartmentTransactions,
   type ApartmentTransaction,
 } from '@/features/apartment/api/apartmentDetail';
-import {
-  formatAreaLabel,
-  formatDealDate,
-  formatFloor,
-  formatPriceDetail,
-} from '@/features/apartment/format';
+import { formatDealDate, formatFloor, formatPriceDetail } from '@/features/apartment/format';
 import {
   buildAreaChips,
+  formatExactArea,
   periodToParams,
   resolveTransactionListState,
   TRANSACTION_LIST_SORTS,
@@ -98,7 +94,7 @@ function TransactionRow({ transaction }: { transaction: ApartmentTransaction }) 
           {[
             transaction.exclusiveArea === null
               ? '면적 정보 없음'
-              : formatAreaLabel(transaction.exclusiveArea),
+              : formatExactArea(transaction.exclusiveArea),
             formatFloor(transaction.floor),
           ].join(' · ')}
         </Text>
@@ -223,7 +219,7 @@ export function ApartmentTransactionSheet({
                 <Chip
                   key={chipArea}
                   accessibilityLabel={`전용면적 ${chipArea}제곱미터`}
-                  label={formatAreaLabel(chipArea)}
+                  label={formatExactArea(chipArea)}
                   onPress={() => setSelectedArea(chipArea)}
                   selected={area === chipArea}
                 />
@@ -313,8 +309,8 @@ const styles = StyleSheet.create({
     backgroundColor: MODAL_SCRIM_COLOR,
   },
   sheet: {
-    maxHeight: '82%',
-    minHeight: 420,
+    // 결과 건수가 바뀌어도 필터 칩 위치가 움직이지 않게 높이를 고정합니다.
+    height: '82%',
     overflow: 'hidden',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,

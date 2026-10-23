@@ -11,9 +11,8 @@ const { outputText } = ts.transpileModule(source, {
     target: ts.ScriptTarget.ES2022,
   },
 });
-const { buildAreaChips, periodToParams, resolveTransactionListState } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
-);
+const { buildAreaChips, formatExactArea, periodToParams, resolveTransactionListState } =
+  await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
 test('전체 기간은 날짜 파라미터를 보내지 않는다', () => {
   assert.deepEqual(periodToParams('ALL', new Date(2026, 9, 22)), {});
@@ -69,4 +68,20 @@ test('목록 상태는 로딩 → 오류 → 빈 결과 → 목록 순으로 정
     resolveTransactionListState({ isError: false, isPending: false, itemCount: 2 }),
     'ready',
   );
+});
+
+test('0.1㎡ 안쪽으로 붙은 면적은 칩 하나로 합치고 최신 거래 면적을 대표로 쓴다', () => {
+  assert.deepEqual(buildAreaChips(84.8, [84.79, 84.8, 84.85]), [84.8]);
+  assert.deepEqual(buildAreaChips(null, [84.79, 84.8]), [84.79]);
+});
+
+test('0.1㎡ 이상 떨어진 면적은 별도 칩으로 둔다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.6, 84.9, 84.4]), [84.4, 84.6, 84.9]);
+});
+
+test('면적 표기는 소수 둘째 자리까지 보이고 끝의 0은 뗀다', () => {
+  assert.equal(formatExactArea(84.8), '84.8㎡');
+  assert.equal(formatExactArea(59.97), '59.97㎡');
+  assert.equal(formatExactArea(85), '85㎡');
+  assert.equal(formatExactArea(114.5), '114.5㎡');
 });

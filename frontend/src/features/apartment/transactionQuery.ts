@@ -66,8 +66,12 @@ function roundArea(area: number): number {
   return Math.round(area * 100) / 100;
 }
 
+/** 서로 이 값(㎡)보다 가까운 면적은 같은 타입으로 보고 칩 하나로 합칩니다. 서버 조회 범위가 ±0.05㎡라 결과가 거의 같습니다. */
+const AREA_MERGE_GAP = 0.1;
+
 /**
- * 면적 칩 목록. 상세의 최신 거래 면적과 조회 결과 면적을 합쳐 중복 없이 오름차순으로 돌려줍니다.
+ * 면적 칩 목록. 상세의 최신 거래 면적과 조회 결과 면적을 합쳐 오름차순으로 돌려줍니다.
+ * 0.1㎡ 안쪽으로 붙어 있는 면적은 하나로 합치고(최신 거래 면적이 있으면 그 값을 대표로),
  * null·0 이하·숫자가 아닌 값은 버립니다.
  */
 export function buildAreaChips(
@@ -82,7 +86,33 @@ export function buildAreaChips(
     }
   }
 
-  return [...areas].sort((left, right) => left - right);
+  const sorted = [...areas].sort((left, right) => left - right);
+  const preferred =
+    typeof latestArea === 'number' && Number.isFinite(latestArea) && latestArea > 0
+      ? roundArea(latestArea)
+      : null;
+  const chips: number[] = [];
+  let cluster: number[] = [];
+
+  const flush = () => {
+    if (cluster.length === 0) return;
+    chips.push(preferred !== null && cluster.includes(preferred) ? preferred : (cluster[0] ?? 0));
+    cluster = [];
+  };
+
+  for (const area of sorted) {
+    const previous = cluster[cluster.length - 1];
+    if (previous !== undefined && area - previous >= AREA_MERGE_GAP - 1e-9) flush();
+    cluster.push(area);
+  }
+  flush();
+
+  return chips;
+}
+
+/** 전용면적 표기. 소수 둘째 자리까지 보여 주되 끝의 0은 뗍니다. 예: 84.8㎡, 59.97㎡, 85㎡ */
+export function formatExactArea(area: number): string {
+  return `${Number(area.toFixed(2))}㎡`;
 }
 
 /** 목록 영역에 무엇을 그릴지 정합니다. 이전 데이터가 있어도 오류면 오류를 우선합니다. */
