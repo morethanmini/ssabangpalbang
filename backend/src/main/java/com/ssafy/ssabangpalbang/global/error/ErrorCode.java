@@ -4,6 +4,41 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BUSINESS_STATUS_TRANSITION_INVALID(
+            HttpStatus.CONFLICT,
+            "BUSINESS_STATUS_TRANSITION_INVALID",
+            "허용되지 않는 업체 상태 변경입니다."
+    ),
+    BUSINESS_DELETED(
+            HttpStatus.CONFLICT,
+            "BUSINESS_DELETED",
+            "이미 삭제된 업체입니다. 기존 등록 요청을 재사용할 수 없습니다."
+    ),
+    ADMIN_SESSION_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "ADMIN_SESSION_REQUIRED",
+            "관리자 웹 전용 인증이 필요합니다."
+    ),
+    ADMIN_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "ADMIN_ACCESS_DENIED",
+            "관리자 권한이 필요합니다."
+    ),
+    BUSINESS_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "BUSINESS_NOT_FOUND",
+            "업체 정보를 찾을 수 없습니다."
+    ),
+    BUSINESS_VERSION_CONFLICT(
+            HttpStatus.CONFLICT,
+            "BUSINESS_VERSION_CONFLICT",
+            "업체 정보가 변경되었습니다. 다시 조회한 후 수정해 주세요."
+    ),
+    BUSINESS_REQUEST_CONFLICT(
+            HttpStatus.CONFLICT,
+            "BUSINESS_REQUEST_CONFLICT",
+            "동일한 요청 ID로 다른 업체 정보를 등록할 수 없습니다."
+    ),
     APARTMENT_BOUNDS_REQUIRED(
             HttpStatus.BAD_REQUEST,
             "APARTMENT_BOUNDS_REQUIRED",

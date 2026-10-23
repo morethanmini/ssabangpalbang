@@ -8,6 +8,7 @@ import re
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.providers.audio_store import (
@@ -17,8 +18,20 @@ from app.providers.audio_store import (
     AudioNotFoundError,
     AudioStore,
 )
-from app.providers.stt_provider import SttProvider, SttProviderError
+from app.providers.stt_provider import (
+    SttProvider,
+    SttProviderError,
+    TranscriptSegment,
+    Transcription,
+)
 from app.schemas.stt import SttRequest
+from app.services.audio_chunking import (
+    AudioChunk,
+    place_segments,
+    plan_chunks,
+    wav_duration_seconds,
+    write_wav_slice,
+)
 
 
 class SttProcessingError(Exception):
@@ -31,6 +44,14 @@ class SttProcessingError(Exception):
         self.retryable = retryable
 
 
+@dataclass(frozen=True)
+class SttTranscript:
+    """Whole-recording text plus timestamped segments (seconds, recording timeline)."""
+
+    text: str
+    segments: tuple[TranscriptSegment, ...]
+
+
 class SttService:
     def __init__(
         self,
@@ -40,11 +61,22 @@ class SttService:
         provider: SttProvider,
         timeout_seconds: int = 600,
         max_concurrency: int = 1,
+        chunk_seconds: float = 600,
+        chunk_overlap_seconds: float = 10,
+        chunk_max_attempts: int = 2,
+        max_audio_seconds: float = 0,
     ) -> None:
+        if chunk_max_attempts < 1:
+            raise ValueError("chunk_max_attempts must be >= 1")
+        plan_chunks(0, chunk_seconds=chunk_seconds, overlap_seconds=chunk_overlap_seconds)
         self._audio_store = audio_store
         self._normalizer = normalizer
         self._provider = provider
         self._timeout_seconds = timeout_seconds
+        self._chunk_seconds = chunk_seconds
+        self._chunk_overlap_seconds = chunk_overlap_seconds
+        self._chunk_max_attempts = chunk_max_attempts
+        self._max_audio_seconds = max_audio_seconds
         self._closed = threading.Event()
         self._executor = ThreadPoolExecutor(
             max_workers=max_concurrency,
@@ -52,6 +84,10 @@ class SttService:
         )
 
     async def transcribe(self, request: SttRequest) -> str:
+        """Return only the recording text (kept for callers that ignore segments)."""
+        return (await self.transcribe_detailed(request)).text
+
+    async def transcribe_detailed(self, request: SttRequest) -> SttTranscript:
         """Run all blocking media/model work outside FastAPI's event loop."""
         if self._closed.is_set():
             raise SttProcessingError(
@@ -103,7 +139,7 @@ class SttService:
         self,
         request: SttRequest,
         cancelled: threading.Event,
-    ) -> str:
+    ) -> SttTranscript:
         suffix = self._safe_suffix(request.objectKey)
         try:
             self._raise_if_cancelled(cancelled)
@@ -116,16 +152,16 @@ class SttService:
                 audio_path = self._normalizer.normalize(source, normalized)
                 self._raise_if_cancelled(cancelled)
                 language = request.language.split("-", 1)[0].lower()
-                result = self._provider.transcribe(audio_path, language)
-                self._raise_if_cancelled(cancelled)
-                text = re.sub(r"\s+", " ", result.text).strip()
-                if not text:
+                transcript = self._transcribe_chunks(
+                    audio_path, workdir, language, cancelled
+                )
+                if not transcript.text:
                     raise SttProcessingError(
                         "EMPTY_TRANSCRIPT",
                         "음성에서 인식 가능한 발화를 찾지 못했습니다.",
                         retryable=False,
                     )
-                return text
+                return transcript
         except AudioNotFoundError as exc:
             raise SttProcessingError(
                 "AUDIO_NOT_FOUND",
@@ -150,6 +186,112 @@ class SttService:
                 "음성 변환 서비스를 사용할 수 없습니다.",
                 retryable=exc.retryable,
             ) from exc
+
+    def _transcribe_chunks(
+        self,
+        audio_path: Path,
+        workdir: Path,
+        language: str,
+        cancelled: threading.Event,
+    ) -> SttTranscript:
+        """Transcribe in overlapping chunks when the WAV is longer than one chunk.
+
+        Chunk files live in the job's temporary directory and are removed with it.
+        A non-WAV normalizer output (fakes, pass-through) is transcribed in one pass.
+        """
+        duration = wav_duration_seconds(audio_path)
+        if (
+            duration is not None
+            and self._max_audio_seconds > 0
+            and duration > self._max_audio_seconds
+        ):
+            raise SttProcessingError(
+                "AUDIO_TOO_LONG",
+                "녹음이 허용 길이를 넘었습니다.",
+                retryable=False,
+            )
+        if duration is None or duration <= self._chunk_seconds:
+            result = self._transcribe_with_retry(audio_path, language, cancelled)
+            whole = [
+                TranscriptSegment(start=s.start, end=s.end, text=s.text)
+                for s in result.segments
+            ]
+            return self._join(whole, fallback_text=result.text)
+
+        segments: list[TranscriptSegment] = []
+        previous_kept: list[TranscriptSegment] = []
+        chunks = plan_chunks(
+            duration,
+            chunk_seconds=self._chunk_seconds,
+            # Without timestamps the overlap text cannot be told apart, so cut without overlap.
+            overlap_seconds=(
+                self._chunk_overlap_seconds if self._provider.supports_timestamps else 0
+            ),
+        )
+        for chunk in chunks:
+            self._raise_if_cancelled(cancelled)
+            chunk_path = write_wav_slice(
+                audio_path,
+                workdir / f"chunk-{chunk.index:04d}.wav",
+                chunk.start,
+                chunk.end,
+            )
+            try:
+                result = self._transcribe_with_retry(chunk_path, language, cancelled)
+            finally:
+                chunk_path.unlink(missing_ok=True)
+            previous_kept = self._chunk_segments(chunk, result, previous_kept)
+            segments.extend(previous_kept)
+        return self._join(segments, fallback_text="")
+
+    def _transcribe_with_retry(
+        self,
+        audio_path: Path,
+        language: str,
+        cancelled: threading.Event,
+    ) -> Transcription:
+        attempt = 1
+        while True:
+            self._raise_if_cancelled(cancelled)
+            try:
+                return self._provider.transcribe(audio_path, language)
+            except SttProviderError as exc:
+                if not exc.retryable or attempt >= self._chunk_max_attempts:
+                    raise
+                attempt += 1
+
+    @staticmethod
+    def _chunk_segments(
+        chunk: AudioChunk,
+        result: Transcription,
+        previous: list[TranscriptSegment],
+    ) -> list[TranscriptSegment]:
+        if result.segments:
+            return place_segments(chunk, result.segments, previous)
+        text = " ".join(result.text.split())
+        if not text:
+            return []
+        # A provider without timestamps gets the chunk's own range as one segment.
+        return [
+            TranscriptSegment(
+                start=chunk.keep_start,
+                end=min(chunk.keep_end, chunk.end),
+                text=text,
+            )
+        ]
+
+    @staticmethod
+    def _join(
+        segments: list[TranscriptSegment],
+        *,
+        fallback_text: str,
+    ) -> SttTranscript:
+        ordered = tuple(sorted(segments, key=lambda segment: (segment.start, segment.end)))
+        if ordered:
+            text = " ".join(segment.text for segment in ordered)
+        else:
+            text = fallback_text
+        return SttTranscript(text=re.sub(r"\s+", " ", text).strip(), segments=ordered)
 
     def _raise_if_cancelled(self, cancelled: threading.Event) -> None:
         if cancelled.is_set() or self._closed.is_set():

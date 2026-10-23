@@ -1,8 +1,86 @@
 # 데이터베이스 ERD
 
 DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Flyway
-마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 STT 비동기 처리 영역,
+마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 관리자 업체 및 STT 비동기 처리 영역,
 아파트·실거래 배치 적재 영역, AI 실행 이력 영역, 관리자 웹 계정 영역을 정리한다.
+
+## 관리자 업체 관리 (BE-039)
+
+- V49: 업체 및 과거 셀프서비스 신청/감사 이력.
+- V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
+- V51: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
+- develop의 BE-071 V48을 보존하고 미병합 BE-039의 V48/49/50만 V49/50/51로 이동했다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션은 수정하지 않는다.
+- BE-071의 admin_account와 아래의 member/admin_member는 별도 식별자다. 감사 행위자·권한 모델과 경로를 연결하기 전에는 업체 API를 개방하지 않는다.
+
+```mermaid
+erDiagram
+    MEMBER ||--o| ADMIN_MEMBER : "member_id"
+    MEMBER ||--o{ BUSINESS_ACCOUNT : "created_by_member_id"
+    MEMBER ||--o{ BUSINESS_ACCOUNT : "updated_by_member_id"
+    MEMBER o|--o{ BUSINESS_ACCOUNT : "deleted_by_member_id"
+    BUSINESS_ACCOUNT ||--o{ BUSINESS_APPLICATION : "legacy business_id"
+    BUSINESS_ACCOUNT ||--o{ BUSINESS_AUDIT_LOG : "business_id"
+    MEMBER ||--o{ BUSINESS_AUDIT_LOG : "actor_member_id"
+    BUSINESS_APPLICATION o|--o{ BUSINESS_AUDIT_LOG : "legacy application_id"
+
+    ADMIN_MEMBER {
+        BIGINT member_id PK, FK
+        TIMESTAMPTZ created_at
+    }
+    BUSINESS_ACCOUNT {
+        BIGINT id PK
+        BIGINT created_by_member_id FK
+        BIGINT updated_by_member_id FK
+        VARCHAR_30 business_type
+        VARCHAR_150 business_name
+        VARCHAR_10 business_registration_number
+        VARCHAR_100 contact_name
+        VARCHAR_30 contact_phone
+        VARCHAR_254 contact_email
+        UUID client_request_id
+        VARCHAR_64 request_fingerprint
+        BIGINT row_version
+        VARCHAR_20 status
+        TIMESTAMPTZ deleted_at
+        BIGINT deleted_by_member_id FK
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+    BUSINESS_APPLICATION {
+        BIGINT id PK
+        BIGINT business_id FK
+        INTEGER version
+        VARCHAR_20 status
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+    BUSINESS_AUDIT_LOG {
+        BIGINT id PK
+        BIGINT business_id FK
+        BIGINT application_id FK
+        BIGINT actor_member_id FK
+        VARCHAR_30 action
+        BIGINT business_version
+        VARCHAR_20 from_status
+        VARCHAR_20 to_status
+        VARCHAR_500 reason
+        TIMESTAMPTZ created_at
+    }
+```
+
+- BUSINESS_ACCOUNT 유일성: (created_by_member_id, client_request_id). 사업자번호 유일성/실존 검증은 별개.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V51 초기값은 기존 row 포함 DRAFT.
+- deleted_at과 deleted_by_member_id는 둘 다 null 또는 둘 다 값이 있어야 한다.
+- 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
+- BUSINESS_AUDIT_LOG action: 기존 CREATE_DRAFT/CREATE_BUSINESS/UPDATE_BUSINESS +
+  CHANGE_BUSINESS_STATUS/DELETE_BUSINESS. 기존 이력 컬럼 값은 소급 생성하지 않는다.
+- 상태 변경/삭제에는 사유·이전 상태·business_version 필수. 변경 후 상태는 전이 시 필수,
+  삭제 시 null. 삭제 전 업체 status는 BUSINESS_ACCOUNT에 그대로 보존한다.
+- BUSINESS_APPLICATION은 과거 이력만 보존하며 새로 만들지 않는다.
+- 논리 삭제는 FK 대상 row를 지우지 않는다. 실제 계약/문의 테이블은 각 후속 기능에서 정의한다.
+- 업체 공개 노출 필요조건은 ACTIVE + deleted_at IS NULL + business_name IS NOT NULL.
+  광고 자체의 승인·기간 등 추가 조건은 이 ERD가 대신하지 않는다.
+- 가격·중복 문의 기간·이의제기 기간·보관 기한·승인 책임자는 팀 합의 필요이며 임의 컬럼 기본값을 넣지 않는다.
 
 ## STT 비동기 처리
 
@@ -168,6 +246,27 @@ STT 신뢰성 마이그레이션은 최초 브랜치 작업에서 `V12`로 추�
   보정 절차를 합의해야 한다.
 - `flyway repair`만 실행하면 이미 생성된 테이블과 현재 `V14`의 충돌을 해결하지
   못하므로 단독 대응으로 사용하지 않는다.
+
+### V51 받아쓰기 구간 (AI-007, S15P31F104-43)
+
+- `V51__add_field_record_transcript_segment.sql`: STT 현장 기록의 구간별 시작·종료 시각(녹음 시작 기준 밀리초)과 문장.
+  녹음 1개 = 현장 기록 1개는 그대로이고, 구간은 그 기록에 딸린다. 상세는 `docs/STT_LONG_AUDIO.md`.
+- STT 문장을 고치거나 기록을 지우면(soft delete) `FieldRecordService`가 그 기록의 구간을 지운다.
+
+```mermaid
+erDiagram
+    FIELD_RECORD ||--o{ FIELD_RECORD_TRANSCRIPT_SEGMENT : "field_record_id (ON DELETE CASCADE)"
+
+    FIELD_RECORD_TRANSCRIPT_SEGMENT {
+        BIGINT id PK
+        BIGINT field_record_id FK
+        INT seq "UK(field_record_id, seq), 0부터"
+        INT start_ms
+        INT end_ms "start_ms 이상"
+        VARCHAR_2000 text_content
+        TIMESTAMPTZ created_at
+    }
+```
 
 ## 아파트·실거래 배치 적재
 

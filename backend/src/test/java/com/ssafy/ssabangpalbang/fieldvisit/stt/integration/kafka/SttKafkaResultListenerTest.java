@@ -6,10 +6,12 @@ import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttFailureResult;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttProcessingResult;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttResultHandler;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttSuccessResult;
+import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttTranscriptSegment;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -79,6 +81,68 @@ class SttKafkaResultListenerTest {
                 """);
 
         verify(resultHandler).handleSuccess(expected);
+    }
+
+    @Test
+    void DONE의_받아쓰기_구간을_순서대로_전달한다() {
+        SttSuccessResult expected = new SttSuccessResult(
+                STT_ID,
+                1,
+                "첫 문장 둘째 문장",
+                EVENT_TIME,
+                List.of(
+                        new SttTranscriptSegment(0, 1500, "첫 문장"),
+                        new SttTranscriptSegment(1500, 3000, "둘째 문장")
+                )
+        );
+        when(resultHandler.handleSuccess(expected))
+                .thenReturn(SttResultHandler.HandlingOutcome.APPLIED);
+
+        receive("""
+                {
+                  "schemaVersion": 1,
+                  "sttId": "stt-123",
+                  "attemptNo": 1,
+                  "status": "DONE",
+                  "textContent": "첫 문장 둘째 문장",
+                  "completedAt": "2026-07-30T11:00:00+09:00",
+                  "segments": [
+                    {"startMs": 0, "endMs": 1500, "text": " 첫 문장 "},
+                    {"startMs": 1500, "endMs": 3000, "text": "둘째 문장"}
+                  ]
+                }
+                """);
+
+        verify(resultHandler).handleSuccess(expected);
+    }
+
+    @Test
+    void 받아쓰기_구간이_잘못되거나_DONE이_아니면_거부한다() {
+        String done = """
+                {
+                  "schemaVersion": 1, "sttId": "stt-123", "attemptNo": 1, "status": "DONE",
+                  "textContent": "문장", "completedAt": "2026-07-30T11:00:00+09:00",
+                  "segments": %s
+                }
+                """;
+        assertThatThrownBy(() -> receive(done.formatted(
+                "[{\"startMs\": 900, \"endMs\": 100, \"text\": \"x\"}]")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> receive(done.formatted(
+                "[{\"startMs\": 2000, \"endMs\": 2500, \"text\": \"b\"},"
+                        + " {\"startMs\": 100, \"endMs\": 500, \"text\": \"a\"}]")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> receive(done.formatted(
+                "[{\"startMs\": 0, \"endMs\": 100, \"text\": \" \"}]")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> receive("""
+                {
+                  "schemaVersion": 1, "sttId": "stt-123", "attemptNo": 1, "status": "FAILED",
+                  "failCode": "X", "failReason": "y", "retryable": true,
+                  "failedAt": "2026-07-30T11:00:00+09:00",
+                  "segments": []
+                }
+                """)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

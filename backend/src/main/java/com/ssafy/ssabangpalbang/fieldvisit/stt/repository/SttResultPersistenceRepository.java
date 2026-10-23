@@ -1,18 +1,26 @@
 package com.ssafy.ssabangpalbang.fieldvisit.stt.repository;
 
 import com.ssafy.ssabangpalbang.fieldvisit.stt.domain.SttJob;
+import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttTranscriptSegment;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.stream.IntStream;
 
 @Repository
 @RequiredArgsConstructor
 public class SttResultPersistenceRepository {
 
+    private static final int BATCH_SIZE = 500;
+
     private final JdbcClient jdbcClient;
+    private final JdbcTemplate jdbcTemplate;
 
     public Long createFieldRecord(
             SttJob job,
@@ -58,6 +66,34 @@ public class SttResultPersistenceRepository {
             );
         }
         return fieldRecordId;
+    }
+
+    /** 받아쓰기 구간을 순서대로 저장한다(AI-007). 같은 기록에 다시 부르면 고유 키 위반으로 실패한다. */
+    public void insertTranscriptSegments(
+            Long fieldRecordId,
+            List<SttTranscriptSegment> segments,
+            OffsetDateTime createdAt
+    ) {
+        if (segments.isEmpty()) {
+            return;
+        }
+        Timestamp createdAtValue = Timestamp.from(createdAt.toInstant());
+        jdbcTemplate.batchUpdate("""
+                        INSERT INTO field_record_transcript_segment(
+                            field_record_id, seq, start_ms, end_ms, text_content, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                IntStream.range(0, segments.size()).boxed().toList(),
+                BATCH_SIZE,
+                (statement, seq) -> {
+                    SttTranscriptSegment segment = segments.get(seq);
+                    statement.setLong(1, fieldRecordId);
+                    statement.setInt(2, seq);
+                    statement.setInt(3, segment.startMs());
+                    statement.setInt(4, segment.endMs());
+                    statement.setString(5, segment.text());
+                    statement.setTimestamp(6, createdAtValue);
+                });
     }
 
     public String markAudioDeleted(

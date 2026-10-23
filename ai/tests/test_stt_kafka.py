@@ -10,7 +10,11 @@ import pytest
 from app.messaging.idempotency import InMemorySttIdempotencyStore
 from app.messaging.kafka_stt import KafkaTopics, LeaseBusyError, SttKafkaWorker
 from app.providers.audio_store import FakeAudioStore, PassthroughAudioNormalizer
-from app.providers.stt_provider import FakeSttProvider
+from app.providers.stt_provider import (
+    FakeSttProvider,
+    TranscriptSegment,
+    Transcription,
+)
 from app.services.stt_service import SttService
 
 
@@ -72,6 +76,7 @@ def _request_record(value: dict | None = None, *, key: bytes = b"stt-test") -> _
 def _worker(
     provider: FakeSttProvider,
     idempotency=None,
+    emit_segments: bool = False,
 ):
     actions: list[tuple] = []
     service = SttService(
@@ -93,6 +98,7 @@ def _worker(
             ),
             lease_seconds=30,
             result_ttl_seconds=300,
+            emit_segments=emit_segments,
         ),
         service,
         actions,
@@ -123,6 +129,45 @@ async def test_worker_publishes_processing_then_done_before_commit() -> None:
     assert actions[-1][0] == "commit"
     assert provider.call_count == 1
     assert all(len(action) == 4 for action in actions if action[0] == "send")
+
+
+@pytest.mark.asyncio
+async def test_done_event_has_no_segments_unless_enabled() -> None:
+    provider = FakeSttProvider(text="정상 변환 결과")
+    worker, service, actions = _worker(provider)
+    try:
+        await worker.handle_record(_request_record())
+    finally:
+        service.close()
+
+    assert "segments" not in _sent_events(actions)[1][1]
+
+
+@pytest.mark.asyncio
+async def test_done_event_carries_millisecond_segments_when_enabled() -> None:
+    class _SegmentProvider(FakeSttProvider):
+        def transcribe(self, audio_path, language):
+            super().transcribe(audio_path, language)
+            return Transcription(
+                text="첫 문장 둘째 문장",
+                segments=(
+                    TranscriptSegment(0.2, 1.4567, "첫 문장"),
+                    TranscriptSegment(2.0, 3.5, "둘째 문장"),
+                ),
+            )
+
+    worker, service, actions = _worker(_SegmentProvider(), emit_segments=True)
+    try:
+        await worker.handle_record(_request_record())
+    finally:
+        service.close()
+
+    done = _sent_events(actions)[1][1]
+    assert done["textContent"] == "첫 문장 둘째 문장"
+    assert done["segments"] == [
+        {"startMs": 200, "endMs": 1457, "text": "첫 문장"},
+        {"startMs": 2000, "endMs": 3500, "text": "둘째 문장"},
+    ]
 
 
 @pytest.mark.asyncio
