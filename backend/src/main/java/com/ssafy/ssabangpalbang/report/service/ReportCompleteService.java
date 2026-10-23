@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.domain.Report;
@@ -33,6 +34,7 @@ public class ReportCompleteService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
+    private final AiExecutionRecorder executionRecorder;
 
     @Transactional
     public void complete(Long reportId, ReportCompleteRequest request) {
@@ -71,6 +73,10 @@ public class ReportCompleteService {
 
         evidenceWriteRepository.insertAll(reportId, evidenceRows);
         report.complete(generationResult, payloadHash, now);
+        int sufficient = (int) request.generationResult().categories().stream()
+                .filter(category -> Boolean.TRUE.equals(category.dataSufficient())).count();
+        executionRecorder.reportCompleted(reportId, request.processingAttempt(),
+                sufficient, request.generationResult().categories().size() - sufficient);
         eventPublisher.publishEvent(new ReportCompletedEvent(
                 reportId,
                 report.getStudyId()
