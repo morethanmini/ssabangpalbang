@@ -6,6 +6,8 @@ import com.ssafy.ssabangpalbang.business.domain.BusinessPartner;
 import com.ssafy.ssabangpalbang.business.dto.BusinessDetails;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest;
+import com.ssafy.ssabangpalbang.business.dto.request.BusinessStatusChangeRequest;
+import com.ssafy.ssabangpalbang.business.dto.request.BusinessDeleteRequest;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessListResponse;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessResponse;
 import com.ssafy.ssabangpalbang.business.repository.BusinessAuditLogRepository;
@@ -33,14 +35,17 @@ public class AdminBusinessService {
     private final BusinessAuditLogRepository audits;
     private final Clock clock;
 
-    public CreateResult create(Long actorId, BusinessCreateRequest request) {
-        access.requireActiveAdmin(actorId);
+    public CreateResult create(BusinessCreateRequest request) {
+        Long actorId = access.requireActiveAdmin();
         String fingerprint = BusinessRequestFingerprint.of(request.details());
         BusinessPartner existing = businesses.findByCreatedByMemberIdAndClientRequestId(actorId, request.clientRequestId())
                 .orElse(null);
         if (existing != null) {
             if (!fingerprint.equals(existing.getRequestFingerprint())) {
                 throw new BusinessException(ErrorCode.BUSINESS_REQUEST_CONFLICT);
+            }
+            if (existing.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.BUSINESS_DELETED);
             }
             // A retry after editing returns current data; it must never restore the original payload.
             return new CreateResult(toResponse(existing), true);
@@ -52,29 +57,25 @@ public class AdminBusinessService {
         return new CreateResult(toResponse(business), false);
     }
 
-    public BusinessResponse get(Long actorId, Long id) {
-        access.requireActiveAdmin(actorId);
-        return toResponse(businesses.findByIdAndProfileBusinessNameIsNotNull(id)
+    public BusinessResponse get(Long id) {
+        access.requireActiveAdmin();
+        return toResponse(businesses.findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_NOT_FOUND)));
     }
 
-    public BusinessListResponse list(Long actorId, int page, int size) {
-        access.requireActiveAdmin(actorId);
+    public BusinessListResponse list(int page, int size) {
+        access.requireActiveAdmin();
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        var result = businesses.findByProfileBusinessNameIsNotNull(PageRequest.of(page, size, Sort.by("id").descending()));
+        var result = businesses.findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(PageRequest.of(page, size, Sort.by("id").descending()));
         return new BusinessListResponse(result.getContent().stream().map(this::toResponse).toList(),
                 page, size, result.getTotalElements(), result.hasNext());
     }
 
-    public BusinessResponse update(Long actorId, Long id, BusinessUpdateRequest request) {
-        access.requireActiveAdmin(actorId);
-        BusinessPartner business = businesses.findManagedByIdForUpdate(id)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_NOT_FOUND));
-        if (!business.getVersion().equals(request.version())) {
-            throw new BusinessException(ErrorCode.BUSINESS_VERSION_CONFLICT);
-        }
+    public BusinessResponse update(Long id, BusinessUpdateRequest request) {
+        Long actorId = access.requireActiveAdmin();
+        BusinessPartner business = lockVersion(id, request.version());
         Instant now = now();
         business.update(actorId, request.details().toProfile(), now);
         businesses.saveAndFlush(business);
@@ -82,10 +83,52 @@ public class AdminBusinessService {
         return toResponse(business);
     }
 
+    public BusinessResponse changeStatus(Long id, BusinessStatusChangeRequest request) {
+        Long actorId = access.requireActiveAdmin();
+        BusinessPartner business = lockVersion(id, request.version());
+        validateReason(request.reason());
+        var previous = business.getStatus();
+        if (!previous.canTransitionTo(request.status())) {
+            throw new BusinessException(ErrorCode.BUSINESS_STATUS_TRANSITION_INVALID);
+        }
+        Instant now = now();
+        business.changeStatus(actorId, request.status(), now);
+        businesses.saveAndFlush(business);
+        audits.save(BusinessAuditLog.lifecycle(id, actorId, "CHANGE_BUSINESS_STATUS", business.getVersion(),
+                now, previous, business.getStatus(), request.reason()));
+        return toResponse(business);
+    }
+
+    public void delete(Long id, BusinessDeleteRequest request) {
+        Long actorId = access.requireActiveAdmin();
+        BusinessPartner business = lockVersion(id, request.version());
+        validateReason(request.reason());
+        Instant now = now();
+        business.softDelete(actorId, now);
+        businesses.saveAndFlush(business);
+        audits.save(BusinessAuditLog.lifecycle(id, actorId, "DELETE_BUSINESS", business.getVersion(),
+                now, business.getStatus(), null, request.reason()));
+    }
+
+    private BusinessPartner lockVersion(Long id, Long version) {
+        if (version == null || version < 0) throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        BusinessPartner business = businesses.findManagedByIdForUpdate(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_NOT_FOUND));
+        if (!business.getVersion().equals(version)) throw new BusinessException(ErrorCode.BUSINESS_VERSION_CONFLICT);
+        return business;
+    }
+
+    private void validateReason(String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MICROS); }
 
     private BusinessResponse toResponse(BusinessPartner business) {
         return new BusinessResponse(business.getId(), BusinessDetails.from(business.getProfile()), business.getVersion(),
+                business.getStatus(), business.isDisplayEligible(),
                 business.getCreatedByMemberId(), business.getUpdatedByMemberId(),
                 business.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
                 business.getUpdatedAt().atZone(SEOUL).toOffsetDateTime());

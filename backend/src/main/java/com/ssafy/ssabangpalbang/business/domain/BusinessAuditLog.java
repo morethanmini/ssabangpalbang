@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.business.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -33,6 +35,15 @@ public class BusinessAuditLog {
     @Column(nullable = false, updatable = false, length = 30)
     private String action;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "from_status", updatable = false, length = 20)
+    private BusinessStatus fromStatus;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "to_status", updatable = false, length = 20)
+    private BusinessStatus toStatus;
+    @Column(updatable = false, length = 500)
+    private String reason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -44,6 +55,15 @@ public class BusinessAuditLog {
         log.actorMemberId = actorMemberId;
         log.action = action;
         log.createdAt = now;
+        return log;
+    }
+
+    public static BusinessAuditLog lifecycle(Long businessId, Long actorId, String action,
+            Long version, Instant now, BusinessStatus from, BusinessStatus to, String reason) {
+        BusinessAuditLog log = record(businessId, actorId, action, version, now);
+        log.fromStatus = from;
+        log.toStatus = to;
+        log.reason = reason;
         return log;
     }
 }

@@ -54,7 +54,8 @@
 
 운영·개발 지원 경로인 `GET /actuator/health`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`도 인증 없이 접근할 수 있다.
 
-보호된 API는 다음 헤더를 사용한다.
+일반 앱의 보호된 API는 다음 헤더를 사용한다. 관리자 업체 API는 아래 BE-039 절의
+관리자 웹 전용 세션 계약을 따르며 앱 토큰만으로 사용할 수 없다.
 
 ```http
 Authorization: Bearer {accessToken}
@@ -101,10 +102,12 @@ Authorization: Bearer {accessToken}
 
 | Method | URI | API | 상태 | 담당자 |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/admin/businesses` | 관리자 업체 등록 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
-| `GET` | `/api/v1/admin/businesses` | 관리자 업체 목록 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
-| `GET` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 상세 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
-| `PUT` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 수정 (BE-039) | 구현 (PostgreSQL 검증 대기) | 박재명 |
+| `POST` | `/api/v1/admin/businesses` | 관리자 업체 등록 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `GET` | `/api/v1/admin/businesses` | 관리자 업체 목록 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `GET` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 상세 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `PUT` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 수정 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `PATCH` | `/api/v1/admin/businesses/{businessId}/status` | 업체 상태 변경·중지·만료 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `DELETE` | `/api/v1/admin/businesses/{businessId}` | 업체 논리 삭제 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
 | `POST` | `/api/v1/auth/signup` | 회원가입 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/login` | 일반 로그인 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/social-login` | 네이버/카카오 간편 로그인 | 완료 | 박재명 |
@@ -239,25 +242,24 @@ Authorization: Bearer {accessToken}
 
 ## 관리자 업체 관리 (BE-039)
 
-계약한 업체 정보를 운영자가 등록·수정하는 API다. 업체가 직접 회원가입하거나 신청·심사를 거치지 않는다.
+계약한 업체 정보를 운영자가 등록·수정하고 운영 상태를 검토·활성화·중지·만료·논리 삭제하는 API다.
+업체가 직접 회원가입하거나 신청·심사를 거치는 포털은 없다.
 업체 등록과 광고 등록·게시를 분리하며, 이 API로 업체를 등록해도 광고가 자동 노출되지 않는다.
+
+Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
+**현재 BE-071 미연동으로 운영 API는 차단된다.** 아래 성공 응답은 실제 관리자 세션 연결 후의 계약이다.
 
 ### 접근 권한
 
-- 모든 요청에 Bearer Access Token이 필요하다.
+- BE-071이 검증한 **관리자 웹 전용 세션**이 필요하다. 일반 앱 토큰은 관리자 계정의 토큰이어도 불충분하다.
+- 운영 AdminSessionVerifier 빈이 없으면 ADMIN_SESSION_REQUIRED(403)으로 차단한다.
+  현재 기본 보안 체인에서 인증 자체가 없는 요청은 401이다. 임시 우회 설정은 제공하지 않는다.
 - 회원이 활성 상태이고 삭제되지 않았으며, `admin_member`에 등록되어 있어야 한다.
-- JWT나 요청 본문의 역할 값은 관리자 권한의 근거로 사용하지 않는다. 매 요청마다 DB 권한을 확인한다.
+- JWT 역할, 요청 본문 회원 ID, X-Admin 헤더를 관리자 인증 근거로 사용하지 않는다.
+  행위자는 서버 검증 세션에서 얻고 매 요청마다 DB 권한을 다시 확인한다.
 - 어느 관리자든 업체를 조회·수정할 수 있고 등록자·최종 수정자·변경 이력을 별도로 기록한다.
-- 일반 회원을 자동 승격하지 않는다. 초기 운영자 지정은 운영 DB 권한을 가진 담당자가 실제 회원을 확인한 뒤 수행한다.
-  아래 `:member_id`는 실행 전에 지정해야 하는 자리표시자다.
-
-```sql
-INSERT INTO admin_member (member_id, created_at)
-SELECT id, now() FROM member
-WHERE id = :member_id AND status = 'ACTIVE' AND deleted_at IS NULL
-ON CONFLICT (member_id) DO NOTHING;
-```
-
+- 일반 회원을 자동 승격하지 않는다. 관리자 지정·세션 발급·역할 정책은 BE-071에서 연결한다.
+- BE-071 담당자는 [관리자 세션 계약](contracts/admin-session-be071.md)의 보안 체인·CSRF/CORS·회수 조건도 함께 적용한다.
 - 업체 연락처는 관리자 전용 정보다. 추후 공개 광고 응답에 이 DTO를 그대로 재사용하지 않는다.
 
 ### 업체 등록
@@ -286,9 +288,11 @@ ON CONFLICT (member_id) DO NOTHING;
 - 이메일은 선택 입력이며 입력 시 이메일 형식·최대 254자를 검사한다.
 - 문자열의 앞뒤 공백은 제거하며 빈 선택 값은 null로 저장한다.
 - 최초 등록은 `201 BUSINESS_CREATED`, 동일 관리자·요청 ID·최초 등록 내용 재시도는 `200 BUSINESS_ALREADY_CREATED`.
+- 초기 상태는 DRAFT, displayEligible=false다.
 - 재시도 비교에는 최초 등록 내용의 해시를 사용한다. 이후 업체를 수정했더라도 원래 요청의 재시도는
   현재 업체 정보를 반환하며 이전 내용으로 되돌리지 않는다. 감사 이력도 추가하지 않는다.
 - 같은 관리자·요청 ID를 다른 내용에 재사용하면 409. 다른 관리자의 동일 UUID는 별개 요청이다.
+- 삭제된 업체의 원래 요청을 재시도하면 `409 BUSINESS_DELETED`. 복원하거나 새 업체를 생성하지 않는다.
 
 공통 응답의 `data` 예시:
 
@@ -304,6 +308,8 @@ ON CONFLICT (member_id) DO NOTHING;
     "contactEmail": "contact@example.com"
   },
   "version": 0,
+  "status": "DRAFT",
+  "displayEligible": false,
   "createdByMemberId": 10,
   "updatedByMemberId": 10,
   "createdAt": "2026-10-20T10:02:03.123456+09:00",
@@ -317,7 +323,8 @@ ON CONFLICT (member_id) DO NOTHING;
   page는 0 이상, size는 1~100이며 page × size는 2,147,483,647 이하여야 한다.
   응답 data는 `items`, `page`, `size`, `totalElements`, `hasNext`.
 - `GET /api/v1/admin/businesses/{businessId}`: 등록 응답과 같은 업체 상세 data.
-- 과거 셀프서비스 신청 초안(업체 정보가 비어 있는 기존 데이터)은 조회·수정 대상에서 제외한다.
+- 과거 셀프서비스 신청 초안(업체 정보가 비어 있는 기존 데이터)과 논리 삭제 업체는 조회·수정 대상에서 제외한다.
+- displayEligible는 ACTIVE + 미삭제 + 관리 업체인 경우만 true. 광고 자동 게시나 광고 심사 완료를 의미하지 않는다.
 
 ### 업체 수정
 
@@ -342,6 +349,55 @@ ON CONFLICT (member_id) DO NOTHING;
 - 성공 시 `200 BUSINESS_UPDATED`와 현재 version·최종 수정자를 포함한 상세 data 반환.
 - 업체 생성·수정과 감사 이력은 한 트랜잭션으로 처리한다. 이력 저장 실패 시 업체 변경도 롤백한다.
 - 감사 이력에는 행위자·업체·행위(CREATE_BUSINESS/UPDATE_BUSINESS)·버전·시각을 저장한다.
+- 정보 수정은 업체 상태를 자동 변경하지 않는다. 광고·매물 콘텐츠 심사는 별도 API 범위다.
+
+### 상태 변경·중지·만료
+
+`PATCH /api/v1/admin/businesses/{businessId}/status`
+
+```json
+{"version": 0, "status": "PENDING_REVIEW", "reason": "계약 정보 검토 요청"}
+```
+
+| 현재 상태 | 허용되는 다음 상태 |
+| --- | --- |
+| DRAFT | PENDING_REVIEW |
+| PENDING_REVIEW | DRAFT(보완), ACTIVE |
+| ACTIVE | SUSPENDED, EXPIRED |
+| SUSPENDED | PENDING_REVIEW |
+| EXPIRED | PENDING_REVIEW |
+
+- version은 필수 0 이상 정수. status는 필수 enum. reason은 앞뒤 공백 제거 후 1~500자.
+- 동일 상태 변경·표에 없는 전이는 `409 BUSINESS_STATUS_TRANSITION_INVALID`.
+- 중지/만료 후 ACTIVE 직행은 불가하다. 재검토 후 활성화해야 한다.
+- 성공: `200 BUSINESS_STATUS_CHANGED`, 변경된 status/displayEligible/version을 포함한 공통 상세 data.
+- 오래된 version: 409. 삭제/미존재/과거 신청 초안: 404.
+- 감사 이력에 CHANGE_BUSINESS_STATUS, from_status/to_status, 사유, 행위자, 변경 후 버전·시각 저장.
+- 만료는 관리자가 명시적으로 처리한다. 계약 기간·자동 만료 배치·승인 책임자 정책은 이번에 정하지 않는다.
+
+### 논리 삭제
+
+`DELETE /api/v1/admin/businesses/{businessId}`
+
+```json
+{"version": 2, "reason": "계약 종료에 따른 운영 대상 제외"}
+```
+
+- Content-Type: application/json. DELETE에도 JSON 본문(version, reason)을 전달한다.
+- 모든 상태에서 삭제 가능. version/사유 검증은 상태 변경과 동일.
+- 성공: `200 BUSINESS_DELETED`, data=null.
+- deleted_at/deleted_by_member_id를 기록하고 업체 row·과거 신청·감사·연결 이력은 보존한다.
+- 원래 status는 이력으로 유지하지만 모든 노출 조건에서 제외한다. DELETE 감사 to_status는 null.
+- 이후 기본 목록에서 제외되고 상세·수정·상태 변경·반복 DELETE는 404.
+- 등록 재시도로 복원하지 않는다. 복원·보관 기간 만료·물리 삭제 기능은 제공하지 않는다.
+- 상태 변경/삭제는 정보 수정과 동일한 행 잠금·version을 공유한다. 감사 저장 실패 시 함께 롤백한다.
+
+### 후속 광고·제휴·매물 연동
+
+내부 `BusinessAvailabilityService.isDisplayEligible(businessId)`가 현재 DB의 업체 노출 필요조건을 검사한다.
+BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해야 한다.
+광고 자체의 승인·게시 상태·기간·사용자 동의 등은 별도 검사해야 하며, 업체 상태값을 장기 캐시해서는 안 된다.
+이 변경만으로 아직 없는 광고 서비스의 차단 연동이 완료되는 것은 아니다.
 
 ### 예외·범위
 
@@ -350,17 +406,22 @@ ON CONFLICT (member_id) DO NOTHING;
 | 400 | `COMMON_INVALID_REQUEST` | 필수 값 누락·형식 오류·페이지 범위 오류·잘못된 JSON |
 | 401 | 기존 인증 오류 코드 | 인증 토큰 없음·오류·만료 |
 | 403 | `ADMIN_ACCESS_DENIED` | 관리자 미등록 또는 권한 회수 |
+| 403 | `ADMIN_SESSION_REQUIRED` | 관리자 웹 세션 검증기 미연동 또는 유효 ID 없음 |
 | 403 | `AUTH_MEMBER_WITHDRAWN` | 탈퇴 또는 삭제된 회원 |
-| 404 | `MEMBER_NOT_FOUND` | 인증 토큰의 회원이 존재하지 않음 |
-| 404 | `BUSINESS_NOT_FOUND` | 업체 없음 또는 과거 신청 초안 |
+| 404 | `MEMBER_NOT_FOUND` | 검증된 관리자 세션의 회원이 존재하지 않음 |
+| 404 | `BUSINESS_NOT_FOUND` | 업체 없음·삭제됨 또는 과거 신청 초안 |
 | 409 | `BUSINESS_REQUEST_CONFLICT` | 생성 요청 ID를 다른 내용으로 재사용 |
 | 409 | `BUSINESS_VERSION_CONFLICT` | 수정 요청 버전이 현재 버전과 다름 |
+| 409 | `BUSINESS_STATUS_TRANSITION_INVALID` | 허용되지 않는 상태 전이 또는 동일 상태 |
+| 409 | `BUSINESS_DELETED` | 삭제된 업체의 최초 등록 요청 재시도 |
 
-- 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서·DRAFT·승인 상태를 생성하지 않는다.
-- V38은 수정하지 않고 V39로 스키마를 확장한다. 기존 신청서·감사 이력은 삭제하지 않고 보존한다.
+- 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
+  business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
+- V38/V39는 수정하지 않고 V40으로 생명주기·논리 삭제·감사 메타데이터를 확장한다.
+  기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
 - V39는 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.
-- 관리자 화면, 계약 파일·상태 관리, 광고/매물 등록·노출·일시중지·기간 관리는 후속 범위다.
+- 관리자 로그인·화면, 계약 파일, 광고/매물 자체의 등록·심사·게시·기간 관리는 후속 범위다.
 - PM-018의 가격, 중복 문의 판정 기간, 이의제기 기간, 계약 기간·노출량·지역 범위,
   청구 주기, 취소·환불 산식, 연락처 확인 방식, 실제 청구 승인 조건은 미정이다.
   이번 API에는 임의의 운영 기본값이나 청구 기능을 추가하지 않는다.

@@ -1,0 +1,54 @@
+# BE-039 검증 기록
+
+기준 커밋: 220d7a6. 작업 브랜치: codex/S15P31F104-170-business-lifecycle.
+설계: docs/superpowers/specs/2026-10-22-be039-business-lifecycle-design.md
+계획: docs/superpowers/plans/2026-10-22-be039-business-lifecycle.md
+
+## 진행
+
+- 기존 worktree 재사용, 브랜치 Jira 키 반영 완료.
+- 기본 Gradle 실행은 사용자 캐시 잠금 파일 접근 권한으로 실패. 승인된 권한으로 재실행 성공(기존 결과 캐시).
+- Docker daemon 미가동 확인. docker desktop start --detach로 시작을 시도했지만 Linux engine pipe가 생기지 않아 연결 실패.
+- Pre-flight: Task 1의 인증 port를 Task 2의 모든 서비스 작업이 사용. actor ID 입력 제거에 맞춰 기존 PostgreSQL 테스트도 수정.
+- Ruling: 사용자가 설계 승인 후 구현 재개를 명시했으므로 해당 설계를 문서화하고 직접 실행. 상업 정책은 결정하지 않음.
+- Task 1 RED: AdminBusinessSessionGateTest, 앱 JWT+DB 관리자 권한 요청이 403 대신 201 반환하여 실패 확인.
+- Task 1 GREEN: 검증기 없는 운영 구성에서 차단 테스트 통과. 기존 CRUD와 별도로 테스트 빈을 사용.
+- Task 2 RED: 신규 상태/삭제 API가 404/405로 5개 테스트 실패.
+- Task 2 GREEN: 상태 전이·검증·삭제·롤백 테스트 통과.
+- 노출 판정 RED: 실제 DB ACTIVE 미삭제 업체에 대한 true 기대가 false로 실패하는 것을 확인.
+- 전체 회귀: `./gradlew.bat test --console=plain` BUILD SUCCESSFUL (8분 45초).
+  JUnit XML 345개, 총 2,311건 중 2,274건 실행 성공·37건 skipped, 실패/오류 0건.
+  이 실행 이후 독립 리뷰에 따른 테스트만 보강했으며 운영 코드 변경은 없다.
+- 보강 후 최종 회귀: `./gradlew.bat test --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --console=plain`
+  BUILD SUCCESSFUL (1분 58초). 3개 테스트 클래스, 58건 모두 성공, 실패/오류/skipped 0건.
+  AdminBusinessHttpTest 56건, AdminBusinessSessionGateTest 1건, BusinessAvailabilityTest 1건.
+  추가한 PostgreSQL 경합 테스트도 compileTestJava를 통과했으나 실제 DB 실행 결과는 아니다.
+- `git diff --check` 통과. 로컬 변경만 유지했으며 commit/push/merge 및 Jira 완료 변경은 하지 않음.
+- PostgreSQL 및 실제 BE-071 인증 E2E는 미검증이므로 운영 개방/전체 완료 아님.
+
+## 독립 리뷰 및 후속 조치
+
+- 독립 리뷰에서 확인된 운영 코드 결함 없음. 이는 실제 DB/E2E 통과를 의미하지 않는다.
+- Important: delete-vs-create-retry, status-vs-profile-update 경합 검증 부족.
+  두 관리자·래치·외부 트랜잭션으로 양쪽 선행 순서를 고정하는 PostgreSQL 테스트 4개 추가.
+- Minor: 인증 검증기 부재/null/권한 회수 시 서비스 직접 호출 범위 부족.
+  6개 서비스 진입점을 모두 검사하도록 보강하고 상태/삭제 HTTP 거부도 추가.
+- Minor: API 문서의 회원 식별 근거를 앱 토큰에서 검증된 관리자 세션으로 정정.
+- Ruling: 리뷰에서 제외한 BE-071 실제 로그인/세션/CSRF/CORS/E2E는 사용자 지정 의존 작업이므로 구현하지 않음.
+  위험: 실제 연결 검증 전 운영 개방 불가.
+- Ruling: 승인 책임자·가격·중복/이의제기 기간·결제/보관/복원 정책은 확정하지 않음.
+  위험: 기술 구현만으로 사업 운영 승인 요건을 충족하지 않음.
+- Ruling: 자동 만료·광고 실제 게시/후속 서비스 연동은 범위 밖이며 현재는 업체 필요조건 판정만 제공.
+  위험: 후속 서비스가 조건을 사용하지 않으면 중지 업체를 노출할 수 있으므로 인계 문서에서 필수 연결로 명시.
+- Ruling: 승인된 설계대로 프로필 변경은 상태 유지, 생성 UUID는 관리자별 범위.
+  삭제보다 먼저 완료된 조회/재시도는 당시의 유효한 정보를 반환할 수 있으며 삭제 복원은 하지 않음.
+  DB CHECK는 값/필수 메타데이터를 보장하고 전체 전이 그래프는 서비스에서 검사. 운영 DB 직접 수정 API는 없음.
+
+## PostgreSQL 실행 결과 (현재 미검증)
+
+`./gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`
+
+- BUILD FAILED: initializationError, Could not find a valid Docker environment.
+- 테스트 컨테이너 생성 전에 실패했으므로 **DB 테스트 본문은 실행되지 않음**.
+- V40 마이그레이션/실제 PostgreSQL 잠금/제약/FK/감사 롤백을 통과했다고 주장하지 않는다.
+- Docker Linux engine 준비 후 위 명령을 다시 실행해야 한다. 운영 DB에서 대신 시험하지 않는다.

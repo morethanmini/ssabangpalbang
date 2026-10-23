@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.business.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -29,6 +31,14 @@ public class BusinessPartner {
     @Embedded
     private BusinessProfile profile;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private BusinessStatus status;
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+    @Column(name = "deleted_by_member_id")
+    private Long deletedByMemberId;
+
     @Column(name = "created_by_member_id", nullable = false, updatable = false)
     private Long createdByMemberId;
     @Column(name = "updated_by_member_id")
@@ -53,6 +63,7 @@ public class BusinessPartner {
         business.clientRequestId = requestId;
         business.requestFingerprint = fingerprint;
         business.profile = profile;
+        business.status = BusinessStatus.DRAFT;
         business.createdAt = now;
         business.updatedAt = now;
         return business;
@@ -62,5 +73,23 @@ public class BusinessPartner {
         this.profile = profile;
         this.updatedByMemberId = actorId;
         this.updatedAt = now;
+    }
+
+    public void changeStatus(Long actorId, BusinessStatus target, Instant now) {
+        this.status = target;
+        this.updatedByMemberId = actorId;
+        this.updatedAt = now;
+    }
+
+    public void softDelete(Long actorId, Instant now) {
+        this.deletedAt = now;
+        this.deletedByMemberId = actorId;
+        this.updatedByMemberId = actorId;
+        this.updatedAt = now;
+    }
+
+    public boolean isDisplayEligible() {
+        return status == BusinessStatus.ACTIVE && deletedAt == null
+                && profile != null && profile.getBusinessName() != null;
     }
 }

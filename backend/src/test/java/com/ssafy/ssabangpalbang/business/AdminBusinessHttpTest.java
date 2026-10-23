@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
+import com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier;
+import com.ssafy.ssabangpalbang.business.service.AdminBusinessService;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.business.domain.BusinessAuditLog;
 import com.ssafy.ssabangpalbang.business.repository.BusinessAuditLogRepository;
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -53,7 +57,9 @@ class AdminBusinessHttpTest {
     @Autowired ObjectMapper mapper;
     @Autowired MemberRepository members;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AdminBusinessService service;
     @MockitoBean JwtTokenProvider tokens;
+    @MockitoBean AdminSessionVerifier adminSessions;
     @MockitoSpyBean BusinessAuditLogRepository audits;
     private Long memberId;
     private static final String PATH = "/api/v1/admin/businesses";
@@ -62,6 +68,7 @@ class AdminBusinessHttpTest {
     void member() {
         memberId = newMember();
         when(tokens.parseAccessToken("valid")).thenReturn(memberId);
+        when(adminSessions.requireVerifiedMemberId()).thenReturn(memberId);
     }
 
     @Test
@@ -124,6 +131,7 @@ class AdminBusinessHttpTest {
         long other = newMember();
         grant(other);
         when(tokens.parseAccessToken("valid")).thenReturn(other);
+        when(adminSessions.requireVerifiedMemberId()).thenReturn(other);
         JsonNode second = data(create(body("MOVING_PARTNER", key)).andExpect(status().isCreated()));
         assertThat(second.path("businessId")).isNotEqualTo(first.path("businessId"));
         assertThat(second.path("createdByMemberId").asLong()).isEqualTo(other);
@@ -137,6 +145,7 @@ class AdminBusinessHttpTest {
         long other = newMember();
         grant(other);
         when(tokens.parseAccessToken("valid")).thenReturn(other);
+        when(adminSessions.requireVerifiedMemberId()).thenReturn(other);
         mvc.perform(get(PATH + "/" + id).header("Authorization", "Bearer valid"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.createdByMemberId").value(memberId));
         ObjectNode changed = details("MOVING_PARTNER").put("businessName", "수정 업체");
@@ -210,8 +219,8 @@ class AdminBusinessHttpTest {
                 .path("businessId").asLong();
         jdbc.update("""
                 INSERT INTO business_account (created_by_member_id, business_type, client_request_id,
-                    created_at, updated_at, row_version)
-                VALUES (?, 'MOVING_PARTNER', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+                    created_at, updated_at, row_version, status)
+                VALUES (?, 'MOVING_PARTNER', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 'DRAFT')
                 """, memberId, UUID.randomUUID());
         Long legacy = jdbc.queryForObject("SELECT MAX(id) FROM business_account", Long.class);
         mvc.perform(get(PATH + "?page=0&size=1").header("Authorization", "Bearer valid"))
@@ -275,6 +284,185 @@ class AdminBusinessHttpTest {
                 .isEqualTo("싸방 이사");
         assertThat(jdbc.queryForObject("SELECT row_version FROM business_account WHERE id = ?", Long.class, id)).isZero();
         assertThat(auditCount(id)).isEqualTo(1);
+    }
+
+    @Test
+    void lifecycleRequiresReviewBeforeActivationAndReactivation() throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        changeStatus(id, 0, "ACTIVE", "바로 활성화").andExpect(status().isConflict());
+        changeStatus(id, 0, "PENDING_REVIEW", "계약 확인 요청").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.displayEligible").value(false));
+        changeStatus(id, 1, "ACTIVE", "검토 완료").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.displayEligible").value(true));
+        changeStatus(id, 2, "SUSPENDED", "운영 중지 요청").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.displayEligible").value(false));
+        changeStatus(id, 3, "ACTIVE", "검토 생략").andExpect(status().isConflict());
+        changeStatus(id, 3, "PENDING_REVIEW", "재검토").andExpect(status().isOk());
+        changeStatus(id, 4, "ACTIVE", "재검토 완료").andExpect(status().isOk());
+        changeStatus(id, 5, "EXPIRED", "계약 만료 확인").andExpect(status().isOk());
+        changeStatus(id, 6, "ACTIVE", "직접 복원").andExpect(status().isConflict());
+        changeStatus(id, 6, "PENDING_REVIEW", "갱신 검토").andExpect(status().isOk());
+        assertThat(auditCount(id)).isEqualTo(8);
+        var last = jdbc.queryForMap("""
+                SELECT from_status, to_status, reason, actor_member_id, business_version
+                FROM business_audit_log WHERE business_id = ? ORDER BY id DESC LIMIT 1
+                """, id);
+        assertThat(last.get("from_status")).isEqualTo("EXPIRED");
+        assertThat(last.get("to_status")).isEqualTo("PENDING_REVIEW");
+        assertThat(last.get("reason")).isEqualTo("갱신 검토");
+        assertThat(((Number) last.get("actor_member_id")).longValue()).isEqualTo(memberId);
+        assertThat(((Number) last.get("business_version")).longValue()).isEqualTo(7);
+    }
+
+    @Test
+    void nullSessionIdentityCannotUseAdminGrant() throws Exception {
+        grant(memberId);
+        when(adminSessions.requireVerifiedMemberId()).thenReturn(null);
+        create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ADMIN_SESSION_REQUIRED"));
+        mvc.perform(get(PATH).header("Authorization", "Bearer valid")).andExpect(status().isForbidden());
+        AdminBusinessSessionGateTest.assertAllServiceOperationsDenied(service, 1L, ErrorCode.ADMIN_SESSION_REQUIRED);
+    }
+
+    @Test
+    void revokedGrantBlocksAllDirectServiceOperationsAndNewHttpMutations() throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        long before = count("business_account");
+        jdbc.update("DELETE FROM admin_member WHERE member_id = ?", memberId);
+        AdminBusinessSessionGateTest.assertAllServiceOperationsDenied(service, id, ErrorCode.ADMIN_ACCESS_DENIED);
+        changeStatus(id, 0, "PENDING_REVIEW", "권한 회수 후").andExpect(status().isForbidden());
+        deleteBusiness(id, 0, "권한 회수 후").andExpect(status().isForbidden());
+        assertThat(count("business_account")).isEqualTo(before);
+        assertThat(auditCount(id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT row_version FROM business_account WHERE id = ?", Long.class, id)).isZero();
+    }
+
+    @Test
+    void auditActorComesFromVerifiedAdminSessionNotAppPrincipalOrPayload() throws Exception {
+        long verifiedAdmin = newMember();
+        grant(verifiedAdmin);
+        when(adminSessions.requireVerifiedMemberId()).thenReturn(verifiedAdmin);
+        create(body("MOVING_PARTNER", UUID.randomUUID()).put("createdByMemberId", memberId))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.createdByMemberId").value(verifiedAdmin));
+    }
+
+    @Test
+    void statusChangeValidatesReasonVersionAndDoesNotOverwriteNewerData() throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        changeStatus(id, 0, "PENDING_REVIEW", "  ").andExpect(status().isBadRequest());
+        changeStatus(id, 0, "PENDING_REVIEW", "x".repeat(501)).andExpect(status().isBadRequest());
+        changeStatus(id, -1, "PENDING_REVIEW", "사유").andExpect(status().isBadRequest());
+        changeStatus(id, 0, "UNKNOWN", "사유").andExpect(status().isBadRequest());
+        changeStatus(id, 0, "DRAFT", "동일 상태").andExpect(status().isConflict());
+        update(id, 0, details("MOVING_PARTNER").put("businessName", "최근 수정")).andExpect(status().isOk());
+        changeStatus(id, 0, "PENDING_REVIEW", "오래된 화면").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BUSINESS_VERSION_CONFLICT"));
+        changeStatus(id, 1, "PENDING_REVIEW", "  확인 요청  ").andExpect(status().isOk());
+        changeStatus(id, 2, "DRAFT", "보완 필요").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT business_name FROM business_account WHERE id = ?", String.class, id))
+                .isEqualTo("최근 수정");
+        assertThat(auditCount(id)).isEqualTo(4);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "DRAFT,DRAFT,409", "DRAFT,PENDING_REVIEW,200", "DRAFT,ACTIVE,409", "DRAFT,SUSPENDED,409", "DRAFT,EXPIRED,409",
+            "PENDING_REVIEW,DRAFT,200", "PENDING_REVIEW,PENDING_REVIEW,409", "PENDING_REVIEW,ACTIVE,200",
+            "PENDING_REVIEW,SUSPENDED,409", "PENDING_REVIEW,EXPIRED,409",
+            "ACTIVE,DRAFT,409", "ACTIVE,PENDING_REVIEW,409", "ACTIVE,ACTIVE,409", "ACTIVE,SUSPENDED,200", "ACTIVE,EXPIRED,200",
+            "SUSPENDED,DRAFT,409", "SUSPENDED,PENDING_REVIEW,200", "SUSPENDED,ACTIVE,409", "SUSPENDED,SUSPENDED,409", "SUSPENDED,EXPIRED,409",
+            "EXPIRED,DRAFT,409", "EXPIRED,PENDING_REVIEW,200", "EXPIRED,ACTIVE,409", "EXPIRED,SUSPENDED,409", "EXPIRED,EXPIRED,409"
+    })
+    void enforcesEntireTransitionTable(String from, String to, int expectedHttp) throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        jdbc.update("UPDATE business_account SET status = ? WHERE id = ?", from, id);
+        changeStatus(id, 0, to, "상태 검증").andExpect(status().is(expectedHttp));
+        assertThat(jdbc.queryForObject("SELECT status FROM business_account WHERE id = ?", String.class, id))
+                .isEqualTo(expectedHttp == 200 ? to : from);
+        assertThat(auditCount(id)).isEqualTo(expectedHttp == 200 ? 2 : 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DRAFT", "PENDING_REVIEW", "ACTIVE", "SUSPENDED", "EXPIRED"})
+    void canSoftDeleteAnyStateWithoutChangingHistoricalStatus(String state) throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        jdbc.update("UPDATE business_account SET status = ? WHERE id = ?", state, id);
+        deleteBusiness(id, 0, "운영 삭제").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status FROM business_account WHERE id = ?", String.class, id)).isEqualTo(state);
+        assertThat(jdbc.queryForObject("SELECT from_status FROM business_audit_log WHERE business_id = ? AND action = 'DELETE_BUSINESS'",
+                String.class, id)).isEqualTo(state);
+    }
+
+    @Test
+    void softDeleteKeepsHistoryButHidesCompanyAndCannotBeRecreatedByRetry() throws Exception {
+        grant(memberId);
+        ObjectNode original = body("MOVING_PARTNER", UUID.randomUUID());
+        long id = data(create(original).andExpect(status().isCreated())).path("businessId").asLong();
+        deleteBusiness(id, 0, "  계약 종료  ").andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("BUSINESS_DELETED"));
+        mvc.perform(get(PATH + "/" + id).header("Authorization", "Bearer valid")).andExpect(status().isNotFound());
+        update(id, 1, details("MOVING_PARTNER")).andExpect(status().isNotFound());
+        changeStatus(id, 1, "PENDING_REVIEW", "복구 시도").andExpect(status().isNotFound());
+        deleteBusiness(id, 1, "재삭제").andExpect(status().isNotFound());
+        create(original).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BUSINESS_DELETED"));
+        JsonNode listed = data(mvc.perform(get(PATH + "?size=100").header("Authorization", "Bearer valid"))
+                .andExpect(status().isOk()));
+        for (JsonNode item : listed.path("items")) assertThat(item.path("businessId").asLong()).isNotEqualTo(id);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE id = ? AND deleted_at IS NOT NULL AND deleted_by_member_id = ?",
+                Long.class, id, memberId)).isEqualTo(1);
+        assertThat(auditCount(id)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT reason FROM business_audit_log WHERE business_id = ? AND action = 'DELETE_BUSINESS'",
+                String.class, id)).isEqualTo("계약 종료");
+    }
+
+    @Test
+    void staleOrInvalidDeleteDoesNotHideCompany() throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        deleteBusiness(id, 0, "").andExpect(status().isBadRequest());
+        deleteBusiness(id, -1, "사유").andExpect(status().isBadRequest());
+        deleteBusiness(id, 1, "오래된 버전").andExpect(status().isConflict());
+        mvc.perform(get(PATH + "/" + id).header("Authorization", "Bearer valid")).andExpect(status().isOk());
+        assertThat(auditCount(id)).isEqualTo(1);
+    }
+
+    @Test
+    void auditFailureRollsBackStatusAndSoftDelete() throws Exception {
+        grant(memberId);
+        long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
+                .path("businessId").asLong();
+        doThrow(new IllegalStateException("simulated audit failure")).when(audits).save(any(BusinessAuditLog.class));
+        changeStatus(id, 0, "PENDING_REVIEW", "검토 요청").andExpect(status().isInternalServerError());
+        deleteBusiness(id, 0, "삭제 요청").andExpect(status().isInternalServerError());
+        mvc.perform(get(PATH + "/" + id).header("Authorization", "Bearer valid"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.version").value(0));
+        assertThat(auditCount(id)).isEqualTo(1);
+    }
+
+    private ResultActions changeStatus(long id, long version, String status, String reason) throws Exception {
+        return mvc.perform(patch(PATH + "/" + id + "/status").header("Authorization", "Bearer valid")
+                .contentType(MediaType.APPLICATION_JSON).content(mapper.createObjectNode()
+                        .put("version", version).put("status", status).put("reason", reason).toString()));
+    }
+
+    private ResultActions deleteBusiness(long id, long version, String reason) throws Exception {
+        return mvc.perform(delete(PATH + "/" + id).header("Authorization", "Bearer valid")
+                .contentType(MediaType.APPLICATION_JSON).content(mapper.createObjectNode()
+                        .put("version", version).put("reason", reason).toString()));
     }
 
     private Long newMember() {
