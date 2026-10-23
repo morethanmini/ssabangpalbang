@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import Constants from 'expo-constants';
 import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
@@ -38,7 +39,7 @@ import {
   SURFACE_COLOR,
   TEXT_COLOR,
 } from '@/constants/colors';
-import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
+import { PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
 import { logoutSession } from '@/features/auth/logoutSession';
 import {
   getNotificationSettings,
@@ -59,10 +60,15 @@ import {
   suspendFcmTokenRegistration,
 } from '@/features/notification/fcmToken';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
+import { env } from '@/lib/env';
 import { queryClient } from '@/lib/queryClient';
-import { isCoreTrack } from '@/lib/releaseTrack';
+import { isCoreTrack, releaseTrack } from '@/lib/releaseTrack';
+import { buildAccountDeletionUrl, buildSupportMailUrl } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
+
+// 문의 메일과 화면 하단 앱 정보에 쓰는 버전(app.config.ts version)
+const appVersion = Constants.expoConfig?.version ?? '';
 
 type ConfirmationSheet = 'logout' | 'withdrawal' | null;
 type NotificationField = keyof NotificationSettings;
@@ -140,7 +146,13 @@ function AccountRow({
   tone = 'default',
 }: {
   description: string;
-  icon: 'document-text-outline' | 'log-out-outline' | 'person-remove-outline' | 'reader-outline';
+  icon:
+    | 'document-text-outline'
+    | 'globe-outline'
+    | 'log-out-outline'
+    | 'mail-outline'
+    | 'person-remove-outline'
+    | 'reader-outline';
   onPress: () => void;
   title: string;
   tone?: 'default' | 'danger';
@@ -255,6 +267,29 @@ export default function SettingsScreen() {
       await WebBrowser.openBrowserAsync(TERMS_OF_SERVICE_URL);
     } catch {
       appAlert('안내', '이용약관을 열지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+  };
+
+  // 메일 앱이 없거나 열리지 않으면 주소를 안내해 다른 메일로도 보낼 수 있게 합니다.
+  const openSupportMail = async () => {
+    const url = buildSupportMailUrl(SUPPORT_EMAIL, {
+      appVersion,
+      releaseTrack,
+      platform: Platform.OS,
+      osVersion: Platform.Version,
+    });
+    try {
+      await Linking.openURL(url);
+    } catch {
+      appAlert('문의하기', `메일 앱을 열지 못했어요.\n${SUPPORT_EMAIL} 로 메일을 보내 주세요.`);
+    }
+  };
+
+  const openWebAccountDeletion = async () => {
+    try {
+      await WebBrowser.openBrowserAsync(buildAccountDeletionUrl(env.apiBaseUrl));
+    } catch {
+      appAlert('안내', '계정 삭제 안내 페이지를 열지 못했어요. 잠시 후 다시 시도해 주세요.');
     }
   };
 
@@ -553,7 +588,7 @@ export default function SettingsScreen() {
             <Text style={styles.introTitle}>필요한 설정만 간단하게</Text>
             <Text style={styles.introDescription}>
               {isCoreTrack
-                ? '약관과 계정 상태를 여기서 관리할 수 있어요.'
+                ? '문의·약관과 계정 상태를 여기서 관리할 수 있어요.'
                 : '알림과 계정 상태를 여기서 관리할 수 있어요.'}
             </Text>
           </View>
@@ -672,6 +707,23 @@ export default function SettingsScreen() {
           </Pressable>
         )}
 
+        <SectionTitle>고객 지원</SectionTitle>
+        <View style={styles.card}>
+          <AccountRow
+            description="불편한 점을 메일로 보내 주세요."
+            icon="mail-outline"
+            onPress={() => void openSupportMail()}
+            title="문의하기"
+          />
+          <View style={styles.divider} />
+          <AccountRow
+            description="앱 없이도 브라우저에서 삭제를 요청해요."
+            icon="globe-outline"
+            onPress={() => void openWebAccountDeletion()}
+            title="웹에서 계정 삭제 요청"
+          />
+        </View>
+
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
           <AccountRow
@@ -706,6 +758,11 @@ export default function SettingsScreen() {
             tone="danger"
           />
         </View>
+
+        <Text style={styles.appInfo}>
+          싸방팔방 {appVersion}
+          {'\n'}문의 {SUPPORT_EMAIL}
+        </Text>
       </ScrollView>
 
       <Modal
@@ -1010,6 +1067,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 17,
+  },
+  appInfo: {
+    marginTop: 24,
+    color: MUTED_TEXT_COLOR,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 18,
+    textAlign: 'center',
   },
   divider: {
     height: 1,
