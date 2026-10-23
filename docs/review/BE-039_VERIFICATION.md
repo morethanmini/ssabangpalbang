@@ -140,3 +140,24 @@
     총 2,874건 중 2,837건 성공, 기존 선택형 테스트 37건 skipped, 실패/오류 0건.
   - V51 STT SQL 유지, 업체 V52의 실행 SQL은 이전과 동일(버전 주석만 변경), `git diff --check` 통과.
   - 이 결과는 로컬/격리 DB 검증이며 운영 적용·BE-071 실제 인증 연결 완료가 아니다.
+
+## 열린 MR !35의 V52 예약 반영 (2026-10-23)
+
+- 사용자 지적에 따라 F104의 열린 MR 목록과 !35의 실제 소스 커밋 `827f5d7`을 확인했다.
+  !35는 STT `V51__add_field_record_transcript_segment.sql`을 V52로 이름만 변경한다.
+  변경 전후 STT SQL의 Git blob이 동일하며, 확인 당시 최신 develop `99f194f`와 유일한 열린 MR에 V53/V54는 없다.
+- 임시 업체 V52를 `V53__business_lifecycle_and_soft_delete.sql`로 옮겼다. 버전 주석 외 실행 SQL은 동일하다.
+  STT 파일과 팀원의 MR은 변경하지 않았다. !35의 STT 이름 변경을 반영한 통합 파일 목록에도 중복 버전이 없다.
+  아직 작성 전인 BE-044 캠페인 마이그레이션 계획은 V54로 조정하며 작성 직전에 다시 대조한다.
+- RED: 실제 Flyway 리소스 해석 테스트를 V53 예약 계약으로 바꾼 뒤, 변경 전에는 V53 부재로 실패함을 확인했다.
+- GREEN: `gradlew.bat test --tests '*BusinessMigrationVersionTest' --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --tests '*CampaignValidationTest' --tests '*CampaignLifecycleTest' --console=plain`
+  BUILD SUCCESSFUL. 87건 성공, 실패/오류/skipped 0건.
+- `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`:
+  BUILD SUCCESSFUL (3분 31초). V53 신규 적용 및 V49/V50 업그레이드, 이력 보존·감사 롤백·동시성 포함 13건 성공,
+  실패/오류/skipped 0건. 운영 DB가 아닌 격리 Testcontainers PostgreSQL에서 실행했다.
+- `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (8분 35초). 397개 JUnit XML,
+  총 2,902건 중 2,865건 성공, 기존 선택형 통합 테스트 37건 skipped, 실패/오류 0건.
+  별도 PostgreSQL 13건은 이 전체 suite 수에 포함되지 않는다. `git diff --cached --check`도 통과했다.
+- 이번 변경은 운영 접속·배포·Flyway repair·이력 변경을 수행하지 않는다.
+  이전 업체 V51/V52 또는 STT V51을 이미 적용한 다른 DB는 별도 이관 검토 대상이며 자동 복구하지 않는다.
+  BE-071 인증 차단 및 PM-018 미정 정책은 그대로 유지한다.

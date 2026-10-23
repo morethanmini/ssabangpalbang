@@ -15,6 +15,11 @@ class BusinessMigrationVersionTest {
                 .dataSource("jdbc:h2:mem:be039_migration_versions;DB_CLOSE_DELAY=-1", "sa", "")
                 .locations("classpath:db/migration").load().info().pending();
         assertThat(Arrays.stream(pending).map(migration -> migration.getVersion().getVersion()))
-                .contains("48", "49", "50", "51", "52");
+                .contains("48", "49", "50", "53");
+        // MR !35 reserves V52 for STT; business lifecycle must not claim that version.
+        assertThat(Arrays.stream(pending)
+                .filter(migration -> migration.getScript().endsWith("__business_lifecycle_and_soft_delete.sql")))
+                .singleElement()
+                .satisfies(migration -> assertThat(migration.getVersion().getVersion()).isEqualTo("53"));
     }
 }

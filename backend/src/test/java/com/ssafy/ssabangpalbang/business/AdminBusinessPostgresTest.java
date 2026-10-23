@@ -83,7 +83,7 @@ class AdminBusinessPostgresTest {
 
     @Test
     void flywaySchemaAndReplayKeepDatabasePrecision() {
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '52' AND success", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '53' AND success", Long.class))
                 .isEqualTo(1L);
         var request = request();
         var first = service.create(request);

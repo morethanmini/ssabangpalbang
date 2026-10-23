@@ -56,7 +56,7 @@ Base: `backend/src/main/java/com/ssafy/ssabangpalbang/advertising/`.
   request key/행 잠금, 캠페인 리비전 조회, 감사 저장.
 - `controller/AdminPresaleCampaignController.java`, `response/CampaignResponseCode.java`: 기존 ApiResponse 패턴.
 - Modify `global/error/ErrorCode.java`: 캠페인 404/삭제·version·리비전·전이·멱등성 409 코드만 추가.
-- Create migration `V53__add_presale_campaign.sql` (번호는 작성 직전 develop과 재대조).
+- Create migration `V54__add_presale_campaign.sql` (MR !35의 STT V52 및 BE-039 V53을 피하며 번호는 작성 직전 develop/MR과 재대조).
   관계형 캠페인/리비전/감사 테이블. 리비전 자료는 JSONB 스냅샷이며 FK/유일성/상태·버전 제약은 DB에도 둔다.
 
 ### Task 1: Validated revision data and lifecycle model
