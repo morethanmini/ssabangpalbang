@@ -72,7 +72,8 @@ public class PublicEndpointRateLimitFilter extends OncePerRequestFilter {
         }
     }
 
-    private String clientIp(HttpServletRequest request) {
+    /** 요청 IP. 관리자 감사 이력도 같은 기준을 쓴다. */
+    public static String clientIp(HttpServletRequest request) {
         String realIp = request.getHeader("X-Real-IP");
         return realIp == null || realIp.isBlank()
                 ? request.getRemoteAddr()

@@ -264,6 +264,117 @@ class SttSettings:
 
 
 @dataclass(frozen=True)
+class PhotoJobSettings:
+    """Runtime settings for the BE-015 photo job worker (AI-003 quality stage)."""
+
+    enabled: bool
+    kafka_bootstrap_servers: str
+    request_topic: str
+    result_topic: str
+    dlq_topic: str
+    consumer_group: str
+    kafka_client_id: str
+    max_poll_interval_ms: int
+    max_concurrency: int
+    timeout_seconds: int
+    media_gateway_base_url: str
+    media_gateway_internal_token: str = field(repr=False)
+    media_gateway_timeout_seconds: int
+    media_download_timeout_seconds: int
+    redis_host: str
+    redis_port: int
+    redis_password: str | None = field(repr=False)
+    redis_key_prefix: str
+    redis_lease_seconds: int
+    redis_result_ttl_seconds: int
+    max_deliveries: int
+    retry_delay_seconds: int
+
+    @classmethod
+    def from_env(cls) -> "PhotoJobSettings":
+        settings = cls(
+            enabled=env_bool("PHOTO_JOB_ENABLED", False),
+            kafka_bootstrap_servers=os.getenv(
+                "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
+            ),
+            request_topic=os.getenv(
+                "PHOTO_JOB_REQUEST_TOPIC", "field-visit.photo-job.request.v1"
+            ),
+            result_topic=os.getenv(
+                "PHOTO_JOB_RESULT_TOPIC", "field-visit.photo-job.result.v1"
+            ),
+            dlq_topic=os.getenv(
+                "PHOTO_JOB_REQUEST_DLQ_TOPIC",
+                "field-visit.photo-job.request.dlq.v1",
+            ),
+            consumer_group=os.getenv(
+                "PHOTO_JOB_CONSUMER_GROUP", "ssabangpalbang-ai-photo-job-v1"
+            ),
+            kafka_client_id=os.getenv(
+                "PHOTO_JOB_KAFKA_CLIENT_ID", "ssabangpalbang-ai-photo-job"
+            ),
+            max_poll_interval_ms=_env_int(
+                "PHOTO_JOB_KAFKA_MAX_POLL_INTERVAL_MS", 300_000
+            ),
+            max_concurrency=_env_int("PHOTO_JOB_MAX_CONCURRENCY", 1),
+            timeout_seconds=_env_int("PHOTO_JOB_TIMEOUT_SECONDS", 60),
+            media_gateway_base_url=os.getenv(
+                "MEDIA_GATEWAY_BASE_URL", ""
+            ).strip().rstrip("/"),
+            media_gateway_internal_token=os.getenv(
+                "MEDIA_GATEWAY_INTERNAL_TOKEN", ""
+            ).strip(),
+            media_gateway_timeout_seconds=_env_int(
+                "MEDIA_GATEWAY_TIMEOUT_SECONDS", 15
+            ),
+            media_download_timeout_seconds=_env_int(
+                "PHOTO_JOB_DOWNLOAD_TIMEOUT_SECONDS", 30
+            ),
+            redis_host=os.getenv("REDIS_HOST", "localhost").strip(),
+            redis_port=_env_int("REDIS_PORT", 6379),
+            redis_password=os.getenv("REDIS_PASSWORD") or None,
+            redis_key_prefix=os.getenv(
+                "PHOTO_JOB_REDIS_KEY_PREFIX", "photo-job:attempt"
+            ).strip(),
+            redis_lease_seconds=_env_int("PHOTO_JOB_REDIS_LEASE_SECONDS", 180),
+            redis_result_ttl_seconds=_env_int(
+                "PHOTO_JOB_REDIS_RESULT_TTL_SECONDS", 604_800
+            ),
+            max_deliveries=_env_int("PHOTO_JOB_MAX_DELIVERIES", 3),
+            retry_delay_seconds=_env_int("PHOTO_JOB_RETRY_DELAY_SECONDS", 2),
+        )
+        settings.validate()
+        return settings
+
+    def validate(self) -> None:
+        if self.max_concurrency != 1:
+            raise ValueError(
+                "PHOTO_JOB_MAX_CONCURRENCY must be 1; scale with Kafka partitions "
+                "and consumers"
+            )
+        if len({self.request_topic, self.result_topic, self.dlq_topic}) != 3:
+            raise ValueError(
+                "Photo job Kafka request, result, and DLQ topics must differ"
+            )
+        if self.timeout_seconds * 1000 >= self.max_poll_interval_ms:
+            raise ValueError(
+                "PHOTO_JOB_KAFKA_MAX_POLL_INTERVAL_MS must exceed "
+                "PHOTO_JOB_TIMEOUT_SECONDS"
+            )
+        if self.redis_lease_seconds <= self.timeout_seconds:
+            raise ValueError(
+                "PHOTO_JOB_REDIS_LEASE_SECONDS must exceed PHOTO_JOB_TIMEOUT_SECONDS"
+            )
+        if self.enabled and (
+            not self.media_gateway_base_url or not self.media_gateway_internal_token
+        ):
+            raise ValueError(
+                "MEDIA_GATEWAY_BASE_URL and MEDIA_GATEWAY_INTERNAL_TOKEN are "
+                "required when PHOTO_JOB_ENABLED is true"
+            )
+
+
+@dataclass(frozen=True)
 class ReportWorkerSettings:
     """Runtime settings for the Kafka-backed report worker (AI-007 / INF-007).
 

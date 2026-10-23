@@ -661,6 +661,17 @@ export default function SettingsScreen() {
           </>
         )}
 
+        {__DEV__ && !isCoreTrack && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/(app)/ads-preview')}
+            style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
+          >
+            <Ionicons color={PRIMARY_COLOR} name="color-palette-outline" size={18} />
+            <Text style={styles.inlineNoticeAction}>광고 UI 개발 미리보기</Text>
+          </Pressable>
+        )}
+
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
           <AccountRow

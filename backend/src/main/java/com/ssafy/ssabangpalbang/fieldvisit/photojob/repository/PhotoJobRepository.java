@@ -1,0 +1,67 @@
+package com.ssafy.ssabangpalbang.fieldvisit.photojob.repository;
+
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+
+public interface PhotoJobRepository extends JpaRepository<PhotoJob, Long> {
+
+    Optional<PhotoJob> findByFieldRecordIdAndStage(
+            Long fieldRecordId,
+            PhotoJobStage stage
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select job
+            from PhotoJob job
+            where job.fieldRecordId = :fieldRecordId
+              and job.stage = :stage
+            """)
+    Optional<PhotoJob> findByFieldRecordIdAndStageForUpdate(
+            @Param("fieldRecordId") Long fieldRecordId,
+            @Param("stage") PhotoJobStage stage
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select job from PhotoJob job where job.jobId = :jobId")
+    Optional<PhotoJob> findByJobIdForUpdate(@Param("jobId") String jobId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select job from PhotoJob job where job.id = :id")
+    Optional<PhotoJob> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("""
+            select job.id
+            from PhotoJob job
+            where job.status = com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus.PENDING
+              and job.lastDispatchedAt is not null
+              and job.lastDispatchedAt <= :cutoff
+            order by job.lastDispatchedAt, job.id
+            """)
+    List<Long> findStalePendingIds(
+            @Param("cutoff") OffsetDateTime cutoff,
+            Pageable pageable
+    );
+
+    @Query("""
+            select job.id
+            from PhotoJob job
+            where job.status = com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus.PROCESSING
+              and job.updatedAt <= :cutoff
+            order by job.updatedAt, job.id
+            """)
+    List<Long> findStaleProcessingIds(
+            @Param("cutoff") OffsetDateTime cutoff,
+            Pageable pageable
+    );
+}

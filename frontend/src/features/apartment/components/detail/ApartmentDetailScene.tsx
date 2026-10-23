@@ -45,6 +45,7 @@ import { ApartmentFactBubbles } from '@/features/apartment/components/detail/Apa
 import { formatCompletionYearMonth } from '@/features/apartment/format';
 import { apartmentImageSource } from '@/lib/apartmentImage';
 import { ChatbotFab } from '@/features/chatbot/ChatbotFab';
+import { ContextualDetailAds } from '@/features/advertising/AdPlacements';
 
 const KNOWN_RAEMIAN_LAYOUT = require('../../../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
 
@@ -74,15 +75,15 @@ type ApartmentDetailSceneProps = {
   /** 둘 다 없으면 스터디·리포트 버튼 줄 대신 실거래 출처를 보여 줍니다 (core 빌드). */
   onOpenReports?: () => void;
   onOpenStudies?: () => void;
-  /** 실거래 목록 시트를 엽니다. */
-  onOpenTransactions: () => void;
+  /** 실거래 목록 시트를 엽니다. 없으면 진입 버튼을 그리지 않습니다(광고 미리보기 등). */
+  onOpenTransactions?: () => void;
   /** 추이 차트용 실거래 조회를 다시 시도합니다. */
-  onRetryTransactions: () => void;
+  onRetryTransactions?: () => void;
   onShare: () => void;
   onToggleFavorite: () => void;
   transactions: ApartmentTransaction[];
   /** 추이 차트용 실거래 조회가 실패했는지. 빈 차트와 구분해 오류를 보여 줍니다. */
-  transactionsFailed: boolean;
+  transactionsFailed?: boolean;
 };
 
 function normalizeApartmentName(name: string): string {
@@ -182,7 +183,7 @@ export function ApartmentDetailScene({
   onShare,
   onToggleFavorite,
   transactions,
-  transactionsFailed,
+  transactionsFailed = false,
 }: ApartmentDetailSceneProps) {
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
@@ -387,31 +388,40 @@ export function ApartmentDetailScene({
       </View>
 
       <ApartmentFactBubbles detail={detail} transactions={transactions} />
+      <ContextualDetailAds
+        apartmentId={detail.apartmentId}
+        districtCode={detail.districtCode}
+        reserveChatbotSpace={onOpenChatbot !== undefined}
+      />
 
-      <View style={[styles.transactionEntryRow, { bottom: Math.max(98, insets.bottom + 88) + 76 }]}>
-        <Pressable
-          accessibilityLabel="실거래 전체 보기"
-          accessibilityRole="button"
-          onPress={onOpenTransactions}
-          style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
+      {onOpenTransactions !== undefined ? (
+        <View
+          style={[styles.transactionEntryRow, { bottom: Math.max(98, insets.bottom + 88) + 76 }]}
         >
-          <Ionicons color={DARK_GREEN_COLOR} name="receipt-outline" size={15} />
-          <Text style={styles.transactionEntryText}>실거래 전체 보기</Text>
-        </Pressable>
-        {transactionsFailed ? (
           <Pressable
-            accessibilityLabel="실거래 추이를 불러오지 못했어요. 다시 시도"
+            accessibilityLabel="실거래 전체 보기"
             accessibilityRole="button"
-            onPress={onRetryTransactions}
+            onPress={onOpenTransactions}
             style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
           >
-            <Ionicons color={ERROR_COLOR} name="refresh" size={15} />
-            <Text style={[styles.transactionEntryText, styles.transactionErrorText]}>
-              추이 불러오기 실패 · 다시 시도
-            </Text>
+            <Ionicons color={DARK_GREEN_COLOR} name="receipt-outline" size={15} />
+            <Text style={styles.transactionEntryText}>실거래 전체 보기</Text>
           </Pressable>
-        ) : null}
-      </View>
+          {transactionsFailed && onRetryTransactions !== undefined ? (
+            <Pressable
+              accessibilityLabel="실거래 추이를 불러오지 못했어요. 다시 시도"
+              accessibilityRole="button"
+              onPress={onRetryTransactions}
+              style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
+            >
+              <Ionicons color={ERROR_COLOR} name="refresh" size={15} />
+              <Text style={[styles.transactionEntryText, styles.transactionErrorText]}>
+                추이 불러오기 실패 · 다시 시도
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* 임장 지도와 동일한 드래그+탭 챗봇 FAB(팔방이 스프라이트). 탭하면 상담이 열리고 드래그로 이동한다. */}
       {onOpenChatbot !== undefined && (
@@ -484,7 +494,6 @@ export function ApartmentDetailScene({
           </Pressable>
         </View>
       )}
-
     </View>
   );
 }

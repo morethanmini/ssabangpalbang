@@ -295,6 +295,107 @@ class ReportCompletePostgresTest {
     }
 
     @Test
+    void 공개_텍스트의_연락처와_호수는_결과와_자동_게시글_모두에서_가려진다()
+            throws Exception {
+        ReportAcquireResponse acquired = reportAcquireService.acquire(
+                new ReportAcquireRequest(
+                        studyId,
+                        sessionId,
+                        apartmentId,
+                        RECORDED_AT
+                )
+        );
+        ReportCompleteRequest request = request(
+                acquired.processingToken(),
+                acquired.processingAttempt(),
+                "관리사무소 공지에 101동 1203호 010-9876-5432가 적혀 있었습니다."
+        );
+
+        reportCompleteService.complete(acquired.reportId(), request);
+        reportCompleteService.complete(acquired.reportId(), request);
+
+        String resultJson = jdbcTemplate.queryForObject("""
+                SELECT result_json::text
+                FROM report
+                WHERE id = ?
+                """, String.class, acquired.reportId());
+        String automaticPostContent = jdbcTemplate.queryForObject("""
+                SELECT content
+                FROM post
+                WHERE report_id = ?
+                  AND is_auto_report = TRUE
+                """, String.class, acquired.reportId());
+
+        assertThat(objectMapper.readTree(resultJson).path("summary").asText())
+                .isEqualTo(
+                        "관리사무소 공지에 [호수 비공개] [연락처 비공개]가 적혀 있었습니다."
+                );
+        assertThat(resultJson).doesNotContain("1203").doesNotContain("9876");
+        assertThat(automaticPostContent)
+                .contains("요약: 관리사무소 공지에 [호수 비공개] [연락처 비공개]가")
+                .doesNotContain("1203")
+                .doesNotContain("9876");
+    }
+
+    @Test
+    void 공개_텍스트가_보류되면_리포트는_DONE이고_자동_게시글은_만들지_않는다()
+            throws Exception {
+        ReportAcquireResponse acquired = reportAcquireService.acquire(
+                new ReportAcquireRequest(
+                        studyId,
+                        sessionId,
+                        apartmentId,
+                        RECORDED_AT
+                )
+        );
+        ReportCompleteRequest request = request(
+                acquired.processingToken(),
+                acquired.processingAttempt(),
+                "관리사무소 공지에 B-1203호 세대 누수 안내가 적혀 있었습니다."
+        );
+
+        reportCompleteService.complete(acquired.reportId(), request);
+        reportCompleteService.complete(acquired.reportId(), request);
+
+        String status = jdbcTemplate.queryForObject("""
+                SELECT status
+                FROM report
+                WHERE id = ?
+                """, String.class, acquired.reportId());
+        String resultJson = jdbcTemplate.queryForObject("""
+                SELECT result_json::text
+                FROM report
+                WHERE id = ?
+                """, String.class, acquired.reportId());
+        Integer automaticPostCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM post
+                WHERE report_id = ?
+                  AND is_auto_report = TRUE
+                """, Integer.class, acquired.reportId());
+        Integer evidenceCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM report_evidence
+                WHERE report_id = ?
+                """, Integer.class, acquired.reportId());
+        String studyStatus = jdbcTemplate.queryForObject("""
+                SELECT status
+                FROM study
+                WHERE id = ?
+                """, String.class, studyId);
+        JsonNode stored = objectMapper.readTree(resultJson);
+
+        assertThat(status).isEqualTo("DONE");
+        assertThat(stored.path("summary").asText())
+                .isEqualTo("[개인정보 확인 필요로 비공개]");
+        assertThat(stored.path("title").asText()).isEqualTo("교통 리포트");
+        assertThat(resultJson).doesNotContain("1203");
+        assertThat(automaticPostCount).isZero();
+        assertThat(evidenceCount).isEqualTo(1);
+        assertThat(studyStatus).isEqualTo("COMPLETED");
+    }
+
+    @Test
     void 자동_게시글_삽입에_실패하면_리포트_완료와_근거_저장을_모두_롤백한다()
             throws Exception {
         ReportAcquireResponse acquired = reportAcquireService.acquire(

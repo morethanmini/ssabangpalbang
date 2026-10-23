@@ -7,6 +7,10 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### FE-020 광고 UI 연동 (2026-10-23)
+
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 광고 조회·신고 접수 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+
 ## 공통 계약
 
 ### Base URL
@@ -73,8 +77,30 @@ Authorization: Bearer {accessToken}
 
 비밀번호를 받거나 메일을 보내는 공개 `POST` 요청은 IP별로 1분에 10회까지 받는다. 넘으면 `429 COMMON_TOO_MANY_REQUESTS`와 `Retry-After: 60` 헤더를 반환한다.
 
-- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`
+- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`, `/api/v1/admin/auth/login`
 - IP는 nginx가 넣는 `X-Real-IP`를 쓴다. Redis 장애 시에는 제한 없이 통과시킨다.
+
+### 관리자 웹 인증 정책
+
+`/api/v1/admin/**`는 앱 JWT와 분리된 관리자 웹 전용 세션으로만 호출한다(BE-071). 앱 Access Token은 관리자 계정이어도 관리자 API에서 `401`이다.
+
+- 로그인하면 `SSBP_ADMIN_SESSION` 쿠키(`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/admin`, 브라우저를 닫으면 삭제)를 발급한다. 세션은 서버(Redis)에 두고 요청이 없으면 30분, 로그인 후 최대 8시간에 끝난다(`ssabangpalbang.admin.session.*`로 조정).
+- 관리자 상태·권한은 요청마다 다시 확인한다. 계정 정지·권한 회수는 다음 요청부터 반영되고, 로그아웃한 세션 쿠키는 바로 `401`이다.
+- 변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 없거나 다르면 `403 COMMON_FORBIDDEN`. 로그인 요청만 예외다.
+- 권한은 경로로 정한다. 관리자 API를 만들 때 아래 경로에 맞추면 권한 검사가 붙는다. 표에 없는 관리자 경로는 모두 거부한다.
+
+| 경로 | 필요 권한 |
+| --- | --- |
+| `/api/v1/admin/auth/me`, `/api/v1/admin/auth/logout` | 로그인한 관리자 |
+| `/api/v1/admin/community/**` | `COMMUNITY` |
+| `/api/v1/admin/bm/**` | `BM` |
+| `/api/v1/admin/apartment/**` | `APARTMENT` |
+| `/api/v1/admin/review/**` | `REVIEW` |
+| `/api/v1/admin/ai-ops/**` | `AI_OPS` |
+
+- 세션이 없거나 끝났으면 `401 AUTH_ACCESS_TOKEN_INVALID`, 권한이 없으면 `403 COMMON_FORBIDDEN`.
+- 컨트롤러에서는 `@AuthenticationPrincipal AdminPrincipal`로 관리자 ID·이름·권한을 받는다.
+- 첫 관리자는 서버 기동 시 `SSABANGPALBANG_ADMIN_BOOTSTRAP_LOGIN_ID`·`SSABANGPALBANG_ADMIN_BOOTSTRAP_PASSWORD`(12자 이상)로 한 명 만든다. 같은 아이디가 있으면 만들지 않는다.
 
 ### 회원 공개 정보 정책
 
@@ -244,6 +270,9 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/members/me/favorite-reports` | 내가 찜한 리포트 목록 조회 | 완료 | 박재명 |
 | `DELETE` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 해제 | 완료 | 박재명 |
 | `PUT` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 | 완료 | 박재명 |
+| `POST` | `/api/v1/admin/auth/login` | 관리자 로그인 | 진행 중 | 이상민 |
+| `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
+| `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 
 ## 상세 API 명세
 
@@ -24345,9 +24374,68 @@ Backend가 실제 체크리스트와 정규화에 포함되는 고유 원본 수
 - PHOTO와 체크리스트 완료 상태는 이후 사용자 raw 데이터 조회에서 DB 원본으로 제공하며
   AI 직접 근거 테이블에는 저장하지 않는다.
 
-#### 4. 원자 저장과 완료 상태
+#### 4. 공개 텍스트 개인정보 자동 가림 (BE-010)
 
-- 유효한 `generationResult` Object를 wrapper 없이 `report.result_json` 루트에 저장한다.
+검증을 통과한 뒤 저장 전에 공개 텍스트의 개인정보 형식을 서버가 가린다. 요청 형식은
+바뀌지 않으며, 리포트 상세·자동 정보게시글·RAG 색인이 모두 가린 결과를 읽는다.
+
+| 대상 필드 | 가리지 않는 필드 |
+|---|---|
+| `title`, `summary`, 특징·공통·상반 의견의 `label`·`summary`, `categories[].summary`, `participantOpinions[].summary` | `category` 코드, `participantLabel`("참여자 N"), `participantRef`, 집계 수치 |
+
+| 유형 | 예 | 치환 문구 |
+|---|---|---|
+| 전화번호(휴대전화·지역번호·070·050x·`+82`/`82`, 구분자 공백·`-`·`.`·`~`·`_`·`/`·`,`) | `010-1234-5678`, `010/1234/5678`, `(02) 123-4567`, `82-10-1234-5678` | `[연락처 비공개]` |
+| 동·호수 | `101동 1203호`, `101동 제1203호`, `101동 1203`, `101동 1203세대`, `101-1203`, `101 - 1203`, `101/1203`, `101_1203`, `101-1203 가구`, `1203호` | `[호수 비공개]` |
+| 이메일 | `name@example.com` | `[이메일 비공개]` |
+| 주민등록번호 형식 | `900101-1234567` | `[식별번호 비공개]` |
+
+- 가리지 않는 표현: 1588류 대표번호, 날짜(`2026/10/23` 포함), 면적·가격·세대수 같은 수량
+  (`1,200`, `1200세대`, `15개 동 1200세대`, 끝 두 자리가 `00`인 `15동 1200세대`·`800-1000세대`), 동 번호만 있는
+  안내(`101동 앞`), 단지명·도로명·지번 주소, `2호선`·`3호기`·`302호실`, 연도 구간
+  (`2020-2026`), 앞자리가 0인 운영시간(`0900-1800`).
+- 치환 문구가 원문보다 길어 필드 최대 길이(`title` 120, `summary` 2,000, `label` 80,
+  항목 `summary` 500)를 넘으면 끝을 잘라 `…`로 표시한다.
+- `complete_payload_hash`는 가리기 전 요청 기준이다. 가림은 결정적이므로 같은 요청을
+  재전송해도 멱등 판정과 저장 결과가 같다.
+- 로그에는 유형별 건수·보류 필드 수(예외 시 예외 클래스명)만 남기고 원문·일치 문자열·예외
+  메시지는 남기지 않는다.
+
+**재검증과 공개 보류 (확정 정책, 2026-10-23)**
+
+가린 뒤 필드마다 다시 검증한다. 아래 중 하나라도 해당하면 그 필드 전체를 고정 문구
+`[개인정보 확인 필요로 비공개]`로 바꾸고 리포트를 **공개 보류(held)** 로 표시한다. 원문으로
+되돌리는 fallback은 없다.
+
+- 가린 결과를 가림 규칙으로 다시 검사했을 때 발견 항목이 남아 있다.
+- 잔여 위험이 있다: 전각 숫자(`０-９`), 한글 숫자(공·영·일·이·…·구) 7자 이상 연속이나
+  공백으로 끊은 번호 묶음(`공일공 일이삼사 오육칠팔`), 영문·한글 동호(`B-1203호`, `에이-1203호`),
+  `NNN-NNNN 세대·가구`, 남은 `@`가 든 이메일형 토큰, 구분자 없는 7자리
+  이상 숫자열. 치환 문구 자체는 위험으로 보지 않는다.
+- 가림 처리 중 예외가 나면 모든 공개 텍스트 필드를 보류 문구로 바꾸고 held로 둔다.
+
+held여도 리포트 완료(`DONE`)·근거 저장·스터디 완료 전이는 그대로 진행한다(내부 생성을 실패시키지
+않음). 대신 완료 이벤트의 `publicTextHeld=true`를 보고
+
+- 자동 정보게시글을 만들지 않는다.
+- 리포트 RAG 색인을 요청하지 않는다.
+- AI `_safe_text`도 같은 잔여 위험 검사를 해 걸린 텍스트와 보류 문구를 색인에서 뺀다
+  (`python -m app.rag.index_report --all` 재색인 포함).
+
+리포트 상세 API는 보류 문구가 들어간 결과를 그대로 반환한다. 원문 비공개 보관과 검수 후
+공개(공개본 분리)는 BE-011 후속이다.
+
+**범위**: 이번 변경(MR !23)은 리포트 공개 텍스트의 1차 자동 마스킹이다. 스터디 공지문 점검,
+개인 성명 후보 검수(작성자·관리자 확인), 사진 캡션·OCR(AI-004), 원문 비공개 보관·공개본
+분리(BE-011)는 후속이며 이번 변경으로 완료되지 않는다. 개인 성명은 자동 검출하지 않는다.
+
+**기존 데이터**: 이 규칙 적용 전에 저장된 결과는 바뀌지 않는다(원본 삭제·덮어쓰기 없음).
+이미 공개된 리포트·자동 게시물·RAG 색인의 노출 조사와 비공개 전환 절차는
+`docs/privacy/BE-010_PUBLIC_TEXT_AUDIT.md`를 따른다.
+
+#### 5. 원자 저장과 완료 상태
+
+- 가림을 적용한 `generationResult` Object를 wrapper 없이 `report.result_json` 루트에 저장한다.
 - 검증된 근거를 `report_evidence`에 저장한다.
 - 같은 트랜잭션에서 `status=DONE`, `progressStage=COMPLETED`, `completedAt=현재 시각`,
   `isRetryable=false`를 반영하고 Lease를 해제한다.
@@ -24368,7 +24456,7 @@ Backend가 실제 체크리스트와 정규화에 포함되는 고유 원본 수
 - 원문 완료 요청과 `processingToken`은 저장하지 않는다. `generationResult`와
   `evidenceResult`의 canonical SHA-256 해시만 `complete_payload_hash`에 저장한다.
 
-#### 5. 멱등성
+#### 6. 멱등성
 
 - `DONE` Report에 같은 Token·attempt와 같은 결과·근거를 재전송하면 Lease 상태와 무관하게
   아무것도 변경하지 않고 다시 `204`를 반환한다.
@@ -34800,6 +34888,95 @@ Authorization: Bearer {BATCH_INTERNAL_TOKEN}
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `lawdCode`가 숫자 5자리가 아님 |
 | `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+
+---
+
+## 관리자 로그인
+
+Method: POST
+URI: /api/v1/admin/auth/login
+담당자: 이상민
+
+관리자 웹 전용 로그인이다. 앱 회원 로그인과 계정·세션이 분리돼 있다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+
+### Request
+
+```json
+{
+  "loginId": "admin",
+  "password": "********"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `loginId` | String | Y | 관리자 아이디. 앞뒤 공백 제거, 50자 이하 |
+| `password` | String | Y | 128자 이하 |
+
+### Response
+
+`Set-Cookie: SSBP_ADMIN_SESSION=...; Path=/api/v1/admin; Secure; HttpOnly; SameSite=Strict`
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_LOGIN_SUCCESS",
+  "message": "관리자 로그인에 성공했습니다.",
+  "data": {
+    "adminId": 1,
+    "name": "관리자",
+    "permissions": ["COMMUNITY", "BM", "APARTMENT", "REVIEW", "AI_OPS"]
+  },
+  "timestamp": "2026-10-23T14:00:00+09:00"
+}
+```
+
+### 처리 기준
+
+- 없는 아이디·비밀번호 불일치·정지된 계정은 구분하지 않고 같은 `401`로 거절한다.
+- 같은 아이디로 연속 5번 실패하면 15분 잠긴다(맞는 비밀번호도 거절). 성공하면 실패 횟수를 지운다. IP별 공개 요청 제한도 함께 적용된다.
+- 성공·실패·잠금·로그아웃은 `admin_audit_log`에 아이디·IP·시각과 함께 남는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락·길이 초과 |
+| `401` | `AUTH_LOGIN_FAILED` | 아이디·비밀번호 불일치 또는 정지된 계정 ("아이디 또는 비밀번호를 확인해 주세요.") |
+| `429` | `COMMON_TOO_MANY_REQUESTS` | 연속 실패로 잠김 또는 IP별 요청 제한 |
+
+---
+
+## 관리자 세션 확인
+
+Method: GET
+URI: /api/v1/admin/auth/me
+담당자: 이상민
+
+관리자 웹이 처음 열릴 때 세션이 살아 있는지 확인한다. 응답 `data`는 로그인 응답과 같다(`code: ADMIN_SESSION_FOUND`).
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료·로그아웃·정지된 계정 |
+
+---
+
+## 관리자 로그아웃
+
+Method: POST
+URI: /api/v1/admin/auth/logout
+담당자: 이상민
+
+서버에서 세션을 지우고 `SSBP_ADMIN_SESSION` 쿠키를 만료시킨다(`Max-Age=0`). 같은 쿠키로 다시 요청하면 `401`이다. `X-XSRF-TOKEN` 헤더가 필요하다. 응답 `code: ADMIN_LOGOUT_SUCCESS`, `data: null`.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료 |
+| `403` | `COMMON_FORBIDDEN` | XSRF 토큰 없음·불일치 |
 
 ---
 
