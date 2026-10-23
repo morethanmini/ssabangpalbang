@@ -497,6 +497,11 @@ public enum ErrorCode implements ResponseCode {
             "APARTMENT_TRANSACTION_SORT_INVALID",
             "정렬 기준을 확인해 주세요."
     ),
+    APARTMENT_TRANSACTION_PERIOD_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSACTION_PERIOD_INVALID",
+            "조회 기간을 확인해 주세요."
+    ),
     APARTMENT_STUDY_SORT_INVALID(
             HttpStatus.BAD_REQUEST,
             "APARTMENT_STUDY_SORT_INVALID",

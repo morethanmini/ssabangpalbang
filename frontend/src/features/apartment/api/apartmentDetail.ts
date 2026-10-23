@@ -53,6 +53,29 @@ export interface ApartmentTransaction {
   /** ㎡ */
   exclusiveArea: number | null;
   floor: number | null;
+  /** 현재는 매매만 제공합니다. */
+  dealType: 'SALE';
+  areaUnit: 'SQUARE_METER';
+}
+
+/** 서버가 실제로 적용한 조회 조건. 조건을 주지 않은 값은 null입니다. */
+export interface ApartmentTransactionCriteria {
+  /** 요청 면적 -0.05㎡ */
+  areaMin: number | null;
+  /** 요청 면적 +0.05㎡ */
+  areaMax: number | null;
+  /** 'YYYY-MM-DD', 양 끝 포함 */
+  fromDate: string | null;
+  toDate: string | null;
+  dealType: 'SALE';
+  supportedDealTypes: 'SALE'[];
+  priceUnit: 'TEN_THOUSAND_KRW';
+  areaUnit: 'SQUARE_METER';
+  sort: ApartmentTransactionSort;
+}
+
+export interface ApartmentTransactionPage extends PageData<ApartmentTransaction> {
+  criteria: ApartmentTransactionCriteria;
 }
 
 export type ApartmentTransactionSort =
@@ -60,7 +83,11 @@ export type ApartmentTransactionSort =
 
 export interface ApartmentTransactionQuery {
   exclusiveArea?: number;
+  /** fromDate·toDate와 함께 쓸 수 없습니다. */
   year?: number;
+  /** 'YYYY-MM-DD', 양 끝 포함. 한쪽만 주면 서버가 1988-01-01 또는 오늘로 채웁니다. */
+  fromDate?: string;
+  toDate?: string;
   sort?: ApartmentTransactionSort;
   page?: number;
   size?: number;
@@ -166,14 +193,14 @@ export function getApartmentDetail(apartmentId: number): Promise<ApartmentDetail
 export function getApartmentTransactions(
   apartmentId: number,
   params: ApartmentTransactionQuery = {},
-): Promise<PageData<ApartmentTransaction>> {
+): Promise<ApartmentTransactionPage> {
   const query = new URLSearchParams();
 
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) query.set(key, String(value));
   }
 
-  return get<PageData<ApartmentTransaction>>(
+  return get<ApartmentTransactionPage>(
     `/api/v1/apartments/${apartmentId}/transactions?${query.toString()}`,
     '최근 실거래 추이를 불러오지 못했습니다.',
   );

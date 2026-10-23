@@ -9,7 +9,7 @@ import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentDistrictSummaryR
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentFavoriteResponse;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentFavoriteResult;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentResponseCode;
-import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentTransactionResponse;
+import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentTransactionPageResponse;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentBoundsResponse;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentSearchResponse;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentReportItem;
@@ -30,6 +30,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -177,20 +178,26 @@ public class ApartmentController {
     @GetMapping("/{apartmentId}/transactions")
     @Operation(
             summary = "아파트 실거래 목록 조회",
-            description = "취소되지 않은 정상 거래만 최신순으로 반환합니다. 가격은 만 원 단위입니다.")
+            description = "취소되지 않은 정상 매매 거래만 반환합니다. 가격은 만 원, 면적은 ㎡ 단위입니다. "
+                    + "같은 거래일은 수집 시각·id 순으로 정렬해 최신 거래 요약과 같은 순서를 씁니다. "
+                    + "전월세는 아직 제공하지 않습니다(criteria.supportedDealTypes).")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "실거래 목록 조회 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "아파트 ID·전용면적·연도·정렬 기준 또는 페이지 값이 올바르지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "아파트 ID·전용면적·연도·조회 기간·정렬 기준 또는 페이지 값이 올바르지 않음"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Access Token이 없거나 올바르지 않음"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "아파트를 찾을 수 없음")
     })
-    public ApiResponse<PageResponse<ApartmentTransactionResponse>> getTransactions(
+    public ApiResponse<ApartmentTransactionPageResponse> getTransactions(
             @PathVariable Long apartmentId,
             @Parameter(description = "전용면적(㎡). ±0.05 범위로 조회한다.", example = "84.8")
             @RequestParam(required = false) Double exclusiveArea,
             @Parameter(description = "계약 연도. 미래 연도는 조회할 수 없다.", example = "2026")
             @RequestParam(required = false) Integer year,
+            @Parameter(description = "조회 시작일(yyyy-MM-dd, 포함). year와 함께 쓸 수 없다.", example = "2025-10-22")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @Parameter(description = "조회 종료일(yyyy-MM-dd, 포함). 생략하면 오늘. 미래 날짜는 조회할 수 없다.", example = "2026-10-22")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @Parameter(description = "정렬 기준.", example = "DEAL_DATE_DESC")
             @RequestParam(defaultValue = "DEAL_DATE_DESC") String sort,
             @RequestParam(defaultValue = "0") int page,
@@ -214,11 +221,14 @@ public class ApartmentController {
                     Map.of("field", "size", "reason", "페이지 크기는 1 이상 100 이하이어야 합니다.")
             );
         }
-        ApartmentTransactionSearchCondition condition =
-                ApartmentTransactionSearchCondition.of(exclusiveArea, year, sort, LocalDate.now());
+        ApartmentTransactionSearchCondition condition = ApartmentTransactionSearchCondition.of(
+                exclusiveArea, year, fromDate, toDate, sort, LocalDate.now());
         return ApiResponse.success(
                 ApartmentResponseCode.APARTMENT_TRANSACTION_LIST_SUCCESS,
-                apartmentService.getTransactions(apartmentId, condition, page, size)
+                ApartmentTransactionPageResponse.of(
+                        apartmentService.getTransactions(apartmentId, condition, page, size),
+                        condition
+                )
         );
     }
 

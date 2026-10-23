@@ -77,8 +77,30 @@ Authorization: Bearer {accessToken}
 
 비밀번호를 받거나 메일을 보내는 공개 `POST` 요청은 IP별로 1분에 10회까지 받는다. 넘으면 `429 COMMON_TOO_MANY_REQUESTS`와 `Retry-After: 60` 헤더를 반환한다.
 
-- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`
+- 대상: `/api/v1/auth/login`, `/api/v1/auth/social-login`, `/api/v1/auth/signup`, `/api/v1/auth/social-signup`, `/api/v1/auth/password-reset/*`, `/account/delete`, `/account/delete/social`, `/api/v1/admin/auth/login`
 - IP는 nginx가 넣는 `X-Real-IP`를 쓴다. Redis 장애 시에는 제한 없이 통과시킨다.
+
+### 관리자 웹 인증 정책
+
+`/api/v1/admin/**`는 앱 JWT와 분리된 관리자 웹 전용 세션으로만 호출한다(BE-071). 앱 Access Token은 관리자 계정이어도 관리자 API에서 `401`이다.
+
+- 로그인하면 `SSBP_ADMIN_SESSION` 쿠키(`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/admin`, 브라우저를 닫으면 삭제)를 발급한다. 세션은 서버(Redis)에 두고 요청이 없으면 30분, 로그인 후 최대 8시간에 끝난다(`ssabangpalbang.admin.session.*`로 조정).
+- 관리자 상태·권한은 요청마다 다시 확인한다. 계정 정지·권한 회수는 다음 요청부터 반영되고, 로그아웃한 세션 쿠키는 바로 `401`이다.
+- 변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 없거나 다르면 `403 COMMON_FORBIDDEN`. 로그인 요청만 예외다.
+- 권한은 경로로 정한다. 관리자 API를 만들 때 아래 경로에 맞추면 권한 검사가 붙는다. 표에 없는 관리자 경로는 모두 거부한다.
+
+| 경로 | 필요 권한 |
+| --- | --- |
+| `/api/v1/admin/auth/me`, `/api/v1/admin/auth/logout` | 로그인한 관리자 |
+| `/api/v1/admin/community/**` | `COMMUNITY` |
+| `/api/v1/admin/bm/**` | `BM` |
+| `/api/v1/admin/apartment/**` | `APARTMENT` |
+| `/api/v1/admin/review/**` | `REVIEW` |
+| `/api/v1/admin/ai-ops/**` | `AI_OPS` |
+
+- 세션이 없거나 끝났으면 `401 AUTH_ACCESS_TOKEN_INVALID`, 권한이 없으면 `403 COMMON_FORBIDDEN`.
+- 컨트롤러에서는 `@AuthenticationPrincipal AdminPrincipal`로 관리자 ID·이름·권한을 받는다.
+- 첫 관리자는 서버 기동 시 `SSABANGPALBANG_ADMIN_BOOTSTRAP_LOGIN_ID`·`SSABANGPALBANG_ADMIN_BOOTSTRAP_PASSWORD`(12자 이상)로 한 명 만든다. 같은 아이디가 있으면 만들지 않는다.
 
 ### 회원 공개 정보 정책
 
@@ -248,6 +270,9 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/members/me/favorite-reports` | 내가 찜한 리포트 목록 조회 | 완료 | 박재명 |
 | `DELETE` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 해제 | 완료 | 박재명 |
 | `PUT` | `/api/v1/reports/{reportId}/favorite` | 리포트 찜 | 완료 | 박재명 |
+| `POST` | `/api/v1/admin/auth/login` | 관리자 로그인 | 진행 중 | 이상민 |
+| `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
+| `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 
 ## 상세 API 명세
 
@@ -21367,6 +21392,10 @@ URI: /api/v1/apartments/{apartmentId}/transactions
 
 거래 가격은 만 원, 전용면적은 ㎡ 단위로 통일한다.
 
+조회 조건(면적 허용 범위, 기간, 거래 종류, 단위, 정렬)의 규칙은 `ApartmentTransactionSearchCondition`·`TransactionSort` 한곳에서 정하며, 상세 화면과 후속 AI 챗봇(AI-001)이 같은 규칙을 쓴다. 챗봇 연계는 아직 없다(S15P31F104-21).
+
+**현재는 매매만 제공한다.** 전세·월세는 적재하지 않으므로 받지 않으며, 응답의 `criteria.supportedDealTypes`가 `["SALE"]`이다. 화면은 "매매 기준, 전월세 미제공"을 안내한다.
+
 ### Request
 
 - HTTP Method: `GET`
@@ -21377,9 +21406,21 @@ URI: /api/v1/apartments/{apartmentId}/transactions
 
 ```
 GET /api/v1/apartments/15/transactions?exclusiveArea=84.95&year=2026&sort=DEAL_DATE_DESC&page=0&size=20
+GET /api/v1/apartments/15/transactions?exclusiveArea=84.8&fromDate=2023-10-23&toDate=2026-10-22&sort=PRICE_DESC
 ```
 
-기존 정렬·면적·연도 필터를 유지한다.
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `exclusiveArea` | Double | N | 전용면적(㎡). 0보다 커야 하며 `±0.05㎡` 범위로 거른다. 없으면 모든 면적 |
+| `year` | Integer | N | 계약 연도. 1988 ~ 올해. `fromDate`·`toDate`와 함께 쓸 수 없다 |
+| `fromDate` | String(`YYYY-MM-DD`) | N | 계약일 시작(포함). 1988-01-01 이후. 없고 `toDate`만 있으면 1988-01-01 |
+| `toDate` | String(`YYYY-MM-DD`) | N | 계약일 끝(포함). 오늘 이전. 없고 `fromDate`만 있으면 오늘 |
+| `sort` | String | N | `DEAL_DATE_DESC`(기본), `DEAL_DATE_ASC`, `PRICE_DESC`, `PRICE_ASC`, `AREA_DESC`, `AREA_ASC` |
+| `page` | Integer | N | 0부터, 기본 0 |
+| `size` | Integer | N | 1 ~ 100, 기본 20 |
+
+- 기존 정렬·면적·연도 필터는 그대로다. `fromDate`·`toDate`는 S15P31F104-21에서 추가했다(추가만 함).
+- 화면 기간 프리셋: 최근 1년·최근 3년(1년·3년 전 다음 날 ~ 오늘), 전체(날짜 파라미터 없음).
 
 #### Request Header
 
@@ -21524,14 +21565,20 @@ GET /api/v1/apartments/25/transactions
 - `year`가 전달되면 해당 연도에 계약된 거래만 반환한다.
 - 허용 범위는 공공데이터가 제공되는 최초 연도부터 현재 연도까지다.
 - 미래 연도는 허용하지 않는다.
-- 현재 MVP에서는 연도 단위 필터만 제공한다.
-- 월 단위 필터가 필요하면 이후 `month` Query Parameter를 추가할 수 있다.
+- 기간은 `year` 또는 `fromDate`·`toDate` 중 하나로만 지정한다. 함께 주면 `400 APARTMENT_TRANSACTION_PERIOD_INVALID`(`field=year`).
+- `fromDate`·`toDate`는 양 끝을 포함한다. `fromDate`가 `toDate`보다 늦으면 `field=fromDate`, `toDate`가 미래면 `field=toDate`, `fromDate`가 1988-01-01보다 이르면 `field=fromDate`로 `400 APARTMENT_TRANSACTION_PERIOD_INVALID`를 반환한다.
+- 날짜 형식이 `YYYY-MM-DD`가 아니면 `400 COMMON_INVALID_REQUEST`(`field`=파라미터 이름)를 반환한다.
 
 ---
 
+- 정렬 값이 같으면 같은 방향의 보조 기준으로 순서를 고정한다.
+  - 거래일 정렬: 거래일 → 수집 시각(`collected_at`) → `transactionId`. 아파트 상세·검색의 최신 거래(`latestTransaction`)와 같은 기준이라, 면적·기간 필터 없이 조회하면 같은 날 거래가 여러 건이어도 `DEAL_DATE_DESC` 첫 항목과 최신 거래가 같다(필터를 주면 그 조건 안의 최신 거래다).
+  - 가격·면적 정렬: 해당 값 → `transactionId`.
+- 응답 `criteria`는 서버가 실제로 적용한 조건이다(면적 범위 `areaMin`·`areaMax`, 기간 `fromDate`·`toDate`, `dealType`, `supportedDealTypes`, 단위, 정렬). 주지 않은 조건은 `null`이며, `year`를 주면 그 해 1월 1일 ~ 12월 31일로 채운다.
 - 가격 통계는 현재 적용된 `exclusiveArea`, `year` 조건을 기준으로 계산한다.
 - 페이지에 포함된 거래만이 아니라 전체 조회 조건의 거래를 기준으로 계산한다.
 - 실거래가 없으면 가격 요약값은 `null`로 반환한다.
+- (S15P31F104-21 기준) 가격 통계는 아직 응답에 구현되지 않았다. 명세 유지 여부는 담당자 확인 중이다.
 
 ---
 
@@ -21542,6 +21589,8 @@ GET /api/v1/apartments/25/transactions
 ```
 exclusiveArea
 year
+fromDate
+toDate
 sort
 size
 ```
@@ -21576,21 +21625,50 @@ size
         "price": 245000,
         "priceUnit": "TEN_THOUSAND_KRW",
         "exclusiveArea": 84.80,
-        "floor": 15
+        "floor": 15,
+        "dealType": "SALE",
+        "areaUnit": "SQUARE_METER"
       }
     ],
     "totalElements": 12,
     "page": 0,
     "size": 20,
-    "totalPages": 1
+    "totalPages": 1,
+    "criteria": {
+      "areaMin": 84.75,
+      "areaMax": 84.85,
+      "fromDate": "2023-10-23",
+      "toDate": "2026-10-22",
+      "dealType": "SALE",
+      "supportedDealTypes": ["SALE"],
+      "priceUnit": "TEN_THOUSAND_KRW",
+      "areaUnit": "SQUARE_METER",
+      "sort": "DEAL_DATE_DESC"
+    }
   },
   "timestamp": "2026-07-24T17:25:00+09:00"
 }
 ```
 
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `content[].dealType` | String | 거래 종류. 현재 `SALE`(매매)뿐 |
+| `content[].areaUnit` | String | 면적 단위 `SQUARE_METER` |
+| `criteria` | Object | 서버가 적용한 조회 조건. 주지 않은 조건은 `null` |
+| `criteria.areaMin`·`areaMax` | Number | 요청 면적 `-0.05`·`+0.05`㎡ |
+| `criteria.fromDate`·`toDate` | String | 적용 기간(양 끝 포함) |
+| `criteria.supportedDealTypes` | String[] | 제공하는 거래 종류. 현재 `["SALE"]` |
+| `criteria.sort` | String | 적용 정렬 |
+
 ### Exception
 
-- `400 APARTMENT_TRANSACTION_FILTER_INVALID`
+- `400 APARTMENT_TRANSACTION_FILTER_INVALID` (명세상 코드. 현재 구현은 아래 세부 코드로 응답하며, 정리 여부는 담당자 확인 중)
+- `400 APARTMENT_ID_INVALID`
+- `400 APARTMENT_TRANSACTION_AREA_INVALID`
+- `400 APARTMENT_TRANSACTION_YEAR_INVALID`
+- `400 APARTMENT_TRANSACTION_PERIOD_INVALID`
+- `400 APARTMENT_TRANSACTION_SORT_INVALID`
+- `400 COMMON_INVALID_REQUEST`
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `404 APARTMENT_NOT_FOUND`
 - `500 COMMON_INTERNAL_SERVER_ERROR`
@@ -21645,6 +21723,23 @@ size
     "reason": "현재 연도보다 이후의 거래는 조회할 수 없습니다."
   },
   "timestamp": "2026-07-22T10:30:00+09:00"
+}
+```
+
+---
+
+#### 400 Bad Request — 잘못된 조회 기간
+
+```json
+{
+  "success": false,
+  "code": "APARTMENT_TRANSACTION_PERIOD_INVALID",
+  "message": "조회 기간을 확인해 주세요.",
+  "data": {
+    "field": "fromDate",
+    "reason": "시작일은 종료일보다 늦을 수 없습니다."
+  },
+  "timestamp": "2026-10-22T10:30:00+09:00"
 }
 ```
 
@@ -34793,6 +34888,95 @@ Authorization: Bearer {BATCH_INTERNAL_TOKEN}
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `lawdCode`가 숫자 5자리가 아님 |
 | `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+
+---
+
+## 관리자 로그인
+
+Method: POST
+URI: /api/v1/admin/auth/login
+담당자: 이상민
+
+관리자 웹 전용 로그인이다. 앱 회원 로그인과 계정·세션이 분리돼 있다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+
+### Request
+
+```json
+{
+  "loginId": "admin",
+  "password": "********"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `loginId` | String | Y | 관리자 아이디. 앞뒤 공백 제거, 50자 이하 |
+| `password` | String | Y | 128자 이하 |
+
+### Response
+
+`Set-Cookie: SSBP_ADMIN_SESSION=...; Path=/api/v1/admin; Secure; HttpOnly; SameSite=Strict`
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_LOGIN_SUCCESS",
+  "message": "관리자 로그인에 성공했습니다.",
+  "data": {
+    "adminId": 1,
+    "name": "관리자",
+    "permissions": ["COMMUNITY", "BM", "APARTMENT", "REVIEW", "AI_OPS"]
+  },
+  "timestamp": "2026-10-23T14:00:00+09:00"
+}
+```
+
+### 처리 기준
+
+- 없는 아이디·비밀번호 불일치·정지된 계정은 구분하지 않고 같은 `401`로 거절한다.
+- 같은 아이디로 연속 5번 실패하면 15분 잠긴다(맞는 비밀번호도 거절). 성공하면 실패 횟수를 지운다. IP별 공개 요청 제한도 함께 적용된다.
+- 성공·실패·잠금·로그아웃은 `admin_audit_log`에 아이디·IP·시각과 함께 남는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락·길이 초과 |
+| `401` | `AUTH_LOGIN_FAILED` | 아이디·비밀번호 불일치 또는 정지된 계정 ("아이디 또는 비밀번호를 확인해 주세요.") |
+| `429` | `COMMON_TOO_MANY_REQUESTS` | 연속 실패로 잠김 또는 IP별 요청 제한 |
+
+---
+
+## 관리자 세션 확인
+
+Method: GET
+URI: /api/v1/admin/auth/me
+담당자: 이상민
+
+관리자 웹이 처음 열릴 때 세션이 살아 있는지 확인한다. 응답 `data`는 로그인 응답과 같다(`code: ADMIN_SESSION_FOUND`).
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료·로그아웃·정지된 계정 |
+
+---
+
+## 관리자 로그아웃
+
+Method: POST
+URI: /api/v1/admin/auth/logout
+담당자: 이상민
+
+서버에서 세션을 지우고 `SSBP_ADMIN_SESSION` 쿠키를 만료시킨다(`Max-Age=0`). 같은 쿠키로 다시 요청하면 `401`이다. `X-XSRF-TOKEN` 헤더가 필요하다. 응답 `code: ADMIN_LOGOUT_SUCCESS`, `data: null`.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료 |
+| `403` | `COMMON_FORBIDDEN` | XSRF 토큰 없음·불일치 |
 
 ---
 

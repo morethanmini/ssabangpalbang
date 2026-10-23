@@ -135,14 +135,18 @@ class Be033ErdV7ConstraintPostgresTest {
             "photo_job(photo_file_id)->file_meta(id)",
             "photo_job_outbox(photo_job_id)->photo_job(id)",
             "photo_job_outbox(photo_file_id)->file_meta(id)",
-            "file_derivative(upload_file_id)->file_meta(id)"
+            "file_derivative(upload_file_id)->file_meta(id)",
+            // V48 admin_account(211)
+            "admin_account_permission(admin_account_id)->admin_account(id)",
+            "admin_audit_log(admin_account_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
             "field_visit_route_waypoint(route_id)->field_visit_route(id)",
             "field_visit_route_waypoint_item(waypoint_id)->field_visit_route_waypoint(id)",
             "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
-            "member_review_tag(review_id)->member_review(id)"
+            "member_review_tag(review_id)->member_review(id)",
+            "admin_account_permission(admin_account_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -202,7 +206,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "ai_execution_event(dedup_key)",
             "photo_job(job_id)",
             "photo_job(field_record_id,stage)",
-            "photo_job_outbox(job_id,attempt_no)"
+            "photo_job_outbox(job_id,attempt_no)",
+            // V48 admin_account(211)
+            "admin_account(login_id)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -299,7 +305,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "photo_job_outbox.ck_photo_job_outbox_attempt_count",
             "photo_job_outbox.ck_photo_job_outbox_status",
             "file_derivative.ck_file_derivative_attempt_count_non_negative",
-            "file_derivative.ck_file_derivative_lease_complete"
+            "file_derivative.ck_file_derivative_lease_complete",
+            // V48 admin_account(211)
+            "admin_account.ck_admin_account_status",
+            "admin_account_permission.ck_admin_account_permission_permission",
+            "admin_audit_log.ck_admin_audit_log_action"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -342,7 +352,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_photo_job_status_dispatched",
             "idx_photo_job_status_updated",
             "idx_photo_job_outbox_ready",
-            "idx_file_derivative_claimable"
+            "idx_file_derivative_claimable",
+            // V48 admin_account(211)
+            "idx_admin_audit_log_admin_account_created"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -439,7 +451,11 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("photo_job_outbox.ck_photo_job_outbox_attempt_count", List.of("attempt_count >= 0")),
             Map.entry("photo_job_outbox.ck_photo_job_outbox_status", List.of("status", "pending", "published", "failed")),
             Map.entry("file_derivative.ck_file_derivative_attempt_count_non_negative", List.of("attempt_count >= 0")),
-            Map.entry("file_derivative.ck_file_derivative_lease_complete", List.of("lease_token is null", "lease_expires_at is null"))
+            Map.entry("file_derivative.ck_file_derivative_lease_complete", List.of("lease_token is null", "lease_expires_at is null")),
+            // V48 admin_account(211)
+            Map.entry("admin_account.ck_admin_account_status", List.of("status", "active", "disabled")),
+            Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
+            Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -507,7 +523,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_photo_job_status_dispatched", index("photo_job", false, "btree", List.of("status", "last_dispatched_at"), List.of())),
             Map.entry("idx_photo_job_status_updated", index("photo_job", false, "btree", List.of("status", "updated_at"), List.of())),
             Map.entry("idx_photo_job_outbox_ready", index("photo_job_outbox", false, "btree", List.of("status", "next_attempt_at", "id"), List.of())),
-            Map.entry("idx_file_derivative_claimable", index("file_derivative", false, "btree", List.of("derivative_kind", "status", "lease_expires_at", "id"), List.of()))
+            Map.entry("idx_file_derivative_claimable", index("file_derivative", false, "btree", List.of("derivative_kind", "status", "lease_expires_at", "id"), List.of())),
+            // V48 admin_account(211)
+            Map.entry("idx_admin_audit_log_admin_account_created", index("admin_audit_log", false, "btree", List.of("admin_account_id", "created_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
