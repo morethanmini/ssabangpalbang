@@ -126,6 +126,12 @@ ssabangpalbang:
   apartment:
     image:
       public-base-url: ${APARTMENT_IMAGE_PUBLIC_BASE_URL:}
+  # AI-002 GPU 비식별화 처리기 폴링 창구(/internal/v1/deidentification). 꺼져 있으면 모두 거절.
+  deidentification:
+    enabled: ${DEIDENTIFICATION_ENABLED:false}
+    token: ${DEIDENTIFICATION_INTERNAL_TOKEN:}
+    lease-duration: ${DEIDENTIFICATION_LEASE_DURATION:10m}
+    max-attempts: ${DEIDENTIFICATION_MAX_ATTEMPTS:3}
   report:
     internal:
       token: ${REPORT_INTERNAL_TOKEN:}

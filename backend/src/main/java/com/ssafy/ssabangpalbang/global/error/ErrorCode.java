@@ -620,6 +620,31 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_INTERNAL_ACCESS_DENIED",
             "내부 API에 접근할 권한이 없습니다."
     ),
+    DEID_INTERNAL_AUTHENTICATION_FAILED(
+            HttpStatus.UNAUTHORIZED,
+            "DEID_INTERNAL_AUTHENTICATION_FAILED",
+            "비식별화 처리기 인증이 필요합니다."
+    ),
+    DEID_INTERNAL_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "DEID_INTERNAL_ACCESS_DENIED",
+            "비식별화 처리기 API에 접근할 권한이 없습니다."
+    ),
+    DEID_TASK_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "DEID_TASK_NOT_FOUND",
+            "비식별화 작업을 찾을 수 없습니다."
+    ),
+    DEID_LEASE_INVALID(
+            HttpStatus.CONFLICT,
+            "DEID_LEASE_INVALID",
+            "맡은 작업이 아니거나 임대 시간이 지났습니다."
+    ),
+    DEID_UPLOAD_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "DEID_UPLOAD_INVALID",
+            "업로드 파일이 이 작업에 발급된 파일과 다릅니다."
+    ),
     BATCH_INTERNAL_AUTHENTICATION_FAILED(
             HttpStatus.UNAUTHORIZED,
             "BATCH_INTERNAL_AUTHENTICATION_FAILED",
