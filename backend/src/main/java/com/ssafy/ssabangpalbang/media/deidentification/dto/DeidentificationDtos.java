@@ -1,0 +1,96 @@
+package com.ssafy.ssabangpalbang.media.deidentification.dto;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * GPU 비식별화 처리기 ↔ 백엔드 내부 API 계약(schema v1)이다.
+ */
+public final class DeidentificationDtos {
+
+    private static final String WORKER_ID = "^[A-Za-z0-9._-]{1,100}$";
+    private static final String CODE = "^[A-Z][A-Z0-9_]{0,49}$";
+
+    private DeidentificationDtos() {
+    }
+
+    public record ClaimRequest(
+            @NotBlank @Pattern(regexp = WORKER_ID) String workerId
+    ) {
+    }
+
+    /** 맡은 작업. 원본 사진은 downloadUrl로 짧은 시간 동안만 받을 수 있다. */
+    public record ClaimResponse(
+            Long taskId,
+            String leaseToken,
+            Instant leaseExpiresAt,
+            int attempt,
+            Long sourceFileId,
+            String contentType,
+            Long sizeBytes,
+            String downloadUrl,
+            Instant downloadUrlExpiresAt
+    ) {
+    }
+
+    public record UploadRequest(
+            @NotBlank String leaseToken,
+            @NotBlank String contentType,
+            @Positive long sizeBytes
+    ) {
+    }
+
+    /** 가린 사본을 올릴 주소. 처리기는 method/headers 그대로 업로드한다. */
+    public record UploadResponse(
+            Long uploadFileId,
+            String uploadUrl,
+            String method,
+            Map<String, String> requiredHeaders,
+            Instant uploadUrlExpiresAt
+    ) {
+    }
+
+    public record Detection(
+            @NotNull @Size(min = 4, max = 4) List<@NotNull @PositiveOrZero Integer> box,
+            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double score
+    ) {
+    }
+
+    public record CompleteRequest(
+            @NotBlank String leaseToken,
+            @NotNull @Positive Long uploadFileId,
+            @NotNull Boolean reviewRequired,
+            @NotBlank @Size(max = 50) String pipelineVersion,
+            @NotNull @Size(max = 200) List<@Valid @NotNull Detection> faces,
+            @NotNull @Size(max = 200) List<@Valid @NotNull Detection> plates,
+            @Size(max = 20) List<@NotNull @Pattern(regexp = CODE) String> reviewReasons
+    ) {
+    }
+
+    public record FailRequest(
+            @NotBlank String leaseToken,
+            @NotBlank @Pattern(regexp = CODE) String failCode,
+            @NotNull Boolean retryable
+    ) {
+    }
+
+    /** 처리 후 작업 상태. 처리기는 이 값으로 다음 행동을 정하지 않아도 된다. */
+    public record TaskStatusResponse(
+            Long taskId,
+            String status,
+            Long derivativeFileId,
+            int attempt
+    ) {
+    }
+}
