@@ -40,6 +40,7 @@ import {
 } from '@/constants/colors';
 import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
 import { logoutSession } from '@/features/auth/logoutSession';
+import { AdPreferencesSettings } from '@/features/advertising/AdPreferencesSettings';
 import {
   getNotificationSettings,
   NotificationSettingsApiError,
@@ -659,6 +660,18 @@ export default function SettingsScreen() {
               </Pressable>
             ) : null}
           </>
+        )}
+
+        {!isCoreTrack && <AdPreferencesSettings />}
+        {__DEV__ && !isCoreTrack && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/(app)/ads-preview')}
+            style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
+          >
+            <Ionicons color={PRIMARY_COLOR} name="color-palette-outline" size={18} />
+            <Text style={styles.inlineNoticeAction}>광고 UI 개발 미리보기</Text>
+          </Pressable>
         )}
 
         <SectionTitle>약관 및 정책</SectionTitle>

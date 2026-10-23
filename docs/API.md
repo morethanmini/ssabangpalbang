@@ -7,6 +7,10 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### FE-020 광고 UI 연동 (2026-10-23)
+
+광고 카드·마커·숨김/신고·기기 내 개인화 선택의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 광고성 알림 수신 동의와 광고 개인화 선택은 별개다. 광고 조회·신고 접수·계정 전체 동의 동기화 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+
 ## 공통 계약
 
 ### Base URL

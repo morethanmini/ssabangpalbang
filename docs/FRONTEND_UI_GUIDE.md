@@ -111,3 +111,9 @@ import { FormField } from '@/components/FormField';
 4. 제출 버튼은 하단 고정(`bottomBar` 패턴)으로 스크롤 영역과 분리
 5. 새로운 색상이 필요하면 화면에 하드코딩하지 말고 `colors.ts`에 추가하고 이름 붙이기
 6. 임시/TODO 코드를 넣는다면 주석으로 명확히 표시 (`// TODO: 임시 - ...`)
+
+## 8. 광고 공통 컴포넌트 (FE-020)
+
+광고 관련 UI는 `frontend/src/features/advertising/`에서 재사용한다. `SponsoredCard`는 compact 목록/지도 카드와 상세 카드, `SponsoredMarker`는 광고 마커, `AdPreferencesPanel`은 선택 UI다. 기존 `colors.ts`·Ionicons·둥근 카드·바텀시트 스타일을 따르며 광고 배지와 제공 사업자명을 제거하지 않는다.
+
+GPS 개발 빌드의 설정 → 광고 UI 개발 미리보기에서 실제 컴포넌트를 확인한다. 일반 서비스 화면에 예시 업체를 섞지 않는다. 서버 조회·신고·개인화 동의 연결 및 미정 운영값은 [광고 UI 계약](contracts/ADVERTISING_UI_CONTRACT.md)을 따른다.
