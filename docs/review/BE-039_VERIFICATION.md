@@ -121,3 +121,22 @@
   - `git diff --cached --check` 통과 및 미해결 Git 충돌 파일 없음.
     develop V48 SQL의 Git blob 일치를 확인했으며 기존 develop 마이그레이션 변경 없음.
 - 위 검증은 BE-071 실제 세션과 업체 API의 인증 연결 완료를 뜻하지 않는다. 기존 차단은 유지한다.
+
+## BE-044 착수 시 develop V51 중복 확인 (2026-10-23)
+
+- 최신 develop에 STT `V51__add_field_record_transcript_segment.sql`과 업체 생명주기 V51이 함께 들어왔다.
+  실제 Flyway 리소스 해석 테스트가 `Found more than one migration with version 51`로 실패함을 재현했다.
+- 사용자 확인 호스트키를 고정하고 운영 PostgreSQL의 `flyway_schema_history`만 조회했다.
+  `transaction_read_only=on`, 최신 적용 rank/version은 37, V48/V49/V50/V51 조회 결과 0건이다.
+  DB 변경, Flyway repair/이력 변경, 배포, 컨테이너 재생성, 환경변수 출력은 수행하지 않았다.
+- STT V51은 그대로 두고 아직 운영에 적용되지 않은 업체 V51을 V52로 이동한다.
+  실행 SQL은 유지하고 버전 주석만 변경한다. 현재 문서/이관 검증 기준을 함께 맞춘다.
+- 다른 개발/시험 DB에 업체 구 V51을 적용했을 가능성까지 부정하지 않는다. 해당 환경은 별도 적용 이력을
+  확인해야 하며 자동 repair나 운영 DB 변경으로 해결하지 않는다. 기존 관리자 인증 차단과 PM-018 미정 정책 유지.
+- 수정 후 검증 결과:
+  - `gradlew.bat test --tests '*BusinessMigrationVersionTest' --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --console=plain`: BUILD SUCCESSFUL, 관련 59건 성공.
+  - `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`: BUILD SUCCESSFUL, 13건 성공, 실패/오류/skipped 0건.
+  - `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (9분 53초). JUnit XML 395개,
+    총 2,874건 중 2,837건 성공, 기존 선택형 테스트 37건 skipped, 실패/오류 0건.
+  - V51 STT SQL 유지, 업체 V52의 실행 SQL은 이전과 동일(버전 주석만 변경), `git diff --check` 통과.
+  - 이 결과는 로컬/격리 DB 검증이며 운영 적용·BE-071 실제 인증 연결 완료가 아니다.

@@ -8,7 +8,7 @@ DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Fl
 
 - V49: 업체 및 과거 셀프서비스 신청/감사 이력.
 - V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V51: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터.
+- V52: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. STT V51과 중복을 피한다.
 - develop의 BE-071 V48을 보존하고 미병합 BE-039의 V48/49/50만 V49/50/51로 이동했다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션은 수정하지 않는다.
 - BE-071의 admin_account와 아래의 member/admin_member는 별도 식별자다. 감사 행위자·권한 모델과 경로를 연결하기 전에는 업체 API를 개방하지 않는다.
 
@@ -69,7 +69,7 @@ erDiagram
 ```
 
 - BUSINESS_ACCOUNT 유일성: (created_by_member_id, client_request_id). 사업자번호 유일성/실존 검증은 별개.
-- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V51 초기값은 기존 row 포함 DRAFT.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V52 초기값은 기존 row 포함 DRAFT.
 - deleted_at과 deleted_by_member_id는 둘 다 null 또는 둘 다 값이 있어야 한다.
 - 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
 - BUSINESS_AUDIT_LOG action: 기존 CREATE_DRAFT/CREATE_BUSINESS/UPDATE_BUSINESS +

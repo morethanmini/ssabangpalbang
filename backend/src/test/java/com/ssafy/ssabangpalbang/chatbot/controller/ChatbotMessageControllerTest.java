@@ -169,6 +169,34 @@ class ChatbotMessageControllerTest {
         return get(uri).header("Authorization", "Bearer " + TOKEN);
     }
 
+    @Test
+    void 근거는_기준_시점을_observedAt으로_내보내고_sourceAt은_내보내지_않는다() throws Exception {
+        OffsetDateTime now = OffsetDateTime.parse("2026-07-25T16:05:00+09:00");
+        when(messageService.getMessages(15L, 41L, 7L, null, 20))
+                .thenReturn(new ChatbotMessageListResponse(
+                        41L,
+                        new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
+                        List.of(new ChatbotMessageListResponse.MessageBody(
+                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED",
+                                List.of(new ChatbotMessageListResponse.SourceBody(
+                                        "WEB", null, null, "공개 자료", null,
+                                        "https://example.com/a", "2026-10-01", 15L, null
+                                )),
+                                null, false, now, now
+                        )),
+                        null, false, now, false
+                ));
+
+        mockMvc.perform(authenticatedGet(URI))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].sources[0].observedAt")
+                        .value("2026-10-01"))
+                .andExpect(jsonPath("$.data.content[0].sources[0].sourceAt")
+                        .doesNotExist())
+                .andExpect(jsonPath("$.data.content[0].sources[0].title")
+                        .value("공개 자료"));
+    }
+
     private ChatbotMessageListResponse response() {
         OffsetDateTime now = OffsetDateTime.parse(
                 "2026-07-25T16:05:00+09:00"
@@ -183,6 +211,7 @@ class ChatbotMessageControllerTest {
                         "COMPLETED",
                         "NONE",
                         null,
+                        "NO_EVIDENCE",
                         List.of(),
                         null,
                         false,

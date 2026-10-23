@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.chatbot.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
@@ -43,8 +44,12 @@ public record ChatbotMessageListResponse(
 
     public static MessageBody messageFrom(
             ChatbotMessage message,
-            List<SourceBody> sources
+            List<SourceBody> sources,
+            Long apartmentId
     ) {
+        List<SourceBody> enriched = sources.stream()
+                .map(source -> source.withContext(apartmentId))
+                .toList();
         return new MessageBody(
                 message.getId(),
                 message.getRole().name(),
@@ -54,12 +59,30 @@ public record ChatbotMessageListResponse(
                         ? "NONE"
                         : message.getBasisType(),
                 message.getBasisLabel(),
-                List.copyOf(sources),
+                evidenceStatusOf(message),
+                enriched,
                 message.getFailReason(),
                 message.getStatus() == ChatbotMessageStatus.FAILED,
                 toSeoul(message.getCreatedAt()),
                 toSeoul(message.getCompletedAt())
         );
+    }
+
+    /**
+     * 근거 상태를 저장된 상태·근거 유형에서 파생한다. 완료된 답변은 근거가 있으면 GROUNDED,
+     * 없으면 NO_EVIDENCE, 실패는 UPSTREAM_ERROR다. 진행 중이면 null이다.
+     */
+    static String evidenceStatusOf(ChatbotMessage message) {
+        if (message.getStatus() == ChatbotMessageStatus.FAILED) {
+            return "UPSTREAM_ERROR";
+        }
+        if (message.getStatus() != ChatbotMessageStatus.COMPLETED) {
+            return null;
+        }
+        String basisType = message.getBasisType();
+        return basisType == null || "NONE".equals(basisType)
+                ? "NO_EVIDENCE"
+                : "GROUNDED";
     }
 
     private static OffsetDateTime toSeoul(Instant instant) {
@@ -78,6 +101,7 @@ public record ChatbotMessageListResponse(
             String status,
             String basisType,
             String basisLabel,
+            String evidenceStatus,
             List<SourceBody> sources,
             String failReason,
             boolean retryable,
@@ -86,13 +110,31 @@ public record ChatbotMessageListResponse(
     ) {
     }
 
+    /**
+     * 근거 한 건. {@code observedAt}은 근거의 <b>기준 시점</b>(거래일·게시일·데이터 기준일)이다.
+     * AI 응답의 {@code sourceAt}이 {@code sources_json}에 그대로 저장되므로 그 키를 읽는다.
+     * AI가 값을 주지 않았거나 이전에 저장된 행이면 {@code null}이며, ISO-8601 날짜 또는 일시 문자열을
+     * 그대로 돌려준다(날짜만 오는 값이 있어 일시로 변환하지 않는다).
+     */
     public record SourceBody(
             String sourceType,
             Long sourceId,
             Long reportId,
             String title,
             String sectionLabel,
-            String url
+            String url,
+            @JsonAlias("sourceAt") String observedAt,
+            Long apartmentId,
+            String referenceId
     ) {
+        /** 대화의 아파트와 출처 식별자(sourceId·reportId 중 있는 값, 문자열)를 채운다. v1 필드는 그대로다. */
+        SourceBody withContext(Long conversationApartmentId) {
+            Long id = sourceId != null ? sourceId : reportId;
+            return new SourceBody(
+                    sourceType, sourceId, reportId, title, sectionLabel, url,
+                    observedAt, conversationApartmentId,
+                    id == null ? null : String.valueOf(id)
+            );
+        }
     }
 }

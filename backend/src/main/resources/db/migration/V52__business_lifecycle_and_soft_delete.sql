@@ -1,4 +1,4 @@
--- BE-039 V51: existing companies stay unpublished; no commercial policy defaults.
+-- BE-039 V52: existing companies stay unpublished; no commercial policy defaults.
 ALTER TABLE business_account
     ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
     ADD COLUMN deleted_at TIMESTAMPTZ,

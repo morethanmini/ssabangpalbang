@@ -15,6 +15,6 @@ class BusinessMigrationVersionTest {
                 .dataSource("jdbc:h2:mem:be039_migration_versions;DB_CLOSE_DELAY=-1", "sa", "")
                 .locations("classpath:db/migration").load().info().pending();
         assertThat(Arrays.stream(pending).map(migration -> migration.getVersion().getVersion()))
-                .contains("48", "49", "50", "51");
+                .contains("48", "49", "50", "51", "52");
     }
 }

@@ -80,7 +80,8 @@ public class ChatbotMessageService {
         List<MessageBody> content = page.stream()
                 .map(message -> ChatbotMessageListResponse.messageFrom(
                         message,
-                        parseSources(message)
+                        parseSources(message),
+                        apartmentId
                 ))
                 .toList();
         boolean hasResponseInProgress =
