@@ -33,6 +33,43 @@ _SIGNED_QUERY_VALUE = re.compile(
     r"=[^\s&]+"
 )
 
+# BE-010: same rules as backend PublicTextPrivacyInspector. The backend gate
+# redacts new results; this keeps reports stored before it out of the index.
+_PHONE_SEPARATOR = r" {0,2}[\-–—.~_]? {0,2}"
+_DASH = r"[\-–—]"
+_MEASURE_WORD = (
+    r"(?:만|억|원|천|년|월|일|평|개|명|건|위|분|초|시|층|세대|가구|대"
+    r"|번|회|차|곳|동|미터|제곱|%|㎡|m|km)"
+)
+_HO_SUFFIX_EXCLUSION = r"[선기실점차텔]"
+_RESIDENT_NUMBER = re.compile(
+    r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+    rf" {{0,2}}{_DASH}? {{0,2}}[1-8]\d{{6}}(?!\d)"
+)
+_EMAIL = re.compile(
+    r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+)
+_PHONE = re.compile(
+    r"(?:(?<![\d+])\(?(?:01[016-9]|02|0[3-6][1-5]|070|050\d)\)?"
+    rf"|\+82{_PHONE_SEPARATOR}\(?0?(?:1[016-9]|2|[3-6][1-5]|70)\)?)"
+    rf"{_PHONE_SEPARATOR}\d{{3,4}}{_PHONE_SEPARATOR}\d{{4}}(?!\d)"
+)
+_DONG_HO = re.compile(
+    rf"(?<![가-힣\d])\d{{1,4}} ?동 ?[\-–—/]? ?"
+    rf"(?:\d{{1,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
+    rf"|\d{{3,4}}(?!\d|[.,]\d| ?{_MEASURE_WORD}))"
+)
+_DASHED_UNIT = re.compile(
+    rf"(?<![\d.\-–—])\d{{3,4}}{_DASH}\d{{3,4}}"
+    rf"(?![\d\-–—]|[.,]\d| ?{_MEASURE_WORD})"
+)
+_HO = re.compile(
+    rf"(?<![\d\-–—제])\d{{3,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
+)
+_NOT_DASHED_UNIT = re.compile(
+    rf"1[5-9]\d{{2}}{_DASH}\d{{4}}|(?:19|20)\d{{2}}{_DASH}(?:19|20)\d{{2}}"
+)
+
 
 @dataclass(frozen=True)
 class ReportRow:
@@ -165,8 +202,27 @@ def _safe_text(value: Any) -> str | None:
         return None
     text = _PRIVATE_URL.sub("", value)
     text = _PRIVATE_LOCATOR.sub("", text)
-    text = _SIGNED_QUERY_VALUE.sub("", text).strip()
+    text = _SIGNED_QUERY_VALUE.sub("", text)
+    text = _redact_personal_info(text).strip()
     return text or None
+
+
+def _redact_personal_info(text: str) -> str:
+    # Order matters: earlier rules claim their span before unit rules run,
+    # and the replacements contain no digits for later rules to match.
+    text = _RESIDENT_NUMBER.sub("[식별번호 비공개]", text)
+    text = _EMAIL.sub("[이메일 비공개]", text)
+    text = _PHONE.sub("[연락처 비공개]", text)
+    text = _DONG_HO.sub("[호수 비공개]", text)
+    text = _DASHED_UNIT.sub(
+        lambda match: (
+            match.group()
+            if _NOT_DASHED_UNIT.fullmatch(match.group())
+            else "[호수 비공개]"
+        ),
+        text,
+    )
+    return _HO.sub("[호수 비공개]", text)
 
 
 def _add(collected: dict[str, None], text: str) -> None:

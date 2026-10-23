@@ -96,6 +96,70 @@ def test_private_urls_are_removed_even_from_allowed_text() -> None:
     assert f"종합 요약: {LONG_A}" in texts
 
 
+def test_extract_texts_removes_contact_and_unit_number() -> None:
+    result_json = {
+        "summary": (
+            "관리사무소 공지에 101동 1203호 010-9876-5432, "
+            "manager@example.com 연락처가 적혀 있었습니다."
+        ),
+        "topCautionFeatures": [
+            {"label": "공지", "summary": f"{LONG_B} 문의 02-123-4567, 1203호"},
+        ],
+        "categories": [
+            {
+                "category": "관리",
+                "summary": LONG_C,
+                "participantOpinions": [
+                    {"summary": f"{LONG_A} 102-1504 거주자 의견"},
+                ],
+            },
+        ],
+    }
+
+    texts = extract_texts(result_json)
+    combined = " ".join(texts)
+
+    for private in ("1203", "9876", "manager@", "123-4567", "1504"):
+        assert private not in combined
+    assert texts[0] == (
+        "종합 요약: 관리사무소 공지에 [호수 비공개] [연락처 비공개], "
+        "[이메일 비공개] 연락처가 적혀 있었습니다."
+    )
+    assert f"주의 요소 - 공지: {LONG_B} 문의 [연락처 비공개], [호수 비공개]" in texts
+
+
+def test_separator_variants_are_removed_like_backend() -> None:
+    # Same vectors as backend PublicTextPrivacyInspectorTest.
+    variants = {
+        "010 - 1234 - 5678": "[연락처 비공개]",
+        "010–1234–5678": "[연락처 비공개]",
+        "010~1234~5678": "[연락처 비공개]",
+        "010_1234_5678": "[연락처 비공개]",
+        "101동-1203호": "[호수 비공개]",
+        "101동 / 1203호": "[호수 비공개]",
+        "101동–1203": "[호수 비공개]",
+        "102–1504": "[호수 비공개]",
+        "1203호1204호": "[호수 비공개][호수 비공개]",
+        "900101 - 1234567": "[식별번호 비공개]",
+    }
+
+    for raw, expected in variants.items():
+        summary = f"{LONG_A} 문의 {raw}에 누수"
+        assert extract_texts({"summary": summary}) == [
+            f"종합 요약: {LONG_A} 문의 {expected}에 누수"
+        ], raw
+
+
+def test_complex_names_dates_and_representative_numbers_are_kept() -> None:
+    summary = (
+        "래미안 옥수 리버젠 101동 앞, 테헤란로 123, 2026-10-22 임장, "
+        "84.97㎡ 12억 3,000만 원, 2호선 도보 10분, 대표번호 1588-1234, "
+        "101동 102동 사이, 101동/102동 사이, 101-103동 구간, 600-800미터"
+    )
+
+    assert extract_texts({"summary": summary}) == [f"종합 요약: {summary}"]
+
+
 def test_malformed_public_fields_are_ignored() -> None:
     result_json = {
         "title": 123,

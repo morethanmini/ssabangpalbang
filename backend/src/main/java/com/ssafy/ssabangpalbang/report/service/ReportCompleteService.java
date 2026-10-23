@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.report.repository.ReportEvidenceWriteRepository;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ReportCompleteService {
@@ -30,6 +32,7 @@ public class ReportCompleteService {
     private final ReportProcessingTokenIssuer tokenIssuer;
     private final ReportCompletionPayloadHasher payloadHasher;
     private final ReportCompleteValidator validator;
+    private final ReportResultPrivacyRedactor privacyRedactor;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
@@ -65,8 +68,18 @@ public class ReportCompleteService {
                         ));
         List<ReportEvidenceWriteRepository.EvidenceRow> evidenceRows =
                 validator.validate(request, snapshot);
+        // payloadHash는 원본 요청 기준이다. 가림은 결정적이라 재시도도 같은 결과를 저장한다.
+        ReportResultPrivacyRedactor.Result redaction =
+                privacyRedactor.redact(request.generationResult());
+        if (redaction.redacted()) {
+            log.info(
+                    "리포트 공개 텍스트의 개인정보를 가렸습니다. reportId={}, findingCounts={}",
+                    reportId,
+                    redaction.findingCounts()
+            );
+        }
         JsonNode generationResult = objectMapper.valueToTree(
-                request.generationResult()
+                redaction.generationResult()
         );
 
         evidenceWriteRepository.insertAll(reportId, evidenceRows);

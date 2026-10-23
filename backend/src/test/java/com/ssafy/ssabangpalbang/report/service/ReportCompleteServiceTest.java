@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.report.domain.Report;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportCompleteRequest;
@@ -76,6 +77,9 @@ class ReportCompleteServiceTest {
                 tokenIssuer,
                 payloadHasher,
                 validator,
+                new ReportResultPrivacyRedactor(
+                        new PublicTextPrivacyInspector()
+                ),
                 objectMapper,
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 eventPublisher
@@ -119,6 +123,37 @@ class ReportCompleteServiceTest {
         assertThat(report.getProcessingTokenHash())
                 .isEqualTo(token.sha256Hash());
         verify(evidenceWriteRepository).insertAll(REPORT_ID, evidenceRows);
+        verify(eventPublisher).publishEvent(
+                new ReportCompletedEvent(REPORT_ID, 7L)
+        );
+    }
+
+    @Test
+    void 공개_텍스트의_연락처와_호수를_가려_저장하고_원본_payload로_멱등_처리한다() {
+        ReportCompleteRequest request = request(
+                "101동 1203호 참여자가 010-1234-5678로 관리사무소 문의를 남겼습니다.",
+                1,
+                token.rawValue()
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+        service.complete(REPORT_ID, request);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DONE);
+        assertThat(report.getResultJson().path("summary").asText()).isEqualTo(
+                "[호수 비공개] 참여자가 [연락처 비공개]로 관리사무소 문의를 남겼습니다."
+        );
+        assertThat(report.getResultJson().toString())
+                .doesNotContain("1203")
+                .doesNotContain("5678");
+        assertThat(report.getCompletePayloadHash())
+                .isEqualTo(payloadHasher.hash(request));
+        verify(validator).validate(request, snapshot);
         verify(eventPublisher).publishEvent(
                 new ReportCompletedEvent(REPORT_ID, 7L)
         );
