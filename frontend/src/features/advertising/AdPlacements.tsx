@@ -1,6 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassSurface } from '@/components/GlassSurface';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
@@ -71,6 +79,9 @@ export function ContextualDetailAds({
   const { ads, source } = useSponsoredAds({ placement: 'detail', apartmentId, districtCode });
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  // 짧은 화면에서는 기존 정보 말풍선과 하단 핵심 동작 위에 광고를 겹치지 않는다.
+  const compactEntry = height - insets.top - insets.bottom < 800 || fontScale > 1.2;
   if (!source || ads.length === 0) return null;
   const hasListings = ads.some((ad) => ad.category === 'LISTING');
   const hasServices = ads.some((ad) => ad.category === 'SERVICE');
@@ -82,17 +93,33 @@ export function ContextualDetailAds({
         onPress={() => setOpen(true)}
         style={[
           styles.entry,
-          { bottom: Math.max(174, insets.bottom + 164), right: reserveChatbotSpace ? 110 : 14 },
+          compactEntry
+            ? [styles.entryCompact, { top: insets.top + 8 }]
+            : { bottom: Math.max(174, insets.bottom + 164), right: reserveChatbotSpace ? 110 : 14 },
         ]}
       >
-        <GlassSurface tint="#FFFFFF" tintOpacity={0.76} radius={16} />
-        <AdDisclosure category="LISTING" />
-        <Text numberOfLines={1} style={styles.entryText}>
-          {[hasListings && '이 단지 매물', hasServices && '이사·인테리어']
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        <Ionicons name="chevron-forward" color={DARK_GREEN_COLOR} size={17} />
+        <GlassSurface tint="#FFFFFF" tintOpacity={0.76} radius={compactEntry ? 24 : 16} />
+        {compactEntry ? (
+          <>
+            <Ionicons name="storefront-outline" color={DARK_GREEN_COLOR} size={18} />
+            <Text style={styles.entryCompactLabel}>광고</Text>
+          </>
+        ) : (
+          <>
+            <AdDisclosure category={hasListings ? 'LISTING' : 'SERVICE'} />
+            <View style={styles.entryCopy}>
+              <Text numberOfLines={1} style={styles.entryText}>
+                {hasListings ? '이 단지 매물' : '이사·인테리어'}
+              </Text>
+              {hasListings && hasServices && (
+                <Text numberOfLines={1} style={styles.entryMeta}>
+                  이사·인테리어
+                </Text>
+              )}
+            </View>
+            <Ionicons name="chevron-forward" color={DARK_GREEN_COLOR} size={17} />
+          </>
+        )}
       </Pressable>
       <Modal
         visible={open}
@@ -113,7 +140,7 @@ export function ContextualDetailAds({
           >
             <View style={styles.handle} />
             <View style={styles.heading}>
-              <Text style={styles.title}>이 단지, 더 알아보기</Text>
+              <Text style={styles.title}>중개·제휴 광고</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="단지 광고 닫기"
@@ -124,7 +151,7 @@ export function ContextualDetailAds({
               </Pressable>
             </View>
             <Text style={styles.note}>중개 매물·제휴 광고예요. 단지 실거래 정보와는 별개예요.</Text>
-            <ScrollView contentContainerStyle={styles.cards}>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.cards}>
               {ads.map((ad) => (
                 <SponsoredCard
                   key={ad.id}
@@ -146,8 +173,7 @@ const styles = StyleSheet.create({
   entry: {
     position: 'absolute',
     left: 14,
-    right: 14,
-    minHeight: 48,
+    minHeight: 52,
     zIndex: 22,
     flexDirection: 'row',
     alignItems: 'center',
@@ -158,7 +184,26 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.7)',
   },
-  entryText: { flex: 1, color: DARK_GREEN_COLOR, fontSize: 12, fontFamily: TAB_LABEL_FONT_BOLD },
+  entryCompact: {
+    left: 76,
+    width: 48,
+    height: 48,
+    minHeight: 48,
+    flexDirection: 'column',
+    justifyContent: 'center',
+    gap: 0,
+    paddingHorizontal: 0,
+    borderRadius: 24,
+  },
+  entryCompactLabel: { fontSize: 10, lineHeight: 14, color: LABEL_COLOR },
+  entryCopy: { flex: 1, minWidth: 0 },
+  entryText: {
+    color: DARK_GREEN_COLOR,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: TAB_LABEL_FONT_BOLD,
+  },
+  entryMeta: { color: LABEL_COLOR, fontSize: 11, lineHeight: 16 },
   modal: { flex: 1, justifyContent: 'flex-end' },
   scrim: {
     position: 'absolute',
@@ -188,5 +233,6 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontSize: 20, color: DARK_GREEN_COLOR, fontFamily: TAB_LABEL_FONT_BOLD },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   note: { color: LABEL_COLOR, fontSize: 12, lineHeight: 18, marginBottom: 14 },
+  scroll: { flexShrink: 1 },
   cards: { gap: 14, paddingBottom: 12 },
 });

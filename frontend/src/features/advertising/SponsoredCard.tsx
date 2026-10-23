@@ -81,6 +81,8 @@ export function SponsoredMarker({
 export interface SponsoredCardProps {
   ad: SponsoredContent;
   compact?: boolean;
+  /** 선택 카드만 닫는다. 광고 숨김 설정과는 별개의 지도 탐색 동작. */
+  onDismiss?: () => void;
   onOpen: () => void;
   onHide: () => Promise<void>;
   /** 실제 신고 API 성공 시에만 resolve. 없으면 성공을 꾸며내지 말고 호출부에서 연결한다. */
@@ -90,6 +92,7 @@ export interface SponsoredCardProps {
 export function SponsoredCard({
   ad,
   compact = false,
+  onDismiss,
   onOpen,
   onHide,
   onReport,
@@ -141,7 +144,7 @@ export function SponsoredCard({
   };
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, compact && styles.cardCompact]}>
       <View style={styles.header}>
         <AdDisclosure category={ad.category} />
         <Text numberOfLines={1} style={styles.advertiser}>
@@ -159,6 +162,16 @@ export function SponsoredCard({
         >
           <Ionicons name="ellipsis-horizontal" size={20} color={LABEL_COLOR} />
         </Pressable>
+        {onDismiss && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="선택 광고 닫고 아파트 목록 보기"
+            onPress={onDismiss}
+            style={styles.more}
+          >
+            <Ionicons name="close" size={20} color={LABEL_COLOR} />
+          </Pressable>
+        )}
       </View>
       <Pressable
         accessibilityRole="button"
@@ -184,14 +197,17 @@ export function SponsoredCard({
           )}
         </View>
         <View style={styles.copy}>
-          <Text style={styles.eyebrow}>{category.label}</Text>
-          <Text numberOfLines={2} style={styles.title}>
+          {!compact && <Text style={styles.eyebrow}>{category.label}</Text>}
+          <Text numberOfLines={2} style={[styles.title, compact && styles.titleCompact]}>
             {ad.title}
           </Text>
-          <Text numberOfLines={compact ? 2 : 3} style={styles.description}>
+          <Text
+            numberOfLines={compact ? 1 : 3}
+            style={[styles.description, compact && styles.descriptionCompact]}
+          >
             {ad.description}
           </Text>
-          <View style={styles.cta}>
+          <View style={[styles.cta, compact && styles.ctaCompact]}>
             <Text style={styles.ctaText}>{ad.actionLabel}</Text>
             <Ionicons name="arrow-forward" size={15} color={DARK_GREEN_COLOR} />
           </View>
@@ -246,7 +262,7 @@ export function SponsoredCard({
                   <MenuRow
                     icon="eye-off-outline"
                     title="이 광고 숨기기"
-                    detail="이 기기에서 다시 보지 않아요"
+                    detail="이 광고를 목록에서 숨겨요"
                     disabled={pending}
                     onPress={() => void hide()}
                   />
@@ -346,8 +362,9 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
   },
+  cardCompact: { borderRadius: 12 },
   header: {
-    paddingLeft: 14,
+    paddingLeft: 12,
     paddingRight: 6,
     minHeight: 36,
     flexDirection: 'row',
@@ -366,7 +383,13 @@ const styles = StyleSheet.create({
   advertiser: { flex: 1, color: LABEL_COLOR, fontSize: 11 },
   more: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   body: { padding: 14, paddingTop: 0, gap: 12 },
-  bodyCompact: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  bodyCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+  },
   art: {
     height: 150,
     backgroundColor: SOFT_GREEN_COLOR,
@@ -375,7 +398,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  artCompact: { width: 72, height: 90 },
+  artCompact: { width: 56, height: 56, flexShrink: 0 },
   copy: { flex: 1, minWidth: 0 },
   eyebrow: { color: PRIMARY_COLOR, fontSize: 11, fontWeight: '700', marginBottom: 4 },
   title: {
@@ -385,8 +408,11 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
     lineHeight: 24,
   },
+  titleCompact: { color: '#011D4E', lineHeight: 22 },
   description: { fontSize: 13, lineHeight: 20, color: LABEL_COLOR, marginTop: 5 },
+  descriptionCompact: { fontSize: 12, lineHeight: 18, color: '#5E6A72', marginTop: 4 },
   cta: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
+  ctaCompact: { marginTop: 6 },
   ctaText: { fontSize: 12, fontFamily: TAB_LABEL_FONT_SEMIBOLD, color: DARK_GREEN_COLOR },
   notice: { padding: 16, paddingTop: 0, color: PRIMARY_COLOR, fontSize: 13, lineHeight: 20 },
   pressed: { opacity: 0.72 },

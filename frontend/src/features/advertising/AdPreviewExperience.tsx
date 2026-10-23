@@ -134,7 +134,7 @@ export function AdPreviewExperience({
   showControls?: boolean;
 }) {
   const [screen, setScreen] = useState<AdPreviewScreen>(initialScreen);
-  const [selectedAd, setSelectedAd] = useState(true);
+  const [selectedAd, setSelectedAd] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [favorite, setFavorite] = useState(false);
   const [now] = useState(Date.now);
@@ -314,6 +314,7 @@ export function AdPreviewExperience({
                     <SponsoredCard
                       ad={mapAd}
                       compact
+                      onDismiss={() => setSelectedAd(false)}
                       onOpen={() => source.open(mapAd)}
                       onHide={() => source.hide(mapAd.id)}
                       onReport={source.report}

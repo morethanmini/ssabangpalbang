@@ -1,4 +1,4 @@
-import BottomSheet, { BottomSheetFlatList } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetFlatList, type BottomSheetFlatListMethods } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
 import * as Location from 'expo-location';
@@ -292,6 +292,8 @@ const SHEET_SNAP_POINTS: (string | number)[] = [96, '35%', '65%', '100%'];
 
 /** 헤더를 눌렀을 때 펼쳐지는 높이. */
 const SHEET_EXPANDED_INDEX = SHEET_SNAP_POINTS.length - 1;
+/** 선택 광고의 설명·동작까지 볼 수 있도록 최소 65%까지 연다. */
+const SHEET_AD_SELECTION_INDEX = 2;
 
 /** 창(sheetWindow)·카드(sheetBackground)·유리 배경이 다 같은 모서리를 쓰도록 한곳에. */
 const SHEET_RADIUS = 28;
@@ -441,11 +443,11 @@ export default function MapScreen() {
   const [selectedAdId, setSelectedAdId] = useState<string | null>(null);
   const { ads: mapAds, source: advertisingSource } = useSponsoredAds({ placement: 'map', bounds: adViewport });
   const { ads: listAds } = useSponsoredAds({ placement: 'list', bounds: adViewport });
-  const selectedAd = mapAds.find((ad) => ad.id === selectedAdId);
   const advertisingReady = advertisingSource?.ready === true;
   const adViewportScheduler = useMemo(() => createAdViewportScheduler(setAdViewport, VIEWPORT_DEBOUNCE_MS), []);
   const districtSummaryQuery = useDistrictSummary();
   const sheetRef = useRef<BottomSheet>(null);
+  const apartmentListRef = useRef<BottomSheetFlatListMethods>(null);
   const cameraRef = useRef<Mapbox.Camera>(null);
   const mapViewRef = useRef<Mapbox.MapView>(null);
   const apartmentSourceRef = useRef<Mapbox.ShapeSource>(null);
@@ -616,6 +618,9 @@ export default function MapScreen() {
   const mapMode: MapMode =
     isRemoteList || districtSummaryQuery.isError ? 'apartment' : zoomMode;
   const isDistrictMode = mapMode === 'district';
+  const selectedAd = !isRemoteList && !isDistrictMode
+    ? mapAds.find((ad) => ad.id === selectedAdId)
+    : undefined;
 
   // 지도에 그릴 단지. 검색·내 주변일 때는 그 결과를, 아니면 가시 영역 조회 결과를 씁니다.
   const mapItems = isRemoteList ? searchMapItems : visibleApartments;
@@ -946,6 +951,7 @@ export default function MapScreen() {
   }, [handleSearchInputChange]);
 
   const handleSearchFocus = useCallback(() => {
+    setSelectedAdId(null);
     isSearchFocusedRef.current = true;
     setIsSearchFocused(true);
     sheetIndexBeforeSearchFocusRef.current = currentSheetIndexRef.current;
@@ -1248,6 +1254,7 @@ export default function MapScreen() {
 
   const handleApartmentSourcePress = useCallback(
     async (feature: PressedMapFeature | undefined) => {
+      setSelectedAdId(null);
       const properties = feature?.properties;
       const coordinates = feature?.geometry?.coordinates;
 
@@ -1284,6 +1291,7 @@ export default function MapScreen() {
 
   const handleDistrictCardPress = useCallback(
     (card: DistrictCard) => {
+      setSelectedAdId(null);
       moveCamera(() =>
         cameraRef.current?.setCamera({
           centerCoordinate: [card.longitude, card.latitude],
@@ -1316,7 +1324,10 @@ export default function MapScreen() {
   const isDistrictZoom = !isRemoteList && zoomMode === 'district';
 
   const handleRowPress = useCallback(
-    (apartmentId: number) => router.push(`/(app)/apartment/${apartmentId}`),
+    (apartmentId: number) => {
+      setSelectedAdId(null);
+      router.push(`/(app)/apartment/${apartmentId}`);
+    },
     [router],
   );
 
@@ -1499,11 +1510,12 @@ export default function MapScreen() {
           style={{ visibility: layerVisibility }}
         />
 
-        {!isDistrictMode && mapAds.map((ad) => ad.location ? (
+        {!isDistrictMode && !isRemoteList && mapAds.map((ad) => ad.location ? (
           <Mapbox.MarkerView key={`ad-${ad.id}`} coordinate={[ad.location.longitude, ad.location.latitude]}>
             <SponsoredMarker ad={ad} selected={ad.id === selectedAdId} onPress={() => {
               setSelectedAdId(ad.id);
-              sheetRef.current?.snapToIndex(1);
+              apartmentListRef.current?.scrollToOffset({ offset: 0, animated: false });
+              sheetRef.current?.snapToIndex(Math.max(currentSheetIndexRef.current, SHEET_AD_SELECTION_INDEX));
             }} />
           </Mapbox.MarkerView>
         ) : null)}
@@ -1840,6 +1852,7 @@ export default function MapScreen() {
           onChange={(index) => {
             currentSheetIndexRef.current = index;
             setIsSheetExpanded(isMapSheetExpanded(index));
+            if (index === 0) setSelectedAdId(null);
           }}
         >
           <Pressable
@@ -1872,6 +1885,7 @@ export default function MapScreen() {
           </Pressable>
 
           <BottomSheetFlatList
+            ref={apartmentListRef}
             contentContainerStyle={styles.sheetListContent}
             data={listData}
             extraData={selectedApartmentId}
@@ -1881,6 +1895,7 @@ export default function MapScreen() {
             ListEmptyComponent={listPlaceholder}
             ListHeaderComponent={selectedAd && advertisingSource ? (
               <SponsoredCard key={selectedAd.id} ad={selectedAd} compact
+                onDismiss={() => setSelectedAdId(null)}
                 onOpen={() => advertisingSource.open(selectedAd)}
                 onHide={() => advertisingSource.hide(selectedAd.id)} onReport={advertisingSource.report} />
             ) : null}
