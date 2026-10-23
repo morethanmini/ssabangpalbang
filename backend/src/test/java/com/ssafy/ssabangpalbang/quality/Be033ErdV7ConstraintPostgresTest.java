@@ -123,11 +123,19 @@ class Be033ErdV7ConstraintPostgresTest {
             "batch_step_execution_context(step_execution_id)->batch_step_execution(step_execution_id)",
             "batch_job_execution_context(job_execution_id)->batch_job_execution(job_execution_id)",
             "member_withdrawal(member_id)->member(id)",
-            // V43 file_derivative(29), V44 ai_execution(208)
+            // V43 file_derivative(29), V47 ai_execution(208)
             "file_derivative(source_file_id)->file_meta(id)",
             "file_derivative(derivative_file_id)->file_meta(id)",
             "ai_execution_attempt(run_id)->ai_execution_run(id)",
-            "ai_execution_event(run_id)->ai_execution_run(id)"
+            "ai_execution_event(run_id)->ai_execution_run(id)",
+            // V45 photo_job(54), V46 file_derivative 임대(30)
+            "photo_job(field_record_id)->field_record(id)",
+            "photo_job(member_id)->member(id)",
+            "photo_job(study_id)->study(id)",
+            "photo_job(photo_file_id)->file_meta(id)",
+            "photo_job_outbox(photo_job_id)->photo_job(id)",
+            "photo_job_outbox(photo_file_id)->file_meta(id)",
+            "file_derivative(upload_file_id)->file_meta(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -191,7 +199,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "file_derivative(derivative_file_id)",
             "ai_execution_run(run_key)",
             "ai_execution_attempt(run_id,attempt_no)",
-            "ai_execution_event(dedup_key)"
+            "ai_execution_event(dedup_key)",
+            "photo_job(job_id)",
+            "photo_job(field_record_id,stage)",
+            "photo_job_outbox(job_id,attempt_no)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -274,7 +285,21 @@ class Be033ErdV7ConstraintPostgresTest {
             "ai_execution_run.ck_ai_execution_run_attempt_count",
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_no",
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_kind",
-            "ai_execution_attempt.ck_ai_execution_attempt_status"
+            "ai_execution_attempt.ck_ai_execution_attempt_status",
+            "photo_job.ck_photo_job_stage",
+            "photo_job.ck_photo_job_status",
+            "photo_job.ck_photo_job_attempt_no",
+            "photo_job.ck_photo_job_retry_count",
+            "photo_job.ck_photo_job_dispatch_count",
+            "photo_job.ck_photo_job_quality_verdict",
+            "photo_job.ck_photo_job_caption_policy",
+            "photo_job.ck_photo_job_user_decision",
+            "photo_job.ck_photo_job_review_has_verdict",
+            "photo_job_outbox.ck_photo_job_outbox_attempt_no",
+            "photo_job_outbox.ck_photo_job_outbox_attempt_count",
+            "photo_job_outbox.ck_photo_job_outbox_status",
+            "file_derivative.ck_file_derivative_attempt_count_non_negative",
+            "file_derivative.ck_file_derivative_lease_complete"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -313,7 +338,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_ai_execution_run_report",
             "idx_ai_execution_run_session_member",
             "idx_ai_execution_event_run_occurred",
-            "uq_ai_execution_open_report"
+            "uq_ai_execution_open_report",
+            "idx_photo_job_status_dispatched",
+            "idx_photo_job_status_updated",
+            "idx_photo_job_outbox_ready",
+            "idx_file_derivative_claimable"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -396,7 +425,21 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ai_execution_run.ck_ai_execution_run_attempt_count", List.of("attempt_count >= 0")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_no", List.of("attempt_no >= 1")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_kind", List.of("attempt_kind", "first", "retry", "lease_reclaim")),
-            Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed"))
+            Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed")),
+            Map.entry("photo_job.ck_photo_job_stage", List.of("stage", "quality_check")),
+            Map.entry("photo_job.ck_photo_job_status", List.of("status", "pending", "processing", "review_required", "completed", "failed", "canceled")),
+            Map.entry("photo_job.ck_photo_job_attempt_no", List.of("attempt_no >= 1")),
+            Map.entry("photo_job.ck_photo_job_retry_count", List.of("retry_count >= 0")),
+            Map.entry("photo_job.ck_photo_job_dispatch_count", List.of("dispatch_count >= 0")),
+            Map.entry("photo_job.ck_photo_job_quality_verdict", List.of("quality_verdict is null", "ok", "retake_recommended")),
+            Map.entry("photo_job.ck_photo_job_caption_policy", List.of("caption_policy is null", "normal", "uncertain_only")),
+            Map.entry("photo_job.ck_photo_job_user_decision", List.of("user_decision is null", "retake", "use_as_is")),
+            Map.entry("photo_job.ck_photo_job_review_has_verdict", List.of("status", "review_required", "quality_verdict is not null")),
+            Map.entry("photo_job_outbox.ck_photo_job_outbox_attempt_no", List.of("attempt_no >= 1")),
+            Map.entry("photo_job_outbox.ck_photo_job_outbox_attempt_count", List.of("attempt_count >= 0")),
+            Map.entry("photo_job_outbox.ck_photo_job_outbox_status", List.of("status", "pending", "published", "failed")),
+            Map.entry("file_derivative.ck_file_derivative_attempt_count_non_negative", List.of("attempt_count >= 0")),
+            Map.entry("file_derivative.ck_file_derivative_lease_complete", List.of("lease_token is null", "lease_expires_at is null"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -460,7 +503,11 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_ai_execution_run_report", index("ai_execution_run", false, "btree", List.of("report_id"), List.of())),
             Map.entry("idx_ai_execution_run_session_member", index("ai_execution_run", false, "btree", List.of("field_session_id", "member_id"), List.of())),
             Map.entry("idx_ai_execution_event_run_occurred", index("ai_execution_event", false, "btree", List.of("run_id", "occurred_at", "id"), List.of())),
-            Map.entry("uq_ai_execution_open_report", index("ai_execution_run", true, "btree", List.of("report_id"), List.of("feature_type", "report", "status", "pending", "in_progress")))
+            Map.entry("uq_ai_execution_open_report", index("ai_execution_run", true, "btree", List.of("report_id"), List.of("feature_type", "report", "status", "pending", "in_progress"))),
+            Map.entry("idx_photo_job_status_dispatched", index("photo_job", false, "btree", List.of("status", "last_dispatched_at"), List.of())),
+            Map.entry("idx_photo_job_status_updated", index("photo_job", false, "btree", List.of("status", "updated_at"), List.of())),
+            Map.entry("idx_photo_job_outbox_ready", index("photo_job_outbox", false, "btree", List.of("status", "next_attempt_at", "id"), List.of())),
+            Map.entry("idx_file_derivative_claimable", index("file_derivative", false, "btree", List.of("derivative_kind", "status", "lease_expires_at", "id"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

@@ -343,7 +343,7 @@ erDiagram
 
 ## AI 실행 이력 (ADMIN-002 A0)
 
-`V44__create_ai_execution_history.sql`(S15P31F104-208). 체크리스트 생성과 리포트 생성의 실행 사실을
+`V47__create_ai_execution_history.sql`(S15P31F104-208). 체크리스트 생성과 리포트 생성의 실행 사실을
 Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·중복·결과)로 남긴다. 관리자 API·화면은 이후 단계
 (BE-071·FE-035 이후)에서 이 테이블을 읽는다.
 
