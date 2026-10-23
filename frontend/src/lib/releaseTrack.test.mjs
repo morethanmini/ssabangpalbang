@@ -45,6 +45,8 @@ test('core 에서 제외한 화면은 하위 경로까지 막는다', () => {
     '/report-generating/5',
     '/open/report/5',
     '/chatbot',
+    '/ads-preview',
+    '/(app)/ads-preview',
     '/(app)/(tabs)/home',
   ]) {
     assert.equal(isPathBlockedInCore(pathname), true, pathname);

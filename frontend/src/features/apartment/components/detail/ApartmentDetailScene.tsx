@@ -44,6 +44,7 @@ import { ApartmentFactBubbles } from '@/features/apartment/components/detail/Apa
 import { formatCompletionYearMonth } from '@/features/apartment/format';
 import { apartmentImageSource } from '@/lib/apartmentImage';
 import { ChatbotFab } from '@/features/chatbot/ChatbotFab';
+import { ContextualDetailAds } from '@/features/advertising/AdPlacements';
 
 const KNOWN_RAEMIAN_LAYOUT = require('../../../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
 
@@ -377,6 +378,8 @@ export function ApartmentDetailScene({
       </View>
 
       <ApartmentFactBubbles detail={detail} transactions={transactions} />
+      <ContextualDetailAds apartmentId={detail.apartmentId} districtCode={detail.districtCode}
+        reserveChatbotSpace={onOpenChatbot !== undefined} />
 
       {/* 임장 지도와 동일한 드래그+탭 챗봇 FAB(팔방이 스프라이트). 탭하면 상담이 열리고 드래그로 이동한다. */}
       {onOpenChatbot !== undefined && (
