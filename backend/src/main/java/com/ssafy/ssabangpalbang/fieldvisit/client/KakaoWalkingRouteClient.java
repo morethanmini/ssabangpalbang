@@ -43,8 +43,24 @@ public class KakaoWalkingRouteClient {
                     "카카오 보행 경로의 경유지 수가 유효하지 않습니다."
             );
         }
-        validatePoint(origin);
         orderedWaypoints.forEach(KakaoWalkingRouteClient::validatePoint);
+        return fetch(origin, orderedWaypoints);
+    }
+
+    /** 경유지 없이 출발지에서 목적지까지 한 구간의 보행 경로를 조회한다. */
+    public KakaoWalkingRoute findSingleRoute(
+            WalkingRoutePoint origin,
+            WalkingRoutePoint destination
+    ) {
+        validatePoint(destination);
+        return fetch(origin, List.of(destination));
+    }
+
+    private KakaoWalkingRoute fetch(
+            WalkingRoutePoint origin,
+            List<WalkingRoutePoint> orderedWaypoints
+    ) {
+        validatePoint(origin);
         String apiKey = properties.getPoi().getRestApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw new KakaoWalkingRouteUnavailableException(
