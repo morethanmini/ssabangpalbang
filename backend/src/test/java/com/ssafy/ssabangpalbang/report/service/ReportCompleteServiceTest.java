@@ -121,7 +121,7 @@ class ReportCompleteServiceTest {
                 .isEqualTo(token.sha256Hash());
         verify(evidenceWriteRepository).insertAll(REPORT_ID, evidenceRows);
         verify(eventPublisher).publishEvent(
-                new ReportCompletedEvent(REPORT_ID, 7L)
+                new ReportCompletedEvent(REPORT_ID, 7L, false)
         );
     }
 
@@ -152,7 +152,7 @@ class ReportCompleteServiceTest {
                 .isEqualTo(payloadHasher.hash(request));
         verify(validator).validate(request, snapshot);
         verify(eventPublisher).publishEvent(
-                new ReportCompletedEvent(REPORT_ID, 7L)
+                new ReportCompletedEvent(REPORT_ID, 7L, false)
         );
     }
 
@@ -231,6 +231,72 @@ class ReportCompleteServiceTest {
                 .doesNotContain("1203")
                 .doesNotContain("5678")
                 .doesNotContain("원문 ");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 가림_중_StackOverflowError가_나도_모든_공개_텍스트를_보류하고_DONE으로_완료한다(
+            CapturedOutput output
+    ) {
+        service = serviceWith(new ReportResultPrivacyRedactor(
+                new PublicTextPrivacyInspector(),
+                new PublicTextResidualRiskDetector()
+        ) {
+            @Override
+            public Result redact(ReportGenerationResultRequest source) {
+                throw new StackOverflowError();
+            }
+        });
+        ReportCompleteRequest request = request(
+                "101동 1203호 참여자 010-1234-5678",
+                1,
+                token.rawValue()
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DONE);
+        assertThat(report.getResultJson().path("title").asText())
+                .isEqualTo(HELD);
+        assertThat(report.getResultJson().path("summary").asText())
+                .isEqualTo(HELD);
+        assertThat(report.getResultJson().toString())
+                .doesNotContain("1203")
+                .doesNotContain("5678");
+        verify(eventPublisher).publishEvent(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
+        assertThat(output.getAll()).contains("java.lang.StackOverflowError");
+    }
+
+    @Test
+    void 이천자_한글_숫자열_요약도_예외_없이_보류하고_DONE으로_완료한다() {
+        ReportCompleteRequest request = request(
+                "일".repeat(2000),
+                1,
+                token.rawValue()
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DONE);
+        assertThat(report.getResultJson().path("title").asText())
+                .isEqualTo("테스트 리포트");
+        assertThat(report.getResultJson().path("summary").asText())
+                .isEqualTo(HELD);
+        verify(eventPublisher).publishEvent(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
     }
 
     @Test

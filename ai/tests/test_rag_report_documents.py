@@ -141,6 +141,19 @@ def test_separator_variants_are_removed_like_backend() -> None:
         "102–1504": "[호수 비공개]",
         "1203호1204호": "[호수 비공개][호수 비공개]",
         "900101 - 1234567": "[식별번호 비공개]",
+        "010/1234/5678": "[연락처 비공개]",
+        "010,1234,5678": "[연락처 비공개]",
+        "010 / 1234 / 5678": "[연락처 비공개]",
+        "82-10-1234-5678": "[연락처 비공개]",
+        "101동 제1203호": "[호수 비공개]",
+        "101 - 1203": "[호수 비공개]",
+        "101/1203": "[호수 비공개]",
+        "101_1203": "[호수 비공개]",
+        "101동 1203세대": "[호수 비공개]세대",
+        "101동 1203 세대": "[호수 비공개] 세대",
+        "101동 1203가구": "[호수 비공개]가구",
+        "101-1203세대": "[호수 비공개]세대",
+        "101-1203 가구": "[호수 비공개] 가구",
     }
 
     for raw, expected in variants.items():
@@ -198,9 +211,10 @@ def test_texts_with_residual_risk_after_redaction_are_not_indexed() -> None:
         "문의 ０１０-１２３４-５６７８",
         "연락처 공일공일이삼사오육칠팔",
         "연락처 공일공-일이삼사-오육칠팔",
+        "연락처 공일공 일이삼사 오육칠팔",
         "B-1203호 세대 누수",
         "b–902 호 앞",
-        "101-1203 세대 공지",
+        "에이-1203호 누수",
         "manager@example 로 연락",
         "manager @ 관리사무소 메일",
         "user＠example.com",
@@ -237,6 +251,22 @@ def test_placeholders_and_kept_numbers_are_not_residual_risk() -> None:
     )
 
     assert extract_texts({"summary": summary}) == [f"종합 요약: {summary}"]
+
+
+def test_dates_prices_and_household_counts_are_kept() -> None:
+    # Same keep vectors as backend PublicTextPrivacyInspectorTest.
+    summary = (
+        f"{LONG_A} 임장일 2026/10/23, 관리비 1,200원, 매매가 12억 3,000만 원, "
+        "총 15동 1200세대, 15개 동 1200세대, 800-1000세대 규모, "
+        "경쟁률 850/1000, 대표번호 1588 - 1234, 공사 이삼일 이사 예정"
+    )
+
+    assert extract_texts({"summary": summary}) == [f"종합 요약: {summary}"]
+
+
+def test_long_korean_digit_text_is_left_out_without_error() -> None:
+    assert extract_texts({"summary": "일" * 2000}) == []
+    assert extract_texts({"summary": "일-" * 1000}) == []
 
 
 def test_held_placeholder_field_is_not_indexed() -> None:

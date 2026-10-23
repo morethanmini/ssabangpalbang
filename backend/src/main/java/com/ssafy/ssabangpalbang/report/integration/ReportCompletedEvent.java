@@ -19,12 +19,4 @@ public record ReportCompletedEvent(
         Objects.requireNonNull(reportId);
         Objects.requireNonNull(studyId);
     }
-
-    /**
-     * 보류 여부와 무관한 구독자 테스트용 호환 생성자다(보류 없음).
-     * 운영 코드는 보류 여부를 반드시 넘기는 정식 생성자를 쓴다.
-     */
-    public ReportCompletedEvent(Long reportId, Long studyId) {
-        this(reportId, studyId, false);
-    }
 }

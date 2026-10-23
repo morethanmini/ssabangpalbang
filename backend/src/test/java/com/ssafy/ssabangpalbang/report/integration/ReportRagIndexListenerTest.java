@@ -32,7 +32,7 @@ class ReportRagIndexListenerTest {
     void 이벤트마다_클라이언트를_정확히_한_번_호출한다() {
         when(client.index(73L)).thenReturn(indexedResponse());
 
-        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L));
+        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L, false));
 
         verify(client).index(73L);
     }
@@ -43,7 +43,7 @@ class ReportRagIndexListenerTest {
                 .when(client).index(73L);
 
         assertThatCode(() -> listener.onReportCompleted(
-                new ReportCompletedEvent(73L, 9L)
+                new ReportCompletedEvent(73L, 9L, false)
         )).doesNotThrowAnyException();
     }
 
@@ -53,7 +53,7 @@ class ReportRagIndexListenerTest {
                 .when(client).index(73L);
 
         assertThatCode(() -> listener.onReportCompleted(
-                new ReportCompletedEvent(73L, 9L)
+                new ReportCompletedEvent(73L, 9L, false)
         )).doesNotThrowAnyException();
     }
 
@@ -64,7 +64,7 @@ class ReportRagIndexListenerTest {
         ));
 
         assertThatCode(() -> listener.onReportCompleted(
-                new ReportCompletedEvent(73L, 9L)
+                new ReportCompletedEvent(73L, 9L, false)
         )).doesNotThrowAnyException();
 
         verify(client).index(73L);
@@ -90,7 +90,7 @@ class ReportRagIndexListenerTest {
     void 비활성이면_클라이언트를_호출하지_않는다() {
         properties.setEnabled(false);
 
-        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L));
+        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L, false));
 
         verify(client, never()).index(73L);
     }

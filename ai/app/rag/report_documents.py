@@ -35,33 +35,41 @@ _SIGNED_QUERY_VALUE = re.compile(
 
 # BE-010: same rules as backend PublicTextPrivacyInspector. The backend gate
 # redacts new results; this keeps reports stored before it out of the index.
-_PHONE_SEPARATOR = r" {0,2}[\-–—.~_]? {0,2}"
+_PHONE_SEPARATOR = r" {0,2}[\-–—.~_/,]? {0,2}"
 _DASH = r"[\-–—]"
+# Building-unit separator: dashes (spaces allowed), slash, underscore.
+_UNIT_SEPARATOR = rf"(?: {{0,2}}{_DASH} {{0,2}}|/|_)"
+# 세대/가구 are not quantity words here: with a building number they name a
+# specific household (101동 1203세대).
 _MEASURE_WORD = (
-    r"(?:만|억|원|천|년|월|일|평|개|명|건|위|분|초|시|층|세대|가구|대"
+    r"(?:만|억|원|천|년|월|일|평|개|명|건|위|분|초|시|층|대"
     r"|번|회|차|곳|동|미터|제곱|%|㎡|m|km)"
 )
+# Unit numbers never end in 00; a bare 1200 is a quantity (15동 1200세대).
+_ROUND_QUANTITY_GUARD = r"(?!\d{1,2}00(?!\d))"
 _HO_SUFFIX_EXCLUSION = r"[선기실점차텔]"
 _RESIDENT_NUMBER = re.compile(
     r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
     rf" {{0,2}}{_DASH}? {{0,2}}[1-8]\d{{6}}(?!\d)"
 )
 _EMAIL = re.compile(
-    r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+    r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+[A-Za-z0-9.\-]*\.[A-Za-z]{2,}"
 )
+# Country code 82 is matched with or without + (82-10-1234-5678).
 _PHONE = re.compile(
     r"(?:(?<![\d+])\(?(?:01[016-9]|02|0[3-6][1-5]|070|050\d)\)?"
-    rf"|\+82{_PHONE_SEPARATOR}\(?0?(?:1[016-9]|2|[3-6][1-5]|70)\)?)"
+    rf"|(?:\+|(?<![\d+]))82{_PHONE_SEPARATOR}\(?0?(?:1[016-9]|2|[3-6][1-5]|70)\)?)"
     rf"{_PHONE_SEPARATOR}\d{{3,4}}{_PHONE_SEPARATOR}\d{{4}}(?!\d)"
 )
 _DONG_HO = re.compile(
-    rf"(?<![가-힣\d])\d{{1,4}} ?동 ?[\-–—/]? ?"
+    rf"(?<![가-힣\d])\d{{1,4}} ?동 ?[\-–—/_]? ?(?:제 ?)?"
     rf"(?:\d{{1,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
-    rf"|\d{{3,4}}(?!\d|[.,]\d| ?{_MEASURE_WORD}))"
+    rf"|{_ROUND_QUANTITY_GUARD}\d{{3,4}}(?!\d|[.,]\d| ?{_MEASURE_WORD}))"
 )
 _DASHED_UNIT = re.compile(
-    rf"(?<![\d.\-–—])\d{{3,4}}{_DASH}\d{{3,4}}"
-    rf"(?![\d\-–—]|[.,]\d| ?{_MEASURE_WORD})"
+    rf"(?<![\d.\-–—/_])\d{{3,4}}{_UNIT_SEPARATOR}"
+    rf"{_ROUND_QUANTITY_GUARD}\d{{3,4}}"
+    rf"(?![\d\-–—/_]|[.,]\d| ?{_MEASURE_WORD})"
 )
 _HO = re.compile(
     rf"(?<![\d\-–—제])\d{{3,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
@@ -69,8 +77,9 @@ _HO = re.compile(
 # Representative numbers (1588-1234), year ranges (2020-2026) and opening
 # hours with a leading zero (0900-1800) are not unit numbers.
 _NOT_DASHED_UNIT = re.compile(
-    rf"1[5-9]\d{{2}}{_DASH}\d{{4}}|(?:19|20)\d{{2}}{_DASH}(?:19|20)\d{{2}}"
-    rf"|0\d{{3}}{_DASH}\d{{4}}"
+    rf"1[5-9]\d{{2}}{_UNIT_SEPARATOR}\d{{4}}"
+    rf"|(?:19|20)\d{{2}}{_UNIT_SEPARATOR}(?:19|20)\d{{2}}"
+    rf"|0\d{{3}}{_UNIT_SEPARATOR}\d{{4}}"
 )
 
 # BE-010 re-check, same rules as backend PublicTextResidualRiskDetector. A text
@@ -87,11 +96,18 @@ _KOREAN_DIGIT = "[공영일이삼사오육칠팔구]"
 _RESIDUAL_RISKS = (
     # Full-width digits.
     re.compile(r"[０-９]"),
-    # Phone numbers spelled with Korean digit words, 7+ digits.
-    re.compile(rf"{_KOREAN_DIGIT}(?:[\-–—.]?{_KOREAN_DIGIT}){{6,}}"),
-    # Latin building letter with a unit number, e.g. B-1203호.
+    # Phone numbers spelled with Korean digit words, 7+ digits. Fixed count:
+    # presence is enough (mirrors the backend, which overflowed on {6,}).
+    re.compile(rf"{_KOREAN_DIGIT}(?:[\-–—.]?{_KOREAN_DIGIT}){{6}}"),
+    # Space-separated Korean digit groups, e.g. 공일공 일이삼사 오육칠팔.
     re.compile(
-        rf"[A-Za-z] ?{_DASH}? ?\d{{3,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
+        rf"(?<![가-힣]){_KOREAN_DIGIT}{{2,3}}[ \-–—.]{_KOREAN_DIGIT}{{3,4}}"
+        rf"[ \-–—.]{_KOREAN_DIGIT}{{4}}(?![가-힣])"
+    ),
+    # Latin or Hangul building name with a unit number, e.g. B-1203호, 에이-1203호.
+    re.compile(
+        rf"(?:[A-Za-z] ?{_DASH}?|[가-힣] ?{_DASH}) ?\d{{3,4}} ?호"
+        rf"(?!{_HO_SUFFIX_EXCLUSION})"
     ),
     # Leftover email-like token around @.
     re.compile(r"[\w.%+\-]+\s?[@＠]\s?[\w\-]+"),
@@ -99,7 +115,8 @@ _RESIDUAL_RISKS = (
     re.compile(r"\d{7,}"),
 )
 _DASHED_HOUSEHOLD = re.compile(
-    rf"(?<![\d.\-–—])(\d{{3,4}}{_DASH}\d{{3,4}}) ?세대"
+    rf"(?<![\d.\-–—])(\d{{3,4}} ?{_DASH} ?{_ROUND_QUANTITY_GUARD}\d{{3,4}})"
+    r" ?(?:세대|가구)"
 )
 
 

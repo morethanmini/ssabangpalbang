@@ -33,27 +33,43 @@ public class PublicTextResidualRiskDetector {
     ).toList();
 
     private static final String KOREAN_DIGIT = "[공영일이삼사오육칠팔구]";
+    private static final String KOREAN_DIGIT_GROUP_SEPARATOR = "[ \\-–—.]";
 
+    // 존재 여부만 보면 되므로 반복 횟수를 고정한다. 열린 반복({6,})은 긴 입력에서
+    // 재귀가 깊어져 StackOverflowError를 낸다.
     private static final List<Rule> RULES = List.of(
             new Rule(ResidualRiskType.FULL_WIDTH_DIGIT, Pattern.compile("[０-９]")),
             new Rule(
                     ResidualRiskType.KOREAN_DIGIT_SEQUENCE,
                     Pattern.compile(KOREAN_DIGIT + "(?:[\\-–—.]?"
-                            + KOREAN_DIGIT + "){6,}")
+                            + KOREAN_DIGIT + "){6}")
             ),
+            // 공일공 일이삼사 오육칠팔처럼 공백으로 끊은 전화번호 묶음.
+            // 일반 문장의 한 글자 단어(이, 사, 오)와 섞이지 않게 묶음 길이를 고정한다.
+            new Rule(
+                    ResidualRiskType.KOREAN_DIGIT_SEQUENCE,
+                    Pattern.compile("(?<![가-힣])" + KOREAN_DIGIT + "{2,3}"
+                            + KOREAN_DIGIT_GROUP_SEPARATOR + KOREAN_DIGIT + "{3,4}"
+                            + KOREAN_DIGIT_GROUP_SEPARATOR + KOREAN_DIGIT + "{4}"
+                            + "(?![가-힣])")
+            ),
+            // B-1203호, b 902호처럼 영문 동 표기, 에이-1203호처럼 한글 동 표기와
+            // 하이픈으로 붙은 호수. 하이픈 뒤 호수는 가림 규칙이 잡지 않는다.
             new Rule(
                     ResidualRiskType.LATIN_UNIT_NUMBER,
-                    Pattern.compile("[A-Za-z] ?"
+                    Pattern.compile("(?:[A-Za-z] ?"
                             + PublicTextPrivacyInspector.DASH
-                            + "? ?\\d{3,4} ?호(?!"
+                            + "?|[가-힣] ?" + PublicTextPrivacyInspector.DASH
+                            + ") ?\\d{3,4} ?호(?!"
                             + PublicTextPrivacyInspector.HO_SUFFIX_EXCLUSION
                             + ")")
             ),
             new Rule(
                     ResidualRiskType.DASHED_HOUSEHOLD,
-                    Pattern.compile("(?<![\\d.\\-–—])(\\d{3,4}"
-                            + PublicTextPrivacyInspector.DASH
-                            + "\\d{3,4}) ?세대"),
+                    Pattern.compile("(?<![\\d.\\-–—])(\\d{3,4} ?"
+                            + PublicTextPrivacyInspector.DASH + " ?"
+                            + PublicTextPrivacyInspector.ROUND_QUANTITY_GUARD
+                            + "\\d{3,4}) ?(?:세대|가구)"),
                     matcher -> PublicTextPrivacyInspector.isNotDashedUnit(
                             matcher.group(1)
                     )
@@ -103,11 +119,11 @@ public class PublicTextResidualRiskDetector {
     public enum ResidualRiskType {
         /** 전각 숫자(０-９). 가림 규칙은 ASCII 숫자만 본다. */
         FULL_WIDTH_DIGIT,
-        /** 공·영·일·이·…·구로 쓴 7자 이상 숫자열(전화번호를 한글로 쓴 경우). */
+        /** 공·영·일·이·…·구로 쓴 7자 이상 숫자열이나 공백으로 끊은 번호 묶음. */
         KOREAN_DIGIT_SEQUENCE,
-        /** B-1203호처럼 영문 동 표기와 붙은 호수. */
+        /** B-1203호처럼 영문 동 표기, 에이-1203호처럼 한글 동 표기와 붙은 호수. */
         LATIN_UNIT_NUMBER,
-        /** 101-1203 세대처럼 세대가 붙은 동-호 조합. */
+        /** 101-1203 세대·가구처럼 세대·가구가 붙은 동-호 조합(가림 규칙의 방어선). */
         DASHED_HOUSEHOLD,
         /** 가린 뒤에도 남은 @가 들어간 이메일형 토큰. */
         EMAIL_LIKE,

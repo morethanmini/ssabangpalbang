@@ -91,8 +91,8 @@ public class ReportCompleteService {
     }
 
     /**
-     * BE-010 공개 텍스트를 가린다. 가림 중 예외가 나도 리포트 완료는 계속하되
-     * 모든 공개 텍스트를 보류 문구로 바꾼다(원문 fallback 없음).
+     * BE-010 공개 텍스트를 가린다. 가림 중 예외(StackOverflowError 포함)가 나도
+     * 리포트 완료는 계속하되 모든 공개 텍스트를 보류 문구로 바꾼다(원문 fallback 없음).
      * 로그에는 원문·예외 메시지 대신 예외 클래스명과 건수만 남긴다.
      */
     private ReportResultPrivacyRedactor.Result redactPublicText(
@@ -102,7 +102,8 @@ public class ReportCompleteService {
         ReportResultPrivacyRedactor.Result redaction;
         try {
             redaction = privacyRedactor.redact(request.generationResult());
-        } catch (RuntimeException exception) {
+        } catch (RuntimeException | StackOverflowError exception) {
+            // 정규식 재귀가 깊어지는 입력에서도 원문을 공개하지 않고 보류 경로를 탄다.
             redaction = ReportResultPrivacyRedactor.holdAll(
                     request.generationResult()
             );

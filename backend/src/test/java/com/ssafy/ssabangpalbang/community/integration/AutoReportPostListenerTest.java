@@ -36,7 +36,7 @@ class AutoReportPostListenerTest {
         when(autoReportPostRepository.findCompletedReportSource(REPORT_ID))
                 .thenReturn(Optional.of(source()));
 
-        listener.createBeforeCommit(new ReportCompletedEvent(REPORT_ID, 7L));
+        listener.createBeforeCommit(new ReportCompletedEvent(REPORT_ID, 7L, false));
 
         ArgumentCaptor<Post> postCaptor = ArgumentCaptor.forClass(Post.class);
         verify(postRepository).flush();
@@ -74,7 +74,7 @@ class AutoReportPostListenerTest {
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> listener.createBeforeCommit(
-                new ReportCompletedEvent(REPORT_ID, 7L)
+                new ReportCompletedEvent(REPORT_ID, 7L, false)
         )).isInstanceOf(IllegalStateException.class);
 
         verify(postRepository).flush();

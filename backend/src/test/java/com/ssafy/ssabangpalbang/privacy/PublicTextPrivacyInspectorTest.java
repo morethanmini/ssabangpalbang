@@ -28,7 +28,13 @@ class PublicTextPrivacyInspectorTest {
             "010 - 1234 - 5678",
             "010–1234–5678",
             "010~1234~5678",
-            "010_1234_5678"
+            "010_1234_5678",
+            "010/1234/5678",
+            "010,1234,5678",
+            "010 / 1234 / 5678",
+            "010, 1234, 5678",
+            "82-10-1234-5678",
+            "82 10 1234 5678"
     })
     void 전화번호_형식별로_가린다(String phone) {
         RedactionResult result = inspector.redact("문의 " + phone + " 로 연락");
@@ -47,7 +53,13 @@ class PublicTextPrivacyInspectorTest {
             "2020-2026년 시세 흐름을 확인했습니다.",
             "3000-4000만원 사이 매물이 많습니다.",
             "도보 10분, 버스 5-10분 간격입니다.",
-            "관리사무소 운영시간 0900-1800, 토요일 0930-1300입니다."
+            "관리사무소 운영시간 0900-1800, 토요일 0930-1300입니다.",
+            "임장일은 2026/10/23이고 2026/1/5에도 방문했습니다.",
+            "관리비 1,200원, 거래 1,200건, 매매가 1,200,000,000원입니다.",
+            "매물 1,200, 2,300, 3,400 순으로 많았습니다.",
+            "대표번호 1588 - 1234, 2020 - 2026 시세, 운영시간 0900 - 1800",
+            "주차 경쟁률 850/1000, 배정률 1/2 수준입니다.",
+            "점수 82점, 82-10 승리, 82 10 경기"
     })
     void 대표번호와_날짜_숫자는_가리지_않는다(String text) {
         assertThat(inspector.inspect(text)).isEmpty();
@@ -76,11 +88,62 @@ class PublicTextPrivacyInspectorTest {
             "101동-1203호",
             "101동 / 1203호",
             "101동–1203",
-            "102–1504"
+            "102–1504",
+            "101동 제1203호",
+            "101동 제 1203호",
+            "101동_1203호",
+            "101 - 1203",
+            "101/1203",
+            "101_1203"
     })
     void 동과_호_사이_구분자_변형도_가린다(String unit) {
         assertThat(inspector.redact("문의 " + unit + "에 누수").text())
                 .isEqualTo("문의 [호수 비공개]에 누수");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "101동 1203세대",
+            "101동 1203 세대",
+            "101동 1203가구",
+            "101동 1203 가구",
+            "101-1203세대",
+            "101-1203 세대",
+            "101-1203가구",
+            "101-1203 가구",
+            "101 - 1203 세대"
+    })
+    void 동_번호와_세대_가구_표기는_특정_세대로_가린다(String household) {
+        RedactionResult result = inspector.redact(household + " 주민 민원");
+
+        assertThat(result.text())
+                .startsWith("[호수 비공개]")
+                .doesNotContain("1203")
+                .doesNotContain("101");
+        assertThat(result.findings())
+                .extracting(PrivacyFinding::type)
+                .containsExactly(PrivacyFindingType.UNIT_NUMBER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "총 1200세대 규모입니다.",
+            "15개 동 1200세대 단지입니다.",
+            "총 15동 1200세대, 15동 1200가구 단지입니다.",
+            "800-1000세대, 1000-1200가구 규모 단지가 많습니다.",
+            "2020-2026 세대 변화를 봤습니다."
+    })
+    void 동_번호_없는_세대_수량은_유지한다(String text) {
+        assertThat(inspector.inspect(text)).isEmpty();
+    }
+
+    @Test
+    void 긴_이메일형_입력에서도_스택_넘침_없이_가린다() {
+        String text = "a@b" + ".c".repeat(998) + ".com";
+
+        RedactionResult result = inspector.redact(text);
+
+        assertThat(result.text()).isEqualTo("[이메일 비공개]");
     }
 
     @Test

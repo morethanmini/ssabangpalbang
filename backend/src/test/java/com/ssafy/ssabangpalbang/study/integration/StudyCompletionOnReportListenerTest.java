@@ -86,7 +86,7 @@ class StudyCompletionOnReportListenerTest {
     }
 
     private ReportCompletedEvent event() {
-        return new ReportCompletedEvent(REPORT_ID, STUDY_ID);
+        return new ReportCompletedEvent(REPORT_ID, STUDY_ID, false);
     }
 
     private Study inProgressStudy() {

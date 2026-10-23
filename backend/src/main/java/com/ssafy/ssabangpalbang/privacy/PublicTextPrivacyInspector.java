@@ -17,37 +17,47 @@ import java.util.regex.Pattern;
 @Component
 public class PublicTextPrivacyInspector {
 
-    // LLM 출력에 흔한 en/em dash·물결·밑줄과 앞뒤 공백까지 구분자로 본다.
-    private static final String SEPARATOR = " {0,2}[\\-–—.~_]? {0,2}";
+    // LLM 출력에 흔한 en/em dash·물결·밑줄·슬래시·쉼표와 앞뒤 공백까지 구분자로 본다.
+    private static final String SEPARATOR = " {0,2}[\\-–—.~_/,]? {0,2}";
     static final String DASH = "[\\-–—]";
+    // 동-호 조합 구분자: 하이픈류(앞뒤 공백 허용), 슬래시, 밑줄.
+    private static final String UNIT_SEPARATOR = "(?: {0,2}" + DASH + " {0,2}|/|_)";
     // 숫자 뒤에 오면 가격·면적·기간 같은 수량이나 다른 동 번호이므로 호수로 보지 않는다.
+    // 세대·가구는 여기서 빼고 동 번호와 함께 오면 특정 세대로 본다(101동 1203세대).
     private static final String MEASURE_WORD =
-            "(?:만|억|원|천|년|월|일|평|개|명|건|위|분|초|시|층|세대|가구|대"
+            "(?:만|억|원|천|년|월|일|평|개|명|건|위|분|초|시|층|대"
                     + "|번|회|차|곳|동|미터|제곱|%|㎡|m|km)";
+    // 호수는 끝 두 자리가 00이 아니다. 호 없이 쓴 1200 같은 끝자리 00 숫자는 수량으로 본다
+    // (15동 1200세대, 101-1200).
+    static final String ROUND_QUANTITY_GUARD = "(?!\\d{1,2}00(?!\\d))";
     static final String HO_SUFFIX_EXCLUSION = "[선기실점차텔]";
 
     private static final Pattern RESIDENT_NUMBER = Pattern.compile(
             "(?<!\\d)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])"
                     + " {0,2}" + DASH + "? {0,2}[1-8]\\d{6}(?!\\d)"
     );
+    // 도메인 부분을 그룹 반복 대신 문자 클래스로 써서 긴 입력에서도 재귀가 깊어지지 않게 한다.
     private static final Pattern EMAIL = Pattern.compile(
-            "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9\\-]+(?:\\.[A-Za-z0-9\\-]+)*"
+            "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9\\-]+[A-Za-z0-9.\\-]*"
                     + "\\.[A-Za-z]{2,}"
     );
+    // 국가번호 82는 + 없이 써도 잡는다(82-10-1234-5678).
     private static final Pattern PHONE = Pattern.compile(
             "(?:(?<![\\d+])\\(?(?:01[016-9]|02|0[3-6][1-5]|070|050\\d)\\)?"
-                    + "|\\+82" + SEPARATOR
+                    + "|(?:\\+|(?<![\\d+]))82" + SEPARATOR
                     + "\\(?0?(?:1[016-9]|2|[3-6][1-5]|70)\\)?)"
                     + SEPARATOR + "\\d{3,4}" + SEPARATOR + "\\d{4}(?!\\d)"
     );
     private static final Pattern DONG_HO = Pattern.compile(
-            "(?<![가-힣\\d])\\d{1,4} ?동 ?[\\-–—/]? ?(?:\\d{1,4} ?호(?!"
+            "(?<![가-힣\\d])\\d{1,4} ?동 ?[\\-–—/_]? ?(?:제 ?)?(?:\\d{1,4} ?호(?!"
                     + HO_SUFFIX_EXCLUSION + ")"
-                    + "|\\d{3,4}(?!\\d|[.,]\\d| ?" + MEASURE_WORD + "))"
+                    + "|" + ROUND_QUANTITY_GUARD
+                    + "\\d{3,4}(?!\\d|[.,]\\d| ?" + MEASURE_WORD + "))"
     );
     private static final Pattern DASHED_UNIT = Pattern.compile(
-            "(?<![\\d.\\-–—])\\d{3,4}" + DASH
-                    + "\\d{3,4}(?![\\d\\-–—]|[.,]\\d| ?"
+            "(?<![\\d.\\-–—/_])\\d{3,4}" + UNIT_SEPARATOR
+                    + ROUND_QUANTITY_GUARD
+                    + "\\d{3,4}(?![\\d\\-–—/_]|[.,]\\d| ?"
                     + MEASURE_WORD + ")"
     );
     private static final Pattern HO = Pattern.compile(
@@ -56,9 +66,9 @@ public class PublicTextPrivacyInspector {
     // 1588-1234 같은 대표번호, 2020-2026 같은 연도 구간,
     // 0900-1800 같은 앞자리 0 운영시간은 호수가 아니다(동 번호는 0으로 시작하지 않는다).
     private static final Pattern NOT_DASHED_UNIT = Pattern.compile(
-            "1[5-9]\\d{2}" + DASH + "\\d{4}"
-                    + "|(?:19|20)\\d{2}" + DASH + "(?:19|20)\\d{2}"
-                    + "|0\\d{3}" + DASH + "\\d{4}"
+            "1[5-9]\\d{2}" + UNIT_SEPARATOR + "\\d{4}"
+                    + "|(?:19|20)\\d{2}" + UNIT_SEPARATOR + "(?:19|20)\\d{2}"
+                    + "|0\\d{3}" + UNIT_SEPARATOR + "\\d{4}"
     );
 
     // 앞선 규칙이 차지한 구간은 뒤 규칙이 다시 잡지 않는다.

@@ -122,6 +122,47 @@ class ReportResultPrivacyRedactorTest {
     }
 
     @Test
+    void 세대_표기와_구분자_변형_연락처는_가리고_보류하지_않는다() {
+        ReportGenerationResultRequest source = result(
+                "제목",
+                "101동 1203세대 주민이 010/1234/5678로 문의, 총 15동 1200세대 단지",
+                "라벨",
+                "101-1203 가구, 82-10-1234-5678",
+                "101동 제1203호, 101/1203, 010,1234,5678"
+        );
+
+        ReportResultPrivacyRedactor.Result result = redactor.redact(source);
+        ReportGenerationResultRequest redacted = result.generationResult();
+
+        assertThat(result.held()).isFalse();
+        assertThat(redacted.summary()).isEqualTo(
+                "[호수 비공개]세대 주민이 [연락처 비공개]로 문의, 총 15동 1200세대 단지"
+        );
+        assertThat(redacted.topPositiveFeatures().get(0).summary())
+                .isEqualTo("[호수 비공개] 가구, [연락처 비공개]");
+        assertThat(redacted.categories().get(0).participantOpinions().get(0)
+                .summary()).isEqualTo(
+                "[호수 비공개], [호수 비공개], [연락처 비공개]"
+        );
+        assertThat(redacted.toString())
+                .doesNotContain("1203")
+                .doesNotContain("5678");
+    }
+
+    @Test
+    void 긴_한글_숫자열도_예외_없이_보류한다() {
+        ReportGenerationResultRequest source = result(
+                "제목", "일".repeat(2000), "라벨", "특징", "의견"
+        );
+
+        ReportResultPrivacyRedactor.Result result = redactor.redact(source);
+
+        assertThat(result.held()).isTrue();
+        assertThat(result.heldFieldCount()).isEqualTo(1);
+        assertThat(result.generationResult().summary()).isEqualTo(HELD);
+    }
+
+    @Test
     void 앞자리_0_운영시간은_호수로_가리지_않는다() {
         ReportGenerationResultRequest source = result(
                 "제목", "관리사무소 운영시간은 0900-1800입니다.", "라벨", "특징", "의견"
