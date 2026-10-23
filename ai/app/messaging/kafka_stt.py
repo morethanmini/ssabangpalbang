@@ -15,12 +15,14 @@ from app.config import SttSettings
 from app.messaging.idempotency import SttIdempotencyStore
 from app.schemas.stt import (
     SttDoneResult,
+    SttSegment,
     SttFailedResult,
     SttProcessingResult,
     SttRequest,
     SttRequestDlq,
     utc_now,
 )
+from app.services.stt_segments import to_contract_segments
 from app.services.stt_service import SttProcessingError, SttService
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ class SttKafkaWorker:
         lease_seconds: int,
         result_ttl_seconds: int,
         retry_delay_seconds: int = 2,
+        emit_segments: bool = False,
     ) -> None:
         self._consumer = consumer
         self._producer = producer
@@ -58,6 +61,7 @@ class SttKafkaWorker:
         self._lease_seconds = lease_seconds
         self._result_ttl_seconds = result_ttl_seconds
         self._retry_delay_seconds = retry_delay_seconds
+        self._emit_segments = emit_segments
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -153,12 +157,15 @@ class SttKafkaWorker:
             await self._publish(self._topics.result, request.sttId, processing)
 
             try:
-                text = await self._service.transcribe(request)
-                final: SttDoneResult | SttFailedResult = SttDoneResult(
-                    sttId=request.sttId,
-                    attemptNo=request.attemptNo,
-                    textContent=text,
-                    completedAt=utc_now(),
+                segments: list[SttSegment] | None = None
+                if self._emit_segments:
+                    transcript = await self._service.transcribe_detailed(request)
+                    text = transcript.text
+                    segments = to_contract_segments(transcript.segments)
+                else:
+                    text = await self._service.transcribe(request)
+                final: SttDoneResult | SttFailedResult = _done_result(
+                    request, text, segments
                 )
             except SttProcessingError as exc:
                 final = SttFailedResult(
@@ -287,3 +294,30 @@ def create_kafka_clients(settings: SttSettings) -> tuple[Any, Any]:
         acks="all",
     )
     return consumer, producer
+
+
+def _done_result(
+    request: SttRequest,
+    text: str,
+    segments: list[SttSegment] | None,
+) -> SttDoneResult:
+    """Build DONE; segments are dropped rather than letting validation loop the record."""
+    completed_at = utc_now()
+    try:
+        return SttDoneResult(
+            sttId=request.sttId,
+            attemptNo=request.attemptNo,
+            textContent=text,
+            completedAt=completed_at,
+            segments=segments,
+        )
+    except ValidationError:
+        if segments is None:
+            raise
+        logger.warning("STT DONE sent without segments: sttId=%s", request.sttId)
+        return SttDoneResult(
+            sttId=request.sttId,
+            attemptNo=request.attemptNo,
+            textContent=text,
+            completedAt=completed_at,
+        )

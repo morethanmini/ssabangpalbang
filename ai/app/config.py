@@ -139,6 +139,11 @@ class SttSettings:
     redis_lease_seconds: int
     redis_result_ttl_seconds: int
     retry_delay_seconds: int
+    chunk_seconds: int = 600
+    chunk_overlap_seconds: int = 10
+    chunk_max_attempts: int = 2
+    emit_segments: bool = False
+    max_audio_seconds: int = 0
 
     @classmethod
     def from_env(cls) -> "SttSettings":
@@ -217,11 +222,30 @@ class SttSettings:
                 "STT_REDIS_RESULT_TTL_SECONDS", 604_800
             ),
             retry_delay_seconds=_env_int("STT_RETRY_DELAY_SECONDS", 2),
+            chunk_seconds=_env_int("STT_CHUNK_SECONDS", 600),
+            chunk_overlap_seconds=_env_int("STT_CHUNK_OVERLAP_SECONDS", 10),
+            chunk_max_attempts=_env_int("STT_CHUNK_MAX_ATTEMPTS", 2),
+            emit_segments=env_bool("STT_EMIT_SEGMENTS", False),
+            max_audio_seconds=_env_int("STT_MAX_AUDIO_SECONDS", 0),
         )
         settings.validate()
         return settings
 
     def validate(self) -> None:
+        if self.chunk_seconds < 30:
+            raise ValueError("STT_CHUNK_SECONDS must be at least 30")
+        if (
+            self.chunk_overlap_seconds < 0
+            or self.chunk_overlap_seconds * 2 >= self.chunk_seconds
+        ):
+            raise ValueError(
+                "STT_CHUNK_OVERLAP_SECONDS must be >= 0 and less than half of "
+                "STT_CHUNK_SECONDS"
+            )
+        if self.max_audio_seconds < 0:
+            raise ValueError("STT_MAX_AUDIO_SECONDS must be 0 (no limit) or positive")
+        if self.chunk_max_attempts < 1:
+            raise ValueError("STT_CHUNK_MAX_ATTEMPTS must be at least 1")
         if self.provider not in {"openai", "faster-whisper", "fake"}:
             raise ValueError(
                 "STT_PROVIDER must be one of: openai, faster-whisper, fake"
