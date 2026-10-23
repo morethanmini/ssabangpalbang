@@ -1,0 +1,137 @@
+import {
+  BuildOutlined,
+  CommentOutlined,
+  HomeOutlined,
+  RobotOutlined,
+  SafetyCertificateOutlined,
+  ShopOutlined,
+} from '@ant-design/icons';
+import type { ReactNode } from 'react';
+
+import type { AdminPermission, RouteAccess } from '@/auth/types';
+import { HomePage } from '@/pages/HomePage';
+import { PlaceholderPage } from '@/pages/PlaceholderPage';
+
+/**
+ * 관리자 웹 화면 목록표 (앤테나 routes 패턴).
+ *
+ * 화면을 추가할 때는 여기에 한 줄만 추가하면 문지기(권한 검사)와 왼쪽 메뉴가 자동으로 붙습니다.
+ * 주소 규칙: 목록 /메뉴/대상(복수형 영어), 상세 /메뉴/대상/:id, 등록 /메뉴/대상/new
+ * (브라우저 주소는 앞에 /admin 이 붙습니다. 예: /admin/apartments)
+ */
+export type MenuGroupKey = 'community' | 'bm' | 'apartment' | 'review' | 'ai';
+
+export interface MenuGroup {
+  key: MenuGroupKey;
+  label: string;
+  icon: ReactNode;
+  /** 이 묶음을 볼 수 있는 권한. 메뉴 묶음 하나 = 권한 하나 */
+  permission: AdminPermission;
+}
+
+export const MENU_GROUPS: MenuGroup[] = [
+  { key: 'community', label: '커뮤니티', icon: <CommentOutlined />, permission: 'COMMUNITY' },
+  { key: 'bm', label: '수익 모델', icon: <ShopOutlined />, permission: 'BM' },
+  { key: 'apartment', label: '아파트·실거래', icon: <BuildOutlined />, permission: 'APARTMENT' },
+  { key: 'review', label: '리뷰·인증', icon: <SafetyCertificateOutlined />, permission: 'REVIEW' },
+  { key: 'ai', label: 'AI 운영', icon: <RobotOutlined />, permission: 'AI_OPS' },
+];
+
+export interface AdminRoute {
+  path: string;
+  title: string;
+  access: RouteAccess;
+  element: ReactNode;
+  /** 왼쪽 메뉴에 넣을 묶음. 없으면 메뉴에 안 보이는 화면(상세·등록 등) */
+  menu?: MenuGroupKey;
+}
+
+function placeholder(title: string, owner: string, issue: string) {
+  return <PlaceholderPage title={title} owner={owner} issue={issue} />;
+}
+
+export const ADMIN_ROUTES: AdminRoute[] = [
+  { path: '/', title: '홈', access: 'authenticated', element: <HomePage /> },
+
+  // 커뮤니티
+  {
+    path: '/community/reports',
+    title: '신고함·콘텐츠 조회',
+    access: 'COMMUNITY',
+    menu: 'community',
+    element: placeholder('신고함·콘텐츠 조회', '이상민', 'BE-021'),
+  },
+
+  // 수익 모델
+  {
+    path: '/bm/businesses',
+    title: '사업자 관리',
+    access: 'BM',
+    menu: 'bm',
+    element: placeholder('사업자 관리', '박진우', 'FE-036'),
+  },
+  {
+    path: '/bm/ads',
+    title: '분양 광고',
+    access: 'BM',
+    menu: 'bm',
+    element: placeholder('분양 광고', '박진우', 'FE-036'),
+  },
+  {
+    path: '/bm/partners',
+    title: '이사·인테리어 제휴',
+    access: 'BM',
+    menu: 'bm',
+    element: placeholder('이사·인테리어 제휴', '박진우', 'FE-036'),
+  },
+  {
+    path: '/bm/listings',
+    title: '중개사·매물',
+    access: 'BM',
+    menu: 'bm',
+    element: placeholder('중개사·매물', '박진우', 'FE-036'),
+  },
+
+  // 아파트·실거래
+  {
+    path: '/apartments',
+    title: '아파트 기준정보',
+    access: 'APARTMENT',
+    menu: 'apartment',
+    element: placeholder('아파트 기준정보', '최태선', 'ADMIN-FE-001'),
+  },
+  {
+    path: '/transactions/unmatched',
+    title: '미매칭 실거래',
+    access: 'APARTMENT',
+    menu: 'apartment',
+    element: placeholder('미매칭 실거래', '최태선', 'ADMIN-FE-002'),
+  },
+  {
+    path: '/transactions/matches',
+    title: '매칭 검수·재매칭',
+    access: 'APARTMENT',
+    menu: 'apartment',
+    element: placeholder('매칭 검수·재매칭', '최태선', 'ADMIN-FE-003'),
+  },
+
+  // 리뷰·인증
+  {
+    path: '/verifications',
+    title: '거주 증빙 심사',
+    access: 'REVIEW',
+    menu: 'review',
+    element: placeholder('거주 증빙 심사·임장 인증 보정', '이상민', 'FE-039'),
+  },
+
+  // AI 운영
+  {
+    path: '/ai/runs',
+    title: 'AI 실행 모니터링',
+    access: 'AI_OPS',
+    menu: 'ai',
+    element: placeholder('AI 실행·폴백 모니터링', '윤다인', 'ADMIN-002'),
+  },
+];
+
+export const HOME_MENU_ICON = <HomeOutlined />;
