@@ -12,6 +12,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ReportRagIndexListenerTest {
@@ -65,6 +66,22 @@ class ReportRagIndexListenerTest {
         assertThatCode(() -> listener.onReportCompleted(
                 new ReportCompletedEvent(73L, 9L)
         )).doesNotThrowAnyException();
+
+        verify(client).index(73L);
+    }
+
+    @Test
+    void 공개_텍스트가_보류된_리포트는_색인을_요청하지_않는다() {
+        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L, true));
+
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void 보류되지_않은_리포트는_색인을_요청한다() {
+        when(client.index(73L)).thenReturn(indexedResponse());
+
+        listener.onReportCompleted(new ReportCompletedEvent(73L, 9L, false));
 
         verify(client).index(73L);
     }

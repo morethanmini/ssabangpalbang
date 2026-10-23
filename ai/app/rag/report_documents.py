@@ -66,8 +66,40 @@ _DASHED_UNIT = re.compile(
 _HO = re.compile(
     rf"(?<![\d\-–—제])\d{{3,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
 )
+# Representative numbers (1588-1234), year ranges (2020-2026) and opening
+# hours with a leading zero (0900-1800) are not unit numbers.
 _NOT_DASHED_UNIT = re.compile(
     rf"1[5-9]\d{{2}}{_DASH}\d{{4}}|(?:19|20)\d{{2}}{_DASH}(?:19|20)\d{{2}}"
+    rf"|0\d{{3}}{_DASH}\d{{4}}"
+)
+
+# BE-010 re-check, same rules as backend PublicTextResidualRiskDetector. A text
+# that still carries risk after redaction is left out of the index entirely.
+HELD_PLACEHOLDER = "[개인정보 확인 필요로 비공개]"
+_PLACEHOLDERS = (
+    "[식별번호 비공개]",
+    "[이메일 비공개]",
+    "[연락처 비공개]",
+    "[호수 비공개]",
+    HELD_PLACEHOLDER,
+)
+_KOREAN_DIGIT = "[공영일이삼사오육칠팔구]"
+_RESIDUAL_RISKS = (
+    # Full-width digits.
+    re.compile(r"[０-９]"),
+    # Phone numbers spelled with Korean digit words, 7+ digits.
+    re.compile(rf"{_KOREAN_DIGIT}(?:[\-–—.]?{_KOREAN_DIGIT}){{6,}}"),
+    # Latin building letter with a unit number, e.g. B-1203호.
+    re.compile(
+        rf"[A-Za-z] ?{_DASH}? ?\d{{3,4}} ?호(?!{_HO_SUFFIX_EXCLUSION})"
+    ),
+    # Leftover email-like token around @.
+    re.compile(r"[\w.%+\-]+\s?[@＠]\s?[\w\-]+"),
+    # 7+ consecutive digits.
+    re.compile(r"\d{7,}"),
+)
+_DASHED_HOUSEHOLD = re.compile(
+    rf"(?<![\d.\-–—])(\d{{3,4}}{_DASH}\d{{3,4}}) ?세대"
 )
 
 
@@ -204,7 +236,21 @@ def _safe_text(value: Any) -> str | None:
     text = _PRIVATE_LOCATOR.sub("", text)
     text = _SIGNED_QUERY_VALUE.sub("", text)
     text = _redact_personal_info(text).strip()
-    return text or None
+    if not text or text == HELD_PLACEHOLDER or _has_residual_risk(text):
+        return None
+    return text
+
+
+def _has_residual_risk(text: str) -> bool:
+    # Placeholders are not risks; a space keeps digits around them apart.
+    for placeholder in _PLACEHOLDERS:
+        text = text.replace(placeholder, " ")
+    if any(pattern.search(text) for pattern in _RESIDUAL_RISKS):
+        return True
+    return any(
+        not _NOT_DASHED_UNIT.fullmatch(match.group(1))
+        for match in _DASHED_HOUSEHOLD.finditer(text)
+    )
 
 
 def _redact_personal_info(text: str) -> str:

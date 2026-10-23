@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
+import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.report.domain.Report;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportCompleteRequest;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,6 +46,7 @@ import static org.mockito.Mockito.when;
 class ReportCompleteServiceTest {
 
     private static final long REPORT_ID = 48L;
+    private static final String HELD = "[개인정보 확인 필요로 비공개]";
     private static final Instant NOW = Instant.parse("2026-08-02T03:30:00Z");
     private static final OffsetDateTime SNAPSHOT_AT = OffsetDateTime.ofInstant(
             NOW,
@@ -73,21 +77,10 @@ class ReportCompleteServiceTest {
     @BeforeEach
     void setUp() {
         payloadHasher = new ReportCompletionPayloadHasher(objectMapper);
-        service = new ReportCompleteService(
-                reportRepository,
-                reportInputQueryRepository,
-                evidenceWriteRepository,
-                tokenIssuer,
-                payloadHasher,
-                validator,
-                new ReportResultPrivacyRedactor(
-                        new PublicTextPrivacyInspector()
-                ),
-                objectMapper,
-                Clock.fixed(NOW, ZoneOffset.UTC),
-                eventPublisher,
-                executionRecorder
-        );
+        service = serviceWith(new ReportResultPrivacyRedactor(
+                new PublicTextPrivacyInspector(),
+                new PublicTextResidualRiskDetector()
+        ));
         token = tokenIssuer.issue();
         report = Report.create(7L, 3L, 100L);
         ReflectionTestUtils.setField(report, "id", REPORT_ID);
@@ -161,6 +154,83 @@ class ReportCompleteServiceTest {
         verify(eventPublisher).publishEvent(
                 new ReportCompletedEvent(REPORT_ID, 7L)
         );
+    }
+
+    @Test
+    void 가린_뒤_잔여_위험이_있으면_필드를_보류하고_held_이벤트로_완료한다() {
+        ReportCompleteRequest request = request(
+                "관리사무소 공지에 B-1203호 세대 누수 안내가 있었습니다.",
+                1,
+                token.rawValue()
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DONE);
+        assertThat(report.getResultJson().path("title").asText())
+                .isEqualTo("테스트 리포트");
+        assertThat(report.getResultJson().path("summary").asText())
+                .isEqualTo(HELD);
+        assertThat(report.getResultJson().toString()).doesNotContain("1203");
+        assertThat(report.getCompletePayloadHash())
+                .isEqualTo(payloadHasher.hash(request));
+        verify(eventPublisher).publishEvent(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 가림_중_예외가_나도_모든_공개_텍스트를_보류하고_DONE으로_완료한다(
+            CapturedOutput output
+    ) {
+        service = serviceWith(new ReportResultPrivacyRedactor(
+                new PublicTextPrivacyInspector(),
+                new PublicTextResidualRiskDetector()
+        ) {
+            @Override
+            public Result redact(ReportGenerationResultRequest source) {
+                throw new IllegalStateException("원문 " + source.summary());
+            }
+        });
+        ReportCompleteRequest request = request(
+                "101동 1203호 참여자 010-1234-5678",
+                1,
+                token.rawValue()
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.DONE);
+        assertThat(report.getResultJson().path("title").asText())
+                .isEqualTo(HELD);
+        assertThat(report.getResultJson().path("summary").asText())
+                .isEqualTo(HELD);
+        assertThat(report.getResultJson().toString())
+                .doesNotContain("1203")
+                .doesNotContain("5678")
+                .doesNotContain("테스트 리포트");
+        assertThat(report.getCompletePayloadHash())
+                .isEqualTo(payloadHasher.hash(request));
+        verify(eventPublisher).publishEvent(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
+        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0);
+        assertThat(output.getAll())
+                .contains("java.lang.IllegalStateException")
+                .doesNotContain("1203")
+                .doesNotContain("5678")
+                .doesNotContain("원문 ");
     }
 
     @Test
@@ -287,6 +357,24 @@ class ReportCompleteServiceTest {
         service.complete(REPORT_ID, request);
 
         verifyNoInteractions(executionRecorder);
+    }
+
+    private ReportCompleteService serviceWith(
+            ReportResultPrivacyRedactor privacyRedactor
+    ) {
+        return new ReportCompleteService(
+                reportRepository,
+                reportInputQueryRepository,
+                evidenceWriteRepository,
+                tokenIssuer,
+                payloadHasher,
+                validator,
+                privacyRedactor,
+                objectMapper,
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                eventPublisher,
+                executionRecorder
+        );
     }
 
     private void completeReport(ReportCompleteRequest request) {

@@ -25,6 +25,14 @@ public class ReportRagIndexListener {
         if (!properties.enabled()) {
             return;
         }
+        // BE-010: 개인정보 재검증으로 공개 텍스트가 보류된 리포트는 색인하지 않는다.
+        if (event.publicTextHeld()) {
+            log.info(
+                    "공개 텍스트 보류 리포트는 RAG 색인을 요청하지 않습니다. reportId={}",
+                    event.reportId()
+            );
+            return;
+        }
 
         try {
             ReportRagIndexResponse response = client.index(event.reportId());

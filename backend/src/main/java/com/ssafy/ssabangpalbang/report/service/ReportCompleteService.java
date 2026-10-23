@@ -72,14 +72,7 @@ public class ReportCompleteService {
                 validator.validate(request, snapshot);
         // payloadHash는 원본 요청 기준이다. 가림은 결정적이라 재시도도 같은 결과를 저장한다.
         ReportResultPrivacyRedactor.Result redaction =
-                privacyRedactor.redact(request.generationResult());
-        if (redaction.redacted()) {
-            log.info(
-                    "리포트 공개 텍스트의 개인정보를 가렸습니다. reportId={}, findingCounts={}",
-                    reportId,
-                    redaction.findingCounts()
-            );
-        }
+                redactPublicText(reportId, request);
         JsonNode generationResult = objectMapper.valueToTree(
                 redaction.generationResult()
         );
@@ -92,8 +85,46 @@ public class ReportCompleteService {
                 sufficient, request.generationResult().categories().size() - sufficient);
         eventPublisher.publishEvent(new ReportCompletedEvent(
                 reportId,
-                report.getStudyId()
+                report.getStudyId(),
+                redaction.held()
         ));
+    }
+
+    /**
+     * BE-010 공개 텍스트를 가린다. 가림 중 예외가 나도 리포트 완료는 계속하되
+     * 모든 공개 텍스트를 보류 문구로 바꾼다(원문 fallback 없음).
+     * 로그에는 원문·예외 메시지 대신 예외 클래스명과 건수만 남긴다.
+     */
+    private ReportResultPrivacyRedactor.Result redactPublicText(
+            Long reportId,
+            ReportCompleteRequest request
+    ) {
+        ReportResultPrivacyRedactor.Result redaction;
+        try {
+            redaction = privacyRedactor.redact(request.generationResult());
+        } catch (RuntimeException exception) {
+            redaction = ReportResultPrivacyRedactor.holdAll(
+                    request.generationResult()
+            );
+            log.warn(
+                    "리포트 공개 텍스트 가림에 실패해 모든 공개 텍스트를 보류합니다. "
+                            + "reportId={}, exceptionType={}, heldFieldCount={}",
+                    reportId,
+                    exception.getClass().getName(),
+                    redaction.heldFieldCount()
+            );
+            return redaction;
+        }
+        if (redaction.redacted() || redaction.held()) {
+            log.info(
+                    "리포트 공개 텍스트의 개인정보를 가렸습니다. "
+                            + "reportId={}, findingCounts={}, heldFieldCount={}",
+                    reportId,
+                    redaction.findingCounts(),
+                    redaction.heldFieldCount()
+            );
+        }
+        return redaction;
     }
 
     private void completeIdempotently(

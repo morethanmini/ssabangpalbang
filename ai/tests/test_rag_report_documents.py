@@ -190,3 +190,63 @@ def test_surrounding_and_repeated_whitespace_is_normalized() -> None:
     assert extract_texts({"summary": f"  {LONG_A}  \n  추가 확인이 필요합니다. "}) == [
         f"종합 요약: {LONG_A} 추가 확인이 필요합니다."
     ]
+
+
+def test_texts_with_residual_risk_after_redaction_are_not_indexed() -> None:
+    # Same vectors as backend PublicTextResidualRiskDetectorTest.
+    risky = (
+        "문의 ０１０-１２３４-５６７８",
+        "연락처 공일공일이삼사오육칠팔",
+        "연락처 공일공-일이삼사-오육칠팔",
+        "B-1203호 세대 누수",
+        "b–902 호 앞",
+        "101-1203 세대 공지",
+        "manager@example 로 연락",
+        "manager @ 관리사무소 메일",
+        "user＠example.com",
+        "계좌 1234567 확인",
+    )
+
+    for raw in risky:
+        result_json = {
+            "title": raw,
+            "summary": f"{LONG_A} {raw}",
+            "topCautionFeatures": [{"label": raw, "summary": f"{LONG_B} {raw}"}],
+            "categories": [
+                {
+                    "category": "관리",
+                    "summary": LONG_C,
+                    "participantOpinions": [{"summary": f"{LONG_A} {raw}"}],
+                },
+            ],
+        }
+
+        assert extract_texts(result_json) == [f"카테고리 - 관리: {LONG_C}"], raw
+
+
+def test_opening_hours_with_leading_zero_are_kept() -> None:
+    summary = f"{LONG_A} 관리사무소 운영시간 0900-1800, 토요일 0930-1300입니다."
+
+    assert extract_texts({"summary": summary}) == [f"종합 요약: {summary}"]
+
+
+def test_placeholders_and_kept_numbers_are_not_residual_risk() -> None:
+    summary = (
+        f"{LONG_A} 1234[호수 비공개]567, 2020-2026 세대 변화, "
+        "총 1200세대, 2026.10.23 방문, 이사 일정과 오일장"
+    )
+
+    assert extract_texts({"summary": summary}) == [f"종합 요약: {summary}"]
+
+
+def test_held_placeholder_field_is_not_indexed() -> None:
+    result_json = {
+        "title": "[개인정보 확인 필요로 비공개]",
+        "summary": "[개인정보 확인 필요로 비공개]",
+        "topPositiveFeatures": [
+            {"label": "교통", "summary": "[개인정보 확인 필요로 비공개]"},
+        ],
+        "categories": [{"category": "교육", "summary": LONG_C}],
+    }
+
+    assert extract_texts(result_json) == [f"카테고리 - 교육: {LONG_C}"]

@@ -17,6 +17,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,6 +54,17 @@ class AutoReportPostListenerTest {
                 요약: 교통 접근성이 좋고 보행 환경을 함께 확인했습니다.
 
                 리포트 상세: /api/v1/reports/48""");
+    }
+
+    @Test
+    void 공개_텍스트가_보류된_리포트는_자동_게시물을_만들지_않는다() {
+        AutoReportPostListener listener = listener();
+
+        listener.createBeforeCommit(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
+
+        verifyNoInteractions(postRepository, autoReportPostRepository);
     }
 
     @Test
