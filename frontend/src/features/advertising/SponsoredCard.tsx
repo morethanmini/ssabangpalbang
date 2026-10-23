@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { TAB_LABEL_FONT_BOLD, TAB_LABEL_FONT_SEMIBOLD } from '@/components/TabIcon';
 
 import {
   BORDER_COLOR,
@@ -84,7 +85,6 @@ export interface SponsoredCardProps {
   onHide: () => Promise<void>;
   /** 실제 신고 API 성공 시에만 resolve. 없으면 성공을 꾸며내지 말고 호출부에서 연결한다. */
   onReport: (request: { contentId: string; reason: AdReportReason }) => Promise<void>;
-  onPreferences: () => void;
 }
 
 export function SponsoredCard({
@@ -93,7 +93,6 @@ export function SponsoredCard({
   onOpen,
   onHide,
   onReport,
-  onPreferences,
 }: SponsoredCardProps) {
   const insets = useSafeAreaInsets();
   const [sheet, setSheet] = useState<'options' | 'report' | null>(null);
@@ -101,7 +100,9 @@ export function SponsoredCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
+  const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
+  const imageKey =
+    ad.imageSource !== undefined ? JSON.stringify(ad.imageSource) : (ad.imageUri ?? null);
   const category = CATEGORIES[ad.category];
   const close = () => {
     if (!pending) {
@@ -170,21 +171,16 @@ export function SponsoredCard({
         ]}
       >
         <View style={[styles.art, compact && styles.artCompact]}>
-          {ad.imageUri && ad.imageUri !== failedImageUri ? (
+          {imageKey !== null && imageKey !== failedImageKey ? (
             <Image
-              source={{ uri: ad.imageUri }}
+              source={ad.imageSource ?? { uri: ad.imageUri }}
               style={StyleSheet.absoluteFill}
               resizeMode="cover"
-              onError={() => setFailedImageUri(ad.imageUri ?? null)}
+              onError={() => setFailedImageKey(imageKey)}
               accessibilityIgnoresInvertColors
             />
           ) : (
             <Ionicons name={category.icon} size={compact ? 27 : 38} color={PRIMARY_COLOR} />
-          )}
-          {!compact && (
-            <View style={styles.artCaption}>
-              <Text style={styles.artCaptionText}>{category.label}</Text>
-            </View>
           )}
         </View>
         <View style={styles.copy}>
@@ -260,16 +256,6 @@ export function SponsoredCard({
                     detail="잘못된 정보나 불편한 내용을 알려 주세요"
                     disabled={pending}
                     onPress={() => setSheet('report')}
-                  />
-                  <MenuRow
-                    icon="options-outline"
-                    title="광고 선택 설정"
-                    detail="관심 단지 사용과 표시 지역을 관리해요"
-                    disabled={pending}
-                    onPress={() => {
-                      setSheet(null);
-                      onPreferences();
-                    }}
                   />
                 </>
               ) : (
@@ -357,13 +343,13 @@ const styles = StyleSheet.create({
     backgroundColor: SURFACE_COLOR,
     borderColor: BORDER_COLOR,
     borderWidth: 1,
-    borderRadius: 22,
+    borderRadius: 16,
     overflow: 'hidden',
   },
   header: {
-    paddingLeft: 16,
+    paddingLeft: 14,
     paddingRight: 6,
-    minHeight: 46,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -371,52 +357,51 @@ const styles = StyleSheet.create({
   disclosure: {
     borderWidth: 1,
     borderColor: BORDER_COLOR,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
     backgroundColor: SOFT_BACKGROUND_COLOR,
   },
   disclosureText: { fontSize: 11, fontWeight: '700', color: LABEL_COLOR },
-  advertiser: { flex: 1, color: LABEL_COLOR, fontSize: 12 },
+  advertiser: { flex: 1, color: LABEL_COLOR, fontSize: 11 },
   more: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
-  body: { padding: 16, paddingTop: 0, gap: 14 },
-  bodyCompact: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  body: { padding: 14, paddingTop: 0, gap: 12 },
+  bodyCompact: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   art: {
-    height: 116,
+    height: 150,
     backgroundColor: SOFT_GREEN_COLOR,
-    borderRadius: 15,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  artCompact: { width: 76, height: 90 },
-  artCaption: { position: 'absolute', bottom: 10, right: 12 },
-  artCaptionText: { fontSize: 11, color: DARK_GREEN_COLOR, fontWeight: '600' },
+  artCompact: { width: 72, height: 90 },
   copy: { flex: 1, minWidth: 0 },
   eyebrow: { color: PRIMARY_COLOR, fontSize: 11, fontWeight: '700', marginBottom: 4 },
   title: {
     color: DARK_GREEN_COLOR,
-    fontSize: 17,
-    fontWeight: '800',
+    fontSize: 16,
+    fontFamily: TAB_LABEL_FONT_BOLD,
     letterSpacing: -0.5,
     lineHeight: 24,
   },
   description: { fontSize: 13, lineHeight: 20, color: LABEL_COLOR, marginTop: 5 },
-  cta: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 13 },
-  ctaText: { fontSize: 13, fontWeight: '700', color: DARK_GREEN_COLOR },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
+  ctaText: { fontSize: 12, fontFamily: TAB_LABEL_FONT_SEMIBOLD, color: DARK_GREEN_COLOR },
   notice: { padding: 16, paddingTop: 0, color: PRIMARY_COLOR, fontSize: 13, lineHeight: 20 },
   pressed: { opacity: 0.72 },
   marker: {
-    maxWidth: 205,
+    maxWidth: 164,
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',
-    padding: 7,
-    paddingRight: 12,
+    padding: 5,
+    paddingRight: 10,
     backgroundColor: SURFACE_COLOR,
     borderColor: PRIMARY_COLOR,
     borderWidth: 1.5,
-    borderRadius: 15,
+    borderRadius: 12,
+    boxShadow: '0 3px 10px rgba(16,39,30,0.12)',
   },
   markerSelected: { backgroundColor: DARK_GREEN_COLOR, borderColor: DARK_GREEN_COLOR },
   markerBadge: {

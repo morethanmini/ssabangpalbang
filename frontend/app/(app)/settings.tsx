@@ -40,7 +40,6 @@ import {
 } from '@/constants/colors';
 import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
 import { logoutSession } from '@/features/auth/logoutSession';
-import { AdPreferencesSettings } from '@/features/advertising/AdPreferencesSettings';
 import {
   getNotificationSettings,
   NotificationSettingsApiError,
@@ -662,7 +661,6 @@ export default function SettingsScreen() {
           </>
         )}
 
-        {!isCoreTrack && <AdPreferencesSettings />}
         {__DEV__ && !isCoreTrack && (
           <Pressable
             accessibilityRole="button"

@@ -1,86 +1,146 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState, useSyncExternalStore, useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { GlassIconButton } from '@/components/GlassIconButton';
+import { GlassTabBarBackground } from '@/components/GlassTabBarBackground';
+import { FloatingTabBar } from '@/components/FloatingTabBar';
+import { SheetHandleIconBadge } from '@/components/SheetHandleIconBadge';
+import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
   BORDER_COLOR,
   DARK_GREEN_COLOR,
   LABEL_COLOR,
-  PRIMARY_COLOR,
-  SCREEN_BACKGROUND_COLOR,
-  SOFT_GREEN_COLOR,
+  MUTED_TEXT_COLOR,
   SURFACE_COLOR,
-  TEXT_COLOR,
 } from '@/constants/colors';
-import { AdPreferencesPanel } from './AdPreferencesPanel';
+import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
+import type { ApartmentDetail } from '@/features/apartment/api/apartmentDetail';
+import { ApartmentListCard, type ApartmentListRow } from '@/features/map/ApartmentListCard';
+import { AdvertisingProvider, type AdvertisingSource } from './AdPlacements';
 import { SponsoredCard, SponsoredMarker } from './SponsoredCard';
-import { createAdPreferencesSession, type SponsoredContent } from './adModel';
+import {
+  createAdVisibilitySession,
+  insertSponsoredRows,
+  selectSponsoredContent,
+  type SponsoredContent,
+} from './adModel';
 
-/** 개발 전용 fixture. 실제 지도·단지 조회에 섞지 않는다. 브라우저 검증도 이 컴포넌트를 사용한다. */
+/** 예시 데이터는 개발 화면에만 주입한다. 실제 지도/목록/단지 컴포넌트를 실행한다. */
+const LAYOUT = require('../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
+const PRICE_MARKER = require('../../../assets/images/map/apartment-price-marker.png');
+const BOUNDS = { ne: [127.03, 37.55], sw: [127.0, 37.53] };
 const EXAMPLES: SponsoredContent[] = [
   {
     id: 'preview-presale',
-    advertiserName: '예시 분양사',
+    advertiserName: '분양사 · 예시',
     category: 'PRESALE',
-    title: '관심 지역의 새로운 집',
-    description: '서울 강남구 · 분양 일정과 공식 안내를 확인해 보세요.',
+    title: '옥수동 신규 분양 안내',
+    description: '모집 일정과 공식 분양 정보를 확인해 보세요.',
     actionLabel: '분양 정보 보기',
+    imageSource: LAYOUT,
     status: 'APPROVED',
     businessActive: true,
     startsAt: '2026-01-01',
     endsAt: '2027-01-01',
     placements: ['map', 'list'],
-    regionCodes: ['11680'],
-  },
-  {
-    id: 'preview-service',
-    advertiserName: '예시 인테리어 업체',
-    category: 'SERVICE',
-    title: '둘러본 집, 나답게 바꾸기',
-    description: '강남구에서 상담 가능한 인테리어 업체를 살펴보세요.',
-    actionLabel: '제휴 업체 알아보기',
-    status: 'APPROVED',
-    businessActive: true,
-    startsAt: '2026-01-01',
-    endsAt: '2027-01-01',
-    placements: ['detail'],
-    regionCodes: ['11680'],
+    regionCodes: ['11200'],
+    location: { longitude: 127.015, latitude: 37.54 },
   },
   {
     id: 'preview-listing',
-    advertiserName: '예시 공인중개사사무소',
+    advertiserName: '공인중개사사무소 · 예시',
     category: 'LISTING',
-    title: '이 단지의 매물 둘러보기',
-    description: '해당 아파트에 연결된 매물과 중개사 정보를 확인해요.',
-    actionLabel: '연결된 매물 보기',
+    title: '래미안 옥수리버젠 매물',
+    description: '이 단지의 매매·전세 매물과 중개사 정보를 확인해요.',
+    actionLabel: '매물 둘러보기',
+    imageSource: LAYOUT,
     status: 'APPROVED',
     businessActive: true,
     startsAt: '2026-01-01',
     endsAt: '2027-01-01',
     placements: ['detail'],
-    regionCodes: ['11680'],
+    regionCodes: ['11200'],
+    apartmentIds: [1],
+  },
+  {
+    id: 'preview-service',
+    advertiserName: '이사·인테리어 업체 · 예시',
+    category: 'SERVICE',
+    title: '이사 준비도 가까운 곳에서',
+    description: '성동구에서 상담 가능한 제휴 업체를 확인해요.',
+    actionLabel: '제휴 업체 보기',
+    status: 'APPROVED',
+    businessActive: true,
+    startsAt: '2026-01-01',
+    endsAt: '2027-01-01',
+    placements: ['detail'],
+    regionCodes: ['11200'],
   },
 ];
-const REGIONS = [
-  { code: '11680', name: '강남구' },
-  { code: '11650', name: '서초구' },
-  { code: '11710', name: '송파구' },
-  { code: '11200', name: '성동구' },
-  { code: '11440', name: '마포구' },
-  { code: '11170', name: '용산구' },
+const ROWS: ApartmentListRow[] = [
+  {
+    id: 1,
+    name: '래미안 옥수리버젠',
+    address: '서울특별시 성동구 매봉길 15',
+    dongName: '옥수동',
+    distanceLabel: null,
+    priceDetailLabel: '최근 실거래 정보 보기',
+  },
+  {
+    id: 2,
+    name: 'e편한세상 옥수파크힐스',
+    address: '서울특별시 성동구 매봉길 50',
+    dongName: '옥수동',
+    distanceLabel: null,
+    priceDetailLabel: '최근 실거래 정보 보기',
+  },
+  {
+    id: 3,
+    name: '옥수하이츠',
+    address: '서울특별시 성동구 한림말길 50',
+    dongName: '옥수동',
+    distanceLabel: null,
+    priceDetailLabel: '최근 실거래 정보 보기',
+  },
 ];
-
-export function AdPreviewExperience({ onBack }: { onBack?: () => void }) {
-  const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<'map' | 'list' | 'detail' | 'preferences'>('list');
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [simulateFailure, setSimulateFailure] = useState(false);
-  const [empty, setEmpty] = useState(false);
-  const [saving, setSaving] = useState(false);
+const DETAIL: ApartmentDetail = {
+  apartmentId: 1,
+  name: '래미안 옥수리버젠',
+  address: '서울특별시 성동구 매봉길 15',
+  districtCode: '11200',
+  districtName: '성동구',
+  dongName: '옥수동',
+  latitude: 37.54,
+  longitude: 127.015,
+  householdCount: 1821,
+  completionYearMonth: '2012-12',
+  imageUrl: null,
+  parkingSpaceCount: null,
+  parkingSpacesPerHousehold: 1.5,
+  latestTransaction: null,
+  latestTransactionAvailable: false,
+  recruitingStudyCount: 2,
+  completedReportCount: 5,
+  favoritedByMe: false,
+};
+export type AdPreviewScreen = 'map' | 'list' | 'detail';
+export function AdPreviewExperience({
+  onBack,
+  initialScreen = 'map',
+  showControls = true,
+}: {
+  onBack?: () => void;
+  initialScreen?: AdPreviewScreen;
+  showControls?: boolean;
+}) {
+  const [screen, setScreen] = useState<AdPreviewScreen>(initialScreen);
+  const [selectedAd, setSelectedAd] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [favorite, setFavorite] = useState(false);
+  const [now] = useState(Date.now);
   const session = useMemo(() => {
     const disk = new Map<string, string>();
-    return createAdPreferencesSession(
+    return createAdVisibilitySession(
       {
         getItem: async (key) => disk.get(key) ?? null,
         setItem: async (key, value) => {
@@ -98,335 +158,359 @@ export function AdPreviewExperience({ onBack }: { onBack?: () => void }) {
   useEffect(() => {
     void session.load();
   }, [session]);
-  const card = (ad: SponsoredContent, compact = false) => {
-    if (empty || snapshot.preferences.hiddenIds.includes(ad.id)) return null;
-    return (
-      <SponsoredCard
-        key={ad.id}
-        ad={ad}
-        compact={compact}
-        onPreferences={() => setTab('preferences')}
-        onOpen={() => setFeedback('미리보기예요. 실제 광고 상세로 이동하지 않아요.')}
-        onHide={async () => {
-          if (simulateFailure) throw new Error('preview failure');
-          await session.update((p) => ({ ...p, hiddenIds: [...p.hiddenIds, ad.id] }));
-        }}
-        onReport={async () => {
-          if (simulateFailure) throw new Error('preview failure');
-          setFeedback('신고 성공 화면 미리보기예요. 실제 신고는 전송하지 않았어요.');
-        }}
-      />
-    );
+  const source: AdvertisingSource = {
+    candidates: EXAMPLES,
+    ready: snapshot.ready,
+    hiddenIds: snapshot.hiddenIds,
+    shownAt: {},
+    now,
+    policy: { maxCount: 2, minRepeatMs: 0 },
+    listGap: 2,
+    hide: session.hide,
+    report: async () => {
+      throw new Error('실제 신고 API는 연결 전입니다.');
+    },
+    open: () => setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.'),
   };
-  const presale = EXAMPLES[0]!;
-
+  const ads = selectSponsoredContent(EXAMPLES, {
+    placement: 'list',
+    bounds: BOUNDS,
+    hiddenIds: snapshot.hiddenIds,
+    shownAt: {},
+    now,
+    policy: source.policy,
+  });
+  const list = insertSponsoredRows(ROWS, ads, source.listGap);
+  const mapAd = ads[0];
+  const openApartment = () => {
+    setNotice(null);
+    setScreen('detail');
+  };
   return (
-    <View style={styles.screen}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        {onBack && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="설정으로 돌아가기"
-            onPress={onBack}
-            style={styles.back}
-          >
-            <Ionicons name="chevron-back" size={24} color={DARK_GREEN_COLOR} />
-          </Pressable>
+    <AdvertisingProvider source={source}>
+      <View style={styles.root}>
+        {showControls && (
+          <View style={styles.tools}>
+            {onBack && (
+              <Pressable accessibilityRole="button" onPress={onBack}>
+                <Ionicons name="chevron-back" size={20} />
+              </Pressable>
+            )}
+            {(['map', 'list', 'detail'] as const).map((value) => (
+              <Pressable
+                key={value}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: screen === value }}
+                onPress={() => {
+                  setNotice(null);
+                  setScreen(value);
+                }}
+                style={[styles.tool, screen === value && styles.toolActive]}
+              >
+                <Text style={styles.toolText}>
+                  {value === 'map' ? '지도' : value === 'list' ? '목록' : '단지 상세'}
+                </Text>
+              </Pressable>
+            ))}
+            <Text style={styles.devLabel}>예시 데이터</Text>
+          </View>
         )}
-        <View style={styles.headerCopy}>
-          <Text style={styles.kicker}>싸방팔방</Text>
-          <Text style={styles.headerTitle}>광고 화면 미리보기</Text>
-        </View>
-        <View style={styles.previewBadge}>
-          <Text style={styles.previewBadgeText}>개발 전용</Text>
-        </View>
-      </View>
-      <View style={styles.tabs}>
-        {(
-          [
-            ['map', '지도'],
-            ['list', '아파트 목록'],
-            ['detail', '단지 상세'],
-            ['preferences', '광고 선택'],
-          ] as const
-        ).map(([value, label]) => (
-          <Pressable
-            key={value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === value }}
-            onPress={() => {
-              setTab(value);
-              setFeedback(null);
-            }}
-            style={[styles.tab, tab === value && styles.tabSelected]}
-          >
-            <Text style={[styles.tabText, tab === value && styles.tabTextSelected]}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 30 }]}>
-        <Text style={styles.previewNote}>
-          예시 업체·예시 내용이에요. 실제 광고나 신고를 전송하지 않아요.
-        </Text>
-        {tab === 'map' ? (
-          <>
-            <View style={styles.mapArea}>
-              <View style={styles.mapStreetOne} />
-              <View style={styles.mapStreetTwo} />
-              <Text style={styles.mapAreaName}>강남구</Text>
-              <View style={styles.ordinaryPin}>
-                <Text style={styles.ordinaryPinText}>24.8억</Text>
+        <View style={styles.scene}>
+          {screen === 'detail' ? (
+            <>
+              <ApartmentDetailScene
+                detail={{ ...DETAIL, favoritedByMe: favorite }}
+                favoritePending={false}
+                onBack={() => setScreen('map')}
+                onShare={() => setNotice('화면 배치 확인용 예시 단지예요.')}
+                onToggleFavorite={() => setFavorite((v) => !v)}
+                onOpenChatbot={() => setNotice('기존 챗봇 진입부를 유지해요.')}
+                onOpenStudies={() => setNotice('기존 스터디 진입부를 유지해요.')}
+                onOpenReports={() => setNotice('기존 리포트 진입부를 유지해요.')}
+                transactions={[]}
+              />
+            </>
+          ) : (
+            <>
+              <MapReviewBackground />
+              <View style={styles.search}>
+                <Ionicons name="search" size={18} color={MUTED_TEXT_COLOR} />
+                <TextInput
+                  accessibilityLabel="아파트 검색"
+                  editable={false}
+                  placeholder="아파트명, 동 이름으로 검색"
+                  style={styles.searchText}
+                />
+                <Ionicons name="options-outline" size={18} color={LABEL_COLOR} />
               </View>
-              {!empty && !snapshot.preferences.hiddenIds.includes(presale.id) && (
-                <View style={styles.adPin}>
+              <View style={styles.controls}>
+                <GlassIconButton
+                  accessibilityLabel="지도 2D 표시"
+                  onPress={() => setNotice('네이티브 지도 조작은 APK에서 확인할 수 있어요.')}
+                >
+                  <Text style={styles.dimension}>2D</Text>
+                </GlassIconButton>
+                <GlassIconButton
+                  accessibilityLabel="내 위치"
+                  onPress={() => setNotice('웹 검토에서는 위치를 수집하지 않아요.')}
+                >
+                  <Ionicons name="locate-outline" size={22} color={DARK_GREEN_COLOR} />
+                </GlassIconButton>
+                <GlassIconButton
+                  accessibilityLabel="지도 필터"
+                  onPress={() => setNotice('기존 지도 필터 위치를 유지해요.')}
+                >
+                  <Ionicons name="options-outline" size={22} color={DARK_GREEN_COLOR} />
+                </GlassIconButton>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="일반 아파트 마커, 상세 보기"
+                onPress={openApartment}
+                style={styles.normalMarker}
+              >
+                <Image source={PRICE_MARKER} style={styles.priceMarkerImage} />
+                <Text style={styles.priceMarkerText}>아파트</Text>
+              </Pressable>
+              {mapAd && (
+                <View style={styles.sponsorMarker}>
                   <SponsoredMarker
-                    ad={presale}
-                    selected
-                    onPress={() => setFeedback('아래 광고 카드에서 분양 정보를 확인해요.')}
+                    ad={mapAd}
+                    selected={selectedAd}
+                    onPress={() => {
+                      setSelectedAd(true);
+                      setScreen('map');
+                    }}
                   />
                 </View>
               )}
-              <Text style={styles.mapCaption}>지도 배경은 배치 확인용이에요</Text>
-            </View>
-            {card(presale, true)}
-          </>
-        ) : tab === 'list' ? (
-          <>
-            <View style={styles.sectionHeading}>
-              <View>
-                <Text style={styles.sectionTitle}>관심 지역의 아파트</Text>
-                <Text style={styles.sectionSubtitle}>서울 강남구 · 일반 단지 정보</Text>
+              <View
+                style={[styles.mapSheet, screen === 'list' ? styles.expanded : styles.collapsed]}
+              >
+                <GlassTabBarBackground radius={28} />
+                <View style={styles.grip} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={screen === 'list' ? '아파트 목록 접기' : '아파트 목록 펼치기'}
+                  onPress={() => {
+                    setSelectedAd(false);
+                    setScreen(screen === 'list' ? 'map' : 'list');
+                  }}
+                  style={styles.sheetHeader}
+                >
+                  <SheetHandleIconBadge iconName="business" />
+                  <View style={styles.headingCopy}>
+                    <Text style={styles.sheetTitle}>내 주변 아파트</Text>
+                    <Text style={styles.sheetSubtitle}>현재 지도 영역 · 예시 단지 3개</Text>
+                  </View>
+                  <Ionicons
+                    name={screen === 'list' ? 'chevron-down' : 'chevron-up'}
+                    size={18}
+                    color={MUTED_TEXT_COLOR}
+                  />
+                </Pressable>
+                <ScrollView contentContainerStyle={styles.list}>
+                  {screen === 'map' && selectedAd && mapAd ? (
+                    <SponsoredCard
+                      ad={mapAd}
+                      compact
+                      onOpen={() => source.open(mapAd)}
+                      onHide={() => source.hide(mapAd.id)}
+                      onReport={source.report}
+                    />
+                  ) : (
+                    list.map((item) =>
+                      'advertiserName' in item ? (
+                        <SponsoredCard
+                          key={item.id}
+                          ad={item}
+                          compact
+                          onOpen={() => source.open(item)}
+                          onHide={() => source.hide(item.id)}
+                          onReport={source.report}
+                        />
+                      ) : (
+                        <ApartmentListCard key={item.id} apartment={item} onPress={openApartment} />
+                      ),
+                    )
+                  )}
+                </ScrollView>
               </View>
-              <Ionicons name="options-outline" size={20} color={LABEL_COLOR} />
-            </View>
-            <OrganicRow
-              name="도곡렉슬"
-              description="도곡동 · 3,002세대"
-              price="최근 실거래 24억 8,000만 원"
-            />
-            <OrganicRow
-              name="래미안 대치팰리스"
-              description="대치동 · 1,608세대"
-              price="최근 실거래 정보 보기"
-            />
-            {card(presale, true)}
-            <OrganicRow
-              name="대치 아이파크"
-              description="대치동 · 768세대"
-              price="최근 실거래 정보 보기"
-            />
-          </>
-        ) : tab === 'detail' ? (
-          <>
-            <View style={styles.detailIntro}>
-              <Text style={styles.kicker}>서울 강남구 도곡동</Text>
-              <Text style={styles.detailTitle}>도곡렉슬</Text>
-              <Text style={styles.sectionSubtitle}>단지 정보와 광고를 구분해서 보여드려요.</Text>
-            </View>
-            <Text style={styles.sectionTitle}>이 단지의 매물</Text>
-            {card(EXAMPLES[2]!, true)}
-            <Text style={styles.sectionTitle}>이사를 준비하고 있다면</Text>
-            {card(EXAMPLES[1]!)}
-          </>
-        ) : (
-          <AdPreferencesPanel
-            preferences={snapshot.preferences}
-            ready={snapshot.ready}
-            saving={saving}
-            error={snapshot.error}
-            regions={REGIONS}
-            onRetry={() => {
-              void session.load();
-            }}
-            onChange={async (change) => {
-              setSaving(true);
-              try {
-                if (simulateFailure) throw new Error('preview failure');
-                await session.update((p) => ({ ...p, ...change }));
-              } finally {
-                setSaving(false);
-              }
-            }}
-          />
-        )}
-        {feedback && (
-          <Text accessibilityLiveRegion="polite" style={styles.feedback}>
-            {feedback}
-          </Text>
-        )}
-        <View style={styles.tools}>
-          <Text style={styles.toolsTitle}>상태 확인</Text>
-          <View style={styles.toolButtons}>
+              <Text style={styles.mapNotice}>지도 배경은 웹 배치 검토용</Text>
+            </>
+          )}
+          <FloatingTabBar activeTab="map" />
+          {notice && (
             <Pressable
               accessibilityRole="button"
-              onPress={() => setSimulateFailure((value) => !value)}
-              style={styles.toolButton}
+              accessibilityLabel="안내 닫기"
+              onPress={() => setNotice(null)}
+              style={styles.toast}
             >
-              <Text style={styles.toolText}>
-                {simulateFailure ? '오류 모드 끄기' : '저장·신고 오류 모드'}
-              </Text>
+              <Text style={styles.toastText}>{notice}</Text>
+              <Ionicons name="close" color={SURFACE_COLOR} size={16} />
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setEmpty((value) => !value)}
-              style={styles.toolButton}
-            >
-              <Text style={styles.toolText}>{empty ? '광고 다시 표시' : '광고 없는 상태'}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void session.update((p) => ({ ...p, hiddenIds: [] }))}
-              style={styles.toolButton}
-            >
-              <Text style={styles.toolText}>숨김 초기화</Text>
-            </Pressable>
-          </View>
-          <Text style={styles.toolCaption}>
-            목록 간격과 노출 개수는 예시이며, 운영값은 팀 합의 필요.
-          </Text>
+          )}
         </View>
-      </ScrollView>
-    </View>
+      </View>
+    </AdvertisingProvider>
   );
 }
-
-function OrganicRow({
-  name,
-  description,
-  price,
-}: {
-  name: string;
-  description: string;
-  price: string;
-}) {
+function MapReviewBackground() {
   return (
-    <View style={styles.organicRow}>
-      <View style={styles.organicIcon}>
-        <Ionicons name="business-outline" size={26} color={PRIMARY_COLOR} />
-      </View>
-      <View style={styles.headerCopy}>
-        <Text style={styles.organicTitle}>{name}</Text>
-        <Text style={styles.organicDescription}>{description}</Text>
-        <Text style={styles.organicPrice}>{price}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={17} color={LABEL_COLOR} />
+    <View pointerEvents="none" style={styles.mapBackground}>
+      <View style={styles.park} />
+      <View style={styles.river} />
+      <View style={[styles.road, { top: '32%', transform: [{ rotate: '-32deg' }] }]} />
+      <View style={[styles.road, { top: '59%', transform: [{ rotate: '18deg' }] }]} />
+      <View
+        style={[
+          styles.road,
+          { left: '14%', width: '140%', top: '48%', transform: [{ rotate: '83deg' }] },
+        ]}
+      />
+      <Text style={[styles.place, { top: '23%', left: '13%' }]}>금호동</Text>
+      <Text style={[styles.place, { top: '39%', left: '45%' }]}>옥수동</Text>
+      <Text style={[styles.place, { top: '57%', left: '12%' }]}>한강</Text>
     </View>
   );
 }
-
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: SCREEN_BACKGROUND_COLOR },
-  header: {
+  root: { flex: 1, backgroundColor: SURFACE_COLOR },
+  scene: { flex: 1, overflow: 'hidden' },
+  tools: {
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderColor: BORDER_COLOR,
+  },
+  tool: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12 },
+  toolActive: { backgroundColor: '#EDF7F0' },
+  toolText: { color: DARK_GREEN_COLOR, fontSize: 12 },
+  devLabel: { marginLeft: 'auto', fontSize: 10, color: MUTED_TEXT_COLOR },
+  mapBackground: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    right: 0,
+    backgroundColor: '#ECEEE8',
+    overflow: 'hidden',
+  },
+  park: {
+    position: 'absolute',
+    width: 190,
+    height: 190,
+    borderRadius: 80,
+    backgroundColor: '#D9E6D3',
+    left: -40,
+    top: '12%',
+    transform: [{ rotate: '25deg' }],
+  },
+  river: {
+    position: 'absolute',
+    backgroundColor: '#C8E0E8',
+    width: '180%',
+    height: 100,
+    top: '60%',
+    left: -70,
+    transform: [{ rotate: '-22deg' }],
+  },
+  road: {
+    position: 'absolute',
+    left: '-20%',
+    width: '150%',
+    height: 14,
+    borderWidth: 2,
+    borderColor: '#E2E3DA',
+    backgroundColor: '#FEFEF9',
+  },
+  place: { position: 'absolute', color: '#829080', fontSize: 12, fontWeight: '600' },
+  search: {
+    position: 'absolute',
+    top: 14,
+    left: 16,
+    right: 16,
+    minHeight: 46,
+    borderRadius: 25,
+    backgroundColor: SURFACE_COLOR,
+    flexDirection: 'row',
     gap: 8,
-    paddingHorizontal: 20,
-    paddingBottom: 18,
-  },
-  back: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerCopy: { flex: 1 },
-  kicker: { color: PRIMARY_COLOR, fontSize: 12, fontWeight: '700', marginBottom: 5 },
-  headerTitle: { color: DARK_GREEN_COLOR, fontSize: 23, fontWeight: '800', letterSpacing: -0.8 },
-  previewBadge: { backgroundColor: SOFT_GREEN_COLOR, borderRadius: 10, padding: 8 },
-  previewBadgeText: { color: DARK_GREEN_COLOR, fontSize: 11, fontWeight: '700' },
-  tabs: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    gap: 4,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderColor: BORDER_COLOR,
-  },
-  tab: { flex: 1, paddingVertical: 11, borderRadius: 14, alignItems: 'center' },
-  tabSelected: { backgroundColor: DARK_GREEN_COLOR },
-  tabText: { color: LABEL_COLOR, fontSize: 12, fontWeight: '600' },
-  tabTextSelected: { color: SURFACE_COLOR },
-  content: { padding: 20, gap: 14 },
-  previewNote: { fontSize: 11, color: LABEL_COLOR, lineHeight: 18 },
-  sectionHeading: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 5,
+    paddingHorizontal: 14,
+    boxShadow: '0 3px 12px rgba(16,39,30,0.10)',
   },
-  sectionTitle: { color: DARK_GREEN_COLOR, fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
-  sectionSubtitle: { color: LABEL_COLOR, fontSize: 12, marginTop: 7, lineHeight: 19 },
-  organicRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderColor: BORDER_COLOR,
-  },
-  organicIcon: {
-    width: 60,
-    height: 66,
-    borderRadius: 15,
-    backgroundColor: SOFT_GREEN_COLOR,
+  searchText: { flex: 1, fontSize: 14, color: DARK_GREEN_COLOR },
+  controls: { position: 'absolute', top: 76, right: 16, gap: 10 },
+  dimension: { fontSize: 13, fontWeight: '800', color: DARK_GREEN_COLOR },
+  normalMarker: {
+    position: 'absolute',
+    top: '24%',
+    left: '22%',
+    width: 58,
+    height: 58,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  organicTitle: { color: TEXT_COLOR, fontSize: 16, fontWeight: '700', letterSpacing: -0.4 },
-  organicDescription: { color: LABEL_COLOR, fontSize: 12, marginTop: 5 },
-  organicPrice: { color: DARK_GREEN_COLOR, fontSize: 12, fontWeight: '700', marginTop: 8 },
-  detailIntro: {
-    backgroundColor: SOFT_GREEN_COLOR,
-    borderRadius: 24,
-    padding: 22,
-    marginBottom: 12,
+  priceMarkerImage: { width: 58, height: 58 },
+  priceMarkerText: {
+    position: 'absolute',
+    top: 14,
+    fontSize: 10,
+    fontWeight: '800',
+    color: SURFACE_COLOR,
   },
-  detailTitle: { color: DARK_GREEN_COLOR, fontSize: 31, fontWeight: '800', letterSpacing: -1 },
-  feedback: { color: PRIMARY_COLOR, fontSize: 13, lineHeight: 21 },
-  tools: { borderTopWidth: 1, borderColor: BORDER_COLOR, marginTop: 12, paddingTop: 18 },
-  toolsTitle: { color: LABEL_COLOR, fontSize: 12, fontWeight: '700' },
-  toolButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 9 },
-  toolButton: {
-    paddingHorizontal: 11,
-    paddingVertical: 10,
-    backgroundColor: SURFACE_COLOR,
-    borderColor: BORDER_COLOR,
+  sponsorMarker: { position: 'absolute', top: '36%', left: '34%' },
+  mapSheet: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 96,
+    borderRadius: 28,
+    overflow: 'hidden',
     borderWidth: 1,
-    borderRadius: 11,
+    borderColor: 'rgba(255,255,255,0.9)',
+    boxShadow: '0 6px 24px rgba(16,39,30,0.10)',
   },
-  toolText: { color: LABEL_COLOR, fontSize: 11 },
-  toolCaption: { color: LABEL_COLOR, fontSize: 11, lineHeight: 18, marginTop: 10 },
-  mapArea: { backgroundColor: SOFT_GREEN_COLOR, height: 245, borderRadius: 24, overflow: 'hidden' },
-  mapStreetOne: {
-    position: 'absolute',
-    backgroundColor: SURFACE_COLOR,
-    top: 55,
-    left: -30,
-    width: 420,
-    height: 22,
-    transform: [{ rotate: '-24deg' }],
+  expanded: { top: 86 },
+  collapsed: { height: 268 },
+  grip: {
+    width: 48,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: BORDER_COLOR,
+    alignSelf: 'center',
+    marginTop: 12,
   },
-  mapStreetTwo: {
-    position: 'absolute',
-    backgroundColor: SURFACE_COLOR,
-    top: 10,
-    left: 145,
-    width: 22,
-    height: 330,
-    transform: [{ rotate: '-12deg' }],
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 16,
+    paddingTop: 12,
+    borderBottomWidth: 1,
+    borderColor: BORDER_COLOR,
   },
-  mapAreaName: {
+  headingCopy: { flex: 1, gap: 2 },
+  sheetTitle: { fontSize: 17, color: '#5F6E66', fontFamily: TAB_LABEL_FONT_BOLD },
+  sheetSubtitle: { fontSize: 11, color: MUTED_TEXT_COLOR },
+  list: { padding: 12, gap: 8, paddingBottom: 20 },
+  mapNotice: { position: 'absolute', top: 65, left: 20, fontSize: 9, color: '#66756A' },
+  toast: {
     position: 'absolute',
-    top: 25,
+    bottom: 230,
     left: 24,
-    color: LABEL_COLOR,
-    fontSize: 14,
-    fontWeight: '600',
+    right: 24,
+    borderRadius: 16,
+    backgroundColor: DARK_GREEN_COLOR,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    zIndex: 50,
   },
-  ordinaryPin: {
-    position: 'absolute',
-    top: 80,
-    right: 30,
-    backgroundColor: SURFACE_COLOR,
-    padding: 12,
-    borderRadius: 14,
-  },
-  ordinaryPinText: { color: DARK_GREEN_COLOR, fontWeight: '800', fontSize: 14 },
-  adPin: { position: 'absolute', top: 140, left: 25 },
-  mapCaption: { position: 'absolute', bottom: 15, left: 20, color: LABEL_COLOR, fontSize: 10 },
+  toastText: { flex: 1, color: SURFACE_COLOR, fontSize: 12, lineHeight: 19 },
 });

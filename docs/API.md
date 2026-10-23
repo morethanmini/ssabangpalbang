@@ -9,7 +9,7 @@
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
-광고 카드·마커·숨김/신고·기기 내 개인화 선택의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 광고성 알림 수신 동의와 광고 개인화 선택은 별개다. 광고 조회·신고 접수·계정 전체 동의 동기화 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 광고 조회·신고 접수 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
 
 ## 공통 계약
 

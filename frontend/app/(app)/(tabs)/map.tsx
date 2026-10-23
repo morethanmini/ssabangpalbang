@@ -3,11 +3,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Image,
   Keyboard,
   Linking,
   type ListRenderItem,
@@ -41,20 +40,16 @@ import {
   DARK_GREEN_COLOR,
   MUTED_TEXT_COLOR,
   PRIMARY_COLOR,
-  SOFT_GREEN_COLOR,
-  SURFACE_COLOR,
 } from '@/constants/colors';
 import {
   searchApartments,
   type ApartmentSearchItem,
 } from '@/features/apartment/api/searchApartments';
-import { apartmentImageSource } from '@/features/apartment/apartmentImage';
 import {
   formatAreaLabel,
   formatDistance,
   formatPriceDetail,
   formatPriceLabel,
-  formatShortAddress,
 } from '@/features/apartment/format';
 import {
   getApartmentsInBounds,
@@ -70,6 +65,10 @@ import {
 import { DistrictCountCard } from '@/features/map/DistrictCountCard';
 import { POI_LABEL_STYLE_OVERRIDE, useFacilityFilters } from '@/features/map/facilityFilters';
 import { isMapSheetExpanded } from '@/features/map/mapSheetControls';
+import { ApartmentListCard as ApartmentRowItem } from '@/features/map/ApartmentListCard';
+import { useSponsoredAds } from '@/features/advertising/AdPlacements';
+import { createAdViewportScheduler, insertSponsoredRows, type AdBounds, type SponsoredContent } from '@/features/advertising/adModel';
+import { SponsoredCard, SponsoredMarker } from '@/features/advertising/SponsoredCard';
 import {
   DISTRICT_MODE_MAX_ZOOM,
   MAP_TAB_CAMERA_BOUNDS,
@@ -431,58 +430,20 @@ function toApartmentFeatureCollection(
 /** 빈 배열도 매 렌더 같은 참조를 유지해 FlatList 가 불필요하게 다시 그리지 않도록 합니다. */
 const EMPTY_LIST_ROWS: ApartmentListRow[] = [];
 
-function apartmentRowKeyExtractor(item: ApartmentListRow): string {
-  return String(item.id);
+function apartmentRowKeyExtractor(item: ApartmentListRow | SponsoredContent): string {
+  return `${typeof item.id === 'string' ? 'ad' : 'apartment'}-${item.id}`;
 }
-
-interface ApartmentRowItemProps {
-  apartment: ApartmentListRow;
-  isSelected: boolean;
-  onPress: (apartmentId: number) => void;
-}
-
-/**
- * 뷰포트 조회는 최대 500건까지 옵니다(실제로 강남 근처는 401건). BottomSheetScrollView
- * 안에서 .map() 으로 한 번에 마운트하면 화면에 6행 정도만 보여도 401개 Pressable/Image가
- * 전부 인스턴스화됐습니다. BottomSheetFlatList(가상화) + memo 로 실제로 보이는 행만
- * 마운트되게 합니다.
- */
-const ApartmentRowItem = memo(function ApartmentRowItem({
-  apartment,
-  isSelected,
-  onPress,
-}: ApartmentRowItemProps) {
-  return (
-    <Pressable
-      accessibilityLabel={`${apartment.name} 상세 보기`}
-      accessibilityRole="button"
-      onPress={() => onPress(apartment.id)}
-      style={({ pressed }) => [
-        styles.apartmentRow,
-        isSelected && styles.apartmentRowSelected,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Image source={apartmentImageSource(apartment.id)} style={styles.apartmentThumb} />
-      <View style={styles.apartmentRowMain}>
-        <Text numberOfLines={1} style={styles.apartmentName}>
-          {apartment.name}
-        </Text>
-        <Text numberOfLines={1} style={styles.apartmentDescription}>
-          {[apartment.distanceLabel, apartment.dongName, formatShortAddress(apartment.address)]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        <Text style={styles.apartmentPrice}>{apartment.priceDetailLabel}</Text>
-      </View>
-      <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={20} />
-    </Pressable>
-  );
-});
 
 export default function MapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [adViewport, setAdViewport] = useState<AdBounds | null>(null);
+  const [selectedAdId, setSelectedAdId] = useState<string | null>(null);
+  const { ads: mapAds, source: advertisingSource } = useSponsoredAds({ placement: 'map', bounds: adViewport });
+  const { ads: listAds } = useSponsoredAds({ placement: 'list', bounds: adViewport });
+  const selectedAd = mapAds.find((ad) => ad.id === selectedAdId);
+  const advertisingReady = advertisingSource?.ready === true;
+  const adViewportScheduler = useMemo(() => createAdViewportScheduler(setAdViewport, VIEWPORT_DEBOUNCE_MS), []);
   const districtSummaryQuery = useDistrictSummary();
   const sheetRef = useRef<BottomSheet>(null);
   const cameraRef = useRef<Mapbox.Camera>(null);
@@ -505,6 +466,11 @@ export default function MapScreen() {
   const viewportAbortControllerRef = useRef<AbortController | null>(null);
   const viewportRequestIdRef = useRef(0);
   const latestViewportBoundsRef = useRef<ViewportBounds | null>(null);
+  useEffect(() => {
+    const bounds = latestViewportBoundsRef.current;
+    if (bounds) adViewportScheduler.update(bounds, advertisingReady);
+    return () => adViewportScheduler.cancel();
+  }, [adViewportScheduler, advertisingReady]);
   const latestMapZoomRef = useRef(SEOUL_CENTER_ZOOM_LEVEL);
   /** 마지막으로 조회를 건 경계. 같은 경계로 들어온 onMapIdle 반복을 걸러냅니다. */
   const lastBoundsSignatureRef = useRef<string | null>(null);
@@ -1190,6 +1156,7 @@ export default function MapScreen() {
         sw: [...bounds.sw],
       };
       latestViewportBoundsRef.current = latestBounds;
+      adViewportScheduler.update(latestBounds, advertisingReady);
 
       const nextZoomMode: MapMode =
         zoom < DISTRICT_MODE_MAX_ZOOM ? 'district' : 'apartment';
@@ -1212,6 +1179,8 @@ export default function MapScreen() {
       }
     },
     [
+      adViewportScheduler,
+      advertisingReady,
       cancelViewportQuery,
       districtSummaryQuery.isError,
       isRemoteList,
@@ -1352,15 +1321,19 @@ export default function MapScreen() {
   );
 
   const selectedApartmentId = selectedApartment?.id;
-  const renderApartmentRow = useCallback<ListRenderItem<ApartmentListRow>>(
-    ({ item }: { item: ApartmentListRow }) => (
+  const renderApartmentRow = useCallback<ListRenderItem<ApartmentListRow | SponsoredContent>>(
+    ({ item }) => 'advertiserName' in item ? (
+      advertisingSource ? <SponsoredCard key={item.id} ad={item} compact
+        onOpen={() => advertisingSource.open(item)}
+        onHide={() => advertisingSource.hide(item.id)} onReport={advertisingSource.report} /> : null
+    ) : (
       <ApartmentRowItem
         apartment={item}
         isSelected={selectedApartmentId === item.id}
         onPress={handleRowPress}
       />
     ),
-    [handleRowPress, selectedApartmentId],
+    [handleRowPress, selectedApartmentId, advertisingSource],
   );
 
   // 로딩·에러·빈 상태 문구. 세 상태 중 하나면 목록 대신 이 문구를 보여 줍니다
@@ -1410,7 +1383,9 @@ export default function MapScreen() {
     searchKeyword,
   ]);
 
-  const listData = isDistrictMode || listPlaceholder ? EMPTY_LIST_ROWS : listRows;
+  const organicListData = isDistrictMode || listPlaceholder ? EMPTY_LIST_ROWS : listRows;
+  const listData = insertSponsoredRows(organicListData, listAds, isRemoteList ? null : advertisingSource?.listGap ?? null,
+    { headerId: selectedAd?.id, maxCount: advertisingSource?.policy?.maxCount ?? null });
 
   const sheetSubtitle = isDistrictZoom
     ? districtSummaryQuery.isLoading
@@ -1524,6 +1499,14 @@ export default function MapScreen() {
           style={{ visibility: layerVisibility }}
         />
 
+        {!isDistrictMode && mapAds.map((ad) => ad.location ? (
+          <Mapbox.MarkerView key={`ad-${ad.id}`} coordinate={[ad.location.longitude, ad.location.latitude]}>
+            <SponsoredMarker ad={ad} selected={ad.id === selectedAdId} onPress={() => {
+              setSelectedAdId(ad.id);
+              sheetRef.current?.snapToIndex(1);
+            }} />
+          </Mapbox.MarkerView>
+        ) : null)}
         <Mapbox.Images
           images={{
             'apartment-price-marker': {
@@ -1896,6 +1879,11 @@ export default function MapScreen() {
             keyExtractor={apartmentRowKeyExtractor}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={listPlaceholder}
+            ListHeaderComponent={selectedAd && advertisingSource ? (
+              <SponsoredCard key={selectedAd.id} ad={selectedAd} compact
+                onOpen={() => advertisingSource.open(selectedAd)}
+                onHide={() => advertisingSource.hide(selectedAd.id)} onReport={advertisingSource.report} />
+            ) : null}
             maxToRenderPerBatch={12}
             renderItem={renderApartmentRow}
             windowSize={7}
@@ -2038,16 +2026,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  apartmentName: {
-    color: '#011D4E',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  apartmentDescription: {
-    marginTop: 4,
-    color: '#5E6A72',
-    fontSize: 12,
-  },
   // 뷰포트 아파트 목록 시트(FE-007). @gorhom/bottom-sheet 의존성을 새로 넣지 않고
   // 하단 고정 패널 + 접기/펼치기로 처리합니다.
   // 지도 컨트롤 세로 묶음. top 은 검색바 높이에 맞춰 인라인으로 줍니다.
@@ -2129,33 +2107,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
     color: MUTED_TEXT_COLOR,
-  },
-  apartmentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: BORDER_COLOR,
-    backgroundColor: SURFACE_COLOR,
-  },
-  apartmentRowSelected: {
-    borderColor: PRIMARY_COLOR,
-    backgroundColor: SOFT_GREEN_COLOR,
-  },
-  apartmentRowMain: { flex: 1, gap: 2 },
-  apartmentThumb: {
-    width: 56,
-    height: 56,
-    borderRadius: 12,
-    resizeMode: 'cover',
-  },
-  apartmentPrice: {
-    marginTop: 2,
-    fontSize: 15,
-    fontWeight: '700',
-    color: DARK_GREEN_COLOR,
   },
   pressed: { opacity: 0.6 },
 });

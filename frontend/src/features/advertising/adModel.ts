@@ -1,8 +1,13 @@
 export type AdPlacement = 'map' | 'list' | 'detail';
 export type AdCategory = 'PRESALE' | 'SERVICE' | 'LISTING';
-export type AdRegion = { code: string; name: string };
 export type AdReportReason = 'MISLEADING' | 'INAPPROPRIATE' | 'WRONG_REGION' | 'OTHER';
-
+export type AdBounds = { ne: readonly number[]; sw: readonly number[] };
+export type AdScreenContext = {
+  placement: AdPlacement;
+  bounds?: AdBounds | null;
+  apartmentId?: number;
+  districtCode?: string | null;
+};
 export interface SponsoredContent {
   id: string;
   advertiserName: string;
@@ -11,91 +16,88 @@ export interface SponsoredContent {
   description: string;
   actionLabel: string;
   imageUri?: string;
-  /** 서버가 검수·사업자·기간 자격을 검사한 결과. 프론트 검사는 추가 방어다. */
+  /** 확인된 광고 소재만. 없으면 실제 사진인 것처럼 장식 이미지를 생성하지 않는다. */
+  imageSource?: import('react-native').ImageSourcePropType;
   status: 'APPROVED' | 'DRAFT' | 'PAUSED' | 'EXPIRED';
   businessActive: boolean;
   startsAt: string;
   endsAt: string;
   placements: AdPlacement[];
+  /** 서울 전체는 11, 특정 구는 11XXX. 사용자 지역 설정이 아닌 캠페인 자격이다. */
   regionCodes: string[];
+  apartmentIds?: number[];
+  location?: { longitude: number; latitude: number };
 }
-
-export interface AdPreferences {
-  personalization: boolean;
-  region: AdRegion | null;
-  hiddenIds: string[];
-  personalizationUpdatedAt: string | null;
-}
-
 export interface AdExposurePolicy {
   maxCount: number | null;
   minRepeatMs: number | null;
 }
-
-/** 운영값 합의 전에는 슬롯을 활성화하지 않는다. 미리보기 값과 운영값을 혼용하지 않는다. */
 export const UNRESOLVED_AD_POLICY: AdExposurePolicy = { maxCount: null, minRepeatMs: null };
 export const UNRESOLVED_LIST_GAP: number | null = null;
 
-export function defaultAdPreferences(): AdPreferences {
-  return { personalization: false, region: null, hiddenIds: [], personalizationUpdatedAt: null };
-}
-
-export function parseAdPreferences(raw: string | null): AdPreferences {
-  try {
-    const parsed = JSON.parse(raw ?? 'null') as Partial<AdPreferences> | null;
-    if (!parsed || typeof parsed !== 'object') return defaultAdPreferences();
-    const region = parsed.region;
+/** 화면의 문맥만 사용한다. 찜 이력, 기기 GPS, 개인화 동의·지역 선택은 받지 않는다. */
+export function buildAdContext(input: AdScreenContext): AdScreenContext | null {
+  if (input.placement === 'detail') {
+    if (
+      !Number.isSafeInteger(input.apartmentId) ||
+      (input.apartmentId ?? 0) < 1 ||
+      !/^11\d{3}$/.test(input.districtCode ?? '')
+    )
+      return null;
     return {
-      personalization: parsed.personalization === true,
-      region:
-        region &&
-        typeof region.code === 'string' &&
-        /^11\d{3}$/.test(region.code) &&
-        typeof region.name === 'string'
-          ? { code: region.code, name: region.name }
-          : null,
-      hiddenIds: Array.isArray(parsed.hiddenIds)
-        ? [
-            ...new Set(
-              parsed.hiddenIds.filter(
-                (id): id is string => typeof id === 'string' && id.length > 0,
-              ),
-            ),
-          ]
-        : [],
-      personalizationUpdatedAt:
-        typeof parsed.personalizationUpdatedAt === 'string' &&
-        Number.isFinite(Date.parse(parsed.personalizationUpdatedAt))
-          ? parsed.personalizationUpdatedAt
-          : null,
+      placement: 'detail',
+      apartmentId: input.apartmentId,
+      districtCode: input.districtCode,
     };
-  } catch {
-    return defaultAdPreferences();
   }
+  if (input.placement !== 'map' && input.placement !== 'list') return null;
+  const b = input.bounds;
+  const [east, north] = b?.ne ?? [];
+  const [west, south] = b?.sw ?? [];
+  if (
+    !b ||
+    b.ne.length !== 2 ||
+    b.sw.length !== 2 ||
+    east === undefined ||
+    north === undefined ||
+    west === undefined ||
+    south === undefined ||
+    ![...b.ne, ...b.sw].every(Number.isFinite) ||
+    east <= west ||
+    north <= south ||
+    west < -180 ||
+    east > 180 ||
+    south < -90 ||
+    north > 90
+  )
+    return null;
+  return { placement: input.placement, bounds: { ne: [...b.ne], sw: [...b.sw] } };
 }
-
-/** 좌표·금융조건·비공개 임장 기록을 받을 수 없는 요청 계약. 관심 단지는 명시적 동의 때만. */
-export function buildAdTargeting(
-  preferences: Pick<AdPreferences, 'personalization' | 'region'>,
-  favoriteApartmentIds: number[] = [],
-): { regionCode?: string; favoriteApartmentIds?: number[] } {
-  return {
-    ...(preferences.region ? { regionCode: preferences.region.code } : {}),
-    ...(preferences.personalization
-      ? {
-          favoriteApartmentIds: [
-            ...new Set(favoriteApartmentIds.filter((id) => Number.isSafeInteger(id) && id > 0)),
-          ],
-        }
-      : {}),
-  };
+function matchesScreen(ad: SponsoredContent, context: AdScreenContext): boolean {
+  const regions = ad.regionCodes.filter((code) => /^11(?:\d{3})?$/.test(code));
+  if (regions.length === 0) return false;
+  if (context.placement === 'detail') {
+    if (!regions.some((code) => context.districtCode?.startsWith(code))) return false;
+    if (ad.category === 'LISTING' && !ad.apartmentIds?.includes(context.apartmentId ?? 0))
+      return false;
+    return !ad.apartmentIds?.length || ad.apartmentIds.includes(context.apartmentId ?? 0);
+  }
+  const { bounds: b } = context;
+  const point = ad.location;
+  return (
+    !!b &&
+    !!point &&
+    Number.isFinite(point.longitude) &&
+    Number.isFinite(point.latitude) &&
+    point.longitude >= (b.sw[0] ?? Infinity) &&
+    point.longitude <= (b.ne[0] ?? -Infinity) &&
+    point.latitude >= (b.sw[1] ?? Infinity) &&
+    point.latitude <= (b.ne[1] ?? -Infinity)
+  );
 }
-
 export function selectSponsoredContent(
-  candidates: SponsoredContent[],
-  context: {
-    placement: AdPlacement;
-    regionCode?: string;
+  candidates: readonly SponsoredContent[],
+  context: AdScreenContext & {
     hiddenIds: readonly string[];
     shownAt: Readonly<Record<string, number>>;
     now: number;
@@ -103,7 +105,9 @@ export function selectSponsoredContent(
   },
 ): SponsoredContent[] {
   const { policy, now } = context;
+  const screen = buildAdContext(context);
   if (
+    !screen ||
     !policy ||
     !Number.isSafeInteger(policy.maxCount) ||
     (policy.maxCount ?? 0) <= 0 ||
@@ -124,9 +128,9 @@ export function selectSponsoredContent(
       !ad.businessActive ||
       !ad.id.trim() ||
       !ad.advertiserName.trim() ||
-      !ad.placements.includes(context.placement) ||
+      !ad.placements.includes(screen.placement) ||
       !(Date.parse(ad.startsAt) <= now && now < Date.parse(ad.endsAt)) ||
-      (ad.regionCodes.length > 0 && !ad.regionCodes.includes(context.regionCode ?? '')) ||
+      !matchesScreen(ad, screen) ||
       (lastShown !== undefined && now - lastShown < policy.minRepeatMs)
     )
       continue;
@@ -136,17 +140,25 @@ export function selectSponsoredContent(
   }
   return result;
 }
-
-/** 일반 목록은 재정렬하지 않으며 합의된 간격이 있을 때만 사이에 광고를 추가한다. */
+/** 일반 목록 순서를 보존한다. 미합의 간격이면 광고를 추가하지 않는다. */
 export function insertSponsoredRows<T>(
   items: T[],
   ads: SponsoredContent[],
   gap: number | null,
+  options?: { headerId?: string; maxCount?: number | null },
 ): (T | SponsoredContent)[] {
   if (gap === null || !Number.isSafeInteger(gap) || gap < 1 || ads.length === 0) return items;
   let adIndex = 0;
+  const max = options?.maxCount;
+  const budget =
+    max === undefined
+      ? ads.length
+      : max === null || !Number.isSafeInteger(max)
+        ? 0
+        : Math.max(0, max - (options?.headerId ? 1 : 0));
+  const available = ads.filter((ad) => ad.id !== options?.headerId).slice(0, budget);
   return items.flatMap((item, index) => {
-    const ad = ads[adIndex];
+    const ad = available[adIndex];
     if ((index + 1) % gap === 0 && ad) {
       adIndex += 1;
       return [item, ad] as (T | SponsoredContent)[];
@@ -154,18 +166,54 @@ export function insertSponsoredRows<T>(
     return [item];
   });
 }
-
-export interface AdPreferenceStorage {
+/** 지도 카메라 프레임마다 React 상태를 갱신하지 않는다. 미연결 소스는 완전히 비활성. */
+export function createAdViewportScheduler(commit: (bounds: AdBounds) => void, delayMs = 400) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    cancel,
+    update: (bounds: AdBounds, enabled: boolean) => {
+      cancel();
+      if (!enabled) return;
+      const next = { ne: [...bounds.ne], sw: [...bounds.sw] };
+      timer = setTimeout(() => {
+        timer = null;
+        commit(next);
+      }, delayMs);
+    },
+  };
+}
+export function parseAdVisibility(raw: string | null): { hiddenIds: string[] } {
+  try {
+    const parsed = JSON.parse(raw ?? 'null');
+    return {
+      hiddenIds: Array.isArray(parsed?.hiddenIds)
+        ? ([
+            ...new Set(
+              parsed.hiddenIds.filter(
+                (id: unknown): id is string => typeof id === 'string' && id.trim().length > 0,
+              ),
+            ),
+          ] as string[])
+        : [],
+    };
+  } catch {
+    return { hiddenIds: [] };
+  }
+}
+interface AdVisibilityStorage {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, value: string) => Promise<void>;
 }
-
-/** 계정별 인스턴스. 저장 성공 뒤에만 화면 상태를 바꾸고 연속 변경은 순서대로 처리한다. */
-export function createAdPreferencesSession(storage: AdPreferenceStorage, key: string) {
+/** 숨김만 저장한다. 저장 성공 전에는 화면에서 제거하지 않으며 계정별 키는 호출부가 정한다. */
+export function createAdVisibilitySession(storage: AdVisibilityStorage, key: string) {
   let snapshot = {
     ready: false,
     saving: false,
-    preferences: defaultAdPreferences(),
+    hiddenIds: [] as string[],
     error: null as string | null,
   };
   let pending = 0;
@@ -173,7 +221,7 @@ export function createAdPreferencesSession(storage: AdPreferenceStorage, key: st
   let queue: Promise<unknown> = Promise.resolve();
   const publish = (next: typeof snapshot) => {
     snapshot = next;
-    listeners.forEach((listener) => listener());
+    listeners.forEach((l) => l());
   };
   const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
     const next = queue.then(run, run);
@@ -192,26 +240,20 @@ export function createAdPreferencesSession(storage: AdPreferenceStorage, key: st
       enqueue(async () => {
         if (snapshot.ready) return;
         try {
-          const preferences = parseAdPreferences(await storage.getItem(key));
-          publish({ ...snapshot, ready: true, preferences, error: null });
+          const value = parseAdVisibility(await storage.getItem(key));
+          publish({ ...snapshot, ready: true, hiddenIds: value.hiddenIds, error: null });
         } catch {
-          publish({
-            ...snapshot,
-            ready: false,
-            preferences: defaultAdPreferences(),
-            error: '광고 설정을 불러오지 못했어요.',
-          });
+          publish({ ...snapshot, ready: false, error: '숨김 정보를 불러오지 못했어요.' });
         }
       }),
-    update: (change: (current: AdPreferences) => AdPreferences) => {
+    hide: (id: string) => {
       pending += 1;
       publish({ ...snapshot, saving: true });
       return enqueue(async () => {
-        if (!snapshot.ready) throw new Error('광고 설정을 먼저 불러와 주세요.');
-        const next = change(snapshot.preferences);
-        // 쓰기 실패 시 기존 선택 유지. 성공하지 않은 동의/숨김을 화면에 반영하지 않는다.
-        await storage.setItem(key, JSON.stringify(next));
-        publish({ ...snapshot, ready: true, preferences: next, error: null });
+        if (!snapshot.ready || !id.trim()) throw new Error('숨김 정보를 먼저 확인해 주세요.');
+        const next = [...new Set([...snapshot.hiddenIds, id])];
+        await storage.setItem(key, JSON.stringify({ hiddenIds: next }));
+        publish({ ...snapshot, hiddenIds: next, error: null });
       }).finally(() => {
         pending -= 1;
         publish({ ...snapshot, saving: pending > 0 });
