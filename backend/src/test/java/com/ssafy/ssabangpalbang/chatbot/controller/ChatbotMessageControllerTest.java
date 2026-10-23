@@ -177,10 +177,10 @@ class ChatbotMessageControllerTest {
                         41L,
                         new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
                         List.of(new ChatbotMessageListResponse.MessageBody(
-                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반",
+                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED",
                                 List.of(new ChatbotMessageListResponse.SourceBody(
                                         "WEB", null, null, "공개 자료", null,
-                                        "https://example.com/a", "2026-10-01"
+                                        "https://example.com/a", "2026-10-01", 15L, null
                                 )),
                                 null, false, now, now
                         )),
@@ -211,6 +211,7 @@ class ChatbotMessageControllerTest {
                         "COMPLETED",
                         "NONE",
                         null,
+                        "NO_EVIDENCE",
                         List.of(),
                         null,
                         false,

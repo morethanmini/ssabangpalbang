@@ -246,6 +246,25 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void 근거_상태는_완료_근거유형_실패에서_파생한다() {
+        givenPage(List.of(
+                message(3L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.COMPLETED, "a", "MIXED"),
+                message(2L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.COMPLETED, "b", "NONE"),
+                message(1L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.FAILED, null, null)
+        ), false, null);
+
+        var content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).evidenceStatus()).isEqualTo("GROUNDED");
+        assertThat(content.get(0).basisType()).isEqualTo("MIXED");
+        assertThat(content.get(1).evidenceStatus()).isEqualTo("NO_EVIDENCE");
+        assertThat(content.get(2).evidenceStatus()).isEqualTo("UPSTREAM_ERROR");
+    }
+
+    @Test
     void sourcesJson이_null이면_빈_배열이다() {
         givenPage(messages(1, 1), false, null);
 
