@@ -27,9 +27,13 @@ import Svg, { Path } from 'react-native-svg';
 
 import { GlassSurface } from '@/components/GlassSurface';
 import { DARK_GREEN_COLOR } from '@/constants/colors';
+import { openAppSettings } from '@/lib/permissions';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 import { SpriteSheetView } from './SpriteSheetView';
+import { locationBasisLabel } from './chatbotLocation';
 import { useChatbotConversation } from './useChatbotConversation';
+import { type ChatbotLocationStatus, useChatbotLocation } from './useChatbotLocation';
 import type { ChatbotMessage } from './api/types';
 
 const MASCOT_SPRITE = require('../../../assets/chatbot-sprite.png');
@@ -64,8 +68,13 @@ export function ChatbotModal({
   apartmentName,
 }: ChatbotModalProps) {
   const insets = useSafeAreaInsets();
-  const { messages, isSending, isResponding, error, send, dismissError } =
+  const { messages, isSending, isResponding, error, send, locationBasisByMessageId, dismissError } =
     useChatbotConversation(apartmentId);
+  // 질문 기준점(FE-001). 기본은 단지 중심이고, 위치 버튼을 눌렀을 때만 현재 위치를 한 번 잰다.
+  // core 빌드는 위치 권한이 없어 기준점 UI를 숨긴다(챗봇 자체도 core에서는 열리지 않는다).
+  const chatLocation = useChatbotLocation();
+  const isLocating = chatLocation.status === 'locating';
+  const hasCurrentLocation = chatLocation.location !== null;
 
   const [input, setInput] = useState('');
   const [rendered, setRendered] = useState(open);
@@ -144,12 +153,17 @@ export function ChatbotModal({
     ],
   }));
 
-  const canSend = input.trim().length > 0 && !isResponding && !isSending;
-  const handleSend = useCallback(() => {
+  const canSend = input.trim().length > 0 && !isResponding && !isSending && !isLocating;
+  const { resolveForSend } = chatLocation;
+  const handleSend = useCallback(async () => {
     if (!canSend) return;
-    send(input);
+    // 내 위치 기준인데 위치가 만료됐으면 보내기 전에 다시 잰다. 다시 재지 못하면 안내만 띄우고
+    // 입력한 질문은 그대로 둔다(사용자가 단지 기준으로 보내거나 다시 시도할 수 있게).
+    const location = await resolveForSend();
+    if (location === undefined) return;
+    send(input, location);
     setInput('');
-  }, [canSend, input, send]);
+  }, [canSend, input, resolveForSend, send]);
 
   if (!rendered) return null;
 
@@ -235,7 +249,11 @@ export function ChatbotModal({
           >
             <GreetingBubble apartmentName={apartmentName} />
             {messages.map((message) => (
-              <MessageBubble key={message.messageId} message={message} />
+              <MessageBubble
+                key={message.messageId}
+                locationBasis={locationBasisByMessageId[message.messageId]}
+                message={message}
+              />
             ))}
           </ScrollView>
 
@@ -245,8 +263,70 @@ export function ChatbotModal({
             </Pressable>
           )}
 
+          {!isCoreTrack && (
+            <LocationNotice
+              onClose={chatLocation.switchToApartmentCenter}
+              onOpenSettings={() => void openAppSettings()}
+              onRetry={() => void chatLocation.requestCurrentLocation()}
+              status={chatLocation.status}
+            />
+          )}
+
+          {/* 질문 기준점 — 단지 중심을 현재 위치처럼 보이게 하지 않도록 항상 표시한다. */}
+          {!isCoreTrack && (
+            <View style={styles.basisRow}>
+              <Pressable
+                accessibilityHint={hasCurrentLocation ? '누르면 단지 중심 기준으로 바뀌어요' : undefined}
+                accessibilityLabel={`질문 기준: ${locationBasisLabel(chatLocation.location)}`}
+                accessibilityRole="button"
+                disabled={!hasCurrentLocation}
+                onPress={chatLocation.switchToApartmentCenter}
+                style={[styles.basisChip, hasCurrentLocation && styles.basisChipActive]}
+              >
+                <Feather
+                  color={hasCurrentLocation ? DARK_GREEN_COLOR : MUTED}
+                  name={hasCurrentLocation ? 'navigation' : 'home'}
+                  size={12}
+                />
+                <Text style={[styles.basisChipText, hasCurrentLocation && styles.basisChipTextActive]}>
+                  {isLocating ? '현재 위치 확인 중…' : locationBasisLabel(chatLocation.location)}
+                </Text>
+                {hasCurrentLocation && <Feather color={DARK_GREEN_COLOR} name="x" size={12} />}
+              </Pressable>
+            </View>
+          )}
+
           {/* 입력창 — 스터디 채팅방과 동일한 톤(그라데이션 입력 + 글래스 보내기 버튼). */}
           <View style={styles.inputRow}>
+            {!isCoreTrack && (
+              <Pressable
+                accessibilityLabel={hasCurrentLocation ? '단지 중심 기준으로 바꾸기' : '내 위치 기준으로 묻기'}
+                accessibilityRole="button"
+                accessibilityState={{ busy: isLocating, selected: hasCurrentLocation }}
+                disabled={isLocating || isResponding}
+                onPress={() =>
+                  hasCurrentLocation
+                    ? chatLocation.switchToApartmentCenter()
+                    : void chatLocation.requestCurrentLocation()
+                }
+                style={({ pressed }) => [
+                  styles.sendButton,
+                  hasCurrentLocation && styles.locationButtonActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <GlassSurface tint="#DDF1E4" tintOpacity={0.28} radius={20} intensity={32} />
+                {isLocating ? (
+                  <ActivityIndicator color={DARK_GREEN_COLOR} size="small" />
+                ) : (
+                  <Feather
+                    color={hasCurrentLocation ? DARK_GREEN_COLOR : MUTED}
+                    name="crosshair"
+                    size={18}
+                  />
+                )}
+              </Pressable>
+            )}
             <View style={styles.textInputWrap}>
               <LinearGradient
                 colors={['rgba(255, 255, 255, 0.9)', 'rgba(244, 248, 235, 0.9)']}
@@ -261,7 +341,7 @@ export function ChatbotModal({
                 onBlur={() => setIsInputFocused(false)}
                 onChangeText={setInput}
                 onFocus={() => setIsInputFocused(true)}
-                onSubmitEditing={handleSend}
+                onSubmitEditing={() => void handleSend()}
                 placeholder={isResponding ? '답변을 기다리는 중...' : '메시지 입력...'}
                 placeholderTextColor={MUTED}
                 returnKeyType="send"
@@ -274,7 +354,7 @@ export function ChatbotModal({
               accessibilityRole="button"
               accessibilityState={{ disabled: !canSend }}
               disabled={!canSend}
-              onPress={handleSend}
+              onPress={() => void handleSend()}
               style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
             >
               <GlassSurface tint="#DDF1E4" tintOpacity={0.28} radius={20} intensity={32} />
@@ -321,7 +401,72 @@ function GreetingBubble({ apartmentName }: { apartmentName?: string }) {
   );
 }
 
-function MessageBubble({ message }: { message: ChatbotMessage }) {
+const LOCATION_NOTICE_COPY: Partial<
+  Record<ChatbotLocationStatus, { text: string; action: 'settings' | 'retry' | null }>
+> = {
+  denied: { text: '위치 권한을 허용하지 않아 단지 중심 기준으로 답할게요.', action: null },
+  blocked: {
+    text: '위치 권한이 꺼져 있어요. 기기 설정에서 켤 수 있고, 지금은 단지 중심 기준으로 답할게요.',
+    action: 'settings',
+  },
+  'services-off': {
+    text: '휴대폰 위치(GPS)가 꺼져 있어요. 켜고 다시 시도하거나 단지 중심 기준으로 물어보세요.',
+    action: 'retry',
+  },
+  inaccurate: {
+    text: '위치가 정확하지 않아요(오차 100m 초과). 다시 재거나 단지 중심 기준으로 물어보세요.',
+    action: 'retry',
+  },
+  failed: {
+    text: '현재 위치를 확인하지 못했어요. 다시 시도하거나 단지 중심 기준으로 물어보세요.',
+    action: 'retry',
+  },
+};
+
+/** 위치를 쓰지 못한 이유와 다음 행동. 이때 기준점은 이미 단지 중심으로 돌아가 있다. */
+function LocationNotice({
+  status,
+  onOpenSettings,
+  onRetry,
+  onClose,
+}: {
+  status: ChatbotLocationStatus;
+  onOpenSettings: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const copy = LOCATION_NOTICE_COPY[status];
+  if (!copy) return null;
+
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
+      <Text style={styles.errorText}>{copy.text}</Text>
+      <View style={styles.noticeActions}>
+        {copy.action === 'settings' && (
+          <Pressable accessibilityRole="button" hitSlop={6} onPress={onOpenSettings}>
+            <Text style={styles.noticeAction}>기기 설정 열기</Text>
+          </Pressable>
+        )}
+        {copy.action === 'retry' && (
+          <Pressable accessibilityRole="button" hitSlop={6} onPress={onRetry}>
+            <Text style={styles.noticeAction}>다시 시도</Text>
+          </Pressable>
+        )}
+        <Pressable accessibilityRole="button" hitSlop={6} onPress={onClose}>
+          <Text style={styles.noticeAction}>닫기</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function MessageBubble({
+  message,
+  locationBasis,
+}: {
+  message: ChatbotMessage;
+  locationBasis?: 'apartment' | 'current';
+}) {
   const isUser = message.role === 'USER';
   const isPending =
     message.status === 'PENDING' || message.status === 'PROCESSING';
@@ -330,8 +475,13 @@ function MessageBubble({ message }: { message: ChatbotMessage }) {
   if (isUser) {
     return (
       <View style={[styles.bubbleRow, styles.rowRight]}>
-        <View style={[styles.bubble, styles.bubbleUser]}>
-          <Text style={styles.userText}>{message.content}</Text>
+        <View style={styles.userColumn}>
+          <View style={[styles.bubble, styles.bubbleUser, styles.bubbleUserInColumn]}>
+            <Text style={styles.userText}>{message.content}</Text>
+          </View>
+          {locationBasis === 'current' && (
+            <Text style={styles.userBasisText}>내 위치 기준으로 물었어요</Text>
+          )}
         </View>
       </View>
     );
@@ -512,6 +662,56 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: 'IBMPlexSansKR_400Regular',
   },
+  noticeActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 14,
+    marginTop: 6,
+  },
+  noticeAction: {
+    color: '#C4342B',
+    fontSize: 12.5,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  // 질문 기준점 표시. 기본(단지 중심)은 입력창과 같은 회색 톤, 내 위치 기준은 근거 배지와 같은 민트 톤.
+  basisRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+  },
+  basisChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: INPUT_BG,
+  },
+  basisChipActive: {
+    backgroundColor: BADGE_BG,
+  },
+  basisChipText: {
+    color: MUTED,
+    fontSize: 11,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  basisChipTextActive: {
+    color: DARK_GREEN_COLOR,
+  },
+  userColumn: {
+    maxWidth: '82%',
+    alignItems: 'flex-end',
+  },
+  // 열 안에서는 열 너비(82%)가 이미 제한하므로 말풍선 자체 제한은 푼다.
+  bubbleUserInColumn: {
+    maxWidth: '100%',
+  },
+  userBasisText: {
+    marginTop: 4,
+    color: MUTED,
+    fontSize: 11,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -553,6 +753,9 @@ const styles = StyleSheet.create({
   },
   sendButtonDisabled: {
     opacity: 0.5,
+  },
+  locationButtonActive: {
+    backgroundColor: BADGE_BG,
   },
   pressed: { opacity: 0.7 },
 });
