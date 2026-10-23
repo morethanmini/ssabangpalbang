@@ -620,6 +620,31 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_INTERNAL_ACCESS_DENIED",
             "내부 API에 접근할 권한이 없습니다."
     ),
+    DEID_INTERNAL_AUTHENTICATION_FAILED(
+            HttpStatus.UNAUTHORIZED,
+            "DEID_INTERNAL_AUTHENTICATION_FAILED",
+            "비식별화 처리기 인증이 필요합니다."
+    ),
+    DEID_INTERNAL_ACCESS_DENIED(
+            HttpStatus.FORBIDDEN,
+            "DEID_INTERNAL_ACCESS_DENIED",
+            "비식별화 처리기 API에 접근할 권한이 없습니다."
+    ),
+    DEID_TASK_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "DEID_TASK_NOT_FOUND",
+            "비식별화 작업을 찾을 수 없습니다."
+    ),
+    DEID_LEASE_INVALID(
+            HttpStatus.CONFLICT,
+            "DEID_LEASE_INVALID",
+            "맡은 작업이 아니거나 임대 시간이 지났습니다."
+    ),
+    DEID_UPLOAD_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "DEID_UPLOAD_INVALID",
+            "업로드 파일이 이 작업에 발급된 파일과 다릅니다."
+    ),
     BATCH_INTERNAL_AUTHENTICATION_FAILED(
             HttpStatus.UNAUTHORIZED,
             "BATCH_INTERNAL_AUTHENTICATION_FAILED",
@@ -949,6 +974,36 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.CONFLICT,
             "FIELD_STT_RETRY_NOT_ALLOWED",
             "현재 상태에서는 음성 변환을 재처리할 수 없습니다."
+    ),
+    FIELD_PHOTO_JOB_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "FIELD_PHOTO_JOB_NOT_FOUND",
+            "사진 처리 작업을 찾을 수 없습니다."
+    ),
+    FIELD_PHOTO_JOB_RETRY_NOT_ALLOWED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_JOB_RETRY_NOT_ALLOWED",
+            "현재 상태에서는 사진 처리를 다시 시도할 수 없습니다."
+    ),
+    FIELD_PHOTO_JOB_RETRY_LIMIT_EXCEEDED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_JOB_RETRY_LIMIT_EXCEEDED",
+            "사진 처리 재시도 횟수를 모두 사용했습니다."
+    ),
+    FIELD_PHOTO_JOB_CANCEL_NOT_ALLOWED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_JOB_CANCEL_NOT_ALLOWED",
+            "이미 끝난 사진 처리 작업은 취소할 수 없습니다."
+    ),
+    FIELD_PHOTO_JOB_DECISION_NOT_ALLOWED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_JOB_DECISION_NOT_ALLOWED",
+            "재촬영 권장 사진에만 선택을 저장할 수 있습니다."
+    ),
+    FIELD_PHOTO_JOB_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "FIELD_PHOTO_JOB_UNAVAILABLE",
+            "사진 처리 기능을 일시적으로 사용할 수 없습니다."
     ),
     CHECKLIST_ITEM_NOT_FOUND(
             HttpStatus.NOT_FOUND,

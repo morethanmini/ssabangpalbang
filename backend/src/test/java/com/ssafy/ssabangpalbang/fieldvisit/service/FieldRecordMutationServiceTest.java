@@ -8,11 +8,14 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.FieldRecordResponseCode;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.request.FieldRecordUpdateRequest;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.domain.FileMeta;
+import com.ssafy.ssabangpalbang.media.domain.FileUsage;
 import com.ssafy.ssabangpalbang.media.repository.FileMetaRepository;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
@@ -30,6 +33,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FieldRecordMutationServiceTest {
@@ -40,6 +45,8 @@ class FieldRecordMutationServiceTest {
     private FieldRecordCountRepository fieldRecordCountRepository;
     private MemberRepository memberRepository;
     private MediaAccessUrlProvider urlProvider;
+    private FieldPhotoValidator fieldPhotoValidator;
+    private PhotoJobEnqueuer photoJobEnqueuer;
     private FieldRecordService service;
 
     @BeforeEach
@@ -50,6 +57,8 @@ class FieldRecordMutationServiceTest {
         fieldRecordCountRepository = mock(FieldRecordCountRepository.class);
         memberRepository = mock(MemberRepository.class);
         urlProvider = mock(MediaAccessUrlProvider.class);
+        fieldPhotoValidator = mock(FieldPhotoValidator.class);
+        photoJobEnqueuer = mock(PhotoJobEnqueuer.class);
         when(urlProvider.issueAll(any())).thenReturn(Map.of());
         when(fieldRecordCountRepository.countByAuthorAndItemIds(any(), anyCollection()))
                 .thenReturn(Map.of(501L, 1, 502L, 0));
@@ -59,11 +68,12 @@ class FieldRecordMutationServiceTest {
                 checklistItemRepository,
                 fieldRecordRepository,
                 mock(FieldRecordWriter.class),
-                mock(FieldPhotoValidator.class),
+                fieldPhotoValidator,
                 fieldRecordCountRepository,
                 mock(FileMetaRepository.class),
                 urlProvider,
-                memberRepository
+                memberRepository,
+                photoJobEnqueuer
         );
 
         FieldSession session = mock(FieldSession.class);
@@ -174,6 +184,36 @@ class FieldRecordMutationServiceTest {
         assertThat(result.httpStatus()).isEqualTo(HttpStatus.OK);
         assertThat(result.responseCode()).isEqualTo(FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS);
         assertThat(record.isDeleted()).isTrue();
+        verify(photoJobEnqueuer).onRecordDeleted(905L);
+    }
+
+    @Test
+    void PHOTO_사진을_교체하면_사진_작업을_다시_등록한다() {
+        FieldRecord record = photoRecord(920L, 501L, 42L, 300L);
+        when(fieldRecordRepository.findByIdAndSessionIdForUpdate(920L, 100L))
+                .thenReturn(Optional.of(record));
+        when(fieldRecordRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(fieldPhotoValidator.requireValidFieldPhoto(301L, 42L, 7L))
+                .thenReturn(fieldPhoto(301L));
+
+        service.update(7L, 42L, 920L, new FieldRecordUpdateRequest(null, null, 301L));
+
+        assertThat(record.getPhotoFileId()).isEqualTo(301L);
+        verify(photoJobEnqueuer).onPhotoReplaced(record);
+    }
+
+    @Test
+    void PHOTO_같은_사진으로_수정하면_사진_작업을_건드리지_않는다() {
+        FieldRecord record = photoRecord(921L, 501L, 42L, 300L);
+        when(fieldRecordRepository.findByIdAndSessionIdForUpdate(921L, 100L))
+                .thenReturn(Optional.of(record));
+        when(fieldRecordRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(fieldPhotoValidator.requireValidFieldPhoto(300L, 42L, 7L))
+                .thenReturn(fieldPhoto(300L));
+
+        service.update(7L, 42L, 921L, new FieldRecordUpdateRequest(null, null, 300L));
+
+        verify(photoJobEnqueuer, never()).onPhotoReplaced(any());
     }
 
     @Test
@@ -320,6 +360,30 @@ class FieldRecordMutationServiceTest {
 
         var deleted = service.delete(7L, 42L, 914L);
         assertThat(deleted.responseCode()).isEqualTo(FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS);
+    }
+
+    private static FieldRecord photoRecord(
+            Long id,
+            Long itemId,
+            Long authorId,
+            Long photoFileId
+    ) {
+        FieldRecord record = FieldRecord.createPhoto(
+                100L, itemId, authorId, photoFileId,
+                "22222222-2222-2222-2222-" + String.format("%012d", id),
+                "fp", Instant.now()
+        );
+        ReflectionTestUtils.setField(record, "id", id);
+        return record;
+    }
+
+    private static FileMeta fieldPhoto(Long id) {
+        FileMeta file = FileMeta.pending(
+                42L, 7L, FileUsage.FIELD_PHOTO, "photo.jpg", "pending/" + id,
+                "image/jpeg", 100L, null, Instant.now()
+        );
+        ReflectionTestUtils.setField(file, "id", id);
+        return file;
     }
 
     private static FieldRecord textRecord(Long id, Long itemId, Long authorId, String text) {
