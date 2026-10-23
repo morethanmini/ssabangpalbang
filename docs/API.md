@@ -14023,7 +14023,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 확인 시점과 출처를 명시하고, 변동 가능한 시세·교통 정보는 단정하지 않는다.
 - 검색 결과의 제목과 URL이 실제 참조한 문서와 일치해야 한다.
 - 리포트와 웹 모두에서 신뢰할 수 있는 근거를 확보하지 못하면 `basisType = NONE`을 사용한다.
-- 하나의 답변에서 `REPORT`와 `WEB` 출처를 혼합하지 않는다.
+- 하나의 답변에서 `REPORT`와 `WEB` 출처를 혼합하지 않는다. (현재 동작이며, 계약 v2에서 `MIXED`로 혼합을 허용할 예정이다.)
 
 #### 6. 스터디 문맥
 
@@ -14091,7 +14091,8 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
             "reportId": 48,
             "title": "래미안 옥수 리버젠 임장 리포트",
             "sectionLabel": "교통",
-            "url": null
+            "url": null,
+            "observedAt": null
           }
         ],
         "failReason": null,
@@ -14200,13 +14201,82 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `role` | String | `USER`, `ASSISTANT` |
 | `content` | String | null | 질문 또는 답변 내용 |
 | `status` | String | 메시지 처리 상태 |
-| `basisType` | String | `REPORT`, `WEB`, `NONE` |
+| `basisType` | String | 현재 구현 값은 `REPORT`, `WEB`, `NONE`. 계약 v2에서 `PUBLIC_DATA`, `MIXED`가 추가될 예정이다(아래 「근거 계약 v2」). 클라이언트는 모르는 값을 만나면 라벨을 숨기고 출처를 `title`·`url` 기준으로 표시한다 |
 | `basisLabel` | String | null | `리포트 기반`, `웹 기반` 등 표시 문구 |
-| `sources` | Array | 실제 답변 출처 |
+| `sources` | Array | 실제 답변 출처. 항목 필드는 아래 표 |
 | `failReason` | String | null | 사용자 표시용 실패 사유 |
 | `retryable` | Boolean | 동일 질문 재시도 가능 여부 |
 | `createdAt` | String | 메시지 생성 시각 |
 | `completedAt` | String | null | 처리 완료 또는 실패 시각 |
+
+`sources[]` 항목
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `sourceType` | String | 현재 구현 값 `REPORT`, `WEB` |
+| `sourceId` | Long | null | 리포트 원문 근거 ID. 웹 근거는 null |
+| `reportId` | Long | null | 리포트 근거의 리포트 ID. 웹 근거는 null |
+| `title` | String | 출처 제목 |
+| `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
+| `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
+| `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
+
+`observedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다.
+
+#### 근거 계약 v2 (2026-10-23) — 구현 상태 구분
+
+챗봇 근거 응답을 확장하는 계약이다. 기획 정합성 검토의 기존 값을 그대로 쓰고, 기존 응답과의 하위 호환을 유지한다. **아래 표의 "구현" 열이 "예정"인 항목은 아직 동작하지 않는다.**
+
+| 항목 | 값 | 구현 |
+| --- | --- | --- |
+| `basisType` | `REPORT`, `WEB`, `NONE` | 구현 |
+| `basisType` | `PUBLIC_DATA`(공공데이터), `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리한다 |
+| `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
+| `sourceType` | `APARTMENT_INFO`, `REAL_ESTATE_TRANSACTION`, `MANAGEMENT_FEE` | 예정(실거래 근거는 `REAL_ESTATE_TRANSACTION`을 재사용) |
+| 근거 필드 | `observedAt`(기준 시점) | **구현** |
+| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | 예정 |
+| 응답 | `contractVersion`(없으면 기존 형식으로 해석), `basis.evidenceStatus`, `basis.retrievals[]` | 예정 |
+| 요청 | `contractVersion`, 선택 위치 `location` | 예정(BE-002·FE-001과 함께) |
+| 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
+
+근거 상태 구분 원칙(예정):
+
+| 상태 | 의미 | 사용자 처리 |
+| --- | --- | --- |
+| `GROUNDED` | 필요한 근거를 모두 확보 | 근거와 함께 표시 |
+| `PARTIAL` | 일부 조회만 성공(예: 실거래는 되고 장소 API는 장애) | 성공한 범위만 답하고 실패한 조회를 알림 |
+| `NO_EVIDENCE` | 조회는 정상이었지만 근거가 없음 | "확인된 근거가 없어요" 안내(장애 아님) |
+| `UPSTREAM_ERROR` | 외부 API 장애·쿼터 초과로 확인하지 못함 | "지금 확인하지 못했어요" 안내와 재시도 |
+
+하위 호환: `contractVersion`이 없는 응답과 이미 저장된 답변은 기존 형식으로 그대로 해석한다. 새 필드는 모두 추가형이다. 소득 등 민감정보와 불필요하게 정밀한 위치는 LLM에 전달하지 않는다.
+
+응답 예시(근거 필드는 현재 구현된 것만 표시):
+
+```json
+{
+  "messageId": 53,
+  "role": "ASSISTANT",
+  "content": "국토교통부 실거래가 공개자료 기준으로 최근 거래는 24억 3,000만 원입니다.",
+  "status": "COMPLETED",
+  "basisType": "WEB",
+  "basisLabel": "웹 기반",
+  "sources": [
+    {
+      "sourceType": "WEB",
+      "sourceId": null,
+      "reportId": null,
+      "title": "실거래가 공개 시스템",
+      "sectionLabel": null,
+      "url": "https://example.com/rt",
+      "observedAt": "2026-10-03"
+    }
+  ],
+  "failReason": null,
+  "retryable": false,
+  "createdAt": "2026-10-23T10:00:00+09:00",
+  "completedAt": "2026-10-23T10:00:05+09:00"
+}
+```
 
 ---
 
