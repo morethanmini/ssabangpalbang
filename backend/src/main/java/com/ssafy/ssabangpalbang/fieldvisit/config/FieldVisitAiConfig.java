@@ -4,6 +4,8 @@ import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiClient;
 import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistSelectAiClient;
 import com.ssafy.ssabangpalbang.fieldvisit.client.RestChecklistAiClient;
 import com.ssafy.ssabangpalbang.fieldvisit.client.RestChecklistSelectAiClient;
+import com.ssafy.ssabangpalbang.fieldvisit.distribution.RestVoiceDistributionAiClient;
+import com.ssafy.ssabangpalbang.fieldvisit.distribution.VoiceDistributionAiClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -33,6 +35,24 @@ public class FieldVisitAiConfig {
         return new RestChecklistSelectAiClient(
                 buildRestClient(properties, restClientBuilder),
                 properties
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(VoiceDistributionAiClient.class)
+    VoiceDistributionAiClient voiceDistributionAiClient(
+            FieldVisitAiProperties properties,
+            RestClient.Builder restClientBuilder
+    ) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(properties.connectTimeout());
+        requestFactory.setReadTimeout(properties.distributionReadTimeout());
+        return new RestVoiceDistributionAiClient(
+                restClientBuilder.clone()
+                        .requestFactory(requestFactory)
+                        .baseUrl(properties.baseUrl())
+                        .build(),
+                properties.distributionPath()
         );
     }
 

@@ -1279,6 +1279,16 @@ public enum ErrorCode implements ResponseCode {
             "FIELD_RECORD_DELETE_FORBIDDEN",
             "본인이 작성한 현장 기록만 삭제할 수 있습니다."
     ),
+    FIELD_RECORD_DISTRIBUTION_NOT_READY(
+            HttpStatus.CONFLICT,
+            "FIELD_RECORD_DISTRIBUTION_NOT_READY",
+            "음성 변환이 끝난 음성 기록만 체크리스트 분배를 제안할 수 있습니다."
+    ),
+    FIELD_RECORD_DISTRIBUTION_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "FIELD_RECORD_DISTRIBUTION_UNAVAILABLE",
+            "체크리스트 분배 제안을 일시적으로 사용할 수 없습니다."
+    ),
     FIELD_RECORD_STT_PROCESSING(
             HttpStatus.CONFLICT,
             "FIELD_RECORD_STT_PROCESSING",

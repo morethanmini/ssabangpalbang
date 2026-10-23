@@ -11,6 +11,7 @@ from app.api.chatbot import router as chatbot_router
 from app.api.checklist import router as checklist_router
 from app.api.photo_quality import router as photo_quality_router
 from app.api.rag_index import router as rag_index_router
+from app.api.voice_distribution import router as voice_distribution_router
 from app.config import (
     PhotoJobSettings,
     ReportDatabaseSettings,
@@ -86,6 +87,7 @@ app.include_router(checklist_router)
 app.include_router(chatbot_router)
 app.include_router(rag_index_router)
 app.include_router(photo_quality_router)
+app.include_router(voice_distribution_router)
 
 
 @app.get("/health")
