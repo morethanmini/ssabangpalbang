@@ -69,6 +69,17 @@ export const stopAdCampaign = (id: number) => request<void>(`/bm/ads/${id}/stop`
 ```
 
 - 주소는 `/api/v1/admin` 뒤 부분만 씁니다. 쿠키·에러·401(세션 만료) 처리는 `client.ts` 가 알아서 합니다.
+- API 주소 앞부분은 권한마다 정해져 있습니다. 서버가 이 앞부분으로 권한을 검사하므로(BE-071) 다른 앞부분을 쓰면 403 이 납니다.
+
+  | 권한 | API 앞부분 | 예 |
+  | --- | --- | --- |
+  | `COMMUNITY` | `/community/` | `/community/reports` |
+  | `BM` | `/bm/` | `/bm/ads` |
+  | `APARTMENT` | `/apartment/` (단수) | `/apartment/transactions/unmatched` |
+  | `REVIEW` | `/review/` | `/review/verifications` |
+  | `AI_OPS` | `/ai-ops/` | `/ai-ops/runs` |
+
+  화면 주소(`/apartments`, `/ai/runs` 등)와는 따로입니다.
 - `fetch` 를 화면에서 직접 쓰지 마세요.
 
 ### 2. 화면 만들기 — `src/pages/<화면>.tsx`
@@ -134,7 +145,7 @@ export function AdCampaignListPage() {
 - 로그아웃·세션 만료 시 화면 조회 캐시를 모두 비우고, 뒤로가기(bfcache)로 이전 화면이 보이면 새로 불러옵니다.
 - 로그인 후에는 막혔던 주소가 아니라 항상 홈에서 시작합니다.
 
-## 백엔드(BE-071)와 맞출 인증 계약 — 확정 전 가정
+## 백엔드(BE-071) 인증 계약
 
 | 요청 | 응답 |
 | --- | --- |
@@ -144,14 +155,30 @@ export function AdCampaignListPage() {
 
 - 응답은 백엔드 공통 형식 `{ success, code, message, data }` 를 그대로 씁니다.
 - 앱 토큰(Bearer)은 쓰지 않습니다. 모든 요청에 `credentials: 'include'`.
-- CSRF: `XSRF-TOKEN` 쿠키가 있으면 변경 요청에 `X-XSRF-TOKEN` 헤더를 붙입니다(Spring 기본 이름). 방식이 다르면 `api/client.ts` 만 바꿉니다.
+- CSRF: 서버가 `XSRF-TOKEN` 쿠키를 내려 주고, `client.ts` 가 변경 요청(POST 등)에 `X-XSRF-TOKEN` 헤더로 돌려보냅니다.
+- 세션은 요청이 없으면 30분, 로그인 후 최대 8시간에 끝나고, 같은 아이디로 5번 틀리면 15분 잠깁니다(서버 기본값, 환경변수로 변경 가능).
+- 2026-10-23 develop 기준 로컬 백엔드로 로그인·권한별 메뉴·403·새로고침·세션 만료·로그아웃을 확인했습니다.
+
+### 로컬 백엔드로 실제 로그인해 보기
+
+1. 백엔드 실행 환경에 첫 관리자 계정 값을 넣고 띄웁니다. 계정이 없을 때 한 번만 모든 권한으로 만들어집니다.
+   `SSABANGPALBANG_ADMIN_BOOTSTRAP_LOGIN_ID`, `SSABANGPALBANG_ADMIN_BOOTSTRAP_PASSWORD`(선택 `SSABANGPALBANG_ADMIN_BOOTSTRAP_NAME`)
+2. 관리자 웹을 가짜 로그인 없이 띄웁니다: `.env.local` 의 `VITE_ADMIN_AUTH_MODE` 를 `server` 로 바꾸고 `npm run dev`
+3. `http://localhost:5174/admin/` 에서 위 계정으로 로그인합니다.
 
 ## 배포 (INF-007)
 
 - `npm run build` 결과 `dist/` 를 `/admin/` 경로로 정적 서빙합니다(Vite `base: '/admin/'`).
-- 새로고침·직접 주소 입력이 동작하려면 `/admin/` 아래 없는 파일 요청을 `index.html` 로 돌려야 합니다. nginx 예:
+- 새로고침·직접 주소 입력이 동작하려면 `/admin/` 아래 없는 파일 요청을 `index.html` 로 돌려야 합니다.
+- 끝 슬래시 없는 `/admin` 도 `/admin/` 으로 넘겨야 합니다. 라우터가 홈 주소를 `/admin` 으로 만들어서, 빠지면 홈에서 새로고침·뒤로가기를 할 때 화면이 안 뜹니다(개발 서버는 `vite.config.ts` 가 같은 처리를 합니다).
+
+nginx 예:
 
 ```nginx
+location = /admin {
+    return 301 /admin/;
+}
+
 location /admin/ {
     alias /var/www/ssabangpalbang-admin/;
     try_files $uri $uri/ /admin/index.html;
