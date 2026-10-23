@@ -22073,6 +22073,49 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
 
 ---
 
+#### 실거래 자료 기준 시점·수집 상태 `transactionDataStatus` (BE-005, S15P31F104-22)
+
+단지가 속한 시군구(`districtCode`)의 실거래 자료가 언제까지 반영됐고 수집이 잘 되고 있는지 알려 준다. 필드 추가만 했으며
+기존 필드는 그대로다. 아파트의 `districtCode`가 5자리 숫자가 아니거나 상태 조회 중 DB 오류가 나면 `null`이다(상세 조회 자체는 성공한다). 같은 값은 `TransactionDataStatusService`로 후속 챗봇에서도 쓴다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `status` | String | 아래 상태 중 위에서부터 먼저 맞는 하나 |
+| `latestDealDate` | Date | 그 시군구 단지의 해제되지 않은 실거래 최신 계약일. 없으면 `null` |
+| `targetFromYm`·`targetToYm` | String(yyyyMM) | 수집 대상 기간. 전 지역에서 수집에 성공한 계약월의 최소·최대(`docs/BATCH_INGEST.md` 13.6 `coveredFromYm~coveredToYm`). 없으면 `null` |
+| `lastSucceededAt` | DateTime(+09:00) | 그 시군구의 마지막 성공 수집 시각. **실패한 실행은 이 값을 바꾸지 않는다.** 없으면 `null` |
+| `failedYms` | String[] | 가장 최근 수집 시도가 실패한 계약월(`targetFromYm` 이후만). 이전 성공 자료가 있으면 그 자료가 보인다 |
+| `missingYms` | String[] | 수집 대상 기간 중 그 시군구에서 한 번도 성공하지 못한 계약월. 실패만 있는 달은 `failedYms`에도 있으므로 두 목록 길이를 더하지 않는다 |
+| `pendingGapCount` | Long | 그 시군구에서 단지 매칭·필드 오류로 저장하지 못한 실거래 수(`ingest_gap` `PENDING`). 정상 운영에서도 0이 아닐 수 있어 상태에는 반영하지 않는다 |
+
+| `status` | 의미 | 화면 안내 예 |
+| --- | --- | --- |
+| `FAILED` | 어떤 계약월의 가장 최근 수집이 실패했다(성공 기록이 없어도 실패가 먼저다) | "최근 갱신 실패, {lastSucceededAt} 수집 자료 기준"(`lastSucceededAt`이 null이면 "갱신 실패") |
+| `NOT_COLLECTED` | 그 시군구의 성공 수집 기록이 없다(배치 원장 도입 전 적재분만 있는 경우 포함) | "실거래 자료 {latestDealDate} 거래까지 보유, 갱신 이력 없음" |
+| `PARTIAL` | 수집 대상 기간 중 빠진 계약월이 있다 | "일부 기간 자료 없음" |
+| `STALE` | 마지막 성공 수집이 48시간보다 오래됐다(매일 정기 수집 기준) | "{lastSucceededAt} 이후 갱신되지 않음" |
+| `UP_TO_DATE` | 대상 기간 전체가 최근에 성공했다 | "{lastSucceededAt} 갱신". 이때 `latestTransaction=null`이면 대상 기간에 이 단지로 매칭된 거래가 없는 것이다(매칭하지 못한 거래는 `pendingGapCount`에 있을 수 있다) |
+
+- 성공·실패는 실거래 적재 원장(`transaction_ingest_task`)의 `DONE`·`FAILED` 종료 시각으로 계약월별로 본다. 같은 기간을
+  여러 번 실행해도 계약월별 가장 최근 성공·실패만 비교하므로 중복으로 세지 않는다. 실행 중인 원장은 보지 않는다.
+- 실패한 계약월이 나중에 다시 성공하면 `failedYms`에서 빠진다.
+- 시각은 Asia/Seoul 오프셋이다.
+
+```
+"transactionDataStatus": {
+  "status": "FAILED",
+  "latestDealDate": "2026-10-18",
+  "targetFromYm": "202608",
+  "targetToYm": "202610",
+  "lastSucceededAt": "2026-10-22T04:12:31+09:00",
+  "failedYms": ["202610"],
+  "missingYms": [],
+  "pendingGapCount": 3
+}
+```
+
+---
+
 ### Response
 
 #### 200 OK
@@ -22107,7 +22150,17 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
     "latestTransactionAvailable": true,
     "recruitingStudyCount": 3,
     "completedReportCount": 5,
-    "favoritedByMe": true
+    "favoritedByMe": true,
+    "transactionDataStatus": {
+      "status": "UP_TO_DATE",
+      "latestDealDate": "2026-10-18",
+      "targetFromYm": "202608",
+      "targetToYm": "202610",
+      "lastSucceededAt": "2026-10-23T04:12:31+09:00",
+      "failedYms": [],
+      "missingYms": [],
+      "pendingGapCount": 0
+    }
   },
   "timestamp": "2026-07-24T17:20:00+09:00"
 }
