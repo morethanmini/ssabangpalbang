@@ -23,6 +23,10 @@ public class AutoReportPostListener {
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void createBeforeCommit(ReportCompletedEvent event) {
+        // BE-010: 공개 텍스트가 개인정보 재검증으로 보류된 리포트는 전체 공개 게시물로 만들지 않는다.
+        if (event.publicTextHeld()) {
+            return;
+        }
         // Report.complete() changes a managed JPA entity. Flush it before the
         // JDBC query so the source query observes DONE and result_json.
         postRepository.flush();
