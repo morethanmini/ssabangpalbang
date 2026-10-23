@@ -200,3 +200,6 @@ project context.md
 # 공공데이터 동기화 킷 (PEM 개인키 포함 — 절대 커밋 금지)
 public-data-sync-kit/
 tmp/
+
+# Isolated local development checkouts
+.worktrees/
