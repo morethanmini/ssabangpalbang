@@ -80,6 +80,8 @@ public class ApartmentService {
     private StudyRepository studyRepository;
     @Autowired(required = false)
     private ApartmentImageUrlResolver apartmentImageUrlResolver;
+    @Autowired(required = false)
+    private TransactionDataStatusService transactionDataStatusService;
 
     @Autowired
     public ApartmentService(
@@ -300,7 +302,10 @@ public class ApartmentService {
                 ),
                 apartmentFavoriteRepository
                         .existsByMemberIdAndApartmentId(memberId, apartmentId),
-                resolveImageUrl(apartmentId)
+                resolveImageUrl(apartmentId),
+                transactionDataStatusService == null
+                        ? null
+                        : transactionDataStatusService.getStatus(apartment.getDistrictCode())
         );
     }
 

@@ -1050,6 +1050,9 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   - `latestRun`은 가장 큰 runKey만 보여 준다. 이전 runKey의 재시작 결과는 원장(`*_ingest_task`의 그 runKey)으로 본다.
 - 사용자 화면용 REST API(`/api/v1/...`)는 만들지 않았다. BE-005(S15P31F104-22)가 이 서비스를 주입해 쓴다. 다른 필드·형식이
   필요하면 Ask First다.
+- BE-005(S15P31F104-22)는 아파트 상세 응답 `transactionDataStatus`로 시군구별 상태를 보여 준다
+  (`apartment/service/TransactionDataStatusService`, 계약은 `docs/API.md` "아파트 상세 조회"). 수집 대상 기간은 이 절의
+  `coveredFromYm~coveredToYm`을 쓰고, 지역·월별 성공·실패는 같은 원장을 시군구로 걸러 본다. 이 서비스의 응답 형식은 바꾸지 않았다.
 
 ### 13.7 재적재 운영 절차(runbook)
 
