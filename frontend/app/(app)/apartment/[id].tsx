@@ -30,6 +30,7 @@ import {
   type ApartmentDetailPanel,
 } from '@/features/apartment/components/detail/ApartmentDetailListSheet';
 import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
+import { ApartmentTransactionSheet } from '@/features/apartment/components/detail/ApartmentTransactionSheet';
 import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/favorites';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { isCoreTrack } from '@/lib/releaseTrack';
@@ -96,6 +97,7 @@ export default function ApartmentDetailScreen() {
   const queryClient = useQueryClient();
   const [activePanel, setActivePanel] = useState<ApartmentDetailPanel | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: apartmentDetailQueryKey(apartmentId),
@@ -224,9 +226,20 @@ export default function ApartmentDetailScreen() {
           onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
           onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
           onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
+          onOpenTransactions={() => setIsTransactionSheetOpen(true)}
+          onRetryTransactions={() => void transactionsQuery.refetch()}
           onShare={() => void handleShare()}
           onToggleFavorite={() => favoriteMutation.mutate()}
           transactions={transactionsQuery.data?.content ?? []}
+          transactionsFailed={transactionsQuery.isError}
+        />
+
+        <ApartmentTransactionSheet
+          apartmentId={apartmentId}
+          apartmentName={detail.name}
+          latestArea={transactionArea ?? null}
+          onClose={() => setIsTransactionSheetOpen(false)}
+          visible={isTransactionSheetOpen}
         />
 
         <ApartmentDetailListSheet

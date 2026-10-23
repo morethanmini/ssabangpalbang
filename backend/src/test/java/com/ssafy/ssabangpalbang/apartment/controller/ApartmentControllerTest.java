@@ -16,6 +16,7 @@ import com.ssafy.ssabangpalbang.study.service.StudyService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -31,6 +32,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -148,6 +150,88 @@ class ApartmentControllerTest {
                 .andExpect(jsonPath("$.data.summary").doesNotExist())
                 .andExpect(jsonPath("$.data.hasNext").doesNotExist())
                 .andExpect(jsonPath("$.data.dataUpdatedAt").doesNotExist());
+    }
+
+    @Test
+    void returnsAppliedCriteriaAndSaleDealTypeForPeriodQuery() throws Exception {
+        PageResponse<ApartmentTransactionResponse> page = new PageResponse<>(
+                List.of(new ApartmentTransactionResponse(
+                        381L, LocalDate.of(2025, 7, 10), 245000L,
+                        "TEN_THOUSAND_KRW", 84.80, 15
+                )),
+                1, 0, 20, 1
+        );
+        ArgumentCaptor<ApartmentTransactionSearchCondition> captor =
+                ArgumentCaptor.forClass(ApartmentTransactionSearchCondition.class);
+        when(apartmentService.getTransactions(eq(1L), captor.capture(), eq(0), eq(20)))
+                .thenReturn(page);
+
+        mockMvc.perform(get("/api/v1/apartments/{apartmentId}/transactions", 1L)
+                        .param("exclusiveArea", "84.8")
+                        .param("fromDate", "2025-01-01")
+                        .param("toDate", "2025-12-31"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].dealType").value("SALE"))
+                .andExpect(jsonPath("$.data.content[0].areaUnit").value("SQUARE_METER"))
+                .andExpect(jsonPath("$.data.content[0].priceUnit").value("TEN_THOUSAND_KRW"))
+                .andExpect(jsonPath("$.data.criteria.areaMin").value(84.75))
+                .andExpect(jsonPath("$.data.criteria.areaMax").value(84.85))
+                .andExpect(jsonPath("$.data.criteria.fromDate").value("2025-01-01"))
+                .andExpect(jsonPath("$.data.criteria.toDate").value("2025-12-31"))
+                .andExpect(jsonPath("$.data.criteria.dealType").value("SALE"))
+                .andExpect(jsonPath("$.data.criteria.supportedDealTypes[0]").value("SALE"))
+                .andExpect(jsonPath("$.data.criteria.supportedDealTypes.length()").value(1))
+                .andExpect(jsonPath("$.data.criteria.priceUnit").value("TEN_THOUSAND_KRW"))
+                .andExpect(jsonPath("$.data.criteria.areaUnit").value("SQUARE_METER"))
+                .andExpect(jsonPath("$.data.criteria.sort").value("DEAL_DATE_DESC"));
+
+        assertThat(captor.getValue().startDate()).isEqualTo(LocalDate.of(2025, 1, 1));
+        assertThat(captor.getValue().endDate()).isEqualTo(LocalDate.of(2025, 12, 31));
+    }
+
+    @Test
+    void returnsNullCriteriaWhenNoFilterIsGiven() throws Exception {
+        when(apartmentService.getTransactions(
+                eq(1L), any(ApartmentTransactionSearchCondition.class), eq(0), eq(20)))
+                .thenReturn(new PageResponse<>(List.of(), 0, 0, 20, 0));
+
+        mockMvc.perform(get("/api/v1/apartments/1/transactions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(0))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.criteria.areaMin").doesNotExist())
+                .andExpect(jsonPath("$.data.criteria.fromDate").doesNotExist())
+                .andExpect(jsonPath("$.data.criteria.dealType").value("SALE"));
+    }
+
+    @Test
+    void rejectsYearCombinedWithPeriod() throws Exception {
+        mockMvc.perform(get("/api/v1/apartments/1/transactions")
+                        .param("year", "2025")
+                        .param("fromDate", "2025-01-01"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("APARTMENT_TRANSACTION_PERIOD_INVALID"))
+                .andExpect(jsonPath("$.data.field").value("year"));
+    }
+
+    @Test
+    void rejectsReversedPeriod() throws Exception {
+        mockMvc.perform(get("/api/v1/apartments/1/transactions")
+                        .param("fromDate", "2025-12-31")
+                        .param("toDate", "2025-01-01"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("APARTMENT_TRANSACTION_PERIOD_INVALID"))
+                .andExpect(jsonPath("$.data.field").value("fromDate"));
+    }
+
+    @Test
+    void rejectsMalformedDate() throws Exception {
+        mockMvc.perform(get("/api/v1/apartments/1/transactions")
+                        .param("fromDate", "2025/01/01"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("fromDate"));
     }
 
     @Test
