@@ -222,6 +222,25 @@ ssabangpalbang:
         cleanup-max-attempts: ${STT_CLEANUP_MAX_ATTEMPTS:10}
         cleanup-retry-initial-delay: ${STT_CLEANUP_RETRY_INITIAL_DELAY:30s}
         cleanup-retry-max-delay: ${STT_CLEANUP_RETRY_MAX_DELAY:1h}
+    # BE-015 사진 작업 큐(AI-003 품질 점검). 꺼져 있으면 작업을 만들지 않는다.
+    photo-job:
+      enabled: ${PHOTO_JOB_ENABLED:false}
+      request-topic: ${PHOTO_JOB_REQUEST_TOPIC:field-visit.photo-job.request.v1}
+      result-topic: ${PHOTO_JOB_RESULT_TOPIC:field-visit.photo-job.result.v1}
+      result-dlt-topic: ${PHOTO_JOB_RESULT_DLT_TOPIC:field-visit.photo-job.result.dlt.v1}
+      consumer-group: ${PHOTO_JOB_BACKEND_CONSUMER_GROUP:ssabangpalbang-backend-photo-job-v1}
+      publish-timeout: ${PHOTO_JOB_PUBLISH_TIMEOUT:10s}
+      result-retry-backoff: ${PHOTO_JOB_RESULT_RETRY_BACKOFF:2s}
+      result-max-retries: ${PHOTO_JOB_RESULT_MAX_RETRIES:5}
+      outbox-poll-interval: ${PHOTO_JOB_OUTBOX_POLL_INTERVAL:1s}
+      batch-size: ${PHOTO_JOB_BATCH_SIZE:50}
+      dispatch-max-attempts: ${PHOTO_JOB_DISPATCH_MAX_ATTEMPTS:10}
+      dispatch-retry-initial-delay: ${PHOTO_JOB_DISPATCH_RETRY_INITIAL_DELAY:1s}
+      dispatch-retry-max-delay: ${PHOTO_JOB_DISPATCH_RETRY_MAX_DELAY:1m}
+      watchdog-interval: ${PHOTO_JOB_WATCHDOG_INTERVAL:30s}
+      pending-timeout: ${PHOTO_JOB_PENDING_TIMEOUT:5m}
+      processing-timeout: ${PHOTO_JOB_PROCESSING_TIMEOUT:5m}
+      max-user-retries: ${PHOTO_JOB_MAX_USER_RETRIES:3}
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com
