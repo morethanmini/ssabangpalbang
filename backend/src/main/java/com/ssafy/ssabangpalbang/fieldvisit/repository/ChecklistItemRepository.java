@@ -26,6 +26,20 @@ public interface ChecklistItemRepository extends JpaRepository<ChecklistItem, Lo
 
     List<ChecklistItem> findByIdInAndChecklistId(Collection<Long> ids, Long checklistId);
 
+    /** 그 세션에서 그 회원이 가진 체크리스트 항목(AI-008 분배 후보). */
+    @Query("""
+            SELECT i
+            FROM ChecklistItem i, Checklist c
+            WHERE i.checklistId = c.id
+              AND c.sessionId = :sessionId
+              AND c.memberId = :memberId
+            ORDER BY c.id ASC, i.displayOrder ASC, i.id ASC
+            """)
+    List<ChecklistItem> findOwnedBySession(
+            @Param("sessionId") Long sessionId,
+            @Param("memberId") Long memberId
+    );
+
     @Query("""
             SELECT i
             FROM ChecklistItem i, Checklist c
