@@ -31,7 +31,8 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>kaptCode 없음 → {@code INVALID_FIELD} 결손({@code RAW:} 키). kaptName 없는 신규 단지 → {@code INVALID_FIELD}
  *       결손, kaptName 없는 기존 단지 → 기존 이름 유지</li>
- *   <li>기본정보 item 없음 → {@code BASIC_INFO_NOT_FOUND} 결손</li>
+ *   <li>기본정보 단지 없음(정상 헤더 00·03에서 NODATA, item 없음, kaptCode가 빈 item) → {@code BASIC_INFO_NOT_FOUND} 결손.
+ *       게이트웨이 오류 봉투({@code OpenAPI_ServiceResponse})는 결손이 아니라 외부 API 장애다</li>
  *   <li>신규 단지(K-apt 행 없음)가 같은 시군구 수동 단지와 도로명 키 또는 법정동+단지명 키가 같으면 저장하지 않고
  *       {@code MANUAL_DUPLICATE_SUSPECTED} 결손(후보 id는 {@code reason_detail}). 단, 관리자가 그 kaptCode를
  *       별개 단지로 확정({@code DISTINCT})했으면 정상 저장한다(S15P31F104-223). 좌표 조회 전에 판정한다.</li>

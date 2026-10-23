@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.batch.apartment;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptBasisInfoClient;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.AptBasisInfoClientFixtures;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptListClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
@@ -23,12 +24,16 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.client.ExpectedCount;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -41,6 +46,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
@@ -48,6 +54,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
  * S15P31F104-158 ApartmentSyncJob 인수 조건을 실제 PostgreSQL(Flyway V39까지)에서 검증한다.
@@ -70,7 +78,7 @@ class ApartmentSyncJobPostgresTest {
     private static final String GANGNAM = "11680";
     private static final String SEOCHO = "11650";
     private static final String LEAKY_URL_MESSAGE = "I/O error on GET request for "
-            + "\"https://apis.data.go.kr/1613000/AptListService3/getSigunguAptList3"
+            + "\"https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4"
             + "?serviceKey=TEST-SECRET-KEY&sigunguCode=11680\": Read timed out";
 
     @Container
@@ -275,6 +283,39 @@ class ApartmentSyncJobPostgresTest {
                 .containsEntry("last_error_code", "EXTERNAL_API_FAILED")
                 .containsEntry("fetched_count", 1000)
                 .containsEntry("inserted_count", 1000);
+    }
+
+    @Test
+    void 기본정보가_재시도_후에도_게이트웨이_04_봉투면_Partition은_FAILED이고_BASIC_INFO_NOT_FOUND_결손을_만들지_않는다()
+            throws Exception {
+        // 리허설 결함 재현: V5가 HTTP 200 + OpenAPI_ServiceResponse(04 HTTP_ERROR)를 계속 준다.
+        // 실제 AptBasisInfoClient가 해석하게 하고, 서비스 키는 가짜 값이다.
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer kapt = MockRestServiceServer.bindTo(restTemplate).build();
+        kapt.expect(ExpectedCount.manyTimes(), requestTo(containsString("getAphusBassInfoV5")))
+                .andRespond(withSuccess(
+                        AptBasisInfoClientFixtures.fixture("kapt-gateway-error-04.json"), MediaType.APPLICATION_JSON
+                ));
+        AptBasisInfoClient realClient = new AptBasisInfoClient(restTemplate, "TEST-SECRET-KEY", 0);
+        givenList(GANGNAM, items(2));
+        when(basisInfoClient.getBasic(anyString()))
+                .thenAnswer(invocation -> realClient.getBasic(invocation.getArgument(0)));
+
+        JobExecution execution = run();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
+        verify(basisInfoClient, times(3)).getBasic(eq("J158-0001"));
+        assertThat(realClient.getBasicCallCount()).isEqualTo(3);
+        Map<String, Object> failed = task(runKeyOf(execution), GANGNAM);
+        assertThat(failed).containsEntry("status", "FAILED")
+                .containsEntry("last_error_code", "EXTERNAL_API_FAILED");
+        assertThat((String) failed.get("last_error_message"))
+                .contains("resultCode=04")
+                .doesNotContain("serviceKey")
+                .doesNotContain("TEST-SECRET-KEY");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM ingest_gap", Integer.class)).isZero();
+        assertThat(apartmentCount()).isZero();
+        assertThat(task(runKeyOf(execution), SEOCHO)).containsEntry("status", "DONE");
     }
 
     @ParameterizedTest

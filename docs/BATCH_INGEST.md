@@ -298,6 +298,29 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 병합 별칭 갱신·대표 합계 재계산(8.10), 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
 | 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터 0, `job_execution_id`, `started_at`), 종료 시 `DONE`/`FAILED` |
 
+외부 API(2026-10-22 교체, 158 후속): 단지목록 `AptListService4/getSigunguAptList4`, 기본정보
+`AptBasisInfoServiceV5/getAphusBassInfoV5`, 상세정보 `AptBasisInfoServiceV5/getAphusDtlInfoV5`(모두 JSON). 옛
+`AptListService3/getSigunguAptList3`·`AptBasisInfoServiceV4/getAphusBassInfoV4`·`getAphusDtlInfoV4`는 공공데이터포털에서
+폐기돼 HTTP 400("해당 오픈API 서비스가 없거나 폐기됨")을 준다. 주소는 8.2 설정으로 바꿀 수 있다.
+
+| API | 읽는 필드 | 응답 구조 |
+| --- | --- | --- |
+| 단지목록 V4 | `kaptCode`, `kaptName`, `bjdCode`, `as2`(구), `as3`(동). `as1`·`as4`는 쓰지 않는다 | `response.body.items`가 항목 배열, `totalCount`는 `response.body` 바로 아래. 옛 `items.item` 형식도 읽는다 |
+| 기본정보 V5 | `doroJuso`, `kaptAddr`, `kaptdaCnt`(세대수, 숫자 `1297.0`), `kaptUsedate`(`yyyyMMdd`) | `response.body.item` 단건 객체 |
+| 상세정보 V5 | `kaptdPcnt`(지상 주차), `kaptdPcntu`(지하 주차), 숫자 | 위와 같다 |
+
+- 값이 없는 필드는 JSON `null` 또는 공백 문자열(`" "`)로 오며 둘 다 null로 읽는다. 숫자 필드는 문자열로 읽어
+  `ApartmentFieldMapper`가 정수로 바꾼다(`1297.0` → 1297, 소수부가 있으면 null).
+- V5는 없는 `kaptCode`에도 `resultCode=00`과 **모든 필드가 null인 item**을 준다. item의 `kaptCode`가 비어 있으면
+  "단지 없음"으로 보고 `BASIC_INFO_NOT_FOUND` 결손으로 남긴다(8.5). 단, "단지 없음"은 **정상 헤더**
+  (`response.header.resultCode`가 `00`이거나 NODATA `03`)일 때만이다. 결과코드가 없거나 그 밖의 값이면 오류 응답으로 본다.
+- **게이트웨이 오류 봉투(2026-10-23 리허설):** 공공데이터포털은 HTTP 200으로
+  `{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"HTTP_ERROR","returnAuthMsg":"HTTP 에러","returnReasonCode":"04"}}}`
+  같은 봉투를 간헐적으로 준다(같은 `kaptCode`가 몇 초 간격으로 정상과 04를 오감). 단지목록·기본·상세 모두 이 봉투
+  (`OpenAPI_ServiceResponse`·`cmmMsgHeader`·`returnReasonCode`·`returnAuthMsg` 중 하나라도 있으면)를 단지 없음이 아니라
+  오류 응답(`resultCode=returnReasonCode`)으로 던진다. 재시도는 아래 결과코드 분류와 같다(01·02·04·05 재시도, 22·30 등
+  즉시 실패). 재시도 후에도 봉투면 Partition `FAILED`이며 `BASIC_INFO_NOT_FOUND` 결손을 만들지 않는다.
+
 수동 확인(로컬): 7절 정리 SQL을 마친 **로컬 DB 복제본**에서 `batch.ingest.lawd-codes=11680`으로 두고 앱을 띄운 뒤
 내부 API 파이프라인(`POST /internal/v1/batch/pipelines`, 13.3·13.5)으로 실행한다. 아파트 Job만 실행하는 경로는 없고
 파이프라인이 실거래 Job까지 이어서 실행하므로 7절 정리 전 DB에서는 실행하지 않는다. 실패한 Partition은 같은 runKey
@@ -315,6 +338,16 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | `dataload.connect-timeout` | `5s` | 공공데이터·카카오 공용 HTTP 빈(`publicDataRestTemplate`) |
 | `dataload.read-timeout` | `15s` | 위와 같음 |
 | `dataload.request-delay-ms` | `120` | 호출마다 두는 간격. 재시도 대기와 별개로 항상 둔다 |
+| `dataload.kapt-list-url` (`DATALOAD_KAPT_LIST_URL`) | `https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4` | K-apt 단지목록 API 전체 URL(operation 포함) |
+| `dataload.kapt-basic-info-url` (`DATALOAD_KAPT_BASIC_INFO_URL`) | `https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5` | K-apt 기본정보 API 전체 URL |
+| `dataload.kapt-detail-info-url` (`DATALOAD_KAPT_DETAIL_INFO_URL`) | `https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5` | K-apt 상세정보 API 전체 URL |
+
+- 공공데이터 API 주소(위 3개와 10.2 `dataload.apt-trade-url`)는 `application.yaml`에서 환경변수 기본값 형태로 노출한다.
+  포털이 다시 버전을 올려 옛 operation을 폐기하면(HTTP 400, `returnAuthMsg` "서비스가 없거나 폐기됨"), **응답 필드가 같을 때는
+  환경변수만 바꿔 재기동**하면 된다. 빈 값이면 기본값을 쓴다. 새 버전의 필드 이름·구조가 바뀌었으면 코드(`AptListClient`,
+  `AptBasisInfoClient`)와 테스트 픽스처(`src/test/resources/batch/fixtures/kapt-*.json`)를 함께 고친다.
+- 운영 compose(`infra/docker-compose.prod.yml`)는 `app`에 환경변수를 하나씩 전달하므로, 운영에서 주소를 바꾸려면 그 변수를
+  `app` 환경에 추가해야 한다(현재는 전달하지 않아 기본값을 쓴다).
 
 서비스 키는 `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY` 환경변수로만 주입한다(`public-data.service-key`,
 `kakao.rest-api-key`).
@@ -355,15 +388,15 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | 상황 | 처리 | 원장 `last_error_code` | 결손 `reason_code` |
 | --- | --- | --- | --- |
 | 단지목록 0건(정상 응답, `resultCode=03` 포함) | Partition `DONE`, 카운터 0 | — | — |
-| 단지목록 호출 실패·오류 응답 | Partition `FAILED`. 다른 Partition은 계속, Job은 `FAILED` | `LIST_FETCH_FAILED` | — |
-| 기본·상세·좌표 호출 실패(재시도 후) | Partition `FAILED`. 커밋된 Chunk는 유지 | `EXTERNAL_API_FAILED` | — |
+| 단지목록 호출 실패·오류 응답(게이트웨이 오류 봉투, 결과코드 없음 포함) | Partition `FAILED`. 다른 Partition은 계속, Job은 `FAILED` | `LIST_FETCH_FAILED` | — |
+| 기본·상세·좌표 호출 실패(재시도 후). 기본·상세의 HTTP 200 게이트웨이 오류 봉투(`OpenAPI_ServiceResponse`)와 00·03이 아닌 결과코드 포함 | Partition `FAILED`. 커밋된 Chunk는 유지 | `EXTERNAL_API_FAILED` | — |
 | DB 오류 | Partition `FAILED`. 해당 Chunk 롤백 | `DB_ERROR` | — |
 | 그 밖의 예외 | Partition `FAILED` | `UNKNOWN` | — |
 | 기본정보 응답이 빈 본문 | 장애로 본다. Partition `FAILED`(재시도 안 함) | `EXTERNAL_API_FAILED` | — |
 | 목록 항목에 `kaptCode` 없음 | 결손 기록 후 계속(`gap_key`는 `RAW:` 키, 3.3) | — | `INVALID_FIELD` |
 | 신규 단지의 `kaptName` 없음 | 결손 기록 후 계속(외부 호출 없음) | — | `INVALID_FIELD` |
 | 기존 단지의 `kaptName` 없음 | 기존 이름 유지, 나머지 갱신 | — | — |
-| 기본정보 응답에 단지 없음(item 없음, `resultCode=03`) | 결손 기록 후 계속 | — | `BASIC_INFO_NOT_FOUND` |
+| 기본정보 응답에 단지 없음(정상 헤더에서만: item 없음, `resultCode=03`, item의 `kaptCode`가 빈 응답 — V5는 없는 단지에 모든 필드 null인 item을 준다) | 결손 기록 후 계속 | — | `BASIC_INFO_NOT_FOUND` |
 | 신규 단지 좌표를 도로명·지번 모두로 못 찾음 | 결손 기록 후 계속 | — | `GEOCODING_FAILED` |
 | 신규 단지가 같은 시군구 수동 단지와 같아 보임(별개 확정 없음) | 저장하지 않고 결손 기록 후 계속(좌표 조회 전에 판정) | — | `MANUAL_DUPLICATE_SUSPECTED` |
 | 상세정보 없음 | 실패 아님(주차 null → 기존 값 유지) | — | — |
@@ -374,8 +407,8 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | --- | --- |
 | 타임아웃·연결 실패(`ResourceAccessException`) | 예 |
 | HTTP 5xx, 429 | 예 |
-| 공공데이터 `resultCode` 01·02·04·05(일시 장애) | 예 |
-| HTTP 4xx(429 제외), 그 밖의 `resultCode`(키 오류 30, 한도 초과 22 등), 응답 해석 실패 | 아니오(바로 실패) |
+| 공공데이터 `resultCode` 01·02·04·05(일시 장애). 게이트웨이 오류 봉투의 `returnReasonCode`도 같은 값으로 분류 | 예 |
+| HTTP 4xx(429 제외), 그 밖의 `resultCode`·`returnReasonCode`(키 오류 30, 한도 초과 22 등), 결과코드 없음, 응답 해석 실패 | 아니오(바로 실패) |
 
 - 재시도는 Chunk 단위가 아니라 외부 호출 1건 단위로 한다(Chunk 재시도는 Chunk 전체의 외부 호출을 다시 한다).
 - 일시 장애를 결손으로 바꾸지 않는다. 결손은 "정상 응답인데 데이터가 없음"에만 쓴다.
@@ -745,6 +778,7 @@ V70(`docs/ERD.md`). 임대 단지(이름에 `임대`)는 병합하지 않는다(
 | `batch.ingest.transaction.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배. `0`이면 대기하지 않는다 |
 | `batch.ingest.transaction.max-months` | `240` | 한 번에 실행할 수 있는 계약월 수(양 끝 포함) |
 | `dataload.request-delay-ms` 등 | 8.2 | 공용 HTTP 빈·호출 간격 |
+| `dataload.apt-trade-url` (`DATALOAD_APT_TRADE_URL`) | `https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev` | 실거래 API 전체 URL(operation 포함). 교체 방법은 8.2와 같다 |
 
 호출량: 서울 25개 구 × 월 수 × 페이지 수. 2021-07~2026-09 전체 재적재는 약 1,575 Partition이며 페이지 2개 이상인
 달을 포함해도 공공데이터 일 한도(10,000회) 안이다(스펙 추정, 실측 아님).
@@ -1188,7 +1222,7 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   예: 2026-10-22 04:00 → `202608~202610`, 2027-01-05 → `202611~202701`. 아파트 Job도 매일 실행한다(2026-10-21 승인).
 - 이전 실행이 진행 중이면 이번 회차를 건너뛰고 `[batch-schedule] 이전 실행이 진행 중이라 이번 회차를 건너뜁니다` 경고만
   남긴다. 예외도 스케줄러 밖으로 던지지 않는다(오류 로그).
-- 호출량: 아파트 Job은 매일 기본·상세 약 6,800회(`AptBasisInfoServiceV4` 일 한도 10,000)를 쓴다. 한도에 걸리는 것이
+- 호출량: 아파트 Job은 매일 기본·상세 약 6,800회(`AptBasisInfoServiceV5` 일 한도 10,000. V4 기준 값이며 V5 한도는 포털에서 다시 확인한다)를 쓴다. 한도에 걸리는 것이
   실측되면 아파트 Job만 주 1회로 나누는 것을 검토한다(Ask First).
 
 | 환경변수 | 속성 | 기본 | 설명 |

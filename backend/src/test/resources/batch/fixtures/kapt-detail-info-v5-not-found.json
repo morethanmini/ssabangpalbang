@@ -1,0 +1,48 @@
+{
+  "response": {
+    "body": {
+      "item": {
+        "kaptCode": null,
+        "kaptName": null,
+        "codeMgr": null,
+        "kaptMgrCnt": null,
+        "kaptCcompany": null,
+        "codeSec": null,
+        "kaptdScnt": null,
+        "kaptdSecCom": null,
+        "codeClean": null,
+        "kaptdClcnt": null,
+        "codeGarbage": null,
+        "codeDisinf": null,
+        "kaptdDcnt": null,
+        "disposalType": null,
+        "codeStr": null,
+        "kaptdEcapa": null,
+        "codeEcon": null,
+        "codeEmgr": null,
+        "codeFalarm": null,
+        "codeWsupply": null,
+        "codeElev": null,
+        "kaptdEcnt": null,
+        "kaptdPcnt": null,
+        "kaptdPcntu": null,
+        "codeNet": null,
+        "kaptdCccnt": null,
+        "welfareFacility": null,
+        "kaptdWtimebus": null,
+        "subwayLine": null,
+        "subwayStation": null,
+        "kaptdWtimesub": null,
+        "convenientFacility": null,
+        "educationFacility": null,
+        "groundElChargerCnt": null,
+        "undergroundElChargerCnt": null,
+        "useYn": null
+      }
+    },
+    "header": {
+      "resultCode": "00",
+      "resultMsg": "NORMAL SERVICE."
+    }
+  }
+}
