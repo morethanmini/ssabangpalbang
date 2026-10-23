@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
+import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageRole;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 
 import java.time.Instant;
@@ -22,6 +23,8 @@ public record ChatbotMessageListResponse(
 ) {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    /** 근거 계약 버전. 응답 형식이 v1(필드 없음)과 구분되도록 assistant 메시지에만 싣는다. */
+    static final String CONTRACT_VERSION = "2";
 
     public static ChatbotMessageListResponse from(
             ChatbotConversation conversation,
@@ -60,6 +63,9 @@ public record ChatbotMessageListResponse(
                         : message.getBasisType(),
                 message.getBasisLabel(),
                 evidenceStatusOf(message),
+                message.getRole() == ChatbotMessageRole.ASSISTANT
+                        ? CONTRACT_VERSION
+                        : null,
                 enriched,
                 message.getFailReason(),
                 message.getStatus() == ChatbotMessageStatus.FAILED,
@@ -102,6 +108,7 @@ public record ChatbotMessageListResponse(
             String basisType,
             String basisLabel,
             String evidenceStatus,
+            String contractVersion,
             List<SourceBody> sources,
             String failReason,
             boolean retryable,
@@ -115,6 +122,8 @@ public record ChatbotMessageListResponse(
      * AI 응답의 {@code sourceAt}이 {@code sources_json}에 그대로 저장되므로 그 키를 읽는다.
      * AI가 값을 주지 않았거나 이전에 저장된 행이면 {@code null}이며, ISO-8601 날짜 또는 일시 문자열을
      * 그대로 돌려준다(날짜만 오는 값이 있어 일시로 변환하지 않는다).
+     * {@code retrievedAt}은 근거를 <b>조회한 시점</b>이며 {@code sources_json}에 같은 키가 있을 때만 채워진다
+     * (없으면 {@code null}, 값은 변환하지 않는다).
      */
     public record SourceBody(
             String sourceType,
@@ -124,6 +133,7 @@ public record ChatbotMessageListResponse(
             String sectionLabel,
             String url,
             @JsonAlias("sourceAt") String observedAt,
+            String retrievedAt,
             Long apartmentId,
             String referenceId
     ) {
@@ -132,7 +142,7 @@ public record ChatbotMessageListResponse(
             Long id = sourceId != null ? sourceId : reportId;
             return new SourceBody(
                     sourceType, sourceId, reportId, title, sectionLabel, url,
-                    observedAt, conversationApartmentId,
+                    observedAt, retrievedAt, conversationApartmentId,
                     id == null ? null : String.valueOf(id)
             );
         }

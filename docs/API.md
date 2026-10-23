@@ -14419,8 +14419,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
+| `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
 
-`observedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다.
+`observedAt`·`retrievedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다. 메시지 항목에는 `contractVersion`(assistant 메시지 `"2"`, user 메시지 null)이 추가됐다. 필드가 없으면 기존(v1) 형식으로 해석한다.
 
 #### 근거 계약 v2 (2026-10-23) — 구현 상태 구분
 
@@ -14433,8 +14434,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
 | `sourceType` | `APARTMENT_INFO`, `REAL_ESTATE_TRANSACTION`, `MANAGEMENT_FEE` | 예정(실거래 근거는 `REAL_ESTATE_TRANSACTION`을 재사용) |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
-| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | 예정 |
-| 응답 | `contractVersion`(없으면 기존 형식으로 해석), `basis.evidenceStatus`, `basis.retrievals[]` | 예정 |
+| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
+| 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
+| 응답 | `basis.retrievals[]` | 예정 |
 | 요청 | `contractVersion`, 선택 위치 `location` | 예정(BE-002·FE-001과 함께) |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
 
