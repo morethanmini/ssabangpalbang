@@ -269,6 +269,84 @@ class KakaoWalkingRouteClientTest {
         coordinateServer.verify();
     }
 
+    @Test
+    void 단일_목적지는_경유지_없이_한_구간으로_조회한다() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        KakaoWalkingRouteClient client = new KakaoWalkingRouteClient(
+                builder.build(), properties("test-key")
+        );
+        server.expect(requestTo(containsString("/v2/routing/walk")))
+                .andExpect(queryParam("start_x", "127.0"))
+                .andExpect(queryParam("end_x", "127.1"))
+                .andExpect(queryParam("end_y", "37.1"))
+                .andExpect(request -> org.assertj.core.api.Assertions
+                        .assertThat(request.getURI().getQuery()).doesNotContain("via_x"))
+                .andRespond(withSuccess(
+                        """
+                                {"status":"OK","route":{
+                                  "properties":{"totalDistance":420,"totalTime":301},
+                                  "legs":[{"properties":{"distance":420,"time":301},
+                                    "steps":[{"path":{"points":[[127.0,37.0],[127.1,37.1]]}}]}]}}
+                                """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        KakaoWalkingRoute route = client.findSingleRoute(
+                new WalkingRoutePoint(37.0, 127.0), new WalkingRoutePoint(37.1, 127.1)
+        );
+
+        assertThat(route.totalDistanceMeters()).isEqualTo(420);
+        assertThat(route.totalTimeSeconds()).isEqualTo(301);
+        server.verify();
+    }
+
+    @Test
+    void 단일_목적지_응답의_leg가_둘이면_거부한다() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        KakaoWalkingRouteClient client = new KakaoWalkingRouteClient(
+                builder.build(), properties("test-key")
+        );
+        server.expect(requestTo(containsString("/v2/routing/walk")))
+                .andRespond(withSuccess(
+                        """
+                                {"status":"OK","route":{
+                                  "properties":{"totalDistance":100,"totalTime":60},
+                                  "legs":[
+                                    {"properties":{"distance":50,"time":30},"steps":[{"path":{"points":[[127.0,37.0],[127.05,37.05]]}}]},
+                                    {"properties":{"distance":50,"time":30},"steps":[{"path":{"points":[[127.05,37.05],[127.1,37.1]]}}]}]}}
+                                """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        assertThatThrownBy(() -> client.findSingleRoute(
+                new WalkingRoutePoint(37.0, 127.0), new WalkingRoutePoint(37.1, 127.1)
+        )).isInstanceOf(KakaoWalkingRouteUnavailableException.class);
+    }
+
+    @Test
+    void 단일_목적지_좌표가_범위를_벗어나면_거부한다() {
+        KakaoWalkingRouteClient client = new KakaoWalkingRouteClient(
+                RestClient.builder().build(), properties("test-key")
+        );
+
+        assertThatThrownBy(() -> client.findSingleRoute(
+                new WalkingRoutePoint(37.0, 127.0), new WalkingRoutePoint(91.0, 127.1)
+        )).isInstanceOf(KakaoWalkingRouteUnavailableException.class);
+    }
+
+    @Test
+    void 단일_목적지_조회는_키가_없으면_거부한다() {
+        KakaoWalkingRouteClient client = new KakaoWalkingRouteClient(
+                RestClient.builder().build(), properties("")
+        );
+
+        assertThatThrownBy(() -> client.findSingleRoute(
+                new WalkingRoutePoint(37.0, 127.0), new WalkingRoutePoint(37.1, 127.1)
+        )).isInstanceOf(KakaoWalkingRouteUnavailableException.class);
+    }
+
     private static FieldVisitRouteProperties properties(String apiKey) {
         FieldVisitRouteProperties properties = new FieldVisitRouteProperties();
         properties.getPoi().setRestApiKey(apiKey);
