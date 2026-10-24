@@ -64,4 +64,4 @@
 - [x] Step 2: `node --test src/features/advertising/presaleFeedQuery.test.mjs` → 옵션 모듈 부재 RED.
 - [x] Step 3: 옵션·훅을 구현하고 지도 포커스/AppState·검색/자치구 gate, debounce requestEnabled 연결. UI 구조/색상 변경 없음.
 - [x] Step 4: 새 테스트·전체 `npm test`, `npm run typecheck`, 변경 파일 `eslint`, `git diff --check` → PASS.
-- [ ] Step 5: API/화면 계약·FE-021 요구사항·검증/미검증 기록 갱신하고 커밋. 별도 전체 리뷰 수행. 완료 코드 푸시/MR은 사용자 요청 전 보류.
+- [x] Step 5: API/화면 계약·FE-021 요구사항·검증/미검증 기록 갱신하고 커밋. 별도 전체 리뷰 수행. 완료 코드 푸시/MR은 사용자 요청 전 보류.
