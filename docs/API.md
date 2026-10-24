@@ -9,7 +9,62 @@
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
-광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 광고 조회·신고 접수 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 분양 광고 조회 계약은 아래 절을 따른다. 일반 앱은 아직 빈 응답이며, 신고 접수·프론트 서버 어댑터·운영 배포는 후속 작업이다.
+
+### BE-044 분양 광고 조회·관리자 미리보기 (2026-10-24)
+
+| GET 경로 | 인증 | 성공 code / mode |
+|---|---|---|
+| `/api/v1/advertising/presale-campaigns` | 기존 앱 Bearer JWT | CAMPAIGN_FEED_SUCCESS / DISABLED |
+| `/api/v1/admin/bm/presale-campaigns/preview` | BE-071 관리자 쿠키, 현재 ACTIVE + BM 권한 | CAMPAIGN_PREVIEW_SUCCESS / ADMIN_PREVIEW |
+
+두 경로는 `Cache-Control: no-store`. 일반 앱 요청은 어떤 승인 자료·쿼리/헤더/환경값이 있어도
+items=[]이며 DB 후보 조회를 하지 않는다. 외부 게시 활성화 옵션은 없다. 관리자 응답도
+`displayEnabled=false`인 내부 미리보기일 뿐 일반 앱으로 전달하거나 게시 승인으로 간주하지 않는다.
+
+공통 query:
+
+- `placement`: MAP/LIST 중 하나(대문자), 필수. DETAIL은 후속 상세 계약 전 400.
+- `west`, `south`, `east`, `north`: 필수 유한 WGS84 수치. 경도 -180..180, 위도 -90..90,
+  west<east, south<north. 해당 화면의 지도 영역만 보내며 기기 GPS/찜 이력은 받지 않는다.
+- `beforeId`: 선택, 양수 캠페인 ID. `size`: 선택, 기본 20/최대 100/최소 1.
+  size는 내부 DB 스캔 크기이지 상업적 광고 노출 개수가 아니다.
+- 형식/누락/범위 오류는 일반 앱 비활성 경로에서도 400 COMMON_INVALID_REQUEST.
+  미인증 401, 관리자 BM 권한 부족 403. 기존 관리자 인증 정책을 완화하지 않는다.
+
+공통 data 예시(가상 자료):
+
+```json
+{
+  "mode": "ADMIN_PREVIEW",
+  "displayEnabled": false,
+  "asOf": "2026-11-02T03:00:00Z",
+  "items": [{
+    "campaignId": 12, "revision": 1, "id": "presale-12", "category": "PRESALE", "campaignType": "UNSOLD",
+    "advertiserName": "가상 광고주", "title": "분양 안내", "description": "공식 공고 확인",
+    "actionLabel": "분양 정보 보기", "status": "APPROVED", "businessActive": true,
+    "startsAt": "2026-11-01T01:00:00Z", "endsAt": "2026-11-10T01:00:00Z",
+    "placements": ["map"], "regionCodes": ["11680"], "location": {"longitude": 127.0, "latitude": 37.5}
+  }],
+  "nextCursor": null, "hasMore": false,
+  "policy": {"maxCount": null, "minRepeatMs": null, "listGap": null}
+}
+```
+
+실제 앱 경로는 mode=DISABLED, items=[], nextCursor=null, hasMore=false다. 두 경로 모두
+노출 개수·간격·재노출 등 정책은 null이며 예시값으로 채우지 않는다. 이미지 URL·랜딩/연락처·가격은
+이번 DTO에 없다. 특히 원본 소재 참조, 사용권/계약 근거, 예산, 내부 연락처/관리자/회원 ID,
+멱등성 키·감사는 반환하지 않는다.
+
+관리자 미리보기는 현재 승인 revision, ACTIVE/미삭제 분양 광고주, 유효한 자료/서울 지역 코드,
+`[startsAt,endsAt)`, placement, viewport(좌표 경계 포함)를 매번 재확인한다.
+JPQL join으로 최대 size+1행을 읽어 N+1·무제한 스캔을 막는다. 필터 후 items=[]이어도 hasMore=true일 수 있다.
+nextCursor는 **반환된 광고가 아닌 마지막 스캔 행의 ID**다. 다음 요청에 그대로 전달해야 하며
+빈 페이지를 전체 결과 없음으로 오인하지 않는다. 커서는 스냅샷이 아니므로 조회 사이 변경은 다음 조회에 반영한다.
+노출 이벤트·감사/상태 변경은 일어나지 않는다.
+
+프론트 source 연결, 광고 상세/이미지, 신고·중지 전파·성과 집계 및 정책 확정 후 외부 노출은 별도 작업이다.
+관리자 쿠키를 일반 앱에 배포하거나 관리자 미리보기를 운영 피드로 사용하지 않는다.
 
 ### BE-044 분양·미분양 캠페인 내부 관리 (2026-10-24)
 

@@ -96,6 +96,10 @@ erDiagram
 
 내부 관리 전용. APPROVED는 실제 게시가 아니며 외부 피드/업로드/과금 테이블은 추가하지 않는다.
 
+2026-10-24 조회 API 추가: schema/Flyway 변경 없음. 캠페인·현재 승인 소재·ACTIVE 분양 광고주를
+단일 JPQL join으로 읽고 ID 내림차순 커서로 스캔한다. 조회는 자료·감사·노출 이벤트를 생성하지 않는다.
+앱 API는 빈 응답이며 관리자 미리보기 DTO는 계약/소재 참조·내부 연락처·행위자 FK를 포함하지 않는다.
+
 | 테이블 | 주요 컬럼 / 관계 |
 |---|---|
 | presale_campaign | id PK; business_id→business_account; created/updated/deleted_by_admin_id→admin_account; legacy created/updated/deleted_by_member_id→member; client_request_id UUID; request_fingerprint; status; current_revision; approved_revision; row_version; created/updated/deleted_at |
