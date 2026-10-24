@@ -33,13 +33,13 @@ service/CampaignFeedService.java; tests advertising/CampaignFeedPostgresTest.jav
 **Interfaces:** preview(CampaignFeedQuery)->CampaignFeedResponse; disabled(CampaignFeedQuery)->CampaignFeedResponse.
 Repository scanFeed(Long beforeId, Pageable)->List<CampaignFeedRow> joins campaign/revision/business.
 
-- [ ] Write PostgreSQL tests first: approved in-bounds response; wrong state/revision/type/placement/region;
+- [x] Write PostgreSQL tests first: approved in-bounds response; wrong state/revision/type/placement/region;
   exact start/end; paused/deleted/type-changed business; campaign edit/delete; seek after filtered empty pages;
   invalid query; sensitive JSON absence; bounded SQL independent of row count; disabled feed empty.
-- [ ] Run `./gradlew.bat postgresTest --tests '*CampaignFeedPostgresTest' --console=plain`; confirm RED.
-- [ ] Implement exact interfaces/query/DTO allow-list and eligibility from spec.
-- [ ] Rerun same command to GREEN; run `./gradlew.bat test --console=plain` for baseline/regression.
-- [ ] Commit service/query and tests.
+- [x] Run `./gradlew.bat postgresTest --tests '*CampaignFeedPostgresTest' --console=plain`; confirm RED.
+- [x] Implement exact interfaces/query/DTO allow-list and eligibility from spec.
+- [x] Rerun same command to GREEN; run `./gradlew.bat test --console=plain` for baseline/regression.
+- [x] Commit service/query and tests.
 
 ### Task 2: HTTP authentication boundaries and team documentation
 
@@ -50,12 +50,12 @@ docs/review/BE-044_FEED_VERIFICATION.md.
 
 **Interfaces:** consumes Task 1 preview/disabled; exposes two GET paths from spec with no-store responses.
 
-- [ ] Add real-login HTTP tests first: BM cookie success, app token/anonymous/community-only/revoked/disabled
+- [x] Add real-login HTTP tests first: BM cookie success, app token/anonymous/community-only/revoked/disabled
   admin denied, app JWT empty response, malformed/invalid bounds and placement 400, no-store headers,
   secret-free JSON, GET never creates audit/state changes. Reuse existing real login/Redis I/O fixture.
-- [ ] Run `./gradlew.bat test --tests '*BmCampaignFeedHttpTest' --console=plain`; confirm RED.
-- [ ] Implement controllers with @ModelAttribute query validation; no security-chain relaxation.
+- [x] Run `./gradlew.bat test --tests '*BmCampaignFeedHttpTest' --console=plain`; confirm RED.
+- [x] Implement controllers with @ModelAttribute query validation; no security-chain relaxation.
 - [ ] Rerun HTTP tests to GREEN. Run full `test` and PostgreSQL feed + campaign + BM session/authorization regressions.
-- [ ] Update API/ERD/requirements/contract with private preview vs disabled app contract and no schema change.
+- [x] Update API/ERD/requirements/contract with private preview vs disabled app contract and no schema change.
 - [ ] Review diff, record real verification counts, commit. One fresh-context whole-branch review; fix important
   findings through RED/GREEN and rerun relevant/full suites. No external release or final code push without request.
