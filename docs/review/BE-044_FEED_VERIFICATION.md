@@ -23,7 +23,14 @@
 - HTTP GREEN: BmCampaignFeedHttpTest 7/7, 실패/오류/skip 0. 실제 관리자 로그인 쿠키,
   앱/관리자 인증 경계, 권한 회수·정지·idle 만료, 입력 오류, no-store, 앱 활성화 우회 실패를 검증.
 - Task 1 기본 전체 회귀: 2,974건 중 2,937 통과·기존 조건부 skip 37·실패/오류 0 (4분).
-- 최종 전체 기본/영향 PostgreSQL 회귀와 독립 리뷰 결과는 아래에 추가한다. 아직 완료 판정 전.
+- 최종 결합 회귀: `./gradlew.bat test postgresTest --tests '*CampaignFeedPostgresTest' --tests '*PresaleCampaignPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmActorMigrationPostgresTest' --console=plain`
+  → BUILD SUCCESSFUL (5분 46초).
+  - 기본: 410클래스, 총 2,981건 / 통과 2,944 / 기존 조건부 skip 37 / 실패·오류 0.
+  - PostgreSQL: 6클래스, 총 51건 / 통과 51 / skip·실패·오류 0.
+    조회 15 + 캠페인 10 + 사업자 13 + 관리자 쿠키 7 + 권한/동시성 5 + V54→V55 이관 1.
+- Task 2 완료 기록에서 `test`를 다시 실행해 캐시 최신 상태 확인(BUILD SUCCESSFUL).
+- `git diff --check` 통과. 기존 Flyway·설정·의존성 파일 변경 없음.
+- 독립 리뷰는 구현/테스트 커밋 전체를 대상으로 별도 수행하며 결과를 아래에 추가한다.
 
 ### 테스트 경계
 
