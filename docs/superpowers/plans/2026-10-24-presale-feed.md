@@ -57,5 +57,5 @@ docs/review/BE-044_FEED_VERIFICATION.md.
 - [x] Implement controllers with @ModelAttribute query validation; no security-chain relaxation.
 - [x] Rerun HTTP tests to GREEN. Run full `test` and PostgreSQL feed + campaign + BM session/authorization regressions.
 - [x] Update API/ERD/requirements/contract with private preview vs disabled app contract and no schema change.
-- [ ] Review diff, record real verification counts, commit. One fresh-context whole-branch review; fix important
+- [x] Review diff, record real verification counts, commit. One fresh-context whole-branch review; fix important
   findings through RED/GREEN and rerun relevant/full suites. No external release or final code push without request.
