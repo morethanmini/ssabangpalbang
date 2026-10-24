@@ -24,6 +24,62 @@ import static org.assertj.core.api.Assertions.*;
 @SpringBootTest(classes=CampaignServiceTestSupport.TestApplication.class,properties={
         "spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true"})
 class PresaleCampaignPostgresTest extends CampaignServiceTestSupport {
+    @Test void legacyBusinessKeepsMemberHistoryAndCannotBecomeAdminReplay() {
+        var request = new com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest(UUID.randomUUID(),
+                new com.ssafy.ssabangpalbang.business.dto.BusinessDetails(
+                        com.ssafy.ssabangpalbang.business.domain.BusinessType.DEVELOPER_ADVERTISER,
+                        "이력 업체",null,"담당자","01012345678",null));
+        var original = businessService.create(request).response();
+        long id = original.businessId();
+        jdbc.update("UPDATE business_account SET created_by_member_id=?,updated_by_member_id=?,created_by_admin_id=NULL,updated_by_admin_id=NULL WHERE id=?",adminId,adminId,id);
+        jdbc.update("UPDATE business_audit_log SET actor_member_id=?,actor_admin_id=NULL WHERE business_id=?",adminId,id);
+        var legacy = businessService.get(id);
+        assertThat(legacy.createdByAdminId()).isNull();
+        assertThat(legacy.legacyActorHistory()).isTrue();
+        var changed = businessService.update(id,new com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest(legacy.version(),request.details()));
+        assertThat(changed.updatedByAdminId()).isEqualTo(adminId);
+        assertThat(changed.createdByAdminId()).isNull();
+        assertThat(changed.legacyActorHistory()).isTrue();
+        assertThat(jdbc.queryForMap("SELECT created_by_member_id,updated_by_member_id FROM business_account WHERE id=?",id))
+                .containsEntry("created_by_member_id",adminId).containsEntry("updated_by_member_id",adminId);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_audit_log WHERE business_id=? AND actor_member_id=? AND actor_admin_id IS NULL",Long.class,id,adminId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_audit_log WHERE business_id=? AND actor_admin_id=? AND actor_member_id IS NULL",Long.class,id,adminId)).isEqualTo(1);
+        var fresh = businessService.create(request);
+        assertThat(fresh.alreadyCreated()).isFalse();
+        assertThat(fresh.response().businessId()).isNotEqualTo(id);
+        assertThat(fresh.response().legacyActorHistory()).isFalse();
+        assertThat(businessService.create(request).alreadyCreated()).isTrue();
+        actor.set(newAdmin());
+        assertThat(businessService.create(request).response().businessId()).isNotIn(id,fresh.response().businessId());
+    }
+
+    @Test void legacyCampaignPreservesRevisionAndAuditWhileNewEditsUseRealAdmin() {
+        var request = request();
+        long id = service.create(request).response().campaignId();
+        jdbc.update("UPDATE presale_campaign SET created_by_member_id=?,updated_by_member_id=?,created_by_admin_id=NULL,updated_by_admin_id=NULL WHERE id=?",adminId,adminId,id);
+        jdbc.update("UPDATE presale_campaign_revision SET created_by_member_id=?,created_by_admin_id=NULL WHERE campaign_id=?",adminId,id);
+        jdbc.update("UPDATE presale_campaign_audit SET actor_member_id=?,actor_admin_id=NULL WHERE campaign_id=?",adminId,id);
+        String oldJson = jdbc.queryForObject("SELECT details::text FROM presale_campaign_revision WHERE campaign_id=?",String.class,id);
+        var legacy = service.get(id);
+        assertThat(legacy.createdByAdminId()).isNull();
+        assertThat(legacy.legacyActorHistory()).isTrue();
+        var changed = service.update(id,new CampaignUpdateRequest(legacy.version(),CampaignFixtures.details(b->b.title="관리자 수정"),"정상 수정"));
+        assertThat(changed.updatedByAdminId()).isEqualTo(adminId);
+        assertThat(changed.createdByAdminId()).isNull();
+        assertThat(changed.legacyActorHistory()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT details::text FROM presale_campaign_revision WHERE campaign_id=? AND revision=1",String.class,id)).isEqualTo(oldJson);
+        assertThat(jdbc.queryForObject("SELECT created_by_member_id FROM presale_campaign_revision WHERE campaign_id=? AND revision=1",Long.class,id)).isEqualTo(adminId);
+        assertThat(jdbc.queryForObject("SELECT created_by_admin_id FROM presale_campaign_revision WHERE campaign_id=? AND revision=2",Long.class,id)).isEqualTo(adminId);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=? AND actor_member_id=? AND actor_admin_id IS NULL",Long.class,id,adminId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=? AND actor_admin_id=? AND actor_member_id IS NULL",Long.class,id,adminId)).isEqualTo(1);
+        var fresh = service.create(request);
+        assertThat(fresh.alreadyCreated()).isFalse();
+        assertThat(fresh.response().campaignId()).isNotEqualTo(id);
+        assertThat(fresh.response().legacyActorHistory()).isFalse();
+        assertThat(service.create(request).alreadyCreated()).isTrue();
+        actor.set(newAdmin());
+        assertThat(service.create(request).response().campaignId()).isNotIn(id,fresh.response().campaignId());
+    }
     @Container static final PostgreSQLContainer<?> POSTGRES=Be033PostgresContainerFactory.create();
     @Autowired PlatformTransactionManager txManager;
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
@@ -51,7 +107,7 @@ class PresaleCampaignPostgresTest extends CampaignServiceTestSupport {
     @Test void databaseEnforcesUniqueKeysForeignKeysVersionsAndReasons() {
         var req=request(); long id=service.create(req).response().campaignId();
         assertThatThrownBy(()->jdbc.update("""
-                INSERT INTO presale_campaign(business_id,created_by_member_id,updated_by_member_id,client_request_id,
+                INSERT INTO presale_campaign(business_id,created_by_admin_id,updated_by_admin_id,client_request_id,
                 request_fingerprint,status,current_revision,row_version,created_at,updated_at)
                 VALUES (?,?,?,?,?,'DRAFT',1,0,now(),now())
                 """,businessId,adminId,adminId,req.clientRequestId(),"a".repeat(64)))
@@ -62,12 +118,12 @@ class PresaleCampaignPostgresTest extends CampaignServiceTestSupport {
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
         assertThatThrownBy(()->jdbc.update("""
-                INSERT INTO presale_campaign_revision(campaign_id,revision,details,created_by_member_id,created_at)
+                INSERT INTO presale_campaign_revision(campaign_id,revision,details,created_by_admin_id,created_at)
                 VALUES (?,1,'{}'::jsonb,?,now())
                 """,id,adminId)).isInstanceOf(DataIntegrityViolationException.class);
         for(long campaign:List.of(id,Long.MAX_VALUE)) {
             assertThatThrownBy(()->jdbc.update("""
-                    INSERT INTO presale_campaign_audit(campaign_id,revision,campaign_version,actor_member_id,action,
+                    INSERT INTO presale_campaign_audit(campaign_id,revision,campaign_version,actor_admin_id,action,
                     to_status,reason,created_at) VALUES (?,1,0,?,'CREATE_CAMPAIGN','DRAFT',?,now())
                     """,campaign,adminId,campaign==id ? " " : "유효한 사유")).isInstanceOf(DataIntegrityViolationException.class);
         }

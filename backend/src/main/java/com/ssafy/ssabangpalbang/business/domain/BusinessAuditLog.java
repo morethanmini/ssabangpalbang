@@ -29,8 +29,11 @@ public class BusinessAuditLog {
     @Column(name = "business_version", updatable = false)
     private Long businessVersion;
 
-    @Column(name = "actor_member_id", nullable = false, updatable = false)
+    @Column(name = "actor_member_id", updatable = false)
     private Long actorMemberId;
+
+    @Column(name = "actor_admin_id", updatable = false)
+    private Long actorAdminId;
 
     @Column(nullable = false, updatable = false, length = 30)
     private String action;
@@ -47,20 +50,20 @@ public class BusinessAuditLog {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    public static BusinessAuditLog record(Long businessId, Long actorMemberId, String action,
+    public static BusinessAuditLog record(Long businessId, Long adminId, String action,
                                           Long businessVersion, Instant now) {
         BusinessAuditLog log = new BusinessAuditLog();
         log.businessId = businessId;
         log.businessVersion = businessVersion;
-        log.actorMemberId = actorMemberId;
+        log.actorAdminId = adminId;
         log.action = action;
         log.createdAt = now;
         return log;
     }
 
-    public static BusinessAuditLog lifecycle(Long businessId, Long actorId, String action,
+    public static BusinessAuditLog lifecycle(Long businessId, Long adminId, String action,
             Long version, Instant now, BusinessStatus from, BusinessStatus to, String reason) {
-        BusinessAuditLog log = record(businessId, actorId, action, version, now);
+        BusinessAuditLog log = record(businessId, adminId, action, version, now);
         log.fromStatus = from;
         log.toStatus = to;
         log.reason = reason;

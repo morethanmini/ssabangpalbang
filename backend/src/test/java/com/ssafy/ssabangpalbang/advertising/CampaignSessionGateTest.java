@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// Real BE-071 HTTP chain + actual BM account, intentionally no AdminSessionVerifier adapter.
+// Real BE-071 HTTP chain and identity adapter. Session I/O is isolated here; full login is tested separately.
 @org.springframework.test.context.ActiveProfiles("campaign-test")
 @SpringBootTest(classes=CampaignServiceTestSupport.TestApplication.class,properties={
         "spring.datasource.url=jdbc:h2:mem:campaign_gate;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
@@ -46,12 +46,11 @@ class CampaignSessionGateTest {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign",Long.class)).isZero();
     }
-    @Test void validBmSessionStillFailsClosedWithoutMemberActorAdapterOnEveryOperation() throws Exception {
+    @Test void validBmSessionReachesBmServicesButNoSessionCannotCallDirectly() throws Exception {
         var account=accounts.saveAndFlush(AdminAccount.create("test-"+UUID.randomUUID(),"unused","테스트 운영자",Set.of(AdminPermission.BM)));
         when(store.touch("test-session")).thenReturn(Optional.of(account.getId()));
         Cookie session=new Cookie("SSBP_ADMIN_SESSION","test-session");
-        var first=mvc.perform(get(PATH).cookie(session)).andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ADMIN_SESSION_REQUIRED")).andReturn();
+        var first=mvc.perform(get(PATH).cookie(session)).andExpect(status().isOk()).andReturn();
         Cookie xsrf=first.getResponse().getCookie("XSRF-TOKEN");
         assertThat(xsrf).isNotNull();
         String create="{\"clientRequestId\":\""+UUID.randomUUID()+"\",\"businessId\":1,\"details\":{}}";
@@ -65,10 +64,12 @@ class CampaignSessionGateTest {
                         "evidenceReferences":["proof"],"reason":"검토"}
                         """),
                 delete(PATH+"/1").content("{\"version\":0,\"reason\":\"삭제\"}"));
+        int index=0;
+        int[] expected={409,404,404,404,404,404};
         for(var r:requests) {
             mvc.perform(r.cookie(session,xsrf).header("X-XSRF-TOKEN",xsrf.getValue())
                     .header("X-Admin","true").contentType(MediaType.APPLICATION_JSON))
-                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ADMIN_SESSION_REQUIRED"));
+                    .andExpect(status().is(expected[index++]));
         }
         mvc.perform(post(PATH).cookie(session).contentType(MediaType.APPLICATION_JSON).content(create))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("COMMON_FORBIDDEN"));

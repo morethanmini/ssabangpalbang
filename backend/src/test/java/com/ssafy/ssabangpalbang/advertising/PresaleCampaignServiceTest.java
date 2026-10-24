@@ -132,7 +132,7 @@ class PresaleCampaignServiceTest extends CampaignServiceTestSupport {
     }
     @Test void revokedAdminCannotReadOrWriteEvenWithVerifiedIdentity() {
         var c=service.create(request()).response();
-        jdbc.update("DELETE FROM admin_member WHERE member_id=?",adminId);
+        jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=?",adminId);
         conflict(()->service.get(c.campaignId()),ErrorCode.ADMIN_ACCESS_DENIED);
         conflict(()->service.create(request()),ErrorCode.ADMIN_ACCESS_DENIED);
     }

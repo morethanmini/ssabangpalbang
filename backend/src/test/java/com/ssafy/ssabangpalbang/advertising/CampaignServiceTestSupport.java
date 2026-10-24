@@ -1,7 +1,7 @@
 package com.ssafy.ssabangpalbang.advertising;
 
-import com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier;
-import com.ssafy.ssabangpalbang.admin.service.AdminAccessService;
+import com.ssafy.ssabangpalbang.admin.security.AdminWebSessionVerifier;
+import com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService;
 import com.ssafy.ssabangpalbang.advertising.domain.CampaignStatus;
 import com.ssafy.ssabangpalbang.advertising.dto.request.*;
 import com.ssafy.ssabangpalbang.advertising.dto.response.CampaignResponse;
@@ -34,7 +34,7 @@ abstract class CampaignServiceTestSupport {
     @Autowired AdminBusinessService businessService;
     @Autowired MemberRepository members;
     @Autowired JdbcTemplate jdbc;
-    @MockitoBean AdminSessionVerifier sessions;
+    @MockitoBean AdminWebSessionVerifier sessions;
     @MockitoBean JwtTokenProvider tokens;
     final ThreadLocal<Long> actor = new ThreadLocal<>();
     long adminId;
@@ -43,14 +43,15 @@ abstract class CampaignServiceTestSupport {
     @BeforeEach void setupCampaign() {
         adminId = newAdmin();
         actor.set(adminId);
-        when(sessions.requireVerifiedMemberId()).thenAnswer(ignored -> actor.get());
+        when(sessions.requireVerifiedAdminId()).thenAnswer(ignored -> actor.get());
         businessId = newBusiness(BusinessType.DEVELOPER_ADVERTISER);
     }
     @AfterEach void clearActor() { actor.remove(); }
     long newAdmin() {
         String unique = UUID.randomUUID().toString();
         long id = members.saveAndFlush(new Member(unique+"@example.com","unused",unique)).getId();
-        jdbc.update("INSERT INTO admin_member(member_id, created_at) VALUES (?, CURRENT_TIMESTAMP)",id);
+        jdbc.update("INSERT INTO admin_account(id,login_id,password_hash,name,status,created_at,updated_at) VALUES (?,?,\'unused\',\'test\',\'ACTIVE\',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",id,unique);
+        jdbc.update("INSERT INTO admin_account_permission(admin_account_id,permission) VALUES (?,\'BM\')",id);
         return id;
     }
     long newBusiness(BusinessType type) {
@@ -87,7 +88,7 @@ abstract class CampaignServiceTestSupport {
             "com.ssafy.ssabangpalbang.member","com.ssafy.ssabangpalbang.admin.domain"})
     @EnableJpaRepositories({"com.ssafy.ssabangpalbang.advertising.repository","com.ssafy.ssabangpalbang.business.repository",
             "com.ssafy.ssabangpalbang.member.repository","com.ssafy.ssabangpalbang.admin.repository"})
-    @Import({AdminAccessService.class,AuthSecurityConfiguration.class,GlobalExceptionHandler.class})
+    @Import({AdminBmAccessService.class, com.ssafy.ssabangpalbang.admin.security.SecurityContextAdminWebSessionVerifier.class,AuthSecurityConfiguration.class,GlobalExceptionHandler.class})
     static class TestApplication {
         @Bean Clock clock() { return Clock.fixed(CampaignFixtures.NOW,ZoneOffset.UTC); }
     }

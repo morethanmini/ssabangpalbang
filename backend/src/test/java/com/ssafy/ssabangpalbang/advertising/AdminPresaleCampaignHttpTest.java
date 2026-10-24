@@ -121,8 +121,8 @@ class AdminPresaleCampaignHttpTest extends CampaignServiceTestSupport {
         assertThat(audits(c.campaignId())).isEqualTo(2);
     }
     @Test void spoofedActorFieldsDoNotChangeVerifiedCreator() throws Exception {
-        create(body().put("createdByMemberId",999999).put("approved",true).put("externalDisplayEnabled",true))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.createdByMemberId").value(adminId))
+        create(body().put("createdByAdminId",999999).put("approved",true).put("externalDisplayEnabled",true))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.createdByAdminId").value(adminId))
                 .andExpect(jsonPath("$.data.status").value("DRAFT"))
                 .andExpect(jsonPath("$.data.externalDisplayEnabled").value(false));
     }

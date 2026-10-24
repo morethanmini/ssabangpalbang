@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// Intentionally NO AdminSessionVerifier bean: this is the shipping, pre-BE-071 configuration.
+// Real identity adapter: an ordinary app principal can never impersonate an admin-web principal.
 @SpringBootTest(classes = AdminBusinessHttpTest.TestApplication.class, properties = {
         "spring.datasource.url=jdbc:h2:mem:business_session_gate;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop", "spring.flyway.enabled=false"
@@ -40,7 +40,7 @@ class AdminBusinessSessionGateTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AdminBusinessService service;
     @MockitoBean JwtTokenProvider tokens;
-    private static final String PATH = "/api/v1/admin/businesses";
+    private static final String PATH = "/api/v1/admin/bm/businesses";
 
     @Test
     void appTokenAndAdminGrantCannotReplaceAdminWebSession() throws Exception {

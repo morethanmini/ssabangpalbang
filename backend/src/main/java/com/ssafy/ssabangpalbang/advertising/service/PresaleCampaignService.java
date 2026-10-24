@@ -1,6 +1,6 @@
 package com.ssafy.ssabangpalbang.advertising.service;
 
-import com.ssafy.ssabangpalbang.admin.service.AdminAccessService;
+import com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService;
 import com.ssafy.ssabangpalbang.advertising.domain.*;
 import com.ssafy.ssabangpalbang.advertising.dto.CampaignDetails;
 import com.ssafy.ssabangpalbang.advertising.dto.request.*;
@@ -20,7 +20,7 @@ import java.util.Objects;
 @Service @RequiredArgsConstructor @Transactional
 public class PresaleCampaignService {
     private static final ZoneId SEOUL=ZoneId.of("Asia/Seoul");
-    private final AdminAccessService access;
+    private final AdminBmAccessService access;
     private final BusinessPartnerRepository businesses;
     private final PresaleCampaignRepository campaigns;
     private final CampaignRevisionRepository revisions;
@@ -28,11 +28,11 @@ public class PresaleCampaignService {
     private final Clock clock;
 
     public CreateResult create(CampaignCreateRequest request) {
-        Long actor=access.requireActiveAdmin();
+        Long actor=access.requireActiveBmAdmin();
         if(request==null || request.clientRequestId()==null || request.businessId()==null || request.businessId()<=0) invalid();
         CampaignValidation.validateDraft(request.details());
         String fingerprint=CampaignFingerprint.of(request.businessId(),request.details());
-        var identity=campaigns.findIdentityByCreatedByMemberIdAndClientRequestId(actor,request.clientRequestId()).orElse(null);
+        var identity=campaigns.findIdentityByCreatedByAdminIdAndClientRequestId(actor,request.clientRequestId()).orElse(null);
         if(identity!=null) {
             lockBusiness(identity.getBusinessId());
             var existing=campaigns.findForUpdate(identity.getId()).orElseThrow(()->new BusinessException(ErrorCode.CAMPAIGN_NOT_FOUND));
@@ -49,18 +49,18 @@ public class PresaleCampaignService {
         return new CreateResult(response(c),false);
     }
     public CampaignResponse get(Long id) {
-        access.requireActiveAdmin();
+        access.requireActiveBmAdmin();
         return response(campaigns.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(()->new BusinessException(ErrorCode.CAMPAIGN_NOT_FOUND)));
     }
     public CampaignListResponse list(int page,int size) {
-        access.requireActiveAdmin();
+        access.requireActiveBmAdmin();
         if(page<0 || size<1 || size>100 || (long)page*size>Integer.MAX_VALUE) invalid();
         var result=campaigns.findByDeletedAtIsNull(PageRequest.of(page,size,Sort.by("id").descending()));
         return new CampaignListResponse(result.stream().map(this::response).toList(),page,size,result.getTotalElements(),result.hasNext());
     }
     public CampaignResponse update(Long id,CampaignUpdateRequest request) {
-        Long actor=access.requireActiveAdmin();
+        Long actor=access.requireActiveBmAdmin();
         if(request==null) invalid();
         validateReason(request.reason()); CampaignValidation.validateDraft(request.details());
         var c=lockVersion(id,request.version());
@@ -72,7 +72,7 @@ public class PresaleCampaignService {
         return response(c);
     }
     public CampaignResponse changeStatus(Long id,CampaignStatusRequest request) {
-        Long actor=access.requireActiveAdmin();
+        Long actor=access.requireActiveBmAdmin();
         if(request==null || request.status()==null) invalid();
         validateReason(request.reason());
         var c=lockVersion(id,request.version());
@@ -84,7 +84,7 @@ public class PresaleCampaignService {
         return response(c);
     }
     public CampaignResponse review(Long id,CampaignReviewRequest request) {
-        Long actor=access.requireActiveAdmin();
+        Long actor=access.requireActiveBmAdmin();
         validateReview(request);
         var c=lockVersion(id,request.version());
         if(!Objects.equals(c.getCurrentRevision(),request.revision())) throw new BusinessException(ErrorCode.CAMPAIGN_REVISION_CONFLICT);
@@ -98,7 +98,7 @@ public class PresaleCampaignService {
         return response(c);
     }
     public void delete(Long id,CampaignDeleteRequest request) {
-        Long actor=access.requireActiveAdmin();
+        Long actor=access.requireActiveBmAdmin();
         if(request==null) invalid();
         validateReason(request.reason());
         var c=lockVersion(id,request.version());Instant now=now();var previous=c.getStatus();
@@ -132,7 +132,7 @@ public class PresaleCampaignService {
         var b=businesses.findById(c.getBusinessId()).orElse(null);
         return new CampaignResponse(c.getId(),c.getBusinessId(),d,c.getCurrentRevision(),c.getApprovedRevision(),c.getVersion(),
                 c.getStatus(),CampaignEligibility.evaluate(c,d,activeAdvertiser(b),now()),false,
-                c.getCreatedByMemberId(),c.getUpdatedByMemberId(),c.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
+                c.getCreatedByAdminId(),c.getUpdatedByAdminId(),c.hasLegacyActorHistory(),c.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
                 c.getUpdatedAt().atZone(SEOUL).toOffsetDateTime());
     }
     private boolean managedAdvertiser(BusinessPartner b) {

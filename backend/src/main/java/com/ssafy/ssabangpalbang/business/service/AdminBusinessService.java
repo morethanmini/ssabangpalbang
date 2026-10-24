@@ -1,6 +1,6 @@
 package com.ssafy.ssabangpalbang.business.service;
 
-import com.ssafy.ssabangpalbang.admin.service.AdminAccessService;
+import com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService;
 import com.ssafy.ssabangpalbang.business.domain.BusinessAuditLog;
 import com.ssafy.ssabangpalbang.business.domain.BusinessPartner;
 import com.ssafy.ssabangpalbang.business.dto.BusinessDetails;
@@ -30,15 +30,15 @@ import java.time.temporal.ChronoUnit;
 @Transactional
 public class AdminBusinessService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private final AdminAccessService access;
+    private final AdminBmAccessService access;
     private final BusinessPartnerRepository businesses;
     private final BusinessAuditLogRepository audits;
     private final Clock clock;
 
     public CreateResult create(BusinessCreateRequest request) {
-        Long actorId = access.requireActiveAdmin();
+        Long actorId = access.requireActiveBmAdmin();
         String fingerprint = BusinessRequestFingerprint.of(request.details());
-        BusinessPartner existing = businesses.findByCreatedByMemberIdAndClientRequestId(actorId, request.clientRequestId())
+        BusinessPartner existing = businesses.findByCreatedByAdminIdAndClientRequestId(actorId, request.clientRequestId())
                 .orElse(null);
         if (existing != null) {
             if (!fingerprint.equals(existing.getRequestFingerprint())) {
@@ -58,13 +58,13 @@ public class AdminBusinessService {
     }
 
     public BusinessResponse get(Long id) {
-        access.requireActiveAdmin();
+        access.requireActiveBmAdmin();
         return toResponse(businesses.findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_NOT_FOUND)));
     }
 
     public BusinessListResponse list(int page, int size) {
-        access.requireActiveAdmin();
+        access.requireActiveBmAdmin();
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
@@ -74,7 +74,7 @@ public class AdminBusinessService {
     }
 
     public BusinessResponse update(Long id, BusinessUpdateRequest request) {
-        Long actorId = access.requireActiveAdmin();
+        Long actorId = access.requireActiveBmAdmin();
         BusinessPartner business = lockVersion(id, request.version());
         Instant now = now();
         business.update(actorId, request.details().toProfile(), now);
@@ -84,7 +84,7 @@ public class AdminBusinessService {
     }
 
     public BusinessResponse changeStatus(Long id, BusinessStatusChangeRequest request) {
-        Long actorId = access.requireActiveAdmin();
+        Long actorId = access.requireActiveBmAdmin();
         BusinessPartner business = lockVersion(id, request.version());
         validateReason(request.reason());
         var previous = business.getStatus();
@@ -100,7 +100,7 @@ public class AdminBusinessService {
     }
 
     public void delete(Long id, BusinessDeleteRequest request) {
-        Long actorId = access.requireActiveAdmin();
+        Long actorId = access.requireActiveBmAdmin();
         BusinessPartner business = lockVersion(id, request.version());
         validateReason(request.reason());
         Instant now = now();
@@ -129,7 +129,7 @@ public class AdminBusinessService {
     private BusinessResponse toResponse(BusinessPartner business) {
         return new BusinessResponse(business.getId(), BusinessDetails.from(business.getProfile()), business.getVersion(),
                 business.getStatus(), business.isDisplayEligible(),
-                business.getCreatedByMemberId(), business.getUpdatedByMemberId(),
+                business.getCreatedByAdminId(), business.getUpdatedByAdminId(), business.hasLegacyActorHistory(),
                 business.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
                 business.getUpdatedAt().atZone(SEOUL).toOffsetDateTime());
     }

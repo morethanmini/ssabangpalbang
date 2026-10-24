@@ -16,11 +16,12 @@ public class CampaignRevision {
     @Column(name="campaign_id",nullable=false,updatable=false) private Long campaignId;
     @Column(nullable=false,updatable=false) private Integer revision;
     @JdbcTypeCode(SqlTypes.JSON) @Column(nullable=false,updatable=false,columnDefinition="jsonb") private CampaignDetails details;
-    @Column(name="created_by_member_id",nullable=false,updatable=false) private Long createdByMemberId;
+    @Column(name="created_by_member_id",updatable=false) private Long createdByMemberId;
+    @Column(name="created_by_admin_id",updatable=false) private Long createdByAdminId;
     @Column(name="created_at",nullable=false,updatable=false) private Instant createdAt;
     public static CampaignRevision snapshot(PresaleCampaign c,CampaignDetails d,Long actor,Instant now) {
         CampaignRevision r=new CampaignRevision();
-        r.campaignId=c.getId();r.revision=c.getCurrentRevision();r.details=d;r.createdByMemberId=actor;r.createdAt=now;
+        r.campaignId=c.getId();r.revision=c.getCurrentRevision();r.details=d;r.createdByAdminId=actor;r.createdAt=now;
         return r;
     }
 }

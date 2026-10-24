@@ -8,7 +8,7 @@ import java.util.*;
 
 public interface PresaleCampaignRepository extends JpaRepository<PresaleCampaign,Long> {
     interface Identity { Long getId();Long getBusinessId(); }
-    Optional<Identity> findIdentityByCreatedByMemberIdAndClientRequestId(Long actorId,UUID requestId);
+    Optional<Identity> findIdentityByCreatedByAdminIdAndClientRequestId(Long actorId,UUID requestId);
     @Query("SELECT c.businessId FROM PresaleCampaign c WHERE c.id=:id")
     Optional<Long> findBusinessId(@Param("id") Long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
