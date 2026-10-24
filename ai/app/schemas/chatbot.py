@@ -24,6 +24,9 @@ REPORT_BASIS_LABEL = "리포트 기반"
 WEB_BASIS_TYPE = "WEB"
 WEB_BASIS_LABEL = "웹 기반"
 NONE_BASIS_TYPE = "NONE"
+PUBLIC_DATA_BASIS_TYPE = "PUBLIC_DATA"
+PUBLIC_DATA_BASIS_LABEL = "공공데이터 기반"
+TRANSACTION_SOURCE_TYPE = "REAL_ESTATE_TRANSACTION"
 
 INSUFFICIENT_EVIDENCE_ANSWER = "신뢰할 수 있는 자료를 찾지 못해 답변드리기 어렵습니다."
 """Returned instead of guessing when no trustworthy evidence was found."""
@@ -71,7 +74,9 @@ class ChatbotAnswerRequest(BaseModel):
 class ChatbotAnswerSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sourceType: Literal["REPORT", "WEB"] = REPORT_BASIS_TYPE
+    sourceType: Literal["REPORT", "WEB", "REAL_ESTATE_TRANSACTION"] = (
+        REPORT_BASIS_TYPE
+    )
     sourceId: int | None = None
     reportId: int | None = None
     title: str
@@ -83,7 +88,9 @@ class ChatbotAnswerSource(BaseModel):
 class ChatbotAnswerResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    basisType: Literal["REPORT", "WEB", "NONE"] = REPORT_BASIS_TYPE
+    basisType: Literal["REPORT", "WEB", "NONE", "PUBLIC_DATA"] = (
+        REPORT_BASIS_TYPE
+    )
     basisLabel: str | None = REPORT_BASIS_LABEL
     answer: str
     sources: list[ChatbotAnswerSource] = Field(default_factory=list)
@@ -108,6 +115,7 @@ class ChatbotAnswerResponse(BaseModel):
             REPORT_BASIS_TYPE: REPORT_BASIS_LABEL,
             WEB_BASIS_TYPE: WEB_BASIS_LABEL,
             NONE_BASIS_TYPE: None,
+            PUBLIC_DATA_BASIS_TYPE: PUBLIC_DATA_BASIS_LABEL,
         }[self.basisType]
         if self.basisLabel != expected:
             raise ValueError(

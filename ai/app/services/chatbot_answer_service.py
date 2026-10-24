@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import logging
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import jsonschema
@@ -34,11 +35,21 @@ from app.rag.search import (
     truncate_to_char_limit,
 )
 from app.rag.settings_chatbot import ChatbotSettings, WebSearchSettings
+from app.repositories.transaction_evidence_repository import (
+    TransactionQuery,
+    TransactionSummary,
+    is_transaction_question,
+    parse_transaction_query,
+    summarize_transactions,
+)
 from app.schemas.chatbot import (
     INSUFFICIENT_EVIDENCE_ANSWER,
     NONE_BASIS_TYPE,
+    PUBLIC_DATA_BASIS_LABEL,
+    PUBLIC_DATA_BASIS_TYPE,
     REPORT_BASIS_LABEL,
     REPORT_BASIS_TYPE,
+    TRANSACTION_SOURCE_TYPE,
     WEB_BASIS_LABEL,
     WEB_BASIS_TYPE,
     ChatbotAnswerRequest,
@@ -92,11 +103,53 @@ class ChatbotAnswerService:
         profile, has_report_documents = await asyncio.to_thread(
             self._fetch_profile, request
         )
+        if is_transaction_question(request.question):
+            return await self._answer_transaction(request, profile)
         if not self.settings.lazy_web_enabled:
             return await self._answer_eager(request, profile)
         return await self._answer_lazy(
             request, profile, has_report_documents
         )
+
+    async def _answer_transaction(
+        self,
+        request: ChatbotAnswerRequest,
+        profile: ApartmentProfile | None,
+    ) -> ChatbotAnswerResponse:
+        """Deterministic 실거래 answer built only from queried rows.
+
+        No LLM text is involved, so no price or date can be invented. A DB
+        failure raises (fallback), which stays distinct from "no rows".
+        """
+        query = parse_transaction_query(request.question)
+        now = datetime.now(timezone.utc)
+        summary = await asyncio.to_thread(
+            self._summarize_transactions, request, query, now
+        )
+        name = profile.name if profile is not None else request.apartmentName
+        return build_transaction_response(name, query, summary, now)
+
+    def _summarize_transactions(
+        self,
+        request: ChatbotAnswerRequest,
+        query: TransactionQuery,
+        now: datetime,
+    ) -> TransactionSummary:
+        connection = None
+        try:
+            connection = self.connection_factory()
+            return summarize_transactions(
+                connection,
+                request.apartmentId,
+                _months_ago(now.date(), query.period_months),
+                query.area_min,
+                query.area_max,
+            )
+        except Exception as exc:
+            raise ChatbotAnswerError("RAG_DB_FAILED", str(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     async def _answer_eager(
         self,
@@ -603,6 +656,87 @@ def _filter_web_results_by_age(
         if published_at >= cutoff:
             filtered.append(result)
     return filtered
+
+
+_TRANSACTION_STALE_DAYS = 7
+_TRANSACTION_DISCLAIMER = (
+    "실거래가는 신고된 과거 거래 금액이며 현재 호가·시세나 담보 평가액이 아닙니다."
+)
+
+
+def _months_ago(today: date, months: int) -> date:
+    index = today.year * 12 + (today.month - 1) - months
+    year, month0 = divmod(index, 12)
+    month = month0 + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _won(price_man: int) -> str:
+    eok, man = divmod(price_man, 10000)
+    if eok and man:
+        return f"{eok}억 {man:,}만원"
+    if eok:
+        return f"{eok}억원"
+    return f"{man:,}만원"
+
+
+def build_transaction_response(
+    apartment_name: str | None,
+    query: TransactionQuery,
+    summary: TransactionSummary,
+    now: datetime,
+) -> ChatbotAnswerResponse:
+    condition = f"최근 {query.period_months}개월"
+    if query.area_label:
+        condition += f" · {query.area_label}"
+    if summary.count == 0:
+        return ChatbotAnswerResponse(
+            basisType=NONE_BASIS_TYPE,
+            basisLabel=None,
+            answer=(
+                f"조건({condition})에 맞는 실거래 내역이 없습니다. "
+                "면적이나 기간을 바꿔 다시 질문해 주세요."
+            ),
+            sources=[],
+            topSimilarity=None,
+            fallbackToWeb=False,
+        )
+    label = apartment_name or "이 단지"
+    lines = [
+        f"{label}의 {condition} 실거래는 {summary.count}건입니다.",
+        f"최근 거래일은 {summary.latest_deal_date.isoformat()}이고, "
+        f"거래가는 최저 {_won(summary.min_price)}, "
+        f"최고 {_won(summary.max_price)}, 평균 {_won(summary.avg_price)}입니다.",
+    ]
+    collected = summary.collected_at
+    if collected is not None:
+        if collected.tzinfo is None:
+            collected = collected.replace(tzinfo=timezone.utc)
+        if now - collected > timedelta(days=_TRANSACTION_STALE_DAYS):
+            lines.append(
+                f"수집 기준 시점이 {collected.date().isoformat()}로 "
+                "오래되어 최근 거래가 반영되지 않았을 수 있습니다."
+            )
+    lines.append(_TRANSACTION_DISCLAIMER)
+    return ChatbotAnswerResponse(
+        basisType=PUBLIC_DATA_BASIS_TYPE,
+        basisLabel=PUBLIC_DATA_BASIS_LABEL,
+        answer=" ".join(lines),
+        sources=[
+            ChatbotAnswerSource(
+                sourceType=TRANSACTION_SOURCE_TYPE,
+                sourceId=None,
+                reportId=None,
+                title=f"{label} 실거래가 ({condition}, {summary.count}건)",
+                sectionLabel=condition,
+                url=None,
+                sourceAt=summary.latest_deal_date.isoformat(),
+            )
+        ],
+        topSimilarity=None,
+        fallbackToWeb=False,
+    )
 
 
 def _compact(value: str | None) -> str:
