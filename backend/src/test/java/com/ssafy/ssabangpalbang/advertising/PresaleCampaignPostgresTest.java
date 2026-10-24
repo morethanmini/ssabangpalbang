@@ -24,6 +24,23 @@ import static org.assertj.core.api.Assertions.*;
 @SpringBootTest(classes=CampaignServiceTestSupport.TestApplication.class,properties={
         "spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true"})
 class PresaleCampaignPostgresTest extends CampaignServiceTestSupport {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void approvedCampaignDetailAndListReflectBusinessTypeChangeOrDeletion(boolean deleted) {
+        var pending=pending();var approved=service.review(pending.campaignId(),review(pending));
+        assertThat(approved.eligibility().blockers()).doesNotContain("BUSINESS_INELIGIBLE");
+        var business=businessService.get(businessId);
+        if(deleted)businessService.delete(businessId,new com.ssafy.ssabangpalbang.business.dto.request.BusinessDeleteRequest(business.version(),"운영 종료"));
+        else businessService.update(businessId,new com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest(business.version(),
+                new com.ssafy.ssabangpalbang.business.dto.BusinessDetails(com.ssafy.ssabangpalbang.business.domain.BusinessType.MOVING_PARTNER,
+                        "업체 유형 수정",null,"담당자","01012345678",null)));
+        var detail=service.get(approved.campaignId());
+        assertThat(detail.eligibility().blockers()).contains("BUSINESS_INELIGIBLE");
+        assertThat(detail.eligibility().displayEligible()).isFalse();
+        var listed=service.list(0,100).items().stream().filter(c->c.campaignId().equals(approved.campaignId())).findFirst().orElseThrow();
+        assertThat(listed.eligibility().blockers()).contains("BUSINESS_INELIGIBLE");
+        assertThat(listed.externalDisplayEnabled()).isFalse();
+    }
     @Test void legacyBusinessKeepsMemberHistoryAndCannotBecomeAdminReplay() {
         var request = new com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest(UUID.randomUUID(),
                 new com.ssafy.ssabangpalbang.business.dto.BusinessDetails(

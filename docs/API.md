@@ -14,10 +14,10 @@
 ### BE-044 분양·미분양 캠페인 내부 관리 (2026-10-24)
 
 Jira [S15P31F104-176](https://ssafy.atlassian.net/browse/S15P31F104-176), 요구사항 [BE-044](requirements/BE-044.md).
-**구현 상태: 내부 관리 slice. 운영 인증/게시 연동 완료 아님.** 아래 API는 BE-071 BM 권한 경로를 사용하지만,
-현재 member 기반 AdminAccessService의 운영 AdminSessionVerifier adapter가 없으므로 유효한 관리자 세션도
-서비스 단계에서 `ADMIN_SESSION_REQUIRED`(403)로 차단한다. admin_account.id를 member.id로 간주하지 않는다.
-운영 adapter·감사 FK 이관·CSRF E2E 검증 전 개방 금지. 테스트 verifier는 테스트 소스에만 있다.
+**구현 상태: BE-071 실제 관리자 계정·세션 연동 구현, 운영 미배포/공개 게시 미구현.**
+관리자 전용 쿠키·BM 권한·CSRF를 사용하고 서비스에서도 현재 admin_account ACTIVE 및 BM 권한 행을 잠가 재확인한다.
+행위자 FK는 실제 admin_account.id다. 기존 member 이력은 V55에서 보존하며 같은 숫자 ID를 재해석하지 않는다.
+격리 환경의 정상 로그인/만료/권한 회수 통합 검증과 실제 운영 계정·환경 검증은 구분한다.
 
 기본 경로 `/api/v1/admin/bm/presale-campaigns` (이하 C). 공통 ApiResponse 사용.
 
@@ -98,10 +98,10 @@ UNSOLD는 잔여세대>0. 기준일은 서울 기준 오늘 이하. 캠페인 �
   APPROVED→SUSPENDED/EXPIRED, 재개는 PENDING_REVIEW를 다시 거친다. status API의 APPROVED 직접 전환 금지.
 - 모든 변경에 현재 version, 검수에는 현재 revision도 필요. 소재 수정은 새 revision + 승인 해제 + DRAFT.
   과거 revision/검수/감사를 덮어쓰지 않는다. 삭제는 논리 삭제이며 복구 API 없음.
-- 잠금 순서 member→admin_member→business_account→campaign. 캠페인/소재/감사 저장은 하나의 트랜잭션,
+- 잠금 순서 admin_account→BM 권한 행→business_account→campaign. 캠페인/소재/감사 저장은 하나의 트랜잭션,
   감사 실패는 전체 롤백. 동시 변경은 한 건만 성공하고 오래된 화면은 409.
 - 응답: campaignId/businessId/details/revision/approvedRevision/version/status/eligibility,
-  externalDisplayEnabled/createdByMemberId/updatedByMemberId/createdAt/updatedAt.
+  externalDisplayEnabled/createdByAdminId/updatedByAdminId/legacyActorHistory/createdAt/updatedAt.
   시간은 서울 offset으로 반환한다. 목록은 items/page/size/totalElements/hasNext.
 - eligibility는 현재 업체 유형/상태/삭제, 현재 승인 revision과 근거/계약 기간을 재검증한다.
   서버 Clock의 `[startsAt, endsAt)`: 시작 전 SCHEDULED, 종료 정각부터 EXPIRED.
@@ -114,13 +114,13 @@ UNSOLD는 잔여세대>0. 기준일은 서울 기준 오늘 이하. 캠페인 �
 
 400: COMMON_INVALID_REQUEST (형식/범위/필수 자료). page≥0, size=1~100, page×size≤Integer.MAX_VALUE.
 401: 관리자 세션 없음/만료 (BE-071 필터).
-403: COMMON_FORBIDDEN (BM 권한/CSRF), ADMIN_SESSION_REQUIRED (현재 adapter 부재), ADMIN_ACCESS_DENIED (기존 관리자 권한 없음).
+403: COMMON_FORBIDDEN (BM 권한/CSRF), ADMIN_SESSION_REQUIRED (서비스 관리자 맥락 없음), ADMIN_ACCESS_DENIED (현재 관리자 정지/권한 회수).
 404: CAMPAIGN_NOT_FOUND (없는/삭제된 캠페인).
 409: CAMPAIGN_REQUEST_CONFLICT, CAMPAIGN_VERSION_CONFLICT, CAMPAIGN_REVISION_CONFLICT,
 CAMPAIGN_STATUS_INVALID, CAMPAIGN_DELETED (생성 재시도), CAMPAIGN_BUSINESS_INELIGIBLE.
 검증 순서상 여러 조건이 동시에 틀리면 먼저 검사한 오류를 반환한다.
 
-DB: V54 캠페인/소재/감사, 기존 업체 V53 및 STT V52 유지.
+DB: V54 캠페인/소재/감사 + V55 관리자 행위자 FK 확장, 기존 업체 V53 및 STT V52 SQL 유지.
 다른 환경의 이전 업체 V51/V52·STT V51 적용 이력이 있으면 자동 repair 없이 별도 이관 검토.
 검증 기록: [BE-044_VERIFICATION.md](review/BE-044_VERIFICATION.md).
 
@@ -252,12 +252,12 @@ Authorization: Bearer {accessToken}
 
 | Method | URI | API | 상태 | 담당자 |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/admin/businesses` | 관리자 업체 등록 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
-| `GET` | `/api/v1/admin/businesses` | 관리자 업체 목록 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
-| `GET` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 상세 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
-| `PUT` | `/api/v1/admin/businesses/{businessId}` | 관리자 업체 수정 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
-| `PATCH` | `/api/v1/admin/businesses/{businessId}/status` | 업체 상태 변경·중지·만료 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
-| `DELETE` | `/api/v1/admin/businesses/{businessId}` | 업체 논리 삭제 (BE-039) | 구현·BE-071 연동 대기 | 박재명 |
+| `POST` | `/api/v1/admin/bm/businesses` | 관리자 업체 등록 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
+| `GET` | `/api/v1/admin/bm/businesses` | 관리자 업체 목록 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
+| `GET` | `/api/v1/admin/bm/businesses/{businessId}` | 관리자 업체 상세 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
+| `PUT` | `/api/v1/admin/bm/businesses/{businessId}` | 관리자 업체 수정 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
+| `PATCH` | `/api/v1/admin/bm/businesses/{businessId}/status` | 업체 상태 변경·중지·만료 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
+| `DELETE` | `/api/v1/admin/bm/businesses/{businessId}` | 업체 논리 삭제 (BE-039) | 구현·실제 관리자 연동/운영 배포 검증 대기 | 박재명 |
 | `POST` | `/api/v1/auth/signup` | 회원가입 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/login` | 일반 로그인 | 완료 | 박재명 |
 | `POST` | `/api/v1/auth/social-login` | 네이버/카카오 간편 로그인 | 완료 | 박재명 |
@@ -404,24 +404,25 @@ Authorization: Bearer {accessToken}
 업체 등록과 광고 등록·게시를 분리하며, 이 API로 업체를 등록해도 광고가 자동 노출되지 않는다.
 
 Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
-**현재 BE-071 미연동으로 운영 API는 차단된다.** 아래 성공 응답은 실제 관리자 세션 연결 후의 계약이다.
+**BE-071 실제 관리자 연동 구현. 운영 배포·실계정 검증은 별도다.** 아래는 현재 코드의 관리자 웹 계약이다.
 
 ### 접근 권한
 
 - BE-071이 검증한 **관리자 웹 전용 세션**이 필요하다. 일반 앱 토큰은 관리자 계정의 토큰이어도 불충분하다.
-- 운영 AdminSessionVerifier 빈이 없으면 ADMIN_SESSION_REQUIRED(403)으로 차단한다.
-  현재 기본 보안 체인에서 인증 자체가 없는 요청은 401이다. 임시 우회 설정은 제공하지 않는다.
-- 회원이 활성 상태이고 삭제되지 않았으며, `admin_member`에 등록되어 있어야 한다.
+- 현재 요청의 BE-071 AdminPrincipal만 신원으로 인정한다. 서비스에 관리자 맥락이 없으면 ADMIN_SESSION_REQUIRED(403).
+- HTTP 관리자 세션 없음/만료/정지 계정은 401, BM 권한/CSRF 거부는 COMMON_FORBIDDEN(403).
+- 현재 `admin_account`가 ACTIVE이고 `admin_account_permission`의 BM 행이 있어야 한다.
+  서비스 재검사 실패는 ADMIN_ACCESS_DENIED(403). 과거 admin_member는 인증·인가에 사용하지 않는다.
 - JWT 역할, 요청 본문 회원 ID, X-Admin 헤더를 관리자 인증 근거로 사용하지 않는다.
   행위자는 서버 검증 세션에서 얻고 매 요청마다 DB 권한을 다시 확인한다.
 - 어느 관리자든 업체를 조회·수정할 수 있고 등록자·최종 수정자·변경 이력을 별도로 기록한다.
-- 일반 회원을 자동 승격하지 않는다. 관리자 지정·세션 발급·역할 정책은 BE-071에서 연결한다.
+- 앱 회원 없이도 독립 관리자 계정으로 관리 가능하다. 일반 회원 자동 승격이나 운영 계정·권한 자동 생성 없음.
 - BE-071 담당자는 [관리자 세션 계약](contracts/admin-session-be071.md)의 보안 체인·CSRF/CORS·회수 조건도 함께 적용한다.
 - 업체 연락처는 관리자 전용 정보다. 추후 공개 광고 응답에 이 DTO를 그대로 재사용하지 않는다.
 
 ### 업체 등록
 
-`POST /api/v1/admin/businesses`
+`POST /api/v1/admin/bm/businesses`
 
 ```json
 {
@@ -467,25 +468,34 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
   "version": 0,
   "status": "DRAFT",
   "displayEligible": false,
-  "createdByMemberId": 10,
-  "updatedByMemberId": 10,
+  "createdByAdminId": 10,
+  "updatedByAdminId": 10,
+  "legacyActorHistory": false,
   "createdAt": "2026-10-20T10:02:03.123456+09:00",
   "updatedAt": "2026-10-20T10:02:03.123456+09:00"
 }
 ```
 
+### 과거 이력·행위자 호환성 (FE-036)
+
+- 신규 응답은 createdByAdminId/updatedByAdminId이며 앱 회원 ID가 아니다. 이전 member 필드명은 응답에서 제거한다.
+- legacyActorHistory=true는 과거 member 행위자 기록이 남은 자료다. 과거 생성자의 createdByAdminId는 null이며 임의 관리자에게 연결하지 않는다.
+- 과거 row 수정 시 기존 member 생성/수정 기록을 보존하고 새 updatedByAdminId 및 admin 감사만 추가한다.
+- 생성 멱등성은 실제 admin ID+UUID 기준. 같은 숫자의 과거 member 요청과는 별개다.
+- 업체 새 경로는 `/api/v1/admin/bm/businesses`. 구형 `/api/v1/admin/businesses` alias는 없고 보안 체인에서 거부한다.
+
 ### 목록·상세 조회
 
-- `GET /api/v1/admin/businesses?page=0&size=20`: 최신 ID 순 목록.
+- `GET /api/v1/admin/bm/businesses?page=0&size=20`: 최신 ID 순 목록.
   page는 0 이상, size는 1~100이며 page × size는 2,147,483,647 이하여야 한다.
   응답 data는 `items`, `page`, `size`, `totalElements`, `hasNext`.
-- `GET /api/v1/admin/businesses/{businessId}`: 등록 응답과 같은 업체 상세 data.
+- `GET /api/v1/admin/bm/businesses/{businessId}`: 등록 응답과 같은 업체 상세 data.
 - 과거 셀프서비스 신청 초안(업체 정보가 비어 있는 기존 데이터)과 논리 삭제 업체는 조회·수정 대상에서 제외한다.
 - displayEligible는 ACTIVE + 미삭제 + 관리 업체인 경우만 true. 광고 자동 게시나 광고 심사 완료를 의미하지 않는다.
 
 ### 업체 수정
 
-`PUT /api/v1/admin/businesses/{businessId}`
+`PUT /api/v1/admin/bm/businesses/{businessId}`
 
 ```json
 {
@@ -510,7 +520,7 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
 
 ### 상태 변경·중지·만료
 
-`PATCH /api/v1/admin/businesses/{businessId}/status`
+`PATCH /api/v1/admin/bm/businesses/{businessId}/status`
 
 ```json
 {"version": 0, "status": "PENDING_REVIEW", "reason": "계약 정보 검토 요청"}
@@ -534,7 +544,7 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
 
 ### 논리 삭제
 
-`DELETE /api/v1/admin/businesses/{businessId}`
+`DELETE /api/v1/admin/bm/businesses/{businessId}`
 
 ```json
 {"version": 2, "reason": "계약 종료에 따른 운영 대상 제외"}
@@ -543,7 +553,7 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
 - Content-Type: application/json. DELETE에도 JSON 본문(version, reason)을 전달한다.
 - 모든 상태에서 삭제 가능. version/사유 검증은 상태 변경과 동일.
 - 성공: `200 BUSINESS_DELETED`, data=null.
-- deleted_at/deleted_by_member_id를 기록하고 업체 row·과거 신청·감사·연결 이력은 보존한다.
+- deleted_at/deleted_by_admin_id를 기록하고 업체 row·과거 신청·감사·연결 이력은 보존한다.
 - 원래 status는 이력으로 유지하지만 모든 노출 조건에서 제외한다. DELETE 감사 to_status는 null.
 - 이후 기본 목록에서 제외되고 상세·수정·상태 변경·반복 DELETE는 404.
 - 등록 재시도로 복원하지 않는다. 복원·보관 기간 만료·물리 삭제 기능은 제공하지 않는다.
@@ -561,11 +571,10 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 | HTTP | code | 조건 |
 | --- | --- | --- |
 | 400 | `COMMON_INVALID_REQUEST` | 필수 값 누락·형식 오류·페이지 범위 오류·잘못된 JSON |
-| 401 | 기존 인증 오류 코드 | 인증 토큰 없음·오류·만료 |
-| 403 | `ADMIN_ACCESS_DENIED` | 관리자 미등록 또는 권한 회수 |
-| 403 | `ADMIN_SESSION_REQUIRED` | 관리자 웹 세션 검증기 미연동 또는 유효 ID 없음 |
-| 403 | `AUTH_MEMBER_WITHDRAWN` | 탈퇴 또는 삭제된 회원 |
-| 404 | `MEMBER_NOT_FOUND` | 검증된 관리자 세션의 회원이 존재하지 않음 |
+| 401 | 기존 인증 오류 코드 | 관리자 세션 없음·만료·정지 계정 |
+| 403 | `ADMIN_ACCESS_DENIED` | 서비스 DB 재검사에서 현재 계정 정지/권한 회수 |
+| 403 | `ADMIN_SESSION_REQUIRED` | 서비스의 현재 요청 관리자 신원 없음/무효 |
+| 403 | `COMMON_FORBIDDEN` | BM 권한 없음 또는 CSRF 검증 실패 |
 | 404 | `BUSINESS_NOT_FOUND` | 업체 없음·삭제됨 또는 과거 신청 초안 |
 | 409 | `BUSINESS_REQUEST_CONFLICT` | 생성 요청 ID를 다른 내용으로 재사용 |
 | 409 | `BUSINESS_VERSION_CONFLICT` | 수정 요청 버전이 현재 버전과 다름 |
@@ -574,7 +583,7 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 
 - 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
   business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
-- V49/V50 위에 V53으로 생명주기·논리 삭제·감사 메타데이터를 확장한다. BE-071 V48은 보존한다. MR !35의 STT V51→V52 변경은 최신 develop에서 통합했으며 STT SQL 내용은 수정하지 않았다. 캠페인은 V54를 사용한다. 10/24 운영 Flyway 이력도 V37까지임을 읽기 전용으로 재확인했다. 다른 환경에 이전 업체 V51/V52 또는 STT V51이 적용됐다면 별도 이관 검토가 필요하며 repair·이력 변경을 자동 수행하지 않는다.
+- V49/V50 위에 V53 생명주기·V54 캠페인·V55 관리자 행위자 FK를 확장한다. V48~V54 실행 SQL은 보존한다. MR !35의 STT V52 내용도 유지한다. 10/24 과거 시점 운영 Flyway V37 확인은 모든 환경의 적용 상태를 보증하지 않는다. 각 환경에서 이전 업체 V51/V52 또는 STT V51 적용 이력을 확인하고, 해당하면 별도 이관 검토가 필요하다. repair·초기화·이력 변경을 자동 수행하지 않는다.
   기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
 - V50은 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.

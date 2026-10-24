@@ -41,7 +41,8 @@ AdvertisingProvider에 실제 서버 어댑터가 검증한 AdvertisingSource를
 - 관리자 경로 `/api/v1/admin/bm/presale-campaigns`의 초안·소재 버전·검수·중지·삭제 계약을 API.md에 추가했다.
 - 이는 앱용 광고 조회 API가 아니다. APPROVED/내부 READY라도 externalDisplayEnabled와 displayEligible는 false다.
 - 일반 앱 AdvertisingSource에 이 관리자 응답이나 계약 근거를 직접 주입하지 않는다. FE-021 서버 피드는 후속 작업이다.
-- BE-071 실제 세션/감사 행위자 통합 전에는 관리자 API도 차단한다. 운영 verifier를 가정한 임시 헤더/앱 JWT 우회 금지.
+- BE-071 관리자 쿠키·BM 권한·CSRF와 실제 admin FK 연동 구현. FE-036은 업체 `/api/v1/admin/bm/businesses` 및 두 API의 createdByAdminId/updatedByAdminId/legacyActorHistory를 사용한다. 구형 업체 경로는 거부한다.
+- 이 연동은 운영 배포/권한 발급이나 앱 광고 피드 제공이 아니다. 임시 헤더/앱 JWT 우회 금지, 과거 생성 admin ID=null을 허용한다.
 - 지역 코드는 단순 11XXX가 아니라 서버가 검증한 서울 전체 11 또는 실제 서울 25개 자치구 코드다.
 - 노출 개수·간격·재노출·숨김 등 팀 합의 필요 정책은 그대로 미정이며 프론트 예시 값을 운영값으로 전환하지 않는다.
 | 연결 | 관련 작업 | 완료 기준 |

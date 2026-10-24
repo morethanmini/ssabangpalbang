@@ -1,5 +1,48 @@
 # BE-039 검증 기록
 
+## 2026-10-24 실제 관리자 계정 통합 검증
+
+본 절이 현재 코드의 최신 결과다. 아래의 기존 기록은 이전 member 기반/미연결 slice 당시의 이력으로 보존한다.
+
+- BE-071 실제 AdminPrincipal + admin_account ACTIVE/BM 권한 가드 연결. 앱 회원 없이 생성한 관리자 계정으로 업체/캠페인 관리 성공.
+- 업체 새 경로 /api/v1/admin/bm/businesses. 구형 경로 거부. 응답 createdByAdminId/updatedByAdminId/legacyActorHistory로 전환.
+- V55는 기존 member 생성/수정/삭제·소재·감사를 보존하고 신규 admin FK만 확장한다. 기존 V48~V54 SQL 변경 없음.
+- 계정→BM 권한→업체→캠페인 잠금. 이미 로드한 계정/권한 캐시가 있어도 정지·권한 회수 DB 재검사로 거부.
+- 실제 로그인 서비스/쿠키/세션 store/필터/CSRF/가드로 검증. Redis I/O만 시간·TTL 대역으로 대체하며 store.touch 고정 성공 목업을 사용하지 않음.
+- 운영 계정/비밀값/권한/서버/DB는 변경하지 않음. 공개 광고 노출 false와 미정 정책 유지.
+
+| 실행 | 결과 |
+|---|---|
+| Task1 신원·가드+기존 인증 | 26/26, skip/fail/error0 |
+| 관련 business/advertising/admin 기본 suite | 134/134, skip/fail/error0 (새 세션 suite 추가 전) |
+| 실제 쿠키·로그인 HTTP 수명 통합(H2) | 7/7, skip/fail/error0 |
+| 전체 백엔드 | 409클래스, 2,974건 = 2,937통과 + 기존 조건부37skip, 실패/오류0; 5분8초 |
+| PostgreSQL | 36/36 = 업체13+캠페인10+V54업그레이드1+권한/잠금5+실제로그인7, skip/fail/error0; 2분 |
+| 공백·충돌 | git diff --check 통과, unresolved 파일 없음 |
+
+명령(backend):
+
+```powershell
+.\\gradlew.bat test --console=plain
+.\\gradlew.bat postgresTest --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --console=plain
+```
+
+증거: V54 전체 row 스냅샷/JSON/UUID/FK/version/시각 보존, actor XOR·FK·중복·삭제 제약,
+legacy 수정 시 과거 member/소재/감사 보존+새 admin 감사, 동일 숫자 ID/UUID namespace 분리,
+앱 토큰/가짜 actor/다른 권한/CSRF 거부, 실제 logout·idle30m·absolute8h 경계,
+현재 권한 재검사·계정/권한 행 잠금(다른 connection의 회수는 55P03, commit 후 성공),
+동시 생성/수정·검수·업체 중지/감사 실패 rollback, 승인 후 업체 유형 변경/삭제의 상세·목록 차단.
+기존37skip은 RUN_LOCAL_INFRA_TESTS 환경 선택형이며 이번 신규 통합 suite에는 skip 없음.
+
+진행 중 판단: 테스트 고정 시계에서 동일 내용 PUT은 JPA dirty change가 없어 기존 version을 유지한다.
+기존 정책은 유지하고 실제 변경 fixture로 version 충돌을 검증했다. 내부 메서드·컨트롤러 seam 테스트의
+paired member/admin fixture는 과거 SQL 및 앱 principal 테스트용일 뿐 운영 매핑이 아니다.
+실제 로그인 PostgreSQL suite는 앱 member를 만들지 않은 admin-only 계정으로 FK와 전체 흐름을 재검증한다.
+
+남은 범위: 환경별 Flyway 사전점검·백업·담당자 배포·운영 HTTPS/CORS/실계정 확인,
+관리자 웹 FE-036의 새 경로/DTO 연결, 공개 광고 피드/집계와 미정 가격·노출 운영 정책.
+독립 최종 리뷰 결과는 후속 절에 기록한다. Draft/담당/SP/스프린트/Jira 상태/운영 배포는 임의 변경하지 않는다.
+
 기준 커밋: 220d7a6. 작업 브랜치: codex/S15P31F104-170-business-lifecycle.
 설계: docs/superpowers/specs/2026-10-22-be039-business-lifecycle-design.md
 계획: docs/superpowers/plans/2026-10-22-be039-business-lifecycle.md
