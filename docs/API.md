@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-20
+> 최종 갱신: 2026-10-24
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -10,6 +10,119 @@
 ### FE-020 광고 UI 연동 (2026-10-23)
 
 광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 광고 조회·신고 접수 API의 신규 URL은 아직 확정/배포되지 않았으며, 이 프론트 구현이 서버 기능 제공을 뜻하지 않는다.
+
+### BE-044 분양·미분양 캠페인 내부 관리 (2026-10-24)
+
+Jira [S15P31F104-176](https://ssafy.atlassian.net/browse/S15P31F104-176), 요구사항 [BE-044](requirements/BE-044.md).
+**구현 상태: 내부 관리 slice. 운영 인증/게시 연동 완료 아님.** 아래 API는 BE-071 BM 권한 경로를 사용하지만,
+현재 member 기반 AdminAccessService의 운영 AdminSessionVerifier adapter가 없으므로 유효한 관리자 세션도
+서비스 단계에서 `ADMIN_SESSION_REQUIRED`(403)로 차단한다. admin_account.id를 member.id로 간주하지 않는다.
+운영 adapter·감사 FK 이관·CSRF E2E 검증 전 개방 금지. 테스트 verifier는 테스트 소스에만 있다.
+
+기본 경로 `/api/v1/admin/bm/presale-campaigns` (이하 C). 공통 ApiResponse 사용.
+
+| Method | 경로 | 입력 / 성공 |
+|---|---|---|
+| POST | C | `{clientRequestId,businessId,details}` / 최초 201 CAMPAIGN_CREATED, 재시도 200 CAMPAIGN_ALREADY_CREATED |
+| GET | C?page=0&size=20 | 삭제 제외, id 내림차순 / 200 CAMPAIGN_LIST_SUCCESS |
+| GET | C/{campaignId} | 상세 / 200 CAMPAIGN_GET_SUCCESS |
+| PUT | C/{campaignId} | `{version,details,reason}` 전체 소재 교체 / 200 CAMPAIGN_UPDATED |
+| PATCH | C/{campaignId}/status | `{version,status,reason}` / 200 CAMPAIGN_STATUS_CHANGED |
+| POST | C/{campaignId}/reviews | 아래 검수 본문 / 200 CAMPAIGN_REVIEWED |
+| DELETE | C/{campaignId} | JSON `{version,reason}` / 200 CAMPAIGN_DELETED (data=null) |
+
+#### 초안·자료 계약
+
+`clientRequestId`는 canonical UUID 문자열, `businessId`는 관리자가 등록한 미삭제 DEVELOPER_ADVERTISER 업체.
+초안 생성에는 업체 ACTIVE가 필요하지 않지만 검토 제출/승인에는 현재 ACTIVE가 필요하다.
+동일 관리자+UUID+정규화 본문은 현재 캠페인을 반환한다. 업체나 최초 본문이 다르면 409, 삭제된 캠페인 재시도도 409.
+재시도로 수정 전 자료를 복원하지 않는다. 다른 관리자의 동일 UUID는 별개의 요청이다.
+
+`details`는 다음 전체 스냅샷이다. DRAFT는 `{}`도 허용하되 입력된 값은 검사한다.
+PUT은 전체 교체이며 `businessId` 변경은 지원하지 않는다.
+
+```json
+{
+  "clientRequestId": "f21148be-06b7-4c63-99a0-15b00dd3d70b",
+  "businessId": 12,
+  "details": {
+    "type": "PRESALE",
+    "siteName": "서울 예시 분양 현장",
+    "address": "서울특별시 강남구 예시로 1",
+    "latitude": 37.5,
+    "longitude": 127.0,
+    "regionCode": "11680",
+    "placements": ["MAP", "LIST"],
+    "title": "분양 안내",
+    "description": "공식 공고의 공급 정보를 확인해 주세요.",
+    "landingUrl": "https://example.com/presale",
+    "publicContact": "02-1234-5678",
+    "supply": {"totalUnits": 100, "availableUnits": 10, "asOf": "2026-10-20", "source": "supply-document-1"},
+    "price": {"minWon": 500000000, "maxWon": 700000000, "basis": "84㎡ 공급금액 범위", "asOf": "2026-10-20", "source": "price-document-1"},
+    "material": {"reference": "creative-1", "rightsEvidence": "rights-document-1"},
+    "contract": {"reference": "contract-1", "version": "v1", "startsAt": "2026-10-01T00:00:00Z", "endsAt": "2026-12-01T00:00:00Z"},
+    "startsAt": "2026-11-01T01:00:00Z",
+    "endsAt": "2026-11-10T01:00:00Z",
+    "budgetWon": null
+  }
+}
+```
+
+위 업체/주소/근거는 예시이며 실제 자료나 유효 계약을 뜻하지 않는다.
+type=PRESALE/UNSOLD, placements=MAP/LIST/DETAIL. 지역은 서울 전체 11 또는 실제 서울 25개 자치구 코드만 허용한다.
+좌표는 유한 WGS84 범위, 금액은 18자리 이내 음이 아닌 원화 정수, 가격 최소≤최대, 잔여≤전체.
+공식 링크는 HTTPS DNS 이름만 허용(인증정보·IP literal·로컬 호스트·비표준 포트 거부); 서버 fetch 없음.
+공개 상담처는 별도 입력값이며 업체의 내부 담당자/전화/이메일을 자동 복사하거나 응답하지 않는다.
+
+검토 제출에는 모든 필수 자료·공급/가격 기준일과 출처·소재 사용권·계약 참조/버전/유효 기간이 필요하다.
+UNSOLD는 잔여세대>0. 기준일은 서울 기준 오늘 이하. 캠페인 기간은 계약 기간 안에 있고 종료가 현재보다 미래여야 한다.
+자료는 참조 식별자만 저장한다. 비밀 URL/토큰/원본 개인정보를 참조나 사유에 넣지 않는다.
+파일 업로드/원격 조회/실결제/청구는 이번 범위가 아니다.
+
+#### 검수·동시성·적격성
+
+```json
+{
+  "version": 1,
+  "revision": 1,
+  "decision": "APPROVE",
+  "checks": {"contract": true, "rights": true, "source": true, "claims": true},
+  "evidenceReferences": ["review-document-1"],
+  "reason": "계약·사용권·근거·광고 표현 확인"
+}
+```
+
+- 검수 decision=APPROVE/REQUEST_CHANGES. checks 네 값은 모두 필수, 승인에는 모두 true 필요.
+  근거 참조 1~20개(각 1~500자), 사유 본문은 1~500자이며 공백만은 불가(저장 시 앞뒤 공백 제거). 제어문자 불가.
+- 관리 상태: DRAFT→PENDING_REVIEW→APPROVED. 검토 중 보완은 DRAFT.
+  APPROVED→SUSPENDED/EXPIRED, 재개는 PENDING_REVIEW를 다시 거친다. status API의 APPROVED 직접 전환 금지.
+- 모든 변경에 현재 version, 검수에는 현재 revision도 필요. 소재 수정은 새 revision + 승인 해제 + DRAFT.
+  과거 revision/검수/감사를 덮어쓰지 않는다. 삭제는 논리 삭제이며 복구 API 없음.
+- 잠금 순서 member→admin_member→business_account→campaign. 캠페인/소재/감사 저장은 하나의 트랜잭션,
+  감사 실패는 전체 롤백. 동시 변경은 한 건만 성공하고 오래된 화면은 409.
+- 응답: campaignId/businessId/details/revision/approvedRevision/version/status/eligibility,
+  externalDisplayEnabled/createdByMemberId/updatedByMemberId/createdAt/updatedAt.
+  시간은 서울 offset으로 반환한다. 목록은 items/page/size/totalElements/hasNext.
+- eligibility는 현재 업체 유형/상태/삭제, 현재 승인 revision과 근거/계약 기간을 재검증한다.
+  서버 Clock의 `[startsAt, endsAt)`: 시작 전 SCHEDULED, 종료 정각부터 EXPIRED.
+  상태 저장값 APPROVED가 실제 게시를 뜻하지 않는다. `externalDisplayEnabled=false`,
+  `eligibility.displayEligible=false`, blocker에 `EXTERNAL_DISPLAY_DISABLED`가 항상 포함된다.
+- 가격·예산 운영 기준, 검수 책임자/교차 검토, 노출 개수·간격·재노출·숨김·중복·이의제기·보관 기간은 팀 합의 필요.
+  일반 앱 피드/지도 서버 어댑터/집계는 후속 작업이며 이 관리자 DTO를 공개 피드에 재사용하지 않는다.
+
+#### 오류
+
+400: COMMON_INVALID_REQUEST (형식/범위/필수 자료). page≥0, size=1~100, page×size≤Integer.MAX_VALUE.
+401: 관리자 세션 없음/만료 (BE-071 필터).
+403: COMMON_FORBIDDEN (BM 권한/CSRF), ADMIN_SESSION_REQUIRED (현재 adapter 부재), ADMIN_ACCESS_DENIED (기존 관리자 권한 없음).
+404: CAMPAIGN_NOT_FOUND (없는/삭제된 캠페인).
+409: CAMPAIGN_REQUEST_CONFLICT, CAMPAIGN_VERSION_CONFLICT, CAMPAIGN_REVISION_CONFLICT,
+CAMPAIGN_STATUS_INVALID, CAMPAIGN_DELETED (생성 재시도), CAMPAIGN_BUSINESS_INELIGIBLE.
+검증 순서상 여러 조건이 동시에 틀리면 먼저 검사한 오류를 반환한다.
+
+DB: V54 캠페인/소재/감사, 기존 업체 V53 및 STT V52 유지.
+다른 환경의 이전 업체 V51/V52·STT V51 적용 이력이 있으면 자동 repair 없이 별도 이관 검토.
+검증 기록: [BE-044_VERIFICATION.md](review/BE-044_VERIFICATION.md).
 
 ## 공통 계약
 
@@ -461,7 +574,7 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 
 - 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
   business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
-- V49/V50 위에 V53으로 생명주기·논리 삭제·감사 메타데이터를 확장한다. BE-071 V48은 보존한다. STT는 열린 MR !35에서 V51→V52로 이동하므로 V52를 사용하지 않는다. 이 브랜치에서는 STT 파일을 변경하지 않으며 해당 MR 병합 후 통합한다. 10/23 운영 Flyway 이력은 V37까지이며 V48~V51 미적용을 읽기 전용으로 확인했다. 다른 환경에 이전 업체 V51/V52 또는 STT V51이 적용됐다면 별도 이관 검토가 필요하며 repair·이력 변경을 자동 수행하지 않는다.
+- V49/V50 위에 V53으로 생명주기·논리 삭제·감사 메타데이터를 확장한다. BE-071 V48은 보존한다. MR !35의 STT V51→V52 변경은 최신 develop에서 통합했으며 STT SQL 내용은 수정하지 않았다. 캠페인은 V54를 사용한다. 10/24 운영 Flyway 이력도 V37까지임을 읽기 전용으로 재확인했다. 다른 환경에 이전 업체 V51/V52 또는 STT V51이 적용됐다면 별도 이관 검토가 필요하며 repair·이력 변경을 자동 수행하지 않는다.
   기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
 - V50은 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.

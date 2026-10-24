@@ -20,6 +20,7 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 
 @Tag("postgres") @Testcontainers
+@org.springframework.test.context.ActiveProfiles("campaign-test")
 @SpringBootTest(classes=CampaignServiceTestSupport.TestApplication.class,properties={
         "spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true"})
 class PresaleCampaignPostgresTest extends CampaignServiceTestSupport {

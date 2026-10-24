@@ -11,6 +11,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
+@org.springframework.test.context.ActiveProfiles("campaign-test")
 @SpringBootTest(classes=CampaignServiceTestSupport.TestApplication.class,properties={
         "spring.datasource.url=jdbc:h2:mem:campaign_service;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})

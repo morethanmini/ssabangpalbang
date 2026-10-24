@@ -8,8 +8,8 @@ DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Fl
 
 - V49: 업체 및 과거 셀프서비스 신청/감사 이력.
 - V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V53: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. 열린 MR !35의 STT V52와 중복을 피한다.
-- develop의 BE-071 V48은 보존한다. STT V51→V52 변경은 MR !35의 범위이며 이 브랜치에서는 수정하지 않는다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션의 실행 SQL은 수정하지 않는다.
+- V53: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. MR !35의 STT V52와 중복을 피한다.
+- develop의 BE-071 V48은 보존한다. MR !35의 STT V51→V52 변경은 최신 develop에서 통합했으며 실행 SQL 내용은 수정하지 않았다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션의 실행 SQL은 수정하지 않는다.
 - BE-071의 admin_account와 아래의 member/admin_member는 별도 식별자다. 감사 행위자·권한 모델과 경로를 연결하기 전에는 업체 API를 개방하지 않는다.
 
 ```mermaid
@@ -81,6 +81,27 @@ erDiagram
 - 업체 공개 노출 필요조건은 ACTIVE + deleted_at IS NULL + business_name IS NOT NULL.
   광고 자체의 승인·기간 등 추가 조건은 이 ERD가 대신하지 않는다.
 - 가격·중복 문의 기간·이의제기 기간·보관 기한·승인 책임자는 팀 합의 필요이며 임의 컬럼 기본값을 넣지 않는다.
+
+## 분양·미분양 캠페인 (BE-044, V54)
+
+내부 관리 전용. APPROVED는 실제 게시가 아니며 외부 피드/업로드/과금 테이블은 추가하지 않는다.
+
+| 테이블 | 주요 컬럼 / 관계 |
+|---|---|
+| presale_campaign | id PK; business_id→business_account; created/updated/deleted_by_member_id→member; client_request_id UUID; request_fingerprint; status; current_revision; approved_revision; row_version; created/updated/deleted_at |
+| presale_campaign_revision | id PK; campaign_id→presale_campaign; revision; details JSONB 불변 스냅샷; created_by_member_id→member; created_at |
+| presale_campaign_audit | id PK; campaign_id→presale_campaign; (campaign_id,revision)→소재 복합 키; campaign_version; actor_member_id→member; action; from/to_status; reason; review_details JSONB; created_at |
+
+- 캠페인 1:N 소재/감사, 업체 1:N 캠페인. 삭제는 row/FK/이력을 남기는 논리 삭제다.
+- 유일성: 캠페인 (created_by_member_id,client_request_id), 소재 (campaign_id,revision).
+- current_revision>0, row_version≥0, 승인 revision은 1~현재 revision; APPROVED이면 승인 revision=현재 revision.
+- 관리 상태는 DRAFT/PENDING_REVIEW/APPROVED/SUSPENDED/EXPIRED. 삭제 시각/행위자는 함께 null 또는 함께 값.
+- details는 객체 JSONB. 구조는 API.md의 CampaignDetails 계약. 객체를 갱신하지 않고 새 소재 행만 저장한다.
+- 감사 사유는 공백 제외 1~500자. 검수 action에만 review_details(결정/4종 checks/근거/version/revision) 저장.
+  생성·수정·상태·검수·삭제 모두 동일 트랜잭션에서 감사하며 저장 실패 시 전체 롤백.
+- 부분 목록 인덱스 id DESC WHERE deleted_at IS NULL, 업체 FK 인덱스, 감사 (campaign_id,created_at,id).
+- admin_account와 member 기반 감사 FK는 아직 미연결. 운영 인증/actor 이관 전 API 차단 유지.
+- 계약/보관/과금 정책 기본값 없음. 요청 자료 참조는 운영자가 관리하는 식별값이며 비밀 URL/토큰을 넣지 않는다.
 
 ## STT 비동기 처리
 

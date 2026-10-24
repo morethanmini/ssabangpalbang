@@ -79,6 +79,7 @@ abstract class CampaignServiceTestSupport {
         return jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=?",Long.class,id);
     }
     @Configuration(proxyBeanMethods=false)
+    @Profile("campaign-test")
     @EnableAutoConfiguration
     @ComponentScan({"com.ssafy.ssabangpalbang.advertising.service","com.ssafy.ssabangpalbang.advertising.controller",
             "com.ssafy.ssabangpalbang.business.service"})
