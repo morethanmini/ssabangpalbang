@@ -193,6 +193,9 @@ ssabangpalbang:
       catalog-classpath: classpath:data/checklist/ssabang_field_visit_checklist_raw_v3_300.json
       catalog-shortlist-size: ${CHECKLIST_CATALOG_SHORTLIST_SIZE:50}
       catalog-target-item-count: ${CHECKLIST_CATALOG_TARGET_ITEM_COUNT:25}
+      # AI-008 음성 체크리스트 분배 제안. 긴 녹음·첫 모델 로딩이 있어 체크리스트 호출보다 길게 둔다.
+      distribution-path: ${FIELD_VISIT_AI_DISTRIBUTION_PATH:/internal/v1/stt/distribution}
+      distribution-read-timeout: ${FIELD_VISIT_AI_DISTRIBUTION_READ_TIMEOUT:60s}
     report:
       kafka:
         # AI-007 Consumer 배포와 E2E 준비 후 별도 승인으로만 true로 전환한다.

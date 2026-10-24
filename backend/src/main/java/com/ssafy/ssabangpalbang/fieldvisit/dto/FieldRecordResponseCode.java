@@ -27,6 +27,10 @@ public enum FieldRecordResponseCode implements ResponseCode {
     FIELD_RECORD_ALREADY_DELETED(
             "FIELD_RECORD_ALREADY_DELETED",
             "이미 삭제된 현장 기록입니다."
+    ),
+    FIELD_RECORD_DISTRIBUTION_SUCCESS(
+            "FIELD_RECORD_DISTRIBUTION_SUCCESS",
+            "음성 기록의 체크리스트 분배 제안을 만들었습니다."
     );
 
     private final String code;

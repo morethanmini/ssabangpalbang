@@ -34,6 +34,12 @@ public class FieldVisitAiProperties {
 
     private String selectPath = "/internal/v1/checklists/select";
 
+    /** AI-008 음성 체크리스트 분배 제안. */
+    private String distributionPath = "/internal/v1/stt/distribution";
+
+    /** 분배 제안은 긴 녹음·첫 모델 로딩 때 오래 걸릴 수 있어 체크리스트 호출과 따로 둔다. */
+    private Duration distributionReadTimeout = Duration.ofSeconds(60);
+
     /** Gemini에 전달할 shortlist 크기(30~50). */
     private int catalogShortlistSize = 50;
 
@@ -130,6 +136,30 @@ public class FieldVisitAiProperties {
 
     public void setSelectPath(String selectPath) {
         this.selectPath = selectPath;
+    }
+
+    public String getDistributionPath() {
+        return distributionPath;
+    }
+
+    public void setDistributionPath(String distributionPath) {
+        this.distributionPath = distributionPath;
+    }
+
+    public String distributionPath() {
+        return distributionPath;
+    }
+
+    public Duration getDistributionReadTimeout() {
+        return distributionReadTimeout;
+    }
+
+    public void setDistributionReadTimeout(Duration distributionReadTimeout) {
+        this.distributionReadTimeout = distributionReadTimeout;
+    }
+
+    public Duration distributionReadTimeout() {
+        return distributionReadTimeout;
     }
 
     public String selectPath() {

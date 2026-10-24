@@ -126,6 +126,27 @@ class FieldVisitChecklistPostgresConstraintTest {
         );
     }
 
+    @Test
+    void 분배_후보는_그_세션의_본인_항목만_순서대로_조회한다() {
+        Long sessionId = insertFieldSession(studyId);
+        Long otherMemberId = insertMember("fieldvisit-other@example.com", "fv-other");
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        Checklist others = checklistRepository.saveAndFlush(Checklist.create(sessionId, otherMemberId, false));
+        ChecklistItem second = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "주차", "주차장 진입로", null, 2, null)
+        );
+        ChecklistItem first = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "놀이터", "놀이터 바닥", null, 1, null)
+        );
+        checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(others.getId(), "놀이터", "다른 사람 항목", null, 1, null)
+        );
+
+        assertThat(checklistItemRepository.findOwnedBySession(sessionId, memberId))
+                .extracting(ChecklistItem::getId)
+                .containsExactly(first.getId(), second.getId());
+    }
+
     private Long insertMember(String email, String nickname) {
         jdbcTemplate.update(
                 "INSERT INTO member (email, nickname, age_group_public_agreed, "

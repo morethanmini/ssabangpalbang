@@ -177,10 +177,10 @@ class ChatbotMessageControllerTest {
                         41L,
                         new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
                         List.of(new ChatbotMessageListResponse.MessageBody(
-                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED",
+                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED", "2",
                                 List.of(new ChatbotMessageListResponse.SourceBody(
                                         "WEB", null, null, "공개 자료", null,
-                                        "https://example.com/a", "2026-10-01", 15L, null
+                                        "https://example.com/a", "2026-10-01", "2026-10-23T09:00:00+09:00", 15L, null
                                 )),
                                 null, false, now, now
                         )),
@@ -191,6 +191,9 @@ class ChatbotMessageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].sources[0].observedAt")
                         .value("2026-10-01"))
+                .andExpect(jsonPath("$.data.content[0].contractVersion").value("2"))
+                .andExpect(jsonPath("$.data.content[0].sources[0].retrievedAt")
+                        .value("2026-10-23T09:00:00+09:00"))
                 .andExpect(jsonPath("$.data.content[0].sources[0].sourceAt")
                         .doesNotExist())
                 .andExpect(jsonPath("$.data.content[0].sources[0].title")
@@ -212,6 +215,7 @@ class ChatbotMessageControllerTest {
                         "NONE",
                         null,
                         "NO_EVIDENCE",
+                        null,
                         List.of(),
                         null,
                         false,

@@ -209,6 +209,7 @@ Authorization: Bearer {accessToken}
 | `PATCH` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}` | 현장 기록 수정 | 완료 | 윤다인 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 저장 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
+| `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
 | `GET` | `/api/v1/regions/districts/{districtCode}/dongs` | 선택한 구의 동 목록 조회 | 완료 | 박재명 |
@@ -14418,8 +14419,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
+| `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
 
-`observedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다.
+`observedAt`·`retrievedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다. 메시지 항목에는 `contractVersion`(assistant 메시지 `"2"`, user 메시지 null)이 추가됐다. 필드가 없으면 기존(v1) 형식으로 해석한다.
 
 #### 근거 계약 v2 (2026-10-23) — 구현 상태 구분
 
@@ -14428,12 +14430,15 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | 항목 | 값 | 구현 |
 | --- | --- | --- |
 | `basisType` | `REPORT`, `WEB`, `NONE` | 구현 |
-| `basisType` | `PUBLIC_DATA`(공공데이터), `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리한다 |
+| `basisType` | `PUBLIC_DATA`(공공데이터 기반 — 실거래 질문에만 사용, 2026-10-24 S15P31F104-23) | **구현**. 라벨은 `공공데이터 기반`. 가격·거래 질문은 LLM 없이 `apartment_transaction` 조회 결과만으로 답한다(해제 거래 제외, 최근 N개월·전용면적 조건은 질문에서 추출, 기본 12개월). 거래가 없으면 `NONE`과 면적·기간 재선택 안내, DB 조회 실패는 답변 실패(재시도)로 구분한다 |
+| `basisType` | `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
-| `sourceType` | `APARTMENT_INFO`, `REAL_ESTATE_TRANSACTION`, `MANAGEMENT_FEE` | 예정(실거래 근거는 `REAL_ESTATE_TRANSACTION`을 재사용) |
+| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다 |
+| `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
-| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | 예정 |
-| 응답 | `contractVersion`(없으면 기존 형식으로 해석), `basis.evidenceStatus`, `basis.retrievals[]` | 예정 |
+| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
+| 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
+| 응답 | `basis.retrievals[]` | 예정 |
 | 요청 | `contractVersion`, 선택 위치 `location` | 예정(BE-002·FE-001과 함께) |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
 
@@ -17702,6 +17707,75 @@ FIELD_RECORD_ALREADY_CREATED
 → 입력 텍스트 또는 업로드 완료 파일 ID를 로컬에 유지
 → 재시도 시 동일 clientRequestId 사용
 ```
+
+---
+
+## 음성 기록 체크리스트 분배 제안
+
+Method: GET
+Progress: 완료
+URI: /api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution
+담당자: 박진우
+연동여부: No (FE-007 S15P31F104-45에서 연동)
+
+AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리스트 항목 후보로 나눠 **제안만** 한다. 저장하지 않으며, 반영(기록 생성)은 FE-007에서 사용자가 고른 뒤 기존 API로 한다.
+
+### 처리 기준
+
+- 본인이 쓴, 음성 변환이 끝난(`sourceType=STT`, `sttStatus=DONE`) 기록만 된다. 다른 사람 기록은 403, 변환 전·실패·다른 종류 기록은 409.
+- 받아쓰기 구간(AI-007, `field_record_transcript_segment`)을 문장으로 나눈다. 구간이 없는 예전 기록은 전체 문장을 시각 없이 보내며(`segmentsAvailable=false`), 2만 자가 넘으면 조각으로 나눠 `seq`가 조각 순서가 된다.
+- 문장 끝은 `?`·`!`·줄바꿈과 숫자 안이 아닌 `.`이다(`84.9제곱미터`는 자르지 않는다). 글자가 3자 미만인 조각("음...", "네.")은 다음 문장에 붙인다. 문장 부호가 전혀 없는 받아쓰기는 구간 하나가 한 문장이 된다.
+- 한 구간에 여러 주제가 있으면 문장마다 따로 제안하고, 원래 구간 순서(`seq`)와 구간 안 글자 범위(`charStart`~`charEnd`)를 함께 준다. 이때 문장 시각은 글자 위치로 나눈 추정값이라 `timeEstimated=true`다.
+- 후보는 **요청자 본인의 그 세션 체크리스트 항목**만이다. 분류는 AI 서버의 CPU 임베딩 모델(`dragonkue/multilingual-e5-small-ko-v2`)로 하며 받아쓴 글은 외부로 나가지 않는다.
+- 가장 비슷한 항목이 기준값(`VOICE_DISTRIBUTION_MIN_SCORE`, 기본 0.60) 이상이고 2등과 차이(`VOICE_DISTRIBUTION_MIN_MARGIN`, 기본 0.02)가 나면 `SUGGESTED`(후보 최대 3개, 점수 내림차순), 아니면 `UNCLASSIFIED`(후보 없음). 미분류 문장도 빠짐없이 돌려준다.
+- 기준값 근거(2026-10-23): 체크리스트 카탈로그 300문항의 예시 발화로 측정했다(회원 체크리스트 25문항 × 5회). 이 값에서 정답 항목이 있는 문장 78%가 맞게 제안되고 틀린 제안은 0.8%, 잡담은 0%가 제안된다. 체크리스트에 없는 주제의 문장은 약 13%가 비슷한 다른 항목으로 제안되므로, 화면에서 사용자가 확인한 뒤 반영한다. 실제 녹음이 모이면 다시 맞춘다.
+- `charStart`·`charEnd`는 출처 구간(구간이 없으면 조각) 문장 안의 글자 위치이며 **코드 포인트 기준**이다. JS에서는 `Array.from(text)`로 세야 이모지가 있어도 맞는다(한글만 있으면 일반 인덱스와 같다).
+- `segmentStartMs`·`segmentEndMs`는 출처 구간의 실제 시각이다. 원문을 다시 들을 때 이 값을 쓴다(`startMs`·`endMs`는 `timeEstimated=true`면 추정값).
+- 세션이 끝났거나 리포트가 만들어진 스터디도 제안은 돌려주지만, 그때는 기록 생성 API가 막혀 반영할 수 없다.
+- 백엔드 → AI 호출 대기 시간은 `FIELD_VISIT_AI_DISTRIBUTION_READ_TIMEOUT`(`ssabangpalbang.fieldvisit.ai.distribution-read-timeout`, 기본 60초)이다. 첫 호출은 임베딩 모델을 불러오느라 느릴 수 있다.
+
+### Response
+
+#### 200 OK
+
+```
+{
+  "success": true,
+  "code": "FIELD_RECORD_DISTRIBUTION_SUCCESS",
+  "message": "음성 기록의 체크리스트 분배 제안을 만들었습니다.",
+  "data": {
+    "recordId": 901,
+    "checklistItemId": 501,
+    "segmentsAvailable": true,
+    "model": "dragonkue/multilingual-e5-small-ko-v2",
+    "spans": [
+      {
+        "seq": 0, "charStart": 0, "charEnd": 13, "text": "놀이터 바닥이 푹신해요.",
+        "startMs": 1200, "endMs": 3445, "timeEstimated": true,
+        "segmentStartMs": 1200, "segmentEndMs": 5000,
+        "status": "SUGGESTED",
+        "candidates": [{"checklistItemId": 501, "title": "놀이터 바닥", "score": 0.91}]
+      },
+      {
+        "seq": 0, "charStart": 14, "charEnd": 22, "text": "날씨가 좋아요.",
+        "startMs": 3618, "endMs": 5000, "timeEstimated": true,
+        "segmentStartMs": 1200, "segmentEndMs": 5000,
+        "status": "UNCLASSIFIED", "candidates": []
+      }
+    ]
+  },
+  "timestamp": "2026-10-23T15:30:00+09:00"
+}
+```
+
+### Exception
+
+- `401 AUTH_ACCESS_TOKEN_INVALID`
+- `403 FIELD_RECORD_ACCESS_DENIED`: 스터디 멤버가 아니거나 본인 기록이 아님
+- `400 COMMON_INVALID_REQUEST`: `studyId`·`recordId`가 1 미만
+- `404 FIELD_RECORD_NOT_FOUND`: 기록이 없거나 지워졌거나, 아직 임장이 시작되지 않음
+- `409 FIELD_RECORD_DISTRIBUTION_NOT_READY`: 변환이 끝난 음성 기록이 아님
+- `503 FIELD_RECORD_DISTRIBUTION_UNAVAILABLE`: AI 서버·모델을 쓸 수 없거나 응답이 늦음(AI가 요청 형식을 거부한 경우도 503이며 서버 오류 로그로 남는다)
 
 ---
 

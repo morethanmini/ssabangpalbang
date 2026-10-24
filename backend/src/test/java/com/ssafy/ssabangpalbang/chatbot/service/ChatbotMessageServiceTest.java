@@ -321,6 +321,32 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void contractVersion은_assistant에만_있고_retrievedAt은_sourcesJson_값을_그대로_준다() {
+        ChatbotMessage assistant = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(assistant, "sourcesJson", """
+                [{"sourceType":"WEB","title":"공개 자료","url":"https://example.com/a",
+                  "retrievedAt":"2026-10-23T09:00:00+09:00"},
+                 {"sourceType":"WEB","title":"이전 행","url":"https://example.com/b"}]
+                """);
+        ChatbotMessage user = message(
+                1L, ChatbotMessageRole.USER,
+                ChatbotMessageStatus.COMPLETED, "질문", null
+        );
+        givenPage(List.of(assistant, user), false, null);
+
+        var content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).contractVersion()).isEqualTo("2");
+        assertThat(content.get(1).contractVersion()).isNull();
+        assertThat(content.get(0).sources())
+                .extracting(ChatbotMessageListResponse.SourceBody::retrievedAt)
+                .containsExactly("2026-10-23T09:00:00+09:00", null);
+    }
+
+    @Test
     void sourceAt이_없거나_이전에_저장된_행은_observedAt이_null이다() {
         ChatbotMessage message = message(
                 1L, ChatbotMessageRole.ASSISTANT,

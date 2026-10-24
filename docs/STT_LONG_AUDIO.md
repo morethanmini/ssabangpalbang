@@ -44,7 +44,7 @@
 
 ## 3. 저장 (백엔드)
 
-- `V51__add_field_record_transcript_segment.sql`: `field_record_transcript_segment(field_record_id, seq, start_ms, end_ms, text_content)`.
+- `V52__add_field_record_transcript_segment.sql`: `field_record_transcript_segment(field_record_id, seq, start_ms, end_ms, text_content)`.
   녹음 1개 = 현장 기록 1개는 그대로이고, 구간은 그 기록에 딸린다. 같은 기록·순서 중복은 고유 키로 막는다.
 - STT 성공 처리(`SttResultHandler.handleSuccess`)와 같은 트랜잭션에서 한 번에(batch) 저장한다. 중복 결과는 기존처럼 무시하므로 구간도
   두 번 저장되지 않는다.
@@ -55,7 +55,7 @@
 
 ## 4. 배포 순서
 
-1. 백엔드(V51 포함)를 먼저 배포한다. 이전 백엔드는 모르는 필드(`segments`)가 오면 결과를 거부한다.
+1. 백엔드(V52 포함)를 먼저 배포한다. 이전 백엔드는 모르는 필드(`segments`)가 오면 결과를 거부한다.
 2. AI 워커를 배포하고 `STT_EMIT_SEGMENTS=true`로 켠다. 꺼 두면 분할 받아쓰기는 하되 `segments`는 보내지 않는다.
 
 | 환경변수 | 기본 | 설명 |
