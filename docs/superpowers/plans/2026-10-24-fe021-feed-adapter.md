@@ -4,7 +4,7 @@
 
 **Goal:** 기존 지도에서 앱 전용 비활성 광고 조회 계약을 안전하게 연결한다.
 
-**Architecture:** 순수 요청/응답 모델과 주입 가능한 인증 transport를 TanStack Query 옵션으로 감싼다. 기존 useSponsoredAds가 서버 상태를 조회하되 운영 소스는 null 유지하고, 지도는 별도의 requestEnabled로 viewport debounce를 시작한다.
+**Architecture:** 순수 요청/응답 모델과 주입 가능한 인증 transport를 TanStack Query 옵션으로 감싼다. 실제 지도에서 별도 usePresaleFeedStatus로 서버 상태를 조회하되 운영 소스는 null 유지하고, requestEnabled로 viewport debounce를 시작한다. 기존 useSponsoredAds/provider·독립 웹 UI 미리보기는 변경하지 않는다.
 
 **Tech Stack:** 기존 Expo/React Native·TypeScript·TanStack Query·Node test. 의존성 추가 없음.
 
@@ -50,7 +50,6 @@
 - Create: frontend/src/features/advertising/presaleFeedQuery.ts
 - Create: frontend/src/features/advertising/usePresaleFeedStatus.ts
 - Test: frontend/src/features/advertising/presaleFeedQuery.test.mjs
-- Modify: frontend/src/features/advertising/AdPlacements.tsx
 - Modify: frontend/app/(app)/(tabs)/map.tsx
 - Modify: frontend/package.json
 - Modify: docs/contracts/ADVERTISING_UI_CONTRACT.md
@@ -59,10 +58,10 @@
 
 **Interfaces:**
 - Consumes: Task 1 request descriptor·transport·DisabledPresaleFeed.
-- Produces: presaleFeedQueryOptions(request, transport); usePresaleFeedStatus(context, enabled) returns requestEnabled/status only; useSponsoredAds(context, {enabled?}) returns ads/source/requestEnabled. 서버 source는 null, 개발 fixture만 기존대로 유지.
+- Produces: presaleFeedQueryOptions(request, transport); usePresaleFeedStatus(context, enabled) returns requestEnabled/status only. 지도는 기존 useSponsoredAds와 별도로 조회 훅을 사용한다. 서버 source는 null, 개발 fixture만 기존대로 유지.
 
-- [ ] Step 1: 실제 QueryClient/QueryObserver+로컬 HTTP로 요청 없음·비재시도·계정/placement/viewport 키 분리·늦은 응답/중단·새 응답 오염 방지 테스트 작성.
-- [ ] Step 2: `node --test src/features/advertising/presaleFeedQuery.test.mjs` → 옵션 모듈 부재 RED.
-- [ ] Step 3: 옵션·훅을 구현하고 지도 포커스/AppState·검색/자치구 gate, debounce requestEnabled 연결. UI 구조/색상 변경 없음.
-- [ ] Step 4: 새 테스트·전체 `npm test`, `npm run typecheck`, 변경 파일 `eslint`, `git diff --check` → PASS.
+- [x] Step 1: 실제 QueryClient/QueryObserver+로컬 HTTP로 요청 없음·비재시도·계정/placement/viewport 키 분리·늦은 응답/중단·새 응답 오염 방지 테스트 작성.
+- [x] Step 2: `node --test src/features/advertising/presaleFeedQuery.test.mjs` → 옵션 모듈 부재 RED.
+- [x] Step 3: 옵션·훅을 구현하고 지도 포커스/AppState·검색/자치구 gate, debounce requestEnabled 연결. UI 구조/색상 변경 없음.
+- [x] Step 4: 새 테스트·전체 `npm test`, `npm run typecheck`, 변경 파일 `eslint`, `git diff --check` → PASS.
 - [ ] Step 5: API/화면 계약·FE-021 요구사항·검증/미검증 기록 갱신하고 커밋. 별도 전체 리뷰 수행. 완료 코드 푸시/MR은 사용자 요청 전 보류.

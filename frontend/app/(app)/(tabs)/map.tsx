@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetFlatList, type BottomSheetFlatListMethods } fro
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
 import * as Location from 'expo-location';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -67,6 +67,7 @@ import { POI_LABEL_STYLE_OVERRIDE, useFacilityFilters } from '@/features/map/fac
 import { isMapSheetExpanded } from '@/features/map/mapSheetControls';
 import { ApartmentListCard as ApartmentRowItem } from '@/features/map/ApartmentListCard';
 import { useSponsoredAds } from '@/features/advertising/AdPlacements';
+import { usePresaleFeedStatus } from '@/features/advertising/usePresaleFeedStatus';
 import { createAdViewportScheduler, insertSponsoredRows, type AdBounds, type SponsoredContent } from '@/features/advertising/adModel';
 import { SponsoredCard, SponsoredMarker } from '@/features/advertising/SponsoredCard';
 import {
@@ -440,11 +441,26 @@ export default function MapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [adViewport, setAdViewport] = useState<AdBounds | null>(null);
+  const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
+  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(
+    AppState.currentState === 'active',
+  );
   const [selectedAdId, setSelectedAdId] = useState<string | null>(null);
   const { ads: mapAds, source: advertisingSource } = useSponsoredAds({ placement: 'map', bounds: adViewport });
   const { ads: listAds } = useSponsoredAds({ placement: 'list', bounds: adViewport });
-  const advertisingReady = advertisingSource?.ready === true;
   const adViewportScheduler = useMemo(() => createAdViewportScheduler(setAdViewport, VIEWPORT_DEBOUNCE_MS), []);
+  useFocusEffect(
+    useCallback(() => {
+      setIsAdvertisingFocused(true);
+      return () => setIsAdvertisingFocused(false);
+    }, []),
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setIsAdvertisingForeground(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
   const districtSummaryQuery = useDistrictSummary();
   const sheetRef = useRef<BottomSheet>(null);
   const apartmentListRef = useRef<BottomSheetFlatListMethods>(null);
@@ -468,11 +484,6 @@ export default function MapScreen() {
   const viewportAbortControllerRef = useRef<AbortController | null>(null);
   const viewportRequestIdRef = useRef(0);
   const latestViewportBoundsRef = useRef<ViewportBounds | null>(null);
-  useEffect(() => {
-    const bounds = latestViewportBoundsRef.current;
-    if (bounds) adViewportScheduler.update(bounds, advertisingReady);
-    return () => adViewportScheduler.cancel();
-  }, [adViewportScheduler, advertisingReady]);
   const latestMapZoomRef = useRef(SEOUL_CENTER_ZOOM_LEVEL);
   /** 마지막으로 조회를 건 경계. 같은 경계로 들어온 onMapIdle 반복을 걸러냅니다. */
   const lastBoundsSignatureRef = useRef<string | null>(null);
@@ -618,6 +629,25 @@ export default function MapScreen() {
   const mapMode: MapMode =
     isRemoteList || districtSummaryQuery.isError ? 'apartment' : zoomMode;
   const isDistrictMode = mapMode === 'district';
+  const advertisingContextActive =
+    isAdvertisingFocused && isAdvertisingForeground && !isSearchFocused &&
+    searchInput.trim().length === 0 && !isRemoteList && !isDistrictMode;
+  const appFeedEnabled = advertisingContextActive && advertisingSource === null;
+  const mapFeedStatus = usePresaleFeedStatus({ placement: 'map', bounds: adViewport }, appFeedEnabled);
+  usePresaleFeedStatus({ placement: 'list', bounds: adViewport }, appFeedEnabled);
+  // 요청 가능 여부와 광고 표시 준비를 분리한다. 현재 DISABLED 앱 응답은 source=null 유지.
+  const advertisingReady =
+    advertisingContextActive &&
+    (advertisingSource?.ready === true || mapFeedStatus.requestEnabled);
+  useEffect(() => {
+    if (!advertisingReady) {
+      adViewportScheduler.cancel();
+      return;
+    }
+    const bounds = latestViewportBoundsRef.current;
+    if (bounds) adViewportScheduler.update(bounds, advertisingReady);
+    return () => adViewportScheduler.cancel();
+  }, [adViewportScheduler, advertisingReady]);
   const selectedAd = !isRemoteList && !isDistrictMode
     ? mapAds.find((ad) => ad.id === selectedAdId)
     : undefined;

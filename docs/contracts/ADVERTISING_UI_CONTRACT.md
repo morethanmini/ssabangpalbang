@@ -24,7 +24,9 @@
 - 웹 컴포넌트 검토 크기는 390×844, 320×640이다. 지도 시트의 네이티브 스냅/스크롤과 기기별 안전영역·확대 글꼴 검증은 GPS APK에서 추가 확인한다.
 
 ## 소스 주입 계약
-AdvertisingProvider에 실제 서버 어댑터가 검증한 AdvertisingSource를 주입한다. 앱의 기본 소스는 null이므로 API가 없을 때는 광고도 가짜 성공도 만들지 않는다. **현재 서버 어댑터는 연결 전이다.** 개발 예시는 AdPreviewExperience에서만 주입한다.
+AdvertisingProvider에 실제 서버 어댑터가 검증한 AdvertisingSource를 주입한다. 앱의 기본 소스는 null이므로 API가 없을 때는 광고도 가짜 성공도 만들지 않는다. **FE-021에서 앱 전용 DISABLED 조회 어댑터를 연결했지만 활성 후보 source 주입은 아직 하지 않는다.** 개발 예시는 AdPreviewExperience에서만 주입한다.
+
+실제 지도는 기존 QueryClient 아래에서 `usePresaleFeedStatus`로 MAP/LIST 상태를 조회한다. 개발 fixture provider와 공용 UI 컴포넌트에는 새 QueryClient 의존성을 강제하지 않는다. 화면 focus+foreground·검색/자치구 모드로 요청을 gate하고, core/비인증/잘못된 bounds/상세는 요청하지 않는다. 조회 가능 여부(requestEnabled)를 source.ready와 분리해 첫 viewport 요청이 막히지 않게 한다. 현재 성공 응답도 source=null/광고 없음이며, 관리자 미리보기·활성/오염된 응답은 UI에 주입하지 않는다. Query 키는 세션 버전·placement·bounds이며 토큰·찜·기기 위치는 없다. 캐시는 허용된 비활성 DTO만 담고 observer 이탈 시 취소 signal을 전파한다.
 
 소스는 candidates, ready, hiddenIds, shownAt, now, policy, listGap 및 hide/report/open 핸들러를 제공한다. now는 조회·기간 경계·재노출 시 갱신해야 하며, 서버 어댑터는 시작·만료·중지 경계에서 소스를 재발행하고 현재 서버 상태로 최종 검증해야 한다. 프론트 필터는 서버 검증을 대체하지 않는다.
 
@@ -46,7 +48,7 @@ AdvertisingProvider에 실제 서버 어댑터가 검증한 AdvertisingSource를
   두 경로는 no-store. 정책 maxCount/minRepeatMs/listGap은 모두 null이며 기존 소스는 활성화하지 않는다.
   MAP/LIST+필수 bounds, 선택 beforeId/size. nextCursor는 마지막 스캔 행 기준이라 빈 items라도 hasMore를 확인한다.
   이미지/랜딩/연락처는 이번 DTO에서 제외하며, 관리자 원본 소재 참조를 이미지 URL로 사용하지 않는다.
-- 일반 앱 AdvertisingSource에 관리자 응답이나 계약 근거를 직접 주입하지 않는다. FE-021 source 어댑터·실제 지도 연동은 후속 작업이다.
+- 일반 앱 AdvertisingSource에 관리자 응답이나 계약 근거를 직접 주입하지 않는다. FE-021에서 비활성 앱 조회를 지도에 연결했다. 실제 활성 광고 source·Android 마커/카드 검증은 후속이다.
 - BE-071 관리자 쿠키·BM 권한·CSRF와 실제 admin FK 연동 구현. FE-036은 업체 `/api/v1/admin/bm/businesses` 및 두 API의 createdByAdminId/updatedByAdminId/legacyActorHistory를 사용한다. 구형 업체 경로는 거부한다.
 - 이 연동은 운영 배포/권한 발급이나 앱 광고 피드 제공이 아니다. 임시 헤더/앱 JWT 우회 금지, 과거 생성 admin ID=null을 허용한다.
 - 지역 코드는 단순 11XXX가 아니라 서버가 검증한 서울 전체 11 또는 실제 서울 25개 자치구 코드다.

@@ -9,7 +9,15 @@
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
-광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 분양 광고 조회 계약은 아래 절을 따른다. 일반 앱은 아직 빈 응답이며, 신고 접수·프론트 서버 어댑터·운영 배포는 후속 작업이다.
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 분양 광고 조회 계약은 아래 절을 따른다. FE-021에서 앱의 비활성 조회 어댑터를 연결했다. 일반 앱은 여전히 빈 응답이며, 활성 후보의 UI source 주입·신고 접수·운영 배포는 후속 작업이다.
+
+### FE-021 앱 조회 어댑터 (2026-10-24)
+
+- GPS 인증 세션의 포커스/foreground 지도·일반 단지 영역에서만 MAP/LIST 요청. 검색 입력/결과·자치구·상세·core에서는 요청하지 않는다.
+- 화면 bounds와 size=20만 전달한다. 앱 공통 JWT/재발급·세션 경계 처리를 재사용하고, 관리자 쿠키는 보내지 않는다(`credentials: omit`, `cache: no-store`).
+- 성공 code와 DISABLED/빈 items/null 정책을 엄격히 검사한다. 관리자 preview·활성/불완전 응답은 수용하지 않고 앱 AdvertisingSource는 null 유지한다. 예시 광고를 운영값으로 전환하지 않는다.
+- 조회 키는 세션 버전·placement·bounds로 분리한다. QueryObserver 이탈 시 signal 취소, 재시도/폴링 없음. 광고 조회 실패로 일반 단지 조회/지도 오류 상태를 덮어쓰지 않는다.
+- 상세/신고/숨김/성과·이미지 계약이나 서버 schema/ERD 변경 없음. 전체 FE-021 인수 완료는 Android 지도 연동과 공개 조건 확인을 별도로 통과해야 한다.
 
 ### BE-044 분양 광고 조회·관리자 미리보기 (2026-10-24)
 

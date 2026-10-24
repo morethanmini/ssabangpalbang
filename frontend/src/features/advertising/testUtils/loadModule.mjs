@@ -12,7 +12,8 @@ export async function moduleUrl(name) {
   const imports = [...outputText.matchAll(/from ['"]\.\/(\w+)['"]/g)];
   for (const [, dependency] of imports) {
     const url = await moduleUrl(dependency);
-    outputText = outputText.replaceAll(`'./${dependency}'`, `'${url}'`)
+    outputText = outputText
+      .replaceAll(`'./${dependency}'`, `'${url}'`)
       .replaceAll(`"./${dependency}"`, `"${url}"`);
   }
   const url = `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`;
