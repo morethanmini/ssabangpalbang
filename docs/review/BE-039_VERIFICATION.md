@@ -1,5 +1,52 @@
 # BE-039 검증 기록
 
+## 2026-10-24 실제 관리자 계정 통합 검증
+
+본 절이 현재 코드의 최신 결과다. 아래의 기존 기록은 이전 member 기반/미연결 slice 당시의 이력으로 보존한다.
+
+- BE-071 실제 AdminPrincipal + admin_account ACTIVE/BM 권한 가드 연결. 앱 회원 없이 생성한 관리자 계정으로 업체/캠페인 관리 성공.
+- 업체 새 경로 /api/v1/admin/bm/businesses. 구형 경로 거부. 응답 createdByAdminId/updatedByAdminId/legacyActorHistory로 전환.
+- V55는 기존 member 생성/수정/삭제·소재·감사를 보존하고 신규 admin FK만 확장한다. 기존 V48~V54 SQL 변경 없음.
+- 계정→BM 권한→업체→캠페인 잠금. 이미 로드한 계정/권한 캐시가 있어도 정지·권한 회수 DB 재검사로 거부.
+- 실제 로그인 서비스/쿠키/세션 store/필터/CSRF/가드로 검증. Redis I/O만 시간·TTL 대역으로 대체하며 store.touch 고정 성공 목업을 사용하지 않음.
+- 운영 계정/비밀값/권한/서버/DB는 변경하지 않음. 공개 광고 노출 false와 미정 정책 유지.
+
+| 실행 | 결과 |
+|---|---|
+| Task1 신원·가드+기존 인증 | 26/26, skip/fail/error0 |
+| 관련 business/advertising/admin 기본 suite | 134/134, skip/fail/error0 (새 세션 suite 추가 전) |
+| 실제 쿠키·로그인 HTTP 수명 통합(H2) | 7/7, skip/fail/error0 |
+| 전체 백엔드 | 409클래스, 2,974건 = 2,937통과 + 기존 조건부37skip, 실패/오류0; 5분8초 |
+| PostgreSQL | 36/36 = 업체13+캠페인10+V54업그레이드1+권한/잠금5+실제로그인7, skip/fail/error0; 2분 |
+| 공백·충돌 | git diff --check 통과, unresolved 파일 없음 |
+
+명령(backend):
+
+```powershell
+.\\gradlew.bat test --console=plain
+.\\gradlew.bat postgresTest --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --console=plain
+```
+
+증거: V54 전체 row 스냅샷/JSON/UUID/FK/version/시각 보존, actor XOR·FK·중복·삭제 제약,
+legacy 수정 시 과거 member/소재/감사 보존+새 admin 감사, 동일 숫자 ID/UUID namespace 분리,
+앱 토큰/가짜 actor/다른 권한/CSRF 거부, 실제 logout·idle30m·absolute8h 경계,
+현재 권한 재검사·계정/권한 행 잠금(다른 connection의 회수는 55P03, commit 후 성공),
+동시 생성/수정·검수·업체 중지/감사 실패 rollback, 승인 후 업체 유형 변경/삭제의 상세·목록 차단.
+기존37skip은 RUN_LOCAL_INFRA_TESTS 환경 선택형이며 이번 신규 통합 suite에는 skip 없음.
+
+진행 중 판단: 테스트 고정 시계에서 동일 내용 PUT은 JPA dirty change가 없어 기존 version을 유지한다.
+기존 정책은 유지하고 실제 변경 fixture로 version 충돌을 검증했다. 내부 메서드·컨트롤러 seam 테스트의
+paired member/admin fixture는 과거 SQL 및 앱 principal 테스트용일 뿐 운영 매핑이 아니다.
+실제 로그인 PostgreSQL suite는 앱 member를 만들지 않은 admin-only 계정으로 FK와 전체 흐름을 재검증한다.
+
+남은 범위: 환경별 Flyway 사전점검·백업·담당자 배포·운영 HTTPS/CORS/실계정 확인,
+관리자 웹 FE-036의 새 경로/DTO 연결, 공개 광고 피드/집계와 미정 가격·노출 운영 정책.
+독립 최종 리뷰 결과는 후속 절에 기록한다. Draft/담당/SP/스프린트/Jira 상태/운영 배포는 임의 변경하지 않는다.
+
+관리자 통합 독립 리뷰: Critical0/Important0, 내부 코드 병합 차단 없음. 판단·후속 Minor·운영 제외 범위는 [BE-044 검증 기록](BE-044_VERIFICATION.md)의 관리자 통합 최종 리뷰 절 참조.
+
+아래는 이전 slice 이력이다.
+
 기준 커밋: 220d7a6. 작업 브랜치: codex/S15P31F104-170-business-lifecycle.
 설계: docs/superpowers/specs/2026-10-22-be039-business-lifecycle-design.md
 계획: docs/superpowers/plans/2026-10-22-be039-business-lifecycle.md
@@ -121,3 +168,43 @@
   - `git diff --cached --check` 통과 및 미해결 Git 충돌 파일 없음.
     develop V48 SQL의 Git blob 일치를 확인했으며 기존 develop 마이그레이션 변경 없음.
 - 위 검증은 BE-071 실제 세션과 업체 API의 인증 연결 완료를 뜻하지 않는다. 기존 차단은 유지한다.
+
+## BE-044 착수 시 develop V51 중복 확인 (2026-10-23)
+
+- 최신 develop에 STT `V51__add_field_record_transcript_segment.sql`과 업체 생명주기 V51이 함께 들어왔다.
+  실제 Flyway 리소스 해석 테스트가 `Found more than one migration with version 51`로 실패함을 재현했다.
+- 사용자 확인 호스트키를 고정하고 운영 PostgreSQL의 `flyway_schema_history`만 조회했다.
+  `transaction_read_only=on`, 최신 적용 rank/version은 37, V48/V49/V50/V51 조회 결과 0건이다.
+  DB 변경, Flyway repair/이력 변경, 배포, 컨테이너 재생성, 환경변수 출력은 수행하지 않았다.
+- STT V51은 그대로 두고 아직 운영에 적용되지 않은 업체 V51을 V52로 이동한다.
+  실행 SQL은 유지하고 버전 주석만 변경한다. 현재 문서/이관 검증 기준을 함께 맞춘다.
+- 다른 개발/시험 DB에 업체 구 V51을 적용했을 가능성까지 부정하지 않는다. 해당 환경은 별도 적용 이력을
+  확인해야 하며 자동 repair나 운영 DB 변경으로 해결하지 않는다. 기존 관리자 인증 차단과 PM-018 미정 정책 유지.
+- 수정 후 검증 결과:
+  - `gradlew.bat test --tests '*BusinessMigrationVersionTest' --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --console=plain`: BUILD SUCCESSFUL, 관련 59건 성공.
+  - `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`: BUILD SUCCESSFUL, 13건 성공, 실패/오류/skipped 0건.
+  - `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (9분 53초). JUnit XML 395개,
+    총 2,874건 중 2,837건 성공, 기존 선택형 테스트 37건 skipped, 실패/오류 0건.
+  - V51 STT SQL 유지, 업체 V52의 실행 SQL은 이전과 동일(버전 주석만 변경), `git diff --check` 통과.
+  - 이 결과는 로컬/격리 DB 검증이며 운영 적용·BE-071 실제 인증 연결 완료가 아니다.
+
+## 열린 MR !35의 V52 예약 반영 (2026-10-23)
+
+- 사용자 지적에 따라 F104의 열린 MR 목록과 !35의 실제 소스 커밋 `827f5d7`을 확인했다.
+  !35는 STT `V51__add_field_record_transcript_segment.sql`을 V52로 이름만 변경한다.
+  변경 전후 STT SQL의 Git blob이 동일하며, 확인 당시 최신 develop `99f194f`와 유일한 열린 MR에 V53/V54는 없다.
+- 임시 업체 V52를 `V53__business_lifecycle_and_soft_delete.sql`로 옮겼다. 버전 주석 외 실행 SQL은 동일하다.
+  STT 파일과 팀원의 MR은 변경하지 않았다. !35의 STT 이름 변경을 반영한 통합 파일 목록에도 중복 버전이 없다.
+  아직 작성 전인 BE-044 캠페인 마이그레이션 계획은 V54로 조정하며 작성 직전에 다시 대조한다.
+- RED: 실제 Flyway 리소스 해석 테스트를 V53 예약 계약으로 바꾼 뒤, 변경 전에는 V53 부재로 실패함을 확인했다.
+- GREEN: `gradlew.bat test --tests '*BusinessMigrationVersionTest' --tests '*AdminBusiness*' --tests '*BusinessAvailability*' --tests '*CampaignValidationTest' --tests '*CampaignLifecycleTest' --console=plain`
+  BUILD SUCCESSFUL. 87건 성공, 실패/오류/skipped 0건.
+- `gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --console=plain`:
+  BUILD SUCCESSFUL (3분 31초). V53 신규 적용 및 V49/V50 업그레이드, 이력 보존·감사 롤백·동시성 포함 13건 성공,
+  실패/오류/skipped 0건. 운영 DB가 아닌 격리 Testcontainers PostgreSQL에서 실행했다.
+- `gradlew.bat test --console=plain`: BUILD SUCCESSFUL (8분 35초). 397개 JUnit XML,
+  총 2,902건 중 2,865건 성공, 기존 선택형 통합 테스트 37건 skipped, 실패/오류 0건.
+  별도 PostgreSQL 13건은 이 전체 suite 수에 포함되지 않는다. `git diff --cached --check`도 통과했다.
+- 이번 변경은 운영 접속·배포·Flyway repair·이력 변경을 수행하지 않는다.
+  이전 업체 V51/V52 또는 STT V51을 이미 적용한 다른 DB는 별도 이관 검토 대상이며 자동 복구하지 않는다.
+  BE-071 인증 차단 및 PM-018 미정 정책은 그대로 유지한다.

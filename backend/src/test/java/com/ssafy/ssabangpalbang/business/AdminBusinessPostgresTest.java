@@ -1,7 +1,7 @@
 package com.ssafy.ssabangpalbang.business;
 
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
-import com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier;
+import com.ssafy.ssabangpalbang.admin.security.AdminWebSessionVerifier;
 import com.ssafy.ssabangpalbang.business.domain.BusinessType;
 import com.ssafy.ssabangpalbang.business.domain.BusinessStatus;
 import com.ssafy.ssabangpalbang.business.dto.BusinessDetails;
@@ -67,7 +67,7 @@ class AdminBusinessPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactionManager;
     @MockitoBean JwtTokenProvider tokens;
-    @MockitoBean AdminSessionVerifier adminSessions;
+    @MockitoBean AdminWebSessionVerifier adminSessions;
     private final ThreadLocal<Long> sessionActor = new ThreadLocal<>();
     private Long adminId;
 
@@ -75,7 +75,7 @@ class AdminBusinessPostgresTest {
     void admin() {
         adminId = newAdmin();
         sessionActor.set(adminId);
-        when(adminSessions.requireVerifiedMemberId()).thenAnswer(ignored -> sessionActor.get());
+        when(adminSessions.requireVerifiedAdminId()).thenAnswer(ignored -> sessionActor.get());
     }
 
     @AfterEach
@@ -83,7 +83,7 @@ class AdminBusinessPostgresTest {
 
     @Test
     void flywaySchemaAndReplayKeepDatabasePrecision() {
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '51' AND success", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '53' AND success", Long.class))
                 .isEqualTo(1L);
         var request = request();
         var first = service.create(request);
@@ -120,11 +120,11 @@ class AdminBusinessPostgresTest {
         var request = request();
         long id = service.create(request).response().businessId();
         assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO business_account (created_by_member_id, business_type, client_request_id, created_at, updated_at)
+                INSERT INTO business_account (created_by_admin_id, business_type, client_request_id, created_at, updated_at)
                 VALUES (?, 'MOVING_PARTNER', ?, now(), now())
                 """, adminId, request.clientRequestId())).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO business_audit_log (business_id, actor_member_id, action, business_version, created_at)
+                INSERT INTO business_audit_log (business_id, actor_admin_id, action, business_version, created_at)
                 VALUES (?, ?, 'CREATE_BUSINESS', 0, now())
                 """, Long.MAX_VALUE, adminId)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(countAudit(id)).isEqualTo(1);
@@ -219,12 +219,12 @@ class AdminBusinessPostgresTest {
         assertThat(jdbc.queryForObject("SELECT business_id FROM business_application WHERE id = ?", Long.class, application)).isEqualTo(id);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE id = ? AND deleted_at IS NOT NULL", Long.class, id))
                 .isEqualTo(1);
-        assertThatThrownBy(() -> jdbc.update("UPDATE business_account SET deleted_by_member_id = NULL WHERE id = ?", id))
+        assertThatThrownBy(() -> jdbc.update("UPDATE business_account SET deleted_by_admin_id = NULL WHERE id = ?", id))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update("UPDATE business_account SET status = 'UNKNOWN' WHERE id = ?", id))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO business_audit_log(business_id, actor_member_id, action, business_version,
+                INSERT INTO business_audit_log(business_id, actor_admin_id, action, business_version,
                   from_status, to_status, reason, created_at)
                 VALUES (?, ?, 'CHANGE_BUSINESS_STATUS', 2, 'DRAFT', 'ACTIVE', ' ', now())
                 """, id, adminId)).isInstanceOf(DataIntegrityViolationException.class);
@@ -300,7 +300,7 @@ class AdminBusinessPostgresTest {
         var outcomes = deleteFirst ? runOrdered(remove, replay) : runOrdered(replay, remove);
         assertThat(outcomes).containsExactly(deleteFirst ? "deleted" : "replayed",
                 deleteFirst ? "deleted-retry" : "deleted");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE created_by_member_id = ? AND client_request_id = ?",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE created_by_admin_id = ? AND client_request_id = ?",
                 Long.class, adminId, request.clientRequestId())).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE id = ? AND deleted_at IS NOT NULL", Long.class, id))
                 .isEqualTo(1);
@@ -350,7 +350,8 @@ class AdminBusinessPostgresTest {
     private Long newAdmin() {
         String suffix = UUID.randomUUID().toString();
         long id = members.saveAndFlush(new Member(suffix + "@example.com", "unused", suffix)).getId();
-        jdbc.update("INSERT INTO admin_member (member_id, created_at) VALUES (?, now())", id);
+        jdbc.update("INSERT INTO admin_account(id,login_id,password_hash,name) VALUES (?,?,\'unused\',\'test\')", id, suffix);
+        jdbc.update("INSERT INTO admin_account_permission(admin_account_id,permission) VALUES (?,\'BM\')", id);
         return id;
     }
     private BusinessDetails details(String name) {

@@ -15,7 +15,11 @@ import java.util.UUID;
 
 public interface BusinessPartnerRepository extends JpaRepository<BusinessPartner, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    Optional<BusinessPartner> findByCreatedByMemberIdAndClientRequestId(Long createdByMemberId, UUID clientRequestId);
+    @Query("SELECT b FROM BusinessPartner b WHERE b.id = :id")
+    Optional<BusinessPartner> findByIdForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<BusinessPartner> findByCreatedByAdminIdAndClientRequestId(Long createdByMemberId, UUID clientRequestId);
     Optional<BusinessPartner> findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(Long id);
     Page<BusinessPartner> findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(Pageable pageable);
     boolean existsByIdAndProfileBusinessNameIsNotNullAndStatusAndDeletedAtIsNull(Long id, BusinessStatus status);

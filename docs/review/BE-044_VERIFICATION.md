@@ -1,0 +1,173 @@
+# BE-044 검증 및 운영 연동 경계
+
+## 2026-10-24 실제 관리자 계정 통합 검증
+
+본 절이 현재 코드의 최신 결과다. 아래의 기존 기록은 이전 member 기반/미연결 slice 당시의 이력으로 보존한다.
+
+- BE-071 실제 AdminPrincipal + admin_account ACTIVE/BM 권한 가드 연결. 앱 회원 없이 생성한 관리자 계정으로 업체/캠페인 관리 성공.
+- 업체 새 경로 /api/v1/admin/bm/businesses. 구형 경로 거부. 응답 createdByAdminId/updatedByAdminId/legacyActorHistory로 전환.
+- V55는 기존 member 생성/수정/삭제·소재·감사를 보존하고 신규 admin FK만 확장한다. 기존 V48~V54 SQL 변경 없음.
+- 계정→BM 권한→업체→캠페인 잠금. 이미 로드한 계정/권한 캐시가 있어도 정지·권한 회수 DB 재검사로 거부.
+- 실제 로그인 서비스/쿠키/세션 store/필터/CSRF/가드로 검증. Redis I/O만 시간·TTL 대역으로 대체하며 store.touch 고정 성공 목업을 사용하지 않음.
+- 운영 계정/비밀값/권한/서버/DB는 변경하지 않음. 공개 광고 노출 false와 미정 정책 유지.
+
+| 실행 | 결과 |
+|---|---|
+| Task1 신원·가드+기존 인증 | 26/26, skip/fail/error0 |
+| 관련 business/advertising/admin 기본 suite | 134/134, skip/fail/error0 (새 세션 suite 추가 전) |
+| 실제 쿠키·로그인 HTTP 수명 통합(H2) | 7/7, skip/fail/error0 |
+| 전체 백엔드 | 409클래스, 2,974건 = 2,937통과 + 기존 조건부37skip, 실패/오류0; 5분8초 |
+| PostgreSQL | 36/36 = 업체13+캠페인10+V54업그레이드1+권한/잠금5+실제로그인7, skip/fail/error0; 2분 |
+| 공백·충돌 | git diff --check 통과, unresolved 파일 없음 |
+
+명령(backend):
+
+```powershell
+.\\gradlew.bat test --console=plain
+.\\gradlew.bat postgresTest --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --console=plain
+```
+
+증거: V54 전체 row 스냅샷/JSON/UUID/FK/version/시각 보존, actor XOR·FK·중복·삭제 제약,
+legacy 수정 시 과거 member/소재/감사 보존+새 admin 감사, 동일 숫자 ID/UUID namespace 분리,
+앱 토큰/가짜 actor/다른 권한/CSRF 거부, 실제 logout·idle30m·absolute8h 경계,
+현재 권한 재검사·계정/권한 행 잠금(다른 connection의 회수는 55P03, commit 후 성공),
+동시 생성/수정·검수·업체 중지/감사 실패 rollback, 승인 후 업체 유형 변경/삭제의 상세·목록 차단.
+기존37skip은 RUN_LOCAL_INFRA_TESTS 환경 선택형이며 이번 신규 통합 suite에는 skip 없음.
+
+진행 중 판단: 테스트 고정 시계에서 동일 내용 PUT은 JPA dirty change가 없어 기존 version을 유지한다.
+기존 정책은 유지하고 실제 변경 fixture로 version 충돌을 검증했다. 내부 메서드·컨트롤러 seam 테스트의
+paired member/admin fixture는 과거 SQL 및 앱 principal 테스트용일 뿐 운영 매핑이 아니다.
+실제 로그인 PostgreSQL suite는 앱 member를 만들지 않은 admin-only 계정으로 FK와 전체 흐름을 재검증한다.
+
+남은 범위: 환경별 Flyway 사전점검·백업·담당자 배포·운영 HTTPS/CORS/실계정 확인,
+관리자 웹 FE-036의 새 경로/DTO 연결, 공개 광고 피드/집계와 미정 가격·노출 운영 정책.
+독립 최종 리뷰 결과는 후속 절에 기록한다. Draft/담당/SP/스프린트/Jira 상태/운영 배포는 임의 변경하지 않는다.
+
+기준일 2026-10-24, Jira S15P31F104-176. 승인된 범위: 분양/미분양 캠페인 내부 관리.
+담당/5SP/S02 유지. 운영 인증 개방·공개 피드·과금·실배포·Jira Done은 수행하지 않는다.
+
+## 관리자 통합 독립 최종 리뷰 (2026-10-24)
+
+검토 범위 origin/develop 0522482..adfc56e 전체. 읽기 전용 fresh-context 리뷰, XML 재집계 및 clean HEAD 확인.
+Critical0 / Important0. 승인된 내부 관리·관리자 신원 통합 코드의 병합 차단 결함 없음.
+공개 광고 출시/운영 배포 승인은 아님. 이전 승인 후 업체 유형 변경/삭제 회귀 누락은 이번 2건 테스트로 해소.
+
+후속 Minor: 캠페인 목록 N+1. 페이지당 revision/업체를 일괄 조회하고 쿼리 수 회귀 테스트를 추가한다.
+현재 최대100개 캠페인에서 최대200개 추가 조회 및 관리자/BM 권한 잠금 유지 시간이 늘어날 수 있다.
+이번 내부 관리 범위에서는 병합 차단이 아니며 최적화를 새 기능에 섞지 않고 후속으로 남긴다.
+
+### 구현 중 판단
+
+1. 기존 controller/service 단위 seam 테스트의 paired member/admin ID fixture는 과거 SQL·앱 principal 회귀용으로 유지.
+   실제 로그인 PostgreSQL suite는 member 없는 독립 admin을 검증한다. 운영 ID 매핑으로 복사하면 잘못된 귀속 위험이 있어 금지.
+2. 동일 내용·동일 시각의 no-op PUT은 기존 JPA version 유지 동작을 변경하지 않음. 실제 변경 fixture로 오래된 version409를 검증.
+   no-op도 버전 증가가 필요해지면 별도 API 정책/테스트 변경이 필요하다.
+3. 같은 실제 로그인 7건을 PostgreSQL에서도 재사용하여 FK·admin-only 신원을 추가 검증. 테스트 실행 시간이 늘지만 운영 기능 범위는 늘지 않음.
+
+### 검토 제외 항목에 대한 최종 판단
+
+- 공개 광고 피드·지도 어댑터·집계·숨김/신고: 현재 내부 관리 API와 별개. 외부 노출 false 유지가 맞으며 후속 구현 전에는 앱에 실제 광고가 나오지 않는다.
+- 가격·과금·노출 빈도·교차 검수 책임·보관/중복/이의제기 기간: 팀 합의 필요 유지. 자동값/청구를 넣지 않았으므로 수익 운영은 별도 합의·검증 필요.
+- 업로드·파일 발급·원격 fetch·DNS 실주소/공식성 검증: 수동 참조와 사람 검수 범위 유지. 자료의 실재/권리/주장 진위는 담당자가 확인해야 함.
+- 과거 revision/감사 조회 API·FE-036 화면 연결: 보존/원자성은 검증했으나 새 조회/화면 구현은 제외. 실제 관리자는 해당 후속 UI/API 연결이 필요.
+- 운영 HTTPS/CORS·실제 Redis transport·실계정·권한·배포: 격리 테스트가 운영 검증을 대신하지 않음. 담당자 배포 후 실환경 확인 전 운영 사용 가능으로 보증하지 않음.
+- 과거 업체 V51/V52·STT V51 적용 DB: 환경별 이력 미확인. 각 이력/체크섬 점검 후 이관하며 잘못된 적용은 Flyway 실패 위험. 자동 repair/초기화 금지.
+- 병합·배포·Jira Done: 사용자 승인 범위는 코드 push/MR 갱신까지. Draft/현재 상태를 유지하므로 후속 릴리스 판단은 팀이 수행.
+
+## 구현 (이전 내부 slice 기록)
+
+- 초안 생성/목록/상세, 소재 전체 교체, 검토 제출/보완/중지/만료, 검수 승인/보완, 논리 삭제.
+- 업체 FK, 생성 멱등성, 불변 소재 버전, 현재 업체 상태 재확인, 변경+감사 원자성.
+- 현재 row version과 소재 revision의 이중 검증. 소재 수정 시 과거 승인 해제.
+- 서버 시계의 시작 포함/종료 제외, 계약·근거·서울 코드 검증.
+- 실제 외부 노출 플래그는 항상 false. 관리자 API 응답을 일반 앱 피드에 사용하지 않는다.
+
+## 검증 명령과 근거
+
+Windows Java17 / Gradle / Docker Testcontainers PostgreSQL(pgvector) 환경.
+테스트 데이터베이스만 생성/변경. 운영은 별도의 읽기 전용 Flyway SELECT만 수행.
+
+| 단계 | 결과 |
+|---|---|
+| Task1 모델/자료 검증 | CampaignValidationTest 24 + CampaignLifecycleTest 4 통과 |
+| Task2 서비스 | PresaleCampaignServiceTest 10 통과 |
+| Task2 PostgreSQL | PresaleCampaignPostgresTest 6 통과 (skip 없음) |
+| Task3 HTTP/실제 관리자 체인 | AdminPresaleCampaignHttpTest 6 + CampaignSessionGateTest 3 통과 |
+| 전체 백엔드 | 406클래스, 2,961건 = 2,924 통과 + 기존 선택형 37 skip, 실패/오류 0 (4분32초) |
+| PostgreSQL 통합 | 기존 업체 13 + 캠페인 6 = 19 통과, skip/실패/오류 0 (1분17초) |
+| 변경 파일 공백/충돌 | git diff --check 통과, 충돌 파일 없음 |
+
+```powershell
+cd backend
+.\gradlew.bat test --console=plain
+.\gradlew.bat postgresTest --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --console=plain
+```
+
+검증 내용:
+- 최초 201/동일 요청 200, 최초 입력과 다른 업체/자료 409, 수정 후 재시도는 현재 자료 반환.
+- 삭제 후 조회/변경 404, 생성 재시도 409; 캠페인/소재/감사는 보존.
+- 검수 revision/version 경합, 승인 확인 항목/근거 필수, 단순 APPROVED 상태 전환 거부.
+- 승인 후 소재 변경 시 새 버전/DRAFT/승인 해제.
+- 비광고주·중지·유형 변경·삭제 업체 차단 및 현재 적격성 갱신.
+- PostgreSQL 유일/FK/상태/버전/사유 제약, 감사 저장 실패 시 생성/소재/검수/상태/삭제 전체 롤백.
+- 동시 생성 1 campaign/1 revision/1 audit, 수정과 검수 한 건만 승리, 업체 중지 커밋 후 검수 거부.
+- 앱 토큰/임의 actor 헤더/다른 관리자 권한 거부. 실제 BM 관리자 세션+CSRF가 있어도 운영 actor adapter 없으면 403.
+- 공개 상담처와 내부 업체 연락처 분리, 외부 노출 비활성 유지.
+
+TDD 기록: Task1 생산 타입 부재 RED→28 GREEN, Task2 서비스/DTO 부재 RED→서비스10/PG6 GREEN,
+Task3 미등록 경로 404 RED→HTTP/권한9 GREEN. 전체 회귀에서 테스트 고정 Clock 설정이 기본 앱에 유입되는 문제를 발견.
+기본 앱과 광고 테스트 컨텍스트를 함께 재현한 뒤 campaign-test 전용 프로필로 격리하여 20건 GREEN 및 전체 회귀 GREEN을 확인했다.
+운영 bean override 허용이나 인증 우회로 문제를 숨기지 않는다.
+
+기존 37 skip은 RUN_LOCAL_INFRA_TESTS 조건의 소셜 가입/토큰/커뮤니티/홈/회원/FCM/리포트/스터디 및
+LocalInfrastructureConnectionTest다. 이번 캠페인 47건 및 별도 PostgreSQL 19건에는 skip이 없다.
+
+## 마이그레이션
+
+- 최신 develop 0522482 통합. MR !35의 STT V52는 팀원 SQL 그대로 유지.
+- 이전 업체 생명주기 V51을 V53으로 이동(실행 SQL 변경 없음), 캠페인 신규 V54.
+- 10/24 운영 Flyway를 BEGIN READ ONLY에서 재확인: 최신 V37. 운영 DB/이력/컨테이너/설정 변경 없음.
+- 별도 개발/테스트 DB에 과거 업체 V51/V52 또는 STT V51이 적용됐으면 개별 이관 검토 필요.
+  자동 repair/DB 초기화/이력 수정 없음.
+
+## 별도 통합·팀 합의 필요
+
+1. BE-071의 독립 admin_account와 member 기반 AdminAccessService/감사 FK를 실제 운영 주체로 연결.
+   같은 숫자의 ID를 동일인으로 간주하지 않음. 연결 전 모든 관리자 캠페인 동작은 차단.
+2. 운영 계정으로 BM 권한·CSRF·회수/정지 및 감사 행위자 E2E 검증 후에만 관리자 API 개방.
+3. FE-021 공개 광고 피드/Mapbox 서버 어댑터 및 가시성 집계 연동은 후속 범위.
+4. 가격/예산 운영 기준, 검수 책임자/교차 검토, 노출 수/간격/재노출/숨김,
+   중복/이의제기/보관 기간은 팀 합의 필요. 코드가 기본값을 확정하지 않음.
+
+## 독립 리뷰 (2026-10-24)
+
+범위: 0522482..1cdb904 전체, 계획/설계/Ruling/저장된 XML 재집계.
+Critical 0 / Important 0. 내부 관리 slice 병합 가능, BE-044 전체/운영 개방은 아직 불가.
+리뷰어는 작업 트리/HEAD/DB를 수정하거나 테스트를 재실행하지 않았다.
+
+후속 Minor (이번 수정 범위에 포함하지 않음):
+1. 목록 N+1: 페이지의 revision·업체를 일괄 조회하고 쿼리 수 회귀 테스트 추가.
+   현재 100개 페이지에 최대 200개의 추가 조회 가능, 관리자 회원 잠금 유지 시간에 영향.
+2. 승인 후 업체 유형 변경/삭제를 직접 검증하는 상세·목록 테스트 추가.
+   현재 구현의 current active/type/deleted 검사 결함은 없지만 승인 이후 조합을 더 직접 보호할 필요.
+
+## 구현 중 판단과 제외 범위
+
+- ErrorCode를 모델 단계에서 먼저 추가: 상태 모델이 일관된 409를 사용하도록 함. 기존 API 오류 동작 변경 없음.
+- 공식 랜딩은 공개 DNS 이름만 허용: IP/로컬 주소 우회 방지. 정상 IP-only 공식 URL도 DNS 이름으로 바꿔야 함.
+- 중복 V51 해소 과정에서 업체 파일을 임시 V52로 옮겼다가 팀원 STT V52 예약에 맞춰 최종 V53으로 정리.
+  현재 STT V52/업체 V53/캠페인 V54. 과거 버전을 이미 적용한 별도 DB는 개별 이관 검토가 필요.
+- BE-071 실제 admin_account ID를 member ID로 매핑하지 않음. 인증/FK 통합 전 관리 API는 운영에서 계속 차단됨.
+- 캠페인 엔티티 로딩 전에 businessId 스칼라를 조회하여 잠금 대기 중 stale JPA snapshot 방지.
+  변경당 FK 조회가 하나 추가되는 비용은 있으나 편집·검수 경합을 안전하게 처리.
+- 삭제/중지 업체의 기존 캠페인도 정리 가능: 조회·편집·중지·삭제는 허용, 제출/승인은 현재 활성 광고주만 허용.
+  향후 삭제 업체 편집까지 금지하는 정책을 정하면 해당 동작은 더 제한해야 함.
+
+리뷰가 제외한 항목에 대한 최종 판단:
+- 운영 인증·감사 FK·정상 세션 E2E는 별도 통합: 미연결 차단이 이번 기대 동작. 운영 이용 전 후속 작업 필요.
+- 공개 광고 피드·지도 어댑터·집계·숨김/신고는 후속 기능: 외부 노출은 false 유지, 앱에서 실제 광고가 생기지 않음.
+- 업로드·파일 발급·원격 fetch·DNS 실주소 확인은 제외: 수동 근거 참조만 저장, 공식성/진위는 사람 검수. 파일 제공은 별도 필요.
+- 과금·노출 운영값·검수 책임자·보관/중복/이의제기 기간은 미정: 자동 청구/가격 기본값 없음, 팀 합의와 별도 검증 필요.
+- 과거 revision/감사 조회 API·관리자 UI는 승인된 7개 API 밖: 이력은 저장/보존되지만 별도 조회 화면/API 필요.
+- 과거 V51/V52 적용 DB의 배포 안전성은 미확인: 운영 V37만 확인했으므로 각 환경별 Flyway 이력 검토 전 적용 금지.
+- 배포·병합·Jira Done은 미수행: 사용자 승인 범위는 현재 브랜치 푸시와 MR 생성까지, 운영 반영은 별도 절차.

@@ -6,7 +6,7 @@ import java.time.OffsetDateTime;
 
 public record BusinessResponse(
         Long businessId, BusinessDetails details, Long version, BusinessStatus status, boolean displayEligible,
-        Long createdByMemberId, Long updatedByMemberId,
+        Long createdByAdminId, Long updatedByAdminId, boolean legacyActorHistory,
         OffsetDateTime createdAt, OffsetDateTime updatedAt
 ) {
 }

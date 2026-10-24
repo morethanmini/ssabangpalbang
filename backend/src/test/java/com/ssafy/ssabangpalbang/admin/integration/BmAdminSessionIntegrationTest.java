@@ -1,0 +1,114 @@
+package com.ssafy.ssabangpalbang.admin.integration;
+
+import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+
+import java.time.Duration;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(classes=BmAdminIntegrationTestSupport.TestApplication.class,properties={
+        "spring.datasource.url=jdbc:h2:mem:bm_admin_session;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+        "spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})
+class BmAdminSessionIntegrationTest extends BmAdminIntegrationTestSupport {
+    @Test void realLoginCookieAndCsrfCanManageBusinessWithoutAnyAppMember() throws Exception {
+        long membersBefore=count("member");
+        var cookies=loginBm();
+        var request=businessRequest();
+        var created=data(mvc.perform(write(post(BUSINESSES),cookies).content(request.toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.createdByAdminId").value(adminId))
+                .andExpect(jsonPath("$.data.legacyActorHistory").value(false))
+                .andExpect(jsonPath("$.data.createdByMemberId").doesNotExist()).andReturn());
+        long id=created.path("businessId").asLong();
+        mvc.perform(write(post(BUSINESSES),cookies).content(request.toString())).andExpect(status().isOk());
+        mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isOk());
+        var changedDetails=request.get("details").deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode)changedDetails).put("businessName","수정한 가상 업체");
+        var update=mapper.createObjectNode().put("version",0);update.set("details",changedDetails);
+        mvc.perform(write(put(BUSINESSES+"/"+id),cookies).content(update.toString())).andExpect(status().isOk());
+        mvc.perform(write(put(BUSINESSES+"/"+id),cookies).content(update.toString())).andExpect(status().isConflict());
+        businessState(cookies,id,1,"PENDING_REVIEW");businessState(cookies,id,2,"ACTIVE");
+        businessState(cookies,id,3,"SUSPENDED");
+        mvc.perform(write(delete(BUSINESSES+"/"+id),cookies).content("{\"version\":4,\"reason\":\"테스트 종료\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get(BUSINESSES+"/"+id).secure(true).cookie(cookies.session())).andExpect(status().isNotFound());
+        assertThat(count("member")).isEqualTo(membersBefore);
+        assertThat(jdbc.queryForObject("SELECT created_by_admin_id FROM business_account WHERE id=?",Long.class,id)).isEqualTo(adminId);
+        assertThat(jdbc.queryForObject("SELECT created_by_member_id FROM business_account WHERE id=?",Long.class,id)).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_audit_log WHERE business_id=? AND actor_admin_id=? AND actor_member_id IS NULL",Long.class,id,adminId)).isEqualTo(6);
+    }
+
+    @Test void actualCookieFlowReviewsCampaignButNeverEnablesExternalDisplay() throws Exception {
+        var cookies=loginBm();
+        var business=businessRequest();((com.fasterxml.jackson.databind.node.ObjectNode)business.get("details")).put("businessType","DEVELOPER_ADVERTISER");
+        long bid=data(mvc.perform(write(post(BUSINESSES),cookies).content(business.toString())).andExpect(status().isCreated()).andReturn()).path("businessId").asLong();
+        businessState(cookies,bid,0,"PENDING_REVIEW");businessState(cookies,bid,1,"ACTIVE");
+        var request=mapper.createObjectNode().put("clientRequestId",UUID.randomUUID().toString()).put("businessId",bid);
+        request.set("details",mapper.valueToTree(completeCampaign()));
+        long cid=data(mvc.perform(write(post(CAMPAIGNS),cookies).content(request.toString())).andExpect(status().isCreated()).andReturn()).path("campaignId").asLong();
+        mvc.perform(write(patch(CAMPAIGNS+"/"+cid+"/status"),cookies).content("{\"version\":0,\"status\":\"PENDING_REVIEW\",\"reason\":\"검토\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(write(post(CAMPAIGNS+"/"+cid+"/reviews"),cookies).content("""
+                {"version":1,"revision":1,"decision":"APPROVE","checks":{"contract":true,"rights":true,"source":true,"claims":true},
+                 "evidenceReferences":["test-evidence"],"reason":"근거 확인"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("APPROVED"))
+                .andExpect(jsonPath("$.data.externalDisplayEnabled").value(false)).andExpect(jsonPath("$.data.eligibility.displayEligible").value(false));
+        var update=mapper.createObjectNode().put("version",2).put("reason","소재 수정");update.set("details",request.get("details"));
+        mvc.perform(write(put(CAMPAIGNS+"/"+cid),cookies).content(update.toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DRAFT")).andExpect(jsonPath("$.data.revision").value(2));
+        mvc.perform(write(delete(CAMPAIGNS+"/"+cid),cookies).content("{\"version\":3,\"reason\":\"정리\"}")).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=? AND actor_admin_id=? AND actor_member_id IS NULL",Long.class,cid,adminId)).isEqualTo(5);
+    }
+
+    @Test void appTokenSpoofedBodyCsrfAndOldPathCannotBypassAdminSecurity() throws Exception {
+        long before=count("business_account");
+        mvc.perform(get(BUSINESSES).header("Authorization","Bearer app-token").header("X-Admin","true"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(BUSINESSES).contentType(MediaType.APPLICATION_JSON).content(businessRequest().put("actorId",1).toString()))
+                .andExpect(status().isForbidden());
+        var cookies=loginBm();
+        mvc.perform(post(BUSINESSES).secure(true).cookie(cookies.session()).contentType(MediaType.APPLICATION_JSON).content(businessRequest().toString()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(BUSINESSES).secure(true).cookie(cookies.session(),cookies.csrf()).header("X-XSRF-TOKEN","wrong")
+                .contentType(MediaType.APPLICATION_JSON).content(businessRequest().toString())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/businesses").secure(true).cookie(cookies.session())).andExpect(status().isForbidden());
+        assertThat(count("business_account")).isEqualTo(before);
+        mvc.perform(write(post(BUSINESSES),cookies).content(businessRequest().put("createdByAdminId",999999).toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.createdByAdminId").value(adminId));
+    }
+
+    @Test void wrongPermissionDisabledAccountAndRevokedGrantCannotMutate() throws Exception {
+        var other=newAccount(AdminPermission.COMMUNITY);
+        var community=login(other.getLoginId(),PASSWORD);
+        long before=count("business_account");
+        mvc.perform(write(post(BUSINESSES),community).content(businessRequest().toString())).andExpect(status().isForbidden());
+        var cookies=loginBm();
+        jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'",adminId);
+        mvc.perform(write(post(BUSINESSES),cookies).content(businessRequest().toString())).andExpect(status().isForbidden());
+        jdbc.update("UPDATE admin_account SET status='DISABLED' WHERE id=?",adminId);
+        mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isUnauthorized());
+        assertThat(count("business_account")).isEqualTo(before);
+    }
+
+    @Test void logoutDeletesActualSessionAndCannotBeReplayed() throws Exception {
+        var cookies=loginBm();
+        mvc.perform(write(post("/api/v1/admin/auth/logout"),cookies)).andExpect(status().isOk());
+        mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isUnauthorized());
+    }
+    @Test void actualRedisTtlExpiresIdleSessionAtThirtyMinutes() throws Exception {
+        var cookies=loginBm();clock.advance(Duration.ofMinutes(30));
+        mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isUnauthorized());
+    }
+    @Test void touchesExtendIdleButCannotExtendAbsoluteEightHours() throws Exception {
+        var cookies=loginBm();
+        for(int i=0;i<47;i++) {clock.advance(Duration.ofMinutes(10));
+            mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isOk());}
+        clock.advance(Duration.ofMinutes(10));
+        mvc.perform(get(BUSINESSES).secure(true).cookie(cookies.session())).andExpect(status().isUnauthorized());
+    }
+}

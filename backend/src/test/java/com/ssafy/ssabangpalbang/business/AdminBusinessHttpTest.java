@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
-import com.ssafy.ssabangpalbang.admin.security.AdminSessionVerifier;
-import com.ssafy.ssabangpalbang.admin.service.AdminAccessService;
+import com.ssafy.ssabangpalbang.admin.security.AdminWebSessionVerifier;
+import com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService;
 import com.ssafy.ssabangpalbang.business.service.AdminBusinessService;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
@@ -60,16 +60,16 @@ class AdminBusinessHttpTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AdminBusinessService service;
     @MockitoBean JwtTokenProvider tokens;
-    @MockitoBean AdminSessionVerifier adminSessions;
+    @MockitoBean AdminWebSessionVerifier adminSessions;
     @MockitoSpyBean BusinessAuditLogRepository audits;
     private Long memberId;
-    private static final String PATH = "/api/v1/admin/businesses";
+    private static final String PATH = "/api/v1/admin/bm/businesses";
 
     @BeforeEach
     void member() {
         memberId = newMember();
         when(tokens.parseAccessToken("valid")).thenReturn(memberId);
-        when(adminSessions.requireVerifiedMemberId()).thenReturn(memberId);
+        when(adminSessions.requireVerifiedAdminId()).thenReturn(memberId);
     }
 
     @Test
@@ -100,11 +100,11 @@ class AdminBusinessHttpTest {
                 .andExpect(jsonPath("$.data.details.businessName").value("싸방 이사"))
                 .andExpect(jsonPath("$.data.details.businessType").value(type))
                 .andExpect(jsonPath("$.data.version").value(0))
-                .andExpect(jsonPath("$.data.createdByMemberId").value(memberId))
+                .andExpect(jsonPath("$.data.createdByAdminId").value(memberId))
                 .andExpect(jsonPath("$.data.applicationId").doesNotExist())
                 .andExpect(jsonPath("$.data.applicationStatus").doesNotExist()));
         long id = data.path("businessId").asLong();
-        assertThat(jdbc.queryForObject("SELECT created_by_member_id FROM business_account WHERE id = ?",
+        assertThat(jdbc.queryForObject("SELECT created_by_admin_id FROM business_account WHERE id = ?",
                 Long.class, id)).isEqualTo(memberId);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_audit_log WHERE business_id = ? AND action = 'CREATE_BUSINESS'",
                 Long.class, id)).isEqualTo(1L);
@@ -132,10 +132,10 @@ class AdminBusinessHttpTest {
         long other = newMember();
         grant(other);
         when(tokens.parseAccessToken("valid")).thenReturn(other);
-        when(adminSessions.requireVerifiedMemberId()).thenReturn(other);
+        when(adminSessions.requireVerifiedAdminId()).thenReturn(other);
         JsonNode second = data(create(body("MOVING_PARTNER", key)).andExpect(status().isCreated()));
         assertThat(second.path("businessId")).isNotEqualTo(first.path("businessId"));
-        assertThat(second.path("createdByMemberId").asLong()).isEqualTo(other);
+        assertThat(second.path("createdByAdminId").asLong()).isEqualTo(other);
     }
 
     @Test
@@ -146,17 +146,17 @@ class AdminBusinessHttpTest {
         long other = newMember();
         grant(other);
         when(tokens.parseAccessToken("valid")).thenReturn(other);
-        when(adminSessions.requireVerifiedMemberId()).thenReturn(other);
+        when(adminSessions.requireVerifiedAdminId()).thenReturn(other);
         mvc.perform(get(PATH + "/" + id).header("Authorization", "Bearer valid"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.createdByMemberId").value(memberId));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.createdByAdminId").value(memberId));
         ObjectNode changed = details("MOVING_PARTNER").put("businessName", "수정 업체");
         JsonNode updated = data(mvc.perform(put(PATH + "/" + id).header("Authorization", "Bearer valid")
                 .contentType(MediaType.APPLICATION_JSON).content(updateBody(0, changed)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("BUSINESS_UPDATED")));
         assertThat(updated.path("details").path("businessName").asText()).isEqualTo("수정 업체");
         assertThat(updated.path("version").asLong()).isEqualTo(1);
-        assertThat(updated.path("createdByMemberId").asLong()).isEqualTo(memberId);
-        assertThat(updated.path("updatedByMemberId").asLong()).isEqualTo(other);
+        assertThat(updated.path("createdByAdminId").asLong()).isEqualTo(memberId);
+        assertThat(updated.path("updatedByAdminId").asLong()).isEqualTo(other);
         assertThat(auditCount(id)).isEqualTo(2);
     }
 
@@ -192,23 +192,23 @@ class AdminBusinessHttpTest {
     void clientCannotSpoofOperatorOrApprovalOrPublishingState() throws Exception {
         grant(memberId);
         ObjectNode request = body("MOVING_PARTNER", UUID.randomUUID());
-        request.put("createdByMemberId", 999999).put("ownerMemberId", 999999)
+        request.put("createdByAdminId", 999999).put("ownerMemberId", 999999)
                 .put("approved", true).put("published", true);
         create(request).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.createdByMemberId").value(memberId))
+                .andExpect(jsonPath("$.data.createdByAdminId").value(memberId))
                 .andExpect(jsonPath("$.data.approved").doesNotExist())
                 .andExpect(jsonPath("$.data.published").doesNotExist());
     }
 
     @Test
-    void revokedOrWithdrawnAdminCannotUseExistingToken() throws Exception {
+    void revokedOrDisabledAdminCannotUseExistingSession() throws Exception {
         grant(memberId);
         ObjectNode original = body("MOVING_PARTNER", UUID.randomUUID());
         create(original).andExpect(status().isCreated());
-        jdbc.update("DELETE FROM admin_member WHERE member_id = ?", memberId);
+        jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id = ?", memberId);
         create(original).andExpect(status().isForbidden());
         grant(memberId);
-        jdbc.update("UPDATE member SET status = 'WITHDRAWN', deleted_at = CURRENT_TIMESTAMP WHERE id = ?", memberId);
+        jdbc.update("UPDATE admin_account SET status = 'DISABLED' WHERE id = ?", memberId);
         create(original).andExpect(status().isForbidden());
         mvc.perform(get(PATH).header("Authorization", "Bearer valid")).andExpect(status().isForbidden());
     }
@@ -308,20 +308,20 @@ class AdminBusinessHttpTest {
         changeStatus(id, 6, "PENDING_REVIEW", "갱신 검토").andExpect(status().isOk());
         assertThat(auditCount(id)).isEqualTo(8);
         var last = jdbc.queryForMap("""
-                SELECT from_status, to_status, reason, actor_member_id, business_version
+                SELECT from_status, to_status, reason, actor_admin_id, business_version
                 FROM business_audit_log WHERE business_id = ? ORDER BY id DESC LIMIT 1
                 """, id);
         assertThat(last.get("from_status")).isEqualTo("EXPIRED");
         assertThat(last.get("to_status")).isEqualTo("PENDING_REVIEW");
         assertThat(last.get("reason")).isEqualTo("갱신 검토");
-        assertThat(((Number) last.get("actor_member_id")).longValue()).isEqualTo(memberId);
+        assertThat(((Number) last.get("actor_admin_id")).longValue()).isEqualTo(memberId);
         assertThat(((Number) last.get("business_version")).longValue()).isEqualTo(7);
     }
 
     @Test
     void nullSessionIdentityCannotUseAdminGrant() throws Exception {
         grant(memberId);
-        when(adminSessions.requireVerifiedMemberId()).thenReturn(null);
+        when(adminSessions.requireVerifiedAdminId()).thenReturn(null);
         create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ADMIN_SESSION_REQUIRED"));
         mvc.perform(get(PATH).header("Authorization", "Bearer valid")).andExpect(status().isForbidden());
@@ -334,7 +334,7 @@ class AdminBusinessHttpTest {
         long id = data(create(body("MOVING_PARTNER", UUID.randomUUID())).andExpect(status().isCreated()))
                 .path("businessId").asLong();
         long before = count("business_account");
-        jdbc.update("DELETE FROM admin_member WHERE member_id = ?", memberId);
+        jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id = ?", memberId);
         AdminBusinessSessionGateTest.assertAllServiceOperationsDenied(service, id, ErrorCode.ADMIN_ACCESS_DENIED);
         changeStatus(id, 0, "PENDING_REVIEW", "권한 회수 후").andExpect(status().isForbidden());
         deleteBusiness(id, 0, "권한 회수 후").andExpect(status().isForbidden());
@@ -347,10 +347,10 @@ class AdminBusinessHttpTest {
     void auditActorComesFromVerifiedAdminSessionNotAppPrincipalOrPayload() throws Exception {
         long verifiedAdmin = newMember();
         grant(verifiedAdmin);
-        when(adminSessions.requireVerifiedMemberId()).thenReturn(verifiedAdmin);
-        create(body("MOVING_PARTNER", UUID.randomUUID()).put("createdByMemberId", memberId))
+        when(adminSessions.requireVerifiedAdminId()).thenReturn(verifiedAdmin);
+        create(body("MOVING_PARTNER", UUID.randomUUID()).put("createdByAdminId", memberId))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.createdByMemberId").value(verifiedAdmin));
+                .andExpect(jsonPath("$.data.createdByAdminId").value(verifiedAdmin));
     }
 
     @Test
@@ -421,7 +421,7 @@ class AdminBusinessHttpTest {
         JsonNode listed = data(mvc.perform(get(PATH + "?size=100").header("Authorization", "Bearer valid"))
                 .andExpect(status().isOk()));
         for (JsonNode item : listed.path("items")) assertThat(item.path("businessId").asLong()).isNotEqualTo(id);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE id = ? AND deleted_at IS NOT NULL AND deleted_by_member_id = ?",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account WHERE id = ? AND deleted_at IS NOT NULL AND deleted_by_admin_id = ?",
                 Long.class, id, memberId)).isEqualTo(1);
         assertThat(auditCount(id)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT reason FROM business_audit_log WHERE business_id = ? AND action = 'DELETE_BUSINESS'",
@@ -468,10 +468,12 @@ class AdminBusinessHttpTest {
 
     private Long newMember() {
         String suffix = UUID.randomUUID().toString();
-        return members.saveAndFlush(new Member(suffix + "@example.com", "unused", suffix)).getId();
+        long id = members.saveAndFlush(new Member(suffix + "@example.com", "unused", suffix)).getId();
+        jdbc.update("INSERT INTO admin_account(id,login_id,password_hash,name,status,created_at,updated_at) VALUES (?,?,\'unused\',\'test\',\'ACTIVE\',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", id, suffix);
+        return id;
     }
     private void grant(long id) {
-        jdbc.update("INSERT INTO admin_member (member_id, created_at) VALUES (?, CURRENT_TIMESTAMP)", id);
+        jdbc.update("INSERT INTO admin_account_permission(admin_account_id,permission) VALUES (?, 'BM')", id);
     }
     private ObjectNode details(String type) {
         return mapper.createObjectNode().put("businessType", type).put("businessName", " 싸방 이사 ")
@@ -510,7 +512,8 @@ class AdminBusinessHttpTest {
             "com.ssafy.ssabangpalbang.admin.domain"})
     @EnableJpaRepositories({"com.ssafy.ssabangpalbang.member.repository", "com.ssafy.ssabangpalbang.business.repository",
             "com.ssafy.ssabangpalbang.admin.repository"})
-    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class, AdminAccessService.class})
+    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class, AdminBmAccessService.class,
+            com.ssafy.ssabangpalbang.admin.security.SecurityContextAdminWebSessionVerifier.class})
     static class TestApplication {
         @Bean Clock clock() { return Clock.fixed(Instant.parse("2026-10-20T04:00:00.123456789Z"), ZoneOffset.UTC); }
     }

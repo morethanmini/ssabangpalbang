@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 @Validated
-@RequestMapping("/api/v1/admin/businesses")
+@RequestMapping("/api/v1/admin/bm/businesses")
 @Tag(name = "관리자 업체 관리", description = "BE-071 관리자 웹 세션 필수, 미연동 시 차단. 계약 업체 정보를 관리하며 광고는 자동 게시하지 않습니다.")
 public class AdminBusinessController {
     private final AdminBusinessService service;

@@ -20,8 +20,9 @@ import java.util.UUID;
 
 @Getter
 @Entity
-@Table(name = "business_account", uniqueConstraints = @UniqueConstraint(
-        name = "uq_business_account_creator_request", columnNames = {"created_by_member_id", "client_request_id"}))
+@Table(name = "business_account", uniqueConstraints = {
+        @UniqueConstraint(name = "uq_business_account_creator_request", columnNames = {"created_by_member_id", "client_request_id"}),
+        @UniqueConstraint(name = "uq_business_admin_request", columnNames = {"created_by_admin_id", "client_request_id"})})
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class BusinessPartner {
     @Id
@@ -39,10 +40,17 @@ public class BusinessPartner {
     @Column(name = "deleted_by_member_id")
     private Long deletedByMemberId;
 
-    @Column(name = "created_by_member_id", nullable = false, updatable = false)
+    @Column(name = "created_by_member_id", updatable = false)
     private Long createdByMemberId;
-    @Column(name = "updated_by_member_id")
+    // Legacy member actors are retained, never interpreted as admin IDs.
+    @Column(name = "updated_by_member_id", updatable = false)
     private Long updatedByMemberId;
+    @Column(name = "created_by_admin_id", updatable = false)
+    private Long createdByAdminId;
+    @Column(name = "updated_by_admin_id")
+    private Long updatedByAdminId;
+    @Column(name = "deleted_by_admin_id")
+    private Long deletedByAdminId;
     @Column(name = "client_request_id", nullable = false, updatable = false)
     private UUID clientRequestId;
     @Column(name = "request_fingerprint", updatable = false, length = 64)
@@ -55,11 +63,11 @@ public class BusinessPartner {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    public static BusinessPartner create(Long actorId, UUID requestId, String fingerprint,
+    public static BusinessPartner create(Long adminId, UUID requestId, String fingerprint,
                                          BusinessProfile profile, Instant now) {
         BusinessPartner business = new BusinessPartner();
-        business.createdByMemberId = actorId;
-        business.updatedByMemberId = actorId;
+        business.createdByAdminId = adminId;
+        business.updatedByAdminId = adminId;
         business.clientRequestId = requestId;
         business.requestFingerprint = fingerprint;
         business.profile = profile;
@@ -69,23 +77,27 @@ public class BusinessPartner {
         return business;
     }
 
-    public void update(Long actorId, BusinessProfile profile, Instant now) {
+    public void update(Long adminId, BusinessProfile profile, Instant now) {
         this.profile = profile;
-        this.updatedByMemberId = actorId;
+        this.updatedByAdminId = adminId;
         this.updatedAt = now;
     }
 
-    public void changeStatus(Long actorId, BusinessStatus target, Instant now) {
+    public void changeStatus(Long adminId, BusinessStatus target, Instant now) {
         this.status = target;
-        this.updatedByMemberId = actorId;
+        this.updatedByAdminId = adminId;
         this.updatedAt = now;
     }
 
-    public void softDelete(Long actorId, Instant now) {
+    public void softDelete(Long adminId, Instant now) {
         this.deletedAt = now;
-        this.deletedByMemberId = actorId;
-        this.updatedByMemberId = actorId;
+        this.deletedByAdminId = adminId;
+        this.updatedByAdminId = adminId;
         this.updatedAt = now;
+    }
+
+    public boolean hasLegacyActorHistory() {
+        return createdByMemberId != null || updatedByMemberId != null || deletedByMemberId != null;
     }
 
     public boolean isDisplayEligible() {

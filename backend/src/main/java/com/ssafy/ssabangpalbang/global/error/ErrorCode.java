@@ -4,6 +4,13 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    CAMPAIGN_STATUS_INVALID(HttpStatus.CONFLICT, "CAMPAIGN_STATUS_INVALID", "허용되지 않는 광고 상태 변경입니다."),
+    CAMPAIGN_REVISION_CONFLICT(HttpStatus.CONFLICT, "CAMPAIGN_REVISION_CONFLICT", "소재가 변경되었습니다. 다시 조회해 주세요."),
+    CAMPAIGN_DELETED(HttpStatus.CONFLICT, "CAMPAIGN_DELETED", "삭제된 광고 요청은 재사용할 수 없습니다."),
+    CAMPAIGN_NOT_FOUND(HttpStatus.NOT_FOUND, "CAMPAIGN_NOT_FOUND", "광고 정보를 찾을 수 없습니다."),
+    CAMPAIGN_VERSION_CONFLICT(HttpStatus.CONFLICT, "CAMPAIGN_VERSION_CONFLICT", "광고 정보가 변경되었습니다. 다시 조회해 주세요."),
+    CAMPAIGN_REQUEST_CONFLICT(HttpStatus.CONFLICT, "CAMPAIGN_REQUEST_CONFLICT", "동일 요청 ID로 다른 광고를 등록할 수 없습니다."),
+    CAMPAIGN_BUSINESS_INELIGIBLE(HttpStatus.CONFLICT, "CAMPAIGN_BUSINESS_INELIGIBLE", "검수 가능한 분양 광고주가 아닙니다."),
     BUSINESS_STATUS_TRANSITION_INVALID(
             HttpStatus.CONFLICT,
             "BUSINESS_STATUS_TRANSITION_INVALID",
