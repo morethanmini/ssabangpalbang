@@ -43,6 +43,10 @@ paired member/admin fixture는 과거 SQL 및 앱 principal 테스트용일 뿐 
 관리자 웹 FE-036의 새 경로/DTO 연결, 공개 광고 피드/집계와 미정 가격·노출 운영 정책.
 독립 최종 리뷰 결과는 후속 절에 기록한다. Draft/담당/SP/스프린트/Jira 상태/운영 배포는 임의 변경하지 않는다.
 
+관리자 통합 독립 리뷰: Critical0/Important0, 내부 코드 병합 차단 없음. 판단·후속 Minor·운영 제외 범위는 [BE-044 검증 기록](BE-044_VERIFICATION.md)의 관리자 통합 최종 리뷰 절 참조.
+
+아래는 이전 slice 이력이다.
+
 기준 커밋: 220d7a6. 작업 브랜치: codex/S15P31F104-170-business-lifecycle.
 설계: docs/superpowers/specs/2026-10-22-be039-business-lifecycle-design.md
 계획: docs/superpowers/plans/2026-10-22-be039-business-lifecycle.md

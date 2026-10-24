@@ -118,8 +118,8 @@
 - [x] **Step 6: 기존 경합 회귀 확장.** actual admin 계정 2개로 동시 생성/수정vs검수/업체 중지vs승인/stale version·revision/감사 실패 rollback을 재검증한다. 승인 후 업체 유형 변경/삭제 시 상세·목록의 displayEligible=false도 직접 단언한다. admin→grant→business→campaign 순서와 MANDATORY(트랜잭션 밖 가드 호출 실패)를 검증한다.
 - [x] **Step 7: targeted GREEN.** `.\gradlew.bat postgresTest --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --console=plain`; 새 HTTP·PostgreSQL 테스트 fail/error/skip=0.
 - [x] **Step 8: 문서 갱신.** 새 업체 경로/DTO/legacy 의미/admin FK/잠금 순서/BE-071 실제 연결 상태/CSRF·쿠키 사용 예시/테스트 수·명령을 갱신한다. FE-036에 breaking internal 경로·응답 전환을 명시한다. 실제 로그인 통합(격리환경)과 운영 미검증/미배포를 구분하고 운영 계정발급·환경별 Flyway 사전점검은 후속으로 남긴다. 가격/노출/공개피드 미정 범위를 유지한다.
-- [ ] **Step 9: 전체 회귀.** `.\gradlew.bat test --console=plain`와 Step 7 PostgreSQL 명령을 새로 실행한다. XML 결과로 total/pass/fail/error/skip을 집계하고 기존 조건부 skip과 신규 skip을 구분한다. `git diff --check` 통과, unresolved 충돌 없음, 새 secrets 없음. 테스트 cache로 최신 변경 검증이 생략됐으면 `--rerun-tasks`를 사용한다.
-- [ ] **Step 10: 커밋·독립 리뷰.** 검증 근거 기록 후 `test(S15P31F104-176): verify admin login BM lifecycle and actor migration`. 현재 변경 전체와 spec/plan을 신선한 최종 리뷰어 1명에게 읽기 전용으로 검토시킨다. Important/Critical 수정 후 관련 테스트와 전체 회귀를 다시 통과시킨다. Minor 판단/제외 범위를 검증 문서에 남긴다.
+- [x] **Step 9: 전체 회귀.** `.\gradlew.bat test --console=plain`와 Step 7 PostgreSQL 명령을 새로 실행한다. XML 결과로 total/pass/fail/error/skip을 집계하고 기존 조건부 skip과 신규 skip을 구분한다. `git diff --check` 통과, unresolved 충돌 없음, 새 secrets 없음. 테스트 cache로 최신 변경 검증이 생략됐으면 `--rerun-tasks`를 사용한다.
+- [x] **Step 10: 커밋·독립 리뷰.** 검증 근거 기록 후 `test(S15P31F104-176): verify admin login BM lifecycle and actor migration`. 현재 변경 전체와 spec/plan을 신선한 최종 리뷰어 1명에게 읽기 전용으로 검토시킨다. Important/Critical 수정 후 관련 테스트와 전체 회귀를 다시 통과시킨다. Minor 판단/제외 범위를 검증 문서에 남긴다.
 - [ ] **Step 11: 핸드오프.** 사용자가 기존 요청한 범위에서 브랜치 push/MR !41 내용 갱신. 보호된 develop 직접 push/force push/자동 병합/Draft 해제/Done/배포 없음. 실제 remote commit과 MR diff를 확인한 뒤 변경·증거·남은 운영 연동을 보고한다.
 
 ## Self-Review (2026-10-24)
