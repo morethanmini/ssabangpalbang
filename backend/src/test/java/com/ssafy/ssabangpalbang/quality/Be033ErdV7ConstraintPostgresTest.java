@@ -142,7 +142,7 @@ class Be033ErdV7ConstraintPostgresTest {
             // V57 content_report(102)
             "content_report(reporter_id)->member(id)",
             "content_report(target_owner_id)->member(id)",
-            // V58 member_block(106)
+            // V59 member_block(106)
             "member_block(blocker_id)->member(id)",
             "member_block(blocked_id)->member(id)"
     );
@@ -217,7 +217,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "admin_account(login_id)",
             // V57 content_report(102·103)
             "content_report(reporter_id,target_type,target_id,target_part)",
-            // V58 member_block(106)
+            // V59 member_block(106)
             "member_block(blocker_id,blocked_id)"
     );
 
@@ -324,7 +324,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "content_report.ck_content_report_target_type",
             "content_report.ck_content_report_reason",
             "content_report.ck_content_report_status",
-            // V58 member_block(106)
+            // V59 member_block(106)
             "member_block.ck_member_block_not_self"
     );
 
@@ -478,7 +478,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
             Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
-            // V58 member_block(106)
+            // V59 member_block(106)
             Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
     );
 
