@@ -247,10 +247,31 @@ export interface PublicProfile {
   isFollowing: boolean;
   canFollow: boolean;
   canSendMessage: boolean;
+  /** 내가 이 회원을 차단했는지(BE-023). 구버전 서버 응답에는 없을 수 있다. */
+  isBlocked?: boolean;
   section: PublicProfileSection;
   studies: PageData<PublicProfileStudy> | null;
   reports: PageData<PublicProfileReport> | null;
   followings: PageData<PublicProfileFollowing> | null;
+}
+
+export interface MemberBlockResponse {
+  memberId: number;
+  isBlocked: boolean;
+}
+
+export interface BlockedMember {
+  memberId: number;
+  nickname: string;
+  profileImageUrl: string | null;
+  selectedCharacterId: CharacterId;
+  blockedAt: string;
+}
+
+export interface BlockedMemberList {
+  content: BlockedMember[];
+  nextCursor: number | null;
+  hasNext: boolean;
 }
 
 export interface PageData<T> {
@@ -503,6 +524,24 @@ export function followMember(memberId: number): Promise<FollowActionResponse> {
 
 export function unfollowMember(memberId: number): Promise<FollowActionResponse> {
   return mutate<FollowActionResponse>(`/api/v1/members/${memberId}/follow`, 'DELETE');
+}
+
+/** 회원 차단(BE-023). 이미 차단했어도 200이라 멱등하다. 차단하면 서로의 팔로우가 끊긴다. */
+export function blockMember(memberId: number): Promise<MemberBlockResponse> {
+  return mutate<MemberBlockResponse>(`/api/v1/members/${memberId}/block`, 'PUT');
+}
+
+/** 차단 해제. 원래 차단하지 않았어도 200이다. 끊긴 팔로우는 되살리지 않는다. */
+export function unblockMember(memberId: number): Promise<MemberBlockResponse> {
+  return mutate<MemberBlockResponse>(`/api/v1/members/${memberId}/block`, 'DELETE');
+}
+
+/** 내 차단 목록(최근 차단순). 탈퇴(유예 포함)한 회원은 빠진다. */
+export function getMyBlocks(cursor?: number, size = 20): Promise<BlockedMemberList> {
+  const query = new URLSearchParams({ size: size.toString() });
+  if (cursor !== undefined) query.set('cursor', cursor.toString());
+
+  return get<BlockedMemberList>(`/api/v1/members/me/blocks?${query.toString()}`);
 }
 
 export function getPublicProfile(

@@ -49,6 +49,7 @@ import {
   updateNotificationSettings,
 } from '@/features/member/api/notificationSettings';
 import type { MyProfile } from '@/features/member/api/myPage';
+import { MEMBER_BLOCK_ENABLED } from '@/features/member/memberBlock';
 import {
   formatPurgeDate,
   MemberWithdrawalError,
@@ -152,7 +153,8 @@ function AccountRow({
     | 'log-out-outline'
     | 'mail-outline'
     | 'person-remove-outline'
-    | 'reader-outline';
+    | 'reader-outline'
+    | 'ban-outline';
   onPress: () => void;
   title: string;
   tone?: 'default' | 'danger';
@@ -743,6 +745,17 @@ export default function SettingsScreen() {
 
         <SectionTitle>계정</SectionTitle>
         <View style={styles.card}>
+          {MEMBER_BLOCK_ENABLED && (
+            <>
+              <AccountRow
+                description="차단한 회원을 확인하고 해제해요."
+                icon="ban-outline"
+                onPress={() => router.push('/(app)/blocked-members')}
+                title="차단한 사용자"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
           <AccountRow
             description="현재 기기에서 안전하게 로그아웃해요."
             icon="log-out-outline"
