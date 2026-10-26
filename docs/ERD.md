@@ -636,7 +636,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 ## 사용자 차단 (BE-023)
 
-`V58__add_member_block.sql`(S15P31F104-106). 차단한 회원 기준의 개인 보호 설정이고 운영자 7일 제재와는 따로 둔다.
+`V59__add_member_block.sql`(S15P31F104-106). 차단한 회원 기준의 개인 보호 설정이고 운영자 7일 제재와는 따로 둔다.
 
 - 같은 회원을 다시 차단하면 새 행을 만들지 않는다(`uk_member_block_blocker_blocked`, `INSERT … ON CONFLICT DO NOTHING`). 해제는 행 삭제다.
 - 탈퇴 파기 때 `blocker_id`·`blocked_id` 어느 쪽이든 그 회원인 행을 지운다(`MemberDataPurgeRepository`, `follow`와 같음).
