@@ -35640,6 +35640,7 @@ URI: /api/v1/content-reports
 {
   "targetType": "POST",
   "targetId": 5,
+  "targetPart": null,
   "reason": "SPAM",
   "description": "광고 링크를 반복해서 올려요"
 }
@@ -35648,7 +35649,8 @@ URI: /api/v1/content-reports
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER` |
-| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변) |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID |
+| `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
 | `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
 | `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
 
@@ -35665,6 +35667,7 @@ URI: /api/v1/content-reports
     "reportId": 100,
     "targetType": "POST",
     "targetId": 5,
+    "targetPart": null,
     "reason": "SPAM",
     "status": "RECEIVED",
     "createdAt": "2026-10-26T12:00:00+09:00",
@@ -35686,7 +35689,7 @@ URI: /api/v1/content-reports
   - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 스냅샷 없이 ID만 남긴다
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
 - 본인이 쓴 콘텐츠는 신고할 수 없다.
-- 같은 회원·같은 대상은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
+- 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
 - 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
 - 신고 건수만으로 피신고자를 자동 제재하지 않는다. 판정·조치는 관리자 기능(BE-022)이 맡는다.
 
@@ -35694,7 +35697,7 @@ URI: /api/v1/content-reports
 
 | HTTP | code | 상황 |
 | --- | --- | --- |
-| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, 지원하지 않는 종류·사유, 설명 500자 초과 |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, 지원하지 않는 종류·사유, 설명 500자 초과, AI 리포트가 아닌 대상에 `targetPart` |
 | `400` | `CONTENT_REPORT_SELF_TARGET` | 본인 콘텐츠 신고 |
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
 | `404` | `CONTENT_REPORT_TARGET_NOT_FOUND` | 없거나 삭제됐거나 볼 수 없는 대상 |
