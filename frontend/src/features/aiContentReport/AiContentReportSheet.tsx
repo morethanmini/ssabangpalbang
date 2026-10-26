@@ -37,6 +37,8 @@ import {
 } from './aiContentReport';
 import { createAiContentReport } from './api/createAiContentReport';
 
+const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';
+
 interface AiContentReportSheetProps {
   /** null 이면 닫혀 있다. */
   target: AiContentReportTarget | null;
@@ -73,12 +75,9 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
       setReason(null);
       setDetail('');
       onReported(target);
-    } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message.length > 0
-          ? caught.message
-          : '신고를 보내지 못했어요. 다시 시도해 주세요.',
-      );
+    } catch {
+      // 서버 오류 문구(예: "요청한 리소스를 찾을 수 없습니다.")를 그대로 보여 주지 않고 앱 문구로 통일한다.
+      setError(REPORT_FAILED_MESSAGE);
     } finally {
       setPending(false);
     }
