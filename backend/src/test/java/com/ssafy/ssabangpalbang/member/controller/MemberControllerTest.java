@@ -324,6 +324,7 @@ class MemberControllerTest {
                         .value(12L))
                 .andExpect(jsonPath("$.data.isMe").value(false))
                 .andExpect(jsonPath("$.data.isFollowing").value(true))
+                .andExpect(jsonPath("$.data.isBlocked").value(false))
                 .andExpect(jsonPath("$.data.canFollow").value(false))
                 .andExpect(jsonPath("$.data.canSendMessage").value(true))
                 .andExpect(jsonPath("$.data.section").value("STUDIES"))
@@ -1438,6 +1439,7 @@ class MemberControllerTest {
                 reviewSummaryFixture(),
                 false,
                 true,
+                false,
                 false,
                 true,
                 MemberPublicProfileSection.STUDIES,

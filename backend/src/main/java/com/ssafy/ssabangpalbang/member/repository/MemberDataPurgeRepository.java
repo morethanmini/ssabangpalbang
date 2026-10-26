@@ -43,6 +43,11 @@ public class MemberDataPurgeRepository {
                 memberId
         );
         jdbcTemplate.update(
+                "DELETE FROM member_block WHERE blocker_id = ? OR blocked_id = ?",
+                memberId,
+                memberId
+        );
+        jdbcTemplate.update(
                 "DELETE FROM notification WHERE recipient_id = ?",
                 memberId
         );

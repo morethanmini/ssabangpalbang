@@ -141,7 +141,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "admin_audit_log(admin_account_id)->admin_account(id)",
             // V57 content_report(102)
             "content_report(reporter_id)->member(id)",
-            "content_report(target_owner_id)->member(id)"
+            "content_report(target_owner_id)->member(id)",
+            // V58 member_block(106)
+            "member_block(blocker_id)->member(id)",
+            "member_block(blocked_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -213,7 +216,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             "admin_account(login_id)",
             // V57 content_report(102·103)
-            "content_report(reporter_id,target_type,target_id,target_part)"
+            "content_report(reporter_id,target_type,target_id,target_part)",
+            // V58 member_block(106)
+            "member_block(blocker_id,blocked_id)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -318,7 +323,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // V57 content_report(102)
             "content_report.ck_content_report_target_type",
             "content_report.ck_content_report_reason",
-            "content_report.ck_content_report_status"
+            "content_report.ck_content_report_status",
+            // V58 member_block(106)
+            "member_block.ck_member_block_not_self"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -470,7 +477,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // V57 content_report(102)
             Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
-            Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed"))
+            Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
+            // V58 member_block(106)
+            Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
