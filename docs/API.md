@@ -35833,6 +35833,106 @@ URI: /api/v1/content-reports/{reportId}
 
 ---
 
+## 관리자 아파트 매물 등록·단지 연결·검수 (BE-050)
+
+Base URI: `/api/v1/admin/bm/listings`. 담당 박재명. BE-049 사무소와 BE-071 관리자 인증 재사용.
+모든 API는 ACTIVE 관리자 계정의 현재 BM 권한과 `SSBP_ADMIN_SESSION` 쿠키가 필요하다. 앱 JWT/임의 관리자 헤더/다른 권한으로 우회할 수 없다.
+쓰기에는 `XSRF-TOKEN` 쿠키와 같은 값의 `X-XSRF-TOKEN` 헤더가 필요하다. 관리자 웹은 기존 로그인/CSRF 흐름을 사용한다.
+호가 자료를 내부 관리하는 API이며 공개 피드·실거래 수정·문의 전달·청구를 수행하지 않는다. `priceType=ASKING`, `externalDisplayEnabled=false`, `inquiryEnabled=false` 고정.
+
+| Method | URI (base 뒤) | 요청/응답 |
+| --- | --- | --- |
+| POST | 없음 | Create. 최초201 `LISTING_CREATED`, 동일 관리자·UUID·본문 재시도200 `LISTING_ALREADY_CREATED`. 현재 응답 반환 |
+| GET | 없음 | officeId/apartmentId/tradeType/status 선택 필터, page 기본0/size 기본20(1~100), id DESC. `LISTING_LIST_SUCCESS` |
+| GET | /{listingId} | 미삭제 상세. `LISTING_GET_SUCCESS` |
+| PUT | /{listingId} | `{version,details,reason}` 전체 교체. `LISTING_UPDATED`. 같은 내용도 version/revision 증가, DRAFT로 돌아가 승인 해제 |
+| PATCH | /{listingId}/status | `{version,status,reason}`. `LISTING_STATUS_CHANGED` |
+| POST | /{listingId}/reviews | Review. `LISTING_REVIEWED` |
+| DELETE | /{listingId} | `{version,reason}`. 논리 삭제, `LISTING_DELETED`. 감사/과거 자료 유지, 복원 없음 |
+| GET | /{listingId}/audits | page/size. 최신 id DESC. `LISTING_AUDIT_SUCCESS` |
+| GET | /{listingId}/revisions/{detailsRevision} | CREATE/UPDATE 시점의 상세/단지 정보. 삭제 후에도 조회, `LISTING_REVISION_SUCCESS` |
+
+### 생성 예시
+
+```json
+{
+  "clientRequestId": "caf798b1-2798-46d2-98ce-36af8e8e8109",
+  "officeId": 1,
+  "sourceReference": "provider-listing-001",
+  "details": {
+    "apartmentId": 1,
+    "content": {
+      "title": "제공받은 매물 제목",
+      "tradeType": "SALE",
+      "exclusiveArea": 84.95,
+      "floorDescription": "10층/20층",
+      "price": {"saleWon": 900000000},
+      "moveInDescription": "협의 가능",
+      "confirmedOn": "2026-10-26",
+      "publicContact": "02-1234-5678",
+      "photos": [{"materialReference": "private-photo-reference", "rightsEvidence": "private-rights-reference"}],
+      "sourceEvidence": "private-provider-reference",
+      "advertisingInformation": "운영자가 확인할 제공 광고 정보"
+    }
+  }
+}
+```
+
+- officeId/sourceReference는 변경 불가. 같은 사무소·원본번호는 삭제 후에도 중복409, 대소문자 구분. 여러 사무소의 동일 실물 중복 판정이 아니다.
+- 초안의 필수값은 UUID/사무소/원본번호와 details.apartmentId/content.title이다. 단지는 주소가 있고 서울25개 구 중 하나인 기존 DB ID만 가능하다. 단지 생성·자동 매칭은 하지 않는다.
+- title150자, 원본번호100자, floorDescription50자, moveInDescription200자, publicContact30자 전화 형식, sourceEvidence500자, advertisingInformation2000자(여러 줄), 사진 최대20개. 사진별 참조/사용권 근거는 각각500자 필수. 구체 호수·개인 소유자 연락처를 넣지 않는다.
+- exclusiveArea는 양수 ㎡, 정규화 후 최대10자리·소수2자리. 원화는 정수·최대18자리. SALE은 saleWon>0만, JEONSE는 depositWon>0만, MONTHLY_RENT는 depositWon>=0과 monthlyRentWon>0만 전달한다. 다른 가격 필드는 null/생략해야 한다.
+- 누락 금액은 null(0원 아님). confirmedOn은 서울 기준 오늘 이후 불가. floor/moveIn은 제공 문구를 보존하고, 사진/증빙은 참조만 저장하며 외부 URL/원본을 다운로드하지 않는다.
+
+### 상태·검수
+
+상태는 DRAFT/PENDING_REVIEW/ACTIVE/NEEDS_CORRECTION/REJECTED/SUSPENDED.
+직접 PATCH 가능한 목표는 PENDING_REVIEW(현재가 대기가 아닌 상태) 또는 SUSPENDED(대기/활성에서)다. ACTIVE는 reviews 승인으로만 가능하다.
+검토 제출/승인에는 모든 content 필드와 사진1개 이상이 필요하다. 사업자는 현재 관리 REAL_ESTATE_BROKER/ACTIVE·미삭제, 사무소는 VERIFIED·미삭제·확인 기한 내·현재 사업자 version을 확인한 상태이며, 단지의 구가 취급지역 또는 서울전체11에 포함돼야 한다.
+
+```json
+{
+  "version": 1,
+  "businessVersion": 2,
+  "officeVersion": 2,
+  "apartmentFingerprint": "상세 응답 apartment.fingerprint의 64자리 소문자 SHA-256 값",
+  "decision": "APPROVE",
+  "checks": {"source": true, "apartmentMapping": true, "rights": true, "pricing": true, "requiredInformation": true, "publicContact": true},
+  "evidenceReferences": ["private-review-reference"],
+  "reason": "원본·단지·호가·권리·광고 정보 확인"
+}
+```
+
+- decision은 APPROVE/NEEDS_CORRECTION/REJECT. 모든 검수는 근거1~20개(각500자)와 사유500자 필수. APPROVE는 checks 모두 true. 법정 광고 정보·증빙 진위의 운영자 확인 기록이지 자동 법률 인증이 아니다.
+- 상세에서 받은 현재 세 version과 단지 fingerprint를 보내야 한다. 다르면409, 다시 조회하고 검수한다. 거절/보완도 현재 버전을 확인한다.
+- 수정/단지 재연결은 승인 해제 + DRAFT + detailsRevision 증가. 중지 후 재개도 검토를 다시 제출한다. 과거 상세/검수는 변경하지 않는다.
+
+### 응답·준비 상태
+
+상세 data: listingId/officeId/businessId/sourceReference/details/status/version/detailsRevision/approvedDetailsRevision/apartment/businessVersion/officeVersion/createdByAdminId/updatedByAdminId/createdAt/updatedAt/readiness/priceType/externalDisplayEnabled/inquiryEnabled.
+`apartment`는 현재 id/complexCode/name/address/districtCode/fingerprint다. fingerprint는 식별 필드만 포함하므로 주차대수 등 무관한 마스터 수정으로 검수를 해제하지 않는다.
+`readiness={candidateEligible,blockers}`는 **조회 시점의 내부 후보 상태**다. 승인 당시 상세 revision·사업자/사무소 version·단지 식별정보가 현재 DB와 일치해야 한다. 외부 게시 허가나 실시간 중개 계약 보장이 아니다.
+blockers: BUSINESS_INELIGIBLE, BUSINESS_CHANGED, OFFICE_DELETED, OFFICE_NOT_VERIFIED, VERIFICATION_EXPIRED, OFFICE_REGION_MISMATCH, APARTMENT_INELIGIBLE, LISTING_DELETED, LISTING_NOT_APPROVED, APPROVAL_MISSING, OFFICE_CHANGED, DETAILS_CHANGED, APARTMENT_CHANGED; 내부 미존재 판정은 LISTING_UNAVAILABLE. 여러 원인은 중복 없이 함께 반환한다.
+페이지 data는 `{items,page,size,totalElements,hasNext}`. 감사 item은 auditId/actorAdminId/action/fromStatus/toStatus/listingVersion/detailsRevision/snapshot/review/reason/createdAt이다. snapshot은 officeId/sourceReference/details/apartment/approval/businessVersion/officeVersion을 보존한다.
+관리 매물 목록은 한 REPEATABLE_READ 트랜잭션 스냅샷에서 ID·count·상세/준비 상태를 읽는다. 조회 중 다른 관리자가 재매핑/상태 변경/삭제해도 한 응답의 필터와 개수가 뒤섞이지 않는다. 기존 관리자/BM 권한 행 잠금은 응답 조회 종료까지 유지한다. 내부 호출자가 낮은 격리수준 트랜잭션에 합류시키면 예외로 차단한다. 서로 다른 페이지 요청 사이의 변경까지 고정하는 cursor/session 계약은 아니다. 동시 계정 변경 등으로 직렬화 충돌이 나면 새 요청으로 다시 조회해야 한다.
+상세 버전 data는 listingId/detailsRevision/details/apartment/actorAdminId/createdAt이다. 마스터 수정 후에도 당시 단지명·주소를 보존한다.
+
+### 오류·미정 정책
+
+| HTTP | code | 의미 |
+| --- | --- | --- |
+| 400 | COMMON_INVALID_REQUEST | 필수/유형/범위/금액/미래 날짜/사용권/검수 체크/페이지 오류 |
+| 401/403 | 기존 관리자 인증/접근/CSRF 코드 | 세션·ACTIVE 계정·현재 BM 권한·CSRF 확인 |
+| 404 | LISTING_NOT_FOUND / LISTING_REVISION_NOT_FOUND | 미존재/삭제된 상세 또는 없는 과거 버전 |
+| 409 | LISTING_REQUEST_CONFLICT / LISTING_DUPLICATE_REFERENCE / LISTING_DELETED | UUID 본문 변경/원본번호 중복/삭제된 생성 요청 재사용 |
+| 409 | LISTING_VERSION_CONFLICT / LISTING_STATUS_INVALID | 대상 변경/잘못된 상태 전이 |
+| 409 | LISTING_OFFICE_INELIGIBLE / LISTING_APARTMENT_INELIGIBLE | 사업자·사무소·지역·확인 상태 또는 단지 부적격 |
+
+PM-018 단가/실적/이의제기, 보관·비식별화·파기, 구체 검수 책임, 재확인/만료·거래완료(BE-052), 공개 노출·문의 동의/제공/청구는 후속·팀 합의 필요. 정책을 확정하거나 활성화하지 않는다.
+V60만 추가. 다른 팀 MR53의 V59(member_block)와 기존 V51/V52/V57/V58 SQL/이력을 바꾸거나 repair하지 않는다. 운영 적용은 별도 백업/스테이징/번호 충돌 점검 후 인프라 담당자가 진행한다.
+
+---
+
 ## 사용자 차단 (BE-023)
 
 Method: PUT

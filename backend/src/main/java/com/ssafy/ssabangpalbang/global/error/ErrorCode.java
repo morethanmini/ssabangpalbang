@@ -1339,7 +1339,16 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.CONFLICT,
             "FIELD_RECORD_STT_UPDATE_NOT_ALLOWED",
             "변환에 실패한 음성 기록은 수정할 수 없습니다. 재처리는 STT 재시도 API를 사용하세요."
-    );
+    ),
+    LISTING_NOT_FOUND(HttpStatus.NOT_FOUND,"LISTING_NOT_FOUND","관리 매물을 찾을 수 없습니다."),
+    LISTING_REVISION_NOT_FOUND(HttpStatus.NOT_FOUND,"LISTING_REVISION_NOT_FOUND","매물 상세 버전을 찾을 수 없습니다."),
+    LISTING_REQUEST_CONFLICT(HttpStatus.CONFLICT,"LISTING_REQUEST_CONFLICT","동일한 매물 요청 ID에 다른 내용을 사용할 수 없습니다."),
+    LISTING_DUPLICATE_REFERENCE(HttpStatus.CONFLICT,"LISTING_DUPLICATE_REFERENCE","해당 사무소의 원본 매물번호가 이미 등록되어 있습니다."),
+    LISTING_DELETED(HttpStatus.CONFLICT,"LISTING_DELETED","삭제된 매물 요청을 재사용할 수 없습니다."),
+    LISTING_VERSION_CONFLICT(HttpStatus.CONFLICT,"LISTING_VERSION_CONFLICT","매물 또는 검수 대상 정보가 변경되었습니다. 다시 조회해 주세요."),
+    LISTING_STATUS_INVALID(HttpStatus.CONFLICT,"LISTING_STATUS_INVALID","허용되지 않는 매물 상태 변경입니다."),
+    LISTING_OFFICE_INELIGIBLE(HttpStatus.CONFLICT,"LISTING_OFFICE_INELIGIBLE","매물 관리 또는 검수에 적합한 중개사무소가 아닙니다."),
+    LISTING_APARTMENT_INELIGIBLE(HttpStatus.CONFLICT,"LISTING_APARTMENT_INELIGIBLE","서울 지역의 등록된 단지와 주소를 확인해 주세요.");
 
     private final HttpStatus status;
     private final String code;
