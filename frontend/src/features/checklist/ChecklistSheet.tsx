@@ -205,6 +205,14 @@ export function ChecklistSheet({
     if (focusedWaypointId !== null && openItemId !== null) setOpenItemId(null);
   }
 
+  const distributionItems = useMemo(
+    () =>
+      categories
+        .flatMap((category) => category.items)
+        .map((item) => ({ checklistItemId: item.checklistItemId, title: item.title })),
+    [categories],
+  );
+
   const openItem = useMemo(
     () =>
       categories
@@ -501,6 +509,7 @@ export function ChecklistSheet({
                 onInputFocusChange={setIsInputFocused}
                 onRecordCountChange={handleRecordCountChange}
                 onSttRecordCountRefresh={handleSttRecordCountRefresh}
+                distributionItems={distributionItems}
                 readOnly={readOnly}
                 studyId={studyId}
                 subtitle={openItem.subtitle}

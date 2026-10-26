@@ -36,6 +36,15 @@ export interface FieldRecord {
   canDelete: boolean;
   createdAt: string;
   updatedAt: string;
+  /** 음성 메모를 항목별로 나눠 만든 글 메모(FE-007)의 출처. 직접 쓴 메모는 null. */
+  voiceSource?: FieldRecordVoiceSource | null;
+}
+
+export interface FieldRecordVoiceSource {
+  recordId: number;
+  /** 옮긴 뒤 원래 음성 메모 문장이 고쳐졌거나 지워졌으면 true. */
+  sourceChanged: boolean;
+  spans: { seq: number; charStart: number; charEnd: number; startMs: number | null; endMs: number | null }[];
 }
 
 export interface FieldRecordListResult {

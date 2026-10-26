@@ -1330,6 +1330,16 @@ public enum ErrorCode implements ResponseCode {
             "FIELD_RECORD_DISTRIBUTION_UNAVAILABLE",
             "체크리스트 분배 제안을 일시적으로 사용할 수 없습니다."
     ),
+    FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED(
+            HttpStatus.CONFLICT,
+            "FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED",
+            "음성 기록 문장이 바뀌었습니다. 분배 제안을 다시 받아 확인해 주세요."
+    ),
+    FIELD_RECORD_DISTRIBUTION_SOURCE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "FIELD_RECORD_DISTRIBUTION_SOURCE_INVALID",
+            "반영할 문장 범위가 음성 기록과 맞지 않습니다."
+    ),
     FIELD_RECORD_STT_PROCESSING(
             HttpStatus.CONFLICT,
             "FIELD_RECORD_STT_PROCESSING",
