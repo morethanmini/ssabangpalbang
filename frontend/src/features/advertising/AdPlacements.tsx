@@ -28,6 +28,8 @@ import {
 } from './adModel';
 import { AdDisclosure, SponsoredCard } from './SponsoredCard';
 import { isCoreTrack } from '@/lib/releaseTrack';
+import { filterPartnerCards } from './partnerCards';
+import { PartnerServiceSection } from './PartnerServiceSection';
 
 export interface AdvertisingSource {
   candidates: readonly SponsoredContent[];
@@ -82,9 +84,11 @@ export function ContextualDetailAds({
   const { height, fontScale } = useWindowDimensions();
   // 짧은 화면에서는 기존 정보 말풍선과 하단 핵심 동작 위에 광고를 겹치지 않는다.
   const compactEntry = height - insets.top - insets.bottom < 800 || fontScale > 1.2;
-  if (!source || ads.length === 0) return null;
+  const partnerAds = filterPartnerCards(ads, 'ALL');
+  const otherAds = ads.filter((ad) => ad.category !== 'SERVICE');
+  if (!source || otherAds.length + partnerAds.length === 0) return null;
   const hasListings = ads.some((ad) => ad.category === 'LISTING');
-  const hasServices = ads.some((ad) => ad.category === 'SERVICE');
+  const hasServices = partnerAds.length > 0;
   return (
     <>
       <Pressable
@@ -152,16 +156,19 @@ export function ContextualDetailAds({
             </View>
             <Text style={styles.note}>중개 매물·제휴 광고예요. 단지 실거래 정보와는 별개예요.</Text>
             <ScrollView style={styles.scroll} contentContainerStyle={styles.cards}>
-              {ads.map((ad) => (
+              {otherAds.map((ad) => (
                 <SponsoredCard
                   key={ad.id}
                   ad={ad}
-                  compact={ad.category === 'SERVICE'}
                   onHide={() => source.hide(ad.id)}
                   onReport={source.report}
                   onOpen={() => source.open(ad)}
                 />
               ))}
+              {hasServices && (
+                <PartnerServiceSection key={apartmentId} ads={partnerAds}
+                  onHide={source.hide} onReport={source.report} onOpen={source.open} />
+              )}
             </ScrollView>
           </View>
         </View>

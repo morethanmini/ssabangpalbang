@@ -1,3 +1,5 @@
+import type { PartnerServiceType } from './partnerFeed';
+
 export type AdPlacement = 'map' | 'list' | 'detail';
 export type AdCategory = 'PRESALE' | 'SERVICE' | 'LISTING';
 export type AdReportReason = 'MISLEADING' | 'INAPPROPRIATE' | 'WRONG_REGION' | 'OTHER';
@@ -12,6 +14,8 @@ export interface SponsoredContent {
   id: string;
   advertiserName: string;
   category: AdCategory;
+  /** SERVICE 카드만 사용. 확인되지 않은 업종은 제휴 필터 결과에 넣지 않는다. */
+  serviceType?: PartnerServiceType;
   title: string;
   description: string;
   actionLabel: string;

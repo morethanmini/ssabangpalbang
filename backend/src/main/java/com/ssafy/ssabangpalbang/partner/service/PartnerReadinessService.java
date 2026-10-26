@@ -24,6 +24,10 @@ public class PartnerReadinessService {
         return b!=null&&b.getDeletedAt()==null&&b.getProfile()!=null&&b.getProfile().getBusinessName()!=null
                 &&PartnerValidation.typeAllowed(type)&&b.getProfile().getBusinessType()==type;
     }
+    static PartnerProfileResponse.Readiness evaluate(PartnerReadinessRow r,Instant now) {
+        return evaluate(r.getStatus(),r.getDeletedAt(),r.getApprovedBusinessVersion(),r.getServiceType(),r.getContent(),
+                r.getBusinessVersion(),r.getBusinessType(),r.getBusinessStatus(),r.getBusinessDeletedAt(),r.getBusinessName(),now);
+    }
     static PartnerProfileResponse.Readiness evaluate(PartnerProfile p,BusinessPartner b,Instant now) {
         return evaluate(p.getStatus(),p.getDeletedAt(),p.getApprovedBusinessVersion(),p.getServiceType(),p.getContent(),b.getVersion(),
                 b.getProfile()==null?null:b.getProfile().getBusinessType(),b.getStatus(),b.getDeletedAt(),

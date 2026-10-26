@@ -4,6 +4,8 @@ import lombok.*;
 
 @Getter @RequiredArgsConstructor
 public enum PartnerResponseCode implements ResponseCode {
+    PARTNER_FEED_SUCCESS("PARTNER_FEED_SUCCESS","제휴 조회 상태를 확인했습니다."),
+    PARTNER_PREVIEW_SUCCESS("PARTNER_PREVIEW_SUCCESS","제휴 내부 미리보기를 조회했습니다."),
     PARTNER_CREATED("PARTNER_CREATED","제휴 프로필 초안을 등록했습니다."),
     PARTNER_ALREADY_CREATED("PARTNER_ALREADY_CREATED","현재 제휴 프로필을 반환합니다."),
     PARTNER_GET_SUCCESS("PARTNER_GET_SUCCESS","제휴 프로필을 조회했습니다."),
