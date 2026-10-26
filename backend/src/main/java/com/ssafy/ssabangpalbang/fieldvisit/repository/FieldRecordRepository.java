@@ -15,6 +15,12 @@ public interface FieldRecordRepository extends JpaRepository<FieldRecord, Long> 
 
     Optional<FieldRecord> findByClientRequestId(String clientRequestId);
 
+    /** FE-007: 같은 녹음에서 같은 내용(항목·문장·범위)으로 이미 반영된 기록. 키가 달라도 중복으로 본다. */
+    Optional<FieldRecord> findFirstBySourceRecordIdAndRequestFingerprintAndDeletedAtIsNull(
+            Long sourceRecordId,
+            String requestFingerprint
+    );
+
     Optional<FieldRecord> findByIdAndSessionId(Long id, Long sessionId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

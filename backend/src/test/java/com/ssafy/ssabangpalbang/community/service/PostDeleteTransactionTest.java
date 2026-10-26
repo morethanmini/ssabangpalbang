@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostRepository;
 import com.ssafy.ssabangpalbang.community.support.PostResponseAssembler;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -99,6 +100,9 @@ class PostDeleteTransactionTest {
 
     @MockitoSpyBean
     private PostRepository postRepository;
+
+    @MockitoBean
+    private CommunityTextModerationService textModerationService;
 
     @MockitoBean
     private PostQueryRepository postQueryRepository;

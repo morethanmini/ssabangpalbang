@@ -386,6 +386,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 저장 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
+| `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
 | `GET` | `/api/v1/regions/districts/{districtCode}/dongs` | 선택한 구의 동 목록 조회 | 완료 | 박재명 |
@@ -9208,6 +9209,22 @@ deletedAt = null
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 입력값 오류
 
 ```
@@ -9945,6 +9962,22 @@ PATCH /api/v1/posts/154
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 입력값 오류
 
 ```
@@ -10605,6 +10638,22 @@ updatedAt = 서버 시각
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 댓글 내용 오류
 
 ```
@@ -10839,6 +10888,22 @@ createdAt
 ---
 
 ### Exception
+
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
 
 #### 400 Bad Request — 댓글 내용 오류
 
@@ -17906,9 +17971,9 @@ Method: GET
 Progress: 완료
 URI: /api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution
 담당자: 박진우
-연동여부: No (FE-007 S15P31F104-45에서 연동)
+연동여부: Yes (FE-007 S15P31F104-45)
 
-AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리스트 항목 후보로 나눠 **제안만** 한다. 저장하지 않으며, 반영(기록 생성)은 FE-007에서 사용자가 고른 뒤 기존 API로 한다.
+AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리스트 항목 후보로 나눠 **제안만** 한다. 저장하지 않으며, 반영(기록 생성)은 사용자가 확인한 뒤 아래 "음성 분배 일괄 반영" API로 한다.
 
 ### 처리 기준
 
@@ -17921,7 +17986,8 @@ AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리�
 - 기준값 근거(2026-10-23): 체크리스트 카탈로그 300문항의 예시 발화로 측정했다(회원 체크리스트 25문항 × 5회). 이 값에서 정답 항목이 있는 문장 78%가 맞게 제안되고 틀린 제안은 0.8%, 잡담은 0%가 제안된다. 체크리스트에 없는 주제의 문장은 약 13%가 비슷한 다른 항목으로 제안되므로, 화면에서 사용자가 확인한 뒤 반영한다. 실제 녹음이 모이면 다시 맞춘다.
 - `charStart`·`charEnd`는 출처 구간(구간이 없으면 조각) 문장 안의 글자 위치이며 **코드 포인트 기준**이다. JS에서는 `Array.from(text)`로 세야 이모지가 있어도 맞는다(한글만 있으면 일반 인덱스와 같다).
 - `segmentStartMs`·`segmentEndMs`는 출처 구간의 실제 시각이다. 원문을 다시 들을 때 이 값을 쓴다(`startMs`·`endMs`는 `timeEstimated=true`면 추정값).
-- 세션이 끝났거나 리포트가 만들어진 스터디도 제안은 돌려주지만, 그때는 기록 생성 API가 막혀 반영할 수 없다.
+- 세션이 끝났거나 리포트가 만들어진 스터디도 제안은 돌려주지만, 그때는 반영 API가 막혀(409) 반영할 수 없다.
+- `sourceVersion`은 제안을 만든 STT 문장의 SHA-256이다. 반영 요청에 그대로 보내면, 그 사이 원문이 바뀐 경우 반영이 409로 막힌다.
 - 백엔드 → AI 호출 대기 시간은 `FIELD_VISIT_AI_DISTRIBUTION_READ_TIMEOUT`(`ssabangpalbang.fieldvisit.ai.distribution-read-timeout`, 기본 60초)이다. 첫 호출은 임베딩 모델을 불러오느라 느릴 수 있다.
 
 ### Response
@@ -17938,6 +18004,7 @@ AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리�
     "checklistItemId": 501,
     "segmentsAvailable": true,
     "model": "dragonkue/multilingual-e5-small-ko-v2",
+    "sourceVersion": "3f1c…(64자리 16진수)",
     "spans": [
       {
         "seq": 0, "charStart": 0, "charEnd": 13, "text": "놀이터 바닥이 푹신해요.",
@@ -17969,6 +18036,89 @@ AI-008(S15P31F104-44). 본인 음성(STT) 기록의 문장을 본인 체크리�
 
 ---
 
+## 음성 분배 일괄 반영
+
+Method: POST
+Progress: 완료
+URI: /api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply
+담당자: 박진우
+연동여부: Yes
+
+FE-007(S15P31F104-45). 사용자가 분배 제안을 확인·수정·합치기·나누기 한 뒤, 항목을 고른 문장을 **본인 체크리스트 항목별 TEXT 기록**으로 한 번에 만든다. 미분류로 남긴 문장은 보내지 않으며 기록이 되지 않는다.
+
+### 처리 기준
+
+- 진행 중인 임장의 본인 참여자만 반영할 수 있다(기존 현장 기록 쓰기 정책과 같다). 임장을 끝냈거나 세션이 종료되면 409다.
+- `recordId`는 본인의 변환 끝난 STT 기록이어야 한다. **원래 STT 기록은 지우지 않고 그대로 둔다.**
+- `sourceVersion`이 지금 STT 문장과 다르면(제안 뒤 원문을 고침) `409 FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED`로 막는다. 화면은 제안을 다시 받아야 한다.
+- 새 기록에는 출처(`source_record_id`, `source_version`, `source_spans`)가 저장된다. 출처는 이후 본문을 고쳐도 바뀌지 않는다. 출처 시각(`startMs`·`endMs`)은 서버가 받아쓰기 구간에서 채운다(클라이언트 값 안 받음).
+- `sources`의 `seq`·`charStart`·`charEnd`는 분배 제안 응답과 같은 기준(구간 문장 안 코드 포인트)이다. 범위를 벗어나거나 없는 구간이면 400.
+- 기록마다 `clientRequestId`로 멱등하다. 같은 키·같은 내용 재전송은 기존 기록을 돌려주고(`created=false`), 같은 키를 다른 내용에 쓰면 400 `FIELD_RECORD_IDEMPOTENCY_KEY_REUSED`. 출처 STT 기록 행을 잠가 같은 반영이 동시에 와도 한 번만 만든다.
+- 전체가 한 트랜잭션이다. 한 건이라도 틀리면 아무것도 만들지 않는다.
+- 한 요청 최대 100건, 기록 하나의 출처 범위 최대 50개, 문장 최대 2000자.
+
+### Request
+
+```
+POST /api/v1/studies/7/field-visit/records/901/distribution/apply
+Authorization: Bearer {accessToken}
+Content-Type: application/json
+
+{
+  "sourceVersion": "3f1c…(분배 제안 응답 값)",
+  "entries": [
+    {
+      "clientRequestId": "0d8f6c1e-5b8a-4c51-9f3e-2b7c1a9e4d10",
+      "checklistItemId": 501,
+      "textContent": "놀이터 바닥이 푹신함",
+      "sources": [{"seq": 0, "charStart": 0, "charEnd": 13}]
+    },
+    {
+      "clientRequestId": "6a2b0f7d-1c3e-4f5a-8b9c-0d1e2f3a4b5c",
+      "checklistItemId": 502,
+      "textContent": "주차장 입구가 좁고 경사가 있음",
+      "sources": [{"seq": 1, "charStart": 0, "charEnd": 12}, {"seq": 1, "charStart": 13, "charEnd": 20}]
+    }
+  ]
+}
+```
+
+### Response
+
+#### 201 Created (새로 만든 기록이 있음) / 200 OK (모두 이미 반영됨, `FIELD_RECORD_DISTRIBUTION_ALREADY_APPLIED`)
+
+```
+{
+  "success": true,
+  "code": "FIELD_RECORD_DISTRIBUTION_APPLY_SUCCESS",
+  "message": "음성 기록 문장을 체크리스트 항목에 반영했습니다.",
+  "data": {
+    "sourceRecordId": 901,
+    "createdCount": 2,
+    "alreadyAppliedCount": 0,
+    "records": [
+      {"clientRequestId": "0d8f6c1e-5b8a-4c51-9f3e-2b7c1a9e4d10", "recordId": 1201, "checklistItemId": 501, "created": true},
+      {"clientRequestId": "6a2b0f7d-1c3e-4f5a-8b9c-0d1e2f3a4b5c", "recordId": 1202, "checklistItemId": 502, "created": true}
+    ]
+  },
+  "timestamp": "2026-10-26T15:30:00+09:00"
+}
+```
+
+### Exception
+
+- `400 COMMON_INVALID_REQUEST`: 요청 형식 오류(빈 목록, 100건 초과, UUID 아님 등)
+- `400 FIELD_RECORD_PAYLOAD_INVALID`: 빈 문장·2000자 초과, 한 요청 안에서 같은 `clientRequestId` 반복
+- `400 FIELD_RECORD_DISTRIBUTION_SOURCE_INVALID`: 출처 범위가 음성 기록과 맞지 않음
+- `400 FIELD_RECORD_IDEMPOTENCY_KEY_REUSED`: 같은 `clientRequestId`를 다른 내용에 사용
+- `403 FIELD_RECORD_ACCESS_DENIED` / `FIELD_RECORD_CREATE_FORBIDDEN`: 본인 기록이 아니거나 참여자가 아님
+- `404 FIELD_RECORD_NOT_FOUND` / `CHECKLIST_ITEM_NOT_FOUND`: 기록 또는 본인 항목이 없음
+- `409 FIELD_VISIT_ALREADY_ENDED` / `FIELD_PARTICIPANT_ALREADY_ENDED`: 임장 종료
+- `409 FIELD_RECORD_DISTRIBUTION_NOT_READY`: 변환이 끝난 음성 기록이 아님
+- `409 FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED`: 제안 뒤 원문이 바뀜
+
+---
+
 ## 현장 기록 목록 조회
 
 Method: GET
@@ -17981,6 +18131,8 @@ URI: /api/v1/studies/{studyId}/field-visit/records
 
 `mineOnly=true`(기본)는 본인 기록만, `mineOnly=false`는 같은 세션의 삭제되지 않은 전체 참여자 기록을 반환한다.
 각 기록에 `isMine`, `canEdit`, `canDelete`를 포함한다. 종료·리포트 잠금 상태에서는 조회는 가능하고 `canEdit`/`canDelete`는 false다.
+
+음성 분배 일괄 반영(FE-007)으로 만든 TEXT 기록은 `voiceSource`(`recordId`, `sourceChanged`, `spans[]`)를 가진다. 직접 쓴 기록은 `null`이다. `sourceChanged=true`면 반영 뒤 원래 STT 문장이 고쳐졌거나 지워져 범위가 더는 맞지 않을 수 있다.
 
 ---
 
@@ -36129,6 +36281,67 @@ URI: /api/v1/members/me/blocks
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `cursor`가 1 미만이거나 `size`가 1~100 밖 |
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+
+---
+
+## 단지 문맥의 제휴 업체 조회 (FE-024 제한 구현)
+
+기존 BE-046 관리 API와 분리한다. 앱은 실제 제휴 광고를 노출하지 않으며, 내부 미리보기는 공개 승인 또는 상담 전송 허가가 아니다.
+
+| Method | URL | 인증 | 응답 코드 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/advertising/partners` | 기존 앱 JWT | `PARTNER_FEED_SUCCESS` |
+| GET | `/api/v1/admin/bm/partners/preview` | BE-071 실제 ACTIVE/BM 관리자 세션 | `PARTNER_PREVIEW_SUCCESS` |
+
+두 경로 모두 `Cache-Control: no-store`. 관리자 쿠키로 앱 경로를, 앱 JWT로 관리자 경로를 호출할 수 없다. 미리보기는 현재 BM 권한·계정/세션 상태를 재검사하며 관리 목록의 비공개 DTO를 재사용하지 않는다.
+
+### Query
+
+| 필드 | 규칙 |
+| --- | --- |
+| apartmentId | 필수 양의 정수. 현재 DB 단지의 서울 자치구 코드로 매칭 |
+| serviceType | 생략 시 전체, `MOVING_PARTNER` 또는 `INTERIOR_PARTNER` |
+| beforeId | 선택 양의 정수. 이전 페이지 nextCursor, ID 내림차순 |
+| size | 기본 20, 1..100. DB 스캔 크기이며 광고 노출 수 정책이 아님 |
+
+GPS·사용자 찜 목록·광고 개인화·선택 지역·게시 활성화 파라미터는 없다. 존재하지 않거나 조회 가능한 자치구 정보가 없는 단지는 404 `APARTMENT_NOT_FOUND`, 서울 외·잘못된 자치구 코드 또는 잘못된 조회 조건은 400. 권한 없음은 기존 401/403 계약을 따른다.
+
+### 앱 응답
+
+```json
+{
+  "success": true,
+  "code": "PARTNER_FEED_SUCCESS",
+  "message": "제휴 조회 상태를 확인했습니다.",
+  "data": {
+    "mode": "DISABLED",
+    "displayEnabled": false,
+    "asOf": "2026-10-26T03:00:00Z",
+    "apartmentId": 7,
+    "districtCode": "11680",
+    "items": [],
+    "nextCursor": null,
+    "hasMore": false,
+    "policy": { "maxCount": null, "minRepeatMs": null }
+  }
+}
+```
+
+앱 응답은 현재 항상 이 비활성 형태다. 활성화 플래그/우회 파라미터는 없고 관리자 미리보기·활성/비어 있지 않은 응답은 앱 어댑터에서 거부한다. 광고 실패는 일반 단지 조회·실거래/탐색 상태를 바꾸지 않는다.
+
+### 관리자 미리보기
+
+`mode=ADMIN_PREVIEW`, `displayEnabled=false`. 현재 승인 상태, 삭제/사업자 버전·업종·상태, 계약 시작 포함/종료 제외, 소재 필수 근거와 서울 전체/해당 구 취급 조건을 조회 시 재검사한다. 중간 비적격 행은 items에서 제외하되 해당 스캔 페이지를 소모한다. 따라서 items가 비어도 hasMore=true이면 nextCursor로 계속 조회해야 한다.
+
+items의 명시적 허용 필드는 다음과 같다.
+
+- `partnerId`, `id="partner-{partnerId}"`, `category="SERVICE"`, `serviceType`, `advertiserName`, `title`, `description`, `actionLabel`.
+- `regionCodes`: 현재 선택 단지에 적용되는 유효 자치구 코드 한 개. 업체의 전체 계약 취급 지역 목록이라는 의미가 아님.
+- `startsAt`, `endsAt`: 후보의 유효 구간. 공개/게시 허가가 아님.
+- `priceGuidance`: `mode`, `minWon`, `maxWon`, `basis`, `asOf`만 제공. UNKNOWN이면 세부 값은 null. 확정 견적이 아님.
+- `reviewSummary`: 현재 `status=NONE`, `count=0`, `averageRating=null`. `quoteGuaranteed=false`, `inquiryEnabled=false`.
+
+연락처·계약/사용권 증빙·원본 소재/내부 URL·관리자/사업자 식별자·멱등성/감사 원문은 제외한다. 공개 소재 경로 검증 전 이미지 URL을 반환하지 않는다. 정책 값은 null이며 가격·노출 수·재노출·실적/이의제기 기간을 이 API에서 확정하지 않는다. UI의 예시 업체와 예시 노출 정책은 개발 전용 fixture에만 존재한다.
 
 ---
 

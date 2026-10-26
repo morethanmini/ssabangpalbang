@@ -221,6 +221,7 @@ public class FieldRecordService {
         Map<Long, FileMeta> photos = loadPhotos(page);
         Map<Long, MediaAccessUrl> urls = mediaAccessUrlProvider.issueAll(photos.keySet());
         Map<Long, Member> authors = loadAuthors(page);
+        Map<Long, FieldRecord> voiceSources = loadVoiceSources(page);
         boolean writable = isWritable(readStatus);
 
         List<FieldRecordListResponse.RecordItem> content = new ArrayList<>();
@@ -239,7 +240,8 @@ public class FieldRecordService {
                     permissions.canEdit(),
                     permissions.canDelete(),
                     toOffset(record.getCreatedAt()),
-                    toOffset(record.getUpdatedAt())
+                    toOffset(record.getUpdatedAt()),
+                    toVoiceSource(record, voiceSources)
             ));
         }
 
@@ -595,6 +597,37 @@ public class FieldRecordService {
         }
         return fileMetaRepository.findAllById(ids).stream()
                 .collect(Collectors.toMap(FileMeta::getId, Function.identity()));
+    }
+
+    private Map<Long, FieldRecord> loadVoiceSources(List<FieldRecord> records) {
+        Set<Long> ids = records.stream()
+                .map(FieldRecord::getSourceRecordId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return fieldRecordRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(FieldRecord::getId, Function.identity()));
+    }
+
+    private static FieldRecordListResponse.VoiceSource toVoiceSource(
+            FieldRecord record,
+            Map<Long, FieldRecord> voiceSources
+    ) {
+        if (record.getSourceRecordId() == null) {
+            return null;
+        }
+        FieldRecord source = voiceSources.get(record.getSourceRecordId());
+        boolean changed = source == null
+                || source.isDeleted()
+                || source.getTextContent() == null
+                || !FieldRecordFingerprint.ofSourceText(source.getTextContent()).equals(record.getSourceVersion());
+        return new FieldRecordListResponse.VoiceSource(
+                record.getSourceRecordId(),
+                changed,
+                record.getSourceSpans() == null ? List.of() : record.getSourceSpans()
+        );
     }
 
     private Map<Long, Member> loadAuthors(List<FieldRecord> records) {

@@ -365,6 +365,12 @@ erDiagram
     }
 ```
 
+### V66 음성 분배 반영 출처 (FE-007, S15P31F104-45)
+
+- `V66__add_field_record_voice_source.sql`: `field_record`에 `source_record_id`(출처 STT 기록, 자기 참조 FK), `source_version`(반영 당시 STT 문장 SHA-256), `source_spans`(JSONB 배열 `[{seq, charStart, charEnd, startMs, endMs}]`)를 추가한다.
+- 세 값은 모두 NULL(직접 쓴 기록)이거나, `source_type='TEXT'`에서 모두 있어야 한다(`ck_field_record_voice_source`). 원래 STT 기록은 그대로 남는다.
+- 롤백: 새 열·제약·인덱스만 추가했으므로, 되돌릴 때는 새 버전 마이그레이션으로 `DROP CONSTRAINT`·`DROP INDEX`·`DROP COLUMN`을 한다(적용된 V66은 고치지 않는다).
+
 ## 아파트·실거래 배치 적재
 
 - `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙
@@ -675,6 +681,12 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
+
+### V67 자동 점검 신고 구분 (BE-028, S15P31F104-114)
+
+- `V67__add_content_report_source.sql`: `content_report.source`(`MEMBER` 기본, `AUTO_MODERATION`). 자동 신고는 `reporter_id`가 NULL이어야 한다(`ck_content_report_source`). 회원 신고에서 NULL `reporter_id`는 탈퇴 신고자라 `source`로 구분한다.
+- `uk_content_report_auto_open_target`: `(target_type, target_id) WHERE source = 'AUTO_MODERATION' AND status IN ('RECEIVED','IN_REVIEW')` — 처리 전 자동 신고는 글마다 하나. 다시 걸리면 그 행의 사유·내용을 고친다. 처리(`ACTIONED`·`DISMISSED`)된 뒤 다시 걸리면 새로 접수한다.
+- 롤백: 새 버전으로 인덱스·제약·열을 지운다(적용된 V67은 고치지 않는다).
 
 ## 사용자 차단 (BE-023)
 
