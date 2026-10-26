@@ -213,7 +213,7 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             "admin_account(login_id)",
             // V57 content_report(102·103)
-            "content_report(reporter_id,target_type,target_id)"
+            "content_report(reporter_id,target_type,target_id,target_part)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(

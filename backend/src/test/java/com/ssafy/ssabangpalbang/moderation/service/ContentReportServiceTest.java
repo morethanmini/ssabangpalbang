@@ -34,7 +34,7 @@ class ContentReportServiceTest {
 
     private static final Long REPORTER = 7L;
     private static final ContentReportCreateRequest REQUEST = new ContentReportCreateRequest(
-            ContentReportTargetType.COMMENT, 30L, ContentReportReason.ABUSE, "   "
+            ContentReportTargetType.COMMENT, 30L, null, ContentReportReason.ABUSE, "   "
     );
 
     @Mock ContentReportRepository repository;
@@ -67,7 +67,7 @@ class ContentReportServiceTest {
         when(targetReader.read(ContentReportTargetType.COMMENT, 30L, REPORTER))
                 .thenReturn(Optional.of(new Target(9L, "댓글 내용")));
         when(repository.insertIfAbsent(any())).thenReturn(Optional.empty());
-        when(repository.refreshIfReceived(REPORTER, ContentReportTargetType.COMMENT, 30L,
+        when(repository.refreshIfReceived(REPORTER, ContentReportTargetType.COMMENT, 30L, "",
                 ContentReportReason.ABUSE, null)).thenReturn(row());
 
         assertThat(service.create(REPORTER, REQUEST).duplicate()).isTrue();
@@ -101,7 +101,7 @@ class ContentReportServiceTest {
     }
 
     private Row row() {
-        return new Row(100L, ContentReportTargetType.COMMENT, 30L, ContentReportReason.ABUSE,
+        return new Row(100L, ContentReportTargetType.COMMENT, 30L, null, ContentReportReason.ABUSE,
                 ContentReportStatus.RECEIVED, Instant.parse("2026-10-26T03:00:00Z"));
     }
 }

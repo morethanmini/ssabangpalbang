@@ -210,7 +210,7 @@ class ContentReportPostgresTest {
     }
 
     @Test
-    void 스터디_멤버는_채팅을_신고할_수_있고_완료_리포트는_누구나_신고할_수_있다() {
+    void 스터디_멤버는_채팅을_신고할_수_있고_완료_리포트는_누구나_문구_위치별로_신고할_수_있다() {
         Long studyId = insertStudy(authorId);
         jdbcTemplate.update("""
                 INSERT INTO study_member (study_id, member_id, status)
@@ -227,8 +227,16 @@ class ContentReportPostgresTest {
         report(ContentReportTargetType.CHAT_MESSAGE, chatId, ContentReportReason.ABUSE, null);
         report(ContentReportTargetType.AI_REPORT, doneReportId,
                 ContentReportReason.MISINFORMATION, null);
+        ContentReportResponse summary = contentReportService.create(reporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.AI_REPORT, doneReportId,
+                        "SUMMARY", ContentReportReason.MISINFORMATION, null));
+        ContentReportResponse summaryAgain = contentReportService.create(reporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.AI_REPORT, doneReportId,
+                        " SUMMARY ", ContentReportReason.MISINFORMATION, null));
 
-        assertThat(countReports()).isEqualTo(2);
+        assertThat(summary.targetPart()).isEqualTo("SUMMARY");
+        assertThat(summaryAgain.duplicate()).isTrue();
+        assertThat(countReports()).isEqualTo(3);
     }
 
     @Test
@@ -264,7 +272,7 @@ class ContentReportPostgresTest {
     ) {
         return contentReportService.create(
                 reporterId,
-                new ContentReportCreateRequest(type, targetId, reason, description)
+                new ContentReportCreateRequest(type, targetId, null, reason, description)
         );
     }
 

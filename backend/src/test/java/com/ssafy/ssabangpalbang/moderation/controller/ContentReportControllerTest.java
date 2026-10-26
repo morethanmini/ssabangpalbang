@@ -77,13 +77,16 @@ class ContentReportControllerTest {
     }
 
     @Test
-    void 사유가_없거나_설명이_500자를_넘으면_400이다() throws Exception {
+    void 사유가_없거나_설명이_500자를_넘거나_AI_리포트가_아닌데_문구_위치를_보내면_400이다() throws Exception {
         mockMvc.perform(post(URI).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetType\":\"POST\",\"targetId\":5}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post(URI).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetType\":\"POST\",\"targetId\":5,\"reason\":\"SPAM\","
                                 + "\"description\":\"" + "가".repeat(501) + "\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(URI).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetType\":\"POST\",\"targetId\":5,\"reason\":\"SPAM\",\"targetPart\":\"SUMMARY\"}"))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(contentReportService);
     }
@@ -103,6 +106,7 @@ class ContentReportControllerTest {
                 100L,
                 ContentReportTargetType.POST,
                 5L,
+                null,
                 ContentReportReason.SPAM,
                 ContentReportStatus.RECEIVED,
                 OffsetDateTime.parse("2026-10-26T12:00:00+09:00"),

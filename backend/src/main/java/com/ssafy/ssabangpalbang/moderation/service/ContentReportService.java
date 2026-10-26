@@ -39,11 +39,13 @@ public class ContentReportService {
             throw new BusinessException(ErrorCode.CONTENT_REPORT_SELF_TARGET);
         }
 
+        String targetPart = request.normalizedTargetPart();
         String description = request.normalizedDescription();
         return contentReportRepository.insertIfAbsent(new NewReport(
                         reporterId,
                         request.targetType(),
                         request.targetId(),
+                        targetPart,
                         target.ownerId(),
                         request.reason(),
                         description,
@@ -56,6 +58,7 @@ public class ContentReportService {
                                 reporterId,
                                 request.targetType(),
                                 request.targetId(),
+                                targetPart,
                                 request.reason(),
                                 description
                         ),

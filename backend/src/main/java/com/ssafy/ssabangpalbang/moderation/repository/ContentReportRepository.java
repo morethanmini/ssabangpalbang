@@ -16,12 +16,13 @@ import java.util.Optional;
 public class ContentReportRepository {
 
     private static final String COLUMNS =
-            "id, target_type, target_id, reason, status, created_at";
+            "id, target_type, target_id, target_part, reason, status, created_at";
 
     private static final RowMapper<Row> ROW_MAPPER = (rs, rowNum) -> new Row(
             rs.getLong("id"),
             ContentReportTargetType.valueOf(rs.getString("target_type")),
             rs.getLong("target_id"),
+            rs.getString("target_part").isEmpty() ? null : rs.getString("target_part"),
             ContentReportReason.valueOf(rs.getString("reason")),
             ContentReportStatus.valueOf(rs.getString("status")),
             rs.getTimestamp("created_at").toInstant()
@@ -36,19 +37,20 @@ public class ContentReportRepository {
     public Optional<Long> insertIfAbsent(NewReport report) {
         return jdbc.sql("""
                         INSERT INTO content_report (
-                            reporter_id, target_type, target_id, target_owner_id,
+                            reporter_id, target_type, target_id, target_part, target_owner_id,
                             reason, description, snapshot
                         )
                         VALUES (
-                            :reporterId, :targetType, :targetId, :ownerId,
+                            :reporterId, :targetType, :targetId, :targetPart, :ownerId,
                             :reason, :description, :snapshot
                         )
-                        ON CONFLICT (reporter_id, target_type, target_id) DO NOTHING
+                        ON CONFLICT (reporter_id, target_type, target_id, target_part) DO NOTHING
                         RETURNING id
                         """)
                 .param("reporterId", report.reporterId())
                 .param("targetType", report.targetType().name())
                 .param("targetId", report.targetId())
+                .param("targetPart", report.targetPart())
                 .param("ownerId", report.ownerId())
                 .param("reason", report.reason().name())
                 .param("description", report.description())
@@ -81,6 +83,7 @@ public class ContentReportRepository {
             Long reporterId,
             ContentReportTargetType targetType,
             Long targetId,
+            String targetPart,
             ContentReportReason reason,
             String description
     ) {
@@ -92,6 +95,7 @@ public class ContentReportRepository {
                         WHERE reporter_id = :reporterId
                           AND target_type = :targetType
                           AND target_id = :targetId
+                          AND target_part = :targetPart
                           AND status = 'RECEIVED'
                         """)
                 .param("reason", reason.name())
@@ -99,16 +103,19 @@ public class ContentReportRepository {
                 .param("reporterId", reporterId)
                 .param("targetType", targetType.name())
                 .param("targetId", targetId)
+                .param("targetPart", targetPart)
                 .update();
         return jdbc.sql("SELECT " + COLUMNS + """
                          FROM content_report
                         WHERE reporter_id = :reporterId
                           AND target_type = :targetType
                           AND target_id = :targetId
+                          AND target_part = :targetPart
                         """)
                 .param("reporterId", reporterId)
                 .param("targetType", targetType.name())
                 .param("targetId", targetId)
+                .param("targetPart", targetPart)
                 .query(ROW_MAPPER)
                 .single();
     }
@@ -117,6 +124,7 @@ public class ContentReportRepository {
             Long reporterId,
             ContentReportTargetType targetType,
             Long targetId,
+            String targetPart,
             Long ownerId,
             ContentReportReason reason,
             String description,
@@ -128,6 +136,7 @@ public class ContentReportRepository {
             Long id,
             ContentReportTargetType targetType,
             Long targetId,
+            String targetPart,
             ContentReportReason reason,
             ContentReportStatus status,
             Instant createdAt
