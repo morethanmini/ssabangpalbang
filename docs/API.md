@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-24
+> 최종 갱신: 2026-10-26
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -35646,6 +35646,104 @@ Page: `{items,page,size,totalElements,hasNext}`. Audit item: `{auditId,actorAdmi
 | 409 | BROKER_BUSINESS_INELIGIBLE | 관리 중개업체 아님, 검토 제출/확인 때 비활성 업체 |
 
 팀 합의 필요: 공식 확인/공개 항목·재확인/만료 주기·보관/파기·가격·실적/이의제기 기간. 미정 값을 기본값으로 채우지 않는다.
+
+## 콘텐츠 신고 접수 (BE-019·BE-020)
+
+Method: POST
+URI: /api/v1/content-reports
+담당자: 이상민
+
+게시글·댓글·채팅 메시지·스터디원 평가·AI 리포트·챗봇 답변을 신고한다. 운영 기준은 [PM-010](requirements/PM-010.md).
+코드의 `report`는 AI 임장 리포트라 신고는 `content-report`로 구분한다.
+
+### Request
+
+```json
+{
+  "targetType": "POST",
+  "targetId": 5,
+  "targetPart": null,
+  "reason": "SPAM",
+  "description": "광고 링크를 반복해서 올려요"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID |
+| `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
+| `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
+| `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
+
+### Response
+
+처음 신고는 `201`, 같은 대상을 다시 신고하면 `200`이다.
+
+```json
+{
+  "success": true,
+  "code": "CONTENT_REPORT_CREATE_SUCCESS",
+  "message": "신고가 접수되었습니다.",
+  "data": {
+    "reportId": 100,
+    "targetType": "POST",
+    "targetId": 5,
+    "targetPart": null,
+    "reason": "SPAM",
+    "status": "RECEIVED",
+    "createdAt": "2026-10-26T12:00:00+09:00",
+    "duplicate": false
+  },
+  "timestamp": "2026-10-26T12:00:00+09:00"
+}
+```
+
+재신고는 `code`가 `CONTENT_REPORT_ALREADY_RECEIVED`, `duplicate`가 `true`이고 기존 `reportId`를 돌려준다.
+
+### 처리 기준
+
+- 피신고자와 신고 당시 내용(스냅샷)은 서버가 대상에서 직접 읽는다. 신고자 신원은 피신고자에게 공개하지 않는다.
+- 신고할 수 있는 대상은 신고자가 볼 수 있는 것만이다. 볼 수 없으면 없는 대상과 같은 `404`다.
+  - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
+  - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
+  - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
+  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 스냅샷 없이 ID만 남긴다
+  - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
+- 본인이 쓴 콘텐츠는 신고할 수 없다.
+- 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
+- 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
+- 신고 건수만으로 피신고자를 자동 제재하지 않는다. 판정·조치는 관리자 기능(BE-022)이 맡는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, 지원하지 않는 종류·사유, 설명 500자 초과, AI 리포트가 아닌 대상에 `targetPart` |
+| `400` | `CONTENT_REPORT_SELF_TARGET` | 본인 콘텐츠 신고 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `404` | `CONTENT_REPORT_TARGET_NOT_FOUND` | 없거나 삭제됐거나 볼 수 없는 대상 |
+| `429` | `COMMON_TOO_MANY_REQUESTS` | 신고 횟수 초과 |
+
+---
+
+## 내 신고 조회
+
+Method: GET
+URI: /api/v1/content-reports/{reportId}
+담당자: 이상민
+
+본인이 낸 신고의 처리 상태만 조회한다. `status`는 `RECEIVED`, `IN_REVIEW`, `ACTIONED`, `DISMISSED`.
+응답 `data`는 신고 접수와 같고 `duplicate`는 항상 `false`, 성공 code는 `CONTENT_REPORT_GET_SUCCESS`다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `404` | `CONTENT_REPORT_NOT_FOUND` | 없거나 다른 회원의 신고 |
+
+---
 
 ## 폐기된 API
 

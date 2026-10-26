@@ -1,0 +1,164 @@
+package com.ssafy.ssabangpalbang.moderation.repository;
+
+import com.ssafy.ssabangpalbang.chat.port.StudyMembershipPort;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+/**
+ * 신고 대상이 신고자에게 보이는지 확인하고, 피신고자와 신고 당시 내용을 읽는다.
+ *
+ * <p>각 도메인의 공개 규칙과 같은 조건을 쓴다. 신고자가 볼 수 없는 대상은 없는 것과 같게
+ * {@link Optional#empty()}를 돌려 대상 존재 여부가 드러나지 않게 한다.
+ */
+@Repository
+@RequiredArgsConstructor
+public class ContentReportTargetReader {
+
+    private final JdbcClient jdbc;
+    private final StudyMembershipPort studyMembershipPort;
+
+    public Optional<Target> read(
+            ContentReportTargetType type,
+            Long targetId,
+            Long reporterId
+    ) {
+        return switch (type) {
+            case POST -> readPost(targetId);
+            case COMMENT -> readComment(targetId);
+            case CHAT_MESSAGE -> readChatMessage(targetId, reporterId);
+            case MEMBER_REVIEW -> readMemberReview(targetId);
+            case AI_REPORT -> readAiReport(targetId, reporterId);
+            case CHATBOT_ANSWER -> readChatbotAnswer(targetId, reporterId);
+        };
+    }
+
+    private Optional<Target> readPost(Long postId) {
+        return jdbc.sql("""
+                        SELECT author_id, title, content
+                        FROM post
+                        WHERE id = :id AND deleted_at IS NULL
+                        """)
+                .param("id", postId)
+                .query((rs, row) -> new Target(
+                        (Long) rs.getObject("author_id"),
+                        rs.getString("content") == null
+                                ? rs.getString("title")
+                                : rs.getString("title") + "\n\n" + rs.getString("content")
+                ))
+                .optional();
+    }
+
+    private Optional<Target> readComment(Long commentId) {
+        return jdbc.sql("""
+                        SELECT c.author_id, c.content
+                        FROM post_comment c
+                        JOIN post p ON p.id = c.post_id
+                        WHERE c.id = :id
+                          AND c.deleted_at IS NULL
+                          AND p.deleted_at IS NULL
+                        """)
+                .param("id", commentId)
+                .query((rs, row) -> new Target(
+                        (Long) rs.getObject("author_id"),
+                        rs.getString("content")
+                ))
+                .optional();
+    }
+
+    /** 시스템 메시지(sender_id 없음)는 신고 대상이 아니다. */
+    private Optional<Target> readChatMessage(Long messageId, Long reporterId) {
+        return jdbc.sql("""
+                        SELECT study_id, sender_id, content
+                        FROM chat_message
+                        WHERE id = :id
+                          AND deleted_at IS NULL
+                          AND sender_id IS NOT NULL
+                        """)
+                .param("id", messageId)
+                .query((rs, row) -> new ChatRow(
+                        rs.getLong("study_id"),
+                        rs.getLong("sender_id"),
+                        rs.getString("content")
+                ))
+                .optional()
+                .filter(chat -> studyMembershipPort.isStudyMember(chat.studyId(), reporterId))
+                .map(chat -> new Target(chat.senderId(), chat.content()));
+    }
+
+    /** 평가 목록은 회원 누구나 볼 수 있다(MemberReviewQueryService). */
+    private Optional<Target> readMemberReview(Long reviewId) {
+        return jdbc.sql("""
+                        SELECT reviewer_id, content
+                        FROM member_review
+                        WHERE id = :id
+                        """)
+                .param("id", reviewId)
+                .query((rs, row) -> new Target(
+                        rs.getLong("reviewer_id"),
+                        rs.getString("content")
+                ))
+                .optional();
+    }
+
+    /**
+     * ReportStatusService의 열람 규칙과 같다: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버만.
+     * 리포트 본문은 크고 공용 산출물이라 스냅샷 없이 ID만 남긴다.
+     */
+    private Optional<Target> readAiReport(Long reportId, Long reporterId) {
+        return jdbc.sql("""
+                        SELECT 1
+                        FROM report r
+                        WHERE r.id = :id
+                          AND (
+                              r.status = 'DONE'
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM study s
+                                  WHERE s.id = r.study_id
+                                    AND s.deleted_at IS NULL
+                                    AND (
+                                        s.leader_id = :memberId
+                                        OR EXISTS (
+                                            SELECT 1
+                                            FROM study_member sm
+                                            WHERE sm.study_id = s.id
+                                              AND sm.member_id = :memberId
+                                              AND sm.status = 'ACTIVE'
+                                        )
+                                    )
+                              )
+                          )
+                        """)
+                .param("id", reportId)
+                .param("memberId", reporterId)
+                .query((rs, row) -> new Target(null, null))
+                .optional();
+    }
+
+    /** 내 대화방의 AI 답변만 신고할 수 있다. 답변 작성자는 사람이 아니라 피신고자가 없다. */
+    private Optional<Target> readChatbotAnswer(Long messageId, Long reporterId) {
+        return jdbc.sql("""
+                        SELECT m.content
+                        FROM chatbot_message m
+                        JOIN chatbot_conversation c ON c.id = m.conversation_id
+                        WHERE m.id = :id
+                          AND m.role = 'ASSISTANT'
+                          AND c.member_id = :memberId
+                        """)
+                .param("id", messageId)
+                .param("memberId", reporterId)
+                .query((rs, row) -> new Target(null, rs.getString("content")))
+                .optional();
+    }
+
+    /** ownerId는 피신고자 회원 ID(없으면 null), snapshot은 신고 당시 내용(없으면 null). */
+    public record Target(Long ownerId, String snapshot) {
+    }
+
+    private record ChatRow(Long studyId, Long senderId, String content) {
+    }
+}
