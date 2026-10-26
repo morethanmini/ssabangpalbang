@@ -633,3 +633,23 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
+
+## 사용자 차단 (BE-023)
+
+`V59__add_member_block.sql`(S15P31F104-106). 차단한 회원 기준의 개인 보호 설정이고 운영자 7일 제재와는 따로 둔다.
+
+- 같은 회원을 다시 차단하면 새 행을 만들지 않는다(`uk_member_block_blocker_blocked`, `INSERT … ON CONFLICT DO NOTHING`). 해제는 행 삭제다.
+- 탈퇴 파기 때 `blocker_id`·`blocked_id` 어느 쪽이든 그 회원인 행을 지운다(`MemberDataPurgeRepository`, `follow`와 같음).
+- "둘 중 한쪽이라도 차단했는지"는 유니크 인덱스로 두 방향을 각각 조회한다. 차단당한 쪽 기준 목록 조회가 필요해지면(BE-024) `blocked_id` 인덱스를 다음 버전에서 추가한다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `member_block` | `blocker_id`, `blocked_id`, `created_at` | 차단한 회원 → 차단당한 회원 |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `member_block` | FK | (자동 이름) | `blocker_id -> member.id`, `blocked_id -> member.id` |
+| `member_block` | UNIQUE | `uk_member_block_blocker_blocked` | `(blocker_id, blocked_id)` |
+| `member_block` | CHECK | `ck_member_block_not_self` | `blocker_id <> blocked_id` |
