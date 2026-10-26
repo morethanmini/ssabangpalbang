@@ -70,7 +70,7 @@ public class ChatRestService {
         requireActiveStudyMember(studyId, memberId);
 
         List<ChatMessageHistoryRow> rows =
-                chatMessageRepository.findHistoryPage(studyId, cursor, pageSize + 1);
+                chatMessageRepository.findHistoryPage(studyId, memberId, cursor, pageSize + 1);
         boolean hasNext = rows.size() > pageSize;
         List<ChatMessageHistoryRow> page = hasNext ? rows.subList(0, pageSize) : rows;
 

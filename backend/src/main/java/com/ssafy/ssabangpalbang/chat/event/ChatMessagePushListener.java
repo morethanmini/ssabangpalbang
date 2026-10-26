@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.chat.event;
 
 import com.ssafy.ssabangpalbang.chat.config.ChatPushAsyncConfig;
+import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.entity.FcmToken;
@@ -19,8 +20,10 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -36,6 +39,7 @@ public class ChatMessagePushListener {
     private final MemberRepository memberRepository;
     private final FcmTokenRepository fcmTokenRepository;
     private final FcmPushGateway fcmPushGateway;
+    private final ChatMessageRepository chatMessageRepository;
 
     @Async(ChatPushAsyncConfig.EXECUTOR)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -51,10 +55,14 @@ public class ChatMessagePushListener {
                 return;
             }
 
+            Set<Long> blockerIds = event.senderId() == null
+                    ? Set.of()
+                    : new HashSet<>(chatMessageRepository.findBlockerIdsOfSender(event.senderId()));
             List<StudyMember> recipients = studyMemberRepository
                     .findByStudyIdAndStatus(event.studyId(), StudyMemberStatus.ACTIVE)
                     .stream()
                     .filter(studyMember -> !studyMember.getMemberId().equals(event.senderId()))
+                    .filter(studyMember -> !blockerIds.contains(studyMember.getMemberId()))
                     .filter(StudyMember::isChatPushEnabled)
                     .toList();
             if (recipients.isEmpty()) {
