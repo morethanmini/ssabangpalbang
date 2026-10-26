@@ -1,6 +1,13 @@
-import { fetchPartnerFeed, type PartnerFeedRequest, type PartnerFeedTransport } from './partnerFeed';
+import {
+  fetchPartnerFeed,
+  type PartnerFeedRequest,
+  type PartnerFeedTransport,
+} from './partnerFeed';
 
-export function partnerFeedQueryOptions(request: PartnerFeedRequest | null, transport: PartnerFeedTransport) {
+export function partnerFeedQueryOptions(
+  request: PartnerFeedRequest | null,
+  transport: PartnerFeedTransport,
+) {
   return {
     queryKey: request?.queryKey ?? (['advertising', 'partners', 'blocked'] as const),
     enabled: request !== null,

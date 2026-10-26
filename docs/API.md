@@ -36052,6 +36052,67 @@ URI: /api/v1/members/me/blocks
 
 ---
 
+## 단지 문맥의 제휴 업체 조회 (FE-024 제한 구현)
+
+기존 BE-046 관리 API와 분리한다. 앱은 실제 제휴 광고를 노출하지 않으며, 내부 미리보기는 공개 승인 또는 상담 전송 허가가 아니다.
+
+| Method | URL | 인증 | 응답 코드 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/advertising/partners` | 기존 앱 JWT | `PARTNER_FEED_SUCCESS` |
+| GET | `/api/v1/admin/bm/partners/preview` | BE-071 실제 ACTIVE/BM 관리자 세션 | `PARTNER_PREVIEW_SUCCESS` |
+
+두 경로 모두 `Cache-Control: no-store`. 관리자 쿠키로 앱 경로를, 앱 JWT로 관리자 경로를 호출할 수 없다. 미리보기는 현재 BM 권한·계정/세션 상태를 재검사하며 관리 목록의 비공개 DTO를 재사용하지 않는다.
+
+### Query
+
+| 필드 | 규칙 |
+| --- | --- |
+| apartmentId | 필수 양의 정수. 현재 DB 단지의 서울 자치구 코드로 매칭 |
+| serviceType | 생략 시 전체, `MOVING_PARTNER` 또는 `INTERIOR_PARTNER` |
+| beforeId | 선택 양의 정수. 이전 페이지 nextCursor, ID 내림차순 |
+| size | 기본 20, 1..100. DB 스캔 크기이며 광고 노출 수 정책이 아님 |
+
+GPS·사용자 찜 목록·광고 개인화·선택 지역·게시 활성화 파라미터는 없다. 존재하지 않는 단지 404 `APARTMENT_NOT_FOUND`, 서울 자치구 코드가 없거나 서울 외 단지/잘못된 조건은 400. 권한 없음은 기존 401/403 계약을 따른다.
+
+### 앱 응답
+
+```json
+{
+  "success": true,
+  "code": "PARTNER_FEED_SUCCESS",
+  "message": "제휴 조회 상태를 확인했습니다.",
+  "data": {
+    "mode": "DISABLED",
+    "displayEnabled": false,
+    "asOf": "2026-10-26T03:00:00Z",
+    "apartmentId": 7,
+    "districtCode": "11680",
+    "items": [],
+    "nextCursor": null,
+    "hasMore": false,
+    "policy": { "maxCount": null, "minRepeatMs": null }
+  }
+}
+```
+
+앱 응답은 현재 항상 이 비활성 형태다. 활성화 플래그/우회 파라미터는 없고 관리자 미리보기·활성/비어 있지 않은 응답은 앱 어댑터에서 거부한다. 광고 실패는 일반 단지 조회·실거래/탐색 상태를 바꾸지 않는다.
+
+### 관리자 미리보기
+
+`mode=ADMIN_PREVIEW`, `displayEnabled=false`. 현재 승인 상태, 삭제/사업자 버전·업종·상태, 계약 시작 포함/종료 제외, 소재 필수 근거와 서울 전체/해당 구 취급 조건을 조회 시 재검사한다. 중간 비적격 행은 items에서 제외하되 해당 스캔 페이지를 소모한다. 따라서 items가 비어도 hasMore=true이면 nextCursor로 계속 조회해야 한다.
+
+items의 명시적 허용 필드는 다음과 같다.
+
+- `partnerId`, `id="partner-{partnerId}"`, `category="SERVICE"`, `serviceType`, `advertiserName`, `title`, `description`, `actionLabel`.
+- `regionCodes`: 현재 선택 단지에 적용되는 유효 자치구 코드 한 개. 업체의 전체 계약 취급 지역 목록이라는 의미가 아님.
+- `startsAt`, `endsAt`: 후보의 유효 구간. 공개/게시 허가가 아님.
+- `priceGuidance`: `mode`, `minWon`, `maxWon`, `basis`, `asOf`만 제공. UNKNOWN이면 세부 값은 null. 확정 견적이 아님.
+- `reviewSummary`: 현재 `status=NONE`, `count=0`, `averageRating=null`. `quoteGuaranteed=false`, `inquiryEnabled=false`.
+
+연락처·계약/사용권 증빙·원본 소재/내부 URL·관리자/사업자 식별자·멱등성/감사 원문은 제외한다. 공개 소재 경로 검증 전 이미지 URL을 반환하지 않는다. 정책 값은 null이며 가격·노출 수·재노출·실적/이의제기 기간을 이 API에서 확정하지 않는다. UI의 예시 업체와 예시 노출 정책은 개발 전용 fixture에만 존재한다.
+
+---
+
 ## 폐기된 API
 
 ### `GET /api/v1/reports/public/{publicId}`
