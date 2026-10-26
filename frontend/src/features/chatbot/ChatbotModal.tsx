@@ -27,6 +27,12 @@ import Svg, { Path } from 'react-native-svg';
 
 import { GlassSurface } from '@/components/GlassSurface';
 import { DARK_GREEN_COLOR } from '@/constants/colors';
+import {
+  AI_CONTENT_REPORT_ENABLED,
+  isReportableChatbotAnswer,
+  type AiContentReportTarget,
+} from '@/features/aiContentReport/aiContentReport';
+import { AiContentReportSheet } from '@/features/aiContentReport/AiContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
 import { isCoreTrack } from '@/lib/releaseTrack';
 
@@ -75,6 +81,10 @@ export function ChatbotModal({
   const chatLocation = useChatbotLocation();
   const isLocating = chatLocation.status === 'locating';
   const hasCurrentLocation = chatLocation.location !== null;
+  // 답변 신고(FE-014). BE-019 신고 API 연결 전까지 AI_CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
+  const [reportTarget, setReportTarget] = useState<AiContentReportTarget | null>(null);
+  const [reportedMessageIds, setReportedMessageIds] = useState<ReadonlySet<number>>(new Set());
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
 
   const [input, setInput] = useState('');
   const [rendered, setRendered] = useState(open);
@@ -253,6 +263,19 @@ export function ChatbotModal({
                 key={message.messageId}
                 locationBasis={locationBasisByMessageId[message.messageId]}
                 message={message}
+                onReport={
+                  AI_CONTENT_REPORT_ENABLED && isReportableChatbotAnswer(message)
+                    ? () => {
+                        setReportNotice(null);
+                        setReportTarget({
+                          targetType: 'CHATBOT_MESSAGE',
+                          targetId: String(message.messageId),
+                          targetPart: null,
+                        });
+                      }
+                    : undefined
+                }
+                reported={reportedMessageIds.has(message.messageId)}
               />
             ))}
           </ScrollView>
@@ -260,6 +283,16 @@ export function ChatbotModal({
           {error !== null && (
             <Pressable onPress={dismissError} style={styles.errorBanner}>
               <Text style={styles.errorText}>{error}</Text>
+            </Pressable>
+          )}
+
+          {reportNotice !== null && (
+            <Pressable
+              accessibilityLiveRegion="polite"
+              onPress={() => setReportNotice(null)}
+              style={styles.noticeBanner}
+            >
+              <Text style={styles.noticeText}>{reportNotice}</Text>
             </Pressable>
           )}
 
@@ -363,6 +396,18 @@ export function ChatbotModal({
           </View>
         </Animated.View>
       </Animated.View>
+
+      {AI_CONTENT_REPORT_ENABLED && (
+        <AiContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(target) => {
+            setReportTarget(null);
+            setReportedMessageIds((previous) => new Set(previous).add(Number(target.targetId)));
+            setReportNotice('신고를 보냈어요. 운영자가 확인할게요.');
+          }}
+          target={reportTarget}
+        />
+      )}
     </Animated.View>
   );
 }
@@ -463,9 +508,14 @@ function LocationNotice({
 function MessageBubble({
   message,
   locationBasis,
+  onReport,
+  reported = false,
 }: {
   message: ChatbotMessage;
   locationBasis?: 'apartment' | 'current';
+  /** 신고할 수 있는 답변일 때만 넘긴다(FE-014). */
+  onReport?: () => void;
+  reported?: boolean;
 }) {
   const isUser = message.role === 'USER';
   const isPending =
@@ -503,6 +553,22 @@ function MessageBubble({
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
               </View>
+            )}
+            {reported ? (
+              <Text style={styles.reportDoneText}>신고했어요</Text>
+            ) : (
+              onReport && (
+                <Pressable
+                  accessibilityLabel="이 답변 신고하기"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={onReport}
+                  style={({ pressed }) => [styles.reportButton, pressed && styles.pressed]}
+                >
+                  <Feather color={MUTED} name="flag" size={11} />
+                  <Text style={styles.reportButtonText}>신고</Text>
+                </Pressable>
+              )
             )}
           </>
         )}
@@ -659,6 +725,39 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: '#C4342B',
+    fontSize: 12.5,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
+  // 답변 신고(FE-014). 근거 배지 아래 작은 회색 글자로 두어 답변 읽기를 방해하지 않는다.
+  reportButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-end',
+    gap: 3,
+    marginTop: 8,
+  },
+  reportButtonText: {
+    color: MUTED,
+    fontSize: 11,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  reportDoneText: {
+    alignSelf: 'flex-end',
+    marginTop: 8,
+    color: MUTED,
+    fontSize: 11,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  noticeBanner: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: BADGE_BG,
+  },
+  noticeText: {
+    color: DARK_GREEN_COLOR,
     fontSize: 12.5,
     fontFamily: 'IBMPlexSansKR_400Regular',
   },
