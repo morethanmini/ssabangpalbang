@@ -9,35 +9,39 @@ import {
   isReportableChatbotAnswer,
 } from './aiContentReport.ts';
 
-const chatbotTarget = { targetType: 'CHATBOT_MESSAGE', targetId: '42', targetPart: null };
+const chatbotTarget = { targetType: 'CHATBOT_ANSWER', targetId: 42, targetPart: null };
 
-test('서버(BE-019)가 붙기 전에는 신고 버튼이 꺼져 있다', () => {
+test('신고 API가 운영에 배포되기 전에는 신고 버튼이 꺼져 있다', () => {
   assert.equal(AI_CONTENT_REPORT_ENABLED, false);
 });
 
-test('사유는 BE-019 사유 중 AI 내용용 5개이고 값이 겹치지 않는다', () => {
+test('사유는 서버 신고 사유 중 AI 내용용 5개이고 값이 겹치지 않는다', () => {
   const values = AI_CONTENT_REPORT_REASONS.map((reason) => reason.value);
-  assert.deepEqual(values, ['FALSE_INFO', 'ILLEGAL_OR_HARMFUL', 'HARASSMENT', 'PRIVACY', 'OTHER']);
+  assert.deepEqual(values, ['MISINFORMATION', 'SEXUAL_ILLEGAL', 'ABUSE', 'PRIVACY', 'OTHER']);
   assert.equal(new Set(values).size, values.length);
 });
 
-test('설명은 앞뒤 공백을 지우고, 비면 null 이다', () => {
-  assert.deepEqual(buildAiContentReportRequest(chatbotTarget, 'FALSE_INFO', '  출처가 달라요 '), {
-    ...chatbotTarget,
-    reason: 'FALSE_INFO',
-    detail: '출처가 달라요',
-  });
-  assert.equal(buildAiContentReportRequest(chatbotTarget, 'OTHER', '   ').detail, null);
+test('챗봇 답변 신고는 문구 위치 없이 숫자 id 와 description 으로 보낸다', () => {
+  assert.deepEqual(
+    buildAiContentReportRequest(chatbotTarget, 'MISINFORMATION', '  출처가 달라요 '),
+    {
+      targetType: 'CHATBOT_ANSWER',
+      targetId: 42,
+      reason: 'MISINFORMATION',
+      description: '출처가 달라요',
+    },
+  );
+  assert.equal(buildAiContentReportRequest(chatbotTarget, 'OTHER', '   ').description, null);
 });
 
 test('설명은 최대 길이를 넘으면 자른다', () => {
   const long = '가'.repeat(AI_CONTENT_REPORT_DETAIL_MAX_LENGTH + 20);
   const request = buildAiContentReportRequest(chatbotTarget, 'OTHER', long);
-  assert.equal(request.detail.length, AI_CONTENT_REPORT_DETAIL_MAX_LENGTH);
+  assert.equal(request.description.length, AI_CONTENT_REPORT_DETAIL_MAX_LENGTH);
 });
 
 test('리포트 문구 신고는 문구 위치를 그대로 보낸다', () => {
-  const target = { targetType: 'AI_REPORT_CONTENT', targetId: '7', targetPart: 'SUMMARY' };
+  const target = { targetType: 'AI_REPORT', targetId: 7, targetPart: 'SUMMARY' };
   assert.equal(buildAiContentReportRequest(target, 'PRIVACY', '').targetPart, 'SUMMARY');
 });
 

@@ -35,7 +35,7 @@ import {
   type AiContentReportReason,
   type AiContentReportTarget,
 } from './aiContentReport';
-import { createAiContentReport } from './api/createAiContentReport';
+import { createAiContentReport, type AiContentReportResult } from './api/createAiContentReport';
 
 const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';
 
@@ -43,8 +43,8 @@ interface AiContentReportSheetProps {
   /** null 이면 닫혀 있다. */
   target: AiContentReportTarget | null;
   onClose: () => void;
-  /** 서버가 신고를 접수했을 때만 불린다. */
-  onReported: (target: AiContentReportTarget) => void;
+  /** 서버가 신고를 접수했을 때만 불린다. 같은 대상을 다시 신고했으면 result.duplicate 가 true 다. */
+  onReported: (target: AiContentReportTarget, result: AiContentReportResult) => void;
 }
 
 /**
@@ -71,10 +71,12 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
     setPending(true);
     setError(null);
     try {
-      await createAiContentReport(buildAiContentReportRequest(target, reason, detail));
+      const result = await createAiContentReport(
+        buildAiContentReportRequest(target, reason, detail),
+      );
       setReason(null);
       setDetail('');
-      onReported(target);
+      onReported(target, result);
     } catch {
       // 서버 오류 문구(예: "요청한 리소스를 찾을 수 없습니다.")를 그대로 보여 주지 않고 앱 문구로 통일한다.
       setError(REPORT_FAILED_MESSAGE);
