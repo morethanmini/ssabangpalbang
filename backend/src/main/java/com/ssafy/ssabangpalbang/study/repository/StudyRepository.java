@@ -118,7 +118,7 @@ public interface StudyRepository extends JpaRepository<Study, Long> {
               )
             ORDER BY s.id ASC
             """)
-    List<Long> findBlockingLeaderStudyIds(
+    List<Long> findActiveLeaderStudyIds(
             @Param("memberId") Long memberId
     );
 

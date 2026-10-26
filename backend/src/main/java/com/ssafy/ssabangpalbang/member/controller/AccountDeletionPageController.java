@@ -179,8 +179,6 @@ public class AccountDeletionPageController {
                             + "아래 간편 로그인으로 확인해 주세요.";
             case MEMBER_WITHDRAWAL_FIELD_SESSION_IN_PROGRESS ->
                     "진행 중인 임장이 있어요. 임장을 마친 뒤 다시 요청해 주세요.";
-            case MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER ->
-                    "운영 중인 스터디의 스터디장이에요. 스터디를 정리한 뒤 다시 요청해 주세요.";
             case MEMBER_ALREADY_WITHDRAWN ->
                     "이미 탈퇴를 요청했거나 처리가 끝난 계정이에요.";
             default -> exception.getErrorCode().getMessage();
@@ -198,9 +196,12 @@ public class AccountDeletionPageController {
                 <ul>
                   <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
                   <li>14일이 지나면 이메일·닉네임·비밀번호, 소셜 로그인 연결, 관심 단지·리포트 찜,
-                      팔로우, 알림 기록을 지우고 계정 정보를 익명 처리해요.</li>
+                      팔로우·차단 목록, 알림 기록을 지우고 계정 정보를 익명 처리해요.</li>
                   <li>작성한 게시글·댓글은 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.
                       함께 지우려면 아래에서 선택해 주세요.</li>
+                  <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
+                  <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
+                      스터디원에게 알림이 가요.</li>
                 </ul>
                 %s
                 <form method="post" action="%s">
@@ -227,6 +228,9 @@ public class AccountDeletionPageController {
                 <ul>
                   <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
                   <li>작성한 게시글·댓글은 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.</li>
+                  <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
+                  <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
+                      스터디원에게 알림이 가요.</li>
                 </ul>
                 <form method="post" action="%s/social">
                   <input type="hidden" name="token" value="%s">

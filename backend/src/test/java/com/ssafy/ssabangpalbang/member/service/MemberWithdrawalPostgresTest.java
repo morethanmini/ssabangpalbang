@@ -88,6 +88,8 @@ class MemberWithdrawalPostgresTest {
     @BeforeEach
     void setUp() {
         jdbcTemplate.update("DELETE FROM member_withdrawal");
+        jdbcTemplate.update("DELETE FROM study_member");
+        jdbcTemplate.update("DELETE FROM study");
         jdbcTemplate.update("DELETE FROM post_comment");
         jdbcTemplate.update("DELETE FROM post");
         jdbcTemplate.update("DELETE FROM notification");
@@ -223,6 +225,35 @@ class MemberWithdrawalPostgresTest {
     }
 
     @Test
+    void 스터디장이_파기되면_운영_중_스터디를_취소하고_스터디원에게_알린다() {
+        Long leaderId = insertWithdrawnMember("leader@example.com", "떠나는스터디장");
+        Long memberId = insertMember("crew@example.com", "스터디원", "ACTIVE");
+        Long apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES ('BE037', '테스트 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class);
+        Long inProgressId = insertStudy(apartmentId, leaderId, "IN_PROGRESS");
+        Long recruitingId = insertStudy(apartmentId, leaderId, "RECRUITING");
+        Long completedId = insertStudy(apartmentId, leaderId, "COMPLETED");
+        jdbcTemplate.update("""
+                INSERT INTO study_member (study_id, member_id, role)
+                VALUES (?, ?, 'LEADER'), (?, ?, 'MEMBER')
+                """, inProgressId, leaderId, inProgressId, memberId);
+        Long withdrawalId = insertWithdrawal(leaderId, false, Duration.ofDays(15));
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isTrue();
+
+        assertThat(studyStatus(inProgressId)).isEqualTo("CANCELED");
+        assertThat(studyStatus(recruitingId)).isEqualTo("CANCELED");
+        assertThat(studyStatus(completedId)).isEqualTo("COMPLETED");
+        assertThat(count(
+                "notification WHERE recipient_id = ? AND type = 'STUDY_CANCELED'",
+                memberId
+        )).isOne();
+    }
+
+    @Test
     void 유예_중이면_복구되고_파기_대상에서_빠진다() {
         Long memberId = insertWithdrawnMember("back@example.com", "돌아온회원");
         Long withdrawalId = insertWithdrawal(
@@ -286,6 +317,22 @@ class MemberWithdrawalPostgresTest {
                 deleteContents,
                 Timestamp.from(requestedAt),
                 Timestamp.from(requestedAt.plus(Duration.ofDays(14)))
+        );
+    }
+
+    private Long insertStudy(Long apartmentId, Long leaderId, String status) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, title, goal, capacity, status)
+                VALUES (?, ?, '스터디', '목표', 4, ?)
+                RETURNING id
+                """, Long.class, apartmentId, leaderId, status);
+    }
+
+    private String studyStatus(Long studyId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT status FROM study WHERE id = ?",
+                String.class,
+                studyId
         );
     }
 
