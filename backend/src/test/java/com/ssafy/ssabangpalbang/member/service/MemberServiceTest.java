@@ -17,6 +17,7 @@ import com.ssafy.ssabangpalbang.member.dto.response.OnboardingResponse;
 import com.ssafy.ssabangpalbang.member.repository.MemberPreferenceRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.repository.PublicProfileFollowingRow;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldParticipantRepository;
 import com.ssafy.ssabangpalbang.report.repository.PublicProfileReportRow;
@@ -82,6 +83,9 @@ class MemberServiceTest {
     @Mock
     private FieldParticipantRepository fieldParticipantRepository;
 
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
+
     private MemberService memberService;
 
     @BeforeEach
@@ -93,6 +97,7 @@ class MemberServiceTest {
                 reportRepository,
                 memberReviewSummaryReader,
                 fieldParticipantRepository,
+                memberBlockRepository,
                 new ObjectMapper(),
                 CLOCK
         );
@@ -286,6 +291,7 @@ class MemberServiceTest {
         when(memberRepository.countPublicProfileFollowings(2L))
                 .thenReturn(5L);
         when(memberRepository.existsFollow(1L, 2L)).thenReturn(true);
+        when(memberBlockRepository.exists(1L, 2L)).thenReturn(true);
         when(fieldParticipantRepository.countByMemberIdAndStatus(
                 2L,
                 FieldParticipantStatus.ENDED
@@ -349,6 +355,7 @@ class MemberServiceTest {
         assertThat(response.reviewSummary().reviewCount()).isEqualTo(4L);
         assertThat(response.isMe()).isFalse();
         assertThat(response.isFollowing()).isTrue();
+        assertThat(response.isBlocked()).isTrue();
         assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isTrue();
         assertThat(response.section())
@@ -551,6 +558,7 @@ class MemberServiceTest {
         assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isFalse();
         verify(memberRepository, never()).existsFollow(any(), any());
+        verify(memberBlockRepository, never()).exists(any(), any());
     }
 
     @Test

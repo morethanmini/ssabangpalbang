@@ -948,6 +948,11 @@ public enum ErrorCode implements ResponseCode {
             "CONTENT_REPORT_NOT_FOUND",
             "신고를 찾을 수 없습니다."
     ),
+    MEMBER_SELF_BLOCK_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "MEMBER_SELF_BLOCK_NOT_ALLOWED",
+            "본인은 차단할 수 없습니다."
+    ),
     STUDY_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "STUDY_SCHEDULE_NOT_FOUND", "등록된 임장 일정을 찾을 수 없습니다."),
     STUDY_SCHEDULE_ALREADY_EXISTS(HttpStatus.CONFLICT, "STUDY_SCHEDULE_ALREADY_EXISTS", "이미 등록된 임장 일정이 있습니다."),
     STUDY_SCHEDULE_TIME_INVALID(HttpStatus.BAD_REQUEST, "STUDY_SCHEDULE_TIME_INVALID", "종료 시각은 시작 시각보다 늦어야 합니다."),

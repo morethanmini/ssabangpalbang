@@ -21,9 +21,9 @@ Current candidate evaluation uses scalar DB values (including business, office v
 
 ## Data/migration safety
 
-Only new `V59__add_property_listing.sql`. Existing51/52/57/58 SQL unchanged, with51 checksum415702483 and52 checksum1869457710 asserted by the new real PostgreSQL test. No productionDB/SSH/Jenkins/deployment/repair/history updates.
+Final migration is only new `V60__add_property_listing.sql`. Initial local V59 was never pushed/deployed and was moved after teammate MR53 merged member_block V59. Existing51/52/57/58 and teammate59 SQL remain unchanged, with51 checksum415702483 and52 checksum1869457710 asserted by the new real PostgreSQL test. The coexistence test now asserts59=member_block and60=property_listing. No productionDB/SSH/Jenkins/deployment/repair/history updates.
 Before publication/deployment recheck current develop and pending MR migration reservations. New unpublished SQL can move if necessary; applied migrations must never be renumbered.
-Remote develop and all currently advertised F104 MR heads were re-fetched during regression; develop remained7d4ae41 and no other V59/V60 was present (only this branch's new V59).
+Earlier re-fetches during regression showed develop7d4ae41 and no other59/60. The final re-fetch found new develop3b5f3a670096bdd4c67af133199a620905bdb95f / MR53 with member_block59. Remote BE050 branch still pointed at kickofffed57b3, proving this task's listing SQL was unpublished. Integration preserves teammate block code and both API document sections; it never renumbers teammate59.
 
 ## Implementation rulings
 
@@ -43,6 +43,8 @@ Remote develop and all currently advertised F104 MR heads were re-fetched during
 11. Different offset-page requests are not a frozen list/session. Cost if wrong: concurrent edits may cause cross-page skips/duplicates and require a future cursor contract.
 12. Privileged direct SQL tamper resistance is not claimed; immutability is application/transaction level. Cost if wrong: separate DB privilege and tamper-evident audit hardening is needed.
 13. Narrow REPEATABLE_READ for list, with a guard rejecting joined lower-isolation callers, preserves ID/count/scalar detail consistency and existing BM grant locks without a second connection. Cost if wrong: concurrent account changes may require retry and internal callers must maintain sufficient isolation.
+14. Integrate new develop3b5f3a6/MR53 and move only the unpublished listing59 to60. Cost if wrong: integrated compatibility must be reverified; all existing/applied SQL including teammate59 must remain byte-identical. This is a mechanical unpublished migration reservation change, not a production history edit.
+15. Refresh the explicit global FK/UNIQUE/CHECK manifest for SQL V49-60 rather than exclude the stale test or weaken exact comparisons. Cost if wrong: bad expectations could hide a schema regression; definitions were cross-checked against source SQL and actual PostgreSQL checks rerun.
 
 ### Important finding, single fix pass
 
@@ -52,6 +54,10 @@ Remote develop and all currently advertised F104 MR heads were re-fetched during
 - Final GREEN: `postgresTest --tests '*PropertyListingPostgresTest' --tests '*ListingAdminHttpPostgresTest'`: **2suites/26tests, 0 failures/errors/skips**, including all4 new snapshot tests and real grant lock/revocation assertions (1m51s).
 - Post-fix expanded PostgreSQL (same13 class patterns as above, temporary2GB init for class progress): **13suites/124tests, 0 failures/errors/skips**, 3m42s. Previous120 count is the pre-fix baseline, not the final count.
 - Post-fix full regression: **416suites/3,019tests:2,982 passed/37conditional skips/0failures/errors**, 8m5s. The important finding is fixed by4 observed RED→GREEN cases and a green suite; no re-review.
+- First integrated develop3b5f3a6/V60 run:132tests/131passed/1failure. The sole failure was the newly included Be033 global schema manifest, missing pre-existing BM49-58/STT52 plus new60 metadata. New listing and teammate member-block runtime tests passed. The manifest kept exact set comparisons, grouped softly for complete diagnostics, then was extended with explicit reviewed FK/UNIQUE/CHECK expectations. Source migrations were not altered.
+- Strict manifest RED→GREEN: `postgresTest --tests '*Be033ErdV7ConstraintPostgresTest'`: **3tests/0failures/errors/skips** after updating the manifest.
+- Fresh final integrated PostgreSQL run: previous13 patterns plus `*MemberBlockPostgresTest` and `*Be033ErdV7ConstraintPostgresTest`: **15suites/132tests, 0failures/errors/skips**,5m7s. V59/V60 coexist, exact global schema metadata matches source and listing/auth guards remain green.
+- Fresh final integrated full run: **418suites/3,027tests:2,990passed/37conditional skips/0failures/errors**,13m29s, temporary2GB/one worker. This is the final integrated count; earlier counts are historical snapshots. `git diff --check` and staged equivalent passed. No production deployment is claimed.
 
 ### Deferred minors
 

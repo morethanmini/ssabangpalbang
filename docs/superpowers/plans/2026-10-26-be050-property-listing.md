@@ -11,7 +11,7 @@
 
 - 실제 BE-071 BM 세션/현재 권한/CSRF 유지. 앱 토큰 우회·새 계정/역할 없음.
 - 서울 단지 기존 ID만 연결. 호가는 ASKING, 공개/문의 false. 미정 상업·만료·법정 검수 정책 확정 금지.
-- 신규 V59만 추가(다른 MR 예약 재확인), 기존51/52/57/58 SQL/이력 변경·repair·배포 금지.
+- 신규 V60만 추가(최초 미공개 V59는 develop MR53의59 충돌 확인 후 이동), 기존51/52/57/58/59 SQL/이력 변경·repair·배포 금지.
 - 직접 구현 + 마지막 독립 리뷰. 최종 코드 푸시/MR/병합은 별도 요청 범위, 착수 푸시만 기존 지침대로 수행.
 
 ## Review Focus
@@ -24,12 +24,12 @@
 
 ### Task 1: 매물 모델·검수·현재 상태 가드
 
-**Files:** Create `backend/src/main/java/com/ssafy/ssabangpalbang/listing/{domain,dto,repository,service}/*.java`; migration `V59__add_property_listing.sql`; modify `global/error/ErrorCode.java`. Tests `listing/ListingTestSupport.java`, `listing/PropertyListingPostgresTest.java`.
+**Files:** Create `backend/src/main/java/com/ssafy/ssabangpalbang/listing/{domain,dto,repository,service}/*.java`; migration `V60__add_property_listing.sql` (initial unpublished59 moved at final develop integration); modify `global/error/ErrorCode.java`. Tests `listing/ListingTestSupport.java`, `listing/PropertyListingPostgresTest.java`.
 **Interfaces:** consumes AdminBmAccessService/BusinessPartnerRepository/BrokerOfficeRepository; produces PropertyListingService.create/get/list/update/changeStatus/review/delete/audits/revision, ListingReadinessService.assess(Long), ListingDetails/ListingContent/ListingRequests/ListingResponse/ApartmentIdentity.
 
 - [x] Write real PG failing tests for spec/Review Focus: replay/changed UUID/deleted retry, source duplicate/parallel actors, invalid/incomplete data, versions/approval edit/suspend, historical revision, current DB business/office/apartment changes, audit rollback, filters and Flyway coexistence.
 - [x] Run `gradlew.bat postgresTest --tests '*PropertyListingPostgresTest' --console=plain`; Expected: missing feature failure.
-- [x] Implement declared interfaces/entities/audit/scalar row queries, V59 FKs/unique/index/checks. Candidate must include current broker readiness and matching region; no publication.
+- [x] Implement declared interfaces/entities/audit/scalar row queries, V60(initial59) FKs/unique/index/checks. Candidate must include current broker readiness and matching region; no publication.
 - [x] Same PG command; Expected: 0failure/0error/0skip, actual Flyway + Hibernate validate. Actual: 14/14 pass after fixing the test-only FcmToken entity scan.
 - [x] Commit `feat(S15P31F104-187): implement private property listing management`.
 
@@ -45,3 +45,5 @@
 - [x] Commit `feat(S15P31F104-187): expose admin listing API and contracts`.
 
 Final: fresh whole-branch read-only review, one TDD fix pass for significant findings, complete verification record. Preserve branch/worktree and do not deploy or infer unresolved policies.
+
+Final result: fresh independent review Critical0/Important1/Minor1. List snapshot Important fixed with4 actual PostgreSQL RED→GREEN cases; minor invalid JEONSE/monthly price test expansion deferred. New develop3b5f3a6/MR53 integrated, only unpublished listing59 moved to60, API conflict preserved both sections, strict schema manifest refreshed without weakening comparisons. Final integrated PostgreSQL15suites132/132/no skips and full418suites2990passed/37conditional skips/0failure/error. No final code push/MR/production change; worktree retained.

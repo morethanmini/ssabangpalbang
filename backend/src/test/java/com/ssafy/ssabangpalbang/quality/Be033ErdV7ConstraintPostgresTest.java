@@ -141,7 +141,58 @@ class Be033ErdV7ConstraintPostgresTest {
             "admin_audit_log(admin_account_id)->admin_account(id)",
             // V57 content_report(102)
             "content_report(reporter_id)->member(id)",
-            "content_report(target_owner_id)->member(id)"
+            "content_report(target_owner_id)->member(id)",
+            // V59 member_block(106)
+            "member_block(blocker_id)->member(id)",
+            "member_block(blocked_id)->member(id)",
+            // Existing BM/STT additions V49-58 and BE-050 V60. Keep this global manifest exact.
+            "admin_member(member_id)->member(id)",
+            "business_account(created_by_member_id)->member(id)",
+            "business_account(updated_by_member_id)->member(id)",
+            "business_account(deleted_by_member_id)->member(id)",
+            "business_account(created_by_admin_id)->admin_account(id)",
+            "business_account(updated_by_admin_id)->admin_account(id)",
+            "business_account(deleted_by_admin_id)->admin_account(id)",
+            "business_application(business_id)->business_account(id)",
+            "business_audit_log(business_id)->business_account(id)",
+            "business_audit_log(application_id)->business_application(id)",
+            "business_audit_log(actor_member_id)->member(id)",
+            "business_audit_log(actor_admin_id)->admin_account(id)",
+            "field_record_transcript_segment(field_record_id)->field_record(id)",
+            "presale_campaign(business_id)->business_account(id)",
+            "presale_campaign(created_by_member_id)->member(id)",
+            "presale_campaign(updated_by_member_id)->member(id)",
+            "presale_campaign(deleted_by_member_id)->member(id)",
+            "presale_campaign(created_by_admin_id)->admin_account(id)",
+            "presale_campaign(updated_by_admin_id)->admin_account(id)",
+            "presale_campaign(deleted_by_admin_id)->admin_account(id)",
+            "presale_campaign_revision(campaign_id)->presale_campaign(id)",
+            "presale_campaign_revision(created_by_member_id)->member(id)",
+            "presale_campaign_revision(created_by_admin_id)->admin_account(id)",
+            "presale_campaign_audit(campaign_id)->presale_campaign(id)",
+            "presale_campaign_audit(campaign_id,revision)->presale_campaign_revision(campaign_id,revision)",
+            "presale_campaign_audit(actor_member_id)->member(id)",
+            "presale_campaign_audit(actor_admin_id)->admin_account(id)",
+            "broker_office(business_id)->business_account(id)",
+            "broker_office(created_by_admin_id)->admin_account(id)",
+            "broker_office(updated_by_admin_id)->admin_account(id)",
+            "broker_office(deleted_by_admin_id)->admin_account(id)",
+            "broker_office_audit(office_id)->broker_office(id)",
+            "broker_office_audit(actor_admin_id)->admin_account(id)",
+            "partner_profile(business_id)->business_account(id)",
+            "partner_profile(created_by_admin_id)->admin_account(id)",
+            "partner_profile(updated_by_admin_id)->admin_account(id)",
+            "partner_profile(deleted_by_admin_id)->admin_account(id)",
+            "partner_profile_region(partner_id)->partner_profile(id)",
+            "partner_profile_audit(partner_id)->partner_profile(id)",
+            "partner_profile_audit(actor_admin_id)->admin_account(id)",
+            "property_listing(office_id)->broker_office(id)",
+            "property_listing(apartment_id)->apartment(id)",
+            "property_listing(created_by_admin_id)->admin_account(id)",
+            "property_listing(updated_by_admin_id)->admin_account(id)",
+            "property_listing(deleted_by_admin_id)->admin_account(id)",
+            "property_listing_audit(listing_id)->property_listing(id)",
+            "property_listing_audit(actor_admin_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -149,7 +200,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_visit_route_waypoint_item(waypoint_id)->field_visit_route_waypoint(id)",
             "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
             "member_review_tag(review_id)->member_review(id)",
-            "admin_account_permission(admin_account_id)->admin_account(id)"
+            "admin_account_permission(admin_account_id)->admin_account(id)",
+            "field_record_transcript_segment(field_record_id)->field_record(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -213,7 +265,25 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             "admin_account(login_id)",
             // V57 content_report(102·103)
-            "content_report(reporter_id,target_type,target_id,target_part)"
+            "content_report(reporter_id,target_type,target_id,target_part)",
+            // V59 member_block(106)
+            "member_block(blocker_id,blocked_id)",
+            "business_account(created_by_member_id,client_request_id)",
+            "business_account(created_by_admin_id,client_request_id)",
+            "business_application(business_id,version)",
+            "field_record_transcript_segment(field_record_id,seq)",
+            "presale_campaign(created_by_member_id,client_request_id)",
+            "presale_campaign(created_by_admin_id,client_request_id)",
+            "presale_campaign_revision(campaign_id,revision)",
+            "broker_office(business_id)",
+            "broker_office(created_by_admin_id,client_request_id)",
+            "broker_office_audit(office_id,office_version)",
+            "partner_profile(business_id)",
+            "partner_profile(created_by_admin_id,client_request_id)",
+            "partner_profile_audit(partner_id,partner_version)",
+            "property_listing(office_id,source_reference)",
+            "property_listing(created_by_admin_id,client_request_id)",
+            "property_listing_audit(listing_id,listing_version)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -318,7 +388,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // V57 content_report(102)
             "content_report.ck_content_report_target_type",
             "content_report.ck_content_report_reason",
-            "content_report.ck_content_report_status"
+            "content_report.ck_content_report_status",
+            // V59 member_block(106)
+            "member_block.ck_member_block_not_self"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -470,8 +542,93 @@ class Be033ErdV7ConstraintPostgresTest {
             // V57 content_report(102)
             Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
-            Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed"))
+            Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
+            // V59 member_block(106)
+            Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
     );
+
+    /** Static expectations from V49-60 SQL; never derive expected values from the database under test. */
+    private static Map<String,List<String>> laterCheckFragments() {
+        var m=new LinkedHashMap<String,List<String>>();
+        m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
+        m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
+        m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
+        m.put("business_account.ck_business_managed_profile",List.of("business_name","request_fingerprint","contact_name","contact_phone","updated_by_admin_id","updated_by_member_id"));
+        m.put("business_account.ck_business_deleted_actor",List.of("deleted_at","deleted_by_admin_id","deleted_by_member_id","<>"));
+        m.put("business_application.ck_business_application_version",List.of("version","> 0"));
+        m.put("business_application.ck_business_application_status",List.of("status","draft"));
+        m.put("business_audit_log.ck_business_audit_action",List.of("action","create_draft","create_business","update_business","change_business_status","delete_business"));
+        m.put("business_audit_log.ck_business_audit_statuses",List.of("from_status","to_status","draft","pending_review","active","suspended","expired"));
+        m.put("business_audit_log.ck_business_audit_lifecycle",List.of("action","business_version","from_status","to_status","reason","btrim","500"));
+        m.put("business_audit_log.ck_business_audit_identity",List.of("actor_admin_id","actor_member_id","<>"));
+        m.put("field_record_transcript_segment.ck_field_record_transcript_segment_range",List.of("seq >= 0","start_ms >= 0","end_ms >= start_ms"));
+        var campaignStates=List.of("draft","pending_review","approved","suspended","expired");
+        m.put("presale_campaign.ck_campaign_version",List.of("row_version >= 0","current_revision > 0"));
+        m.put("presale_campaign.ck_campaign_approval",List.of("approved_revision","current_revision",">= 1","<="));
+        m.put("presale_campaign.ck_campaign_approved_current",List.of("status","approved","approved_revision = current_revision","is not null"));
+        m.put("presale_campaign.ck_campaign_status",withColumn("status",campaignStates));
+        m.put("presale_campaign.ck_campaign_delete_actor",List.of("deleted_at","deleted_by_admin_id","deleted_by_member_id","<>"));
+        m.put("presale_campaign.ck_campaign_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
+        m.put("presale_campaign.ck_campaign_updater_identity",List.of("updated_by_admin_id","updated_by_member_id","is not null"));
+        m.put("presale_campaign_revision.presale_campaign_revision_revision_check",List.of("revision > 0"));
+        m.put("presale_campaign_revision.presale_campaign_revision_details_check",List.of("jsonb_typeof","details","object"));
+        m.put("presale_campaign_revision.ck_campaign_revision_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
+        m.put("presale_campaign_audit.presale_campaign_audit_revision_check",List.of("revision > 0"));
+        m.put("presale_campaign_audit.presale_campaign_audit_campaign_version_check",List.of("campaign_version >= 0"));
+        m.put("presale_campaign_audit.presale_campaign_audit_action_check",List.of("action","create_campaign","update_campaign","change_status","review_campaign","delete_campaign"));
+        m.put("presale_campaign_audit.presale_campaign_audit_from_status_check",withColumn("from_status",campaignStates));
+        m.put("presale_campaign_audit.presale_campaign_audit_to_status_check",withColumn("to_status",campaignStates));
+        m.put("presale_campaign_audit.presale_campaign_audit_reason_check",List.of("length","btrim","reason","> 0"));
+        m.put("presale_campaign_audit.ck_campaign_review_evidence",List.of("action","review_campaign","review_details is not null"));
+        m.put("presale_campaign_audit.ck_campaign_audit_identity",List.of("actor_admin_id","actor_member_id","<>"));
+        var brokerStates=List.of("draft","pending_review","verified","needs_correction","rejected","suspended","expired");
+        var partnerStates=List.of("draft","pending_review","active","needs_correction","rejected","suspended","expired");
+        var listingStates=List.of("draft","pending_review","active","needs_correction","rejected","suspended");
+        dataChecks(m,"broker_office","details",brokerStates);
+        dataChecks(m,"partner_profile","content",partnerStates);
+        dataChecks(m,"property_listing","content",listingStates);
+        m.put("broker_office.broker_office_verification_check",List.of("verification is null","jsonb_typeof","object"));
+        m.put("broker_office.broker_office_confirmed_business_version_check",List.of("confirmed_business_version >= 0"));
+        m.put("broker_office.ck_broker_verification_pair",List.of("verification is null","confirmed_business_version is null","="));
+        m.put("broker_office.ck_broker_verified",List.of("status","verified","verification is not null","confirmed_business_version is not null"));
+        m.put("broker_office.ck_broker_deleted",List.of("deleted_at is null","deleted_by_admin_id is null","="));
+        auditChecks(m,"broker_office_audit","office_version","details",brokerStates,"ck_broker_audit_review");
+        m.put("partner_profile.partner_profile_service_type_check",List.of("service_type","moving_partner","interior_partner"));
+        m.put("partner_profile.partner_profile_approved_business_version_check",List.of("approved_business_version >= 0"));
+        m.put("partner_profile.ck_partner_approval_pair",List.of("approved_at is null","approved_business_version is null","="));
+        m.put("partner_profile.ck_partner_active",List.of("status","active","approved_at is not null","approved_business_version is not null"));
+        m.put("partner_profile.ck_partner_deleted",List.of("deleted_at is null","deleted_by_admin_id is null","="));
+        m.put("partner_profile_region.partner_profile_region_region_code_check",List.of("region_code","11","11110","11140","11170","11200","11215","11230","11260","11290","11305","11320","11350","11380","11410","11440","11470","11500","11530","11545","11560","11590","11620","11650","11680","11710","11740"));
+        auditChecks(m,"partner_profile_audit","partner_version","details",partnerStates,"ck_partner_audit_review");
+        m.put("property_listing.property_listing_source_reference_check",List.of("length","btrim","source_reference","> 0"));
+        m.put("property_listing.property_listing_trade_type_check",List.of("trade_type","sale","jeonse","monthly_rent"));
+        m.put("property_listing.property_listing_approval_check",List.of("approval is null","jsonb_typeof","object"));
+        m.put("property_listing.ck_listing_active",List.of("status","active","approval is not null"));
+        m.put("property_listing.ck_listing_deleted",List.of("deleted_at is null","deleted_by_admin_id is null","="));
+        auditChecks(m,"property_listing_audit","listing_version","snapshot",listingStates,"ck_listing_audit_review");
+        m.put("property_listing_audit.property_listing_audit_details_revision_check",List.of("details_revision > 0"));
+        return Map.copyOf(m);
+    }
+    private static List<String> withColumn(String column,List<String> values) {
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(column),values.stream()).toList();
+    }
+    private static void dataChecks(Map<String,List<String>> m,String table,String json,List<String> states) {
+        m.put(table+"."+table+"_"+json+"_check",List.of("jsonb_typeof",json,"object"));
+        m.put(table+"."+table+"_details_revision_check",List.of("details_revision > 0"));
+        m.put(table+"."+table+"_status_check",withColumn("status",states));
+        m.put(table+"."+table+"_row_version_check",List.of("row_version >= 0"));
+        m.put(table+"."+table+"_request_fingerprint_check",List.of("length","request_fingerprint","64"));
+    }
+    private static void auditChecks(Map<String,List<String>> m,String table,String version,String json,List<String> states,String reviewCheck) {
+        m.put(table+"."+table+"_"+version+"_check",List.of(version+" >= 0"));
+        m.put(table+"."+table+"_action_check",List.of("action","create","update","status","review","delete"));
+        m.put(table+"."+table+"_from_status_check",withColumn("from_status",states));
+        m.put(table+"."+table+"_to_status_check",withColumn("to_status",states));
+        m.put(table+"."+table+"_"+json+"_check",List.of("jsonb_typeof",json,"object"));
+        m.put(table+"."+table+"_review_check",List.of("review is null","jsonb_typeof","object"));
+        m.put(table+"."+table+"_reason_check",List.of("length","btrim","reason","> 0"));
+        m.put(table+"."+reviewCheck,List.of("action","review","review is not null","="));
+    }
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
             Map.entry("idx_apartment_district", index("apartment", false, "btree", List.of("district_code", "district_name"), List.of())),
@@ -597,20 +754,26 @@ class Be033ErdV7ConstraintPostgresTest {
 
     @Test
     void 현재_운영_스키마의_FK_UNIQUE_CHECK_정의가_확정_매니페스트와_일치한다() {
-        assertThat(loadForeignKeys())
-                .containsExactlyInAnyOrderElementsOf(EXPECTED_FOREIGN_KEYS);
-        assertThat(loadCascadeForeignKeys())
-                .containsExactlyInAnyOrderElementsOf(EXPECTED_CASCADE_FOREIGN_KEYS);
-        assertThat(loadUniqueConstraints())
-                .containsExactlyInAnyOrderElementsOf(EXPECTED_UNIQUES);
-        assertThat(loadCheckConstraints())
-                .containsExactlyInAnyOrderElementsOf(EXPECTED_CHECKS);
+        var expectedCheckFragments=new LinkedHashMap<>(EXPECTED_CHECK_FRAGMENTS);
+        expectedCheckFragments.putAll(laterCheckFragments());
+        var expectedChecks=new java.util.HashSet<>(EXPECTED_CHECKS);
+        expectedChecks.addAll(laterCheckFragments().keySet());
+        org.assertj.core.api.SoftAssertions.assertSoftly(soft -> {
+            soft.assertThat(loadForeignKeys()).as("foreign keys")
+                    .containsExactlyInAnyOrderElementsOf(EXPECTED_FOREIGN_KEYS);
+            soft.assertThat(loadCascadeForeignKeys()).as("cascade foreign keys")
+                    .containsExactlyInAnyOrderElementsOf(EXPECTED_CASCADE_FOREIGN_KEYS);
+            soft.assertThat(loadUniqueConstraints()).as("unique constraints")
+                    .containsExactlyInAnyOrderElementsOf(EXPECTED_UNIQUES);
+            soft.assertThat(loadCheckConstraints()).as("check constraints")
+                    .containsExactlyInAnyOrderElementsOf(expectedChecks);
+        });
         assertThat(loadDeferrableConstraintCount()).isZero();
 
         Map<String, String> checkDefinitions = loadCheckDefinitions();
-        assertThat(EXPECTED_CHECK_FRAGMENTS.keySet())
-                .containsExactlyInAnyOrderElementsOf(EXPECTED_CHECKS);
-        EXPECTED_CHECK_FRAGMENTS.forEach((constraint, fragments) -> {
+        assertThat(expectedCheckFragments.keySet())
+                .containsExactlyInAnyOrderElementsOf(expectedChecks);
+        expectedCheckFragments.forEach((constraint, fragments) -> {
             String actual = checkDefinitions.get(constraint);
             assertThat(actual)
                     .as("CHECK definition for %s", constraint)

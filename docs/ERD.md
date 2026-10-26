@@ -1,6 +1,6 @@
 # 데이터베이스 ERD
 
-## 관리자 아파트 매물 (BE-050, V59)
+## 관리자 아파트 매물 (BE-050, V60)
 
 `business_account 1 ─ 0..1 broker_office 1 ─ N property_listing N ─ 1 apartment`.
 `property_listing 1 ─ N property_listing_audit`. 실거래 테이블 `apartment_transaction`과 독립된 **호가** 자료다.
@@ -20,7 +20,7 @@ CREATE/UPDATE에 한정한 부분 UNIQUE(listing_id,details_revision)가 과거 
 잠금은 admin→BM grant→business→office→listing 순서. 후보 가드는 JPA 관리 엔티티 대신 현재 DB scalar projection을 사용한다. 사업자 비활성·사무소 확인 해제/기한·취급지역·승인 버전/단지 식별정보 변경을 재확인한다.
 매물 목록의 ID/count/scalar 상세는 하나의 REPEATABLE_READ 스냅샷으로 일치시킨다. 관리자/BM 권한 잠금을 유지하고, 낮은 격리수준의 기존 트랜잭션 합류는 거부한다. 별도 연결/중첩 트랜잭션이나 데이터 쓰기 잠금을 추가하지 않는다.
 모든 외부 노출/문의 플래그는 false. 가격은 ASKING이다. 파일 원본은 내려받지 않고 비공개 소재/권리 근거 참조만 저장한다.
-신규 V59만 추가하며 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
+신규 V60만 추가하며 다른 팀 MR53의 V59(member_block), 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
 
 ## 이사·인테리어 제휴 관리 (BE-046, V58)
 
@@ -655,3 +655,23 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
+
+## 사용자 차단 (BE-023)
+
+`V59__add_member_block.sql`(S15P31F104-106). 차단한 회원 기준의 개인 보호 설정이고 운영자 7일 제재와는 따로 둔다.
+
+- 같은 회원을 다시 차단하면 새 행을 만들지 않는다(`uk_member_block_blocker_blocked`, `INSERT … ON CONFLICT DO NOTHING`). 해제는 행 삭제다.
+- 탈퇴 파기 때 `blocker_id`·`blocked_id` 어느 쪽이든 그 회원인 행을 지운다(`MemberDataPurgeRepository`, `follow`와 같음).
+- "둘 중 한쪽이라도 차단했는지"는 유니크 인덱스로 두 방향을 각각 조회한다. 차단당한 쪽 기준 목록 조회가 필요해지면(BE-024) `blocked_id` 인덱스를 다음 버전에서 추가한다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `member_block` | `blocker_id`, `blocked_id`, `created_at` | 차단한 회원 → 차단당한 회원 |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `member_block` | FK | (자동 이름) | `blocker_id -> member.id`, `blocked_id -> member.id` |
+| `member_block` | UNIQUE | `uk_member_block_blocker_blocked` | `(blocker_id, blocked_id)` |
+| `member_block` | CHECK | `ck_member_block_not_self` | `blocker_id <> blocked_id` |

@@ -185,7 +185,8 @@ class PropertyListingPostgresTest extends ListingTestSupport {
     }
     @Test void revokedBmGrantAndExistingMigrationChecksumsArePreserved() {
         var l=service.create(request()).response();
-        assertThat(jdbc.queryForObject("SELECT script FROM flyway_schema_history WHERE version='59' AND success",String.class)).isEqualTo("V59__add_property_listing.sql");
+        assertThat(jdbc.queryForObject("SELECT script FROM flyway_schema_history WHERE version='59' AND success",String.class)).isEqualTo("V59__add_member_block.sql");
+        assertThat(jdbc.queryForObject("SELECT script FROM flyway_schema_history WHERE version='60' AND success",String.class)).isEqualTo("V60__add_property_listing.sql");
         assertThat(jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version='51'",Integer.class)).isEqualTo(415702483);
         assertThat(jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version='52'",Integer.class)).isEqualTo(1869457710);
         jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'",adminId);
