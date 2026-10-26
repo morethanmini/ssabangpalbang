@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.apartment.admin.merge;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentPaths;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.KaptAliasRole;
 import com.ssafy.ssabangpalbang.apartment.admin.merge.ApartmentKaptAliasRepository.KaptAliasRow;
@@ -243,7 +244,8 @@ public class ApartmentMergeService {
                 .toList();
         if (!manualAbsorbed.isEmpty()) {
             throw new BusinessException(ErrorCode.APARTMENT_MERGE_MANUAL_NOT_ALLOWED, Map.of(
-                    "manualApartmentIds", manualAbsorbed
+                    "manualApartmentIds", manualAbsorbed,
+                    "transferPath", AdminApartmentPaths.APARTMENTS + "/{manualId}/transfer/preview"
             ));
         }
 

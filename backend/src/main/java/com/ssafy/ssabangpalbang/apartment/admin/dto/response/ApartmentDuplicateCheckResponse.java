@@ -13,11 +13,14 @@ import java.util.Map;
  *
  * @param candidates       같은 시군구의 기존 단지 후보(K-apt·수동, apartment id 오름차순)
  * @param kaptLoadFailures K-apt 목록에는 있는데 기본정보·좌표 적재에 실패한 PENDING 결손(결손 id 오름차순)
+ * @param matchingWarning  {@code DUPLICATE_SUSPECTED}일 때 이 단지를 별개로 등록({@code confirmDistinct=true})하면 다음 수집에서 매칭이
+ *                         바뀔 수 있는 저장 거래 경고(2026-10-26 D1). 그 밖의 판정이거나 바뀔 거래가 없으면 null
  */
 public record ApartmentDuplicateCheckResponse(
         DuplicateVerdict verdict,
         List<Candidate> candidates,
-        List<KaptLoadFailure> kaptLoadFailures
+        List<KaptLoadFailure> kaptLoadFailures,
+        MatchingImpactWarning matchingWarning
 ) {
 
     public ApartmentDuplicateCheckResponse {
@@ -34,7 +37,11 @@ public record ApartmentDuplicateCheckResponse(
         } else {
             verdict = DuplicateVerdict.NO_CANDIDATE;
         }
-        return new ApartmentDuplicateCheckResponse(verdict, candidates, failures);
+        return new ApartmentDuplicateCheckResponse(verdict, candidates, failures, null);
+    }
+
+    public ApartmentDuplicateCheckResponse withMatchingWarning(MatchingImpactWarning warning) {
+        return new ApartmentDuplicateCheckResponse(verdict, candidates, kaptLoadFailures, warning);
     }
 
     public List<Long> candidateIds() {

@@ -88,6 +88,26 @@ public class AdminApartmentRepository {
         return count == null ? 0 : count;
     }
 
+    /**
+     * 이 법정동 아파트에 저장된 동 이름(가장 많이 쓰인 값). 중복 확인 요청에는 동 이름이 없어, 매칭 영향 경고가 단지명 키의 동 접두를
+     * 뗄 때 쓴다. 그 법정동 아파트가 없으면 빈 값.
+     */
+    public Optional<String> findDongName(String legalDongCode) {
+        return jdbcTemplate.query("""
+                        SELECT dong_name
+                        FROM apartment
+                        WHERE legal_dong_code = ?
+                          AND dong_name IS NOT NULL
+                          AND btrim(dong_name) <> ''
+                        GROUP BY dong_name
+                        ORDER BY COUNT(*) DESC, dong_name
+                        LIMIT 1
+                        """,
+                (resultSet, rowNumber) -> resultSet.getString("dong_name"),
+                legalDongCode
+        ).stream().findFirst();
+    }
+
     /** 같은 시군구의 모든 단지(K-apt·수동, id 오름차순). 중복 확인 후보 계산용. */
     public List<ApartmentKeyRow> findApartmentsInDistrict(String districtCode) {
         return jdbcTemplate.query("""
@@ -370,7 +390,8 @@ public class AdminApartmentRepository {
                 seoulTime(resultSet, "created_at"),
                 seoulTime(resultSet, "updated_at"),
                 null,
-                List.of()
+                List.of(),
+                null
         );
     }
 

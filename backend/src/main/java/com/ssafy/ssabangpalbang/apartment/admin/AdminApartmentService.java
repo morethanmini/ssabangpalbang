@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin;
 
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentRepository.ManualApartmentValues;
+import com.ssafy.ssabangpalbang.apartment.admin.ManualMatchingImpactCalculator.MatchingKeys;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.DuplicateVerdict;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.KaptLinkDecision;
@@ -17,6 +18,7 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateC
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentGeocodeResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptDuplicateItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptLinkDecisionResponse;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.MatchingImpactWarning;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
 import com.ssafy.ssabangpalbang.batch.run.IngestJobRunner;
@@ -53,6 +55,8 @@ import java.util.stream.Collectors;
  *   <li>등록·전환·별개 확정은 162 {@link IngestJobRunner#runExclusive} 잠금 안에서 트랜잭션을 실행·커밋한다(2026-10-26 검토).
  *       적재 Job·파이프라인·다른 관리자 변경이 실행 중이면 409 {@code ADMIN_APARTMENT_INGEST_RUNNING}이다(동기화와 같은 단지를
  *       동시에 만드는 경쟁 방지). 카카오 호출은 잠금 밖에서 한다.</li>
+ *   <li>수정과 {@code confirmDistinct} 등록 응답에는 다음 수집에서 매칭이 바뀔 수 있는 저장 거래 경고를 붙인다(2026-10-26 결정
+ *       D1, {@link ManualMatchingImpactCalculator}). 막지 않는다.</li>
  * </ul>
  *
  * <p>카카오 주소 검색은 트랜잭션 밖에서 호출한다(외부 호출 동안 커넥션을 잡지 않는다). {@code actorId}는
@@ -68,6 +72,8 @@ public class AdminApartmentService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminApartmentService.class);
     private static final int MAX_SOURCE_NOTE_LENGTH = 500;
+    /** 중복 확인 미리보기의 매칭 영향 계산에서 "아직 없는 단지"를 뜻하는 id(아파트 id는 1부터다). */
+    private static final long NO_APARTMENT_ID = 0L;
     private static final String CONFIRMATION_PREFIX = "\n[중복 확인] 별개 단지로 확인한 후보 apartmentId=";
 
     private final AdminApartmentRepository apartmentRepository;
@@ -76,6 +82,7 @@ public class AdminApartmentService {
     private final AdminGeocodingService geocodingService;
     private final IngestGapRepository gapRepository;
     private final IngestJobRunner ingestJobRunner;
+    private final ManualMatchingImpactCalculator impactCalculator;
     private final TransactionTemplate transactionTemplate;
 
     public AdminApartmentService(
@@ -85,6 +92,7 @@ public class AdminApartmentService {
             AdminGeocodingService geocodingService,
             IngestGapRepository gapRepository,
             IngestJobRunner ingestJobRunner,
+            ManualMatchingImpactCalculator impactCalculator,
             PlatformTransactionManager transactionManager
     ) {
         this.apartmentRepository = Objects.requireNonNull(apartmentRepository);
@@ -93,6 +101,7 @@ public class AdminApartmentService {
         this.geocodingService = Objects.requireNonNull(geocodingService);
         this.gapRepository = Objects.requireNonNull(gapRepository);
         this.ingestJobRunner = Objects.requireNonNull(ingestJobRunner);
+        this.impactCalculator = Objects.requireNonNull(impactCalculator);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
     }
 
@@ -115,12 +124,23 @@ public class AdminApartmentService {
         ).withKaptAliases(apartmentRepository.findKaptAliases(detail.id()));
     }
 
+    /**
+     * 중복 확인. {@code DUPLICATE_SUSPECTED}면 이 값으로 별개 등록할 때 다음 수집에서 매칭이 바뀔 수 있는 저장 거래 경고를 붙인다
+     * (2026-10-26 결정 D1, 등록 응답과 같은 계산).
+     */
     public ApartmentDuplicateCheckResponse checkDuplicate(ApartmentDuplicateCheckRequest request) {
-        return duplicateChecker.check(
-                request.name().trim(),
-                normalizeAddress(request.address()),
-                request.legalDongCode().trim()
+        String name = request.name().trim();
+        String address = normalizeAddress(request.address());
+        String legalDongCode = request.legalDongCode().trim();
+        ApartmentDuplicateCheckResponse result = duplicateChecker.check(name, address, legalDongCode);
+        if (result.verdict() != DuplicateVerdict.DUPLICATE_SUSPECTED) {
+            return result;
+        }
+        MatchingKeys keys = new MatchingKeys(
+                name, address, apartmentRepository.findDongName(legalDongCode).orElse(null), legalDongCode,
+                legalDongCode.substring(0, 5)
         );
+        return result.withMatchingWarning(impactCalculator.estimate(NO_APARTMENT_ID, null, keys));
     }
 
     public ApartmentGeocodeResponse geocode(String address) {
@@ -180,12 +200,17 @@ public class AdminApartmentService {
         log.info("[admin-apartment] 수동 단지 등록 · apartmentId={} · complexCode={} · districtCode={} · createdBy={} · "
                         + "confirmedCandidates={}",
                 result.id(), result.complexCode(), values.districtCode(), actorId, result.confirmedCandidates());
-        return getDetail(result.id());
+        AdminApartmentDetailResponse detail = getDetail(result.id());
+        if (result.confirmedCandidates().isEmpty()) {
+            return detail;
+        }
+        // confirmDistinct 등록: 같은 키 후보가 생겨 매칭이 바뀔 수 있는 저장 거래를 경고한다(막지 않는다).
+        return detail.withMatchingWarning(impactCalculator.estimate(result.id(), null, keysOf(values)));
     }
 
     /**
      * 수동 단지의 수정 가능한 값 전체를 바꾼다. 주소나 법정동코드가 바뀌면 주소 검색으로 법정동 일치를 다시 확인한다.
-     * 중복 확인은 다시 하지 않는다.
+     * 중복 확인은 다시 하지 않는다. 매칭 키(도로명 키·법정동+단지명 키)가 바뀌면 응답에 매칭 영향 경고를 붙인다(막지 않는다).
      */
     public AdminApartmentDetailResponse update(long apartmentId, AdminApartmentUpdateRequest request, Long actorId) {
         ManualApartmentValues values = normalize(request);
@@ -209,7 +234,8 @@ public class AdminApartmentService {
         });
 
         log.info("[admin-apartment] 수동 단지 수정 · apartmentId={} · updatedBy={}", apartmentId, actorId);
-        return getDetail(apartmentId);
+        MatchingImpactWarning warning = impactCalculator.estimate(apartmentId, keysOf(current), keysOf(values));
+        return getDetail(apartmentId).withMatchingWarning(warning);
     }
 
     /**
@@ -291,6 +317,18 @@ public class AdminApartmentService {
                     operation, exception.getJobExecutionId());
             throw new BusinessException(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING);
         }
+    }
+
+    private static MatchingKeys keysOf(ManualApartmentValues values) {
+        return new MatchingKeys(
+                values.name(), values.address(), values.dongName(), values.legalDongCode(), values.districtCode()
+        );
+    }
+
+    private static MatchingKeys keysOf(AdminApartmentDetailResponse detail) {
+        return new MatchingKeys(
+                detail.name(), detail.address(), detail.dongName(), detail.legalDongCode(), detail.districtCode()
+        );
     }
 
     private static ManualApartmentValues normalize(ManualApartmentInput input) {

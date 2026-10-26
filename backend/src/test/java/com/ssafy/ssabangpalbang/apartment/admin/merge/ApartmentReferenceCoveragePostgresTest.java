@@ -98,7 +98,10 @@ class ApartmentReferenceCoveragePostgresTest {
                 "apartment_merge_history.absorbed_apartment_ids",
                 "transaction_relink_item.before_apartment_id",
                 "transaction_relink_item.after_apartment_id",
-                "transaction_link_review.apartment_id"
+                "transaction_link_review.apartment_id",
+                // V73 수동 단지 이관 이력(2026-10-26 D1): 지운 수동 단지·나중에 병합될 수 있는 대상 아파트를 남기므로 FK 없음
+                "apartment_transfer_history.manual_apartment_id",
+                "apartment_transfer_history.target_apartment_id"
         ));
         expected.addAll(ApartmentReferenceMover.unreferencedColumns());
         assertThat(unreferencedColumns).containsExactlyInAnyOrderElementsOf(expected);

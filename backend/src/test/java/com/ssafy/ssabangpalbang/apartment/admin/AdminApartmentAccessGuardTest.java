@@ -17,6 +17,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleServic
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapController;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionRecollectService;
+import com.ssafy.ssabangpalbang.apartment.admin.transfer.AdminApartmentTransferController;
+import com.ssafy.ssabangpalbang.apartment.admin.transfer.ApartmentTransferService;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
@@ -36,13 +38,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 관리자 아파트·실거래 API 전체(223·238·207·226)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
+ * 관리자 아파트·실거래 API 전체(223·238·207·226·이관)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
  * 세션 없음 401, 앱 Access Token 401, APARTMENT 권한 없음 403, 변경 요청 XSRF 없음 403, 옛 경로(접두 {@code /apartment} 없음)
  * 403, APARTMENT 관리자는 통과. 거부된 요청은 서비스를 부르지 않는다.
  */
 @WebMvcTest({
         AdminApartmentController.class,
         AdminApartmentMergeController.class,
+        AdminApartmentTransferController.class,
         AdminTransactionGapController.class,
         AdminMatchRuleController.class,
         AdminExclusionController.class,
@@ -69,9 +72,10 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
             BASE + "/relinks/1"
     );
 
-    /** 변경 경로 대표. 본문 검증보다 보안 체인이 먼저다. */
+    /** 변경 경로 대표(이관 컨트롤러는 변경 API만 있다). 본문 검증보다 보안 체인이 먼저다. */
     private static final List<String> WRITE_PATHS = List.of(
             BASE + "/apartments/merge",
+            BASE + "/apartments/3382/transfer",
             BASE + "/transactions/recollect",
             BASE + "/match-rules",
             BASE + "/exclusions",
@@ -83,6 +87,9 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     @MockitoBean
     private ApartmentMergeService mergeService;
+
+    @MockitoBean
+    private ApartmentTransferService transferService;
 
     @MockitoBean
     private AdminTransactionGapQueryService gapQueryService;
@@ -190,7 +197,7 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     private void verifyNoServiceCalled() {
         verifyNoInteractions(
-                adminApartmentService, mergeService, gapQueryService, recollectService,
+                adminApartmentService, mergeService, transferService, gapQueryService, recollectService,
                 matchRuleService, exclusionService, reviewQueryService, linkReviewService, relinkEngine,
                 relinkHistoryService
         );

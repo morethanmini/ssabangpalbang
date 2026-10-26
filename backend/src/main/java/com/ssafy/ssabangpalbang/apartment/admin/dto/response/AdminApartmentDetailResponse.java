@@ -13,6 +13,7 @@ import java.util.List;
  * @param updatedBy        마지막으로 수정·전환한 관리자 계정 id. 없으면 null
  * @param kaptLinkDecision 이 단지와 관련된 K-apt 연결 결정(전환된 단지, 별개 확정 뒤 저장된 K-apt 단지). 없으면 null
  * @param kaptAliases      병합된 단지의 K-apt 단지코드 별칭(PRIMARY 먼저, 그다음 단지코드 오름차순). 병합되지 않았으면 빈 목록
+ * @param matchingWarning  수정·{@code confirmDistinct} 등록 응답에만 붙는 매칭 영향 경고(2026-10-26 D1). 조회·바뀔 거래가 없으면 null
  */
 public record AdminApartmentDetailResponse(
         Long id,
@@ -35,7 +36,8 @@ public record AdminApartmentDetailResponse(
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
         KaptLinkDecisionResponse kaptLinkDecision,
-        List<KaptAliasItem> kaptAliases
+        List<KaptAliasItem> kaptAliases,
+        MatchingImpactWarning matchingWarning
 ) {
 
     public AdminApartmentDetailResponse {
@@ -46,7 +48,7 @@ public record AdminApartmentDetailResponse(
         return new AdminApartmentDetailResponse(
                 id, complexCode, name, address, districtCode, districtName, dongName, legalDongCode,
                 latitude, longitude, householdCount, completionYearMonth, parkingSpaceCount,
-                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, decision, kaptAliases
+                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, decision, kaptAliases, matchingWarning
         );
     }
 
@@ -54,7 +56,15 @@ public record AdminApartmentDetailResponse(
         return new AdminApartmentDetailResponse(
                 id, complexCode, name, address, districtCode, districtName, dongName, legalDongCode,
                 latitude, longitude, householdCount, completionYearMonth, parkingSpaceCount,
-                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, kaptLinkDecision, aliases
+                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, kaptLinkDecision, aliases, matchingWarning
+        );
+    }
+
+    public AdminApartmentDetailResponse withMatchingWarning(MatchingImpactWarning warning) {
+        return new AdminApartmentDetailResponse(
+                id, complexCode, name, address, districtCode, districtName, dongName, legalDongCode,
+                latitude, longitude, householdCount, completionYearMonth, parkingSpaceCount,
+                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, kaptLinkDecision, kaptAliases, warning
         );
     }
 }

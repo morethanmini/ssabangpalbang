@@ -4,7 +4,8 @@ S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·�
 스키마 정본은 Flyway `V38__add_batch_ingest_schema.sql`,
 `V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이고, 수동 단지 보호(223)는
 `V69__add_apartment_manual_registration.sql`, 분할 단지 병합(238)은 `V70__add_apartment_merge.sql`, 실거래 원문 보관·결손 제외 규칙(207)은
-`V71__add_transaction_source_and_exclusion.sql`, 기존 매칭 검수·재연결(226)은 `V72__add_transaction_link_review_and_relink.sql`이다.
+`V71__add_transaction_source_and_exclusion.sql`, 기존 매칭 검수·재연결(226)은 `V72__add_transaction_link_review_and_relink.sql`,
+수동 단지 삭제·이관 이력(223 검토 반영)은 `V73__add_apartment_transfer_history.sql`이다.
 Job·Matcher·Writer 구현은 158~161에서
 이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
 
@@ -28,13 +29,14 @@ Job·Matcher·Writer 구현은 158~161에서
 | `transaction_ingest_task.excluded_count`, `ingest_gap.exclusion_rule_id` | V71 | 제외 규칙으로 센 거래 수(`fetched = matched + gap + excluded`, 5절), 제외 규칙으로 IGNORED가 된 결손의 규칙 id |
 | `transaction_link_review` | V72 | 저장 거래 연결 `(apt_seq, apt_dong, apartment_id)` 검수 상태와 확인 당시 근거(16.2) |
 | `transaction_relink_history`, `transaction_relink_item` | V72 | 재연결 작업 이력(범위·목표·상태·건수·진행 위치)과 거래별 변경 전·후(16.3) |
+| `apartment_transfer_history` | V73 | 수동 단지 삭제·이관 이력(2026-10-26 결정 D1, 8.9). 지운 수동 단지·대상 id(FK 없음), 규칙·재연결 단계, 테이블별 이전 수 |
 
 `apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
 함께 지워지지 않도록 하기 위해서이며, `ingest_gap.resolved_by`와 같은 방식이다. 데모 리셋은 V38의 원장·결손·규칙
 테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다). V69·V70·V71 테이블
 (`apartment_kapt_link_decision`, `apartment_kapt_alias`, `apartment_merge_history`, `transaction_source_record`,
-`ingest_exclusion_rule`)와 V72 테이블(`transaction_link_review`, `transaction_relink_history`, `transaction_relink_item`)도
-보존한다.
+`ingest_exclusion_rule`)와 V72 테이블(`transaction_link_review`, `transaction_relink_history`, `transaction_relink_item`), V73
+`apartment_transfer_history`도 보존한다.
 단, 데모 리셋은 member id를 1부터 다시 매기므로 보존된 `created_by`·`resolved_by='ADMIN:{id}'`가 리셋 후 다른
 회원을 가리킬 수 있다. 데모 환경에서만 생기는 일이며, 리셋 후 이 값은 감사 근거로 쓰지 않는다.
 
@@ -231,7 +233,7 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 > 함께 쌓여 같은 거래가 중복된다. Job에는 이를 막는 차단 장치가 없다(2026-10-20 사용자 결정). 운영·로컬 모두
 > 사람이 순서를 지킨다(10절).
 
-1. **배포**: V38~V40·V69~V72과 match-v2 매처(226, 부분일치 보류 16.1)가 함께 들어간 버전을 배포한다(2026-10-26: 157~164·223·238·207·226을
+1. **배포**: V38~V40·V69~V73와 match-v2 매처(226, 부분일치 보류 16.1)가 함께 들어간 버전을 배포한다(2026-10-26: 157~164·223·238·207·226을
    한 번에 배포하고 그 뒤 재적재한다. match-v1로 재적재한 뒤 226을 배포하면 16.6 전환이 필요해진다). 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
    정기 실행(`BATCH_SCHEDULE_ENABLED`)은 끈 채로 둔다(13.7). 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다.
 2. **백업**: `apartment_transaction`을 덤프한다(예: `pg_dump -t apartment_transaction`).
@@ -442,7 +444,7 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 - 두 결정 모두 그 kaptCode의 행이 이미 있거나 병합 별칭(8.10)에 있으면 409이고, 이 검사를 결손 검사보다 먼저 한다(동기화가 이미
   저장했으면 결손은 `BATCH`로 닫혀 없으므로 404가 아니라 충돌로 알린다, 2026-10-26 검토). 그다음 그 kaptCode의 PENDING
   `MANUAL_DUPLICATE_SUSPECTED` 결손이 있어야 한다(없으면 404). 이 보류 규칙 때문에 수동 단지와 같은 K-apt 행이 새로 생기는 경우는 없다.
-- 등록·전환·별개 확정은 `IngestJobRunner.runExclusive`(12.5) 잠금 안에서 트랜잭션을 실행·커밋한다(2026-10-26 검토).
+- 등록·전환·별개 확정(과 아래 삭제·이관)은 `IngestJobRunner.runExclusive`(12.5) 잠금 안에서 트랜잭션을 실행·커밋한다(2026-10-26 검토).
   적재 Job·파이프라인·다른 관리자 변경이 실행 중이면 409 `ADMIN_APARTMENT_INGEST_RUNNING`이다. 그래서 결정·등록이 실행 중인 동기화와
   겹치지 않는다(아래 "결정과 동기화가 겹치면"은 잠금 이전 경로나 다중 인스턴스에서만 생긴다).
 - 결정과 동기화가 겹치면: 보류 판정(Processor)과 결손 기록(Writer) 사이에 관리자가 결정하면 같은 kaptCode의 PENDING 결손이
@@ -457,6 +459,32 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 - 후보가 있으면 관리자가 별개 단지임을 확인했을 때만 등록하고, 확인한 후보 id를 `source_note`에 남긴다(개포주공6·7단지처럼 같은
   주소의 다른 단지가 있다).
 - `source = 'KAPT'` 단지는 관리자 API로 수정하지 않는다(동기화가 덮는다, 409).
+- 수동 단지 수정(PATCH)·`confirmDistinct` 등록은 매칭 키(도로명 키·법정동+단지명 키)를 바꾸거나 같은 키 후보를 만든다. 다음 정기 수집이
+  최근 3개월을 다시 매칭하며 그 단지에 붙어 있던 거래를 떼어낼 수 있으므로(D2), 응답에 "매칭이 바뀔 수 있는 저장 거래 N건" 경고
+  (`matchingWarning`)를 붙인다. 막지는 않는다(2026-10-26 결정 D1). 계산은 변경 전·후 스냅샷으로 자동 매칭 저장 거래를 원문(207)으로 다시
+  매칭해 연결 아파트가 달라지는 거래를 센다(원문이 없으면 이 단지의 해당 매칭 키 변경으로 센다).
+
+**수동 단지 삭제·이관**(2026-10-26 결정 D1, `POST /api/v1/admin/apartment/apartments/{manualId}/transfer[/preview]`)
+
+수동 단지를 정리할 때 병합(8.10)은 쓰지 않는다. 수동 단지를 흡수하거나 키를 바꾸면 매칭 키가 사라져, 다음 수집이 그 단지에 붙어 있던
+저장 거래를 매칭 실패(D2: 행 삭제 + 결손)로 조용히 떼어내기 때문이다. 대신 다음 순서로 거래를 수동 규칙으로 먼저 고정한 뒤 지운다.
+전체를 `runExclusive` 잠금 안에서 실행한다.
+
+1. 수동 단지에 붙은 저장 거래의 `(apt_seq, apt_dong)`마다 수동 규칙 → 대상 아파트(같은 시군구의 다른 아파트)를 저장하고, 226 재연결
+   엔진(16절) `RULE_APPLY`(전체 기간)로 과거 거래까지 옮긴다. 살아 있는 규칙이 수동 단지를 가리키면 `RULE_UPDATE`다. 단지 전체 규칙
+   (`apt_dong = ''`)을 만들거나 바꾸면 그 aptSeq의 동별 거래도 덮으므로 동 규칙이 없는 동은 따로 규칙을 만들지 않는다. 재연결 단계마다
+   `transaction_relink_history`가 남는다.
+2. 재연결이 하나라도 `SUCCEEDED`가 아니면 멈추고 수동 단지를 지우지 않는다(재연결 재시도나 이관 재실행으로 이어서 맞춘다).
+3. 한 트랜잭션에서 실거래 외 참조를 8.10과 같은 이전 규칙(`ApartmentReferenceMover`, 충돌 규칙 같음)으로 옮기고, 수동 단지 행을 지우고,
+   `apartment_transfer_history`(V73)를 남긴다. `apt_seq`가 없는 거래(재적재 전 행)는 규칙 없이 이 단계에서 옮긴다.
+   단, 수동 단지를 가리키던 **지운 수동 매칭 규칙**(9.2 금지 표시, 1의 `RULE_UPDATE`가 남긴 옛 규칙 포함)은 옮기지 않고 먼저 지운다
+   (2026-10-26 round1 N1). 수동 단지가 없어지면 뜻이 없는 표시이고, 대상으로 옮기면 그 aptSeq(+동) 거래의 대상 자동 매칭이 막혀 다음
+   수집이 대상에 도로명·이름으로 붙어 있던 저장 거래를 떼어낸다(10절 D2). 지운 행은 이력 `manual_snapshot.discardedMatchRules`
+   (`id`, `aptSeq`, `aptDong`, `deletedAt`)와 `deleted_counts.apartment_match_rule`에 남는다. 미리보기 경고는
+   `DELETED_MATCH_RULES_DISCARDED`(건수 = `deletions.apartment_match_rule`). 살아 있는 규칙은 그대로 옮기고, 8.10 병합은 지운 규칙도 옮긴다.
+
+이후 정기 수집은 저장한 규칙으로 그 거래를 대상 아파트에 `MANUAL_RULE`로 붙이므로 행 수와 연결이 유지된다. 정합성 점검 I9처럼
+사라진 아파트 id를 빼고 비교하는 절차는 `apartment_transfer_history.manual_apartment_id`도 뺀다.
 
 ### 8.10 분할 단지 병합과 단지코드 별칭 (S15P31F104-238)
 
@@ -464,8 +492,8 @@ K-apt는 한 물리 단지를 단지코드 여러 개로 나눠 등록하기도 
 동기화는 단지코드 1개를 아파트 1행으로 저장하므로 우리 DB에도 여러 행이 생긴다. 관리자가 대표 1개와 흡수 1~5개를 골라 병합하면
 흡수 아파트를 가리키는 모든 행을 대표 `apartment.id`로 옮기고 흡수 행을 지운다. API는 `docs/API.md` "분할 단지 병합", 스키마는
 V70(`docs/ERD.md`). 임대 단지(이름에 `임대`)는 병합하지 않는다(2026-10-22 사용자 결정). 수동 단지(`MANUAL`)는 흡수할 수 없다
-(400 `APARTMENT_MERGE_MANUAL_NOT_ALLOWED`, 2026-10-26 결정 D1): 병합은 K-apt 분할 등록 단지끼리만 한다.
-병합 후보 조회도 수동 단지를 뺀다. 자동 병합·되돌리기는 없다.
+(400 `APARTMENT_MERGE_MANUAL_NOT_ALLOWED`, 2026-10-26 결정 D1): 병합은 K-apt 분할 등록 단지끼리만 하고, 수동 단지는 8.9 "수동 단지
+삭제·이관"으로 정리한다. 병합 후보 조회도 수동 단지를 뺀다. 자동 병합·되돌리기는 없다.
 
 **별칭 표 `apartment_kapt_alias`**
 
@@ -1066,8 +1094,8 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   실행 중이거나 파이프라인(두 Job 사이 대기 포함)이 진행 중이면 작업을 부르지 않고 `IngestJobRunningException`을 던진다(병합 API는
   409). 작업이 끝날 때까지(트랜잭션 커밋 포함) 새 실행·재시작은 잠금을 기다린다. 인스턴스 하나 전제(12.1)는 같다.
   207 관리자 실거래 변경 API(규칙 적용·삭제, 제외 생성·해제)와 226 재연결(16.3)도 같은 잠금을 쓴다(15.5).
-  223 수동 등록·전환·별개 확정(8.9, 2026-10-26 검토)도 같은 잠금을 쓰고 실행 중이면 409
-  `ADMIN_APARTMENT_INGEST_RUNNING`이다.
+  223 수동 등록·전환·별개 확정·수동 단지 삭제·이관(8.9, 2026-10-26 검토)도 같은 잠금을 쓰고 실행 중이면 409
+  `ADMIN_APARTMENT_INGEST_RUNNING`이다. 이관은 잠금을 쥔 채 226 엔진을 부르므로 엔진의 `runExclusive`는 같은 스레드에서 재진입한다.
   226부터 `runExclusive`는 잠금을 기다리지 않는다(`tryLock`): 다른 스레드가 쥐고 있으면(다른 관리자 변경 실행 중, Job 등록 중) 바로
   `IngestJobRunningException`이라 관리자 변경끼리도 한 번에 하나만 실행되고 뒤 요청은 409다. 같은 스레드의 중첩 호출은 재진입한다.
   실행·재시작·파이프라인 등록(`lock()`)은 관리자 변경이 끝날 때까지 기다린다.
@@ -1235,7 +1263,7 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 코드·마이그레이션에서 자동 실행하지 않는다.
 
 1. **스케줄 끈 채 배포**: 서버 `.env.prod`의 `BATCH_SCHEDULE_ENABLED`를 비우거나 `false`로 두고, `BATCH_INTERNAL_TOKEN`
-   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40·V69~V72과 match-v2 매처(226)가 함께 포함된 버전을
+   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40·V69~V73와 match-v2 매처(226)가 함께 포함된 버전을
    배포한다(7절 1단계).
    기동 로그에 `[batch-schedule] 적재 정기 실행 켜짐`이 **없는지** 확인한다.
    `PUBLIC_DATA_SERVICE_KEY`가 비면 파이프라인의 아파트 Partition이 모두 실패해 실거래는 실행되지 않는다(13.3 D3). 키를 채워 재기동한 뒤 `restart` 없이 새 파이프라인만 실행한다(13.3).
@@ -1269,10 +1297,11 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   | `transaction_link_review`(V72) | 같은 `(apt_seq, 연결 동, apartment_id)` 연결이 다시 생기면 검수 상태가 되살아난다(원문 최대 id가 바뀌면 `STALE`) |
   | `transaction_relink_history`·`transaction_relink_item`(V72) | 이력의 `transaction_id`는 지워진 옛 id다. 남은 `PARTIAL`·`FAILED` 이력은 재시도하지 않는다 |
   | `ingest_exclusion_rule`(V71) | 살아 있는 제외 규칙이 재적재 수집에 그대로 적용된다(`excluded`) |
+  | `apartment_transfer_history`(V73) | 이력만 남는다. 이관으로 만든 수동 규칙(`apartment_match_rule`)도 남아 재적재가 대상 아파트로 저장한다 |
   | `apartment_match_rule`·`apartment_merge_history`·`apartment_kapt_alias` | 관리자 결정이라 남기는 것이 정상이다 |
 
   깨끗한 리허설이 필요하면 복제본에서만 정리 SQL 트랜잭션에
-  `TRUNCATE transaction_relink_item, transaction_relink_history, transaction_link_review, transaction_source_record;`를 더한다(규칙·제외·병합은 남긴다).
+  `TRUNCATE transaction_relink_item, transaction_relink_history, transaction_link_review, transaction_source_record;`를 더한다(규칙·제외·병합·이관은 남긴다).
 
 ### 13.8 알려진 한계
 
@@ -1324,9 +1353,9 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 불변식 9(재적재 전후 `apartment.id` 집합이 줄지 않음)는 실행 전 스냅샷이 필요해 파일에 없다. 리허설·재적재 전에 대상 DB에
 `CREATE TABLE verify_apartment_id_before AS SELECT id FROM apartment;`를 만들고(운영은 별도 승인 후), 끝난 뒤
 `SELECT id FROM verify_apartment_id_before EXCEPT SELECT id FROM apartment;`가 0행인지 본다.
-그 사이 관리자 병합(8.10)이 있었으면 흡수된 id는 정상적으로 사라지므로
-`... EXCEPT SELECT unnest(absorbed_apartment_ids) FROM apartment_merge_history`를
-덧붙여 뺀다(병합은 적재 Job 실행 중에는 거절된다).
+그 사이 관리자 병합(8.10)이나 수동 단지 삭제·이관(8.9)이 있었으면 흡수·이관된 id는 정상적으로 사라지므로
+`... EXCEPT SELECT unnest(absorbed_apartment_ids) FROM apartment_merge_history EXCEPT SELECT manual_apartment_id FROM apartment_transfer_history`를
+덧붙여 뺀다(병합·이관은 적재 Job 실행 중에는 거절된다).
 
 ### 14.3 파일 형식 규칙
 

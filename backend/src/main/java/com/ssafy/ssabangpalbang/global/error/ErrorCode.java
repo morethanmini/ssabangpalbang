@@ -628,7 +628,7 @@ public enum ErrorCode implements ResponseCode {
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 병합할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
     ),
 
-    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정 배타 실행
+    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정·이관 배타 실행, 수동 단지 삭제·이관
     APARTMENT_MERGE_MANUAL_NOT_ALLOWED(
             HttpStatus.BAD_REQUEST,
             "APARTMENT_MERGE_MANUAL_NOT_ALLOWED",
@@ -638,6 +638,21 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.CONFLICT,
             "ADMIN_APARTMENT_INGEST_RUNNING",
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+    APARTMENT_TRANSFER_NOT_MANUAL(
+            HttpStatus.CONFLICT,
+            "APARTMENT_TRANSFER_NOT_MANUAL",
+            "수동 등록 단지만 삭제·이관할 수 있습니다."
+    ),
+    APARTMENT_TRANSFER_INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_INVALID_TARGET",
+            "이관 대상은 수동 단지와 다른 아파트여야 합니다."
+    ),
+    APARTMENT_TRANSFER_DISTRICT_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_DISTRICT_MISMATCH",
+            "같은 시군구의 아파트로만 이관할 수 있습니다."
     ),
 
     // S15P31F104-207(ADMIN-BE-002): 실거래 미매칭 수동 연결·제외·재수집

@@ -38,11 +38,13 @@ class AdminApartmentPathsTest {
     void 관리자_컨트롤러의_모든_경로가_APARTMENT_권한_경로_묶음_안에_있다() {
         Set<String> paths = adminControllerPaths();
 
-        // 스캔이 실제로 동작하는지(223·238·207·226 대표 경로)
+        // 스캔이 실제로 동작하는지(223·238·207·226·이관 대표 경로)
         assertThat(paths).contains(
                 "/api/v1/admin/apartment/apartments",
                 "/api/v1/admin/apartment/apartments/{apartmentId}",
                 "/api/v1/admin/apartment/apartments/merge",
+                "/api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview",
+                "/api/v1/admin/apartment/apartments/{manualApartmentId}/transfer",
                 "/api/v1/admin/apartment/transaction-gaps/groups",
                 "/api/v1/admin/apartment/transaction-sources",
                 "/api/v1/admin/apartment/transactions/recollect",

@@ -380,6 +380,7 @@ erDiagram
 - `V70__add_apartment_merge.sql`: 분할 단지 병합 단지코드 별칭·병합 이력 테이블(S15P31F104-238, 아래 "V70 분할 단지 병합")
 - `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
 - `V72__add_transaction_link_review_and_relink.sql`: 저장 거래 연결 검수 상태, 재연결 이력·항목, 원문 aptSeq 표현식 인덱스(S15P31F104-226, 아래 "V72 기존 매칭 검수·재연결")
+- `V73__add_apartment_transfer_history.sql`: 수동 단지 삭제·이관 이력(S15P31F104-223 검토 반영, 2026-10-26 결정 D1, 아래 "V73 수동 단지 삭제·이관 이력")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -592,6 +593,20 @@ erDiagram
         TIMESTAMPTZ merged_at
     }
 
+    APARTMENT_TRANSFER_HISTORY {
+        BIGINT id PK "V73"
+        BIGINT manual_apartment_id "지운 수동 단지, FK 없음"
+        BIGINT target_apartment_id "FK 없음, manual과 다름"
+        JSONB manual_snapshot
+        JSONB rule_relinks
+        BIGINT_ARRAY relink_history_ids "transaction_relink_history.id"
+        JSONB moved_counts
+        JSONB deleted_counts
+        VARCHAR_500 reason
+        BIGINT transferred_by "admin_account.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ transferred_at
+    }
+
     APARTMENT {
         BIGINT id PK
         VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
@@ -613,19 +628,19 @@ erDiagram
 다른 회원을 가리킬 수 있다(데모 환경 한정, 이 값을 신뢰하지 않는다). 데모 리셋
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
 `apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
-`transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72)을
-보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72),
+`apartment_transfer_history`(V73)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70),
-`transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72)도
+`transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72), `apartment_transfer_history.transferred_by`(V73)도
 같은 이유로 member FK가 없다
 (FK가 있으면 `TRUNCATE member CASCADE`가 `apartment`까지 비운다).
 
 관리자 행위자 컬럼(2026-10-26 develop 병합 시 BE-071 반영): 관리자 아파트·실거래 API(`/api/v1/admin/apartment/**`)가 남기는
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`, `apartment_merge_history.merged_by`,
-`apartment_match_rule.created_by`와 `ADMIN:{id}` 문자열(`ingest_gap.resolved_by`,
+`apartment_transfer_history.transferred_by`, `apartment_match_rule.created_by`와 `ADMIN:{id}` 문자열(`ingest_gap.resolved_by`,
 `ingest_exclusion_rule.created_by`·`deleted_by`, `transaction_link_review.reviewed_by`, `transaction_relink_history.requested_by`)의 id는
 앱 회원 `member.id`가 아니라 관리자 계정 `admin_account.id`다. 컬럼 형식·CHECK는 그대로이고 FK도 두지 않는다(BE-071 V55의
-`*_by_admin_id` FK 컬럼 방식과 다르다). V38·V69~V72의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
+`*_by_admin_id` FK 컬럼 방식과 다르다). V38·V69~V73의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
 고치지 않는 원칙에 따라 그대로 둔다. 가드 적용 전(로컬·테스트에서만 켜졌던 임시 공개 시기)에 쌓인 값은 회원 id이거나 NULL·`ADMIN:0`일 수 있다.
 
 ### V38 제약 조건과 인덱스
@@ -798,6 +813,33 @@ erDiagram
 - 처리자(`reviewed_by`, `requested_by`)는 `ingest_gap.resolved_by`와 같은 `ADMIN:{id}` 문자열(BE-071 관리자 계정 id)이며 FK가 없다(데모 리셋 보존).
 - 정합성 점검 SQL에 I12(`match_method = 'NAME_PARTIAL'` 저장 거래 0건)를 더했다. 배포 시 전환(BATCH_INGEST 16.6) 전에는 위반으로 나온다.
 - 적용 시 기존 데이터: 새 테이블·인덱스만 추가한다. 기존 행은 바꾸지 않는다(이미 저장된 `NAME_PARTIAL` 거래는 운영 절차인 전환 API로 옮긴다).
+
+### V73 수동 단지 삭제·이관 이력
+
+`V73__add_apartment_transfer_history.sql`(S15P31F104-223 검토 반영, 2026-10-26 결정 D1). 수동 단지(`source = 'MANUAL'`)를 같은 시군구의
+다른 아파트로 이관하고 지울 때 1행을 남긴다. 이관은 수동 단지 저장 거래의 `(apt_seq, apt_dong)`마다 수동 규칙을 대상으로 저장·수정하고
+226 재연결(전체 기간)로 옮긴 뒤(재연결 상세는 `transaction_relink_history`), 실거래 외 참조를 238 병합과 같은 규칙으로 옮기고 수동 단지 행을
+지운다. 병합(238)은 수동 단지를 흡수하지 않는다. API는 [API.md](API.md) "수동 단지 삭제·이관".
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_transfer_history` | PK | — | `id BIGSERIAL` |
+| `apartment_transfer_history` | CHECK | `ck_apartment_transfer_history_target` | `manual_apartment_id <> target_apartment_id` |
+| `apartment_transfer_history` | CHECK | `ck_apartment_transfer_history_reason` | `char_length(btrim(reason)) BETWEEN 1 AND 500` |
+| `apartment_transfer_history` | INDEX | `idx_apartment_transfer_history_manual` | `(manual_apartment_id)` |
+| `apartment_transfer_history` | INDEX | `idx_apartment_transfer_history_target` | `(target_apartment_id, transferred_at DESC)` |
+
+- `manual_snapshot`: 삭제 직전 수동 단지 값(`id`, `complexCode`, `name`, `address`, `legalDongCode`, `dongName`, `latitude`, `longitude`,
+  `householdCount`, `parkingSpaceCount`)와 `discardedMatchRules`(이관에서 대상으로 옮기지 않고 지운 "지운 수동 매칭 규칙" 행 배열:
+  `id`, `aptSeq`, `aptDong`, `deletedAt`, round1 N1. 스키마 변경 없이 JSON 키만 추가). `rule_relinks`: 규칙·재연결 단계 배열(`aptSeq`,
+  `aptDong`, `operation`, `ruleId`, `relinkHistoryId`, `status`). `moved_counts`·`deleted_counts`: 병합과 같은 테이블별 이전·삭제 수.
+  `deleted_counts`에는 지운 규칙 수 `apartment_match_rule`이 더해진다(V73 컬럼 주석의 `apartment_favorite`·`apartment_image` 외).
+- `manual_apartment_id`·`target_apartment_id`에는 FK를 두지 않는다. 수동 단지는 이관과 함께 지워지고, 대상도 나중에 병합으로 지워질 수
+  있어 이력이 남아야 한다(참조 전수 테스트의 FK 없는 `*apartment_id*` 허용 목록에 추가). `transferred_by`도 데모 리셋 때문에 FK가 없다.
+- 재연결이 끝나지 않아(`PARTIAL`·`FAILED`) 수동 단지를 지우지 않았으면 이 표에는 행이 없다(재연결 이력만 남는다).
+- 정합성 점검 I9처럼 사라진 아파트 id를 빼고 비교하는 절차는 병합 이력(`absorbed_apartment_ids`)과 함께 이 표의 `manual_apartment_id`도
+  뺀다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
 
 ### V38 적용 시 기존 데이터
 
