@@ -14624,7 +14624,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | 예정 |
-| 요청 | 선택 위치 `location` | **형식 검증 구현**(2026-10-26 S15P31F104-19). 서버는 검증 후 사용하지 않는다 — 장소 검색·AI 전달은 예정 |
+| 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 예정 |
 | 요청 | `contractVersion` | 예정 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
 
@@ -23656,9 +23656,9 @@ POST /api/v1/apartments/15/chatbot/conversations/41/messages
 | `location.latitude` | Number | Y | 위도 -90~90 |
 | `location.longitude` | Number | Y | 경도 -180~180 |
 | `location.accuracy` | Number | Y | 측정 오차 반경(m) 0~1000. FE는 100m 이하만 보낸다 |
-| `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함). 서버는 1분보다 미래이거나 10분보다 오래되면 거절한다(FE는 2분 이내만 보낸다) |
+| `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함, UTC `Z` 가능). 서버는 1분보다 미래이거나 10분보다 오래된 위치를 쓰지 않는다(FE는 2분 이내만 보낸다) |
 
-**현재 동작**: 서버는 `location` 형식만 검증하고 **저장·로그·AI 전달에 쓰지 않는다**(장소 검색 연결은 후속 단계). 형식이 틀리면 `400 COMMON_INVALID_REQUEST`다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다.
+**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인하지만 **저장·로그·AI 전달에 쓰지 않는다**(장소 검색 연결은 후속 단계). **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 검색이 연결되면 단지 중심 기준으로 답한다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다. 어떤 기준으로 답했는지 응답에 표시하는 항목(`locationBasis`)은 예정이다.
 
 ---
 

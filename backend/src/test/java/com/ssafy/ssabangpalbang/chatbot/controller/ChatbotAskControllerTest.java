@@ -204,59 +204,45 @@ class ChatbotAskControllerTest {
     }
 
     @Test
-    void l2_위치가_null이어도_202이다() throws Exception {
+    void l2_위치가_null이거나_없어도_202이다() throws Exception {
         when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\",\"location\":null}"))
                 .andExpect(status().isAccepted());
+        mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
+                .andExpect(status().isAccepted());
     }
 
     @Test
-    void l3_범위를_벗어난_좌표_음수_오차는_400이다() throws Exception {
+    void l3_잘못된_위치는_질문을_막지_않고_202로_무시한다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+                .thenReturn(response());
         String now = OffsetDateTime.now().toString();
+
         for (String body : List.of(
                 locationBody("90.1", "127.0", "10", now),
-                locationBody("-90.1", "127.0", "10", now),
                 locationBody("37.5", "180.1", "10", now),
                 locationBody("37.5", "127.0", "-1", now),
-                locationBody("37.5", "127.0", "1000.5", now))) {
+                locationBody("37.5", "127.0", "1000.5", now),
+                locationBody("37.5", "127.0", "10",
+                        OffsetDateTime.now().plusMinutes(5).toString()),
+                locationBody("37.5", "127.0", "10",
+                        OffsetDateTime.now().minusMinutes(11).toString()),
+                locationBody("37.5", "127.0", "10", "어제"),
+                "{\"content\":\"질문\",\"location\":{\"latitude\":37.5}}",
+                "{\"content\":\"질문\",\"location\":\"서울\"}")) {
             mockMvc.perform(ask(body))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code")
-                            .value("COMMON_INVALID_REQUEST"));
+                    .andExpect(status().isAccepted());
         }
-
-        verifyNoInteractions(askService);
     }
 
     @Test
-    void l4_측정_시각이_미래이거나_10분보다_오래되면_400이다() throws Exception {
-        for (OffsetDateTime capturedAt : List.of(
-                OffsetDateTime.now().plusMinutes(5),
-                OffsetDateTime.now().minusMinutes(11))) {
-            mockMvc.perform(ask(locationBody(
-                            "37.5", "127.0", "10", capturedAt.toString())))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code")
-                            .value("COMMON_INVALID_REQUEST"));
-        }
-
-        verifyNoInteractions(askService);
-    }
-
-    @Test
-    void l5_필드가_빠지거나_시각_형식이_틀리면_400이다() throws Exception {
-        for (String body : List.of(
-                "{\"content\":\"질문\",\"location\":{\"latitude\":37.5,"
-                        + "\"longitude\":127.0,\"accuracy\":10}}",
-                "{\"content\":\"질문\",\"location\":{\"longitude\":127.0,"
-                        + "\"accuracy\":10,\"capturedAt\":\""
-                        + OffsetDateTime.now() + "\"}}",
-                locationBody("37.5", "127.0", "10", "어제"))) {
-            mockMvc.perform(ask(body))
-                    .andExpect(status().isBadRequest());
-        }
+    void l4_빈_질문은_위치가_유효해도_400이다() throws Exception {
+        mockMvc.perform(ask("{\"content\":\"  \",\"location\":{\"latitude\":37.5,"
+                        + "\"longitude\":127.0,\"accuracy\":10,\"capturedAt\":\""
+                        + OffsetDateTime.now() + "\"}}"))
+                .andExpect(status().isBadRequest());
 
         verifyNoInteractions(askService);
     }
