@@ -928,6 +928,11 @@ public enum ErrorCode implements ResponseCode {
             "MEMBER_REVIEW_TAG_INVALID",
             "유효하지 않거나 중복된 평가 태그입니다."
     ),
+    CONTENT_MODERATION_BLOCKED(
+            HttpStatus.BAD_REQUEST,
+            "CONTENT_MODERATION_BLOCKED",
+            "올릴 수 없는 내용이 있어요. 고친 뒤 다시 올려 주세요."
+    ),
     CONTENT_REPORT_TARGET_NOT_FOUND(
             HttpStatus.NOT_FOUND,
             "CONTENT_REPORT_TARGET_NOT_FOUND",

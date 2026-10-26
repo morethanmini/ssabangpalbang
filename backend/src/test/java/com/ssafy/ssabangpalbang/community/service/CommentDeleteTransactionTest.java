@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.CommentQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentPostMetricsRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentSnapshot;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -101,6 +102,9 @@ class CommentDeleteTransactionTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @MockitoBean
+    private CommunityTextModerationService textModerationService;
 
     @MockitoBean
     private PostQueryRepository postQueryRepository;

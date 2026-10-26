@@ -24,6 +24,9 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -52,6 +55,7 @@ public class CommentCommandService {
     private final CommentCommandRepository commentCommandRepository;
     private final CommentQueryRepository commentQueryRepository;
     private final Clock clock;
+    private final CommunityTextModerationService textModerationService;
 
     @Transactional
     public CommentCreateResponse create(
@@ -62,11 +66,16 @@ public class CommentCommandService {
         String content = normalizeContent(request.content());
         Member member = findActiveMember(memberId);
         Post post = findCommentablePost(postId);
+        TextModerationResult moderation = textModerationService.inspect(content);
+        textModerationService.rejectIfBlocked(moderation);
 
         PostComment comment = postCommentRepository.save(
                 PostComment.create(postId, memberId, content)
         );
         postCommentRepository.flush();
+        textModerationService.reportIfNeeded(
+                moderation, ContentReportTargetType.COMMENT, comment.getId(), memberId, content
+        );
 
         PostInteractionRow interactions = postQueryRepository
                 .findInteractions(postId, memberId)
@@ -109,6 +118,8 @@ public class CommentCommandService {
                 lockedSnapshot,
                 memberId
         );
+        TextModerationResult moderation = textModerationService.inspect(content);
+        textModerationService.rejectIfBlocked(moderation);
 
         Instant updatedAt = clock.instant().truncatedTo(
                 ChronoUnit.MICROS
@@ -124,6 +135,9 @@ public class CommentCommandService {
                         commentId,
                         memberId
                 ));
+        textModerationService.reportIfNeeded(
+                moderation, ContentReportTargetType.COMMENT, updateRow.commentId(), memberId, updateRow.content()
+        );
 
         return assembleCommentResponse(
                 memberId,
