@@ -3497,6 +3497,7 @@ GET /api/v1/members/12?section=STUDIES&studyStatus=ACTIVE&page=0&size=20
 - `canFollow`은 본인이 아니고 현재 팔로우하지 않은 경우에만 `true`다.
 - `canSendMessage`는 본인이 아니고 현재 팔로우 중인 경우에만 `true`다.
 - 본인이면 `isFollowing=false`, `canFollow=false`, `canSendMessage=false`다.
+- `isBlocked`는 로그인 회원이 대상 회원을 차단했는지 나타낸다(BE-023). 본인이면 `false`다. 차단이 팔로우·쪽지 가능 여부에 주는 영향은 BE-024에서 반영한다.
 
 #### 탭별 목록
 
@@ -3558,6 +3559,7 @@ GET /api/v1/members/12?section=STUDIES&studyStatus=ACTIVE&page=0&size=20
     },
     "isMe": false,
     "isFollowing": true,
+    "isBlocked": false,
     "canFollow": false,
     "canSendMessage": true,
     "section": "STUDIES",
@@ -35742,6 +35744,120 @@ URI: /api/v1/content-reports/{reportId}
 | --- | --- | --- |
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
 | `404` | `CONTENT_REPORT_NOT_FOUND` | 없거나 다른 회원의 신고 |
+
+---
+
+## 사용자 차단 (BE-023)
+
+Method: PUT
+URI: /api/v1/members/{memberId}/block
+담당자: 이상민
+
+차단한 회원 기준의 개인 보호 설정이다. 운영자의 7일 소통 제한(BE-025)과는 별개다.
+팔로우와 같이 멱등하게 동작한다. 이미 차단한 회원을 다시 차단해도 `200`이다.
+
+### Response
+
+```json
+{
+  "success": true,
+  "code": "MEMBER_BLOCKED",
+  "message": "사용자를 차단했습니다.",
+  "data": {
+    "memberId": 12,
+    "isBlocked": true
+  },
+  "timestamp": "2026-10-26T12:00:00+09:00"
+}
+```
+
+이미 차단한 회원이면 `code`가 `MEMBER_ALREADY_BLOCKED`이고 `data`는 같다.
+
+### 처리 기준
+
+- 같은 회원·같은 대상은 한 행만 남는다(동시 요청 포함).
+- 차단 관계만 저장한다. 차단한 회원의 글·댓글·채팅 숨김, 팔로우·쪽지 제한은 BE-024에서 반영한다.
+- 차단 여부는 공개 프로필 조회(`GET /api/v1/members/{memberId}`)의 `isBlocked`로 확인한다.
+- 탈퇴 회원 데이터 파기 때 그 회원이 차단한 관계와 차단당한 관계를 모두 지운다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 회원 ID가 숫자가 아니거나 1 미만 |
+| `400` | `MEMBER_SELF_BLOCK_NOT_ALLOWED` | 본인 차단 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `404` | `MEMBER_NOT_FOUND` | 없거나 탈퇴한 회원 |
+
+---
+
+## 사용자 차단 해제
+
+Method: DELETE
+URI: /api/v1/members/{memberId}/block
+담당자: 이상민
+
+멱등하게 차단을 해제한다. 성공 code는 `MEMBER_UNBLOCKED`, 원래 차단하지 않았으면 `MEMBER_ALREADY_UNBLOCKED`이고 둘 다 `200`이다.
+`data`는 `{ "memberId": 12, "isBlocked": false }`다.
+탈퇴 유예 중인 회원도 해제할 수 있게 대상 회원 상태는 확인하지 않는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 회원 ID가 숫자가 아니거나 1 미만 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+
+---
+
+## 내 차단 목록 조회
+
+Method: GET
+URI: /api/v1/members/me/blocks
+담당자: 이상민
+
+최근 차단한 순서로 조회한다. 본인 목록만 조회할 수 있다.
+
+### Query Parameter
+
+| 이름 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `cursor` | Long | N | 이전 응답의 `nextCursor`. 1 이상 |
+| `size` | Integer | N | 1~100, 기본 20 |
+
+### Response
+
+```json
+{
+  "success": true,
+  "code": "MEMBER_BLOCK_LIST_SUCCESS",
+  "message": "차단 목록 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "memberId": 12,
+        "nickname": "옥수탐방러",
+        "profileImageUrl": null,
+        "selectedCharacterId": "PALBANG_RABBIT",
+        "blockedAt": "2026-10-26T12:00:00+09:00"
+      }
+    ],
+    "nextCursor": 25,
+    "hasNext": true
+  },
+  "timestamp": "2026-10-26T12:00:00+09:00"
+}
+```
+
+- 탈퇴했거나 탈퇴 유예 중인 회원은 목록에서 뺀다. 유예 기간 안에 계정을 복구하면 다시 보인다.
+- 닉네임·프로필은 조회 시점 값이다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `cursor`가 1 미만이거나 `size`가 1~100 밖 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
 
 ---
 
