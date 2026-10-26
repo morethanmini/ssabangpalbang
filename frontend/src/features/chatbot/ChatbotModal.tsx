@@ -268,8 +268,8 @@ export function ChatbotModal({
                     ? () => {
                         setReportNotice(null);
                         setReportTarget({
-                          targetType: 'CHATBOT_MESSAGE',
-                          targetId: String(message.messageId),
+                          targetType: 'CHATBOT_ANSWER',
+                          targetId: message.messageId,
                           targetPart: null,
                         });
                       }
@@ -400,10 +400,14 @@ export function ChatbotModal({
       {AI_CONTENT_REPORT_ENABLED && (
         <AiContentReportSheet
           onClose={() => setReportTarget(null)}
-          onReported={(target) => {
+          onReported={(target, { duplicate }) => {
             setReportTarget(null);
-            setReportedMessageIds((previous) => new Set(previous).add(Number(target.targetId)));
-            setReportNotice('신고를 보냈어요. 운영자가 확인할게요.');
+            setReportedMessageIds((previous) => new Set(previous).add(target.targetId));
+            setReportNotice(
+              duplicate
+                ? '이미 신고한 답변이에요. 운영자가 확인할게요.'
+                : '신고를 보냈어요. 운영자가 확인할게요.',
+            );
           }}
           target={reportTarget}
         />
