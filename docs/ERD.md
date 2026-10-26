@@ -1,5 +1,26 @@
 # 데이터베이스 ERD
 
+## 관리자 아파트 매물 (BE-050, V59)
+
+`business_account 1 ─ 0..1 broker_office 1 ─ N property_listing N ─ 1 apartment`.
+`property_listing 1 ─ N property_listing_audit`. 실거래 테이블 `apartment_transaction`과 독립된 **호가** 자료다.
+
+| 테이블 | 주요 컬럼·제약 | 역할 |
+| --- | --- | --- |
+| property_listing | office_id FK; source_reference(100); UNIQUE(office_id,source_reference) | 계약 사무소의 원본 매물번호. 둘 다 변경 불가, 대소문자 구분. 삭제 후에도 번호 재사용 불가 |
+| property_listing | apartment_id FK; trade_type; content JSONB; details_revision>0 | 기존 서울 단지 ID 연결, 거래유형·호가·면적·층·입주 문구·확인일·사진/사용권·광고 정보. 미입력은 null |
+| property_listing | status CHECK; approval JSONB; ACTIVE는 approval 필수; row_version≥0 | 내부 검수/중지 상태. 승인 스냅샷은 사업자·사무소 version, 상세 revision, 단지 fingerprint/이름/주소, 시점 보존 |
+| property_listing | created_by/updated_by/deleted_by_admin_id FK; (created_by_admin_id,client_request_id) UNIQUE; request_fingerprint | 실제 관리자, 생성 멱등성, 논리 삭제. 삭제 시각/행위자 동시 존재 CHECK |
+| property_listing_audit | listing_id FK; UNIQUE(listing_id,listing_version); actor_admin_id FK; action/from_status/to_status | 변경마다 한 건. 감사 저장 실패 시 본체 변경도 롤백 |
+| property_listing_audit | details_revision; snapshot JSONB; review JSONB; reason; created_at | 자료/단지/승인/당시 현재 버전과 검수 결과의 불변 스냅샷. REVIEW에만 review 필수 |
+
+CREATE/UPDATE에 한정한 부분 UNIQUE(listing_id,details_revision)가 과거 상세 버전의 유일한 원본을 보존한다. 별도 변경/삭제 API는 없다. DB 관리자 권한의 직접 SQL까지 불변 보장하는 저장소라는 의미는 아니다.
+사무소 원본 UNIQUE(office_id,source_reference)는 **실물 주택의 중복 판정이 아니다**. 호수·소유자 연락처를 수집하지 않으며, 다른 사무소의 같은 집 여부는 후속 정책이다.
+인덱스는 apartment_id/id, 미삭제 status/trade_type/id, 감사 listing_id/id, 행위자 FK를 포함한다. 관리 목록은 ID 페이지 후 scalar row 일괄 조회로 컬렉션 페이징과 N+1을 피한다.
+잠금은 admin→BM grant→business→office→listing 순서. 후보 가드는 JPA 관리 엔티티 대신 현재 DB scalar projection을 사용한다. 사업자 비활성·사무소 확인 해제/기한·취급지역·승인 버전/단지 식별정보 변경을 재확인한다.
+모든 외부 노출/문의 플래그는 false. 가격은 ASKING이다. 파일 원본은 내려받지 않고 비공개 소재/권리 근거 참조만 저장한다.
+신규 V59만 추가하며 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
+
 ## 이사·인테리어 제휴 관리 (BE-046, V58)
 
 `business_account 1 ─ 0..1 partner_profile 1 ─ N partner_profile_region / partner_profile_audit`.

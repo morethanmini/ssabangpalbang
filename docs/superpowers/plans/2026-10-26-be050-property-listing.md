@@ -38,10 +38,10 @@
 **Files:** Create `listing/controller/AdminPropertyListingController.java`, `listing/response/ListingResponseCode.java`; tests `admin/integration/ListingAdminHttpContract.java`, `ListingAdminHttpTest.java`, `ListingAdminHttpPostgresTest.java`; extend BM integration test scans for listing/apartment. Update docs/API.md, docs/ERD.md; add docs/requirements/BE-050.md, docs/review/BE-050_VERIFICATION.md.
 **Interfaces:** consumes Task1; publishes `/api/v1/admin/bm/listings` CRUD/status/reviews/audits/revisions and filters per spec. Existing API envelope/status codes.
 
-- [ ] Write real-cookie HTTP tests: create201/replay200, negative400/409, full review/edit/history/delete, no appJWT/anonymous/other role/CSRF, grant revocation/no mutation, missing/deleted404, filtered page and future/policy boundaries.
-- [ ] Run `gradlew.bat test --tests '*ListingAdminHttpTest' --console=plain`; Expected: missing route404 failures.
-- [ ] Implement controller/response codes and exact team contracts, policy boundaries and deployment warnings.
-- [ ] Run HTTP plus old BM tests; Expected: 0failure. Run PostgreSQL listings + existing BM/moderation; Expected: 0failure/0error/0skip. Run full `gradlew.bat test` with temporary2GB worker; Expected: 0failure, report conditional skips separately.
-- [ ] Commit `feat(S15P31F104-187): expose admin listing API and contracts`.
+- [x] Write real-cookie HTTP tests: create201/replay200, negative400/409, full review/edit/history/delete, no appJWT/anonymous/other role/CSRF, grant revocation/no mutation, missing/deleted404, filtered page and future/policy boundaries.
+- [x] Run `gradlew.bat test --tests '*ListingAdminHttpTest' --console=plain`; Expected: missing route404 failures. Actual:8 expected404 failures.
+- [x] Implement controller/response codes and exact team contracts, policy boundaries and deployment warnings.
+- [x] Run HTTP plus old BM tests; Expected: 0failure. Run PostgreSQL listings + existing BM/moderation; Expected: 0failure/0error/0skip. Actual:22 focused HTTP and120 expanded PostgreSQL pass; full suite success with2GB worker, conditional skips reported in verification.
+- [x] Commit `feat(S15P31F104-187): expose admin listing API and contracts`.
 
 Final: fresh whole-branch read-only review, one TDD fix pass for significant findings, complete verification record. Preserve branch/worktree and do not deploy or infer unresolved policies.

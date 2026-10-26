@@ -105,14 +105,17 @@ abstract class BmAdminIntegrationTestSupport {
     @ComponentScan({"com.ssafy.ssabangpalbang.business.service","com.ssafy.ssabangpalbang.business.controller",
             "com.ssafy.ssabangpalbang.partner.service","com.ssafy.ssabangpalbang.partner.controller",
             "com.ssafy.ssabangpalbang.broker.service","com.ssafy.ssabangpalbang.broker.controller",
+            "com.ssafy.ssabangpalbang.listing.service","com.ssafy.ssabangpalbang.listing.controller",
             "com.ssafy.ssabangpalbang.advertising.service","com.ssafy.ssabangpalbang.advertising.controller"})
     @EntityScan({"com.ssafy.ssabangpalbang.business.domain","com.ssafy.ssabangpalbang.advertising.domain",
             "com.ssafy.ssabangpalbang.partner.domain",
             "com.ssafy.ssabangpalbang.broker.domain",
+            "com.ssafy.ssabangpalbang.listing.domain","com.ssafy.ssabangpalbang.apartment.domain",
             "com.ssafy.ssabangpalbang.admin.domain","com.ssafy.ssabangpalbang.member"})
     @EnableJpaRepositories({"com.ssafy.ssabangpalbang.business.repository","com.ssafy.ssabangpalbang.advertising.repository",
             "com.ssafy.ssabangpalbang.partner.repository",
             "com.ssafy.ssabangpalbang.broker.repository",
+            "com.ssafy.ssabangpalbang.listing.repository","com.ssafy.ssabangpalbang.apartment.repository",
             "com.ssafy.ssabangpalbang.admin.repository","com.ssafy.ssabangpalbang.member.repository"})
     @Import({AdminAuthController.class,AdminAuthService.class,AdminSessionStore.class,AdminLoginFailureStore.class,
             SecurityContextAdminWebSessionVerifier.class,AdminBmAccessService.class,AuthSecurityConfiguration.class,
