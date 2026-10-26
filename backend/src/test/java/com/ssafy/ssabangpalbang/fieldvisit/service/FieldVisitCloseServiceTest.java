@@ -19,6 +19,7 @@ import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -46,6 +47,7 @@ class FieldVisitCloseServiceTest {
     private FieldParticipantRepository participantRepository;
     private ReportRepository reportRepository;
     private ApplicationEventPublisher eventPublisher;
+    private ApartmentReviewPendingRecorder reviewPending;
     private FieldVisitCloseService service;
     private Study study;
 
@@ -56,13 +58,15 @@ class FieldVisitCloseServiceTest {
         participantRepository = mock(FieldParticipantRepository.class);
         reportRepository = mock(ReportRepository.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
+        reviewPending = mock(ApartmentReviewPendingRecorder.class);
         service = new FieldVisitCloseService(
                 accessService,
                 sessionRepository,
                 participantRepository,
                 new FieldVisitSessionCloser(eventPublisher, reportRepository),
                 reportRepository,
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                reviewPending
         );
         study = study();
         when(accessService.requireStudy(STUDY_ID)).thenReturn(study);
