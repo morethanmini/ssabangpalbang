@@ -56,13 +56,14 @@ public sealed interface TransactionSyncItem permits TransactionSyncItem.Upsert, 
         }
 
         /**
-         * 단지 매칭에 실패한 결손이면 true: {@code APARTMENT_NOT_FOUND}, {@code AMBIGUOUS_MATCH}, 매처의 {@code INVALID_FIELD}
+         * 단지 매칭에 실패한 결손이면 true: {@code APARTMENT_NOT_FOUND}, {@code AMBIGUOUS_MATCH}, {@code REVIEW_REQUIRED}(226 부분일치
+         * 보류), 매처의 {@code INVALID_FIELD}
          * (sggCd·umdCd 형식 오류, gap_key = dedup_key). 같은 dedup_key로 이미 저장된 거래는 단지에서 떼어낸다(D2).
          * 정규화 단계 결손({@code RAW:} 키 {@code INVALID_FIELD}, {@code PARSE_ERROR})은 false다.
          */
         public boolean matchingFailure() {
             return switch (reason) {
-                case APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH -> true;
+                case APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, REVIEW_REQUIRED -> true;
                 case INVALID_FIELD -> !gapKey.startsWith(RawGapKey.PREFIX);
                 case PARSE_ERROR -> false;
             };

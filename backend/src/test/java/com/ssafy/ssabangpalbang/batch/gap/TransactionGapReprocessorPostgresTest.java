@@ -100,7 +100,7 @@ class TransactionGapReprocessorPostgresTest {
         assertThat(transactions(X)).hasSize(2).allSatisfy(row -> {
             assertThat(row.get("apartment_id")).isEqualTo(apartmentA);
             assertThat(row.get("match_method")).isEqualTo("MANUAL_RULE");
-            assertThat(row.get("matcher_version")).isEqualTo("match-v1");
+            assertThat(row.get("matcher_version")).isEqualTo("match-v2");
             assertThat(row.get("price")).isEqualTo(285_000L);
         });
         assertThat(gapRow(x1)).containsEntry("status", "RESOLVED").containsEntry("resolved_by", "BATCH");
@@ -110,7 +110,7 @@ class TransactionGapReprocessorPostgresTest {
         assertThat(stillPending).containsEntry("status", "PENDING")
                 .containsEntry("retry_count", 1)
                 .containsEntry("reason_code", "APARTMENT_NOT_FOUND")
-                .containsEntry("matcher_version", "match-v1");
+                .containsEntry("matcher_version", "match-v2");
         assertThat(stillPending.get("last_retried_at")).isNotNull();
         assertThat(stillPending.get("resolved_at")).isNull();
     }

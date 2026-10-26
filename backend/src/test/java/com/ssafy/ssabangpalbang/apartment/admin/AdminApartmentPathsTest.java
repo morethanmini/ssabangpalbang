@@ -38,7 +38,7 @@ class AdminApartmentPathsTest {
     void 관리자_컨트롤러의_모든_경로가_APARTMENT_권한_경로_묶음_안에_있다() {
         Set<String> paths = adminControllerPaths();
 
-        // 스캔이 실제로 동작하는지(223·238·207 대표 경로)
+        // 스캔이 실제로 동작하는지(223·238·207·226 대표 경로)
         assertThat(paths).contains(
                 "/api/v1/admin/apartment/apartments",
                 "/api/v1/admin/apartment/apartments/{apartmentId}",
@@ -47,7 +47,9 @@ class AdminApartmentPathsTest {
                 "/api/v1/admin/apartment/transaction-sources",
                 "/api/v1/admin/apartment/transactions/recollect",
                 "/api/v1/admin/apartment/match-rules/{ruleId}/delete-preview",
-                "/api/v1/admin/apartment/exclusions/{exclusionId}"
+                "/api/v1/admin/apartment/exclusions/{exclusionId}",
+                "/api/v1/admin/apartment/transaction-links/review",
+                "/api/v1/admin/apartment/relinks/{historyId}/retry"
         );
         PathPattern apartmentPattern = PathPatternParser.defaultInstance.parse(AdminPermission.APARTMENT.pathPattern());
         List<String> outside = paths.stream()

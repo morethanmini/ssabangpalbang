@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.batch.run;
 
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionRelinkRepository;
 import com.ssafy.ssabangpalbang.batch.ledger.ApartmentPartitionLedgerListener;
 import com.ssafy.ssabangpalbang.batch.ledger.IngestTaskLedgerRepository;
 import com.ssafy.ssabangpalbang.batch.support.SqlStates;
@@ -36,6 +37,9 @@ import java.util.Objects;
  *   <li>원장을 먼저, 메타를 나중에 바꾼다. 중간에 실패해도 메타가 실행 중으로 남아 다음 기동에서 다시 정리된다.</li>
  *   <li>정리에 실패해도 애플리케이션 기동은 막지 않는다(로그만 남긴다). 이때 남은 실행 때문에 재시작은
  *       {@code ALREADY_RUNNING}으로 거절된다.</li>
+ *   <li>226 재연결 이력: 같은 잠금 안에서 {@code RUNNING}으로 남은 {@code transaction_relink_history}를 끝낸다(무엇이든 커밋했으면
+ *       {@code PARTIAL}, 아니면 {@code FAILED}, {@code last_error='INTERRUPTED'}). 재연결은 잠금을 쥔 채 끝까지 실행하므로 잠금을 잡은
+ *       시점의 {@code RUNNING} 이력은 모두 중단된 것이다. 재시도로 이어서 실행할 수 있다.</li>
  * </ul>
  */
 @Component
@@ -51,25 +55,28 @@ public class InterruptedExecutionRecovery {
     private final JobRepository jobRepository;
     private final IngestTaskLedgerRepository ledgerRepository;
     private final IngestJobRunner jobRunner;
+    private final TransactionRelinkRepository relinkRepository;
 
     public InterruptedExecutionRecovery(
             JobExplorer jobExplorer,
             JobRepository jobRepository,
             IngestTaskLedgerRepository ledgerRepository,
-            IngestJobRunner jobRunner
+            IngestJobRunner jobRunner,
+            TransactionRelinkRepository relinkRepository
     ) {
         this.jobExplorer = Objects.requireNonNull(jobExplorer);
         this.jobRepository = Objects.requireNonNull(jobRepository);
         this.ledgerRepository = Objects.requireNonNull(ledgerRepository);
         this.jobRunner = Objects.requireNonNull(jobRunner);
+        this.relinkRepository = Objects.requireNonNull(relinkRepository);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         try {
             RecoveryResult result = jobRunner.runExclusively(this::recover);
-            log.info("[batch-recovery] 기동 시 중단 실행 정리 · 실행 {}건 · Step 실행 {}건 · 원장 {}건",
-                    result.jobExecutions(), result.stepExecutions(), result.tasks());
+            log.info("[batch-recovery] 기동 시 중단 실행 정리 · 실행 {}건 · Step 실행 {}건 · 원장 {}건 · 재연결 이력 {}건",
+                    result.jobExecutions(), result.stepExecutions(), result.tasks(), result.relinkHistories());
         } catch (RuntimeException exception) {
             // 정리하지 못한 실행 중 메타는 재기동(다음 기동 시 정리)으로만 풀린다(docs/BATCH_INGEST.md 12.4).
             log.error("[batch-recovery] 기동 시 중단 실행 정리 실패, 원인 해결 후 재기동이 필요합니다 · {} · sqlState={}",
@@ -103,7 +110,11 @@ public class InterruptedExecutionRecovery {
                         jobName, execution.getId(), runKey, failedSteps, failedTasks);
             }
         }
-        return new RecoveryResult(jobExecutions, stepExecutions, tasks);
+        List<Long> relinkHistories = relinkRepository.finishInterrupted(INTERRUPTED_ERROR_CODE);
+        if (!relinkHistories.isEmpty()) {
+            log.warn("[batch-recovery] 중단된 재연결 이력을 정리 · historyIds={}", relinkHistories);
+        }
+        return new RecoveryResult(jobExecutions, stepExecutions, tasks, relinkHistories.size());
     }
 
     private int failExecution(JobExecution execution) {
@@ -126,6 +137,6 @@ public class InterruptedExecutionRecovery {
         return failedSteps;
     }
 
-    record RecoveryResult(int jobExecutions, int stepExecutions, int tasks) {
+    record RecoveryResult(int jobExecutions, int stepExecutions, int tasks, int relinkHistories) {
     }
 }

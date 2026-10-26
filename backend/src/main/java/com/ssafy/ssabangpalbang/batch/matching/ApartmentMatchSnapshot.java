@@ -177,6 +177,19 @@ public final class ApartmentMatchSnapshot {
         return deletedRules.getOrDefault(new RuleKey(aptSeq, aptDong), Set.of());
     }
 
+    /**
+     * 실거래 원문 도로명(시군구 + 도로명 + 본번·부번)과 같은 도로명 키의 후보 아파트 id(중복 없음, 오름차순). 도로명이 없거나
+     * 후보가 없으면 빈 목록. 226 검수 조회의 "같은 도로명 키 후보 2개 이상" 경고가 쓴다(매처와 같은 키 정규화).
+     */
+    public List<Long> roadCandidateIds(String sggCd, String roadNm, String roadNmBonbun, String roadNmBubun) {
+        String lawdCode = trim(sggCd);
+        String roadPart = RoadAddressKey.fromParts(roadNm, roadNmBonbun, roadNmBubun);
+        if (lawdCode.isEmpty() || roadPart.isEmpty()) {
+            return List.of();
+        }
+        return byRoadKey(roadKey(lawdCode, roadPart)).stream().map(Candidate::id).distinct().toList();
+    }
+
     List<Candidate> byRoadKey(String key) {
         return roadIndex.getOrDefault(key, List.of());
     }

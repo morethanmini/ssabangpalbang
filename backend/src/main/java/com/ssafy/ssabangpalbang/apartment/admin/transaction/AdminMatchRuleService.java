@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentPaths;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GapRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.RuleRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.MatchRuleCoverageEvaluator.Coverage;
@@ -39,18 +40,22 @@ import java.util.TreeSet;
  *   <li><b>미리보기:</b> 다시 매칭될 PENDING 결손 수(재처리와 같은 코드, {@link MatchRuleCoverageEvaluator}), 이미 저장된 거래 중
  *       대상 아파트가 아닌 수, 분할 단지 경고(후보 둘 이상 또는 저장 거래가 둘 이상의 아파트, 2026-10-22 사용자 결정: 차단하지 않고
  *       238 병합 안내).</li>
- *   <li><b>적용 불가:</b> 저장 거래 영향 &gt; 0({@code EXISTING_TRANSACTIONS_AFFECTED}), 동 규칙인데 덮을 결손 0
- *       ({@code NOTHING_TO_COVER}). 대상 아파트가 없으면 404. 같은 키 규칙이 다른 아파트면 409 {@code MATCH_RULE_CONFLICT}.</li>
+ *   <li><b>적용 불가:</b> 저장 거래 영향 &gt; 0({@code EXISTING_TRANSACTIONS_AFFECTED}, 409 {@code data.relinkPreviewPath}로 226
+ *       재연결 미리보기 경로와 요청 예시를 안내), 동 규칙인데 덮을 결손 0({@code NOTHING_TO_COVER}). 대상 아파트가 없으면 404.
+ *       같은 키 규칙이 다른 아파트면 409 {@code MATCH_RULE_CONFLICT}(226 {@code RULE_UPDATE} 안내).</li>
  *   <li><b>적용:</b> 적재 Job과 배타({@link AdminIngestOperations}) → 한 트랜잭션에서 아파트 공유 잠금·같은 키 규칙 잠금·미리보기 재계산·
  *       INSERT(V40 부분 UNIQUE) → 커밋 뒤 161 재처리({@code byAptSeq} 또는 {@code byAptSeqAndDong}). 같은 키의 살아 있는 규칙이 같은
  *       아파트면 그 규칙을 돌려주고(재처리는 다시 한다), 다른 아파트면 409.</li>
  *   <li><b>삭제:</b> 기존 D2 {@link ApartmentMatchRuleDeletionService}를 그대로 부른다(붙어 있던 거래를 떼어내 PENDING 결손).</li>
  * </ul>
- * 이미 저장된 거래의 {@code apartment_id}를 이 API로 바꾸지 않는다. 변경은 238과 같은 잠금
+ * 이미 저장된 거래의 {@code apartment_id}를 이 API로 바꾸지 않는다(226 재연결 엔진). 변경은 226·238과 같은 잠금
  * ({@code IngestJobRunner#runExclusive})으로 한 번에 하나만 실행한다.
  */
 @Service
 public class AdminMatchRuleService {
+
+    /** 저장 거래 영향으로 막혔을 때 안내하는 226 재연결 미리보기 경로. */
+    public static final String RELINK_PREVIEW_PATH = AdminApartmentPaths.RELINKS + "/preview";
 
     private static final Logger log = LoggerFactory.getLogger(AdminMatchRuleService.class);
 
@@ -182,7 +187,28 @@ public class AdminMatchRuleService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("ruleId", rule.id());
         data.put("apartmentId", rule.apartmentId());
+        // 226: 같은 키 규칙을 다른 아파트로 바꾸려면 재연결 엔진의 규칙 수정(RULE_UPDATE)을 쓴다.
+        data.put("relinkPreviewPath", RELINK_PREVIEW_PATH);
+        data.put("relinkRequest", relinkRequest(key, Map.of(
+                "type", "RULE_UPDATE", "ruleId", rule.id(), "apartmentId", key.apartmentId()
+        )));
         throw new BusinessException(ErrorCode.MATCH_RULE_CONFLICT, data);
+    }
+
+    private static Map<String, Object> relinkRequest(RuleKey key, Map<String, Object> target) {
+        return relinkRequest(key.aptSeq(), key.aptDong(), target);
+    }
+
+    /**
+     * 226 재연결 미리보기 요청 본문 예시(사유는 관리자가 채운다). 207 적용과 226 재연결의 409 {@code MATCH_RULE_CONFLICT}·
+     * {@code MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED}가 같은 키({@code data.relinkRequest})로 안내한다.
+     */
+    public static Map<String, Object> relinkRequest(String aptSeq, String aptDong, Map<String, Object> target) {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("aptSeq", aptSeq);
+        request.put("aptDong", aptDong);
+        request.put("target", target);
+        return request;
     }
 
     private Preview compute(RuleKey key) {
@@ -226,6 +252,13 @@ public class AdminMatchRuleService {
         data.put("pendingGapsCovered", preview.covered());
         data.put("pendingGapsNotCovered", preview.notCovered());
         data.put("existingTransactionsAffected", preview.affected());
+        if (existing) {
+            // 226: 저장 거래까지 함께 옮기는 경로(재연결 미리보기 → 실행)를 안내한다. 이 API의 단순 적용은 그대로다.
+            data.put("relinkPreviewPath", RELINK_PREVIEW_PATH);
+            data.put("relinkRequest", relinkRequest(key, Map.of(
+                    "type", "RULE_APPLY", "apartmentId", key.apartmentId()
+            )));
+        }
         return new BusinessException(code, data);
     }
 

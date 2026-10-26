@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 실거래 1건을 단지({@code apartment.id})에 연결한다. 상태가 없고 스냅샷만 읽으므로 매칭 중 DB를 조회하지 않는다.
@@ -18,11 +19,19 @@ import java.util.regex.Pattern;
  * 정규화 단지명이 같은 후보만 남기고, 그래도 하나가 아니면 다음 단계로 넘어가지 않고
  * {@link GapReasonCode#AMBIGUOUS_MATCH}로 끝낸다(임의 후보를 고르지 않는다). 자동 매칭 결과가 그 거래 키의 지운 수동
  * 규칙이 가리키던 아파트면 {@link GapReasonCode#APARTMENT_NOT_FOUND}다. 규칙은 docs/BATCH_INGEST.md 9절.
+ *
+ * <p>부분일치 단계(match-v2, S15P31F104-226): 후보를 찾으면 후보가 1개여도 확정하지 않고
+ * {@link GapReasonCode#REVIEW_REQUIRED}(후보 id)로 돌려준다. 부분일치는 다른 단지를 붙이는 경우가 있어(예: 개포자이르네 ↔
+ * 개포자이아파트) 관리자 확인 전에는 저장·노출하지 않는다. 관리자가 확정하면 수동 규칙({@link MatchMethod#MANUAL_RULE})이 된다.
+ * {@link MatchMethod#NAME_PARTIAL}은 match-v1로 저장된 행 호환·이력용으로만 남는다.
  */
 public final class ApartmentMatcher {
 
-    /** 매칭 규칙(단계·정규화)을 바꾸면 올린다. {@code matcher_version} 컬럼(20자)에 저장된다. */
-    public static final String MATCHER_VERSION = "match-v1";
+    /**
+     * 매칭 규칙(단계·정규화)을 바꾸면 올린다. {@code matcher_version} 컬럼(20자)에 저장된다.
+     * match-v2(S15P31F104-226): 부분일치를 저장하지 않고 {@link GapReasonCode#REVIEW_REQUIRED}로 보류한다.
+     */
+    public static final String MATCHER_VERSION = "match-v2";
 
     private static final Pattern FIVE_DIGITS = Pattern.compile("[0-9]{5}");
     private static final int MIN_PARTIAL_NAME_LENGTH = 2;
@@ -91,9 +100,8 @@ public final class ApartmentMatcher {
             List<Candidate> partial = snapshot.byLegalDong(legalDongCode).stream()
                     .filter(candidate -> partiallyMatches(candidate.nameKey(), tradeNameKey))
                     .toList();
-            MatchResult result = resolve(partial, tradeNameKey, MatchMethod.NAME_PARTIAL, triedKeys);
-            if (result != null) {
-                return blockDeletedRuleTarget(result, blocked, triedKeys);
+            if (!partial.isEmpty()) {
+                return reviewRequired(distinctIds(partial), blocked, tradeNameKey, triedKeys);
             }
         }
 
@@ -126,7 +134,7 @@ public final class ApartmentMatcher {
     }
 
     /**
-     * 자동 매칭(도로명·단지명·부분일치) 결과가 지운 규칙의 아파트면 미매칭({@code APARTMENT_NOT_FOUND})으로 바꾼다
+     * 자동 매칭(도로명·단지명) 결과가 지운 규칙의 아파트면 미매칭({@code APARTMENT_NOT_FOUND})으로 바꾼다
      * (2026-10-21 사용자 결정 D2). 다른 아파트로의 자동 매칭과 AMBIGUOUS_MATCH는 그대로 둔다.
      */
     private static MatchResult blockDeletedRuleTarget(MatchResult result, Set<Long> blocked, List<String> triedKeys) {
@@ -140,6 +148,59 @@ public final class ApartmentMatcher {
                         + ", apartmentId=" + matched.apartmentId() + ", keys=" + triedKeys,
                 List.of()
         );
+    }
+
+    /**
+     * 부분일치 후보(match-v2): 지운 규칙의 아파트를 뺀 후보가 있으면 {@code REVIEW_REQUIRED}(후보 id 오름차순), 모두 지운 규칙의
+     * 아파트면 {@code APARTMENT_NOT_FOUND}(D2와 같은 문구). 후보 수와 관계없이 확정하지 않는다.
+     */
+    private static MatchResult reviewRequired(
+            List<Long> candidateIds,
+            Set<Long> blocked,
+            String tradeNameKey,
+            List<String> triedKeys
+    ) {
+        List<Long> allowed = candidateIds.stream().filter(id -> !blocked.contains(id)).toList();
+        if (allowed.isEmpty()) {
+            return unmatched(
+                    GapReasonCode.APARTMENT_NOT_FOUND,
+                    "삭제된 수동 매칭 규칙의 단지라 자동 매칭하지 않습니다. stage=" + MatchMethod.NAME_PARTIAL
+                            + ", apartmentId=" + candidateIds.stream().map(String::valueOf)
+                            .collect(Collectors.joining(","))
+                            + ", keys=" + triedKeys,
+                    List.of()
+            );
+        }
+        return unmatched(
+                GapReasonCode.REVIEW_REQUIRED,
+                "stage=" + MatchMethod.NAME_PARTIAL + ", candidates=" + allowed.size()
+                        + ", nameKey=" + tradeNameKey + ", keys=" + triedKeys,
+                allowed
+        );
+    }
+
+    /**
+     * 수동 규칙만으로 판정한다(S15P31F104-226 재연결 엔진: 저장 거래의 {@code apt_seq}·{@code apt_dong}만 있으면 원문 없이 판정할 수 있다).
+     * 살아 있는 동 규칙 → 단지 전체 규칙 순서는 {@link #match}와 같다. 규칙이 없으면 null(자동 매칭 단계가 필요하다).
+     */
+    public MatchResult.Matched matchByRule(String aptSeq, String aptDong) {
+        String seq = ApartmentMatchSnapshot.trim(aptSeq);
+        if (seq.isEmpty()) {
+            return null;
+        }
+        String dong = ApartmentMatchSnapshot.trim(aptDong);
+        Long ruleApartmentId = snapshot.manualRule(seq, dong);
+        if (ruleApartmentId == null && !dong.isEmpty()) {
+            ruleApartmentId = snapshot.manualRule(seq, "");
+        }
+        return ruleApartmentId == null
+                ? null
+                : new MatchResult.Matched(ruleApartmentId, MatchMethod.MANUAL_RULE, MATCHER_VERSION);
+    }
+
+    /** 이 매처가 쓰는 스냅샷(검수 조회의 도로명 후보 수 계산 등, S15P31F104-226). */
+    public ApartmentMatchSnapshot snapshot() {
+        return snapshot;
     }
 
     /**

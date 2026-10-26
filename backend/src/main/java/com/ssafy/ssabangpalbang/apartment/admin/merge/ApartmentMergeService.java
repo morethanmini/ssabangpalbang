@@ -355,6 +355,13 @@ public class ApartmentMergeService {
                     "흡수할 아파트를 가리키던 지운 수동 매칭 규칙 " + deletedRules + "건이 대표로 옮겨집니다. 그 aptSeq(+동) 거래는 "
                             + "대표에 자동 매칭되지 않습니다."));
         }
+        int unfinishedRelinks = mergeRepository.countUnfinishedRelinks(target.absorbedIds());
+        if (unfinishedRelinks > 0) {
+            warnings.add(new MergeWarning(MergeWarning.UNFINISHED_RELINK,
+                    "흡수할 아파트를 목표로 한 미완료 재연결(RUNNING·PARTIAL·FAILED)이 " + unfinishedRelinks + "건 있습니다. "
+                            + "병합 뒤 재시도하면 없어진 아파트를 가리켜 실패할 수 있으니, 먼저 재시도해 끝내거나 대표 아파트로 "
+                            + "새로 재연결해 주세요."));
+        }
         if (ingestJobRunner.isIngestActive()) {
             warnings.add(new MergeWarning(MergeWarning.INGEST_RUNNING,
                     "아파트·실거래 적재가 실행 중이라 지금 병합하면 거절됩니다(409). 적재가 끝난 뒤 실행해 주세요."));

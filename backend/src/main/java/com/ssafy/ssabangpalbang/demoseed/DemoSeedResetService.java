@@ -22,10 +22,11 @@ import java.util.Set;
  *
  * <p><b>보존 대상</b>은 다시 만드는 비용이 큰 참조 데이터뿐이다 — 아파트 마스터·실거래·이미지,
  * 아파트 RAG 색인, 배치 적재 원장(작업 원장·결손 원장·수동 매칭 규칙), 아파트 K-apt 연결 결정,
- * 병합 별칭·병합 이력(V70), 실거래 원문·결손 제외 규칙(V71), Flyway 이력,
+ * 병합 별칭·병합 이력(V70), 실거래 원문·결손 제외 규칙(V71), 연결 검수·재연결 이력(V72), Flyway 이력,
  * PostGIS 시스템 테이블.
  * 수동 매칭 규칙의 {@code created_by}, 제외 규칙의 {@code created_by}·{@code deleted_by}({@code ADMIN:n} 문자열), 아파트의
- * {@code created_by}·{@code updated_by}, 연결 결정의 {@code decided_by}, 병합 이력의 {@code merged_by}는 member FK가 없어
+ * {@code created_by}·{@code updated_by}, 연결 결정의 {@code decided_by}, 병합 이력의 {@code merged_by}, 검수의
+ * {@code reviewed_by}·재연결 이력의 {@code requested_by}({@code ADMIN:n})는 member FK가 없어
  * member를 비워도 함께 지워지지 않는다. 병합 별칭이 빠지면 다음 동기화가 흡수된 단지를 새 행으로 되살린다.
  * Spring Batch 메타({@code batch_*})는 비워져도 시퀀스가 초기화되지 않아 원장의 {@code job_execution_id}와
  * 겹치지 않으므로 보존하지 않는다.</p>
@@ -55,7 +56,10 @@ public class DemoSeedResetService {
             "apartment_kapt_alias",
             "apartment_merge_history",
             "transaction_source_record",
-            "ingest_exclusion_rule"
+            "ingest_exclusion_rule",
+            "transaction_link_review",
+            "transaction_relink_history",
+            "transaction_relink_item"
     );
 
     /**

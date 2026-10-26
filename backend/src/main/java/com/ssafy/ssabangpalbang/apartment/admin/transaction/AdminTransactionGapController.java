@@ -46,7 +46,7 @@ public class AdminTransactionGapController {
     @Operation(
             summary = "미매칭 실거래 묶음 조회",
             description = "PENDING 실거래 결손을 payload aptSeq로 묶어 결손이 많은 순으로 반환합니다. 묶음마다 단지명 표기, 법정동, 도로명·지번·"
-                    + "건축연도(원문), 동·계약월·사유별 건수, 후보 아파트, 살아 있는 수동 규칙, "
+                    + "건축연도(원문), 동·계약월·사유별 건수, 후보 아파트와 후보별 원문 비교 경고(candidateWarnings), 살아 있는 수동 규칙, "
                     + "이미 저장된 거래와 연결 아파트를 담습니다."
     )
     @ApiResponses({
@@ -58,7 +58,7 @@ public class AdminTransactionGapController {
     public ApiResponse<PageResponse<TransactionGapGroupItem>> getGroups(
             @Parameter(description = "시군구 코드 5자리(payload sggCd)", example = "11680")
             @RequestParam(required = false) String districtCode,
-            @Parameter(description = "사유 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, INVALID_FIELD, PARSE_ERROR", example = "APARTMENT_NOT_FOUND")
+            @Parameter(description = "사유 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, REVIEW_REQUIRED, INVALID_FIELD, PARSE_ERROR", example = "APARTMENT_NOT_FOUND")
             @RequestParam(required = false) String reasonCode,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size
@@ -72,7 +72,8 @@ public class AdminTransactionGapController {
     @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS)
     @Operation(
             summary = "미매칭 실거래 목록 조회",
-            description = "PENDING 실거래 결손을 최근순으로 반환합니다. payload(원문), 매처가 시도한 키, 후보 아파트, 원문 id를 담습니다."
+            description = "PENDING 실거래 결손을 최근순으로 반환합니다. payload(원문), 매처가 시도한 키, 후보 아파트와 후보별 원문 비교 경고"
+                    + "(candidateWarnings), 원문 id를 담습니다."
     )
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "목록 조회 성공"),

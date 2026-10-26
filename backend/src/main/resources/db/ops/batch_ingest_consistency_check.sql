@@ -5,8 +5,9 @@
 --
 -- SELECT만 한다(쓰기 없음). Flyway 경로 밖이라 마이그레이션으로 실행되지 않는다.
 --   psql -v ON_ERROR_STOP=1 -f backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql
--- 결과 열: invariant(I1~I8, I10~I11, INFO1), subject(위반 대상), detail(비교한 값).
--- I10·I11은 S15P31F104-207 결손 제외 규칙 불변식이다. INFO1은 위반이 아닌 정보(원문 보관 전 저장 거래 수)라
+-- 결과 열: invariant(I1~I8, I10~I12, INFO1), subject(위반 대상), detail(비교한 값).
+-- I10·I11은 S15P31F104-207 결손 제외 규칙 불변식이다. I12는 S15P31F104-226 부분일치 보류 정책(match-v2)의 불변식으로,
+-- 배포 시 NAME_PARTIAL 전환(16.6절) 전에는 위반으로 나온다. INFO1은 위반이 아닌 정보(원문 보관 전 저장 거래 수)라
 -- 0행이 아닐 수 있다(테스트의 IngestConsistencyChecker는 INFO 쿼리를 위반으로 세지 않는다).
 --
 -- 적재 Job이 실행 중이 아닐 때 돌린다. 실행 중에는 원장 DONE 기록과 Step 실행 COMPLETED 기록 사이의 짧은 틈에
@@ -189,6 +190,15 @@ JOIN ingest_exclusion_rule r
             AND (r.apt_dong = '' OR t.apt_dong = r.apt_dong))
    )
 ORDER BY t.id, r.id;
+
+-- [I12] 부분일치(match_method = NAME_PARTIAL) 저장 거래가 없다(226 match-v2는 부분일치를 저장하지 않고 REVIEW_REQUIRED 결손으로 둔다).
+-- 배포 시 전환(POST /api/v1/admin/apartment/relinks/name-partial-conversion) 뒤 0행이어야 한다. 행이 많을 수 있어 요약 1행
+SELECT 'I12' AS invariant,
+       'apartment_transaction' AS subject,
+       'match_method=NAME_PARTIAL 저장 거래 ' || count(*) || '건' AS detail
+FROM apartment_transaction t
+WHERE t.match_method = 'NAME_PARTIAL'
+HAVING count(*) > 0;
 
 -- [INFO1] 정보(위반 아님): 원문(transaction_source_record)이 없는 저장 거래 수. 원문 보관(V71) 전에 저장돼 다시 수집되지 않은
 -- 거래다. 관리자 API는 sourceAvailable=false로 보여 준다. 원문 보완 재수집(POST /api/v1/admin/apartment/transactions/recollect)으로 줄어든다.
