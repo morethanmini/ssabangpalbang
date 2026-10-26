@@ -35907,6 +35907,7 @@ Base URI: `/api/v1/admin/bm/listings`. 담당 박재명. BE-049 사무소와 BE-
 `readiness={candidateEligible,blockers}`는 **조회 시점의 내부 후보 상태**다. 승인 당시 상세 revision·사업자/사무소 version·단지 식별정보가 현재 DB와 일치해야 한다. 외부 게시 허가나 실시간 중개 계약 보장이 아니다.
 blockers: BUSINESS_INELIGIBLE, BUSINESS_CHANGED, OFFICE_DELETED, OFFICE_NOT_VERIFIED, VERIFICATION_EXPIRED, OFFICE_REGION_MISMATCH, APARTMENT_INELIGIBLE, LISTING_DELETED, LISTING_NOT_APPROVED, APPROVAL_MISSING, OFFICE_CHANGED, DETAILS_CHANGED, APARTMENT_CHANGED; 내부 미존재 판정은 LISTING_UNAVAILABLE. 여러 원인은 중복 없이 함께 반환한다.
 페이지 data는 `{items,page,size,totalElements,hasNext}`. 감사 item은 auditId/actorAdminId/action/fromStatus/toStatus/listingVersion/detailsRevision/snapshot/review/reason/createdAt이다. snapshot은 officeId/sourceReference/details/apartment/approval/businessVersion/officeVersion을 보존한다.
+관리 매물 목록은 한 REPEATABLE_READ 트랜잭션 스냅샷에서 ID·count·상세/준비 상태를 읽는다. 조회 중 다른 관리자가 재매핑/상태 변경/삭제해도 한 응답의 필터와 개수가 뒤섞이지 않는다. 기존 관리자/BM 권한 행 잠금은 응답 조회 종료까지 유지한다. 내부 호출자가 낮은 격리수준 트랜잭션에 합류시키면 예외로 차단한다. 서로 다른 페이지 요청 사이의 변경까지 고정하는 cursor/session 계약은 아니다. 동시 계정 변경 등으로 직렬화 충돌이 나면 새 요청으로 다시 조회해야 한다.
 상세 버전 data는 listingId/detailsRevision/details/apartment/actorAdminId/createdAt이다. 마스터 수정 후에도 당시 단지명·주소를 보존한다.
 
 ### 오류·미정 정책

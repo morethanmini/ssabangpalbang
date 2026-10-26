@@ -18,6 +18,7 @@ CREATE/UPDATE에 한정한 부분 UNIQUE(listing_id,details_revision)가 과거 
 사무소 원본 UNIQUE(office_id,source_reference)는 **실물 주택의 중복 판정이 아니다**. 호수·소유자 연락처를 수집하지 않으며, 다른 사무소의 같은 집 여부는 후속 정책이다.
 인덱스는 apartment_id/id, 미삭제 status/trade_type/id, 감사 listing_id/id, 행위자 FK를 포함한다. 관리 목록은 ID 페이지 후 scalar row 일괄 조회로 컬렉션 페이징과 N+1을 피한다.
 잠금은 admin→BM grant→business→office→listing 순서. 후보 가드는 JPA 관리 엔티티 대신 현재 DB scalar projection을 사용한다. 사업자 비활성·사무소 확인 해제/기한·취급지역·승인 버전/단지 식별정보 변경을 재확인한다.
+매물 목록의 ID/count/scalar 상세는 하나의 REPEATABLE_READ 스냅샷으로 일치시킨다. 관리자/BM 권한 잠금을 유지하고, 낮은 격리수준의 기존 트랜잭션 합류는 거부한다. 별도 연결/중첩 트랜잭션이나 데이터 쓰기 잠금을 추가하지 않는다.
 모든 외부 노출/문의 플래그는 false. 가격은 ASKING이다. 파일 원본은 내려받지 않고 비공개 소재/권리 근거 참조만 저장한다.
 신규 V59만 추가하며 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
 

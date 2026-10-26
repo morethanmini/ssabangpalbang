@@ -21,6 +21,7 @@ Jira S15P31F104-187 / 박재명 / 8SP / S03 유지. 선행 BE-049·BE-071 Done, 
 - 잠금 순서 admin→BM grant→business→office→listing. 버전 충돌/다른 관리자 동시 같은 sourceReference 등록을 직렬화하고 DB UNIQUE로 보완한다. 읽기/준비 판정은 scalar DB projection으로 기존 JPA 캐시를 우회한다.
 - 내부 candidateEligible은 승인/미삭제, 현재 활성 관리 사업자, VERIFIED·미삭제·확인기한 내 사무소, 확인된 사업자 버전/승인 당시 사무소·사업자 버전/단지 식별정보 일치가 모두 필요하다. 담당 사무소의 서울 취급지역에도 일치해야 한다. 게시 승인과 별개로 externalDisplayEnabled/inquiryEnabled=false 고정. 입력 자료 미확인·변경은 숨기지 않고 blockers로 표시한다.
 - 관리자 목록은 officeId/apartmentId/tradeType/status 필터, id DESC, page>=0/size1~100. ID 페이지 후 제한된 scalar row를 일괄 로딩해 N+1과 컬렉션 페이징을 피한다.
+- 최종 리뷰 보완: 목록은 REPEATABLE_READ 한 스냅샷에서 ID/count/scalar 상세를 일치시킨다. BM 권한 잠금은 유지하고 낮은 격리수준의 기존 트랜잭션 합류는 거부한다. 다른 페이지 요청 사이의 변경까지 고정하지는 않는다.
 - 신규 V59만 추가(작성 전 다른 MR 예약 재확인). 적용된51/52/57/58과 기존 Flyway SQL/이력은 변경하지 않는다. 운영 접근·repair·배포·원본 파일 다운로드 없음. 기본 테스트 JVM은 임시2GB 사용, 운영 설정은 유지.
 
 ## 미정과 경계

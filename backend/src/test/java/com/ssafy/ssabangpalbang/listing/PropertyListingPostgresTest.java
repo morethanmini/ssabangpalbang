@@ -22,11 +22,12 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 
 @Tag("postgres") @Testcontainers @ActiveProfiles("listing-test")
-@SpringBootTest(classes=ListingTestSupport.Application.class,properties={"spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true"})
+@SpringBootTest(classes={ListingTestSupport.Application.class,PropertyListingPostgresTest.QueryBoundaryConfiguration.class},properties={"spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true"})
 class PropertyListingPostgresTest extends ListingTestSupport {
     @Container static final PostgreSQLContainer<?> PG=Be033PostgresContainerFactory.create();
     @Autowired PlatformTransactionManager transactions;
     @Autowired EntityManager entities;
+    @Autowired QueryBoundary boundary;
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
         p.add("spring.datasource.url",PG::getJdbcUrl);p.add("spring.datasource.username",PG::getUsername);
         p.add("spring.datasource.password",PG::getPassword);p.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");
@@ -190,5 +191,56 @@ class PropertyListingPostgresTest extends ListingTestSupport {
         jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'",adminId);
         assertThatThrownBy(()->service.update(l.listingId(),new ListingRequests.Update(l.version(),details(),"권한 없음")))
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.ADMIN_ACCESS_DENIED);
+    }
+    @Test void listSnapshotSurvivesConcurrentApartmentRemap() throws Exception {listSnapshot("remap");}
+    @Test void listSnapshotSurvivesConcurrentStatusChange() throws Exception {listSnapshot("status");}
+    @Test void listSnapshotSurvivesConcurrentDeletion() throws Exception {listSnapshot("delete");}
+    @Test void listSnapshotRejectsAnExistingLowerIsolationTransaction() {
+        var tx=new TransactionTemplate(transactions);tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        assertThatThrownBy(()->tx.executeWithoutResult(t->service.list(null,null,null,null,0,20)))
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
+    }
+    private void listSnapshot(String change) throws Exception {
+        // Real queries and real different-admin writes; the test-only proxy pauses AFTER the real ID/count queries.
+        service.create(request());service.create(request());var target=service.create(request()).response();
+        long writer=newAdmin(),replacement=newApartment("11680","재연결 단지");
+        var selected=new CountDownLatch(1);var release=new CountDownLatch(1);var pool=Executors.newSingleThreadExecutor();
+        boundary.afterPage=()->{selected.countDown();try {if(!release.await(15,TimeUnit.SECONDS))throw new IllegalStateException("snapshot test release timeout");}
+            catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}};
+        var future=pool.submit(()->{actor.set(adminId);try{return service.list(officeId,apartmentId,ListingContent.TradeType.SALE,ListingStatus.DRAFT,0,1);}finally{actor.remove();}});
+        try {
+            if(!selected.await(15,TimeUnit.SECONDS)){future.get(1,TimeUnit.SECONDS);fail("reader did not reach page boundary");}actor.set(writer);
+            if(change.equals("remap"))service.update(target.listingId(),new ListingRequests.Update(target.version(),new ListingDetails(replacement,target.details().content()),"동시 재연결"));
+            else if(change.equals("status"))service.changeStatus(target.listingId(),new ListingRequests.Status(target.version(),ListingStatus.PENDING_REVIEW,"동시 검토 제출"));
+            else service.delete(target.listingId(),new ListingRequests.Delete(target.version(),"동시 삭제"));
+            // The existing BM grant locking guarantee must remain: revoke waits for the reader transaction.
+            assertThatThrownBy(()->outside().execute((org.springframework.jdbc.core.ConnectionCallback<Integer>) c->{
+                c.setAutoCommit(false);
+                try(var s=c.createStatement();var d=c.prepareStatement("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'")) {
+                    s.execute("SET LOCAL lock_timeout='500ms'");d.setLong(1,adminId);return d.executeUpdate();
+                } finally {c.rollback();}
+            })).hasStackTraceContaining("lock timeout");
+            release.countDown();var page=future.get(15,TimeUnit.SECONDS);
+            assertThat(page.totalElements()).isEqualTo(3);assertThat(page.hasNext()).isTrue();assertThat(page.items()).hasSize(1);
+            var item=page.items().get(0);assertThat(item.listingId()).isEqualTo(target.listingId());
+            assertThat(item.details().apartmentId()).isEqualTo(apartmentId);assertThat(item.status()).isEqualTo(ListingStatus.DRAFT);
+            assertThat(jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'",adminId)).isEqualTo(1);
+            actor.set(adminId);assertThatThrownBy(()->service.get(target.listingId())).isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.ADMIN_ACCESS_DENIED);
+        } finally {release.countDown();pool.shutdownNow();assertThat(pool.awaitTermination(10,TimeUnit.SECONDS)).isTrue();boundary.afterPage=null;actor.set(adminId);}
+    }
+    @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
+    static class QueryBoundaryConfiguration {
+        @org.springframework.context.annotation.Bean static QueryBoundary queryBoundary() {return new QueryBoundary();}
+    }
+    static class QueryBoundary implements org.springframework.beans.factory.config.BeanPostProcessor {
+        volatile Runnable afterPage;
+        @Override public Object postProcessAfterInitialization(Object bean,String name) {
+            if(!name.equals("propertyListingRepository"))return bean;
+            var proxy=new org.springframework.aop.framework.ProxyFactory(bean);
+            proxy.addAdvice((org.aopalliance.intercept.MethodInterceptor) i->{
+                var result=i.proceed();Runnable hook=afterPage;if(i.getMethod().getName().equals("pageIds")&&hook!=null)hook.run();return result;
+            });return proxy.getProxy();
+        }
     }
 }

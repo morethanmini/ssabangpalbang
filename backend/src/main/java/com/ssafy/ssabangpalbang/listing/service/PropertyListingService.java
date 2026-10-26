@@ -11,6 +11,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -51,10 +55,16 @@ public class PropertyListingService {
     public ListingResponse get(Long id) {
         access.requireActiveBmAdmin();var r=row(id);if(r.getDeletedAt()!=null)throw error(ErrorCode.LISTING_NOT_FOUND);return response(r);
     }
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
     public ListingResponse.Page<ListingResponse> list(Long officeId,Long apartmentId,ListingContent.TradeType type,ListingStatus status,int page,int size) {
-        access.requireActiveBmAdmin();if(officeId!=null&&officeId<=0||apartmentId!=null&&apartmentId<=0)ListingValidation.invalid();
+        access.requireActiveBmAdmin();
+        // REQUIRED may join an existing transaction: never silently lose the snapshot guarantee.
+        Integer isolation=TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+        if(isolation==null||isolation<TransactionDefinition.ISOLATION_REPEATABLE_READ)
+            throw new IllegalTransactionStateException("Listing pagination requires REPEATABLE_READ or stronger isolation");
+        if(officeId!=null&&officeId<=0||apartmentId!=null&&apartmentId<=0)ListingValidation.invalid();
         var ids=listings.pageIds(officeId,apartmentId,type,status,paging(page,size));
-        // Page IDs first, then one bounded scalar fetch. No collection pagination or entity-cache readiness.
+        // ID/count/detail share this transaction's snapshot; authorization row locks stay held throughout.
         Map<Long,ListingRow> rows=ids.isEmpty()?Map.of():listings.rows(ids.getContent()).stream().collect(Collectors.toMap(ListingRow::getId,Function.identity()));
         var items=ids.getContent().stream().map(rows::get).filter(Objects::nonNull).filter(r->r.getDeletedAt()==null).map(this::response).toList();
         return new ListingResponse.Page<>(items,page,size,ids.getTotalElements(),ids.hasNext());
