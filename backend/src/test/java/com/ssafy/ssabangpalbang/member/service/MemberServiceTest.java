@@ -291,7 +291,6 @@ class MemberServiceTest {
         when(memberRepository.countPublicProfileFollowings(2L))
                 .thenReturn(5L);
         when(memberRepository.existsFollow(1L, 2L)).thenReturn(true);
-        when(memberBlockRepository.exists(1L, 2L)).thenReturn(true);
         when(fieldParticipantRepository.countByMemberIdAndStatus(
                 2L,
                 FieldParticipantStatus.ENDED
@@ -355,7 +354,7 @@ class MemberServiceTest {
         assertThat(response.reviewSummary().reviewCount()).isEqualTo(4L);
         assertThat(response.isMe()).isFalse();
         assertThat(response.isFollowing()).isTrue();
-        assertThat(response.isBlocked()).isTrue();
+        assertThat(response.isBlocked()).isFalse();
         assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isTrue();
         assertThat(response.section())
@@ -528,6 +527,35 @@ class MemberServiceTest {
         assertThat(response.interestRegion()).isNull();
         assertThat(response.isFollowing()).isFalse();
         assertThat(response.canFollow()).isTrue();
+        assertThat(response.canSendMessage()).isFalse();
+    }
+
+    @Test
+    void 상대가_나를_차단했으면_차단_사실은_숨기고_팔로우와_쪽지만_막는다() {
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(activeMember(1L)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(activeMember(2L)));
+        when(memberPreferenceRepository.findByMemberId(2L))
+                .thenReturn(Optional.empty());
+        when(studyRepository.findPublicProfileStudies(
+                2L,
+                "ACTIVE",
+                PageRequest.of(0, 20)
+        )).thenReturn(Page.empty(PageRequest.of(0, 20)));
+        when(memberBlockRepository.exists(1L, 2L)).thenReturn(false);
+        when(memberBlockRepository.exists(2L, 1L)).thenReturn(true);
+
+        MemberPublicProfileResponse response = memberService
+                .getPublicProfile(
+                        1L,
+                        2L,
+                        MemberPublicProfileSection.STUDIES,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                );
+
+        assertThat(response.isBlocked()).isFalse();
+        assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isFalse();
     }
 

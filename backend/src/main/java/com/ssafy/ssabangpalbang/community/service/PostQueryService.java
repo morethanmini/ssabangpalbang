@@ -25,6 +25,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -45,6 +46,7 @@ public class PostQueryService {
     private final MediaFileQueryPort mediaFileQueryPort;
     private final PostResponseAssembler postResponseAssembler;
     private final PostCursorCodec postCursorCodec;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional(
             readOnly = true,
@@ -79,7 +81,8 @@ public class PostQueryService {
                         sort,
                         normalized.keyword(),
                         cursor,
-                        normalized.size() + 1
+                        normalized.size() + 1,
+                        memberBlockRepository.findBlockedIds(memberId)
                 );
         boolean hasNext = fetchedKeys.size() > normalized.size();
         List<PostListKeyRow> pageKeys = hasNext
@@ -152,8 +155,13 @@ public class PostQueryService {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
 
+        // 차단한 작성자의 글은 없는 글처럼 다룬다. 예외로 끝나면 위 조회수 증가도 롤백된다.
         PostDetailRow row = postQueryRepository
                 .findVisibleDetail(postId)
+                .filter(detail -> !memberBlockRepository.exists(
+                        memberId,
+                        detail.authorId()
+                ))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));

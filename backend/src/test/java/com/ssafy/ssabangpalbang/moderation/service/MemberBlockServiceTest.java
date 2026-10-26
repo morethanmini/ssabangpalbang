@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
+import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import org.junit.jupiter.api.Test;
@@ -27,14 +28,17 @@ class MemberBlockServiceTest {
 
     @Mock MemberBlockRepository memberBlockRepository;
     @Mock MemberRepository memberRepository;
+    @Mock FollowRepository followRepository;
     @InjectMocks MemberBlockService memberBlockService;
 
     @Test
-    void 활성_회원을_차단한다() {
+    void 활성_회원을_차단하면_양방향_팔로우를_끊는다() {
         when(memberRepository.findById(2L)).thenReturn(Optional.of(member(2L)));
         when(memberBlockRepository.insertIfAbsent(1L, 2L)).thenReturn(true);
 
         assertThat(memberBlockService.block(1L, 2L)).isTrue();
+        verify(followRepository).deleteRelation(1L, 2L);
+        verify(followRepository).deleteRelation(2L, 1L);
     }
 
     @Test

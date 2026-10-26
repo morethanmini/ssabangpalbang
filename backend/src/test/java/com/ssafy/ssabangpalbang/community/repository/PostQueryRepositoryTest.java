@@ -235,7 +235,8 @@ class PostQueryRepositoryTest {
                         PostSort.LATEST,
                         "%_",
                         null,
-                        10
+                        10,
+                        List.of()
                 );
 
         assertThat(result)
@@ -246,7 +247,8 @@ class PostQueryRepositoryTest {
                 PostSort.LATEST,
                 "C:\\temp",
                 null,
-                10
+                10,
+                List.of()
         )).extracting(PostListKeyRow::postId)
                 .containsExactly(205L);
     }
@@ -278,7 +280,8 @@ class PostQueryRepositoryTest {
                         PostSort.LATEST,
                         null,
                         cursor,
-                        10
+                        10,
+                        List.of()
                 );
 
         assertThat(result)
@@ -311,7 +314,8 @@ class PostQueryRepositoryTest {
                         PostSort.HOT,
                         null,
                         null,
-                        10
+                        10,
+                        List.of()
                 );
         assertThat(firstPage)
                 .extracting(PostListKeyRow::postId)
@@ -328,11 +332,40 @@ class PostQueryRepositoryTest {
                                 221L,
                                 "hash"
                         ),
-                        10
+                        10,
+                        List.of()
                 );
         assertThat(secondPage)
                 .extracting(PostListKeyRow::postId)
                 .containsExactly(220L);
+    }
+
+    @Test
+    void excludesPostsOfBlockedAuthorsButKeepsAuthorlessPosts() {
+        insertListPost(
+                303L, "FREE", "작성자 7", "본문",
+                "ACTIVE", null, "2026-07-29T07:33:00Z"
+        );
+        insertListPost(
+                302L, "FREE", "차단한 작성자", "본문",
+                "ACTIVE", null, "2026-07-29T07:32:00Z"
+        );
+        insertListPost(
+                301L, "FREE", "작성자 없는 자동 리포트", "본문",
+                "ACTIVE", null, "2026-07-29T07:31:00Z"
+        );
+        jdbcTemplate.update("UPDATE post SET author_id = 7 WHERE id = 303");
+        jdbcTemplate.update("UPDATE post SET author_id = 8 WHERE id = 302");
+
+        assertThat(postQueryRepository.findListKeys(
+                null,
+                PostSort.LATEST,
+                null,
+                null,
+                10,
+                List.of(8L)
+        )).extracting(PostListKeyRow::postId)
+                .containsExactly(303L, 301L);
     }
 
     private void insertListPost(

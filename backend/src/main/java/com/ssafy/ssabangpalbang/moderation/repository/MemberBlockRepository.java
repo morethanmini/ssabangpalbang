@@ -55,6 +55,19 @@ public class MemberBlockRepository {
                 .single();
     }
 
+    /** 둘 중 한쪽이라도 차단했는지. 1:1 소통(팔로우·쪽지)은 양쪽 모두 막는다. */
+    public boolean existsEither(Long memberId, Long otherId) {
+        return exists(memberId, otherId) || exists(otherId, memberId);
+    }
+
+    /** 내가 차단한 회원 ID. 콘텐츠 목록에서 작성자를 거를 때 쓴다. */
+    public List<Long> findBlockedIds(Long blockerId) {
+        return jdbc.sql("SELECT blocked_id FROM member_block WHERE blocker_id = :blockerId")
+                .param("blockerId", blockerId)
+                .query(Long.class)
+                .list();
+    }
+
     /** 최근 차단 순. 탈퇴 유예 중인 회원은 팔로잉 목록처럼 빼고, 계정을 복구하면 다시 보인다. */
     public List<BlockedMemberRow> findPage(Long blockerId, Long cursor, int limit) {
         return jdbc.sql("""
