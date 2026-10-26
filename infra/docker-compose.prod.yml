@@ -256,6 +256,8 @@ services:
       SSABANGPALBANG_MEMBER_PURGE_ENABLED: ${SSABANGPALBANG_MEMBER_PURGE_ENABLED:-false}
       # 웹 계정 삭제(S15P31F104-122) 간편 로그인 본인 확인 콜백의 공개 주소. 비면 앱 로컬 기본값(127.0.0.1)이 쓰여 콜백이 깨진다.
       SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-https://i15a701.p.ssafy.io}
+      # 웹 계정 삭제 페이지 하단 문의처. 비면 문의 줄이 숨겨진다. 앱 고객지원 메일(frontend legal.ts SUPPORT_EMAIL)과 같게 둔다.
+      SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL: ${SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:-dainreason0617@gmail.com}
       TZ: Asia/Seoul
 
     secrets:
