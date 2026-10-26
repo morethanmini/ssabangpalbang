@@ -590,3 +590,28 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `admin_audit_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
 | `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT)` — 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
 | `admin_audit_log` | INDEX | `idx_admin_audit_log_admin_account_created` | `(admin_account_id, created_at)` |
+
+## 콘텐츠 신고 (BE-019·BE-020)
+
+`V57__create_content_report.sql`(S15P31F104-102·103). 코드의 `report`는 AI 임장 리포트라 신고는 `content_report`다.
+보존·열람 기준은 [PM-010](requirements/PM-010.md).
+
+- 대상은 `target_type` + `target_id`로 가리킨다(여러 테이블이라 FK 없음). 피신고자 `target_owner_id`는 서버가 대상에서 읽는다.
+- 같은 신고자·대상은 한 행만 둔다(`uk_content_report_reporter_target`, `INSERT … ON CONFLICT DO NOTHING`).
+- 신고자 탈퇴 파기 때 `reporter_id`만 NULL로 끊고 기록은 남긴다(`MemberDataPurgeRepository`).
+- 처리자·처리 시각, 보존 기간 경과 파기는 BE-022에서 추가한다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용. AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
+| `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id)` |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER)` — 아파트 리뷰는 BE-072 뒤 다음 버전에서 넓힌다 |
+| `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
+| `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
+| `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
