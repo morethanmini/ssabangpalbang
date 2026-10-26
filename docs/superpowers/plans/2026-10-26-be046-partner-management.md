@@ -28,11 +28,11 @@
 
 **Interfaces:** consumes AdminBmAccessService/BusinessPartnerRepository; produces PartnerProfileService.create/get/list/update/changeStatus/review/delete/audits and PartnerReadinessService.assess(Long). DTOs PartnerDetails/PartnerContent/PartnerRequests/PartnerProfileResponse.
 
-- [ ] Write failing real PostgreSQL tests for all Review Focus cases, UUID replay, obsolete version, negative decisions/re-submission, same-payload save, explicit suspend/expire/delete, source/rights/time bounds, invalid category/region, audit persistence.
-- [ ] Run `gradlew.bat postgresTest --tests '*PartnerProfilePostgresTest' --console=plain`; expect feature-missing failure.
-- [ ] Implement above types and V57 with scalar freshness guard, relationship indexes, paged ID filtering/bulk load; retain reasons and snapshots.
-- [ ] Same PostgreSQL tests pass with Flyway and DDL validate.
-- [ ] Commit `feat(S15P31F104-181): 제휴 업체 검수 및 후보 관리`.
+- [x] Write failing real PostgreSQL tests for all Review Focus cases, UUID replay, obsolete version, negative decisions/re-submission, same-payload save, explicit suspend/expire/delete, source/rights/time bounds, invalid category/region, audit persistence.
+- [x] Run `gradlew.bat postgresTest --tests '*PartnerProfilePostgresTest' --console=plain`; expect feature-missing failure.
+- [x] Implement above types and V57 with scalar freshness guard, relationship indexes, paged ID filtering/bulk load; retain reasons and snapshots.
+- [x] Same PostgreSQL tests pass with Flyway and DDL validate.
+- [x] Commit `feat(S15P31F104-181): 제휴 업체 검수 및 후보 관리`.
 
 ### Task 2: 관리자 HTTP·팀 문서·통합 회귀
 
@@ -40,10 +40,12 @@
 
 **Interfaces:** consumes Task 1; publishes `/api/v1/admin/bm/partners` CRUD/status/reviews/audits, type/regionCode/page/size filters. Existing API envelope and status codes.
 
-- [ ] Write HTTP contract tests: real admin cookie/CSRF, regular app token/other role/revocation denied, create201/replay200, filters, version409, direct ACTIVE409, invalid400, deleted404, audit-only history retained.
-- [ ] Run `gradlew.bat test --tests '*PartnerAdminHttpTest' --console=plain`; expect missing routes404.
-- [ ] Implement controllers and exact API/ERD/requirements/operational limitations.
-- [ ] Run focused HTTP and PostgreSQL tests plus existing BM regression, then bare `gradlew.bat test`; expect 0failures and explicitly report conditional skips.
-- [ ] Commit `feat(S15P31F104-181): 관리자 제휴 API 및 문서`.
+- [x] Write HTTP contract tests: real admin cookie/CSRF, regular app token/other role/revocation denied, create201/replay200, filters, version409, direct ACTIVE409, invalid400, deleted404, audit-only history retained.
+- [x] Run `gradlew.bat test --tests '*PartnerAdminHttpTest' --console=plain`; expect missing routes404.
+- [x] Implement controllers and exact API/ERD/requirements/operational limitations.
+- [x] Run focused HTTP and PostgreSQL tests plus existing BM regression, then full `gradlew.bat test`; 0failures and conditional skips reported. Default512MB exhausted heap; a temporary2GB init script rerun passed (2,958pass/37skip/0failure), without changing repository build settings. See verification record.
+- [x] Commit `feat(S15P31F104-181): 관리자 제휴 API 및 문서`.
 
 Final: fresh independent whole-branch review, one TDD fix pass for significant findings, no final code push/MR/deployment without request.
+
+Completed: independent review Critical0/Important0/Minor0, PostgreSQL BM74/74, full default-tag suite2,958passed/37conditional skips. Task2 feature commit preceded the final cross-module suite; only this plan and the verification record changed afterward. CI default heap remains a separate follow-up. Branch/worktree preserved.

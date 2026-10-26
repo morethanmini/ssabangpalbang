@@ -15,7 +15,16 @@
 - 생성·수정·검수·중지·삭제 중 감사 실패는 전체 롤백. 사유·스냅샷·기존 검수 근거 보존.
 - UNKNOWN 가격·후기 없음, 미승인·업종 불일치·사업자 변경/삭제, 보완/반려 재제출·중지/만료, 오래된 version, 가격/소재/계약/지역 경계 검증.
 - 관리자 HTTP H2: 제휴7/기존 중개사무소7/기존 BM 세션7/캠페인 서비스10, 총31건 통과/실패0/건너뜀0. 미구현 경로404 RED7건 이후 GREEN.
-- 전체 기본 suite, PostgreSQL 기존 BM 연동 회귀 및 독립 리뷰: 진행 중. 완료 전 운영 출시/전체 완료로 간주하지 않는다.
+- PostgreSQL 전체 BM 통합 회귀74건 통과/실패·오류·건너뜀0. 제휴19/중개사19/사업자13/분양10/관리자 세션·권한·행위자 이관13.
+- 전체 기본 suite(임시 2GB worker): 412 suites/총2,995건 중2,958건 통과, 조건부 건너뜀37건, 실패0/오류0. `BUILD SUCCESSFUL in 7m 15s`. 기존 로컬 인프라 조건부 테스트16개 클래스의37건은 실행되지 않았으므로 통과 건수에 포함하지 않는다.
+
+### 전체 suite 실행 환경
+
+첫 실행은 기본 테스트 JVM의 `-Xmx512m`에서 Spring 컨텍스트 로딩 중 `OutOfMemoryError`가 발생했고, 임베디드 Kafka 스레드에도 전파됐다. 실행 중인 worker 인자와 물리 메모리 여유 32GB 이상을 확인한 뒤 해당 실행의 worker/wrapper만 종료했다. 기존 `postgresTest`가 이미 같은 이유로 2GB를 사용하는 것을 확인하고, 무시된 임시 Gradle init 스크립트에만 `maxHeapSize='2g'`, `maxParallelForks=1`을 지정해 전체 suite를 재실행했다. 테스트·애플리케이션 코드와 저장소의 기본 빌드 설정은 바꾸지 않았다. 기본 512MB 실행의 통과를 주장하지 않으며 CI 메모리 설정은 후속 확인 대상이다.
+
+## 독립 리뷰
+
+0b33a60..b50203c 기준 새로운 컨텍스트의 읽기 전용 리뷰. Critical0/Important0/Minor0. 수정이 필요한 정확성·동시성·권한·자료 보존 문제를 발견하지 못했다. 리뷰어도 PostgreSQL74건 결과 XML을 확인했다. 리뷰 당시 기본 전체 suite는 진행 중이었으며, 이후 위 2GB 전체 실행과 결과 XML 집계로 검증했다. 리뷰 이후 제품 코드 변경은 없고 검증·계획 문서만 갱신했다.
 
 ## 실행
 
@@ -25,11 +34,21 @@ cd backend
 .\gradlew.bat postgresTest --tests '*PartnerProfilePostgresTest' --tests '*PartnerAdminHttpPostgresTest' --tests '*Broker*PostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*PresaleCampaignPostgresTest' --tests '*BmAdmin*PostgresTest' --tests '*BmActorMigrationPostgresTest' --console=plain
 ```
 
+전체 suite 재실행: 임시 init 파일에 `allprojects { tasks.withType(Test).configureEach { maxHeapSize='2g'; maxParallelForks=1 } }`를 넣고 `gradlew.bat -I <임시-init.gradle> test --console=plain`로 실행. 임시 파일은 개발 기록 정리 시 제거하며 위 설정으로 재현 가능하다.
+
 ## 구현 판단과 변경 비용
 
 1. 기존 직접 구현 승인으로 내부 BE-046 범위에서 진행. 계약이 다르면 UI 연동 전 API 수정이 필요할 수 있음.
 2. 업종·지역은 관계형, 소개/자료는 JSONB, 감사에는 전체 스냅샷. 다른 BM 모델을 재구조화하지 않음. 향후 다중 업종/프로필 또는 전용 버전 조회는 추가 확장 필요.
 3. 후기 연동 없이 NONE/0/null, 참고 가격 UNKNOWN/quoteGuaranteed=false. 후기·정식 견적 통합은 별도 개발 필요. PM-018 광고/리드 과금은 확정하지 않음.
+4. 실제 앱 노출/추천 순위/문의/청구는 후속으로 유지하고 비활성. 공개 API·동의·종단간 구현이 추가로 필요함.
+5. 소재 저장소 권한/비식별화/보관·파기는 참조 밖의 통합 과제. 공개 전에 파일 서비스 보안·수명주기 검증이 필요함.
+6. 근거 진위·공식 검수 책임은 수동/팀 정책으로 유지. 공식 인증이 필요해지면 검증 절차 연동이 추가됨.
+7. 복수 프로필/복원은 미제공. 정책 변경 시 스키마·API 확장이 필요함.
+8. 운영 HTTPS/Redis/실계정·배포/마이그레이션 상태는 확인하지 않음. 환경 차이로 인한 오류는 스테이징에서 별도 확인해야 함.
+9. 전체 검증만 임시 2GB JVM으로 실행하고 CI 기본 메모리 설정 변경은 묶지 않음. CI가 512MB를 유지하면 별도 인프라 조정이 필요할 수 있음.
+
+경미한 보류 사항: 독립 리뷰에서 발견된 항목 없음.
 
 ## 외부 조건
 
