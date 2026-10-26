@@ -7,14 +7,18 @@ import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptDetailInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.Coordinate;
 import com.ssafy.ssabangpalbang.apartment.dataload.support.ApartmentFieldMapper;
+import com.ssafy.ssabangpalbang.apartment.dataload.support.RoadAddressKey;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ApartmentSnapshot;
+import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ManualApartment;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.RawGapKey;
+import com.ssafy.ssabangpalbang.batch.matching.ApartmentNameKey;
 import com.ssafy.ssabangpalbang.batch.support.ApartmentAddressNormalizer;
 import org.springframework.batch.item.ItemProcessor;
 import org.springframework.retry.support.RetryTemplate;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -27,6 +31,9 @@ import java.util.function.Supplier;
  *   <li>kaptCode 없음 → {@code INVALID_FIELD} 결손({@code RAW:} 키). kaptName 없는 신규 단지 → {@code INVALID_FIELD}
  *       결손, kaptName 없는 기존 단지 → 기존 이름 유지</li>
  *   <li>기본정보 item 없음 → {@code BASIC_INFO_NOT_FOUND} 결손</li>
+ *   <li>신규 단지(K-apt 행 없음)가 같은 시군구 수동 단지와 도로명 키 또는 법정동+단지명 키가 같으면 저장하지 않고
+ *       {@code MANUAL_DUPLICATE_SUSPECTED} 결손(후보 id는 {@code reason_detail}). 단, 관리자가 그 kaptCode를
+ *       별개 단지로 확정({@code DISTINCT})했으면 정상 저장한다(S15P31F104-223). 좌표 조회 전에 판정한다.</li>
  *   <li>좌표 조회는 신규 단지, 기존 좌표 없음, 정규화 주소 변경 시에만 한다. 그 외에는 기존 좌표를 유지한다.</li>
  *   <li>신규 단지가 도로명·지번 모두 좌표 없음 → {@code GEOCODING_FAILED} 결손. 기존 단지는 기존 좌표 유지</li>
  *   <li>외부 API 장애({@code ExternalApiException})는 재시도 후 그대로 던져 Partition을 실패시킨다.</li>
@@ -77,6 +84,15 @@ public class ApartmentSyncProcessor implements ItemProcessor<AptListItem, Apartm
 
         Coordinate coordinate;
         if (existing.isEmpty()) {
+            List<Long> manualCandidates = manualDuplicateCandidates(item, name, address);
+            if (!manualCandidates.isEmpty() && !snapshotRepository.hasDistinctDecision(complexCode)) {
+                return new ApartmentSyncItem.Gap(
+                        complexCode,
+                        ApartmentGapReason.MANUAL_DUPLICATE_SUSPECTED,
+                        payload(item, basic),
+                        ApartmentGapReason.manualDuplicateDetail(manualCandidates)
+                );
+            }
             Optional<Coordinate> found = findCoordinate(basic);
             if (found.isEmpty()) {
                 return new ApartmentSyncItem.Gap(
@@ -107,6 +123,43 @@ public class ApartmentSyncProcessor implements ItemProcessor<AptListItem, Apartm
                 ApartmentFieldMapper.completionYearMonth(basic.kaptUsedate()),
                 ApartmentFieldMapper.parkingSpaceCount(detail.kaptdPcnt(), detail.kaptdPcntu())
         );
+    }
+
+    /**
+     * 같은 시군구 수동 단지 중 도로명 키(159 {@link RoadAddressKey}) 또는 법정동+단지명 키({@link ApartmentNameKey})가 같은
+     * 단지 id. 단지명 부분일치는 보지 않는다(보류는 자동 판정이라 확실한 키만 쓴다).
+     */
+    private List<Long> manualDuplicateCandidates(AptListItem item, String name, String address) {
+        String districtCode = ApartmentFieldMapper.districtCode(trim(item.bjdCode()));
+        if (districtCode == null) {
+            return List.of();
+        }
+        List<ManualApartment> manuals = snapshotRepository.findManualApartments(districtCode);
+        if (manuals.isEmpty()) {
+            return List.of();
+        }
+        String roadPart = RoadAddressKey.fromFullAddress(address);
+        String legalDongCode = trim(item.bjdCode());
+        String nameKey = ApartmentNameKey.of(name, item.as3());
+        return manuals.stream()
+                .filter(manual -> sameRoad(roadPart, manual) || sameName(legalDongCode, nameKey, manual))
+                .map(ManualApartment::id)
+                .toList();
+    }
+
+    private static boolean sameRoad(String roadPart, ManualApartment manual) {
+        return !roadPart.isEmpty() && roadPart.equals(RoadAddressKey.fromFullAddress(manual.address()));
+    }
+
+    private static boolean sameName(String legalDongCode, String nameKey, ManualApartment manual) {
+        return !nameKey.isEmpty()
+                && !legalDongCode.isEmpty()
+                && legalDongCode.equals(trim(manual.legalDongCode()))
+                && nameKey.equals(ApartmentNameKey.of(manual.name(), manual.dongName()));
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private boolean needsGeocoding(ApartmentSnapshot existing, String newAddress) {

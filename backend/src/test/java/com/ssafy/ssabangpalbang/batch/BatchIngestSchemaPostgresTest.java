@@ -35,7 +35,7 @@ class BatchIngestSchemaPostgresTest {
     static final PostgreSQLContainer<?> POSTGRES = Be033PostgresContainerFactory.create();
 
     private static JdbcTemplate jdbcTemplate;
-    private static List<String> apartmentsBefore;
+    private static List<Map<String, Object>> apartmentsBefore;
     private static List<Map<String, Object>> transactionsBefore;
 
     @BeforeAll
@@ -450,11 +450,15 @@ class BatchIngestSchemaPostgresTest {
                 """);
     }
 
-    private static List<String> loadApartmentRows() {
-        return jdbcTemplate.queryForList(
-                "SELECT row_to_json(a)::text FROM apartment a ORDER BY a.id",
-                String.class
-        );
+    // V37 시점 컬럼만 비교한다. 이후 마이그레이션(V69 source 등)이 추가한 컬럼은 보존 대상이 아니다.
+    private static List<Map<String, Object>> loadApartmentRows() {
+        return jdbcTemplate.queryForList("""
+                SELECT id, complex_code, name, address, district_code, district_name, dong_name,
+                       legal_dong_code, longitude, latitude, household_count, completion_year_month,
+                       parking_space_count, created_at, updated_at
+                FROM apartment
+                ORDER BY id
+                """);
     }
 
     private static List<Map<String, Object>> loadTransactionLegacyColumns() {

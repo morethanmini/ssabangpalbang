@@ -1,0 +1,44 @@
+package com.ssafy.ssabangpalbang.apartment.admin.dto.response;
+
+import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
+
+import java.time.OffsetDateTime;
+
+/**
+ * 관리자 단지 상세.
+ *
+ * @param createdBy        수동 등록한 관리자 계정(admin_account) id. K-apt 단지는 null
+ * @param updatedBy        마지막으로 수정·전환한 관리자 계정 id. 없으면 null
+ * @param kaptLinkDecision 이 단지와 관련된 K-apt 연결 결정(전환된 단지, 별개 확정 뒤 저장된 K-apt 단지). 없으면 null
+ */
+public record AdminApartmentDetailResponse(
+        Long id,
+        String complexCode,
+        String name,
+        String address,
+        String districtCode,
+        String districtName,
+        String dongName,
+        String legalDongCode,
+        Double latitude,
+        Double longitude,
+        Integer householdCount,
+        String completionYearMonth,
+        Integer parkingSpaceCount,
+        ApartmentSource source,
+        String sourceNote,
+        Long createdBy,
+        Long updatedBy,
+        OffsetDateTime createdAt,
+        OffsetDateTime updatedAt,
+        KaptLinkDecisionResponse kaptLinkDecision
+) {
+
+    public AdminApartmentDetailResponse withKaptLinkDecision(KaptLinkDecisionResponse decision) {
+        return new AdminApartmentDetailResponse(
+                id, complexCode, name, address, districtCode, districtName, dongName, legalDongCode,
+                latitude, longitude, householdCount, completionYearMonth, parkingSpaceCount,
+                source, sourceNote, createdBy, updatedBy, createdAt, updatedAt, decision
+        );
+    }
+}

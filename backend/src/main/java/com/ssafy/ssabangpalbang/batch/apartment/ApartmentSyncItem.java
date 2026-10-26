@@ -38,17 +38,25 @@ public sealed interface ApartmentSyncItem permits ApartmentSyncItem.Upsert, Apar
     /**
      * @param gapKey  {@code ingest_gap.gap_key}. 단지코드, 단지코드가 없으면 {@code RAW:} 키
      * @param payload {@code kaptCode, kaptName, bjdCode, as2, as3, doroJuso, kaptAddr} 중 값이 있는 필드
+     * @param detail  {@code ingest_gap.reason_detail}. 사유 기본 설명 또는 사유별 상세(수동 단지 중복 의심이면 후보 id)
      */
     record Gap(
             String gapKey,
             ApartmentGapReason reason,
-            Map<String, String> payload
+            Map<String, String> payload,
+            String detail
     ) implements ApartmentSyncItem {
 
         public Gap {
             Objects.requireNonNull(gapKey, "gapKey");
             Objects.requireNonNull(reason, "reason");
             payload = Map.copyOf(payload);
+            detail = detail == null ? reason.detail() : detail;
+        }
+
+        /** 사유 기본 설명을 {@code reason_detail}로 쓰는 결손. */
+        public Gap(String gapKey, ApartmentGapReason reason, Map<String, String> payload) {
+            this(gapKey, reason, payload, null);
         }
     }
 }

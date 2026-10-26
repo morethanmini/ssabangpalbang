@@ -559,6 +559,48 @@ public enum ErrorCode implements ResponseCode {
             "정렬 기준을 확인해 주세요."
     ),
 
+    // ADMIN-BE-001(S15P31F104-223): 관리자 아파트 기준정보·수동 등록
+    APARTMENT_COORDINATE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_COORDINATE_INVALID",
+            "좌표가 국내 범위(위도 33.0~38.7, 경도 124.5~131.9)를 벗어났습니다."
+    ),
+    APARTMENT_LEGAL_DONG_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_LEGAL_DONG_MISMATCH",
+            "주소 검색 결과의 법정동코드와 입력한 법정동코드가 일치하지 않습니다."
+    ),
+    APARTMENT_KAPT_DUPLICATE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "APARTMENT_KAPT_DUPLICATE_NOT_FOUND",
+            "보류 중인 K-apt 중복 의심 단지를 찾을 수 없습니다."
+    ),
+    APARTMENT_DUPLICATE_SUSPECTED(
+            HttpStatus.CONFLICT,
+            "APARTMENT_DUPLICATE_SUSPECTED",
+            "같은 단지로 보이는 기존 아파트가 있습니다. 후보를 확인한 뒤 별개 단지로 확인해 주세요."
+    ),
+    APARTMENT_KAPT_LOAD_FAILED(
+            HttpStatus.CONFLICT,
+            "APARTMENT_KAPT_LOAD_FAILED",
+            "K-apt 목록에 있지만 적재에 실패한 단지입니다. 수동 등록 대신 아파트 동기화를 다시 실행해 주세요."
+    ),
+    APARTMENT_SOURCE_READ_ONLY(
+            HttpStatus.CONFLICT,
+            "APARTMENT_SOURCE_READ_ONLY",
+            "K-apt 동기화 아파트는 관리자 API로 수정할 수 없습니다."
+    ),
+    APARTMENT_KAPT_CODE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "APARTMENT_KAPT_CODE_CONFLICT",
+            "이미 같은 K-apt 단지코드의 아파트가 있습니다."
+    ),
+    APARTMENT_GEOCODING_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "APARTMENT_GEOCODING_UNAVAILABLE",
+            "주소 검색 서비스에 일시적으로 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+
     // BE-026: 아파트 챗봇 게이트웨이
     CHATBOT_CONVERSATION_NOT_FOUND(
             HttpStatus.NOT_FOUND,

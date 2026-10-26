@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptDetailInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.Coordinate;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ApartmentSnapshot;
+import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ManualApartment;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.RawGapKey;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -264,6 +266,113 @@ class ApartmentSyncProcessorTest {
         catchThrowableOfType(ExternalApiException.class, () -> processor.process(ITEM));
 
         verify(basisInfoClient, times(1)).getBasic(CODE);
+    }
+
+    @Test
+    void 신규_단지가_같은_시군구_수동_단지와_도로명_키가_같으면_좌표_조회_없이_보류_결손이다() {
+        givenNewItemWithDetail();
+        when(snapshotRepository.findManualApartments("11680")).thenReturn(List.of(
+                new ManualApartment(77L, "전혀다른이름", "서울특별시 강남구 역삼로 314 (역삼동)", "역삼동", "1168010100"),
+                new ManualApartment(78L, "또다른이름", "서울특별시 강남구 역삼로 315", "역삼동", "1168010100")
+        ));
+        when(snapshotRepository.hasDistinctDecision(CODE)).thenReturn(false);
+
+        ApartmentSyncItem result = processor.process(ITEM);
+
+        assertThat(result).isInstanceOfSatisfying(ApartmentSyncItem.Gap.class, gap -> {
+            assertThat(gap.gapKey()).isEqualTo(CODE);
+            assertThat(gap.reason()).isEqualTo(ApartmentGapReason.MANUAL_DUPLICATE_SUSPECTED);
+            assertThat(gap.detail()).endsWith("candidateApartmentIds=77");
+            assertThat(ApartmentGapReason.candidateApartmentIds(gap.detail())).containsExactly(77L);
+            assertThat(gap.payload()).containsEntry("doroJuso", ROAD).containsEntry("kaptName", "역삼테스트");
+        });
+        verifyNoInteractions(geocodingClient);
+    }
+
+    @Test
+    void 카카오_약칭_주소로_등록한_수동_단지도_도로명_키로_보류한다() {
+        // 수동 단지 주소가 카카오 약칭("서울 강남구 …")이어도 K-apt 정식 주소와 같은 키다(2026-10-26 검토 B High).
+        givenNewItemWithDetail();
+        when(snapshotRepository.findManualApartments("11680")).thenReturn(List.of(
+                new ManualApartment(79L, "전혀다른이름", "서울 강남구 역삼로 314", "역삼동", "1168010100")
+        ));
+        when(snapshotRepository.hasDistinctDecision(CODE)).thenReturn(false);
+
+        ApartmentSyncItem result = processor.process(ITEM);
+
+        assertThat(result).isInstanceOfSatisfying(ApartmentSyncItem.Gap.class, gap -> {
+            assertThat(gap.reason()).isEqualTo(ApartmentGapReason.MANUAL_DUPLICATE_SUSPECTED);
+            assertThat(ApartmentGapReason.candidateApartmentIds(gap.detail())).containsExactly(79L);
+        });
+        verifyNoInteractions(geocodingClient);
+    }
+
+    @Test
+    void 신규_단지가_같은_법정동_수동_단지와_정규화_단지명이_같으면_보류_결손이다() {
+        givenNewItemWithDetail();
+        when(snapshotRepository.findManualApartments("11680")).thenReturn(List.of(
+                new ManualApartment(81L, "역삼 테스트 아파트", "서울특별시 강남구 다른로 5", "역삼동", "1168010100")
+        ));
+        when(snapshotRepository.hasDistinctDecision(CODE)).thenReturn(false);
+
+        ApartmentSyncItem result = processor.process(ITEM);
+
+        assertThat(result).isInstanceOfSatisfying(ApartmentSyncItem.Gap.class, gap -> {
+            assertThat(gap.reason()).isEqualTo(ApartmentGapReason.MANUAL_DUPLICATE_SUSPECTED);
+            assertThat(ApartmentGapReason.candidateApartmentIds(gap.detail())).containsExactly(81L);
+        });
+    }
+
+    @Test
+    void 별개_확정된_kaptCode는_수동_단지와_같아_보여도_저장_대상이다() {
+        givenNewItemWithDetail();
+        when(snapshotRepository.findManualApartments("11680")).thenReturn(List.of(
+                new ManualApartment(77L, "역삼테스트", ROAD, "역삼동", "1168010100")
+        ));
+        when(snapshotRepository.hasDistinctDecision(CODE)).thenReturn(true);
+        when(geocodingClient.find(ROAD)).thenReturn(Optional.of(new Coordinate(127.03, 37.50)));
+
+        assertThat(processor.process(ITEM)).isInstanceOf(ApartmentSyncItem.Upsert.class);
+    }
+
+    @Test
+    void 다른_법정동의_같은_이름이나_다른_도로명이면_보류하지_않는다() {
+        givenNewItemWithDetail();
+        when(snapshotRepository.findManualApartments("11680")).thenReturn(List.of(
+                new ManualApartment(90L, "역삼테스트", "서울특별시 강남구 개포로 1", "개포동", "1168010300")
+        ));
+        when(geocodingClient.find(ROAD)).thenReturn(Optional.of(new Coordinate(127.03, 37.50)));
+
+        assertThat(processor.process(ITEM)).isInstanceOf(ApartmentSyncItem.Upsert.class);
+        verify(snapshotRepository, never()).hasDistinctDecision(anyString());
+    }
+
+    @Test
+    void 기존_K_apt_단지는_수동_단지_중복_판정을_하지_않는다() {
+        givenBasic("1297");
+        when(basisInfoClient.getDetail(CODE)).thenReturn(Optional.empty());
+        when(snapshotRepository.findByComplexCode(CODE)).thenReturn(Optional.of(
+                new ApartmentSnapshot("역삼테스트", ROAD, 127.03, 37.50)
+        ));
+
+        assertThat(processor.process(ITEM)).isInstanceOf(ApartmentSyncItem.Upsert.class);
+        verify(snapshotRepository, never()).findManualApartments(anyString());
+    }
+
+    @Test
+    void 후보_id_표기는_다시_읽을_수_있고_형식이_다르면_빈_목록이다() {
+        String detail = ApartmentGapReason.manualDuplicateDetail(List.of(3L, 15L));
+
+        assertThat(ApartmentGapReason.candidateApartmentIds(detail)).containsExactly(3L, 15L);
+        assertThat(ApartmentGapReason.candidateApartmentIds("candidateApartmentIds=a,b")).isEmpty();
+        assertThat(ApartmentGapReason.candidateApartmentIds(null)).isEmpty();
+        assertThat(ApartmentGapReason.candidateApartmentIds("기본 설명")).isEmpty();
+    }
+
+    private void givenNewItemWithDetail() {
+        givenBasic("1297");
+        when(basisInfoClient.getDetail(CODE)).thenReturn(Optional.empty());
+        when(snapshotRepository.findByComplexCode(CODE)).thenReturn(Optional.empty());
     }
 
     private void givenBasic(String householdCount) {

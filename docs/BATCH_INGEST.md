@@ -2,7 +2,9 @@
 
 S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·재적재 규칙이다.
 스키마 정본은 Flyway `V38__add_batch_ingest_schema.sql`,
-`V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이다. Job·Matcher·Writer 구현은 158~161에서
+`V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이고, 수동 단지 보호(223)는
+`V69__add_apartment_manual_registration.sql`이다.
+Job·Matcher·Writer 구현은 158~161에서
 이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
 
 ## 1. 스키마 구성
@@ -16,10 +18,13 @@ S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·�
 | `apartment_match_rule` | V38 | 관리자 수동 매칭 규칙 `(apt_seq, apt_dong) → apartment_id`. `created_by`(관리자 `member.id`)는 FK 없음(아래) |
 | `apartment_match_rule.deleted_at` | V40 | 규칙 소프트 삭제. `(apt_seq, apt_dong)` UNIQUE를 살아 있는 규칙(`deleted_at IS NULL`)끼리만 막는 부분 UNIQUE 인덱스 `uq_apartment_match_rule_active_apt_seq_dong`로 바꿨다(9.7) |
 | `batch_*` 테이블 6개, 시퀀스 3개 | V39 | Spring Batch 5.2.6 JobRepository 메타데이터(원본 스크립트 그대로) |
+| `apartment.source`·`source_note`·`created_by`·`updated_by` | V69 | 단지 출처 `KAPT`(동기화)·`MANUAL`(관리자 수동 등록, `complex_code = MANUAL-{UUID v4}`)와 등록 기록(8.9) |
+| `apartment_kapt_link_decision` | V69 | 동기화가 수동 단지 중복 의심으로 보류한 kaptCode에 대한 관리자 결정(`CONVERTED`·`DISTINCT`, 8.9) |
 
 `apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
 함께 지워지지 않도록 하기 위해서이며, `ingest_gap.resolved_by`와 같은 방식이다. 데모 리셋은 V38의 원장·결손·규칙
-테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다).
+테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다). V69 테이블
+(`apartment_kapt_link_decision`)도 보존한다.
 단, 데모 리셋은 member id를 1부터 다시 매기므로 보존된 `created_by`·`resolved_by='ADMIN:{id}'`가 리셋 후 다른
 회원을 가리킬 수 있다. 데모 환경에서만 생기는 일이며, 리셋 후 이 값은 감사 근거로 쓰지 않는다.
 
@@ -94,6 +99,11 @@ lawd_code|도로명|건물본번|건물부번
 ```
 
 - 건물번호는 숫자로 바꿔 선행 0을 없애고, 부번이 없으면 `0`이다(`역삼로|314|0`).
+- 전체 주소(`RoadAddressKey.fromFullAddress`)는 앞의 시도·시군구를 떼고 만든다. 시도는 정식 이름(`서울특별시`, `경기도`,
+  `강원특별자치도`, `전북특별자치도`, `제주특별자치도` 등)과 카카오 주소 검색 약칭(`서울`, `부산`, `대구`, `인천`, `광주`, `대전`, `울산`,
+  `세종`, `경기`, `강원`, `충북`, `충남`, `전북`, `전남`, `경북`, `경남`, `제주`)을 모두 뗀다. 약칭을 떼지 못하면 카카오 주소로 등록한
+  수동 단지(223)가 중복 확인·동기화 보류(8.9)·실거래 매칭(9절)에서 모두 빠진다(2026-10-26 검토 B High). K-apt 주소는 정식 이름이라
+  키가 바뀌지 않는다. `matcher_version`은 올리지 않았다(정식 주소 키 불변, 약칭 주소 키 버그 수정).
 - 후보가 여러 개면 단지명으로 비교한다. 단지명 기반 2·3순위 규칙은 9절(S15P31F104-159)이다.
 - 매칭 순서: `apartment_match_rule`(`apt_seq`+`apt_dong` 일치 → `apt_seq`+`''`(단지 전체)) →
   도로명 주소 키 → 법정동+단지명 → 같은 법정동 단지명 부분일치(9절). 사용한 방식은 `match_method`
@@ -133,9 +143,11 @@ lawd_code|도로명|건물본번|건물부번
 | `TRANSACTION` | `PARSE_ERROR` | 응답 항목을 해석하지 못함 |
 | `APARTMENT` | `BASIC_INFO_NOT_FOUND` | 기본정보 API에 단지가 없음 |
 | `APARTMENT` | `GEOCODING_FAILED` | 좌표를 얻지 못함 |
+| `APARTMENT` | `MANUAL_DUPLICATE_SUSPECTED` | 처음 보는 kaptCode가 같은 시군구 수동 단지와 같아 보여 저장을 보류함(8.9, `reason_detail`에 후보 id) |
 
-K-apt에 없는 단지의 거래(`APARTMENT_NOT_FOUND`)는 207 관리자 화면에서 아파트를 수동 등록(`complex_code` 예:
-`MANUAL-{aptSeq}`)한 뒤 `apartment_match_rule`로 연결해 해결한다.
+K-apt에 없는 단지의 거래(`APARTMENT_NOT_FOUND`)는 관리자 API(S15P31F104-223)로 아파트를 수동 등록(`complex_code` =
+`MANUAL-{UUID v4}`, 2026-10-21 Jira 결정. aptSeq와 독립이라 한 aptSeq가 여러 단지로 나뉘어도 겹치지 않는다)한 뒤
+207의 `apartment_match_rule`로 연결해 해결한다.
 
 상태 전이:
 
@@ -204,7 +216,8 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 > 함께 쌓여 같은 거래가 중복된다. Job에는 이를 막는 차단 장치가 없다(2026-10-20 사용자 결정). 운영·로컬 모두
 > 사람이 순서를 지킨다(10절).
 
-1. **배포**: V38~V40이 적용된 버전을 배포한다. 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
+1. **배포**: V38~V40·V69이 함께 들어간 버전을 배포한다(2026-10-26: 157~164·223을
+   한 번에 배포하고 그 뒤 재적재한다). 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
    정기 실행(`BATCH_SCHEDULE_ENABLED`)은 끈 채로 둔다(13.7). 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다.
 2. **백업**: `apartment_transaction`을 덤프한다(예: `pg_dump -t apartment_transaction`).
 3. **사전 확인**: 실거래 `id`를 참조하는 데이터가 없어야 한다.
@@ -316,6 +329,8 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 - 값 정규화는 기존 `ApartmentFieldMapper`를 따른다. 세대수 `kaptdaCnt=0`은 값 없음(null)이라 기존 세대수가 남는다.
   상세정보(주차) 응답이 없으면 주차 대수는 null이라 기존 값이 남는다.
 - 값이 실제로 바뀐 경우에만 UPDATE한다(`WHERE (...) IS DISTINCT FROM (...)`). 이때만 `updated_at`이 바뀐다.
+- `WHERE`에 `a.source = 'KAPT'`를 둬 수동 단지(`source = 'MANUAL'`)는 UPDATE하지 않는다(8.9). 수동 단지 키는 `MANUAL-…`라 K-apt
+  목록과 겹치지 않지만 명시적으로 보장한다.
 - `RETURNING (xmax = 0)`이 참이면 INSERT, 거짓이면 UPDATE다. 반환되지 않은 행은 변경없음이다.
 
 ### 8.5 오류 분류
@@ -333,6 +348,7 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | 기존 단지의 `kaptName` 없음 | 기존 이름 유지, 나머지 갱신 | — | — |
 | 기본정보 응답에 단지 없음(item 없음, `resultCode=03`) | 결손 기록 후 계속 | — | `BASIC_INFO_NOT_FOUND` |
 | 신규 단지 좌표를 도로명·지번 모두로 못 찾음 | 결손 기록 후 계속 | — | `GEOCODING_FAILED` |
+| 신규 단지가 같은 시군구 수동 단지와 같아 보임(별개 확정 없음) | 저장하지 않고 결손 기록 후 계속(좌표 조회 전에 판정) | — | `MANUAL_DUPLICATE_SUSPECTED` |
 | 상세정보 없음 | 실패 아님(주차 null → 기존 값 유지) | — | — |
 
 외부 API 예외(`ExternalApiException`) 분류:
@@ -375,6 +391,53 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 - 기본정보 응답의 `resultCode`가 아예 없는 다른 형식 오류 응답은 정상 응답으로 해석된다(item이 없으면 결손).
 - Chunk 크기(1000)가 구별 단지 수보다 커서, 처리 중 외부 API가 재시도 끝에 실패하면 그 구의 결과가 모두 롤백된다.
 - 목록에서 장기간 사라진 단지의 표시 정책, 좌표 전체 재검증 주기는 정하지 않았다.
+
+### 8.9 수동 단지 보호·중복 보류·전환 (S15P31F104-223)
+
+관리자가 K-apt에 없는 단지를 `apartment`에 직접 등록한다(`source = 'MANUAL'`, `complex_code = MANUAL-{UUID v4}`, 등록 근거
+`source_note`, 등록자 `created_by`). API는 `docs/API.md` "관리자 아파트 기준정보 API", 스키마는 V69(`docs/ERD.md`). 동기화는
+다음 규칙으로 수동 단지를 보호한다.
+
+**수동 단지 보호**
+
+- `ApartmentSnapshotRepository.findByComplexCode`는 `source = 'KAPT'` 행만 읽고, Writer UPSERT의 `WHERE`에 `a.source = 'KAPT'`가 있다.
+  수동 단지 행은 어떤 값도 바뀌지 않는다(목록에서 사라진 단지를 지우지 않는 것도 그대로다).
+- 수동 단지도 일반 `apartment` 행이라 단지 매칭(9절) 스냅샷·검색·지도·찜·스터디에 그대로 쓰인다.
+
+**신규 kaptCode 보류**(Processor, 기본정보 조회 뒤·좌표 조회 전)
+
+- 처음 보는 kaptCode(K-apt 행 없음)이면 같은 시군구(`bjdCode` 앞 5자리)의 수동 단지를 읽어, 다음 중 하나라도 같은 단지를 후보로 본다.
+  - 도로명 키(3.2, `RoadAddressKey`): K-apt 주소(`doroJuso`, 없으면 `kaptAddr`) vs 수동 단지 `address`
+  - 법정동+정규화 단지명(9.3, `ApartmentNameKey`): `bjdCode`+`kaptName`(`as3`로 동 접두 정리) vs 수동 단지 `legal_dong_code`+`name`
+  - 부분일치는 쓰지 않는다(자동 보류라 확실한 키만 쓴다).
+- 후보가 있고 그 kaptCode에 `DISTINCT` 결정이 없으면 저장하지 않고 아파트 결손 `MANUAL_DUPLICATE_SUSPECTED`로 남긴다.
+  `gap_key` = kaptCode, payload는 다른 아파트 결손과 같다(8.6), `reason_detail` = `"{기본 설명} candidateApartmentIds=12,15"`
+  (후보 id 오름차순, 최대 50개). 원장 카운터는 `gap`이다. 카카오는 호출하지 않는다. Partition은 계속한다.
+- 같은 kaptCode가 다음 실행에도 보류되면 4절 규칙대로 `last_seen_at`만 갱신된다.
+- 보류는 관리자 결정으로만 풀린다. 주소가 같다는 이유만으로 자동 병합·전환하지 않는다.
+
+**관리자 결정**(`apartment_kapt_link_decision`, kaptCode당 1행)
+
+| 결정 | API | 처리(한 트랜잭션) | 다음 동기화 |
+| --- | --- | --- | --- |
+| 전환 `CONVERTED` | `POST /api/v1/admin/apartment/apartments/{manualId}/convert {kaptCode}` | 수동 단지의 `complex_code = kaptCode`, `source = 'KAPT'`(`id` 불변), 결정 기록, 보류 결손 `RESOLVED`(`ADMIN:{관리자 계정 id}`) | 그 행을 기존 K-apt 단지로 보고 8.4 규칙(null 유지)대로 갱신한다. 찜·스터디·실거래 참조는 그대로다 |
+| 별개 확정 `DISTINCT` | `POST /api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct` | 결정 기록(`apartment_id` NULL), 보류 결손 `RESOLVED` | 그 kaptCode를 새 행으로 INSERT한다(좌표 조회 포함). 수동 단지는 그대로다 |
+
+- 두 결정 모두 그 kaptCode의 행이 이미 있으면 409이고, 이 검사를 결손 검사보다 먼저 한다(동기화가 이미
+  저장했으면 결손은 `BATCH`로 닫혀 없으므로 404가 아니라 충돌로 알린다, 2026-10-26 검토). 그다음 그 kaptCode의 PENDING
+  `MANUAL_DUPLICATE_SUSPECTED` 결손이 있어야 한다(없으면 404). 이 보류 규칙 때문에 수동 단지와 같은 K-apt 행이 새로 생기는 경우는 없다.
+- 결정과 동기화가 겹치면: 보류 판정(Processor)과 결손 기록(Writer) 사이에 관리자가 결정하면 같은 kaptCode의 PENDING 결손이
+  다시 생길 수 있다. 전환이었다면 다음 동기화가 그 행을 저장하며 결손을 `BATCH`로 닫고, 별개 확정이었다면 `DISTINCT` 결정으로
+  다음 동기화가 저장하며 닫는다.
+
+**수동 등록 쪽 규칙**(관리자 API, 요약)
+
+- 등록 전 중복 확인은 같은 시군구에서 도로명 키·단지명 키·단지명 부분일치로 기존 단지(K-apt·수동) 후보를 찾고, K-apt 적재 실패
+  결손(`BASIC_INFO_NOT_FOUND`·`GEOCODING_FAILED`, PENDING, 그 kaptCode 행 없음)과 키가 같으면 `KAPT_LOAD_FAILED`로 판정한다.
+  K-apt 목록에 있는 단지이므로 수동 등록하지 않고 동기화를 다시 실행한다(등록 거부, 2026-10-22 사용자 결정 3).
+- 후보가 있으면 관리자가 별개 단지임을 확인했을 때만 등록하고, 확인한 후보 id를 `source_note`에 남긴다(개포주공6·7단지처럼 같은
+  주소의 다른 단지가 있다).
+- `source = 'KAPT'` 단지는 관리자 API로 수정하지 않는다(동기화가 덮는다, 409).
 
 ## 9. 단지 매칭 (S15P31F104-159)
 
@@ -1060,7 +1123,8 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 코드·마이그레이션에서 자동 실행하지 않는다.
 
 1. **스케줄 끈 채 배포**: 서버 `.env.prod`의 `BATCH_SCHEDULE_ENABLED`를 비우거나 `false`로 두고, `BATCH_INTERNAL_TOKEN`
-   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40이 포함된 버전을 배포한다.
+   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40·V69이 함께 포함된 버전을
+   배포한다(7절 1단계).
    기동 로그에 `[batch-schedule] 적재 정기 실행 켜짐`이 **없는지** 확인한다.
    `PUBLIC_DATA_SERVICE_KEY`가 비면 파이프라인의 아파트 Partition이 모두 실패해 실거래는 실행되지 않는다(13.3 D3). 키를 채워 재기동한 뒤 `restart` 없이 새 파이프라인만 실행한다(13.3).
 2. **재적재 기간 기록**: 정리 전에 기존 범위를 남긴다(`SELECT min(deal_date), max(deal_date) FROM apartment_transaction;`).
@@ -1076,6 +1140,13 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
    (실행 중에 재기동하면 12.4 기동 시 정리 후 `restart`가 필요하다). 기동 로그에서 `[batch-schedule] 적재 정기 실행 켜짐`을
    확인한다.
 7. **다음 날 확인**: 04:00 이후 `/status`의 `latestRun`이 그날 `_001`이고 `finishedAt`이 채워졌는지 본다.
+
+**재적재와 관리자 API(223, 2026-10-26):**
+
+- **운영 조건: 관리자 API는 재적재가 끝나 점검 I7이 0행이 된 뒤에만 쓴다.** 재적재 전 옛 행은 `apt_seq`가 없어 매칭
+  기준이 맞지 않는다. 관리자 API는
+  `/api/v1/admin/apartment/**` 아래에서 BE-071 관리자 웹 세션과 `APARTMENT` 권한으로만 호출된다(2026-10-26 develop 병합 시 임시 공개·
+  `admin.apartment-api.enabled` 스위치 제거). 스위치가 없어졌으므로 운영에서는 이 조건을 절차로 지킨다(안: 재적재·I7 확인 전에는 `APARTMENT` 권한을 부여하지 않음, 확정 필요).
 
 ### 13.8 알려진 한계
 

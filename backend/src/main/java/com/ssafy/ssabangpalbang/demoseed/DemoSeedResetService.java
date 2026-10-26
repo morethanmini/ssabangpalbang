@@ -21,10 +21,14 @@ import java.util.Set;
  * <p>{@code TRUNCATE ... CASCADE}를 한 문장으로 실행해 FK 순서를 Postgres가 풀게 한다.</p>
  *
  * <p><b>보존 대상</b>은 다시 만드는 비용이 큰 참조 데이터뿐이다 — 아파트 마스터·실거래·이미지,
- * 아파트 RAG 색인, 배치 적재 원장(작업 원장·결손 원장·수동 매칭 규칙), Flyway 이력,
- * PostGIS 시스템 테이블. 수동 매칭 규칙의 {@code created_by}는 member FK가 없어 member를 비워도
- * 함께 지워지지 않는다. Spring Batch 메타({@code batch_*})는 비워져도 시퀀스가 초기화되지 않아
- * 원장의 {@code job_execution_id}와 겹치지 않으므로 보존하지 않는다.</p>
+ * 아파트 RAG 색인, 배치 적재 원장(작업 원장·결손 원장·수동 매칭 규칙), 아파트 K-apt 연결 결정,
+ * Flyway 이력,
+ * PostGIS 시스템 테이블.
+ * 수동 매칭 규칙의 {@code created_by}, 아파트의
+ * {@code created_by}·{@code updated_by}, 연결 결정의 {@code decided_by}는 member FK가 없어
+ * member를 비워도 함께 지워지지 않는다.
+ * Spring Batch 메타({@code batch_*})는 비워져도 시퀀스가 초기화되지 않아 원장의 {@code job_execution_id}와
+ * 겹치지 않으므로 보존하지 않는다.</p>
  */
 @Service
 @Profile("demoseed")
@@ -46,7 +50,8 @@ public class DemoSeedResetService {
             "apartment_ingest_task",
             "transaction_ingest_task",
             "ingest_gap",
-            "apartment_match_rule"
+            "apartment_match_rule",
+            "apartment_kapt_link_decision"
     );
 
     /**
