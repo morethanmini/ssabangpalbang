@@ -3,7 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
@@ -100,13 +108,19 @@ export default function ApartmentDetailScreen() {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
   const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
-  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(AppState.currentState === 'active');
-  useFocusEffect(useCallback(() => {
-    setIsAdvertisingFocused(true);
-    return () => setIsAdvertisingFocused(false);
-  }, []));
+  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(
+    AppState.currentState === 'active',
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setIsAdvertisingFocused(true);
+      return () => setIsAdvertisingFocused(false);
+    }, []),
+  );
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => setIsAdvertisingForeground(state === 'active'));
+    const subscription = AppState.addEventListener('change', (state) =>
+      setIsAdvertisingForeground(state === 'active'),
+    );
     return () => subscription.remove();
   }, []);
 
@@ -142,8 +156,14 @@ export default function ApartmentDetailScreen() {
   });
 
   const detail = detailQuery.data;
-  usePartnerFeedStatus(apartmentId, null,
-    isValidId && detail?.apartmentId === apartmentId && isAdvertisingFocused && isAdvertisingForeground);
+  usePartnerFeedStatus(
+    apartmentId,
+    null,
+    isValidId &&
+      detail?.apartmentId === apartmentId &&
+      isAdvertisingFocused &&
+      isAdvertisingForeground,
+  );
 
   const favoriteMutation = useMutation({
     mutationFn: () =>
