@@ -1,0 +1,175 @@
+# shellcheck shell=bash
+# Step "deploy": run ONE production release through the existing controller and prove it.
+#   precheck  no other deploy running; newest SUCCESS CI build; history gate PASS;
+#             pending migrations require a rehearsal marker for this exact sha
+#   deploy    sudo systemctl start f104-auto-deploy.service  (the controller's own path:
+#             it creates and removes the per-sha approval file; f104-deploy-app is never called here)
+#   verify    app and ai run images built from the target sha, containers healthy, internal and
+#             public health 200, production Flyway top = release top with no failed rows,
+#             compose overrides and protected env values unchanged
+#   rollback  only when verification fails AND the containers no longer run the pre-deploy
+#             images: re-pin the pre-deploy images (tagged before the run) with f104-compose.
+#             The database is never rolled back (pending migrations are additive and were
+#             rehearsed, so the previous app keeps working).
+export LC_ALL=C
+umask 077
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+WORK=$OPS_STATE/deploy-$TS
+mkdir -p "$WORK" "$OPS_STATE/deployments" || fail WORKDIR_CREATE_FAILED "$WORK"
+kv DEPLOY_WORKDIR "$WORK"
+COMPOSE=${F104_COMPOSE:-/home/ubuntu/.local/bin/f104-compose}
+WAIT_SECONDS=${F104_VERIFY_WAIT_SECONDS:-300}
+PROTECTED_ENV='SSABANGPALBANG_MEMBER_PURGE_ENABLED|MEDIA_GATEWAY_ENABLED|SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL|SPRING_PROFILES_ACTIVE'
+
+protected_env() {  # name=value for the protected keys, values hashed so nothing secret is printed
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^($PROTECTED_ENV)=" | sort \
+    | while IFS='=' read -r k v; do echo "$k=$(printf %s "$v" | sha256sum | cut -c1-12)"; done
+}
+compose_files() { docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$1" 2>/dev/null; }
+
+sec "1. precheck"
+if activity=$(deploy_activity); then fail DEPLOY_ALREADY_RUNNING "$activity"; fi
+# The controller picks its own target when it runs; a build finishing meanwhile would bypass
+# the gate and rehearsal below, so wait for running builds to end.
+ci_build_running && fail CI_BUILD_IN_PROGRESS "$(jenkins_builds 3 | tr '\n' ';')"
+read -r BUILD SHA <<<"$(latest_success_build)"
+[[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || fail NO_SUCCESSFUL_CI_BUILD "$(jenkins_builds 5 | tr '\n' ';')"
+[ -z "${F104_TARGET_SHA:-}" ] || [ "$F104_TARGET_SHA" = "$SHA" ] \
+  || fail TARGET_IS_NOT_LATEST_CI_SUCCESS "requested=$F104_TARGET_SHA latest_success=$SHA (the controller deploys the latest success)"
+on_develop "$SHA" || fail TARGET_NOT_ON_DEVELOP "$SHA"
+kv TARGET_BUILD "$BUILD"; kv TARGET_SHA "$SHA"
+release_migrations "$SHA" "$WORK/migration" "$WORK/archive.err" \
+  || fail MIGRATION_SOURCE_UNAVAILABLE "$(tail -3 "$WORK/archive.err" | tr '\n' ' ')"
+history_gate "$WORK/migration" "$WORK/gate.out" \
+  || fail FLYWAY_HISTORY_GATE_BLOCKED "$(grep -v '^PENDING\|^APPLIED_TOP\|^RELEASE_TOP\|^FLYWAY_GATE=PASS' "$WORK/gate.out" | head -5 | mask | tr '\n' ' ')"
+cat "$WORK/gate.out"
+RELEASE_TOP=$(gate_value "$WORK/gate.out" RELEASE_TOP_VERSION)
+PENDING=$(gate_value "$WORK/gate.out" PENDING_COUNT)
+if [ "${PENDING:-0}" != 0 ]; then
+  [ -f "$OPS_STATE/rehearsal/$SHA.pass" ] || fail REHEARSAL_REQUIRED "pending=$PENDING; run step rehearsal for $SHA first"
+  kv REHEARSAL_MARKER "$OPS_STATE/rehearsal/$SHA.pass"
+fi
+
+PRE_APP=$(image_id_of "$APP"); PRE_AI=$(image_id_of "$AI")
+[ -n "$PRE_APP" ] && [ -n "$PRE_AI" ] || fail PRE_STATE_UNREADABLE "app=$PRE_APP ai=$PRE_AI"
+PRE_APP_REV=$(image_revision "$PRE_APP"); PRE_AI_REV=$(image_revision "$PRE_AI")
+PRE_FILES_APP=$(compose_files "$APP"); PRE_FILES_AI=$(compose_files "$AI")
+protected_env "$APP" > "$WORK/env-app-before"; protected_env "$AI" > "$WORK/env-ai-before"
+kv PRE_APP_IMAGE "$PRE_APP"; kv PRE_APP_REVISION "$PRE_APP_REV"
+kv PRE_AI_IMAGE "$PRE_AI"; kv PRE_AI_REVISION "$PRE_AI_REV"
+SKIP_CONTROLLER=0
+if revision_matches "$PRE_APP_REV" "$SHA" && revision_matches "$PRE_AI_REV" "$SHA"; then
+  kv DEPLOY_NEEDED NO_ALREADY_RUNNING_TARGET_VERIFY_ONLY
+  SKIP_CONTROLLER=1
+fi
+# Rollback handles that survive any re-tagging by the controller.
+ROLLBACK_APP_TAG=ssabangpalbang-backend:f104-rollback-$TS
+ROLLBACK_AI_TAG=ssabangpalbang-ai:f104-rollback-$TS
+docker tag "$PRE_APP" "$ROLLBACK_APP_TAG" && docker tag "$PRE_AI" "$ROLLBACK_AI_TAG" || fail ROLLBACK_TAG_FAILED
+kv ROLLBACK_APP_TAG "$ROLLBACK_APP_TAG"; kv ROLLBACK_AI_TAG "$ROLLBACK_AI_TAG"
+
+sec "2. deploy through the existing controller"
+if [ "$SKIP_CONTROLLER" = 0 ]; then
+  START=$(date +%s)
+  timeout 3600 sudo systemctl start f104-auto-deploy.service; RC=$?
+  # start returns at once for a non-oneshot unit: wait until the controller has really finished,
+  # so verification and rollback never race with it.
+  for _ in $(seq 1 360); do
+    case "$(systemctl is-active f104-auto-deploy.service 2>/dev/null)" in
+      activating|active|reloading|deactivating) sleep 10 ;;
+      *) break ;;
+    esac
+  done
+  kv CONTROLLER_STATE "$(systemctl is-active f104-auto-deploy.service 2>/dev/null)"
+  kv CONTROLLER_EXIT "$RC"
+  kv CONTROLLER_RESULT "$(systemctl show -p Result --value f104-auto-deploy.service 2>/dev/null)"
+  sudo journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o cat 2>&1 | mask > "$WORK/controller.log"
+  tail -80 "$WORK/controller.log"
+  # Known controller markers, reported verbatim so the cause is visible without opening the log.
+  grep -E -o '(STOP|BLOCKED|AUTO_DEPLOY_BLOCKED|REVIEW_REQUIRED|RELEASE_APPROVAL_MISSING|UNREVIEWED_SCHEMA_CHANGE|APP_HEALTH_FAILED|ROLLBACK)[A-Z_]*(=[^ ]*)?|Validate failed[^.]*|Detected [^.]*' \
+    "$WORK/controller.log" | sort | uniq -c | sed 's/^/CONTROLLER_MARKER /'
+  read -r _ NOW_LATEST <<<"$(latest_success_build)"
+  [ "${NOW_LATEST:-}" = "$SHA" ] || kv TARGET_CHANGED_DURING_DEPLOY "precheck=$SHA now=${NOW_LATEST:-none}"
+else
+  echo "controller not started: production already runs $SHA"
+fi
+
+sec "3. verify"
+verify() {
+  local app_rev ai_rev top failed
+  container_healthy "$APP" || { echo "VERIFY_FAIL=APP_NOT_HEALTHY"; return 1; }
+  container_healthy "$AI" || { echo "VERIFY_FAIL=AI_NOT_HEALTHY"; return 1; }
+  app_rev=$(image_revision "$(image_id_of "$APP")"); ai_rev=$(image_revision "$(image_id_of "$AI")")
+  revision_matches "$app_rev" "$SHA" || { echo "VERIFY_FAIL=APP_REVISION $app_rev"; return 1; }
+  revision_matches "$ai_rev" "$SHA" || { echo "VERIFY_FAIL=AI_REVISION $ai_rev"; return 1; }
+  app_internal_health || { echo "VERIFY_FAIL=APP_INTERNAL_HEALTH"; return 1; }
+  ai_internal_health || { echo "VERIFY_FAIL=AI_INTERNAL_HEALTH"; return 1; }
+  [ "$(http_code "$PUBLIC_URL/actuator/health")" = 200 ] || { echo "VERIFY_FAIL=PUBLIC_HEALTH"; return 1; }
+  top=$(pg_ro "SELECT max(version::int) FROM flyway_schema_history WHERE version ~ '^[0-9]+\$' AND success")
+  failed=$(pg_ro "SELECT count(*) FROM flyway_schema_history WHERE NOT success")
+  [ "$top" = "$RELEASE_TOP" ] && [ "$failed" = 0 ] || { echo "VERIFY_FAIL=FLYWAY top=$top release=$RELEASE_TOP failed=$failed"; return 1; }
+  config_drift && { echo "VERIFY_FAIL=CONFIG_DRIFT $DRIFT"; return 1; }
+  return 0
+}
+# Compose override files or protected env values differ from before the deploy. Re-pinning an
+# image does not undo this (env comes from the current compose/env files), so it needs a person.
+config_drift() {
+  DRIFT=""
+  [ "$(compose_files "$APP")" = "$PRE_FILES_APP" ] && [ "$(compose_files "$AI")" = "$PRE_FILES_AI" ] || DRIFT="$DRIFT COMPOSE_OVERRIDES"
+  protected_env "$APP" | diff -q - "$WORK/env-app-before" >/dev/null || DRIFT="$DRIFT APP_PROTECTED_ENV"
+  protected_env "$AI" | diff -q - "$WORK/env-ai-before" >/dev/null || DRIFT="$DRIFT AI_PROTECTED_ENV"
+  [ -n "$DRIFT" ]
+}
+deadline=$(( $(date +%s) + WAIT_SECONDS ))
+until result=$(verify); do
+  [ "$(date +%s)" -ge "$deadline" ] && break
+  sleep 10
+done
+if [ -z "$result" ]; then
+  POST_APP=$(image_id_of "$APP"); POST_AI=$(image_id_of "$AI")
+  kv APP_IMAGE "$POST_APP"; kv APP_REVISION "$(image_revision "$POST_APP")"
+  kv AI_IMAGE "$POST_AI"; kv AI_REVISION "$(image_revision "$POST_AI")"
+  kv FLYWAY_TOP "$RELEASE_TOP"
+  for u in /actuator/health /account/delete /.well-known/assetlinks.json /v3/api-docs; do kv "PUBLIC_HTTP$u" "$(http_code "$PUBLIC_URL$u")"; done
+  { echo "sha=$SHA"; echo "build=$BUILD"; echo "at=$TS"; echo "app_image=$POST_APP"; echo "ai_image=$POST_AI"
+    echo "flyway_top=$RELEASE_TOP"; echo "previous_app_image=$PRE_APP"; echo "previous_ai_image=$PRE_AI"; } > "$OPS_STATE/deployments/$TS.env"
+  kv DEPLOY_MANIFEST "$OPS_STATE/deployments/$TS.env"
+  kv F104_OPS_RESULT PASS
+  exit 0
+fi
+echo "$result"
+
+sec "4. rollback"
+# Raw application log stays on the host (mode 600); only exception classes are printed.
+docker logs --tail 300 "$APP" > "$WORK/app.log" 2>&1
+echo "app log: $WORK/app.log"; error_summary < "$WORK/app.log" | sed 's/^/APP_ERROR /'
+NOW_APP=$(image_id_of "$APP"); NOW_AI=$(image_id_of "$AI")
+if [ "$NOW_APP" = "$PRE_APP" ] && [ "$NOW_AI" = "$PRE_AI" ]; then
+  if config_drift; then
+    kv ROLLBACK FAIL_CONFIG_DRIFT
+    fail CONFIG_DRIFT_WITHOUT_IMAGE_CHANGE "$DRIFT"
+  fi
+  kv ROLLBACK NOT_NEEDED_PREVIOUS_IMAGES_STILL_RUNNING
+  fail DEPLOY_NOT_APPLIED "${result#VERIFY_FAIL=}"
+fi
+rb_ok=1
+if [ "$NOW_APP" != "$PRE_APP" ]; then
+  BACKEND_IMAGE=$ROLLBACK_APP_TAG "$COMPOSE" up -d --no-deps --no-build app > "$WORK/rollback-app.log" 2>&1 || rb_ok=0
+fi
+if [ "$NOW_AI" != "$PRE_AI" ]; then
+  AI_IMAGE=$ROLLBACK_AI_TAG "$COMPOSE" up -d --no-deps --no-build ai > "$WORK/rollback-ai.log" 2>&1 || rb_ok=0
+fi
+for _ in $(seq 1 30); do
+  container_healthy "$APP" && container_healthy "$AI" && break; sleep 10
+done
+if config_drift; then
+  kv ROLLBACK FAIL_CONFIG_DRIFT
+  kv ROLLBACK_DRIFT "$DRIFT"
+elif [ "$rb_ok" = 1 ] && [ "$(image_id_of "$APP")" = "$PRE_APP" ] && [ "$(image_id_of "$AI")" = "$PRE_AI" ] \
+   && container_healthy "$APP" && container_healthy "$AI" && [ "$(http_code "$PUBLIC_URL/actuator/health")" = 200 ]; then
+  kv ROLLBACK PASS
+else
+  kv ROLLBACK FAIL
+  tail -20 "$WORK"/rollback-*.log 2>/dev/null | mask
+fi
+fail DEPLOY_VERIFY_FAILED "${result#VERIFY_FAIL=}"

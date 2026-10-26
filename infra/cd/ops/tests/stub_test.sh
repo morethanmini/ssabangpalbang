@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Behaviour tests for infra/cd/ops deploy.sh and timer.sh against stubbed docker/systemctl/sudo/
+# journalctl/curl/f104-compose. No network, no Docker. Run: bash infra/cd/ops/tests/stub_test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+OPS=$(cd "$HERE/.." && pwd)
+PYTHON=${PYTHON:-python3}
+SHA=1111111111111111111111111111111111111111
+OLD=0000000000000000000000000000000000000000
+PASSED=0; FAILED=0
+
+new_env() {
+  T=$(mktemp -d); S=$T/state; mkdir -p "$S/labels" "$S/tags" "$T/bin" "$T/tmp" "$T/repo/backend/src/main/resources/db/migration"
+  cp "$OPS/../flyway_history_gate.py" "$T/tmp/"
+  M=$T/repo/backend/src/main/resources/db/migration
+  printf 'CREATE TABLE a (id BIGINT PRIMARY KEY);\n' > "$M/V1__a.sql"
+  printf 'CREATE TABLE b (id BIGINT PRIMARY KEY);\n' > "$M/V2__b.sql"
+  local ck; ck=$("$PYTHON" -c "import sys; sys.path.insert(0, sys.argv[1]); import flyway_history_gate as g; print(g.flyway_checksum(open(sys.argv[2],'rb').read()))" "$T/tmp" "$M/V1__a.sql")
+  printf '1\tV1__a.sql\t%s\tt\n' "$ck" > "$S/history"
+  echo "41 SUCCESS $SHA" > "$S/builds"
+  echo 1 > "$S/top"
+  echo inactive > "$S/service.state"; echo inactive > "$S/timer.state"
+  echo 200 > "$S/public_code"
+  set_container app sha256:preapp "$OLD" healthy up
+  set_container ai sha256:preai "$OLD" healthy up
+  printf 'SPRING_PROFILES_ACTIVE=prod\nSSABANGPALBANG_MEMBER_PURGE_ENABLED=false\nSECRET_X=hidden\n' > "$S/app.env"
+  printf 'MEDIA_GATEWAY_ENABLED=false\n' > "$S/ai.env"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$S/on_start"
+  echo "controller v1" > "$T/controller"
+  write_stubs
+}
+
+set_container() {  # name image revision health internal
+  echo "$2" > "$S/$1.image"; echo "$3" > "$S/labels/${2//:/_}"; echo "$4" > "$S/$1.health"; echo "$5" > "$S/$1.internal"
+}
+
+write_stubs() {
+  cat > "$T/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+S=$STUB_STATE
+name_of() { case "$1" in *app*) echo app ;; *-ai-*|*ai-1) echo ai ;; *postgres*) echo pg ;; *jenkins*) echo jk ;; *) echo "$1" ;; esac; }
+cmd=$1; shift
+case "$cmd" in
+  exec)
+    while [[ "$1" == -* ]]; do [[ "$1" == -e ]] && shift; shift; done
+    c=$(name_of "$1"); shift
+    case "$c" in
+      jk) if [ "$1" = git ] && [[ "$*" == *merge-base* ]]; then [ ! -f "$S/not_on_develop" ]; exit $?
+          elif [ "$1" = git ]; then tar -c -C "$STUB_REPO" backend/src/main/resources/db/migration
+          elif [[ "$*" == *builds* ]]; then n=${!#}; head -n "$n" "$S/builds"; fi ;;
+      pg) sql=${!#}
+          case "$sql" in
+            *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
+            *"max(version"*) cat "$S/top" ;;
+            *"NOT success"*) echo 0 ;;
+          esac ;;
+      app) [ "$(cat "$S/app.internal")" = up ] && echo '{"status":"UP"}' ;;
+      ai) [ "$(cat "$S/ai.internal")" = up ] ;;
+    esac ;;
+  inspect)
+    fmt=$2; c=$(name_of "$3")
+    case "$fmt" in
+      *'{{.Image}}'*) cat "$S/$c.image" ;;
+      *Health*) cat "$S/$c.health" ;;
+      *config_files*) echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
+      *Config.Env*) cat "$S/$c.env" ;;
+    esac ;;
+  image)
+    fmt=$3; ref=$4
+    case "$fmt" in *org.opencontainers.image.revision*) cat "$S/labels/${ref//:/_}" 2>/dev/null ;; esac ;;
+  tag) echo "$1" > "$S/tags/$(echo "$2" | tr ':/' '__')" ;;
+  logs|ps|images|stats) ;;
+esac
+exit 0
+EOF
+  cat > "$T/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+S=$STUB_STATE
+case "$1" in
+  is-active) case "$2" in *.timer) cat "$S/timer.state" ;; *) cat "$S/service.state" ;; esac ;;
+  is-enabled) echo enabled ;;
+  show) echo success ;;
+  start) echo start >> "$S/calls"; bash "$S/on_start"; exit $? ;;
+  enable) echo active > "$S/timer.state"; echo enable >> "$S/calls" ;;
+  cat|list-timers) echo "unit" ;;
+esac
+EOF
+  printf '#!/usr/bin/env bash\nexec "$@"\n' > "$T/bin/sudo"
+  printf '#!/usr/bin/env bash\ncat "$STUB_STATE/journal" 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
+  printf '#!/usr/bin/env bash\ncat "$STUB_STATE/public_code"\n' > "$T/bin/curl"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/pgrep"
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(command -v "$PYTHON")" > "$T/bin/python3"
+  cat > "$T/bin/f104-compose" <<'EOF'
+#!/usr/bin/env bash
+S=$STUB_STATE
+echo "BACKEND_IMAGE=${BACKEND_IMAGE:-} AI_IMAGE=${AI_IMAGE:-} $*" >> "$S/compose_calls"
+svc=${!#}; tag=${BACKEND_IMAGE:-$AI_IMAGE}; [ "$svc" = ai ] && tag=$AI_IMAGE
+id=$(cat "$S/tags/$(echo "$tag" | tr ':/' '__')")
+echo "$id" > "$S/$svc.image"; echo healthy > "$S/$svc.health"; echo up > "$S/$svc.internal"
+EOF
+  chmod +x "$T/bin/"*
+}
+
+run_step() {
+  (
+    export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
+      F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
+      F104_CONTROLLER=$T/controller F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
+    set -uo pipefail
+    # shellcheck source=/dev/null
+    source "$OPS/lib.sh"
+    # shellcheck source=/dev/null
+    source "$OPS/$1.sh"
+  ) > "$T/out" 2>&1
+  echo $? > "$T/rc"
+}
+
+check() {  # description, then grep patterns that must all match the output
+  local desc=$1 ok=1; shift
+  for pattern in "$@"; do
+    if [[ "$pattern" == '!'* ]]; then grep -q -E -- "${pattern:1}" "$T/out" && ok=0
+    else grep -q -E -- "$pattern" "$T/out" || ok=0; fi
+  done
+  if [ "$ok" = 1 ]; then PASSED=$((PASSED + 1)); echo "ok   $desc"
+  else FAILED=$((FAILED + 1)); echo "FAIL $desc"; sed 's/^/     | /' "$T/out" | tail -25; fi
+  rm -rf "$T"
+}
+
+deploys_new_images() {  # on_start body: controller swaps both containers to images of $SHA
+  cat > "$S/on_start" <<EOF
+echo sha256:newapp > "$S/app.image"; echo $SHA > "$S/labels/sha256_newapp"
+echo sha256:newai > "$S/ai.image"; echo $SHA > "$S/labels/sha256_newai"
+echo 2 > "$S/top"
+EOF
+}
+add_marker() { mkdir -p "$T/ops/rehearsal"; echo "sha=$SHA" > "$T/ops/rehearsal/$SHA.pass"; }
+
+# 1. happy path: pending V2 rehearsed, controller deploys, everything verified
+new_env; add_marker; deploys_new_images; run_step deploy
+check "deploy: verified release writes manifest" '^F104_OPS_RESULT=PASS$' "^APP_REVISION=$SHA$" "^AI_REVISION=$SHA$" '^FLYWAY_TOP=2$' '^DEPLOY_MANIFEST=' '!^ROLLBACK='
+
+# 2. pending migration without rehearsal marker: controller must not run
+new_env; deploys_new_images; run_step deploy
+check "deploy: pending migration needs rehearsal" 'F104_OPS_FAIL_REASON=REHEARSAL_REQUIRED' '!CONTROLLER_EXIT'
+
+# 3. no successful CI build (running + failed only)
+new_env; printf '42 FAILURE %s\n41 ABORTED %s\n' "$SHA" "$SHA" > "$S/builds"; run_step deploy
+check "deploy: blocked without a SUCCESS build" 'F104_OPS_FAIL_REASON=NO_SUCCESSFUL_CI_BUILD' '!CONTROLLER_EXIT'
+
+# 4. applied migration renamed in the release (2026-10-26 V51 incident)
+new_env; add_marker; sed -i 's/V1__a.sql/V1__old_name.sql/' "$S/history"; run_step deploy
+check "deploy: history gate blocks renamed applied migration" 'F104_OPS_FAIL_REASON=FLYWAY_HISTORY_GATE_BLOCKED' 'APPLIED_MIGRATION' '!CONTROLLER_EXIT'
+
+# 5. another deploy already running
+new_env; echo activating > "$S/service.state"; run_step deploy
+check "deploy: refuses while controller is running" 'F104_OPS_FAIL_REASON=DEPLOY_ALREADY_RUNNING'
+
+# 6. controller refuses / does nothing: previous images keep running, no rollback needed
+new_env; add_marker; printf 'echo STOP=UNREVIEWED_SCHEMA_CHANGE\nexit 1\n' > "$S/on_start"
+echo 'STOP=UNREVIEWED_SCHEMA_CHANGE V60' > "$S/journal"; run_step deploy
+check "deploy: controller block reported, no rollback" 'CONTROLLER_EXIT=1' 'CONTROLLER_MARKER .*STOP=UNREVIEWED_SCHEMA_CHANGE' \
+  'ROLLBACK=NOT_NEEDED' 'F104_OPS_FAIL_REASON=DEPLOY_NOT_APPLIED'
+
+# 7. new app image unhealthy: previous images re-pinned through f104-compose
+new_env; add_marker; deploys_new_images; echo 'echo unhealthy > "'"$S"'/app.health"' >> "$S/on_start"; run_step deploy
+check "deploy: unhealthy app rolls back to previous images" 'VERIFY_FAIL=APP_NOT_HEALTHY' '^ROLLBACK=PASS$' \
+  'F104_OPS_FAIL_REASON=DEPLOY_VERIFY_FAILED'
+
+# 8. protected env changed by the release (member purge switched on): rollback
+new_env; add_marker; deploys_new_images
+echo "sed -i 's/PURGE_ENABLED=false/PURGE_ENABLED=true/' \"$S/app.env\"" >> "$S/on_start"; run_step deploy
+check "deploy: protected env drift is not reported as a clean rollback" 'VERIFY_FAIL=CONFIG_DRIFT +APP_PROTECTED_ENV' '^ROLLBACK=FAIL_CONFIG_DRIFT$' '!^ROLLBACK=PASS$' '!hidden'
+
+# 9. Flyway not at release top after deploy (migration did not run): rollback
+new_env; add_marker; deploys_new_images; echo "echo 1 > \"$S/top\"" >> "$S/on_start"; run_step deploy
+check "deploy: Flyway top mismatch fails verification" 'VERIFY_FAIL=FLYWAY top=1 release=2' 'F104_OPS_FAIL_REASON=DEPLOY_VERIFY_FAILED'
+
+# 10. production already runs the target: controller is not started, state is only verified
+new_env; add_marker; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+ck2=$("$PYTHON" -c "import sys; sys.path.insert(0, sys.argv[1]); import flyway_history_gate as g; print(g.flyway_checksum(open(sys.argv[2],'rb').read()))" "$T/tmp" "$M/V2__b.sql")
+printf '2\tV2__b.sql\t%s\tt\n' "$ck2" >> "$S/history"; echo 2 > "$S/top"; run_step deploy
+check "deploy: already on target only verifies" 'DEPLOY_NEEDED=NO_ALREADY_RUNNING_TARGET_VERIFY_ONLY' '!CONTROLLER_EXIT' '^F104_OPS_RESULT=PASS$'
+
+# 11. timer refuses while production is behind the latest CI success
+new_env; sha256sum "$T/controller" | cut -d' ' -f1 > "$S/reviewed"; run_step timer
+check "timer: refuses when prod is not on latest CI success" 'F104_OPS_FAIL_REASON=PRODUCTION_NOT_ON_LATEST_CI_SUCCESS'
+
+# 12. timer enabled when prod runs the latest CI success
+new_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+sha256sum "$T/controller" | cut -d' ' -f1 > "$S/reviewed"; run_step timer
+check "timer: enabled after verified deploy" '^TIMER_ACTIVE=active$' '^F104_OPS_RESULT=PASS$'
+
+# 13. timer refuses a controller whose bytes were not reviewed
+new_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+echo 0000000000000000000000000000000000000000000000000000000000000000 > "$S/reviewed"; run_step timer
+check "timer: refuses an unreviewed controller" 'F104_OPS_FAIL_REASON=CONTROLLER_NOT_REVIEWED' '!enable'
+
+# 14. a CI build still running could change the controller's target mid-deploy
+new_env; add_marker; printf '42 RUNNING -\n41 SUCCESS %s\n' "$SHA" > "$S/builds"; run_step deploy
+check "deploy: waits for running CI builds" 'F104_OPS_FAIL_REASON=CI_BUILD_IN_PROGRESS' '!CONTROLLER_EXIT'
+
+# 15. CI sha that is not on develop
+new_env; add_marker; touch "$S/not_on_develop"; run_step deploy
+check "deploy: refuses a sha outside develop" 'F104_OPS_FAIL_REASON=TARGET_NOT_ON_DEVELOP'
+
+# 16. env changed while images stayed: reported as drift, not as "not applied"
+new_env; add_marker; echo "sed -i 's/PURGE_ENABLED=false/PURGE_ENABLED=true/' \"$S/app.env\"" > "$S/on_start"; run_step deploy
+check "deploy: config drift without image change" 'F104_OPS_FAIL_REASON=CONFIG_DRIFT_WITHOUT_IMAGE_CHANGE' '^ROLLBACK=FAIL_CONFIG_DRIFT$'
+
+# 17. mask hides secrets and e-mail in the formats controllers and Jenkins use (fake values)
+T=$(mktemp -d)
+( source "$OPS/lib.sh"; mask < "$HERE/mask_samples.txt" ) > "$T/out"
+check "mask: secrets and e-mail never printed" '!s3cr3t' '!example\.org' 'BACKEND_IMAGE=ssabangpalbang-backend:f104-abc'
+
+echo "stub tests: $PASSED passed, $FAILED failed"
+[ "$FAILED" = 0 ]

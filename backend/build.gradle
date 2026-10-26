@@ -81,6 +81,12 @@ tasks.named('test') {
     // production ENTRYPOINT와 동일하게 Asia/Seoul로 고정한다.
     // Docker build(UTC JVM)에서 TIMESTAMP WITHOUT TIME ZONE + Instant 비교가 깨지지 않게 한다.
     systemProperty 'user.timezone', 'Asia/Seoul'
+    // Jenkins(컨테이너 4GiB)에서 Spring 컨텍스트 캐시가 쌓여 ApplicationContext 로딩 중 OOM이 났다.
+    // backend Dockerfile의 test 단계(CI 환경변수 없음)도 같은 테스트를 돌리므로 조건 없이 적용한다.
+    // 40개 클래스마다 테스트 JVM을 새로 띄워 캐시를 비우고, 힙·메타스페이스 상한을 고정한다.
+    maxHeapSize = '1024m'
+    jvmArgs '-XX:MaxMetaspaceSize=256m'
+    forkEvery = 40
 }
 
 // Docker(Testcontainers)가 필요한 PostgreSQL 전용 테스트만 실행하는 태스크다.

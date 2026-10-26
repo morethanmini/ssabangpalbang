@@ -1,0 +1,156 @@
+# shellcheck shell=bash
+# Shared helpers for infra/cd/ops step scripts. Runs on the production host as ubuntu
+# (piped through ssh by Invoke-F104Ops.ps1). Never prints secret values.
+
+APP=${F104_APP_CONTAINER:-ssabangpalbang-prod-app-1}
+AI=${F104_AI_CONTAINER:-ssabangpalbang-prod-ai-1}
+PG=${F104_PG_CONTAINER:-ssabangpalbang-prod-postgres-1}
+JK=${F104_JENKINS_CONTAINER:-f104-jenkins-v2}
+JOB=${F104_JENKINS_JOB_DIR:-/var/jenkins_home/jobs/F104-backend-ci}
+SRC=${F104_SOURCE_DIR:-/home/ubuntu/apps/S15P31F104}
+CFG=${F104_CONFIG_DIR:-/home/ubuntu/.config/ssabangpalbang-f104}
+OPS_STATE=${F104_OPS_STATE:-$CFG/cd/ops-228}
+PUBLIC_URL=${F104_PUBLIC_URL:-https://k15f104.p.ssafy.io}
+MIGRATION_PATH=backend/src/main/resources/db/migration
+FLYWAY_IMAGE=${F104_FLYWAY_IMAGE:-flyway/flyway:11.7.2}
+
+# Masks secrets and personal data in anything printed (output is saved on the operator's PC):
+# PEM private keys, Jenkins encrypted values, XML elements and KEY=/KEY: assignments whose name
+# contains PASS/SECRET/TOKEN/KEY/CREDENTIAL (quoted, JSON or bare values), URL userinfo,
+# curl -u credentials and e-mail addresses. Over-masking is accepted.
+MASK_SED=$(cat <<'SED'
+/-----BEGIN [A-Z ]*PRIVATE KEY-----/,/-----END [A-Z ]*PRIVATE KEY-----/c\
+***MASKED_PRIVATE_KEY***
+s#\{AQA[A-Za-z0-9+/=]+\}#{***JENKINS_SECRET***}#g
+s#<([A-Za-z_]*(pass|token|secret|key|credential)[A-Za-z_]*)>[^<]*</#<\1>***MASKED***</#Ig
+s#://[^/@[:space:]"']+@#://***MASKED***@#g
+s#(curl[^|;]*[[:space:]])(-u|--user)([[:space:]]+)[^[:space:]]+#\1\2\3***MASKED***#g
+s#("?[A-Za-z0-9_.-]*(pass|secret|token|key|credential)[A-Za-z0-9_.-]*"?[[:space:]]*[=:][[:space:]]*)("[^"]*"|'[^']*'|[^[:space:],;]+)#\1***MASKED***#Ig
+s#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#***EMAIL***#g
+SED
+)
+mask() { sed -E -e "$MASK_SED"; }
+
+# Exception class names and SQLSTATEs only: application and database error text can carry
+# personal data (duplicate-key values, COPY rows), so raw text stays in files on the host.
+error_summary() {
+  grep -a -o -E '([a-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*(Exception|Error)\b|SQL ?State:? *[0-9A-Z]{5}|ERROR: +[a-z ]+(violat|exist|denied|not found|syntax)[a-z ]*' \
+    | sort | uniq -c | sort -rn | head -"${1:-15}"
+}
+sec() { echo; echo "===== $* ====="; }
+kv() { echo "$1=$2"; }
+fail() {
+  kv F104_OPS_FAIL_REASON "$1"
+  [ $# -gt 1 ] && kv F104_OPS_FAIL_DETAIL "$2"
+  kv F104_OPS_RESULT FAIL
+  exit 1
+}
+
+# Read-only SQL on production: the session defaults to read-only, the statement is passed as an
+# argument (never interpolated into the shell), and psql stops on the first error. The default can
+# be overridden inside SQL, so callers pass constant SQL only — never external input.
+pg_ro() {
+  docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$PG" \
+    sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -F "	" -c "$1"' sh "$1"
+}
+
+# "number result sha" for the newest builds first. result is RUNNING while a build runs.
+# The sha is the git plugin's own log line for the develop checkout, so it is the revision this
+# build tested and it came from develop (build.xml <sha1> entries are per-branch maps and
+# XStream references). No such line -> "-" -> the build is never used as a deploy target.
+jenkins_builds() {
+  docker exec "$JK" sh -c '
+    cd "$1/builds" 2>/dev/null || exit 0
+    for b in $(ls -d [0-9]* 2>/dev/null | sort -rn | head -"$2"); do
+      r=$(grep -o -m1 "<result>[A-Z_]*</result>" "$b/build.xml" 2>/dev/null | sed "s/<[^>]*>//g")
+      s=$(grep -a -o -m1 "Checking out Revision [0-9a-f]\{40\} (refs/remotes/origin/develop)" "$b/log" 2>/dev/null | cut -d" " -f4)
+      echo "$b ${r:-RUNNING} ${s:--}"
+    done' sh "$JOB" "${1:-10}"
+}
+
+# Newest SUCCESS build "number sha". Fails closed when none.
+latest_success_build() {
+  jenkins_builds 20 | awk '$2 == "SUCCESS" && $3 ~ /^[0-9a-f]{40}$/ { print $1, $3; exit }'
+}
+
+WORKSPACE=/var/jenkins_home/workspace/F104-backend-ci
+
+# Extract db/migration of a commit into DIR: Jenkins workspace first (it has every built sha),
+# then the host checkout as it is (never fetched here). Returns non-zero on failure.
+release_migrations() {
+  local sha=$1 dir=$2 err=$3
+  mkdir -p "$dir"
+  if docker exec "$JK" git -C "$WORKSPACE" archive "$sha" "$MIGRATION_PATH" 2>"$err" \
+      | tar -x -C "$dir" --strip-components=6 2>>"$err"; then
+    return 0
+  fi
+  git -C "$SRC" archive "$sha" "$MIGRATION_PATH" 2>>"$err" | tar -x -C "$dir" --strip-components=6 2>>"$err"
+}
+
+# The CI sha must be on develop (Jenkins' last fetched origin/develop), not an unreviewed branch.
+on_develop() {
+  docker exec "$JK" git -C "$WORKSPACE" merge-base --is-ancestor "$1" refs/remotes/origin/develop 2>/dev/null
+}
+
+# A build that is still running may turn SUCCESS while a deploy runs and change the target.
+ci_build_running() { jenkins_builds 3 | awk '$2 == "RUNNING" { found = 1 } END { exit !found }'; }
+
+# Production history vs DIR through flyway_history_gate.py; KEY=VALUE output in OUT.
+history_gate() {
+  local dir=$1 out=$2
+  pg_ro "SELECT version, script, checksum, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank" \
+    > "$out.history.tsv" 2>"$out.history.err" || { echo "FLYWAY_GATE=ERROR_PROD_HISTORY_READ" > "$out"; return 1; }
+  python3 "$F104_OPS_TMP/flyway_history_gate.py" --history "$out.history.tsv" --migrations "$dir" > "$out" 2>&1
+  grep -q '^FLYWAY_GATE=PASS$' "$out"
+}
+gate_value() { sed -n "s/^$2=//p" "$1" | head -1; }
+
+image_id_of() { docker inspect -f '{{.Image}}' "$1" 2>/dev/null; }
+
+# Git revision an image was built from: OCI label, F104 label, or a tag containing the sha12.
+image_revision() {
+  local ref=$1 rev
+  rev=$(docker image inspect -f '{{with index .Config.Labels "org.opencontainers.image.revision"}}{{.}}{{end}}' "$ref" 2>/dev/null)
+  [ -n "$rev" ] || rev=$(docker image inspect -f '{{with index .Config.Labels "f104.git.sha"}}{{.}}{{end}}' "$ref" 2>/dev/null)
+  if [ -z "$rev" ]; then
+    rev=$(docker image inspect -f '{{join .RepoTags " "}}' "$ref" 2>/dev/null | grep -o -E '[0-9a-f]{12,40}' | head -1)
+  fi
+  echo "${rev:--}"
+}
+
+# True when the revision (full sha or 12+ char prefix) belongs to sha.
+revision_matches() { [ "$1" != "-" ] && [ "${2#"$1"}" != "$2" ]; }
+
+deploy_activity() {
+  local state
+  state=$(systemctl is-active f104-auto-deploy.service 2>/dev/null)
+  if [ "$state" = "activating" ] || [ "$state" = "active" ]; then
+    echo "f104-auto-deploy.service=$state"
+    return 0
+  fi
+  pgrep -af 'f104-(auto-deploy|deploy-app)|docker build|pg_restore|flyway' 2>/dev/null | grep -v pgrep | head -5 | grep . && return 0
+  return 1
+}
+
+http_code() { curl -s -o /dev/null -m "${2:-15}" -w '%{http_code}' "$1" 2>/dev/null || echo 000; }
+
+app_internal_health() {
+  docker exec "$APP" sh -c 'wget -qO- -T 10 http://127.0.0.1:8080/actuator/health 2>/dev/null || curl -s -m 10 http://127.0.0.1:8080/actuator/health' 2>/dev/null \
+    | grep -q '"status":"UP"'
+}
+
+ai_internal_health() {
+  docker exec "$AI" python -c 'import sys, urllib.request
+for path in ("/health", "/api/health"):
+    try:
+        if urllib.request.urlopen("http://127.0.0.1:8000" + path, timeout=10).status == 200:
+            sys.exit(0)
+    except Exception:
+        pass
+sys.exit(1)' 2>/dev/null
+}
+
+container_healthy() {
+  [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null)" \
+    = "${2:-healthy}" ]
+}
