@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  CONTENT_REPORT_DETAIL_MAX_LENGTH,
+  CONTENT_REPORT_ENABLED,
+  aiReportContentTarget,
+  buildContentReportRequest,
+  contentReportErrorMessage,
+  contentReportReasons,
+  contentReportReceivedAlert,
+  contentReportTitle,
+  isReportableChatbotAnswer,
+} from './contentReport.ts';
+
+const chatbotTarget = { targetType: 'CHATBOT_ANSWER', targetId: 42, targetPart: null };
+
+test('신고 API가 운영에 배포되기 전에는 모든 신고 버튼이 꺼져 있다', () => {
+  assert.equal(CONTENT_REPORT_ENABLED, false);
+});
+
+test('AI 내용은 서버 사유 중 5개, 사람이 쓴 내용은 7개 전부를 쓴다', () => {
+  for (const targetType of ['AI_REPORT', 'CHATBOT_ANSWER']) {
+    assert.deepEqual(
+      contentReportReasons(targetType).map((reason) => reason.value),
+      ['MISINFORMATION', 'SEXUAL_ILLEGAL', 'ABUSE', 'PRIVACY', 'OTHER'],
+    );
+    assert.equal(contentReportTitle(targetType), 'AI 내용 신고');
+  }
+  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE']) {
+    const values = contentReportReasons(targetType).map((reason) => reason.value);
+    assert.deepEqual(values, [
+      'ABUSE',
+      'SPAM',
+      'SEXUAL_ILLEGAL',
+      'IMPERSONATION',
+      'PRIVACY',
+      'MISINFORMATION',
+      'OTHER',
+    ]);
+    assert.equal(new Set(values).size, values.length);
+    assert.equal(contentReportTitle(targetType), '신고하기');
+  }
+});
+
+test('챗봇 답변 신고는 문구 위치 없이 숫자 id 와 description 으로 보낸다', () => {
+  assert.deepEqual(buildContentReportRequest(chatbotTarget, 'MISINFORMATION', '  출처가 달라요 '), {
+    targetType: 'CHATBOT_ANSWER',
+    targetId: 42,
+    reason: 'MISINFORMATION',
+    description: '출처가 달라요',
+  });
+  assert.equal(buildContentReportRequest(chatbotTarget, 'OTHER', '   ').description, null);
+});
+
+test('게시글·댓글·채팅 신고도 문구 위치 없이 보낸다', () => {
+  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE']) {
+    const request = buildContentReportRequest(
+      { targetType, targetId: 5, targetPart: null },
+      'SPAM',
+      '',
+    );
+    assert.deepEqual(request, { targetType, targetId: 5, reason: 'SPAM', description: null });
+  }
+});
+
+test('설명은 최대 길이를 넘으면 자른다', () => {
+  const long = '가'.repeat(CONTENT_REPORT_DETAIL_MAX_LENGTH + 20);
+  const request = buildContentReportRequest(chatbotTarget, 'OTHER', long);
+  assert.equal(request.description.length, CONTENT_REPORT_DETAIL_MAX_LENGTH);
+});
+
+test('리포트 신고는 전체면 문구 위치 없이, 요약·카테고리면 위치를 담는다', () => {
+  assert.deepEqual(aiReportContentTarget(7, { kind: 'REPORT' }), {
+    targetType: 'AI_REPORT',
+    targetId: 7,
+    targetPart: null,
+  });
+  assert.equal(
+    'targetPart' in
+      buildContentReportRequest(aiReportContentTarget(7, { kind: 'REPORT' }), 'OTHER', ''),
+    false,
+  );
+  assert.deepEqual(aiReportContentTarget(7, { kind: 'SUMMARY' }), {
+    targetType: 'AI_REPORT',
+    targetId: 7,
+    targetPart: 'SUMMARY',
+  });
+  assert.deepEqual(aiReportContentTarget(7, { kind: 'CATEGORY', category: '교통' }), {
+    targetType: 'AI_REPORT',
+    targetId: 7,
+    targetPart: 'CATEGORY:교통',
+  });
+});
+
+test('서버 오류는 앱 문구로 바꾸고, 모르는 오류는 접수됐다고 하지 않는다', () => {
+  assert.equal(
+    contentReportErrorMessage('CONTENT_REPORT_TARGET_NOT_FOUND'),
+    '이미 삭제됐거나 볼 수 없는 내용이에요.',
+  );
+  assert.equal(
+    contentReportErrorMessage('CONTENT_REPORT_SELF_TARGET'),
+    '내가 쓴 내용은 신고할 수 없어요.',
+  );
+  assert.equal(
+    contentReportErrorMessage('COMMON_TOO_MANY_REQUESTS'),
+    '신고를 너무 많이 보냈어요. 잠시 후 다시 시도해 주세요.',
+  );
+  for (const code of [undefined, 'NETWORK_ERROR', 'COMMON_INVALID_REQUEST']) {
+    assert.equal(contentReportErrorMessage(code), '신고를 보내지 못했어요. 다시 시도해 주세요.');
+  }
+});
+
+test('같은 대상 재신고(duplicate)면 이미 신고했다고 안내한다', () => {
+  assert.equal(contentReportReceivedAlert(false).title, '신고를 보냈어요');
+  assert.equal(contentReportReceivedAlert(true).title, '이미 신고한 내용이에요');
+});
+
+test('신고 버튼은 내용이 있는 완료된 AI 답변에만 붙는다', () => {
+  const answer = {
+    role: 'ASSISTANT',
+    status: 'COMPLETED',
+    content: '편의점은 300m 거리에 있어요.',
+  };
+  assert.equal(isReportableChatbotAnswer(answer), true);
+  assert.equal(isReportableChatbotAnswer({ ...answer, role: 'USER' }), false);
+  for (const status of ['PENDING', 'PROCESSING', 'FAILED']) {
+    assert.equal(isReportableChatbotAnswer({ ...answer, status }), false);
+  }
+  for (const content of [null, '', '   ']) {
+    assert.equal(isReportableChatbotAnswer({ ...answer, content }), false);
+  }
+});

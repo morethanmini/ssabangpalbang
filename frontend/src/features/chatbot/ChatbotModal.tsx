@@ -28,11 +28,11 @@ import Svg, { Path } from 'react-native-svg';
 import { GlassSurface } from '@/components/GlassSurface';
 import { DARK_GREEN_COLOR } from '@/constants/colors';
 import {
-  AI_CONTENT_REPORT_ENABLED,
+  CONTENT_REPORT_ENABLED,
   isReportableChatbotAnswer,
-  type AiContentReportTarget,
-} from '@/features/aiContentReport/aiContentReport';
-import { AiContentReportSheet } from '@/features/aiContentReport/AiContentReportSheet';
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
 import { isCoreTrack } from '@/lib/releaseTrack';
 
@@ -81,8 +81,8 @@ export function ChatbotModal({
   const chatLocation = useChatbotLocation();
   const isLocating = chatLocation.status === 'locating';
   const hasCurrentLocation = chatLocation.location !== null;
-  // 답변 신고(FE-014). BE-019 신고 API 연결 전까지 AI_CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
-  const [reportTarget, setReportTarget] = useState<AiContentReportTarget | null>(null);
+  // 답변 신고(FE-014). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
   const [reportedMessageIds, setReportedMessageIds] = useState<ReadonlySet<number>>(new Set());
   const [reportNotice, setReportNotice] = useState<string | null>(null);
 
@@ -264,7 +264,7 @@ export function ChatbotModal({
                 locationBasis={locationBasisByMessageId[message.messageId]}
                 message={message}
                 onReport={
-                  AI_CONTENT_REPORT_ENABLED && isReportableChatbotAnswer(message)
+                  CONTENT_REPORT_ENABLED && isReportableChatbotAnswer(message)
                     ? () => {
                         setReportNotice(null);
                         setReportTarget({
@@ -397,8 +397,8 @@ export function ChatbotModal({
         </Animated.View>
       </Animated.View>
 
-      {AI_CONTENT_REPORT_ENABLED && (
-        <AiContentReportSheet
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
           onClose={() => setReportTarget(null)}
           onReported={(target, { duplicate }) => {
             setReportTarget(null);
