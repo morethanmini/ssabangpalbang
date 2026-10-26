@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.chat.event;
 
+import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.entity.FcmToken;
@@ -44,6 +45,7 @@ class ChatMessagePushListenerTest {
     @Mock MemberRepository memberRepository;
     @Mock FcmTokenRepository fcmTokenRepository;
     @Mock FcmPushGateway fcmPushGateway;
+    @Mock ChatMessageRepository chatMessageRepository;
 
     private ChatMessagePushListener listener;
 
@@ -54,7 +56,8 @@ class ChatMessagePushListenerTest {
                 studyMemberRepository,
                 memberRepository,
                 fcmTokenRepository,
-                fcmPushGateway
+                fcmPushGateway,
+                chatMessageRepository
         );
     }
 
@@ -94,12 +97,34 @@ class ChatMessagePushListenerTest {
     }
 
     @Test
+    void 발신자를_차단한_수신자에게는_푸시를_보내지_않는다() {
+        StudyMember sender = membership(42L, true);
+        StudyMember blocker = membership(8L, true);
+        StudyMember other = membership(9L, true);
+
+        when(fcmPushGateway.isReady()).thenReturn(true);
+        when(studyRepository.findByIdAndDeletedAtIsNull(7L)).thenReturn(Optional.of(study()));
+        when(studyMemberRepository.findByStudyIdAndStatus(7L, StudyMemberStatus.ACTIVE))
+                .thenReturn(List.of(sender, blocker, other));
+        when(chatMessageRepository.findBlockerIdsOfSender(42L)).thenReturn(List.of(8L));
+        when(memberRepository.findAllById(any())).thenReturn(List.of(member(9L, true)));
+        when(fcmTokenRepository.findAllByMemberIdIn(any()))
+                .thenReturn(List.of(token(9L, "other-token", "other-device")));
+
+        listener.sendAfterCommit(textEvent());
+
+        verify(fcmPushGateway).sendNotification(eq("other-token"), anyString(), anyString(), anyMap());
+        verify(fcmPushGateway, times(1)).sendNotification(anyString(), anyString(), anyString(), anyMap());
+        verify(memberRepository).findAllById(eq(List.of(9L)));
+    }
+
+    @Test
     void FCM이_준비되지_않으면_수신자를_조회하지_않는다() {
         when(fcmPushGateway.isReady()).thenReturn(false);
 
         listener.sendAfterCommit(textEvent());
 
-        verifyNoInteractions(studyRepository, studyMemberRepository, memberRepository, fcmTokenRepository);
+        verifyNoInteractions(studyRepository, studyMemberRepository, memberRepository, fcmTokenRepository, chatMessageRepository);
         verify(fcmPushGateway, never()).sendNotification(
                 anyString(), anyString(), anyString(), anyMap()
         );

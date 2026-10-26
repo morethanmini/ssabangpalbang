@@ -116,7 +116,7 @@ class ChatRestServiceTest {
                 row(1075L, "IMAGE", null, 91L, 51L),
                 row(1074L, "SYSTEM", "일정이 변경되었습니다.", null, null)
         );
-        when(chatMessageRepository.findHistoryPage(STUDY_ID, null, 31)).thenReturn(rows);
+        when(chatMessageRepository.findHistoryPage(STUDY_ID, MEMBER_ID, null, 31)).thenReturn(rows);
         when(mediaPresignedUrlProvider.isEnabled()).thenReturn(true);
         when(mediaPresignedUrlProvider.generateGetUrls(
                 List.of(91L)
@@ -141,6 +141,7 @@ class ChatRestServiceTest {
         );
         when(chatMessageRepository.findHistoryPage(
                 STUDY_ID,
+                MEMBER_ID,
                 null,
                 31
         )).thenReturn(rows);
@@ -169,7 +170,7 @@ class ChatRestServiceTest {
                 row(1079L, "TEXT", "메시지2", null, MEMBER_ID),
                 row(1078L, "TEXT", "메시지3(다음 페이지 존재 판단용)", null, MEMBER_ID)
         );
-        when(chatMessageRepository.findHistoryPage(STUDY_ID, null, 3)).thenReturn(rows);
+        when(chatMessageRepository.findHistoryPage(STUDY_ID, MEMBER_ID, null, 3)).thenReturn(rows);
 
         ChatMessageListResponse response = chatRestService.getHistory(STUDY_ID, MEMBER_ID, null, 2);
 
@@ -414,7 +415,7 @@ class ChatRestServiceTest {
     @Test
     void 삭제된_메시지는_이력에서_deleted_true이고_내용과_이미지를_숨긴다() {
         Instant deletedAt = Instant.parse("2026-08-12T01:00:00Z");
-        when(chatMessageRepository.findHistoryPage(eq(STUDY_ID), any(), eq(31)))
+        when(chatMessageRepository.findHistoryPage(eq(STUDY_ID), eq(MEMBER_ID), any(), eq(31)))
                 .thenReturn(List.of(
                         row(12L, "IMAGE", null, 77L, MEMBER_ID, deletedAt),
                         row(11L, "TEXT", "남은 메시지", null, MEMBER_ID)
