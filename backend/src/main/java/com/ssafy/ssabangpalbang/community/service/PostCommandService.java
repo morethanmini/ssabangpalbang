@@ -32,6 +32,9 @@ import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -66,6 +69,7 @@ public class PostCommandService {
     private final MediaFileQueryPort mediaFileQueryPort;
     private final PostResponseAssembler postResponseAssembler;
     private final Clock clock;
+    private final CommunityTextModerationService textModerationService;
 
     @Transactional
     public PostCreateResponse create(
@@ -84,6 +88,8 @@ public class PostCommandService {
                 "content",
                 MAX_CONTENT_LENGTH
         );
+        TextModerationResult moderation = textModerationService.inspect(title, content);
+        textModerationService.rejectIfBlocked(moderation);
         List<Long> fileIds = normalizeAndValidateFileIds(request.fileIds());
         Apartment apartment = findApartment(request.apartmentId());
         List<MediaFileSnapshot> files =
@@ -103,6 +109,13 @@ public class PostCommandService {
         );
 
         flushPostAndAttachments(attachments);
+        textModerationService.reportIfNeeded(
+                moderation,
+                ContentReportTargetType.POST,
+                post.getId(),
+                member.getId(),
+                snapshotOf(title, content)
+        );
 
         return postResponseAssembler.assembleCreatedPost(
                 post,
@@ -147,9 +160,23 @@ public class PostCommandService {
             );
         }
 
+        // 고친 뒤의 제목·본문 전체를 점검한다. 거부되면 엔티티를 바꾸기 전에 끝낸다.
+        String nextTitle = patch.titlePresent() ? patch.title() : post.getTitle();
+        String nextContent = patch.contentPresent() ? patch.content() : post.getContent();
+        TextModerationResult moderation = patch.titlePresent() || patch.contentPresent()
+                ? textModerationService.inspect(nextTitle, nextContent)
+                : TextModerationResult.CLEAN;
+        textModerationService.rejectIfBlocked(moderation);
         applyPatch(post, patch);
         post.markUpdated(clock.instant());
         flushUpdatedPost(postId, patch);
+        textModerationService.reportIfNeeded(
+                moderation,
+                ContentReportTargetType.POST,
+                postId,
+                memberId,
+                snapshotOf(post.getTitle(), post.getContent())
+        );
 
         return assembleUpdatedPost(memberId, postId);
     }
@@ -636,6 +663,11 @@ public class PostCommandService {
                     Map.of("status", post.getStatus().name())
             );
         }
+    }
+
+    /** 신고 대상 조회(ContentReportTargetReader)와 같은 모양: 제목, 빈 줄, 본문. */
+    private static String snapshotOf(String title, String content) {
+        return content == null ? title : title + "\n\n" + content;
     }
 
     private void applyPatch(Post post, ValidatedPostUpdate patch) {

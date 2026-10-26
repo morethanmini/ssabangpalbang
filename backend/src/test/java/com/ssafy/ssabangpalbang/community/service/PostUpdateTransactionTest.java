@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.media.domain.FileUsage;
 import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -113,6 +114,9 @@ class PostUpdateTransactionTest {
 
     @MockitoSpyBean
     private PostAttachmentRepository postAttachmentRepository;
+
+    @MockitoBean
+    private CommunityTextModerationService textModerationService;
 
     @MockitoBean
     private PostQueryRepository postQueryRepository;

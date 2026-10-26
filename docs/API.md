@@ -9209,6 +9209,22 @@ deletedAt = null
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 입력값 오류
 
 ```
@@ -9946,6 +9962,22 @@ PATCH /api/v1/posts/154
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 입력값 오류
 
 ```
@@ -10606,6 +10638,22 @@ updatedAt = 서버 시각
 
 ### Exception
 
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
+
 #### 400 Bad Request — 댓글 내용 오류
 
 ```
@@ -10840,6 +10888,22 @@ createdAt
 ---
 
 ### Exception
+
+#### 400 Bad Request — 자동 점검으로 저장 거부 (BE-028)
+
+주민등록번호·휴대전화 번호, 오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보 표현이 있으면 저장하지 않는다. `data.reasons`는 사유 코드(`RESIDENT_NUMBER`, `MOBILE_PHONE`, `SPAM_LINK`, `ILLEGAL`)이며 탐지된 원문은 돌려주지 않는다. 기준은 `docs/moderation/BE-028_TEXT_MODERATION.md`.
+
+```
+{
+  "success": false,
+  "code": "CONTENT_MODERATION_BLOCKED",
+  "message": "올릴 수 없는 내용이 있어요(개인 휴대전화 번호). 고친 뒤 다시 올려 주세요.",
+  "data": { "reasons": ["MOBILE_PHONE"] }
+}
+```
+
+욕설, 신고·논의에도 나오는 불법 관련 표현, 이메일·지역번호, 단축 주소, 많은 링크는 저장하고 운영자 검토용 자동 신고(`content_report.source = AUTO_MODERATION`)를 남긴다. 응답은 평소와 같다.
+
 
 #### 400 Bad Request — 댓글 내용 오류
 
