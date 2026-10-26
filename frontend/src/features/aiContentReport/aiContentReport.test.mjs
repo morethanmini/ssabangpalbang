@@ -5,6 +5,7 @@ import {
   AI_CONTENT_REPORT_DETAIL_MAX_LENGTH,
   AI_CONTENT_REPORT_ENABLED,
   AI_CONTENT_REPORT_REASONS,
+  aiReportContentTarget,
   buildAiContentReportRequest,
   isReportableChatbotAnswer,
 } from './aiContentReport.ts';
@@ -43,6 +44,19 @@ test('설명은 최대 길이를 넘으면 자른다', () => {
 test('리포트 문구 신고는 문구 위치를 그대로 보낸다', () => {
   const target = { targetType: 'AI_REPORT', targetId: 7, targetPart: 'SUMMARY' };
   assert.equal(buildAiContentReportRequest(target, 'PRIVACY', '').targetPart, 'SUMMARY');
+});
+
+test('리포트 요약·카테고리 신고는 리포트 id 와 문구 위치를 담는다', () => {
+  assert.deepEqual(aiReportContentTarget(7, { kind: 'SUMMARY' }), {
+    targetType: 'AI_REPORT',
+    targetId: 7,
+    targetPart: 'SUMMARY',
+  });
+  assert.deepEqual(aiReportContentTarget(7, { kind: 'CATEGORY', category: '교통' }), {
+    targetType: 'AI_REPORT',
+    targetId: 7,
+    targetPart: 'CATEGORY:교통',
+  });
 });
 
 test('신고 버튼은 내용이 있는 완료된 AI 답변에만 붙는다', () => {

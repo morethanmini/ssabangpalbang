@@ -23,6 +23,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '@/components/AppDialog';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import {
+  AI_CONTENT_REPORT_ENABLED,
+  aiReportContentTarget,
+  type AiContentReportTarget,
+  type AiReportContentPart,
+} from '@/features/aiContentReport/aiContentReport';
+import { AiContentReportSheet } from '@/features/aiContentReport/AiContentReportSheet';
+import type { AiContentReportResult } from '@/features/aiContentReport/api/createAiContentReport';
+import {
   getReportDetail,
   ReportDetailApiError,
   reportDetailQueryKey,
@@ -304,7 +312,33 @@ function ExpandableSummary({ summary }: { summary: string }) {
   );
 }
 
-function CategoryCard({ category }: { category: ReportCategory }) {
+/** AI가 만든 문구 아래에 붙는 작은 신고 버튼(FE-013). 신고를 보낸 뒤에는 다시 누를 수 없다. */
+function AiContentReportLink({ onReport, reported }: { onReport: () => void; reported: boolean }) {
+  return (
+    <Pressable
+      accessibilityLabel={reported ? 'AI 내용 신고함' : 'AI 내용 신고하기'}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: reported }}
+      disabled={reported}
+      hitSlop={8}
+      onPress={onReport}
+      style={({ pressed }) => [styles.aiReportLink, pressed && styles.pressed]}
+    >
+      <Ionicons color={MUTED} name={reported ? 'checkmark' : 'flag-outline'} size={13} />
+      <Text style={styles.aiReportLinkText}>{reported ? '신고했어요' : 'AI 내용 신고'}</Text>
+    </Pressable>
+  );
+}
+
+function CategoryCard({
+  category,
+  onReport,
+  reported = false,
+}: {
+  category: ReportCategory;
+  onReport?: () => void;
+  reported?: boolean;
+}) {
   return (
     <View style={styles.categoryCard}>
       <View style={styles.categoryHeader}>
@@ -363,6 +397,7 @@ function CategoryCard({ category }: { category: ReportCategory }) {
       ) : (
         <Text style={styles.noOpinionText}>이 카테고리에는 익명 의견 요약이 없어요.</Text>
       )}
+      {onReport ? <AiContentReportLink onReport={onReport} reported={reported} /> : null}
     </View>
   );
 }
@@ -441,6 +476,8 @@ export default function ReportDetailScreen() {
     bottom: number;
   } | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [reportTarget, setReportTarget] = useState<AiContentReportTarget | null>(null);
+  const [reportedParts, setReportedParts] = useState<ReadonlySet<string>>(() => new Set());
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const favoriteMutation = useToggleReportFavorite(reportId);
 
@@ -547,6 +584,23 @@ export default function ReportDetailScreen() {
     });
   };
 
+  const contentReportProps = (part: AiReportContentPart) => {
+    const target = aiReportContentTarget(report.reportId, part);
+    return {
+      onReport: () => setReportTarget(target),
+      reported: reportedParts.has(target.targetPart ?? ''),
+    };
+  };
+
+  const handleContentReported = (
+    target: AiContentReportTarget,
+    { duplicate }: AiContentReportResult,
+  ) => {
+    setReportTarget(null);
+    setReportedParts((current) => new Set(current).add(target.targetPart ?? ''));
+    appAlert(duplicate ? '이미 신고한 내용이에요' : '신고를 보냈어요', '운영자가 확인할게요.');
+  };
+
   const handleShare = async () => {
     if (sharing) return;
     setSharing(true);
@@ -617,6 +671,9 @@ export default function ReportDetailScreen() {
           </Text>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
             <ExpandableSummary key={report.reportId} summary={report.summary} />
+            {AI_CONTENT_REPORT_ENABLED ? (
+              <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
+            ) : null}
           </View>
         </LinearGradient>
 
@@ -756,7 +813,13 @@ export default function ReportDetailScreen() {
             report.categories.length > 0 ? (
               <View style={styles.categoryList}>
                 {report.categories.map((category) => (
-                  <CategoryCard category={category} key={category.category} />
+                  <CategoryCard
+                    category={category}
+                    key={category.category}
+                    {...(AI_CONTENT_REPORT_ENABLED
+                      ? contentReportProps({ kind: 'CATEGORY', category: category.category })
+                      : {})}
+                  />
                 ))}
               </View>
             ) : (
@@ -871,6 +934,13 @@ export default function ReportDetailScreen() {
         </View>
       </LinearGradient>
       <FloatingTabBar activeTab="my" />
+      {AI_CONTENT_REPORT_ENABLED ? (
+        <AiContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={handleContentReported}
+          target={reportTarget}
+        />
+      ) : null}
     </View>
   );
 }
@@ -977,6 +1047,19 @@ const styles = StyleSheet.create({
     color: DEEP_MINT,
     fontFamily: 'IBMPlexSansKR_700Bold',
     fontSize: 14,
+  },
+  aiReportLink: {
+    minHeight: 32,
+    marginTop: 8,
+    alignSelf: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  aiReportLinkText: {
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 12,
   },
   storySection: { paddingHorizontal: 26, paddingTop: 34 },
   storySectionCompact: { paddingHorizontal: 26, paddingTop: 32 },

@@ -60,6 +60,21 @@ export function buildAiContentReportRequest(
   };
 }
 
+/** 리포트에서 신고하는 AI 문구 위치. 요약 전체 또는 카테고리 하나(카테고리 요약과 그 의견 요약). */
+export type AiReportContentPart = { kind: 'SUMMARY' } | { kind: 'CATEGORY'; category: string };
+
+/** 리포트 AI 문구 신고 대상. targetPart 는 `SUMMARY` 또는 `CATEGORY:<카테고리>` 다. */
+export function aiReportContentTarget(
+  reportId: number,
+  part: AiReportContentPart,
+): AiContentReportTarget {
+  return {
+    targetType: 'AI_REPORT',
+    targetId: reportId,
+    targetPart: part.kind === 'SUMMARY' ? 'SUMMARY' : `CATEGORY:${part.category}`,
+  };
+}
+
 /** 챗봇 메시지 중 신고할 수 있는 것: 내용이 있는 완료된 AI 답변만. */
 export function isReportableChatbotAnswer(message: {
   role: string;
