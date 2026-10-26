@@ -1,5 +1,25 @@
 # 데이터베이스 ERD
 
+## 중개사무소 확인·관리 (BE-049, V56)
+
+`business_account (REAL_ESTATE_BROKER) 1 ─ 0..1 broker_office 1 ─ N broker_office_audit`.
+신규 행위자는 모두 실제 `admin_account` FK다. 회원 ID를 관리자 ID로 해석하지 않는다.
+
+| 테이블 | 주요 컬럼·제약 | 역할 |
+| --- | --- | --- |
+| broker_office | business_id UNIQUE FK, created_by/updated_by_admin_id FK, (created_by_admin_id,client_request_id) UNIQUE | 관리 사업자당 사무소 한 개, 생성 멱등성 |
+| broker_office | details JSONB, details_revision>0, status, row_version≥0 | 사무소명/주소/등록번호/대표자/담당/연락처/서울 취급지역. 같은 내용 재저장도 내부 revision 증가, 낙관적 수정 보호 |
+| broker_office | verification JSONB, confirmed_business_version | 확인 근거·시점·체크/선택 유효기한. 둘은 함께 존재. VERIFIED는 둘 다 필수 |
+| broker_office | deleted_at, deleted_by_admin_id FK | 동시 존재 CHECK, 논리 삭제. 이력 유지 |
+| broker_office_audit | office_id FK, (office_id,office_version) UNIQUE, actor_admin_id FK | 변경당 감사 기록, 원자적 저장 |
+| broker_office_audit | action/from_status/to_status, details JSONB, review JSONB, reason, created_at | 변경 후 전체 정보와 확인 결과 스냅샷. REVIEW에만 review 필수 |
+
+관리 목록은 삭제 제외 id DESC 부분 인덱스, 감사 조회는 office/version UNIQUE 인덱스 사용. 행위자 FK 인덱스 포함.
+JPA 감사 필드는 변경 불가로 매핑하며 수정/삭제 API를 제공하지 않는다(운영 DB 권한에 대한 별도 불변 저장 보장은 아님).
+사업자 version이 확인 당시와 달라지거나 업체 비활성/삭제/유형 변경, 사무소 중지/만료/삭제, 확인 기한 경과 시 내부 listingReady=false.
+실제 광고 공개 플래그는 DB에서 활성화하지 않는다. externalDisplayEnabled는 API false 고정. BE-050에서 매물 조건을 추가 검사해야 한다.
+공식 확인 절차·재확인 주기·가격·증빙 파기는 팀 합의 필요. 기존 Flyway 이력 변경/repair/초기화 없이 V56만 추가한다.
+
 DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Flyway
 마이그레이션이다. 이 문서는 기존 통합 ERD에 추가해야 하는 관리자 업체 및 STT 비동기 처리 영역,
 아파트·실거래 배치 적재 영역, AI 실행 이력 영역, 관리자 웹 계정 영역을 정리한다.

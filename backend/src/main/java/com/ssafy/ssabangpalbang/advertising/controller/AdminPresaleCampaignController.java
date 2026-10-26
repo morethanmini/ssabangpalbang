@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController @RequiredArgsConstructor @Validated
 @RequestMapping("/api/v1/admin/bm/presale-campaigns")
-@Tag(name="관리자 분양 캠페인",description="BE-071 BM 세션과 감사 행위자 연동 전 차단. 내부 검수이며 실제 광고 게시 API가 아닙니다.")
+@Tag(name="관리자 분양 캠페인",description="BE-071 관리자 BM 세션 전용. 내부 검수이며 실제 광고 게시 API가 아닙니다.")
 public class AdminPresaleCampaignController {
     private final PresaleCampaignService service;
     @PostMapping

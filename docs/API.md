@@ -35560,6 +35560,71 @@ URI: /api/v1/admin/auth/logout
 
 ---
 
+## 관리자 중개사무소 확인·노출 관리 (BE-049)
+
+Base URI: `/api/v1/admin/bm/broker-offices`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + BM 권한 필요.
+쓰기에는 `XSRF-TOKEN` 쿠키와 `X-XSRF-TOKEN` 헤더 필요. 앱 JWT는 사용할 수 없다. 담당: 박재명.
+공개 노출/법적 인증 API가 아니며 모든 응답의 `externalDisplayEnabled`는 false다.
+
+| Method | URI (base 기준) | 요청 / 결과 |
+| --- | --- | --- |
+| POST | `/` | `{clientRequestId: UUID, businessId, details}`. 최초 201 / 정확한 재시도 현재 데이터 200 |
+| GET | `/` | page=0,size=20 (최대100). 삭제 제외 id 내림차순, Page 응답 |
+| GET | `/{officeId}` | 관리자 상세. 삭제/미존재 404 |
+| PUT | `/{officeId}` | `{version,details,reason}` 전체 교체. 확인 해제, DRAFT |
+| PATCH | `/{officeId}/status` | `{version,status,reason}`. 검토 제출·중지·만료. 직접 VERIFIED 금지 |
+| POST | `/{officeId}/reviews` | 아래 Review. 확인/보완/반려 기록 |
+| DELETE | `/{officeId}` | `{version,reason}`. 논리 삭제, 200 data=null |
+| GET | `/{officeId}/audits` | page/size. 삭제 후에도 관리자 이력 조회 가능 |
+
+`details`: `{officeName,address,registrationNumber,representativeName,contactName,contactPhone,serviceRegionCodes}`.
+모두 필수. 문자열 최대 길이 순서 150/500/100/100/100/30. 연락처는 숫자·공백·하이픈·괄호, 선택적 선행 +.
+취급지역은 `11`(서울 전체) 또는 서울 25개 구의 5자리 행정구역 코드 집합(최대26개). 서울 외 코드는 거부한다.
+`registrationNumber`는 사무소 등록번호이며 공통 사업자의 10자리 사업자등록번호와 별개다.
+
+Review 예시(가상 근거만 사용):
+
+```json
+{
+  "version": 1,
+  "businessVersion": 2,
+  "decision": "CONFIRM",
+  "method": "담당 운영자 직접 확인",
+  "evidenceReferences": ["private-record-reference"],
+  "checkedAt": "2026-10-26T02:00:00Z",
+  "validUntil": null,
+  "checks": {"registration": true, "officeIdentity": true, "representative": true, "operatingStatus": true},
+  "reason": "등록 정보와 영업상태 확인"
+}
+```
+
+`decision`: CONFIRM / NEEDS_CORRECTION / REJECT. 현재 PENDING_REVIEW 상태와 두 version 일치가 필요하다.
+method 최대200자, evidenceReferences 1~20개(각 최대500자), checkedAt 미래 불가. validUntil 선택(입력 시 현재·확인일보다 뒤).
+CONFIRM은 네 checks 모두 true 필요. 확인은 운영자의 수동 확인 기록일 뿐 자동 법적 인증이나 앱의 인증 뱃지 부여가 아니다.
+reason은 공백 제외 1~500자, 제어문자 불가. 근거 참조는 비공개 기록 식별자를 사용하고 원본·비밀 URL을 넣지 않는다.
+
+응답: `{officeId,businessId,details,status,version,verification,createdByAdminId,updatedByAdminId,createdAt,updatedAt,readiness,externalDisplayEnabled}`.
+시각은 ISO-8601 Instant. verification은 현재 확인 기록(미확인/수정/재검토 제출 시 null).
+readiness: `{listingReady,blockers}`. OFFICE_DELETED / OFFICE_NOT_VERIFIED / BUSINESS_INELIGIBLE / BUSINESS_CHANGED / VERIFICATION_EXPIRED.
+이는 BE-050의 추가 필요조건이며 실제 공개 허용이 아니다. 사업자 상태·정보 변경과 유효기한 경과는 조회 시 다시 계산한다.
+Page: `{items,page,size,totalElements,hasNext}`. Audit item: `{auditId,actorAdminId,action,fromStatus,toStatus,officeVersion,details,review,reason,createdAt}`.
+
+상태: DRAFT/보완/반려/중지/만료/확인 → PENDING_REVIEW(사업자 ACTIVE 필요); 검토 대기/확인 → SUSPENDED/EXPIRED.
+확인/보완/반려는 reviews만 사용한다. 정보 수정은 모든 미삭제 상태에서 DRAFT로 돌아간다. 복원 API는 없다.
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | COMMON_INVALID_REQUEST | 필수값/범위/날짜/근거/체크/페이지 오류 |
+| 401/403 | 기존 BE-071 인증/권한/CSRF 코드 | 전용 세션 없음·만료, 다른 권한, 회수, CSRF 누락 |
+| 404 | BROKER_NOT_FOUND | 없음/삭제. 감사 조회는 삭제 후 허용 |
+| 409 | BROKER_VERSION_CONFLICT | 사무소 또는 확인 대상 사업자 version 변경 |
+| 409 | BROKER_STATUS_INVALID | 직접 확인 등 잘못된 전이 |
+| 409 | BROKER_REQUEST_CONFLICT | 동일 요청 UUID의 다른 내용 |
+| 409 | BROKER_ALREADY_EXISTS / BROKER_DELETED | 사업자에 이미 사무소 존재 / 삭제된 등록 요청 재시도 |
+| 409 | BROKER_BUSINESS_INELIGIBLE | 관리 중개업체 아님, 검토 제출/확인 때 비활성 업체 |
+
+팀 합의 필요: 공식 확인/공개 항목·재확인/만료 주기·보관/파기·가격·실적/이의제기 기간. 미정 값을 기본값으로 채우지 않는다.
+
 ## 폐기된 API
 
 ### `GET /api/v1/reports/public/{publicId}`
