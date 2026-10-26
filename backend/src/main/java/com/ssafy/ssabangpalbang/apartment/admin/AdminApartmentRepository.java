@@ -1,9 +1,11 @@
 package com.ssafy.ssabangpalbang.apartment.admin;
 
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
+import com.ssafy.ssabangpalbang.apartment.admin.domain.KaptAliasRole;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentSearchCondition;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentDetailResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentListItem;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptAliasItem;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -107,8 +109,51 @@ public class AdminApartmentRepository {
     }
 
     /**
+     * 같은 시군구 병합 아파트의 흡수 별칭({@code role = ABSORBED}, V70). 중복 확인이 흡수된 단지의 이름·주소로도 대표 아파트를
+     * 후보로 찾게 한다(S15P31F104-238). {@code apartmentId}는 대표 아파트 id다(대표 id, 단지코드 오름차순).
+     */
+    public List<AbsorbedAliasRow> findAbsorbedAliasesInDistrict(String districtCode) {
+        return jdbcTemplate.query("""
+                        SELECT k.apartment_id, k.name, k.address, k.dong_name, k.legal_dong_code
+                        FROM apartment_kapt_alias k
+                        JOIN apartment a ON a.id = k.apartment_id
+                        WHERE k.role = 'ABSORBED'
+                          AND a.district_code = ?
+                        ORDER BY k.apartment_id, k.kapt_code
+                        """,
+                (resultSet, rowNumber) -> new AbsorbedAliasRow(
+                        resultSet.getLong("apartment_id"),
+                        resultSet.getString("name"),
+                        resultSet.getString("address"),
+                        resultSet.getString("dong_name"),
+                        resultSet.getString("legal_dong_code")
+                ),
+                districtCode
+        );
+    }
+
+    /** 아파트의 K-apt 단지코드 별칭(PRIMARY 먼저, 그다음 단지코드 오름차순). 병합되지 않은 아파트는 빈 목록. */
+    public List<KaptAliasItem> findKaptAliases(long apartmentId) {
+        return jdbcTemplate.query("""
+                        SELECT kapt_code, role, name, address
+                        FROM apartment_kapt_alias
+                        WHERE apartment_id = ?
+                        ORDER BY CASE role WHEN 'PRIMARY' THEN 0 ELSE 1 END, kapt_code
+                        """,
+                (resultSet, rowNumber) -> new KaptAliasItem(
+                        resultSet.getString("kapt_code"),
+                        KaptAliasRole.valueOf(resultSet.getString("role")),
+                        resultSet.getString("name"),
+                        resultSet.getString("address")
+                ),
+                apartmentId
+        );
+    }
+
+    /**
      * 같은 시군구({@code payload.bjdCode} 앞 5자리)의 K-apt 적재 실패 결손: PENDING 아파트 결손 중 사유가
      * {@code BASIC_INFO_NOT_FOUND}·{@code GEOCODING_FAILED}이고 그 kaptCode의 단지가 아직 없는 것(id 오름차순).
+     * 병합 별칭에 있는 kaptCode는 이미 대표 아파트에 묶인 단지라 빼낸다(S15P31F104-238).
      */
     public List<KaptLoadGapRow> findKaptLoadFailureGaps(String districtCode) {
         return jdbcTemplate.query("""
@@ -124,6 +169,7 @@ public class AdminApartmentRepository {
                           AND g.reason_code IN (?, ?)
                           AND left(g.payload ->> 'bjdCode', 5) = ?
                           AND NOT EXISTS (SELECT 1 FROM apartment a WHERE a.complex_code = g.gap_key)
+                          AND NOT EXISTS (SELECT 1 FROM apartment_kapt_alias k WHERE k.kapt_code = g.gap_key)
                         ORDER BY g.id
                         """,
                 (resultSet, rowNumber) -> new KaptLoadGapRow(
@@ -192,11 +238,16 @@ public class AdminApartmentRepository {
         ).stream().findFirst();
     }
 
-    /** 이 단지코드의 아파트 행이 있으면 true. */
+    /**
+     * 이 단지코드의 아파트 행이 있거나, 병합 별칭(V70, S15P31F104-238)으로 이미 어떤 아파트에 묶여 있으면 true. 흡수된
+     * 단지코드로 수동 단지를 전환하면 같은 K-apt 단지가 두 행이 되므로 행이 있는 것과 같이 본다.
+     */
     public boolean existsByComplexCode(String complexCode) {
-        Boolean exists = jdbcTemplate.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM apartment WHERE complex_code = ?)",
-                Boolean.class, complexCode
+        Boolean exists = jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM apartment WHERE complex_code = ?)
+                            OR EXISTS (SELECT 1 FROM apartment_kapt_alias WHERE kapt_code = ?)
+                        """,
+                Boolean.class, complexCode, complexCode
         );
         return Boolean.TRUE.equals(exists);
     }
@@ -318,7 +369,8 @@ public class AdminApartmentRepository {
                 resultSet.getObject("updated_by", Long.class),
                 seoulTime(resultSet, "created_at"),
                 seoulTime(resultSet, "updated_at"),
-                null
+                null,
+                List.of()
         );
     }
 
@@ -335,6 +387,16 @@ public class AdminApartmentRepository {
             String dongName,
             String legalDongCode,
             ApartmentSource source
+    ) {
+    }
+
+    /** 흡수 별칭의 매칭 키 컬럼. {@code apartmentId}는 대표 아파트 id다. */
+    public record AbsorbedAliasRow(
+            long apartmentId,
+            String name,
+            String address,
+            String dongName,
+            String legalDongCode
     ) {
     }
 

@@ -19,6 +19,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptDuplicateItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptLinkDecisionResponse;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
+import com.ssafy.ssabangpalbang.batch.run.IngestJobRunner;
+import com.ssafy.ssabangpalbang.batch.run.IngestJobRunningException;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.response.PageResponse;
@@ -33,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -46,7 +49,10 @@ import java.util.stream.Collectors;
  *   <li>수정은 {@code MANUAL} 단지만 한다({@code KAPT}는 동기화가 값을 덮으므로 409).</li>
  *   <li>전환·별개 확정은 동기화가 보류한 PENDING {@code MANUAL_DUPLICATE_SUSPECTED} 결손이 있어야 한다. 결정 기록과 결손
  *       해결({@code ADMIN:{관리자 계정 id}})을 같은 트랜잭션에서 한다. 단지를 삭제하거나
- *       {@code apartment.id}를 바꾸지 않는다. 그 kaptCode의 행이 이미 있으면 결손 유무보다 먼저 409다.</li>
+ *       {@code apartment.id}를 바꾸지 않는다. 그 kaptCode의 행·별칭이 이미 있으면 결손 유무보다 먼저 409다.</li>
+ *   <li>등록·전환·별개 확정은 162 {@link IngestJobRunner#runExclusive} 잠금 안에서 트랜잭션을 실행·커밋한다(2026-10-26 검토).
+ *       적재 Job·파이프라인·다른 관리자 변경이 실행 중이면 409 {@code ADMIN_APARTMENT_INGEST_RUNNING}이다(동기화와 같은 단지를
+ *       동시에 만드는 경쟁 방지). 카카오 호출은 잠금 밖에서 한다.</li>
  * </ul>
  *
  * <p>카카오 주소 검색은 트랜잭션 밖에서 호출한다(외부 호출 동안 커넥션을 잡지 않는다). {@code actorId}는
@@ -69,6 +75,7 @@ public class AdminApartmentService {
     private final ApartmentDuplicateChecker duplicateChecker;
     private final AdminGeocodingService geocodingService;
     private final IngestGapRepository gapRepository;
+    private final IngestJobRunner ingestJobRunner;
     private final TransactionTemplate transactionTemplate;
 
     public AdminApartmentService(
@@ -77,6 +84,7 @@ public class AdminApartmentService {
             ApartmentDuplicateChecker duplicateChecker,
             AdminGeocodingService geocodingService,
             IngestGapRepository gapRepository,
+            IngestJobRunner ingestJobRunner,
             PlatformTransactionManager transactionManager
     ) {
         this.apartmentRepository = Objects.requireNonNull(apartmentRepository);
@@ -84,6 +92,7 @@ public class AdminApartmentService {
         this.duplicateChecker = Objects.requireNonNull(duplicateChecker);
         this.geocodingService = Objects.requireNonNull(geocodingService);
         this.gapRepository = Objects.requireNonNull(gapRepository);
+        this.ingestJobRunner = Objects.requireNonNull(ingestJobRunner);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
     }
 
@@ -103,7 +112,7 @@ public class AdminApartmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_NOT_FOUND));
         return detail.withKaptLinkDecision(
                 decisionRepository.findForApartment(detail.id(), detail.complexCode()).orElse(null)
-        );
+        ).withKaptAliases(apartmentRepository.findKaptAliases(detail.id()));
     }
 
     public ApartmentDuplicateCheckResponse checkDuplicate(ApartmentDuplicateCheckRequest request) {
@@ -145,7 +154,7 @@ public class AdminApartmentService {
         String sourceNote = request.sourceNote().trim();
         geocodingService.verifyLegalDong(values.address(), values.legalDongCode());
 
-        RegisterResult result = transactionTemplate.execute(status -> {
+        RegisterResult result = exclusive("register", () -> transactionTemplate.execute(status -> {
             apartmentRepository.lockDistrictForRegistration(values.districtCode());
             ApartmentDuplicateCheckResponse duplicates = duplicateChecker.check(
                     values.name(), values.address(), values.legalDongCode()
@@ -163,7 +172,7 @@ public class AdminApartmentService {
             String complexCode = ApartmentSource.MANUAL_CODE_PREFIX + UUID.randomUUID();
             long id = apartmentRepository.insertManual(complexCode, values, note, actorId);
             return new RegisterResult(id, complexCode, duplicates.candidateIds());
-        });
+        }));
         if (result == null) {
             throw new IllegalStateException("수동 등록 트랜잭션이 결과를 돌려주지 않았습니다.");
         }
@@ -207,13 +216,14 @@ public class AdminApartmentService {
      * 수동 단지를 보류된 K-apt 단지로 전환한다. 같은 {@code apartment.id}의 {@code complex_code}를 kaptCode로,
      * {@code source}를 KAPT로 바꾸므로 찜·스터디·실거래 등 참조는 그대로다. 다음 동기화가 이 행을 K-apt 값으로 갱신한다.
      *
-     * @throws BusinessException 404 단지·보류 결손 없음, 409 수동 단지 아님·같은 kaptCode 행 있음(결손 확인보다 먼저)
+     * @throws BusinessException 404 단지·보류 결손 없음, 409 수동 단지 아님·같은 kaptCode 행 또는 병합 별칭 있음(결손 확인보다
+     *                           먼저)·적재/다른 관리자 변경 실행 중
      */
     public AdminApartmentDetailResponse convert(long manualApartmentId, ApartmentConvertRequest request, Long actorId) {
         String kaptCode = request.kaptCode().trim();
         String note = trimToNull(request.note());
 
-        transactionTemplate.executeWithoutResult(status -> {
+        exclusive("convert", () -> transactionTemplate.execute(status -> {
             ApartmentSource source = apartmentRepository.lockSource(manualApartmentId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_NOT_FOUND));
             if (source != ApartmentSource.MANUAL) {
@@ -234,7 +244,8 @@ public class AdminApartmentService {
             }
             decisionRepository.upsert(kaptCode, KaptLinkDecision.CONVERTED, manualApartmentId, actorId, note);
             gapRepository.resolveById(List.of(gapId), resolvedBy(actorId));
-        });
+            return null;
+        }));
 
         log.info("[admin-apartment] 수동 단지 K-apt 전환 · apartmentId={} · kaptCode={} · decidedBy={}",
                 manualApartmentId, kaptCode, actorId);
@@ -244,13 +255,14 @@ public class AdminApartmentService {
     /**
      * 보류된 kaptCode를 수동 단지와 별개 단지로 확정한다. 다음 동기화가 그 kaptCode를 새 행으로 저장한다.
      *
-     * @throws BusinessException 404 보류 결손 없음, 409 그 kaptCode 행이 이미 있음(결손 확인보다 먼저)
+     * @throws BusinessException 404 보류 결손 없음, 409 그 kaptCode 행·별칭이 이미 있음(결손 확인보다 먼저)·적재/다른 관리자 변경
+     *                           실행 중
      */
     public KaptLinkDecisionResponse confirmDistinct(String kaptCode, KaptDistinctRequest request, Long actorId) {
         String code = kaptCode.trim();
         String note = request == null ? null : trimToNull(request.note());
 
-        transactionTemplate.executeWithoutResult(status -> {
+        exclusive("distinct", () -> transactionTemplate.execute(status -> {
             if (apartmentRepository.existsByComplexCode(code)) {
                 throw new BusinessException(ErrorCode.APARTMENT_KAPT_CODE_CONFLICT);
             }
@@ -258,7 +270,8 @@ public class AdminApartmentService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_KAPT_DUPLICATE_NOT_FOUND));
             decisionRepository.upsert(code, KaptLinkDecision.DISTINCT, null, actorId, note);
             gapRepository.resolveById(List.of(gapId), resolvedBy(actorId));
-        });
+            return null;
+        }));
 
         log.info("[admin-apartment] K-apt 단지 별개 확정 · kaptCode={} · decidedBy={}", code, actorId);
         return decisionRepository.findByKaptCode(code)
@@ -268,6 +281,17 @@ public class AdminApartmentService {
     // ---------------------------------------------------------------------
     // 내부
     // ---------------------------------------------------------------------
+
+    /** 162 잠금 안에서 실행한다. 적재 Job·파이프라인·다른 관리자 변경이 실행 중이면 409다(다른 관리자 409와 같은 규칙). */
+    private <T> T exclusive(String operation, Supplier<T> action) {
+        try {
+            return ingestJobRunner.runExclusive(action);
+        } catch (IngestJobRunningException exception) {
+            log.info("[admin-apartment] 적재 또는 다른 관리자 변경이 실행 중이라 거절 · operation={} · jobExecutionId={}",
+                    operation, exception.getJobExecutionId());
+            throw new BusinessException(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING);
+        }
+    }
 
     private static ManualApartmentValues normalize(ManualApartmentInput input) {
         validateCoordinate(input.latitude(), input.longitude());

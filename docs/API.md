@@ -421,6 +421,10 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/apartment/apartments/kapt-duplicates` | K-apt 중복 의심 보류 목록 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/{manualApartmentId}/convert` | 수동 단지를 K-apt 단지로 전환 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct` | K-apt 단지를 별개 단지로 확정 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/merge/preview` | 분할 단지 병합 미리보기 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/merge` | 분할 단지 병합 실행 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}/merge-history` | 아파트 병합 이력 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/apartments/merge-candidates` | 아파트 병합 후보 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/reports/{reportId}/retry` | 실패한 리포트 재생성 요청 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences/{sourceId}` | 리포트 근거 원문 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences` | 리포트 근거 목록 조회 | 완료 | 박재명 |
@@ -36360,18 +36364,23 @@ S15P31F104-223(ADMIN-BE-001). K-apt 단지목록에 없는 단지(소규모·주
 (`ApartmentSyncJob`)가 수동 단지와 같아 보여 보류한 K-apt 단지를 전환·별개 확정하는 API다. 화면은 S15P31F104-224, 실거래
 미매칭 연결은 207이 맡는다. 배치 쪽 규칙은 `docs/BATCH_INGEST.md` 8.9가 정본이다.
 
-- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트 API(223)는 모두
+- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트 API(223·238)는 모두
   `/api/v1/admin/apartment/**` 아래에 있다(2026-10-26 develop 병합 시 BE-071 반영. 이전 `/api/v1/admin/apartments/**`처럼
   접두 `apartment` 없는 경로는 관리자 체인에서 `403`이다).
 - **인증·권한(BE-071):** 위 "관리자 웹 인증 정책"을 따른다. 관리자 웹 세션(`SSBP_ADMIN_SESSION`)과 `APARTMENT` 권한이 있어야 하고,
   변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `X-XSRF-TOKEN` 헤더가 필요하다. 앱 Access Token으로는 호출할 수 없다(`401`).
   보안 체인이 본문 검증·서비스 호출보다 먼저 거르므로 거부된 요청은 아무것도 바꾸지 않는다.
 - **행위자:** 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)를 남긴다. 숫자 컬럼
-  (`createdBy`·`updatedBy`·`decidedBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
+  (`createdBy`·`updatedBy`·`decidedBy`·`mergedBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
 - 응답은 공통 5필드 `ApiResponse<T>`다. 시각은 Asia/Seoul ISO-8601 오프셋이다.
 - 수동 단지: `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`. K-apt 단지: `complexCode = kaptCode`, `source = KAPT`.
   수동 단지는 일반 단지와 같은 `apartment` 행이라 검색·지도·찜·스터디·실거래 매칭에 그대로 쓰인다.
-- 단지는 `apartmentId`를 바꾸지 않는다. 같은 주소라는 이유만으로 두 단지를 합치지 않는다. 단지 행을 지우지 않는다.
+- 단지는 `apartmentId`를 바꾸지 않는다. 같은 주소라는 이유만으로 두 단지를 합치지 않는다. 단지 행을 지우는 경우는 관리자가
+  고른 분할 단지 병합(K-apt 단지끼리, 아래 238)뿐이다.
+- **동시 실행(2026-10-26 검토 반영):** 등록·전환·별개 확정은 162 `IngestJobRunner` 잠금 안에서 실행한다. 아파트·실거래 적재 Job,
+  파이프라인, 다른 관리자 변경(병합 등, 같은 요청의 동시 중복 포함)이 실행 중이면 기다리지 않고(`tryLock`)
+  `409 ADMIN_APARTMENT_INGEST_RUNNING`이고
+  아무것도 바꾸지 않는다(동기화가 같은 단지를 동시에 새 행으로 만드는 경쟁 방지). 카카오 호출은 잠금 밖에서 한다. 수정(PATCH)은 잠그지 않는다.
 - **도로명 키:** 중복 확인·동기화 보류·실거래 매칭이 쓰는 도로명 키(`도로명|본번|부번`)는 시도·시군구를 떼고 만든다. 시도는 정식
   이름(`서울특별시`, `경기도`, `강원특별자치도` 등)과 카카오 약칭(`서울`, `경기`, `강원`, `전북`, `제주` 등)을 모두 떼므로
   `서울 강남구 개포로 311`과 `서울특별시 강남구 개포로 311`은 같은 키다(2026-10-26 검토 B High).
@@ -36511,14 +36520,25 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
     "updatedBy": 7,
     "createdAt": "2026-10-22T10:00:00+09:00",
     "updatedAt": "2026-10-22T10:00:00+09:00",
-    "kaptLinkDecision": null
+    "kaptLinkDecision": null,
+    "kaptAliases": []
   },
   "timestamp": "2026-10-22T10:00:01+09:00"
 }
 ```
 
+병합된 단지(S15P31F104-238)의 `kaptAliases` 예:
+
+```json
+"kaptAliases": [
+  { "kaptCode": "A13581101", "role": "PRIMARY", "name": "등촌우성101동", "address": "서울특별시 강서구 화곡로68길 115" },
+  { "kaptCode": "A13581102", "role": "ABSORBED", "name": "등촌우성102동", "address": "서울특별시 강서구 화곡로68길 103" }
+]
+```
+
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
+| `householdCount`·`parkingSpaceCount` | Integer, nullable | 병합된 단지는 별칭(`kaptAliases`) 단지코드별 K-apt 값의 합계(값이 있는 것만 더함, 모두 없으면 null) |
 | `source` | String | `KAPT` 또는 `MANUAL` |
 | `sourceNote` | String, nullable | 등록 근거. K-apt 단지는 null(전환된 단지는 등록 당시 값 유지). 중복 의심 후보를 확인하고 등록했으면 끝에 `[중복 확인] 별개 단지로 확인한 후보 apartmentId=…`가 붙는다 |
 | `createdBy`·`updatedBy` | Long, nullable | 등록·마지막 수정(전환 포함) 관리자 계정(`admin_account`) id. K-apt 단지는 null |
@@ -36529,6 +36549,10 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 | `kaptLinkDecision.decidedBy` | Long, nullable | 결정한 관리자 계정(`admin_account`) id |
 | `kaptLinkDecision.decidedAt` | String | 결정 시각 |
 | `kaptLinkDecision.note` | String, nullable | 결정 메모 |
+| `kaptAliases[]` | Array | 병합된 단지의 K-apt 단지코드 별칭(S15P31F104-238). `PRIMARY` 먼저, 그다음 단지코드 오름차순. 병합되지 않았으면 빈 배열 |
+| `kaptAliases[].kaptCode` | String | K-apt 단지코드. `PRIMARY`는 이 아파트의 `complexCode`와 같다 |
+| `kaptAliases[].role` | String | `PRIMARY`(대표 자신의 단지코드) 또는 `ABSORBED`(병합으로 흡수한 단지코드, 그 아파트 행은 지워짐) |
+| `kaptAliases[].name`·`address` | String / String, nullable | 그 단지코드의 마지막 K-apt 단지명·주소(동기화가 갱신) |
 
 #### Exception
 
@@ -36567,8 +36591,10 @@ URI: /api/v1/admin/apartment/apartments/duplicate-check
   - `ROAD_ADDRESS`: 도로명 키(`도로명|본번|부번`)가 같다. 지번 주소 입력은 도로명 키를 만들지 않는다.
   - `NAME`: 같은 법정동에서 정규화 단지명(공백·괄호·`아파트`·`N단지`·동 접두 정리)이 같다.
   - `NAME_PARTIAL`: 같은 법정동에서 정규화 단지명이 서로 포함 관계(양쪽 2자 이상)다.
+  - 병합된 단지(S15P31F104-238)는 흡수한 단지코드 별칭(`ABSORBED`)의 이름·주소로도 같은 규칙으로 비교하고, 맞으면 대표 아파트를
+    후보 1건으로 낸다(가장 강한 키, 표시 값은 대표 아파트 값).
 - K-apt 적재 실패(`kaptLoadFailures`, 결손 id 오름차순): `ingest_gap`의 아파트 결손 중 `PENDING`, 사유 `BASIC_INFO_NOT_FOUND`·
-  `GEOCODING_FAILED`, 그 kaptCode의 단지가 아직 없고, payload의 `doroJuso`·`kaptAddr` 도로명 키 또는 `bjdCode`+`kaptName` 단지명 키가
+  `GEOCODING_FAILED`, 그 kaptCode의 단지가 아직 없고(병합 별칭에도 없고), payload의 `doroJuso`·`kaptAddr` 도로명 키 또는 `bjdCode`+`kaptName` 단지명 키가
   입력과 같은 것. 등록을 무조건 막으므로 부분일치는 쓰지 않는다.
 - 판정 `verdict`: K-apt 적재 실패가 있으면 `KAPT_LOAD_FAILED`(수동 등록 대신 아파트 동기화 재실행), 아니면 후보가 있으면
   `DUPLICATE_SUSPECTED`, 둘 다 없으면 `NO_CANDIDATE`.
@@ -36710,7 +36736,8 @@ URI: /api/v1/admin/apartment/apartments
 ### 처리 기준
 
 1. 좌표 범위 → 주소 검색 법정동 일치(공통 정책)를 검사한다.
-2. 같은 시군구 등록을 한 건씩 처리하도록 잠근 뒤(트랜잭션 advisory lock) 서버가 중복 확인을 다시 한다.
+2. 162 적재 잠금을 잡고(적재·다른 관리자 변경 실행 중이면 `409 ADMIN_APARTMENT_INGEST_RUNNING`), 같은 시군구 등록을 한 건씩
+   처리하도록 잠근 뒤(트랜잭션 advisory lock) 서버가 중복 확인을 다시 한다.
 3. `KAPT_LOAD_FAILED`면 `confirmDistinct`와 관계없이 `409 APARTMENT_KAPT_LOAD_FAILED`다(수동 등록 대신 동기화 재시도).
 4. `DUPLICATE_SUSPECTED`면 `confirmDistinct=true`이고 `confirmedCandidateIds`가 지금 후보를 모두 포함할 때만 등록한다.
    아니면 `409 APARTMENT_DUPLICATE_SUSPECTED`다(확인 뒤 후보가 늘었으면 다시 확인). 등록하면 `sourceNote` 끝에
@@ -36734,6 +36761,7 @@ URI: /api/v1/admin/apartment/apartments
 | `400` | `APARTMENT_LEGAL_DONG_MISMATCH` | 주소 검색 결과의 법정동코드와 다름 |
 | `409` | `APARTMENT_DUPLICATE_SUSPECTED` | 중복 의심 후보를 확인하지 않음. `data`는 중복 확인 응답과 같은 `{ verdict, candidates, kaptLoadFailures }` |
 | `409` | `APARTMENT_KAPT_LOAD_FAILED` | K-apt 적재 실패 단지와 키가 같음. `data`는 위와 같다 |
+| `409` | `ADMIN_APARTMENT_INGEST_RUNNING` | 적재 Job·파이프라인·다른 관리자 변경 실행 중. 아무것도 저장하지 않음 |
 | `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 카카오 호출 실패 |
 
 ```json
@@ -36861,10 +36889,10 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/convert
 
 ### 처리 기준
 
-한 트랜잭션으로 다음을 한다.
+162 적재 잠금 안에서(적재·다른 관리자 변경 실행 중이면 `409 ADMIN_APARTMENT_INGEST_RUNNING`) 한 트랜잭션으로 다음을 한다.
 
 1. 아파트를 잠그고 `source = MANUAL`인지 확인한다.
-2. 그 kaptCode의 아파트 행이 이미 있으면 `409`다.
+2. 그 kaptCode의 아파트 행이 이미 있거나 병합 별칭(`apartment_kapt_alias`, 238)에 있으면 `409`다(참조 병합은 아래 "분할 단지 병합").
    결손 확인보다 먼저 한다: 동기화가 이미 그 kaptCode를 저장했으면 보류 결손은 `BATCH`로 해결돼 없으므로 `404`가 아니라 충돌로 알린다
    (2026-10-26 검토 223 M1).
 3. 그 kaptCode의 PENDING `MANUAL_DUPLICATE_SUSPECTED` 결손이 있어야 한다(후보 목록에 이 아파트가 없어도 관리자 판단으로 전환할 수 있다).
@@ -36887,7 +36915,8 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/convert
 | `404` | `APARTMENT_NOT_FOUND` | 아파트 없음 |
 | `404` | `APARTMENT_KAPT_DUPLICATE_NOT_FOUND` | 그 kaptCode의 PENDING 보류 결손 없음 |
 | `409` | `APARTMENT_SOURCE_READ_ONLY` | 대상이 수동 단지가 아님 |
-| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트가 이미 있음(보류 결손 유무보다 먼저 검사) |
+| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트 또는 병합 별칭이 이미 있음(보류 결손 유무보다 먼저 검사) |
+| `409` | `ADMIN_APARTMENT_INGEST_RUNNING` | 적재 Job·파이프라인·다른 관리자 변경 실행 중 |
 
 ---
 
@@ -36917,8 +36946,8 @@ Content-Type: application/json
 
 ### 처리 기준
 
-한 트랜잭션으로, 그 kaptCode의
-아파트가 없음을 먼저 확인하고(있으면 결손 유무와 관계없이 `409 APARTMENT_KAPT_CODE_CONFLICT`) PENDING
+162 적재 잠금 안에서(적재·다른 관리자 변경 실행 중이면 `409 ADMIN_APARTMENT_INGEST_RUNNING`) 한 트랜잭션으로, 그 kaptCode의
+아파트가 없고 병합 별칭에도 없음을 먼저 확인하고(있으면 결손 유무와 관계없이 `409 APARTMENT_KAPT_CODE_CONFLICT`) PENDING
 `MANUAL_DUPLICATE_SUSPECTED` 결손을 잠근 뒤 `apartment_kapt_link_decision`에 `DISTINCT`(`apartmentId` null)를 남기고 결손을
 `RESOLVED`(`ADMIN:{관리자 계정 id}`)로 닫는다. 같은 kaptCode의 이전 결정이 있으면 덮는다.
 
@@ -36949,7 +36978,330 @@ Content-Type: application/json
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `kaptCode` 형식, `note` 500자 초과 |
 | `404` | `APARTMENT_KAPT_DUPLICATE_NOT_FOUND` | 그 kaptCode의 PENDING 보류 결손 없음 |
-| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트가 이미 있음(보류 결손 유무보다 먼저 검사) |
+| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트 또는 병합 별칭이 이미 있음(보류 결손 유무보다 먼저 검사) |
+| `409` | `ADMIN_APARTMENT_INGEST_RUNNING` | 적재 Job·파이프라인·다른 관리자 변경 실행 중 |
+
+---
+
+## 분할 단지 병합 공통 정책
+
+S15P31F104-238(ADMIN-BE-004). K-apt가 한 물리 단지를 단지코드 여러 개로 나눠 등록해(동별: 등촌우성101동/102동 등) 우리 DB에
+아파트가 여러 행 생긴 경우, 관리자가 대표 아파트 1개와 흡수할 아파트 1~5개를 골라 하나로 합친다. 경로 접두·인증·권한·공통
+Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다. 배치 쪽 규칙(별칭·병합 후 동기화·매칭)은 `docs/BATCH_INGEST.md` 8.10이 정본이다.
+
+- **병합 조건:** 대표·흡수 아파트가 모두 있고 서로 다르며, 흡수 대상은 1~5개(중복 없음), 모두 대표와 같은 시군구(`districtCode`)다.
+  `KAPT` 아파트를 `MANUAL` 대표에 흡수할 수 없다(223 전환을 먼저 한다). **`MANUAL` 아파트는 흡수할 수 없다**(2026-10-26 결정 D1,
+  `400 APARTMENT_MERGE_MANUAL_NOT_ALLOWED`): 수동 단지를 흡수하면 매칭 키가 사라져 다음 수집이 그 거래를 떼어낸다.
+  따라서 병합은 K-apt 분할 등록 단지끼리만 한다.
+  대표·흡수 중 하나라도 이름에 `임대`가 들어 있으면 병합하지 않는다(2026-10-22 사용자 결정).
+- **한 트랜잭션:** 대상 아파트 행을 id 순으로 잠그고(`FOR UPDATE`) 조건을 다시 확인한 뒤, 흡수 아파트를 가리키는 모든 행을 대표
+  `apartmentId`로 옮기고 흡수 아파트 행을 지운다. 어느 단계든 실패하면 전부 롤백한다. 같은 병합을 동시에 두 번 요청하면 먼저 잠금을 잡은
+  요청만 실행되고 겹친 요청은 기다리지 않고 `409 APARTMENT_MERGE_INGEST_RUNNING`이다(아래 "적재 Job과 배타"). 첫 병합이 끝난 뒤 같은 요청을
+  다시 보내면 흡수 대상이 이미 없어 `404 APARTMENT_NOT_FOUND`다.
+- **이전 대상(스키마의 `REFERENCES apartment` 전수):**
+  - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
+    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`
+  - `apartment_favorite`: 같은 회원이 대표도 찜했으면(또는 다른 흡수 아파트를 먼저 찜했으면) 흡수 쪽 행을 지우고, 아니면 이전한다.
+  - `apartment_image`: 대표에 이미지가 있으면 흡수 쪽 행을 지우고(객체 파일은 지우지 않음), 없으면 흡수 아파트 중 id가 가장 작은
+    아파트의 이미지를 이전한다.
+  - `apartment_kapt_alias`: 흡수 아파트가 이전 병합의 대표였으면 그 별칭을 모두 대표로 옮기고 `ABSORBED`로 바꾼다.
+- **단지코드 별칭:** 병합된 아파트의 K-apt 단지코드를 1행씩 남긴다(대표 자신의 코드 `PRIMARY`, 흡수한 코드 `ABSORBED`). 값은 병합
+  시점 아파트 값이고 이후 동기화가 갱신한다. 별칭에 있는 단지코드는 다음 동기화에서 새 아파트로 생기지 않는다(수동 단지는 흡수할 수
+  없어 병합 대상이 모두 K-apt 단지다).
+- **대표 값:** `id`·`complexCode`·이름·주소·좌표·법정동·준공연월은 대표 값 그대로다. 세대수·주차는 별칭 합계(값이 있는 것만 더함,
+  모두 없으면 null)다.
+- **적재 Job·다른 관리자 변경과 배타:** 162 `IngestJobRunner` 잠금을 기다리지 않고 잡는다(`tryLock`). 잠금을 잡지 못하거나(같은 병합의
+  동시 요청, 223 등록·전환 등 다른 관리자 변경 실행 중) 아파트·실거래 적재 Job이 실행 중이거나 파이프라인이
+  진행 중이면 `409 APARTMENT_MERGE_INGEST_RUNNING`이고 아무것도 바꾸지 않는다. 병합이 끝날 때까지(커밋 포함) 새 적재 실행·재시작은 잠금을 기다린다.
+- **되돌리기 없음(2026-10-22 사용자 결정):** 분리 API는 없다. 이력에는 건수·흡수 아파트 스냅샷만 남기고 옮긴 행 id는 남기지 않는다.
+  흡수 아파트 id로 들어오는 사용자 API 요청은 `404`가 된다(리다이렉트는 Deferred).
+- 아파트 id 기반 서버 캐시가 없어 병합 후 비울 캐시는 없다.
+
+#### 병합 Exception(미리보기·실행 공통)
+
+| HTTP | code | 상황 | `data` |
+| --- | --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `representativeId`·`absorbedIds` 누락, 1 미만, `absorbedIds` 0개 또는 6개 이상 | `{ "field", "reason" }` |
+| `400` | `APARTMENT_MERGE_INVALID_TARGET` | `absorbedIds` 중복, 대표가 흡수 대상에 포함 | `{ "reason" }` |
+| `400` | `APARTMENT_MERGE_DISTRICT_MISMATCH` | 흡수 아파트의 시군구가 대표와 다름 | `{ "mismatchedApartmentIds": [..] }` |
+| `400` | `APARTMENT_MERGE_MANUAL_NOT_ALLOWED` | 흡수 대상에 `MANUAL` 아파트가 있음(2026-10-26 결정 D1) | `{ "manualApartmentIds": [..] }` |
+| `400` | `APARTMENT_MERGE_KAPT_INTO_MANUAL` | 대표가 `MANUAL`인데 흡수 대상에 `KAPT`가 있음 | `{ "kaptApartmentIds": [..] }` |
+| `400` | `APARTMENT_MERGE_RENTAL_NOT_ALLOWED` | 대표·흡수 중 이름에 `임대`가 들어간 아파트가 있음 | `{ "apartmentIds": [..] }` |
+| `404` | `APARTMENT_NOT_FOUND` | 대표 또는 흡수 아파트 없음(이미 병합돼 지워진 흡수 대상 포함) | `{ "missingApartmentIds": [..] }` |
+| `409` | `APARTMENT_MERGE_INGEST_RUNNING` | (실행 API만) 적재 Job·파이프라인 실행 중, 또는 같은 병합의 동시 요청·다른 관리자 변경이 잠금을 쥐고 있음(기다리지 않음) | null |
+
+검사 순서는 형식(`400 COMMON_INVALID_REQUEST`·`APARTMENT_MERGE_INVALID_TARGET`) → (실행만) 잠금 실패·적재 실행 중 `409` → 아파트 없음 `404` →
+시군구 → 수동 단지 흡수 → K-apt→수동 → 임대다.
+
+---
+
+## 분할 단지 병합 미리보기
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/merge/preview
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+실행과 같은 검증·계산으로 테이블별 이전·삭제 건수와 병합 후 합계, 경고를 돌려준다. 데이터를 바꾸지 않고 잠그지도 않는다.
+실행 API는 같은 계산을 서버에서 다시 한다(미리보기 값을 보내지 않는다).
+
+### Request
+
+```json
+{
+  "representativeId": 2107,
+  "absorbedIds": [2108]
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `representativeId` | Long | Y | 대표 아파트 id(1 이상). id·단지코드가 그대로 남는다 |
+| `absorbedIds` | Array(Long) | Y | 흡수할 아파트 id 1~5개(각 1 이상, 중복 불가). 병합 후 이 행들은 지워진다 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_MERGE_PREVIEW_SUCCESS",
+  "message": "아파트 병합 미리보기를 계산했습니다.",
+  "data": {
+    "moves": {
+      "apartment_transaction": 34,
+      "study": 1,
+      "report": 2,
+      "post": 0,
+      "chatbot_conversation": 0,
+      "apartment_rag_document": 1,
+      "apartment_match_rule": 0,
+      "apartment_kapt_link_decision": 0,
+      "apartment_favorite": 2,
+      "apartment_image": 0,
+      "apartment_kapt_alias": 0
+    },
+    "deletions": {
+      "apartment_favorite": 1,
+      "apartment_image": 1
+    },
+    "mergedHouseholdCount": 500,
+    "mergedParkingSpaceCount": 420,
+    "warnings": []
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `moves` | Object | 테이블 → 대표로 옮길 행 수. 키 11개 고정 순서(0 포함). `apartment_kapt_alias`는 흡수 아파트가 이전 병합의 대표였을 때 옮길 기존 별칭 수(이번에 새로 만드는 별칭은 세지 않음) |
+| `deletions` | Object | `apartment_favorite`·`apartment_image` → 충돌로 지울 행 수 |
+| `mergedHouseholdCount` | Integer, nullable | 병합 후 대표 세대수(별칭 합계). 모든 값이 없으면 null. 별칭이 없으면 대표 현재 값 |
+| `mergedParkingSpaceCount` | Integer, nullable | 병합 후 대표 주차 대수. 규칙은 세대수와 같다 |
+| `warnings[]` | Array | 병합을 막지 않는 안내 `{ "code", "message" }` |
+
+`warnings[].code`:
+
+| code | 상황 |
+| --- | --- |
+| `REPORT_IN_PROGRESS` | 흡수 아파트에 생성 대기·진행 중(`PENDING`·`IN_PROGRESS`) 리포트가 있음. 완료 뒤 병합 권장 |
+| `DELETED_MATCH_RULE_MOVED` | 흡수 아파트를 가리키던 지운 수동 매칭 규칙이 대표로 옮겨져, 그 aptSeq(+동) 거래가 대표에 자동 매칭되지 않음 |
+| `INGEST_RUNNING` | 적재 Job이 실행 중이라 지금 실행하면 `409`(잠금 없이 본 값이라 안내용) |
+
+수동 단지 흡수 금지(2026-10-26 결정 D1) 뒤로 `REPRESENTATIVE_MANUAL`·`ABSORBED_MANUAL` 경고는 나오지 않는다.
+
+#### Exception
+
+위 "병합 Exception"에서 `409`를 뺀 것과 같다.
+
+---
+
+## 분할 단지 병합 실행
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/merge
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+되돌릴 수 없다. 요청 본문은 미리보기와 같다. 인증된 관리자의 관리자 계정 id를 병합자(`mergedBy`)로 남긴다.
+
+### 처리 기준
+
+1. 적재 Job 잠금(162)을 기다리지 않고 잡는다. 잡지 못하거나(동시 요청·다른 관리자 변경) 적재 Job·파이프라인이 실행 중이면 `409`.
+2. 한 트랜잭션에서: 대상 아파트 행 잠금(id 순) → 조건 검사 → 새 별칭 생성 → 참조 이전(위 공통 정책) → 흡수 아파트 행 삭제 →
+   대표 세대수·주차를 별칭 합계로 → `apartment_merge_history` 1행.
+3. 커밋 뒤 잠금을 푼다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_MERGE_SUCCESS",
+  "message": "아파트를 병합했습니다.",
+  "data": {
+    "mergeHistoryId": 1,
+    "representativeId": 2107,
+    "moves": {
+      "apartment_transaction": 34,
+      "study": 1,
+      "report": 2,
+      "post": 0,
+      "chatbot_conversation": 0,
+      "apartment_rag_document": 1,
+      "apartment_match_rule": 0,
+      "apartment_kapt_link_decision": 0,
+      "apartment_favorite": 2,
+      "apartment_image": 0,
+      "apartment_kapt_alias": 0
+    },
+    "deletions": {
+      "apartment_favorite": 1,
+      "apartment_image": 1
+    }
+  },
+  "timestamp": "2026-10-23T10:00:05+09:00"
+}
+```
+
+`moves`·`deletions`는 실제로 옮기고 지운 행 수이며 이력에도 같은 값이 남는다.
+
+#### Exception
+
+위 "병합 Exception" 전체.
+
+### 프론트 처리
+
+- 실행 전 미리보기를 보여 주고 관리자 확인을 받는다(되돌리기 없음).
+- 성공 후 흡수 아파트 id로 열려 있던 화면·캐시는 지운다(그 id는 `404`).
+- `409 APARTMENT_MERGE_INGEST_RUNNING`은 적재 실행 중이거나 다른 관리자 변경(또는 같은 병합의 중복 클릭)이 처리 중이라는 뜻이다. 잠시 뒤 미리보기부터 다시 한다.
+
+---
+
+## 아파트 병합 이력 조회
+
+Domain: Admin Apartment
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{apartmentId}/merge-history
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+이 아파트가 대표였거나 흡수된 병합 이력을 최근순(`mergedAt` 내림차순, 같으면 `id` 내림차순)으로 돌려준다. 흡수돼 지금은 없는
+아파트 id로도 조회할 수 있다. 없으면 빈 배열이다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_MERGE_HISTORY_SUCCESS",
+  "message": "아파트 병합 이력 조회에 성공했습니다.",
+  "data": [
+    {
+      "id": 1,
+      "representativeId": 2107,
+      "absorbedIds": [2108],
+      "absorbedSnapshot": [
+        {
+          "id": 2108,
+          "complexCode": "A13581102",
+          "source": "KAPT",
+          "name": "등촌우성102동",
+          "address": "서울특별시 강서구 화곡로68길 103",
+          "latitude": 37.5541,
+          "longitude": 126.8611,
+          "householdCount": 200,
+          "parkingSpaceCount": 170
+        }
+      ],
+      "moves": { "apartment_transaction": 34, "apartment_favorite": 2 },
+      "deletions": { "apartment_favorite": 1, "apartment_image": 1 },
+      "mergedBy": 7,
+      "mergedAt": "2026-10-23T10:00:05+09:00"
+    }
+  ],
+  "timestamp": "2026-10-23T10:01:00+09:00"
+}
+```
+
+`moves`는 예시에서 일부 키만 보였다. 실제로는 실행 응답의 `moves`와 같은 11개 키다. `mergedBy`는 병합한 관리자 계정(`admin_account`) id다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `apartmentId`가 1 미만이거나 숫자가 아님 |
+
+---
+
+## 아파트 병합 후보 조회
+
+Domain: Admin Apartment
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/merge-candidates
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+저장된 실거래에서 같은 `apt_seq`가 같은 시군구 아파트 2개 이상에 연결된 경우를 병합 후보로 돌려준다. 이름에 `임대`가 들어간
+아파트와 수동 단지(`MANUAL`, 2026-10-26 결정 D1)는 먼저 빼고 센다(분양·임대 쌍은 후보가 아님). 자동 병합은 하지 않는다. 매칭 오류로 묶인 다른 단지 쌍이 섞일 수 있으므로
+관리자가 확인한 뒤 병합한다. 데이터를 바꾸지 않는다.
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/apartments/merge-candidates?districtCode=11500
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `districtCode` | String | N | 시군구 코드 숫자 5자리. 생략하면 전체 |
+
+### Response
+
+#### 200 OK
+
+정렬은 `aptSeq` 오름차순, 후보 안의 아파트는 id 오름차순이다.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_MERGE_CANDIDATES_SUCCESS",
+  "message": "아파트 병합 후보 조회에 성공했습니다.",
+  "data": [
+    {
+      "aptSeq": "11500-49",
+      "apartments": [
+        { "id": 2107, "name": "등촌우성101동", "transactionCount": 41 },
+        { "id": 2108, "name": "등촌우성102동", "transactionCount": 34 }
+      ]
+    }
+  ],
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `aptSeq` | String | 국토부 실거래 단지 일련번호 |
+| `apartments[].transactionCount` | Long | 이 aptSeq로 이 아파트에 연결된 저장 거래 수 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `districtCode`가 숫자 5자리가 아님. `data`: `{ "field": "districtCode", "reason" }` |
 
 ---
 

@@ -377,6 +377,7 @@ erDiagram
 - `V39__add_spring_batch_metadata.sql`: Spring Batch 5.2.6 메타데이터(`batch_*` 6개 테이블, 시퀀스 3개)
 - `V40__add_apartment_match_rule_soft_delete.sql`: 수동 매칭 규칙 소프트 삭제(`deleted_at`, 살아 있는 규칙끼리만 부분 UNIQUE, 아래 "V40 수동 매칭 규칙 소프트 삭제")
 - `V69__add_apartment_manual_registration.sql`: 아파트 출처·수동 등록 기록 컬럼, K-apt 연결 결정 테이블(S15P31F104-223, 아래 "V69 아파트 수동 등록·K-apt 연결 결정")
+- `V70__add_apartment_merge.sql`: 분할 단지 병합 단지코드 별칭·병합 이력 테이블(S15P31F104-238, 아래 "V70 분할 단지 병합")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -385,6 +386,7 @@ erDiagram
     APARTMENT ||--o{ APARTMENT_TRANSACTION : "apartment_id"
     APARTMENT ||--o{ APARTMENT_MATCH_RULE : "apartment_id"
     APARTMENT |o--o{ APARTMENT_KAPT_LINK_DECISION : "apartment_id (CONVERTED만)"
+    APARTMENT ||--o{ APARTMENT_KAPT_ALIAS : "apartment_id (병합 대표)"
 
     APARTMENT_TRANSACTION {
         BIGINT id PK
@@ -484,6 +486,31 @@ erDiagram
         VARCHAR_500 note
     }
 
+    APARTMENT_KAPT_ALIAS {
+        VARCHAR_50 kapt_code PK "V70, MANUAL- 금지"
+        BIGINT apartment_id FK "병합 대표 apartment.id"
+        VARCHAR_10 role "PRIMARY(아파트당 1), ABSORBED"
+        VARCHAR_200 name
+        VARCHAR_300 address
+        VARCHAR_20 legal_dong_code
+        VARCHAR_50 dong_name
+        INT household_count
+        INT parking_space_count
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    APARTMENT_MERGE_HISTORY {
+        BIGINT id PK "V70"
+        BIGINT representative_apartment_id "FK 없음"
+        BIGINT_ARRAY absorbed_apartment_ids "1~5개, 지워진 id"
+        JSONB absorbed_snapshot
+        JSONB moved_counts
+        JSONB deleted_counts
+        BIGINT merged_by "admin_account.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ merged_at
+    }
+
     APARTMENT {
         BIGINT id PK
         VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
@@ -504,17 +531,17 @@ erDiagram
 `RESTART IDENTITY`로 비우므로, 리셋 후 보존된 `created_by`와 `resolved_by`의 `ADMIN:n`은 재시딩된
 다른 회원을 가리킬 수 있다(데모 환경 한정, 이 값을 신뢰하지 않는다). 데모 리셋
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
-`apartment_match_rule`, `apartment_kapt_link_decision`(V69)을
+`apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70)를
 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
-`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69)도
+`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70)도
 같은 이유로 member FK가 없다
 (FK가 있으면 `TRUNCATE member CASCADE`가 `apartment`까지 비운다).
 
 관리자 행위자 컬럼(2026-10-26 develop 병합 시 BE-071 반영): 관리자 아파트 API(`/api/v1/admin/apartment/**`)가 남기는
-`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`와
+`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`, `apartment_merge_history.merged_by`와
 `ADMIN:{id}` 문자열(`ingest_gap.resolved_by`)의 id는
 앱 회원 `member.id`가 아니라 관리자 계정 `admin_account.id`다. 컬럼 형식·CHECK는 그대로이고 FK도 두지 않는다(BE-071 V55의
-`*_by_admin_id` FK 컬럼 방식과 다르다). V69의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
+`*_by_admin_id` FK 컬럼 방식과 다르다). V69·V70의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
 고치지 않는 원칙에 따라 그대로 둔다. 가드 적용 전(로컬·테스트에서만 켜졌던 임시 공개 시기)에 쌓인 값은 회원 id이거나 NULL·`ADMIN:0`일 수 있다.
 
 ### V38 제약 조건과 인덱스
@@ -585,6 +612,37 @@ erDiagram
   JPA로 넣는 행은 DB 기본값으로 `source = 'KAPT'`가 된다.
 - 적용 시 기존 데이터: 행을 바꾸지 않는다. 기존 `complex_code`에 `MANUAL-`로 시작하는 값이 있으면 CHECK 추가가 실패한다
   (적용 전 `SELECT count(*) FROM apartment WHERE complex_code LIKE 'MANUAL-%'`가 0이어야 한다).
+
+### V70 분할 단지 병합
+
+`V70__add_apartment_merge.sql`(S15P31F104-238, ADMIN-BE-004). K-apt가 단지코드 여러 개로 나눠 등록한 한 단지를 관리자가 아파트 1개로
+병합한다. 흡수 아파트를 가리키는 모든 행을 대표 `apartment.id`로 옮기고 흡수 행을 지우며, 단지코드는 별칭으로 남긴다. API는
+[API.md](API.md) "분할 단지 병합", 동기화·매칭 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 8.10.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_kapt_alias` | PK | — | `kapt_code`. 단지코드당 1행(한 단지코드는 한 아파트에만 묶인다) |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_role` | `role IN (PRIMARY, ABSORBED)` |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_kapt_code` | `kapt_code NOT LIKE 'MANUAL-%'`(수동 단지는 별칭을 만들지 않는다) |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_counts` | `household_count`·`parking_space_count`는 NULL 또는 0 이상 |
+| `apartment_kapt_alias` | FK | `fk_apartment_kapt_alias_apartment` | `apartment_id -> apartment.id` |
+| `apartment_kapt_alias` | UNIQUE INDEX | `uq_apartment_kapt_alias_primary` | `(apartment_id) WHERE role = 'PRIMARY'`. 아파트당 PRIMARY 1개 |
+| `apartment_kapt_alias` | INDEX | `idx_apartment_kapt_alias_apartment` | `(apartment_id)` |
+| `apartment_merge_history` | PK | — | `id BIGSERIAL` |
+| `apartment_merge_history` | CHECK | `ck_apartment_merge_history_absorbed` | `cardinality(absorbed_apartment_ids) BETWEEN 1 AND 5` |
+| `apartment_merge_history` | INDEX | `idx_apartment_merge_history_representative` | `(representative_apartment_id, merged_at DESC)` |
+
+- `apartment_kapt_alias`: 병합된 아파트의 K-apt 단지코드별 마지막 K-apt 값(`name`, `address`, `legal_dong_code`, `dong_name`,
+  `household_count`, `parking_space_count`). `PRIMARY`는 대표 자신의 `complex_code`, `ABSORBED`는 흡수한 단지코드(그 `apartment` 행은
+  지워졌다). 대표 `apartment.household_count`·`parking_space_count`는 이 표의 합계(값이 있는 행만, 모두 NULL이면 NULL)다.
+  `dong_name`은 매처·중복 확인의 단지명 키가 동 이름 접두사를 떼는 데 쓴다(스펙 목록 밖 컬럼, 238 changes 참고).
+  아파트 동기화는 이 표에 있는 단지코드를 `apartment`에 INSERT하지 않는다.
+- `apartment_merge_history`: 대표 id, 흡수 id 배열, 흡수 아파트 직전 값 스냅샷(JSON 배열: `id`, `complexCode`, `source`, `name`,
+  `address`, `latitude`, `longitude`, `householdCount`, `parkingSpaceCount`), 테이블별 이전·삭제 행 수, 병합자, 시각. 옮긴 행 id는
+  남기지 않는다(되돌리기 없음). `representative_apartment_id`는 FK가 없다(대표가 나중에 다른 병합에 흡수돼 지워져도 이력은 남는다).
+- 병합 참조 이전 대상은 스키마의 `REFERENCES apartment` 전수와 같아야 한다(`ApartmentReferenceCoveragePostgresTest`). `apartment`를
+  참조하는 테이블을 새로 만들면 그 테스트가 실패하므로 `ApartmentReferenceMover`에 이전 규칙을 함께 추가한다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
 
 ### V38 적용 시 기존 데이터
 

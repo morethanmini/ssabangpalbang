@@ -601,6 +601,45 @@ public enum ErrorCode implements ResponseCode {
             "주소 검색 서비스에 일시적으로 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
     ),
 
+    // ADMIN-BE-004(S15P31F104-238): 분할 단지 병합
+    APARTMENT_MERGE_INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_INVALID_TARGET",
+            "병합 대상이 올바르지 않습니다. 대표 아파트와 다른 아파트를 1~5개, 중복 없이 골라 주세요."
+    ),
+    APARTMENT_MERGE_DISTRICT_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_DISTRICT_MISMATCH",
+            "같은 시군구의 아파트끼리만 병합할 수 있습니다."
+    ),
+    APARTMENT_MERGE_KAPT_INTO_MANUAL(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_KAPT_INTO_MANUAL",
+            "K-apt 단지를 수동 등록 단지에 흡수할 수 없습니다. 수동 단지를 먼저 K-apt 단지로 전환해 주세요."
+    ),
+    APARTMENT_MERGE_RENTAL_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_RENTAL_NOT_ALLOWED",
+            "이름에 '임대'가 들어간 단지는 병합할 수 없습니다."
+    ),
+    APARTMENT_MERGE_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "APARTMENT_MERGE_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 병합할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+
+    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정 배타 실행
+    APARTMENT_MERGE_MANUAL_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_MANUAL_NOT_ALLOWED",
+            "수동 등록 단지는 병합으로 흡수할 수 없습니다. 수동 단지 삭제·이관을 이용해 주세요."
+    ),
+    ADMIN_APARTMENT_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "ADMIN_APARTMENT_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+
     // BE-026: 아파트 챗봇 게이트웨이
     CHATBOT_CONVERSATION_NOT_FOUND(
             HttpStatus.NOT_FOUND,

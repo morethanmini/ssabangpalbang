@@ -563,12 +563,15 @@ class ApartmentMatcherTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void 스냅샷_생성_후_거래_10000건을_매칭해도_DB_조회는_생성_때의_2회뿐이다() {
+    void 스냅샷_생성_후_거래_10000건을_매칭해도_DB_조회는_생성_때의_3회뿐이다() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         doReturn(List.of(
                 apartment(1, "역삼래미안", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),
                 apartment(2, "개나리푸르지오", null, "도곡동", DOGOK)
         )).when(jdbcTemplate).query(eq(ApartmentMatchSnapshotLoader.APARTMENT_SQL), any(RowMapper.class));
+        // 병합 흡수 별칭은 조회 1회(238).
+        doReturn(List.of()).when(jdbcTemplate)
+                .query(eq(ApartmentMatchSnapshotLoader.ABSORBED_ALIAS_SQL), any(RowMapper.class));
         // 지운 규칙도 같은 규칙 조회 1회로 읽는다(D2).
         doReturn(List.of(new MatchRuleRow("X", "", 2), new MatchRuleRow("Y", "", 1, true)))
                 .when(jdbcTemplate).query(eq(ApartmentMatchSnapshotLoader.MATCH_RULE_SQL), any(RowMapper.class));
@@ -586,6 +589,8 @@ class ApartmentMatcherTest {
         }
 
         verify(jdbcTemplate, times(1)).query(eq(ApartmentMatchSnapshotLoader.APARTMENT_SQL), any(RowMapper.class));
+        verify(jdbcTemplate, times(1))
+                .query(eq(ApartmentMatchSnapshotLoader.ABSORBED_ALIAS_SQL), any(RowMapper.class));
         verify(jdbcTemplate, times(1)).query(eq(ApartmentMatchSnapshotLoader.MATCH_RULE_SQL), any(RowMapper.class));
         verifyNoMoreInteractions(jdbcTemplate);
     }

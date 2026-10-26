@@ -142,7 +142,10 @@ public final class ApartmentMatcher {
         );
     }
 
-    /** 후보가 없으면 null(다음 단계로). 하나로 확정하면 Matched, 확정하지 못하면 AMBIGUOUS_MATCH. */
+    /**
+     * 후보가 없으면 null(다음 단계로). 하나로 확정하면 Matched, 확정하지 못하면 AMBIGUOUS_MATCH. 후보 수는 아파트 id 기준이다
+     * (병합 아파트는 흡수 별칭 때문에 같은 id가 이름키를 달리해 여러 번 있을 수 있다, S15P31F104-238).
+     */
     private MatchResult resolve(
             List<Candidate> candidates,
             String tradeNameKey,
@@ -152,21 +155,26 @@ public final class ApartmentMatcher {
         if (candidates.isEmpty()) {
             return null;
         }
-        if (candidates.size() == 1) {
-            return matched(candidates.get(0).id(), method);
+        List<Long> ids = distinctIds(candidates);
+        if (ids.size() == 1) {
+            return matched(ids.get(0), method);
         }
-        List<Candidate> sameName = tradeNameKey.isEmpty()
+        List<Long> sameName = tradeNameKey.isEmpty()
                 ? List.of()
-                : candidates.stream().filter(candidate -> candidate.nameKey().equals(tradeNameKey)).toList();
+                : distinctIds(candidates.stream().filter(candidate -> candidate.nameKey().equals(tradeNameKey)).toList());
         if (sameName.size() == 1) {
-            return matched(sameName.get(0).id(), method);
+            return matched(sameName.get(0), method);
         }
         return unmatched(
                 GapReasonCode.AMBIGUOUS_MATCH,
-                "stage=" + method + ", candidates=" + candidates.size() + ", sameName=" + sameName.size()
+                "stage=" + method + ", candidates=" + ids.size() + ", sameName=" + sameName.size()
                         + ", nameKey=" + tradeNameKey + ", keys=" + triedKeys,
-                candidates.stream().map(Candidate::id).toList()
+                ids
         );
+    }
+
+    private static List<Long> distinctIds(List<Candidate> candidates) {
+        return candidates.stream().map(Candidate::id).distinct().toList();
     }
 
     private static boolean partiallyMatches(String apartmentNameKey, String tradeNameKey) {

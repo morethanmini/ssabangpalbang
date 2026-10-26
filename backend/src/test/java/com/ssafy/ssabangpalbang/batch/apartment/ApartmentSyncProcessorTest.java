@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptBasisInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptDetailInfo;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.Coordinate;
+import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.AbsorbedAlias;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ApartmentSnapshot;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ManualApartment;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
@@ -357,6 +358,38 @@ class ApartmentSyncProcessorTest {
 
         assertThat(processor.process(ITEM)).isInstanceOf(ApartmentSyncItem.Upsert.class);
         verify(snapshotRepository, never()).findManualApartments(anyString());
+    }
+
+    @Test
+    void 병합으로_흡수된_단지코드는_좌표를_찾지_않고_별칭_갱신으로_만든다() {
+        when(snapshotRepository.findAbsorbedAlias(CODE)).thenReturn(Optional.of(new AbsorbedAlias(2107L, "기존별칭이름")));
+        givenBasic("210");
+        when(basisInfoClient.getDetail(CODE)).thenReturn(Optional.of(new AptDetailInfo("10", "20")));
+
+        ApartmentSyncItem result = processor.process(ITEM);
+
+        assertThat(result).isEqualTo(new ApartmentSyncItem.AliasUpdate(
+                CODE, "역삼테스트", ROAD, "1168010100", "역삼동", 210, 30
+        ));
+        verify(snapshotRepository, never()).findByComplexCode(anyString());
+        verify(snapshotRepository, never()).findManualApartments(anyString());
+        verifyNoInteractions(geocodingClient);
+    }
+
+    @Test
+    void 흡수된_단지코드의_이름이_비면_별칭의_기존_이름을_쓰고_기본정보가_없으면_결손이다() {
+        AptListItem nameless = new AptListItem(CODE, null, "1168010100", "강남구", "역삼동");
+        when(snapshotRepository.findAbsorbedAlias(CODE)).thenReturn(Optional.of(new AbsorbedAlias(2107L, "기존별칭이름")));
+        givenBasic("210");
+
+        assertThat(processor.process(nameless)).isInstanceOfSatisfying(ApartmentSyncItem.AliasUpdate.class,
+                update -> assertThat(update.name()).isEqualTo("기존별칭이름"));
+
+        when(basisInfoClient.getBasic(CODE)).thenReturn(Optional.empty());
+
+        assertThat(processor.process(nameless)).isInstanceOfSatisfying(ApartmentSyncItem.Gap.class,
+                gap -> assertThat(gap.reason()).isEqualTo(ApartmentGapReason.BASIC_INFO_NOT_FOUND));
+        verifyNoInteractions(geocodingClient);
     }
 
     @Test

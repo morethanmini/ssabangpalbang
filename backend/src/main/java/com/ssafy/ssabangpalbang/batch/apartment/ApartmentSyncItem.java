@@ -6,9 +6,11 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Processor 결과. 단지 1건은 저장 대상({@link Upsert}) 또는 결손({@link Gap}) 중 하나다.
+ * Processor 결과. 단지 1건은 저장 대상({@link Upsert}), 병합으로 흡수된 단지코드의 별칭 갱신({@link AliasUpdate}),
+ * 결손({@link Gap}) 중 하나다.
  */
-public sealed interface ApartmentSyncItem permits ApartmentSyncItem.Upsert, ApartmentSyncItem.Gap {
+public sealed interface ApartmentSyncItem
+        permits ApartmentSyncItem.Upsert, ApartmentSyncItem.AliasUpdate, ApartmentSyncItem.Gap {
 
     /**
      * {@code apartment} UPSERT 값. {@code name} 외의 null은 "값 없음"이라 기존 값을 유지한다.
@@ -32,6 +34,26 @@ public sealed interface ApartmentSyncItem permits ApartmentSyncItem.Upsert, Apar
 
         public Upsert {
             Objects.requireNonNull(complexCode, "complexCode");
+        }
+    }
+
+    /**
+     * 병합으로 흡수된 단지코드({@code apartment_kapt_alias.role = ABSORBED}, S15P31F104-238)의 K-apt 값. {@code apartment}에
+     * INSERT하지 않고 별칭 행만 갱신한다. {@code name} 외의 null은 기존 값을 유지한다. 좌표는 별칭에 없어 조회하지 않는다.
+     */
+    record AliasUpdate(
+            String kaptCode,
+            String name,
+            String address,
+            String legalDongCode,
+            String dongName,
+            Integer householdCount,
+            Integer parkingSpaceCount
+    ) implements ApartmentSyncItem {
+
+        public AliasUpdate {
+            Objects.requireNonNull(kaptCode, "kaptCode");
+            Objects.requireNonNull(name, "name");
         }
     }
 
