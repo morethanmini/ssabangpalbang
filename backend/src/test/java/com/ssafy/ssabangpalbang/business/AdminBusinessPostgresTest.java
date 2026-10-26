@@ -83,7 +83,7 @@ class AdminBusinessPostgresTest {
 
     @Test
     void flywaySchemaAndReplayKeepDatabasePrecision() {
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '53' AND success", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '51' AND success", Long.class))
                 .isEqualTo(1L);
         var request = request();
         var first = service.create(request);
@@ -258,6 +258,43 @@ class AdminBusinessPostgresTest {
         assertThat(old.queryForObject("SELECT COUNT(*) FROM business_audit_log WHERE business_id = ? AND reason IS NULL", Long.class, business))
                 .isEqualTo(1);
         assertThat(old.queryForObject("SELECT COUNT(*) FROM admin_member", Long.class)).isZero();
+    }
+
+    @Test
+    void upgradingAppliedV51AndV52PreservesHistoryAndExistingBusiness() {
+        String db = "be039_v52_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("CREATE DATABASE " + db);
+        String url = "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + db;
+        Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration").target("52").load().migrate();
+        var old = new JdbcTemplate(new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()));
+        var appliedV51 = old.queryForMap("SELECT * FROM flyway_schema_history WHERE version = '51'");
+        var appliedV52 = old.queryForMap("SELECT * FROM flyway_schema_history WHERE version = '52'");
+        assertThat(appliedV51).containsEntry("script", "V51__business_lifecycle_and_soft_delete.sql")
+                .containsEntry("checksum", 415702483);
+        assertThat(appliedV52).containsEntry("script", "V52__add_field_record_transcript_segment.sql")
+                .containsEntry("checksum", 1869457710);
+        long member = old.queryForObject("""
+                INSERT INTO member(email, password_hash, nickname) VALUES ('v52@example.com', 'unused', 'v52') RETURNING id
+                """, Long.class);
+        long business = old.queryForObject("""
+                INSERT INTO business_account(created_by_member_id, updated_by_member_id, business_type,
+                  client_request_id, business_name, contact_name, contact_phone, request_fingerprint,
+                  status, created_at, updated_at)
+                VALUES (?, ?, 'MOVING_PARTNER', ?, 'existing business', 'contact', '01012345678', ?,
+                  'SUSPENDED', now(), now()) RETURNING id
+                """, Long.class, member, member, UUID.randomUUID(), "b".repeat(64));
+        var latest = Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration").load();
+        latest.migrate();
+        latest.validate();
+        assertThat(old.queryForMap("SELECT * FROM flyway_schema_history WHERE version = '51'")).isEqualTo(appliedV51);
+        assertThat(old.queryForMap("SELECT * FROM flyway_schema_history WHERE version = '52'")).isEqualTo(appliedV52);
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '53'", Long.class)).isZero();
+        assertThat(old.queryForObject("SELECT status FROM business_account WHERE id = ?", String.class, business))
+                .isEqualTo("SUSPENDED");
+        assertThat(old.queryForObject("SELECT created_by_member_id FROM business_account WHERE id = ?", Long.class, business))
+                .isEqualTo(member);
     }
 
     private String lifecycleOutcome(long actor, long id, boolean delete) {

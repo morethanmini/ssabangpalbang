@@ -28,7 +28,7 @@ DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Fl
 
 - V49: 업체 및 과거 셀프서비스 신청/감사 이력.
 - V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V53: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. MR !35의 STT V52와 중복을 피한다.
+- V51: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. 운영 적용 원본을 유지한다. MR !48에서 중복 재배치된 V53은 제거하며 재사용하지 않는다.
 - develop의 BE-071 V48은 보존한다. MR !35의 STT V51→V52 변경은 최신 develop에서 통합했으며 실행 SQL 내용은 수정하지 않았다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션의 실행 SQL은 수정하지 않는다.
 - V55: 실제 admin_account 행위자 FK 확장. 과거 member/admin_member 값·FK·이력을 보존하고 새 기록만 admin ID로 작성한다. 자동 ID 매핑/계정 부여 없음.
 
@@ -98,7 +98,7 @@ erDiagram
 
 - BUSINESS_ACCOUNT 유일성: 기존 (created_by_member_id, client_request_id)와 신규 (created_by_admin_id, client_request_id)를 각각 유지. 숫자 ID가 같아도 서로 다른 멱등성 공간. 사업자번호 유일성/실존 검증은 별개.
 - created actor는 admin/member 중 정확히 하나. 신규 행은 admin만, 과거 행은 member만. updated member는 전환 전 이력으로 보존하고 최신 updated admin과 공존할 수 있다.
-- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V53 초기값은 기존 row 포함 DRAFT.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V51 초기값은 기존 row 포함 DRAFT.
 - deleted_at=null이면 deleted_by_admin_id/member_id 모두 null. 삭제 시에는 둘 중 정확히 하나의 행위자 FK 필수.
 - BUSINESS_AUDIT_LOG actor_admin_id/member_id도 정확히 하나만 필요. 새 감사는 admin, 과거 감사는 member로 보존.
 - 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
