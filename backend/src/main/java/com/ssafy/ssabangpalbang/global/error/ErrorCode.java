@@ -933,6 +933,21 @@ public enum ErrorCode implements ResponseCode {
             "MEMBER_REVIEW_TAG_INVALID",
             "유효하지 않거나 중복된 평가 태그입니다."
     ),
+    CONTENT_REPORT_TARGET_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CONTENT_REPORT_TARGET_NOT_FOUND",
+            "신고할 수 있는 대상을 찾을 수 없습니다."
+    ),
+    CONTENT_REPORT_SELF_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "CONTENT_REPORT_SELF_TARGET",
+            "본인이 작성한 콘텐츠는 신고할 수 없습니다."
+    ),
+    CONTENT_REPORT_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CONTENT_REPORT_NOT_FOUND",
+            "신고를 찾을 수 없습니다."
+    ),
     STUDY_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "STUDY_SCHEDULE_NOT_FOUND", "등록된 임장 일정을 찾을 수 없습니다."),
     STUDY_SCHEDULE_ALREADY_EXISTS(HttpStatus.CONFLICT, "STUDY_SCHEDULE_ALREADY_EXISTS", "이미 등록된 임장 일정이 있습니다."),
     STUDY_SCHEDULE_TIME_INVALID(HttpStatus.BAD_REQUEST, "STUDY_SCHEDULE_TIME_INVALID", "종료 시각은 시작 시각보다 늦어야 합니다."),

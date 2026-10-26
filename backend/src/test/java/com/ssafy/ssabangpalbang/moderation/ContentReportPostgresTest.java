@@ -1,0 +1,318 @@
+package com.ssafy.ssabangpalbang.moderation;
+
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.dto.request.ContentReportCreateRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.response.ContentReportResponse;
+import com.ssafy.ssabangpalbang.moderation.service.ContentReportRateLimiter;
+import com.ssafy.ssabangpalbang.moderation.service.ContentReportService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.images.builder.ImageFromDockerfile;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+@Tag("postgres")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=false",
+        "management.health.redis.enabled=false"
+})
+@ActiveProfiles("test")
+@Testcontainers
+class ContentReportPostgresTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = buildContainer();
+
+    private static PostgreSQLContainer<?> buildContainer() {
+        ImageFromDockerfile image = new ImageFromDockerfile(
+                "ssabangpalbang-postgres-test",
+                false
+        ).withDockerfile(Path.of("..", "infra", "postgres", "Dockerfile"));
+        String imageId = image.get();
+        return new PostgreSQLContainer<>(
+                DockerImageName.parse(imageId)
+                        .asCompatibleSubstituteFor("postgres")
+        )
+                .withDatabaseName("ssabangpalbang_test")
+                .withUsername("test")
+                .withPassword("test");
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add(
+                "spring.datasource.driver-class-name",
+                () -> "org.postgresql.Driver"
+        );
+        registry.add("spring.flyway.enabled", () -> "true");
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", () -> 6379);
+        registry.add(
+                "spring.kafka.bootstrap-servers",
+                () -> "127.0.0.1:9092"
+        );
+    }
+
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired ContentReportService contentReportService;
+    @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
+    @MockitoBean ContentReportRateLimiter rateLimiter;
+
+    private Long reporterId;
+    private Long authorId;
+    private Long apartmentId;
+    private Long postId;
+
+    @BeforeEach
+    void setUp() {
+        when(rateLimiter.tryAcquire(any())).thenReturn(true);
+        for (String table : List.of(
+                "content_report", "chatbot_message", "chatbot_conversation",
+                "chat_message", "post_comment", "post", "report", "field_session",
+                "study_member", "study", "apartment", "member"
+        )) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
+
+        reporterId = insertMember("reporter@example.com", "신고자");
+        authorId = insertMember("author@example.com", "작성자");
+        apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES ('BE019', '신고 테스트 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class);
+        postId = jdbcTemplate.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content)
+                VALUES ('FREE', ?, '제목', '본문')
+                RETURNING id
+                """, Long.class, authorId);
+    }
+
+    @Test
+    void 신고를_접수하고_같은_대상_재신고는_새로_만들지_않고_사유만_바꾼다() {
+        ContentReportResponse first = report(ContentReportTargetType.POST, postId,
+                ContentReportReason.SPAM, null);
+        ContentReportResponse second = report(ContentReportTargetType.POST, postId,
+                ContentReportReason.ABUSE, "  욕설이 있어요  ");
+
+        assertThat(first.duplicate()).isFalse();
+        assertThat(second.duplicate()).isTrue();
+        assertThat(second.reportId()).isEqualTo(first.reportId());
+        assertThat(second.reason()).isEqualTo(ContentReportReason.ABUSE);
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT target_owner_id, snapshot, description FROM content_report"
+        )).containsEntry("target_owner_id", authorId)
+                .containsEntry("snapshot", "제목\n\n본문")
+                .containsEntry("description", "욕설이 있어요");
+    }
+
+    @Test
+    void 동시에_같은_대상을_신고해도_한_건만_남는다() throws Exception {
+        int threads = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<ContentReportResponse>> results = new ArrayList<>();
+        Callable<ContentReportResponse> task = () -> {
+            start.await();
+            return report(ContentReportTargetType.POST, postId, ContentReportReason.SPAM, null);
+        };
+        for (int i = 0; i < threads; i++) {
+            results.add(executor.submit(task));
+        }
+        start.countDown();
+
+        long created = 0;
+        for (Future<ContentReportResponse> result : results) {
+            if (!result.get().duplicate()) {
+                created++;
+            }
+        }
+        executor.shutdown();
+
+        assertThat(created).isEqualTo(1);
+        assertThat(countReports()).isEqualTo(1);
+    }
+
+    @Test
+    void 본인_콘텐츠는_신고할_수_없다() {
+        Long myPostId = jdbcTemplate.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content)
+                VALUES ('FREE', ?, '내 글', '본문')
+                RETURNING id
+                """, Long.class, reporterId);
+
+        assertThatThrownBy(() -> report(ContentReportTargetType.POST, myPostId,
+                ContentReportReason.SPAM, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_REPORT_SELF_TARGET);
+    }
+
+    @Test
+    void 볼_수_없는_대상은_없는_것과_같이_404다() {
+        jdbcTemplate.update("UPDATE post SET deleted_at = now() WHERE id = ?", postId);
+        Long studyId = insertStudy(authorId);
+        Long chatId = jdbcTemplate.queryForObject("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, content)
+                VALUES (?, ?, 'TEXT', '스터디 밖 신고자')
+                RETURNING id
+                """, Long.class, studyId, authorId);
+        Long reportId = insertReport(studyId, "PENDING");
+        Long conversationId = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id)
+                VALUES (?, ?)
+                RETURNING id
+                """, Long.class, authorId, apartmentId);
+        Long answerId = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, content)
+                VALUES (?, 'ASSISTANT', '남의 대화 답변')
+                RETURNING id
+                """, Long.class, conversationId);
+
+        assertTargetNotFound(ContentReportTargetType.POST, postId);
+        assertTargetNotFound(ContentReportTargetType.CHAT_MESSAGE, chatId);
+        assertTargetNotFound(ContentReportTargetType.AI_REPORT, reportId);
+        assertTargetNotFound(ContentReportTargetType.CHATBOT_ANSWER, answerId);
+        assertThat(countReports()).isZero();
+    }
+
+    @Test
+    void 스터디_멤버는_채팅을_신고할_수_있고_완료_리포트는_누구나_문구_위치별로_신고할_수_있다() {
+        Long studyId = insertStudy(authorId);
+        jdbcTemplate.update("""
+                INSERT INTO study_member (study_id, member_id, status)
+                VALUES (?, ?, 'ACTIVE')
+                """, studyId, reporterId);
+        Long chatId = jdbcTemplate.queryForObject("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, content)
+                VALUES (?, ?, 'TEXT', '괴롭힘 메시지')
+                RETURNING id
+                """, Long.class, studyId, authorId);
+        Long otherStudyId = insertStudy(authorId);
+        Long doneReportId = insertReport(otherStudyId, "DONE");
+
+        report(ContentReportTargetType.CHAT_MESSAGE, chatId, ContentReportReason.ABUSE, null);
+        report(ContentReportTargetType.AI_REPORT, doneReportId,
+                ContentReportReason.MISINFORMATION, null);
+        ContentReportResponse summary = contentReportService.create(reporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.AI_REPORT, doneReportId,
+                        "SUMMARY", ContentReportReason.MISINFORMATION, null));
+        ContentReportResponse summaryAgain = contentReportService.create(reporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.AI_REPORT, doneReportId,
+                        " SUMMARY ", ContentReportReason.MISINFORMATION, null));
+
+        assertThat(summary.targetPart()).isEqualTo("SUMMARY");
+        assertThat(summaryAgain.duplicate()).isTrue();
+        assertThat(countReports()).isEqualTo(3);
+    }
+
+    @Test
+    void 다른_회원의_신고는_조회할_수_없다() {
+        ContentReportResponse created = report(ContentReportTargetType.POST, postId,
+                ContentReportReason.SPAM, null);
+
+        assertThat(contentReportService.get(reporterId, created.reportId()).reportId())
+                .isEqualTo(created.reportId());
+        assertThatThrownBy(() -> contentReportService.get(authorId, created.reportId()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_REPORT_NOT_FOUND);
+    }
+
+    @Test
+    void 신고자_파기_시_신고_기록은_남고_신고자_연결만_끊긴다() {
+        report(ContentReportTargetType.POST, postId, ContentReportReason.SPAM, null);
+
+        memberDataPurgeRepository.deletePersonalData(reporterId);
+
+        assertThat(countReports()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT reporter_id FROM content_report", Long.class
+        )).isNull();
+    }
+
+    private ContentReportResponse report(
+            ContentReportTargetType type,
+            Long targetId,
+            ContentReportReason reason,
+            String description
+    ) {
+        return contentReportService.create(
+                reporterId,
+                new ContentReportCreateRequest(type, targetId, null, reason, description)
+        );
+    }
+
+    private void assertTargetNotFound(ContentReportTargetType type, Long targetId) {
+        assertThatThrownBy(() -> report(type, targetId, ContentReportReason.OTHER, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND);
+    }
+
+    private Integer countReports() {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM content_report", Integer.class);
+    }
+
+    private Long insertMember(String email, String nickname) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO member (email, password_hash, nickname)
+                VALUES (?, 'hash', ?)
+                RETURNING id
+                """, Long.class, email, nickname);
+    }
+
+    private Long insertReport(Long studyId, String status) {
+        Long sessionId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_session (study_id, status)
+                VALUES (?, 'ENDED')
+                RETURNING id
+                """, Long.class, studyId);
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO report (study_id, apartment_id, field_session_id, status, completed_at)
+                VALUES (?, ?, ?, ?, CASE WHEN ? = 'DONE' THEN now() END)
+                RETURNING id
+                """, Long.class, studyId, apartmentId, sessionId, status, status);
+    }
+
+    private Long insertStudy(Long leaderId) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, title, goal, capacity, status)
+                VALUES (?, ?, '신고 테스트 스터디', '신고 검증', 4, 'IN_PROGRESS')
+                RETURNING id
+                """, Long.class, apartmentId, leaderId);
+    }
+}

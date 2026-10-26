@@ -12,7 +12,7 @@
 - 기존 사업자·관리자 인증 재사용. 일반 앱 JWT/권한 회수/CSRF 누락 차단.
 - 서울만 지원. 가격 안내는 확정 견적 아님, 후기 없으면 NONE/0/null.
 - 외부 노출·문의 전송 false. 미정 상업/운영 정책 확정·배포·실계정 변경 금지.
-- V57 추가, 기존 Flyway 이력·SQL 변경 금지.
+- V58 추가, 기존 Flyway 이력·SQL 변경 금지. 최초 미공개 V57은 최신 develop의 신고 V57 유입으로 내용 변경 없이 이동했다.
 
 ## Review Focus
 
@@ -24,13 +24,13 @@
 
 ### Task 1: 제휴 프로필 수명주기·필터·후보 가드
 
-**Files:** Create `backend/src/main/java/com/ssafy/ssabangpalbang/partner/{domain,dto,repository,service}/*.java`, `backend/src/main/resources/db/migration/V57__add_partner_profile.sql`; modify `global/error/ErrorCode.java`; create tests `partner/PartnerTestSupport.java`, `partner/PartnerProfilePostgresTest.java`.
+**Files:** Create `backend/src/main/java/com/ssafy/ssabangpalbang/partner/{domain,dto,repository,service}/*.java`, `backend/src/main/resources/db/migration/V58__add_partner_profile.sql`; modify `global/error/ErrorCode.java`; create tests `partner/PartnerTestSupport.java`, `partner/PartnerProfilePostgresTest.java`.
 
 **Interfaces:** consumes AdminBmAccessService/BusinessPartnerRepository; produces PartnerProfileService.create/get/list/update/changeStatus/review/delete/audits and PartnerReadinessService.assess(Long). DTOs PartnerDetails/PartnerContent/PartnerRequests/PartnerProfileResponse.
 
 - [x] Write failing real PostgreSQL tests for all Review Focus cases, UUID replay, obsolete version, negative decisions/re-submission, same-payload save, explicit suspend/expire/delete, source/rights/time bounds, invalid category/region, audit persistence.
 - [x] Run `gradlew.bat postgresTest --tests '*PartnerProfilePostgresTest' --console=plain`; expect feature-missing failure.
-- [x] Implement above types and V57 with scalar freshness guard, relationship indexes, paged ID filtering/bulk load; retain reasons and snapshots.
+- [x] Implement above types and V58 with scalar freshness guard, relationship indexes, paged ID filtering/bulk load; retain reasons and snapshots. Original V57 implementation is renamed unchanged at latest-develop integration.
 - [x] Same PostgreSQL tests pass with Flyway and DDL validate.
 - [x] Commit `feat(S15P31F104-181): 제휴 업체 검수 및 후보 관리`.
 

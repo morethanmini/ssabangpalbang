@@ -1,8 +1,13 @@
 # BE-044 검증 및 운영 연동 경계
 
+## 2026-10-26 MR !48 적용 버전 정정
+
+현재 업체 정본은 운영 적용 원본 V51이고 STT는 V52, 캠페인은 V54다. MR !48은 업체 V51을 복구하고 중복 재배치된 V53을 제거한다.
+이하 V53 안내와 당시 미확인 환경에 대한 설명은 과거 실행 이력이며 현재 배포 버전 안내가 아니다. 최신 검증은 [MR-048_FLYWAY_V51_VERIFICATION.md](MR-048_FLYWAY_V51_VERIFICATION.md)를 따른다.
+
 ## 2026-10-24 실제 관리자 계정 통합 검증
 
-본 절이 현재 코드의 최신 결과다. 아래의 기존 기록은 이전 member 기반/미연결 slice 당시의 이력으로 보존한다.
+본 절은 당시 관리자 계정 통합 결과다. 아래의 기존 기록은 이전 member 기반/미연결 slice 당시의 이력으로 보존한다.
 
 - BE-071 실제 AdminPrincipal + admin_account ACTIVE/BM 권한 가드 연결. 앱 회원 없이 생성한 관리자 계정으로 업체/캠페인 관리 성공.
 - 업체 새 경로 /api/v1/admin/bm/businesses. 구형 경로 거부. 응답 createdByAdminId/updatedByAdminId/legacyActorHistory로 전환.

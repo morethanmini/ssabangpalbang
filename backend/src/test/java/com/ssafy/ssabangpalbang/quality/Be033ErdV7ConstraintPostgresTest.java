@@ -138,7 +138,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "file_derivative(upload_file_id)->file_meta(id)",
             // V48 admin_account(211)
             "admin_account_permission(admin_account_id)->admin_account(id)",
-            "admin_audit_log(admin_account_id)->admin_account(id)"
+            "admin_audit_log(admin_account_id)->admin_account(id)",
+            // V57 content_report(102)
+            "content_report(reporter_id)->member(id)",
+            "content_report(target_owner_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -208,7 +211,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "photo_job(field_record_id,stage)",
             "photo_job_outbox(job_id,attempt_no)",
             // V48 admin_account(211)
-            "admin_account(login_id)"
+            "admin_account(login_id)",
+            // V57 content_report(102·103)
+            "content_report(reporter_id,target_type,target_id,target_part)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -309,7 +314,11 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             "admin_account.ck_admin_account_status",
             "admin_account_permission.ck_admin_account_permission_permission",
-            "admin_audit_log.ck_admin_audit_log_action"
+            "admin_audit_log.ck_admin_audit_log_action",
+            // V57 content_report(102)
+            "content_report.ck_content_report_target_type",
+            "content_report.ck_content_report_reason",
+            "content_report.ck_content_report_status"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -354,7 +363,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_photo_job_outbox_ready",
             "idx_file_derivative_claimable",
             // V48 admin_account(211)
-            "idx_admin_audit_log_admin_account_created"
+            "idx_admin_audit_log_admin_account_created",
+            // V57 content_report(102)
+            "idx_content_report_target"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -455,7 +466,11 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             Map.entry("admin_account.ck_admin_account_status", List.of("status", "active", "disabled")),
             Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
-            Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout"))
+            Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout")),
+            // V57 content_report(102)
+            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
+            Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
+            Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed"))
     );
 
     private static final Map<String, IndexExpectation> EXPECTED_INDEX_DEFINITIONS = Map.ofEntries(
@@ -525,7 +540,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_photo_job_outbox_ready", index("photo_job_outbox", false, "btree", List.of("status", "next_attempt_at", "id"), List.of())),
             Map.entry("idx_file_derivative_claimable", index("file_derivative", false, "btree", List.of("derivative_kind", "status", "lease_expires_at", "id"), List.of())),
             // V48 admin_account(211)
-            Map.entry("idx_admin_audit_log_admin_account_created", index("admin_audit_log", false, "btree", List.of("admin_account_id", "created_at"), List.of()))
+            Map.entry("idx_admin_audit_log_admin_account_created", index("admin_audit_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            // V57 content_report(102)
+            Map.entry("idx_content_report_target", index("content_report", false, "btree", List.of("target_type", "target_id"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

@@ -1,6 +1,6 @@
 # 데이터베이스 ERD
 
-## 이사·인테리어 제휴 관리 (BE-046, V57)
+## 이사·인테리어 제휴 관리 (BE-046, V58)
 
 `business_account 1 ─ 0..1 partner_profile 1 ─ N partner_profile_region / partner_profile_audit`.
 행위자는 전부 실제 admin_account FK. 관리 업종은 MOVING_PARTNER/INTERIOR_PARTNER만 허용한다.
@@ -16,7 +16,7 @@
 관리 필터는 ID 페이지를 먼저 조회한 후 사업자·지역을 묶어 가져온다. 컬렉션 fetch join의 메모리 pagination/N+1을 피한다.
 후보 가드는 스칼라 projection으로 공통 사업자 중지/업종 변경/삭제·승인 당시 version 차이·계약 기간을 매번 재확인한다.
 외부 노출·문의는 false 고정. 참고 가격 UNKNOWN은 0원이 아니며 평균 별점은 후기 없음(null)이다. 실제 후기/가격 정산/문의 모델을 만들지 않는다.
-기존 Flyway SQL/이력을 수정하지 않고 V57만 추가한다. 운영 적용 전 번호 충돌·백업·스테이징 확인, 롤백 시 이력 보존. 공식 공개/검수·보관·가격 정책은 팀 합의 필요.
+기존 Flyway SQL/이력을 수정하지 않고 V58만 추가한다. develop의 신고 V57과 운영 적용 V51/V52를 유지한다. 운영 적용 전 번호 충돌·백업·스테이징 확인, 롤백 시 이력 보존. 공식 공개/검수·보관·가격 정책은 팀 합의 필요.
 
 ## 중개사무소 확인·관리 (BE-049, V56)
 
@@ -46,7 +46,7 @@ DB 스키마의 기준은 `backend/src/main/resources/db/migration` 아래의 Fl
 
 - V49: 업체 및 과거 셀프서비스 신청/감사 이력.
 - V50: 관리자 등록 업체 프로필, admin_member, 최초 요청 fingerprint 및 row_version.
-- V53: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. MR !35의 STT V52와 중복을 피한다.
+- V51: 업체 운영 상태, 논리 삭제 및 상태 변경 감사 메타데이터. 운영 적용 원본을 유지한다. MR !48에서 중복 재배치된 V53은 제거하며 재사용하지 않는다.
 - develop의 BE-071 V48은 보존한다. MR !35의 STT V51→V52 변경은 최신 develop에서 통합했으며 실행 SQL 내용은 수정하지 않았다. 공유된 배치·회원·사진·AI·관리자 계정 마이그레이션의 실행 SQL은 수정하지 않는다.
 - V55: 실제 admin_account 행위자 FK 확장. 과거 member/admin_member 값·FK·이력을 보존하고 새 기록만 admin ID로 작성한다. 자동 ID 매핑/계정 부여 없음.
 
@@ -116,7 +116,7 @@ erDiagram
 
 - BUSINESS_ACCOUNT 유일성: 기존 (created_by_member_id, client_request_id)와 신규 (created_by_admin_id, client_request_id)를 각각 유지. 숫자 ID가 같아도 서로 다른 멱등성 공간. 사업자번호 유일성/실존 검증은 별개.
 - created actor는 admin/member 중 정확히 하나. 신규 행은 admin만, 과거 행은 member만. updated member는 전환 전 이력으로 보존하고 최신 updated admin과 공존할 수 있다.
-- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V53 초기값은 기존 row 포함 DRAFT.
+- status: DRAFT/PENDING_REVIEW/ACTIVE/SUSPENDED/EXPIRED. V51 초기값은 기존 row 포함 DRAFT.
 - deleted_at=null이면 deleted_by_admin_id/member_id 모두 null. 삭제 시에는 둘 중 정확히 하나의 행위자 FK 필수.
 - BUSINESS_AUDIT_LOG actor_admin_id/member_id도 정확히 하나만 필요. 새 감사는 admin, 과거 감사는 member로 보존.
 - 기본 관리 목록용 부분 인덱스: id DESC WHERE business_name IS NOT NULL AND deleted_at IS NULL.
@@ -608,3 +608,28 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `admin_audit_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
 | `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT)` — 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
 | `admin_audit_log` | INDEX | `idx_admin_audit_log_admin_account_created` | `(admin_account_id, created_at)` |
+
+## 콘텐츠 신고 (BE-019·BE-020)
+
+`V57__create_content_report.sql`(S15P31F104-102·103). 코드의 `report`는 AI 임장 리포트라 신고는 `content_report`다.
+보존·열람 기준은 [PM-010](requirements/PM-010.md).
+
+- 대상은 `target_type` + `target_id`로 가리킨다(여러 테이블이라 FK 없음). 피신고자 `target_owner_id`는 서버가 대상에서 읽는다.
+- 같은 신고자·대상·문구 위치는 한 행만 둔다(`uk_content_report_reporter_target`, `INSERT … ON CONFLICT DO NOTHING`). `target_part`는 AI 리포트 문구 위치이고 없으면 `''`(유니크 키에 NULL을 넣지 않으려고).
+- 신고자 탈퇴 파기 때 `reporter_id`만 NULL로 끊고 기록은 남긴다(`MemberDataPurgeRepository`).
+- 처리자·처리 시각, 보존 기간 경과 파기는 BE-022에서 추가한다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용. AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
+| `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER)` — 아파트 리뷰는 BE-072 뒤 다음 버전에서 넓힌다 |
+| `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
+| `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
+| `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |

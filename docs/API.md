@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-24
+> 최종 갱신: 2026-10-26
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -183,8 +183,8 @@ UNSOLD는 잔여세대>0. 기준일은 서울 기준 오늘 이하. 캠페인 �
 CAMPAIGN_STATUS_INVALID, CAMPAIGN_DELETED (생성 재시도), CAMPAIGN_BUSINESS_INELIGIBLE.
 검증 순서상 여러 조건이 동시에 틀리면 먼저 검사한 오류를 반환한다.
 
-DB: V54 캠페인/소재/감사 + V55 관리자 행위자 FK 확장, 기존 업체 V53 및 STT V52 SQL 유지.
-다른 환경의 이전 업체 V51/V52·STT V51 적용 이력이 있으면 자동 repair 없이 별도 이관 검토.
+DB: V54 캠페인/소재/감사 + V55 관리자 행위자 FK 확장, 운영 적용 원본인 업체 V51 및 STT V52 SQL 유지. 중복 재배치된 V53은 제거하고 재사용하지 않는다.
+다른 환경에 업체 V52/V53 또는 STT V51 적용 이력이 있으면 자동 repair 없이 별도 이관 검토.
 검증 기록: [BE-044_VERIFICATION.md](review/BE-044_VERIFICATION.md).
 
 ## 공통 계약
@@ -646,7 +646,7 @@ BE-044/046/049는 이를 사용하거나 동일 DB 조건을 조회에 포함해
 
 - 기존 `POST /api/v1/businesses`는 제거했다. 새 업체 신청서는 생성하지 않는다.
   business_account의 DRAFT는 내부 운영 상태이며 과거 business_application 신청 상태와 별개다.
-- V49/V50 위에 V53 생명주기·V54 캠페인·V55 관리자 행위자 FK를 확장한다. V48~V54 실행 SQL은 보존한다. MR !35의 STT V52 내용도 유지한다. 10/24 과거 시점 운영 Flyway V37 확인은 모든 환경의 적용 상태를 보증하지 않는다. 각 환경에서 이전 업체 V51/V52 또는 STT V51 적용 이력을 확인하고, 해당하면 별도 이관 검토가 필요하다. repair·초기화·이력 변경을 자동 수행하지 않는다.
+- V49/V50 위에 V51 생명주기·V52 STT·V54 캠페인·V55 관리자 행위자 FK를 확장한다. 2026-10-26 읽기 전용 확인에서 운영 DB에는 업체 V51과 STT V52가 이미 적용돼 있었다. MR !48은 업체 V51 원본을 복구하고 중복 재배치된 V53을 제거한다. 과거 V37 조회 기록은 현재 또는 다른 환경의 적용 상태를 보증하지 않는다. 업체 V52/V53 또는 STT V51을 적용한 다른 DB는 별도 이관 검토가 필요하며 repair·초기화·이력 변경을 자동 수행하지 않는다.
   기존 업체도 DRAFT로 이관하며 자동 활성화하지 않는다. 기존 신청서·감사 이력은 보존한다.
 - V50은 기존 소유자 컬럼을 등록자 컬럼으로 변경하므로 구버전 서버와 동시 운영하지 않는다.
   배포 시 기존 서버를 중단한 뒤 마이그레이션·신버전 기동 순으로 진행하고, 실제 PostgreSQL 검증을 먼저 완료한다.
@@ -14624,7 +14624,8 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | 예정 |
-| 요청 | `contractVersion`, 선택 위치 `location` | 예정(BE-002·FE-001과 함께) |
+| 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 예정 |
+| 요청 | `contractVersion` | 예정 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
 
 근거 상태 구분 원칙(예정):
@@ -23634,9 +23635,30 @@ POST /api/v1/apartments/15/chatbot/conversations/41/messages
 }
 ```
 
+「내 위치 기준」 질문에는 선택 필드 `location`을 붙인다(S15P31F104-19, 2026-10-26).
+
+```
+{
+  "content": "근처 마트 알려줘",
+  "location": {
+    "latitude": 37.50123,
+    "longitude": 127.03912,
+    "accuracy": 25.5,
+    "capturedAt": "2026-10-26T11:20:00+09:00"
+  }
+}
+```
+
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `content` | String | Y | 사용자 질문, 앞뒤 공백 제거 후 1~1000자 |
+| `location` | Object | N | 사용자가 현재 위치를 선택한 질문에만 보낸다. 없거나 null이면 기존과 같다 |
+| `location.latitude` | Number | Y | 위도 -90~90 |
+| `location.longitude` | Number | Y | 경도 -180~180 |
+| `location.accuracy` | Number | Y | 측정 오차 반경(m) 0~1000. FE는 100m 이하만 보낸다 |
+| `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함, UTC `Z` 가능). 서버는 1분보다 미래이거나 10분보다 오래된 위치를 쓰지 않는다(FE는 2분 이내만 보낸다) |
+
+**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인하지만 **저장·로그·AI 전달에 쓰지 않는다**(장소 검색 연결은 후속 단계). **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 검색이 연결되면 단지 중심 기준으로 답한다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다. 어떤 기준으로 답했는지 응답에 표시하는 항목(`locationBasis`)은 예정이다.
 
 ---
 
@@ -35703,6 +35725,106 @@ Page=`{items,page,size,totalElements,hasNext}`. 감사 item=`{auditId,actorAdmin
 | 409 | PARTNER_BUSINESS_INELIGIBLE | 업종 불일치/관리 업체 아님/검토 시 비활성 사업자 |
 
 검수 책임·소재 저장/보관·파기·공개 정책·복수 업종/복원·광고/리드 가격/실적/이의제기·문의 동의는 팀 합의 필요. 운영 배포/앱 공개/실제 문의 전송은 이번 구현 밖이다.
+
+---
+
+## 콘텐츠 신고 접수 (BE-019·BE-020)
+
+Method: POST
+URI: /api/v1/content-reports
+담당자: 이상민
+
+게시글·댓글·채팅 메시지·스터디원 평가·AI 리포트·챗봇 답변을 신고한다. 운영 기준은 [PM-010](requirements/PM-010.md).
+코드의 `report`는 AI 임장 리포트라 신고는 `content-report`로 구분한다.
+
+### Request
+
+```json
+{
+  "targetType": "POST",
+  "targetId": 5,
+  "targetPart": null,
+  "reason": "SPAM",
+  "description": "광고 링크를 반복해서 올려요"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID |
+| `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
+| `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
+| `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
+
+### Response
+
+처음 신고는 `201`, 같은 대상을 다시 신고하면 `200`이다.
+
+```json
+{
+  "success": true,
+  "code": "CONTENT_REPORT_CREATE_SUCCESS",
+  "message": "신고가 접수되었습니다.",
+  "data": {
+    "reportId": 100,
+    "targetType": "POST",
+    "targetId": 5,
+    "targetPart": null,
+    "reason": "SPAM",
+    "status": "RECEIVED",
+    "createdAt": "2026-10-26T12:00:00+09:00",
+    "duplicate": false
+  },
+  "timestamp": "2026-10-26T12:00:00+09:00"
+}
+```
+
+재신고는 `code`가 `CONTENT_REPORT_ALREADY_RECEIVED`, `duplicate`가 `true`이고 기존 `reportId`를 돌려준다.
+
+### 처리 기준
+
+- 피신고자와 신고 당시 내용(스냅샷)은 서버가 대상에서 직접 읽는다. 신고자 신원은 피신고자에게 공개하지 않는다.
+- 신고할 수 있는 대상은 신고자가 볼 수 있는 것만이다. 볼 수 없으면 없는 대상과 같은 `404`다.
+  - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
+  - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
+  - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
+  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 스냅샷 없이 ID만 남긴다
+  - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
+- 본인이 쓴 콘텐츠는 신고할 수 없다.
+- 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
+- 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
+- 신고 건수만으로 피신고자를 자동 제재하지 않는다. 판정·조치는 관리자 기능(BE-022)이 맡는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, 지원하지 않는 종류·사유, 설명 500자 초과, AI 리포트가 아닌 대상에 `targetPart` |
+| `400` | `CONTENT_REPORT_SELF_TARGET` | 본인 콘텐츠 신고 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `404` | `CONTENT_REPORT_TARGET_NOT_FOUND` | 없거나 삭제됐거나 볼 수 없는 대상 |
+| `429` | `COMMON_TOO_MANY_REQUESTS` | 신고 횟수 초과 |
+
+---
+
+## 내 신고 조회
+
+Method: GET
+URI: /api/v1/content-reports/{reportId}
+담당자: 이상민
+
+본인이 낸 신고의 처리 상태만 조회한다. `status`는 `RECEIVED`, `IN_REVIEW`, `ACTIONED`, `DISMISSED`.
+응답 `data`는 신고 접수와 같고 `duplicate`는 항상 `false`, 성공 code는 `CONTENT_REPORT_GET_SUCCESS`다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `404` | `CONTENT_REPORT_NOT_FOUND` | 없거나 다른 회원의 신고 |
+
+---
 
 ## 폐기된 API
 

@@ -31,6 +31,17 @@ class PartnerProfilePostgresTest extends PartnerTestSupport {
         p.add("spring.datasource.url",PG::getJdbcUrl);p.add("spring.datasource.username",PG::getUsername);
         p.add("spring.datasource.password",PG::getPassword);p.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");
     }
+    @Test void migrationsPreserveAppliedHistoryAndCoexistWithContentReport() {
+        assertThat(jdbc.queryForObject("SELECT script FROM flyway_schema_history WHERE version='57' AND success",String.class))
+                .isEqualTo("V57__create_content_report.sql");
+        assertThat(jdbc.queryForObject("SELECT script FROM flyway_schema_history WHERE version='58' AND success",String.class))
+                .isEqualTo("V58__add_partner_profile.sql");
+        assertThat(jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version='51' AND success",Integer.class))
+                .isEqualTo(415702483);
+        assertThat(jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version='52' AND success",Integer.class))
+                .isEqualTo(1869457710);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='53'",Long.class)).isZero();
+    }
     @Test void draftReplayUnknownPriceAndNoReviewsAreHonest() {
         var r=request();var first=service.create(r);var replay=service.create(r);
         assertThat(replay.alreadyCreated()).isTrue();assertThat(replay.response()).isEqualTo(first.response());
