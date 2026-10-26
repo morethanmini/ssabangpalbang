@@ -15,7 +15,7 @@
 
 - `gradlew.bat clean test --tests '*BusinessMigrationVersionTest' --console=plain`: 통과1/실패0. clean으로 이전 브랜치의 생성된 V53/V57 리소스 혼입을 방지했다.
 - PostgreSQL BM 회귀: 7개 클래스56건 통과/실패0/오류0/건너뜀0. 사업자14건(신규 V51/V52 업그레이드 포함), 중개사19건, 캠페인10건, 관리자 세션·권한·행위자 이관13건. `BUILD SUCCESSFUL in 1m 30s`.
-- backend 기본 전체 suite: 진행 중. 최종 결과 확인 전 전체 통과로 간주하지 않는다.
+- backend 기본 전체 suite(2GB worker): 411개 클래스/총2,988건 중2,951건 통과, 기존 로컬 인프라 조건부37건 건너뜀, 실패0/오류0. `BUILD SUCCESSFUL in 4m 10s`. 건너뛴37건은 통과 건수에 포함하지 않는다.
 
 실행 명령:
 
@@ -27,6 +27,12 @@ cd backend
 ```
 
 임시 init 설정은 `allprojects { tasks.withType(Test).configureEach { maxHeapSize='2g'; maxParallelForks=1 } }`다. 기존 기본512MB에서 전체 suite의 임베디드 Kafka/Spring 컨텍스트 누적 OOM을 확인한 환경이므로 테스트 실행에만 2GB를 부여한다. 저장소 빌드·운영 메모리 설정은 바꾸지 않는다.
+
+## 독립 리뷰
+
+`d8f6cd5..6847e32` 읽기 전용 독립 리뷰: Critical0/Important0/Minor1. V51 원본 blob과 후속 SQL 무변경, PostgreSQL56건 결과 XML도 별도로 확인했다. Minor는 API가 연결하는 BE-044 과거 기록의 현재 버전 혼동으로, 상단 정정 안내와 최신 검증 링크를 추가했다. 리뷰 후 제품·테스트 코드 변경 없이 검증 문서만 갱신한다.
+
+리뷰어는 운영 재감사·다른 환경의 과거 버전 이관·병합/배포/repair를 직접 검증하지 않았고, 리뷰 당시 진행 중인 전체 suite를 통과로 간주하지 않았다. 운영 증거는 이번 작업 전 읽기 전용 조회를 근거로 한다. 이후 전체 suite 종료와 XML 집계로 위 최종 결과를 확인했다. 리뷰 이후 변경은 BE-044 과거 기록의 정정 안내와 이 검증 기록뿐이다.
 
 ## 배포 전 경계
 
