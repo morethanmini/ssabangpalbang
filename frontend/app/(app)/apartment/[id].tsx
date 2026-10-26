@@ -1,9 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, AppState, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
@@ -34,6 +34,7 @@ import { ApartmentTransactionSheet } from '@/features/apartment/components/detai
 import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/favorites';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { isCoreTrack } from '@/lib/releaseTrack';
+import { usePartnerFeedStatus } from '@/features/advertising/usePartnerFeedStatus';
 
 /** 화면 내 목록 시트에서 한 번에 노출할 최대 건수. API 허용 범위(1~100) 안입니다. */
 const LIST_SIZE = 100;
@@ -98,6 +99,16 @@ export default function ApartmentDetailScreen() {
   const [activePanel, setActivePanel] = useState<ApartmentDetailPanel | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
+  const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
+  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(AppState.currentState === 'active');
+  useFocusEffect(useCallback(() => {
+    setIsAdvertisingFocused(true);
+    return () => setIsAdvertisingFocused(false);
+  }, []));
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setIsAdvertisingForeground(state === 'active'));
+    return () => subscription.remove();
+  }, []);
 
   const detailQuery = useQuery({
     queryKey: apartmentDetailQueryKey(apartmentId),
@@ -131,6 +142,8 @@ export default function ApartmentDetailScreen() {
   });
 
   const detail = detailQuery.data;
+  usePartnerFeedStatus(apartmentId, null,
+    isValidId && detail?.apartmentId === apartmentId && isAdvertisingFocused && isAdvertisingForeground);
 
   const favoriteMutation = useMutation({
     mutationFn: () =>
