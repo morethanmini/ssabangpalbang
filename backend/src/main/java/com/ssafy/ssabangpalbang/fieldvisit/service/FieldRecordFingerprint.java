@@ -1,11 +1,14 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.fieldvisit.domain.VoiceSourceSpan;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 
-final class FieldRecordFingerprint {
+public final class FieldRecordFingerprint {
 
     private FieldRecordFingerprint() {
     }
@@ -16,6 +19,31 @@ final class FieldRecordFingerprint {
 
     static String ofPhoto(Long checklistItemId, Long photoFileId) {
         return hash("PHOTO|" + checklistItemId + "|" + photoFileId);
+    }
+
+    /** FE-007: 같은 반영 요청 재전송을 알아보도록 출처 범위까지 묶는다. */
+    public static String ofVoiceDistribution(
+            Long checklistItemId,
+            String textContent,
+            Long sourceRecordId,
+            String sourceVersion,
+            List<VoiceSourceSpan> spans
+    ) {
+        StringBuilder raw = new StringBuilder("VOICE|")
+                .append(checklistItemId).append('|')
+                .append(sourceRecordId).append('|')
+                .append(sourceVersion).append('|');
+        for (VoiceSourceSpan span : spans) {
+            raw.append(span.seq()).append(':')
+                    .append(span.charStart()).append('-')
+                    .append(span.charEnd()).append(',');
+        }
+        return hash(raw.append('|').append(textContent.trim()).toString());
+    }
+
+    /** FE-007: STT 문장 버전. 분배 제안과 반영 사이에 원문이 바뀌었는지 비교한다. */
+    public static String ofSourceText(String textContent) {
+        return hash("STT|" + textContent);
     }
 
     private static String hash(String raw) {

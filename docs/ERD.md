@@ -365,6 +365,12 @@ erDiagram
     }
 ```
 
+### V66 음성 분배 반영 출처 (FE-007, S15P31F104-45)
+
+- `V66__add_field_record_voice_source.sql`: `field_record`에 `source_record_id`(출처 STT 기록, 자기 참조 FK), `source_version`(반영 당시 STT 문장 SHA-256), `source_spans`(JSONB 배열 `[{seq, charStart, charEnd, startMs, endMs}]`)를 추가한다.
+- 세 값은 모두 NULL(직접 쓴 기록)이거나, `source_type='TEXT'`에서 모두 있어야 한다(`ck_field_record_voice_source`). 원래 STT 기록은 그대로 남는다.
+- 롤백: 새 열·제약·인덱스만 추가했으므로, 되돌릴 때는 새 버전 마이그레이션으로 `DROP CONSTRAINT`·`DROP INDEX`·`DROP COLUMN`을 한다(적용된 V66은 고치지 않는다).
+
 ## 아파트·실거래 배치 적재
 
 - `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙
