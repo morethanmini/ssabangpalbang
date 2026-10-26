@@ -182,6 +182,85 @@ class ChatbotAskControllerTest {
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
     }
 
+    private static String locationBody(String latitude, String longitude,
+                                       String accuracy, String capturedAt) {
+        return "{\"content\":\"근처 마트 알려줘\",\"location\":{"
+                + "\"latitude\":" + latitude + ",\"longitude\":" + longitude
+                + ",\"accuracy\":" + accuracy
+                + ",\"capturedAt\":\"" + capturedAt + "\"}}";
+    }
+
+    @Test
+    void l1_유효한_위치가_있어도_202이고_서비스에는_질문만_넘긴다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘")))
+                .thenReturn(response());
+
+        mockMvc.perform(ask(locationBody(
+                        "37.50123", "127.03912", "25.5",
+                        OffsetDateTime.now().minusSeconds(30).toString())))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.code")
+                        .value("CHATBOT_MESSAGE_ACCEPTED"));
+    }
+
+    @Test
+    void l2_위치가_null이어도_202이다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+                .thenReturn(response());
+
+        mockMvc.perform(ask("{\"content\":\"교통 어때요?\",\"location\":null}"))
+                .andExpect(status().isAccepted());
+    }
+
+    @Test
+    void l3_범위를_벗어난_좌표_음수_오차는_400이다() throws Exception {
+        String now = OffsetDateTime.now().toString();
+        for (String body : List.of(
+                locationBody("90.1", "127.0", "10", now),
+                locationBody("-90.1", "127.0", "10", now),
+                locationBody("37.5", "180.1", "10", now),
+                locationBody("37.5", "127.0", "-1", now),
+                locationBody("37.5", "127.0", "1000.5", now))) {
+            mockMvc.perform(ask(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code")
+                            .value("COMMON_INVALID_REQUEST"));
+        }
+
+        verifyNoInteractions(askService);
+    }
+
+    @Test
+    void l4_측정_시각이_미래이거나_10분보다_오래되면_400이다() throws Exception {
+        for (OffsetDateTime capturedAt : List.of(
+                OffsetDateTime.now().plusMinutes(5),
+                OffsetDateTime.now().minusMinutes(11))) {
+            mockMvc.perform(ask(locationBody(
+                            "37.5", "127.0", "10", capturedAt.toString())))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code")
+                            .value("COMMON_INVALID_REQUEST"));
+        }
+
+        verifyNoInteractions(askService);
+    }
+
+    @Test
+    void l5_필드가_빠지거나_시각_형식이_틀리면_400이다() throws Exception {
+        for (String body : List.of(
+                "{\"content\":\"질문\",\"location\":{\"latitude\":37.5,"
+                        + "\"longitude\":127.0,\"accuracy\":10}}",
+                "{\"content\":\"질문\",\"location\":{\"longitude\":127.0,"
+                        + "\"accuracy\":10,\"capturedAt\":\""
+                        + OffsetDateTime.now() + "\"}}",
+                locationBody("37.5", "127.0", "10", "어제"))) {
+            mockMvc.perform(ask(body))
+                    .andExpect(status().isBadRequest());
+        }
+
+        verifyNoInteractions(askService);
+    }
+
     private ChatbotMessageCreateResponse response() {
         return new ChatbotMessageCreateResponse(
                 41L,

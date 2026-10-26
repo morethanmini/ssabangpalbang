@@ -14624,7 +14624,8 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | 예정 |
-| 요청 | `contractVersion`, 선택 위치 `location` | 예정(BE-002·FE-001과 함께) |
+| 요청 | 선택 위치 `location` | **형식 검증 구현**(2026-10-26 S15P31F104-19). 서버는 검증 후 사용하지 않는다 — 장소 검색·AI 전달은 예정 |
+| 요청 | `contractVersion` | 예정 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
 
 근거 상태 구분 원칙(예정):
@@ -23634,9 +23635,30 @@ POST /api/v1/apartments/15/chatbot/conversations/41/messages
 }
 ```
 
+「내 위치 기준」 질문에는 선택 필드 `location`을 붙인다(S15P31F104-19, 2026-10-26).
+
+```
+{
+  "content": "근처 마트 알려줘",
+  "location": {
+    "latitude": 37.50123,
+    "longitude": 127.03912,
+    "accuracy": 25.5,
+    "capturedAt": "2026-10-26T11:20:00+09:00"
+  }
+}
+```
+
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `content` | String | Y | 사용자 질문, 앞뒤 공백 제거 후 1~1000자 |
+| `location` | Object | N | 사용자가 현재 위치를 선택한 질문에만 보낸다. 없거나 null이면 기존과 같다 |
+| `location.latitude` | Number | Y | 위도 -90~90 |
+| `location.longitude` | Number | Y | 경도 -180~180 |
+| `location.accuracy` | Number | Y | 측정 오차 반경(m) 0~1000. FE는 100m 이하만 보낸다 |
+| `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함). 서버는 1분보다 미래이거나 10분보다 오래되면 거절한다(FE는 2분 이내만 보낸다) |
+
+**현재 동작**: 서버는 `location` 형식만 검증하고 **저장·로그·AI 전달에 쓰지 않는다**(장소 검색 연결은 후속 단계). 형식이 틀리면 `400 COMMON_INVALID_REQUEST`다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다.
 
 ---
 
