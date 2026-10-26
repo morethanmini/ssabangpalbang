@@ -1,0 +1,156 @@
+/**
+ * 콘텐츠 신고(FE-009 게시글·댓글·스터디 채팅·공유 리포트, FE-013 AI 리포트 문구, FE-014 챗봇 답변).
+ *
+ * 신고는 서버 신고 API(docs/API.md "콘텐츠 신고 접수")로 보낸다. API가 운영 서버에 배포되기
+ * 전까지는 모든 신고 버튼을 화면에 보이지 않게 숨겨 둔다(가짜 성공 금지). 배포되는 날
+ * CONTENT_REPORT_ENABLED 만 true 로 바꾼다.
+ * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
+ */
+
+/** 신고 API가 운영 서버에 배포되기 전까지 false. true 가 되면 모든 화면에 신고 버튼이 나타난다. */
+export const CONTENT_REPORT_ENABLED = false;
+
+/** 신고 대상. 서버 ContentReportTargetType 중 앱에 진입점이 있는 것. */
+export type ContentReportTargetType =
+  'POST' | 'COMMENT' | 'CHAT_MESSAGE' | 'AI_REPORT' | 'CHATBOT_ANSWER';
+
+export interface ContentReportTarget {
+  targetType: ContentReportTargetType;
+  /** postId·commentId·messageId·reportId. */
+  targetId: number;
+  /** 리포트 안의 문구 위치(예: SUMMARY, CATEGORY:교통). 서버는 AI_REPORT 에만 받는다. 그 밖에는 null. */
+  targetPart: string | null;
+}
+
+/** 서버 ContentReportReason 7종. */
+export type ContentReportReason =
+  'ABUSE' | 'SPAM' | 'SEXUAL_ILLEGAL' | 'IMPERSONATION' | 'PRIVACY' | 'MISINFORMATION' | 'OTHER';
+
+export interface ContentReportReasonOption {
+  value: ContentReportReason;
+  label: string;
+}
+
+/** AI가 만든 내용용 5종. 근거 불일치는 MISINFORMATION + 설명으로 받는다. */
+const AI_CONTENT_REASONS: ContentReportReasonOption[] = [
+  { value: 'MISINFORMATION', label: '사실과 다르거나 근거(출처)가 맞지 않아요' },
+  { value: 'SEXUAL_ILLEGAL', label: '음란하거나 불법·위험한 내용이 있어요' },
+  { value: 'ABUSE', label: '욕설이나 괴롭히는 표현이 있어요' },
+  { value: 'PRIVACY', label: '개인정보가 보여요' },
+  { value: 'OTHER', label: '그 밖의 문제가 있어요' },
+];
+
+/** 사람이 쓴 글·댓글·메시지용 7종. */
+const USER_CONTENT_REASONS: ContentReportReasonOption[] = [
+  { value: 'ABUSE', label: '욕설·비하·괴롭힘이 있어요' },
+  { value: 'SPAM', label: '광고·홍보·도배예요' },
+  { value: 'SEXUAL_ILLEGAL', label: '음란하거나 불법·위험한 내용이 있어요' },
+  { value: 'IMPERSONATION', label: '다른 사람인 척해요(사칭)' },
+  { value: 'PRIVACY', label: '개인정보가 보여요' },
+  { value: 'MISINFORMATION', label: '사실과 다른 정보예요' },
+  { value: 'OTHER', label: '그 밖의 문제가 있어요' },
+];
+
+export function isAiContentTarget(targetType: ContentReportTargetType): boolean {
+  return targetType === 'AI_REPORT' || targetType === 'CHATBOT_ANSWER';
+}
+
+export function contentReportReasons(
+  targetType: ContentReportTargetType,
+): ContentReportReasonOption[] {
+  return isAiContentTarget(targetType) ? AI_CONTENT_REASONS : USER_CONTENT_REASONS;
+}
+
+export function contentReportTitle(targetType: ContentReportTargetType): string {
+  return isAiContentTarget(targetType) ? 'AI 내용 신고' : '신고하기';
+}
+
+/** 설명(선택) 최대 글자 수. 서버 description 제한과 같다. */
+export const CONTENT_REPORT_DETAIL_MAX_LENGTH = 500;
+
+export interface ContentReportRequest {
+  targetType: ContentReportTargetType;
+  targetId: number;
+  /** 문구 위치가 없으면 키를 보내지 않는다. */
+  targetPart?: string;
+  reason: ContentReportReason;
+  description: string | null;
+}
+
+/** 신고 요청 본문. 설명은 앞뒤 공백을 지우고, 비었으면 null, 최대 길이를 넘으면 자른다. */
+export function buildContentReportRequest(
+  target: ContentReportTarget,
+  reason: ContentReportReason,
+  detail: string,
+): ContentReportRequest {
+  const trimmed = detail.trim().slice(0, CONTENT_REPORT_DETAIL_MAX_LENGTH);
+  return {
+    targetType: target.targetType,
+    targetId: target.targetId,
+    ...(target.targetPart ? { targetPart: target.targetPart } : {}),
+    reason,
+    description: trimmed.length > 0 ? trimmed : null,
+  };
+}
+
+const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';
+
+/** 서버 오류 코드를 앱 문구로 바꾼다. 서버 문구(예: "요청한 리소스를 찾을 수 없습니다.")는 그대로 보여 주지 않는다. */
+export function contentReportErrorMessage(code: string | undefined): string {
+  switch (code) {
+    case 'CONTENT_REPORT_TARGET_NOT_FOUND':
+      return '이미 삭제됐거나 볼 수 없는 내용이에요.';
+    case 'CONTENT_REPORT_SELF_TARGET':
+      return '내가 쓴 내용은 신고할 수 없어요.';
+    case 'COMMON_TOO_MANY_REQUESTS':
+      return '신고를 너무 많이 보냈어요. 잠시 후 다시 시도해 주세요.';
+    default:
+      return REPORT_FAILED_MESSAGE;
+  }
+}
+
+/** 접수 후 안내. 같은 대상을 다시 신고하면 서버가 기존 신고를 돌려준다(duplicate). */
+export function contentReportReceivedAlert(duplicate: boolean): { title: string; message: string } {
+  return {
+    title: duplicate ? '이미 신고한 내용이에요' : '신고를 보냈어요',
+    message: '운영자가 확인할게요.',
+  };
+}
+
+/**
+ * 리포트에서 신고하는 위치. 리포트 전체, 요약, 카테고리 하나(카테고리 요약과 그 의견 요약).
+ * 리포트 전체는 문구 위치 없이 보낸다.
+ */
+export type AiReportContentPart =
+  { kind: 'REPORT' } | { kind: 'SUMMARY' } | { kind: 'CATEGORY'; category: string };
+
+/** 리포트 신고 대상. targetPart 는 없음(전체), `SUMMARY`, `CATEGORY:<카테고리>` 중 하나다. */
+export function aiReportContentTarget(
+  reportId: number,
+  part: AiReportContentPart,
+): ContentReportTarget {
+  return {
+    targetType: 'AI_REPORT',
+    targetId: reportId,
+    targetPart:
+      part.kind === 'REPORT'
+        ? null
+        : part.kind === 'SUMMARY'
+          ? 'SUMMARY'
+          : `CATEGORY:${part.category}`,
+  };
+}
+
+/** 챗봇 메시지 중 신고할 수 있는 것: 내용이 있는 완료된 AI 답변만. */
+export function isReportableChatbotAnswer(message: {
+  role: string;
+  status: string;
+  content: string | null;
+}): boolean {
+  return (
+    message.role === 'ASSISTANT' &&
+    message.status === 'COMPLETED' &&
+    typeof message.content === 'string' &&
+    message.content.trim().length > 0
+  );
+}

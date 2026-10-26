@@ -42,6 +42,12 @@ import {
 import { uploadMedia } from '@/features/media/api/mediaUpload';
 import { GlassSurface } from '@/components/GlassSurface';
 import { useAuthStore } from '@/store/authStore';
+import {
+  CONTENT_REPORT_ENABLED,
+  contentReportReceivedAlert,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 
 // 헤더와 메시지 영역 그라데이션 상단 색을 통일해서 경계가 안 보이게 이어지게 합니다.
 
@@ -219,6 +225,8 @@ export default function ChatRoomScreen() {
     messageId: number;
     originalContent: string;
   } | null>(null);
+  // 남의 메시지 신고(FE-009). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 메뉴가 안 뜬다.
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   const startEditing = (message: ChatMessage) => {
     setEditingMessage({
@@ -264,7 +272,24 @@ export default function ChatRoomScreen() {
   /** 내 메시지 길게 누르기 → TEXT는 수정/삭제, IMAGE는 삭제만. 완료 스터디는 진입 자체가 막혀 있다. */
   const handleLongPressMessage = (message: ChatMessage) => {
     if (message.deleted) return;
-    if (message.sender?.memberId !== currentMemberId) return;
+    if (message.sender?.memberId !== currentMemberId) {
+      // 시스템 메시지(sender 없음)는 신고 대상이 아니다.
+      if (!CONTENT_REPORT_ENABLED || message.sender === null) return;
+      appAlert('메시지', undefined, [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '신고하기',
+          style: 'destructive',
+          onPress: () =>
+            setReportTarget({
+              targetType: 'CHAT_MESSAGE',
+              targetId: message.messageId,
+              targetPart: null,
+            }),
+        },
+      ]);
+      return;
+    }
 
     if (message.messageType !== 'TEXT') {
       confirmDelete(message);
@@ -571,8 +596,10 @@ export default function ChatRoomScreen() {
               <Pressable
                 onLongPress={() => handleLongPressMessage(message)}
                 delayLongPress={350}
-                // 내 메시지가 아니면 길게 눌러도 아무 일도 없으므로 터치 피드백도 주지 않는다.
-                style={({ pressed }) => pressed && isMine && styles.bubblePressed}
+                // 남의 메시지는 신고가 켜져 있을 때만 길게 누르기에 반응하므로 그때만 터치 피드백을 준다.
+                style={({ pressed }) =>
+                  pressed && (isMine || CONTENT_REPORT_ENABLED) && styles.bubblePressed
+                }
               >
                 <LinearGradient
                   colors={isMine ? BUBBLE_MINE_GRADIENT : BUBBLE_OTHER_GRADIENT}
@@ -807,6 +834,18 @@ export default function ChatRoomScreen() {
           ) : null}
         </Pressable>
       </Modal>
+
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(_target, { duplicate }) => {
+            setReportTarget(null);
+            const alert = contentReportReceivedAlert(duplicate);
+            appAlert(alert.title, alert.message);
+          }}
+          target={reportTarget}
+        />
+      )}
     </Animated.View>
   );
 }

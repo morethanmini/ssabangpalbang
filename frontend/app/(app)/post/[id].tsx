@@ -55,6 +55,12 @@ import {
 import { isDummyPostId } from '@/features/community/dummyCommunityData';
 import { PostDetailRedesign } from '@/features/community/PostDetailRedesign';
 import { PostImageGallery } from '@/features/community/PostImageGallery';
+import {
+  CONTENT_REPORT_ENABLED,
+  contentReportReceivedAlert,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { useAuthStore } from '@/store/authStore';
@@ -234,6 +240,8 @@ function PostDetailContent({
   const [commentText, setCommentText] = useState('');
   const [editingComment, setEditingComment] = useState<CommunityComment | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  // 남의 글·댓글 신고(FE-009). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   // edge-to-edge + New Arch에선 adjustResize가 창을 안 줄여 키보드가 하단 바를 덮음.
   // reanimated useAnimatedKeyboard로 화면 전체를 키보드 높이만큼 위로 밀어 하단 바가 키보드 위에 붙는다.
@@ -599,9 +607,33 @@ function PostDetailContent({
             )}
           </View>
         )
-      : (
-          <View style={styles.headerSide} />
-        );
+      : CONTENT_REPORT_ENABLED && postQuery.data && !postQuery.data.isMine
+        ? (
+            <View style={styles.managementActions}>
+              <Pressable
+                accessibilityLabel="게시글 신고"
+                accessibilityRole="button"
+                hitSlop={6}
+                onPress={() =>
+                  setReportTarget({
+                    targetType: 'POST',
+                    targetId: postQuery.data.postId,
+                    targetPart: null,
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.managementButton,
+                  styles.reportButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.reportButtonText}>신고</Text>
+              </Pressable>
+            </View>
+          )
+        : (
+            <View style={styles.headerSide} />
+          );
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -669,6 +701,16 @@ function PostDetailContent({
             onEditComment={editComment}
             onLike={toggleLike}
             onOpenComposer={openComposer}
+            onReportComment={
+              CONTENT_REPORT_ENABLED
+                ? (comment) =>
+                    setReportTarget({
+                      targetType: 'COMMENT',
+                      targetId: comment.commentId,
+                      targetPart: null,
+                    })
+                : undefined
+            }
             onSubmitComment={submitComment}
             post={postQuery.data}
             submittingComment={createCommentMutation.isPending || updateCommentMutation.isPending}
@@ -676,6 +718,17 @@ function PostDetailContent({
           />
         )}
       </Animated.View>
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(_target, { duplicate }) => {
+            setReportTarget(null);
+            const alert = contentReportReceivedAlert(duplicate);
+            appAlert(alert.title, alert.message);
+          }}
+          target={reportTarget}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -731,6 +784,7 @@ function LoadedPostDetail({
   onEditComment,
   onLike,
   onOpenComposer,
+  onReportComment,
   onSubmitComment,
   post,
   submittingComment,
@@ -751,6 +805,8 @@ function LoadedPostDetail({
   onEditComment: (comment: CommunityComment) => void;
   onLike: (post: CommunityPostDetail) => void;
   onOpenComposer: () => void;
+  /** 없으면 남의 댓글에 신고 버튼을 붙이지 않는다. */
+  onReportComment?: (comment: CommunityComment) => void;
   onSubmitComment: (post: CommunityPostDetail) => void;
   post: CommunityPostDetail;
   submittingComment: boolean;
@@ -1008,6 +1064,7 @@ function LoadedPostDetail({
                 onDelete={() => onDeleteComment(comment)}
                 onEdit={() => onEditComment(comment)}
                 onOpenProfile={openMemberProfile}
+                onReport={onReportComment ? () => onReportComment(comment) : undefined}
               />
             ))
           )}
@@ -1112,6 +1169,7 @@ function CommentRow({
   onDelete,
   onEdit,
   onOpenProfile,
+  onReport,
 }: {
   comment: CommunityComment;
   deleting: boolean;
@@ -1120,8 +1178,11 @@ function CommentRow({
   onDelete: () => void;
   onEdit: () => void;
   onOpenProfile: (memberId: number) => void;
+  onReport?: () => void;
 }) {
   const showActions = comment.isMine && (comment.canEdit || comment.canDelete);
+  // 내 댓글은 서버가 신고를 거절하므로(본인 콘텐츠) 버튼을 붙이지 않는다.
+  const showReport = !comment.isMine && onReport !== undefined;
 
   return (
     <View style={styles.commentRow}>
@@ -1202,6 +1263,17 @@ function CommentRow({
               )}
             </View>
           )}
+          {showReport && (
+            <Pressable
+              accessibilityLabel={`${comment.author.nickname} 댓글 신고`}
+              accessibilityRole="button"
+              hitSlop={6}
+              onPress={onReport}
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <Text style={styles.commentEditText}>신고</Text>
+            </Pressable>
+          )}
         </View>
         <Text style={styles.commentContent}>{comment.content}</Text>
         <Text style={styles.commentTime}>{formatCommentTime(comment.createdAt)}</Text>
@@ -1270,6 +1342,14 @@ const styles = StyleSheet.create({
     color: PRIMARY_COLOR,
     fontSize: 12.5,
     fontFamily: 'IBMPlexSansKR_700Bold',
+  },
+  reportButton: {
+    backgroundColor: 'transparent',
+  },
+  reportButtonText: {
+    color: MUTED_TEXT_COLOR,
+    fontSize: 12.5,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
   },
   deleteButtonText: {
     color: '#C74646',

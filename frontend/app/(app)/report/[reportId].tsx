@@ -15,6 +15,7 @@ import {
   StyleSheet,
   Text,
   type TextStyle,
+  type ViewStyle,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -23,13 +24,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '@/components/AppDialog';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import {
-  AI_CONTENT_REPORT_ENABLED,
+  CONTENT_REPORT_ENABLED,
   aiReportContentTarget,
-  type AiContentReportTarget,
+  contentReportReceivedAlert,
   type AiReportContentPart,
-} from '@/features/aiContentReport/aiContentReport';
-import { AiContentReportSheet } from '@/features/aiContentReport/AiContentReportSheet';
-import type { AiContentReportResult } from '@/features/aiContentReport/api/createAiContentReport';
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
+import type { ContentReportResult } from '@/features/contentReport/api/createContentReport';
 import {
   getReportDetail,
   ReportDetailApiError,
@@ -312,20 +314,33 @@ function ExpandableSummary({ summary }: { summary: string }) {
   );
 }
 
-/** AI가 만든 문구 아래에 붙는 작은 신고 버튼(FE-013). 신고를 보낸 뒤에는 다시 누를 수 없다. */
-function AiContentReportLink({ onReport, reported }: { onReport: () => void; reported: boolean }) {
+/**
+ * 작은 신고 버튼. AI가 만든 문구 아래(FE-013)와 리포트 맨 아래 전체 신고(FE-009)에 쓴다.
+ * 신고를 보낸 뒤에는 다시 누를 수 없다.
+ */
+function AiContentReportLink({
+  label = 'AI 내용 신고',
+  onReport,
+  reported,
+  style,
+}: {
+  label?: string;
+  onReport: () => void;
+  reported: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
   return (
     <Pressable
-      accessibilityLabel={reported ? 'AI 내용 신고함' : 'AI 내용 신고하기'}
+      accessibilityLabel={reported ? `${label}함` : `${label}하기`}
       accessibilityRole="button"
       accessibilityState={{ disabled: reported }}
       disabled={reported}
       hitSlop={8}
       onPress={onReport}
-      style={({ pressed }) => [styles.aiReportLink, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.aiReportLink, style, pressed && styles.pressed]}
     >
       <Ionicons color={MUTED} name={reported ? 'checkmark' : 'flag-outline'} size={13} />
-      <Text style={styles.aiReportLinkText}>{reported ? '신고했어요' : 'AI 내용 신고'}</Text>
+      <Text style={styles.aiReportLinkText}>{reported ? '신고했어요' : label}</Text>
     </Pressable>
   );
 }
@@ -476,7 +491,7 @@ export default function ReportDetailScreen() {
     bottom: number;
   } | null>(null);
   const [sharing, setSharing] = useState(false);
-  const [reportTarget, setReportTarget] = useState<AiContentReportTarget | null>(null);
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
   const [reportedParts, setReportedParts] = useState<ReadonlySet<string>>(() => new Set());
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const favoriteMutation = useToggleReportFavorite(reportId);
@@ -593,12 +608,13 @@ export default function ReportDetailScreen() {
   };
 
   const handleContentReported = (
-    target: AiContentReportTarget,
-    { duplicate }: AiContentReportResult,
+    target: ContentReportTarget,
+    { duplicate }: ContentReportResult,
   ) => {
     setReportTarget(null);
     setReportedParts((current) => new Set(current).add(target.targetPart ?? ''));
-    appAlert(duplicate ? '이미 신고한 내용이에요' : '신고를 보냈어요', '운영자가 확인할게요.');
+    const alert = contentReportReceivedAlert(duplicate);
+    appAlert(alert.title, alert.message);
   };
 
   const handleShare = async () => {
@@ -671,7 +687,7 @@ export default function ReportDetailScreen() {
           </Text>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
             <ExpandableSummary key={report.reportId} summary={report.summary} />
-            {AI_CONTENT_REPORT_ENABLED ? (
+            {CONTENT_REPORT_ENABLED ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}
           </View>
@@ -816,7 +832,7 @@ export default function ReportDetailScreen() {
                   <CategoryCard
                     category={category}
                     key={category.category}
-                    {...(AI_CONTENT_REPORT_ENABLED
+                    {...(CONTENT_REPORT_ENABLED
                       ? contentReportProps({ kind: 'CATEGORY', category: category.category })
                       : {})}
                   />
@@ -873,6 +889,13 @@ export default function ReportDetailScreen() {
           <Image source={SUN_IMAGE} style={styles.sunImage} />
           <Text style={styles.closingDescription}>임장 여정을 함께해줘서 고마워요</Text>
           <Text style={styles.closingTitle}>다음은 어디로 가볼까요?</Text>
+          {CONTENT_REPORT_ENABLED ? (
+            <AiContentReportLink
+              label="리포트 신고"
+              style={styles.wholeReportLink}
+              {...contentReportProps({ kind: 'REPORT' })}
+            />
+          ) : null}
         </View>
       </ScrollView>
 
@@ -934,8 +957,8 @@ export default function ReportDetailScreen() {
         </View>
       </LinearGradient>
       <FloatingTabBar activeTab="my" />
-      {AI_CONTENT_REPORT_ENABLED ? (
-        <AiContentReportSheet
+      {CONTENT_REPORT_ENABLED ? (
+        <ContentReportSheet
           onClose={() => setReportTarget(null)}
           onReported={handleContentReported}
           target={reportTarget}
@@ -1056,6 +1079,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
+  wholeReportLink: { marginTop: 18, alignSelf: 'center' },
   aiReportLinkText: {
     color: MUTED,
     fontFamily: 'IBMPlexSansKR_600SemiBold',

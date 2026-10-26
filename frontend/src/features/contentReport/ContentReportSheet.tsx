@@ -29,31 +29,40 @@ import {
 } from '@/constants/colors';
 
 import {
-  AI_CONTENT_REPORT_DETAIL_MAX_LENGTH,
-  AI_CONTENT_REPORT_REASONS,
-  buildAiContentReportRequest,
-  type AiContentReportReason,
-  type AiContentReportTarget,
-} from './aiContentReport';
-import { createAiContentReport, type AiContentReportResult } from './api/createAiContentReport';
+  CONTENT_REPORT_DETAIL_MAX_LENGTH,
+  buildContentReportRequest,
+  contentReportErrorMessage,
+  contentReportReasons,
+  contentReportTitle,
+  type ContentReportReason,
+  type ContentReportTarget,
+} from './contentReport';
+import {
+  ContentReportError,
+  createContentReport,
+  type ContentReportResult,
+} from './api/createContentReport';
 
-const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';
-
-interface AiContentReportSheetProps {
+interface ContentReportSheetProps {
   /** null 이면 닫혀 있다. */
-  target: AiContentReportTarget | null;
+  target: ContentReportTarget | null;
   onClose: () => void;
   /** 서버가 신고를 접수했을 때만 불린다. 같은 대상을 다시 신고했으면 result.duplicate 가 true 다. */
-  onReported: (target: AiContentReportTarget, result: AiContentReportResult) => void;
+  onReported: (target: ContentReportTarget, result: ContentReportResult) => void;
 }
 
 /**
- * AI 내용 신고 시트(FE-013·FE-014 공용). 광고 신고 시트(SponsoredCard)와 같은 구조·톤을 쓴다.
- * 서버 성공 응답을 받기 전에는 "보냈어요"라고 하지 않는다.
+ * 신고 시트(FE-009·FE-013·FE-014 공용). 광고 신고 시트(SponsoredCard)와 같은 구조·톤을 쓴다.
+ * 대상 종류에 따라 제목·사유만 바뀐다. 서버 성공 응답을 받기 전에는 "보냈어요"라고 하지 않는다.
  */
-export function AiContentReportSheet({ target, onClose, onReported }: AiContentReportSheetProps) {
+export function ContentReportSheet({ target, onClose, onReported }: ContentReportSheetProps) {
   const insets = useSafeAreaInsets();
-  const [reason, setReason] = useState<AiContentReportReason | null>(null);
+  const [reason, setReason] = useState<ContentReportReason | null>(null);
+  // 닫히는 애니메이션 동안(target=null)에도 마지막 대상의 제목·사유를 그대로 보여 준다.
+  const [targetType, setTargetType] = useState(target?.targetType ?? 'POST');
+  if (target && target.targetType !== targetType) {
+    setTargetType(target.targetType);
+  }
   const [detail, setDetail] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,15 +80,14 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
     setPending(true);
     setError(null);
     try {
-      const result = await createAiContentReport(
-        buildAiContentReportRequest(target, reason, detail),
-      );
+      const result = await createContentReport(buildContentReportRequest(target, reason, detail));
       setReason(null);
       setDetail('');
       onReported(target, result);
-    } catch {
-      // 서버 오류 문구(예: "요청한 리소스를 찾을 수 없습니다.")를 그대로 보여 주지 않고 앱 문구로 통일한다.
-      setError(REPORT_FAILED_MESSAGE);
+    } catch (caught) {
+      setError(
+        contentReportErrorMessage(caught instanceof ContentReportError ? caught.code : undefined),
+      );
     } finally {
       setPending(false);
     }
@@ -109,7 +117,7 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
         >
           <View style={styles.handle} />
           <View style={styles.sheetHeading}>
-            <Text style={styles.sheetTitle}>AI 내용 신고</Text>
+            <Text style={styles.sheetTitle}>{contentReportTitle(targetType)}</Text>
             <Pressable
               accessibilityLabel="신고 닫기"
               accessibilityRole="button"
@@ -128,7 +136,7 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
             <Text style={styles.sheetDescription}>
               어떤 문제가 있나요? 보내 주신 내용은 운영자만 확인해요.
             </Text>
-            {AI_CONTENT_REPORT_REASONS.map((item) => (
+            {contentReportReasons(targetType).map((item) => (
               <Pressable
                 key={item.value}
                 accessibilityRole="radio"
@@ -148,7 +156,7 @@ export function AiContentReportSheet({ target, onClose, onReported }: AiContentR
             <TextInput
               accessibilityLabel="신고 내용 설명(선택)"
               editable={!pending}
-              maxLength={AI_CONTENT_REPORT_DETAIL_MAX_LENGTH}
+              maxLength={CONTENT_REPORT_DETAIL_MAX_LENGTH}
               multiline
               onChangeText={setDetail}
               placeholder="자세한 내용을 적어 주세요 (선택)"
