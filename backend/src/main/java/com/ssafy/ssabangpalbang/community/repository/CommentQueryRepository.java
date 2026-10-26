@@ -71,8 +71,10 @@ public class CommentQueryRepository {
         ).stream().findFirst();
     }
 
+    /** 조회자가 차단한 작성자의 댓글은 뺀다(BE-024). */
     public List<CommentListRow> findComments(
             Long postId,
+            Long viewerId,
             CommentCursorRow cursor,
             int limit
     ) {
@@ -95,6 +97,12 @@ public class CommentQueryRepository {
                               ON author.id = pc.author_id
                             WHERE pc.post_id = ?
                               AND pc.deleted_at IS NULL
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM member_block mb
+                                  WHERE mb.blocker_id = ?
+                                    AND mb.blocked_id = pc.author_id
+                              )
                             ORDER BY
                                 pc.created_at ASC,
                                 pc.id ASC
@@ -102,6 +110,7 @@ public class CommentQueryRepository {
                             """,
                     commentListRowMapper(),
                     postId,
+                    viewerId,
                     limit
             );
         }
@@ -124,6 +133,12 @@ public class CommentQueryRepository {
                           ON author.id = pc.author_id
                         WHERE pc.post_id = ?
                           AND pc.deleted_at IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM member_block mb
+                              WHERE mb.blocker_id = ?
+                                AND mb.blocked_id = pc.author_id
+                          )
                           AND (
                               pc.created_at > ?
                               OR (
@@ -138,6 +153,7 @@ public class CommentQueryRepository {
                         """,
                 commentListRowMapper(),
                 postId,
+                viewerId,
                 Timestamp.from(cursor.createdAt()),
                 Timestamp.from(cursor.createdAt()),
                 cursor.commentId(),
@@ -145,16 +161,23 @@ public class CommentQueryRepository {
         );
     }
 
-    public long countActiveComments(Long postId) {
+    public long countActiveComments(Long postId, Long viewerId) {
         Long count = jdbcTemplate.queryForObject(
                 """
                         SELECT COUNT(*)
-                        FROM post_comment
-                        WHERE post_id = ?
-                          AND deleted_at IS NULL
+                        FROM post_comment pc
+                        WHERE pc.post_id = ?
+                          AND pc.deleted_at IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM member_block mb
+                              WHERE mb.blocker_id = ?
+                                AND mb.blocked_id = pc.author_id
+                          )
                         """,
                 Long.class,
-                postId
+                postId,
+                viewerId
         );
         return count == null ? 0L : count;
     }

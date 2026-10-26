@@ -179,6 +179,10 @@ public class MemberService {
                 viewerId,
                 targetMemberId
         );
+        boolean blockedByTarget = !isMe && memberBlockRepository.exists(
+                targetMemberId,
+                viewerId
+        );
 
         PageResponse<PublicProfileStudyResponse> studies = null;
         PageResponse<PublicProfileReportResponse> reports = null;
@@ -234,6 +238,7 @@ public class MemberService {
                 isMe,
                 isFollowing,
                 isBlocked,
+                blockedByTarget,
                 section,
                 studies,
                 reports,

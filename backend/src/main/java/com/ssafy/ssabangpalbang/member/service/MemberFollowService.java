@@ -16,6 +16,7 @@ import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.FollowingMemberRow;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.response.MemberResponseCode;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.entity.NotificationCategory;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
@@ -50,6 +51,7 @@ public class MemberFollowService {
     private final NotificationRepository notificationRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final PlatformTransactionManager transactionManager;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional
     public MemberFollowResult follow(Long followerId, Long followingId) {
@@ -69,6 +71,9 @@ public class MemberFollowService {
                         ErrorCode.MEMBER_NOT_FOUND
                 ));
         validateActiveTarget(targetMember);
+        if (memberBlockRepository.existsEither(followerId, followingId)) {
+            throw new BusinessException(ErrorCode.MEMBER_BLOCKED_RELATION);
+        }
 
         return followRepository.findByFollowerIdAndFollowingId(
                         followerId,

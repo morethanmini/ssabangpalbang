@@ -188,6 +188,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                     WHERE f.follower_id = :profileMemberId
                       AND m.status = 'ACTIVE'
                       AND m.deleted_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM member_block mb
+                          WHERE mb.blocker_id = :viewerId
+                            AND mb.blocked_id = m.id
+                      )
                     ORDER BY f.id DESC
                     """,
             countQuery = """
@@ -197,6 +203,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                     WHERE f.follower_id = :profileMemberId
                       AND m.status = 'ACTIVE'
                       AND m.deleted_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM member_block mb
+                          WHERE mb.blocker_id = :viewerId
+                            AND mb.blocked_id = m.id
+                      )
                     """,
             nativeQuery = true
     )
