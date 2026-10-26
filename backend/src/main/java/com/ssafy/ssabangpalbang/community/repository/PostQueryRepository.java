@@ -135,21 +135,24 @@ public class PostQueryRepository {
             PostSort sort,
             String keyword,
             PostCursor cursor,
-            int limit
+            int limit,
+            Collection<Long> excludedAuthorIds
     ) {
         if (sort == PostSort.HOT) {
             return findHotKeys(
                     boardType,
                     keyword,
                     cursor,
-                    limit
+                    limit,
+                    excludedAuthorIds
             );
         }
         return findLatestKeys(
                 boardType,
                 keyword,
                 cursor,
-                limit
+                limit,
+                excludedAuthorIds
         );
     }
 
@@ -258,7 +261,8 @@ public class PostQueryRepository {
             BoardType boardType,
             String keyword,
             PostCursor cursor,
-            int limit
+            int limit,
+            Collection<Long> excludedAuthorIds
     ) {
         QPost post = QPost.post;
 
@@ -276,6 +280,7 @@ public class PostQueryRepository {
                         visible(post),
                         boardTypeEquals(post, boardType),
                         keywordContains(post, keyword),
+                        authorNotIn(post, excludedAuthorIds),
                         latestAfter(post, cursor)
                 )
                 .orderBy(
@@ -290,7 +295,8 @@ public class PostQueryRepository {
             BoardType boardType,
             String keyword,
             PostCursor cursor,
-            int limit
+            int limit,
+            Collection<Long> excludedAuthorIds
     ) {
         QPost post = QPost.post;
         QPostHotMetric metric = QPostHotMetric.postHotMetric;
@@ -309,6 +315,7 @@ public class PostQueryRepository {
                         metric.hot.isTrue(),
                         boardTypeEquals(post, boardType),
                         keywordContains(post, keyword),
+                        authorNotIn(post, excludedAuthorIds),
                         hotAfter(metric, cursor)
                 )
                 .orderBy(
@@ -323,6 +330,17 @@ public class PostQueryRepository {
     private BooleanExpression visible(QPost post) {
         return post.status.eq(PostStatus.ACTIVE)
                 .and(post.deletedAt.isNull());
+    }
+
+    /** 조회자가 차단한 작성자의 글을 뺀다(BE-024). 작성자 없는 자동 리포트 글은 남긴다(NULL NOT IN은 거짓). */
+    private BooleanExpression authorNotIn(
+            QPost post,
+            Collection<Long> excludedAuthorIds
+    ) {
+        return excludedAuthorIds.isEmpty()
+                ? null
+                : post.authorId.isNull()
+                        .or(post.authorId.notIn(excludedAuthorIds));
     }
 
     private BooleanExpression boardTypeEquals(

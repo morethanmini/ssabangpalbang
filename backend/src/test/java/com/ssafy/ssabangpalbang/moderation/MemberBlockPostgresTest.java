@@ -1,8 +1,12 @@
 package com.ssafy.ssabangpalbang.moderation;
 
+import com.ssafy.ssabangpalbang.community.dto.request.PostListCondition;
+import com.ssafy.ssabangpalbang.community.dto.response.PostListItemResponse;
+import com.ssafy.ssabangpalbang.community.service.PostQueryService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
+import com.ssafy.ssabangpalbang.member.service.MemberFollowService;
 import com.ssafy.ssabangpalbang.moderation.dto.response.BlockedMemberListResponse;
 import com.ssafy.ssabangpalbang.moderation.service.MemberBlockService;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,6 +80,8 @@ class MemberBlockPostgresTest {
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired MemberBlockService memberBlockService;
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
+    @Autowired MemberFollowService memberFollowService;
+    @Autowired PostQueryService postQueryService;
 
     private Long meId;
     private Long aId;
@@ -84,8 +90,11 @@ class MemberBlockPostgresTest {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.update("DELETE FROM member_block");
-        jdbcTemplate.update("DELETE FROM member");
+        for (String table : List.of(
+                "member_block", "follow", "notification", "post_comment", "post", "member"
+        )) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
         meId = insertMember("me@example.com", "나");
         aId = insertMember("a@example.com", "가");
         bId = insertMember("b@example.com", "나나");
@@ -157,6 +166,58 @@ class MemberBlockPostgresTest {
         assertThat(jdbcTemplate.queryForList(
                 "SELECT blocker_id FROM member_block", Long.class
         )).isEqualTo(List.of(bId));
+    }
+
+    @Test
+    void 차단하면_양방향_팔로우가_끊기고_차단_중엔_어느_쪽도_다시_팔로우할_수_없다() {
+        jdbcTemplate.update("INSERT INTO follow (follower_id, following_id) VALUES (?, ?)", meId, aId);
+        jdbcTemplate.update("INSERT INTO follow (follower_id, following_id) VALUES (?, ?)", aId, meId);
+
+        memberBlockService.block(meId, aId);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM follow", Integer.class)).isZero();
+        assertThatThrownBy(() -> memberFollowService.follow(meId, aId))
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MEMBER_BLOCKED_RELATION);
+        assertThatThrownBy(() -> memberFollowService.follow(aId, meId))
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MEMBER_BLOCKED_RELATION);
+
+        memberBlockService.unblock(meId, aId);
+        memberFollowService.follow(aId, meId);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM follow", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void 차단한_작성자의_글은_나에게만_목록에서_빠지고_상세는_404이며_조회수도_오르지_않는다() {
+        Long blockedPost = insertPost(aId);
+        Long otherPost = insertPost(bId);
+        memberBlockService.block(meId, aId);
+
+        assertThat(postQueryService.getPosts(meId, new PostListCondition(null, null, null, null, 20))
+                .content())
+                .extracting(PostListItemResponse::postId)
+                .containsExactly(otherPost);
+        assertThat(postQueryService.getPosts(bId, new PostListCondition(null, null, null, null, 20))
+                .content())
+                .extracting(PostListItemResponse::postId)
+                .containsExactly(otherPost, blockedPost);
+
+        assertThatThrownBy(() -> postQueryService.getDetail(meId, blockedPost))
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.POST_NOT_FOUND);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT view_count FROM post WHERE id = ?", Long.class, blockedPost
+        )).isZero();
+        assertThat(postQueryService.getDetail(bId, blockedPost).postId()).isEqualTo(blockedPost);
+    }
+
+    private Long insertPost(Long authorId) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content)
+                VALUES ('FREE', ?, '제목', '본문')
+                RETURNING id
+                """, Long.class, authorId);
     }
 
     private int count() {

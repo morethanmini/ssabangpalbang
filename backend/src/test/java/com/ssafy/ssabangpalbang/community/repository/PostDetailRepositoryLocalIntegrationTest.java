@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.community.repository;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostDetailRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionRow;
 import com.ssafy.ssabangpalbang.community.service.PostQueryService;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.community.support.PostResponseAssembler;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import org.junit.jupiter.api.Test;
@@ -46,7 +47,8 @@ import static org.mockito.Mockito.when;
 @Import({
         PostCommandRepositoryImpl.class,
         PostQueryRepository.class,
-        PostQueryService.class
+        PostQueryService.class,
+        MemberBlockRepository.class
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class PostDetailRepositoryLocalIntegrationTest {
