@@ -4,6 +4,13 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BROKER_NOT_FOUND(HttpStatus.NOT_FOUND,"BROKER_NOT_FOUND","중개사무소를 찾을 수 없습니다."),
+    BROKER_VERSION_CONFLICT(HttpStatus.CONFLICT,"BROKER_VERSION_CONFLICT","정보가 변경되었습니다. 다시 조회해 주세요."),
+    BROKER_STATUS_INVALID(HttpStatus.CONFLICT,"BROKER_STATUS_INVALID","허용되지 않는 중개사무소 상태 변경입니다."),
+    BROKER_REQUEST_CONFLICT(HttpStatus.CONFLICT,"BROKER_REQUEST_CONFLICT","동일 요청 ID를 다른 사무소 등록에 사용할 수 없습니다."),
+    BROKER_ALREADY_EXISTS(HttpStatus.CONFLICT,"BROKER_ALREADY_EXISTS","사업자에 연결된 사무소가 이미 있습니다."),
+    BROKER_DELETED(HttpStatus.CONFLICT,"BROKER_DELETED","삭제된 사무소 등록 요청은 재사용할 수 없습니다."),
+    BROKER_BUSINESS_INELIGIBLE(HttpStatus.CONFLICT,"BROKER_BUSINESS_INELIGIBLE","확인 가능한 중개 사업자가 아닙니다."),
     CAMPAIGN_STATUS_INVALID(HttpStatus.CONFLICT, "CAMPAIGN_STATUS_INVALID", "허용되지 않는 광고 상태 변경입니다."),
     CAMPAIGN_REVISION_CONFLICT(HttpStatus.CONFLICT, "CAMPAIGN_REVISION_CONFLICT", "소재가 변경되었습니다. 다시 조회해 주세요."),
     CAMPAIGN_DELETED(HttpStatus.CONFLICT, "CAMPAIGN_DELETED", "삭제된 광고 요청은 재사용할 수 없습니다."),

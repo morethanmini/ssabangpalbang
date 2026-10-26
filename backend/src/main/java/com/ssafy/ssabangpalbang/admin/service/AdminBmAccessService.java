@@ -22,7 +22,7 @@ public class AdminBmAccessService {
             throw new BusinessException(ErrorCode.ADMIN_SESSION_REQUIRED);
         }
         // Scalar locking reads avoid a stale JPA account/permission snapshot from the filter.
-        // Lock order for every BM transaction: admin account -> BM grant -> business -> campaign.
+        // Lock order for every BM transaction: admin account -> BM grant -> business -> campaign/office.
         if (accounts.findActiveIdForUpdate(adminId).isEmpty()
                 || accounts.findBmPermissionForUpdate(adminId).isEmpty()) {
             throw new BusinessException(ErrorCode.ADMIN_ACCESS_DENIED);
