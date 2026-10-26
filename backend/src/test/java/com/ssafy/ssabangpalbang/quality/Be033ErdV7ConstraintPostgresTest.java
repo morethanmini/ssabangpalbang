@@ -128,6 +128,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "file_derivative(derivative_file_id)->file_meta(id)",
             "ai_execution_attempt(run_id)->ai_execution_run(id)",
             "ai_execution_event(run_id)->ai_execution_run(id)",
+            // BE-073 apartment_review_pending(215)
+            "apartment_review_pending(member_id)->member(id)",
+            "apartment_review_pending(field_session_id)->field_session(id)",
             // V45 photo_job(54), V46 file_derivative 임대(30)
             "photo_job(field_record_id)->field_record(id)",
             "photo_job(member_id)->member(id)",
@@ -201,7 +204,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
             "member_review_tag(review_id)->member_review(id)",
             "admin_account_permission(admin_account_id)->admin_account(id)",
-            "field_record_transcript_segment(field_record_id)->field_record(id)"
+            "field_record_transcript_segment(field_record_id)->field_record(id)",
+            "apartment_review_pending(member_id)->member(id)",
+            "apartment_review_pending(field_session_id)->field_session(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -259,6 +264,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "ai_execution_run(run_key)",
             "ai_execution_attempt(run_id,attempt_no)",
             "ai_execution_event(dedup_key)",
+            "apartment_review_pending(field_session_id,member_id)",
             "photo_job(job_id)",
             "photo_job(field_record_id,stage)",
             "photo_job_outbox(job_id,attempt_no)",
@@ -367,6 +373,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_no",
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_kind",
             "ai_execution_attempt.ck_ai_execution_attempt_status",
+            "apartment_review_pending.ck_apartment_review_pending_status",
             "photo_job.ck_photo_job_stage",
             "photo_job.ck_photo_job_status",
             "photo_job.ck_photo_job_attempt_no",
@@ -430,6 +437,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_ai_execution_run_session_member",
             "idx_ai_execution_event_run_occurred",
             "uq_ai_execution_open_report",
+            "idx_apartment_review_pending_member_status",
             "idx_photo_job_status_dispatched",
             "idx_photo_job_status_updated",
             "idx_photo_job_outbox_ready",
@@ -521,6 +529,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_no", List.of("attempt_no >= 1")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_kind", List.of("attempt_kind", "first", "retry", "lease_reclaim")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed")),
+            Map.entry("apartment_review_pending.ck_apartment_review_pending_status", List.of("status", "pending", "completed", "voided")),
             Map.entry("photo_job.ck_photo_job_stage", List.of("stage", "quality_check")),
             Map.entry("photo_job.ck_photo_job_status", List.of("status", "pending", "processing", "review_required", "completed", "failed", "canceled")),
             Map.entry("photo_job.ck_photo_job_attempt_no", List.of("attempt_no >= 1")),
@@ -692,6 +701,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_ai_execution_run_session_member", index("ai_execution_run", false, "btree", List.of("field_session_id", "member_id"), List.of())),
             Map.entry("idx_ai_execution_event_run_occurred", index("ai_execution_event", false, "btree", List.of("run_id", "occurred_at", "id"), List.of())),
             Map.entry("uq_ai_execution_open_report", index("ai_execution_run", true, "btree", List.of("report_id"), List.of("feature_type", "report", "status", "pending", "in_progress"))),
+            Map.entry("idx_apartment_review_pending_member_status", index("apartment_review_pending", false, "btree", List.of("member_id", "status", "created_at desc"), List.of())),
             Map.entry("idx_photo_job_status_dispatched", index("photo_job", false, "btree", List.of("status", "last_dispatched_at"), List.of())),
             Map.entry("idx_photo_job_status_updated", index("photo_job", false, "btree", List.of("status", "updated_at"), List.of())),
             Map.entry("idx_photo_job_outbox_ready", index("photo_job_outbox", false, "btree", List.of("status", "next_attempt_at", "id"), List.of())),

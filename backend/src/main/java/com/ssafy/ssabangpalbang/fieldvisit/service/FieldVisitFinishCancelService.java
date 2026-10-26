@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
@@ -35,6 +36,7 @@ public class FieldVisitFinishCancelService {
     private final FieldVisitAccessService accessService;
     private final FieldSessionRepository fieldSessionRepository;
     private final FieldParticipantRepository fieldParticipantRepository;
+    private final ApartmentReviewPendingRecorder reviewPending;
 
     @Transactional
     public FinishCancelResult cancel(
@@ -79,6 +81,7 @@ public class FieldVisitFinishCancelService {
 
         participant.reopenFromSelfEnded();
         fieldParticipantRepository.save(participant);
+        reviewPending.reopened(session.getId(), memberId);
 
         return new FinishCancelResult(
                 FieldVisitResponseCode.FIELD_VISIT_FINISH_CANCEL_SUCCESS,

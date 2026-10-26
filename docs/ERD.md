@@ -604,6 +604,26 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 `ai.execution.report-stale-after` 기본 1시간)을 넘긴 열린 Run을 `INCOMPLETE`(결과 unknown)로 표시한다.
 Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL로만 찾을 수 있다.
 
+## 아파트 리뷰 작성 대기 (BE-073 1단계)
+
+`V65__add_apartment_review_pending.sql`(S15P31F104-215, **임시 번호** — 열린 MR의 V60~V64가 병합된 뒤 최신+1로 재조정). 임장 종료 직후
+참여자별 「리뷰 작성 필요」 상태를 한 행으로 남긴다. 리뷰 테이블(BE-072, 214)은 아직 없어 `review_id`에는 FK가 없다.
+
+| 테이블 | 주요 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_review_pending` | `member_id`, `apartment_id`, `study_id`, `field_session_id`, `status`(PENDING/COMPLETED/VOIDED), `ended_at`, `completed_at`, `review_id` | 참여 종료와 같은 트랜잭션에서 만든다. 같은 세션·회원은 한 행(UNIQUE). 본인이 종료를 취소하면 VOIDED, 다시 종료하면 PENDING으로 되살리고, 리뷰 제출 시 COMPLETED(214 연동 후) |
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_review_pending` | FK | `fk_apartment_review_pending_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_review_pending` | FK | `fk_apartment_review_pending_session` | `field_session_id -> field_session.id` ON DELETE CASCADE |
+| `apartment_review_pending` | UNIQUE | `uq_apartment_review_pending_session_member` | `(field_session_id, member_id)` |
+| `apartment_review_pending` | CHECK | `ck_apartment_review_pending_status` | `status IN (PENDING, COMPLETED, VOIDED)` |
+| `apartment_review_pending` | INDEX | `idx_apartment_review_pending_member_status` | `(member_id, status, created_at DESC)` |
+
+- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
+- 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+
 ## 관리자 웹 계정 (BE-071)
 
 `V48__create_admin_account.sql`(S15P31F104-211). 관리자 웹 전용 계정·권한·감사 이력이다. 앱 회원(`member`)과 분리해

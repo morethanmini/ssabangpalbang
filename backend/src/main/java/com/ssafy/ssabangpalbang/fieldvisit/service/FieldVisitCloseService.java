@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
@@ -41,6 +42,7 @@ public class FieldVisitCloseService {
     private final FieldVisitSessionCloser sessionCloser;
     private final ReportRepository reportRepository;
     private final Clock clock;
+    private final ApartmentReviewPendingRecorder reviewPending;
 
     @Transactional
     public CloseResult close(
@@ -92,6 +94,13 @@ public class FieldVisitCloseService {
             participant.endByLeader(
                     endedAt,
                     calculateStayDuration(participant.getStartedAt(), endedAt)
+            );
+            reviewPending.ended(
+                    study.getApartmentId(),
+                    study.getId(),
+                    session.getId(),
+                    participant.getMemberId(),
+                    endedAt
             );
         }
         boolean reportTriggered = sessionCloser.endByLeader(
