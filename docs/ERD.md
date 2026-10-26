@@ -1,5 +1,23 @@
 # 데이터베이스 ERD
 
+## 이사·인테리어 제휴 관리 (BE-046, V58)
+
+`business_account 1 ─ 0..1 partner_profile 1 ─ N partner_profile_region / partner_profile_audit`.
+행위자는 전부 실제 admin_account FK. 관리 업종은 MOVING_PARTNER/INTERIOR_PARTNER만 허용한다.
+
+| 테이블 | 주요 컬럼·제약 | 의미 |
+| --- | --- | --- |
+| partner_profile | business_id UNIQUE FK; service_type CHECK; content JSONB; details_revision>0; row_version≥0 | 제휴 소개·공개 연락처·사례/권리·가격 안내/계약, 무변경 저장도 버전 증가 |
+| partner_profile | status CHECK; approved_business_version/approved_at 동시 존재; ACTIVE는 승인 필수 | 내부 검수 상태. 공개 게시 플래그 아님 |
+| partner_profile | created_by/updated_by/deleted_by_admin_id FK; (created_by_admin_id,client_request_id) UNIQUE; fingerprint | 실제 행위자·멱등 생성·논리 삭제 |
+| partner_profile_region | PK(partner_id,region_code), partner FK, 서울 코드 CHECK | 검색 가능한 취급지역. index(region_code,partner_id) |
+| partner_profile_audit | partner_id FK, UNIQUE(partner_id,partner_version), actor_admin_id FK | 변경당 스냅샷·검수·사유·시각. 감사와 변경 원자 저장 |
+
+관리 필터는 ID 페이지를 먼저 조회한 후 사업자·지역을 묶어 가져온다. 컬렉션 fetch join의 메모리 pagination/N+1을 피한다.
+후보 가드는 스칼라 projection으로 공통 사업자 중지/업종 변경/삭제·승인 당시 version 차이·계약 기간을 매번 재확인한다.
+외부 노출·문의는 false 고정. 참고 가격 UNKNOWN은 0원이 아니며 평균 별점은 후기 없음(null)이다. 실제 후기/가격 정산/문의 모델을 만들지 않는다.
+기존 Flyway SQL/이력을 수정하지 않고 V58만 추가한다. develop의 신고 V57과 운영 적용 V51/V52를 유지한다. 운영 적용 전 번호 충돌·백업·스테이징 확인, 롤백 시 이력 보존. 공식 공개/검수·보관·가격 정책은 팀 합의 필요.
+
 ## 중개사무소 확인·관리 (BE-049, V56)
 
 `business_account (REAL_ESTATE_BROKER) 1 ─ 0..1 broker_office 1 ─ N broker_office_audit`.

@@ -35647,6 +35647,87 @@ Page: `{items,page,size,totalElements,hasNext}`. Audit item: `{auditId,actorAdmi
 
 팀 합의 필요: 공식 확인/공개 항목·재확인/만료 주기·보관/파기·가격·실적/이의제기 기간. 미정 값을 기본값으로 채우지 않는다.
 
+## 관리자 이사·인테리어 제휴 프로필 (BE-046)
+
+Base URI: `/api/v1/admin/bm/partners`. 담당 박재명. BE-071 관리자 웹 쿠키/ACTIVE 계정/BM 권한 필요, 쓰기 CSRF 필수.
+앱 JWT/셀프 수정은 거부한다. 이 API의 모든 응답은 `quoteGuaranteed=false`, `externalDisplayEnabled=false`, `inquiryEnabled=false`다.
+
+| Method | URI (base 기준) | 계약 |
+| --- | --- | --- |
+| POST | `/` | `{clientRequestId:UUID,businessId,details}`. 최초201/정확한 재시도200 |
+| GET | `/` | `type`, `regionCode`, `page=0`, `size=20`. 삭제 제외 id DESC, size최대100 |
+| GET | `/{partnerId}` | 내부 상세. 삭제/미존재404 |
+| PUT | `/{partnerId}` | `{version,details,reason}` 전체 교체. 승인 해제/DRAFT |
+| PATCH | `/{partnerId}/status` | `{version,status,reason}` 검토 제출/중지/만료. 직접 ACTIVE 금지 |
+| POST | `/{partnerId}/reviews` | 아래 검수 요청. 검토 대기에서 승인/보완/반려 |
+| DELETE | `/{partnerId}` | `{version,reason}` 논리 삭제,200/data=null |
+| GET | `/{partnerId}/audits` | page/size, 삭제 후에도 관리자 변경 이력 조회 |
+
+`type`은 MOVING_PARTNER/INTERIOR_PARTNER만 허용하며 프로필에 설정한 업종을 필터한다.
+`regionCode`는 서울 `11` 또는 서울 25개 구의 5자리 코드. `11`은 서울 전체 목록, 구 필터는 해당 구 및 서울 전체 취급 프로필을 포함한다.
+필터 생략은 전체, 서울 외/잘못된 업종은400. page≥0,size1~100, page*size는 정수 offset 범위 이내.
+
+생성 details 예시(모두 가상 자료):
+
+```json
+{
+  "serviceType":"MOVING_PARTNER",
+  "serviceRegionCodes":["11680","11710"],
+  "content":{
+    "displayName":"가상 이사 서비스",
+    "introduction":"서비스 소개. 실제 비용은 현장 견적 필요",
+    "publicContact":"02-1234-5678",
+    "workCases":[{"title":"가상 사례","description":"작업 설명","materialReference":"private-image-reference","rightsEvidence":"private-rights-reference"}],
+    "priceGuidance":{"mode":"UNKNOWN"},
+    "contract":{"reference":"private-contract-reference","version":"v1","startsAt":"2026-10-01T00:00:00Z","endsAt":"2026-11-17T09:00:00Z"}
+  }
+}
+```
+
+- serviceType은 연결 사업자의 현재 업종과 일치해야 한다. 사업자당 프로필 한 개이며 다른 사업자로 연결 변경/삭제 복원 API는 없다.
+- 표시명150자, 소개2000자, 공개 연락처30자 필수. 내부 사업자 contact를 자동 복사하지 않는다. 소개/사례 설명에 줄바꿈 허용.
+- workCases 미입력은[], 최대20개. 각 title150/description1000/materialReference500/rightsEvidence500자 필수. 소재를 다운로드하거나 공개 URL로 변환하지 않는다.
+- priceGuidance 미입력은 UNKNOWN. UNKNOWN에는 금액/기준/날짜/출처를 함께 넣지 않는다. FROM은 minWon만, RANGE는 minWon/maxWon(min≤max).
+- 금액은 원화 정수≥0/최대18자리. FROM/RANGE는 basis(200)/asOf(한국 날짜, 미래 불가)/source(500) 필수. 확정 견적이 아니며 PM-018 광고/리드 과금과 별개다.
+- 계약은 초안에서 미완성 가능. 검토 제출/승인은 reference500/version100/시작·종료 모두 필요하고 종료일은 현재보다 뒤여야 한다. startsAt<endsAt, 실제 후보 적격 구간은 startsAt≤현재<endsAt. 미래 시작 계약 승인도 아직 후보는 아니다.
+- reason은1~500자/공백만 불가/제어문자 거부. 근거 참조에는 비공개 기록 ID를 사용하고 비밀 URL·원본 개인정보를 넣지 않는다.
+
+검수 요청:
+
+```json
+{
+  "version":1,"businessVersion":2,"decision":"APPROVE",
+  "checks":{"contract":true,"rights":true,"contact":true,"priceGuidance":true},
+  "evidenceReferences":["private-review-reference"],"reason":"계약·소재·공개 연락처·가격 안내 확인"
+}
+```
+
+decision=APPROVE/NEEDS_CORRECTION/REJECT. 근거1~20개(각500자) 및 두 현재 version 필수. APPROVE는 모든 checks=true 필요.
+검토 대기에서만 가능하며 승인 시 ACTIVE. 검수일은 서버 기록 시각(approvedAt/감사 createdAt)이다. UNKNOWN 가격도 올바른 안내임을 확인하는 체크이지 금액 확정이 아니다.
+DRAFT/보완/반려/중지/만료/ACTIVE→PENDING_REVIEW, PENDING_REVIEW/ACTIVE→SUSPENDED/EXPIRED. 수정 시 DRAFT/승인 해제, 같은 내용 저장도 version 증가.
+
+응답: `{partnerId,businessId,details,status,version,approvedBusinessVersion,approvedAt,createdByAdminId,updatedByAdminId,createdAt,updatedAt,readiness,reviewSummary,quoteGuaranteed,externalDisplayEnabled,inquiryEnabled}`.
+reviewSummary는 현재 NONE/count0/averageRating 없음(null), 가짜 0점/후기를 만들지 않는다. 시각은 ISO-8601 Instant.
+readiness=`{candidateEligible,blockers}`. 후보 가드는 현재 DB 상태를 스칼라 조회한다. 관리 응답도 현재 업체 상태와 계약을 반영한다.
+blockers: PROFILE_UNAVAILABLE/PROFILE_DELETED/PROFILE_NOT_ACTIVE/BUSINESS_INELIGIBLE/BUSINESS_CHANGED/CONTRACT_MISSING/CONTRACT_NOT_STARTED/CONTRACT_EXPIRED.
+후속 추천/문의는 이 필요조건과 별도 공개·동의·지역 조건을 함께 검사해야 한다.
+Page=`{items,page,size,totalElements,hasNext}`. 감사 item=`{auditId,actorAdminId,action,fromStatus,toStatus,partnerVersion,details,review,reason,createdAt}`.
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | COMMON_INVALID_REQUEST | 필수/가격/권리/날짜/업종/서울 지역/페이지 검증 오류 |
+| 401/403 | BE-071 기존 인증·권한·CSRF 코드 | 전용 세션 없음/만료, 권한 없음/회수, CSRF 누락 |
+| 404 | PARTNER_NOT_FOUND | 없음/삭제. 감사는 삭제 후 허용 |
+| 409 | PARTNER_VERSION_CONFLICT | 프로필 또는 검수 대상 사업자 version 변경 |
+| 409 | PARTNER_STATUS_INVALID | 직접 ACTIVE 등 잘못된 전이 |
+| 409 | PARTNER_REQUEST_CONFLICT | 같은 UUID의 다른 본문 |
+| 409 | PARTNER_ALREADY_EXISTS / PARTNER_DELETED | 사업자에 프로필 존재 / 삭제된 생성 요청 재시도 |
+| 409 | PARTNER_BUSINESS_INELIGIBLE | 업종 불일치/관리 업체 아님/검토 시 비활성 사업자 |
+
+검수 책임·소재 저장/보관·파기·공개 정책·복수 업종/복원·광고/리드 가격/실적/이의제기·문의 동의는 팀 합의 필요. 운영 배포/앱 공개/실제 문의 전송은 이번 구현 밖이다.
+
+---
+
 ## 콘텐츠 신고 접수 (BE-019·BE-020)
 
 Method: POST
