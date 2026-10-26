@@ -28,11 +28,11 @@
 
 **Interfaces:** consumes `AdminBmAccessService.requireActiveBmAdmin()` and `BusinessPartnerRepository.findByIdForUpdate(Long)`; produces `BrokerOfficeService.create/get/list/update/changeStatus/review/delete/audits` and `BrokerReadinessService.assess(Long)` returning `BrokerOfficeResponse.Readiness`.
 
-- [ ] Write failing PostgreSQL tests: DRAFT create/replay; confirmed office listingReady true but external false; changes clear confirmation; business modification/suspension blocks; stale version and direct VERIFIED rejected; evidence/future dates/non-Seoul invalid; duplicates and audit rollback/concurrency guarded.
-- [ ] Run `gradlew.bat postgresTest --tests '*BrokerOfficePostgresTest' --console=plain`; expect feature-missing compile/behavior failure before implementation.
-- [ ] Implement above interfaces, bounded pagination and V56 constraints/indexes matching spec. Persist full private snapshots with checks/evidence in audit.
-- [ ] Same tests pass on PostgreSQL with Flyway/DDL validation.
-- [ ] Commit `feat(S15P31F104-186): 중개사무소 확인 및 적격성 관리`.
+- [x] Write failing PostgreSQL tests: DRAFT create/replay; confirmed office listingReady true but external false; changes clear confirmation; business modification/suspension blocks; stale version and direct VERIFIED rejected; evidence/future dates/non-Seoul invalid; duplicates and audit rollback/concurrency guarded.
+- [x] Run `gradlew.bat postgresTest --tests '*BrokerOfficePostgresTest' --console=plain`; expect feature-missing compile/behavior failure before implementation.
+- [x] Implement above interfaces, bounded pagination and V56 constraints/indexes matching spec. Persist full private snapshots with checks/evidence in audit.
+- [x] Same tests pass on PostgreSQL with Flyway/DDL validation.
+- [x] Commit `feat(S15P31F104-186): 중개사무소 확인 및 적격성 관리`.
 
 ### Task 2: 관리자 HTTP 계약·보안·팀 문서
 
@@ -40,10 +40,10 @@
 
 **Interfaces:** consumes Task 1 service/request/response types; produces `/api/v1/admin/bm/broker-offices` CRUD, status, reviews, audit endpoints. First create 201/replay200, validation400/conflicts409/notfound404.
 
-- [ ] Write failing HTTP tests with real BE-071 cookie login/CSRF: anonymous/app JWT/other permission denied, missingCSRF denied, authorized create/replay/update/review/audit accepted; stale version409; deleted404; list bounds400.
-- [ ] Run `gradlew.bat postgresTest --tests '*BrokerAdminHttpPostgresTest' --console=plain`; expect missing route before controller.
-- [ ] Implement controller/envelopes and document exact API/ERD, verification vs external activation, unresolved policies and safe migration/rollback.
-- [ ] Run `gradlew.bat test postgresTest --tests '*Broker*PostgresTest' --tests '*PresaleCampaignPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdmin*PostgresTest' --tests '*BmActorMigrationPostgresTest' --console=plain`; expect green (default test suite separately if test filter narrows it).
-- [ ] Commit `feat(S15P31F104-186): 관리자 중개사무소 API 및 계약 문서`.
+- [x] Write failing HTTP tests with real BE-071 cookie login/CSRF: anonymous/app JWT/other permission denied, missingCSRF denied, authorized create/replay/update/review/audit accepted; stale version409; deleted404; list bounds400.
+- [x] Run HTTP RED contract on H2 while Docker unavailable (expected404); PostgreSQL contract re-run after implementation with Docker restored. Evidence in BE-049_VERIFICATION.md.
+- [x] Implement controller/envelopes and document exact API/ERD, verification vs external activation, unresolved policies and safe migration/rollback.
+- [x] Run `gradlew.bat postgresTest --tests '*Broker*PostgresTest' --tests '*PresaleCampaignPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdmin*PostgresTest' --tests '*BmActorMigrationPostgresTest' --console=plain` and the default `test` suite separately; both green. Do not apply the PostgreSQL-only `--tests` filter to the default task.
+- [x] Commit `feat(S15P31F104-186): 관리자 중개사무소 API 및 계약 문서`.
 
 Final: full default test suite + focused PostgreSQL regression, independent whole-branch review, no final push/MR/deploy without request.
