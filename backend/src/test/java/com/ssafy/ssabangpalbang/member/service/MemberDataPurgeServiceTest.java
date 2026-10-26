@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
+import com.ssafy.ssabangpalbang.study.service.StudyCancelService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,7 @@ class MemberDataPurgeServiceTest {
     private MemberWithdrawalRepository memberWithdrawalRepository;
     private MemberRepository memberRepository;
     private MemberDataPurgeRepository memberDataPurgeRepository;
+    private StudyCancelService studyCancelService;
     private RefreshTokenStore refreshTokenStore;
     private MemberDataPurgeService service;
 
@@ -45,11 +47,13 @@ class MemberDataPurgeServiceTest {
         memberWithdrawalRepository = mock(MemberWithdrawalRepository.class);
         memberRepository = mock(MemberRepository.class);
         memberDataPurgeRepository = mock(MemberDataPurgeRepository.class);
+        studyCancelService = mock(StudyCancelService.class);
         refreshTokenStore = mock(RefreshTokenStore.class);
         service = new MemberDataPurgeService(
                 memberWithdrawalRepository,
                 memberRepository,
                 memberDataPurgeRepository,
+                studyCancelService,
                 refreshTokenStore,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
@@ -64,6 +68,7 @@ class MemberDataPurgeServiceTest {
         boolean purged = service.purge(WITHDRAWAL_ID);
 
         assertThat(purged).isTrue();
+        verify(studyCancelService).cancelLeaderStudiesOfPurgedMember(MEMBER_ID, NOW);
         verify(memberDataPurgeRepository).deletePersonalData(MEMBER_ID);
         verify(memberDataPurgeRepository, never())
                 .softDeleteContents(anyLong(), any());
@@ -107,6 +112,7 @@ class MemberDataPurgeServiceTest {
         verifyNoInteractions(
                 memberRepository,
                 memberDataPurgeRepository,
+                studyCancelService,
                 refreshTokenStore
         );
     }
@@ -121,6 +127,7 @@ class MemberDataPurgeServiceTest {
         verifyNoInteractions(
                 memberRepository,
                 memberDataPurgeRepository,
+                studyCancelService,
                 refreshTokenStore
         );
     }
@@ -136,7 +143,7 @@ class MemberDataPurgeServiceTest {
 
         assertThatThrownBy(() -> service.purge(WITHDRAWAL_ID))
                 .isInstanceOf(IllegalStateException.class);
-        verifyNoInteractions(memberDataPurgeRepository, refreshTokenStore);
+        verifyNoInteractions(memberDataPurgeRepository, studyCancelService, refreshTokenStore);
         assertThat(activeMember.getEmail()).isEqualTo("member@example.com");
     }
 

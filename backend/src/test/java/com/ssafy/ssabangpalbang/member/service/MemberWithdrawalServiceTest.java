@@ -23,7 +23,6 @@ import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
 import com.ssafy.ssabangpalbang.study.repository.StudyApplicationRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
-import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -53,7 +52,6 @@ class MemberWithdrawalServiceTest {
 
     private MemberRepository memberRepository;
     private MemberWithdrawalRepository memberWithdrawalRepository;
-    private StudyRepository studyRepository;
     private StudyApplicationRepository studyApplicationRepository;
     private StudyMemberRepository studyMemberRepository;
     private FieldParticipantRepository fieldParticipantRepository;
@@ -66,7 +64,6 @@ class MemberWithdrawalServiceTest {
     void setUp() {
         memberRepository = mock(MemberRepository.class);
         memberWithdrawalRepository = mock(MemberWithdrawalRepository.class);
-        studyRepository = mock(StudyRepository.class);
         studyApplicationRepository = mock(StudyApplicationRepository.class);
         studyMemberRepository = mock(StudyMemberRepository.class);
         fieldParticipantRepository = mock(FieldParticipantRepository.class);
@@ -77,7 +74,6 @@ class MemberWithdrawalServiceTest {
         service = new MemberWithdrawalService(
                 memberRepository,
                 memberWithdrawalRepository,
-                studyRepository,
                 studyApplicationRepository,
                 studyMemberRepository,
                 fieldParticipantRepository,
@@ -274,35 +270,20 @@ class MemberWithdrawalServiceTest {
         assertThat(exception.getData())
                 .containsEntry("studyId", 10L)
                 .containsEntry("sessionId", 5L);
-        verify(studyRepository, never()).findBlockingLeaderStudyIds(MEMBER_ID);
         verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
         verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
     }
 
     @Test
-    void 운영_중인_스터디장이면_스터디_ID_목록을_담아_409이다() {
+    void 운영_중인_스터디장이어도_탈퇴를_접수한다() {
         Member member = activeMember();
-        when(jwtTokenProvider.parseRefreshToken(REFRESH_TOKEN))
-                .thenReturn(MEMBER_ID);
-        when(memberRepository.findByIdForUpdate(MEMBER_ID))
-                .thenReturn(Optional.of(member));
-        when(fieldParticipantRepository.findInProgressParticipation(MEMBER_ID))
-                .thenReturn(Optional.empty());
-        when(studyRepository.findBlockingLeaderStudyIds(MEMBER_ID))
-                .thenReturn(List.of(10L, 14L));
+        stubValidRequest(member);
 
-        BusinessException exception = catchThrowableOfType(
-                () -> service.withdraw(MEMBER_ID, request("회원탈퇴")),
-                BusinessException.class
-        );
+        service.withdraw(MEMBER_ID, request("회원탈퇴"));
 
-        assertThat(exception.getErrorCode()).isEqualTo(
-                ErrorCode.MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER
-        );
-        assertThat(exception.getData())
-                .containsEntry("studyIds", List.of(10L, 14L));
-        verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
-        verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.WITHDRAWN);
+        verify(memberWithdrawalRepository).save(any(MemberWithdrawal.class));
+        verify(refreshTokenStore).revokeAll(MEMBER_ID);
     }
 
     private void stubValidRequest(Member member) {
@@ -312,8 +293,6 @@ class MemberWithdrawalServiceTest {
                 .thenReturn(Optional.of(member));
         when(fieldParticipantRepository.findInProgressParticipation(MEMBER_ID))
                 .thenReturn(Optional.empty());
-        when(studyRepository.findBlockingLeaderStudyIds(MEMBER_ID))
-                .thenReturn(List.of());
         when(memberWithdrawalRepository.save(any(MemberWithdrawal.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
     }

@@ -848,7 +848,21 @@ export default function SettingsScreen() {
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        운영 중인 스터디나 임장이 있으면 탈퇴가 제한될 수 있어요.
+                        차단 목록도 함께 지워요. 신고 기록은 처리 후 1년 동안 보관하고, 신고한
+                        사람과의 연결은 끊어요.
+                      </Text>
+                    </View>
+                    <View style={styles.warningRow}>
+                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                      <Text style={styles.warningText}>
+                        스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
+                        스터디원에게 알림이 가요.
+                      </Text>
+                    </View>
+                    <View style={styles.warningRow}>
+                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                      <Text style={styles.warningText}>
+                        진행 중인 임장이 있으면 임장을 마친 뒤 탈퇴할 수 있어요.
                       </Text>
                     </View>
                   </View>

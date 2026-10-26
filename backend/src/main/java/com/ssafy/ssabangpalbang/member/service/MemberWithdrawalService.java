@@ -20,14 +20,12 @@ import com.ssafy.ssabangpalbang.study.domain.StudyMemberRole;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.repository.StudyApplicationRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
-import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 
 @Service
@@ -38,7 +36,6 @@ public class MemberWithdrawalService {
 
     private final MemberRepository memberRepository;
     private final MemberWithdrawalRepository memberWithdrawalRepository;
-    private final StudyRepository studyRepository;
     private final StudyApplicationRepository studyApplicationRepository;
     private final StudyMemberRepository studyMemberRepository;
     private final FieldParticipantRepository fieldParticipantRepository;
@@ -86,8 +83,8 @@ public class MemberWithdrawalService {
             throw new BusinessException(ErrorCode.MEMBER_ALREADY_WITHDRAWN);
         }
 
+        // 스터디장이어도 접수한다. 운영 중 스터디는 유예 동안 그대로 두고, 파기 때 취소한다(MemberDataPurgeService).
         validateNoInProgressFieldParticipation(memberId);
-        validateNoBlockingLeaderStudy(memberId);
 
         Instant withdrawnAt = clock.instant();
         studyApplicationRepository
@@ -159,17 +156,5 @@ public class MemberWithdrawalService {
                             )
                     );
                 });
-    }
-
-    private void validateNoBlockingLeaderStudy(Long memberId) {
-        List<Long> studyIds = studyRepository.findBlockingLeaderStudyIds(
-                memberId
-        );
-        if (!studyIds.isEmpty()) {
-            throw new BusinessException(
-                    ErrorCode.MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER,
-                    Map.of("studyIds", studyIds)
-            );
-        }
     }
 }

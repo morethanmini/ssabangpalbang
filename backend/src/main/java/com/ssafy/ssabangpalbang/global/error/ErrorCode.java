@@ -221,11 +221,6 @@ public enum ErrorCode implements ResponseCode {
             "MEMBER_WITHDRAWAL_FIELD_SESSION_IN_PROGRESS",
             "진행 중인 임장을 종료한 후 회원 탈퇴를 진행해 주세요."
     ),
-    MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER(
-            HttpStatus.CONFLICT,
-            "MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER",
-            "운영 중인 스터디를 정리한 후 회원 탈퇴를 진행해 주세요."
-    ),
     MEMBER_ALREADY_WITHDRAWN(
             HttpStatus.CONFLICT,
             "MEMBER_ALREADY_WITHDRAWN",

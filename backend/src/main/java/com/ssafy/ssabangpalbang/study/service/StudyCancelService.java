@@ -15,6 +15,7 @@ import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import com.ssafy.ssabangpalbang.study.service.port.StudyNotificationPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -54,18 +55,7 @@ public class StudyCancelService {
             );
         }
 
-        Set<Long> recipientIds = cancellationRecipientIds(studyId, memberId);
-        Instant canceledAt = Instant.now();
-        study.cancel(canceledAt);
-        studyRepository.saveAndFlush(study);
-        recipientIds.forEach(recipientId -> studyNotificationPort.notifyStudyCanceled(
-                new StudyNotificationPort.StudyCanceledNotification(
-                        recipientId,
-                        memberId,
-                        studyId,
-                        study.getTitle()
-                )
-        ));
+        cancelAndNotify(study, memberId, Instant.now());
 
         return new StudyCancelResponse(
                 studyId,
@@ -74,6 +64,33 @@ public class StudyCancelService {
                         study.getCanceledAt().atZone(SEOUL_ZONE_ID)
                 )
         );
+    }
+
+    /**
+     * 탈퇴 유예가 끝나 파기되는 스터디장의 운영 중 스터디(진행 중 포함)를 취소하고
+     * 스터디원·대기 신청자에게 알린다(BE-037). 회원 파기와 같은 트랜잭션에서만 부른다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelLeaderStudiesOfPurgedMember(Long leaderId, Instant canceledAt) {
+        for (Long studyId : studyRepository.findActiveLeaderStudyIds(leaderId)) {
+            studyRepository.findForUpdateByIdAndDeletedAtIsNull(studyId)
+                    .ifPresent(study -> cancelAndNotify(study, leaderId, canceledAt));
+        }
+    }
+
+    private void cancelAndNotify(Study study, Long actorId, Instant canceledAt) {
+        Long studyId = study.getId();
+        Set<Long> recipientIds = cancellationRecipientIds(studyId, actorId);
+        study.cancel(canceledAt);
+        studyRepository.saveAndFlush(study);
+        recipientIds.forEach(recipientId -> studyNotificationPort.notifyStudyCanceled(
+                new StudyNotificationPort.StudyCanceledNotification(
+                        recipientId,
+                        actorId,
+                        studyId,
+                        study.getTitle()
+                )
+        ));
     }
 
     private void requireActiveMember(Long memberId) {

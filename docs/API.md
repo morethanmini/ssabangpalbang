@@ -3200,7 +3200,7 @@ Authorization: Bearer {accessToken}
 - 회원을 `status=WITHDRAWN`, `deletedAt=현재 시각`으로 변경한다.
 - 제출한 Refresh Token의 서명·만료 여부와 Access Token 회원과의 일치 여부를 검증한 뒤, 해당 회원의 Redis Refresh Token 키 전체와 모든 FCM 토큰을 폐기한다.
 - `field_participant.status=IN_PROGRESS`이면서 연결된 `field_session.status=IN_PROGRESS`인 임장 참여가 있으면 탈퇴를 제한한다.
-- 해당 회원이 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디가 있으면 탈퇴를 제한한다.
+- 해당 회원이 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디가 있어도 탈퇴를 접수한다. 유예 기간에는 스터디를 그대로 두고(복구하면 그대로 이어간다), 파기 때 취소한다.
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
 - 작성 게시글·댓글·현장 기록은 보존하되 공개 화면에서 회원 정보를 비식별화한다.
@@ -3208,8 +3208,9 @@ Authorization: Bearer {accessToken}
 - 파기 예정 시각 전에 로그인해서 복구하면 회원은 `ACTIVE`, 원장은 `CANCELLED`가 된다. 이미 거절·제외된 스터디 신청·멤버 관계는 되돌리지 않는다.
 - 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
     - 이메일·닉네임을 임의 값으로 바꾸고 비밀번호 해시·연령대·알림 동의를 지운다(`status`는 `WITHDRAWN` 유지).
-    - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), 수신 `notification`, `fcm_token`을 삭제한다.
+    - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제한다.
+    - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
 - 채팅·챗봇 대화·사진·음성 등 GPS/후속 단계 데이터의 파기는 해당 기능 출시 범위에서 추가한다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
@@ -3250,7 +3251,6 @@ Authorization: Bearer {accessToken}
 - `401 AUTH_REFRESH_TOKEN_EXPIRED`
 - `404 MEMBER_NOT_FOUND`
 - `409 MEMBER_WITHDRAWAL_FIELD_SESSION_IN_PROGRESS`: 진행 중인 임장 참여
-- `409 MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER`: 운영 중인 스터디의 스터디장
 - `409 MEMBER_ALREADY_WITHDRAWN`: 이미 탈퇴한 회원
 - `500 COMMON_INTERNAL_SERVER_ERROR`
 
@@ -3301,23 +3301,6 @@ Access Token이 없거나 유효하지 않은 경우
   "data": {
     "studyId":10,
     "sessionId":5
-  },
-  "timestamp":"2026-07-22T10:30:00+09:00"
-}
-```
-
----
-
-#### 409 Conflict — 진행 중인 스터디의 스터디장
-
-```
-{
-  "success":false,
-  "code":"MEMBER_WITHDRAWAL_ACTIVE_STUDY_LEADER",
-  "message":"운영 중인 스터디를 정리한 후 회원 탈퇴를 진행해 주세요.",
-  "data": {
-    "studyIds": [10,14
-    ]
   },
   "timestamp":"2026-07-22T10:30:00+09:00"
 }

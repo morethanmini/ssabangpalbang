@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawal;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
+import com.ssafy.ssabangpalbang.study.service.StudyCancelService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,7 @@ public class MemberDataPurgeService {
     private final MemberWithdrawalRepository memberWithdrawalRepository;
     private final MemberRepository memberRepository;
     private final MemberDataPurgeRepository memberDataPurgeRepository;
+    private final StudyCancelService studyCancelService;
     private final RefreshTokenStore refreshTokenStore;
     private final Clock clock;
 
@@ -61,6 +63,7 @@ public class MemberDataPurgeService {
             );
         }
 
+        studyCancelService.cancelLeaderStudiesOfPurgedMember(memberId, now);
         memberDataPurgeRepository.deletePersonalData(memberId);
         if (withdrawal.isDeleteContents()) {
             memberDataPurgeRepository.softDeleteContents(memberId, now);
