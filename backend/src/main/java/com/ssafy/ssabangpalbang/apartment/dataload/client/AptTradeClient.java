@@ -184,7 +184,9 @@ public class AptTradeClient {
                 text(item, "cdealType"), text(item, "roadNm"),
                 text(item, "roadNmBonbun"), text(item, "roadNmBubun"),
                 text(item, "sggCd"), text(item, "umdCd"),
-                text(item, "aptDong"), text(item, "cdealDay"), text(item, "umdNm")
+                text(item, "aptDong"), text(item, "cdealDay"), text(item, "umdNm"),
+                // S15P31F104-207 원문 보관용. 실제 응답 필드명은 공공데이터 키 승인 후 확인한다(BATCH_INGEST 10.7).
+                text(item, "jibun"), text(item, "buildYear")
         );
     }
 

@@ -63,10 +63,10 @@ public class TransactionPartitionLedgerListener implements StepExecutionListener
                     error == null ? null : error.message()
             ).ifPresent(counts -> log.info(
                     "[batch] 실거래 적재 {} · runKey={} · lawdCode={} · dealYm={} · 수집 {} · 매칭 {} · 신규 {} · 변경 {}"
-                            + " · 결손 {} · 페이지 {}{}",
+                            + " · 결손 {} · 제외 {} · 페이지 {}{}",
                     success ? "완료" : "실패", runKey, lawdCode, dealYm,
                     counts.fetched(), counts.matched(), counts.inserted(), counts.updated(),
-                    counts.gap(), counts.pageCount(),
+                    counts.gap(), counts.excluded(), counts.pageCount(),
                     error == null ? "" : " · " + error.code() + " " + error.message()
             ));
         } catch (DataAccessException exception) {

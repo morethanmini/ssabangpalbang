@@ -13,7 +13,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>필드: {@code sggCd, umdCd, umdNm, aptNm, aptSeq, aptDong, dealYear, dealMonth, dealDay, dealAmount,
- *       excluUseAr, floor, cdealType, cdealDay, roadNm, roadNmBonbun, roadNmBubun}. 없는 필드는 null이다.</li>
+ *       excluUseAr, floor, cdealType, cdealDay, roadNm, roadNmBonbun, roadNmBubun}과 207에서 더한 {@code jibun, buildYear}
+ *       (정규화·매칭에는 쓰지 않는다). 없는 필드는 null이다.</li>
  *   <li>값은 앞뒤 공백을 제거하고 빈 값은 null로 둔다({@link AptTradeItem} 계약과 같다).</li>
  *   <li>최상위가 객체가 아니거나 값이 문자열·null이 아니면 160 계약과 다른 payload로 보고
  *       {@link IllegalArgumentException}을 던진다. 계약에 없는 필드는 무시한다.</li>
@@ -62,7 +63,9 @@ public final class TradePayloadReader {
                 text(root, "umdCd"),
                 text(root, "aptDong"),
                 text(root, "cdealDay"),
-                text(root, "umdNm")
+                text(root, "umdNm"),
+                text(root, "jibun"),
+                text(root, "buildYear")
         );
     }
 

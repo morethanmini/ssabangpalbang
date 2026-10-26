@@ -5,7 +5,9 @@
 --
 -- SELECT만 한다(쓰기 없음). Flyway 경로 밖이라 마이그레이션으로 실행되지 않는다.
 --   psql -v ON_ERROR_STOP=1 -f backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql
--- 결과 열: invariant(I1~I8), subject(위반 대상), detail(비교한 값).
+-- 결과 열: invariant(I1~I8, I10~I11, INFO1), subject(위반 대상), detail(비교한 값).
+-- I10·I11은 S15P31F104-207 결손 제외 규칙 불변식이다. INFO1은 위반이 아닌 정보(원문 보관 전 저장 거래 수)라
+-- 0행이 아닐 수 있다(테스트의 IngestConsistencyChecker는 INFO 쿼리를 위반으로 세지 않는다).
 --
 -- 적재 Job이 실행 중이 아닐 때 돌린다. 실행 중에는 원장 DONE 기록과 Step 실행 COMPLETED 기록 사이의 짧은 틈에
 -- I3이 위반으로 보일 수 있다. I4(RUNNING 원장)는 실행 중에도 정상이면 0행이다.
@@ -13,18 +15,20 @@
 -- 불변식 9(재적재 전후 apartment.id 집합이 줄지 않음)는 실행 전 스냅샷이 필요해 이 파일에 없다(14절 절차).
 --
 -- 형식 규칙(테스트의 IngestConsistencyChecker가 이 파일을 그대로 읽는다):
---   각 쿼리 바로 앞 주석 줄에 [I1] 같은 표시를 두고, 쿼리는 줄 끝 세미콜론으로 끝낸다.
+--   각 쿼리 바로 앞 주석 줄에 [I1]·[INFO1] 같은 표시를 두고, 쿼리는 줄 끝 세미콜론으로 끝낸다.
 --   문자열 안에 세미콜론과 주석 기호를 쓰지 않고, 줄 중간 주석을 두지 않는다.
 
--- [I1] 실거래 원장 DONE: fetched = matched + gap, matched >= inserted + updated
+-- [I1] 실거래 원장 DONE: fetched = matched + gap + excluded, matched >= inserted + updated
+-- excluded(V71, S15P31F104-207)는 제외 규칙으로 저장·결손 없이 센 거래 수다. V71 전 행은 0이다.
 SELECT 'I1' AS invariant,
        'transaction_ingest_task id=' || t.id || ' run_key=' || t.run_key
            || ' lawd_code=' || t.lawd_code || ' deal_ym=' || t.deal_ym AS subject,
        'fetched=' || t.fetched_count || ' matched=' || t.matched_count || ' gap=' || t.gap_count
+           || ' excluded=' || t.excluded_count
            || ' inserted=' || t.inserted_count || ' updated=' || t.updated_count AS detail
 FROM transaction_ingest_task t
 WHERE t.status = 'DONE'
-  AND (t.fetched_count <> t.matched_count + t.gap_count
+  AND (t.fetched_count <> t.matched_count + t.gap_count + t.excluded_count
        OR t.matched_count < t.inserted_count + t.updated_count)
 ORDER BY t.id;
 
@@ -152,4 +156,47 @@ SELECT 'I8' AS invariant,
        'apartment에 없는 apartment_id를 가리키는 행 ' || count(*) || '건, id 범위 ' || min(t.id) || '~' || max(t.id) AS detail
 FROM apartment_transaction t
 WHERE NOT EXISTS (SELECT 1 FROM apartment a WHERE a.id = t.apartment_id)
+HAVING count(*) > 0;
+
+-- [I10] 살아 있는 제외 규칙 범위에 PENDING 실거래 결손이 없다(규칙 생성 때 IGNORED, 이후 수집·재처리는 결손을 만들지 않음)
+SELECT 'I10' AS invariant,
+       'ingest_gap id=' || g.id || ' gap_key=' || g.gap_key AS subject,
+       'exclusion_rule id=' || r.id || ' scope=' || r.scope AS detail
+FROM ingest_gap g
+JOIN ingest_exclusion_rule r
+    ON r.deleted_at IS NULL
+   AND (
+        (r.scope = 'TRANSACTION' AND r.gap_key = g.gap_key)
+        OR (r.scope = 'COMPLEX'
+            AND g.payload ->> 'aptSeq' = r.apt_seq
+            AND (r.apt_dong = '' OR coalesce(g.payload ->> 'aptDong', '') = r.apt_dong))
+   )
+WHERE g.data_type = 'TRANSACTION'
+  AND g.status = 'PENDING'
+ORDER BY g.id, r.id;
+
+-- [I11] 살아 있는 제외 규칙 범위에 저장된 실거래가 없다(저장 거래가 있으면 규칙을 만들지 않고, 이후 수집·재처리는 저장하지 않음)
+SELECT 'I11' AS invariant,
+       'apartment_transaction id=' || t.id || ' dedup_key=' || t.dedup_key AS subject,
+       'exclusion_rule id=' || r.id || ' scope=' || r.scope AS detail
+FROM apartment_transaction t
+JOIN ingest_exclusion_rule r
+    ON r.deleted_at IS NULL
+   AND (
+        (r.scope = 'TRANSACTION' AND r.gap_key = t.dedup_key)
+        OR (r.scope = 'COMPLEX'
+            AND t.apt_seq = r.apt_seq
+            AND (r.apt_dong = '' OR t.apt_dong = r.apt_dong))
+   )
+ORDER BY t.id, r.id;
+
+-- [INFO1] 정보(위반 아님): 원문(transaction_source_record)이 없는 저장 거래 수. 원문 보관(V71) 전에 저장돼 다시 수집되지 않은
+-- 거래다. 관리자 API는 sourceAvailable=false로 보여 준다. 원문 보완 재수집(POST /api/v1/admin/apartment/transactions/recollect)으로 줄어든다.
+SELECT 'INFO1' AS invariant,
+       'apartment_transaction' AS subject,
+       '원문 없는 저장 거래 ' || count(*) || '건' AS detail
+FROM apartment_transaction t
+WHERE NOT EXISTS (
+    SELECT 1 FROM transaction_source_record s WHERE s.dedup_key = t.dedup_key
+)
 HAVING count(*) > 0;
