@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { File, Paths } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
@@ -48,6 +49,14 @@ import {
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
+import { getMyBlocks } from '@/features/member/api/myPage';
+import {
+  MEMBER_BLOCK_ENABLED,
+  MY_BLOCKS_QUERY_KEY,
+  countBlockedMembers,
+  hideBlockedSenders,
+} from '@/features/member/memberBlock';
+import { useMembers } from '@/features/study/useStudyManagement';
 
 // 헤더와 메시지 영역 그라데이션 상단 색을 통일해서 경계가 안 보이게 이어지게 합니다.
 
@@ -210,6 +219,22 @@ export default function ChatRoomScreen() {
 
   const accessToken = useAuthStore((s) => s.accessToken);
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
+  // 차단 반영(FE-010). 지난 이력은 서버가 차단한 회원 메시지를 빼서 주지만, 실시간 메시지는 방 전체에
+  // 한 번에 오므로 앱이 내 차단 목록으로 거른다. 차단은 최대 100명까지만 받아 둔다(그 이상은 드묾).
+  const blocksQuery = useQuery({
+    queryKey: [...MY_BLOCKS_QUERY_KEY, sessionVersion, { size: 100 }],
+    queryFn: () => getMyBlocks(undefined, 100),
+    enabled: MEMBER_BLOCK_ENABLED,
+  });
+  const blockedMemberIds = useMemo(
+    () => new Set(blocksQuery.data?.content.map((member) => member.memberId) ?? []),
+    [blocksQuery.data],
+  );
+  const roomMembersQuery = useMembers(studyId);
+  const blockedMemberCount = countBlockedMembers(
+    roomMembersQuery.data?.members.map((member) => member.memberId) ?? [],
+    blockedMemberIds,
+  );
   // 첨부한 사진: 선택 즉시 미리보기(uploading)로 올려두고, 업로드 끝나면 ready.
   // 실제 전송은 사용자가 보내기 버튼을 눌러야 일어난다.
   const [pendingImage, setPendingImage] = useState<{
@@ -361,7 +386,10 @@ export default function ChatRoomScreen() {
     appAlert('채팅방 오류', message, [{ text: '확인', onPress: goBackOrHome }]);
   }, [fatalError]);
 
-  const renderItems = useMemo(() => buildRenderItems(messages), [messages]);
+  const renderItems = useMemo(
+    () => buildRenderItems(hideBlockedSenders(messages, blockedMemberIds)),
+    [messages, blockedMemberIds],
+  );
 
   const hasOutgoingPayload =
     inputText.trim().length > 0 || pendingImage?.status === 'ready';
@@ -678,6 +706,14 @@ export default function ChatRoomScreen() {
         </Pressable>
       </View>
 
+      {MEMBER_BLOCK_ENABLED && blockedMemberCount > 0 && (
+        <View accessibilityLiveRegion="polite" style={styles.blockedNotice}>
+          <Text style={styles.blockedNoticeText}>
+            차단한 회원 {blockedMemberCount}명의 메시지는 보이지 않아요
+          </Text>
+        </View>
+      )}
+
       <View style={styles.flex}>
         <FlatList
           style={styles.flex}
@@ -887,6 +923,19 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 12,
     color: PLACEHOLDER_COLOR,
+  },
+  blockedNotice: {
+    alignSelf: 'center',
+    marginTop: 4,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+  },
+  blockedNoticeText: {
+    fontSize: 12,
+    color: MUTED_TEXT_COLOR,
   },
 
   listContent: {

@@ -39,10 +39,12 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import {
+  blockMember,
   followMember,
   getMemberReviews,
   getPublicProfile,
   MyPageApiError,
+  unblockMember,
   unfollowMember,
   type CharacterId,
   type PublicProfileFollowing,
@@ -52,6 +54,7 @@ import {
   type ReviewTagSummary,
 } from '@/features/member/api/myPage';
 import { getDevelopmentPublicProfile } from '@/features/member/developmentMyPageData';
+import { MEMBER_BLOCK_ENABLED, memberBlockErrorMessage } from '@/features/member/memberBlock';
 import { useAuthStore } from '@/store/authStore';
 
 type ProfileTabKey = 'studies' | 'reports' | 'following';
@@ -393,8 +396,42 @@ export default function PublicProfileScreen() {
       );
     },
   });
+  // 회원 차단·해제(FE-010). 차단 API 운영 배포 전까지 MEMBER_BLOCK_ENABLED 가 false 라 메뉴가 안 보인다.
+  const blockMutation = useMutation({
+    mutationFn: (target: { memberId: number; nickname: string; block: boolean }) =>
+      target.block ? blockMember(target.memberId) : unblockMember(target.memberId),
+    onSuccess: async (_result, target) => {
+      // 차단하면 서로의 팔로우가 끊기므로 내 정보·프로필·차단 목록을 함께 다시 받는다.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['member', 'me'] }),
+        queryClient.invalidateQueries({ queryKey: ['member', 'public-profile'] }),
+      ]);
+      if (target.block) {
+        appAlert(
+          `${target.nickname}님을 차단했어요`,
+          '서로 팔로우와 쪽지를 할 수 없고, 이 회원의 글·댓글·채팅 메시지가 보이지 않아요.',
+        );
+      } else {
+        appAlert(
+          '차단을 해제했어요',
+          '앞으로 이 회원의 글과 메시지가 다시 보여요. 끊긴 팔로우는 다시 맺어야 해요.',
+        );
+      }
+    },
+    onError: (error, target) => {
+      appAlert(
+        target.block ? '차단하지 못했어요' : '차단을 해제하지 못했어요',
+        memberBlockErrorMessage(
+          target.block ? 'block' : 'unblock',
+          error instanceof MyPageApiError ? error.code : undefined,
+        ),
+      );
+    },
+  });
   const firstPage = profileQuery.data?.pages[0];
   const profile = firstPage?.memberId === memberId ? firstPage : null;
+  const canManageBlock =
+    MEMBER_BLOCK_ENABLED && !isTemporaryDevelopmentSession && profile !== null && !profile.isMe;
   const reviewSummary = memberReviewsQuery.data?.summary ??
     profile?.reviewSummary ?? {
       topTags: [] as ReviewTagSummary[],
@@ -454,6 +491,40 @@ export default function PublicProfileScreen() {
     ]);
   };
 
+  const openBlockMenu = () => {
+    if (!profile || blockMutation.isPending) return;
+    const target = { memberId: profile.memberId, nickname: profile.nickname };
+
+    if (profile.isBlocked) {
+      appAlert(profile.nickname, '차단한 회원이에요.', [
+        { text: '취소', style: 'cancel' },
+        { text: '차단 해제', onPress: () => blockMutation.mutate({ ...target, block: false }) },
+      ]);
+      return;
+    }
+
+    appAlert(profile.nickname, undefined, [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '차단하기',
+        style: 'destructive',
+        onPress: () =>
+          appAlert(
+            `${profile.nickname}님을 차단할까요?`,
+            '서로 팔로우가 끊기고 쪽지를 주고받을 수 없어요. 이 회원의 글·댓글·채팅 메시지가 나에게 보이지 않아요. 상대에게는 알리지 않아요.',
+            [
+              { text: '취소', style: 'cancel' },
+              {
+                text: '차단',
+                style: 'destructive',
+                onPress: () => blockMutation.mutate({ ...target, block: true }),
+              },
+            ],
+          ),
+      },
+    ]);
+  };
+
   const initialErrorMessage =
     profileQuery.error instanceof MyPageApiError && profileQuery.error.code === 'MEMBER_NOT_FOUND'
       ? '탈퇴했거나 존재하지 않는 회원입니다.'
@@ -481,7 +552,20 @@ export default function PublicProfileScreen() {
           <Ionicons color={TEXT_COLOR} name="chevron-back" size={25} />
         </Pressable>
         <Text style={styles.headerTitle}>프로필</Text>
-        <View style={styles.headerButton} />
+        {canManageBlock ? (
+          <Pressable
+            accessibilityLabel={`${profile.nickname}님 메뉴 열기`}
+            accessibilityRole="button"
+            accessibilityState={{ busy: blockMutation.isPending }}
+            disabled={blockMutation.isPending}
+            onPress={openBlockMenu}
+            style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          >
+            <Ionicons color={TEXT_COLOR} name="ellipsis-horizontal" size={22} />
+          </Pressable>
+        ) : (
+          <View style={styles.headerButton} />
+        )}
       </View>
 
       {!isValidMemberId ? (
@@ -548,6 +632,17 @@ export default function PublicProfileScreen() {
                 style={({ pressed }) => [styles.wideActionButton, pressed && styles.pressed]}
               >
                 <Text style={styles.wideActionText}>내 프로필 편집</Text>
+              </Pressable>
+            ) : MEMBER_BLOCK_ENABLED && profile.isBlocked ? (
+              // 차단 관계에서는 팔로우·쪽지가 서버에서 막히므로(BE-024) 버튼 대신 차단 해제를 보여 준다.
+              <Pressable
+                accessibilityLabel={`${profile.nickname}님 차단 해제`}
+                accessibilityRole="button"
+                disabled={blockMutation.isPending}
+                onPress={openBlockMenu}
+                style={({ pressed }) => [styles.wideActionButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.wideActionText}>차단한 회원이에요 · 차단 해제</Text>
               </Pressable>
             ) : (
               <View style={styles.actionRow}>

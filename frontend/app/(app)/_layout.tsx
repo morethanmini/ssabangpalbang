@@ -64,6 +64,7 @@ function renderAppStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="profile-edit" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ headerShown: false }} />
+        <Stack.Screen name="blocked-members" options={{ headerShown: false }} />
         <Stack.Screen name="ads-preview" options={{ headerShown: false }} />
         <Stack.Screen name="member/[memberId]" options={{ headerShown: false }} />
         <Stack.Screen name="message/[memberId]" options={{ headerShown: false }} />
