@@ -9,7 +9,7 @@ AI-017(S15P31F104-206) 챗봇 답변 생성·프롬프트 개선 기록이다. �
 | 이름 | 위치 | 쓰는 곳 | 수정 |
 |---|---|---|---|
 | `ANSWER_SYSTEM_PROMPT`, `build_answer_prompt` | `ai/app/prompts/chatbot_prompt.py` | 운영 답변 생성(`ChatbotAnswerService._generate`) | 이 문서에 기록하고 바꾼다 |
-| `SYSTEM_PROMPT`, `build_user_prompt` | 같은 파일 | 모델 평가 v1~v3, 도곡렉슬 E2E v3 | **고정. 수정 금지** |
+| `SYSTEM_PROMPT`, `build_user_prompt` | 같은 파일 | 모델 평가 v1~v3, 프롬프트 A/B v4의 변경 전 기준 | **고정. 수정 금지** |
 | `SEARCH_QUERY_SYSTEM_PROMPT` | 같은 파일 | 웹 검색어 재작성 | AI-017 범위 밖(검색은 Dani 담당) |
 
 `SYSTEM_PROMPT`와 `build_user_prompt`의 출력은 `ai/app/evaluation/evaluation_policy_v3.json`의 `promptSha256ByCase`에 문항별 SHA-256으로 고정돼 있다. 이 값은 Gemini 3.5 Flash를 고른 v3 평가의 사전 등록 기록이다. 운영 프롬프트를 고칠 때마다 이 해시를 바꾸면 기존 결과와 기록이 맞지 않게 된다. 그래서 운영 프롬프트는 새 이름으로 분리하고, v3 고정본은 "변경 전" 기준선으로 보존한다. `tests/test_chatbot_prompt_dates.py::test_v3_evaluation_prompts_stay_frozen`이 이 고정을 검사한다.
@@ -106,7 +106,7 @@ AI-017(S15P31F104-206) 챗봇 답변 생성·프롬프트 개선 기록이다. �
 - **실제 모델 답변 품질은 측정하지 않았다.** GMS 공용 키를 쓰는 측정은 Dani에게 횟수를 알린 뒤 따로 한다.
 - 기존 평가셋(v1~v3, 도곡렉슬 E2E v3)의 근거에는 날짜가 거의 없다(v1 리포트 13건만 있음, 웹 게시일은 0건). 그래서 이번 변경의 효과를 잴 수 없다. 날짜 8문항과 인수 조건(장소·실거래·근거 없음·도구 실패·민감정보·가공 링크) 7문항을 담은 프롬프트 A/B 평가 v4를 실제 호출 없이 준비했다([MODEL_EVALUATION.md의 v4 절](MODEL_EVALUATION.md#챗봇-프롬프트-ab-v4-근거-날짜-ai-017)). 총 182회 호출이며 아직 실행하지 않았다.
 - 현재 운영 프롬프트에는 개인정보 규칙이 없다. v4 개인정보 문항이 실패하면 다음 개선 항목으로 다룬다.
-- 도곡렉슬 E2E v3(`chatbot_e2e_benchmark_v3.py`)는 운영 서비스가 보낸 시스템 프롬프트가 `SYSTEM_PROMPT`와 같은지 검사한다. 이번 변경 뒤에는 이 수동 실행 스크립트가 실제 실행 시 프롬프트 불일치로 멈춘다. pytest에서는 서비스 경로를 타지 않아 통과한다. E2E는 v4에서 운영 프롬프트 기준으로 새로 만든다.
+- 도곡렉슬 E2E v3(`chatbot_e2e_benchmark_v3.py`)는 운영 서비스가 LLM에 보내는 프롬프트가 운영 프롬프트와 같은지 검사한다. 원래 기준이 `SYSTEM_PROMPT`·`build_user_prompt`라서 이번 변경 뒤에는 실제 실행 시 첫 문항에서 멈추게 됐다. 그래서 기준을 `ANSWER_SYSTEM_PROMPT`·`build_answer_prompt`로 바꿨다. 오늘 날짜는 프롬프트의 `[오늘 날짜]` 블록에서 읽는다. 자정을 넘기는 실행을 위해 한국 날짜 기준 ±1일만 허용한다. 이 도구의 정책 파일은 데이터 해시만 고정하고 평가 코드 해시는 고정하지 않아 정책은 그대로다. 오프라인 테스트만 돌렸고, 운영 DB와 실제 웹 검색을 쓰는 실제 E2E 실행은 하지 않았다. 실제 실행 시점은 검색 담당(Dani)과 정한다.
 - 시스템 프롬프트의 날짜 예시("2026년 3월 기준")를 모델이 그대로 베낄 위험이 있다. 측정 때 예시 날짜가 답변에 나오는지 금지어로 확인한다.
 - 나중에 숫자 검증(AI-017 B)을 넣을 때, 근거 머리줄의 날짜는 근거에 있는 값으로 인정해야 한다.
 

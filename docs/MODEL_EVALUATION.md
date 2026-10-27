@@ -249,6 +249,9 @@ runner는 retrieval Hit@K/MRR, v1 사실 검사, 중복 없는 raw `usedSources`
 - The scripted provider accepts a call only when the system prompt is the
   production prompt and the complete user prompt exactly reconstructs the
   active question and numbered report/web blocks from runtime state.
+  Since AI-017 the production prompt is `ANSWER_SYSTEM_PROMPT` with
+  `build_answer_prompt`; the `[오늘 날짜]` value is read from the prompt and
+  must be within one day of the current KST date.
 - Raw pgvector hits and prompt-visible hits are separate. Hit@K/MRR use only
   `raw_hits[:hitK]`; one-based `usedSources` and final citation checks use the
   post-truncation prompt hits. Web host selection accepts only the exact host
