@@ -3239,7 +3239,8 @@ Authorization: Bearer {accessToken}
 - 회원을 `status=WITHDRAWN`, `deletedAt=현재 시각`으로 변경한다.
 - 제출한 Refresh Token의 서명·만료 여부와 Access Token 회원과의 일치 여부를 검증한 뒤, 해당 회원의 Redis Refresh Token 키 전체와 모든 FCM 토큰을 폐기한다.
 - `field_participant.status=IN_PROGRESS`이면서 연결된 `field_session.status=IN_PROGRESS`인 임장 참여가 있으면 탈퇴를 제한한다.
-- 해당 회원이 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디가 있어도 탈퇴를 접수한다. 유예 기간에는 스터디를 그대로 두고(복구하면 그대로 이어간다), 파기 때 취소한다.
+- 해당 회원이 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디가 있어도 탈퇴를 접수한다. 유예 기간에는 스터디 상태를 그대로 두고(복구하면 그대로 이어간다), 파기 때 취소한다.
+  - 유예 기간에는 승인할 사람이 없으므로 그 스터디는 모집 목록·모집 스터디 수(`recruitingStudyCount`)에서 빠지고, 새 신청은 `409 STUDY_APPLICATION_NOT_ALLOWED`다. 복구하면 다시 보인다.
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
 - 작성 게시글·댓글·현장 기록은 보존하되 공개 화면에서 회원 정보를 비식별화한다.
@@ -3250,6 +3251,7 @@ Authorization: Bearer {accessToken}
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제한다.
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
+    - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
 - 채팅·챗봇 대화·사진·음성 등 GPS/후속 단계 데이터의 파기는 해당 기능 출시 범위에서 추가한다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
@@ -30252,7 +30254,7 @@ POST /api/v1/studies/10/applications
 - `404 STUDY_NOT_FOUND`
 - `409 STUDY_APPLICATION_ALREADY_EXISTS`
 - `409 STUDY_ALREADY_MEMBER`
-- `409 STUDY_APPLICATION_NOT_ALLOWED`
+- `409 STUDY_APPLICATION_NOT_ALLOWED` — 모집 중이 아니거나, 본인이 스터디장이거나, 스터디장이 탈퇴 유예 중
 - `409 STUDY_CAPACITY_FULL`
 
 ---
