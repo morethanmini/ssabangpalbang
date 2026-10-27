@@ -20,6 +20,8 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -34,6 +36,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static com.ssafy.ssabangpalbang.admin.security.AdminSessionAuthenticationFilter.SESSION_COOKIE_NAME;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** MENTOR-11 — 관리자 임장 현황 API: 권한 경로 규칙·입력 검증·응답에 회원 정보가 없음. */
-@WebMvcTest(FieldVisitOverviewController.class)
+@WebMvcTest(controllers = FieldVisitOverviewController.class, properties = "admin.field-visit-overview.enabled=true")
 @Import({AuthSecurityConfiguration.class, AdminSecurityConfiguration.class, GlobalExceptionHandler.class})
 class FieldVisitOverviewControllerTest {
 
@@ -156,5 +159,19 @@ class FieldVisitOverviewControllerTest {
         mockMvc.perform(get(URI).param("date", "2030-01-01").cookie(cookie()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
+    }
+
+    @Test
+    void 기능_플래그가_꺼져_있으면_빈이_만들어지지_않아_경로가_없다() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of())
+                .withUserConfiguration(FieldVisitOverviewController.class)
+                .withBean(FieldVisitOverviewService.class, () -> org.mockito.Mockito.mock(FieldVisitOverviewService.class))
+                .run(context -> assertThat(context).doesNotHaveBean(FieldVisitOverviewController.class));
+        new ApplicationContextRunner()
+                .withUserConfiguration(FieldVisitOverviewController.class)
+                .withBean(FieldVisitOverviewService.class, () -> org.mockito.Mockito.mock(FieldVisitOverviewService.class))
+                .withPropertyValues("admin.field-visit-overview.enabled=true")
+                .run(context -> assertThat(context).hasSingleBean(FieldVisitOverviewController.class));
     }
 }
