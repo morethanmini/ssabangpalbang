@@ -12,6 +12,8 @@ storage-host allowlist. No public ACL, redirect, administrator cookie/header, or
 | POST /media/download-url | input purpose/s3Key; output matching purpose/key, HTTPS downloadUrl and future expiresAt |
 | POST /media/delete | purpose/key; idempotent, matching purpose/key and deleted=true; 404 is also treated as absent |
 
+Signed client PUT grants must expire no later than the pending asset's 24h retention deadline;
+longer grants are rejected so an already-cleaned temporary object cannot be recreated later.
 Verify MUST be idempotent per uploadKey: repeated verification returns the same immutable final key,
 even after a lost response. The final object cannot be overwritten by the original PUT URL. The
 backend registers derivative upload keys in a durable cleanup intent **before** sending bytes and

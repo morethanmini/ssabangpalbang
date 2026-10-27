@@ -36,6 +36,8 @@ public class BmPhotoUploadService {
         });
         if(work.asset().uploadKey()!=null)return uploadResponse(work.asset());
         var prepared=storage.prepare(work.asset().type(),work.asset().size());
+        if(prepared==null||prepared.expiresAt()==null||!prepared.expiresAt().isAfter(clock.instant())
+                ||prepared.expiresAt().isAfter(work.asset().expiresAt()))throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);
         return tx.with(target,null,true,false,c->{Asset a=owned(c,work.asset().id());
             if(c.actor()!=work.actor()||!a.state().equals("PENDING")||!a.expiresAt().isAfter(clock.instant()))conflict();
             if(a.uploadKey()==null)rows.prepared(a.id(),prepared);

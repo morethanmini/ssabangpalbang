@@ -48,7 +48,7 @@ class BmPhotoUploadServiceTest {
     }
     @BeforeEach void setup() {
         jdbc.execute("TRUNCATE bm_photo_cleanup_intent,bm_photo_operation,bm_photo_revision_item,bm_photo_revision,bm_photo_asset,bm_photo_collection CASCADE");
-        actor=new AtomicLong(1);revoked=new AtomicBoolean(false);targetDeleted=new AtomicBoolean(false);clock=new MutableClock();storage=new FakeStorage();
+        actor=new AtomicLong(1);revoked=new AtomicBoolean(false);targetDeleted=new AtomicBoolean(false);clock=new MutableClock();storage=new FakeStorage(clock);
         var access=mock(AdminBmAccessService.class);
         when(access.requireActiveBmAdmin()).thenAnswer(invocation->{if(revoked.get())throw new BusinessException(ErrorCode.ADMIN_ACCESS_DENIED);return actor.get();});
         BmPhotoTargetAdapter adapter=new BmPhotoTargetAdapter() {
@@ -152,21 +152,5 @@ class BmPhotoUploadServiceTest {
         public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId zone){return this;}public Instant instant(){return value;}
         void advance(Duration duration){value=value.plus(duration);}
     }
-    static final class FakeStorage implements BmPhotoStorage {
-        final Map<String,byte[]> objects=new java.util.concurrent.ConcurrentHashMap<>();
-        final Map<String,VerifiedObject> verified=new HashMap<>();boolean failReads,failDeletes;Runnable afterStore=()->{};
-        public PreparedUpload prepare(String type,long bytes) {String key="bm-images/tmp/"+UUID.randomUUID();return new PreparedUpload(key,"https://storage.example.test/"+key,"PUT",Map.of("Content-Type",type),Instant.parse("2026-10-28T00:00:00Z"));}
-        void put(String url,byte[] bytes){objects.put(url.substring("https://storage.example.test/".length()),bytes.clone());}
-        public VerifiedObject verify(String key,String type,long bytes) {
-            if(verified.containsKey(key))return verified.get(key);
-            byte[] data=objects.get(key);if(data==null||data.length!=bytes)throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);
-            String stable="bm-images/final/"+UUID.randomUUID();objects.put(stable,data.clone());var result=new VerifiedObject(stable,type,bytes,"etag");verified.put(key,result);return result;
-        }
-        public byte[] read(VerifiedObject object,long limit){if(failReads)throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);return objects.get(object.key()).clone();}
-        public VerifiedObject store(BmPhotoImageSanitizer.SanitizedImage image,Consumer<PreparedUpload> reserve) {
-            byte[] bytes=image.bytes();var upload=prepare(image.contentType(),bytes.length);reserve.accept(upload);put(upload.uploadUrl(),bytes);
-            var result=verify(upload.uploadKey(),image.contentType(),bytes.length);afterStore.run();return result;
-        }
-        public void delete(String key){if(failDeletes)throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);objects.remove(key);}
-    }
+    static final class FakeStorage extends BmPhotoStorageFixture {FakeStorage(Clock clock){super(clock);}}
 }
