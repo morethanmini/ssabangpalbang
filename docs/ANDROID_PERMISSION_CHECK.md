@@ -21,7 +21,7 @@
 | ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION | 임장 시작 위치 확인, 지도 내 위치 | ❌ 금지 | ✅ |
 | ACCESS_BACKGROUND_LOCATION | — (범위 밖) | ❌ 금지 | ❌ 금지 |
 | FOREGROUND_SERVICE / FOREGROUND_SERVICE_LOCATION | 임장 궤적 수집(화면 꺼져도 유지) | ❌ 금지 | ✅ (FE-016 선언·시연 필요) |
-| ACTIVITY_RECOGNITION | Mapbox 위치 보정(라이브러리 기본) | ❌ 금지 | ⚠️ FE-016 에서 필요 여부 확정 |
+| ACTIVITY_RECOGNITION | `expo-sensors` 기본 선언(걸음 수 Pedometer용). 앱은 Accelerometer만 써서 불필요 (FE-016, `docs/GPS_LOCATION_DECLARATION.md`) | ❌ 금지 | ⚠️ 제거 권장 — `app.config.ts` gps `blockedPermissions` 추가는 팀 확인 후 |
 | CAMERA | 임장 현장 사진 | ❌ 금지 | ✅ |
 | RECORD_AUDIO / MODIFY_AUDIO_SETTINGS | 임장 음성 메모 | ❌ 금지 | ✅ |
 | READ_MEDIA_IMAGES / READ_MEDIA_VISUAL_USER_SELECTED / READ_EXTERNAL_STORAGE | 사진 첨부 | ❌ 금지 | ✅ |
@@ -88,4 +88,4 @@ merged manifest 에 들어 있는 주요 SDK 와 core 에서의 상태:
 - 릴리즈(AAB) 산출물 검사: PLAY-CORE-002 / INF-004 빌드가 나오면 3절 명령으로 core·gps 각각 실행하고 결과를 이 문서와 지라에 남긴다.
 - core 실기기에서 위치 권한 창·좌표 전송이 없는지 네트워크 확인(PLAY-CORE-002 인수 조건).
 - Mapbox 텔레메트리·IP 기반 위치 처리 여부 확인 후 데이터 보안 선언(PM-014)에 반영.
-- gps 의 ACTIVITY_RECOGNITION 필요 여부는 FE-016 에서 확정.
+- gps 의 ACTIVITY_RECOGNITION: FE-016 에서 출처를 확인했다(Mapbox 가 아니라 `expo-sensors` 매니페스트, manifest-merger 보고서). 앱은 Pedometer 를 쓰지 않으므로 gps 에서도 제거를 권장하고, 공용 파일 `app.config.ts` 변경이라 팀 확인 후 반영한다.
