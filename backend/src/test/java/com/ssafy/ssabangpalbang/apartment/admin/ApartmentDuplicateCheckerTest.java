@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.admin;
 
+import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentRepository.AbsorbedAliasRow;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentRepository.ApartmentKeyRow;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentRepository.KaptLoadGapRow;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
@@ -176,6 +177,35 @@ class ApartmentDuplicateCheckerTest {
         ApartmentDuplicateCheckResponse result = checker.check("새단지", "서울특별시 강남구 개포동 12", GAEPO);
 
         assertThat(result.verdict()).isEqualTo(DuplicateVerdict.NO_CANDIDATE);
+    }
+
+    @Test
+    void 병합된_단지는_흡수_별칭의_도로명으로도_대표_아파트_1건을_후보로_낸다() {
+        givenApartments(apartment(61, "개포우성101동", "서울특별시 강남구 개포로 401", GAEPO, ApartmentSource.KAPT));
+        when(repository.findAbsorbedAliasesInDistrict(GANGNAM)).thenReturn(List.of(
+                new AbsorbedAliasRow(61, "개포우성102동", GAEPO_ROAD, "개포동", GAEPO)
+        ));
+        givenGaps();
+
+        ApartmentDuplicateCheckResponse result = checker.check("새로운단지", GAEPO_ROAD, GAEPO);
+
+        assertThat(result.candidates()).containsExactly(new Candidate(
+                61L, "개포우성101동", "서울특별시 강남구 개포로 401", ApartmentSource.KAPT, DuplicateMatchedBy.ROAD_ADDRESS
+        ));
+    }
+
+    @Test
+    void 대표가_부분일치이고_별칭이_단지명_일치면_더_강한_NAME으로_낸다() {
+        givenApartments(apartment(62, "개포우성", "서울특별시 강남구 개포로 401", GAEPO, ApartmentSource.KAPT));
+        when(repository.findAbsorbedAliasesInDistrict(GANGNAM)).thenReturn(List.of(
+                new AbsorbedAliasRow(62, "개포우성102동", "서울특별시 강남구 개포로 402", "개포동", GAEPO)
+        ));
+        givenGaps();
+
+        ApartmentDuplicateCheckResponse result = checker.check("개포우성102동", "서울특별시 강남구 다른로 1", GAEPO);
+
+        assertThat(result.candidates()).extracting(Candidate::apartmentId, Candidate::matchedBy)
+                .containsExactly(tuple(62L, DuplicateMatchedBy.NAME));
     }
 
     private void givenApartments(ApartmentKeyRow... rows) {

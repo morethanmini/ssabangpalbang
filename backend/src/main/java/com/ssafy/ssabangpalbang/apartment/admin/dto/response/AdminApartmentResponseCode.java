@@ -38,6 +38,22 @@ public enum AdminApartmentResponseCode implements ResponseCode {
     ADMIN_APARTMENT_KAPT_DISTINCT_SUCCESS(
             "ADMIN_APARTMENT_KAPT_DISTINCT_SUCCESS",
             "K-apt 단지를 별개 단지로 확정했습니다."
+    ),
+    ADMIN_APARTMENT_MERGE_PREVIEW_SUCCESS(
+            "ADMIN_APARTMENT_MERGE_PREVIEW_SUCCESS",
+            "아파트 병합 미리보기를 계산했습니다."
+    ),
+    ADMIN_APARTMENT_MERGE_SUCCESS(
+            "ADMIN_APARTMENT_MERGE_SUCCESS",
+            "아파트를 병합했습니다."
+    ),
+    ADMIN_APARTMENT_MERGE_HISTORY_SUCCESS(
+            "ADMIN_APARTMENT_MERGE_HISTORY_SUCCESS",
+            "아파트 병합 이력 조회에 성공했습니다."
+    ),
+    ADMIN_APARTMENT_MERGE_CANDIDATES_SUCCESS(
+            "ADMIN_APARTMENT_MERGE_CANDIDATES_SUCCESS",
+            "아파트 병합 후보 조회에 성공했습니다."
     );
 
     private final String code;

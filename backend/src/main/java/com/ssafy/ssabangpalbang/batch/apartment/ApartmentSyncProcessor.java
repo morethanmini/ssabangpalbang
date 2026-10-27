@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.Coordinate;
 import com.ssafy.ssabangpalbang.apartment.dataload.support.ApartmentFieldMapper;
 import com.ssafy.ssabangpalbang.apartment.dataload.support.RoadAddressKey;
+import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.AbsorbedAlias;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ApartmentSnapshot;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSnapshotRepository.ManualApartment;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
@@ -37,6 +38,9 @@ import java.util.function.Supplier;
  *   <li>좌표 조회는 신규 단지, 기존 좌표 없음, 정규화 주소 변경 시에만 한다. 그 외에는 기존 좌표를 유지한다.</li>
  *   <li>신규 단지가 도로명·지번 모두 좌표 없음 → {@code GEOCODING_FAILED} 결손. 기존 단지는 기존 좌표 유지</li>
  *   <li>외부 API 장애({@code ExternalApiException})는 재시도 후 그대로 던져 Partition을 실패시킨다.</li>
+ *   <li>병합으로 흡수된 단지코드(별칭 ABSORBED, S15P31F104-238)는 기본·상세정보만 읽어 별칭 갱신({@code AliasUpdate})으로
+ *       만든다. 아파트 행을 찾거나 만들지 않고 좌표도 조회하지 않는다. 대표 단지코드(PRIMARY)는 기존 단지와 같이 처리하고
+ *       세대수·주차 합계는 Writer가 맞춘다.</li>
  * </ul>
  */
 public class ApartmentSyncProcessor implements ItemProcessor<AptListItem, ApartmentSyncItem> {
@@ -64,6 +68,10 @@ public class ApartmentSyncProcessor implements ItemProcessor<AptListItem, Apartm
         if (complexCode == null) {
             Map<String, String> payload = payload(item, null);
             return new ApartmentSyncItem.Gap(RawGapKey.of(payload), ApartmentGapReason.INVALID_FIELD, payload);
+        }
+        Optional<AbsorbedAlias> absorbed = snapshotRepository.findAbsorbedAlias(complexCode);
+        if (absorbed.isPresent()) {
+            return processAbsorbed(item, complexCode, absorbed.get());
         }
         Optional<ApartmentSnapshot> existing = snapshotRepository.findByComplexCode(complexCode);
         // name은 NOT NULL이라(제안 행 검사) 이름이 빈 기존 단지는 기존 이름을 넘기고, 신규 단지는 저장하지 않는다.
@@ -121,6 +129,33 @@ public class ApartmentSyncProcessor implements ItemProcessor<AptListItem, Apartm
                 coordinate.latitude(),
                 ApartmentFieldMapper.householdCount(basic.kaptdaCnt()),
                 ApartmentFieldMapper.completionYearMonth(basic.kaptUsedate()),
+                ApartmentFieldMapper.parkingSpaceCount(detail.kaptdPcnt(), detail.kaptdPcntu())
+        );
+    }
+
+    /**
+     * 병합으로 흡수된 단지코드(S15P31F104-238): 아파트로 저장하지 않고 별칭 값만 만든다. 좌표·수동 단지 중복 보류는 보지 않는다
+     * (이미 대표 아파트에 묶인 단지다). 이름이 빈 응답은 별칭의 기존 이름을 쓴다. 기본정보가 없으면 다른 단지와 같이
+     * {@code BASIC_INFO_NOT_FOUND} 결손이다.
+     */
+    private ApartmentSyncItem processAbsorbed(AptListItem item, String complexCode, AbsorbedAlias alias) {
+        String name = item.kaptName() != null ? item.kaptName() : alias.name();
+        Optional<AptBasisInfo> basicResult = withRetry(() -> basisInfoClient.getBasic(complexCode));
+        if (basicResult.isEmpty()) {
+            return new ApartmentSyncItem.Gap(
+                    complexCode, ApartmentGapReason.BASIC_INFO_NOT_FOUND, payload(item, null)
+            );
+        }
+        AptBasisInfo basic = basicResult.get();
+        AptDetailInfo detail = withRetry(() -> basisInfoClient.getDetail(complexCode))
+                .orElse(new AptDetailInfo(null, null));
+        return new ApartmentSyncItem.AliasUpdate(
+                complexCode,
+                name,
+                basic.doroJuso() != null ? basic.doroJuso() : basic.kaptAddr(),
+                ApartmentFieldMapper.legalDongCode(item.bjdCode()),
+                item.as3(),
+                ApartmentFieldMapper.householdCount(basic.kaptdaCnt()),
                 ApartmentFieldMapper.parkingSpaceCount(detail.kaptdPcnt(), detail.kaptdPcntu())
         );
     }

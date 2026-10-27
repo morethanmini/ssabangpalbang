@@ -3,7 +3,7 @@
 S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·재적재 규칙이다.
 스키마 정본은 Flyway `V38__add_batch_ingest_schema.sql`,
 `V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이고, 수동 단지 보호(223)는
-`V69__add_apartment_manual_registration.sql`이다.
+`V69__add_apartment_manual_registration.sql`, 분할 단지 병합(238)은 `V70__add_apartment_merge.sql`이다.
 Job·Matcher·Writer 구현은 158~161에서
 이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
 
@@ -20,11 +20,13 @@ Job·Matcher·Writer 구현은 158~161에서
 | `batch_*` 테이블 6개, 시퀀스 3개 | V39 | Spring Batch 5.2.6 JobRepository 메타데이터(원본 스크립트 그대로) |
 | `apartment.source`·`source_note`·`created_by`·`updated_by` | V69 | 단지 출처 `KAPT`(동기화)·`MANUAL`(관리자 수동 등록, `complex_code = MANUAL-{UUID v4}`)와 등록 기록(8.9) |
 | `apartment_kapt_link_decision` | V69 | 동기화가 수동 단지 중복 의심으로 보류한 kaptCode에 대한 관리자 결정(`CONVERTED`·`DISTINCT`, 8.9) |
+| `apartment_kapt_alias` | V70 | 병합된 아파트의 K-apt 단지코드 별칭(`PRIMARY`·`ABSORBED`)과 단지코드별 마지막 K-apt 값. 동기화는 별칭 단지코드를 INSERT하지 않는다(8.10) |
+| `apartment_merge_history` | V70 | 관리자 병합 이력(대표·흡수 id, 흡수 스냅샷, 테이블별 이전·삭제 수, 8.10). 데모 리셋이 보존한다 |
 
 `apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
 함께 지워지지 않도록 하기 위해서이며, `ingest_gap.resolved_by`와 같은 방식이다. 데모 리셋은 V38의 원장·결손·규칙
-테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다). V69 테이블
-(`apartment_kapt_link_decision`)도 보존한다.
+테이블 4개를 보존한다(`batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다). V69·V70 테이블
+(`apartment_kapt_link_decision`, `apartment_kapt_alias`, `apartment_merge_history`)도 보존한다.
 단, 데모 리셋은 member id를 1부터 다시 매기므로 보존된 `created_by`·`resolved_by='ADMIN:{id}'`가 리셋 후 다른
 회원을 가리킬 수 있다. 데모 환경에서만 생기는 일이며, 리셋 후 이 값은 감사 근거로 쓰지 않는다.
 
@@ -216,7 +218,7 @@ V38은 컬럼을 추가하기만 한다. 기존 행은 `aptDong`이 저장돼 �
 > 함께 쌓여 같은 거래가 중복된다. Job에는 이를 막는 차단 장치가 없다(2026-10-20 사용자 결정). 운영·로컬 모두
 > 사람이 순서를 지킨다(10절).
 
-1. **배포**: V38~V40·V69이 함께 들어간 버전을 배포한다(2026-10-26: 157~164·223을
+1. **배포**: V38~V40·V69~V70이 함께 들어간 버전을 배포한다(2026-10-26: 157~164·223·238을
    한 번에 배포하고 그 뒤 재적재한다). 실거래 적재 실행(스케줄 포함)은 멈춰 두고, 기존
    정기 실행(`BATCH_SCHEDULE_ENABLED`)은 끈 채로 둔다(13.7). 옛 `dataload-tx` 프로필 적재기는 163에서 제거됐다.
 2. **백업**: `apartment_transaction`을 덤프한다(예: `pg_dump -t apartment_transaction`).
@@ -277,8 +279,8 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | Manager Step | `apartmentSyncManagerStep`. `batch.ingest.lawd-codes`마다 Partition 1개를 만들고 원장 행을 `PENDING`으로 미리 만든다(`ON CONFLICT DO NOTHING`) |
 | Worker Step | `apartmentSyncWorkerStep:lawd-{lawd_code}`. Partition은 `SyncTaskExecutor`로 **순차 실행**한다(공공데이터 호출 한도·간격 준수). 실행 순서는 보장하지 않는다 |
 | Reader | 단지목록 API를 `open`에서 한 번 조회한다. 같은 `kaptCode`는 첫 항목만 남긴다(경고 로그 1회). `kaptCode`가 없는 항목도 내보내 Processor가 결손으로 남긴다. 상태를 저장하지 않아 실패한 Partition은 처음부터 다시 처리한다 |
-| Processor | 기본정보 → 상세정보 → (필요 시) 좌표. 결과는 저장 대상(`Upsert`) 또는 결손(`Gap`)이며 항목을 거르지 않는다 |
-| Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
+| Processor | 기본정보 → 상세정보 → (필요 시) 좌표. 결과는 저장 대상(`Upsert`), 흡수 단지코드 별칭 갱신(`AliasUpdate`, 8.10) 또는 결손(`Gap`)이며 항목을 거르지 않는다 |
+| Writer | Chunk 1개 = 트랜잭션 1개. `apartment` UPSERT, 병합 별칭 갱신·대표 합계 재계산(8.10), 결손 해결·기록, 원장 카운터 누적을 같은 트랜잭션에서 한다 |
 | 원장 리스너 | Worker Step 시작 시 `RUNNING`(카운터 0, `job_execution_id`, `started_at`), 종료 시 `DONE`/`FAILED` |
 
 수동 확인(로컬): 7절 정리 SQL을 마친 **로컬 DB 복제본**에서 `batch.ingest.lawd-codes=11680`으로 두고 앱을 띄운 뒤
@@ -373,7 +375,8 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
   `RESOLVED`, `resolved_by='BATCH'`, `resolved_at=now()`로 닫는다.
 - 카운터는 **마지막 실행 기준**이다. Worker Step 시작 시 0으로 되돌리고 Chunk 커밋과 같은 트랜잭션에서 더한다.
   - `fetched_count`: Reader가 내보낸 항목 수(중복 `kaptCode` 제외, `kaptCode` 없는 항목 포함)
-  - `inserted_count` / `updated_count`: 8.4의 INSERT / 실제 값이 바뀐 UPDATE
+  - `inserted_count` / `updated_count`: 8.4의 INSERT / 실제 값이 바뀐 UPDATE. 병합 별칭 단지코드는 별칭 값(대표 단지코드는
+    아파트 값 포함)이 바뀌었으면 `updated` 1건이다(8.10). 대표 세대수·주차 합계 재계산은 세지 않는다
   - `gap_count`: 결손으로 기록(신규 또는 `last_seen_at` 갱신)한 단지 수
   - 실패한 Partition은 커밋된 Chunk까지의 값이 남는다.
 - 같은 원장 행이 `PENDING`이 아닌 상태에서 다시 시작되면 `retry_count`를 1 올린다.
@@ -423,9 +426,12 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | 전환 `CONVERTED` | `POST /api/v1/admin/apartment/apartments/{manualId}/convert {kaptCode}` | 수동 단지의 `complex_code = kaptCode`, `source = 'KAPT'`(`id` 불변), 결정 기록, 보류 결손 `RESOLVED`(`ADMIN:{관리자 계정 id}`) | 그 행을 기존 K-apt 단지로 보고 8.4 규칙(null 유지)대로 갱신한다. 찜·스터디·실거래 참조는 그대로다 |
 | 별개 확정 `DISTINCT` | `POST /api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct` | 결정 기록(`apartment_id` NULL), 보류 결손 `RESOLVED` | 그 kaptCode를 새 행으로 INSERT한다(좌표 조회 포함). 수동 단지는 그대로다 |
 
-- 두 결정 모두 그 kaptCode의 행이 이미 있으면 409이고, 이 검사를 결손 검사보다 먼저 한다(동기화가 이미
+- 두 결정 모두 그 kaptCode의 행이 이미 있거나 병합 별칭(8.10)에 있으면 409이고, 이 검사를 결손 검사보다 먼저 한다(동기화가 이미
   저장했으면 결손은 `BATCH`로 닫혀 없으므로 404가 아니라 충돌로 알린다, 2026-10-26 검토). 그다음 그 kaptCode의 PENDING
   `MANUAL_DUPLICATE_SUSPECTED` 결손이 있어야 한다(없으면 404). 이 보류 규칙 때문에 수동 단지와 같은 K-apt 행이 새로 생기는 경우는 없다.
+- 등록·전환·별개 확정은 `IngestJobRunner.runExclusive`(12.5) 잠금 안에서 트랜잭션을 실행·커밋한다(2026-10-26 검토).
+  적재 Job·파이프라인·다른 관리자 변경이 실행 중이면 409 `ADMIN_APARTMENT_INGEST_RUNNING`이다. 그래서 결정·등록이 실행 중인 동기화와
+  겹치지 않는다(아래 "결정과 동기화가 겹치면"은 잠금 이전 경로나 다중 인스턴스에서만 생긴다).
 - 결정과 동기화가 겹치면: 보류 판정(Processor)과 결손 기록(Writer) 사이에 관리자가 결정하면 같은 kaptCode의 PENDING 결손이
   다시 생길 수 있다. 전환이었다면 다음 동기화가 그 행을 저장하며 결손을 `BATCH`로 닫고, 별개 확정이었다면 `DISTINCT` 결정으로
   다음 동기화가 저장하며 닫는다.
@@ -439,6 +445,55 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
   주소의 다른 단지가 있다).
 - `source = 'KAPT'` 단지는 관리자 API로 수정하지 않는다(동기화가 덮는다, 409).
 
+### 8.10 분할 단지 병합과 단지코드 별칭 (S15P31F104-238)
+
+K-apt는 한 물리 단지를 단지코드 여러 개로 나눠 등록하기도 한다(동별: 등촌우성101동/102동, 분양·임대: 오금현대백조/(임대)).
+동기화는 단지코드 1개를 아파트 1행으로 저장하므로 우리 DB에도 여러 행이 생긴다. 관리자가 대표 1개와 흡수 1~5개를 골라 병합하면
+흡수 아파트를 가리키는 모든 행을 대표 `apartment.id`로 옮기고 흡수 행을 지운다. API는 `docs/API.md` "분할 단지 병합", 스키마는
+V70(`docs/ERD.md`). 임대 단지(이름에 `임대`)는 병합하지 않는다(2026-10-22 사용자 결정). 수동 단지(`MANUAL`)는 흡수할 수 없다
+(400 `APARTMENT_MERGE_MANUAL_NOT_ALLOWED`, 2026-10-26 결정 D1): 병합은 K-apt 분할 등록 단지끼리만 한다.
+병합 후보 조회도 수동 단지를 뺀다. 자동 병합·되돌리기는 없다.
+
+**별칭 표 `apartment_kapt_alias`**
+
+- 병합된 아파트의 K-apt 단지코드를 1행씩 둔다. 대표 자신의 코드는 `PRIMARY`(아파트당 1개), 흡수한 코드는 `ABSORBED`다.
+  각 행은 그 단지코드의 마지막 K-apt 값(`name`, `address`, `legal_dong_code`, `dong_name`, `household_count`,
+  `parking_space_count`)을 보관한다. 병합 시점에는 그때 아파트 값으로 채운다.
+- 수동 단지(`MANUAL-…`)는 K-apt 코드가 없어 별칭을 만들지 않는다(수동 단지 흡수 금지 뒤로 병합 대상은 모두 K-apt 단지다).
+- 이전 병합의 대표를 다시 흡수하면 그 별칭을 모두 새 대표로 옮기고 `ABSORBED`로 바꾼다.
+
+**대표 아파트 값**
+
+- `name`·`address`·좌표·법정동·준공연월: 대표 단지코드(`PRIMARY`) 값. 동기화가 기존 방식(8.4)으로 갱신한다.
+- `household_count`·`parking_space_count`: 별칭 행 합계(값이 있는 행만 더함, 모두 NULL이면 NULL). 병합 때와 동기화 때 같은 식으로 맞춘다.
+
+**병합 후 동기화**
+
+- Processor: 단지코드가 `ABSORBED` 별칭이면 아파트 행을 찾거나 만들지 않고, 기본·상세정보만 읽어 `AliasUpdate`로 만든다
+  (좌표·수동 단지 중복 보류(8.9)는 보지 않는다. 이름이 빈 응답이면 별칭의 기존 이름). 기본정보가 없으면 다른 단지와 같이
+  `BASIC_INFO_NOT_FOUND` 결손이다. `PRIMARY` 단지코드는 기존 단지와 똑같이 처리한다(`Upsert`).
+- Writer(같은 Chunk 트랜잭션):
+  1. 이 Chunk의 단지코드 중 별칭에 있는 것을 1회 조회한다.
+  2. 별칭 단지코드는 별칭 행을 8.4와 같은 규칙(null이면 기존 값 유지, 값이 바뀐 행만 UPDATE)으로 갱신한다.
+     `ABSORBED` 단지코드는 `apartment`에 INSERT하지 않는다(Processor를 거치지 않고 `Upsert`로 와도 버린다).
+  3. `PRIMARY` 단지코드는 `apartment` UPSERT도 하되 세대수·주차는 넘기지 않는다(합계를 단지코드 하나의 값으로 덮지 않는다).
+  4. 이 Chunk에서 건드린 병합 아파트의 세대수·주차를 별칭 합계로 다시 맞춘다(값이 달라진 경우만 UPDATE).
+  5. 별칭 단지코드의 PENDING 결손도 저장 성공으로 보고 `BATCH`로 닫는다(8.6).
+- 원장: 별칭 단지코드는 별칭 값(대표는 아파트 값 포함)이 바뀌었으면 `updated` 1건, 아니면 변경없음이다. INSERT는 없다.
+- 결과: 흡수된 단지코드는 다음 동기화에서 새 아파트로 생기지 않는다. 별칭이 지워지면(데모 리셋은 보존한다) 다시 생긴다.
+- 합계 재계산은 스펙의 "Partition 끝" 대신 **Chunk 끝**에서 한다. 같은 병합 아파트의 단지코드가 다른 Chunk로 나뉘어도 Chunk마다
+  별칭 표 전체로 다시 계산하므로 Partition이 끝나면 같은 결과이고, 별칭 갱신과 합계가 한 트랜잭션에 묶인다.
+
+**적재 Job과 배타**
+
+- 병합은 `IngestJobRunner.runExclusive`(12.5) 잠금 안에서 트랜잭션을 실행·커밋한다. 적재 Job이 실행 중이거나 파이프라인이
+  진행 중이면 병합 API가 409다. 병합 도중 동기화가 흡수 단지코드를 처리하면 별칭이 아직 없어 새 행을 INSERT할 수 있기 때문이다.
+
+**매칭·중복 확인(9.8, 223)**
+
+- 매칭 스냅샷과 관리자 중복 확인은 `ABSORBED` 별칭의 이름·주소도 대표 아파트 후보로 본다(9.8).
+- 관리자 전환·별개 확정(8.9)과 중복 확인의 K-apt 적재 실패 결손 일치는 별칭에 있는 kaptCode를 "이미 있는 단지"로 본다.
+
 ## 9. 단지 매칭 (S15P31F104-159)
 
 실거래 1건을 `apartment.id`에 연결하거나, 연결하지 못한 사유를 돌려주는 순수 Java 모듈이다
@@ -449,7 +504,7 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 
 | 요소 | 역할 |
 | --- | --- |
-| `ApartmentMatchSnapshotLoader.load()` | 스프링 빈. `apartment`(id, name, address, dong_name, legal_dong_code, district_code) 1회 + `apartment_match_rule` 1회 조회로 스냅샷을 만든다. 규칙 조회는 지운 규칙도 함께 읽는다(`deleted_at IS NOT NULL AS deleted`, V40) |
+| `ApartmentMatchSnapshotLoader.load()` | 스프링 빈. `apartment`(id, name, address, dong_name, legal_dong_code, district_code) 1회 + 병합 흡수 별칭(`apartment_kapt_alias`, `ABSORBED`, 9.8) 1회 + `apartment_match_rule` 1회 조회로 스냅샷을 만든다. 규칙 조회는 지운 규칙도 함께 읽는다(`deleted_at IS NOT NULL AS deleted`, V40) |
 | `ApartmentMatchSnapshot` | 불변 인덱스: 살아 있는 수동 규칙 `(aptSeq, aptDong) → id`, 지운 규칙 `(aptSeq, aptDong) → 아파트 id 집합`, 도로명 키 → 후보, `법정동\|이름키` → 후보, 법정동 → 후보. 후보는 id 오름차순 |
 | `new ApartmentMatcher(snapshot).match(TradeMatchInput)` | 상태 없는 POJO. 매칭 중 DB를 조회하지 않는다 |
 | `MatchResult.Matched(apartmentId, method, matcherVersion)` | `method` → `apartment_transaction.match_method`, `matcherVersion` → `matcher_version` |
@@ -595,6 +650,20 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
   `MANUAL_RULE`로 붙이고 결손을 닫을 수 있다. 다음 수집에서 다시 떼어진다(9.2 금지 표시 + 10.5).
 - 동 규칙을 지웠는데 같은 aptSeq의 살아 있는 단지 전체 규칙이 있으면, 떼어낸 거래는 다음 재처리·수집에서 단지 전체
   규칙으로 다시 붙는다(떼어내기는 지운 규칙으로 붙은 거래만 기준으로 한다).
+
+### 9.8 병합 흡수 별칭 (S15P31F104-238)
+
+- 스냅샷 로더는 `ABSORBED` 별칭 행(`name`, `address`, `dong_name`, `legal_dong_code`)을 대표 `apartment.id`의 후보로 도로명·
+  단지명·법정동 인덱스에 넣는다. 시군구는 대표 아파트의 `district_code`다(병합은 같은 시군구끼리만 한다). 스냅샷 조회는 1회 늘었다.
+- 그래서 흡수된 단지의 주소로 온 거래도 대표에 매칭된다. 예: 병합 후 102동 도로명(`화곡로68길 103`) 거래 → 대표(101동)
+  `ROAD_ADDRESS`.
+- 한 인덱스 목록에 같은 아파트가 이름키를 달리해 여러 번 있을 수 있다. 매처는 후보 수를 **아파트 id 기준**으로 센다
+  (대표와 별칭이 같은 도로명이어도 모호하지 않다). `AMBIGUOUS_MATCH`의 후보 id도 중복 없이 오름차순이다.
+- `PRIMARY` 별칭은 대표 아파트 행과 같은 단지코드라 인덱스에 따로 넣지 않는다.
+- 병합 후 단지 전체 수동 규칙(`apt_seq`, `apt_dong=''`) 하나로 101·102동 거래가 모두 대표로 간다(207).
+- 병합 때 흡수 아파트를 가리키던 수동 규칙(지운 규칙 포함)은 대표로 옮겨진다. 지운 규칙이 옮겨지면 그 aptSeq(+동) 거래는 대표에
+  자동 매칭되지 않는다(9.2 금지 표시, 병합 미리보기 경고 `DELETED_MATCH_RULE_MOVED`).
+- 병합으로 이미 저장된 거래의 `apartment_id`는 대표로 바뀐다. `match_method`·`matcher_version`은 바꾸지 않는다.
 
 ## 10. TransactionSyncJob (S15P31F104-160)
 
@@ -963,6 +1032,14 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
   볼 수 있어 검사부터 등록까지를 같은 잠금 안에서 한다. 실행 중이면 기다리지 않고 `ALREADY_RUNNING`을 돌려준다.
 - `IngestJobRunner`를 거치지 않고 `JobLauncher`로 직접 실행하면 차단되지 않는다. 운영 실행 경로(163)는 반드시
   `IngestJobRunner`를 쓴다(테스트는 실패 실행을 만들 때만 `JobLauncher`를 직접 쓴다).
+- `runExclusive(Supplier)`(238): 적재 Job과 겹치면 안 되는 작업(아파트 병합)을 같은 잠금 안에서 실행한다. 잠금을 잡은 뒤 적재 Job이
+  실행 중이거나 파이프라인(두 Job 사이 대기 포함)이 진행 중이면 작업을 부르지 않고 `IngestJobRunningException`을 던진다(병합 API는
+  409). 작업이 끝날 때까지(트랜잭션 커밋 포함) 새 실행·재시작은 잠금을 기다린다. 인스턴스 하나 전제(12.1)는 같다.
+  223 수동 등록·전환·별개 확정(8.9, 2026-10-26 검토)도 같은 잠금을 쓰고 실행 중이면 409
+  `ADMIN_APARTMENT_INGEST_RUNNING`이다.
+  `runExclusive`는 잠금을 기다리지 않는다(`tryLock`): 다른 스레드가 쥐고 있으면(다른 관리자 변경 실행 중, Job 등록 중) 바로
+  `IngestJobRunningException`이라 관리자 변경끼리도 한 번에 하나만 실행되고 뒤 요청은 409다. 같은 스레드의 중첩 호출은 재진입한다.
+  실행·재시작·파이프라인 등록(`lock()`)은 관리자 변경이 끝날 때까지 기다린다.
 
 ### 12.6 확인 절차와 알려진 한계
 
@@ -1123,7 +1200,7 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 코드·마이그레이션에서 자동 실행하지 않는다.
 
 1. **스케줄 끈 채 배포**: 서버 `.env.prod`의 `BATCH_SCHEDULE_ENABLED`를 비우거나 `false`로 두고, `BATCH_INTERNAL_TOKEN`
-   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40·V69이 함께 포함된 버전을
+   (충분히 긴 임의 값), `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY`를 채운 뒤 V38~V40·V69~V70이 함께 포함된 버전을
    배포한다(7절 1단계).
    기동 로그에 `[batch-schedule] 적재 정기 실행 켜짐`이 **없는지** 확인한다.
    `PUBLIC_DATA_SERVICE_KEY`가 비면 파이프라인의 아파트 Partition이 모두 실패해 실거래는 실행되지 않는다(13.3 D3). 키를 채워 재기동한 뒤 `restart` 없이 새 파이프라인만 실행한다(13.3).
@@ -1141,12 +1218,17 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
    확인한다.
 7. **다음 날 확인**: 04:00 이후 `/status`의 `latestRun`이 그날 `_001`이고 `finishedAt`이 채워졌는지 본다.
 
-**재적재와 관리자 API(223, 2026-10-26):**
+**재적재와 관리자 API(223·238, 2026-10-26):**
 
-- **운영 조건: 관리자 API는 재적재가 끝나 점검 I7이 0행이 된 뒤에만 쓴다.** 재적재 전 옛 행은 `apt_seq`가 없어 매칭
+- **운영 조건: 관리자 API는 재적재가 끝나 점검 I7이 0행이 된 뒤에만 쓴다.** 재적재 전 옛 행은 `apt_seq`가 없어 병합 후보·매칭
   기준이 맞지 않는다. 관리자 API는
   `/api/v1/admin/apartment/**` 아래에서 BE-071 관리자 웹 세션과 `APARTMENT` 권한으로만 호출된다(2026-10-26 develop 병합 시 임시 공개·
   `admin.apartment-api.enabled` 스위치 제거). 스위치가 없어졌으므로 운영에서는 이 조건을 절차로 지킨다(안: 재적재·I7 확인 전에는 `APARTMENT` 권한을 부여하지 않음, 확정 필요).
+- **로컬에서 이 절차를 다시 실행할 때 남는 테이블:** 7절 정리 SQL은 `apartment_transaction`과 실거래 결손만 지운다. 아래는 그대로 남는다.
+
+  | 테이블 | 재적재에 미치는 영향 |
+  | --- | --- |
+  | `apartment_match_rule`·`apartment_merge_history`·`apartment_kapt_alias` | 관리자 결정이라 남기는 것이 정상이다 |
 
 ### 13.8 알려진 한계
 
@@ -1194,6 +1276,9 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 불변식 9(재적재 전후 `apartment.id` 집합이 줄지 않음)는 실행 전 스냅샷이 필요해 파일에 없다. 리허설·재적재 전에 대상 DB에
 `CREATE TABLE verify_apartment_id_before AS SELECT id FROM apartment;`를 만들고(운영은 별도 승인 후), 끝난 뒤
 `SELECT id FROM verify_apartment_id_before EXCEPT SELECT id FROM apartment;`가 0행인지 본다.
+그 사이 관리자 병합(8.10)이 있었으면 흡수된 id는 정상적으로 사라지므로
+`... EXCEPT SELECT unnest(absorbed_apartment_ids) FROM apartment_merge_history`를
+덧붙여 뺀다(병합은 적재 Job 실행 중에는 거절된다).
 
 ### 14.3 파일 형식 규칙
 

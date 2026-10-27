@@ -20,6 +20,10 @@ import com.ssafy.ssabangpalbang.apartment.dataload.client.KakaoGeocodingClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.GeocodingCandidate;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
+import com.ssafy.ssabangpalbang.batch.run.BatchMetadataQueryRepository;
+import com.ssafy.ssabangpalbang.batch.run.IngestJobRunner;
+import com.ssafy.ssabangpalbang.batch.run.IngestPipelineExecutor;
+import com.ssafy.ssabangpalbang.batch.run.RunKeyGenerator;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -30,6 +34,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.JobInstance;
+import org.springframework.batch.core.JobParameters;
+import org.springframework.batch.core.explore.JobExplorer;
+import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -39,6 +48,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -52,7 +62,8 @@ import static org.mockito.Mockito.when;
 /**
  * S15P31F104-223 관리자 아파트 서비스를 실제 PostgreSQL(Flyway V69까지)에서 검증한다: 수동 등록(MANUAL-UUID, NULL 선택값,
  * 등록자), 서버측 중복 재확인(개포주공6·7단지, K-apt 적재 실패 거부), 법정동·좌표 검증, MANUAL만 수정, 전환·별개 확정과
- * 충돌, 참조 보존. 2026-10-26 검토 반영: 실재하는 K-apt 행 + 결손 없음 → 전환·별개 확정 409(404보다 먼저). 카카오 클라이언트는 mock이고 값은 모두 가짜다.
+ * 충돌, 참조 보존. 2026-10-26 검토 반영: 실재하는 K-apt 행 + 결손 없음 → 전환·별개 확정 409(404보다 먼저), 적재·다른 관리자 변경
+ * 실행 중 등록·전환·별개 확정 409. 카카오 클라이언트는 mock이고 값은 모두 가짜다.
  */
 @Tag("postgres")
 @Testcontainers
@@ -90,10 +101,10 @@ class AdminApartmentServicePostgresTest {
         when(geocodingClient.findCandidates(anyString(), anyInt())).thenReturn(List.of(
                 new GeocodingCandidate(GAEPO_ROAD, "서울특별시 강남구 개포동 12", GAEPO, 127.0654, 37.4812)
         ));
-        service = service();
+        service = service(explorer(Set.of()));
     }
 
-    private AdminApartmentService service() {
+    private AdminApartmentService service(JobExplorer explorer) {
         AdminApartmentRepository repository = new AdminApartmentRepository(jdbcTemplate);
         return new AdminApartmentService(
                 repository,
@@ -101,8 +112,22 @@ class AdminApartmentServicePostgresTest {
                 new ApartmentDuplicateChecker(repository),
                 new AdminGeocodingService(geocodingClient),
                 new IngestGapRepository(jdbcTemplate),
+                new IngestJobRunner(
+                        List.of(),
+                        mock(JobRepository.class),
+                        explorer,
+                        mock(BatchMetadataQueryRepository.class),
+                        mock(RunKeyGenerator.class),
+                        mock(IngestPipelineExecutor.class)
+                ),
                 new DataSourceTransactionManager(dataSource)
         );
+    }
+
+    private static JobExplorer explorer(Set<JobExecution> running) {
+        JobExplorer explorer = mock(JobExplorer.class);
+        when(explorer.findRunningJobExecutions(anyString())).thenReturn(running);
+        return explorer;
     }
 
     @AfterEach
@@ -406,6 +431,30 @@ class AdminApartmentServicePostgresTest {
         assertThat(convertRejected.getErrorCode()).isEqualTo(ErrorCode.APARTMENT_KAPT_CODE_CONFLICT);
         assertThat(distinctRejected.getErrorCode()).isEqualTo(ErrorCode.APARTMENT_KAPT_CODE_CONFLICT);
         assertThat(row(manual.id())).containsEntry("complex_code", manual.complexCode()).containsEntry("source", "MANUAL");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM apartment_kapt_link_decision", Integer.class))
+                .isZero();
+    }
+
+    @Test
+    void 적재나_다른_관리자_변경이_실행_중이면_등록_전환_별개_확정이_409이고_변경이_없다() {
+        AdminApartmentDetailResponse manual = service.register(request("이백이십삼실행중단지", null, null), 5L);
+        long gapId = manualDuplicateGap("T223-K11", List.of(manual.id()));
+        JobExecution running = new JobExecution(new JobInstance(1L, "apartmentSyncJob"), 77L, new JobParameters());
+        AdminApartmentService busy = service(explorer(Set.of(running)));
+
+        assertThat(businessException(() -> busy.register(request("이백이십삼실행중신규", null, null), 5L)).getErrorCode())
+                .isEqualTo(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING);
+        assertThat(businessException(
+                () -> busy.convert(manual.id(), new ApartmentConvertRequest("T223-K11", null), 9L)
+        ).getErrorCode()).isEqualTo(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING);
+        assertThat(businessException(
+                () -> busy.confirmDistinct("T223-K11", new KaptDistinctRequest(null), 9L)
+        ).getErrorCode()).isEqualTo(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING);
+
+        assertThat(manualCount()).isEqualTo(1);
+        assertThat(row(manual.id())).containsEntry("source", "MANUAL");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM ingest_gap WHERE id = ?", String.class, gapId))
+                .isEqualTo("PENDING");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM apartment_kapt_link_decision", Integer.class))
                 .isZero();
     }

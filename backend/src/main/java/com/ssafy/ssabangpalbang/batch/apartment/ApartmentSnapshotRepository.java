@@ -55,6 +55,22 @@ public class ApartmentSnapshotRepository {
         );
     }
 
+    /**
+     * 병합으로 흡수된 단지코드({@code apartment_kapt_alias.role = 'ABSORBED'}, V70, S15P31F104-238)면 그 별칭의 현재 이름을 돌려준다.
+     * 이 단지코드는 {@code apartment}에 INSERT하지 않고 별칭만 갱신한다.
+     */
+    public Optional<AbsorbedAlias> findAbsorbedAlias(String kaptCode) {
+        return jdbcTemplate.query("""
+                        SELECT apartment_id, name
+                        FROM apartment_kapt_alias
+                        WHERE kapt_code = ?
+                          AND role = 'ABSORBED'
+                        """,
+                (resultSet, rowNumber) -> new AbsorbedAlias(resultSet.getLong("apartment_id"), resultSet.getString("name")),
+                kaptCode
+        ).stream().findFirst();
+    }
+
     /** 관리자가 이 kaptCode를 수동 단지와 별개 단지로 확정했는지. */
     public boolean hasDistinctDecision(String kaptCode) {
         Boolean exists = jdbcTemplate.queryForObject("""
@@ -79,5 +95,9 @@ public class ApartmentSnapshotRepository {
     }
 
     public record ManualApartment(long id, String name, String address, String dongName, String legalDongCode) {
+    }
+
+    /** @param apartmentId 이 단지코드가 묶인 대표 아파트 id */
+    public record AbsorbedAlias(long apartmentId, String name) {
     }
 }

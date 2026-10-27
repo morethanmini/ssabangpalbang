@@ -25,7 +25,7 @@
 | I6 | 같은 `(data_type, gap_key)`의 `PENDING`은 최대 1행 | SQL, 위반 키 1행씩 | 부분 UNIQUE `uq_ingest_gap_pending`이 보장 |
 | I7 | `apartment_transaction`의 모든 행은 `match_method`·`apt_seq` NOT NULL | SQL, 요약 1행 | BATCH_INGEST 7절 재적재 이후 기준. 재적재 전 기존 행은 위반으로 나온다 |
 | I8 | `apartment_transaction.apartment_id`는 모두 존재하는 `apartment.id` | SQL, 요약 1행 | FK가 보장 |
-| I9 | `apartment.id` 집합은 재적재 전후로 줄지 않는다 | 실행 전 스냅샷과 비교(5.3) | 점검 SQL에 없다(스냅샷 필요) |
+| I9 | `apartment.id` 집합은 재적재 전후로 줄지 않는다 | 실행 전 스냅샷과 비교(5.3) | 점검 SQL에 없다(스냅샷 필요). 그 사이 관리자 병합(238)으로 지워진 id는 빼고 비교한다(5.2 8단계) |
 
 결과 열은 `invariant`(I1~I8), `subject`(위반 대상: 테이블·id·runKey 등), `detail`(비교한 값)이다.
 
@@ -228,7 +228,13 @@ D2 떼어내기는 매칭 실패에만 적용한다. 점검 SQL I5는 `status = 
    `/status`의 `latestRun.finishedAt`까지 대기 → 실패 Partition이 있으면 `restart` 후 결과를 그대로 기록한다.
 8. **점검**:
    `psql -h 127.0.0.1 -p 55432 -U "$REHEARSAL_PG_USER" -d ssabangpalbang_rehearsal -v ON_ERROR_STOP=1 -f backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql`
-   → 모든 쿼리 0행인지, 같은 접속으로 `SELECT id FROM verify_apartment_id_before EXCEPT SELECT id FROM apartment;` 0행인지(I9) 본다.
+   → 모든 쿼리 0행인지, 같은 접속으로 아래가 0행인지(I9) 본다. 병합으로 정상적으로 지워진 id는 뺀다.
+
+   ```sql
+   SELECT id FROM verify_apartment_id_before
+   EXCEPT SELECT id FROM apartment
+   EXCEPT SELECT unnest(absorbed_apartment_ids) FROM apartment_merge_history;
+   ```
 9. **수치 수집**: 5.4의 SQL·로그로 5.3을 채운다(5.4 SQL도 위와 같은 `-h`·`-p`·`-d`로 실행한다).
 10. **정리**: 앱을 멈추고 복제본 컨테이너를 볼륨까지 지운 뒤 덤프 파일과 셸 변수를 지운다. 원본은 그다음에 다시 켠다.
 

@@ -442,6 +442,44 @@ public class IngestJobRunner {
                 .min(Comparator.comparing(JobExecution::getId));
     }
 
+    /**
+     * 적재 Job과 겹치면 안 되는 관리자 변경(238 아파트 병합)을 실행·재시작과 같은
+     * 잠금 안에서 실행한다. 잠금을 잡은 뒤 적재 Job이 실행 중이거나 파이프라인(두 Job 사이 대기 포함)이 진행 중이면
+     * {@code action}을 부르지 않고 {@link IngestJobRunningException}을 던진다. {@code action}이 끝날 때까지(트랜잭션 커밋 포함)
+     * 새 실행·재시작은 잠금을 기다린다. 배치를 실행하는 인스턴스가 하나라는 전제(12.1)는 실행·재시작과 같다.
+     *
+     * <p>잠금은 기다리지 않는다(S15P31F104-226): 다른 스레드가 쥐고 있으면(다른 관리자 변경 실행 중, Job 등록 중) 바로
+     * {@link IngestJobRunningException}이다. 관리자 변경끼리도 한 번에 하나만 실행하고 뒤 요청은 409로 끝난다. 같은 스레드의 중첩
+     * 호출은 재진입한다.
+     */
+    public <T> T runExclusive(Supplier<T> action) {
+        Objects.requireNonNull(action, "action");
+        if (!lock.tryLock()) {
+            throw new IngestJobRunningException(null, "다른 적재 등록 또는 관리자 변경이 실행 중입니다");
+        }
+        try {
+            Optional<JobExecution> running = findRunningIngestExecution();
+            if (running.isPresent()) {
+                JobExecution execution = running.get();
+                throw new IngestJobRunningException(execution.getId(),
+                        "적재 Job이 실행 중입니다 · job=" + execution.getJobInstance().getJobName()
+                                + " · jobExecutionId=" + execution.getId());
+            }
+            String activeRunKey = activePipelineRunKey;
+            if (activeRunKey != null) {
+                throw new IngestJobRunningException(null, "적재 파이프라인이 진행 중입니다 · runKey=" + activeRunKey);
+            }
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** 적재 Job이 실행 중이거나 파이프라인이 진행 중이면 true. 잠금 없이 보는 값이라 안내용으로만 쓴다. */
+    public boolean isIngestActive() {
+        return activePipelineRunKey != null || findRunningIngestExecution().isPresent();
+    }
+
     /** 실행·재시작과 같은 잠금 안에서 실행한다(기동 시 정리용). */
     <T> T runExclusively(Supplier<T> action) {
         lock.lock();

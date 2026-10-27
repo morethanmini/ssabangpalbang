@@ -5,11 +5,13 @@ import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.DuplicateMatchedBy;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.DuplicateVerdict;
+import com.ssafy.ssabangpalbang.apartment.admin.domain.KaptAliasRole;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentCreateRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentUpdateRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentDetailResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse.Candidate;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptAliasItem;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -211,10 +213,14 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
     }
 
     @Test
-    void 같은_kaptCode_행이_있으면_별개_확정은_409다() throws Exception {
+    void 실행_중이거나_같은_kaptCode_행이_있으면_전환_별개_확정은_409다() throws Exception {
         when(adminApartmentService.confirmDistinct(eq("A10027136"), isNull(), eq(ADMIN_ID)))
+                .thenThrow(new BusinessException(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING))
                 .thenThrow(new BusinessException(ErrorCode.APARTMENT_KAPT_CODE_CONFLICT));
 
+        performAsAdmin(post(BASE + "/kapt-duplicates/A10027136/distinct"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADMIN_APARTMENT_INGEST_RUNNING"));
         performAsAdmin(post(BASE + "/kapt-duplicates/A10027136/distinct"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("APARTMENT_KAPT_CODE_CONFLICT"));
@@ -263,12 +269,41 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
         verify(adminApartmentService).getKaptDuplicates();
     }
 
+    @Test
+    void 상세는_병합된_단지의_K_apt_단지코드_별칭을_돌려준다() throws Exception {
+        when(adminApartmentService.getDetail(2107L)).thenReturn(detail(2107L, ApartmentSource.KAPT, null).withKaptAliases(
+                List.of(
+                        new KaptAliasItem("A13581101", KaptAliasRole.PRIMARY, "등촌우성101동", "서울특별시 강서구 화곡로68길 115"),
+                        new KaptAliasItem("A13581102", KaptAliasRole.ABSORBED, "등촌우성102동", null)
+                )
+        ));
+
+        performAsAdmin(get(BASE + "/2107"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kaptAliases.length()").value(2))
+                .andExpect(jsonPath("$.data.kaptAliases[0].kaptCode").value("A13581101"))
+                .andExpect(jsonPath("$.data.kaptAliases[0].role").value("PRIMARY"))
+                .andExpect(jsonPath("$.data.kaptAliases[1].role").value("ABSORBED"))
+                .andExpect(jsonPath("$.data.kaptAliases[1].name").value("등촌우성102동"))
+                .andExpect(jsonPath("$.data.kaptAliases[1].address").doesNotExist());
+    }
+
+    @Test
+    void 병합되지_않은_단지의_별칭은_빈_배열이다() throws Exception {
+        when(adminApartmentService.getDetail(7L)).thenReturn(detail(7L, ApartmentSource.MANUAL, 5L));
+
+        performAsAdmin(get(BASE + "/7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kaptAliases").isArray())
+                .andExpect(jsonPath("$.data.kaptAliases").isEmpty());
+    }
+
     private static AdminApartmentDetailResponse detail(long id, ApartmentSource source, Long createdBy) {
         OffsetDateTime now = OffsetDateTime.parse("2026-10-22T10:00:00+09:00");
         return new AdminApartmentDetailResponse(
                 id, "MANUAL-0f8fad5b-d9cb-469f-a165-70867728950e", "개포주공6단지", "서울특별시 강남구 개포로 311",
                 "11680", "강남구", "개포동", "1168010300", 37.4812, 127.0654, null, null, null,
-                source, "강남구청 공동주택 현황 확인", createdBy, createdBy, now, now, null
+                source, "강남구청 공동주택 현황 확인", createdBy, createdBy, now, now, null, List.of()
         );
     }
 }

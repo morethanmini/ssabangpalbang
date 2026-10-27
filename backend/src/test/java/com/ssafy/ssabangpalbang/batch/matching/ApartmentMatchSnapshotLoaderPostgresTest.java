@@ -26,8 +26,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * S15P31F104-159 로더 계약: Flyway 적용 스키마의 {@code apartment}·{@code apartment_match_rule}을 쿼리 2회로 읽어
- * 스냅샷을 만들고, 그 뒤 매칭은 DB를 조회하지 않는다.
+ * S15P31F104-159 로더 계약: Flyway 적용 스키마의 {@code apartment}·{@code apartment_match_rule}과 238 병합 흡수 별칭
+ * ({@code apartment_kapt_alias})을 쿼리 3회로 읽어 스냅샷을 만들고, 그 뒤 매칭은 DB를 조회하지 않는다. 별칭 매칭 자체는
+ * {@code ApartmentMatcherAliasTest}·{@code ApartmentSyncAliasPostgresTest}가 본다.
  */
 @Tag("postgres")
 @Testcontainers
@@ -60,7 +61,7 @@ class ApartmentMatchSnapshotLoaderPostgresTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void 아파트와_수동_규칙을_쿼리_2회로_읽고_매칭_중에는_조회하지_않는다() {
+    void 아파트와_흡수_별칭과_수동_규칙을_쿼리_3회로_읽고_매칭_중에는_조회하지_않는다() {
         long woosung101 = insertApartment("T159-1", "등촌우성101동", "서울특별시 강서구 화곡로68길 115",
                 "11500", "화곡동", "1150010300");
         long woosung102 = insertApartment("T159-2", "등촌우성102동", "서울특별시 강서구 화곡로68길 103",
@@ -82,7 +83,7 @@ class ApartmentMatchSnapshotLoaderPostgresTest {
         JdbcTemplate spied = spy(jdbcTemplate);
         ApartmentMatchSnapshot snapshot = new ApartmentMatchSnapshotLoader(spied).load();
         // spy는 내부 위임 호출도 기록하므로 RowMapper 오버로드 호출 수만 센다.
-        verify(spied, times(2)).query(anyString(), any(RowMapper.class));
+        verify(spied, times(3)).query(anyString(), any(RowMapper.class));
         clearInvocations(spied);
         ApartmentMatcher matcher = new ApartmentMatcher(snapshot);
 
@@ -105,7 +106,7 @@ class ApartmentMatchSnapshotLoaderPostgresTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void 지운_규칙도_같은_규칙_조회로_읽어_쿼리는_2회이고_그_아파트로의_자동_매칭을_막는다() {
+    void 지운_규칙도_같은_규칙_조회로_읽어_쿼리는_3회이고_그_아파트로의_자동_매칭을_막는다() {
         long woosung102 = insertApartment("T159-D2", "등촌우성102동", "서울특별시 강서구 화곡로68길 103",
                 "11500", "화곡동", "1150010300");
         long other = insertApartment("T159-D3", "다른단지", "서울특별시 강서구 화곡로68길 200",
@@ -126,7 +127,7 @@ class ApartmentMatchSnapshotLoaderPostgresTest {
 
         JdbcTemplate spied = spy(jdbcTemplate);
         ApartmentMatchSnapshot snapshot = new ApartmentMatchSnapshotLoader(spied).load();
-        verify(spied, times(2)).query(anyString(), any(RowMapper.class));
+        verify(spied, times(3)).query(anyString(), any(RowMapper.class));
         clearInvocations(spied);
         ApartmentMatcher matcher = new ApartmentMatcher(snapshot);
 
