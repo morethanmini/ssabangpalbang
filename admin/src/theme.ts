@@ -13,6 +13,8 @@ export const theme: ThemeConfig = {
     colorLinkHover: BRAND.primaryHover,
     colorSuccess: BRAND.primary,
     colorError: BRAND.error,
+    colorWarning: BRAND.warning,
+    colorInfo: BRAND.info,
     colorText: BRAND.text,
     colorTextSecondary: BRAND.muted,
     colorTextPlaceholder: BRAND.placeholder,

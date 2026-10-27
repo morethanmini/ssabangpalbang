@@ -20,6 +20,11 @@ export const BRAND = {
   divider: '#ECEEED',
   error: '#E1483F',
   errorBackground: '#FDECEC',
+  // 관리자 웹 상태 표시용(앱에는 같은 이름이 없음). 중복 확인 판정·경고·출처 태그 구분에 씁니다.
+  warning: '#D9822B',
+  warningBackground: '#FFF4E5',
+  info: '#4B68CE', // 앱 CALENDAR_SATURDAY_COLOR 와 같은 파랑
+  infoBackground: '#EEF2FC',
 } as const;
 
 /** 앱 카드·바텀시트와 같은 결의 부드러운 그림자 */

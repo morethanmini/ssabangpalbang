@@ -15,12 +15,12 @@ cp .env.example .env.local   # VITE_ADMIN_AUTH_MODE=mock 이면 가짜 로그인
 npm run dev                  # http://localhost:5174/admin/
 ```
 
-| 명령 | 내용 |
-| --- | --- |
-| `npm run dev` | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달) |
-| `npm run typecheck` | 타입 검사 |
-| `npm test` | 권한·메뉴 규칙 단위 테스트 |
-| `npm run build` | 타입 검사 후 `dist/` 생성 |
+| 명령                | 내용                                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `npm run dev`       | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달)                     |
+| `npm run typecheck` | 타입 검사                                                                                                 |
+| `npm test`          | 단위 테스트(권한·메뉴, 아파트 화면의 요청 변환·등록 게이트·오류 매핑·URL 계약·문구 금지어·병합/이관 판단) |
+| `npm run build`     | 타입 검사 후 `dist/` 생성                                                                                 |
 
 ### 개발용 가짜 로그인 (`VITE_ADMIN_AUTH_MODE=mock`)
 
@@ -48,9 +48,12 @@ src/
 │  ├─ access.ts        접근 판단(허용·로그인 필요·403) — 문지기와 메뉴가 같은 기준 사용
 │  ├─ AuthProvider.tsx 세션 복구(booting)·로그인·로그아웃·세션 만료 시 캐시 비우기
 │  └─ RequireAccess.tsx 라우트 문지기
-├─ components/         BrandMark(영문 로고)·PageHeader(화면 큰 제목)·FullPageSpinner
+├─ components/         BrandMark(영문 로고)·PageHeader(화면 큰 제목)·FullPageSpinner·공용 조회 오류/확인 패널, apartment/ 아파트 공용
 ├─ layout/AdminLayout.tsx 왼쪽 메뉴 + 상단 바 + 본문
-└─ pages/              로그인·홈·403·404·준비 중 화면
+├─ hooks/              useSingleFlight(변경 요청 연타 방지)
+├─ constants/          서울 25개 구 코드
+├─ utils/format.ts     시각(Asia/Seoul)·숫자·"모름" 표시
+└─ pages/              로그인·홈·403·404·준비 중 화면, apartments/ 아파트 기준정보
 ```
 
 ## 화면 추가하는 법 (담당자용)
@@ -60,26 +63,34 @@ src/
 ```ts
 import { request } from './client';
 
-export interface AdCampaign { id: number; title: string; status: 'PENDING' | 'ACTIVE' | 'STOPPED' }
+export interface AdCampaign {
+  id: number;
+  title: string;
+  status: 'PENDING' | 'ACTIVE' | 'STOPPED';
+}
 
 export const getAdCampaigns = (page: number) =>
-  request<{ content: AdCampaign[]; totalElements: number }>('/bm/ads', { query: { page, size: 20 } });
+  request<{ content: AdCampaign[]; totalElements: number }>('/bm/ads', {
+    query: { page, size: 20 },
+  });
 
-export const stopAdCampaign = (id: number) => request<void>(`/bm/ads/${id}/stop`, { method: 'POST' });
+export const stopAdCampaign = (id: number) =>
+  request<void>(`/bm/ads/${id}/stop`, { method: 'POST' });
 ```
 
 - 주소는 `/api/v1/admin` 뒤 부분만 씁니다. 쿠키·에러·401(세션 만료) 처리는 `client.ts` 가 알아서 합니다.
 - API 주소 앞부분은 권한마다 정해져 있습니다. 서버가 이 앞부분으로 권한을 검사하므로(BE-071) 다른 앞부분을 쓰면 403 이 납니다.
 
-  | 권한 | API 앞부분 | 예 |
-  | --- | --- | --- |
-  | `COMMUNITY` | `/community/` | `/community/reports` |
-  | `BM` | `/bm/` | `/bm/ads` |
+  | 권한        | API 앞부분           | 예                                  |
+  | ----------- | -------------------- | ----------------------------------- |
+  | `COMMUNITY` | `/community/`        | `/community/reports`                |
+  | `BM`        | `/bm/`               | `/bm/ads`                           |
   | `APARTMENT` | `/apartment/` (단수) | `/apartment/transactions/unmatched` |
-  | `REVIEW` | `/review/` | `/review/verifications` |
-  | `AI_OPS` | `/ai-ops/` | `/ai-ops/runs` |
+  | `REVIEW`    | `/review/`           | `/review/verifications`             |
+  | `AI_OPS`    | `/ai-ops/`           | `/ai-ops/runs`                      |
 
   화면 주소(`/apartments`, `/ai/runs` 등)와는 따로입니다.
+
 - `fetch` 를 화면에서 직접 쓰지 마세요.
 
 ### 2. 화면 만들기 — `src/pages/<화면>.tsx`
@@ -107,7 +118,12 @@ export function AdCampaignListPage() {
         { title: '제목', dataIndex: 'title' },
         { title: '상태', dataIndex: 'status', render: (s) => <Tag>{s}</Tag> },
       ]}
-      pagination={{ current: page + 1, pageSize: 20, total: data?.totalElements, onChange: (p) => setPage(p - 1) }}
+      pagination={{
+        current: page + 1,
+        pageSize: 20,
+        total: data?.totalElements,
+        onChange: (p) => setPage(p - 1),
+      }}
     />
   );
 }
@@ -130,13 +146,74 @@ export function AdCampaignListPage() {
 
 ### 주소 규칙
 
-| 종류 | 형식 | 예 |
-| --- | --- | --- |
+| 종류 | 형식                    | 예                       |
+| ---- | ----------------------- | ------------------------ |
 | 목록 | `/<메뉴>/<대상 복수형>` | `/bm/ads`, `/apartments` |
-| 상세 | `/<메뉴>/<대상>/:id` | `/bm/ads/12` |
-| 등록 | `/<메뉴>/<대상>/new` | `/bm/ads/new` |
+| 상세 | `/<메뉴>/<대상>/:id`    | `/bm/ads/12`             |
+| 등록 | `/<메뉴>/<대상>/new`    | `/bm/ads/new`            |
 
 숫자만 있는 주소(`/admin/1`)는 쓰지 않습니다. 브라우저 주소에는 앞에 `/admin` 이 붙습니다.
+
+## 아파트 기준정보 (ADMIN-FE-001)
+
+지라 S15P31F104-224. 짝 BE: 223(기준정보·수동 등록), 238(분할 단지 병합), 수동 단지 삭제·이관(D1). 스펙 `docs/review/spec-admin-apartment-web.md`.
+
+### 화면 주소
+
+| 주소                          | 화면                                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/apartments`                 | 목록·검색(검색어·시군구·출처, URL 쿼리로 새로고침·뒤로가기 유지, 화면 페이지 1부터·API 0부터)  |
+| `/apartments/new`             | 수동 등록: 1) 기존 단지 찾기 → 2) 주소 검색·지도 좌표·등록 정보 → 3) 서버 중복 확인 → 등록     |
+| `/apartments/:id`             | 상세(지도 읽기 전용, K-apt 연결 결정·병합 별칭·병합 이력). 404 면 병합 이력으로 대표 단지 안내 |
+| `/apartments/:id/edit`        | 수동 단지 수정(PATCH 전체 교체). K-apt 단지는 폼 대신 수정 불가 안내                           |
+| `/apartments/kapt-duplicates` | K-apt 보류 목록: 수동 단지로 전환 / 별개 단지로 확정                                           |
+| `/apartments/merge`           | 분할 단지 병합(K-apt 단지끼리, 미리보기 → 확인 → 실행)                                         |
+| `/apartments/:id/transfer`    | 수동 단지 삭제·이관(미리보기 → 확인 → 실행, 미완료면 수동 단지 유지)                           |
+
+메뉴는 "아파트 기준정보" 하나이고 하위 화면은 헤더 버튼으로 들어갑니다(모두 `APARTMENT` 권한).
+법정동 이름 검색은 목록 API 가 지원하지 않아 시군구 필터 + 검색어 + 결과 표의 법정동 열로 대신합니다.
+
+### 225(미매칭)·227(검수·재연결)이 가져다 쓰는 것
+
+- `src/api/apartments.ts` — 타입·요청 함수·쿼리 키 `apartmentKeys`(모두 `['admin', 'apartment', ...]`).
+  병합·이관·전환 뒤에는 사라진 id 의 `detail` 을 `removeQueries` 하고 `apartmentKeys.all` 을 무효화합니다.
+- `src/api/apiErrors.ts` — `isIngestRunningError`, `hasErrorCode`, `getValidationError`, `getErrorData`,
+  `describeApiError`(401 은 null, 403·실행 중 409·네트워크 문구), `toFormFieldErrors`(서버 `data.field` → 폼 칸).
+  `client.ts` 의 `ApiError.data` 에 서버 실패 응답 `data` 가 실립니다(없으면 `null`).
+  조회(GET) 실패 문구는 `describeQueryError` — 403 을 "권한이 없어요."로만 보여 주고(보안 토큰·새로고침 안내 없음) 그 밖은 `describeApiError` 와 같습니다.
+- 공용 컴포넌트 — `QueryErrorResult`(403 재시도 없음·404·실패+다시 시도), `ServerWarningList`, `ImpactPreviewPanel`
+  (확인 체크 + 중복 제출 방지 실행 버튼), `CompareCard`, `apartment/ApartmentSourceTag`, `apartment/ApartmentSearchSelect`,
+  `apartment/CoordinateMap`, `apartment/ReferenceCountsTable`. 변경 버튼은 `hooks/useSingleFlight` 로 연타를 막습니다.
+- 등록 화면 진입·복귀 계약 — `src/pages/apartments/registerLink.ts`
+
+  ```ts
+  // 225 → 등록 화면
+  navigate(
+    buildApartmentRegisterUrl(
+      { name, address, legalDongCode, dongName, aptSeq },
+      '/transactions/unmatched?aptSeq=11680-9999',
+    ),
+  );
+  // 등록(또는 "이 단지 사용") 뒤 → /transactions/unmatched?aptSeq=11680-9999&linkApartmentId=4001
+  // 225 복귀 화면: parseLinkApartmentId(location.search) 로 읽고 replace 로 주소에서 지웁니다.
+  ```
+
+  `returnTo` 는 `/transactions/` 로 시작하는 앱 내부 경로만 받고(그 밖은 무시하고 일반 등록처럼 동작), `legalDongCode` 는 숫자 10자리일 때만 채웁니다.
+  `classifyReturnTo(returnTo)` 가 경로로 돌아갈 화면을 고릅니다: `/transactions/unmatched…` → "미매칭 화면", `/transactions/matches…`(227 재연결 포함) → "검수·재연결 화면", 그 밖 → "이전 화면". 등록 화면의 상단 안내·뒤로 버튼·성공 창 버튼 문구가 이 값을 씁니다.
+
+### 지도
+
+- Leaflet + OpenStreetMap 타일(`leaflet`, `react-leaflet` 5, `@types/leaflet`). 키·도메인 등록이 필요 없고 지도 오른쪽 아래에
+  "© OpenStreetMap contributors" 를 표기합니다. 마커는 이미지 대신 `BRAND` 색 점(`L.divIcon`)입니다.
+- 지도 코드는 `components/apartment/CoordinateMapView.tsx` 한 곳이고 `CoordinateMap` 이 `React.lazy` 로 처음 열 때만 불러옵니다.
+  지도를 바꾸려면 이 두 파일과 의존성만 바꾸면 됩니다.
+- 좌표는 주소 검색(카카오) 결과 WGS84 를 그대로 쓰고, 지도 클릭·마커 드래그와 위도·경도 칸이 서로 맞춰집니다.
+
+### 로컬 확인
+
+- 주소 검색·등록·주소를 바꾼 수정은 서버가 카카오 주소 검색을 부르므로 백엔드에 유효한 `KAKAO_REST_API_KEY`(로컬 API 사용 설정)가 필요합니다.
+  없거나 거절되면 503 `APARTMENT_GEOCODING_UNAVAILABLE` 이 나고 화면은 입력을 유지한 채 다시 시도를 안내합니다.
+- 아파트 화면은 가짜 로그인(`mock`)·목업 응답으로 확인하지 않습니다. `VITE_ADMIN_AUTH_MODE=server` 로 실제 백엔드에 붙여 확인합니다.
 
 ## 권한과 보안
 
@@ -147,11 +224,11 @@ export function AdCampaignListPage() {
 
 ## 백엔드(BE-071) 인증 계약
 
-| 요청 | 응답 |
-| --- | --- |
+| 요청                                                    | 응답                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------- |
 | `POST /api/v1/admin/auth/login` `{ loginId, password }` | 관리자 세션 쿠키(HttpOnly) 발급 + `{ adminId, name, permissions[] }` |
-| `GET /api/v1/admin/auth/me` | 세션이 있으면 위와 같은 정보, 없으면 401 |
-| `POST /api/v1/admin/auth/logout` | 세션 폐기 |
+| `GET /api/v1/admin/auth/me`                             | 세션이 있으면 위와 같은 정보, 없으면 401                             |
+| `POST /api/v1/admin/auth/logout`                        | 세션 폐기                                                            |
 
 - 응답은 백엔드 공통 형식 `{ success, code, message, data }` 를 그대로 씁니다.
 - 앱 토큰(Bearer)은 쓰지 않습니다. 모든 요청에 `credentials: 'include'`.
