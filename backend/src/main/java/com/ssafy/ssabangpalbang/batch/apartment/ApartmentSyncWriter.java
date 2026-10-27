@@ -31,7 +31,9 @@ import java.util.TreeMap;
  * <ol>
  *   <li>{@code apartment} 다중 VALUES UPSERT. 키는 {@code complex_code}, {@code id}는 바꾸지 않는다.
  *       {@code name} 외의 값은 새 값이 null이면 기존 값을 유지하고, 실제로 바뀐 행만 UPDATE한다.
- *       {@code RETURNING (xmax = 0)}으로 INSERT/UPDATE를 구분하고, 반환되지 않은 행은 변경없음이다.</li>
+ *       {@code RETURNING (xmax = 0)}으로 INSERT/UPDATE를 구분하고, 반환되지 않은 행은 변경없음이다.
+ *       {@code source = 'MANUAL'} 행(관리자 수동 등록, S15P31F104-223)은 UPDATE하지 않는다. 수동 단지 키는
+ *       {@code MANUAL-…}이라 K-apt 목록과 겹치지 않지만 명시적으로 보장한다.</li>
  *   <li>저장에 성공한 단지의 PENDING 결손을 {@code RESOLVED}({@code resolved_by='BATCH'})로 닫는다.</li>
  *   <li>결손 단지를 PENDING으로 기록(또는 {@code last_seen_at} 갱신)한다.</li>
  *   <li>원장 카운터를 누적한다.</li>
@@ -62,7 +64,8 @@ public class ApartmentSyncWriter implements ItemWriter<ApartmentSyncItem> {
                 completion_year_month = COALESCE(EXCLUDED.completion_year_month, a.completion_year_month),
                 parking_space_count = COALESCE(EXCLUDED.parking_space_count, a.parking_space_count),
                 updated_at = now()
-            WHERE (
+            WHERE a.source = 'KAPT'
+              AND (
                 a.name, a.address, a.district_code, a.district_name, a.dong_name,
                 a.legal_dong_code, a.longitude, a.latitude, a.household_count,
                 a.completion_year_month, a.parking_space_count
@@ -182,7 +185,7 @@ public class ApartmentSyncWriter implements ItemWriter<ApartmentSyncItem> {
                 gap.gapKey(),
                 toJson(gap.payload()),
                 gap.reason().name(),
-                gap.reason().detail(),
+                gap.detail(),
                 null
         );
     }

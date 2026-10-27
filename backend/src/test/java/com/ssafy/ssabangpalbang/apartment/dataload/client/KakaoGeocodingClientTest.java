@@ -75,6 +75,55 @@ class KakaoGeocodingClientTest {
     }
 
     @Test
+    void findCandidatesReturnsAddressesLegalDongCodeAndSendsSize() {
+        server.expect(requestTo(containsString("size=5")))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "KakaoAK kakao-test-key"))
+                .andRespond(withSuccess("""
+                        {"documents":[
+                          {"x":"127.0654","y":"37.4812",
+                           "address":{"address_name":"서울 강남구 개포동 12","b_code":"1168010300"},
+                           "road_address":{"address_name":"서울 강남구 개포로 311"}},
+                          {"x":"bad","y":"37.0","address":{"b_code":"1168010100"},"road_address":null},
+                          {"x":"127.1","y":"37.5","address":null,"road_address":{"address_name":"서울 강남구 도로 1"}}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var candidates = client.findCandidates("서울 강남구 개포로 311", 5);
+
+        assertThat(candidates).hasSize(2);
+        assertThat(candidates.get(0)).satisfies(candidate -> {
+            assertThat(candidate.roadAddress()).isEqualTo("서울 강남구 개포로 311");
+            assertThat(candidate.jibunAddress()).isEqualTo("서울 강남구 개포동 12");
+            assertThat(candidate.legalDongCode()).isEqualTo("1168010300");
+            assertThat(candidate.longitude()).isEqualTo(127.0654);
+            assertThat(candidate.latitude()).isEqualTo(37.4812);
+        });
+        assertThat(candidates.get(1).legalDongCode()).as("지번 주소 없음").isNull();
+        assertThat(candidates.get(1).jibunAddress()).isNull();
+        server.verify();
+    }
+
+    @Test
+    void findCandidatesWithBlankAddressDoesNotCall() {
+        assertThat(client.findCandidates(" ", 5)).isEmpty();
+        assertThat(client.getCallCount()).isZero();
+    }
+
+    @Test
+    void findCandidatesFailureIsExternalApiExceptionWithoutKey() {
+        server.expect(requestTo(containsString("query=")))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+
+        ExternalApiException exception = catchThrowableOfType(
+                ExternalApiException.class, () -> client.findCandidates("서울 강남구", 5)
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.EXTERNAL_API_FAILED);
+        assertThat(exception.getMessage()).doesNotContain("kakao-test-key");
+        server.verify();
+    }
+
+    @Test
     void timeoutIsRetryableFailure() {
         server.expect(requestTo(containsString("query=")))
                 .andRespond(withException(new SocketTimeoutException("Read timed out")));

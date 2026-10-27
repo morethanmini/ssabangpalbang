@@ -237,6 +237,32 @@ class ApartmentMatcherTest {
     }
 
     @Test
+    void 카카오_약칭_주소로_등록한_수동_단지도_도로명으로_매칭한다() {
+        // 223 수동 등록은 카카오 주소 검색의 약칭 주소("서울 강남구 …")를 그대로 저장할 수 있다(2026-10-26 검토 B High).
+        ApartmentMatcher matcher = matcher(List.of(
+                apartment(5, "역삼수동단지", "서울 강남구 역삼로 314", "역삼동", YEOKSAM)
+        ));
+
+        assertThat(matcher.match(road("다른이름", "역삼로", "00314", "00000")))
+                .isEqualTo(new Matched(5, MatchMethod.ROAD_ADDRESS, VERSION));
+    }
+
+    @Test
+    void 약칭_주소와_정식_주소의_같은_도로명은_한_도로명_키다() {
+        ApartmentMatcher matcher = matcher(List.of(
+                apartment(5, "역삼래미안", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),
+                apartment(6, "역삼수동단지", "서울 강남구 역삼로 314", "역삼동", YEOKSAM)
+        ));
+
+        assertThat(matcher.match(road("역삼수동단지", "역삼로", "314", "0")))
+                .isEqualTo(new Matched(6, MatchMethod.ROAD_ADDRESS, VERSION));
+        assertThat(matcher.match(road("다른이름", "역삼로", "314", "0")))
+                .isInstanceOf(MatchResult.Unmatched.class)
+                .extracting(result -> ((MatchResult.Unmatched) result).reasonCode())
+                .isEqualTo(GapReasonCode.AMBIGUOUS_MATCH);
+    }
+
+    @Test
     void 도로명_후보가_여럿이면_단지명이_같은_하나로_확정한다() {
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(10, "역삼푸르지오", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),

@@ -81,6 +81,8 @@ tasks.named('test') {
     // production ENTRYPOINT와 동일하게 Asia/Seoul로 고정한다.
     // Docker build(UTC JVM)에서 TIMESTAMP WITHOUT TIME ZONE + Instant 비교가 깨지지 않게 한다.
     systemProperty 'user.timezone', 'Asia/Seoul'
+    // 관리자 아파트 API 테스트(223·238·207·226)까지 더하면 Spring 컨텍스트 캐시가 기본 512m를 넘어 OOM이 난다.
+    maxHeapSize = '2g'
 }
 
 // Docker(Testcontainers)가 필요한 PostgreSQL 전용 테스트만 실행하는 태스크다.

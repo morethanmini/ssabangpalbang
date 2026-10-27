@@ -412,6 +412,15 @@ Authorization: Bearer {accessToken}
 | `POST` | `/internal/v1/batch/pipelines` | 적재 파이프라인(아파트 → 실거래) 수동 실행 (내부 전용) | 진행 중 | 최태선 |
 | `POST` | `/internal/v1/batch/jobs/{jobName}/restart` | 실패한 적재 Job 재시작 (내부 전용) | 진행 중 | 최태선 |
 | `GET` | `/internal/v1/batch/status` | 적재 수집 상태 조회 (내부 전용) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/apartments` | 관리자 아파트 목록 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}` | 관리자 아파트 상세 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/duplicate-check` | 수동 등록 전 중복 확인 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/geocode` | 주소 좌표 검색 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments` | 아파트 수동 등록 (관리자) | 진행 중 | 최태선 |
+| `PATCH` | `/api/v1/admin/apartment/apartments/{apartmentId}` | 수동 등록 아파트 수정 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/apartments/kapt-duplicates` | K-apt 중복 의심 보류 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/{manualApartmentId}/convert` | 수동 단지를 K-apt 단지로 전환 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct` | K-apt 단지를 별개 단지로 확정 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/reports/{reportId}/retry` | 실패한 리포트 재생성 요청 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences/{sourceId}` | 리포트 근거 원문 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences` | 리포트 근거 목록 조회 | 완료 | 박재명 |
@@ -36342,6 +36351,605 @@ items의 명시적 허용 필드는 다음과 같다.
 - `reviewSummary`: 현재 `status=NONE`, `count=0`, `averageRating=null`. `quoteGuaranteed=false`, `inquiryEnabled=false`.
 
 연락처·계약/사용권 증빙·원본 소재/내부 URL·관리자/사업자 식별자·멱등성/감사 원문은 제외한다. 공개 소재 경로 검증 전 이미지 URL을 반환하지 않는다. 정책 값은 null이며 가격·노출 수·재노출·실적/이의제기 기간을 이 API에서 확정하지 않는다. UI의 예시 업체와 예시 노출 정책은 개발 전용 fixture에만 존재한다.
+
+---
+
+## 관리자 아파트 기준정보 API 공통 정책
+
+S15P31F104-223(ADMIN-BE-001). K-apt 단지목록에 없는 단지(소규모·주상복합 등)를 관리자가 직접 등록하고, 아파트 동기화
+(`ApartmentSyncJob`)가 수동 단지와 같아 보여 보류한 K-apt 단지를 전환·별개 확정하는 API다. 화면은 S15P31F104-224, 실거래
+미매칭 연결은 207이 맡는다. 배치 쪽 규칙은 `docs/BATCH_INGEST.md` 8.9가 정본이다.
+
+- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트 API(223)는 모두
+  `/api/v1/admin/apartment/**` 아래에 있다(2026-10-26 develop 병합 시 BE-071 반영. 이전 `/api/v1/admin/apartments/**`처럼
+  접두 `apartment` 없는 경로는 관리자 체인에서 `403`이다).
+- **인증·권한(BE-071):** 위 "관리자 웹 인증 정책"을 따른다. 관리자 웹 세션(`SSBP_ADMIN_SESSION`)과 `APARTMENT` 권한이 있어야 하고,
+  변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `X-XSRF-TOKEN` 헤더가 필요하다. 앱 Access Token으로는 호출할 수 없다(`401`).
+  보안 체인이 본문 검증·서비스 호출보다 먼저 거르므로 거부된 요청은 아무것도 바꾸지 않는다.
+- **행위자:** 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)를 남긴다. 숫자 컬럼
+  (`createdBy`·`updatedBy`·`decidedBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
+- 응답은 공통 5필드 `ApiResponse<T>`다. 시각은 Asia/Seoul ISO-8601 오프셋이다.
+- 수동 단지: `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`. K-apt 단지: `complexCode = kaptCode`, `source = KAPT`.
+  수동 단지는 일반 단지와 같은 `apartment` 행이라 검색·지도·찜·스터디·실거래 매칭에 그대로 쓰인다.
+- 단지는 `apartmentId`를 바꾸지 않는다. 같은 주소라는 이유만으로 두 단지를 합치지 않는다. 단지 행을 지우지 않는다.
+- **도로명 키:** 중복 확인·동기화 보류·실거래 매칭이 쓰는 도로명 키(`도로명|본번|부번`)는 시도·시군구를 떼고 만든다. 시도는 정식
+  이름(`서울특별시`, `경기도`, `강원특별자치도` 등)과 카카오 약칭(`서울`, `경기`, `강원`, `전북`, `제주` 등)을 모두 떼므로
+  `서울 강남구 개포로 311`과 `서울특별시 강남구 개포로 311`은 같은 키다(2026-10-26 검토 B High).
+- 카카오 키·관리자 토큰은 로그·응답에 남기지 않는다.
+
+#### 공통 Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 본문·파라미터 형식 오류. `data`는 `{ "field", "reason" }`(첫 필드 오류 1건, 본문 JSON을 읽을 수 없으면 null) |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·로그아웃, 정지된 관리자, 앱 Access Token만 보냄 |
+| `403` | `COMMON_FORBIDDEN` | `APARTMENT` 권한 없음, 변경 요청의 XSRF 토큰 누락·불일치, 접두 `apartment` 없는 옛 경로 |
+
+#### 등록·수정 값 규칙
+
+| 필드 | 타입 | 필수 | 규칙 |
+| --- | --- | --- | --- |
+| `name` | String | Y | 1~200자(앞뒤 공백 제거) |
+| `address` | String | Y | 도로명 또는 지번 주소 1~300자. 연속 공백은 하나로 줄여 저장 |
+| `legalDongCode` | String | Y | 법정동코드 숫자 10자리. `districtCode`는 서버가 앞 5자리로 계산한다 |
+| `districtName` | String | Y | 시군구 이름 1~50자 |
+| `dongName` | String | Y | 법정동 이름 1~50자 |
+| `latitude` | Number | Y | 33.0~38.7. 벗어나면 `400 APARTMENT_COORDINATE_INVALID` |
+| `longitude` | Number | Y | 124.5~131.9. 벗어나면 `400 APARTMENT_COORDINATE_INVALID` |
+| `householdCount` | Integer | N | 1 이상. 모르면 생략(null). 0으로 채우지 않는다 |
+| `completionYearMonth` | String | N | `yyyy-MM`. 모르면 생략(null) |
+| `parkingSpaceCount` | Integer | N | 0 이상. 모르면 생략(null) |
+| `sourceNote` | String | Y | 등록 근거·출처 1~500자 |
+
+주소·법정동 검증: 서버가 `address`를 카카오 주소 검색으로 다시 찾는다. 결과가 있으면 결과 중 하나의 법정동코드(`b_code`)가
+`legalDongCode`와 같아야 하고, 다르면 `400 APARTMENT_LEGAL_DONG_MISMATCH`다(`data`: `field`, `reason`, `geocodedLegalDongCodes`).
+결과가 없으면(카카오에 아직 없는 신축 단지 등) 관리자가 입력한 좌표로 보고 검사하지 않는다. 카카오 호출이 실패하면
+`503 APARTMENT_GEOCODING_UNAVAILABLE`이다.
+
+---
+
+## 관리자 아파트 목록 조회
+
+Domain: Admin Apartment
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/apartments?keyword=개포&districtCode=11680&source=MANUAL&page=0&size=20
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `keyword` | String | N | 단지명·주소·단지코드 부분 일치(대소문자 무시), 100자 이하 |
+| `districtCode` | String | N | 시군구 코드 숫자 5자리 |
+| `source` | String | N | `KAPT` 또는 `MANUAL` |
+| `page` | Integer | N | 0 이상, 기본 0 |
+| `size` | Integer | N | 1~100, 기본 20 |
+
+### Response
+
+#### 200 OK
+
+정렬은 `updatedAt` 내림차순, 같으면 `id` 내림차순이다.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_LIST_SUCCESS",
+  "message": "관리자 아파트 목록 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "id": 3382,
+        "complexCode": "MANUAL-0f8fad5b-d9cb-469f-a165-70867728950e",
+        "name": "개포주공6단지",
+        "address": "서울특별시 강남구 개포로 311",
+        "districtName": "강남구",
+        "dongName": "개포동",
+        "source": "MANUAL",
+        "householdCount": null,
+        "updatedAt": "2026-10-22T10:00:00+09:00"
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-10-22T10:00:01+09:00"
+}
+```
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `districtCode`가 5자리 숫자가 아님, `source`가 `KAPT`·`MANUAL`이 아님, `page`·`size` 범위, 검색어 100자 초과 |
+
+---
+
+## 관리자 아파트 상세 조회
+
+Domain: Admin Apartment
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{apartmentId}
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_DETAIL_SUCCESS",
+  "message": "관리자 아파트 상세 조회에 성공했습니다.",
+  "data": {
+    "id": 3382,
+    "complexCode": "MANUAL-0f8fad5b-d9cb-469f-a165-70867728950e",
+    "name": "개포주공6단지",
+    "address": "서울특별시 강남구 개포로 311",
+    "districtCode": "11680",
+    "districtName": "강남구",
+    "dongName": "개포동",
+    "legalDongCode": "1168010300",
+    "latitude": 37.4812,
+    "longitude": 127.0654,
+    "householdCount": null,
+    "completionYearMonth": null,
+    "parkingSpaceCount": null,
+    "source": "MANUAL",
+    "sourceNote": "강남구청 공동주택 현황(2026-10) 확인. K-apt 미등재",
+    "createdBy": 7,
+    "updatedBy": 7,
+    "createdAt": "2026-10-22T10:00:00+09:00",
+    "updatedAt": "2026-10-22T10:00:00+09:00",
+    "kaptLinkDecision": null
+  },
+  "timestamp": "2026-10-22T10:00:01+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `source` | String | `KAPT` 또는 `MANUAL` |
+| `sourceNote` | String, nullable | 등록 근거. K-apt 단지는 null(전환된 단지는 등록 당시 값 유지). 중복 의심 후보를 확인하고 등록했으면 끝에 `[중복 확인] 별개 단지로 확인한 후보 apartmentId=…`가 붙는다 |
+| `createdBy`·`updatedBy` | Long, nullable | 등록·마지막 수정(전환 포함) 관리자 계정(`admin_account`) id. K-apt 단지는 null |
+| `kaptLinkDecision` | Object, nullable | 이 단지로 전환한 결정(`apartmentId`가 이 단지) 또는 이 단지코드에 대한 별개 확정. 둘 다 있으면 최근 결정 |
+| `kaptLinkDecision.kaptCode` | String | K-apt 단지코드 |
+| `kaptLinkDecision.decision` | String | `CONVERTED` 또는 `DISTINCT` |
+| `kaptLinkDecision.apartmentId` | Long, nullable | `CONVERTED`면 전환한 아파트 id, `DISTINCT`면 null |
+| `kaptLinkDecision.decidedBy` | Long, nullable | 결정한 관리자 계정(`admin_account`) id |
+| `kaptLinkDecision.decidedAt` | String | 결정 시각 |
+| `kaptLinkDecision.note` | String, nullable | 결정 메모 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `apartmentId`가 1 미만이거나 숫자가 아님 |
+| `404` | `APARTMENT_NOT_FOUND` | 아파트 없음 |
+
+---
+
+## 수동 등록 전 중복 확인
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/duplicate-check
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+같은 시군구(`legalDongCode` 앞 5자리) 안에서 159 매칭 키를 그대로 써서 기존 단지 후보와 K-apt 적재 실패 단지를 찾는다.
+공공데이터 API는 부르지 않는다(결손 원장만 읽는다).
+
+### Request
+
+```json
+{
+  "name": "개포주공6단지",
+  "address": "서울특별시 강남구 개포로 311",
+  "legalDongCode": "1168010300"
+}
+```
+
+### 처리 기준
+
+- 기존 단지 후보(K-apt·수동 모두, `apartmentId` 오름차순). 한 단지가 여러 키로 맞으면 앞의 것을 `matchedBy`로 쓴다.
+  - `ROAD_ADDRESS`: 도로명 키(`도로명|본번|부번`)가 같다. 지번 주소 입력은 도로명 키를 만들지 않는다.
+  - `NAME`: 같은 법정동에서 정규화 단지명(공백·괄호·`아파트`·`N단지`·동 접두 정리)이 같다.
+  - `NAME_PARTIAL`: 같은 법정동에서 정규화 단지명이 서로 포함 관계(양쪽 2자 이상)다.
+- K-apt 적재 실패(`kaptLoadFailures`, 결손 id 오름차순): `ingest_gap`의 아파트 결손 중 `PENDING`, 사유 `BASIC_INFO_NOT_FOUND`·
+  `GEOCODING_FAILED`, 그 kaptCode의 단지가 아직 없고, payload의 `doroJuso`·`kaptAddr` 도로명 키 또는 `bjdCode`+`kaptName` 단지명 키가
+  입력과 같은 것. 등록을 무조건 막으므로 부분일치는 쓰지 않는다.
+- 판정 `verdict`: K-apt 적재 실패가 있으면 `KAPT_LOAD_FAILED`(수동 등록 대신 아파트 동기화 재실행), 아니면 후보가 있으면
+  `DUPLICATE_SUSPECTED`, 둘 다 없으면 `NO_CANDIDATE`.
+- 같은 주소라는 이유만으로 같은 단지로 확정하지 않는다. 후보는 관리자가 확인할 목록일 뿐이다(예: 같은 도로명 주소의 개포주공6·7단지).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_DUPLICATE_CHECK_SUCCESS",
+  "message": "아파트 중복 확인을 마쳤습니다.",
+  "data": {
+    "verdict": "DUPLICATE_SUSPECTED",
+    "candidates": [
+      {
+        "apartmentId": 1201,
+        "name": "개포주공7단지",
+        "address": "서울특별시 강남구 개포로 311",
+        "source": "KAPT",
+        "matchedBy": "ROAD_ADDRESS"
+      }
+    ],
+    "kaptLoadFailures": []
+  },
+  "timestamp": "2026-10-22T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `verdict` | String | `NO_CANDIDATE`, `DUPLICATE_SUSPECTED`, `KAPT_LOAD_FAILED` |
+| `candidates[]` | Array | `apartmentId`, `name`, `address`, `source`(`KAPT`·`MANUAL`), `matchedBy`(`ROAD_ADDRESS`·`NAME`·`NAME_PARTIAL`) |
+| `kaptLoadFailures[]` | Array | `kaptCode`, `kaptName`(nullable), `reasonCode`(`BASIC_INFO_NOT_FOUND`·`GEOCODING_FAILED`), `gapId`(`ingest_gap.id`) |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, `legalDongCode`가 숫자 10자리가 아님 |
+
+---
+
+## 주소 좌표 검색
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/geocode
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+카카오 주소 검색으로 후보를 최대 5건 반환한다. 관리자는 후보를 골라 등록 요청의 `address`·`legalDongCode`·좌표를 채운다.
+
+### Request
+
+```json
+{ "address": "서울특별시 강남구 개포로 311" }
+```
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_GEOCODE_SUCCESS",
+  "message": "주소 좌표 검색에 성공했습니다.",
+  "data": {
+    "candidates": [
+      {
+        "roadAddress": "서울 강남구 개포로 311",
+        "jibunAddress": "서울 강남구 개포동 12",
+        "legalDongCode": "1168010300",
+        "latitude": 37.4812,
+        "longitude": 127.0654
+      }
+    ]
+  },
+  "timestamp": "2026-10-22T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `candidates[]` | Array | 최대 5건. 결과가 없으면 빈 배열(오류 아님) |
+| `candidates[].roadAddress`·`jibunAddress` | String, nullable | 카카오 `road_address.address_name`·`address.address_name` |
+| `candidates[].legalDongCode` | String, nullable | 카카오 `address.b_code`(법정동코드 10자리) |
+| `candidates[].latitude`·`longitude` | Number | 좌표 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `address` 누락·300자 초과 |
+| `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 카카오 호출 실패(키 미설정·장애) |
+
+---
+
+## 아파트 수동 등록
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+### Request
+
+```json
+{
+  "name": "개포주공6단지",
+  "address": "서울특별시 강남구 개포로 311",
+  "legalDongCode": "1168010300",
+  "districtName": "강남구",
+  "dongName": "개포동",
+  "latitude": 37.4812,
+  "longitude": 127.0654,
+  "householdCount": null,
+  "completionYearMonth": null,
+  "parkingSpaceCount": null,
+  "sourceNote": "강남구청 공동주택 현황(2026-10) 확인. K-apt 미등재",
+  "confirmDistinct": true,
+  "confirmedCandidateIds": [1201]
+}
+```
+
+값 규칙은 공통 정책의 "등록·수정 값 규칙"이다. 추가 필드:
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `confirmDistinct` | Boolean | N | 중복 의심 후보를 확인하고 별개 단지로 등록하는지 |
+| `confirmedCandidateIds` | Array(Long) | N | 확인한 후보 `apartmentId`(50개 이하). 서버가 다시 찾은 후보를 모두 포함해야 한다 |
+
+### 처리 기준
+
+1. 좌표 범위 → 주소 검색 법정동 일치(공통 정책)를 검사한다.
+2. 같은 시군구 등록을 한 건씩 처리하도록 잠근 뒤(트랜잭션 advisory lock) 서버가 중복 확인을 다시 한다.
+3. `KAPT_LOAD_FAILED`면 `confirmDistinct`와 관계없이 `409 APARTMENT_KAPT_LOAD_FAILED`다(수동 등록 대신 동기화 재시도).
+4. `DUPLICATE_SUSPECTED`면 `confirmDistinct=true`이고 `confirmedCandidateIds`가 지금 후보를 모두 포함할 때만 등록한다.
+   아니면 `409 APARTMENT_DUPLICATE_SUSPECTED`다(확인 뒤 후보가 늘었으면 다시 확인). 등록하면 `sourceNote` 끝에
+   `\n[중복 확인] 별개 단지로 확인한 후보 apartmentId=1201`을 덧붙여 남긴다(합쳐 500자를 넘으면 `400 COMMON_INVALID_REQUEST`, `field=sourceNote`).
+5. `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`, `createdBy = updatedBy =` 인증된 관리자의 관리자 계정 id로 저장한다.
+   생략한 선택값은 NULL이다.
+
+### Response
+
+#### 201 Created
+
+`data`는 "관리자 아파트 상세 조회"와 같은 형식이다. `code`는 `ADMIN_APARTMENT_CREATE_SUCCESS`, `message`는
+`아파트를 수동 등록했습니다.`다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 누락, `legalDongCode` 형식, `householdCount` 0 이하, `parkingSpaceCount` 음수, `completionYearMonth` 형식, 문자열 길이 |
+| `400` | `APARTMENT_COORDINATE_INVALID` | 좌표 범위 밖. `data`는 `{ "field": "latitude"\|"longitude", "reason" }` |
+| `400` | `APARTMENT_LEGAL_DONG_MISMATCH` | 주소 검색 결과의 법정동코드와 다름 |
+| `409` | `APARTMENT_DUPLICATE_SUSPECTED` | 중복 의심 후보를 확인하지 않음. `data`는 중복 확인 응답과 같은 `{ verdict, candidates, kaptLoadFailures }` |
+| `409` | `APARTMENT_KAPT_LOAD_FAILED` | K-apt 적재 실패 단지와 키가 같음. `data`는 위와 같다 |
+| `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 카카오 호출 실패 |
+
+```json
+{
+  "success": false,
+  "code": "APARTMENT_DUPLICATE_SUSPECTED",
+  "message": "같은 단지로 보이는 기존 아파트가 있습니다. 후보를 확인한 뒤 별개 단지로 확인해 주세요.",
+  "data": {
+    "verdict": "DUPLICATE_SUSPECTED",
+    "candidates": [
+      { "apartmentId": 1201, "name": "개포주공7단지", "address": "서울특별시 강남구 개포로 311", "source": "KAPT", "matchedBy": "ROAD_ADDRESS" }
+    ],
+    "kaptLoadFailures": []
+  },
+  "timestamp": "2026-10-22T10:00:00+09:00"
+}
+```
+
+---
+
+## 수동 등록 아파트 수정
+
+Domain: Admin Apartment
+Method: PATCH
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{apartmentId}
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+`MANUAL` 단지의 수정 가능한 값 **전체**를 바꾼다(부분 수정이 아니다). 본문은 등록 요청에서 `confirmDistinct`·
+`confirmedCandidateIds`를 뺀 것과 같고, 생략한 선택값은 NULL(모름)로 바뀐다. `sourceNote`도 보낸 값으로 바뀌므로 등록 때
+붙은 `[중복 확인]` 기록을 유지하려면 그대로 보낸다. K-apt 단지는 동기화가 값을 덮으므로 수정하지 않는다.
+
+### 처리 기준
+
+- 좌표 범위를 검사한다. `address`나 `legalDongCode`가 바뀌면 주소 검색 법정동 일치를 다시 검사한다.
+- 중복 확인은 다시 하지 않는다. `complexCode`·`source`·`createdBy`는 바뀌지 않고 `updatedBy`·`updatedAt`이 바뀐다.
+
+### Response
+
+#### 200 OK
+
+`data`는 상세 조회와 같은 형식, `code`는 `ADMIN_APARTMENT_UPDATE_SUCCESS`다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST`·`APARTMENT_COORDINATE_INVALID`·`APARTMENT_LEGAL_DONG_MISMATCH` | 등록과 같다 |
+| `404` | `APARTMENT_NOT_FOUND` | 아파트 없음 |
+| `409` | `APARTMENT_SOURCE_READ_ONLY` | `source = KAPT` 단지 |
+| `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 주소가 바뀌었는데 카카오 호출 실패 |
+
+---
+
+## K-apt 중복 의심 보류 목록 조회
+
+Domain: Admin Apartment
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/kapt-duplicates
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+아파트 동기화가 처음 보는 kaptCode를 같은 시군구 수동 단지와 같아 보여 저장하지 않고 보류한 목록이다
+(`ingest_gap` PENDING, `reason_code = MANUAL_DUPLICATE_SUSPECTED`, `docs/BATCH_INGEST.md` 8.9). 최근 관측순(`lastSeenAt` 내림차순)이며
+페이지 없이 전부 반환한다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_KAPT_DUPLICATE_LIST_SUCCESS",
+  "message": "K-apt 중복 의심 보류 목록 조회에 성공했습니다.",
+  "data": [
+    {
+      "gapId": 9001,
+      "kaptCode": "A10027999",
+      "kaptName": "개포주공6단지",
+      "address": "서울특별시 강남구 개포로 311",
+      "candidateApartmentIds": [3382],
+      "lastSeenAt": "2026-10-23T04:05:00+09:00"
+    }
+  ],
+  "timestamp": "2026-10-23T09:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `gapId` | Long | `ingest_gap.id` |
+| `kaptCode` | String | 보류된 K-apt 단지코드 |
+| `kaptName` | String, nullable | K-apt 단지명 |
+| `address` | String, nullable | K-apt 도로명 주소, 없으면 지번 주소 |
+| `candidateApartmentIds` | Array(Long) | 보류 당시 같아 보인 수동 단지 id |
+| `lastSeenAt` | String | 동기화가 마지막으로 다시 관측한 시각 |
+
+---
+
+## 수동 단지를 K-apt 단지로 전환
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/convert
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+### Request
+
+```json
+{
+  "kaptCode": "A10027999",
+  "note": "구청 자료와 K-apt 단지 정보가 같은 단지임을 확인"
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `kaptCode` | String | Y | 보류된 K-apt 단지코드. 영문·숫자·하이픈 50자 이하, `MANUAL-`로 시작할 수 없다 |
+| `note` | String | N | 결정 메모 500자 이하 |
+
+### 처리 기준
+
+한 트랜잭션으로 다음을 한다.
+
+1. 아파트를 잠그고 `source = MANUAL`인지 확인한다.
+2. 그 kaptCode의 아파트 행이 이미 있으면 `409`다.
+   결손 확인보다 먼저 한다: 동기화가 이미 그 kaptCode를 저장했으면 보류 결손은 `BATCH`로 해결돼 없으므로 `404`가 아니라 충돌로 알린다
+   (2026-10-26 검토 223 M1).
+3. 그 kaptCode의 PENDING `MANUAL_DUPLICATE_SUSPECTED` 결손이 있어야 한다(후보 목록에 이 아파트가 없어도 관리자 판단으로 전환할 수 있다).
+4. 같은 `apartmentId`의 `complexCode = kaptCode`, `source = KAPT`, `updatedBy`를 바꾼다. `id`는 그대로라 찜·스터디·리포트·실거래 참조도 그대로다.
+5. `apartment_kapt_link_decision`에 `CONVERTED`(`apartmentId`, 결정자, 메모)를 남기고 결손을 `RESOLVED`(`resolved_by = ADMIN:{관리자 계정 id}`)로 닫는다.
+
+다음 동기화가 이 행을 K-apt 값으로 갱신한다(158 null 유지 규칙 그대로).
+
+### Response
+
+#### 200 OK
+
+`data`는 상세 조회와 같은 형식(전환 후 값, `kaptLinkDecision.decision = CONVERTED`), `code`는 `ADMIN_APARTMENT_CONVERT_SUCCESS`다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `kaptCode` 누락·형식, `note` 500자 초과 |
+| `404` | `APARTMENT_NOT_FOUND` | 아파트 없음 |
+| `404` | `APARTMENT_KAPT_DUPLICATE_NOT_FOUND` | 그 kaptCode의 PENDING 보류 결손 없음 |
+| `409` | `APARTMENT_SOURCE_READ_ONLY` | 대상이 수동 단지가 아님 |
+| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트가 이미 있음(보류 결손 유무보다 먼저 검사) |
+
+---
+
+## K-apt 단지를 별개 단지로 확정
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+보류된 kaptCode를 수동 단지와 다른 단지로 확정한다. 다음 동기화가 그 kaptCode를 새 아파트 행으로 저장하며 수동 단지는 그대로다.
+
+### Request
+
+```http
+POST /api/v1/admin/apartment/apartments/kapt-duplicates/A10027999/distinct
+Content-Type: application/json
+```
+
+```json
+{ "note": "같은 주소의 다른 단지" }
+```
+
+본문은 생략할 수 있다. `note`는 500자 이하다. Path의 `kaptCode`는 영문·숫자·하이픈 50자 이하이고 `MANUAL-`로 시작할 수 없다.
+
+### 처리 기준
+
+한 트랜잭션으로, 그 kaptCode의
+아파트가 없음을 먼저 확인하고(있으면 결손 유무와 관계없이 `409 APARTMENT_KAPT_CODE_CONFLICT`) PENDING
+`MANUAL_DUPLICATE_SUSPECTED` 결손을 잠근 뒤 `apartment_kapt_link_decision`에 `DISTINCT`(`apartmentId` null)를 남기고 결손을
+`RESOLVED`(`ADMIN:{관리자 계정 id}`)로 닫는다. 같은 kaptCode의 이전 결정이 있으면 덮는다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_KAPT_DISTINCT_SUCCESS",
+  "message": "K-apt 단지를 별개 단지로 확정했습니다.",
+  "data": {
+    "kaptCode": "A10027999",
+    "decision": "DISTINCT",
+    "apartmentId": null,
+    "decidedBy": 7,
+    "decidedAt": "2026-10-23T09:10:00+09:00",
+    "note": "같은 주소의 다른 단지"
+  },
+  "timestamp": "2026-10-23T09:10:00+09:00"
+}
+```
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `kaptCode` 형식, `note` 500자 초과 |
+| `404` | `APARTMENT_KAPT_DUPLICATE_NOT_FOUND` | 그 kaptCode의 PENDING 보류 결손 없음 |
+| `409` | `APARTMENT_KAPT_CODE_CONFLICT` | 그 kaptCode의 아파트가 이미 있음(보류 결손 유무보다 먼저 검사) |
 
 ---
 
