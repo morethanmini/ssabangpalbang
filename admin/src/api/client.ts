@@ -94,12 +94,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     signal: options.signal,
   });
 
+  return unwrap<T>(response, options.skipUnauthorizedHandler);
+}
+
+async function unwrap<T>(response: Response, skipUnauthorizedHandler = false): Promise<T> {
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
   const code = envelope?.code ?? null;
   const message = envelope?.message || '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
 
   if (response.status === 401) {
-    if (!options.skipUnauthorizedHandler) unauthorizedHandler?.();
+    if (!skipUnauthorizedHandler) unauthorizedHandler?.();
     throw new SessionExpiredError(code, envelope?.message || '로그인이 필요해요.');
   }
   if (response.status === 403) {
@@ -109,4 +113,25 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new ApiError(response.status, code, message);
   }
   return envelope.data as T;
+}
+
+/** Authenticated same-origin image response; 401/403 follow the same path as JSON requests. */
+export async function requestBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(buildUrl(path), {
+    headers: { Accept: 'image/png,image/jpeg' },
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) return unwrap<never>(response);
+  const type = response.headers.get('Content-Type')?.split(';')[0];
+  if (type !== 'image/png' && type !== 'image/jpeg')
+    throw new ApiError(502, null, '사진 응답을 확인할 수 없어요.');
+  const length = Number(response.headers.get('Content-Length') ?? 0);
+  if (!Number.isFinite(length) || length > 10 * 1024 * 1024)
+    throw new ApiError(413, null, '사진이 너무 커서 불러올 수 없어요.');
+  const blob = await response.blob();
+  if (blob.size < 1 || blob.size > 10 * 1024 * 1024)
+    throw new ApiError(413, null, '사진 크기를 확인해 주세요.');
+  return blob;
 }
