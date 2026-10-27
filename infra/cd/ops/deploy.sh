@@ -21,8 +21,13 @@ COMPOSE=${F104_COMPOSE:-/home/ubuntu/.local/bin/f104-compose}
 WAIT_SECONDS=${F104_VERIFY_WAIT_SECONDS:-300}
 PROTECTED_ENV='SSABANGPALBANG_MEMBER_PURGE_ENABLED|MEDIA_GATEWAY_ENABLED|SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL|SPRING_PROFILES_ACTIVE'
 
-protected_env() {  # name=value for the protected keys, values hashed so nothing secret is printed
-  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -E "^($PROTECTED_ENV)=" | sort \
+# name=value for the protected keys, values hashed so nothing secret is printed. A container with
+# none of the keys (the AI container) yields empty output and success; only a failed inspect fails.
+# (grep's "no match" exit under pipefail made the AI container look changed: 2026-10-27 false drift.)
+protected_env() {
+  local env
+  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$env" | { grep -E "^($PROTECTED_ENV)=" || true; } | sort \
     | while IFS='=' read -r k v; do echo "$k=$(printf %s "$v" | sha256sum | cut -c1-12)"; done
 }
 compose_files() { docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$1" 2>/dev/null; }
@@ -66,7 +71,7 @@ PRE_APP=$(image_id_of "$APP"); PRE_AI=$(image_id_of "$AI")
 [ -n "$PRE_APP" ] && [ -n "$PRE_AI" ] || fail PRE_STATE_UNREADABLE "app=$PRE_APP ai=$PRE_AI"
 PRE_APP_REV=$(image_revision "$PRE_APP"); PRE_AI_REV=$(image_revision "$PRE_AI")
 PRE_FILES_APP=$(compose_files "$APP"); PRE_FILES_AI=$(compose_files "$AI")
-protected_env "$APP" > "$WORK/env-app-before"; protected_env "$AI" > "$WORK/env-ai-before"
+{ protected_env "$APP" > "$WORK/env-app-before" && protected_env "$AI" > "$WORK/env-ai-before"; } || fail PRE_STATE_UNREADABLE "protected env"
 kv PRE_APP_IMAGE "$PRE_APP"; kv PRE_APP_REVISION "$PRE_APP_REV"
 kv PRE_AI_IMAGE "$PRE_AI"; kv PRE_AI_REVISION "$PRE_AI_REV"
 SKIP_CONTROLLER=0
@@ -128,8 +133,9 @@ verify() {
 config_drift() {
   DRIFT=""
   [ "$(compose_files "$APP")" = "$PRE_FILES_APP" ] && [ "$(compose_files "$AI")" = "$PRE_FILES_AI" ] || DRIFT="$DRIFT COMPOSE_OVERRIDES"
-  protected_env "$APP" | diff -q - "$WORK/env-app-before" >/dev/null || DRIFT="$DRIFT APP_PROTECTED_ENV"
-  protected_env "$AI" | diff -q - "$WORK/env-ai-before" >/dev/null || DRIFT="$DRIFT AI_PROTECTED_ENV"
+  local now
+  now=$(protected_env "$APP") && [ "$now" = "$(cat "$WORK/env-app-before")" ] || DRIFT="$DRIFT APP_PROTECTED_ENV"
+  now=$(protected_env "$AI") && [ "$now" = "$(cat "$WORK/env-ai-before")" ] || DRIFT="$DRIFT AI_PROTECTED_ENV"
   [ -n "$DRIFT" ]
 }
 deadline=$(( $(date +%s) + WAIT_SECONDS ))

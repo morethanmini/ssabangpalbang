@@ -24,7 +24,8 @@ new_env() {
   set_container app sha256:preapp "$OLD" healthy up
   set_container ai sha256:preai "$OLD" healthy up
   printf 'SPRING_PROFILES_ACTIVE=prod\nSSABANGPALBANG_MEMBER_PURGE_ENABLED=false\nSECRET_X=hidden\n' > "$S/app.env"
-  printf 'MEDIA_GATEWAY_ENABLED=false\n' > "$S/ai.env"
+  # like production: the AI container has none of the protected keys (2026-10-27 false drift)
+  printf 'AI_PORT=8000\nGMS_KEY=hidden\n' > "$S/ai.env"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$S/on_start"
   printf '#!/usr/bin/env bash\n# controller v1\ncase "$1" in --check) echo "CI_SUCCESS_SHA=$(cat "$STUB_STATE/ctrl_sha" 2>/dev/null || echo %s)"; echo READ_ONLY_CHECK=PASS ;; --self-test) echo SELF_TEST=PASS ;; esac\n' "$SHA" > "$T/controller"
   chmod +x "$T/controller"
