@@ -67,6 +67,23 @@ if [ "${PENDING:-0}" != 0 ]; then
   fi
 fi
 
+# The controller refuses an AI release whose Compose config would change or drop GMS_KEY
+# (AI_GMS_SECRET_WOULD_CHANGE_OR_DISAPPEAR), but only after the image builds and the production
+# migration. Same comparison up front, by 12-char hash only (values never printed).
+AI_KEY_LIVE=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$AI" 2>>"$ERRLOG" | python3 -c '
+import hashlib, sys
+v = next((l.rstrip("\n")[8:] for l in sys.stdin if l.startswith("GMS_KEY=")), "")
+print(hashlib.sha256(v.encode()).hexdigest()[:12] if v else "EMPTY")')
+AI_KEY_COMPOSE=$(HOME=/home/ubuntu "$COMPOSE" config --format json 2>>"$ERRLOG" | python3 -c '
+import hashlib, json, sys
+e = json.load(sys.stdin)["services"]["ai"].get("environment") or {}
+e = dict(x.split("=", 1) for x in e if "=" in x) if isinstance(e, list) else e
+v = e.get("GMS_KEY") or ""
+print(hashlib.sha256(v.encode()).hexdigest()[:12] if v else "EMPTY")' 2>>"$ERRLOG")
+kv AI_SECRET_FINGERPRINTS "live=${AI_KEY_LIVE:-unreadable} compose=${AI_KEY_COMPOSE:-unreadable}"
+[ -n "$AI_KEY_LIVE" ] && [ "$AI_KEY_LIVE" != EMPTY ] && [ "$AI_KEY_LIVE" = "$AI_KEY_COMPOSE" ] \
+  || fail AI_SECRET_WOULD_CHANGE "the AI Compose config would not keep the running GMS_KEY; fix the private env/override first"
+
 PRE_APP=$(image_id_of "$APP"); PRE_AI=$(image_id_of "$AI")
 [ -n "$PRE_APP" ] && [ -n "$PRE_AI" ] || fail PRE_STATE_UNREADABLE "app=$PRE_APP ai=$PRE_AI"
 PRE_APP_REV=$(image_revision "$PRE_APP"); PRE_AI_REV=$(image_revision "$PRE_AI")

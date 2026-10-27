@@ -16,9 +16,18 @@ read -r BUILD SHA <<<"$(latest_success_build)"
 APP_REV=$(image_revision "$(image_id_of "$APP")")
 AI_REV=$(image_revision "$(image_id_of "$AI")")
 kv LATEST_SUCCESS "#$BUILD $SHA"; kv APP_REVISION "$APP_REV"; kv AI_REVISION "$AI_REV"
+# Production must run either the newest successful CI build, or the sha the deploy step just
+# verified (its manifest). A deploy takes long enough that a newer success often lands meanwhile;
+# the timer itself then rolls production forward to it.
+DEPLOYED=$(sed -n 's/^sha=//p' "$(ls -t "$OPS_STATE"/deployments/*.env 2>/dev/null | head -1)" 2>/dev/null)
 if [ "${F104_TIMER_FORCE:-}" != yes ]; then
-  revision_matches "$APP_REV" "$SHA" && revision_matches "$AI_REV" "$SHA" \
-    || fail PRODUCTION_NOT_ON_LATEST_CI_SUCCESS "run step deploy first (or -TimerForce when a newer CI build is expected to be deployed by the timer)"
+  if revision_matches "$APP_REV" "$SHA" && revision_matches "$AI_REV" "$SHA"; then
+    kv PRODUCTION_ON LATEST_CI_SUCCESS
+  elif [ -n "$DEPLOYED" ] && revision_matches "$APP_REV" "$DEPLOYED" && revision_matches "$AI_REV" "$DEPLOYED"; then
+    kv PRODUCTION_ON "VERIFIED_DEPLOY $DEPLOYED (newer success $SHA will be deployed by the timer)"
+  else
+    fail PRODUCTION_NOT_ON_LATEST_CI_SUCCESS "run step deploy first (or -TimerForce when a newer CI build is expected to be deployed by the timer)"
+  fi
 fi
 systemctl cat f104-auto-deploy.timer >/dev/null 2>&1 || fail TIMER_UNIT_MISSING
 sudo -n systemctl enable --now f104-auto-deploy.timer 2>&1 | mask

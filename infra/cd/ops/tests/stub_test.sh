@@ -101,6 +101,10 @@ EOF
   cat > "$T/bin/f104-compose" <<'EOF'
 #!/usr/bin/env bash
 S=$STUB_STATE
+if [ "$1" = config ]; then
+  printf '{"services":{"ai":{"environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
+  exit 0
+fi
 echo "BACKEND_IMAGE=${BACKEND_IMAGE:-} AI_IMAGE=${AI_IMAGE:-} $*" >> "$S/compose_calls"
 svc=${!#}; tag=${BACKEND_IMAGE:-$AI_IMAGE}; [ "$svc" = ai ] && tag=$AI_IMAGE
 id=$(cat "$S/tags/$(echo "$tag" | tr ':/' '__')")
@@ -256,6 +260,16 @@ printf '47 RUNNING - NOT_READY\n46 FAILURE %s NOT_READY\n41 SUCCESS %s READY\n' 
 printf '47 FAILURE %s NOT_READY\n46 FAILURE %s NOT_READY\n41 SUCCESS %s READY\n' "$OLD" "$OLD" "$SHA" > "$S/builds_next"
 CI_WAIT_MINUTES=5 run_step deploy
 check "deploy: waits for the running build, then deploys the READY success" 'CI_BUILD_RUNNING_WAIT' "^TARGET_SHA=$SHA$" '^F104_OPS_RESULT=PASS$'
+
+# 26. a newer CI success landed during the deploy: the timer is still enabled for the verified sha
+new_env; set_container app sha256:x "$OLD" healthy up; set_container ai sha256:y "$OLD" healthy up
+sha256sum "$T/controller" | cut -d' ' -f1 > "$S/reviewed"
+mkdir -p "$T/ops/deployments"; printf 'sha=%s\n' "$OLD" > "$T/ops/deployments/20261027T030000Z.env"; run_step timer
+check "timer: enabled for the just-verified deploy while a newer success waits" "PRODUCTION_ON=VERIFIED_DEPLOY $OLD" '^TIMER_ACTIVE=active$' '^F104_OPS_RESULT=PASS$'
+
+# 27. AI Compose config would drop/change the running GMS key: stop before any build or migration
+new_env; add_marker; deploys_new_images; echo other > "$S/compose_gms_key"; run_step deploy
+check "deploy: AI secret mismatch stops before the controller runs" 'F104_OPS_FAIL_REASON=AI_SECRET_WOULD_CHANGE' '!CONTROLLER_EXIT' '!hidden' '!other'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]
