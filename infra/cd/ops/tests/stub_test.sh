@@ -26,7 +26,8 @@ new_env() {
   printf 'SPRING_PROFILES_ACTIVE=prod\nSSABANGPALBANG_MEMBER_PURGE_ENABLED=false\nSECRET_X=hidden\n' > "$S/app.env"
   printf 'MEDIA_GATEWAY_ENABLED=false\n' > "$S/ai.env"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$S/on_start"
-  echo "controller v1" > "$T/controller"
+  printf '#!/usr/bin/env bash\n# controller v1\ncase "$1" in --check) echo "CI_SUCCESS_SHA=$(cat "$STUB_STATE/ctrl_sha" 2>/dev/null || echo %s)"; echo READ_ONLY_CHECK=PASS ;; --self-test) echo SELF_TEST=PASS ;; esac\n' "$SHA" > "$T/controller"
+  chmod +x "$T/controller"
   write_stubs
 }
 
@@ -48,7 +49,8 @@ case "$cmd" in
       jk) if [ "$1" = git ] && [[ "$*" == *merge-base* ]]; then [ ! -f "$S/not_on_develop" ]; exit $?
           elif [ "$1" = git ]; then tar -c -C "$STUB_REPO" backend/src/main/resources/db/migration
           elif [[ "$*" == *builds* ]]; then n=${!#}; head -n "$n" "$S/builds"; fi ;;
-      pg) sql=${!#}
+      pg) [ -f "$S/pg_fail" ] && { echo "psql: connection refused" >&2; exit 2; }
+          sql=${!#}
           case "$sql" in
             *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
             *"max(version"*) cat "$S/top" ;;
@@ -57,11 +59,13 @@ case "$cmd" in
       app) [ "$(cat "$S/app.internal")" = up ] && echo '{"status":"UP"}' ;;
       ai) [ "$(cat "$S/ai.internal")" = up ] ;;
     esac ;;
+  version) [ -f "$S/docker_down" ] && { echo "permission denied while trying to connect to the docker API" >&2; exit 1; }; echo 27.0 ;;
   inspect)
     fmt=$2; c=$(name_of "$3")
     case "$fmt" in
       *'{{.Image}}'*) cat "$S/$c.image" ;;
       *Health*) cat "$S/$c.health" ;;
+      *State.Status*) echo running ;;
       *config_files*) echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
       *Config.Env*) cat "$S/$c.env" ;;
     esac ;;
@@ -85,7 +89,7 @@ case "$1" in
   cat|list-timers) echo "unit" ;;
 esac
 EOF
-  printf '#!/usr/bin/env bash\nexec "$@"\n' > "$T/bin/sudo"
+  printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n' > "$T/bin/sudo"
   printf '#!/usr/bin/env bash\ncat "$STUB_STATE/journal" 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
   printf '#!/usr/bin/env bash\ncat "$STUB_STATE/public_code"\n' > "$T/bin/curl"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/pgrep"
@@ -109,6 +113,7 @@ run_step() {
     set -uo pipefail
     # shellcheck source=/dev/null
     source "$OPS/lib.sh"
+    access_preflight
     # shellcheck source=/dev/null
     source "$OPS/$1.sh"
   ) > "$T/out" 2>&1
@@ -211,6 +216,22 @@ check "deploy: config drift without image change" 'F104_OPS_FAIL_REASON=CONFIG_D
 T=$(mktemp -d)
 ( source "$OPS/lib.sh"; mask < "$HERE/mask_samples.txt" ) > "$T/out"
 check "mask: secrets and e-mail never printed" '!s3cr3t' '!example\.org' 'BACKEND_IMAGE=ssabangpalbang-backend:f104-abc'
+
+# 18. no passwordless sudo: precise reason, nothing else runs
+new_env; touch "$S/sudo_needs_password"; run_step deploy
+check "preflight: sudo -n unavailable" 'F104_OPS_FAIL_REASON=SUDO_NONINTERACTIVE_UNAVAILABLE' '!CONTROLLER_EXIT'
+
+# 19. Docker API not reachable (2026-10-27 snapshot): precise reason instead of empty results
+new_env; touch "$S/docker_down"; run_step snapshot
+check "preflight: docker API unavailable fails the step" 'F104_OPS_FAIL_REASON=DOCKER_API_UNAVAILABLE' '!F104_OPS_RESULT=PASS'
+
+# 20. a required lookup failing can never end in PASS (2026-10-27 snapshot printed PASS)
+new_env; touch "$S/pg_fail"; run_step snapshot
+check "snapshot: required lookup failure fails the step" 'REQUIRED_FAIL=flyway_history' 'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 21. ops target and controller target must agree
+new_env; add_marker; echo 2222222222222222222222222222222222222222 > "$S/ctrl_sha"; run_step deploy
+check "deploy: refuses when the controller would deploy another sha" 'F104_OPS_FAIL_REASON=TARGET_DIFFERS_FROM_CONTROLLER' '!CONTROLLER_EXIT'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

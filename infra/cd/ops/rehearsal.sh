@@ -24,6 +24,7 @@ kv REHEARSAL_WORKDIR "$WORK"
 # leftovers of earlier runs that were cut off (e.g. ssh dropped before the EXIT trap ran).
 cleanup_tmp() {
   case "$TMP_PG" in f104-rehearsal-*) docker rm -f -v "$TMP_PG" >/dev/null 2>&1 || true ;; esac
+  rm -f "$WORK/tmp-pg.env" "$WORK/tmp-flyway.env"
 }
 trap cleanup_tmp EXIT
 trap 'exit 130' INT TERM HUP PIPE
@@ -79,9 +80,12 @@ kv REHEARSAL_DUMPS_ON_HOST "$(ls "$OPS_STATE"/rehearsal-*/prod-*.dump 2>/dev/nul
 sec "5. isolated restore"
 PG_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$PG")
 TMP_PASS=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-# Passwords go through the docker CLI's environment (-e NAME only), never its argument list.
-POSTGRES_PASSWORD=$TMP_PASS docker run -d --name "$TMP_PG" --network none -e POSTGRES_USER=postgres -e POSTGRES_DB=rehearsal \
-  -e POSTGRES_PASSWORD "$PG_IMAGE" >/dev/null 2>"$WORK/tmp.err" || fail TEMP_PG_START_FAILED "$(tail -3 "$WORK/tmp.err" | tr '\n' ' ')"
+# Passwords go through mode-600 env files, never the argument list (sudo resets the environment,
+# so "-e NAME" without a value would arrive empty).
+printf 'POSTGRES_USER=postgres\nPOSTGRES_DB=rehearsal\nPOSTGRES_PASSWORD=%s\n' "$TMP_PASS" > "$WORK/tmp-pg.env"
+printf 'FLYWAY_URL=jdbc:postgresql://127.0.0.1:5432/rehearsal\nFLYWAY_USER=postgres\nFLYWAY_PASSWORD=%s\n' "$TMP_PASS" > "$WORK/tmp-flyway.env"
+docker run -d --name "$TMP_PG" --network none --env-file "$WORK/tmp-pg.env" \
+  "$PG_IMAGE" >/dev/null 2>"$WORK/tmp.err" || fail TEMP_PG_START_FAILED "$(tail -3 "$WORK/tmp.err" | tr '\n' ' ')"
 for _ in $(seq 1 60); do
   docker exec "$TMP_PG" pg_isready -U postgres -d rehearsal -q 2>/dev/null && break; sleep 2
 done
@@ -100,9 +104,8 @@ sec "6. flyway migrate on the copy ($FLYWAY_IMAGE)"
 docker image inspect "$FLYWAY_IMAGE" >/dev/null 2>&1 || docker pull -q "$FLYWAY_IMAGE" >/dev/null 2>"$WORK/pull.err" \
   || fail FLYWAY_IMAGE_UNAVAILABLE "$(tail -2 "$WORK/pull.err" | tr '\n' ' ')"
 flyway() {
-  FLYWAY_PASSWORD=$TMP_PASS docker run --rm --network "container:$TMP_PG" -v "$WORK/migration:/flyway/sql:ro" \
-    -e FLYWAY_URL=jdbc:postgresql://127.0.0.1:5432/rehearsal -e FLYWAY_USER=postgres -e FLYWAY_PASSWORD \
-    "$FLYWAY_IMAGE" -locations=filesystem:/flyway/sql -validateOnMigrate=true -baselineOnMigrate=false -outOfOrder=false "$@"
+  docker run --rm --network "container:$TMP_PG" -v "$WORK/migration:/flyway/sql:ro" \
+    --env-file "$WORK/tmp-flyway.env" "$FLYWAY_IMAGE" -locations=filesystem:/flyway/sql -validateOnMigrate=true -baselineOnMigrate=false -outOfOrder=false "$@"
 }
 flyway_failure() {  # failing migration + error class/SQLSTATE, without row values
   { grep -o -E 'Migration V[0-9_.]+__[A-Za-z0-9_]+\.sql failed|Validate failed: [^.:]*' "$1" | head -3

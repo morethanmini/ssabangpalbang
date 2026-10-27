@@ -13,6 +13,7 @@ OPS_STATE=${F104_OPS_STATE:-$CFG/cd/ops-228}
 PUBLIC_URL=${F104_PUBLIC_URL:-https://k15f104.p.ssafy.io}
 MIGRATION_PATH=backend/src/main/resources/db/migration
 FLYWAY_IMAGE=${F104_FLYWAY_IMAGE:-flyway/flyway:11.7.2}
+CONTROLLER=${F104_CONTROLLER:-/usr/local/sbin/f104-auto-deploy}
 
 # Masks secrets and personal data in anything printed (output is saved on the operator's PC):
 # PEM private keys, Jenkins encrypted values, XML elements and KEY=/KEY: assignments whose name
@@ -39,6 +40,61 @@ error_summary() {
 }
 sec() { echo; echo "===== $* ====="; }
 kv() { echo "$1=$2"; }
+
+# The ssh user is not in the docker group: every docker call goes through non-interactive sudo
+# (the same way the CD controller runs as root). sudo -n fails instead of prompting.
+docker() { sudo -n docker "$@"; }
+
+# Raw stderr of failed commands stays on the host (mode 600); output shows a masked summary.
+ERRLOG=${F104_OPS_ERRLOG:-$OPS_STATE/errors-$(date -u +%Y%m%dT%H%M%SZ).log}
+# Failures are recorded in a file because req usually runs inside a pipeline (a subshell).
+REQ_FAILED_FILE=$(mktemp)
+
+req_fail() {
+  echo "$1" >> "$REQ_FAILED_FILE"
+  echo "REQUIRED_FAIL=$1${2:+ $2}" >&2
+}
+
+# Run a command whose success is required for the step to PASS. stdout passes through; stderr is
+# appended to ERRLOG and its last line is shown masked (on stderr, so output filters keep it).
+req() {
+  local name=$1 rc err; shift
+  err=$(mktemp)
+  "$@" 2>"$err"; rc=$?
+  if [ "$rc" != 0 ]; then
+    { echo "--- $(date -Is) $name rc=$rc"; cat "$err"; } >> "$ERRLOG"
+    req_fail "$name" "rc=$rc $(tail -1 "$err" | mask | cut -c1-200)"
+  fi
+  rm -f "$err"
+  return "$rc"
+}
+
+# Access needed by every step: non-interactive sudo, Docker API, the Jenkins and production
+# containers. Fails the step with a precise reason instead of producing empty results.
+access_preflight() {
+  umask 077
+  mkdir -p "$OPS_STATE" 2>/dev/null || fail OPS_STATE_NOT_WRITABLE "$OPS_STATE"
+  sudo -n true 2>/dev/null || fail SUDO_NONINTERACTIVE_UNAVAILABLE "ubuntu needs passwordless sudo (used by the CD controller setup)"
+  docker version --format '{{.Server.Version}}' >/dev/null 2>>"$ERRLOG" \
+    || fail DOCKER_API_UNAVAILABLE "$(tail -1 "$ERRLOG" | mask | cut -c1-200)"
+  local c
+  for c in "$JK" "$APP" "$AI" "$PG"; do
+    [ "$(docker inspect -f '{{.State.Status}}' "$c" 2>>"$ERRLOG")" = running ] || fail CONTAINER_NOT_RUNNING "$c"
+  done
+  kv ACCESS_PREFLIGHT PASS
+}
+
+# End of a step that collected required failures with req.
+finish_step() {
+  local failed
+  failed=$(sort -u "$REQ_FAILED_FILE" | tr '\n' ' ')
+  rm -f "$REQ_FAILED_FILE"
+  if [ -n "$failed" ]; then
+    kv RAW_ERROR_LOG "$ERRLOG"
+    fail REQUIRED_CHECKS_FAILED "$failed"
+  fi
+  kv F104_OPS_RESULT PASS
+}
 fail() {
   kv F104_OPS_FAIL_REASON "$1"
   [ $# -gt 1 ] && kv F104_OPS_FAIL_DETAIL "$2"
@@ -75,16 +131,13 @@ latest_success_build() {
 
 WORKSPACE=/var/jenkins_home/workspace/F104-backend-ci
 
-# Extract db/migration of a commit into DIR: Jenkins workspace first (it has every built sha),
-# then the host checkout as it is (never fetched here). Returns non-zero on failure.
+# Extract db/migration of a commit into DIR from the Jenkins workspace clone, which holds every
+# built sha (the host's $SRC is a plain copy, not a git repository). Non-zero on failure.
 release_migrations() {
   local sha=$1 dir=$2 err=$3
   mkdir -p "$dir"
-  if docker exec "$JK" git -C "$WORKSPACE" archive "$sha" "$MIGRATION_PATH" 2>"$err" \
-      | tar -x -C "$dir" --strip-components=6 2>>"$err"; then
-    return 0
-  fi
-  git -C "$SRC" archive "$sha" "$MIGRATION_PATH" 2>>"$err" | tar -x -C "$dir" --strip-components=6 2>>"$err"
+  docker exec "$JK" git -C "$WORKSPACE" archive "$sha" "$MIGRATION_PATH" 2>"$err" \
+    | tar -x -C "$dir" --strip-components=6 2>>"$err"
 }
 
 # The CI sha must be on develop (Jenkins' last fetched origin/develop), not an unreviewed branch.

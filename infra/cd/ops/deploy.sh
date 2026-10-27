@@ -2,7 +2,7 @@
 # Step "deploy": run ONE production release through the existing controller and prove it.
 #   precheck  no other deploy running; newest SUCCESS CI build; history gate PASS;
 #             pending migrations require a rehearsal marker for this exact sha
-#   deploy    sudo systemctl start f104-auto-deploy.service  (the controller's own path:
+#   deploy    sudo -n systemctl start f104-auto-deploy.service  (the controller's own path:
 #             it creates and removes the per-sha approval file; f104-deploy-app is never called here)
 #   verify    app and ai run images built from the target sha, containers healthy, internal and
 #             public health 200, production Flyway top = release top with no failed rows,
@@ -38,6 +38,11 @@ read -r BUILD SHA <<<"$(latest_success_build)"
   || fail TARGET_IS_NOT_LATEST_CI_SUCCESS "requested=$F104_TARGET_SHA latest_success=$SHA (the controller deploys the latest success)"
 on_develop "$SHA" || fail TARGET_NOT_ON_DEVELOP "$SHA"
 kv TARGET_BUILD "$BUILD"; kv TARGET_SHA "$SHA"
+# The controller chooses its target from Jenkins' success queue; it must be the same sha.
+sudo -n "$CONTROLLER" --check 2>>"$ERRLOG" | mask > "$WORK/controller-check.out"
+CTRL_SHA=$(sed -n 's/^CI_SUCCESS_SHA=//p' "$WORK/controller-check.out" | tail -1)
+[ "$CTRL_SHA" = "$SHA" ] \
+  || fail TARGET_DIFFERS_FROM_CONTROLLER "ops=$SHA controller=${CTRL_SHA:-none} $(grep -m1 -E '^(STOP|CD_QUEUE)' "$WORK/controller-check.out")"
 release_migrations "$SHA" "$WORK/migration" "$WORK/archive.err" \
   || fail MIGRATION_SOURCE_UNAVAILABLE "$(tail -3 "$WORK/archive.err" | tr '\n' ' ')"
 history_gate "$WORK/migration" "$WORK/gate.out" \
@@ -71,7 +76,7 @@ kv ROLLBACK_APP_TAG "$ROLLBACK_APP_TAG"; kv ROLLBACK_AI_TAG "$ROLLBACK_AI_TAG"
 sec "2. deploy through the existing controller"
 if [ "$SKIP_CONTROLLER" = 0 ]; then
   START=$(date +%s)
-  timeout 3600 sudo systemctl start f104-auto-deploy.service; RC=$?
+  timeout 3600 sudo -n systemctl start f104-auto-deploy.service; RC=$?
   # start returns at once for a non-oneshot unit: wait until the controller has really finished,
   # so verification and rollback never race with it.
   for _ in $(seq 1 360); do
@@ -83,7 +88,7 @@ if [ "$SKIP_CONTROLLER" = 0 ]; then
   kv CONTROLLER_STATE "$(systemctl is-active f104-auto-deploy.service 2>/dev/null)"
   kv CONTROLLER_EXIT "$RC"
   kv CONTROLLER_RESULT "$(systemctl show -p Result --value f104-auto-deploy.service 2>/dev/null)"
-  sudo journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o cat 2>&1 | mask > "$WORK/controller.log"
+  sudo -n journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o cat 2>&1 | mask > "$WORK/controller.log"
   tail -80 "$WORK/controller.log"
   # Known controller markers, reported verbatim so the cause is visible without opening the log.
   grep -E -o '(STOP|BLOCKED|AUTO_DEPLOY_BLOCKED|REVIEW_REQUIRED|RELEASE_APPROVAL_MISSING|UNREVIEWED_SCHEMA_CHANGE|APP_HEALTH_FAILED|ROLLBACK)[A-Z_]*(=[^ ]*)?|Validate failed[^.]*|Detected [^.]*' \

@@ -23,13 +23,13 @@ while [ "$(date +%s)" -lt $(( START + MINUTES * 60 )) ]; do
       kv AUTO_DEPLOYED_BUILD "$BUILD"; kv AUTO_DEPLOYED_SHA "$SHA"
       kv AUTO_DEPLOYED_APP_IMAGE "$(image_id_of "$APP")"; kv AUTO_DEPLOYED_AI_IMAGE "$(image_id_of "$AI")"
       docker exec "$JK" grep -a -m3 -E 'Started by|Checking out Revision' "$JOB/builds/$BUILD/log" | sed 's/^/JENKINS_EVIDENCE /'
-      sudo journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o short-iso 2>&1 | mask | tail -40 | sed 's/^/CD_EVIDENCE /'
-      sudo journalctl -u f104-auto-deploy.timer --since "@$START" --no-pager -o short-iso 2>&1 | tail -5 | sed 's/^/TIMER_EVIDENCE /'
+      sudo -n journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o short-iso 2>&1 | mask | tail -40 | sed 's/^/CD_EVIDENCE /'
+      sudo -n journalctl -u f104-auto-deploy.timer --since "@$START" --no-pager -o short-iso 2>&1 | tail -5 | sed 's/^/TIMER_EVIDENCE /'
       kv F104_OPS_RESULT PASS
       exit 0
     fi
   fi
   sleep 60
 done
-sudo journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o cat 2>&1 | mask | tail -60
+sudo -n journalctl -u f104-auto-deploy.service --since "@$START" --no-pager -o cat 2>&1 | mask | tail -60
 fail AUTO_DEPLOY_NOT_OBSERVED "within ${MINUTES}m; latest_success=${SHA:-none} app=$(image_revision "$(image_id_of "$APP")")"
