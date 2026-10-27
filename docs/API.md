@@ -37000,7 +37000,8 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
   다시 보내면 흡수 대상이 이미 없어 `404 APARTMENT_NOT_FOUND`다.
 - **이전 대상(스키마의 `REFERENCES apartment` 전수):**
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
-    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`
+    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
+  - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)도 그대로 이전한다.
   - `apartment_favorite`: 같은 회원이 대표도 찜했으면(또는 다른 흡수 아파트를 먼저 찜했으면) 흡수 쪽 행을 지우고, 아니면 이전한다.
   - `apartment_image`: 대표에 이미지가 있으면 흡수 쪽 행을 지우고(객체 파일은 지우지 않음), 없으면 흡수 아파트 중 id가 가장 작은
     아파트의 이미지를 이전한다.
@@ -37080,6 +37081,8 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "apartment_rag_document": 1,
       "apartment_match_rule": 0,
       "apartment_kapt_link_decision": 0,
+      "property_listing": 0,
+      "apartment_review_pending": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -37159,6 +37162,8 @@ URI: /api/v1/admin/apartment/apartments/merge
       "apartment_rag_document": 1,
       "apartment_match_rule": 0,
       "apartment_kapt_link_decision": 0,
+      "property_listing": 0,
+      "apartment_review_pending": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0

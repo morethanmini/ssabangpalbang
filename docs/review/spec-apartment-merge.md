@@ -23,7 +23,7 @@ context: ['docs/review/spec-admin-apartment-registry.md', 'docs/review/spec-apar
 - **병합 조건:** 대표·흡수 아파트가 모두 존재하고 서로 다르며 같은 시군구(`district_code`)여야 한다. 흡수 대상은 1~5개. `KAPT` 아파트를 `MANUAL` 대표에 흡수하는 것은 거부한다(223 전환을 먼저 한다). `MANUAL`은 어느 쪽에든 흡수할 수 있다. **임대 단지는 병합하지 않는다(2026-10-22 사용자 결정):** 대표·흡수 중 하나라도 이름에 `임대`가 들어 있으면 400 `APARTMENT_MERGE_RENTAL_NOT_ALLOWED`.
 - **실행 중 배치 차단:** 병합은 162 `IngestJobRunner`의 잠금을 잡고 실행 중인 적재 Job이 있으면 409로 거절한다(병합 도중 동기화가 흡수 단지코드를 다시 INSERT하는 경쟁 방지).
 - **참조 이전(한 트랜잭션):** 아래 테이블의 `apartment_id`를 흡수 → 대표로 바꾼다. 실패하면 전체 롤백.
-  - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`(nullable), `chatbot_conversation`, `apartment_rag_document`, `apartment_match_rule`(삭제된 규칙 포함), `apartment_kapt_link_decision`
+  - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`(nullable), `chatbot_conversation`, `apartment_rag_document`, `apartment_match_rule`(삭제된 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(2026-10-27 develop V60 반영), FK 없는 `apartment_review_pending`(develop V68 반영)
   - `apartment_favorite`(UNIQUE `member_id, apartment_id`): 같은 회원이 대표도 찜했으면 흡수 쪽 행을 삭제, 아니면 이전
   - `apartment_image`(PK `apartment_id`): 대표에 이미지가 있으면 흡수 쪽 행을 삭제(객체 파일은 그대로), 없으면 이전
   - 이전 대상 목록은 구현 시 스키마의 `REFERENCES apartment` 전수와 대조하는 테스트로 고정한다(새 FK 테이블이 생기면 테스트가 실패해야 함).
@@ -148,6 +148,7 @@ context: ['docs/review/spec-admin-apartment-registry.md', 'docs/review/spec-apar
   - 흡수 대상에 `MANUAL`이 있으면 400 `APARTMENT_MERGE_MANUAL_NOT_ALLOWED`(`data.manualApartmentIds`, `transferPath`). 검사 순서는 시군구 → MANUAL 흡수 → KAPT→MANUAL → 임대. I/O 매트릭스의 "MANUAL 흡수: 별칭 행 없음" 행과 2026-10-22 해석(흡수 대상이 모두 MANUAL이면 대표 PRIMARY 별칭 없음)은 더 이상 도달하지 않는다. 경고 `REPRESENTATIVE_MANUAL`·`ABSORBED_MANUAL`을 없앴고, 후보 추천은 `source='KAPT'`만 낸다.
   - 잠금: 병합은 `runExclusive`의 `tryLock`이다. 적재 실행 중뿐 아니라 같은 병합 동시 요청·다른 관리자 변경(223·207·226)이 잠금을 쥔 동안에도 바로 409 `APARTMENT_MERGE_INGEST_RUNNING`이다(먼저 끝난 병합 뒤 늦게 잠금을 잡은 요청이 404가 되는 경로가 아님).
 - 2026-10-26 develop 병합 시 BE-071 반영 — 경로 `/api/v1/admin/apartment/**`, APARTMENT 권한, 임시 공개·스위치 제거, 마이그레이션 V41~V45 → V69~V73. 하위 경로 이름은 그대로(예: `/api/v1/admin/apartments` → `/api/v1/admin/apartment/apartments`). 행위자는 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)이며 컬럼·CHECK 형식(숫자 id, `ADMIN:{id}`)은 그대로다. `AdminApartmentApiConfiguration`·`AdminApartmentApiProperties`·`admin.apartment-api.*`·스위치 테스트는 지우고, 경로 상수는 `AdminApartmentPaths`, 매핑 대조는 `AdminApartmentPathsTest`(모든 매핑이 APARTMENT 경로 묶음 안). 출처 `_workspace/2026-10-26-admin-review/08_backend-dev_admin-guard_changes.md`.
+- 2026-10-27 develop 재병합 — develop V60 `property_listing`(FK `apartment_id`)과 V68 `apartment_review_pending`(FK 없는 `apartment_id`)을 병합·이관 참조 이전 대상에 추가(`ApartmentReferenceMover.PLAIN_TABLES`·`UNREFERENCED_TABLES`). `ApartmentReferenceCoveragePostgresTest`가 두 테이블을 잡아 실패해 반영. 마이그레이션은 develop V60·V66~V68과 겹치지 않게 V69~V73.
 
 ## Design Notes
 

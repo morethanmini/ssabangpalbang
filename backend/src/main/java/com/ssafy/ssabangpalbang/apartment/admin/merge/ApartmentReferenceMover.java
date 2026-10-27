@@ -20,6 +20,7 @@ import java.util.Set;
  *
  * <ul>
  *   <li>그대로 이전: {@link #PLAIN_TABLES}. {@code apartment_match_rule}은 지운 규칙도 옮긴다.</li>
+ *   <li>FK 없이 아파트 id를 들고 있는 {@link #UNREFERENCED_TABLES}도 그대로 옮긴다(흡수 id가 남지 않게).</li>
  *   <li>{@code apartment_favorite}(UNIQUE {@code member_id, apartment_id}): 같은 회원이 대표를 찜했거나 다른 흡수 아파트를 먼저
  *       (더 작은 찜 id) 찜했으면 그 행을 지우고, 나머지는 옮긴다(회원당 1행).</li>
  *   <li>{@code apartment_image}(PK {@code apartment_id}): 대표에 이미지가 있으면 흡수 쪽 행을 모두 지운다. 없으면 흡수 아파트 중 id가
@@ -46,8 +47,21 @@ public class ApartmentReferenceMover {
             "chatbot_conversation",
             "apartment_rag_document",
             "apartment_match_rule",
-            "apartment_kapt_link_decision"
+            "apartment_kapt_link_decision",
+            "property_listing"
     );
+
+    /**
+     * FK 없이 {@code apartment_id}를 저장하는 테이블. 병합·이관을 막지 않으려고 FK를 두지 않았으므로 여기서 함께 옮긴다.
+     * 응답 {@code moves}에서 {@link #PLAIN_TABLES} 바로 뒤에 온다.
+     */
+    static final List<String> UNREFERENCED_TABLES = List.of(
+            "apartment_review_pending"
+    );
+
+    private static final List<String> MOVED_TABLES = java.util.stream.Stream
+            .concat(PLAIN_TABLES.stream(), UNREFERENCED_TABLES.stream())
+            .toList();
 
     private static final String REFERENCE_COLUMN = "apartment_id";
 
@@ -85,11 +99,18 @@ public class ApartmentReferenceMover {
         return Collections.unmodifiableSet(columns);
     }
 
+    /** FK 없이 이전기가 옮기는 {@code 테이블.컬럼}. 스키마 대조 테스트가 FK 없는 아파트 id 컬럼 목록과 맞춰 본다. */
+    public static Set<String> unreferencedColumns() {
+        Set<String> columns = new LinkedHashSet<>();
+        UNREFERENCED_TABLES.forEach(table -> columns.add(table + "." + REFERENCE_COLUMN));
+        return Collections.unmodifiableSet(columns);
+    }
+
     /** {@link #move}와 같은 규칙으로 이전·삭제될 행 수를 센다. 데이터를 바꾸지 않는다. */
     public MoveCounts count(long representativeId, List<Long> absorbedIds) {
         Long[] absorbed = MergeStatements.ids(absorbedIds);
         Map<String, Integer> moves = new LinkedHashMap<>();
-        for (String table : PLAIN_TABLES) {
+        for (String table : MOVED_TABLES) {
             moves.put(table, countRows("SELECT COUNT(*) FROM " + table + " WHERE apartment_id = ANY (?)", (Object) absorbed));
         }
         int favorites = countRows("SELECT COUNT(*) FROM apartment_favorite WHERE apartment_id = ANY (?)", (Object) absorbed);
@@ -113,7 +134,7 @@ public class ApartmentReferenceMover {
     public MoveCounts move(long representativeId, List<Long> absorbedIds) {
         Long[] absorbed = MergeStatements.ids(absorbedIds);
         Map<String, Integer> moves = new LinkedHashMap<>();
-        for (String table : PLAIN_TABLES) {
+        for (String table : MOVED_TABLES) {
             moves.put(table, update(
                     "UPDATE " + table + " SET apartment_id = ? WHERE apartment_id = ANY (?)", representativeId, absorbed
             ));
@@ -162,7 +183,7 @@ public class ApartmentReferenceMover {
     }
 
     /**
-     * @param moves     테이블 → 대표로 옮긴(옮길) 행 수. {@link #PLAIN_TABLES} 순서 뒤에 찜·이미지·별칭
+     * @param moves     테이블 → 대표로 옮긴(옮길) 행 수. {@link #PLAIN_TABLES}·{@link #UNREFERENCED_TABLES} 순서 뒤에 찜·이미지·별칭
      * @param deletions {@code apartment_favorite}·{@code apartment_image} → 충돌로 지운(지울) 행 수
      */
     public record MoveCounts(Map<String, Integer> moves, Map<String, Integer> deletions) {

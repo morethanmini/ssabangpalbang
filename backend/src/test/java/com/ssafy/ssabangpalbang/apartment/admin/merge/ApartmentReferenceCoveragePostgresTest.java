@@ -70,8 +70,9 @@ class ApartmentReferenceCoveragePostgresTest {
     }
 
     @Test
-    void apartment_id라는_이름의_FK_없는_컬럼은_병합_이력뿐이다() {
+    void apartment_id라는_이름의_FK_없는_컬럼은_병합_이력과_이전기가_옮기는_컬럼뿐이다() {
         // FK 없이 아파트 id를 담는 컬럼이 생기면(이력·로그 성격이 아니면) 이전 대상인지 확인해야 한다.
+        // 이전 대상이면 ApartmentReferenceMover.UNREFERENCED_TABLES에 넣는다(예: V68 apartment_review_pending).
         List<String> unreferencedColumns = jdbcTemplate.queryForList("""
                 SELECT c.table_name || '.' || c.column_name
                 FROM information_schema.columns c
@@ -90,9 +91,11 @@ class ApartmentReferenceCoveragePostgresTest {
                   )
                 """, String.class);
 
-        assertThat(unreferencedColumns).containsExactlyInAnyOrder(
+        List<String> expected = new java.util.ArrayList<>(List.of(
                 "apartment_merge_history.representative_apartment_id",
                 "apartment_merge_history.absorbed_apartment_ids"
-        );
+        ));
+        expected.addAll(ApartmentReferenceMover.unreferencedColumns());
+        assertThat(unreferencedColumns).containsExactlyInAnyOrderElementsOf(expected);
     }
 }
