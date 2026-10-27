@@ -33,6 +33,6 @@
 - [x] Run full frontend tests, TypeScript, changed-file ESLint, frontend preview bundle; backend default test with bounded diagnostics if existing classpath scan stalls, focused listing/auth/photo regressions and real PostgreSQL suites. No claim of full success for an interrupted suite.
 - [x] Verify actual components at390/320px: presale-only map and selected card, ad-free wishlist, detail listing card/detail/back, no filters/date/apartment-info buttons, DISABLED unavailable route/guard. Preserve native/E2E limits.
 - [x] Update API/requirements/evidence and Jira's superseded policy text without changing existing assignees/SP/Sprint. Review whole branch once independently, one TDD fix pass for Important/Critical.
-- [ ] Commit/push this key only; create ready MR using team template and attach it. Do not merge/deploy or mark the broader FE-026/FE-036 Done.
+- [x] Commit/push this key only; create ready MR using team template and attach it. Do not merge/deploy or mark the broader FE-026/FE-036 Done. Ready/Open MR !93 created; latest develop2f88159 subsequently merged into this feature branch for the final regression gate.
 
 **Verification:** frontend `npm test`, `npm run typecheck`, changed-source ESLint (fail if no paths); backend `gradlew test` plus `postgresTest` for Listing/Partner/Campaign/BmPhoto/ERD constraints. Expected failures/errors0; conditional skips and uncompleted full suite explicitly recorded.

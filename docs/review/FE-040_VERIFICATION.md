@@ -2,7 +2,7 @@
 
 ## 범위와 기준
 
-신규 Task S15P31F104-241, 최신 develop24ae80d(!88 포함) 기반. 별도 브랜치 kickoff59cd85c 푸시 후 실제 In Progress를 확인했다. 이전 FE-026 미커밋 작업 트리는 수정/재기반화/초기화하지 않고 명시적 경로의 생성 패치로 이관했다. 원본 패치 SHA256: C17636C0E463FE21CF579BE01DD8AE2323F0A38CAF9485981923DB6822B5A99D.
+신규 Task S15P31F104-241, 착수 시점 develop24ae80d(!88 포함) 기반, 최종 검증 기준 develop2f88159. 별도 브랜치 kickoff59cd85c 푸시 후 실제 In Progress를 확인했다. 이전 FE-026 미커밋 작업 트리는 수정/재기반화/초기화하지 않고 명시적 경로의 생성 패치로 이관했다. 원본 패치 SHA256: C17636C0E463FE21CF579BE01DD8AE2323F0A38CAF9485981923DB6822B5A99D.
 
 API.md의 추가 문서와 package.json 테스트 명령 충돌은 양쪽을 보존했다. !88 공통 카드가 소비하는 photos/representativePhotoId를 제한 Pick에서 누락한 타입 오류를 실제 TypeScript RED로 확인하고 복원했다. 의존성/lockfile/마이그레이션 변경 없음. 현재 찜 파일은 origin/develop과 diff0이다.
 
@@ -15,8 +15,8 @@ API.md의 추가 문서와 package.json 테스트 명령 충돌은 양쪽을 보
 | 최종 frontend npm test | 194건, 실패/제외0 |
 | npm run typecheck | 통과 |
 | 변경 프론트 TS/TSX/JS/MJS ESLint | 26파일 통과 |
-| backend gradlew test | 3,404건, 실패/오류0, 조건부 제외37건 |
-| backend postgresTest (PropertyListing/PartnerFeed/CampaignFeed/BmPhoto/ERD constraints) | 실제 임시 PostgreSQL 87건 통과, 실패/오류/제외0 |
+| backend gradlew test | 3,406건, 실패/오류0, 조건부 제외37건 |
+| backend postgresTest (PropertyListing/PartnerFeed/CampaignFeed/BmPhoto/ERD constraints/MemberWithdrawal) | 실제 임시 PostgreSQL 92건 통과, 실패/오류/제외0 |
 | 실제 컴포넌트 esbuild 웹 번들 / git diff --check | 통과 |
 
 추가 동작 검증: 공통 광고 선택기가 정확한 호가 문자열과 !88 대표 사진 데이터를 함께 보존한다. 실제 HTTP/QueryObserver 테스트가 같은 단지의 세션7→8 변경만으로 기존 요청 취소·새 응답 유지·이전 캐시 미사용을 확인한다. 두 테스트는 통합 상태에서 먼저 GREEN인 특성 고정이며 새로운 결함 수정의 RED로 세지 않는다.
@@ -50,3 +50,11 @@ fresh gpt-6-astra/high가24ae80d..afdb8cd 전체를 읽기 전용 검토. Critic
 테스트 헬퍼는 실제 TSX 표현식을 추출하고 구조가 달라지면 실패하며 별도 복제된 콜백을 시험하지 않는다. 테스트 함수의 최초 waitFor 인자 오류와 lint의 Buffer 미import는 제품 RED가 아니라 테스트 도구 오류로 수정했다. 최종 frontend194/타입/26파일 lint와 backend/PG 게이트 재통과. 수정 후 CUA 캡처 fixed-media-list-390.png에서 기존 카드 이미지도 확인했다. 새 갤러리/게시 기능 추가 없음.
 
 범위 밖 판단과 비용의 전체 목록은 FE-040_EXECUTION_LOG.md의 Ruling 절에 보존한다. 추가 minor 유보 없음.
+
+## MR 전달·최신 develop 재검증
+
+Ready/Open MR !93: https://lab.ssafy.com/s15-final/S15P31F104/-/merge_requests/93 . 신규 Jira241만 완료 대상으로 하며 FE-026/FE-036은 In Progress 유지.
+
+MR 작성 중 develop에 추가된12개 커밋을 일반 merge(a50eeb5)로 반영했다. 최종 기준2f88159; 스터디장 탈퇴·챗봇 근거 날짜·관리자 미매칭 목록 변경을 그대로 보존했고 API.md는 자동 통합, 충돌 없음. 변경 없는 upstream AI/관리자 웹 코드를 이번 Task의 신규 구현/검증 결과로 주장하지 않는다. 프론트194/타입/26파일 lint, 전체 Java3406(37조건부 제외), PostgreSQL92(탈퇴5건 포함)에서 실패/오류0으로 최종 게이트 exit0 확인.
+
+최초 최신 통합 게이트는 PowerShell5.1의 NativeCommandError 처리 때문에 javac 경고를 실패로 오인했다. 실제 최신 XML은3406/0failure/error였고, wrapper를 실제 native 종료 코드로 판정하게 보완한 재실행에서 Gradle BUILD SUCCESSFUL와 전체 게이트 exit0을 확인했다. 경고를 숨기거나 제품 테스트를 제외하지 않았다. 원본 작업 트리/운영 서버/DB/Flyway 이력은 변경하지 않았다.
