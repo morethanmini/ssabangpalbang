@@ -31,12 +31,13 @@ public final class RepaymentCalculator {
         }
         BigDecimal monthlyRate = annualRatePercent.divide(PERCENT_PER_MONTH, MC);
         List<RepaymentInstallment> result = method == RepaymentMethod.EQUAL_PAYMENT
-                ? equalPayment(principal, monthlyRate, months)
-                : equalPrincipal(principal, monthlyRate, months);
+                ? equalPayment(principal, annualRatePercent, monthlyRate, months)
+                : equalPrincipal(principal, annualRatePercent, monthlyRate, months);
         return new RepaymentSchedule(method, principal, annualRatePercent, months, result);
     }
 
-    private static List<RepaymentInstallment> equalPayment(BigDecimal principal, BigDecimal r, int n) {
+    private static List<RepaymentInstallment> equalPayment(
+            BigDecimal principal, BigDecimal annualRatePercent, BigDecimal r, int n) {
         BigDecimal pmt;
         if (r.signum() == 0) {
             pmt = principal.divide(BigDecimal.valueOf(n), 0, RoundingMode.HALF_UP);
@@ -48,7 +49,7 @@ public final class RepaymentCalculator {
         List<RepaymentInstallment> result = new ArrayList<>(n);
         BigDecimal balance = principal;
         for (int i = 1; i <= n; i++) {
-            BigDecimal interest = balance.multiply(r).setScale(0, RoundingMode.HALF_UP);
+            BigDecimal interest = interest(balance, annualRatePercent);
             BigDecimal principalPart;
             BigDecimal payment;
             if (i == n) {
@@ -68,16 +69,25 @@ public final class RepaymentCalculator {
         return result;
     }
 
-    private static List<RepaymentInstallment> equalPrincipal(BigDecimal principal, BigDecimal r, int n) {
+    private static List<RepaymentInstallment> equalPrincipal(
+            BigDecimal principal, BigDecimal annualRatePercent, BigDecimal r, int n) {
         BigDecimal base = principal.divide(BigDecimal.valueOf(n), 0, RoundingMode.HALF_UP);
         List<RepaymentInstallment> result = new ArrayList<>(n);
         BigDecimal balance = principal;
         for (int i = 1; i <= n; i++) {
-            BigDecimal interest = balance.multiply(r).setScale(0, RoundingMode.HALF_UP);
+            BigDecimal interest = interest(balance, annualRatePercent);
             BigDecimal principalPart = (i == n || base.compareTo(balance) > 0) ? balance : base;
             balance = balance.subtract(principalPart);
             result.add(new RepaymentInstallment(i, principalPart.add(interest), principalPart, interest, balance));
         }
         return result;
+    }
+
+    /**
+     * 한 달 이자 = 잔액 x 연이율(%) / 1200을 <b>정확한 몫</b>에서 원 단위 HALF_UP으로 반올림한다.
+     * 월 이율을 먼저 유한 자리로 잘라 곱하면 ".5" 경계에서 한 회차가 1원씩 작아져 합계가 어긋난다(예: 1억·4%·360개월 총이자 2원 차이).
+     */
+    private static BigDecimal interest(BigDecimal balance, BigDecimal annualRatePercent) {
+        return balance.multiply(annualRatePercent).divide(PERCENT_PER_MONTH, 0, RoundingMode.HALF_UP);
     }
 }
