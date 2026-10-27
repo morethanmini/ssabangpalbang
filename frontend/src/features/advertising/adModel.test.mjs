@@ -45,6 +45,21 @@ test('노출 개수·빈도 미정이면 광고를 삽입하지 않는다', () =
   ])
     assert.deepEqual(model.selectSponsoredContent([ad()], selection({ policy })), []);
 });
+
+test('map/list never accept brokerage or partner ads even when a bad source claims those placements', () => {
+  for (const placement of ['map', 'list'])
+    assert.deepEqual(
+      model.selectSponsoredContent(
+        [
+          ad({ category: 'LISTING', placements: ['map', 'list'] }),
+          ad({ id: 'partner', category: 'SERVICE', placements: ['map', 'list'] }),
+        ],
+        selection({ placement }),
+      ),
+      [],
+    );
+  assert.deepEqual(model.selectSponsoredContent([ad()], selection({ placement: 'favorites' })), []);
+});
 test('지도 문맥에 찜·기기 위치·개인화 정보를 포함하지 않는다', () => {
   assert.equal(typeof model.buildAdContext, 'function');
   assert.deepEqual(

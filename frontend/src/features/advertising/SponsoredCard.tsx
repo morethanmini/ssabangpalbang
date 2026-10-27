@@ -27,6 +27,7 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import type { AdCategory, AdReportReason, SponsoredContent } from './adModel';
+import { useAdPhotos } from './useAdPhotos';
 
 const CATEGORIES: Record<AdCategory, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
   PRESALE: { label: '분양 안내', icon: 'business-outline' },
@@ -104,8 +105,12 @@ export function SponsoredCard({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
-  const imageKey =
-    ad.imageSource !== undefined ? JSON.stringify(ad.imageSource) : (ad.imageUri ?? null);
+  const photos = useAdPhotos(ad.photos);
+  const photo = photos.find((item) => item.id === ad.representativePhotoId) ?? photos[0];
+  const imageSource = photo
+    ? { uri: photo.url }
+    : (ad.imageSource ?? (ad.imageUri ? { uri: ad.imageUri } : undefined));
+  const imageKey = imageSource === undefined ? null : JSON.stringify(imageSource);
   const category = CATEGORIES[ad.category];
   const close = () => {
     if (!pending) {
@@ -186,7 +191,7 @@ export function SponsoredCard({
         <View style={[styles.art, compact && styles.artCompact]}>
           {imageKey !== null && imageKey !== failedImageKey ? (
             <Image
-              source={ad.imageSource ?? { uri: ad.imageUri }}
+              source={imageSource}
               style={StyleSheet.absoluteFill}
               resizeMode="cover"
               onError={() => setFailedImageKey(imageKey)}

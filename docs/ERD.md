@@ -1,5 +1,24 @@
 # 데이터베이스 ERD
 
+## 관리자 BM 공통 사진 (FE-036 공통 모듈, V74·V75)
+
+기존 회원 `file_meta`/회원 업로드 권한은 변경하지 않는다. V74 `add_bm_ad_photos`, V75 `add_bm_photo_cleanup_intent`는 신규 migration이며 기존 V51/V52 등은 수정하지 않았다. 2026-10-27 최종 develop 및 F104 MR head 2~82 대조 시 기존 최댓값 V73(다른 개발자의 이후 변경은 MR 전 재확인).
+
+| 테이블 | 핵심 연결·제약 | 역할 |
+| --- | --- | --- |
+| `bm_photo_collection` | campaign/partner/listing FK 중 정확히 1개, 유형별 UNIQUE | 한 실제 대상의 현재 photo revision 포인터·managed 모드·잠금 |
+| `bm_photo_asset` | collection FK, uploader → admin_account FK, `(collection_id,id)` UNIQUE | 관리자 소유 임시 원본과 검증된 private 사본, 상태/크기/해시/24h 기한 |
+| `bm_photo_revision` | `(collection_id,revision)` PK, 실제 actor FK, target_version/details_revision, 대표 asset 복합 FK | 불변 사진 적용·사유·도메인 감사 버전 연결 |
+| `bm_photo_revision_item` | revision 복합 FK, 같은 collection의 asset FK, 순서 PK, revision 내 asset UNIQUE | 정렬 자산과 사용권 근거 스냅샷 |
+| `bm_photo_operation` | actor+collection+kind+request UUID UNIQUE, fingerprint | 준비/완료/적용 멱등성. 서명 URL은 비공개 내부 데이터이며 로그/앱 DTO 금지 |
+| `bm_photo_cleanup_intent` | asset FK, upload_key UNIQUE | 사본 PUT 전 원격 객체 예약. 취소/늦은 응답/검증 응답 유실 후 정리 재시도 |
+
+- current_revision FK는 같은 collection의 revision으로 지연 검증한다. 과거 revision/item UPDATE·DELETE는 DB 트리거가 거부한다. 목록 제거는 과거 참조 삭제가 아니다.
+- READY는 사본 키·SHA-256·형식·크기·폭/높이를 모두 요구한다. VERIFYING은 소유 token과 lease를 요구한다. 다른 대상 자산 재귀속은 복합 FK/서비스 모두 차단한다.
+- 최초 비어 있지 않은 적용만 managed=true, 이후 빈 목록도 true 유지. 원격 I/O 전/후 짧은 트랜잭션으로 권한/대상/lease를 재확인한다.
+- 도메인 update와 사진 snapshot/audit 버전 연결은 같은 트랜잭션. 기존 감사 JSON을 재작성하지 않고 immutable photo revision의 실제 target_version/details_revision/admin FK로 역참조한다.
+- 임시 원본/미사용 사본의 24시간 정리만 자동화. 과거 적용된 사본·증빙 영구 보관/파기 기간은 팀 합의 필요. 운영 DB repair/이력 수정/초기화는 수행하지 않았다.
+
 ## 관리자 아파트 매물 (BE-050, V60)
 
 `business_account 1 ─ 0..1 broker_office 1 ─ N property_listing N ─ 1 apartment`.
