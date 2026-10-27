@@ -3,6 +3,9 @@ package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentWebMvcTestSupport;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeyCompare;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.TransactionRecollectRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
@@ -22,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import java.util.List;
 import java.util.Map;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -59,7 +63,16 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                 List.of(501L),
                 List.of(new CandidateWarning(501L, true, "개포자이아파트", "서울특별시 강남구 개포로109길 69", "2004-06",
                         List.of("ADDRESS_MISMATCH", "BUILD_YEAR_GAP"))),
-                List.of(), 0, List.of()
+                List.of(), 0, List.of(),
+                new MatchKeyCompare(
+                        new MatchKeySet(
+                                new MatchKeyValue("11680|언주로|320|0", "강남구 언주로 320", "언주로 00320-00000"),
+                                new MatchKeyValue("1168010100", "역삼동", "역삼동 (1168010100)"),
+                                new MatchKeyValue("상지리츠빌", "상지리츠빌", "상지리츠빌")
+                        ),
+                        1, List.of(), List.of(),
+                        new MatchKeyCompare.Verdict(false, null, null, "APARTMENT_NOT_FOUND", List.of())
+                )
         );
         when(queryService.getGroups(null, "11680", "APARTMENT_NOT_FOUND", 0, 20))
                 .thenReturn(new PageResponse<>(List.of(group), 1, 0, 20, 1));
@@ -76,6 +89,16 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                 .andExpect(jsonPath("$.data.content[0].jibuns[0]").value("77-1"))
                 .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].apartmentId").value(501))
                 .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].warnings[1]").value("BUILD_YEAR_GAP"))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.source.roadAddress.key").value("11680|언주로|320|0"))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.source.legalDong.key").value("1168010100"))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.source.name.key").value("상지리츠빌"))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.sourceVariantCount").value(1))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.sameRoadApartmentIds").isEmpty())
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.sameNameApartmentIds").isEmpty())
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.verdict.matched").value(false))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.verdict.matchMethod").value(nullValue()))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.verdict.reasonCode").value("APARTMENT_NOT_FOUND"))
+                .andExpect(jsonPath("$.data.content[0].matchKeyCompare.verdict.candidateApartmentIds").isEmpty())
                 .andExpect(jsonPath("$.data.totalElements").value(1));
     }
 

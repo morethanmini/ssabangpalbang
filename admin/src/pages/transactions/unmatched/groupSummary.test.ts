@@ -24,7 +24,7 @@ import {
 } from './groupSummary';
 import { toExclusionRequest } from './exclusionForm';
 import { toMatchRuleRequest } from './linkForm';
-import { makeGroup } from './testFixtures';
+import { makeGroup, makeKeySet, makeMatchKeyCompare } from './testFixtures';
 import { returnToFromLocation } from './unmatchedFilters';
 
 const notFoundGroup = makeGroup({
@@ -269,11 +269,11 @@ describe('후보 비교', () => {
     expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual([
       '건축연도/준공연월',
     ]);
-    expect(rows.find((row) => row.label === '도로명/주소')?.left).toBe('강남구 역삼로 314');
+    expect(rows.find((row) => row.label === '도로명 주소')?.left).toBe('강남구 역삼로 314');
     expect(rows.find((row) => row.label === '세대수')?.right).toBe('120');
   });
 
-  it('ADDRESS_MISMATCH 면 도로명·법정동 행 강조', () => {
+  it('ADDRESS_MISMATCH 여도 키 행(도로명 주소·법정동)은 배경 강조하지 않는다', () => {
     const group = makeGroup({
       candidateWarnings: [
         {
@@ -289,10 +289,70 @@ describe('후보 비교', () => {
     });
     const [entry] = collectCandidates({ group });
     const rows = candidateCompareRows(group, entry, null);
-    expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual([
-      '도로명/주소',
-      '법정동',
+    expect(rows.some((row) => row.differs)).toBe(false);
+    expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
+  });
+
+  it('같은 값 아파트(SAME_KEY): 매처 후보 다음, 도로명 같음 → 법정동·단지명 같음 순, 저장 연결 앞', () => {
+    const group = makeGroup({
+      candidateApartmentIds: [3382],
+      candidateWarnings: [],
+      linkedApartments: [{ apartmentId: 9001, name: 'x', transactionCount: 1 }],
+      matchKeyCompare: makeMatchKeyCompare({
+        sameRoadApartmentIds: [4001, 3382],
+        sameNameApartmentIds: [4002, 4001],
+      }),
+    });
+    const entries = collectCandidates({ group, searchedId: 4100 });
+    expect(entries.map((e) => [e.apartmentId, e.origins])).toEqual([
+      [3382, ['MATCHER', 'SAME_KEY']],
+      [4001, ['SAME_KEY']],
+      [4002, ['SAME_KEY']],
+      [9001, ['STORED']],
+      [4100, ['SEARCH']],
     ]);
+  });
+
+  it('matchKeyCompare 가 없으면(옛 백엔드) SAME_KEY 출처도 없다', () => {
+    const entries = collectCandidates({ group: makeGroup() });
+    expect(entries.flatMap((e) => e.origins)).not.toContain('SAME_KEY');
+  });
+
+  it('원문 기준 값 ↔ 후보 matchKeys: 키 3행 색(도로명 초록), 배경 강조 없음', () => {
+    const group = makeGroup({
+      candidateApartmentIds: [],
+      candidateWarnings: [],
+      matchKeyCompare: makeMatchKeyCompare({ sameRoadApartmentIds: [4001] }),
+    });
+    const [entry] = collectCandidates({ group });
+    const candidate = {
+      id: 4001,
+      complexCode: 'M1',
+      name: '역삼상지',
+      address: '서울특별시 강남구 언주로 320',
+      dongName: '역삼동',
+      legalDongCode: '1168010100',
+      completionYearMonth: null,
+      householdCount: null,
+      matchKeys: makeKeySet(
+        ['11680|언주로|320|0', '강남구 언주로 320', '서울특별시 강남구 언주로 320'],
+        ['1168010100', '역삼동', '역삼동 (1168010100)'],
+        ['역삼상지', '역삼상지', '역삼상지'],
+      ),
+      kaptAliases: [],
+    } as unknown as AdminApartmentDetail;
+    const rows = candidateCompareRows(group, entry, candidate);
+    expect(rows.filter((row) => row.keyTone).map((row) => [row.label, row.keyTone])).toEqual([
+      ['단지명', 'different'],
+      ['도로명 주소', 'same'],
+      ['법정동', 'same'],
+    ]);
+    expect(rows.find((row) => row.label === '도로명 주소')).toMatchObject({
+      left: '강남구 언주로 320',
+      right: '강남구 언주로 320',
+      leftTooltip: '원래 값: 언주로 00320-00000',
+    });
+    expect(rows.some((row) => row.differs)).toBe(false);
   });
 
   it('검색으로 고른 후보는 강조가 없다', () => {

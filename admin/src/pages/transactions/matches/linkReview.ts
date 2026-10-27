@@ -4,13 +4,21 @@ import type {
   StorableReviewStatus,
   TransactionLinkItem,
 } from '@/api/transactionLinks';
+import {
+  compareKey,
+  compareKeys,
+  keyRow,
+  type CompareRowData,
+  type KeyTone,
+} from '@/pages/transactions/matchKeyCompare';
 import { EMPTY_LABEL, formatNumber, formatOptional } from '@/utils/format';
 
 import { REVIEW_COPY, SOURCE_COPY } from './copy';
 
 /**
  * 연결 상세·검수 판단 로직(순수 함수).
- * 비교 행의 강조(differs)는 서버가 준 경고에 해당하는 행에만 둡니다. 화면이 경고 규칙을 다시 계산하지 않습니다.
+ * 비교 행의 배경 강조(differs)는 서버 경고 BUILD_YEAR_GAP 의 건축연도 행에만 둡니다. 화면이 경고 규칙을 다시 계산하지 않습니다.
+ * 키 3행 색은 서버 정제 값(matchKeys) 문자열 비교만(matchKeyCompare.ts).
  */
 export const LINK_DETAIL_PATH = '/transactions/matches/links';
 export const REVIEW_NOTE_MAX = 500;
@@ -133,11 +141,36 @@ export function sourceSampleState(
   return link.sourceMissingCount > 0 ? 'missing' : 'unreadable';
 }
 
-export interface CompareRowData {
-  label: string;
-  left: string;
-  right: string;
-  differs: boolean;
+export type { CompareRowData } from '@/pages/transactions/matchKeyCompare';
+
+/** 목록 주소 글자 한 칸. tone 이 없으면 색·툴팁 없이 글자만 */
+export interface ListAddressText {
+  text: string;
+  tone?: KeyTone;
+  tooltip?: string;
+}
+
+/**
+ * 227 목록 "도로명 주소(원문 → 아파트) · 준공" 열의 주소 두 칸.
+ * 원문 표본·연결 아파트 모두 matchKeys 가 있으면 두 칸 모두 정제 표시값(roadAddress.display)이고
+ * 도로명 key 가 같으면 same(초록)·다르면 different(빨강), 툴팁은 원래 값. 목록 응답에는 흡수 별칭이 없어 아파트 행 key 만 봅니다.
+ * 한쪽이라도 없으면(옛 백엔드) 지금처럼 원래 값(원문 roadAddress·아파트 address)만. source 가 null 이면 원문 표본 없음.
+ */
+export function listAddressTexts(link: Pick<TransactionLinkItem, 'sourceSample' | 'apartment'>): {
+  source: ListAddressText | null;
+  apartment: ListAddressText;
+} {
+  const sample = link.sourceSample;
+  const compare = compareKey(sample?.matchKeys, link.apartment.matchKeys, [], 'roadAddress');
+  if (compare)
+    return {
+      source: { text: compare.leftText, tone: compare.tone, tooltip: compare.leftTooltip },
+      apartment: { text: compare.rightText, tone: compare.tone, tooltip: compare.rightTooltip },
+    };
+  return {
+    source: sample ? { text: text(sample.roadAddress) } : null,
+    apartment: { text: text(link.apartment.address) },
+  };
 }
 
 function text(value: string | null | undefined): string {
@@ -158,30 +191,34 @@ function sourceMissingText(link: Pick<TransactionLinkItem, 'sourceSample' | 'sou
 }
 
 /**
- * 원문 표본 ↔ 현재 연결 아파트. 강조는 서버 경고에 해당하는 행만:
- * ADDRESS_MISMATCH → 도로명/주소·법정동 행, BUILD_YEAR_GAP → 건축연도/준공연월 행. 지번은 아파트 쪽 값이 없어 비교하지 않음.
+ * 원문 표본 ↔ 현재 연결 아파트.
+ * 키 3행(단지명·도로명 주소·법정동)은 서버 정제 값(matchKeys)이 있으면 그 값과 글자색(keyTone)·툴팁으로 보여 주고
+ * 배경 강조를 하지 않습니다. 없으면(옛 응답·현재 아파트 상세 실패) 지금처럼 원래 값만.
+ * 배경 강조는 건축연도/준공연월 행(서버 경고 BUILD_YEAR_GAP)만. 지번은 아파트 쪽 값이 없어 비교하지 않음.
  */
-export function compareRowsForCurrent(link: TransactionLinkItem): CompareRowData[] {
+export function compareRowsForCurrent(
+  link: TransactionLinkItem,
+  currentDetail?: AdminApartmentDetail | null,
+): CompareRowData[] {
   const sample = link.sourceSample;
-  const address = link.warnings.includes('ADDRESS_MISMATCH');
   const year = link.warnings.includes('BUILD_YEAR_GAP');
   const missing = sample === null ? sourceMissingText(link) : null;
   const apt = link.apartment;
+  const keys =
+    sample === null
+      ? null
+      : compareKeys(sample.matchKeys, currentDetail?.matchKeys, currentDetail?.kaptAliases);
   return [
-    { label: '단지명', left: missing ?? text(sample?.aptNm), right: apt.name, differs: false },
-    {
-      label: '도로명/주소',
+    keyRow('name', keys?.name, { left: missing ?? text(sample?.aptNm), right: apt.name }),
+    keyRow('roadAddress', keys?.roadAddress, {
       left: missing ?? text(sample?.roadAddress),
       right: text(apt.address),
-      differs: address,
-    },
+    }),
     { label: '지번', left: missing ?? text(sample?.jibun), right: EMPTY_LABEL, differs: false },
-    {
-      label: '법정동',
+    keyRow('legalDong', keys?.legalDong, {
       left: missing ?? dongText(sample?.umdNm, sample?.legalDongCode),
       right: text(apt.legalDongCode),
-      differs: address,
-    },
+    }),
     {
       label: '건축연도/준공연월',
       left: missing ?? text(sample?.buildYear),
@@ -192,7 +229,8 @@ export function compareRowsForCurrent(link: TransactionLinkItem): CompareRowData
 }
 
 /**
- * 원문 표본 ↔ 같은 주소 후보(상세). 후보 쪽 경고는 서버가 계산하지 않으므로 강조하지 않습니다.
+ * 원문 표본 ↔ 같은 주소 후보(상세). 후보 쪽 경고는 서버가 계산하지 않으므로 배경 강조하지 않습니다.
+ * 키 3행은 현재 연결과 같은 규칙(matchKeys 가 있으면 글자색·툴팁).
  * 출처(K-apt·수동 등록)는 카드 제목의 출처 태그로 보여 줍니다.
  */
 export function compareRowsForCandidate(
@@ -201,22 +239,20 @@ export function compareRowsForCandidate(
 ): CompareRowData[] {
   const sample = link.sourceSample;
   const missing = sample === null ? sourceMissingText(link) : null;
+  const keys =
+    sample === null ? null : compareKeys(sample.matchKeys, detail.matchKeys, detail.kaptAliases);
   return [
-    { label: '단지명', left: missing ?? text(sample?.aptNm), right: detail.name, differs: false },
+    keyRow('name', keys?.name, { left: missing ?? text(sample?.aptNm), right: detail.name }),
     { label: '단지코드', left: EMPTY_LABEL, right: detail.complexCode, differs: false },
-    {
-      label: '도로명/주소',
+    keyRow('roadAddress', keys?.roadAddress, {
       left: missing ?? text(sample?.roadAddress),
       right: text(detail.address),
-      differs: false,
-    },
+    }),
     { label: '지번', left: missing ?? text(sample?.jibun), right: EMPTY_LABEL, differs: false },
-    {
-      label: '법정동',
+    keyRow('legalDong', keys?.legalDong, {
       left: missing ?? dongText(sample?.umdNm, sample?.legalDongCode),
       right: dongText(detail.dongName, detail.legalDongCode),
-      differs: false,
-    },
+    }),
     {
       label: '건축연도/준공연월',
       left: missing ?? text(sample?.buildYear),

@@ -10,8 +10,14 @@ import { BRAND, SOFT_SHADOW } from '@/brand';
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
 import { CoordinateMap } from '@/components/apartment/CoordinateMap';
 import { CompareCard } from '@/components/CompareCard';
+import { toCompareCardRows } from '@/components/MatchKeyText';
 import { ServerWarningList } from '@/components/ServerWarningList';
 import { buildApartmentRegisterUrl } from '@/pages/apartments/registerLink';
+import {
+  MATCH_KEY_COPY,
+  candidateResultLine,
+  linkResultLines,
+} from '@/pages/transactions/matchKeyCompare';
 
 import {
   DETAIL_COPY,
@@ -42,11 +48,14 @@ export function LinkComparePanel({ link }: { link: TransactionLinkItem }) {
   const detailIds = candidateIds.slice(0, MAX_CANDIDATE_DETAILS);
   const restIds = candidateIds.slice(MAX_CANDIDATE_DETAILS);
 
+  // 현재 아파트 상세는 항상 부릅니다(매칭 기준 값 matchKeys). 실패해도 link.apartment 값으로 색 없이 그립니다.
   const current = useQuery({
     queryKey: apartmentKeys.detail(link.apartment.id),
     queryFn: () => getApartment(link.apartment.id),
-    enabled: candidateIds.length > 0,
   });
+  const resultLines = current.isLoading
+    ? []
+    : linkResultLines(link, current.data?.matchKeys, current.data?.kaptAliases);
   const candidates = useQueries({
     queries: detailIds.map((id) => ({
       queryKey: apartmentKeys.detail(id),
@@ -101,6 +110,11 @@ export function LinkComparePanel({ link }: { link: TransactionLinkItem }) {
         />
       )}
 
+      {sample?.matchKeys && (
+        <Typography.Text style={{ fontSize: 12, color: BRAND.muted }}>
+          {MATCH_KEY_COPY.colorNote}
+        </Typography.Text>
+      )}
       <CompareCard
         title="원문 표본 ↔ 현재 연결"
         leftTitle={
@@ -118,8 +132,9 @@ export function LinkComparePanel({ link }: { link: TransactionLinkItem }) {
             #{link.apartment.id} {link.apartment.name}
           </Link>
         }
-        rows={compareRowsForCurrent(link)}
+        rows={toCompareCardRows(compareRowsForCurrent(link, current.data))}
       />
+      {resultLines.length > 0 && <ResultLines lines={resultLines} />}
 
       {link.warnings.length > 0 ? (
         <Flex vertical gap={8}>
@@ -259,7 +274,12 @@ function CandidateCard({
         }
         leftTitle="원문 표본"
         rightTitle={`#${id}`}
-        rows={compareRowsForCandidate(link, detail)}
+        rows={toCompareCardRows(compareRowsForCandidate(link, detail))}
+      />
+      <ResultLines
+        lines={[
+          candidateResultLine(link.sourceSample?.matchKeys, detail.matchKeys, detail.kaptAliases),
+        ]}
       />
       <CoordinateMap
         latitude={detail.latitude}
@@ -267,6 +287,21 @@ function CandidateCard({
         readOnly
         height={200}
       />
+    </Flex>
+  );
+}
+
+/** 비교 카드 아래 결과 줄(비교 불가로 null 인 줄은 빼고, 남는 줄이 없으면 그리지 않음) */
+function ResultLines({ lines }: { lines: readonly (string | null)[] }) {
+  const shown = lines.filter((line): line is string => Boolean(line));
+  if (shown.length === 0) return null;
+  return (
+    <Flex vertical gap={2}>
+      {shown.map((line) => (
+        <Typography.Text key={line} strong style={{ color: BRAND.label }}>
+          {line}
+        </Typography.Text>
+      ))}
     </Flex>
   );
 }

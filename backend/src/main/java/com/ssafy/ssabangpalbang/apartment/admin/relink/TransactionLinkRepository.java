@@ -100,6 +100,10 @@ public class TransactionLinkRepository {
             link.append("      AND t.apt_seq = ?\n");
             parameters.add(filter.aptSeq());
         }
+        if (filter.apartmentId() != null) {
+            link.append("      AND t.apartment_id = ?\n");
+            parameters.add(filter.apartmentId());
+        }
         link.append("""
                 ), grouped AS (
                     SELECT l.apt_seq, l.link_dong, l.apartment_id,
@@ -117,6 +121,7 @@ public class TransactionLinkRepository {
                     SELECT g.apt_seq, g.link_dong, g.apartment_id, g.transaction_count, g.match_methods, g.matcher_versions,
                            g.source_missing,
                            a.name AS apartment_name, a.address, a.completion_year_month, a.legal_dong_code, a.district_code,
+                           a.dong_name,
                            rv.reviewed_by, rv.reviewed_at, rv.note,
                            active_rule.rule_id AS active_rule_id,
                            source_max.max_id AS source_max_id,
@@ -186,6 +191,7 @@ public class TransactionLinkRepository {
                 resultSet.getString("completion_year_month"),
                 resultSet.getString("legal_dong_code"),
                 resultSet.getString("district_code"),
+                resultSet.getString("dong_name"),
                 resultSet.getInt("transaction_count"),
                 strings(resultSet.getArray("match_methods")),
                 strings(resultSet.getArray("matcher_versions")),
@@ -395,11 +401,13 @@ public class TransactionLinkRepository {
 
     /**
      * @param currentMatcherVersion STALE 판정에 쓸 지금 매처 버전
+     * @param apartmentId           그 아파트에 붙은 연결만(S15P31F104-227 후속). null이면 거르지 않음
      * @param sourceAvailable       true: 모든 거래에 원문 있음, false: 원문 없는 거래가 있음, null: 거르지 않음
      */
     public record LinkFilter(
             String districtCode,
             String aptSeq,
+            Long apartmentId,
             String matchMethod,
             String matcherVersion,
             LinkReviewStatus reviewStatus,
@@ -420,6 +428,7 @@ public class TransactionLinkRepository {
             String completionYearMonth,
             String legalDongCode,
             String districtCode,
+            String dongName,
             int transactionCount,
             List<String> matchMethods,
             List<String> matcherVersions,

@@ -43,6 +43,14 @@ final class RelinkQueryParameters {
         return normalized;
     }
 
+    /** 아파트 id 필터. 없으면 null(거르지 않음), 1 미만이면 400. */
+    static Long apartmentId(Long value) {
+        if (value != null && value < 1) {
+            throw invalid("apartmentId", "아파트 ID는 1 이상이어야 합니다.");
+        }
+        return value;
+    }
+
     static String requiredAptSeq(String value) {
         String normalized = aptSeq(value);
         if (normalized == null) {

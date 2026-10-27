@@ -1,7 +1,18 @@
 import { ArrowLeftOutlined, SearchOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App as AntApp, Alert, Button, Card, Flex, Form, Input, Table, Typography } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  App as AntApp,
+  Alert,
+  Button,
+  Card,
+  Flex,
+  Form,
+  Input,
+  Skeleton,
+  Table,
+  Typography,
+} from 'antd';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import {
@@ -17,6 +28,8 @@ import {
 import { describeApiError, hasErrorCode } from '@/api/apiErrors';
 import { BRAND } from '@/brand';
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
+import type { KakaoNamespace, KakaoPlace } from '@/components/apartment/kakao/kakaoTypes';
+import { useKakaoMaps } from '@/components/apartment/kakao/useKakaoMaps';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
 import { findSeoulDistrictName } from '@/constants/seoulDistricts';
@@ -28,7 +41,9 @@ import {
   confirmationLength,
   duplicateCheckKey,
   duplicateResultFromConflict,
+  hasOptionalFieldError,
   isCoordinateValid,
+  normalizeAddress,
   keepConfirmedIds,
   registrationGate,
   toApartmentFieldErrors,
@@ -38,8 +53,10 @@ import {
   type DuplicateCheckState,
 } from './apartmentForm';
 import {
+  DUPLICATE_CHECK_COPY,
   FIND_EXISTING_COPY,
   GATE_COPY,
+  PLACE_SEARCH_COPY,
   REGISTER_ERROR_COPY,
   registerContextCopy,
   registerReturnCopy,
@@ -47,18 +64,42 @@ import {
 import { DuplicateCheckPanel } from './DuplicateCheckPanel';
 import { ManualApartmentForm } from './ManualApartmentForm';
 import { MatchingWarningAlert } from './MatchingWarningAlert';
+import { resolveLegalDong } from './kakaoPlaces';
+import { PlaceSearchPanel } from './PlaceSearchPanel';
+import {
+  PLACE_OVERWRITE_FIELDS,
+  applyPlaceFill,
+  placeAddress,
+  placeFillValues,
+  placeSearchKeyword,
+  type LegalDongPick,
+} from './placeSearch';
 import { buildReturnUrl, classifyReturnTo, parseApartmentRegisterParams } from './registerLink';
 
 const CHECK_FIELDS = ['name', 'address', 'legalDongCode'] as const;
+const COORDINATE_FIELDS: readonly string[] = ['latitude', 'longitude'];
+
+function errorFieldNames(error: unknown): string[] {
+  const fields = (error as { errorFields?: { name: (string | number)[] }[] })?.errorFields ?? [];
+  return fields
+    .map((field) => field.name?.[0])
+    .filter((name): name is string => typeof name === 'string');
+}
 
 function firstErrorField(error: unknown): string | null {
-  const fields = (error as { errorFields?: { name: (string | number)[] }[] })?.errorFields;
-  const name = fields?.[0]?.name?.[0];
-  return typeof name === 'string' ? name : null;
+  return errorFieldNames(error)[0] ?? null;
+}
+
+/** 마지막으로 고른 지도 장소(주소 칸 아래 참고 안내용)와 법정동을 못 찾았는지 */
+interface SelectedPlaceInfo {
+  place: KakaoPlace;
+  legalDongMissing: boolean;
 }
 
 /**
- * 수동 등록: 1) 기존 단지 찾기 → 2) 주소 검색·지도 좌표·등록 정보 → 3) 서버 중복 확인 → 등록.
+ * 수동 등록. 카카오 지도 SDK 를 쓸 수 있으면(로딩 중 포함) 지도 장소 검색 배치:
+ *   지도에서 단지 찾기 → 결과 클릭으로 8칸 덮어쓰기 → 서버 중복 확인 자동 실행 → [등록].
+ * 키가 없거나 SDK 로드에 실패하면 224 배치: 1) 기존 단지 찾기 → 2) 주소 검색·지도 좌표·등록 정보 → 3) 서버 중복 확인 → 등록.
  * 같은 입력으로 확인한 판정이 있어야 등록 버튼이 켜집니다(KAPT_LOAD_FAILED 면 항상 꺼짐).
  * 225(미매칭)·227(재연결)에서 returnTo 와 함께 오면 등록·기존 단지 선택 결과를 linkApartmentId 로 돌려줍니다.
  * 돌아갈 화면 이름은 returnTo 경로로 고르고, returnTo 가 없거나 허용 밖이라 무시되면 "돌아가요" 안내를 하지 않습니다.
@@ -95,6 +136,19 @@ export function ApartmentRegisterPage() {
   const [candidatesChanged, setCandidatesChanged] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [created, setCreated] = useState<AdminApartmentDetail | null>(null);
+
+  const kakaoMaps = useKakaoMaps();
+  const placeMode = kakaoMaps.status === 'ready' || kakaoMaps.status === 'loading';
+  const searchKeyword = useMemo(() => placeSearchKeyword(prefill), [prefill]);
+  const [optionalOpen, setOptionalOpen] = useState(false);
+  const [selectedPlace, setSelectedPlace] = useState<SelectedPlaceInfo | null>(null);
+  const [selectingPlaceId, setSelectingPlaceId] = useState<string | null>(null);
+  const [focusSeq, setFocusSeq] = useState(0);
+  /** 결과 선택 순번: 늦게 도착한 이전 선택의 지오코딩·중복 확인 응답을 버림 */
+  const selectSeq = useRef(0);
+  /** 중복 확인 요청 순번: 마지막 요청의 응답만 반영 */
+  const checkSeq = useRef(0);
+  const placePanelRef = useRef<HTMLDivElement>(null);
 
   const watchedName = Form.useWatch('name', form) ?? initialValues.name;
   const watchedAddress = Form.useWatch('address', form) ?? initialValues.address;
@@ -140,29 +194,94 @@ export function ApartmentRegisterPage() {
     setCandidatesChanged(changed);
   };
 
-  const scrollTo = (field: string | null) => {
-    if (field) form.scrollToField(field, { behavior: 'smooth', block: 'center' });
+  /**
+   * 오류 칸으로 스크롤. 지도 검색 배치에서 오류 중 선택 항목이 있으면 접힌 선택 항목을 펼친 뒤 스크롤하고,
+   * 숨긴 위도·경도 칸이면 지도 카드로 스크롤합니다.
+   */
+  const scrollTo = (field: string | null, allFields: readonly string[] = field ? [field] : []) => {
+    if (!field) return;
+    const scrollField = () => form.scrollToField(field, { behavior: 'smooth', block: 'center' });
+    if (placeMode && hasOptionalFieldError(allFields) && !optionalOpen) {
+      setOptionalOpen(true);
+      window.setTimeout(scrollField, 50);
+      return;
+    }
+    if (placeMode && COORDINATE_FIELDS.includes(field)) {
+      placePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    scrollField();
   };
 
-  const runCheck = async () => {
-    if (checkMutation.isPending) return;
+  /**
+   * 서버 중복 확인. 직접 누르면(224 그대로) 확인 중엔 무시하고 검증 오류 칸으로 스크롤합니다.
+   * auto(지도 결과 선택 직후)는 확인 중이어도 보내고 스크롤하지 않으며, 그 사이 다른 결과를 골랐거나
+   * 더 나중 확인이 있으면 응답을 버립니다.
+   */
+  const runCheck = async (options: { auto?: boolean; selection?: number } = {}) => {
+    const { auto = false, selection } = options;
+    const isCurrentSelection = () => selection === undefined || selection === selectSeq.current;
+    if (!auto && checkMutation.isPending) return;
     try {
       await form.validateFields([...CHECK_FIELDS]);
     } catch (error) {
-      scrollTo(firstErrorField(error));
+      if (!auto) scrollTo(firstErrorField(error));
       return;
     }
+    if (!isCurrentSelection()) return;
     const values = form.getFieldsValue(true) as ApartmentFormValues;
+    const requestSeq = ++checkSeq.current;
+    const isLatest = () => requestSeq === checkSeq.current && isCurrentSelection();
     try {
       const result = await checkMutation.mutateAsync(toDuplicateCheckRequest(values));
-      applyCheck(duplicateCheckKey(values), result, false);
+      if (isLatest()) applyCheck(duplicateCheckKey(values), result, false);
     } catch (error) {
+      if (!isLatest()) return;
       const fields = toApartmentFieldErrors(error);
       if (fields.length > 0) {
         form.setFields(fields);
-        scrollTo(fields[0].name);
+        if (!auto) scrollTo(fields[0].name);
       }
     }
+  };
+
+  /**
+   * 지도 결과 선택: 법정동을 찾고(최신 선택일 때만) 8칸을 덮어쓴 뒤, 판정·별개 확인 체크·상단 등록 오류를 지우고
+   * 중복 확인을 자동 실행합니다. 선택 항목(세대수·준공 연월·주차)은 건드리지 않습니다.
+   */
+  const selectPlace = async (kakao: KakaoNamespace, place: KakaoPlace) => {
+    if (created) return;
+    const selection = ++selectSeq.current;
+    setSelectingPlaceId(place.id);
+    setFocusSeq(selection);
+    let legalDong: LegalDongPick | null = null;
+    try {
+      legalDong = await resolveLegalDong(kakao, place);
+    } catch {
+      legalDong = null;
+    }
+    if (selection !== selectSeq.current) return;
+    setSelectingPlaceId(null);
+    setSelectedPlace({ place, legalDongMissing: !legalDong });
+
+    const current = form.getFieldsValue(true) as ApartmentFormValues;
+    form.setFieldsValue(applyPlaceFill(current, placeFillValues(place, legalDong)));
+    form.setFields(PLACE_OVERWRITE_FIELDS.map((name) => ({ name, errors: [] })));
+    void form.validateFields([...PLACE_OVERWRITE_FIELDS]).catch(() => undefined);
+
+    setCheck(null);
+    setConfirmedIds(new Set());
+    setCandidatesChanged(false);
+    setFormError(null);
+    checkMutation.reset();
+    await runCheck({ auto: true, selection });
+  };
+
+  /** 핀 드래그·빈 지도 클릭: 좌표만 바꿉니다(좌표는 중복 확인 키가 아니라 판정 유지). */
+  const movePin = (lat: number, lng: number) => {
+    if (created) return;
+    form.setFieldsValue({ latitude: lat, longitude: lng });
+    void form.validateFields([...COORDINATE_FIELDS]).catch(() => undefined);
   };
 
   const chooseExisting = (apartmentId: number) => {
@@ -216,7 +335,10 @@ export function ApartmentRegisterPage() {
     const fields = toApartmentFieldErrors(error);
     if (fields.length > 0) {
       form.setFields(fields);
-      scrollTo(fields[0].name);
+      scrollTo(
+        fields[0].name,
+        fields.map((field) => field.name),
+      );
       return;
     }
     setFormError(describeApiError(error, REGISTER_ERROR_COPY));
@@ -229,7 +351,7 @@ export function ApartmentRegisterPage() {
       try {
         await form.validateFields();
       } catch (error) {
-        scrollTo(firstErrorField(error));
+        scrollTo(firstErrorField(error), errorFieldNames(error));
         return;
       }
       const values = form.getFieldsValue(true) as ApartmentFormValues;
@@ -251,24 +373,101 @@ export function ApartmentRegisterPage() {
     });
 
   const busy = createMutation.isPending || Boolean(created);
+  const origin = window.location.origin;
+
+  // 고른 장소의 참고 안내는 주소·법정동코드 칸이 그 장소에서 채운 상태일 때만 보여 줍니다.
+  const selectedAddress = selectedPlace ? placeAddress(selectedPlace.place) : null;
+  const addressFromPlace =
+    selectedAddress !== null &&
+    normalizeAddress(watchedAddress) === normalizeAddress(selectedAddress);
+  const selectedRoad = selectedPlace?.place.road_address_name?.trim() ?? '';
+  const selectedJibun = selectedPlace?.place.address_name?.trim() ?? '';
+  let addressNote: ReactNode = null;
+  if (selectedPlace && addressFromPlace) {
+    if (!selectedRoad)
+      addressNote = (
+        <Typography.Text style={{ fontSize: 12, color: BRAND.warning }}>
+          {PLACE_SEARCH_COPY.noRoadAddress}
+        </Typography.Text>
+      );
+    else if (selectedJibun)
+      addressNote = (
+        <Typography.Text style={{ fontSize: 12, color: BRAND.muted }}>
+          {PLACE_SEARCH_COPY.jibun(selectedJibun)}
+        </Typography.Text>
+      );
+  }
+  const legalDongNote =
+    selectedPlace?.legalDongMissing && !(watchedLegalDongCode ?? '').trim() ? (
+      <Typography.Text style={{ color: BRAND.warning }}>
+        {PLACE_SEARCH_COPY.legalDongNotFound}
+      </Typography.Text>
+    ) : undefined;
 
   return (
     <Flex vertical gap={16}>
       <PageHeader
         title="아파트 수동 등록"
-        description="기존 단지를 먼저 찾고, 없을 때만 주소 검색·중복 확인을 거쳐 등록해요."
+        description={
+          placeMode
+            ? '지도에서 단지를 찾아 누르면 칸이 채워지고 중복 확인을 자동으로 해요. 확인을 마치면 등록해요.'
+            : '기존 단지를 먼저 찾고, 없을 때만 주소 검색·중복 확인을 거쳐 등록해요.'
+        }
         extra={
           <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(returnTo ?? '/apartments')}>
             {returnCopy?.back ?? '목록으로'}
           </Button>
         }
       />
+      {kakaoMaps.status === 'no-key' && (
+        <Alert type="info" showIcon title={PLACE_SEARCH_COPY.noKey} />
+      )}
+      {kakaoMaps.status === 'failed' && (
+        <Alert
+          type="warning"
+          showIcon
+          title={PLACE_SEARCH_COPY.loadFailed(origin)}
+          action={
+            <Button size="small" onClick={kakaoMaps.retry}>
+              다시 시도
+            </Button>
+          }
+        />
+      )}
       {contextCopy && <Alert type="info" showIcon title={contextCopy} />}
 
-      <FindExistingCard initialKeyword={prefill.name ?? ''} onUse={chooseExisting} />
+      {placeMode ? (
+        <div ref={placePanelRef}>
+          {kakaoMaps.status === 'ready' ? (
+            <PlaceSearchPanel
+              kakao={kakaoMaps.kakao}
+              initialKeyword={searchKeyword}
+              selectedPlaceId={selectingPlaceId ?? selectedPlace?.place.id ?? null}
+              selectingPlaceId={selectingPlaceId}
+              focusSeq={focusSeq}
+              latitude={latitude}
+              longitude={longitude}
+              onSelect={(place) => void selectPlace(kakaoMaps.kakao, place)}
+              onPinMove={movePin}
+              onUseExisting={chooseExisting}
+              disabled={busy}
+            />
+          ) : (
+            <Card
+              title={PLACE_SEARCH_COPY.title}
+              variant="borderless"
+              style={{ border: `1px solid ${BRAND.border}` }}
+            >
+              <Skeleton active paragraph={{ rows: 8 }} />
+            </Card>
+          )}
+        </div>
+      ) : (
+        <FindExistingCard initialKeyword={prefill.name ?? ''} onUse={chooseExisting} />
+      )}
 
       <Typography.Title level={5} style={{ margin: '8px 0 0' }}>
-        2. 등록 정보
+        {placeMode ? '등록 정보' : '2. 등록 정보'}
       </Typography.Title>
       <ManualApartmentForm
         form={form}
@@ -276,10 +475,15 @@ export function ApartmentRegisterPage() {
         mode="create"
         reservedSourceNoteLength={reservedSourceNoteLength}
         disabled={Boolean(created)}
+        variant={placeMode ? 'placeSearch' : 'standard'}
+        optionalOpen={optionalOpen}
+        onOptionalOpenChange={setOptionalOpen}
+        addressNote={addressNote}
+        legalDongNote={legalDongNote}
       />
 
       <Typography.Title level={5} style={{ margin: '8px 0 0' }}>
-        3. 중복 확인·등록
+        {placeMode ? '중복 확인·등록' : '3. 중복 확인·등록'}
       </Typography.Title>
       <DuplicateCheckPanel
         gate={gate}
@@ -304,6 +508,7 @@ export function ApartmentRegisterPage() {
         }
         candidatesChanged={candidatesChanged}
         disabled={busy}
+        notCheckedText={placeMode ? DUPLICATE_CHECK_COPY.notCheckedPlace : undefined}
       />
 
       {formError && (

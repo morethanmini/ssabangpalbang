@@ -28,6 +28,12 @@ export interface AdminApartmentListItem {
   source: ApartmentSource;
   householdCount: number | null;
   updatedAt: string;
+  /** 이 아파트에 붙은 저장 거래 수(취소·aptSeq 없는 옛 행 포함). 옛 백엔드는 키 없음 */
+  linkedTransactionCount?: number;
+  /** 그 거래의 서로 다른 aptSeq 수 */
+  linkedAptSeqCount?: number;
+  /** aptSeq 최대 5개(거래 수↓, aptSeq↑) */
+  linkedAptSeqs?: string[];
 }
 
 export interface MatchingImpactWarning {
@@ -48,11 +54,31 @@ export interface KaptLinkDecision {
   note: string | null;
 }
 
+/**
+ * 매처가 비교하는 정제 값 하나(서버가 매처와 같은 함수로 계산). 화면은 key 문자열이 같은지만 봅니다.
+ * - key: 비교용. 계산할 수 없으면 null(그때 display 도 null)
+ * - display: 사람이 읽는 정제 값, raw: 툴팁용 원래 값
+ */
+export interface MatchKeyValue {
+  key: string | null;
+  display: string | null;
+  raw: string | null;
+}
+
+/** 매칭 기준 값 3개(도로명 주소·법정동·단지명). 세 객체는 항상 있음 */
+export interface MatchKeySet {
+  roadAddress: MatchKeyValue;
+  legalDong: MatchKeyValue;
+  name: MatchKeyValue;
+}
+
 export interface KaptAlias {
   kaptCode: string;
   role: 'PRIMARY' | 'ABSORBED';
   name: string;
   address: string | null;
+  /** ABSORBED 만 값, PRIMARY 는 null. 옛 백엔드는 키 없음 */
+  matchKeys?: MatchKeySet | null;
 }
 
 export interface AdminApartmentDetail {
@@ -80,6 +106,8 @@ export interface AdminApartmentDetail {
   kaptAliases: KaptAlias[];
   /** 등록(confirmDistinct)·수정 응답에서만 값이 있고 조회는 null */
   matchingWarning: MatchingImpactWarning | null;
+  /** 아파트 행 기준 매칭 기준 값(파생 필드). 옛 백엔드는 키 없음 */
+  matchKeys?: MatchKeySet | null;
 }
 
 export interface DuplicateCheckRequest {

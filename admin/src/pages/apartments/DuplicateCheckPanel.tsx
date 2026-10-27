@@ -34,6 +34,7 @@ export function DuplicateCheckPanel({
   checkError,
   candidatesChanged,
   disabled,
+  notCheckedText,
 }: {
   gate: RegistrationGate;
   check: DuplicateCheckState | null;
@@ -46,6 +47,8 @@ export function DuplicateCheckPanel({
   checkError: unknown;
   candidatesChanged: boolean;
   disabled?: boolean;
+  /** 확인 전 안내(기본: DUPLICATE_CHECK_COPY.notChecked). 지도 검색 배치는 자동 확인 안내 */
+  notCheckedText?: string;
 }) {
   const result = check?.result ?? null;
   const stale = gate === 'STALE';
@@ -75,7 +78,7 @@ export function DuplicateCheckPanel({
       {checkError ? <Alert type="error" showIcon title={describeApiError(checkError)} /> : null}
       {!result && (
         <Typography.Text style={{ color: BRAND.muted }}>
-          {DUPLICATE_CHECK_COPY.notChecked}
+          {notCheckedText ?? DUPLICATE_CHECK_COPY.notChecked}
         </Typography.Text>
       )}
       {result && stale && (

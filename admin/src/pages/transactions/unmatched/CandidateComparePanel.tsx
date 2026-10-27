@@ -10,6 +10,7 @@ import {
   getApartment,
   type AdminApartmentDetail,
   type DuplicateCandidate,
+  type MatchKeySet,
 } from '@/api/apartments';
 import type { TransactionGapGroup } from '@/api/transactionGaps';
 import { BRAND } from '@/brand';
@@ -17,7 +18,17 @@ import { ApartmentSearchSelect } from '@/components/apartment/ApartmentSearchSel
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
 import { CoordinateMap } from '@/components/apartment/CoordinateMap';
 import { CompareCard } from '@/components/CompareCard';
+import { MatchKeyText, toCompareCardRows } from '@/components/MatchKeyText';
 import { ServerWarningList } from '@/components/ServerWarningList';
+import {
+  KEY_FIELDS,
+  KEY_FIELD_LABELS,
+  MATCH_KEY_COPY,
+  candidateResultLine,
+  sourceKeyCells,
+  sourceVariantNote,
+  verdictLine,
+} from '@/pages/transactions/matchKeyCompare';
 import { ToneTag } from '@/pages/transactions/matches/LinkTags';
 
 import { COMPARE_COPY, kaptLoadFailedInline } from './copy';
@@ -40,8 +51,9 @@ import { SectionCard } from './parts';
 const MAX_CANDIDATE_DETAILS = 5;
 
 /**
- * 원문 요약 ↔ 후보 비교. 후보 = 매처 후보·저장 거래 연결 단지·주소·이름으로 찾은 단지·검색 선택·방금 등록(같은 id 는 카드 하나).
- * 강조는 매처 후보의 서버 경고 행에만 합니다. 고른 대상만 지도를 보여 줍니다.
+ * 원문 요약 ↔ 후보 비교. 후보 = 매처 후보·같은 값 아파트·저장 거래 연결 단지·주소·이름으로 찾은 단지·검색 선택·방금 등록
+ * (같은 id 는 카드 하나). 맨 위는 서버가 대표 원문을 지금 기준으로 다시 판정한 줄(matchKeyCompare.verdict)입니다.
+ * 키 3행은 정제 값 글자색(초록/빨강)만, 배경 강조는 매처 후보의 건축연도 경고 행에만. 고른 대상만 지도를 보여 줍니다.
  */
 export function CandidateComparePanel({
   group,
@@ -87,9 +99,29 @@ export function CandidateComparePanel({
   };
   const shown = entries.filter((entry) => detailIds.includes(entry.apartmentId));
   const rest = entries.filter((entry) => !detailIds.includes(entry.apartmentId));
+  const compare = group.matchKeyCompare;
+  const verdict = verdictLine(compare);
+  const variantNote = sourceVariantNote(compare);
 
   return (
     <SectionCard title={COMPARE_COPY.title}>
+      {verdict && (
+        <Flex vertical gap={2}>
+          <Typography.Text strong style={{ color: BRAND.label }}>
+            {verdict}
+          </Typography.Text>
+          {compare && (
+            <Typography.Text style={{ fontSize: 12, color: BRAND.muted }}>
+              {MATCH_KEY_COPY.verdictCaption}
+            </Typography.Text>
+          )}
+          {variantNote && (
+            <Typography.Text style={{ fontSize: 12, color: BRAND.muted }}>
+              {variantNote}
+            </Typography.Text>
+          )}
+        </Flex>
+      )}
       {entries.length === 0 ? (
         <Typography.Text style={{ color: BRAND.muted }}>
           {COMPARE_COPY.noCandidates}
@@ -99,6 +131,12 @@ export function CandidateComparePanel({
           {COMPARE_COPY.candidateNote}
         </Typography.Text>
       )}
+      {compare && (
+        <Typography.Text style={{ fontSize: 12, color: BRAND.muted }}>
+          {MATCH_KEY_COPY.colorNote}
+        </Typography.Text>
+      )}
+      {entries.length === 0 && compare && <SourceKeyCard source={compare.source} />}
 
       <Row gutter={[12, 12]}>
         {shown.map((entry) => {
@@ -207,7 +245,10 @@ function CandidateCard({
   const originTags = (
     <Flex gap={4} wrap>
       {entry.origins.map((origin) => (
-        <ToneTag key={origin} tone={origin === 'MATCHER' ? 'info' : 'neutral'}>
+        <ToneTag
+          key={origin}
+          tone={origin === 'MATCHER' || origin === 'SAME_KEY' ? 'info' : 'neutral'}
+        >
           {CANDIDATE_ORIGIN_LABELS[origin]}
           {origin === 'STORED' && entry.storedCount !== null ? ` ${entry.storedCount}건` : ''}
           {origin === 'DUPLICATE' && entry.matchedBy
@@ -241,6 +282,11 @@ function CandidateCard({
   }
 
   const warnings = entry.origins.includes('MATCHER') ? (entry.matcherWarning?.warnings ?? []) : [];
+  const resultLine = candidateResultLine(
+    group.matchKeyCompare?.source,
+    detail?.matchKeys,
+    detail?.kaptAliases,
+  );
   return (
     <Flex vertical gap={8}>
       <CompareCard
@@ -272,8 +318,13 @@ function CandidateCard({
         }
         leftTitle="원문 요약"
         rightTitle={`#${id}`}
-        rows={candidateCompareRows(group, entry, detail)}
+        rows={toCompareCardRows(candidateCompareRows(group, entry, detail))}
       />
+      {resultLine && (
+        <Typography.Text strong style={{ color: BRAND.label }}>
+          {resultLine}
+        </Typography.Text>
+      )}
       {warnings.length > 0 && (
         <ServerWarningList
           warnings={warnings.map((code) => ({
@@ -295,5 +346,29 @@ function CandidateCard({
         <Alert type="info" showIcon title={`#${id} 상세를 불러오지 못했어요`} />
       )}
     </Flex>
+  );
+}
+
+/** 후보 카드가 하나도 없을 때: 원문 기준 값(빨강) ↔ "같은 값의 아파트 없음" */
+function SourceKeyCard({ source }: { source: MatchKeySet }) {
+  const cells = sourceKeyCells(source);
+  return (
+    <CompareCard
+      leftTitle={MATCH_KEY_COPY.sourceOnlyLeft}
+      rightTitle={MATCH_KEY_COPY.sourceOnlyRight}
+      rows={KEY_FIELDS.map((field) => ({
+        label: KEY_FIELD_LABELS[field],
+        left: (
+          <MatchKeyText tone="different" tooltip={cells[field].tooltip}>
+            {cells[field].text}
+          </MatchKeyText>
+        ),
+        right: (
+          <Typography.Text style={{ color: BRAND.muted }}>
+            {MATCH_KEY_COPY.noSameApartment}
+          </Typography.Text>
+        ),
+      }))}
+    />
   );
 }

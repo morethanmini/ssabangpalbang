@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response;
 
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeyCompare;
+
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,8 @@ import java.util.Map;
  * @param activeRules            이 aptSeq의 살아 있는 수동 매칭 규칙
  * @param storedTransactionCount 이 aptSeq로 이미 저장된 실거래 수
  * @param linkedApartments       저장된 실거래가 연결된 아파트(많은 순)
+ * @param matchKeyCompare        대표 원문의 매칭 기준 값과 지금 스냅샷으로 본 같은 값의 아파트·현재 판정(S15P31F104-227 후속).
+ *                               묶음에 읽을 수 있는 payload가 없으면 null
  */
 public record TransactionGapGroupItem(
         String aptSeq,
@@ -40,7 +44,8 @@ public record TransactionGapGroupItem(
         List<CandidateWarning> candidateWarnings,
         List<ActiveRule> activeRules,
         int storedTransactionCount,
-        List<LinkedApartment> linkedApartments
+        List<LinkedApartment> linkedApartments,
+        MatchKeyCompare matchKeyCompare
 ) {
 
     public record LegalDong(String code, String name) {

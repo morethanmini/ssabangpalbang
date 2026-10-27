@@ -1,4 +1,4 @@
-import type { PageResponse } from './apartments';
+import type { MatchKeySet, PageResponse } from './apartments';
 import { request } from './client';
 import type { SourceWarningCode } from './transactionLinks';
 
@@ -28,6 +28,30 @@ export interface CandidateWarning {
   completionYearMonth: string | null;
   /** SourceWarningCode. 모르는 값은 원래 이름으로 표시, 원문을 못 읽으면 [] */
   warnings: (SourceWarningCode | string)[];
+}
+
+/** 대표 원문을 지금 아파트·수동 규칙(매처 스냅샷)으로 다시 판정한 결과 */
+export interface MatchVerdict {
+  matched: boolean;
+  /** matched 일 때 MANUAL_RULE·ROAD_ADDRESS·NAME */
+  matchMethod: string | null;
+  apartmentId: number | null;
+  /** 미매칭일 때 APARTMENT_NOT_FOUND·AMBIGUOUS_MATCH·REVIEW_REQUIRED·INVALID_FIELD */
+  reasonCode: string | null;
+  /** 미매칭 후보(최대 5). matched 면 [] */
+  candidateApartmentIds: number[];
+}
+
+/** 묶음 대표 원문의 매칭 기준 값 + 같은 값의 아파트 + 지금 판정 */
+export interface MatchKeyCompare {
+  source: MatchKeySet;
+  /** 묶음 결손들의 서로 다른 기준 값 조합 수(≥1) */
+  sourceVariantCount: number;
+  /** 도로명 주소 키가 같은 아파트(흡수 별칭 포함, id↑) */
+  sameRoadApartmentIds: number[];
+  /** 법정동+단지명 키가 같은 아파트 */
+  sameNameApartmentIds: number[];
+  verdict: MatchVerdict;
 }
 
 export interface TransactionGapGroupFilter {
@@ -69,6 +93,8 @@ export interface TransactionGapGroup {
   }[];
   storedTransactionCount: number;
   linkedApartments: { apartmentId: number; name: string; transactionCount: number }[];
+  /** 읽을 수 있는 원문이 없으면 null. 옛 백엔드는 키 없음 */
+  matchKeyCompare?: MatchKeyCompare | null;
 }
 
 export interface TransactionGapFilter {

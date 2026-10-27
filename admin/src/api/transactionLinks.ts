@@ -1,4 +1,4 @@
-import type { PageResponse } from './apartments';
+import type { MatchKeySet, PageResponse } from './apartments';
 import { request } from './client';
 
 /**
@@ -37,6 +37,8 @@ export interface TransactionLinkFilter {
   reviewStatus?: LinkReviewStatus;
   warning?: SourceWarningCode;
   sourceAvailable?: boolean;
+  /** 그 아파트에 붙은 연결만(1 이상) */
+  apartmentId?: number;
   page?: number;
   size?: number;
 }
@@ -47,6 +49,8 @@ export interface TransactionLinkApartment {
   address: string | null;
   completionYearMonth: string | null;
   legalDongCode: string | null;
+  /** 연결 아파트 행 기준 매칭 기준 값(224 상세 matchKeys 와 같은 계산). 옛 백엔드는 키 없음 */
+  matchKeys?: MatchKeySet | null;
 }
 
 export interface TransactionLinkSourceSample {
@@ -58,6 +62,8 @@ export interface TransactionLinkSourceSample {
   roadAddress: string | null;
   jibun: string | null;
   buildYear: string | null;
+  /** 원문 표본 기준 매칭 기준 값. 옛 백엔드는 키 없음 */
+  matchKeys?: MatchKeySet | null;
 }
 
 export interface TransactionLinkItem {
@@ -145,6 +151,7 @@ export const getTransactionLinks = (filter: TransactionLinkFilter = {}) =>
       reviewStatus: filter.reviewStatus,
       warning: filter.warning,
       sourceAvailable: filter.sourceAvailable,
+      apartmentId: filter.apartmentId,
       page: filter.page ?? 0,
       size: filter.size ?? 20,
     },

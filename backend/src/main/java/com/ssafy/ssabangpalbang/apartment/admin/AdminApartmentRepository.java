@@ -6,18 +6,23 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentSearch
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentDetailResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentListItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptAliasItem;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -31,6 +36,7 @@ import java.util.Optional;
 public class AdminApartmentRepository {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final int MAX_LINKED_APT_SEQS = 5;
     private static final String DETAIL_COLUMNS = """
             id, complex_code, name, address, district_code, district_name, dong_name, legal_dong_code,
             latitude, longitude, household_count, completion_year_month, parking_space_count,
@@ -51,12 +57,15 @@ public class AdminApartmentRepository {
         ).stream().findFirst();
     }
 
+    /**
+     * 목록 1페이지. 연결 실거래 집계(S15P31F104-227 후속)는 페이지 아파트 id에 대한 grouped 쿼리 1회로 붙인다(페이지가 비면 생략).
+     */
     public List<AdminApartmentListItem> search(AdminApartmentSearchCondition condition) {
         List<Object> arguments = new ArrayList<>();
         String where = where(condition, arguments);
         arguments.add(condition.size());
         arguments.add(condition.offset());
-        return jdbcTemplate.query("""
+        List<AdminApartmentListItem> items = jdbcTemplate.query("""
                         SELECT id, complex_code, name, address, district_name, dong_name, source,
                                household_count, updated_at
                         FROM apartment
@@ -73,10 +82,65 @@ public class AdminApartmentRepository {
                         resultSet.getString("dong_name"),
                         ApartmentSource.valueOf(resultSet.getString("source")),
                         resultSet.getObject("household_count", Integer.class),
-                        seoulTime(resultSet, "updated_at")
+                        seoulTime(resultSet, "updated_at"),
+                        0,
+                        0,
+                        List.of()
                 ),
                 arguments.toArray()
         );
+        if (items.isEmpty()) {
+            return items;
+        }
+        Map<Long, LinkedTransactions> linked = findLinkedTransactions(
+                items.stream().map(AdminApartmentListItem::id).toList()
+        );
+        return items.stream()
+                .map(item -> {
+                    LinkedTransactions summary = linked.get(item.id());
+                    return summary == null
+                            ? item
+                            : item.withLinkedTransactions(
+                                    summary.transactionCount(), summary.aptSeqCount(), summary.topAptSeqs()
+                            );
+                })
+                .toList();
+    }
+
+    /**
+     * 아파트별 연결 실거래 집계(쿼리 1회). 거래 수는 apt_seq가 없는 옛 행·취소 거래도 센다. aptSeq는 거래 수 내림차순 → aptSeq
+     * 오름차순으로 최대 5개. 거래가 없는 아파트는 결과에 없다.
+     */
+    private Map<Long, LinkedTransactions> findLinkedTransactions(List<Long> apartmentIds) {
+        Map<Long, List<AptSeqCount>> grouped = new HashMap<>();
+        jdbcTemplate.query(
+                connection -> {
+                    PreparedStatement statement = connection.prepareStatement("""
+                            SELECT apartment_id, apt_seq, COUNT(*) AS transaction_count
+                            FROM apartment_transaction
+                            WHERE apartment_id = ANY (?)
+                            GROUP BY apartment_id, apt_seq
+                            """);
+                    statement.setArray(1, connection.createArrayOf("bigint", apartmentIds.toArray()));
+                    return statement;
+                },
+                (RowCallbackHandler) resultSet -> grouped
+                        .computeIfAbsent(resultSet.getLong("apartment_id"), id -> new ArrayList<>())
+                        .add(new AptSeqCount(resultSet.getString("apt_seq"), resultSet.getLong("transaction_count")))
+        );
+        Map<Long, LinkedTransactions> result = new HashMap<>();
+        grouped.forEach((apartmentId, counts) -> {
+            long total = counts.stream().mapToLong(AptSeqCount::count).sum();
+            List<AptSeqCount> withAptSeq = counts.stream().filter(count -> count.aptSeq() != null).toList();
+            List<String> top = withAptSeq.stream()
+                    .sorted(Comparator.comparingLong(AptSeqCount::count).reversed()
+                            .thenComparing(AptSeqCount::aptSeq))
+                    .limit(MAX_LINKED_APT_SEQS)
+                    .map(AptSeqCount::aptSeq)
+                    .toList();
+            result.put(apartmentId, new LinkedTransactions(total, withAptSeq.size(), top));
+        });
+        return result;
     }
 
     public long count(AdminApartmentSearchCondition condition) {
@@ -152,20 +216,38 @@ public class AdminApartmentRepository {
         );
     }
 
-    /** 아파트의 K-apt 단지코드 별칭(PRIMARY 먼저, 그다음 단지코드 오름차순). 병합되지 않은 아파트는 빈 목록. */
+    /**
+     * 아파트의 K-apt 단지코드 별칭(PRIMARY 먼저, 그다음 단지코드 오름차순). 병합되지 않은 아파트는 빈 목록. 흡수 별칭(ABSORBED)에는
+     * 매처 스냅샷과 같은 기준 값(시군구는 대표 아파트 값)을 붙인다.
+     */
     public List<KaptAliasItem> findKaptAliases(long apartmentId) {
         return jdbcTemplate.query("""
-                        SELECT kapt_code, role, name, address
-                        FROM apartment_kapt_alias
-                        WHERE apartment_id = ?
-                        ORDER BY CASE role WHEN 'PRIMARY' THEN 0 ELSE 1 END, kapt_code
+                        SELECT k.kapt_code, k.role, k.name, k.address, k.legal_dong_code, k.dong_name, a.district_code
+                        FROM apartment_kapt_alias k
+                        JOIN apartment a ON a.id = k.apartment_id
+                        WHERE k.apartment_id = ?
+                        ORDER BY CASE k.role WHEN 'PRIMARY' THEN 0 ELSE 1 END, k.kapt_code
                         """,
-                (resultSet, rowNumber) -> new KaptAliasItem(
-                        resultSet.getString("kapt_code"),
-                        KaptAliasRole.valueOf(resultSet.getString("role")),
-                        resultSet.getString("name"),
-                        resultSet.getString("address")
-                ),
+                (resultSet, rowNumber) -> {
+                    KaptAliasRole role = KaptAliasRole.valueOf(resultSet.getString("role"));
+                    String name = resultSet.getString("name");
+                    String address = resultSet.getString("address");
+                    return new KaptAliasItem(
+                            resultSet.getString("kapt_code"),
+                            role,
+                            name,
+                            address,
+                            role == KaptAliasRole.ABSORBED
+                                    ? MatchKeySets.ofApartment(
+                                            name,
+                                            address,
+                                            resultSet.getString("dong_name"),
+                                            resultSet.getString("legal_dong_code"),
+                                            resultSet.getString("district_code")
+                                    )
+                                    : null
+                    );
+                },
                 apartmentId
         );
     }
@@ -398,6 +480,14 @@ public class AdminApartmentRepository {
     static OffsetDateTime seoulTime(ResultSet resultSet, String column) throws SQLException {
         OffsetDateTime value = resultSet.getObject(column, OffsetDateTime.class);
         return value == null ? null : value.atZoneSameInstant(SEOUL).toOffsetDateTime();
+    }
+
+    /** 아파트 1개의 연결 실거래 집계. */
+    private record LinkedTransactions(long transactionCount, int aptSeqCount, List<String> topAptSeqs) {
+    }
+
+    /** {@code apartment_transaction} (apartment_id, apt_seq) 그룹 1행. {@code aptSeq}는 V38 이전 옛 행이면 null. */
+    private record AptSeqCount(String aptSeq, long count) {
     }
 
     /** 중복 확인 후보 계산에 쓰는 단지 컬럼. */

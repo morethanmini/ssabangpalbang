@@ -34,6 +34,12 @@ import { SEOUL_DISTRICTS, isSeoulDistrictCode } from '@/constants/seoulDistricts
 import { formatDateTime, formatNumber } from '@/utils/format';
 
 import { LIST_COPY } from './copy';
+import {
+  LINKED_COPY,
+  linkedSectionUrl,
+  linkedState,
+  linkedTransactionsText,
+} from './linkedTransactions';
 import { buildApartmentRegisterUrl } from './registerLink';
 
 const PAGE_SIZE = 20;
@@ -243,6 +249,26 @@ export function ApartmentListPage() {
                   width: 90,
                   align: 'right',
                   render: (value: number | null) => formatNumber(value),
+                },
+                {
+                  title: LINKED_COPY.columnTitle,
+                  width: 240,
+                  render: (_, item) => {
+                    const state = linkedState(item);
+                    const text = linkedTransactionsText(item);
+                    if (state === 'unknown')
+                      return (
+                        <Typography.Text style={{ color: BRAND.muted }}>{text}</Typography.Text>
+                      );
+                    return (
+                      <Link
+                        to={linkedSectionUrl(item.id)}
+                        style={state === 'none' ? { color: BRAND.muted } : undefined}
+                      >
+                        {text}
+                      </Link>
+                    );
+                  },
                 },
                 {
                   title: '수정 시각',

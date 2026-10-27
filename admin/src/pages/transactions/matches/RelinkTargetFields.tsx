@@ -12,6 +12,7 @@ import { BRAND } from '@/brand';
 import { ApartmentSearchSelect } from '@/components/apartment/ApartmentSearchSelect';
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
 import { CompareCard } from '@/components/CompareCard';
+import { toCompareCardRows } from '@/components/MatchKeyText';
 
 import { ApartmentIdLabel } from './ApartmentIdLabel';
 import { RELINK_COPY } from './copy';
@@ -262,7 +263,7 @@ function TargetCompare({ link, apartmentId }: { link: TransactionLinkItem; apart
       }
       leftTitle="원문 표본"
       rightTitle={`#${apartmentId} ${query.data.name}`}
-      rows={compareRowsForCandidate(link, query.data)}
+      rows={toCompareCardRows(compareRowsForCandidate(link, query.data))}
     />
   );
 }
