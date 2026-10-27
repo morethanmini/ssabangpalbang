@@ -9,6 +9,13 @@ import {
 import type { ReactNode } from 'react';
 
 import type { AdminPermission, RouteAccess } from '@/auth/types';
+import { ApartmentDetailPage } from '@/pages/apartments/ApartmentDetailPage';
+import { ApartmentEditPage } from '@/pages/apartments/ApartmentEditPage';
+import { ApartmentListPage } from '@/pages/apartments/ApartmentListPage';
+import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
+import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
+import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
+import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 
@@ -98,7 +105,44 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '아파트 기준정보',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('아파트 기준정보', '최태선', 'ADMIN-FE-001'),
+    element: <ApartmentListPage />,
+  },
+  // 아파트 기준정보 하위 화면(메뉴 없음, 헤더 버튼으로 진입). 고정 경로가 :id 보다 먼저 맞습니다.
+  {
+    path: '/apartments/new',
+    title: '아파트 수동 등록',
+    access: 'APARTMENT',
+    element: <ApartmentRegisterPage />,
+  },
+  {
+    path: '/apartments/kapt-duplicates',
+    title: 'K-apt 보류 목록',
+    access: 'APARTMENT',
+    element: <KaptDuplicateListPage />,
+  },
+  {
+    path: '/apartments/merge',
+    title: '분할 단지 병합',
+    access: 'APARTMENT',
+    element: <ApartmentMergePage />,
+  },
+  {
+    path: '/apartments/:id',
+    title: '아파트 상세',
+    access: 'APARTMENT',
+    element: <ApartmentDetailPage />,
+  },
+  {
+    path: '/apartments/:id/edit',
+    title: '수동 단지 수정',
+    access: 'APARTMENT',
+    element: <ApartmentEditPage />,
+  },
+  {
+    path: '/apartments/:id/transfer',
+    title: '수동 단지 삭제·이관',
+    access: 'APARTMENT',
+    element: <ApartmentTransferPage />,
   },
   {
     path: '/transactions/unmatched',
