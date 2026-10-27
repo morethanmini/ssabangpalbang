@@ -33,13 +33,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>페이지를 끝까지 읽은 뒤 읽은 건수가 {@code totalCount}와 다르면 일부만 읽은 것이므로 실패로 본다.
  * 예외 메시지에는 서비스 키·요청 URL을 넣지 않는다({@link ExternalApiException}).
+ * 주소는 {@code dataload.apt-trade-url}(기본 {@link DataLoadProperties#DEFAULT_APT_TRADE_URL}).
  */
 @Component
 public class AptTradeClient {
 
     private static final String API_NAME = "실거래 API";
-    private static final String URL =
-            "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev";
     private static final String USER_AGENT = "ssabangpalbang-dataload/1.0";
     private static final int PAGE_SIZE = 1000;
     // 공공데이터포털 공통 결과코드 NODATA_ERROR. 실거래 API 실제 응답으로는 아직 확인하지 못한 가정이다(160 Ask First).
@@ -48,6 +47,7 @@ public class AptTradeClient {
     private final RestTemplate restTemplate;
     private final String serviceKey;
     private final long delayMs;
+    private final String url;
     private final AtomicInteger callCount = new AtomicInteger();
 
     @Autowired
@@ -56,13 +56,18 @@ public class AptTradeClient {
             @Value("${public-data.service-key:}") String serviceKey,
             DataLoadProperties properties
     ) {
-        this(restTemplate, serviceKey, properties.getRequestDelayMs());
+        this(restTemplate, serviceKey, properties.getRequestDelayMs(), properties.getAptTradeUrl());
     }
 
     public AptTradeClient(RestTemplate restTemplate, String serviceKey, long delayMs) {
+        this(restTemplate, serviceKey, delayMs, DataLoadProperties.DEFAULT_APT_TRADE_URL);
+    }
+
+    public AptTradeClient(RestTemplate restTemplate, String serviceKey, long delayMs, String url) {
         this.restTemplate = restTemplate;
         this.serviceKey = serviceKey;
         this.delayMs = delayMs;
+        this.url = url;
     }
 
     /**
@@ -200,12 +205,17 @@ public class AptTradeClient {
     }
 
     private URI uri(String lawdCode, String dealYearMonth, int page) {
-        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(URL)
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(url)
                 .queryParam("LAWD_CD", lawdCode)
                 .queryParam("DEAL_YMD", dealYearMonth)
                 .queryParam("pageNo", page)
                 .queryParam("numOfRows", PAGE_SIZE);
         return AptListClient.PublicDataUri.build(builder, serviceKey);
+    }
+
+    /** 적용된 호출 간격(ms). 어느 설정을 쓰는지 테스트에서 확인한다. */
+    long delayMs() {
+        return delayMs;
     }
 
     private void delay() {

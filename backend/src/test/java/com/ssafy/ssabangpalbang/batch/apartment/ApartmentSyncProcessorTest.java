@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.batch.apartment;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptBasisInfoClient;
+import com.ssafy.ssabangpalbang.apartment.dataload.client.AptBasisInfoClientFixtures;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.KakaoGeocodingClient;
@@ -18,18 +19,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @ExtendWith(MockitoExtension.class)
 class ApartmentSyncProcessorTest {
@@ -131,6 +138,61 @@ class ApartmentSyncProcessorTest {
         });
         verify(basisInfoClient, never()).getDetail(anyString());
         verifyNoInteractions(geocodingClient);
+    }
+
+    @Test
+    void V5_기본정보가_모든_필드_null이면_BASIC_INFO_NOT_FOUND_결손이다() {
+        // 실제 AptBasisInfoClient로 V5 응답 픽스처(없는 kaptCode → resultCode=00, item 필드 전부 null)를 해석한다.
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        server.expect(requestTo(containsString("getAphusBassInfoV5")))
+                .andRespond(withSuccess(
+                        AptBasisInfoClientFixtures.fixture("kapt-basic-info-v5-not-found.json"),
+                        MediaType.APPLICATION_JSON
+                ));
+        when(snapshotRepository.findByComplexCode(CODE)).thenReturn(Optional.empty());
+        ApartmentSyncProcessor realClientProcessor = new ApartmentSyncProcessor(
+                new AptBasisInfoClient(restTemplate, "", 0), geocodingClient, snapshotRepository,
+                ApartmentSyncJobConfig.externalApiRetryTemplate(3)
+        );
+
+        ApartmentSyncItem result = realClientProcessor.process(ITEM);
+
+        assertThat(result).isInstanceOfSatisfying(ApartmentSyncItem.Gap.class, gap ->
+                assertThat(gap.reason()).isEqualTo(ApartmentGapReason.BASIC_INFO_NOT_FOUND));
+        server.verify();
+        verifyNoInteractions(geocodingClient);
+    }
+
+    @Test
+    void V5_기본_상세정보_숫자_필드를_저장_대상으로_바꾼다() {
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        server.expect(requestTo(containsString("getAphusBassInfoV5")))
+                .andRespond(withSuccess(
+                        AptBasisInfoClientFixtures.fixture("kapt-basic-info-v5.json"), MediaType.APPLICATION_JSON
+                ));
+        server.expect(requestTo(containsString("getAphusDtlInfoV5")))
+                .andRespond(withSuccess(
+                        AptBasisInfoClientFixtures.fixture("kapt-detail-info-v5.json"), MediaType.APPLICATION_JSON
+                ));
+        when(snapshotRepository.findByComplexCode(CODE)).thenReturn(Optional.empty());
+        when(geocodingClient.find("서울특별시 강남구 백오십팔로 15"))
+                .thenReturn(Optional.of(new Coordinate(127.03, 37.50)));
+        ApartmentSyncProcessor realClientProcessor = new ApartmentSyncProcessor(
+                new AptBasisInfoClient(restTemplate, "", 0), geocodingClient, snapshotRepository,
+                ApartmentSyncJobConfig.externalApiRetryTemplate(3)
+        );
+
+        ApartmentSyncItem result = realClientProcessor.process(ITEM);
+
+        assertThat(result).isInstanceOfSatisfying(ApartmentSyncItem.Upsert.class, upsert -> {
+            assertThat(upsert.address()).isEqualTo("서울특별시 강남구 백오십팔로 15");
+            assertThat(upsert.householdCount()).as("kaptdaCnt=1297.0").isEqualTo(1297);
+            assertThat(upsert.completionYearMonth()).isEqualTo("2005-03");
+            assertThat(upsert.parkingSpaceCount()).as("kaptdPcnt=100 + kaptdPcntu=1200").isEqualTo(1300);
+        });
+        server.verify();
     }
 
     @Test

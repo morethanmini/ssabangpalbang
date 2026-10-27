@@ -72,6 +72,7 @@ kakao:
   rest-api-key: ${KAKAO_REST_API_KEY:}
 
 dataload:
+  # 실거래(RTMS)·카카오 호출 간격. K-apt 간격은 application.yaml의 kapt-request-delay-ms(DATALOAD_KAPT_REQUEST_DELAY_MS, 기본 2000).
   request-delay-ms: 120
 
 sbpb:

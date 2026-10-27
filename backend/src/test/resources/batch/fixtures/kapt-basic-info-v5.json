@@ -1,0 +1,43 @@
+{
+  "response": {
+    "body": {
+      "item": {
+        "kaptCode": "A99915801",
+        "kaptName": "백오십팔테스트아파트",
+        "kaptAddr": "서울특별시 강남구 역삼동 999-1 백오십팔테스트아파트",
+        "codeSaleNm": "분양",
+        "codeHeatNm": "개별난방",
+        "kaptTarea": 98765.4,
+        "kaptDongCnt": 12,
+        "kaptdaCnt": 1297.0,
+        "kaptBcompany": " ",
+        "kaptAcompany": " ",
+        "kaptTel": "0200000000",
+        "kaptUrl": " ",
+        "codeAptNm": "아파트",
+        "doroJuso": "서울특별시 강남구 백오십팔로 15",
+        "codeMgrNm": "",
+        "codeHallNm": "",
+        "kaptUsedate": "20050301",
+        "kaptFax": " ",
+        "hoCnt": 1297,
+        "kaptMarea": 0.0,
+        "kaptMparea60": 0.0,
+        "kaptMparea85": 0.0,
+        "kaptMparea135": 0.0,
+        "kaptMparea136": 0.0,
+        "privArea": null,
+        "bjdCode": "1168010100",
+        "kaptTopFloor": 25,
+        "ktownFlrNo": 0,
+        "kaptBaseFloor": 0,
+        "kaptdEcntp": 0,
+        "zipcode": null
+      }
+    },
+    "header": {
+      "resultCode": "00",
+      "resultMsg": "NORMAL SERVICE."
+    }
+  }
+}

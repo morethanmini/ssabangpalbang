@@ -70,6 +70,15 @@ logging:
 dataload:
   connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
   read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
+  # K-apt 단지목록·기본정보·상세정보 호출 간격(ms). 실거래·카카오 간격(request-delay-ms, 기본 120)과 따로 둔다.
+  # K-apt V4·V5는 빠르게 연속 호출하면 HTTP 200 + returnReasonCode=04를 준다(2026-10-27 실측 3초 전부 성공, 약 1초 약 70%).
+  kapt-request-delay-ms: ${DATALOAD_KAPT_REQUEST_DELAY_MS:2000}
+  # 공공데이터 API 전체 URL(operation 포함). 포털이 버전을 올려 옛 operation을 폐기하면(예: 2026-10 AptListService3·
+  # AptBasisInfoServiceV4 폐기) 응답 필드가 같을 때 환경변수만 바꾼다. 빈 값이면 DataLoadProperties 기본값을 쓴다.
+  kapt-list-url: ${DATALOAD_KAPT_LIST_URL:https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4}
+  kapt-basic-info-url: ${DATALOAD_KAPT_BASIC_INFO_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5}
+  kapt-detail-info-url: ${DATALOAD_KAPT_DETAIL_INFO_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5}
+  apt-trade-url: ${DATALOAD_APT_TRADE_URL:https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev}
 
 # 적재 Job(S15P31F104-158~). lawd-codes 기본값은 서울 25개 구(BatchIngestProperties.SEOUL_LAWD_CODES).
 batch:

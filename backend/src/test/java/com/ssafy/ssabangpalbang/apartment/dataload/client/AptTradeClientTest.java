@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.TradeFetchResult;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
@@ -74,6 +76,36 @@ class AptTradeClientTest {
             assertThat(trade.legalDongCode()).isEqualTo("10100");
         });
         server.verify();
+    }
+
+    @Test
+    void 기본_주소와_설정한_주소로_호출한다() {
+        server.expect(requestTo(startsWith(
+                        "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev?")))
+                .andRespond(withSuccess(response(0, ""), XML_UTF_8));
+        assertThat(client.fetch("11680", "202609").totalCount()).isZero();
+        server.verify();
+
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer configuredServer = MockRestServiceServer.bindTo(restTemplate).build();
+        AptTradeClient configured = new AptTradeClient(
+                restTemplate, FAKE_SERVICE_KEY, 0, "https://example.test/RTMSDataSvcAptTradeDev2/getTrade2"
+        );
+        configuredServer.expect(requestTo(startsWith("https://example.test/RTMSDataSvcAptTradeDev2/getTrade2?")))
+                .andRespond(withSuccess(response(0, ""), XML_UTF_8));
+        assertThat(configured.fetch("11680", "202609").totalCount()).isZero();
+        configuredServer.verify();
+    }
+
+    @Test
+    void 호출_간격은_K_apt_간격이_아니라_request_delay_ms를_쓴다() {
+        DataLoadProperties properties = new DataLoadProperties();
+        properties.setRequestDelayMs(7);
+        properties.setKaptRequestDelayMs(2500);
+
+        AptTradeClient configured = new AptTradeClient(new RestTemplate(), FAKE_SERVICE_KEY, properties);
+
+        assertThat(configured.delayMs()).isEqualTo(7);
     }
 
     @Test

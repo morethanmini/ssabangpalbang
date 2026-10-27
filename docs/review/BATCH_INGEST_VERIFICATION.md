@@ -127,7 +127,7 @@ D2 떼어내기는 매칭 실패에만 적용한다. 점검 SQL I5는 `status = 
 경우만 뺀다(`AND g.reason_code <> 'PARSE_ERROR'`). 다음 수집에서 정상 값이 오면 UPSERT와 같은 Chunk에서 결손이
 `RESOLVED`(`BATCH`)로 닫힌다(`u1_…`로 확인). BATCH_INGEST 10.7·14.2.
 
-## 5. 실측 리허설(미실측)
+## 5. 실측 리허설(축소 범위 1차, 2026-10-22~23)
 
 매트릭스 13행. 157~163 머지 후, **로컬 DB 복제본에서만** 실행한다. 운영 DB와 원본 로컬 DB(`ssabangpalbang-postgres` 기본
 볼륨)는 건드리지 않는다. 실제 공공데이터·카카오 API 호출은 2026-10-21 사용자 허용 범위(서울 25개 구 × 202107~현재 월)
@@ -137,12 +137,12 @@ D2 떼어내기는 매칭 실패에만 적용한다. 점검 SQL I5는 `status = 
 
 | 항목 | 값 |
 | --- | --- |
-| 실행 일시 | 미실측 |
-| 커밋 | 미실측 |
-| 복제본 DB(컨테이너·DB 이름·포트) | 미실측 |
-| 원본 덤프 시각·`apartment`·`apartment_transaction` 행 수 | 미실측 |
-| 범위 | 서울 25개 구(`batch.ingest.lawd-codes` 기본값) × `202107`~실행 월 |
-| JVM 옵션(최대 힙) | 미실측 |
+| 실행 일시 | 2026-10-22 14:15~14:38(1차, K-apt 주소 폐기로 실패), 2026-10-23 14:52~15:04(2·3차) |
+| 커밋 | develop `509eb75`(1차), develop `6e12d2b` + 브랜치 `feature/S15P31F104-158-kapt-api-v4-v5`(2·3차) |
+| 복제본 DB(컨테이너·DB 이름·포트) | `ssabangpalbang-postgres-rehearsal`·`ssabangpalbang_rehearsal`·`127.0.0.1:55432`(리허설 후 `docker rm -fv`로 삭제) |
+| 원본 덤프 시각·`apartment`·`apartment_transaction` 행 수 | 2026-10-22 14:15, 3,381 / 198,501. 원본에는 다른 브랜치의 V38~V40(`add_apartment_ingest_ledger`·`add_spring_batch_schema`·`add_public_data_quota_usage`)이 있어, 사용자 승인으로 **복제본에서만** 그 객체와 이력 38~40행을 지우고 V37 상태에서 시작했다(원본은 그대로) |
+| 범위 | 1차: 서울 25개 구 × `202107`~`202610`. 2·3차: **사용자 결정으로 축소** — 강남구(`--batch.ingest.lawd-codes=11680`) × `202608`~`202610` |
+| JVM 옵션(최대 힙) | 기본값(Java 21, `-Xmx` 미지정) |
 | 키 출처 | 이전 프로젝트 `infra/.env.local`의 값을 셸 환경변수로만 주입(값은 기록하지 않음) |
 
 ### 5.2 절차
@@ -251,20 +251,34 @@ D2 떼어내기는 매칭 실패에만 적용한다. 점검 SQL I5는 `status = 
 
 | 항목 | 값 | 측정 방법(5.4) |
 | --- | --- | --- |
-| runKey | 미실측 | 파이프라인 응답 |
-| 아파트 Job 소요 시간 | 미실측 | ① |
-| 아파트 API 호출 수(목록·기본·상세·좌표) | 미실측 | ② |
-| 아파트 INSERT / UPDATE / 결손 | 미실측 | ③ |
-| 실거래 Job 소요 시간 | 미실측 | ① |
-| 실거래 Partition 수 / 페이지 수 | 미실측 | ④ |
-| 실거래 fetched / matched / gap | 미실측 | ④ |
-| 매칭 방식별 건수·비율(MANUAL_RULE / ROAD_ADDRESS / NAME / NAME_PARTIAL) | 미실측 | ⑤ |
-| 결손 사유별 건수 | 미실측 | ⑥ |
-| 결손 재처리 Step 소요 시간 / 해결 수 | 미실측 | ⑦ |
-| JVM 최대 힙 사용량 | 미실측 | ⑧ |
-| 실패 Partition과 재시작 결과 | 미실측 | `/status`, 원장 `FAILED` |
-| 불변식 I1~I8 결과 | 미실측 | 점검 SQL |
-| I9(재적재 전후 `apartment.id`) | 미실측 | 5.2 6단계 스냅샷, 8단계 비교 |
+| runKey | `20261022_001`(1차), `20261023_001`(2차), `20261023_002`(3차) | 파이프라인 응답 |
+| 아파트 Job 소요 시간 | 2차 49.6초(강남구 1개) | ① |
+| 아파트 API 호출 수(목록·기본·상세·좌표) | 미측정(포털 사용량 미확인) | ② |
+| 아파트 INSERT / UPDATE / 결손 | 2차 1 / 1 / 195 — **결손 195건은 결함**(아래 1)으로 생긴 잘못된 `BASIC_INFO_NOT_FOUND` | ③ |
+| 실거래 Job 소요 시간 | 2차 1.5초(3 Partition) | ① |
+| 실거래 Partition 수 / 페이지 수 | 3 / 3 | ④ |
+| 실거래 fetched / matched / gap | 254 / 222 / 32(매칭률 87.4%, 강남구 202608~202610) | ④ |
+| 매칭 방식별 건수·비율(MANUAL_RULE / ROAD_ADDRESS / NAME / NAME_PARTIAL) | 0 / 214(96.83%) / 6(2.71%) / 1(0.45%) — 저장 221행 | ⑤ |
+| 결손 사유별 건수 | 실거래 `APARTMENT_NOT_FOUND` 30, `AMBIGUOUS_MATCH` 2 | ⑥ |
+| 결손 재처리 Step 소요 시간 / 해결 수 | 0.03초 / 대상 0(같은 실행의 수집 결손 제외, 161 설계대로) | ⑦ |
+| JVM 최대 힙 사용량 | 294.6MB(2차, `jstat -gc` 5초 간격 30표본) | ⑧ |
+| 실패 Partition과 재시작 결과 | 1차: K-apt 단지목록 V3 폐기로 25개 구 전부 `FAILED`, D3로 실거래 미실행. 3차: V5 기본정보 `04` 봉투가 재시도 3회 후에도 계속돼 강남구 `FAILED(EXTERNAL_API_FAILED, resultCode=04)`, 잘못된 결손 0건, D3로 실거래 미실행. 재시작은 공급자 안정 후로 미룸 | `/status`, 원장 `FAILED` |
+| 불변식 I1~I8 결과 | 전부 0행(3차 후) | 점검 SQL |
+| I9(재적재 전후 `apartment.id`) | 0행(사라진 id 없음, 3,381 → 3,382) | 5.2 6단계 스냅샷, 8단계 비교 |
+
+**리허설에서 찾은 결함과 조치(브랜치 `feature/S15P31F104-158-kapt-api-v4-v5`)**
+
+1. K-apt API 폐기: `AptListService3/getSigunguAptList3`, `AptBasisInfoServiceV4/getAphus{Bass,Dtl}InfoV4`가 "해당 오픈API 서비스가
+   없거나 폐기됨"(HTTP 400)을 돌려줬다. 후속 `AptListService4/getSigunguAptList4`, `AptBasisInfoServiceV5/getAphus{Bass,Dtl}InfoV5`로
+   교체하고 주소를 설정값(`dataload.kapt-*-url`)으로 뺐다. 응답 필드 이름은 같았다. 실거래 API는 영향 없음.
+2. 게이트웨이 오류 봉투 오분류: V5가 간헐적으로 HTTP 200 + `OpenAPI_ServiceResponse`(`returnReasonCode=04`)를 주는데, 이를
+   "단지 없음" 결손으로 분류해 재시도도 하지 않았다(2차 195건). 봉투는 외부 API 오류로 던져 01·02·04·05는 재시도, 나머지는 즉시
+   실패하게 고쳤다. 3차에서 재시도 3회 후 Partition `FAILED`, 잘못된 결손 0건을 실제 API로 확인했다.
+3. 공급자 상태: 2026-10-23 15시 전후 V5 기본·상세 호출의 약 40%가 `04` 봉투였다. 이 상태에서는 아파트 Partition이 끝까지 성공하기
+   어렵고, Chunk 1000(결정 U2)이라 구 하나의 진행이 한 번에 롤백된다. 전체 범위 리허설과 실패 Partition 재시작 검증은 공급자 안정 후
+   다시 한다.
+   - 2026-10-27 원인 재판정: 호출 간격(rate limit) — 간격 2초에서 해소(0.15초 전부 `04`, 약 1초 약 70% 성공, 3초 10/10 성공).
+     K-apt 전용 간격 `dataload.kapt-request-delay-ms`(기본 2000)를 실거래 간격과 분리했다(`docs/BATCH_INGEST.md` 8.2).
 
 ### 5.4 측정 SQL·방법
 
