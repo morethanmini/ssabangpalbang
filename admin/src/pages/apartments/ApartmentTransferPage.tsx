@@ -499,7 +499,9 @@ function OutcomeView({ outcome, onRepreview }: { outcome: Outcome; onRepreview: 
             {
               title: '재연결 이력 id',
               dataIndex: 'relinkHistoryId',
-              render: (value: number) => `#${value}`,
+              render: (value: number) => (
+                <Link to={`/transactions/matches/relinks/${value}`}>#{value}</Link>
+              ),
             },
             {
               title: '상태',

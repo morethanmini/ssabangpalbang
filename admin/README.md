@@ -15,12 +15,12 @@ cp .env.example .env.local   # VITE_ADMIN_AUTH_MODE=mock 이면 가짜 로그인
 npm run dev                  # http://localhost:5174/admin/
 ```
 
-| 명령                | 내용                                                                                                      |
-| ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `npm run dev`       | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달)                     |
-| `npm run typecheck` | 타입 검사                                                                                                 |
-| `npm test`          | 단위 테스트(권한·메뉴, 아파트 화면의 요청 변환·등록 게이트·오류 매핑·URL 계약·문구 금지어·병합/이관 판단) |
-| `npm run build`     | 타입 검사 후 `dist/` 생성                                                                                 |
+| 명령                | 내용                                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`       | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달)                                       |
+| `npm run typecheck` | 타입 검사                                                                                                                   |
+| `npm test`          | 단위 테스트(권한·메뉴, 아파트 화면의 요청 변환·등록 게이트·오류 매핑·URL 계약·문구 금지어·병합/이관 판단, 검수·재연결 판단) |
+| `npm run build`     | 타입 검사 후 `dist/` 생성                                                                                                   |
 
 ### 개발용 가짜 로그인 (`VITE_ADMIN_AUTH_MODE=mock`)
 
@@ -53,7 +53,7 @@ src/
 ├─ hooks/              useSingleFlight(변경 요청 연타 방지)
 ├─ constants/          서울 25개 구 코드
 ├─ utils/format.ts     시각(Asia/Seoul)·숫자·"모름" 표시
-└─ pages/              로그인·홈·403·404·준비 중 화면, apartments/ 아파트 기준정보
+└─ pages/              로그인·홈·403·404·준비 중 화면, apartments/ 아파트 기준정보, transactions/matches/ 매칭 검수·재연결
 ```
 
 ## 화면 추가하는 법 (담당자용)
@@ -214,6 +214,67 @@ export function AdCampaignListPage() {
 - 주소 검색·등록·주소를 바꾼 수정은 서버가 카카오 주소 검색을 부르므로 백엔드에 유효한 `KAKAO_REST_API_KEY`(로컬 API 사용 설정)가 필요합니다.
   없거나 거절되면 503 `APARTMENT_GEOCODING_UNAVAILABLE` 이 나고 화면은 입력을 유지한 채 다시 시도를 안내합니다.
 - 아파트 화면은 가짜 로그인(`mock`)·목업 응답으로 확인하지 않습니다. `VITE_ADMIN_AUTH_MODE=server` 로 실제 백엔드에 붙여 확인합니다.
+
+## 매칭 검수·재연결 (ADMIN-FE-003)
+
+지라 S15P31F104-227. 짝 BE: 226(검수 목록·검수 상태·재연결 미리보기/실행/재시도·이력), 207(수동 매칭 규칙 목록). 스펙 `docs/review/spec-admin-transaction-link-review-web.md`.
+화면 코드는 `src/pages/transactions/matches/`, 판단 로직은 같은 폴더의 순수 `.ts`(`*.test.ts` 로 검증)입니다.
+
+### 화면 주소
+
+| 주소                                                        | 화면                                                                                                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/transactions/matches`                                     | 검수 목록. 맨 위 "의심 연결"(같은 주소 후보 여러 개, 별도 조회·자체 페이지) + 아래 전체 목록(서버 정렬 그대로). 필터·빠른 보기는 URL 쿼리와 맞춤 |
+| `/transactions/matches/links/:aptSeq?aptDong=&apartmentId=` | 연결 상세: 원문 ↔ 현재 아파트·같은 주소 후보 비교(지도), 검수(완료·보류·취소), 저장 거래                                                         |
+| `/transactions/matches/relink`                              | 재연결: 범위(단지 전체/특정 동, 명시 선택) → 목표 → 미리보기 → 확인 → 실행 → 결과·재시도                                                         |
+| `/transactions/matches/relinks`                             | 재연결 이력 목록(aptSeq·상태 필터)                                                                                                               |
+| `/transactions/matches/relinks/:historyId`                  | 재연결 이력 상세·항목·재시도                                                                                                                     |
+
+메뉴는 "매칭 검수·재매칭" 하나이고 나머지는 헤더 버튼·상세에서 들어갑니다(모두 `APARTMENT` 권한).
+검수 목록 정렬은 서버 고정(부분일치(v1) → 이름 일치 → 그 밖, 거래 수↓)이라 화면이 다시 정렬하지 않습니다. 계약 기간 필터는 아직 없습니다(BE 요청 R1·R2).
+
+### 225(미매칭)가 가져다 쓰는 것
+
+- `src/api/matchRules.ts` — 207 규칙 목록 `getMatchRules`·`matchRuleKeys`. 225 가 이 파일에 미리보기·적용·삭제를 더합니다.
+- `src/api/transactionLinks.ts`(검수 목록·연결 거래·검수 저장), `src/api/relinks.ts`(재연결·이력) — 쿼리 키는 `['admin', 'apartment', 'transaction-links' | 'relinks', …]`.
+- 재연결 화면 진입 계약 — `src/pages/transactions/matches/relinkLink.ts`(정본)
+
+  ```ts
+  // 207 적용 409(MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED·MATCH_RULE_CONFLICT)의 data.relinkRequest
+  const prefill = relinkPrefillFromRequest(getErrorData(error, code)?.relinkRequest);
+  if (prefill)
+    navigate(
+      buildRelinkUrl(prefill, {
+        from: 'unmatched',
+        returnTo: '/transactions/unmatched?aptSeq=11680-9999',
+      }),
+    );
+  // → /transactions/matches/relink?aptSeq=11680-9999&scope=COMPLEX&type=RULE_APPLY&apartmentId=3382&from=unmatched&returnTo=…
+  // 제외 409(relinkRequest 없음): buildRelinkUrl({ aptSeq, scope: { kind: 'COMPLEX' } }, { from: 'unmatched', returnTo })
+  ```
+
+  쿼리: `aptSeq`(≤20자), `scope`(`COMPLEX`|`DONG`, `DONG` 이면 `aptDong` ≤30자), `type`(`RULE_APPLY`|`RULE_UPDATE`|`RULE_RELEASE`|`REMATCH`),
+  `apartmentId`·`ruleId`(양의 정수), `from`(`unmatched`|`review`|`history`), `returnTo`(224 `sanitizeReturnTo` 통과 값만, "돌아가기" 링크에만 사용).
+  잘못된 값은 그 항목만 무시하고, `fromYm`·`toYm`·`reason` 은 읽지 않습니다. `scope` 가 없으면 범위를 관리자가 직접 고릅니다.
+
+- "저장 거래 연결 보기" → `buildLinkListUrl({ aptSeq })`(`linkFilters.ts`) = `/transactions/matches?aptSeq=…`.
+
+### 지켜야 하는 규칙
+
+- 규칙 작업(`RULE_APPLY`·`RULE_UPDATE`·`RULE_RELEASE`)은 (aptSeq, 동) 전체에 걸리므로 요청에 `fromYm`·`toYm` 키를 넣지 않습니다(D2). 기간은 재판정(`REMATCH`)만, 비우면 전체.
+- 목표 종류는 범위 키의 살아 있는 규칙 유무로 정합니다(없음 → 적용·재판정, 있음 → 변경·해제·재판정, `ruleId` 는 그 규칙으로 고정).
+- 미리보기 → 확인 → 실행만 허용합니다. 사유를 뺀 입력이 바뀌면 다시 미리보기, 실행 응답을 받으면 같은 미리보기로 다시 실행하지 않고 재시도 API 로만 이어서 맞춥니다.
+- 실행·재시도는 HTTP 200 이어도 `status !== 'SUCCEEDED'` 면 미완료입니다. 실행이 네트워크 오류·5xx 로 끝나면 자동 재요청하지 않고 이력 확인을 안내합니다.
+- 실행 중 409 `RELINK_INGEST_RUNNING` 은 224 `INGEST_RUNNING_CODES` 에 없어 `relinkErrors.ts` 의 `isRelinkBlockedError` 가 함께 판별합니다.
+- 차이 경고는 "확인 필요" 표시입니다. 경고 수를 합산하지 않고, 화면이 경고 규칙을 다시 계산하지 않습니다(`copy.test.ts` 가 금지어 검사).
+- 부분일치 전환(`/relinks/name-partial-conversion`)은 운영 절차라 화면에서 부르지 않고 이력 표시만 합니다.
+
+### 로컬 확인
+
+1. 백엔드 local + `VITE_ADMIN_AUTH_MODE=server` 로 띄우고 로그인합니다(224 와 같음).
+2. `/admin/transactions/matches` → 필터·빠른 보기·페이지가 URL 에 반영되고 새로고침 뒤에도 같은 요청을 보내는지 DevTools Network 로 봅니다.
+3. 연결을 열어 원문 비교·후보 카드·검수 저장(완료·보류·취소)을 확인합니다. 저장 거래에 aptSeq 가 없는 옛 적재분은 목록에 나오지 않습니다.
+4. 재연결은 **로컬 복제 DB 에서만** 실행합니다(되돌리기 없음). 미리보기 요청 본문에서 규칙 작업의 `fromYm`·`toYm` 키가 없는지 확인합니다.
 
 ## 권한과 보안
 

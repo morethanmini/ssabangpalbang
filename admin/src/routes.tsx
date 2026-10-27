@@ -18,6 +18,11 @@ import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage'
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
+import { LinkDetailPage } from '@/pages/transactions/matches/LinkDetailPage';
+import { LinkReviewListPage } from '@/pages/transactions/matches/LinkReviewListPage';
+import { RelinkHistoryDetailPage } from '@/pages/transactions/matches/RelinkHistoryDetailPage';
+import { RelinkHistoryListPage } from '@/pages/transactions/matches/RelinkHistoryListPage';
+import { RelinkPage } from '@/pages/transactions/matches/RelinkPage';
 
 /**
  * 관리자 웹 화면 목록표 (앤테나 routes 패턴).
@@ -156,7 +161,32 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '매칭 검수·재매칭',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('매칭 검수·재매칭', '최태선', 'ADMIN-FE-003'),
+    element: <LinkReviewListPage />,
+  },
+  // 매칭 검수·재연결 하위 화면(메뉴 없음, 목록 헤더 버튼·상세에서 진입)
+  {
+    path: '/transactions/matches/links/:aptSeq',
+    title: '연결 상세',
+    access: 'APARTMENT',
+    element: <LinkDetailPage />,
+  },
+  {
+    path: '/transactions/matches/relink',
+    title: '재연결',
+    access: 'APARTMENT',
+    element: <RelinkPage />,
+  },
+  {
+    path: '/transactions/matches/relinks',
+    title: '재연결 이력',
+    access: 'APARTMENT',
+    element: <RelinkHistoryListPage />,
+  },
+  {
+    path: '/transactions/matches/relinks/:historyId',
+    title: '재연결 이력 상세',
+    access: 'APARTMENT',
+    element: <RelinkHistoryDetailPage />,
   },
 
   // 리뷰·인증
