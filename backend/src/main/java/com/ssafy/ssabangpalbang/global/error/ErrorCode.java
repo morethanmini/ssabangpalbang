@@ -1540,7 +1540,13 @@ public enum ErrorCode implements ResponseCode {
     LISTING_VERSION_CONFLICT(HttpStatus.CONFLICT,"LISTING_VERSION_CONFLICT","매물 또는 검수 대상 정보가 변경되었습니다. 다시 조회해 주세요."),
     LISTING_STATUS_INVALID(HttpStatus.CONFLICT,"LISTING_STATUS_INVALID","허용되지 않는 매물 상태 변경입니다."),
     LISTING_OFFICE_INELIGIBLE(HttpStatus.CONFLICT,"LISTING_OFFICE_INELIGIBLE","매물 관리 또는 검수에 적합한 중개사무소가 아닙니다."),
-    LISTING_APARTMENT_INELIGIBLE(HttpStatus.CONFLICT,"LISTING_APARTMENT_INELIGIBLE","서울 지역의 등록된 단지와 주소를 확인해 주세요.");
+    LISTING_APARTMENT_INELIGIBLE(HttpStatus.CONFLICT,"LISTING_APARTMENT_INELIGIBLE","서울 지역의 등록된 단지와 주소를 확인해 주세요."),
+    BM_PHOTO_INVALID(HttpStatus.BAD_REQUEST,"BM_PHOTO_INVALID","사진 정보와 사용권 근거를 확인해 주세요."),
+    BM_PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND,"BM_PHOTO_NOT_FOUND","이 광고의 사진을 찾을 수 없습니다."),
+    BM_PHOTO_CONFLICT(HttpStatus.CONFLICT,"BM_PHOTO_CONFLICT","광고 또는 사진이 변경되었습니다. 다시 확인해 주세요."),
+    BM_PHOTO_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE,"BM_PHOTO_TOO_LARGE","사진 용량 또는 해상도 제한을 초과했습니다."),
+    BM_PHOTO_UNSUPPORTED(HttpStatus.UNSUPPORTED_MEDIA_TYPE,"BM_PHOTO_UNSUPPORTED","JPG 또는 PNG 사진만 등록할 수 있습니다."),
+    BM_PHOTO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"BM_PHOTO_UNAVAILABLE","사진 저장소가 준비되지 않았거나 일시적으로 사용할 수 없습니다.");
 
     private final HttpStatus status;
     private final String code;
