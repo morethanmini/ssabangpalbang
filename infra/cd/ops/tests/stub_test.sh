@@ -128,9 +128,8 @@ EOF
   cat > "$T/bin/install" <<'EOF'
 #!/usr/bin/env bash
 # owner, group and mode are not testable on Windows: -d makes directories, otherwise copy
-dir=no; args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; -d) dir=yes; shift ;; *) args+=("$1"); shift ;; esac; done
-if [ "$dir" = yes ]; then exec mkdir -p "${args[@]}"; fi
-exec cp "${args[0]}" "${args[1]}"
+dir=no; mode=; args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; -m) mode=$2; shift 2 ;; -d) dir=yes; shift ;; *) args+=("$1"); shift ;; esac; done
+if [ "$dir" = yes ]; then mkdir -p "${args[@]}"; else cp "${args[0]}" "${args[1]}" && { [ -z "$mode" ] || chmod "$mode" "${args[1]}"; }; fi
 EOF
   printf '#!/usr/bin/env bash
 echo "nginx $*" >> "$STUB_STATE/calls"
@@ -190,6 +189,8 @@ EOF
   chmod +x "$T/bin/"*
 }
 
+# F104_REVIEW_FILE_MODE=600: Git Bash (MSYS) cannot add group/other bits under umask 077; on the
+# host the review file is created with install -m 0644 and migreview requires exactly root 644.
 run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
@@ -198,7 +199,8 @@ run_step() {
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
       F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 F104_REVIEWED_MIGRATIONS=$T/reviewed-migrations \
-      F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)" \
+      F104_REVIEW_FILE_MODE=600 \
+      F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="${F104_DOMAIN_SCRIPT_SHA256:-$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)}" \
       F104_PIN_DIR=$T/pin F104_NGINX_SITE=$T/site.conf F104_DOMAIN_BACKUP_DIR=$T/bk F104_APP_LINK_ROOT=$T/assets \
       F104_NGINX_DIR=$T/repo F104_LETSENCRYPT_DIR=$T/repo \
       F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"

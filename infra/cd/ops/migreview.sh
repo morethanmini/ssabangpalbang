@@ -32,7 +32,7 @@ else
   kv REVIEW_RECORD "ADDED to $REVIEW_FILE"
 fi
 kv REVIEW_FILE "$(sudo -n stat -c 'owner=%U mode=%a lines=' "$REVIEW_FILE")$(sudo -n grep -c . "$REVIEW_FILE")"
-[ "$(sudo -n stat -c '%U %a' "$REVIEW_FILE")" = "root 644" ] || fail REVIEW_FILE_NOT_ROOT_644
+[ "$(sudo -n stat -c '%U %a' "$REVIEW_FILE")" = "root ${F104_REVIEW_FILE_MODE:-644}" ] || fail REVIEW_FILE_NOT_ROOT_644
 if sudo -n grep -q -F 'def reviewed_migration_hashes():' "$CONTROLLER" 2>/dev/null; then
   kv CONTROLLER_HONORS_REVIEW yes
 else
