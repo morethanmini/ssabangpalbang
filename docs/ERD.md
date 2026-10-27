@@ -1003,7 +1003,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 - 같은 회원을 다시 차단하면 새 행을 만들지 않는다(`uk_member_block_blocker_blocked`, `INSERT … ON CONFLICT DO NOTHING`). 해제는 행 삭제다.
 - 탈퇴 파기 때 `blocker_id`·`blocked_id` 어느 쪽이든 그 회원인 행을 지운다(`MemberDataPurgeRepository`, `follow`와 같음).
-- "둘 중 한쪽이라도 차단했는지"는 유니크 인덱스로 두 방향을 각각 조회한다. 차단당한 쪽 기준 목록 조회가 필요해지면(BE-024) `blocked_id` 인덱스를 다음 버전에서 추가한다.
+- "둘 중 한쪽이라도 차단했는지"는 유니크 인덱스로 두 방향을 각각 조회한다. 탈퇴 파기의 `blocked_id` 단독 조건은 `V74__add_member_block_blocked_id_index.sql`의 `idx_member_block_blocked_id`가 받는다(`follow`의 V42 `idx_follow_following_id`와 같음).
 
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
@@ -1016,3 +1016,4 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `member_block` | FK | (자동 이름) | `blocker_id -> member.id`, `blocked_id -> member.id` |
 | `member_block` | UNIQUE | `uk_member_block_blocker_blocked` | `(blocker_id, blocked_id)` |
 | `member_block` | CHECK | `ck_member_block_not_self` | `blocker_id <> blocked_id` |
+| `member_block` | INDEX | `idx_member_block_blocked_id` | `(blocked_id)` (V74) |
