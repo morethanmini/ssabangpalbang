@@ -174,6 +174,7 @@ context: ['docs/review/spec-apartment-merge.md (238, 작성 예정)', 'docs/BATC
   - 재수집 실패는 원인별이다: 기간만 400 `field=fromYm`, 구 코드 400 `field=lawdCodes`, runKey 소진·Batch 등록 거절 409 `ADMIN_TRANSACTION_RECOLLECT_REJECTED`(`data.cause`), Job 미등록 500. 이전에는 모두 400 `field=fromYm`이었다.
   - 규칙 적용 409 `MATCH_RULE_CONFLICT`의 `data.relinkRequest`(RULE_UPDATE 요청 형태)는 226과 같은 키·생성 함수(`AdminMatchRuleService.relinkRequest`)를 쓴다.
 - 2026-10-26 develop 병합 시 BE-071 반영 — 경로 `/api/v1/admin/apartment/**`, APARTMENT 권한, 임시 공개·스위치 제거, 마이그레이션 V41~V45 → V69~V73. 하위 경로 이름은 그대로(예: `/api/v1/admin/apartments` → `/api/v1/admin/apartment/apartments`). 행위자는 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)이며 컬럼·CHECK 형식(숫자 id, `ADMIN:{id}`)은 그대로다. `AdminApartmentApiConfiguration`·`AdminApartmentApiProperties`·`admin.apartment-api.*`·스위치 테스트는 지우고, 경로 상수는 `AdminApartmentPaths`, 매핑 대조는 `AdminApartmentPathsTest`(모든 매핑이 APARTMENT 경로 묶음 안). 출처 `_workspace/2026-10-26-admin-review/08_backend-dev_admin-guard_changes.md`.
+- 2026-10-27 사용자 승인(225 화면 요청): 결손 묶음 조회 `GET /transaction-gaps/groups`에 선택 쿼리 `aptSeq`(payload `aptSeq` 정확 일치, 목록 조회와 같은 검증 — trim, 빈 값은 필터 없음, 20자 초과 400 `COMMON_INVALID_REQUEST`)를 더했다. 다른 필터와 AND, 응답 형식·정렬·페이지는 그대로이고 없으면 빈 페이지. 출처 `_workspace/2026-10-27-225/03_backend-dev_changes.md`.
 
 ## Design Notes
 

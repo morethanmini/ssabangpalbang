@@ -37660,10 +37660,12 @@ PENDING 실거래 결손을 payload `aptSeq`로 묶어 결손이 많은 순(같�
 
 ```http
 GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCode=APARTMENT_NOT_FOUND&page=0&size=20
+GET /api/v1/admin/apartment/transaction-gaps/groups?aptSeq=11680-9999
 ```
 
 | Query | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
+| `aptSeq` | String | N | payload `aptSeq` 정확 일치(앞뒤 공백 제거 후 20자 이하, 빈 값은 필터 없음). 주면 그 묶음만(0 또는 1개) 돌려주고, 다른 필터와 AND다. 없으면 빈 페이지(2026-10-27, 225 화면) |
 | `districtCode` | String | N | 시군구 코드 숫자 5자리(payload `sggCd`) |
 | `reasonCode` | String | N | `APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, `REVIEW_REQUIRED`(226 부분일치 보류), `INVALID_FIELD`, `PARSE_ERROR` |
 | `page`, `size` | Integer | N | 공통 정책 |
@@ -37748,7 +37750,7 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCod
 
 | HTTP | code | 상황 |
 | --- | --- | --- |
-| `400` | `COMMON_INVALID_REQUEST` | `districtCode` 숫자 5자리 아님, `reasonCode` 값 아님, `page`·`size` 범위 |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq` 20자 초과, `districtCode` 숫자 5자리 아님, `reasonCode` 값 아님, `page`·`size` 범위 |
 
 ---
 

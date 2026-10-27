@@ -392,6 +392,10 @@ public class AdminTransactionGapRepository {
 
     private static String groupWhere(GroupFilter filter, List<Object> parameters) {
         StringBuilder where = new StringBuilder(PENDING_TRANSACTION_GAP).append("  AND payload ->> 'aptSeq' IS NOT NULL\n");
+        if (filter.aptSeq() != null) {
+            where.append("  AND payload ->> 'aptSeq' = ?\n");
+            parameters.add(filter.aptSeq());
+        }
         if (filter.districtCode() != null) {
             where.append("  AND payload ->> 'sggCd' = ?\n");
             parameters.add(filter.districtCode());
@@ -446,8 +450,8 @@ public class AdminTransactionGapRepository {
         return value == null ? null : value.atZoneSameInstant(SEOUL).toOffsetDateTime();
     }
 
-    /** 묶음 조회 필터. null이면 거르지 않는다. */
-    public record GroupFilter(String districtCode, String reasonCode) {
+    /** 묶음 조회 필터. null이면 거르지 않는다. {@code aptSeq}는 payload aptSeq 정확 일치(225 화면, 2026-10-27). */
+    public record GroupFilter(String aptSeq, String districtCode, String reasonCode) {
     }
 
     /** 결손 목록 필터. null이면 거르지 않는다. {@code fromYm}·{@code toYm}은 yyyyMM. */

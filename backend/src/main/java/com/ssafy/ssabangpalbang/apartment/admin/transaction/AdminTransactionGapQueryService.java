@@ -63,12 +63,14 @@ public class AdminTransactionGapQueryService {
     private final ApartmentMatchSnapshotLoader snapshotLoader;
 
     public PageResponse<TransactionGapGroupItem> getGroups(
+            String aptSeq,
             String districtCode,
             String reasonCode,
             Integer page,
             Integer size
     ) {
         GroupFilter filter = new GroupFilter(
+                AdminTransactionQueryParameters.aptSeq(aptSeq),
                 AdminTransactionQueryParameters.districtCode(districtCode),
                 AdminTransactionQueryParameters.reasonCode(reasonCode)
         );
