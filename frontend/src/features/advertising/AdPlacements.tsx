@@ -30,6 +30,8 @@ import { AdDisclosure, SponsoredCard } from './SponsoredCard';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import { filterPartnerCards } from './partnerCards';
 import { PartnerServiceSection } from './PartnerServiceSection';
+import { ListingSection } from './ListingSection';
+import { listingModelsFromSponsored } from './listingModel';
 
 export interface AdvertisingSource {
   candidates: readonly SponsoredContent[];
@@ -85,9 +87,10 @@ export function ContextualDetailAds({
   // 짧은 화면에서는 기존 정보 말풍선과 하단 핵심 동작 위에 광고를 겹치지 않는다.
   const compactEntry = height - insets.top - insets.bottom < 800 || fontScale > 1.2;
   const partnerAds = filterPartnerCards(ads, 'ALL');
-  const otherAds = ads.filter((ad) => ad.category !== 'SERVICE');
-  if (!source || otherAds.length + partnerAds.length === 0) return null;
-  const hasListings = ads.some((ad) => ad.category === 'LISTING');
+  const otherAds = ads.filter((ad) => ad.category !== 'SERVICE' && ad.category !== 'LISTING');
+  const listingModels = listingModelsFromSponsored(ads);
+  if (!source || otherAds.length + partnerAds.length + listingModels.length === 0) return null;
+  const hasListings = listingModels.length > 0;
   const hasServices = partnerAds.length > 0;
   return (
     <>
@@ -156,6 +159,19 @@ export function ContextualDetailAds({
             </View>
             <Text style={styles.note}>중개 매물·제휴 광고예요. 단지 실거래 정보와는 별개예요.</Text>
             <ScrollView style={styles.scroll} contentContainerStyle={styles.cards}>
+              {hasListings ? (
+                <ListingSection
+                  items={listingModels}
+                  context={{ placement: 'DETAIL', apartmentId }}
+                  hiddenIds={source.hiddenIds}
+                  onHide={source.hide}
+                  onReport={source.report}
+                  onOpenListing={(item) => {
+                    const ad = ads.find((value) => value.id === 'listing-' + item.listingId);
+                    if (ad) source.open(ad);
+                  }}
+                />
+              ) : null}
               {otherAds.map((ad) => (
                 <SponsoredCard
                   key={ad.id}
@@ -166,8 +182,13 @@ export function ContextualDetailAds({
                 />
               ))}
               {hasServices && (
-                <PartnerServiceSection key={apartmentId} ads={partnerAds}
-                  onHide={source.hide} onReport={source.report} onOpen={source.open} />
+                <PartnerServiceSection
+                  key={apartmentId}
+                  ads={partnerAds}
+                  onHide={source.hide}
+                  onReport={source.report}
+                  onOpen={source.open}
+                />
               )}
             </ScrollView>
           </View>

@@ -1,0 +1,41 @@
+# FE-040 통합 검증 — 2026-10-27
+
+## 범위와 기준
+
+신규 Task S15P31F104-241, 최신 develop24ae80d(!88 포함) 기반. 별도 브랜치 kickoff59cd85c 푸시 후 실제 In Progress를 확인했다. 이전 FE-026 미커밋 작업 트리는 수정/재기반화/초기화하지 않고 명시적 경로의 생성 패치로 이관했다. 원본 패치 SHA256: C17636C0E463FE21CF579BE01DD8AE2323F0A38CAF9485981923DB6822B5A99D.
+
+API.md의 추가 문서와 package.json 테스트 명령 충돌은 양쪽을 보존했다. !88 공통 카드가 소비하는 photos/representativePhotoId를 제한 Pick에서 누락한 타입 오류를 실제 TypeScript RED로 확인하고 복원했다. 의존성/lockfile/마이그레이션 변경 없음. 현재 찜 파일은 origin/develop과 diff0이다.
+
+## 자동 검증
+
+| 검증 | 결과 |
+| --- | --- |
+| 통합 전 최신 트리 frontend npm test | 164건 통과 |
+| listing 테스트 먼저 이관 | 없는 listing 모듈에 의해 5개 파일 RED 확인 |
+| 통합 후 frontend npm test | 192건, 실패/제외0 |
+| npm run typecheck | 통과 |
+| 변경 프론트 TS/TSX ESLint | 25파일 통과 |
+| backend gradlew test | 3,404건, 실패/오류0, 조건부 제외37건 |
+| backend postgresTest (PropertyListing/PartnerFeed/CampaignFeed/BmPhoto/ERD constraints) | 실제 임시 PostgreSQL 87건 통과, 실패/오류/제외0 |
+| 실제 컴포넌트 esbuild 웹 번들 / git diff --check | 통과 |
+
+추가 동작 검증: 공통 광고 선택기가 정확한 호가 문자열과 !88 대표 사진 데이터를 함께 보존한다. 실제 HTTP/QueryObserver 테스트가 같은 단지의 세션7→8 변경만으로 기존 요청 취소·새 응답 유지·이전 캐시 미사용을 확인한다. 두 테스트는 통합 상태에서 먼저 GREEN인 특성 고정이며 새로운 결함 수정의 RED로 세지 않는다.
+
+자료 workspace tmp/fe040-{baseline-frontend,import-red,integration-typecheck-red,full-frontend,full-backend,postgres}.log에 원본 로그를 보존한다. Gradle 최초 sandbox 캐시 lock 접근 실패는 동일 명령을 승인 환경에서 재실행해 통과했고 제품 실패로 계산하지 않는다.
+
+## 실제 컴포넌트 웹 검토
+
+독립 localhost4332 harness가 현재 브랜치 소스를 사용한다. 데이터·auth/router/transport만 테스트용이며 실제 서비스/네이티브 지도 검증이 아니다. 원래 사용자 admin4327 화면과 원본 작업 트리는 건드리지 않았다.
+
+- 390/320px: 단지 상세 → 매물 목록 → 매매/월세 상세, 뒤로 가기. 광고/호가, 금액·전용면적·층·입주·중개업소 유지. 확인일/매물 필터/단지 정보 버튼 없음.
+- 320px 지도: 분양 마커·선택 카드·하단 목록만 존재, 매물·제휴 없음.
+- 실제 WishlistScreen: 기존 장소/리포트·겹쳐/목록 UI 유지, 광고 진입점 없음. 파일 diff0 및 조회 gate 테스트와 함께 확인.
+- 실제 ListingScreen: 예시411 ID도 통제된404에서 ‘현재 볼 수 없는 매물’로 표시. 샘플 상세가 반환되지 않음.
+- DISABLED 섹션은 카드/안내 영역 없이 숨김. core 실제 route는 홈으로 Redirect되는 것을 통제된 router에서 확인.
+- 320px 긴 제목·2^53 초과 문자열 금액·웹20px 큰 글자 줄바꿈 확인. Android fontScale 검증으로 표현하지 않는다.
+
+캡처는 자료 workspace `tmp/fe040-ui-evidence/`의 list/detail-390.png, list/detail-320.png, map-presale-320.png, wishlist-390.png, route-404-320.png, long-detail-large-320.png에 보존한다.
+
+## 남은 인수
+
+정상 앱은 비노출 상태를 유지한다. 공개 소재·법정 표시/권리·개인정보 검수, 라이브 검색/게시/문의·과금, HTTPS 실계정·Android 기기·접근성/네이티브 지도·폰트 인수는 별도다. 미정 정책은 확정하지 않았다. FE-026·FE-036 전체 완료가 아니며 이 MR 병합 대상은 FE-040뿐이다. 운영 DB/서버 배포·Flyway 이력 수정은 하지 않았다.

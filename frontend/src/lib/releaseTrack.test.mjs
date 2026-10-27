@@ -46,6 +46,8 @@ test('core 에서 제외한 화면은 하위 경로까지 막는다', () => {
     '/open/report/5',
     '/chatbot',
     '/ads-preview',
+    '/listing/411',
+    '/(app)/listing/411',
     '/(app)/ads-preview',
     '/(app)/(tabs)/home',
   ]) {

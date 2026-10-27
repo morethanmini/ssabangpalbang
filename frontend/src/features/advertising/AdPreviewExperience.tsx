@@ -18,6 +18,8 @@ import type { ApartmentDetail } from '@/features/apartment/api/apartmentDetail';
 import { ApartmentListCard, type ApartmentListRow } from '@/features/map/ApartmentListCard';
 import { AdvertisingProvider, type AdvertisingSource } from './AdPlacements';
 import { SponsoredCard, SponsoredMarker } from './SponsoredCard';
+import { ListingDetailScene } from './ListingDetailScene';
+import { normalizeListingCard, type ListingCardModel } from './listingModel';
 import {
   createAdVisibilitySession,
   insertSponsoredRows,
@@ -29,6 +31,53 @@ import {
 const LAYOUT = require('../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
 const PRICE_MARKER = require('../../../assets/images/map/apartment-price-marker.png');
 const BOUNDS = { ne: [127.03, 37.55], sw: [127.0, 37.53] };
+const LISTING_EXAMPLES: ListingCardModel[] = [
+  {
+    listingId: 411,
+    apartmentId: 1,
+    apartmentName: '래미안 옥수리버젠',
+    title: '채광 좋은 거실 · 예시 매물',
+    officeName: '옥수 예시 공인중개사사무소',
+    priceType: 'ASKING',
+    tradeType: 'SALE',
+    price: { saleWon: '1450000000' },
+    exclusiveArea: '84.95',
+    floorDescription: '중층 / 20층',
+    moveInDescription: '입주일 협의',
+    confirmedOn: '2026-10-20',
+    location: { longitude: 127.015, latitude: 37.54 },
+  },
+  {
+    listingId: 412,
+    apartmentId: 1,
+    apartmentName: '래미안 옥수리버젠',
+    title: '가족을 위한 전세 · 예시 매물',
+    officeName: '옥수 예시 공인중개사사무소',
+    priceType: 'ASKING',
+    tradeType: 'JEONSE',
+    price: { depositWon: '750000000' },
+    exclusiveArea: '84.95',
+    floorDescription: '고층 / 20층',
+    moveInDescription: '12월 협의',
+    confirmedOn: '2026-10-21',
+    location: { longitude: 127.015, latitude: 37.54 },
+  },
+  {
+    listingId: 413,
+    apartmentId: 1,
+    apartmentName: '래미안 옥수리버젠',
+    title: '둘이 살기 좋은 공간 · 예시 매물',
+    officeName: '옥수 예시 공인중개사사무소',
+    priceType: 'ASKING',
+    tradeType: 'MONTHLY_RENT',
+    price: { depositWon: '100000000', monthlyRentWon: '1800000' },
+    exclusiveArea: '59.9',
+    floorDescription: '저층 / 20층',
+    moveInDescription: '입주일 협의',
+    confirmedOn: '2026-10-22',
+    location: { longitude: 127.015, latitude: 37.54 },
+  },
+];
 const EXAMPLES: SponsoredContent[] = [
   {
     id: 'preview-presale',
@@ -46,10 +95,11 @@ const EXAMPLES: SponsoredContent[] = [
     regionCodes: ['11200'],
     location: { longitude: 127.015, latitude: 37.54 },
   },
-  {
-    id: 'preview-listing',
-    advertiserName: '공인중개사사무소 · 예시',
+  ...LISTING_EXAMPLES.map((listing): SponsoredContent => ({
+    id: 'listing-' + listing.listingId,
+    advertiserName: listing.officeName,
     category: 'LISTING',
+    listing,
     title: '래미안 옥수리버젠 매물',
     description: '이 단지의 매매·전세 매물과 중개사 정보를 확인해요.',
     actionLabel: '매물 둘러보기',
@@ -61,7 +111,8 @@ const EXAMPLES: SponsoredContent[] = [
     placements: ['detail'],
     regionCodes: ['11200'],
     apartmentIds: [1],
-  },
+    location: listing.location,
+  })),
   {
     id: 'preview-service',
     advertiserName: '이사·인테리어 업체 · 예시',
@@ -150,9 +201,10 @@ export function AdPreviewExperience({
   showControls?: boolean;
 }) {
   const [screen, setScreen] = useState<AdPreviewScreen>(initialScreen);
-  const [selectedAd, setSelectedAd] = useState(false);
+  const [selectedAd, setSelectedAd] = useState<string | null>(null);
+  const [selectedListing, setSelectedListing] = useState<ListingCardModel | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [favorite, setFavorite] = useState(false);
+  const [favorite, setFavorite] = useState(true);
   const [now] = useState(Date.now);
   const session = useMemo(() => {
     const disk = new Map<string, string>();
@@ -180,13 +232,19 @@ export function AdPreviewExperience({
     hiddenIds: snapshot.hiddenIds,
     shownAt: {},
     now,
-    policy: { maxCount: 3, minRepeatMs: 0 },
+    policy: { maxCount: 6, minRepeatMs: 0 },
     listGap: 2,
     hide: session.hide,
     report: async () => {
       throw new Error('실제 신고 API는 연결 전입니다.');
     },
-    open: () => setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.'),
+    open: (ad) => {
+      const item = normalizeListingCard(ad.listing);
+      if (item) {
+        setSelectedListing(item);
+        setNotice(null);
+      } else setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.');
+    },
   };
   const ads = selectSponsoredContent(EXAMPLES, {
     placement: 'list',
@@ -197,7 +255,8 @@ export function AdPreviewExperience({
     policy: source.policy,
   });
   const list = insertSponsoredRows(ROWS, ads, source.listGap);
-  const mapAd = ads[0];
+  const mapAd = ads.find((ad) => ad.category === 'PRESALE');
+  const selectedMapAd = ads.find((ad) => ad.id === selectedAd);
   const openApartment = () => {
     setNotice(null);
     setScreen('detail');
@@ -219,6 +278,7 @@ export function AdPreviewExperience({
                 accessibilityState={{ selected: screen === value }}
                 onPress={() => {
                   setNotice(null);
+                  setSelectedListing(null);
                   setScreen(value);
                 }}
                 style={[styles.tool, screen === value && styles.toolActive]}
@@ -232,7 +292,9 @@ export function AdPreviewExperience({
           </View>
         )}
         <View style={styles.scene}>
-          {screen === 'detail' ? (
+          {selectedListing ? (
+            <ListingDetailScene item={selectedListing} onBack={() => setSelectedListing(null)} />
+          ) : screen === 'detail' ? (
             <>
               <ApartmentDetailScene
                 detail={{ ...DETAIL, favoritedByMe: favorite }}
@@ -292,9 +354,9 @@ export function AdPreviewExperience({
                 <View style={styles.sponsorMarker}>
                   <SponsoredMarker
                     ad={mapAd}
-                    selected={selectedAd}
+                    selected={selectedAd === mapAd.id}
                     onPress={() => {
-                      setSelectedAd(true);
+                      setSelectedAd(mapAd.id);
                       setScreen('map');
                     }}
                   />
@@ -309,7 +371,7 @@ export function AdPreviewExperience({
                   accessibilityRole="button"
                   accessibilityLabel={screen === 'list' ? '아파트 목록 접기' : '아파트 목록 펼치기'}
                   onPress={() => {
-                    setSelectedAd(false);
+                    setSelectedAd(null);
                     setScreen(screen === 'list' ? 'map' : 'list');
                   }}
                   style={styles.sheetHeader}
@@ -326,37 +388,43 @@ export function AdPreviewExperience({
                   />
                 </Pressable>
                 <ScrollView contentContainerStyle={styles.list}>
-                  {screen === 'map' && selectedAd && mapAd ? (
+                  {screen === 'map' && selectedMapAd ? (
                     <SponsoredCard
-                      ad={mapAd}
+                      ad={selectedMapAd}
                       compact
-                      onDismiss={() => setSelectedAd(false)}
-                      onOpen={() => source.open(mapAd)}
-                      onHide={() => source.hide(mapAd.id)}
+                      onDismiss={() => setSelectedAd(null)}
+                      onOpen={() => source.open(selectedMapAd)}
+                      onHide={() => source.hide(selectedMapAd.id)}
                       onReport={source.report}
                     />
                   ) : (
-                    list.map((item) =>
-                      'advertiserName' in item ? (
-                        <SponsoredCard
-                          key={item.id}
-                          ad={item}
-                          compact
-                          onOpen={() => source.open(item)}
-                          onHide={() => source.hide(item.id)}
-                          onReport={source.report}
-                        />
-                      ) : (
-                        <ApartmentListCard key={item.id} apartment={item} onPress={openApartment} />
-                      ),
-                    )
+                    <>
+                      {list.map((item) =>
+                        'advertiserName' in item ? (
+                          <SponsoredCard
+                            key={item.id}
+                            ad={item}
+                            compact
+                            onOpen={() => source.open(item)}
+                            onHide={() => source.hide(item.id)}
+                            onReport={source.report}
+                          />
+                        ) : (
+                          <ApartmentListCard
+                            key={item.id}
+                            apartment={item}
+                            onPress={openApartment}
+                          />
+                        ),
+                      )}
+                    </>
                   )}
                 </ScrollView>
               </View>
               <Text style={styles.mapNotice}>지도 배경은 웹 배치 검토용</Text>
             </>
           )}
-          <FloatingTabBar activeTab="map" />
+          {!selectedListing ? <FloatingTabBar activeTab="map" /> : null}
           {notice && (
             <Pressable
               accessibilityRole="button"
@@ -396,6 +464,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: SURFACE_COLOR },
   scene: { flex: 1, overflow: 'hidden' },
   tools: {
+    flexWrap: 'wrap',
     minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',

@@ -43,6 +43,7 @@ import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/fa
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import { usePartnerFeedStatus } from '@/features/advertising/usePartnerFeedStatus';
+import { useListingFeedStatus } from '@/features/advertising/useListingFeedStatus';
 
 /** 화면 내 목록 시트에서 한 번에 노출할 최대 건수. API 허용 범위(1~100) 안입니다. */
 const LIST_SIZE = 100;
@@ -156,6 +157,14 @@ export default function ApartmentDetailScreen() {
   });
 
   const detail = detailQuery.data;
+  useListingFeedStatus(
+    { placement: 'DETAIL', apartmentId },
+    {},
+    isValidId &&
+      detail?.apartmentId === apartmentId &&
+      isAdvertisingFocused &&
+      isAdvertisingForeground,
+  );
   usePartnerFeedStatus(
     apartmentId,
     null,
@@ -176,6 +185,10 @@ export default function ApartmentDetailScreen() {
       );
       void queryClient.invalidateQueries({
         queryKey: ['member', 'me', 'favorite-apartments'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['advertising', 'listings'],
+        refetchType: 'none',
       });
     },
     onError: (error) => {

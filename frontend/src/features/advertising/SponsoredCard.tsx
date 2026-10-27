@@ -80,7 +80,22 @@ export function SponsoredMarker({
 }
 
 export interface SponsoredCardProps {
-  ad: SponsoredContent;
+  ad: Pick<
+    SponsoredContent,
+    | 'id'
+    | 'category'
+    | 'advertiserName'
+    | 'title'
+    | 'description'
+    | 'actionLabel'
+    | 'imageUri'
+    | 'imageSource'
+    | 'photos'
+    | 'representativePhotoId'
+  >;
+  /** Structured asking-price cards must not truncate significant money digits. */
+  titleLines?: number;
+  descriptionLines?: number;
   compact?: boolean;
   /** 선택 카드만 닫는다. 광고 숨김 설정과는 별개의 지도 탐색 동작. */
   onDismiss?: () => void;
@@ -92,6 +107,8 @@ export interface SponsoredCardProps {
 
 export function SponsoredCard({
   ad,
+  titleLines = 2,
+  descriptionLines,
   compact = false,
   onDismiss,
   onOpen,
@@ -203,11 +220,11 @@ export function SponsoredCard({
         </View>
         <View style={styles.copy}>
           {!compact && <Text style={styles.eyebrow}>{category.label}</Text>}
-          <Text numberOfLines={2} style={[styles.title, compact && styles.titleCompact]}>
+          <Text numberOfLines={titleLines} style={[styles.title, compact && styles.titleCompact]}>
             {ad.title}
           </Text>
           <Text
-            numberOfLines={compact ? 1 : 3}
+            numberOfLines={descriptionLines ?? (compact ? 1 : 3)}
             style={[styles.description, compact && styles.descriptionCompact]}
           >
             {ad.description}
