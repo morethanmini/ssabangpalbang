@@ -55,9 +55,30 @@ def test_file_with_first_release_is_upgraded_from_the_original_backup(tmp_path, 
     assert target.read_text() == PY_SOURCE.replace("main()\n", "main()  # first\n").replace(
         "import sys\n", "import sys  # second\n")
     assert (tmp_path / 'f104-auto-deploy.before-228').read_text() == PY_SOURCE
-    assert 'UPGRADING_FROM_FIRST_PATCH' in capsys.readouterr().out
+    assert 'UPGRADING_FROM_RELEASE_1' in capsys.readouterr().out
     pc.patch(str(target), spec, dry_run=False)
     assert 'ALREADY_PATCHED' in capsys.readouterr().out
+
+
+def test_file_with_second_release_is_upgraded_to_the_third(tmp_path, capsys):
+    # Production state on 2026-10-27: releases 1 and 2 applied (ALREADY_PATCHED 667cff24...).
+    target = tmp_path / 'f104-auto-deploy'
+    first = ("main()\n", "main()  # first\n")
+    second = ("import sys\n", "import sys  # second\n", 'v2')
+    third = ("        print('SELF_TEST=PASS')\n", "        print('third')\n        print('SELF_TEST=PASS')\n", 'v3')
+    spec = spec_for(target, PY_SOURCE, [first, second])
+    pc.patch(str(target), spec, dry_run=False)
+    spec['edits'] = [first, second, third]
+    pc.patch(str(target), spec, dry_run=False)
+    assert 'UPGRADING_FROM_RELEASE_2' in capsys.readouterr().out
+    assert target.read_text() == pc.apply(PY_SOURCE, [first, second, third])
+    assert (tmp_path / 'f104-auto-deploy.before-228').read_text() == PY_SOURCE
+
+
+def test_release_levels():
+    assert pc.release_level(("a", "b")) == 1
+    assert pc.release_level(("a", "b", 'v2')) == 2
+    assert pc.release_level(("a", "b", 'v3')) == 3
 
 
 def test_patched_file_edited_on_server_is_refused(tmp_path):

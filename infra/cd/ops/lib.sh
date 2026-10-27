@@ -14,6 +14,11 @@ PUBLIC_URL=${F104_PUBLIC_URL:-https://k15f104.p.ssafy.io}
 MIGRATION_PATH=backend/src/main/resources/db/migration
 FLYWAY_IMAGE=${F104_FLYWAY_IMAGE:-flyway/flyway:11.7.2}
 CONTROLLER=${F104_CONTROLLER:-/usr/local/sbin/f104-auto-deploy}
+DEPLOY_APP=${F104_DEPLOY_APP:-/usr/local/sbin/f104-deploy-app}
+COMPOSE=${F104_COMPOSE:-/home/ubuntu/.local/bin/f104-compose}
+CD_STATUS=${F104_CD_STATUS:-$CFG/cd/status}
+# Override file added to f104-compose on 2026-10-26; it only chooses the app/ai images.
+PINS_FILE=${F104_PINS_FILE:-$CFG/cd/f104-image-pins.compose.yml}
 
 # Masks secrets and personal data in anything printed (output is saved on the operator's PC):
 # PEM private keys, Jenkins encrypted values, XML elements and KEY=/KEY: assignments whose name
@@ -228,4 +233,50 @@ sys.exit(1)' 2>/dev/null
 container_healthy() {
   [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null)" \
     = "${2:-healthy}" ]
+}
+
+# Compose files a container was created from, without the image-pins override: that file only
+# chooses images (pins_file_check), so a container recreated through f104-compose after
+# 2026-10-26 lists it without any configuration having changed (2026-10-27 COMPOSE_OVERRIDES).
+compose_files() {
+  docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$1" 2>/dev/null \
+    | tr ',' '\n' | { grep -v -x -F "$PINS_FILE" || true; } | paste -sd, -
+}
+
+# The image-pins override may hold nothing but services.<name>.image entries.
+pins_file_check() {
+  local body
+  body=$(sudo -n cat "$PINS_FILE" 2>/dev/null) || { kv PINS_FILE "UNREADABLE $PINS_FILE"; return 1; }
+  printf '%s\n' "$body" | grep -E '^[[:space:]]+image:' | sed -E 's/^[[:space:]]+/PINS_IMAGE_LINE=/'
+  if printf '%s\n' "$body" \
+     | grep -v -E '^[[:space:]]*(#.*)?$|^services:[[:space:]]*$|^  [a-z][a-z0-9_-]*:[[:space:]]*$|^    image:[[:space:]]*[^[:space:]].*$' \
+     | grep -q .; then
+    kv PINS_FILE "HAS_NON_IMAGE_SETTINGS $PINS_FILE"; return 1
+  fi
+  kv PINS_FILE IMAGES_ONLY
+}
+
+# The images Compose would really start for app and ai when the controller passes BACKEND_IMAGE
+# and AI_IMAGE (an override pinning a fixed image would silently keep the old one).
+compose_image_check() {
+  local got
+  got=$(BACKEND_IMAGE=$1 AI_IMAGE=$2 HOME=/home/ubuntu "$COMPOSE" config --format json 2>>"$ERRLOG" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["services"]
+print(s.get("app", {}).get("image", "-"), s.get("ai", {}).get("image", "-"))' 2>>"$ERRLOG")
+  kv COMPOSE_RESOLVES "app=${got%% *} ai=${got#* } (requested app=$1 ai=$2)"
+  [ "$got" = "$1 $2" ]
+}
+
+# Patch release 3 (2026-10-27 image-id fix and failure evidence) is installed on the host.
+release_fix_installed() {
+  sudo -n grep -q -F 'def health_failure(name, expected_imgid, x):' "$CONTROLLER" 2>/dev/null \
+    && sudo -n grep -q -F 'echo "BACKEND_IMAGE_REUSED=$TAG"' "$DEPLOY_APP" 2>/dev/null
+}
+
+# Lines the controller printed while releasing sha $1 (journal of the timer unit and of
+# step deploy's retry units), filtered by the ERE $2.
+controller_lines() {
+  sudo -n journalctl -u f104-auto-deploy.service -u 'f104-auto-deploy-retry-*' --since "-4 days" --no-pager -o cat 2>/dev/null \
+    | awk -v s="$1" '/^CI_SUCCESS_SHA=/ { cur = substr($0, 16) } cur == s' | grep -E "$2" | mask
 }

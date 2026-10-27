@@ -6,13 +6,15 @@
 .DESCRIPTION
   Steps (each prints F104_OPS_RESULT=PASS|FAIL and, on FAIL, F104_OPS_FAIL_REASON):
     snapshot   read-only state: controller hashes and --check, CI queue, containers, Flyway, Jenkins (no changes)
+    diagnose   read-only: proves why failed app releases failed (build ids, deploy-app verdict, STOP codes)
+               and checks production-only release conditions (Compose image resolution, image pins, OOM, health)
     controller apply infra/cd/patch_controller.py to the reviewed controller files (backup, check, atomic)
     rehearsal  prod pg_dump -Fc backup + isolated restore + Flyway migrate + row-count check
     deploy     run the existing f104-auto-deploy.service once, verify images/health/Flyway, rollback on failure
     timer      enable the existing f104-auto-deploy.timer (controller must be the reviewed/patched one; prod on latest CI success)
     watch      observe a later develop commit being deployed automatically (changes nothing)
     release    snapshot -> controller -> rehearsal -> deploy -> timer, stopping at the first FAIL
-    golive     controller (apply/upgrade the reviewed patch) -> deploy -> timer
+    golive     diagnose -> controller (apply/upgrade the reviewed patch) -> deploy -> timer
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step release
@@ -20,7 +22,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -93,7 +95,7 @@ function Invoke-Step([string]$Name) {
 }
 
 $steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
-         elseif ($Step -eq 'golive') { @('controller', 'deploy', 'timer') } else { @($Step) }
+         elseif ($Step -eq 'golive') { @('diagnose', 'controller', 'deploy', 'timer') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }

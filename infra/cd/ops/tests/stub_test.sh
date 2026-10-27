@@ -27,7 +27,10 @@ new_env() {
   # like production: the AI container has none of the protected keys (2026-10-27 false drift)
   printf 'AI_PORT=8000\nGMS_KEY=hidden\n' > "$S/ai.env"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$S/on_start"
-  printf '#!/usr/bin/env bash\n# controller v1\ncase "$1" in --check) echo "CI_SUCCESS_SHA=$(cat "$STUB_STATE/ctrl_sha" 2>/dev/null || echo %s)"; echo READ_ONLY_CHECK=PASS ;; --self-test) echo SELF_TEST=PASS ;; esac\n' "$SHA" > "$T/controller"
+  mkdir -p "$T/status"
+  printf 'services:\n  app:\n    image: ${BACKEND_IMAGE:-ssabangpalbang-backend:prod}\n  ai:\n    image: ${AI_IMAGE:-ssabangpalbang-ai:prod}\n' > "$T/pins.yml"
+  printf '#!/usr/bin/env bash\necho "BACKEND_IMAGE_REUSED=$TAG"\n' > "$T/deploy-app"
+  printf '#!/usr/bin/env bash\n# controller v1\n# def health_failure(name, expected_imgid, x):\ncase "$1" in --check) echo "CI_SUCCESS_SHA=$(cat "$STUB_STATE/ctrl_sha" 2>/dev/null || echo %s)"; echo READ_ONLY_CHECK=PASS ;; --self-test) echo SELF_TEST=PASS ;; esac\n' "$SHA" > "$T/controller"
   chmod +x "$T/controller"
   write_stubs
 }
@@ -70,12 +73,15 @@ case "$cmd" in
       *'{{.Image}}'*) cat "$S/$c.image" ;;
       *Health*) cat "$S/$c.health" ;;
       *State.Status*) echo running ;;
-      *config_files*) echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
+      *config_files*) cat "$S/$c.files" 2>/dev/null || echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
       *Config.Env*) cat "$S/$c.env" ;;
     esac ;;
   image)
     fmt=$3; ref=$4
-    case "$fmt" in *org.opencontainers.image.revision*) cat "$S/labels/${ref//:/_}" 2>/dev/null ;; esac ;;
+    case "$fmt" in
+      *org.opencontainers.image.revision*) cat "$S/labels/${ref//:/_}" 2>/dev/null ;;
+      '{{.Id}}') cat "$S/tagid_$(echo "$ref" | tr ':/' '__')" 2>/dev/null ;;
+    esac ;;
   tag) echo "$1" > "$S/tags/$(echo "$2" | tr ':/' '__')" ;;
   logs|ps|images|stats) ;;
 esac
@@ -93,6 +99,7 @@ case "$1" in
   cat|list-timers) echo "unit" ;;
 esac
 EOF
+  printf '#!/usr/bin/env bash\necho "systemd-run $*" >> "$STUB_STATE/calls"; bash "$STUB_STATE/on_start"\n' > "$T/bin/systemd-run"
   printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n' > "$T/bin/sudo"
   printf '#!/usr/bin/env bash\ncat "$STUB_STATE/journal" 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
   printf '#!/usr/bin/env bash\ncat "$STUB_STATE/public_code"\n' > "$T/bin/curl"
@@ -102,7 +109,9 @@ EOF
 #!/usr/bin/env bash
 S=$STUB_STATE
 if [ "$1" = config ]; then
-  printf '{"services":{"ai":{"environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
+  ai=${AI_IMAGE:-ssabangpalbang-ai:prod}; [ -f "$S/pins_fixed_ai" ] && ai=ssabangpalbang-ai:prod
+  printf '{"services":{"app":{"image":"%s"},"ai":{"image":"%s","environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' \
+    "${BACKEND_IMAGE:-ssabangpalbang-backend:prod}" "$ai" "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
   exit 0
 fi
 echo "BACKEND_IMAGE=${BACKEND_IMAGE:-} AI_IMAGE=${AI_IMAGE:-} $*" >> "$S/compose_calls"
@@ -118,7 +127,8 @@ run_step() {
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
       F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
       F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 \
-      F104_CONTROLLER=$T/controller F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
+      F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
+      F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
     set -uo pipefail
     # shellcheck source=/dev/null
     source "$OPS/lib.sh"
@@ -270,6 +280,82 @@ check "timer: enabled for the just-verified deploy while a newer success waits" 
 # 27. AI Compose config would drop/change the running GMS key: stop before any build or migration
 new_env; add_marker; deploys_new_images; echo other > "$S/compose_gms_key"; run_step deploy
 check "deploy: AI secret mismatch stops before the controller runs" 'F104_OPS_FAIL_REASON=AI_SECRET_WOULD_CHANGE' '!CONTROLLER_EXIT' '!hidden' '!other'
+
+# 28. AI recreated through f104-compose now lists the image-pins override: not a config change
+new_env; add_marker; deploys_new_images
+echo "echo '/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml,$T/pins.yml' > \"$S/ai.files\"" >> "$S/on_start"
+run_step deploy
+check "deploy: image-pins override in the AI compose files is not drift (2026-10-27 COMPOSE_OVERRIDES)" '^F104_OPS_RESULT=PASS$' '^PINS_FILE=IMAGES_ONLY$' '!CONFIG_DRIFT'
+
+# 29. a real compose change next to the pins file is still drift
+new_env; add_marker; deploys_new_images
+echo "echo '/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/other.yml,$T/pins.yml' > \"$S/ai.files\"" >> "$S/on_start"
+run_step deploy
+check "deploy: another override file is still reported as drift" 'VERIFY_FAIL=CONFIG_DRIFT +COMPOSE_OVERRIDES' '!^F104_OPS_RESULT=PASS$'
+
+# 30. the AI GMS_KEY value changes during the release: protected env drift, value never printed
+new_env; add_marker; deploys_new_images; echo "sed -i 's/GMS_KEY=hidden/GMS_KEY=rotated/' \"$S/ai.env\"" >> "$S/on_start"; run_step deploy
+check "deploy: AI secret change after the release is drift" 'VERIFY_FAIL=CONFIG_DRIFT +AI_PROTECTED_ENV' '!hidden' '!rotated'
+
+# 31. patch release 3 not on the host: nothing runs
+new_env; add_marker; deploys_new_images; printf '#!/usr/bin/env bash\necho old\n' > "$T/deploy-app"; run_step deploy
+check "deploy: refuses without the installed image-id fix" 'F104_OPS_FAIL_REASON=RELEASE_FIX_NOT_INSTALLED' '!CONTROLLER_EXIT'
+
+# 32. image-pins override with more than images
+new_env; add_marker; deploys_new_images; printf '    environment:\n      X: y\n' >> "$T/pins.yml"; run_step deploy
+check "deploy: pins override with other settings is refused" 'F104_OPS_FAIL_REASON=PINS_FILE_NOT_IMAGES_ONLY' 'PINS_FILE=HAS_NON_IMAGE_SETTINGS' '!CONTROLLER_EXIT'
+
+# 33. Compose would keep a fixed AI image whatever AI_IMAGE says
+new_env; add_marker; deploys_new_images; touch "$S/pins_fixed_ai"; run_step deploy
+check "deploy: Compose ignoring AI_IMAGE stops before the controller" 'F104_OPS_FAIL_REASON=COMPOSE_IGNORES_IMAGE_OVERRIDE' 'COMPOSE_RESOLVES=app=ssabangpalbang-backend:f104-111111111111 ai=ssabangpalbang-ai:prod' '!CONTROLLER_EXIT'
+
+# 34. failed sha without a diagnosed cause is not retried
+new_env; add_marker; deploys_new_images; touch "$T/status/$SHA.auto.release.failed"; run_step deploy
+check "deploy: failed sha needs a diagnosed cause" 'F104_OPS_FAIL_REASON=RELEASE_FAILED_BEFORE_CAUSE_NOT_ADDRESSED' '!CONTROLLER_EXIT'
+
+# 35. failed sha whose cause the installed patch fixes: --retry-failed in a transient unit
+new_env; add_marker; deploys_new_images; touch "$T/status/$SHA.auto.release.failed"
+mkdir -p "$T/ops/diagnosis"; printf 'sha=%s\nCAUSE=APP_IMAGE_REBUILT_BY_DEPLOY_APP\n' "$SHA" > "$T/ops/diagnosis/$SHA.cause"; run_step deploy
+check "deploy: diagnosed failed sha is retried with --retry-failed" '^FAILED_MARKER=' 'CONTROLLER_UNIT=f104-auto-deploy-retry-.* --retry-failed' '^F104_OPS_RESULT=PASS$'
+
+# 36. controller failure: the failed condition, deploy-app verdict and kept container errors are printed
+new_env; add_marker; printf 'exit 1\n' > "$S/on_start"
+printf 'CI_SUCCESS_SHA=%s\nHEALTH_CHECK_FAILED=ssabangpalbang-prod-app-1 REASON=CONTAINER_EXITED EXIT_CODE=1\nSTOP=APP_AUTO_RELEASE_FAILED\n' "$SHA" > "$S/journal"
+printf 'APP_HEALTH_FAILED_STATE config_image=x health=unhealthy status=exited exit=1\n' > "$T/status/$SHA.auto-app.log"
+printf 'Caused by: org.flywaydb.core.api.exception.FlywayValidateException: Validate failed\n' > "$T/status/$SHA.app-failed-container.log"
+run_step deploy
+check "deploy: controller failure shows the failed condition" 'CONTROLLER_EVIDENCE HEALTH_CHECK_FAILED=.*REASON=CONTAINER_EXITED' \
+  'DEPLOY_APP APP_HEALTH_FAILED_STATE' 'CONTAINER_ERROR app-failed-container .*FlywayValidateException' 'F104_OPS_FAIL_REASON=DEPLOY_NOT_APPLIED'
+
+diag_evidence() {  # $1 controller build id hex, $2 deploy-app build id hex, $3 deploy-app verdict
+  touch "$T/status/$SHA.auto.release.failed"
+  printf '#12 exporting manifest list sha256:%s done\n' "$1" > "$T/status/$SHA.auto-backend-build.log"
+  printf '#9 exporting manifest list sha256:%s done\n#9 naming to docker.io/library/ssabangpalbang-backend:f104-%s done\n%s\n' "$2" "${SHA:0:12}" "$3" > "$T/status/$SHA.auto-app.log"
+  printf 'CI_SUCCESS_SHA=%s\nBACKEND_IMAGE_BUILD=PASS\nSTOP=APP_AUTO_RELEASE_IMAGE_OR_HEALTH_FAILED\nSTOP=APP_AUTO_RELEASE_FAILED\n' "$SHA" > "$S/journal"
+}
+A64=$(printf 'a%.0s' $(seq 64)); B64=$(printf 'b%.0s' $(seq 64))
+
+# 37. the 2026-10-27 evidence: deploy-app healthy, its build id differs from the controller's
+new_env; diag_evidence "$A64" "$B64" APP_DEPLOY_AND_HEALTH=PASS; run_step diagnose
+check "diagnose: proves the image rebuilt by f104-deploy-app" 'CAUSE=APP_IMAGE_REBUILT_BY_DEPLOY_APP' \
+  'PROOF=controller recorded aaaaaaaaaaaa, f104-deploy-app rebuilt the tag as bbbbbbbbbbbb' 'backend builds in that log: 1' '^F104_OPS_RESULT=PASS$'
+
+# 38. same symptom, same ids: not proven, so no release
+new_env; diag_evidence "$A64" "$A64" APP_DEPLOY_AND_HEALTH=PASS; run_step diagnose
+check "diagnose: unproven cause stops the release" 'CAUSE=UNPROVEN_APP_HEALTHY_BUT_CONTROLLER_CHECK_FAILED' 'F104_OPS_FAIL_REASON=APP_FAILURE_CAUSE_NOT_ADDRESSED'
+
+# 39. the new app really did not become healthy: reported with its exception classes
+new_env; diag_evidence "$A64" "$B64" 'APP_HEALTH_FAILED_STATE config_image=x health=unhealthy'
+printf 'java.lang.OutOfMemoryError: Java heap space\n' > "$T/status/$SHA.app-failed-container.log"; run_step diagnose
+check "diagnose: unhealthy new app is a different, unfixed cause" 'CAUSE=APP_NOT_HEALTHY_IN_DEPLOY_APP' 'CONTAINER_ERROR .*OutOfMemoryError' 'F104_OPS_FAIL_REASON=APP_FAILURE_CAUSE_NOT_ADDRESSED'
+
+# 40. an older marker from a selection stop (fixed earlier) does not block
+new_env; touch "$T/status/$SHA.auto.release.failed"; printf 'CI_SUCCESS_SHA=%s\nSTOP=CI_REVISION_MOVED_DURING_BOOTSTRAP\n' "$SHA" > "$S/journal"; run_step diagnose
+check "diagnose: non-app failure marker is reported, not blocking" 'CAUSE=NOT_AN_APP_RELEASE_FAILURE' '^F104_OPS_RESULT=PASS$'
+
+# 41. Compose would not start the AI image the controller passes
+new_env; touch "$S/pins_fixed_ai"; run_step diagnose
+check "diagnose: Compose image resolution is a release-path condition" 'F104_OPS_FAIL_REASON=RELEASE_PATH_CONDITION_FAILED' 'COMPOSE_IGNORES_IMAGE_OVERRIDE'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

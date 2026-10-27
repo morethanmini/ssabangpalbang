@@ -22,8 +22,25 @@ Fixes
                              no release ever finished. The pinned sha is kept while it is still a
                              SUCCESS build with its .ready file; the next timer run moves on to the
                              newer success. Running or failed builds are still never selected.
+                          6. (v3) A failed health/image wait now says which condition failed
+                             (HEALTH_CHECK_FAILED=<container> REASON=IMAGE_MISMATCH|CONTAINER_EXITED|
+                             UNHEALTHY|NOT_HEALTHY_IN_210S|GMS_KEY_MISMATCH, with image ids, exit
+                             code, OOM flag and the last probe). The failed app/AI container log is
+                             kept (status/<sha>.auto-{app,ai}-container.log, mode 600) before the
+                             rollback recreates the container, and a backend tag rebuilt during the
+                             release is reported (APP_TAG_REBUILT_DURING_DEPLOY).
   f104-deploy-app         3. 150 s health wait was shorter than a cold Spring start with
                              migrations; now 360 s.
+                          7. (v3) Cause of APP_AUTO_RELEASE_IMAGE_OR_HEALTH_FAILED on 2026-10-27
+                             (#48 d234e94, #49 ad67eb5): f104-auto-deploy builds
+                             ssabangpalbang-backend:f104-<sha12> and records its image id, then this
+                             script built the same tag again. With BuildKit provenance attestations
+                             (containerd image store) every build gets a new image id even when fully
+                             cached, so the healthy container ran an id other than the recorded one
+                             and the controller's image check failed. The image already built for
+                             this exact sha (revision label) is reused; the build runs only when no
+                             such image exists. A failed health wait keeps the container state and
+                             log before the rollback.
   f104-cd-services-worker 4. "CI busy" matched the idle Gradle daemon (its command line contains
                              org.gradle.launcher), which lives for hours after a build and blocked
                              AI image staging. Busy now means a running wrapper or test executor.
@@ -124,6 +141,94 @@ TARGETS = {
              "                os.chmod(marker, 0o600)\n"
              "                say('AUTO_RELEASE_FAILED_MARKER=' + str(marker))\n"
              "            raise\n"),
+            ('def try_health(name, expected_imgid, *, key=None):\n'
+             '    for _ in range(42):\n'
+             '        x = inspect(name)\n'
+             "        curhealth = (x['State'].get('Health') or {}).get('Status', '')\n"
+             "        if x['Image'] == expected_imgid and x['State']['Status'] == 'running' and curhealth == 'healthy':\n"
+             "            if key is None or envmap(x['Config'].get('Env')).get('GMS_KEY') == key:\n"
+             '                return True\n'
+             "        if x['State']['Status'] in ('dead', 'exited') or curhealth == 'unhealthy':\n"
+             '            return False\n'
+             '        time.sleep(5)\n'
+             '    return False\n',
+             'def try_health(name, expected_imgid, *, key=None):\n'
+             '    x = {}\n'
+             '    for _ in range(42):\n'
+             '        x = inspect(name)\n'
+             "        curhealth = (x['State'].get('Health') or {}).get('Status', '')\n"
+             "        if x['Image'] == expected_imgid and x['State']['Status'] == 'running' and curhealth == 'healthy':\n"
+             "            if key is None or envmap(x['Config'].get('Env')).get('GMS_KEY') == key:\n"
+             '                return True\n'
+             "        if x['State']['Status'] in ('dead', 'exited') or curhealth == 'unhealthy':\n"
+             '            break\n'
+             '        time.sleep(5)\n'
+             '    health_failure(name, expected_imgid, x)\n'
+             '    return False\n'
+             '\n'
+             '\n'
+             'def health_failure(name, expected_imgid, x):\n'
+             '    # S15P31F104-228: name the condition that failed instead of one generic STOP code.\n'
+             "    state = x.get('State') or {}\n"
+             "    health = state.get('Health') or {}\n"
+             "    if x.get('Image') != expected_imgid:\n"
+             "        reason = 'IMAGE_MISMATCH'\n"
+             "    elif state.get('Status') in ('dead', 'exited'):\n"
+             "        reason = 'CONTAINER_EXITED'\n"
+             "    elif health.get('Status') == 'unhealthy':\n"
+             "        reason = 'UNHEALTHY'\n"
+             "    elif state.get('Status') != 'running' or health.get('Status') != 'healthy':\n"
+             "        reason = 'NOT_HEALTHY_IN_210S'\n"
+             '    else:\n'
+             "        reason = 'GMS_KEY_MISMATCH'\n"
+             "    say('HEALTH_CHECK_FAILED=' + name + ' REASON=' + reason\n"
+             "        + ' EXPECTED_IMAGE=' + expected_imgid[7:19] + ' ACTUAL_IMAGE=' + str(x.get('Image') or '')[7:19]\n"
+             "        + ' CONFIG_IMAGE=' + str((x.get('Config') or {}).get('Image'))\n"
+             "        + ' STATUS=' + str(state.get('Status')) + ' HEALTH=' + str(health.get('Status'))\n"
+             "        + ' EXIT_CODE=' + str(state.get('ExitCode')) + ' OOM_KILLED=' + str(state.get('OOMKilled'))\n"
+             "        + ' RESTARTS=' + str(x.get('RestartCount')))\n"
+             "    probe = (health.get('Log') or [{}])[-1]\n"
+             '    if probe:\n'
+             "        say('LAST_HEALTH_PROBE=' + name + ' EXIT=' + str(probe.get('ExitCode'))\n"
+             "            + ' OUTPUT=' + ' '.join(str(probe.get('Output') or '').split())[:200])\n"
+             '\n'
+             '\n'
+             'def keep_container_log(name, filename):\n'
+             '    # S15P31F104-228: the rollback recreates the container and drops its log; keep it (mode 600).\n'
+             '    try:\n'
+             '        p = tempfile_log(STATUS / filename)\n'
+             "        with open(p, 'ab') as f:\n"
+             "            subprocess.run(['docker', 'logs', '--tail', '400', '--timestamps', name],\n"
+             '                           stdout=f, stderr=subprocess.STDOUT, timeout=30)\n'
+             "        say('FAILED_CONTAINER_LOG=' + str(p))\n"
+             '    except (OSError, subprocess.SubprocessError):\n'
+             "        say('FAILED_CONTAINER_LOG=UNAVAILABLE')\n", 'v3'),
+            ("    log = tempfile_log(STATUS / (sha + '.auto-app.log'))\n"
+             '    try:\n'
+             '        cmd([APP_DEPLOY, sha], timeout=2100, log=log)\n'
+             '        if not try_health(APP, target_id):\n'
+             "            fail('APP_AUTO_RELEASE_IMAGE_OR_HEALTH_FAILED')\n"
+             '    except (Exception, SystemExit):\n'
+             "        say('APP_AUTO_RELEASE_FAILED_ROLLBACK_START')\n",
+             "    log = tempfile_log(STATUS / (sha + '.auto-app.log'))\n"
+             "    say('APP_TARGET_IMAGE_ID=' + target_id)\n"
+             '    try:\n'
+             '        cmd([APP_DEPLOY, sha], timeout=2100, log=log)\n'
+             '        # S15P31F104-228: f104-deploy-app must start the very image recorded above.\n'
+             "        now_id = json.loads(docker('image', 'inspect', target).stdout)[0]['Id']\n"
+             '        if now_id != target_id:\n'
+             "            say('APP_TAG_REBUILT_DURING_DEPLOY=' + now_id)\n"
+             '        if not try_health(APP, target_id):\n'
+             "            fail('APP_AUTO_RELEASE_IMAGE_OR_HEALTH_FAILED')\n"
+             '    except (Exception, SystemExit) as exc:\n'
+             '        if not isinstance(exc, SystemExit):\n'
+             "            say('APP_AUTO_RELEASE_EXCEPTION=' + type(exc).__name__)\n"
+             "        say('APP_AUTO_RELEASE_FAILED_ROLLBACK_START')\n"
+             "        say('APP_DEPLOY_LOG=' + str(log))\n"
+             "        keep_container_log(APP, sha + '.auto-app-container.log')\n", 'v3'),
+            ("        say('AI_DEPLOY_FAILED_ROLLBACK_START')\n",
+             "        say('AI_DEPLOY_FAILED_ROLLBACK_START')\n"
+             "        keep_container_log(AI, sha + '.auto-ai-container.log')\n", 'v3'),
         ],
     },
     DEPLOY_APP: {
@@ -132,6 +237,22 @@ TARGETS = {
         'edits': [
             ("for i in $(seq 1 30); do\n",
              "for i in $(seq 1 72); do  # S15P31F104-228: up to 360 s for a cold start with migrations\n"),
+            ('docker build --label "org.opencontainers.image.revision=$SHA" -t "$TAG" -f "$STAGE/backend/Dockerfile" "$STAGE/backend"\n',
+             '# S15P31F104-228: start exactly the image f104-auto-deploy built and recorded for this sha. A second\n'
+             '# build of the same tag gets a new image id (BuildKit provenance attestation), which failed the\n'
+             '# controller image check after a healthy start. Build only when no image of this sha exists.\n'
+             'if [[ "$(docker image inspect -f \'{{index .Config.Labels "org.opencontainers.image.revision"}}\' "$TAG" 2>/dev/null || true)" == "$SHA" ]]; then\n'
+             '  echo "BACKEND_IMAGE_REUSED=$TAG"\n'
+             'else\n'
+             '  docker build --label "org.opencontainers.image.revision=$SHA" -t "$TAG" -f "$STAGE/backend/Dockerfile" "$STAGE/backend"\n'
+             'fi\n'
+             'echo "BACKEND_IMAGE_ID=$(docker image inspect -f \'{{.Id}}\' "$TAG")"\n', 'v3'),
+            ("  echo 'APP_HEALTH_FAILED_ATTEMPTING_PREVIOUS_IMAGE'\n",
+             '  # S15P31F104-228: say why, and keep the log; the rollback below replaces the container.\n'
+             '  echo "APP_HEALTH_FAILED_STATE config_image=$IMAGE health=$HEALTH $(docker inspect ssabangpalbang-prod-app-1 --format \'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}\' 2>/dev/null || true) public_http=$(curl -s -o /dev/null -w \'%{http_code}\' --max-time 5 https://k15f104.p.ssafy.io/actuator/health || true)"\n'
+             '  docker logs --tail 400 --timestamps ssabangpalbang-prod-app-1 > "$CFG/cd/status/$SHA.app-failed-container.log" 2>&1 || true\n'
+             '  echo "APP_FAILED_CONTAINER_LOG=$CFG/cd/status/$SHA.app-failed-container.log"\n'
+             "  echo 'APP_HEALTH_FAILED_ATTEMPTING_PREVIOUS_IMAGE'\n", 'v3'),
         ],
     },
     SERVICES_WORKER: {
@@ -147,6 +268,11 @@ TARGETS = {
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def release_level(edit) -> int:
+    """Patch release that introduced an edit: untagged = 1 (first release), 'v2' = 2, 'v3' = 3."""
+    return int(edit[2][1:]) if len(edit) > 2 else 1
 
 
 def apply(text: str, edits):
@@ -178,8 +304,8 @@ def patch(path_str: str, spec, dry_run: bool):
     if current_sha == spec['original']:
         patched = apply(current.decode('utf-8'), spec['edits']).encode('utf-8')
     else:
-        # Already patched by this or the first release (edits without the 'v2' tag): recompute from
-        # the reviewed original kept in the backup, never from bytes we did not write.
+        # Already patched by this or an earlier release of this patch: recompute from the reviewed
+        # original kept in the backup, never from bytes we did not write.
         if not (backup.is_file() and sha256(backup.read_bytes()) == spec['original']):
             raise ValueError(f'{path} changed since review (sha256 {current_sha}); not patched')
         original = backup.read_text(encoding='utf-8')
@@ -187,10 +313,13 @@ def patch(path_str: str, spec, dry_run: bool):
         if patched == current:
             print(f'CONTROLLER_FILE={path} ALREADY_PATCHED SHA256={current_sha}')
             return current_sha
-        first_release = [e for e in spec['edits'] if len(e) == 2]
-        if apply(original, first_release).encode('utf-8') != current:
+        levels = sorted({release_level(e) for e in spec['edits']})
+        for upto in reversed(levels[:-1]):
+            if apply(original, [e for e in spec['edits'] if release_level(e) <= upto]).encode('utf-8') == current:
+                print(f'CONTROLLER_FILE={path} UPGRADING_FROM_RELEASE_{upto} SHA256={current_sha}')
+                break
+        else:
             raise ValueError(f'{path} changed since review (sha256 {current_sha}); not patched')
-        print(f'CONTROLLER_FILE={path} UPGRADING_FROM_FIRST_PATCH SHA256={current_sha}')
     st = path.stat()
     fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=str(path.parent))
     tmp = Path(tmp_name)
