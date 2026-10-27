@@ -33,6 +33,7 @@ for stale in $(docker ps -a --format '{{.Names}}' | grep -E '^f104-rehearsal-[0-
 done
 
 sec "1. target"
+wait_for_ci_idle
 if [ -n "${F104_TARGET_SHA:-}" ]; then
   SHA=$F104_TARGET_SHA; BUILD=given
 else

@@ -155,6 +155,21 @@ on_develop() {
 # A build that is still running may turn SUCCESS while a deploy runs and change the target.
 ci_build_running() { jenkins_builds 3 | awk '$2 == "RUNNING" { found = 1 } END { exit !found }'; }
 
+# develop merges arrive often, so a running build is waited for instead of failing at once
+# (F104_CI_WAIT_MINUTES, default 40). The controller's AI image staging also skips while Gradle
+# runs, so starting a release mid-build would only fail later. Running builds are never targets.
+wait_for_ci_idle() {
+  local max=${F104_CI_WAIT_MINUTES:-40} poll=${F104_CI_POLL_SECONDS:-30} deadline
+  deadline=$(( $(date +%s) + max * 60 ))
+  while ci_build_running; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      fail CI_BUILD_IN_PROGRESS "still running after ${max}m: $(jenkins_builds 3 | tr '\n' ';')"
+    fi
+    echo "CI_BUILD_RUNNING_WAIT $(date -Is) $(jenkins_builds 1)"
+    sleep "$poll"
+  done
+}
+
 # Production history vs DIR through flyway_history_gate.py; KEY=VALUE output in OUT.
 history_gate() {
   local dir=$1 out=$2

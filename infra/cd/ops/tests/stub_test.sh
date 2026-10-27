@@ -48,7 +48,10 @@ case "$cmd" in
     case "$c" in
       jk) if [ "$1" = git ] && [[ "$*" == *merge-base* ]]; then [ ! -f "$S/not_on_develop" ]; exit $?
           elif [ "$1" = git ]; then tar -c -C "$STUB_REPO" backend/src/main/resources/db/migration
-          elif [[ "$*" == *builds* ]]; then n=${!#}; head -n "$n" "$S/builds"; fi ;;
+          elif [[ "$*" == *builds* ]]; then n=${!#}
+            c=$(( $(cat "$S/builds_calls" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$S/builds_calls"
+            [ -f "$S/builds_next" ] && [ "$c" -ge 3 ] && mv "$S/builds_next" "$S/builds"
+            head -n "$n" "$S/builds"; fi ;;
       pg) [ -f "$S/pg_fail" ] && { echo "psql: connection refused" >&2; exit 2; }
           sql=${!#}
           case "$sql" in
@@ -109,6 +112,7 @@ run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
       F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
+      F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 \
       F104_CONTROLLER=$T/controller F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
     set -uo pipefail
     # shellcheck source=/dev/null
@@ -244,6 +248,13 @@ check "deploy: stale rehearsal is refused" 'F104_OPS_FAIL_REASON=REHEARSAL_STALE
 # 24. a passed rehearsal of the same sha and production state is reused (no dump, no restore)
 new_env; add_marker; run_step rehearsal
 check "rehearsal: reused for the same sha and Flyway state" "^REHEARSAL_REUSED=.*$SHA.pass" '^F104_OPS_RESULT=PASS$' '!BACKUP_FILE'
+
+# 25. golive 2026-10-27: a running build is waited for, then the newest READY success is deployed
+new_env; add_marker; deploys_new_images
+printf '47 RUNNING - NOT_READY\n46 FAILURE %s NOT_READY\n41 SUCCESS %s READY\n' "$OLD" "$SHA" > "$S/builds"
+printf '47 FAILURE %s NOT_READY\n46 FAILURE %s NOT_READY\n41 SUCCESS %s READY\n' "$OLD" "$OLD" "$SHA" > "$S/builds_next"
+CI_WAIT_MINUTES=5 run_step deploy
+check "deploy: waits for the running build, then deploys the READY success" 'CI_BUILD_RUNNING_WAIT' "^TARGET_SHA=$SHA$" '^F104_OPS_RESULT=PASS$'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

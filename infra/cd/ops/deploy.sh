@@ -29,9 +29,9 @@ compose_files() { docker inspect -f '{{index .Config.Labels "com.docker.compose.
 
 sec "1. precheck"
 if activity=$(deploy_activity); then fail DEPLOY_ALREADY_RUNNING "$activity"; fi
-# The controller picks its own target when it runs; a build finishing meanwhile would bypass
-# the gate and rehearsal below, so wait for running builds to end.
-ci_build_running && fail CI_BUILD_IN_PROGRESS "$(jenkins_builds 3 | tr '\n' ';')"
+# The controller picks its own target when it runs (and re-checks it before migrating); wait for a
+# running build to end so the target below is final and AI image staging is not skipped.
+wait_for_ci_idle
 read -r BUILD SHA <<<"$(latest_success_build)"
 [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || fail NO_SUCCESSFUL_CI_BUILD "$(jenkins_builds 5 | tr '\n' ';')"
 [ -z "${F104_TARGET_SHA:-}" ] || [ "$F104_TARGET_SHA" = "$SHA" ] \
