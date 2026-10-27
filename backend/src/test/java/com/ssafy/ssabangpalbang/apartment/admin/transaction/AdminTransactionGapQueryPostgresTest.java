@@ -112,7 +112,7 @@ class AdminTransactionGapQueryPostgresTest {
 
     @Test
     void 묶음_조회는_aptSeq별로_동_월_사유별_건수와_원문_지번_건축연도_후보_규칙_저장_거래를_준다() {
-        PageResponse<TransactionGapGroupItem> page = service.getGroups(null, null, null, null);
+        PageResponse<TransactionGapGroupItem> page = service.getGroups(null, null, null, null, null);
 
         assertThat(page.totalElements()).as("aptSeq 없는 결손은 묶지 않는다").isEqualTo(2);
         assertThat(page.content()).extracting(TransactionGapGroupItem::aptSeq).containsExactly(X, W);
@@ -143,15 +143,56 @@ class AdminTransactionGapQueryPostgresTest {
 
     @Test
     void 묶음_조회는_시군구_사유로_거르고_페이지를_나눈다() {
-        assertThat(service.getGroups("11650", null, null, null).totalElements()).isZero();
-        PageResponse<TransactionGapGroupItem> ambiguous = service.getGroups("11680", "AMBIGUOUS_MATCH", 0, 10);
+        assertThat(service.getGroups(null, "11650", null, null, null).totalElements()).isZero();
+        PageResponse<TransactionGapGroupItem> ambiguous = service.getGroups(null, "11680", "AMBIGUOUS_MATCH", 0, 10);
         assertThat(ambiguous.content()).singleElement().satisfies(group -> {
             assertThat(group.aptSeq()).isEqualTo(X);
             assertThat(group.pendingGapCount()).isEqualTo(1);
         });
-        PageResponse<TransactionGapGroupItem> second = service.getGroups(null, null, 1, 1);
+        PageResponse<TransactionGapGroupItem> second = service.getGroups(null, null, null, 1, 1);
         assertThat(second.content()).extracting(TransactionGapGroupItem::aptSeq).containsExactly(W);
         assertThat(second.totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void 묶음_조회는_aptSeq_정확_일치로_그_묶음만_주고_다른_필터와_AND로_건다() {
+        PageResponse<TransactionGapGroupItem> onlyW = service.getGroups(W, null, null, null, null);
+        assertThat(onlyW.content()).as("결손이 더 많은 X보다 뒤였던 W만 나온다").singleElement().satisfies(group -> {
+            assertThat(group.aptSeq()).isEqualTo(W);
+            assertThat(group.pendingGapCount()).isEqualTo(2);
+        });
+        assertThat(onlyW.totalElements()).isEqualTo(1);
+        assertThat(onlyW.totalPages()).isEqualTo(1);
+        assertThat(onlyW.page()).isZero();
+        assertThat(onlyW.size()).isEqualTo(20);
+
+        PageResponse<TransactionGapGroupItem> ambiguousX = service.getGroups(X, "11680", "AMBIGUOUS_MATCH", 0, 10);
+        assertThat(ambiguousX.content()).singleElement().satisfies(group -> {
+            assertThat(group.aptSeq()).isEqualTo(X);
+            assertThat(group.pendingGapCount()).as("사유 필터가 묶음 안 결손에도 걸린다").isEqualTo(1);
+            assertThat(group.countsByReason()).containsOnly(entry("AMBIGUOUS_MATCH", 1));
+        });
+        assertThat(service.getGroups(W, null, "AMBIGUOUS_MATCH", null, null).totalElements())
+                .as("W에는 AMBIGUOUS_MATCH 결손이 없다").isZero();
+        assertThat(service.getGroups(X, "11650", null, null, null).totalElements()).isZero();
+        assertThat(service.getGroups(" " + W + " ", null, null, null, null).content())
+                .as("앞뒤 공백은 목록 조회 aptSeq와 같이 trim한다")
+                .extracting(TransactionGapGroupItem::aptSeq).containsExactly(W);
+        assertThat(service.getGroups("   ", null, null, null, null).totalElements())
+                .as("빈 값은 필터 없음(목록 조회 aptSeq와 같다)").isEqualTo(2);
+    }
+
+    @Test
+    void 없는_aptSeq나_접두어만_맞는_aptSeq는_빈_페이지다() {
+        for (String aptSeq : List.of(PREFIX + "NONE", PREFIX, "t207q-x")) {
+            PageResponse<TransactionGapGroupItem> empty = service.getGroups(aptSeq, null, null, null, null);
+            assertThat(empty.content()).as(aptSeq).isEmpty();
+            assertThat(empty.totalElements()).as(aptSeq).isZero();
+            assertThat(empty.totalPages()).as(aptSeq).isZero();
+        }
+        PageResponse<TransactionGapGroupItem> beyond = service.getGroups(X, null, null, 1, 20);
+        assertThat(beyond.content()).as("묶음은 하나라 두 번째 페이지는 비어 있다").isEmpty();
+        assertThat(beyond.totalElements()).isEqualTo(1);
     }
 
     @Test
@@ -239,7 +280,7 @@ class AdminTransactionGapQueryPostgresTest {
         long gap = fixtures.pendingGap(gaepoXiRne, "REVIEW_REQUIRED",
                 "candidateApartmentIds=" + gaepoXi + "," + missing + " stage=NAME_PARTIAL, candidates=1");
 
-        TransactionGapGroupItem group = service.getGroups(null, "REVIEW_REQUIRED", null, null).content().stream()
+        TransactionGapGroupItem group = service.getGroups(null, null, "REVIEW_REQUIRED", null, null).content().stream()
                 .filter(item -> item.aptSeq().equals(gaepoSeq))
                 .findFirst()
                 .orElseThrow();
@@ -268,10 +309,11 @@ class AdminTransactionGapQueryPostgresTest {
 
     @Test
     void 잘못된_조회_값은_400이다() {
-        assertInvalid(catchThrowable(() -> service.getGroups("1168", null, null, null)), "districtCode");
-        assertInvalid(catchThrowable(() -> service.getGroups(null, "NOPE", null, null)), "reasonCode");
-        assertInvalid(catchThrowable(() -> service.getGroups(null, null, -1, null)), "page");
-        assertInvalid(catchThrowable(() -> service.getGroups(null, null, null, 101)), "size");
+        assertInvalid(catchThrowable(() -> service.getGroups("1".repeat(21), null, null, null, null)), "aptSeq");
+        assertInvalid(catchThrowable(() -> service.getGroups(null, "1168", null, null, null)), "districtCode");
+        assertInvalid(catchThrowable(() -> service.getGroups(null, null, "NOPE", null, null)), "reasonCode");
+        assertInvalid(catchThrowable(() -> service.getGroups(null, null, null, -1, null)), "page");
+        assertInvalid(catchThrowable(() -> service.getGroups(null, null, null, null, 101)), "size");
         assertInvalid(catchThrowable(() -> service.getGaps(null, null, "2026-09", null, null, null, null)), "fromYm");
         assertInvalid(catchThrowable(() -> service.getGaps(null, null, "202610", "202609", null, null, null)), "fromYm");
         assertInvalid(catchThrowable(() -> service.getSources(null, null)), "dedupKey");

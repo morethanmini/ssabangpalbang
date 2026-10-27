@@ -45,17 +45,19 @@ public class AdminTransactionGapController {
     @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS + "/groups")
     @Operation(
             summary = "미매칭 실거래 묶음 조회",
-            description = "PENDING 실거래 결손을 payload aptSeq로 묶어 결손이 많은 순으로 반환합니다. 묶음마다 단지명 표기, 법정동, 도로명·지번·"
+            description = "PENDING 실거래 결손을 payload aptSeq로 묶어 결손이 많은 순으로 반환합니다. aptSeq를 주면 그 묶음만 반환합니다. 묶음마다 단지명 표기, 법정동, 도로명·지번·"
                     + "건축연도(원문), 동·계약월·사유별 건수, 후보 아파트와 후보별 원문 비교 경고(candidateWarnings), 살아 있는 수동 규칙, "
                     + "이미 저장된 거래와 연결 아파트를 담습니다."
     )
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "묶음 조회 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "시군구·사유·페이지 값이 올바르지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "aptSeq·시군구·사유·페이지 값이 올바르지 않음"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 변경 요청의 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)")
     })
     public ApiResponse<PageResponse<TransactionGapGroupItem>> getGroups(
+            @Parameter(description = "payload aptSeq 정확 일치(20자 이하). 주면 그 묶음만(0 또는 1개) 반환", example = "11680-4220")
+            @RequestParam(required = false) String aptSeq,
             @Parameter(description = "시군구 코드 5자리(payload sggCd)", example = "11680")
             @RequestParam(required = false) String districtCode,
             @Parameter(description = "사유 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, REVIEW_REQUIRED, INVALID_FIELD, PARSE_ERROR", example = "APARTMENT_NOT_FOUND")
@@ -65,7 +67,7 @@ public class AdminTransactionGapController {
     ) {
         return ApiResponse.success(
                 AdminTransactionResponseCode.ADMIN_TRANSACTION_GAP_GROUPS_SUCCESS,
-                queryService.getGroups(districtCode, reasonCode, page, size)
+                queryService.getGroups(aptSeq, districtCode, reasonCode, page, size)
         );
     }
 
