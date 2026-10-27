@@ -1,6 +1,14 @@
 # BM 사진 모듈 검증·인수 기록
 
-2026-10-27. develop e17b97d에서 시작한 `codex/S15P31F104-213-bm-ad-photos`. 시작 커밋 1214445 push 후 Jira In Progress 확인. 사용자 승인에 따라 MR 준비 중 최신 develop 0a52dce를 통합하고 아래 재검증 완료. 병합·운영 배포는 수행하지 않음.
+2026-10-27. develop e17b97d에서 시작한 `codex/S15P31F104-213-bm-ad-photos`. 시작 커밋 1214445 push 후 Jira In Progress 확인. 사용자 승인에 따라 MR !88 생성, MR 준비 중 최신 develop 6067080까지 통합하고 아래 재검증 완료. 병합·운영 배포는 수행하지 않음.
+
+## MR !88 동시 병합 대응 (최종)
+
+- 0a52dce 검증 후 develop 6067080에 다른 작업의 V74 차단 인덱스가 병합됨. 테스트 DB에서 `Found more than one migration with version 74` 오류 재현.
+- 이번 미병합 사진 SQL만 V74→V76, V75→V77로 이동. SQL 본문이 이전 커밋과 동일함을 비교 확인. 기존 develop V74와 기존 V51/V52 등은 변경하지 않음. 운영 DB 적용·repair 없음.
+- 번호 수정 후 집중 단위 67/67 + 실제 PostgreSQL 82/82 다시 통과(`BUILD SUCCESSFUL`).
+- 전역 ERD 제약 검증에서 신규 사진 테이블 매니페스트 누락 1건 RED 확인 후, FK·UNIQUE·CHECK 기대 목록을 추가. 지연 FK는 정확히 1건이며 `bm_photo_collection.fk_bm_photo_current_revision`만 INITIALLY DEFERRED임을 검증. ERD 검증 5/5 GREEN. 기존 제약 검증을 제외하거나 느슨하게 하지 않음.
+- 관리자 360/360 + build/typecheck, 앱 174/174 + typecheck 통과 결과는 동일 UI 소스에서 유지. 아래 이전 시점의 V74/V75 기록은 당시 실행 이력이며 현재 파일명은 V76/V77임.
 
 ## MR 전 최신 develop 통합 검증
 

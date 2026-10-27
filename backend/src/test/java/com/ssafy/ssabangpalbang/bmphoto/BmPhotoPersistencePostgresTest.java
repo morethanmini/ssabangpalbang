@@ -21,7 +21,7 @@ class BmPhotoPersistencePostgresTest {
             jdbc.execute("CREATE TABLE "+name+" (id BIGINT PRIMARY KEY)");
         try(Connection connection=ds.getConnection()) {
             // PostgreSQL's parser, rather than ScriptUtils' generic semicolon splitter, handles PL/pgSQL bodies.
-            connection.createStatement().execute(new ClassPathResource("db/migration/V74__add_bm_ad_photos.sql")
+            connection.createStatement().execute(new ClassPathResource("db/migration/V76__add_bm_ad_photos.sql")
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         }
         for(String name:new String[]{"admin_account","presale_campaign","partner_profile","property_listing"})

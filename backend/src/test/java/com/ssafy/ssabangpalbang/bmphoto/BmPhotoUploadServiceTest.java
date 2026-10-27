@@ -42,7 +42,7 @@ class BmPhotoUploadServiceTest {
             jdbc.execute("CREATE TABLE "+table+"(id BIGINT PRIMARY KEY)");jdbc.update("INSERT INTO "+table+" VALUES(1),(2)");
         }
         try(var connection=ds.getConnection()) {
-            for(String file:List.of("V74__add_bm_ad_photos.sql","V75__add_bm_photo_cleanup_intent.sql"))
+            for(String file:List.of("V76__add_bm_ad_photos.sql","V77__add_bm_photo_cleanup_intent.sql"))
                 connection.createStatement().execute(new ClassPathResource("db/migration/"+file).getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         }
     }

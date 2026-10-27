@@ -57,7 +57,7 @@
 
 ## Task 1: 사진 컬렉션·정책·불변 revision 저장
 
-**Files:** 위 `B/domain/`, `B/repository/`, `B/dto/`, `B/service/BmPhotoPolicy.java`; `BT/BmPhotoPolicyTest.java`, `BT/BmPhotoPersistencePostgresTest.java`; 신규 `backend/src/main/resources/db/migration/V74__add_bm_ad_photos.sql`(2026-10-27 실제 착수 전 develop 및 모든 광고된 MR 참조의 최댓값 V73 확인. 최종 통합 전 재확인).
+**Files:** 위 `B/domain/`, `B/repository/`, `B/dto/`, `B/service/BmPhotoPolicy.java`; `BT/BmPhotoPolicyTest.java`, `BT/BmPhotoPersistencePostgresTest.java`; 신규 `backend/src/main/resources/db/migration/V76__add_bm_ad_photos.sql`, `V77__add_bm_photo_cleanup_intent.sql`(착수 시 V74/V75였으나 MR 준비 중 develop 6067080에 다른 V74가 병합되어 본 작업 미적용 파일만 재번호 부여. 기존 공유 migration은 보존).
 
 **Interfaces:** `BmPhotoPolicy.validateUpload(String contentType, long sizeBytes): void`; `validateManifest(List<PhotoItem> items, UUID representativeAssetId): void`; `TargetRef`, `TargetStamp`, 요청/응답 record. `BmPhotoCollection`은 nullable campaign_id/partner_id/listing_id 중 정확히 하나만 가지며 각 실제 테이블 FK·대상별 UNIQUE 제약을 갖는다. 자산은 collection과 업로드 관리자 FK를 갖고, revision 항목은 revision/collection/asset의 복합 FK와 순서·자산 UNIQUE로 교차 연결을 차단한다. collection 현재 revision은 최초 적용 전 없으며 응답의 photoRevision=0으로 표시한다. 멱등 키는 관리자+대상+동작+UUID, 본문 fingerprint를 포함한다.
 

@@ -2,6 +2,8 @@
 
 ## 2026-10-27 MR 준비 재검증
 
+- MR !88 생성 직후 develop 6067080에 다른 V74(member_block 인덱스)가 병합됨. 중복 버전 Flyway 실패를 실제 PostgreSQL 테스트에서 재현한 뒤, 본 MR의 아직 미병합·미적용 파일만 V76/V77로 이동. SQL 본문 동일성 확인, 기존 공유 migration/운영 DB 이력 보존.
+- 재번호 이후 집중 단위 67/67 + PG 82/82 GREEN. 전역 Be033ErdV7ConstraintPostgresTest 매니페스트 누락 1건 RED를 확인하고 사진 FK/UNIQUE/CHECK의 정적 기대 목록 및 유일한 지연 FK 명세를 추가, 5/5 GREEN. 전체 backend suite 성공으로 확대 해석하지 않음.
 - 사용자 완료 코드 push/MR 요청에 따라 origin/develop 0a52dce 통합. 관리자 client.ts의 ApiError.data와 사진 requestBlob/공통 unwrap을 모두 유지하여 단일 충돌 해결.
 - 통합 트리에서 backend 집중 단위 67/67 + 실제 PostgreSQL 82/82, 관리자 전체 360/360 + typecheck/build, 앱 전체 174/174 + typecheck 통과.
 - 관리자 npm ci 최초 실행은 이 작업의 Vite/esbuild 파일 잠금으로 EPERM. 해당 미리보기 프로세스만 중지한 뒤 같은 명령 재실행 성공. 다른 작업 서버/dirty worktree 보존.

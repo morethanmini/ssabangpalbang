@@ -1,5 +1,5 @@
 -- Legacy H2 service/HTTP fixtures have Flyway disabled. No photo data is inserted;
--- an empty collection table preserves legacy-mode validation. PostgreSQL tests use real V74 instead.
+-- an empty collection table preserves legacy-mode validation. PostgreSQL tests use real V76 instead.
 CREATE TABLE IF NOT EXISTS bm_photo_collection (
     id UUID PRIMARY KEY,
     campaign_id BIGINT,

@@ -1,8 +1,8 @@
 # 데이터베이스 ERD
 
-## 관리자 BM 공통 사진 (FE-036 공통 모듈, V74·V75)
+## 관리자 BM 공통 사진 (FE-036 공통 모듈, V76·V77)
 
-기존 회원 `file_meta`/회원 업로드 권한은 변경하지 않는다. V74 `add_bm_ad_photos`, V75 `add_bm_photo_cleanup_intent`는 신규 migration이며 기존 V51/V52 등은 수정하지 않았다. 2026-10-27 최종 develop 및 F104 MR head 2~82 대조 시 기존 최댓값 V73(다른 개발자의 이후 변경은 MR 전 재확인).
+기존 회원 `file_meta`/회원 업로드 권한은 변경하지 않는다. V76 `add_bm_ad_photos`, V77 `add_bm_photo_cleanup_intent`는 이번 미병합 MR의 신규 migration이다. MR 준비 중 develop 6067080에 다른 작업의 V74 차단 인덱스가 병합되어, 본 작업의 미적용 신규 파일만 V74/V75에서 V76/V77로 이동했다. develop에 병합된 기존 V51/V52/V74 등의 파일과 적용 이력은 수정하지 않았다. 병합 직전 다른 MR 번호를 재확인한다.
 
 | 테이블 | 핵심 연결·제약 | 역할 |
 | --- | --- | --- |
