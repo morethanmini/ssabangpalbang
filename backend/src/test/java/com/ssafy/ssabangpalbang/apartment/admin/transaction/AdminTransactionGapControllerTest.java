@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentWebMvcTestSupport;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.TransactionRecollectRequest;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionRecollectResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionSourceResponse;
@@ -56,6 +57,8 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                 "11680-4220", 12, null, List.of("미등록"), List.of("11680"), List.of(), List.of(), List.of("77-1"),
                 List.of("1999"), Map.of("101", 7, "102", 5), Map.of("202609", 12), Map.of("APARTMENT_NOT_FOUND", 12),
                 List.of(501L),
+                List.of(new CandidateWarning(501L, true, "개포자이아파트", "서울특별시 강남구 개포로109길 69", "2004-06",
+                        List.of("ADDRESS_MISMATCH", "BUILD_YEAR_GAP"))),
                 List.of(), 0, List.of()
         );
         when(queryService.getGroups("11680", "APARTMENT_NOT_FOUND", 0, 20))
@@ -71,6 +74,8 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                 .andExpect(jsonPath("$.data.content[0].aptSeq").value("11680-4220"))
                 .andExpect(jsonPath("$.data.content[0].countsByDong['101']").value(7))
                 .andExpect(jsonPath("$.data.content[0].jibuns[0]").value("77-1"))
+                .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].apartmentId").value(501))
+                .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].warnings[1]").value("BUILD_YEAR_GAP"))
                 .andExpect(jsonPath("$.data.totalElements").value(1));
     }
 

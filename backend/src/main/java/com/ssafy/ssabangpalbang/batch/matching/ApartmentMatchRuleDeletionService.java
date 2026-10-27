@@ -118,8 +118,10 @@ public class ApartmentMatchRuleDeletionService {
         return new RuleDeletionResult(RuleDeletionResult.Status.DELETED, ruleId, deleted);
     }
 
-    /** 저장돼 있던 행 값 → 160 payload 계약 필드(값 있는 것만). */
-    static Map<String, String> payload(AttachedTransaction transaction) {
+    /**
+     * 저장돼 있던 행 값 → 160 payload 계약 필드(값 있는 것만). 226 재연결 엔진이 원문 없는 거래를 떼어낼 때도 같은 형식을 쓴다.
+     */
+    public static Map<String, String> payload(AttachedTransaction transaction) {
         Map<String, String> payload = new TreeMap<>();
         String legalDongCode = trim(transaction.legalDongCode());
         String districtCode = trim(transaction.districtCode());

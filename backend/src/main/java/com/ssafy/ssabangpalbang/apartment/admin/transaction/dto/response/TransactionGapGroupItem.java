@@ -16,7 +16,9 @@ import java.util.Map;
  * @param countsByDong           동(aptDong) → 건수. 동이 없으면 키 {@code ""}
  * @param countsByMonth          계약월(yyyyMM) → 건수
  * @param countsByReason         사유 → 건수
- * @param candidateApartmentIds  매처가 확정하지 못한 후보 아파트 id 합집합(AMBIGUOUS_MATCH)
+ * @param candidateApartmentIds  매처가 확정하지 못한 후보 아파트 id 합집합(AMBIGUOUS_MATCH, REVIEW_REQUIRED)
+ * @param candidateWarnings      후보 아파트마다 원문과 비교한 경고(D5, {@code candidateApartmentIds} 순서). 그 후보를 가진 결손 원문마다
+ *                               계산한 경고의 합집합
  * @param activeRules            이 aptSeq의 살아 있는 수동 매칭 규칙
  * @param storedTransactionCount 이 aptSeq로 이미 저장된 실거래 수
  * @param linkedApartments       저장된 실거래가 연결된 아파트(많은 순)
@@ -35,6 +37,7 @@ public record TransactionGapGroupItem(
         Map<String, Integer> countsByMonth,
         Map<String, Integer> countsByReason,
         List<Long> candidateApartmentIds,
+        List<CandidateWarning> candidateWarnings,
         List<ActiveRule> activeRules,
         int storedTransactionCount,
         List<LinkedApartment> linkedApartments

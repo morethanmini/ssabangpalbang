@@ -1,11 +1,13 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.CandidateApartmentRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GapFilter;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GapRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GroupFilter;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GroupKeyRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.RuleRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.StoredLinkRow;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem.ActiveRule;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem.LegalDong;
@@ -14,7 +16,11 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.Transac
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionSourceResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionSourceResponse.SourceItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionSourceResponse.StoredTransaction;
+import com.ssafy.ssabangpalbang.apartment.admin.warning.SourceWarning;
+import com.ssafy.ssabangpalbang.apartment.admin.warning.SourceWarnings;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
+import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshot;
+import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshotLoader;
 import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRepository;
 import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRepository.SourceRow;
 import com.ssafy.ssabangpalbang.global.response.PageResponse;
@@ -22,7 +28,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,6 +47,10 @@ import java.util.stream.Collectors;
  *
  * <p>결손 묶음은 PENDING 실거래 결손을 payload {@code aptSeq}로 묶는다(aptSeq가 없는 결손은 수동 규칙으로 연결할 수 없어 묶음에서
  * 빠지고, 결손 목록·제외 규칙(TRANSACTION)으로 다룬다). 묶음 정보는 결손 payload(API 원문) 기준이다.
+ *
+ * <p>후보 경고(2026-10-26 사용자 결정 D5): 묶음·목록의 후보 아파트({@code candidateApartmentIds})마다 결손 원문과 비교한 경고를
+ * 붙인다({@link SourceWarnings}, 226 검수 조회와 같은 규칙). 부분일치 보류({@code REVIEW_REQUIRED}) 결손은 저장 거래가 아니라 226
+ * 검수 조회에 나오지 않으므로 여기서 주소·연도 차이를 보여 준다. 매처 스냅샷은 비교할 후보가 있을 때만 요청마다 한 번 읽는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -47,6 +60,7 @@ public class AdminTransactionGapQueryService {
 
     private final AdminTransactionGapRepository repository;
     private final TransactionSourceRepository sourceRepository;
+    private final ApartmentMatchSnapshotLoader snapshotLoader;
 
     public PageResponse<TransactionGapGroupItem> getGroups(
             String districtCode,
@@ -74,13 +88,18 @@ public class AdminTransactionGapQueryService {
                 .collect(Collectors.groupingBy(RuleRow::aptSeq, LinkedHashMap::new, Collectors.toList()));
         Map<String, List<StoredLinkRow>> linksByAptSeq = repository.findStoredLinks(aptSeqs).stream()
                 .collect(Collectors.groupingBy(StoredLinkRow::aptSeq, LinkedHashMap::new, Collectors.toList()));
+        CandidateWarnings warnings = new CandidateWarnings(gapsByAptSeq.values().stream()
+                .flatMap(List::stream)
+                .flatMap(gap -> TransactionGapPayloads.candidateApartmentIds(gap.reasonDetail()).stream())
+                .collect(Collectors.toSet()));
 
         List<TransactionGapGroupItem> content = keys.stream()
                 .map(key -> group(
                         key,
                         gapsByAptSeq.getOrDefault(key.aptSeq(), List.of()),
                         rulesByAptSeq.getOrDefault(key.aptSeq(), List.of()),
-                        linksByAptSeq.getOrDefault(key.aptSeq(), List.of())
+                        linksByAptSeq.getOrDefault(key.aptSeq(), List.of()),
+                        warnings
                 ))
                 .toList();
         return new PageResponse<>(
@@ -114,6 +133,9 @@ public class AdminTransactionGapQueryService {
         Map<String, List<Long>> sourceIds = sourceRepository.findIdsByGapKeys(
                 rows.stream().map(GapRow::gapKey).collect(Collectors.toCollection(LinkedHashSet::new))
         );
+        CandidateWarnings warnings = new CandidateWarnings(rows.stream()
+                .flatMap(row -> TransactionGapPayloads.candidateApartmentIds(row.reasonDetail()).stream())
+                .collect(Collectors.toSet()));
         List<TransactionGapItem> content = rows.stream()
                 .map(row -> new TransactionGapItem(
                         row.id(),
@@ -122,6 +144,7 @@ public class AdminTransactionGapQueryService {
                         row.reasonDetail(),
                         TransactionGapPayloads.triedKeys(row.reasonDetail()),
                         TransactionGapPayloads.candidateApartmentIds(row.reasonDetail()),
+                        warnings.forGap(row),
                         row.matcherVersion(),
                         row.retryCount(),
                         TransactionGapPayloads.json(row.payloadJson()),
@@ -189,7 +212,8 @@ public class AdminTransactionGapQueryService {
             GroupKeyRow key,
             List<GapRow> gaps,
             List<RuleRow> rules,
-            List<StoredLinkRow> links
+            List<StoredLinkRow> links,
+            CandidateWarnings warnings
     ) {
         Map<String, Integer> names = new LinkedHashMap<>();
         Set<String> sigunguCodes = new LinkedHashSet<>();
@@ -201,6 +225,7 @@ public class AdminTransactionGapQueryService {
         Map<String, Integer> byMonth = new TreeMap<>();
         Map<String, Integer> byReason = new TreeMap<>();
         Set<Long> candidates = new TreeSet<>();
+        Map<Long, Set<SourceWarning>> warningsByCandidate = new HashMap<>();
         for (GapRow gap : gaps) {
             Optional<AptTradeItem> parsed = TransactionGapPayloads.item(gap.payloadJson());
             if (parsed.isEmpty()) {
@@ -225,7 +250,11 @@ public class AdminTransactionGapQueryService {
                 byMonth.merge(month, 1, Integer::sum);
             }
             byReason.merge(gap.reasonCode(), 1, Integer::sum);
-            candidates.addAll(TransactionGapPayloads.candidateApartmentIds(gap.reasonDetail()));
+            for (Long candidate : TransactionGapPayloads.candidateApartmentIds(gap.reasonDetail())) {
+                candidates.add(candidate);
+                warningsByCandidate.computeIfAbsent(candidate, id -> EnumSet.noneOf(SourceWarning.class))
+                        .addAll(warnings.of(candidate, item));
+            }
         }
         List<String> aptNames = names.entrySet().stream()
                 .sorted(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder()))
@@ -248,6 +277,9 @@ public class AdminTransactionGapQueryService {
                 byMonth,
                 byReason,
                 List.copyOf(candidates),
+                candidates.stream()
+                        .map(candidate -> warnings.item(candidate, warningsByCandidate.getOrDefault(candidate, Set.of())))
+                        .toList(),
                 rules.stream()
                         .map(rule -> new ActiveRule(rule.id(), rule.aptDong(), rule.apartmentId(), rule.apartmentName()))
                         .toList(),
@@ -256,6 +288,58 @@ public class AdminTransactionGapQueryService {
                         .map(link -> new LinkedApartment(link.apartmentId(), link.apartmentName(), link.transactionCount()))
                         .toList()
         );
+    }
+
+    /**
+     * 요청 1회의 후보 경고 계산기. 후보 아파트 정보는 만들 때 한 번에 읽고, 매처 스냅샷(도로명 키 후보)은 원문을 처음 비교할 때 한 번
+     * 읽는다. 후보가 없으면 아무것도 읽지 않는다.
+     */
+    private final class CandidateWarnings {
+
+        private final Map<Long, CandidateApartmentRow> apartments;
+        private ApartmentMatchSnapshot snapshot;
+
+        CandidateWarnings(Collection<Long> candidateIds) {
+            this.apartments = candidateIds.isEmpty() ? Map.of() : repository.findCandidateApartments(candidateIds);
+        }
+
+        /** 후보 1개 ↔ 원문 1건. 후보 아파트가 없거나 원문을 읽지 못했으면 빈 목록. */
+        List<SourceWarning> of(long candidateId, AptTradeItem source) {
+            CandidateApartmentRow apartment = apartments.get(candidateId);
+            if (apartment == null || source == null) {
+                return List.of();
+            }
+            if (snapshot == null) {
+                snapshot = snapshotLoader.load();
+            }
+            return SourceWarnings.of(
+                    apartment.id(),
+                    apartment.address(),
+                    apartment.legalDongCode(),
+                    apartment.completionYearMonth(),
+                    source,
+                    SourceWarnings.roadCandidateIds(snapshot, source)
+            );
+        }
+
+        /** 결손 1건의 후보마다 그 결손 payload와 비교한 경고(후보 순서 유지). */
+        List<CandidateWarning> forGap(GapRow gap) {
+            List<Long> candidateIds = TransactionGapPayloads.candidateApartmentIds(gap.reasonDetail());
+            if (candidateIds.isEmpty()) {
+                return List.of();
+            }
+            AptTradeItem source = TransactionGapPayloads.item(gap.payloadJson()).orElse(null);
+            return candidateIds.stream().map(candidate -> item(candidate, of(candidate, source))).toList();
+        }
+
+        CandidateWarning item(long candidateId, Collection<SourceWarning> warnings) {
+            CandidateApartmentRow apartment = apartments.get(candidateId);
+            if (apartment == null) {
+                return new CandidateWarning(candidateId, false, null, null, null, List.of());
+            }
+            return new CandidateWarning(candidateId, true, apartment.name(), apartment.address(),
+                    apartment.completionYearMonth(), warnings.stream().sorted().map(Enum::name).toList());
+        }
     }
 
     private static void addIfPresent(Map<String, Integer> counts, String value) {

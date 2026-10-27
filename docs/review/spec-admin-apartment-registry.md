@@ -97,6 +97,9 @@ context: ['docs/BATCH_INGEST.md', 'docs/review/spec-apartment-sync-job.md', 'doc
 - `backend/src/test/.../quality/Be033ErdV7ConstraintPostgresTest.java` -- 새 CHECK·UNIQUE·PK 매니페스트 갱신
 - 테스트 (신규): `ApartmentDuplicateCheckerTest`(개포주공6·7, NAME_PARTIAL, K-apt 실패 결손 일치), `AdminApartmentServicePostgresTest`(등록·수정·전환·별개·충돌·참조 보존), `AdminApartmentControllerTest`(검증 오류·401/403), `ApartmentSyncManualProtectionPostgresTest`(수동 행 불변·보류 결손·DISTINCT 후 INSERT·전환 후 갱신)
 - `docs/API.md` -- 관리자 아파트 API 절, `docs/ERD.md` -- 새 컬럼·테이블, `docs/BATCH_INGEST.md` -- 수동 단지 보호·보류·전환 절
+- (2026-10-26 추가) `backend/src/main/resources/db/migration/V73__add_apartment_transfer_history.sql` -- 수동 단지 삭제·이관 이력
+- (2026-10-26 추가) `.../apartment/admin/transfer/` -- `AdminApartmentTransferController`, `ApartmentTransferService`(계획·엔진 단계·참조 이전·삭제), `ApartmentTransferRepository`, DTO
+- (2026-10-26 추가) `.../apartment/admin/ManualMatchingImpactCalculator.java`, `MatchingImpactRepository.java` -- PATCH·등록·중복 확인 `matchingWarning`
 - (2026-10-26 추가) `.../apartment/admin/AdminApartmentApiConfiguration.java` -- 관리자 경로 단일 목록 `ADMIN_API_PATH_PATTERNS`, prod 강제 꺼짐
 
 ## Contracts
@@ -153,9 +156,16 @@ context: ['docs/BATCH_INGEST.md', 'docs/review/spec-apartment-sync-job.md', 'doc
   10. 컨트롤러 테스트의 401/403: 가드가 없어 403은 없다. 잘못된 토큰 401만 검증, 권한 테스트는 BE-071(Deferred).
   11. 같은 시군구 수동 등록은 `pg_advisory_xact_lock(hashtext('admin-apartment-register:'||districtCode))`로 직렬화.
 - 2026-10-26 구현 편차(D1·B 반영, 출처 `_workspace/2026-10-26-admin-review/03_backend-dev-A_changes.md`):
-  - 등록·전환·별개 확정의 잠금 실패 409는 신규 `ADMIN_APARTMENT_INGEST_RUNNING`(207 `ADMIN_TRANSACTION_INGEST_RUNNING`과 같은 형식). `tryLock`이라 적재 실행 중뿐 아니라 다른 관리자 변경이 잠금을 쥔 동안에도 409다. 전환·별개 확정은 `existsByComplexCode` 409를 보류 결손 404보다 먼저 검사한다.
+  - 이관 이력은 새 표 V73 `apartment_transfer_history`(수동·대상 id FK 없음)에 남긴다. `apartment_merge_history`는 사유·재연결 단계 컬럼이 없고 병합 이력 API에 섞이므로 쓰지 않았다. 재연결이 끝나지 않아 수동 단지를 지우지 않으면 이관 이력 행은 없다(재연결 이력만 남음).
+  - 이관은 한 트랜잭션이 아니다. 226 엔진이 묶음마다 커밋하므로 규칙·재연결 단계는 각자 커밋하고, 참조 이전·수동 행 삭제·이력만 한 트랜잭션이다. 실행 전에 모든 단계를 엔진 미리보기로 검사(규칙 충돌 사전 차단)하고, 단계가 `SUCCEEDED`가 아니면 멈춰 HTTP 200 `status=PARTIAL|FAILED`(`ADMIN_APARTMENT_TRANSFER_INCOMPLETE`)를 돌려준다. 재실행은 남은 거래만 다시 계획한다.
+  - 단지 전체 규칙(`aptDong=''`)이 동을 덮는다. 동 없는 거래가 있거나 단지 전체 규칙이 수동 단지를 가리키면 단지 전체 단계만 두고, 규칙 없는 동은 따로 만들지 않는다. 단지 전체 규칙은 같은 aptSeq의 다른 아파트 거래도 옮길 수 있어 미리보기 경고 `OTHER_APARTMENT_TRANSACTIONS_MOVED`로 알린다.
+  - `RULE_UPDATE`가 남긴 소프트 삭제 규칙(수동 단지 가리킴)도 238 규칙대로 대상 아파트로 옮긴다(FK 때문에 그대로는 수동 행을 지울 수 없음). 그 키의 살아 있는 규칙을 나중에 해제하면 대상에 자동 매칭되지 않으므로 경고 `DELETED_MATCH_RULE_MOVED`.
+  - PATCH 미리보기 엔드포인트는 만들지 않았다. 매칭 영향 경고 `matchingWarning`은 PATCH 응답, `confirmDistinct` 등록 응답, 중복 확인(`DUPLICATE_SUSPECTED`) 응답에 붙는다(0건·`NO_CANDIDATE`면 null). 계산은 159 매처로 변경 전·후 스냅샷을 만들어 자동 매칭 저장 거래의 최근 원문을 다시 매칭한다(원문 없는 거래는 이 단지 거래만 키 변경으로 센다, 중복 확인은 법정동 최빈 `dong_name` 사용).
+  - 등록·전환·별개 확정·이관의 잠금 실패 409는 신규 `ADMIN_APARTMENT_INGEST_RUNNING`(207 `ADMIN_TRANSACTION_INGEST_RUNNING`과 같은 형식). `tryLock`이라 적재 실행 중뿐 아니라 다른 관리자 변경이 잠금을 쥔 동안에도 409다. 전환·별개 확정은 `existsByComplexCode` 409를 보류 결손 404보다 먼저 검사한다.
+  - 이관 대상은 같은 시군구의 다른 아파트면 K-apt·수동 모두 허용하고, 이름의 `임대`는 막지 않는다(병합 규칙 미적용).
   - `RoadAddressKey` 시도 약칭·`특별자치도` 제거 후에도 `MATCHER_VERSION`(`match-v2`)은 올리지 않는다(오케스트레이터 결정). K-apt 정식 시도 주소의 키는 바뀌지 않고 약칭 주소의 잘못된 키만 고쳐지며, 올리면 모든 CONFIRMED 검수가 STALE이 되기 때문이다.
 - 2026-10-26 공통 보안(Agent C): `prod` 프로필이면 `admin.apartment-api.enabled`가 `true`여도(환경변수 `ADMIN_APARTMENT_API_ENABLED`는 설정 파일보다 우선) `AdminApartmentApiConfiguration`이 강제로 끄고 경고 로그를 1회 남긴다. 스위치 인터셉터와 보안 체인 permitAll은 `AdminApartmentApiConfiguration.ADMIN_API_PATH_PATTERNS` 하나를 함께 쓰고, `AdminApartmentApiConfigurationTest`가 관리자 컨트롤러 매핑 전부(이관 경로 포함)가 그 목록에 들어 있는지 확인한다.
+- 2026-10-26 round1: N1 — 이관 시 M을 가리키던 지운 규칙은 대상에 옮기지 않고 삭제·이력 기록(`manual_snapshot.discardedMatchRules`, `deleted_counts.apartment_match_rule`, 스키마 변경 없음). 위 "`RULE_UPDATE`가 남긴 소프트 삭제 규칙도 대상으로 옮긴다"·경고 `DELETED_MATCH_RULE_MOVED`를 대신하며, 이관 미리보기 경고는 `DELETED_MATCH_RULES_DISCARDED`(건수 = `deletions.apartment_match_rule`). 238 병합은 그대로 지운 규칙도 옮긴다.
 - 2026-10-26 develop 병합 시 BE-071 반영 — 경로 `/api/v1/admin/apartment/**`, APARTMENT 권한, 임시 공개·스위치 제거, 마이그레이션 V41~V45 → V69~V73. 하위 경로 이름은 그대로(예: `/api/v1/admin/apartments` → `/api/v1/admin/apartment/apartments`). 행위자는 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)이며 컬럼·CHECK 형식(숫자 id, `ADMIN:{id}`)은 그대로다. `AdminApartmentApiConfiguration`·`AdminApartmentApiProperties`·`admin.apartment-api.*`·스위치 테스트는 지우고, 경로 상수는 `AdminApartmentPaths`, 매핑 대조는 `AdminApartmentPathsTest`(모든 매핑이 APARTMENT 경로 묶음 안). 출처 `_workspace/2026-10-26-admin-review/08_backend-dev_admin-guard_changes.md`.
 
 ## Design Notes

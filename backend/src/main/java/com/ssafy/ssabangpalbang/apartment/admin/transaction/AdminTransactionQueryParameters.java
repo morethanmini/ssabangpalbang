@@ -39,7 +39,7 @@ final class AdminTransactionQueryParameters {
         try {
             return GapReasonCode.valueOf(normalized).name();
         } catch (IllegalArgumentException exception) {
-            throw invalid("reasonCode", "사유는 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, INVALID_FIELD, PARSE_ERROR 중 하나여야 합니다.");
+            throw invalid("reasonCode", "사유는 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, REVIEW_REQUIRED, INVALID_FIELD, PARSE_ERROR 중 하나여야 합니다.");
         }
     }
 

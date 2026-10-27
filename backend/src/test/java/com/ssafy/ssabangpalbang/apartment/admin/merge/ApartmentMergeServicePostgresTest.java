@@ -109,6 +109,7 @@ class ApartmentMergeServicePostgresTest {
     void cleanup() {
         String fixtures = "SELECT id FROM apartment WHERE complex_code LIKE 'T238-%' OR complex_code LIKE 'MANUAL-%'";
         jdbcTemplate.update("DELETE FROM apartment_merge_history");
+        jdbcTemplate.update("DELETE FROM transaction_relink_history");
         jdbcTemplate.update("DELETE FROM apartment_kapt_alias");
         jdbcTemplate.update("DELETE FROM apartment_kapt_link_decision");
         jdbcTemplate.update("DELETE FROM apartment_match_rule");
@@ -280,6 +281,21 @@ class ApartmentMergeServicePostgresTest {
                 () -> service.merge(request(manualRepresentative, manualAbsorbed), null),
                 ErrorCode.APARTMENT_MERGE_MANUAL_NOT_ALLOWED, manualRepresentative, manualAbsorbed
         );
+    }
+
+    @Test
+    void 흡수_아파트를_목표로_한_미완료_재연결이_있으면_미리보기가_경고한다() {
+        SplitComplex complex = givenSplitComplex();
+        relinkHistory("PARTIAL", "{\"type\":\"RULE_APPLY\",\"apartmentId\":" + complex.absorbed() + "}");
+        relinkHistory("SUCCEEDED", "{\"type\":\"RULE_APPLY\",\"apartmentId\":" + complex.absorbed() + "}");
+        relinkHistory("FAILED", "{\"type\":\"RULE_APPLY\",\"apartmentId\":" + complex.representative() + "}");
+
+        ApartmentMergePreviewResponse preview = service.preview(request(complex.representative(), complex.absorbed()));
+
+        assertThat(preview.warnings()).extracting(MergeWarning::code).contains(MergeWarning.UNFINISHED_RELINK);
+        assertThat(preview.warnings()).filteredOn(warning -> warning.code().equals(MergeWarning.UNFINISHED_RELINK))
+                .singleElement()
+                .satisfies(warning -> assertThat(warning.message()).contains("1건"));
     }
 
     @Test
@@ -613,6 +629,17 @@ class ApartmentMergeServicePostgresTest {
                 ) VALUES (?, ?, ?, 't238', 't238.csv', 'test', 'HIGH')
                 """, apartmentId, key, "a".repeat(64));
         return key;
+    }
+
+    /** 226 재연결 이력 1행(상태·목표만 의미 있음). */
+    private void relinkHistory(String status, String targetJson) {
+        jdbcTemplate.update("""
+                INSERT INTO transaction_relink_history (
+                    operation, apt_seq, apt_dong, scope, target, reason, status, requested_by, finished_at,
+                    rule_changed, transactions_done, recovery_done
+                ) VALUES ('RULE_APPLY', '11500-49', '', '{}'::jsonb, CAST(? AS jsonb), '테스트', ?, 'ADMIN:9',
+                          CASE WHEN ? = 'RUNNING' THEN NULL ELSE now() END, TRUE, TRUE, TRUE)
+                """, targetJson, status, status);
     }
 
     private void transaction(long apartmentId, String dedupKey, String aptSeq) {

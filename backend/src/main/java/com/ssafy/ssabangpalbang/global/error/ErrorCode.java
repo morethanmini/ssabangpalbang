@@ -628,7 +628,7 @@ public enum ErrorCode implements ResponseCode {
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 병합할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
     ),
 
-    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정 배타 실행
+    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정·이관 배타 실행, 수동 단지 삭제·이관
     APARTMENT_MERGE_MANUAL_NOT_ALLOWED(
             HttpStatus.BAD_REQUEST,
             "APARTMENT_MERGE_MANUAL_NOT_ALLOWED",
@@ -639,12 +639,27 @@ public enum ErrorCode implements ResponseCode {
             "ADMIN_APARTMENT_INGEST_RUNNING",
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
     ),
+    APARTMENT_TRANSFER_NOT_MANUAL(
+            HttpStatus.CONFLICT,
+            "APARTMENT_TRANSFER_NOT_MANUAL",
+            "수동 등록 단지만 삭제·이관할 수 있습니다."
+    ),
+    APARTMENT_TRANSFER_INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_INVALID_TARGET",
+            "이관 대상은 수동 단지와 다른 아파트여야 합니다."
+    ),
+    APARTMENT_TRANSFER_DISTRICT_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_DISTRICT_MISMATCH",
+            "같은 시군구의 아파트로만 이관할 수 있습니다."
+    ),
 
     // S15P31F104-207(ADMIN-BE-002): 실거래 미매칭 수동 연결·제외·재수집
     MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED(
             HttpStatus.CONFLICT,
             "MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED",
-            "이 aptSeq로 다른 아파트에 이미 저장된 거래가 있어 규칙을 적용할 수 없습니다."
+            "이 aptSeq로 다른 아파트에 이미 저장된 거래가 있어 규칙을 적용할 수 없습니다. 기존 거래 재연결(relinkPreviewPath)을 이용해 주세요."
     ),
     MATCH_RULE_NOTHING_TO_COVER(
             HttpStatus.CONFLICT,
@@ -654,7 +669,7 @@ public enum ErrorCode implements ResponseCode {
     MATCH_RULE_CONFLICT(
             HttpStatus.CONFLICT,
             "MATCH_RULE_CONFLICT",
-            "같은 aptSeq·동의 수동 매칭 규칙이 이미 다른 아파트로 있습니다."
+            "같은 aptSeq·동의 수동 매칭 규칙이 이미 다른 아파트로 있습니다. 기존 거래 재연결의 규칙 수정(RULE_UPDATE, relinkRequest)을 이용해 주세요."
     ),
     MATCH_RULE_NOT_FOUND(
             HttpStatus.NOT_FOUND,
@@ -682,11 +697,43 @@ public enum ErrorCode implements ResponseCode {
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
     ),
 
-    // 2026-10-26 관리자 BE 검토 반영(207)
+    // S15P31F104-226(ADMIN-BE-003): 기존 매칭 검수·재연결
+    RELINK_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "RELINK_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 재연결할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+    RELINK_SCOPE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "RELINK_SCOPE_INVALID",
+            "재연결 범위나 목표가 올바르지 않습니다."
+    ),
+    RELINK_HISTORY_NOT_RETRYABLE(
+            HttpStatus.CONFLICT,
+            "RELINK_HISTORY_NOT_RETRYABLE",
+            "이미 완료된 재연결 이력은 다시 실행할 수 없습니다."
+    ),
+    RELINK_HISTORY_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "RELINK_HISTORY_NOT_FOUND",
+            "재연결 이력을 찾을 수 없습니다."
+    ),
+    TRANSACTION_LINK_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "TRANSACTION_LINK_NOT_FOUND",
+            "이 aptSeq·동으로 해당 아파트에 저장된 거래가 없습니다."
+    ),
+
+    // 2026-10-26 관리자 BE 검토 반영(207·226)
     ADMIN_TRANSACTION_RECOLLECT_REJECTED(
             HttpStatus.CONFLICT,
             "ADMIN_TRANSACTION_RECOLLECT_REJECTED",
             "실거래 재수집을 시작하지 못했습니다(오늘 실행 키 소진 등). 잠시 뒤 다시 시도하거나 운영자에게 문의해 주세요."
+    ),
+    RELINK_TARGET_INVALID(
+            HttpStatus.CONFLICT,
+            "RELINK_TARGET_INVALID",
+            "재연결 목표 규칙이나 아파트가 더 이상 유효하지 않아 이어서 실행할 수 없습니다. 새로 미리보기 후 재연결해 주세요."
     ),
 
     // BE-026: 아파트 챗봇 게이트웨이

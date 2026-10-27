@@ -156,6 +156,35 @@ public class AdminTransactionGapRepository {
                 .stream().findFirst();
     }
 
+    /**
+     * 결손 후보 아파트 비교 정보(2026-10-26 결정 D5). 없는 id(병합·삭제로 사라진 후보)는 결과에 없다.
+     */
+    public Map<Long, CandidateApartmentRow> findCandidateApartments(Collection<Long> apartmentIds) {
+        Map<Long, CandidateApartmentRow> result = new HashMap<>();
+        if (apartmentIds.isEmpty()) {
+            return result;
+        }
+        jdbcTemplate.query(
+                connection -> {
+                    PreparedStatement statement = connection.prepareStatement("""
+                            SELECT id, name, address, legal_dong_code, completion_year_month
+                            FROM apartment
+                            WHERE id = ANY (?)
+                            """);
+                    statement.setArray(1, connection.createArrayOf("bigint", apartmentIds.toArray()));
+                    return statement;
+                },
+                (RowCallbackHandler) resultSet -> result.put(resultSet.getLong("id"), new CandidateApartmentRow(
+                        resultSet.getLong("id"),
+                        resultSet.getString("name"),
+                        resultSet.getString("address"),
+                        resultSet.getString("legal_dong_code"),
+                        resultSet.getString("completion_year_month")
+                ))
+        );
+        return result;
+    }
+
     /** 규칙 저장 트랜잭션에서 대상 아파트를 공유 잠금한다(병합으로 지워지지 않게). 없으면 false. */
     public boolean lockApartmentForShare(long apartmentId) {
         return !jdbcTemplate.queryForList(
@@ -439,6 +468,16 @@ public class AdminTransactionGapRepository {
             OffsetDateTime createdAt,
             OffsetDateTime lastSeenAt,
             OffsetDateTime lastRetriedAt
+    ) {
+    }
+
+    /** 후보 아파트 비교 정보(D5). */
+    public record CandidateApartmentRow(
+            long id,
+            String name,
+            String address,
+            String legalDongCode,
+            String completionYearMonth
     ) {
     }
 

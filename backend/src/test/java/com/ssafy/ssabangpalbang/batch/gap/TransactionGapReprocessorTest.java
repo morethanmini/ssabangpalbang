@@ -122,7 +122,7 @@ class TransactionGapReprocessorTest {
         assertThat(retried.getAllValues().get(0)).singleElement().satisfies(gap -> {
             assertThat(gap.id()).isEqualTo(11L);
             assertThat(gap.reasonCode()).isEqualTo("APARTMENT_NOT_FOUND");
-            assertThat(gap.matcherVersion()).isEqualTo("match-v1");
+            assertThat(gap.matcherVersion()).isEqualTo("match-v2");
         });
     }
 

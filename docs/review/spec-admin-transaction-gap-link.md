@@ -104,6 +104,7 @@ context: ['docs/review/spec-apartment-merge.md (238, 작성 예정)', 'docs/BATC
 - `.../demoseed/DemoSeedResetService.java`, `quality/Be033ErdV7ConstraintPostgresTest.java` -- 새 테이블·제약 반영
 - 테스트 (신규): `TransactionSourceRecordPostgresTest`, `AdminMatchRulePreviewApplyPostgresTest`(정상·동 규칙·기존 영향·분할·반복·동시), `IngestExclusionPostgresTest`(생성·수집 미생성·해제 재처리·저장 거래 차단), `AdminTransactionGapQueryPostgresTest`, 컨트롤러 테스트(검증·404 스위치), `TransactionSyncJobPostgresTest` 보강(원문·제외·`lawdCodes`)
 - `docs/API.md` -- 관리자 실거래 API 절, `docs/BATCH_INGEST.md` -- 원문 보관·제외 규칙·불변식 변경, `docs/ERD.md`
+- (2026-10-26 추가) `.../apartment/admin/warning/SourceWarnings.java`·`SourceWarning.java` -- 결손 후보 경고(D5, 226과 공용)
 
 ## Contracts
 
@@ -168,8 +169,10 @@ context: ['docs/review/spec-apartment-merge.md (238, 작성 예정)', 'docs/BATC
   16. 규칙 적용 트랜잭션은 대상 아파트를 `FOR SHARE`로 잠근다(병합과의 경쟁 방지, 병합도 `runExclusive`).
 - 2026-10-26 구현(D3·D5·검토 반영, 출처 `_workspace/2026-10-26-admin-review/03_backend-dev-B_changes.md`):
   - D3: 제외 해제 트랜잭션에서 IGNORED 되돌리기 뒤 범위 안 `transaction_source_record`의 gap_key별 최신 원문 1건으로 PENDING 결손을 만든다(저장된 키, 이미 PENDING인 키, 소프트 삭제 뒤 스냅샷으로 다른 살아 있는 제외에 걸리는 키는 뺀다). 임시 사유는 형식 오류면 그 사유, 아니면 `APARTMENT_NOT_FOUND`(상세 "제외 규칙 해제로 원문에서 다시 만든 결손입니다(재처리 전).")이고 `task_type`·`task_id`는 NULL이다. 되돌린 결손과 함께 즉시 재처리하고, 재처리가 `FAILED`면 임시 사유가 남아 다음 정기 실행이 고친다. 응답 `recreatedFromSource`.
+  - D5: 결손 묶음·목록에 `candidateWarnings[]`(`apartmentId, exists, apartmentName, address, completionYearMonth, warnings`)를 `candidateApartmentIds` 뒤에 붙인다. 묶음은 후보별 경고의 합집합, 목록은 결손 payload 기준이다. 경고 규칙은 226 `LinkWarnings`를 공용 `apartment/admin/warning/SourceWarnings`로 옮겨 쓴다(API 경고 이름은 그대로). 없는 후보 id(병합·이관으로 사라짐)는 `exists=false`.
   - 재수집 `startTransactionRecollect`는 `lock()` 대신 `tryLock()`이다. 잠금을 잡지 못하면(적재 실행·다른 관리자 변경·실행 등록 중) 기간 검증보다 먼저 바로 409 `ADMIN_TRANSACTION_INGEST_RUNNING`이고 runKey를 만들지 않는다. 다른 207 변경도 `runExclusive`라 같은 변경의 동시 요청·다른 관리자 변경 중에는 409다.
   - 재수집 실패는 원인별이다: 기간만 400 `field=fromYm`, 구 코드 400 `field=lawdCodes`, runKey 소진·Batch 등록 거절 409 `ADMIN_TRANSACTION_RECOLLECT_REJECTED`(`data.cause`), Job 미등록 500. 이전에는 모두 400 `field=fromYm`이었다.
+  - 규칙 적용 409 `MATCH_RULE_CONFLICT`의 `data.relinkRequest`(RULE_UPDATE 요청 형태)는 226과 같은 키·생성 함수(`AdminMatchRuleService.relinkRequest`)를 쓴다.
 - 2026-10-26 develop 병합 시 BE-071 반영 — 경로 `/api/v1/admin/apartment/**`, APARTMENT 권한, 임시 공개·스위치 제거, 마이그레이션 V41~V45 → V69~V73. 하위 경로 이름은 그대로(예: `/api/v1/admin/apartments` → `/api/v1/admin/apartment/apartments`). 행위자는 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)이며 컬럼·CHECK 형식(숫자 id, `ADMIN:{id}`)은 그대로다. `AdminApartmentApiConfiguration`·`AdminApartmentApiProperties`·`admin.apartment-api.*`·스위치 테스트는 지우고, 경로 상수는 `AdminApartmentPaths`, 매핑 대조는 `AdminApartmentPathsTest`(모든 매핑이 APARTMENT 경로 묶음 안). 출처 `_workspace/2026-10-26-admin-review/08_backend-dev_admin-guard_changes.md`.
 
 ## Design Notes

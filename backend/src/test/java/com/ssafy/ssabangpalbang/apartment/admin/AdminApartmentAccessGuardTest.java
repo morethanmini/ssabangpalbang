@@ -4,6 +4,12 @@ import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.apartment.admin.merge.AdminApartmentMergeController;
 import com.ssafy.ssabangpalbang.apartment.admin.merge.ApartmentMergeService;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionLinkController;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionLinkReviewService;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionRelinkController;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionRelinkEngine;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionRelinkHistoryService;
+import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionReviewQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminExclusionController;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminExclusionService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleController;
@@ -11,6 +17,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleServic
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapController;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionRecollectService;
+import com.ssafy.ssabangpalbang.apartment.admin.transfer.AdminApartmentTransferController;
+import com.ssafy.ssabangpalbang.apartment.admin.transfer.ApartmentTransferService;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
@@ -30,16 +38,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 관리자 아파트·실거래 API 전체(223·238·207)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
+ * 관리자 아파트·실거래 API 전체(223·238·207·226·이관)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
  * 세션 없음 401, 앱 Access Token 401, APARTMENT 권한 없음 403, 변경 요청 XSRF 없음 403, 옛 경로(접두 {@code /apartment} 없음)
  * 403, APARTMENT 관리자는 통과. 거부된 요청은 서비스를 부르지 않는다.
  */
 @WebMvcTest({
         AdminApartmentController.class,
         AdminApartmentMergeController.class,
+        AdminApartmentTransferController.class,
         AdminTransactionGapController.class,
         AdminMatchRuleController.class,
-        AdminExclusionController.class
+        AdminExclusionController.class,
+        TransactionLinkController.class,
+        TransactionRelinkController.class
 })
 @Import({
         AuthSecurityConfiguration.class,
@@ -56,15 +67,19 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
             BASE + "/apartments/merge-candidates",
             BASE + "/transaction-gaps/groups",
             BASE + "/match-rules",
-            BASE + "/exclusions"
+            BASE + "/exclusions",
+            BASE + "/transaction-links",
+            BASE + "/relinks/1"
     );
 
-    /** 변경 경로 대표. 본문 검증보다 보안 체인이 먼저다. */
+    /** 변경 경로 대표(이관 컨트롤러는 변경 API만 있다). 본문 검증보다 보안 체인이 먼저다. */
     private static final List<String> WRITE_PATHS = List.of(
             BASE + "/apartments/merge",
+            BASE + "/apartments/3382/transfer",
             BASE + "/transactions/recollect",
             BASE + "/match-rules",
-            BASE + "/exclusions"
+            BASE + "/exclusions",
+            BASE + "/relinks"
     );
 
     @MockitoBean
@@ -72,6 +87,9 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     @MockitoBean
     private ApartmentMergeService mergeService;
+
+    @MockitoBean
+    private ApartmentTransferService transferService;
 
     @MockitoBean
     private AdminTransactionGapQueryService gapQueryService;
@@ -84,6 +102,18 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     @MockitoBean
     private AdminExclusionService exclusionService;
+
+    @MockitoBean
+    private TransactionReviewQueryService reviewQueryService;
+
+    @MockitoBean
+    private TransactionLinkReviewService linkReviewService;
+
+    @MockitoBean
+    private TransactionRelinkEngine relinkEngine;
+
+    @MockitoBean
+    private TransactionRelinkHistoryService relinkHistoryService;
 
     @Test
     void 관리자_세션이_없으면_조회_변경_모두_401이다() throws Exception {
@@ -145,7 +175,9 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
                 "/api/v1/admin/apartments",
                 "/api/v1/admin/transaction-gaps/groups",
                 "/api/v1/admin/match-rules",
-                "/api/v1/admin/exclusions"
+                "/api/v1/admin/exclusions",
+                "/api/v1/admin/transaction-links",
+                "/api/v1/admin/relinks/1"
         )) {
             performAsAdmin(get(path)).andExpect(status().isForbidden());
         }
@@ -165,8 +197,9 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     private void verifyNoServiceCalled() {
         verifyNoInteractions(
-                adminApartmentService, mergeService, gapQueryService, recollectService,
-                matchRuleService, exclusionService
+                adminApartmentService, mergeService, transferService, gapQueryService, recollectService,
+                matchRuleService, exclusionService, reviewQueryService, linkReviewService, relinkEngine,
+                relinkHistoryService
         );
     }
 }

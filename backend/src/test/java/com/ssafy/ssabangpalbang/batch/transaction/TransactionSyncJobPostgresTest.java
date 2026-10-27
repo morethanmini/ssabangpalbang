@@ -165,7 +165,7 @@ class TransactionSyncJobPostgresTest {
         ));
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM apartment_transaction
-                WHERE apt_seq LIKE 'T160J-%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v1'
+                WHERE apt_seq LIKE 'T160J-%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v2'
                 """, Integer.class)).isEqualTo(MATCHED);
         assertThat(apartmentCount()).as("미매칭 거래로 apartment 행을 만들지 않는다").isEqualTo(apartmentsBefore);
     }

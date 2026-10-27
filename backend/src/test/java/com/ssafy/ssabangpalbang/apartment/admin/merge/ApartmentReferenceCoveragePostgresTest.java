@@ -70,9 +70,11 @@ class ApartmentReferenceCoveragePostgresTest {
     }
 
     @Test
-    void apartment_id라는_이름의_FK_없는_컬럼은_병합_이력과_이전기가_옮기는_컬럼뿐이다() {
+    void apartment_id라는_이름의_FK_없는_컬럼은_이력_검수와_이전기가_옮기는_컬럼뿐이다() {
         // FK 없이 아파트 id를 담는 컬럼이 생기면(이력·로그 성격이 아니면) 이전 대상인지 확인해야 한다.
         // 이전 대상이면 ApartmentReferenceMover.UNREFERENCED_TABLES에 넣는다(예: V68 apartment_review_pending).
+        // S15P31F104-226: 재연결 항목(변경 전·후 아파트)은 이력이라 이전하지 않는다. 검수(transaction_link_review)는 연결
+        // (aptSeq, 동, 아파트) 값 키라 병합 후 흡수 아파트의 검수는 현재 연결과 맞지 않아 보이지 않고 대표 연결을 다시 검수한다.
         List<String> unreferencedColumns = jdbcTemplate.queryForList("""
                 SELECT c.table_name || '.' || c.column_name
                 FROM information_schema.columns c
@@ -93,7 +95,13 @@ class ApartmentReferenceCoveragePostgresTest {
 
         List<String> expected = new java.util.ArrayList<>(List.of(
                 "apartment_merge_history.representative_apartment_id",
-                "apartment_merge_history.absorbed_apartment_ids"
+                "apartment_merge_history.absorbed_apartment_ids",
+                "transaction_relink_item.before_apartment_id",
+                "transaction_relink_item.after_apartment_id",
+                "transaction_link_review.apartment_id",
+                // V73 수동 단지 이관 이력(2026-10-26 D1): 지운 수동 단지·나중에 병합될 수 있는 대상 아파트를 남기므로 FK 없음
+                "apartment_transfer_history.manual_apartment_id",
+                "apartment_transfer_history.target_apartment_id"
         ));
         expected.addAll(ApartmentReferenceMover.unreferencedColumns());
         assertThat(unreferencedColumns).containsExactlyInAnyOrderElementsOf(expected);

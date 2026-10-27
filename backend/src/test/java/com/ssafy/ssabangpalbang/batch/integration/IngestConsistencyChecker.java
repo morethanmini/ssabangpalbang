@@ -28,11 +28,11 @@ final class IngestConsistencyChecker {
 
     static final String SQL_RESOURCE = "db/ops/batch_ingest_consistency_check.sql";
     /**
-     * 파일 순서. I10·I11은 207 제외 규칙 불변식, INFO1은 정보 쿼리(위반으로 세지 않는다).
+     * 파일 순서. I10·I11은 207 제외 규칙 불변식, I12는 226 부분일치 저장 거래 0건, INFO1은 정보 쿼리(위반으로 세지 않는다).
      * 불변식 9는 SQL이 없다(14절 절차).
      */
     static final List<String> INVARIANTS = List.of(
-            "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I10", "I11", "INFO1"
+            "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I10", "I11", "I12", "INFO1"
     );
     static final String INFO_PREFIX = "INFO";
 

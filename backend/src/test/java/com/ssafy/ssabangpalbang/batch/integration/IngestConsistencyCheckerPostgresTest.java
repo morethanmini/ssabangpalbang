@@ -173,6 +173,19 @@ class IngestConsistencyCheckerPostgresTest {
     }
 
     @Test
+    void I12_부분일치_저장_거래를_요약_1행으로_잡는다() {
+        transaction("T164C-P1|2026-09-15|84.96|3|101", "NAME_PARTIAL", apartmentId);
+        transaction("T164C-P1|2026-09-15|84.96|4|101", "NAME_PARTIAL", apartmentId);
+        transaction("T164C-P1|2026-09-15|84.96|5|101", "ROAD_ADDRESS", apartmentId);
+
+        assertThat(checker.violationsOf("I12")).singleElement()
+                .satisfies(violation -> assertThat(violation.detail()).contains("2건"));
+
+        jdbcTemplate.update("DELETE FROM apartment_transaction WHERE match_method = 'NAME_PARTIAL'");
+        assertThat(checker.violationsOf("I12")).isEmpty();
+    }
+
+    @Test
     void I2_아파트_원장_DONE의_fetched가_합보다_작으면_잡는다() {
         long execution = jobExecution("apartmentSyncJob", "COMPLETED",
                 Map.of("apartmentSyncWorkerStep:lawd-11680", "COMPLETED"));

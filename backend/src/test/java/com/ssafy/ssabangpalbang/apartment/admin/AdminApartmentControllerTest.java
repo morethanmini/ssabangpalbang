@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentDetai
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse.Candidate;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptAliasItem;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.MatchingImpactWarning;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -213,6 +214,21 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
     }
 
     @Test
+    void 수정_응답은_매칭_영향_경고를_함께_돌려준다() throws Exception {
+        when(adminApartmentService.update(eq(12L), any(AdminApartmentUpdateRequest.class), eq(ADMIN_ID)))
+                .thenReturn(detail(12L, ApartmentSource.MANUAL, null).withMatchingWarning(new MatchingImpactWarning(
+                        MatchingImpactWarning.MATCHING_MAY_CHANGE, 3, 2, 1, 2, "다음 수집에서 매칭이 바뀔 수 있습니다."
+                )));
+
+        performAsAdmin(patch(BASE + "/12").contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matchingWarning.code").value("MATCHING_MAY_CHANGE"))
+                .andExpect(jsonPath("$.data.matchingWarning.affectedTransactions").value(3))
+                .andExpect(jsonPath("$.data.matchingWarning.fromThisApartment").value(2))
+                .andExpect(jsonPath("$.data.matchingWarning.fromOtherApartments").value(1));
+    }
+
+    @Test
     void 실행_중이거나_같은_kaptCode_행이_있으면_전환_별개_확정은_409다() throws Exception {
         when(adminApartmentService.confirmDistinct(eq("A10027136"), isNull(), eq(ADMIN_ID)))
                 .thenThrow(new BusinessException(ErrorCode.ADMIN_APARTMENT_INGEST_RUNNING))
@@ -303,7 +319,7 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
         return new AdminApartmentDetailResponse(
                 id, "MANUAL-0f8fad5b-d9cb-469f-a165-70867728950e", "개포주공6단지", "서울특별시 강남구 개포로 311",
                 "11680", "강남구", "개포동", "1168010300", 37.4812, 127.0654, null, null, null,
-                source, "강남구청 공동주택 현황 확인", createdBy, createdBy, now, now, null, List.of()
+                source, "강남구청 공동주택 현황 확인", createdBy, createdBy, now, now, null, List.of(), null
         );
     }
 }

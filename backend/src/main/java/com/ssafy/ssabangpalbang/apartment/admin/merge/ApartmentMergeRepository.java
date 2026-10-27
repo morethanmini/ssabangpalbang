@@ -93,6 +93,31 @@ public class ApartmentMergeRepository {
                 """, MergeStatements.ids(apartmentIds));
     }
 
+    /**
+     * 이 아파트들을 목표로 한 미완료 재연결(226 {@code transaction_relink_history}의 {@code RUNNING}·{@code PARTIAL}·{@code FAILED}) 수.
+     * 목표 JSON의 {@code apartmentId}가 이 아파트이거나, 이력의 규칙({@code rule_id})이 지금 이 아파트를 가리키면 센다.
+     */
+    public int countUnfinishedRelinks(Collection<Long> apartmentIds) {
+        Long[] ids = MergeStatements.ids(apartmentIds);
+        Integer count = jdbcTemplate.query(
+                connection -> MergeStatements.prepare(connection, """
+                        SELECT COUNT(*)
+                        FROM transaction_relink_history h
+                        WHERE h.status IN ('RUNNING', 'PARTIAL', 'FAILED')
+                          AND (
+                              (CASE WHEN (h.target ->> 'apartmentId') ~ '^[0-9]{1,18}$'
+                                    THEN (h.target ->> 'apartmentId')::bigint END) = ANY (?)
+                              OR EXISTS (
+                                  SELECT 1 FROM apartment_match_rule r
+                                  WHERE r.id = h.rule_id AND r.apartment_id = ANY (?)
+                              )
+                          )
+                        """, ids, ids),
+                resultSet -> resultSet.next() ? resultSet.getInt(1) : 0
+        );
+        return count == null ? 0 : count;
+    }
+
     public long insertHistory(
             long representativeId,
             List<Long> absorbedIds,

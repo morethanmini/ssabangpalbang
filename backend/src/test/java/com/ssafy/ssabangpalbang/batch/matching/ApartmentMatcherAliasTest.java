@@ -46,8 +46,11 @@ class ApartmentMatcherAliasTest {
 
         MatchResult result = matcher.match(trade("등촌우성", "11500-49", "102", "화곡로68길", "00103"));
 
-        // 도로명(103)은 대표 주소(115)와 달라 후보가 없고, 단지명 부분일치로 넘어간다.
-        assertThat(result).isEqualTo(new Matched(REPRESENTATIVE, MatchMethod.NAME_PARTIAL, VERSION));
+        // 도로명(103)은 대표 주소(115)와 달라 후보가 없고, 단지명 부분일치로 넘어간다(match-v2: 저장하지 않고 검토 필요).
+        assertThat(result).isInstanceOf(MatchResult.Unmatched.class);
+        MatchResult.Unmatched unmatched = (MatchResult.Unmatched) result;
+        assertThat(unmatched.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(unmatched.candidateIds()).containsExactly(REPRESENTATIVE);
     }
 
     @Test

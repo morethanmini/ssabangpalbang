@@ -54,6 +54,18 @@ public enum AdminApartmentResponseCode implements ResponseCode {
     ADMIN_APARTMENT_MERGE_CANDIDATES_SUCCESS(
             "ADMIN_APARTMENT_MERGE_CANDIDATES_SUCCESS",
             "아파트 병합 후보 조회에 성공했습니다."
+    ),
+    ADMIN_APARTMENT_TRANSFER_PREVIEW_SUCCESS(
+            "ADMIN_APARTMENT_TRANSFER_PREVIEW_SUCCESS",
+            "수동 단지 삭제·이관 미리보기를 계산했습니다."
+    ),
+    ADMIN_APARTMENT_TRANSFER_SUCCESS(
+            "ADMIN_APARTMENT_TRANSFER_SUCCESS",
+            "수동 단지를 이관하고 삭제했습니다."
+    ),
+    ADMIN_APARTMENT_TRANSFER_INCOMPLETE(
+            "ADMIN_APARTMENT_TRANSFER_INCOMPLETE",
+            "거래 재연결이 끝나지 않아 수동 단지를 삭제하지 않았습니다. 재연결을 재시도하거나 이관을 다시 실행해 주세요."
     );
 
     private final String code;

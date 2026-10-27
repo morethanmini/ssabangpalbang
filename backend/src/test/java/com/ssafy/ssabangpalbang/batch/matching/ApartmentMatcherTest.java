@@ -408,22 +408,27 @@ class ApartmentMatcherTest {
     }
 
     @Test
-    void 같은_법정동에서_포함_관계인_단지가_하나면_부분일치로_매칭한다() {
+    void 같은_법정동에서_포함_관계인_단지가_하나여도_부분일치는_확정하지_않고_REVIEW_REQUIRED다() {
+        // S15P31F104-226 match-v2: 부분일치 후보는 1개여도 저장하지 않고 관리자 확인을 기다린다.
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(21, "개나리푸르지오", null, "도곡동", DOGOK),
                 apartment(22, "타워팰리스", null, "도곡동", DOGOK),
                 apartment(23, "역삼개나리푸르지오", null, "역삼동", YEOKSAM)
         ));
 
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "역삼개나리푸르지오", null, null, null, null, null)))
-                .isEqualTo(new Matched(21, MatchMethod.NAME_PARTIAL, VERSION));
-        // 반대 방향(아파트 이름이 거래 이름을 포함)도 부분일치다.
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "타워", null, null, null, null, null)))
-                .isEqualTo(new Matched(22, MatchMethod.NAME_PARTIAL, VERSION));
+        Unmatched contained = (Unmatched) matcher.match(
+                trade(DOGOK, "도곡동", "역삼개나리푸르지오", null, null, null, null, null));
+        assertThat(contained.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(contained.candidateIds()).containsExactly(21L);
+        assertThat(contained.matcherVersion()).isEqualTo("match-v2");
+        // 반대 방향(아파트 이름이 거래 이름을 포함)도 부분일치 후보다.
+        Unmatched containing = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "타워", null, null, null, null, null));
+        assertThat(containing.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(containing.candidateIds()).containsExactly(22L);
     }
 
     @Test
-    void 부분일치_후보가_여럿이면_AMBIGUOUS다() {
+    void 부분일치_후보가_여럿이어도_REVIEW_REQUIRED이고_후보를_모두_남긴다() {
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(32, "개나리래미안", null, "도곡동", DOGOK),
                 apartment(31, "개나리푸르지오", null, "도곡동", DOGOK)
@@ -431,9 +436,9 @@ class ApartmentMatcherTest {
 
         Unmatched result = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "개나리", null, null, null, null, null));
 
-        assertThat(result.reasonCode()).isEqualTo(GapReasonCode.AMBIGUOUS_MATCH);
+        assertThat(result.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
         assertThat(result.candidateIds()).containsExactly(31L, 32L);
-        assertThat(result.detail()).contains("stage=NAME_PARTIAL");
+        assertThat(result.detail()).contains("stage=NAME_PARTIAL", "candidates=2");
     }
 
     @Test
@@ -446,9 +451,10 @@ class ApartmentMatcherTest {
         // 거래 쪽 1자: "숲"은 41을 포함 관계로 찾을 수 있지만 비교하지 않는다(정확 일치 42는 NAME 단계).
         assertThat(matcher.match(trade(DOGOK, "도곡동", "숲", null, null, null, null, null)))
                 .isEqualTo(new Matched(42, MatchMethod.NAME, VERSION));
-        // 아파트 쪽 1자: "숲"(42)은 "숲속" 거래와 포함 관계지만 비교하지 않는다. 41만 후보다.
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "숲속", null, null, null, null, null)))
-                .isEqualTo(new Matched(41, MatchMethod.NAME_PARTIAL, VERSION));
+        // 아파트 쪽 1자: "숲"(42)은 "숲속" 거래와 포함 관계지만 비교하지 않는다. 41만 후보다(match-v2: 확정하지 않음).
+        Unmatched partial = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "숲속", null, null, null, null, null));
+        assertThat(partial.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(partial.candidateIds()).containsExactly(41L);
 
         ApartmentMatcher onlyLong = matcher(List.of(apartment(41, "숲속마을", null, "도곡동", DOGOK)));
         Unmatched result = (Unmatched) onlyLong.match(trade(DOGOK, "도곡동", "숲", null, null, null, null, null));

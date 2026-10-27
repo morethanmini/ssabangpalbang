@@ -16,7 +16,9 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateC
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse.Candidate;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptDuplicateItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptLinkDecisionResponse;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.MatchingImpactWarning;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.KakaoGeocodingClient;
+import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.GeocodingCandidate;
 import com.ssafy.ssabangpalbang.batch.gap.ApartmentGapReason;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
@@ -24,6 +26,8 @@ import com.ssafy.ssabangpalbang.batch.run.BatchMetadataQueryRepository;
 import com.ssafy.ssabangpalbang.batch.run.IngestJobRunner;
 import com.ssafy.ssabangpalbang.batch.run.IngestPipelineExecutor;
 import com.ssafy.ssabangpalbang.batch.run.RunKeyGenerator;
+import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRecord;
+import com.ssafy.ssabangpalbang.batch.transaction.TradeNormalizer;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -63,7 +67,7 @@ import static org.mockito.Mockito.when;
  * S15P31F104-223 관리자 아파트 서비스를 실제 PostgreSQL(Flyway V69까지)에서 검증한다: 수동 등록(MANUAL-UUID, NULL 선택값,
  * 등록자), 서버측 중복 재확인(개포주공6·7단지, K-apt 적재 실패 거부), 법정동·좌표 검증, MANUAL만 수정, 전환·별개 확정과
  * 충돌, 참조 보존. 2026-10-26 검토 반영: 실재하는 K-apt 행 + 결손 없음 → 전환·별개 확정 409(404보다 먼저), 적재·다른 관리자 변경
- * 실행 중 등록·전환·별개 확정 409. 카카오 클라이언트는 mock이고 값은 모두 가짜다.
+ * 실행 중 등록·전환·별개 확정 409, 수정·확인 등록의 매칭 영향 경고. 카카오 클라이언트는 mock이고 값은 모두 가짜다.
  */
 @Tag("postgres")
 @Testcontainers
@@ -120,6 +124,7 @@ class AdminApartmentServicePostgresTest {
                         mock(RunKeyGenerator.class),
                         mock(IngestPipelineExecutor.class)
                 ),
+                new ManualMatchingImpactCalculator(new MatchingImpactRepository(jdbcTemplate)),
                 new DataSourceTransactionManager(dataSource)
         );
     }
@@ -132,6 +137,7 @@ class AdminApartmentServicePostgresTest {
 
     @AfterEach
     void cleanup() {
+        jdbcTemplate.update("DELETE FROM transaction_source_record");
         jdbcTemplate.update("DELETE FROM apartment_kapt_link_decision");
         jdbcTemplate.update("DELETE FROM ingest_gap");
         String fixtureApartments = "SELECT id FROM apartment WHERE complex_code LIKE 'MANUAL-%' OR complex_code LIKE 'T223-%'";
@@ -460,6 +466,66 @@ class AdminApartmentServicePostgresTest {
     }
 
     // ---------------------------------------------------------------------
+    // 매칭 영향 경고(2026-10-26 결정 D1)
+    // ---------------------------------------------------------------------
+
+    @Test
+    void 수동_단지_도로명_주소를_바꾸면_도로명으로_붙은_거래_수를_경고하고_키가_그대로면_경고가_없다() {
+        AdminApartmentDetailResponse manual = service.register(request("이백이십삼경고단지", null, null), 5L);
+        storedTransaction(manual.id(), "T223-W1|2026-09-01|84.00|3|", "ROAD_ADDRESS");
+        storedTransaction(manual.id(), "T223-W1|2026-09-02|84.00|4|", "ROAD_ADDRESS");
+        storedTransaction(manual.id(), "T223-W1|2026-09-03|84.00|5|", "MANUAL_RULE");
+
+        AdminApartmentDetailResponse sameKeys = service.update(manual.id(), new AdminApartmentUpdateRequest(
+                "이백이십삼경고단지", GAEPO_ROAD, GAEPO, "강남구", "개포동", 37.4800, 127.0600,
+                300, null, null, "세대수만 정정"
+        ), 9L);
+        AdminApartmentDetailResponse moved = service.update(manual.id(), new AdminApartmentUpdateRequest(
+                "이백이십삼경고단지", "서울특별시 강남구 개포로 312", GAEPO, "강남구", "개포동", 37.4800, 127.0600,
+                300, null, null, "도로명 정정"
+        ), 9L);
+
+        assertThat(sameKeys.matchingWarning()).isNull();
+        assertThat(moved.matchingWarning()).isNotNull().satisfies(warning -> {
+            assertThat(warning.code()).isEqualTo(MatchingImpactWarning.MATCHING_MAY_CHANGE);
+            assertThat(warning.affectedTransactions()).as("수동 규칙 거래는 규칙이 이기므로 세지 않는다").isEqualTo(2);
+            assertThat(warning.fromThisApartment()).isEqualTo(2);
+            assertThat(warning.fromOtherApartments()).isZero();
+            assertThat(warning.withoutSource()).isEqualTo(2);
+        });
+        assertThat(row(manual.id())).containsEntry("address", "서울특별시 강남구 개포로 312");
+    }
+
+    @Test
+    void 같은_도로명_단지를_확인하고_별개_등록하면_그_단지에서_이_단지로_바뀔_수_있는_거래를_경고한다() {
+        long seventh = kaptApartment("T223-K7", "개포주공7단지", GAEPO_ROAD);
+        // 원문 단지명이 6단지인 거래: 지금은 도로명 후보가 7단지뿐이라 7단지에 붙지만, 6단지를 등록하면 같은 도로명 후보 중 이름이 같은
+        // 6단지로 바뀐다. 원문 단지명이 7단지인 거래는 그대로다.
+        storedTransactionWithSource(seventh, trade("개포주공6단지", 3));
+        storedTransactionWithSource(seventh, trade("개포주공7단지", 4));
+
+        ApartmentDuplicateCheckResponse checked = service.checkDuplicate(
+                new ApartmentDuplicateCheckRequest("개포주공6단지", "서울 강남구 개포로 311", GAEPO)
+        );
+        AdminApartmentDetailResponse created = service.register(request("개포주공6단지", true, List.of(seventh)), 5L);
+        AdminApartmentDetailResponse plain = service.register(new AdminApartmentCreateRequest(
+                "이백이십삼무관단지", "서울특별시 강남구 개포로 999", GAEPO, "강남구", "개포동", 37.4812, 127.0654,
+                null, null, null, "강남구청 공동주택 현황 확인", null, null
+        ), 5L);
+
+        assertThat(checked.verdict()).isEqualTo(DuplicateVerdict.DUPLICATE_SUSPECTED);
+        assertThat(checked.matchingWarning()).isNotNull()
+                .extracting(MatchingImpactWarning::affectedTransactions, MatchingImpactWarning::fromOtherApartments)
+                .containsExactly(1, 1);
+        assertThat(created.matchingWarning()).isNotNull()
+                .extracting(MatchingImpactWarning::affectedTransactions, MatchingImpactWarning::fromThisApartment,
+                        MatchingImpactWarning::fromOtherApartments)
+                .containsExactly(1, 0, 1);
+        assertThat(plain.matchingWarning()).as("후보 없는 등록은 경고를 계산하지 않는다").isNull();
+        assertThat(count("apartment_transaction", seventh)).as("경고만 하고 거래는 바꾸지 않는다").isEqualTo(2);
+    }
+
+    // ---------------------------------------------------------------------
     // 조회
     // ---------------------------------------------------------------------
 
@@ -521,6 +587,39 @@ class AdminApartmentServicePostgresTest {
                 """.formatted(kaptCode),
                 ApartmentGapReason.manualDuplicateDetail(candidateIds)
         );
+    }
+
+    private static void storedTransaction(long apartmentId, String dedupKey, String matchMethod) {
+        jdbcTemplate.update("""
+                INSERT INTO apartment_transaction (apartment_id, deal_date, dedup_key, apt_seq, apt_dong, match_method)
+                VALUES (?, DATE '2026-09-01', ?, 'T223-W1', '', ?)
+                """, apartmentId, dedupKey, matchMethod);
+    }
+
+    /** 개포동 개포로 311 실거래 원문(가짜). {@code floor}로 거래를 구분한다. */
+    private static AptTradeItem trade(String aptNm, int floor) {
+        return new AptTradeItem(
+                aptNm, "T223-W2", "2026", "9", "1", "250,000", "84.96", Integer.toString(floor), null,
+                "개포로", "00311", "00000", "11680", "10300", "", null, "개포동", "12", "1983"
+        );
+    }
+
+    /** 저장 거래(도로명 매칭) + 원문 1행. dedup_key·payload는 160·207과 같은 형식이다. */
+    private static void storedTransactionWithSource(long apartmentId, AptTradeItem item) {
+        TradeNormalizer.Normalized normalized = (TradeNormalizer.Normalized) TradeNormalizer.normalize(item);
+        jdbcTemplate.update("""
+                INSERT INTO apartment_transaction (
+                    apartment_id, deal_date, dedup_key, apt_seq, apt_dong, match_method, matcher_version
+                ) VALUES (?, DATE '2026-09-01', ?, ?, '', 'ROAD_ADDRESS', 'match-v2')
+                """, apartmentId, normalized.dedupKey(), item.aptSeq());
+        TransactionSourceRecord record = TransactionSourceRecord.of(
+                TradeNormalizer.payload(item), normalized.dedupKey(), normalized.dedupKey()
+        );
+        jdbcTemplate.update("""
+                INSERT INTO transaction_source_record (
+                    content_hash, dedup_key, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                ) VALUES (?, ?, ?, '11680', '202609', CAST(? AS jsonb), '20261026_001', '20261026_001')
+                """, record.contentHash(), record.dedupKey(), record.gapKey(), record.payloadJson());
     }
 
     private static Map<String, Object> row(long id) {

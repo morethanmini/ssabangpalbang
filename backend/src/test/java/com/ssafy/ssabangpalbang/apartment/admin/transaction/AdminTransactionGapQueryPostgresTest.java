@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem.LegalDong;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapItem;
@@ -34,7 +35,8 @@ import static org.assertj.core.api.Assertions.entry;
 
 /**
  * S15P31F104-207 결손 묶음·목록·원문 조회를 실제 PostgreSQL(Flyway 전체)에서 검증한다. aptSeq {@code T207Q-X} PENDING 결손 12건
- * (101동 7, 102동 5, 2026-08·09 각 6건, 1건은 후보 2개 AMBIGUOUS_MATCH), 살아 있는 동 규칙 1개, 저장 거래 2건. 값은 모두 가짜다.
+ * (101동 7, 102동 5, 2026-08·09 각 6건, 1건은 후보 2개 AMBIGUOUS_MATCH), 살아 있는 동 규칙 1개, 저장 거래 2건. 후보 경고
+ * (2026-10-26 결정 D5)는 개포자이르네 원문 ↔ 개포자이아파트 후보로 검증한다. 값은 모두 가짜다.
  */
 @Tag("postgres")
 @Testcontainers
@@ -175,6 +177,11 @@ class AdminTransactionGapQueryPostgresTest {
                 .orElseThrow();
         assertThat(ambiguous.triedKeys()).containsExactly("rule=T207Q-X|101", "road=11680|없는길|1|0");
         assertThat(ambiguous.candidateApartmentIds()).containsExactly(apartmentA, apartmentB);
+        assertThat(ambiguous.candidateWarnings()).extracting(CandidateWarning::apartmentId)
+                .containsExactly(apartmentA, apartmentB);
+        assertThat(ambiguous.candidateWarnings()).allSatisfy(warning -> assertThat(warning.exists()).isTrue());
+        assertThat(august.content()).filteredOn(item -> item.id() != ambiguousGap)
+                .allSatisfy(item -> assertThat(item.candidateWarnings()).isEmpty());
         assertThat(ambiguous.sourceRecordIds()).hasSize(1);
         assertThat(ambiguous.payload().get("jibun").asText()).isEqualTo("77-1");
         assertThat(august.content()).filteredOn(item -> item.id() != ambiguousGap)
@@ -211,6 +218,52 @@ class AdminTransactionGapQueryPostgresTest {
             assertThat(source.firstSeenRunKey()).isEqualTo("20261023_202");
             assertThat(source.seenCount()).isEqualTo(1);
         });
+    }
+
+    @Test
+    void 검토_필요_결손은_후보마다_원문과_비교한_주소_연도_경고를_묶음과_목록에_준다() {
+        String gaepoSeq = PREFIX + "P";
+        long gaepoXi = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (
+                    complex_code, name, address, district_code, dong_name, legal_dong_code, longitude, latitude,
+                    completion_year_month
+                ) VALUES (?, '개포자이아파트', '서울특별시 강남구 개포로109길 69', '11680', '개포동', '1168010300', 127.07, 37.48,
+                          '2004-06')
+                RETURNING id
+                """, Long.class, PREFIX + "G");
+        long missing = 987_654_321L;
+        AptTradeItem gaepoXiRne = new AptTradeItem(
+                "개포자이르네", gaepoSeq, "2023", "5", "2", "250,000", "84.97", "9", null, "언주로7길", "00006", "00000",
+                "11680", "10300", "", null, "개포동", "1234", "2022"
+        );
+        long gap = fixtures.pendingGap(gaepoXiRne, "REVIEW_REQUIRED",
+                "candidateApartmentIds=" + gaepoXi + "," + missing + " stage=NAME_PARTIAL, candidates=1");
+
+        TransactionGapGroupItem group = service.getGroups(null, "REVIEW_REQUIRED", null, null).content().stream()
+                .filter(item -> item.aptSeq().equals(gaepoSeq))
+                .findFirst()
+                .orElseThrow();
+        TransactionGapItem item = service.getGaps(gaepoSeq, null, null, null, null, null, null).content().stream()
+                .filter(row -> row.id() == gap)
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(group.candidateApartmentIds()).containsExactly(gaepoXi, missing);
+        assertThat(group.candidateWarnings()).hasSize(2);
+        CandidateWarning groupWarning = group.candidateWarnings().get(0);
+        assertThat(groupWarning.apartmentId()).isEqualTo(gaepoXi);
+        assertThat(groupWarning.exists()).isTrue();
+        assertThat(groupWarning.apartmentName()).isEqualTo("개포자이아파트");
+        assertThat(groupWarning.completionYearMonth()).isEqualTo("2004-06");
+        assertThat(groupWarning.warnings()).as("언주로7길 6 ↔ 개포로109길 69, 2022 ↔ 2004")
+                .containsExactly("ADDRESS_MISMATCH", "BUILD_YEAR_GAP");
+        assertThat(group.candidateWarnings().get(1)).satisfies(warning -> {
+            assertThat(warning.apartmentId()).isEqualTo(missing);
+            assertThat(warning.exists()).as("병합·삭제로 사라진 후보").isFalse();
+            assertThat(warning.warnings()).isEmpty();
+        });
+        assertThat(item.candidateWarnings()).extracting(CandidateWarning::apartmentId).containsExactly(gaepoXi, missing);
+        assertThat(item.candidateWarnings().get(0).warnings()).containsExactly("ADDRESS_MISMATCH", "BUILD_YEAR_GAP");
     }
 
     @Test

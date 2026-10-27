@@ -421,6 +421,8 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/apartment/apartments/kapt-duplicates` | K-apt 중복 의심 보류 목록 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/{manualApartmentId}/convert` | 수동 단지를 K-apt 단지로 전환 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/kapt-duplicates/{kaptCode}/distinct` | K-apt 단지를 별개 단지로 확정 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview` | 수동 단지 삭제·이관 미리보기 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/apartments/{manualApartmentId}/transfer` | 수동 단지 삭제·이관 실행 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/merge/preview` | 분할 단지 병합 미리보기 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/merge` | 분할 단지 병합 실행 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}/merge-history` | 아파트 병합 이력 조회 (관리자) | 진행 중 | 최태선 |
@@ -437,6 +439,17 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/apartment/exclusions` | 결손 제외 규칙 목록 조회 (관리자) | 진행 중 | 최태선 |
 | `DELETE` | `/api/v1/admin/apartment/exclusions/{exclusionId}` | 결손 제외 규칙 해제 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/transactions/recollect` | 실거래 원문 보완 재수집 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-links` | 실거래 연결 검수 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-links/{aptSeq}/transactions` | 연결의 저장 거래 조회 (관리자) | 진행 중 | 최태선 |
+| `PUT` | `/api/v1/admin/apartment/transaction-links/review` | 연결 검수 상태 저장 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/relinks/preview` | 저장 거래 재연결 미리보기 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/relinks` | 저장 거래 재연결 실행 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/relinks/{historyId}/retry` | 재연결 재시도 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/relinks/name-partial-conversion/preview` | 부분일치 저장 거래 전환 미리보기 (관리자, 배포 운영 절차) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/relinks/name-partial-conversion` | 부분일치 저장 거래 전환 (관리자, 배포 운영 절차) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/relinks` | 재연결 이력 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/relinks/{historyId}` | 재연결 이력 상세 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/relinks/{historyId}/items` | 재연결 항목 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/reports/{reportId}/retry` | 실패한 리포트 재생성 요청 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences/{sourceId}` | 리포트 근거 원문 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences` | 리포트 근거 목록 조회 | 완료 | 박재명 |
@@ -36376,22 +36389,22 @@ S15P31F104-223(ADMIN-BE-001). K-apt 단지목록에 없는 단지(소규모·주
 (`ApartmentSyncJob`)가 수동 단지와 같아 보여 보류한 K-apt 단지를 전환·별개 확정하는 API다. 화면은 S15P31F104-224, 실거래
 미매칭 연결은 207이 맡는다. 배치 쪽 규칙은 `docs/BATCH_INGEST.md` 8.9가 정본이다.
 
-- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트·실거래 API(223·238·207)는 모두
+- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트·실거래 API(223·238·207·226·이관)는 모두
   `/api/v1/admin/apartment/**` 아래에 있다(2026-10-26 develop 병합 시 BE-071 반영. 이전 `/api/v1/admin/apartments/**`,
   `/api/v1/admin/transaction-gaps/**` 등 접두 `apartment` 없는 경로는 관리자 체인에서 `403`이다).
 - **인증·권한(BE-071):** 위 "관리자 웹 인증 정책"을 따른다. 관리자 웹 세션(`SSBP_ADMIN_SESSION`)과 `APARTMENT` 권한이 있어야 하고,
   변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `X-XSRF-TOKEN` 헤더가 필요하다. 앱 Access Token으로는 호출할 수 없다(`401`).
   보안 체인이 본문 검증·서비스 호출보다 먼저 거르므로 거부된 요청은 아무것도 바꾸지 않는다.
 - **행위자:** 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)를 남긴다. 숫자 컬럼
-  (`createdBy`·`updatedBy`·`decidedBy`·`mergedBy`, 규칙 `createdBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`, 제외 규칙
-  `created_by`·`deleted_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
+  (`createdBy`·`updatedBy`·`decidedBy`·`mergedBy`·`transferred_by`, 규칙 `createdBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`, 제외 규칙
+  `created_by`·`deleted_by`, 검수 `reviewedBy`, 재연결 이력 `requestedBy`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
 - 응답은 공통 5필드 `ApiResponse<T>`다. 시각은 Asia/Seoul ISO-8601 오프셋이다.
 - 수동 단지: `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`. K-apt 단지: `complexCode = kaptCode`, `source = KAPT`.
   수동 단지는 일반 단지와 같은 `apartment` 행이라 검색·지도·찜·스터디·실거래 매칭에 그대로 쓰인다.
 - 단지는 `apartmentId`를 바꾸지 않는다. 같은 주소라는 이유만으로 두 단지를 합치지 않는다. 단지 행을 지우는 경우는 관리자가
-  고른 분할 단지 병합(K-apt 단지끼리, 아래 238)뿐이다.
-- **동시 실행(2026-10-26 검토 반영):** 등록·전환·별개 확정은 162 `IngestJobRunner` 잠금 안에서 실행한다. 아파트·실거래 적재 Job,
-  파이프라인, 다른 관리자 변경(병합·207 규칙/제외 등, 같은 요청의 동시 중복 포함)이 실행 중이면 기다리지 않고(`tryLock`)
+  고른 두 가지뿐이다: 분할 단지 병합(K-apt 단지끼리, 아래 238)과 수동 단지 삭제·이관(아래, 2026-10-26 결정 D1).
+- **동시 실행(2026-10-26 검토 반영):** 등록·전환·별개 확정·이관은 162 `IngestJobRunner` 잠금 안에서 실행한다. 아파트·실거래 적재 Job,
+  파이프라인, 다른 관리자 변경(병합·207 규칙/제외·226 재연결 등, 같은 요청의 동시 중복 포함)이 실행 중이면 기다리지 않고(`tryLock`)
   `409 ADMIN_APARTMENT_INGEST_RUNNING`이고
   아무것도 바꾸지 않는다(동기화가 같은 단지를 동시에 새 행으로 만드는 경쟁 방지). 카카오 호출은 잠금 밖에서 한다. 수정(PATCH)은 잠그지 않는다.
 - **도로명 키:** 중복 확인·동기화 보류·실거래 매칭이 쓰는 도로명 키(`도로명|본번|부번`)는 시도·시군구를 떼고 만든다. 시도는 정식
@@ -36566,6 +36579,7 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 | `kaptAliases[].kaptCode` | String | K-apt 단지코드. `PRIMARY`는 이 아파트의 `complexCode`와 같다 |
 | `kaptAliases[].role` | String | `PRIMARY`(대표 자신의 단지코드) 또는 `ABSORBED`(병합으로 흡수한 단지코드, 그 아파트 행은 지워짐) |
 | `kaptAliases[].name`·`address` | String / String, nullable | 그 단지코드의 마지막 K-apt 단지명·주소(동기화가 갱신) |
+| `matchingWarning` | Object, nullable | 수정·`confirmDistinct` 등록 응답에만 붙는 매칭 영향 경고(아래 "매칭 영향 경고"). 상세 조회와 바뀔 거래가 없으면 null |
 
 #### Exception
 
@@ -36612,6 +36626,31 @@ URI: /api/v1/admin/apartment/apartments/duplicate-check
 - 판정 `verdict`: K-apt 적재 실패가 있으면 `KAPT_LOAD_FAILED`(수동 등록 대신 아파트 동기화 재실행), 아니면 후보가 있으면
   `DUPLICATE_SUSPECTED`, 둘 다 없으면 `NO_CANDIDATE`.
 - 같은 주소라는 이유만으로 같은 단지로 확정하지 않는다. 후보는 관리자가 확인할 목록일 뿐이다(예: 같은 도로명 주소의 개포주공6·7단지).
+- `DUPLICATE_SUSPECTED`면 이 값으로 별개 등록(`confirmDistinct=true`)했을 때 다음 수집에서 매칭이 바뀔 수 있는 저장 거래 경고
+  `matchingWarning`을 붙인다(아래 "매칭 영향 경고", 2026-10-26 결정 D1). 다른 판정이면 null이다. 동 이름은 그 법정동 아파트에 가장 많이
+  저장된 값을 쓴다.
+
+#### 매칭 영향 경고(`matchingWarning`)
+
+수동 단지 수정(PATCH)·`confirmDistinct` 등록 응답과 `DUPLICATE_SUSPECTED` 중복 확인 응답에 붙는다. **경고만 하고 막지 않는다.**
+정기 수집은 최근 3개월을 다시 매칭하고 매칭에 실패한 거래는 행 삭제 + 결손(D2)이 되므로, 유지해야 할 거래는 수동 매칭 규칙·재연결(226)로
+먼저 고정한다.
+
+- 같은 시군구(수정이면 변경 전·후 시군구)의 아파트·흡수 별칭·수동 규칙으로 변경 전·후 매칭 스냅샷을 만들고(이 단지만 변경 전·후 값,
+  신규 등록이면 변경 전에는 없음), 자동 매칭 저장 거래(수동 규칙 거래 제외)를 최근 원문(207)으로 두 스냅샷에 매칭해 연결 아파트(또는
+  미매칭)가 달라지는 거래를 센다. 159 매처를 그대로 쓴다.
+- 원문이 없는 거래는 다시 매칭할 수 없어, 이 단지에 붙어 있고 그 매칭 방식의 키(`ROAD_ADDRESS`는 도로명 키, `NAME`·`NAME_PARTIAL`은
+  법정동+단지명 키, 방식 없음은 둘 중 하나)가 바뀌었을 때만 센다. 다른 단지의 원문 없는 거래는 세지 않는다.
+- 매칭 키(도로명 키·법정동+단지명 키)가 그대로면(좌표·세대수만 수정 등) 계산하지 않고 null이다. 바뀔 거래가 0건이어도 null이다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `code` | String | `MATCHING_MAY_CHANGE` |
+| `affectedTransactions` | Integer | 매칭이 바뀔 수 있는 저장 거래 수(아래 두 값의 합) |
+| `fromThisApartment` | Integer | 이 단지에 붙어 있는데 다른 단지·결손으로 바뀔 수 있는 수 |
+| `fromOtherApartments` | Integer | 다른 단지에 붙어 있는데 이 단지 때문에 바뀌거나 모호해질 수 있는 수 |
+| `withoutSource` | Integer | 원문이 없어 키 변경만으로 센 수(`fromThisApartment`에 포함) |
+| `message` | String | 안내 문구 |
 
 ### Response
 
@@ -36644,6 +36683,7 @@ URI: /api/v1/admin/apartment/apartments/duplicate-check
 | `verdict` | String | `NO_CANDIDATE`, `DUPLICATE_SUSPECTED`, `KAPT_LOAD_FAILED` |
 | `candidates[]` | Array | `apartmentId`, `name`, `address`, `source`(`KAPT`·`MANUAL`), `matchedBy`(`ROAD_ADDRESS`·`NAME`·`NAME_PARTIAL`) |
 | `kaptLoadFailures[]` | Array | `kaptCode`, `kaptName`(nullable), `reasonCode`(`BASIC_INFO_NOT_FOUND`·`GEOCODING_FAILED`), `gapId`(`ingest_gap.id`) |
+| `matchingWarning` | Object, nullable | `DUPLICATE_SUSPECTED`일 때만 계산하는 매칭 영향 경고. 형식은 위 "매칭 영향 경고" |
 
 #### Exception
 
@@ -36757,6 +36797,8 @@ URI: /api/v1/admin/apartment/apartments
    `\n[중복 확인] 별개 단지로 확인한 후보 apartmentId=1201`을 덧붙여 남긴다(합쳐 500자를 넘으면 `400 COMMON_INVALID_REQUEST`, `field=sourceNote`).
 5. `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`, `createdBy = updatedBy =` 인증된 관리자의 관리자 계정 id로 저장한다.
    생략한 선택값은 NULL이다.
+6. 중복 의심 후보를 확인하고 등록했으면(`DUPLICATE_SUSPECTED`) 커밋 뒤 응답 `matchingWarning`에 같은 키 후보가 생겨 다음 수집에서
+   매칭이 바뀔 수 있는 저장 거래 수를 붙인다(경고만, 2026-10-26 결정 D1). 후보가 없던 등록은 null이다.
 
 ### Response
 
@@ -36812,12 +36854,15 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 
 - 좌표 범위를 검사한다. `address`나 `legalDongCode`가 바뀌면 주소 검색 법정동 일치를 다시 검사한다.
 - 중복 확인은 다시 하지 않는다. `complexCode`·`source`·`createdBy`는 바뀌지 않고 `updatedBy`·`updatedAt`이 바뀐다.
+- 이름·주소·법정동·동 이름이 바뀌어 매칭 키(도로명 키·법정동+단지명 키)가 달라지면 커밋 뒤 응답 `matchingWarning`에 다음 수집에서
+  매칭이 바뀔 수 있는 저장 거래 수를 붙인다(경고만, 2026-10-26 결정 D1, 중복 확인 절 "매칭 영향 경고"). 수동 단지를 정리하려면 수정 대신
+  아래 "수동 단지 삭제·이관"을 쓴다.
 
 ### Response
 
 #### 200 OK
 
-`data`는 상세 조회와 같은 형식, `code`는 `ADMIN_APARTMENT_UPDATE_SUCCESS`다.
+`data`는 상세 조회와 같은 형식(`matchingWarning` 포함), `code`는 `ADMIN_APARTMENT_UPDATE_SUCCESS`다.
 
 #### Exception
 
@@ -36996,6 +37041,231 @@ Content-Type: application/json
 
 ---
 
+## 수동 단지 삭제·이관 미리보기
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+2026-10-26 결정 D1. 수동 단지(`source = MANUAL`)를 같은 시군구의 다른 아파트로 정리할 때 쓴다. 병합(238)으로 수동 단지를 흡수하면 매칭
+키가 사라져 다음 정기 수집이 그 단지에 붙어 있던 저장 거래를 조용히 떼어내므로(D2: 매칭 실패 → 행 삭제 + 결손), 병합은 수동 단지 흡수를
+막고 이 API로 거래를 수동 규칙으로 먼저 고정한 뒤 지운다. 경로 접두·인증·권한·공통 Exception은 위 공통 정책과 같다.
+
+실행과 같은 검증·계획으로 옮길 거래 수(aptSeq별), 만들거나 바꿀 규칙과 그 재연결 미리보기(226 엔진), 테이블별 이전·삭제 수, 경고를
+돌려준다. 데이터를 바꾸지 않고 잠그지도 않는다.
+
+### Request
+
+```json
+{
+  "targetApartmentId": 2107,
+  "reason": "K-apt에 등재된 같은 단지(2107)로 정리합니다."
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `targetApartmentId` | Long | Y | 이관 대상 아파트 id(1 이상). 수동 단지와 다른, 같은 시군구의 아파트(K-apt·수동 모두 가능) |
+| `reason` | String | Y | 이관 사유 1~500자. 이관 이력에 남고, 재연결 이력 사유는 `수동 단지 이관({manualId}→{targetId}): ` + 사유(500자에서 자름) |
+
+### 처리 기준(실행과 같음)
+
+1. 검증: 두 아파트가 있어야 하고(`404`), 이관할 쪽이 `MANUAL`이어야 하며(`409 APARTMENT_TRANSFER_NOT_MANUAL`), 대상이 다른 아파트이고
+   (`400 APARTMENT_TRANSFER_INVALID_TARGET`) 같은 시군구여야 한다(`400 APARTMENT_TRANSFER_DISTRICT_MISMATCH`).
+2. 규칙·재연결 계획: 수동 단지에 붙은 저장 거래의 `(apt_seq, apt_dong)`과 살아 있는 수동 규칙으로 단계를 정한다(aptSeq 오름차순,
+   단지 전체 → 동 순서). 재연결은 모두 **전체 기간**(`fromYm`·`toYm` 없음)이다.
+   - 단지 전체 규칙(`aptDong = ''`)이 수동 단지를 가리키면 `RULE_UPDATE`. 아니고 동 없는 거래가 있으면 단지 전체 `RULE_APPLY`(대상
+     아파트 규칙이 이미 있으면 재사용, 다른 아파트 규칙이면 `409 MATCH_RULE_CONFLICT`).
+   - 동 규칙이 수동 단지를 가리키면 그 동 `RULE_UPDATE`(동 규칙이 단지 전체 규칙보다 우선한다).
+   - 규칙 없는 동의 거래는 단지 전체 단계가 있으면 그 범위(그 aptSeq 전체)에 들고, 없으면 그 동 `RULE_APPLY`다.
+   - `apt_seq`가 없는 거래(재적재 전 행)는 규칙 없이 참조 이전 단계에서 대상으로 바로 옮긴다.
+3. 참조 이전: 실거래 외 참조는 238 병합과 같은 대상·충돌 규칙으로 옮긴다(위 "분할 단지 병합 공통 정책"의 이전 대상). 단, 수동 단지를
+   가리키던 **지운 수동 매칭 규칙**(소프트 삭제, "이 단지에 자동 매칭하지 않음" 표시. 2의 `RULE_UPDATE`가 남길 옛 규칙 포함)은 대상으로
+   옮기지 않고 지운다(2026-10-26 round1 N1). 옮기면 그 aptSeq(+동) 거래가 대상에 자동 매칭되지 않아 다음 수집이 대상의 저장 거래를
+   떼어내기 때문이다. 살아 있는 규칙은 옮긴다. 238 병합은 지운 규칙도 그대로 옮긴다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_TRANSFER_PREVIEW_SUCCESS",
+  "message": "수동 단지 삭제·이관 미리보기를 계산했습니다.",
+  "data": {
+    "manualApartmentId": 3382,
+    "targetApartmentId": 2107,
+    "transactionCount": 12,
+    "transactionsByAptSeq": [{ "aptSeq": "11680-4220", "count": 12 }],
+    "transactionsWithoutAptSeq": 0,
+    "relinks": [
+      {
+        "aptSeq": "11680-4220",
+        "aptDong": "",
+        "operation": "RULE_APPLY",
+        "ruleId": null,
+        "targetTransactions": 12,
+        "changes": [{ "fromApartmentId": 3382, "toApartmentId": 2107, "count": 12 }],
+        "unchangedCount": 0,
+        "detachCount": 0,
+        "pendingRecoverable": 1,
+        "skippedNoSource": 0
+      }
+    ],
+    "moves": {
+      "apartment_transaction": 0,
+      "study": 1,
+      "report": 0,
+      "post": 0,
+      "chatbot_conversation": 0,
+      "apartment_rag_document": 0,
+      "apartment_match_rule": 0,
+      "apartment_kapt_link_decision": 0,
+      "property_listing": 0,
+      "apartment_review_pending": 0,
+      "apartment_favorite": 2,
+      "apartment_image": 0,
+      "apartment_kapt_alias": 0
+    },
+    "deletions": { "apartment_favorite": 1, "apartment_image": 0, "apartment_match_rule": 0 },
+    "warnings": [],
+    "ingestRunning": false
+  },
+  "timestamp": "2026-10-26T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `transactionCount` | Integer | 수동 단지에 붙은 저장 거래 수 |
+| `transactionsByAptSeq[]` | Array | aptSeq별 저장 거래 수(aptSeq 오름차순, aptSeq 없는 거래 제외) |
+| `transactionsWithoutAptSeq` | Integer | aptSeq가 없어 규칙 없이 바로 옮길 거래 수 |
+| `relinks[]` | Array | 만들거나 바꿀 규칙과 그 재연결 미리보기(실행 순서). 값은 226 "재연결 미리보기"와 같은 의미 |
+| `relinks[].operation` | String | `RULE_APPLY`(새 규칙 또는 이미 대상을 가리키는 규칙 재사용), `RULE_UPDATE`(수동 단지를 가리키던 규칙을 대상으로) |
+| `relinks[].ruleId` | Long, nullable | 바꿀 규칙 또는 재사용할 규칙 id. 새로 만들면 null |
+| `relinks[].targetTransactions` | Integer | 재연결 범위 안 저장 거래 수(수동 단지 외 아파트 거래 포함) |
+| `relinks[].changes[]` | Array | 아파트가 바뀔 거래 수 `{ fromApartmentId, toApartmentId, count }` |
+| `moves` | Object | 테이블 → 대상으로 옮길 행 수(병합과 같은 11개 키). `apartment_transaction`은 재연결 뒤 남아 바로 옮길 거래 수, `apartment_match_rule`은 옮길 살아 있는 규칙 수(지운 규칙 제외) |
+| `deletions` | Object | `apartment_favorite`·`apartment_image` → 충돌로 지울 행 수, `apartment_match_rule` → 대상으로 옮기지 않고 지울 지운 규칙 수(이번 `RULE_UPDATE`로 지워질 옛 규칙 포함) |
+| `warnings[]` | Array | 이관을 막지 않는 안내 `{ code, message }` |
+| `ingestRunning` | Boolean | 적재가 실행 중이라 지금 실행하면 `409`(잠금 없이 본 값, 안내용) |
+
+`warnings[].code`:
+
+| code | 상황 |
+| --- | --- |
+| `OTHER_APARTMENT_TRANSACTIONS_MOVED` | 규칙이 aptSeq(+동) 전체에 걸려 다른 아파트에 붙어 있던 거래도 옮겨짐(같은 aptSeq가 여러 단지로 나뉜 경우 확인) |
+| `TRANSACTIONS_NOT_TO_TARGET` | 수동 단지 거래 중 대상이 아닌 곳(다른 아파트를 가리키는 동 규칙, 결손)으로 갈 거래가 있음 |
+| `TRANSACTIONS_WITHOUT_APT_SEQ` | aptSeq 없는 거래를 규칙 없이 바로 옮김 |
+| `DELETED_MATCH_RULES_DISCARDED` | 수동 단지를 가리키던 지운 규칙 N건(이번 `RULE_UPDATE`로 지워질 옛 규칙 포함)을 대상으로 옮기지 않고 지움(건수는 메시지와 `deletions.apartment_match_rule`). 지운 행은 이관 이력에 남는다. round1 N1에서 `DELETED_MATCH_RULE_MOVED`(이관)를 대신함 |
+| `REPORT_IN_PROGRESS` | 수동 단지에 생성 대기·진행 중 리포트가 있음 |
+| `UNFINISHED_RELINK` | 수동 단지를 목표로 한 미완료 재연결(`RUNNING`·`PARTIAL`·`FAILED`)이 있음 |
+| `INGEST_RUNNING` | 적재가 실행 중이라 지금 실행하면 `409` |
+
+#### Exception
+
+| HTTP | code | 상황 | `data` |
+| --- | --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `targetApartmentId`·`reason` 누락·형식, `manualApartmentId` 1 미만 | `{ "field", "reason" }` |
+| `400` | `APARTMENT_TRANSFER_INVALID_TARGET` | 대상이 수동 단지 자신 | `{ "manualApartmentId", "targetApartmentId" }` |
+| `400` | `APARTMENT_TRANSFER_DISTRICT_MISMATCH` | 두 아파트의 시군구가 다름 | `{ "manualDistrictCode", "targetDistrictCode" }` |
+| `404` | `APARTMENT_NOT_FOUND` | 수동 단지 또는 대상 없음(이미 이관돼 지워진 경우 포함) | `{ "missingApartmentIds": [..] }` |
+| `409` | `APARTMENT_TRANSFER_NOT_MANUAL` | 이관할 쪽이 `KAPT` 단지 | `{ "apartmentId", "source" }` |
+| `409` | `MATCH_RULE_CONFLICT` | 계획한 키의 살아 있는 규칙이 수동 단지·대상이 아닌 다른 아파트를 가리킴(226 엔진) | 226 재연결과 같음 |
+
+---
+
+## 수동 단지 삭제·이관 실행
+
+Domain: Admin Apartment
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer
+담당자: 최태선
+연동여부: 관리자 화면(224)
+
+되돌릴 수 없다. 요청 본문은 미리보기와 같다. 인증된 관리자의 관리자 계정 id를 처리자(`transferredBy`, 재연결 이력 `ADMIN:{id}`)로
+남긴다.
+
+### 처리 기준
+
+전체를 162 적재 잠금 안에서 실행한다(적재·다른 관리자 변경 실행 중이면 `409 ADMIN_APARTMENT_INGEST_RUNNING`, 아무것도 바꾸지 않음).
+
+1. 미리보기와 같은 검증·계획을 다시 하고, 모든 단계를 226 엔진 미리보기로 먼저 검사한다(중간 단계 규칙 충돌로 일부만 옮긴 채 멈추지 않게).
+2. 단계마다 226 재연결 엔진으로 실행한다(규칙 저장·수정 → 범위 안 저장 거래 재판정(500건 묶음 커밋) → 범위 안 PENDING 결손 복구).
+   단계마다 `transaction_relink_history` 1행이 남는다.
+3. 어느 단계든 `SUCCEEDED`가 아니면 거기서 멈추고 **수동 단지를 지우지 않는다**. 응답 `status`는 커밋된 것이 있으면 `PARTIAL`, 없으면
+   `FAILED`이고 `code`는 `ADMIN_APARTMENT_TRANSFER_INCOMPLETE`(HTTP 200)다. 226 재연결 재시도(`POST /api/v1/admin/apartment/relinks/{historyId}/retry`)로
+   이어서 맞추거나 이관을 다시 실행한다(남은 거래만 다시 계획하고, 이미 대상으로 바뀐 규칙은 재사용한다).
+4. 모두 `SUCCEEDED`면 한 트랜잭션에서: 두 행을 id 순으로 잠그고 1의 검증을 다시 한 뒤 → 수동 단지를 가리키는 지운 수동 매칭 규칙을
+   지우고(대상으로 옮기지 않음, round1 N1) → 실거래 외 참조(찜·스터디·리포트·게시글·챗봇·RAG·이미지·살아 있는 수동 규칙·결정 기록)와
+   aptSeq 없는 거래를 238 병합 규칙으로 대상에 옮기고 → 수동 단지 행을 지우고 → `apartment_transfer_history` 1행을 남긴다. 지운 규칙
+   행은 `manual_snapshot.discardedMatchRules`(`id`, `aptSeq`, `aptDong`, `deletedAt`)에, 건수는 `deleted_counts.apartment_match_rule`에 남는다.
+
+다음 정기 수집은 저장한 수동 규칙으로 그 거래를 대상 아파트에 `MANUAL_RULE`로 붙이므로 행 수와 연결이 유지된다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_APARTMENT_TRANSFER_SUCCESS",
+  "message": "수동 단지를 이관하고 삭제했습니다.",
+  "data": {
+    "transferHistoryId": 5,
+    "status": "SUCCEEDED",
+    "manualApartmentId": 3382,
+    "targetApartmentId": 2107,
+    "relinks": [
+      {
+        "aptSeq": "11680-4220",
+        "aptDong": "",
+        "operation": "RULE_APPLY",
+        "ruleId": 17,
+        "relinkHistoryId": 41,
+        "status": "SUCCEEDED",
+        "counts": { "scanned": 12, "relinked": 12, "unchanged": 0, "detached": 0, "skippedNoSource": 0, "ruleDetached": 0 }
+      }
+    ],
+    "moves": { "apartment_transaction": 0, "study": 1, "apartment_favorite": 2 },
+    "deletions": { "apartment_favorite": 1, "apartment_image": 0, "apartment_match_rule": 0 }
+  },
+  "timestamp": "2026-10-26T10:00:05+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `transferHistoryId` | Long, nullable | `apartment_transfer_history.id`. 완료가 아니면 null |
+| `status` | String | `SUCCEEDED`, `PARTIAL`(일부 재연결만 반영, 수동 단지 유지), `FAILED`(반영 없음, 수동 단지 유지) |
+| `relinks[]` | Array | 실행한 단계(멈춘 단계까지). `ruleId`는 만들거나 바꾼 규칙, `relinkHistoryId`·`status`·`counts`는 226 재연결 실행 결과와 같다(`counts` 전체 필드는 226 절, 예시는 일부) |
+| `moves`·`deletions` | Object | 옮기고 지운 행 수(병합과 같은 키 + `deletions.apartment_match_rule` 지운 규칙 삭제 수, 예시는 일부만). 완료가 아니면 빈 객체 |
+
+`code`: 완료면 `ADMIN_APARTMENT_TRANSFER_SUCCESS`, 재연결 미완료면 `ADMIN_APARTMENT_TRANSFER_INCOMPLETE`("거래 재연결이 끝나지 않아 수동
+단지를 삭제하지 않았습니다. …").
+
+#### Exception
+
+미리보기 Exception에 다음을 더한다.
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `409` | `ADMIN_APARTMENT_INGEST_RUNNING` | 적재 Job·파이프라인·다른 관리자 변경 실행 중. 아무것도 바꾸지 않음 |
+
+### 프론트 처리
+
+- 실행 전 미리보기를 보여 주고 확인을 받는다(되돌리기 없음). `OTHER_APARTMENT_TRANSACTIONS_MOVED` 경고는 특히 확인한다.
+- `ADMIN_APARTMENT_TRANSFER_INCOMPLETE`면 수동 단지가 남아 있으므로 재연결 재시도 또는 이관 재실행을 안내한다.
+- 성공 후 수동 단지 id로 열려 있던 화면·캐시는 지운다(그 id는 `404`).
+
+---
+
 ## 분할 단지 병합 공통 정책
 
 S15P31F104-238(ADMIN-BE-004). K-apt가 한 물리 단지를 단지코드 여러 개로 나눠 등록해(동별: 등촌우성101동/102동 등) 우리 DB에
@@ -37004,8 +37274,8 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 
 - **병합 조건:** 대표·흡수 아파트가 모두 있고 서로 다르며, 흡수 대상은 1~5개(중복 없음), 모두 대표와 같은 시군구(`districtCode`)다.
   `KAPT` 아파트를 `MANUAL` 대표에 흡수할 수 없다(223 전환을 먼저 한다). **`MANUAL` 아파트는 흡수할 수 없다**(2026-10-26 결정 D1,
-  `400 APARTMENT_MERGE_MANUAL_NOT_ALLOWED`): 수동 단지를 흡수하면 매칭 키가 사라져 다음 수집이 그 거래를 떼어낸다.
-  따라서 병합은 K-apt 분할 등록 단지끼리만 한다.
+  `400 APARTMENT_MERGE_MANUAL_NOT_ALLOWED`): 수동 단지를 흡수하면 매칭 키가 사라져 다음 수집이 그 거래를 떼어내므로 위 "수동 단지
+  삭제·이관"을 쓴다. 따라서 병합은 K-apt 분할 등록 단지끼리만 한다.
   대표·흡수 중 하나라도 이름에 `임대`가 들어 있으면 병합하지 않는다(2026-10-22 사용자 결정).
 - **한 트랜잭션:** 대상 아파트 행을 id 순으로 잠그고(`FOR UPDATE`) 조건을 다시 확인한 뒤, 흡수 아파트를 가리키는 모든 행을 대표
   `apartmentId`로 옮기고 흡수 아파트 행을 지운다. 어느 단계든 실패하면 전부 롤백한다. 같은 병합을 동시에 두 번 요청하면 먼저 잠금을 잡은
@@ -37025,7 +37295,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 - **대표 값:** `id`·`complexCode`·이름·주소·좌표·법정동·준공연월은 대표 값 그대로다. 세대수·주차는 별칭 합계(값이 있는 것만 더함,
   모두 없으면 null)다.
 - **적재 Job·다른 관리자 변경과 배타:** 162 `IngestJobRunner` 잠금을 기다리지 않고 잡는다(`tryLock`). 잠금을 잡지 못하거나(같은 병합의
-  동시 요청, 223 등록·전환, 207 규칙·제외 등 다른 관리자 변경 실행 중) 아파트·실거래 적재 Job이 실행 중이거나 파이프라인이
+  동시 요청, 223 등록·전환·이관, 207 규칙·제외, 226 재연결 등 다른 관리자 변경 실행 중) 아파트·실거래 적재 Job이 실행 중이거나 파이프라인이
   진행 중이면 `409 APARTMENT_MERGE_INGEST_RUNNING`이고 아무것도 바꾸지 않는다. 병합이 끝날 때까지(커밋 포함) 새 적재 실행·재시작은 잠금을 기다린다.
 - **되돌리기 없음(2026-10-22 사용자 결정):** 분리 API는 없다. 이력에는 건수·흡수 아파트 스냅샷만 남기고 옮긴 행 id는 남기지 않는다.
   흡수 아파트 id로 들어오는 사용자 API 요청은 `404`가 된다(리다이렉트는 Deferred).
@@ -37038,7 +37308,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 | `400` | `COMMON_INVALID_REQUEST` | `representativeId`·`absorbedIds` 누락, 1 미만, `absorbedIds` 0개 또는 6개 이상 | `{ "field", "reason" }` |
 | `400` | `APARTMENT_MERGE_INVALID_TARGET` | `absorbedIds` 중복, 대표가 흡수 대상에 포함 | `{ "reason" }` |
 | `400` | `APARTMENT_MERGE_DISTRICT_MISMATCH` | 흡수 아파트의 시군구가 대표와 다름 | `{ "mismatchedApartmentIds": [..] }` |
-| `400` | `APARTMENT_MERGE_MANUAL_NOT_ALLOWED` | 흡수 대상에 `MANUAL` 아파트가 있음(2026-10-26 결정 D1) | `{ "manualApartmentIds": [..] }` |
+| `400` | `APARTMENT_MERGE_MANUAL_NOT_ALLOWED` | 흡수 대상에 `MANUAL` 아파트가 있음(2026-10-26 결정 D1) | `{ "manualApartmentIds": [..], "transferPath" }` |
 | `400` | `APARTMENT_MERGE_KAPT_INTO_MANUAL` | 대표가 `MANUAL`인데 흡수 대상에 `KAPT`가 있음 | `{ "kaptApartmentIds": [..] }` |
 | `400` | `APARTMENT_MERGE_RENTAL_NOT_ALLOWED` | 대표·흡수 중 이름에 `임대`가 들어간 아파트가 있음 | `{ "apartmentIds": [..] }` |
 | `404` | `APARTMENT_NOT_FOUND` | 대표 또는 흡수 아파트 없음(이미 병합돼 지워진 흡수 대상 포함) | `{ "missingApartmentIds": [..] }` |
@@ -37126,6 +37396,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
 | --- | --- |
 | `REPORT_IN_PROGRESS` | 흡수 아파트에 생성 대기·진행 중(`PENDING`·`IN_PROGRESS`) 리포트가 있음. 완료 뒤 병합 권장 |
 | `DELETED_MATCH_RULE_MOVED` | 흡수 아파트를 가리키던 지운 수동 매칭 규칙이 대표로 옮겨져, 그 aptSeq(+동) 거래가 대표에 자동 매칭되지 않음 |
+| `UNFINISHED_RELINK` | 흡수 아파트를 목표로 한 미완료 재연결(226 `RUNNING`·`PARTIAL`·`FAILED`, 목표 `apartmentId` 또는 이력 규칙의 아파트)이 있음. 병합 뒤 재시도하면 없어진 아파트를 가리켜 실패할 수 있어 먼저 끝내거나 대표로 새로 재연결 권장(2026-10-26 검토 238 m2) |
 | `INGEST_RUNNING` | 적재 Job이 실행 중이라 지금 실행하면 `409`(잠금 없이 본 값이라 안내용) |
 
 수동 단지 흡수 금지(2026-10-26 결정 D1) 뒤로 `REPRESENTATIVE_MANUAL`·`ABSORBED_MANUAL` 경고는 나오지 않는다.
@@ -37273,7 +37544,7 @@ URI: /api/v1/admin/apartment/apartments/merge-candidates
 연동여부: 관리자 화면(224)
 
 저장된 실거래에서 같은 `apt_seq`가 같은 시군구 아파트 2개 이상에 연결된 경우를 병합 후보로 돌려준다. 이름에 `임대`가 들어간
-아파트와 수동 단지(`MANUAL`, 2026-10-26 결정 D1)는 먼저 빼고 센다(분양·임대 쌍은 후보가 아님). 자동 병합은 하지 않는다. 매칭 오류로 묶인 다른 단지 쌍이 섞일 수 있으므로
+아파트와 수동 단지(`MANUAL`, 2026-10-26 결정 D1 — 수동 단지는 "수동 단지 삭제·이관"으로 정리)는 먼저 빼고 센다(분양·임대 쌍은 후보가 아님). 자동 병합은 하지 않는다. 매칭 오류로 묶인 다른 단지 쌍이 섞일 수 있으므로
 관리자가 확인한 뒤 병합한다. 데이터를 바꾸지 않는다.
 
 ### Request
@@ -37335,12 +37606,17 @@ S15P31F104-207(ADMIN-BE-002). 단지 매칭에 실패해 결손(`ingest_gap` PEN
   `401`·`403`이고 아무것도 바꾸지 않음). 처리자는 인증된 관리자의 관리자 계정 id다: 수동 규칙 `created_by`는 그 id(운영 SQL로 넣은 규칙은 null),
   결손 `resolved_by`·제외 규칙 `created_by`·`deleted_by`는 `ADMIN:{관리자 계정 id}`.
 - **이미 저장된 거래의 `apartmentId`는 바꾸지 않는다.** 바꿔야 하는 경우(`EXISTING_TRANSACTIONS_AFFECTED`, 같은 키 다른 아파트 규칙
-  `MATCH_RULE_CONFLICT`)는 409로 막고 기존 거래 재매칭(S15P31F104-226)에 맡긴다. 규칙 삭제(기존 거래를 떼어내 결손으로 되돌림)만 예외로 노출한다.
+  `MATCH_RULE_CONFLICT`)는 기존 거래 재연결(S15P31F104-226, 아래 "관리자 기존 매칭 검수·재연결 API")이 맡고, 409 `data.relinkPreviewPath`·
+  `data.relinkRequest`로 그 경로를 안내한다. 규칙 삭제(기존 거래를 떼어내 결손으로 되돌림)만 예외로 노출한다.
 - **적재 Job·다른 관리자 변경과 배타:** 규칙 적용·삭제, 제외 생성·해제는 적재 Job(아파트·실거래)이 실행 중이거나 파이프라인이 진행 중이면
   `409 ADMIN_TRANSACTION_INGEST_RUNNING`이고 아무것도 바꾸지 않는다(Job이 시작 때 만든 규칙 스냅샷으로 끝까지 수집하기 때문). 다른 관리자 변경
-  (238 병합, 다른 207 변경)이 실행 중이어도 기다리지 않고 같은 409다(같은 잠금). 조회·미리보기는 막지 않는다.
+  (238 병합, 226 재연결, 다른 207 변경)이 실행 중이어도 기다리지 않고 같은 409다(S15P31F104-226, 같은 잠금). 조회·미리보기는 막지 않는다.
 - **즉시 재처리:** 규칙 적용·제외 해제는 저장(커밋) 뒤 그 범위의 결손을 바로 재처리하고 결과를 `reprocess`로 돌려준다. 재처리가 실패해도
   규칙은 남고 `reprocess.status=FAILED`이며 다음 정기 적재가 처리한다.
+- **후보 경고(2026-10-26 결정 D5):** 결손 묶음·목록은 후보 아파트(`candidateApartmentIds`)마다 결손 원문과 비교한 경고(`candidateWarnings`)를
+  준다. 규칙은 226 검수 조회의 경고와 같다(원문 도로명 키 ↔ 후보 주소 키 불일치·법정동 차이 `ADDRESS_MISMATCH`, 원문 `buildYear` ↔ 준공연도
+  3년 이상 `BUILD_YEAR_GAP`, 원문 도로명 키 후보 2개 이상 `MULTIPLE_ROAD_CANDIDATES`). match-v2 부분일치 보류(`REVIEW_REQUIRED`)는 저장 거래가
+  아니라 226 검수 조회에 나오지 않으므로 이 경고로 확인한다. 확인 필요 표시일 뿐 오매칭 확정이 아니다.
 - 공공데이터 API는 조회 API에서 부르지 않는다. 원문 보완은 재수집 API가 적재 Job으로만 한다.
 - 응답은 공통 5필드 `ApiResponse<T>`, 시각은 Asia/Seoul ISO-8601 오프셋이다. 목록 페이지는 `{content, totalElements, page, size, totalPages}`이고
   `page` 기본 0, `size` 1~100 기본 20이다.
@@ -37389,7 +37665,7 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCod
 | Query | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `districtCode` | String | N | 시군구 코드 숫자 5자리(payload `sggCd`) |
-| `reasonCode` | String | N | `APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, `INVALID_FIELD`, `PARSE_ERROR` |
+| `reasonCode` | String | N | `APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, `REVIEW_REQUIRED`(226 부분일치 보류), `INVALID_FIELD`, `PARSE_ERROR` |
 | `page`, `size` | Integer | N | 공통 정책 |
 
 ### Response
@@ -37417,6 +37693,16 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCod
         "countsByMonth": { "202608": 6, "202609": 6 },
         "countsByReason": { "AMBIGUOUS_MATCH": 1, "APARTMENT_NOT_FOUND": 11 },
         "candidateApartmentIds": [3382, 3383],
+        "candidateWarnings": [
+          {
+            "apartmentId": 3382, "exists": true, "apartmentName": "역삼미등록빌", "address": "서울특별시 강남구 역삼로 314",
+            "completionYearMonth": "2004-03", "warnings": ["MULTIPLE_ROAD_CANDIDATES"]
+          },
+          {
+            "apartmentId": 3383, "exists": true, "apartmentName": "역삼미등록빌2차", "address": "서울특별시 강남구 역삼로 314",
+            "completionYearMonth": "2009-11", "warnings": ["BUILD_YEAR_GAP", "MULTIPLE_ROAD_CANDIDATES"]
+          }
+        ],
         "activeRules": [{ "ruleId": 17, "aptDong": "103", "apartmentId": 3382, "apartmentName": "역삼미등록빌" }],
         "storedTransactionCount": 2,
         "linkedApartments": [{ "apartmentId": 3382, "name": "역삼미등록빌", "transactionCount": 2 }]
@@ -37441,10 +37727,22 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCod
 | `countsByDong` | Object | 동 → 건수. 동이 없으면 키 `""` |
 | `countsByMonth` | Object | 계약월(yyyyMM) → 건수 |
 | `countsByReason` | Object | 사유 → 건수 |
-| `candidateApartmentIds` | Array(Long) | 매처가 하나로 확정하지 못한 후보 아파트 id 합집합(`AMBIGUOUS_MATCH` 결손) |
+| `candidateApartmentIds` | Array(Long) | 매처가 하나로 확정하지 못한 후보 아파트 id 합집합(`AMBIGUOUS_MATCH`·`REVIEW_REQUIRED` 결손) |
+| `candidateWarnings[]` | Array | 후보마다 원문과 비교한 경고(`candidateApartmentIds` 순서, 아래 표). 묶음은 그 후보를 가진 결손 원문마다 계산한 경고의 합집합 |
 | `activeRules[]` | Array | 이 aptSeq의 살아 있는 수동 매칭 규칙(`aptDong` 빈 문자열 = 단지 전체) |
 | `storedTransactionCount` | Integer | 이 aptSeq로 이미 저장된 실거래 수 |
 | `linkedApartments[]` | Array | 저장 실거래가 연결된 아파트와 건수(많은 순). 둘 이상이면 분할 단지 의심(238 병합) |
+
+`candidateWarnings[]` 항목(2026-10-26 결정 D5, 목록 조회도 같다):
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `apartmentId` | Long | 후보 아파트 id |
+| `exists` | Boolean | 아파트 행이 있으면 true. 병합·삭제로 사라진 후보면 false이고 `apartmentName`·`address`·`completionYearMonth`는 null, `warnings`는 빈 배열 |
+| `apartmentName`, `address`, `completionYearMonth` | String | 후보 아파트 정보 |
+| `warnings` | Array(String) | `ADDRESS_MISMATCH`(원문 도로명 키가 후보 주소 키와 다르거나 법정동이 다름), `BUILD_YEAR_GAP`(원문 `buildYear`와 준공연도 3년 이상 차이), `MULTIPLE_ROAD_CANDIDATES`(원문 도로명 키 후보 2개 이상). 원문을 읽지 못하면 빈 배열 |
+
+예: 원문 개포자이르네(언주로7길 6, 2022) ↔ 후보 개포자이아파트(개포로109길 69, 2004-06)는 `["ADDRESS_MISMATCH", "BUILD_YEAR_GAP"]`이다.
 
 #### Exception
 
@@ -37497,6 +37795,16 @@ GET /api/v1/admin/apartment/transaction-gaps?aptSeq=11680-9999&aptDong=101&fromY
         "reasonDetail": "candidateApartmentIds=3382,3383 stage=ROAD_ADDRESS, candidates=2, sameName=0, nameKey=역삼미등록빌, keys=[rule=11680-9999|101, road=11680|역삼로|314|0]",
         "triedKeys": ["rule=11680-9999|101", "road=11680|역삼로|314|0"],
         "candidateApartmentIds": [3382, 3383],
+        "candidateWarnings": [
+          {
+            "apartmentId": 3382, "exists": true, "apartmentName": "역삼미등록빌", "address": "서울특별시 강남구 역삼로 314",
+            "completionYearMonth": "2004-03", "warnings": ["MULTIPLE_ROAD_CANDIDATES"]
+          },
+          {
+            "apartmentId": 3383, "exists": true, "apartmentName": "역삼미등록빌2차", "address": "서울특별시 강남구 역삼로 314",
+            "completionYearMonth": "2009-11", "warnings": ["BUILD_YEAR_GAP", "MULTIPLE_ROAD_CANDIDATES"]
+          }
+        ],
         "matcherVersion": "match-v1",
         "retryCount": 2,
         "payload": {
@@ -37524,6 +37832,7 @@ GET /api/v1/admin/apartment/transaction-gaps?aptSeq=11680-9999&aptDong=101&fromY
 | --- | --- | --- |
 | `triedKeys` | Array(String) | 매처가 시도한 키(`reasonDetail`의 `keys=[..]`, 없으면 빈 배열) |
 | `candidateApartmentIds` | Array(Long) | 확정하지 못한 후보(없으면 빈 배열) |
+| `candidateWarnings[]` | Array | 후보마다 이 결손 payload와 비교한 경고(D5, 묶음 조회의 표와 같다). 후보가 없으면 빈 배열 |
 | `payload` | Object | 결손 payload(API 원문 필드명·값). 서비스 키 없음 |
 | `sourceRecordIds` | Array(Long) | 같은 `gapKey`의 보관 원문 id. 원문 보관 배포 전 결손이면 빈 배열 |
 
@@ -37737,10 +38046,22 @@ URI: /api/v1/admin/apartment/match-rules
 | --- | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | 미리보기와 같다 | `{ "field", "reason" }` |
 | `404` | `APARTMENT_NOT_FOUND` | 대상 아파트 없음 | `{ "apartmentId" }` |
-| `409` | `MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED` | 다른 아파트로 저장된 거래가 있음(226 재매칭 필요) | `{ "blockReason", "pendingGapsCovered", "pendingGapsNotCovered", "existingTransactionsAffected" }` |
+| `409` | `MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED` | 다른 아파트로 저장된 거래가 있음(226 재연결로 처리) | `{ "blockReason", "pendingGapsCovered", "pendingGapsNotCovered", "existingTransactionsAffected", "relinkPreviewPath", "relinkRequest" }` |
 | `409` | `MATCH_RULE_NOTHING_TO_COVER` | 동 규칙인데 덮을 결손이 없음 | `{ "blockReason", "pendingGapsCovered", "pendingGapsNotCovered", "existingTransactionsAffected" }` |
-| `409` | `MATCH_RULE_CONFLICT` | 같은 aptSeq·동의 살아 있는 규칙이 다른 아파트로 있음 | `{ "ruleId", "apartmentId" }` |
+| `409` | `MATCH_RULE_CONFLICT` | 같은 aptSeq·동의 살아 있는 규칙이 다른 아파트로 있음(226 `RULE_UPDATE`로 바꾼다) | `{ "ruleId", "apartmentId", "relinkPreviewPath", "relinkRequest" }` |
 | `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 또는 다른 관리자 변경 실행 중 | null |
+
+`relinkPreviewPath`는 `/api/v1/admin/apartment/relinks/preview`, `relinkRequest`는 그 미리보기 요청 본문 예시다(사유 `reason`은 관리자가 채운다).
+
+```json
+{
+  "relinkPreviewPath": "/api/v1/admin/apartment/relinks/preview",
+  "relinkRequest": { "aptSeq": "11680-9999", "aptDong": "", "target": { "type": "RULE_APPLY", "apartmentId": 3382 } }
+}
+```
+
+`MATCH_RULE_CONFLICT`의 `relinkRequest.target`은 `{ "type": "RULE_UPDATE", "ruleId": <기존 규칙>, "apartmentId": <요청 아파트> }`다. 226 재연결의
+`RULE_APPLY`가 같은 충돌로 409일 때도 같은 키(`relinkRequest`)와 형식이다(2026-10-26 통일, 226 응답의 옛 `suggestedTarget` 키는 없앴다).
 
 409이면 규칙·거래·결손이 바뀌지 않는다. 재처리 실패는 오류 응답이 아니라 `reprocess.status=FAILED`다.
 
@@ -38099,6 +38420,599 @@ Job(`transactionSyncJob`, 마지막 결손 재처리 Step 포함)을 실행한�
 | `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 실행 중, 파이프라인 진행 중, 또는 다른 관리자 변경·실행 등록이 잠금을 쥐고 있음(기다리지 않음, 2026-10-26) |
 | `409` | `ADMIN_TRANSACTION_RECOLLECT_REJECTED` | 그날 runKey 999개 소진(`data.cause=RUN_KEY_EXHAUSTED`) 또는 Spring Batch가 실행 등록을 거절(`data.cause=LAUNCH_REJECTED`) |
 | `500` | `COMMON_INTERNAL_SERVER_ERROR` | 실거래 적재 Job이 등록돼 있지 않음(서버 설정 문제) |
+
+---
+
+## 관리자 기존 매칭 검수·재연결 API 공통 정책
+
+S15P31F104-226(ADMIN-BE-003). 이미 저장된 실거래가 올바른 아파트에 붙어 있는지 원문(207)·아파트 정보와 대조하고(검수), 잘못 붙은 aptSeq(+동)의
+저장 거래를 수동 규칙 적용·수정·해제 또는 재판정(기간 지정 가능)으로 다시 연결한다(재연결). 화면은 S15P31F104-227. 매처 정책·엔진 실행 순서·배포 시 전환 절차는
+`docs/BATCH_INGEST.md` 16절이 정본이다.
+
+- 경로: `/api/v1/admin/apartment/transaction-links/**`, `/api/v1/admin/apartment/relinks/**`.
+- **인증·권한:** "관리자 아파트 기준정보 API 공통 정책"과 같다(BE-071 관리자 웹 세션 + `APARTMENT` 권한, 변경은 XSRF 필요). 처리자는 인증된 관리자의
+  관리자 계정 id다: `ADMIN:{관리자 계정 id}`(검수자 `reviewedBy`, 이력 `requestedBy`, 결손 `resolved_by`), 새 규칙 `created_by`는 그 id.
+- **부분일치 정책(match-v2):** 매처는 같은 법정동 단지명 부분일치 후보를 찾으면(후보 1개여도) 저장하지 않고 `REVIEW_REQUIRED` 결손(후보 id)으로 둔다.
+  관리자가 확정하면 수동 규칙(`MANUAL_RULE`)으로 저장된다. `matchMethod=NAME_PARTIAL`은 옛 match-v1 저장분·이력에만 있다.
+- **연결:** 저장 거래의 `(aptSeq, aptDong, apartmentId)`. `aptDong`은 그 동에 살아 있는 동 규칙이 있으면 그 동, 아니면 `''`(단지 전체)이다.
+  검수 상태 `UNREVIEWED`(기본)·`CONFIRMED`·`ON_HOLD`. 확인 당시 근거(매처 버전, 이 연결에 적용되는 살아 있는 규칙 id(동 규칙 → 단지 전체 규칙),
+  그 aptSeq 원문 최대 id)가 지금과 다르면 조회에서 `CONFIRMED` 대신 `STALE`(재검수 필요)이다.
+- **차이 경고는 확인 필요 표시다.** `ADDRESS_MISMATCH`(원문 도로명 키가 아파트 주소·흡수 별칭과 다르거나 원문 법정동이 다름), `BUILD_YEAR_GAP`(원문
+  `buildYear`와 준공연도 3년 이상 차이), `MULTIPLE_ROAD_CANDIDATES`(원문 도로명 키 후보 2개 이상). 경고 건수를 "오매칭 N건"처럼 확정 수치로 쓰지 않는다.
+  같은 규칙을 207 결손 묶음·목록의 후보 경고(`candidateWarnings`, 2026-10-26 결정 D5)가 공유한다.
+- **기간은 재판정(`REMATCH`)에만 둔다(2026-10-26 결정 D2).** `RULE_APPLY`·`RULE_UPDATE`·`RULE_RELEASE`는 저장하는 규칙이 (aptSeq, 동) 전체에
+  걸리므로 `fromYm`·`toYm`을 받지 않는다(값이 오면 `400 RELINK_SCOPE_INVALID`). 기간을 두면 다음 수집이 기간 밖 거래를 이력 없이 바꾸기 때문이다.
+- **재연결 엔진(공통 실행 경로):** ① 규칙 변경(적용: 저장, 수정: 옛 규칙 소프트 삭제 + 새 규칙, 해제: D2 삭제 서비스) → ② 범위 안 저장 거래를
+  현재 규칙·매처로 다시 판정(500건 묶음 트랜잭션, 규칙 판정은 거래의 `apt_seq`·`apt_dong`만으로, 자동 매칭 단계가 필요하면 원문으로; 원문이 없으면 바꾸지
+  않고 `skippedNoSource`) → 매칭 실패면 행 삭제 + PENDING 결손 → ③ 범위 안 PENDING 결손 161 재처리. 범위(aptSeq·동, 재판정이면 기간) 밖 거래는 바꾸지
+  않는다. 원문·이력은 지우지 않는다.
+- **결과 상태:** `SUCCEEDED`(세 단계 완료), `PARTIAL`(일부 커밋 후 실패, 재시도로 이어서 맞춤), `FAILED`(아무것도 커밋 못 함, 또는 재시도 목표가
+  무효라 끝냄), `RUNNING`(실행 중). 서버 중단으로 `RUNNING`에 남은 이력은 기동 시 정리가 `PARTIAL`(무엇이든 커밋함)·`FAILED`(아무것도 커밋 못 함)와
+  `lastError=INTERRUPTED`로 끝낸다(재시도 가능). 실행·재시도는 동기이며 `PARTIAL`·`FAILED`도 HTTP 200이고 `code`가 `ADMIN_RELINK_PARTIAL`·`ADMIN_RELINK_FAILED`다. 규칙만 바뀌고
+  거래 갱신이 끝나지 않았으면 `SUCCEEDED`가 아니다.
+- **동시 실행 차단:** 실행·재시도·전환은 적재 Job(결손 재처리 Step 포함)·파이프라인·다른 관리자 변경(223 등록·전환·이관, 207 규칙·제외, 238 병합,
+  다른 재연결, 같은 요청의 동시 중복 포함)이 실행 중이면 `409 RELINK_INGEST_RUNNING`이고 아무것도 바꾸지 않는다(기다리지 않음, `tryLock`). 미리보기·조회는 막지 않고 미리보기에 `ingestRunning`을 준다.
+- 응답은 공통 5필드 `ApiResponse<T>`, 시각은 Asia/Seoul ISO-8601 오프셋, 목록 페이지는 `{content, totalElements, page, size, totalPages}`(`page` 기본 0,
+  `size` 1~100 기본 20)이다.
+
+#### 공통 Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 본문·파라미터 형식 오류. `data`는 `{ "field", "reason" }` |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료, 앱 Access Token만 보냄 |
+| `403` | `COMMON_FORBIDDEN` | `APARTMENT` 권한 없음, 변경 요청의 XSRF 토큰 누락·불일치 |
+| `409` | `RELINK_INGEST_RUNNING` | (실행·재시도·전환) 적재 Job·다른 관리자 변경 실행 중. `data` null |
+
+#### `counts` 객체(실행·재시도·이력)
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `scanned` | Integer | 판정한 범위 안 저장 거래 수(커밋된 묶음, 재시도 누적) |
+| `relinked` | Integer | 다른 아파트로 옮긴 수 |
+| `unchanged` | Integer | 아파트가 그대로인 수(매칭 방식·버전만 바뀐 경우 포함) |
+| `detached` | Integer | 재판정에서 매칭에 실패해 결손으로 옮긴 수 |
+| `skippedNoSource` | Integer | 원문이 없어 재판정하지 못한 수(바뀌지 않음, 207 재수집 후 다시 시도) |
+| `ruleDetached` | Integer | 규칙 해제(D2)로 떼어낸 수 |
+| `recovery` | Object\|null | 범위 안 PENDING 결손 재처리 결과 `{targeted, resolved, stillFailed, excluded, skipped, failedWithError}`(재처리 전이면 null) |
+| `recoveredTo` | Array\|null | 이 실행이 떼어낸 거래(항목 `DETACHED`) 중 복구 단계 뒤 다시 저장된 거래의 아파트별 수 `[{apartmentId, count}]`(건수 내림차순, 복구 단계 전이면 null). 규칙 해제 미리보기의 `changes`와 대조한다 |
+
+---
+
+## 실거래 연결 검수 목록 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-links
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-links?districtCode=11680&matchMethod=NAME_PARTIAL&reviewStatus=UNREVIEWED&warning=BUILD_YEAR_GAP&sourceAvailable=true&page=0&size=20
+```
+
+| 파라미터 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `districtCode` | String | N | 아파트 시군구 코드 숫자 5자리 |
+| `aptSeq` | String | N | aptSeq(20자 이하) |
+| `matchMethod` | String | N | `MANUAL_RULE`, `ROAD_ADDRESS`, `NAME`, `NAME_PARTIAL`. 그 방식 거래가 하나라도 있는 연결 |
+| `matcherVersion` | String | N | 그 버전 거래가 하나라도 있는 연결(20자 이하) |
+| `reviewStatus` | String | N | `UNREVIEWED`, `CONFIRMED`, `ON_HOLD`, `STALE` |
+| `warning` | String | N | `ADDRESS_MISMATCH`, `BUILD_YEAR_GAP`, `MULTIPLE_ROAD_CANDIDATES`. 연결마다 경고를 계산한 뒤 거르므로 `districtCode`·`aptSeq`와 함께 쓰기를 권한다 |
+| `sourceAvailable` | Boolean | N | `true`: 모든 거래에 원문 있음, `false`: 원문 없는 거래가 있음 |
+| `page`, `size` | Integer | N | 페이지 |
+
+### 처리 기준
+
+- 정렬: 부분일치(`NAME_PARTIAL`) 거래가 있는 연결 → 이름 일치(`NAME`) 거래가 있는 연결 → 그 밖, 같은 순위는 거래 수 내림차순, aptSeq·동·아파트 id.
+- 원문 표본은 그 연결 거래의 가장 최근 원문 1건이다. 경고는 그 표본과 아파트 정보로 계산한다(원문이 없으면 경고 없음).
+- `apt_seq`가 없는 옛 저장 행(재적재 전)은 나오지 않는다. 데이터를 바꾸지 않는다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_LINKS_SUCCESS",
+  "message": "실거래 연결 검수 목록 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "aptSeq": "11680-9001",
+        "aptDong": "",
+        "apartment": {
+          "id": 501, "name": "개포자이아파트", "address": "서울특별시 강남구 개포로109길 69",
+          "completionYearMonth": "2004-06", "legalDongCode": "1168010300"
+        },
+        "transactionCount": 20,
+        "matchMethods": ["NAME_PARTIAL"],
+        "matcherVersions": ["match-v1"],
+        "sourceAvailable": true,
+        "sourceMissingCount": 0,
+        "sourceSample": {
+          "sourceId": 77, "dedupKey": "11680-9001|2023-05-02|84.97|9|", "aptNm": "개포자이르네", "umdNm": "개포동",
+          "legalDongCode": "1168010300", "roadAddress": "언주로7길 6", "jibun": "1234", "buildYear": "2022"
+        },
+        "warnings": ["ADDRESS_MISMATCH", "BUILD_YEAR_GAP"],
+        "roadCandidateIds": [],
+        "reviewStatus": "UNREVIEWED",
+        "reviewedBy": null,
+        "reviewedAt": null,
+        "reviewNote": null,
+        "activeRuleId": null
+      }
+    ],
+    "totalElements": 1, "page": 0, "size": 20, "totalPages": 1
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `aptDong` | String | 연결 동. 살아 있는 동 규칙이 있는 동이면 그 동, 아니면 `''`(단지 전체) |
+| `transactionCount` | Integer | 저장 거래 수 |
+| `matchMethods`, `matcherVersions` | Array(String) | 거래의 매칭 방식·매처 버전(중복 없음, 사전순) |
+| `sourceAvailable` | Boolean | 모든 거래에 원문이 있으면 true |
+| `sourceMissingCount` | Integer | 원문 없는 거래 수 |
+| `sourceSample` | Object\|null | 가장 최근 원문 1건 |
+| `warnings` | Array(String) | 차이 경고 코드(확정 아님) |
+| `roadCandidateIds` | Array(Long) | 원문 도로명 키의 후보 아파트 id(매처 스냅샷, 흡수 별칭 포함) |
+| `reviewStatus` | String | `UNREVIEWED`, `CONFIRMED`, `ON_HOLD`, `STALE` |
+| `activeRuleId` | Long\|null | 이 연결에 지금 적용되는 살아 있는 규칙 id |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필터 값 형식 오류(`field`: `districtCode`, `aptSeq`, `matchMethod`, `matcherVersion`, `reviewStatus`, `warning`, `page`, `size`) |
+
+---
+
+## 연결의 저장 거래 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-links/{aptSeq}/transactions
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-links/11680-9001/transactions?aptDong=&apartmentId=501&page=0&size=20
+```
+
+| 파라미터 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq`(경로) | String | Y | aptSeq |
+| `aptDong` | String | N | 동. 비우면 모든 동 |
+| `apartmentId` | Long | N | 아파트 id. 비우면 모든 아파트 |
+| `page`, `size` | Integer | N | 페이지 |
+
+### Response
+
+#### 200 OK
+
+최근 계약일순. 원문은 거래별 가장 최근 관측 1건이다.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_LINK_TRANSACTIONS_SUCCESS",
+  "message": "연결된 저장 거래 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "id": 90123, "dedupKey": "11680-9001|2023-05-02|84.97|9|", "apartmentId": 501, "dealDate": "2023-05-02",
+        "exclusiveArea": 84.97, "price": 250000, "floor": 9, "aptDong": "", "canceled": false, "canceledDate": null,
+        "matchMethod": "NAME_PARTIAL", "matcherVersion": "match-v1",
+        "sourceAvailable": true, "sourceId": 77,
+        "source": { "aptNm": "개포자이르네", "roadNm": "언주로7길", "roadNmBonbun": "00006", "buildYear": "2022" }
+      }
+    ],
+    "totalElements": 1, "page": 0, "size": 20, "totalPages": 1
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+원문이 없으면(207 배포 전 저장분) `sourceAvailable=false`, `sourceId`·`source`는 null이다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | aptSeq 20자 초과, `aptDong` 30자 초과, `apartmentId` 1 미만, 페이지 형식 |
+
+---
+
+## 연결 검수 상태 저장
+
+Domain: Admin Transaction
+Method: PUT
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-links/review
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```json
+{ "aptSeq": "11680-9001", "aptDong": "", "apartmentId": 501, "status": "CONFIRMED", "note": "원문 도로명·준공연도 확인" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | Y | 20자 이하 |
+| `aptDong` | String | N | 연결 동(목록의 `aptDong`). 생략·빈 문자열이면 단지 전체 |
+| `apartmentId` | Long | Y | 연결된 아파트 id |
+| `status` | String | Y | `CONFIRMED`, `ON_HOLD`, `UNREVIEWED`(검수 취소). `STALE`은 저장할 수 없다 |
+| `note` | String | N | 500자 이하 |
+
+### 처리 기준
+
+- 목록과 같은 연결 기준으로 그 연결의 저장 거래가 있어야 한다(없으면 404).
+- 연결당 1행(같은 연결은 덮어씀). 확인 근거(지금 매처 버전, 적용 규칙 id, aptSeq 원문 최대 id)를 함께 저장한다. 거래는 바꾸지 않는다(적재 잠금 없음).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_LINK_REVIEW_SUCCESS",
+  "message": "연결 검수 상태를 저장했습니다.",
+  "data": {
+    "aptSeq": "11680-9001", "aptDong": "", "apartmentId": 501, "status": "CONFIRMED",
+    "reviewedBy": "ADMIN:9", "reviewedAt": "2026-10-23T10:00:00+09:00", "note": "원문 도로명·준공연도 확인",
+    "basisMatcherVersion": "match-v2", "basisRuleId": null, "basisSourceMaxId": 920
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수 값 누락·형식, 상태 값(`STALE` 포함) |
+| `404` | `TRANSACTION_LINK_NOT_FOUND` | 그 연결의 저장 거래 없음. `data`: `{ "aptSeq", "aptDong", "apartmentId" }` |
+
+---
+
+## 저장 거래 재연결 미리보기
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks/preview
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```json
+{
+  "aptSeq": "11680-9001",
+  "aptDong": "",
+  "target": { "type": "RULE_APPLY", "apartmentId": 3382 },
+  "reason": "개포자이르네 거래가 개포자이아파트에 붙어 있어 수동 연결합니다."
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | Y | 20자 이하 |
+| `aptDong` | String | N | 생략·빈 문자열이면 단지 전체. 규칙 목표면 규칙 키도 `(aptSeq, aptDong)`이다 |
+| `fromYm`, `toYm` | String | N | 계약월 yyyyMM(양 끝 포함, `REMATCH`에만). 생략하면 처음·끝까지. `RULE_APPLY`·`RULE_UPDATE`·`RULE_RELEASE`에 보내면 `400 RELINK_SCOPE_INVALID`(`field`는 값이 온 쪽, 2026-10-26 결정 D2) |
+| `target.type` | String | Y | `RULE_APPLY`(apartmentId), `RULE_UPDATE`(ruleId, apartmentId), `RULE_RELEASE`(ruleId), `REMATCH`(값 없음) |
+| `target.apartmentId` | Long | 조건 | 연결할 아파트 |
+| `target.ruleId` | Long | 조건 | 수정·해제할 살아 있는 규칙. 규칙의 aptSeq·동이 범위와 같아야 한다 |
+| `reason` | String | Y | 1~500자 |
+
+### 처리 기준
+
+- 실행과 같은 판정 코드로 계산하고 데이터를 바꾸지 않는다. 규칙 변경은 "저장했다면"의 스냅샷으로 판정한다.
+- `RULE_APPLY`는 같은 키 살아 있는 규칙이 같은 아파트면 그 규칙을 쓰고(`ruleId`), 다른 아파트면 409다(`RULE_UPDATE` 안내).
+- `RULE_RELEASE`는 그 규칙으로 붙어 있던 거래를 원문이 없어도 결손으로 센다(실행에서 D2가 떼어낸다). 원문이 있으면 다른 유효 후보로 가는지 판정한다.
+  실행은 그 거래를 모두 먼저 떼어낸 뒤(`counts.ruleDetached`) 복구 단계에서 다른 후보에 다시 붙이므로(`counts.recoveredTo`), 대조는
+  `ruleDetachCount = counts.ruleDetached`, 규칙을 잃는 거래의 `changes` 합 = `counts.recoveredTo` 합이다(해제 전부터 PENDING이던 결손은
+  `pendingRecoverable`로 따로 센다).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_RELINK_PREVIEW_SUCCESS",
+  "message": "재연결 결과를 미리 계산했습니다.",
+  "data": {
+    "operation": "RULE_APPLY", "aptSeq": "11680-9001", "aptDong": "", "fromYm": null, "toYm": null,
+    "targetTransactions": 105,
+    "changes": [ { "fromApartmentId": 501, "toApartmentId": 3382, "count": 100 } ],
+    "unchangedCount": 0,
+    "detachCount": 2,
+    "detachReasons": { "REVIEW_REQUIRED": 2 },
+    "pendingRecoverable": 3,
+    "skippedNoSource": 3,
+    "ruleDetachCount": 0,
+    "ruleId": null,
+    "ingestRunning": false
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `targetTransactions` | Integer | 범위 안 저장 거래 수 |
+| `changes` | Array | 아파트가 바뀔 거래 수(변경 전 → 후, 건수 내림차순) |
+| `unchangedCount` | Integer | 아파트가 그대로인 수 |
+| `detachCount`, `detachReasons` | Integer, Object | 결손이 될 거래 수와 사유별 수 |
+| `pendingRecoverable` | Integer | 함께 복구될 범위 안 PENDING 결손 수 |
+| `skippedNoSource` | Integer | 원문이 없어 재판정할 수 없는 거래 수(재수집 `POST /api/v1/admin/apartment/transactions/recollect` 먼저 권장) |
+| `ruleDetachCount` | Integer | 규칙 해제로 먼저 떼어낼 거래 수(실행 `counts.ruleDetached`와 같다). 해제가 아니면 0 |
+| `ruleId` | Long\|null | 수정·해제할 규칙, 또는 적용 키에 이미 있는 같은 아파트 규칙 |
+| `ingestRunning` | Boolean | 적재 실행 중이라 지금 실행하면 409(안내용) |
+
+#### Exception
+
+| HTTP | code | 상황 | `data` |
+| --- | --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 본문 형식(Bean Validation) | `{ "field", "reason" }` |
+| `400` | `RELINK_SCOPE_INVALID` | 목표별 필수 값 조합, `fromYm > toYm`, 적용·수정·해제에 기간(D2), 규칙 키가 범위와 다름, 이미 해제된 규칙 | `{ "field", "reason" }` |
+| `404` | `APARTMENT_NOT_FOUND` | 대상 아파트 없음 | `{ "apartmentId" }` |
+| `404` | `MATCH_RULE_NOT_FOUND` | 규칙 없음 | `{ "ruleId" }` |
+| `409` | `MATCH_RULE_CONFLICT` | `RULE_APPLY`인데 같은 키 규칙이 다른 아파트 | `{ "ruleId", "apartmentId", "relinkPreviewPath", "relinkRequest" }` |
+
+`MATCH_RULE_CONFLICT`의 `relinkRequest`는 207 규칙 적용의 같은 409와 같은 키·형식이다(2026-10-26 통일):
+`{ "aptSeq", "aptDong", "target": { "type": "RULE_UPDATE", "ruleId": <기존 규칙>, "apartmentId": <요청 아파트> } }`(사유는 관리자가 채운다).
+
+---
+
+## 저장 거래 재연결 실행
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+요청 본문은 미리보기와 같다.
+
+### 처리 기준
+
+1. 잠금(`runExclusive`)을 잡지 못하거나 적재 Job·파이프라인이 실행 중이면 `409 RELINK_INGEST_RUNNING`.
+2. 미리보기와 같은 검사(400·404·409) 뒤 이력(`RUNNING`)을 만든다.
+3. 규칙 변경(한 트랜잭션, 이력 `rule_changed`) → 범위 안 저장 거래 500건 묶음 재판정(묶음 = 트랜잭션, 항목·진행 위치 함께 기록) → 범위 안 PENDING 결손 재처리.
+4. 묶음·재처리가 실패하면 그 묶음만 롤백하고 멈춘다(`PARTIAL`, 커밋한 것이 없으면 `FAILED`). 재시도 API가 이어서 맞춘다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_RELINK_SUCCESS",
+  "message": "재연결을 완료했습니다.",
+  "data": {
+    "historyId": 12,
+    "operation": "RULE_APPLY",
+    "status": "SUCCEEDED",
+    "counts": {
+      "scanned": 100, "relinked": 100, "unchanged": 0, "detached": 0, "skippedNoSource": 0, "ruleDetached": 0,
+      "recovery": { "targeted": 3, "resolved": 3, "stillFailed": 0, "excluded": 0, "skipped": 0, "failedWithError": 0 },
+      "recoveredTo": []
+    },
+    "ruleId": 17
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+`status=PARTIAL`이면 `code=ADMIN_RELINK_PARTIAL`, `FAILED`면 `ADMIN_RELINK_FAILED`(둘 다 HTTP 200, 성공 아님).
+
+#### Exception
+
+미리보기의 Exception과 `409 RELINK_INGEST_RUNNING`. 409·400·404면 이력을 만들지 않고 아무것도 바꾸지 않는다.
+
+---
+
+## 재연결 재시도
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks/{historyId}/retry
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+같은 이력의 입력(범위·목표)으로 남은 단계부터 이어서 실행한다: 규칙을 이미 바꿨으면 다시 바꾸지 않고, 거래는 마지막으로 커밋한 거래 id 다음부터,
+결손 복구는 끝나지 않았으면 다시. 이미 맞춰진 거래는 `UNCHANGED`라 중복 변경이 없다. `RUNNING`으로 남은 이력(서버 중단, 보통은 기동 시 정리가
+`PARTIAL`·`FAILED`로 바꾼다)도 잠금을 잡은 뒤 이어서 실행한다. 본문 없음. 응답은 실행과 같다(`counts`는 누적).
+
+**목표 유효성 확인(2026-10-26):** 이어서 실행하기 전에 목표가 아직 유효한지 본다. 규칙을 아직 바꾸지 않았으면 실행 전 검사(아파트·규칙 존재, 이미
+해제, 같은 키 다른 아파트 규칙)를 다시 하고, 적용·수정으로 규칙을 이미 바꿨으면 그 규칙(`ruleId`)이 살아 있고 목표 아파트를 가리키며 그 아파트가
+있어야 한다. 아니면(그 사이 207 삭제·226 수정·238 병합 등) 이력을 `FAILED`(`lastError=RELINK_TARGET_INVALID:{cause}`)로 끝내고 409
+`RELINK_TARGET_INVALID`이며 거래를 바꾸지 않는다. 해제·재판정·전환은 고정 목표가 없어 확인하지 않는다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `historyId` 1 미만 |
+| `404` | `RELINK_HISTORY_NOT_FOUND` | 이력 없음. `data`: `{ "historyId" }` |
+| `409` | `RELINK_HISTORY_NOT_RETRYABLE` | 이미 `SUCCEEDED` |
+| `409` | `RELINK_INGEST_RUNNING` | 적재·다른 관리자 변경 실행 중 |
+| `409` | `RELINK_TARGET_INVALID` | 목표 규칙·아파트가 더 이상 유효하지 않음(이력은 `FAILED`). `data`: `{ "historyId", "cause", "reason" }`, `cause`는 `RULE_DELETED`·`RULE_TARGET_CHANGED`·`APARTMENT_NOT_FOUND` 또는 실행 전 검사의 오류 코드(`MATCH_RULE_CONFLICT`·`MATCH_RULE_NOT_FOUND`·`RELINK_SCOPE_INVALID` 등) |
+
+---
+
+## 부분일치 저장 거래 전환 미리보기
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks/name-partial-conversion/preview
+담당자: 최태선
+연동여부: 운영 절차(배포 시 1회, `docs/BATCH_INGEST.md` 16.6)
+
+본문 없음. `matchMethod=NAME_PARTIAL` 저장 거래 전체를 match-v2로 다시 판정했을 때의 결과를 재연결 미리보기 형식으로 돌려준다(`operation=NAME_PARTIAL_CONVERSION`,
+`aptSeq`·`aptDong` null, `detachReasons`에 `REVIEW_REQUIRED` 등). 원문이 없는 거래도 결손으로 센다. 데이터를 바꾸지 않는다.
+
+---
+
+## 부분일치 저장 거래 전환
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks/name-partial-conversion
+담당자: 최태선
+연동여부: 운영 절차(배포 시 1회)
+
+### Request
+
+```json
+{ "reason": "match-v2 배포: 부분일치 저장 거래를 검토 필요 결손으로 옮깁니다." }
+```
+
+### 처리 기준
+
+- 재연결 엔진 `REMATCH`와 같은 경로이고 범위가 `match_method='NAME_PARTIAL'` 저장 거래 전체다(이력 1건, `operation=NAME_PARTIAL_CONVERSION`).
+- 살아 있는 수동 규칙이 있으면 `MANUAL_RULE`로 바뀌고, 원문이 있으면 match-v2로 판정해 대개 `REVIEW_REQUIRED` 결손(후보 id)이 된다. 원문이 없는 거래도
+  저장 상태로 둘 수 없어 저장 행 값으로 만든 payload의 `REVIEW_REQUIRED` 결손(후보 = 붙어 있던 아파트)으로 옮긴다.
+- 결손 복구 단계는 없다. 끝나면 정합성 점검 I12(`NAME_PARTIAL` 저장 거래 0건)를 통과해야 한다. 다시 실행해도 안전하다(대상 0건).
+
+응답·Exception은 재연결 실행과 같다(`400 COMMON_INVALID_REQUEST`: 사유 누락).
+
+---
+
+## 재연결 이력 목록 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/relinks?aptSeq=11680-9001&status=PARTIAL&page=0&size=20
+```
+
+| 파라미터 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | N | 20자 이하 |
+| `status` | String | N | `RUNNING`, `SUCCEEDED`, `PARTIAL`, `FAILED` |
+| `page`, `size` | Integer | N | 페이지(최근 이력부터) |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_RELINK_HISTORIES_SUCCESS",
+  "message": "재연결 이력 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "historyId": 12, "operation": "RULE_APPLY", "aptSeq": "11680-9001", "aptDong": "",
+        "scope": { "aptSeq": "11680-9001", "aptDong": "", "fromYm": "202401", "toYm": null },
+        "target": { "type": "RULE_APPLY", "apartmentId": 3382 },
+        "reason": "개포자이르네 수동 연결", "status": "PARTIAL",
+        "counts": { "scanned": 80, "relinked": 80, "unchanged": 0, "detached": 0, "skippedNoSource": 0, "ruleDetached": 0, "recovery": null },
+        "ruleId": 17, "ruleChanged": true, "transactionsDone": false, "recoveryDone": false, "attemptCount": 1,
+        "requestedBy": "ADMIN:9", "startedAt": "2026-10-23T10:00:00+09:00", "finishedAt": "2026-10-23T10:00:05+09:00",
+        "lastError": "DataAccessResourceFailureException sqlState=08006"
+      }
+    ],
+    "totalElements": 1, "page": 0, "size": 20, "totalPages": 1
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+`lastError`는 예외 종류·SQLState(또는 오류 code)만 남긴다(메시지·payload 값 없음).
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq`·`status`·페이지 형식 |
+
+`GET /api/v1/admin/apartment/relinks/{historyId}`는 같은 형식의 이력 1건을 돌려준다(없으면 `404 RELINK_HISTORY_NOT_FOUND`).
+
+---
+
+## 재연결 항목 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/relinks/{historyId}/items
+담당자: 최태선
+연동여부: 관리자 화면(227)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/relinks/12/items?page=0&size=50
+```
+
+### Response
+
+#### 200 OK
+
+처리 순서(항목 id 오름차순).
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_RELINK_ITEMS_SUCCESS",
+  "message": "재연결 항목 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "itemId": 5, "transactionId": 90123, "dedupKey": "11680-9001|2024-03-02|84.96|7|",
+        "beforeApartmentId": 501, "afterApartmentId": 3382, "beforeMatchMethod": "NAME_PARTIAL", "afterMatchMethod": "MANUAL_RULE",
+        "result": "RELINKED", "gapReasonCode": null, "createdAt": "2026-10-23T10:00:01+09:00"
+      }
+    ],
+    "totalElements": 100, "page": 0, "size": 50, "totalPages": 2
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `transactionId` | Long\|null | 판정 당시 거래 id(규칙 해제로 떼어낸 거래는 null) |
+| `result` | String | `RELINKED`, `DETACHED`(행 삭제 + PENDING 결손), `UNCHANGED`, `SKIPPED_NO_SOURCE` |
+| `gapReasonCode` | String\|null | `DETACHED`일 때 결손 사유 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `historyId`·페이지 형식 |
+| `404` | `RELINK_HISTORY_NOT_FOUND` | 이력 없음 |
 
 ---
 

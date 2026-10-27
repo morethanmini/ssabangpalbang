@@ -136,7 +136,8 @@ final class AdminTransactionPostgresFixtures {
     AdminTransactionGapQueryService queryService() {
         return new AdminTransactionGapQueryService(
                 new AdminTransactionGapRepository(jdbcTemplate),
-                new TransactionSourceRepository(jdbcTemplate)
+                new TransactionSourceRepository(jdbcTemplate),
+                new ApartmentMatchSnapshotLoader(jdbcTemplate)
         );
     }
 
