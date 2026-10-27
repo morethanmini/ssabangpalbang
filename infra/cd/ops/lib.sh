@@ -110,23 +110,30 @@ pg_ro() {
     sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -F "	" -c "$1"' sh "$1"
 }
 
-# "number result sha" for the newest builds first. result is RUNNING while a build runs.
-# The sha is the git plugin's own log line for the develop checkout, so it is the revision this
-# build tested and it came from develop (build.xml <sha1> entries are per-branch maps and
-# XStream references). No such line -> "-" -> the build is never used as a deploy target.
+# "number result sha ready" for the newest builds first.
+# - result comes from the log's final "Finished: X" line. A running Pipeline build already has
+#   <result>SUCCESS</result> in build.xml (2026-10-27: #45 was taken as SUCCESS mid-run), so
+#   build.xml is not trusted; no Finished line means RUNNING.
+# - sha is the git plugin's own log line for the develop checkout (the revision this build tested).
+# - ready mirrors the CD controller's selection: f104-cd/requests/<sha>.ready and the build's
+#   archived .f104-ci-sha both contain the sha (written by the last pipeline stage).
 jenkins_builds() {
   docker exec "$JK" sh -c '
     cd "$1/builds" 2>/dev/null || exit 0
     for b in $(ls -d [0-9]* 2>/dev/null | sort -rn | head -"$2"); do
-      r=$(grep -o -m1 "<result>[A-Z_]*</result>" "$b/build.xml" 2>/dev/null | sed "s/<[^>]*>//g")
+      r=$(tail -n 5 "$b/log" 2>/dev/null | grep -a -o "Finished: [A-Z_]*" | tail -1 | cut -d" " -f2)
       s=$(grep -a -o -m1 "Checking out Revision [0-9a-f]\{40\} (refs/remotes/origin/develop)" "$b/log" 2>/dev/null | cut -d" " -f4)
-      echo "$b ${r:-RUNNING} ${s:--}"
+      ready=NOT_READY
+      if [ -n "$s" ] && [ "$(cat "/var/jenkins_home/f104-cd/requests/$s.ready" 2>/dev/null)" = "$s" ] \
+         && [ "$(cat "$b/archive/.f104-ci-sha" 2>/dev/null)" = "$s" ]; then ready=READY; fi
+      echo "$b ${r:-RUNNING} ${s:--} $ready"
     done' sh "$JOB" "${1:-10}"
 }
 
-# Newest SUCCESS build "number sha". Fails closed when none.
+# Deploy target "number sha": the newest FINISHED SUCCESS build, and only if it is deploy-ready.
+# If the newest success is not ready, nothing is returned: never fall back to an older sha.
 latest_success_build() {
-  jenkins_builds 20 | awk '$2 == "SUCCESS" && $3 ~ /^[0-9a-f]{40}$/ { print $1, $3; exit }'
+  jenkins_builds 20 | awk '$2 == "SUCCESS" { if ($3 ~ /^[0-9a-f]{40}$/ && $4 == "READY") print $1, $3; exit }'
 }
 
 WORKSPACE=/var/jenkins_home/workspace/F104-backend-ci

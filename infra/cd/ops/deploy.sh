@@ -52,6 +52,9 @@ RELEASE_TOP=$(gate_value "$WORK/gate.out" RELEASE_TOP_VERSION)
 PENDING=$(gate_value "$WORK/gate.out" PENDING_COUNT)
 if [ "${PENDING:-0}" != 0 ]; then
   [ -f "$OPS_STATE/rehearsal/$SHA.pass" ] || fail REHEARSAL_REQUIRED "pending=$PENDING; run step rehearsal for $SHA first"
+  # The rehearsal must have started from the Flyway version production has now.
+  grep -qx "prod_top=$(gate_value "$WORK/gate.out" APPLIED_TOP_VERSION)" "$OPS_STATE/rehearsal/$SHA.pass" \
+    || fail REHEARSAL_STALE "production Flyway changed since the rehearsal of $SHA; run step rehearsal again"
   kv REHEARSAL_MARKER "$OPS_STATE/rehearsal/$SHA.pass"
 fi
 

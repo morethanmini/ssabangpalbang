@@ -12,6 +12,7 @@
     timer      enable the existing f104-auto-deploy.timer (controller must be the reviewed/patched one; prod on latest CI success)
     watch      observe a later develop commit being deployed automatically (changes nothing)
     release    snapshot -> controller -> rehearsal -> deploy -> timer, stopping at the first FAIL
+    golive     rehearsal (reused when the same sha already passed) -> deploy -> timer
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step release
@@ -19,7 +20,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release')]
+  [ValidateSet('snapshot', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -91,7 +92,8 @@ function Invoke-Step([string]$Name) {
   return $passed
 }
 
-$steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') } else { @($Step) }
+$steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
+         elseif ($Step -eq 'golive') { @('rehearsal', 'deploy', 'timer') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }
@@ -100,7 +102,7 @@ foreach ($name in $steps) {
     exit 1
   }
 }
-if (-not $PrintOnly -and $Step -eq 'release') {
+if (-not $PrintOnly -and $Step -in @('release', 'golive')) {
   Write-Host 'Release passed: production runs the latest CI success and the CD timer is active. After the next develop merge run  -Step watch  for the automatic-deploy evidence.'
 }
 exit 0

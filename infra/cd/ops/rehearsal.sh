@@ -57,6 +57,16 @@ PROD_TOP=$(gate_value "$WORK/gate.out" APPLIED_TOP_VERSION)
 RELEASE_TOP=$(gate_value "$WORK/gate.out" RELEASE_TOP_VERSION)
 PENDING=$(gate_value "$WORK/gate.out" PENDING_COUNT)
 
+# Reuse a passed rehearsal of the same sha while production's Flyway state is unchanged: the gate
+# above just re-validated the applied history, and the sha's migration files cannot change.
+MARKER=$OPS_STATE/rehearsal/$SHA.pass
+if [ -f "$MARKER" ] && grep -qx "prod_top=$PROD_TOP" "$MARKER" && grep -qx "release_top=$RELEASE_TOP" "$MARKER"; then
+  kv REHEARSAL_REUSED "$MARKER"
+  grep -E '^(at|backup|backup_sha256)=' "$MARKER"
+  kv F104_OPS_RESULT PASS
+  exit 0
+fi
+
 sec "4. production backup (pg_dump -Fc, read-only)"
 # The dump and the temporary database both land on this host: require 3x the live DB size + 2 GiB.
 DB_BYTES=$(pg_ro "SELECT pg_database_size(current_database())") || fail DB_SIZE_READ_FAILED

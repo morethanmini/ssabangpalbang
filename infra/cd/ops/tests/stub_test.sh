@@ -17,7 +17,7 @@ new_env() {
   printf 'CREATE TABLE b (id BIGINT PRIMARY KEY);\n' > "$M/V2__b.sql"
   local ck; ck=$("$PYTHON" -c "import sys; sys.path.insert(0, sys.argv[1]); import flyway_history_gate as g; print(g.flyway_checksum(open(sys.argv[2],'rb').read()))" "$T/tmp" "$M/V1__a.sql")
   printf '1\tV1__a.sql\t%s\tt\n' "$ck" > "$S/history"
-  echo "41 SUCCESS $SHA" > "$S/builds"
+  echo "41 SUCCESS $SHA READY" > "$S/builds"
   echo 1 > "$S/top"
   echo inactive > "$S/service.state"; echo inactive > "$S/timer.state"
   echo 200 > "$S/public_code"
@@ -138,7 +138,7 @@ echo sha256:newai > "$S/ai.image"; echo $SHA > "$S/labels/sha256_newai"
 echo 2 > "$S/top"
 EOF
 }
-add_marker() { mkdir -p "$T/ops/rehearsal"; echo "sha=$SHA" > "$T/ops/rehearsal/$SHA.pass"; }
+add_marker() { mkdir -p "$T/ops/rehearsal"; printf 'sha=%s\nprod_top=%s\nrelease_top=2\n' "$SHA" "${1:-1}" > "$T/ops/rehearsal/$SHA.pass"; }
 
 # 1. happy path: pending V2 rehearsed, controller deploys, everything verified
 new_env; add_marker; deploys_new_images; run_step deploy
@@ -149,7 +149,7 @@ new_env; deploys_new_images; run_step deploy
 check "deploy: pending migration needs rehearsal" 'F104_OPS_FAIL_REASON=REHEARSAL_REQUIRED' '!CONTROLLER_EXIT'
 
 # 3. no successful CI build (running + failed only)
-new_env; printf '42 FAILURE %s\n41 ABORTED %s\n' "$SHA" "$SHA" > "$S/builds"; run_step deploy
+new_env; printf '42 FAILURE %s NOT_READY\n41 ABORTED %s NOT_READY\n' "$SHA" "$SHA" > "$S/builds"; run_step deploy
 check "deploy: blocked without a SUCCESS build" 'F104_OPS_FAIL_REASON=NO_SUCCESSFUL_CI_BUILD' '!CONTROLLER_EXIT'
 
 # 4. applied migration renamed in the release (2026-10-26 V51 incident)
@@ -201,7 +201,7 @@ echo 0000000000000000000000000000000000000000000000000000000000000000 > "$S/revi
 check "timer: refuses an unreviewed controller" 'F104_OPS_FAIL_REASON=CONTROLLER_NOT_REVIEWED' '!enable'
 
 # 14. a CI build still running could change the controller's target mid-deploy
-new_env; add_marker; printf '42 RUNNING -\n41 SUCCESS %s\n' "$SHA" > "$S/builds"; run_step deploy
+new_env; add_marker; printf '42 RUNNING - NOT_READY\n41 SUCCESS %s READY\n' "$SHA" > "$S/builds"; run_step deploy
 check "deploy: waits for running CI builds" 'F104_OPS_FAIL_REASON=CI_BUILD_IN_PROGRESS' '!CONTROLLER_EXIT'
 
 # 15. CI sha that is not on develop
@@ -232,6 +232,18 @@ check "snapshot: required lookup failure fails the step" 'REQUIRED_FAIL=flyway_h
 # 21. ops target and controller target must agree
 new_env; add_marker; echo 2222222222222222222222222222222222222222 > "$S/ctrl_sha"; run_step deploy
 check "deploy: refuses when the controller would deploy another sha" 'F104_OPS_FAIL_REASON=TARGET_DIFFERS_FROM_CONTROLLER' '!CONTROLLER_EXIT'
+
+# 22. 2026-10-27: newest success not deploy-ready (no .ready / archive yet): never fall back
+new_env; add_marker; printf '45 SUCCESS %s NOT_READY\n44 SUCCESS %s READY\n' "$SHA" "$OLD" > "$S/builds"; run_step deploy
+check "deploy: newest success not ready, no fallback to an older sha" 'F104_OPS_FAIL_REASON=NO_SUCCESSFUL_CI_BUILD' '!CONTROLLER_EXIT' "!TARGET_SHA=$OLD"
+
+# 23. rehearsal from another production Flyway version is not reused for the deploy
+new_env; add_marker 0; deploys_new_images; run_step deploy
+check "deploy: stale rehearsal is refused" 'F104_OPS_FAIL_REASON=REHEARSAL_STALE' '!CONTROLLER_EXIT'
+
+# 24. a passed rehearsal of the same sha and production state is reused (no dump, no restore)
+new_env; add_marker; run_step rehearsal
+check "rehearsal: reused for the same sha and Flyway state" "^REHEARSAL_REUSED=.*$SHA.pass" '^F104_OPS_RESULT=PASS$' '!BACKUP_FILE'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]
