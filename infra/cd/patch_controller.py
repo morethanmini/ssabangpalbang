@@ -11,6 +11,9 @@ Fixes
                              workspace HEAD had moved on (a newer running or failed build), so CD
                              stalled until another build succeeded. The sha only has to exist in
                              the Jenkins clone and be on develop (git archive works for any commit).
+                          1b. The SQL policy rejected every CASCADE, including a new table's
+                             FOREIGN KEY ... ON DELETE CASCADE (V68), which changes no data while
+                             migrating. Only FK actions are exempted; DROP ... CASCADE stays blocked.
                           2. A failed release was retried every minute (timer OnUnitActiveSec=1min):
                              deploy, fail, roll back, again. A sha whose release failed after
                              staging is now skipped until a new CI success or --retry-failed.
@@ -58,6 +61,11 @@ TARGETS = {
              "    if cmd(['docker', 'exec', J, 'git', '-C', W, 'merge-base', '--is-ancestor', sha,\n"
              "            'refs/remotes/origin/develop'], check=False, timeout=20).returncode:\n"
              "        fail('CI_SHA_NOT_ON_DEVELOP_' + sha[:12])\n"),
+            ("        if any(re.search(p, norm, re.I | re.S) for p in prohibited):\n",
+             "        # S15P31F104-228: a foreign key's ON DELETE/UPDATE CASCADE changes no data while migrating\n"
+             "        # (V68 apartment_review_pending); DROP ... CASCADE and TRUNCATE stay blocked.\n"
+             "        checked = re.sub(r'\\bON\\s+(?:DELETE|UPDATE)\\s+CASCADE\\b', ' ', norm, flags=re.I)\n"
+             "        if any(re.search(p, checked, re.I | re.S) for p in prohibited):\n"),
             ("    say('AI_IMAGE_STAGING=PASS')\n",
              "    STATE['staged'] = True\n"
              "    say('AI_IMAGE_STAGING=PASS')\n"),

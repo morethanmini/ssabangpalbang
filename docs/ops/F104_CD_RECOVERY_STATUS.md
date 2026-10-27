@@ -10,7 +10,7 @@
 |---|---|---|
 | 운영 Spring | 구버전 | 2026-10-26 20:22 공개 `/v3/api-docs`에 신고·차단·계정 삭제 경로 없음, `/account/delete` 401, `/.well-known/assetlinks.json` 401 |
 | 운영 health | 200 | 공개 `/actuator/health` |
-| 운영 Flyway | V59(마지막 관측, 인계 기록) | 이번 `snapshot` 단계가 다시 읽는다 |
+| 운영 Flyway | V59(2026-10-27 snapshot) | CI #44 `577645d` 소스 최상위 V68. 미적용 V60·V66·V67·V68(V61~V65 없음). 운영 이력 57건 대비 게이트 PASS(적용분 체크섬 동일, 4건 모두 추가형). 기존 컨트롤러 SQL 정책은 V68의 FK `ON DELETE CASCADE`에서 멈춤 → 패치로 해결(V60~V68 통과, 파괴적 CASCADE는 계속 차단 확인) |
 | develop Flyway | V60 | `V60__add_property_listing.sql` |
 | V60 안전성 | 추가형(정적 판단 + 게이트) | 새 테이블 2개·인덱스·기존 테이블 FK만. DML·DROP·RENAME 없음. 이전 앱 호환은 정적 판단(ddl-auto none, Flyway 기본값은 미래 버전 무시). 운영 데이터 사본 검증은 `rehearsal` 몫 |
 | Jenkins CI 메모리 | 저장소 고정(이번 MR) | `backend/build.gradle` test: 힙 1024m, metaspace 256m, 40클래스마다 새 JVM. 계획서(CI 환경에서만)와 달리 조건 없이 적용: `backend/Dockerfile`의 `gradlew clean test bootJar`는 CI 환경변수가 없는데 같은 테스트를 돌리기 때문. 로컬 `test`도 이 설정을 쓴다 |
@@ -26,7 +26,7 @@
 | `backend/build.gradle` | test 태스크 메모리 상한. Jenkins와 `backend/Dockerfile`의 test 단계 모두 적용 |
 | `infra/cd/flyway_history_gate.py` | 운영 `flyway_schema_history`와 릴리즈 `db/migration` 비교. 적용된 버전의 누락·이름 변경·체크섬 변경(V51→V53 사고), 실패 이력, out-of-order, 최상위 `V*.sql` 외 스크립트(R__·하위 폴더·콜백), 비추가형 SQL(DML·DROP·RENAME·타입 변경·SET NOT NULL·기본값 없는 NOT NULL 컬럼 추가) 차단 |
 | `infra/cd/test_flyway_history_gate.py` | 게이트 단위 테스트 38건(저장소 V51 체크섬 415702483 = 운영 값, V60 추가형 포함) |
-| `infra/cd/patch_controller.py` + `test_patch_controller.py` | 기존 컨트롤러 3개 파일을 검토한 바이트(sha256 일치)에만 정확히 1회씩 치환, 문법 검사·`--self-test` 뒤 원자 교체, 원본은 `<파일>.before-228`. ① 성공 SHA가 있어도 Jenkins workspace HEAD가 더 새 빌드(실행 중·실패)면 계속 건너뛰던 문제 → 커밋 존재 + develop 조상 확인으로 교체 ② 실패한 SHA를 1분마다 배포·롤백 반복 → 실패 표시 후 새 CI 성공이나 `--retry-failed`까지 건너뜀 ③ `f104-deploy-app` health 대기 150초 → 360초 ④ AI 이미지 staging이 유휴 Gradle daemon을 "CI 실행 중"으로 오인(명령줄에 `org.gradle.launcher`) → 실행 중 wrapper·test executor만 판단 |
+| `infra/cd/patch_controller.py` + `test_patch_controller.py` | 기존 컨트롤러 3개 파일을 검토한 바이트(sha256 일치)에만 정확히 1회씩 치환, 문법 검사·`--self-test` 뒤 원자 교체, 원본은 `<파일>.before-228`. ① 성공 SHA가 있어도 Jenkins workspace HEAD가 더 새 빌드(실행 중·실패)면 계속 건너뛰던 문제 → 커밋 존재 + develop 조상 확인으로 교체 ①-2 SQL 정책이 모든 `CASCADE`를 막아 새 테이블 FK의 `ON DELETE CASCADE`(V68)도 차단 → FK 동작만 허용, `DROP … CASCADE`·`TRUNCATE`는 계속 차단 ② 실패한 SHA를 1분마다 배포·롤백 반복 → 실패 표시 후 새 CI 성공이나 `--retry-failed`까지 건너뜀 ③ `f104-deploy-app` health 대기 150초 → 360초 ④ AI 이미지 staging이 유휴 Gradle daemon을 "CI 실행 중"으로 오인(명령줄에 `org.gradle.launcher`) → 실행 중 wrapper·test executor만 판단 |
 | `infra/cd/ops/lib.sh` + `snapshot.sh` `controller.sh` `rehearsal.sh` `deploy.sh` `timer.sh` `watch.sh` | 운영 호스트에서 실행하는 단계. 모든 단계는 먼저 `sudo -n`·Docker API·컨테이너 접근을 확인한다 |
 | `infra/cd/ops/Invoke-F104Ops.ps1` | Windows PowerShell에서 단계 스크립트를 ssh로 실행, 로그는 `infra/cd/ops/out/`(git 제외) |
 | `infra/cd/ops/tests/stub_test.sh`, `mask_samples.txt` | docker·systemctl 등을 흉내 내 배포·차단·롤백·마스킹 판단 17개 시나리오 검증 |
