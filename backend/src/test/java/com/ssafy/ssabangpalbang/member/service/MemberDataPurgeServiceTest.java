@@ -92,6 +92,20 @@ class MemberDataPurgeServiceTest {
     }
 
     @Test
+    void 스터디장으로_있는_스터디에서_임장이_진행_중이면_이번엔_파기하지_않는다() {
+        Member member = withdrawnMember();
+        MemberWithdrawal withdrawal = withdrawal(false, Duration.ofDays(14));
+        stub(withdrawal, member);
+        when(studyCancelService.hasFieldVisitInProgress(MEMBER_ID)).thenReturn(true);
+
+        assertThat(service.purge(WITHDRAWAL_ID)).isFalse();
+
+        verify(studyCancelService, never()).cancelLeaderStudiesOfPurgedMember(anyLong(), any());
+        verifyNoInteractions(memberDataPurgeRepository, refreshTokenStore);
+        assertThat(withdrawal.getStatus()).isNotEqualTo(MemberWithdrawalStatus.COMPLETED);
+    }
+
+    @Test
     void 글_삭제를_선택했으면_게시글과_댓글도_지운다() {
         stub(withdrawal(true, Duration.ofDays(14)), withdrawnMember());
 

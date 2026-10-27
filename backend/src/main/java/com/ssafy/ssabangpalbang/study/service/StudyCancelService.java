@@ -78,6 +78,12 @@ public class StudyCancelService {
         }
     }
 
+    /** 스터디원이 임장 중인 스터디가 있으면 true. 그동안은 파기를 미룬다(취소하면 임장 세션만 진행 중으로 남는다). */
+    @Transactional(readOnly = true)
+    public boolean hasFieldVisitInProgress(Long leaderId) {
+        return studyRepository.existsFieldVisitInProgressByLeaderId(leaderId);
+    }
+
     private void cancelAndNotify(Study study, Long actorId, Instant canceledAt) {
         Long studyId = study.getId();
         Set<Long> recipientIds = cancellationRecipientIds(studyId, actorId);

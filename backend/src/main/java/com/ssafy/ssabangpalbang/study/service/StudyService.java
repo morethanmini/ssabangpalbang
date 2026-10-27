@@ -164,6 +164,12 @@ public class StudyService {
             throw new BusinessException(ErrorCode.STUDY_CAPACITY_FULL);
         }
 
+        // 탈퇴 유예 중인 스터디장은 승인할 수 없어 신청을 받지 않는다(BE-037).
+        Member leader = memberRepository.findById(study.getLeaderId())
+                .filter(found -> found.getStatus() == MemberStatus.ACTIVE)
+                .filter(found -> found.getDeletedAt() == null)
+                .orElseThrow(() -> new BusinessException(ErrorCode.STUDY_APPLICATION_NOT_ALLOWED));
+
         StudyApplication application = StudyApplication.create(
                 studyId,
                 applicantId,
@@ -178,10 +184,7 @@ public class StudyService {
             }
             throw exception;
         }
-        boolean leaderServiceNotificationAgreed = memberRepository
-                .findById(study.getLeaderId())
-                .map(Member::isServiceNotificationAgreed)
-                .orElse(false);
+        boolean leaderServiceNotificationAgreed = leader.isServiceNotificationAgreed();
         studyNotificationPort.notifyApplicationSubmitted(new StudyNotificationPort.ApplicationSubmittedNotification(
                 study.getLeaderId(), applicantId, studyId, application.getId(),
                 study.getTitle(), applicant.getNickname(), leaderServiceNotificationAgreed));
