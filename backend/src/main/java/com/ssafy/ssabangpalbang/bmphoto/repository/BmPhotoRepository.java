@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.*;
 
 /** Feature-local JDBC persistence; every mutation is enclosed by BmPhotoTransactions. */
-@Repository
+@Repository("bmPhotoRepository")
 public class BmPhotoRepository {
     private final JdbcTemplate jdbc;private final ObjectMapper mapper;
     public BmPhotoRepository(JdbcTemplate jdbc,ObjectMapper mapper){this.jdbc=jdbc;this.mapper=mapper;}
@@ -58,6 +58,13 @@ public class BmPhotoRepository {
     }
     public void cancel(UUID id,Instant now){jdbc.update("UPDATE bm_photo_asset SET state='CANCELLED',verification_token=NULL,lease_until=NULL,prepared_upload_url=NULL,prepared_headers=NULL,updated_at=? WHERE id=?",ts(now),id);}
     public boolean referenced(UUID id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bm_photo_revision_item WHERE asset_id=?)",Boolean.class,id));}
+    public List<PhotoItem> items(UUID collection,long revision){return jdbc.query("SELECT asset_id,rights_evidence FROM bm_photo_revision_item WHERE collection_id=? AND revision=? ORDER BY position",(r,n)->new PhotoItem(r.getObject(1,UUID.class),r.getString(2)),collection,revision);}
+    public UUID representative(UUID collection,long revision){return revision==0?null:jdbc.queryForObject("SELECT representative_asset_id FROM bm_photo_revision WHERE collection_id=? AND revision=?",UUID.class,collection,revision);}
+    public void appendRevision(UUID collection,long revision,UUID representative,long actor,TargetStamp stamp,String reason,List<PhotoItem> items,Instant now){
+        jdbc.update("INSERT INTO bm_photo_revision(collection_id,revision,representative_asset_id,actor_admin_id,target_version,details_revision,reason,created_at) VALUES(?,?,?,?,?,?,?,?)",collection,revision,representative,actor,stamp.version(),stamp.detailsRevision(),reason,ts(now));
+        for(int i=0;i<items.size();i++){var item=items.get(i);jdbc.update("INSERT INTO bm_photo_revision_item(collection_id,revision,position,asset_id,rights_evidence) VALUES(?,?,?,?,?)",collection,revision,i,item.assetId(),item.rightsEvidence());}
+        jdbc.update("UPDATE bm_photo_collection SET current_revision=?,managed=TRUE,row_version=row_version+1 WHERE id=?",revision,collection);
+    }
     public void reserveIntent(UUID asset,PreparedUpload upload,String type,long size,Instant now){jdbc.update("INSERT INTO bm_photo_cleanup_intent(id,asset_id,upload_key,content_type,size_bytes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",UUID.randomUUID(),asset,upload.uploadKey(),type,size,ts(now),ts(now.plusSeconds(86400)));}
     public void resolveIntent(String uploadKey,String finalKey){jdbc.update("UPDATE bm_photo_cleanup_intent SET final_key=? WHERE upload_key=? AND (final_key IS NULL OR final_key=?)",finalKey,uploadKey,finalKey);}
     public List<Intent> intents(UUID asset){return jdbc.query("SELECT * FROM bm_photo_cleanup_intent WHERE asset_id=?",(r,n)->new Intent(r.getObject("id",UUID.class),r.getObject("asset_id",UUID.class),r.getString("upload_key"),r.getString("final_key"),r.getString("content_type"),r.getLong("size_bytes"),time(r,"temp_deleted_at"),time(r,"final_deleted_at")),asset);}

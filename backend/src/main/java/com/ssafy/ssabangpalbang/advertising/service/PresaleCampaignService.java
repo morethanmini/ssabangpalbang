@@ -18,6 +18,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 @Service @RequiredArgsConstructor @Transactional
+@org.springframework.context.annotation.Import({com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard.class,com.ssafy.ssabangpalbang.bmphoto.repository.BmPhotoRepository.class})
 public class PresaleCampaignService {
     private static final ZoneId SEOUL=ZoneId.of("Asia/Seoul");
     private final AdminBmAccessService access;
@@ -26,6 +27,7 @@ public class PresaleCampaignService {
     private final CampaignRevisionRepository revisions;
     private final CampaignAuditLogRepository audits;
     private final Clock clock;
+    private final com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard photoReview;
 
     public CreateResult create(CampaignCreateRequest request) {
         Long actor=access.requireActiveBmAdmin();
@@ -119,6 +121,7 @@ public class PresaleCampaignService {
         return businesses.findByIdForUpdate(id).orElseThrow(()->new BusinessException(ErrorCode.CAMPAIGN_BUSINESS_INELIGIBLE));
     }
     private void validateSubmission(PresaleCampaign c,Instant now) {
+        photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.PRESALE_CAMPAIGN,c.getId());
         var business=businesses.findById(c.getBusinessId()).orElse(null);
         if(!activeAdvertiser(business)) throw new BusinessException(ErrorCode.CAMPAIGN_BUSINESS_INELIGIBLE);
         CampaignValidation.validateSubmission(details(c),now);

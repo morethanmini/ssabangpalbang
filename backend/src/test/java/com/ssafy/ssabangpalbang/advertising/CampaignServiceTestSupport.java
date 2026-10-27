@@ -29,6 +29,7 @@ import java.time.*;
 import java.util.*;
 import static org.mockito.Mockito.when;
 
+@org.springframework.test.context.jdbc.Sql("/bm-photo-legacy-fixture.sql")
 abstract class CampaignServiceTestSupport {
     @Autowired PresaleCampaignService service;
     @Autowired AdminBusinessService businessService;
