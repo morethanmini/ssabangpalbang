@@ -25,7 +25,6 @@ CONTACT=${F104_CONTACT_EMAIL:-dainreason0617@gmail.com}
 NEW_URL=${F104_PUBLIC_BASE_URL:-}
 ENV_FILE=${F104_ENV_FILE:-$SRC/infra/.env.prod}
 COMPOSE_FILE=${F104_COMPOSE_FILE:-$SRC/infra/docker-compose.prod.yml}
-LOCK=${F104_RELEASE_LOCK:-/run/lock/f104-unified-autodeploy.lock}
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 WORK=$OPS_STATE/envapply-$TS
 mkdir -p "$WORK" || fail WORKDIR_CREATE_FAILED "$WORK"
@@ -62,11 +61,6 @@ page_ok() {  # $1 = base URL: the deletion page there shows the contact line wit
 others_except_keys() { grep -v -E "$SET_KEYS_RE" "$1"; }
 
 sec "1. precheck"
-release_pending() {
-  read -r BUILD SHA <<<"$(latest_success_build)"
-  APP_REV=$(image_revision "$(image_id_of "$APP")")
-  ! revision_matches "$APP_REV" "${SHA:--}"
-}
 if release_pending; then
   fail RELEASE_PENDING "the timer will release #$BUILD ($SHA) next and recreate the app (now $APP_REV); run envapply after it"
 fi
@@ -96,18 +90,8 @@ sudo -n grep -q -E "^[[:space:]]*$URL_KEY:" "$COMPOSE_FILE" \
   || fail COMPOSE_ANCHOR_MISSING "host Compose has no $URL_KEY line"
 
 sec "2. change (under the CD controller's release lock)"
-# The timer's minute run holds the same lock for a few seconds: wait for it (up to 5 min). flock -o:
-# the lock belongs to flock itself, so killing it releases the lock; it also ends by itself after
-# F104_LOCK_SECONDS if this step dies.
-sudo -n flock -w "${F104_LOCK_WAIT_SECONDS:-300}" -o "$LOCK" sh -c 'echo held > "$1"; exec sleep "$2"' sh "$WORK/lock-held" "${F104_LOCK_SECONDS:-1800}" &
-LOCK_PID=$!
-unlock() { sudo -n kill "$LOCK_PID" 2>/dev/null; wait "$LOCK_PID" 2>/dev/null; }
-for _ in $(seq 1 "${F104_LOCK_WAIT_SECONDS:-300}"); do
-  [ -s "$WORK/lock-held" ] && break
-  kill -0 "$LOCK_PID" 2>/dev/null || break
-  sleep 1
-done
-[ -s "$WORK/lock-held" ] || { unlock; fail RELEASE_LOCK_BUSY "a release held $LOCK for ${F104_LOCK_WAIT_SECONDS:-300}s; run envapply after it"; }
+unlock() { unlock_release; }
+hold_release_lock "$WORK/lock-held"   || fail RELEASE_LOCK_BUSY "a release held $RELEASE_LOCK_FILE for ${F104_LOCK_WAIT_SECONDS:-300}s; run envapply after it"
 kv RELEASE_LOCK HELD
 # A release may have finished while waiting: then the app was just recreated from a new image.
 if release_pending || [ "$(image_id_of "$APP")" != "$APP_IMAGE_ID" ]; then

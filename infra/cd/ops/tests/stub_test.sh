@@ -51,6 +51,8 @@ case "$cmd" in
     c=$(name_of "$1"); shift
     case "$c" in
       jk) if [ "$1" = git ] && [[ "$*" == *merge-base* ]]; then [ ! -f "$S/not_on_develop" ]; exit $?
+          elif [ "$1" = git ] && [[ "$*" == *" show "* ]]; then p=${!#}; cat "$STUB_REPO/${p#*:}"
+          elif [ "$1" = git ] && [[ "$*" == *"infra/nginx/www/share"* ]]; then tar -c -C "$STUB_REPO" infra/nginx/www/share
           elif [ "$1" = git ]; then tar -c -C "$STUB_REPO" backend/src/main/resources/db/migration
           elif [[ "$*" == *builds* ]]; then n=${!#}
             c=$(( $(cat "$S/builds_calls" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$S/builds_calls"
@@ -109,6 +111,7 @@ EOF
 #!/usr/bin/env bash
 S=$STUB_STATE
 case "$*" in
+  *-w*http://ssabangpalbang.kr*) echo 301 ;;
   *-w*ssabangpalbang.kr*) cat "$S/new_domain_code" 2>/dev/null || cat "$S/public_code" ;;
   *-w*) cat "$S/public_code" ;;
   *account/delete*) ce=$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=//p' "$S/app.env")
@@ -117,6 +120,33 @@ case "$*" in
 esac
 exit 0
 EOF
+  cat > "$T/bin/stat" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -c ]; then fmt=${2//%U/root}; fmt=${fmt//%G/root}; shift 2; exec /usr/bin/stat -c "$fmt" "$@"; fi
+exec /usr/bin/stat "$@"
+EOF
+  cat > "$T/bin/install" <<'EOF'
+#!/usr/bin/env bash
+# owner, group and mode are not testable on Windows: -d makes directories, otherwise copy
+dir=no; args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; -d) dir=yes; shift ;; *) args+=("$1"); shift ;; esac; done
+if [ "$dir" = yes ]; then exec mkdir -p "${args[@]}"; fi
+exec cp "${args[0]}" "${args[1]}"
+EOF
+  printf '#!/usr/bin/env bash
+echo "nginx $*" >> "$STUB_STATE/calls"
+[ -f "$STUB_STATE/nginx_bad" ] && [ "$1" = -t ] && { echo "nginx: [emerg] bad" >&2; exit 1; }
+[ "$1" = -t ] && echo "nginx: configuration file /etc/nginx/nginx.conf test is successful" >&2
+exit 0
+' > "$T/bin/nginx"
+  printf '#!/usr/bin/env bash
+echo "certbot $*" >> "$STUB_STATE/calls"
+case "$*" in *--dry-run*certonly*|*certonly*--dry-run*) [ -f "$STUB_STATE/cert_dry_fail" ] && { echo "Challenge failed" ; exit 1; } ;; esac
+[ "$1" = --version ] && echo "certbot 2.9.0"
+exit 0
+' > "$T/bin/certbot"
+  printf '#!/usr/bin/env bash
+echo "52.78.152.24    STREAM $2"
+' > "$T/bin/getent"
   # flock: busy when lock_busy exists, otherwise runs the command after the lock file argument
   cat > "$T/bin/flock" <<'EOF'
 #!/usr/bin/env bash
@@ -167,7 +197,10 @@ run_step() {
       F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 F104_WATCH_MINUTES=1 F104_WATCH_POLL_SECONDS=0 \
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
-      F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 \
+      F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 F104_REVIEWED_MIGRATIONS=$T/reviewed-migrations \
+      F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)" \
+      F104_PIN_DIR=$T/pin F104_NGINX_SITE=$T/site.conf F104_DOMAIN_BACKUP_DIR=$T/bk F104_APP_LINK_ROOT=$T/assets \
+      F104_NGINX_DIR=$T/repo F104_LETSENCRYPT_DIR=$T/repo \
       F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
     set -uo pipefail
     # shellcheck source=/dev/null
@@ -490,6 +523,52 @@ F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=ye
 grep -q '^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://ssabangpalbang.kr$' "$T/env.prod" && grep -q '^POSTGRES_PASSWORD=pw-secret$' "$T/env.prod" && echo ENV_FILE_OK >> "$T/out"
 check "envapply: contact e-mail and new base URL applied together" 'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=REPLACED' \
   'ACCOUNT_DELETE_PAGE=contact line with mailto shown on .* and https://ssabangpalbang.kr' 'ENV_FILE_OK' '^F104_OPS_RESULT=PASS$' '!pw-secret'
+
+# migreview: V76-like file in the newest successful build
+migreview_env() {
+  new_env; printf 'CREATE TABLE t (id BIGINT);\n' > "$M/V76__add_bm_ad_photos.sql"
+  MIG_SHA=$(sha256sum "$M/V76__add_bm_ad_photos.sql" | cut -d' ' -f1)
+}
+
+# 56. the reviewed bytes are recorded once, root-owned 644
+migreview_env; F104_MIGRATION_NAME=V76__add_bm_ad_photos.sql F104_MIGRATION_SHA256=$MIG_SHA run_step migreview
+grep -q "^$MIG_SHA  V76__add_bm_ad_photos.sql  reviewed=" "$T/reviewed-migrations" && echo RECORD_OK >> "$T/out"
+check "migreview: records the reviewed sha256" 'REVIEW_RECORD=ADDED' 'RECORD_OK' 'CONTROLLER_HONORS_REVIEW=not yet' '^F104_OPS_RESULT=PASS$'
+
+# 57. the file in the build differs from the reviewed bytes: nothing recorded
+migreview_env; F104_MIGRATION_NAME=V76__add_bm_ad_photos.sql F104_MIGRATION_SHA256=$(printf 'a%.0s' $(seq 64)) run_step migreview
+[ ! -e "$T/reviewed-migrations" ] && echo NOT_RECORDED >> "$T/out"
+check "migreview: a changed file is not recorded" 'F104_OPS_FAIL_REASON=MIGRATION_CHANGED_SINCE_REVIEW' 'NOT_RECORDED'
+
+# domainapply: certbot-managed site file, the reviewed patch_conf, share files in the CI commit
+domain_env() {
+  new_env; set_container app sha256:preapp "$SHA" healthy up
+  cp "$HERE/domain_patch_conf.sh" "$T/domain-script.sh"; cp "$HERE/domain_site.conf" "$T/site.conf"; cp "$T/site.conf" "$T/site.orig"
+  mkdir -p "$T/repo/infra/nginx/www/share"; echo 'js' > "$T/repo/infra/nginx/www/share/report-open.js"; echo '{}' > "$T/repo/infra/nginx/www/share/report.webmanifest"
+  echo 200 > "$S/new_domain_code"
+}
+
+# 58. plan: candidate valid, snippet in the 443 block, production site file unchanged
+domain_env; run_step domainapply
+cmp -s "$T/site.conf" "$T/site.orig" && echo SITE_UNCHANGED >> "$T/out"
+check "domainapply plan: reviewed patch_conf validated without changing nginx" '^SNIPPET_PLACEMENT=IN_443_BLOCK count=1$' \
+  'SERVER_NAMES=2 of 2' 'CANDIDATE_NGINX_TEST=.*successful' '^PLAN=' 'SITE_UNCHANGED' '^F104_OPS_RESULT=PASS$' '!RELEASE_LOCK'
+
+# 59. the script changed after review: refused before anything
+domain_env; echo '# edited' >> "$T/domain-script.sh"; F104_DOMAIN_SCRIPT_SHA256=$(printf 'b%.0s' $(seq 64)) run_step domainapply
+check "domainapply: refuses a script that changed since review" 'F104_OPS_FAIL_REASON=SCRIPT_CHANGED_SINCE_REVIEW'
+
+# 60. apply: certbot dry run fails -> original site file back, no real certificate requested
+domain_env; touch "$S/cert_dry_fail"; F104_DOMAIN_MODE=apply run_step domainapply
+cmp -s "$T/site.conf" "$T/site.orig" && echo SITE_RESTORED >> "$T/out"
+grep -q -- '--nginx --non-interactive --redirect' "$S/calls" || echo NO_REAL_CERT >> "$T/out"
+check "domainapply apply: failed dry run restores nginx" 'F104_OPS_FAIL_REASON=CERT_DRY_RUN_FAILED' '^ROLLBACK=PASS' 'SITE_RESTORED' 'NO_REAL_CERT'
+
+# 61. apply: everything answers, share files root-owned, app links reported as not complete
+domain_env; F104_DOMAIN_MODE=apply run_step domainapply
+[ -s "$T/assets/current/share/report-open.js" ] && echo SHARE_OK >> "$T/out"
+check "domainapply apply: new domain served, old domain and /ws unchanged" 'CERTBOT_DRY_RUN=PASS' 'SHARE_OK' \
+  'APP_LINKS=NOT_COMPLETE' 'RENEWAL_DRY_RUN=PASS' '^F104_OPS_RESULT=PASS$'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

@@ -169,3 +169,19 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 - 사용자 홈의 파일은 소유자가 언제든 바꿀 수 있다. `domaincheck`(읽기 전용)로 소유자·권한·sha256·전문·참조 경로·위험 명령을 보고 검토한 뒤, 검토한 sha256과 같은 내용을 root 소유 경로에 고정해 실행해야 한다. 스크립트가 다른 파일(설정 템플릿 등)을 읽으면 그 파일도 같이 고정한다.
 - develop(!82 병합 `c2fb4ed`)의 `infra/nginx/ssabangpalbang.conf`는 `map $ssabang_connection_upgrade`, `log_format ssabang_safe`, `upstream ssabangpalbang_backend`, `ssl_session_cache shared:SSABANG_SSL`을 전역으로 정의한다. 운영 `k15f104` 설정에 같은 이름이 있으면 `nginx -t`가 실패한다 → `domaincheck`의 `ALREADY_DEFINED` 줄로 확인.
 - App Links 최종 판정은 실제 출시 앱 서명 SHA-256 지문 확인 전까지 하지 않는다.
+
+### 8-4. 2026-10-27 15:44 운영 확인(`review`) 결과와 후속 조치
+
+- 무인 자동 배포 1회 확인: golive(13:28, #52 `91680af`) 뒤 사람 명령 없이 app 컨테이너가 15:15 KST에 `0a52dce`(!82 등 병합본)로 교체됨. 15:44에는 #55 `6067080`(V74 포함)을 timer가 배포 중이었다(`watch`로 증빙 수집 예정).
+- 회원 파기 대상(건수만): PENDING 5, 지금 기한 도래 0, 14일 안 도래 5(가장 이른 2026-11-10 14:06 KST), 원장 없는 탈퇴 회원 3(스케줄러가 처리하지 않음), 대상자의 남는 데이터 0행. 운영 Compose에는 파기 플래그 줄이 없고 컨테이너에도 없어 꺼져 있다(코드 기본값 false). 보류 유지.
+- 문의 이메일: 운영 Compose·`.env.prod`·컨테이너 모두 없음 → `envapply`가 Compose 한 줄(develop과 동일)과 `.env.prod` 값을 넣는다.
+- **자동 CD 차단 요인 발견**: develop `940ec40`(박재명, 15:44)의 `V76__add_bm_ad_photos.sql`이 PL/pgSQL 트리거 함수(`$body$`)를 만든다. 컨트롤러 정책은 달러 인용 SQL을 무조건 `DOLLAR_QUOTED_SQL_REQUIRES_REVIEW`로 멈추므로 이후 모든 develop 빌드(!73 병합 포함)가 운영에 반영되지 않는다(운영은 이전 버전 유지, 데이터 변경 없음).
+  - 패치 4차: 사람이 검토한 **그 바이트**(sha256)가 root 소유 `/etc/f104-reviewed-migrations.sha256`에 있을 때만, 본문만 있는 `CREATE FUNCTION f() RETURNS TRIGGER LANGUAGE plpgsql`과 단순 `CREATE TRIGGER ... EXECUTE FUNCTION f()`를 허용한다. 파일의 나머지는 기존 규칙을 그대로 통과해야 하고, 백업·격리 복원·Flyway·행 수 검증도 그대로 한다. 한 글자만 바뀌어도 다시 검토가 필요하다.
+  - V76 검토: 새 테이블 6개(CHECK·UNIQUE·기존 테이블 FK), 부분 유니크 인덱스, 새 테이블 간 FK 추가, 예외만 던지는 트리거 함수와 그 함수를 부르는 새 테이블 트리거 2개. 기존 데이터 변경 없음. sha256 `4a0920ba1d0466c68f0f4c0e14446d0575287b210d0e11472189881d8b3f745f`. V74(인덱스), V77(새 테이블)은 기존 규칙 통과. V75는 없음(번호 공백, Flyway 영향 없음).
+  - `migreview` 단계가 CI 성공 빌드의 파일이 그 sha256과 같을 때만 기록한다.
+- INF-003 스크립트 검수(sha256 `8131123b…`, 소유 `sangmin-f104` 644, 디렉터리 750):
+  - 기존 사이트 파일 `ssabangpalbang-f104`의 `server_name`(80·443 두 블록)에 새 도메인을 더하고, 443 블록 첫 `location /` 앞에 앱 링크·공유 경로를 넣는다. 저장소 `ssabangpalbang.conf`를 설치하지 않으므로 전역 이름 충돌이 없다(운영에 해당 이름 0건). `/report/{id}`는 Spring `ReportShareLandingController`가 응답하므로 nginx 경로가 없어도 된다.
+  - 보완이 필요한 점: 실제 인증서 요청 전 dry-run이 없고, 롤백이 nginx 파일만 되돌린다. 앱 링크 디렉터리를 `current/` 없이 개발자 계정 소유로 만들고 공유 파일·`assetlinks.json`은 배치하지 않는다(공식 도메인의 앱 링크 검증 파일과 랜딩 스크립트를 관리자 아닌 계정이 바꿀 수 있게 됨).
+  - `domainapply`가 검수한 바이트를 root 소유 `/usr/local/lib/f104-ops/`(0700)에 고정하고, 스크립트의 `patch_conf`를 사본에 적용해 diff·443 블록 위치·`nginx -t`를 확인한다(plan). apply는 CD lock 아래에서 `/etc/nginx`·`/etc/letsencrypt` 백업(root 전용), 후보 적용, 공유 파일(root 소유, CI 검증 커밋에서), certbot dry-run, 스크립트의 certbot 명령, 두 도메인·HTTP→HTTPS·`/ws` 응답 불변·인증서·갱신 dry-run 확인, 실패 시 원래 사이트 파일 복원.
+  - `assetlinks.json`은 Play 출시 앱 서명 SHA-256(EAS #133, 효정·재명 담당 확인)이 있어야 `infra/nginx/install-app-link-assets.sh`로 설치한다. 그 전까지 앱 링크 미완료.
+- 실행 순서(운영 변경을 겹치지 않게): ① `prepare` = `controller`(패치 4차) → `migreview`(V76) → `envapply`(문의 이메일) → `domainapply` plan ② `머지승인` 후 MR !73 병합 → Jenkins → timer 자동 배포(V74·V76·V77 마이그레이션 포함) → `watch` ③ `domainapply -DomainMode apply` ④ 카카오·네이버 콜백 등록 확인 후 `envapply -PublicBaseUrl https://ssabangpalbang.kr -OAuthCallbacksConfirmed`.

@@ -45,6 +45,13 @@ Fixes
                              https://k15f104.p.ssafy.io. INF-003 (S15P31F104-130) moves it to
                              https://ssabangpalbang.kr, which would fail every later release
                              (CD_BLOCKED_ACCOUNT_DELETION_ENV). Exactly these two URLs pass.
+  f104-auto-deploy (v4)   9. Any dollar-quoted SQL stopped every later release for good
+                             (DOLLAR_QUOTED_SQL_REQUIRES_REVIEW; V76 trigger function, 2026-10-27) with no
+                             way to record the review it asks for. A file whose exact sha256 is in the
+                             root-owned /etc/f104-reviewed-migrations.sha256 may contain body-only
+                             CREATE FUNCTION f() RETURNS TRIGGER LANGUAGE plpgsql and plain CREATE TRIGGER
+                             ... EXECUTE FUNCTION f() statements; the rest of the file meets every
+                             existing rule, and the isolated restore/Flyway/row-count rehearsal still runs.
   f104-cd-services-worker 4. "CI busy" matched the idle Gradle daemon (its command line contains
                              org.gradle.launcher), which lives for hours after a build and blocked
                              AI image staging. Busy now means a running wrapper or test executor.
@@ -233,6 +240,63 @@ TARGETS = {
             ("        say('AI_DEPLOY_FAILED_ROLLBACK_START')\n",
              "        say('AI_DEPLOY_FAILED_ROLLBACK_START')\n"
              "        keep_container_log(AI, sha + '.auto-ai-container.log')\n", 'v3'),
+            ("STATE = {'staged': False}\n",
+             "STATE = {'staged': False}\n"
+             '# S15P31F104-228 (v4): sha256 of migration files a person reviewed, "<sha256>  <file>" per line.\n'
+             "REVIEWED_MIGRATIONS = Path('/etc/f104-reviewed-migrations.sha256')\n", 'v4'),
+            ('def validate_sql(migrations, current):\n',
+             'def reviewed_migration_hashes():\n'
+             '    # S15P31F104-228 (v4): only a root-owned list nobody else can write counts as a review record.\n'
+             '    p = REVIEWED_MIGRATIONS\n'
+             '    if not p.is_file() or p.is_symlink():\n'
+             '        return set()\n'
+             '    st = p.stat()\n'
+             '    if st.st_uid != 0 or stat.S_IMODE(st.st_mode) & 0o022:\n'
+             "        say('REVIEWED_MIGRATIONS_FILE_IGNORED=NOT_ROOT_OWNED_OR_WRITABLE')\n"
+             '        return set()\n'
+             '    return {line.split()[0] for line in p.read_text().splitlines()\n'
+             "            if line.strip() and not line.startswith('#') and re.fullmatch(r'[0-9a-f]{64}', line.split()[0])}\n"
+             '\n'
+             '\n'
+             'def drop_reviewed_triggers(norm):\n'
+             '    """For a reviewed file only: drop body-only trigger functions and plain triggers, keep the rest.\n'
+             '\n'
+             '    Every dollar-quoted body must belong to CREATE FUNCTION f() RETURNS TRIGGER LANGUAGE plpgsql\n'
+             '    (the reviewer read the body), and every CREATE TRIGGER must be a plain row/statement trigger\n'
+             '    calling such a function. Anything else stays in the text and meets the normal rules.\n'
+             '    """\n'
+             '    func = re.compile(r\'\\s*CREATE\\s+FUNCTION\\s+[\\w".]+\\s*\\(\\s*\\)\\s+RETURNS\\s+TRIGGER\\s+LANGUAGE\\s+plpgsql\\s+AS\\s*\', re.I | re.S)\n'
+             '    trigger = re.compile(r\'\\s*CREATE\\s+TRIGGER\\s+[\\w"]+\\s+(?:BEFORE|AFTER)\\s+(?:INSERT|UPDATE|DELETE)\'\n'
+             '                         r\'(?:\\s+OR\\s+(?:INSERT|UPDATE|DELETE))*\\s+ON\\s+[\\w".]+\\s+FOR\\s+EACH\\s+(?:ROW|STATEMENT)\'\n'
+             '                         r\'\\s+EXECUTE\\s+FUNCTION\\s+[\\w".]+\\s*\\(\\s*\\)\\s*\', re.I | re.S)\n'
+             '    kept = []\n'
+             "    for m in re.finditer(r'\\$([A-Za-z_0-9]*)\\$.*?\\$\\1\\$', norm, re.S):\n"
+             "        head = norm[:m.start()].rsplit(';', 1)[-1]\n"
+             '        if not func.fullmatch(head):\n'
+             '            return None\n'
+             "    rest = re.sub(r'\\$([A-Za-z_0-9]*)\\$.*?\\$\\1\\$', ' ', norm, flags=re.S)\n"
+             "    if re.search(r'\\$[A-Za-z_0-9]*\\$', rest):\n"
+             '        return None\n'
+             "    for statement in rest.split(';'):\n"
+             '        if func.fullmatch(statement) or trigger.fullmatch(statement):\n'
+             '            continue\n'
+             '        kept.append(statement)\n'
+             "    return ';'.join(kept)\n"
+             '\n'
+             '\n'
+             'def validate_sql(migrations, current):\n', 'v4'),
+            ("        if re.search(r'\\$[A-Za-z_0-9]*\\$', norm):\n"
+             "            say('REVIEW_REQUIRED_MIGRATION=' + file.name)\n"
+             "            fail('DOLLAR_QUOTED_SQL_REQUIRES_REVIEW')\n",
+             "        if re.search(r'\\$[A-Za-z_0-9]*\\$', norm):\n"
+             '            # S15P31F104-228 (v4): allowed only for a file whose exact bytes a person reviewed.\n'
+             '            digest = hashlib.sha256(file.read_bytes()).hexdigest()\n'
+             '            reduced = drop_reviewed_triggers(norm) if digest in reviewed_migration_hashes() else None\n'
+             '            if reduced is None:\n'
+             "                say('REVIEW_REQUIRED_MIGRATION=' + file.name + ' SHA256=' + digest)\n"
+             "                fail('DOLLAR_QUOTED_SQL_REQUIRES_REVIEW')\n"
+             "            say('HUMAN_REVIEWED_MIGRATION=' + file.name + ' SHA256=' + digest)\n"
+             '            norm = reduced\n', 'v4'),
         ],
     },
     DEPLOY_APP: {

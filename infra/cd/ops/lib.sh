@@ -212,7 +212,8 @@ deploy_activity() {
   return 1
 }
 
-http_code() { curl -s -o /dev/null -m "${2:-15}" -w '%{http_code}' "$1" 2>/dev/null || echo 000; }
+# curl prints 000 itself when it cannot connect; "|| echo 000" made that 000000 (2026-10-27).
+http_code() { local c; c=$(curl -s -o /dev/null -m "${2:-15}" -w '%{http_code}' "$1" 2>/dev/null); echo "${c:-000}"; }
 
 app_internal_health() {
   docker exec "$APP" sh -c 'wget -qO- -T 10 http://127.0.0.1:8080/actuator/health 2>/dev/null || curl -s -m 10 http://127.0.0.1:8080/actuator/health' 2>/dev/null \
@@ -292,3 +293,36 @@ controller_lines() {
   sudo -n journalctl -u f104-auto-deploy.service -u 'f104-auto-deploy-retry-*' --since "-4 days" --no-pager -o cat 2>/dev/null \
     | awk -v s="$1" '/^CI_SUCCESS_SHA=/ { cur = substr($0, 16) } cur == s' | grep -E "$2" | mask
 }
+
+# Production is behind the newest successful CI build, i.e. the timer is about to recreate the app.
+# Sets BUILD, SHA and APP_REV.
+# A newest success whose automatic release already failed is skipped by the timer (failure marker)
+# until a newer success, so it is not pending.
+release_pending() {
+  read -r BUILD SHA <<<"$(latest_success_build)"
+  APP_REV=$(image_revision "$(image_id_of "$APP")")
+  revision_matches "$APP_REV" "${SHA:--}" && return 1
+  if sudo -n test -e "$CD_STATUS/$SHA.auto.release.failed" 2>/dev/null; then
+    kv NEWEST_SUCCESS_RELEASE_FAILED "#$BUILD $SHA (skipped by the timer until a newer success; production stays on $APP_REV)"
+    return 1
+  fi
+  return 0
+}
+
+# Hold the CD controller's own release lock (the timer's minute run skips while it is held; the
+# timer stays enabled). Waits up to F104_LOCK_WAIT_SECONDS for a short timer run to finish.
+# flock -o: the lock belongs to flock itself, so killing it releases the lock; it also ends by
+# itself after F104_LOCK_SECONDS if the step dies. $1 = marker file written once the lock is held.
+RELEASE_LOCK_FILE=${F104_RELEASE_LOCK:-/run/lock/f104-unified-autodeploy.lock}
+hold_release_lock() {
+  sudo -n flock -w "${F104_LOCK_WAIT_SECONDS:-300}" -o "$RELEASE_LOCK_FILE" sh -c 'echo held > "$1"; exec sleep "$2"' sh "$1" "${F104_LOCK_SECONDS:-1800}" &
+  LOCK_PID=$!
+  local _
+  for _ in $(seq 1 "${F104_LOCK_WAIT_SECONDS:-300}"); do
+    [ -s "$1" ] && return 0
+    kill -0 "$LOCK_PID" 2>/dev/null || break
+    sleep 1
+  done
+  [ -s "$1" ] || { unlock_release; return 1; }
+}
+unlock_release() { [ -n "${LOCK_PID:-}" ] && { sudo -n kill "$LOCK_PID" 2>/dev/null; wait "$LOCK_PID" 2>/dev/null; LOCK_PID=; }; return 0; }

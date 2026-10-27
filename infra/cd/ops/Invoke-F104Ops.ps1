@@ -13,6 +13,11 @@
     domaincheck read-only review of the INF-003 admin script (owner, sha256, full text, risky commands),
                nginx global-name conflicts, certificates, DNS, what the new domain answers
     review     envcheck -> domaincheck
+    migreview  record a person's review of one migration file (-MigrationName, -MigrationSha256) in the root-owned
+               /etc/f104-reviewed-migrations.sha256 (patch release 4 honors it for trigger functions)
+    domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
+               -DomainMode plan (default, no lasting change) or apply (nginx + certificate, rollback on failure)
+    prepare    controller -> migreview -> envapply (contact e-mail) -> domainapply plan
     envapply   set SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL (and with -PublicBaseUrl the official
                base URL) under the CD release lock, recreate only the app with the same image, verify,
                restore on failure. Never touches SSABANGPALBANG_MEMBER_PURGE_ENABLED
@@ -30,7 +35,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -42,6 +47,12 @@ param(
   [string]$PublicBaseUrl = '',
   # Kakao/Naver consoles list <PublicBaseUrl>/account/delete/oauth/{kakao,naver}/callback (INF-003 confirmed).
   [switch]$OAuthCallbacksConfirmed,
+  [ValidateScript({ $_ -cmatch '^(V[0-9]+__[A-Za-z0-9_]+\.sql)?\z' })]
+  [string]$MigrationName = '',
+  [ValidateScript({ $_ -cmatch '^([0-9a-f]{64})?\z' })]
+  [string]$MigrationSha256 = '',
+  [ValidateSet('plan', 'apply')]
+  [string]$DomainMode = 'plan',
   [string]$KeyPath = (Join-Path $HOME '.ssh\ssafy-f104\K15F104T.pem'),
   [string]$Target = 'ubuntu@k15f104.p.ssafy.io',
   [string]$OutDir = '',
@@ -66,6 +77,7 @@ function Get-RemoteScript([string]$Name) {
 set -uo pipefail
 export F104_TARGET_SHA='$TargetSha' F104_WATCH_MINUTES='$WatchMinutes' F104_TIMER_FORCE='$force' F104_REVIEWED_CONTROLLER_SHA256='$ReviewedControllerSha256'
 export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth'
+export F104_MIGRATION_NAME='$MigrationName' F104_MIGRATION_SHA256='$MigrationSha256' F104_DOMAIN_MODE='$DomainMode'
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
 printf '%s' '$gate' | base64 -d > "`$F104_OPS_TMP/flyway_history_gate.py"
 printf '%s' '$patcher' | base64 -d > "`$F104_OPS_TMP/patch_controller.py"
@@ -110,7 +122,8 @@ function Invoke-Step([string]$Name) {
 
 $steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
          elseif ($Step -eq 'golive') { @('diagnose', 'controller', 'deploy', 'timer') }
-         elseif ($Step -eq 'review') { @('envcheck', 'domaincheck') } else { @($Step) }
+         elseif ($Step -eq 'review') { @('envcheck', 'domaincheck') }
+         elseif ($Step -eq 'prepare') { @('controller', 'migreview', 'envapply', 'domainapply') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }
