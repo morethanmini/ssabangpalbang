@@ -57,7 +57,11 @@ class TransactionLinkControllerTest extends AdminApartmentWebMvcTestSupport {
         TransactionLinkItem item = new TransactionLinkItem(
                 "11680-9001", "",
                 new TransactionLinkItem.Apartment(501L, "개포자이아파트", "서울특별시 강남구 개포로109길 69", "2004-06",
-                        "1168010300"),
+                        "1168010300", new MatchKeySet(
+                        new MatchKeyValue("11680|개포로109길|69|0", "강남구 개포로109길 69", "서울특별시 강남구 개포로109길 69"),
+                        new MatchKeyValue("1168010300", "개포동", "개포동 (1168010300)"),
+                        new MatchKeyValue("자이", "자이", "개포자이아파트")
+                )),
                 20, List.of("NAME_PARTIAL"), List.of("match-v1"), true, 0,
                 new TransactionLinkItem.SourceSample(77L, "11680-9001|2023-05-02|84.97|9|", "개포자이르네", "개포동",
                         "1168010300", "언주로7길 6", "1234", "2022", new MatchKeySet(
@@ -83,6 +87,15 @@ class TransactionLinkControllerTest extends AdminApartmentWebMvcTestSupport {
                 .andExpect(jsonPath("$.code").value("ADMIN_TRANSACTION_LINKS_SUCCESS"))
                 .andExpect(jsonPath("$.data.content[0].aptSeq").value("11680-9001"))
                 .andExpect(jsonPath("$.data.content[0].apartment.name").value("개포자이아파트"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.roadAddress.key").value("11680|개포로109길|69|0"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.roadAddress.display")
+                        .value("강남구 개포로109길 69"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.roadAddress.raw")
+                        .value("서울특별시 강남구 개포로109길 69"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.legalDong.key").value("1168010300"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.legalDong.display").value("개포동"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.name.key").value("자이"))
+                .andExpect(jsonPath("$.data.content[0].apartment.matchKeys.name.raw").value("개포자이아파트"))
                 .andExpect(jsonPath("$.data.content[0].sourceSample.aptNm").value("개포자이르네"))
                 .andExpect(jsonPath("$.data.content[0].sourceSample.buildYear").value("2022"))
                 .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.roadAddress.key").value("11680|언주로7길|6|0"))

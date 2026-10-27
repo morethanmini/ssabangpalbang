@@ -6,7 +6,10 @@ import { EMPTY_LABEL } from '@/utils/format';
 /**
  * 매칭 기준 값 비교(227 연결 상세·225 작업 화면 공용, 순수 함수).
  * 정제(시도 제거·0 제거·"아파트" 제거 등)는 서버만 합니다. 화면은 서버가 준 key 문자열이 같은지만 봅니다.
- * same = 원문 key 가 있고 (아파트 key === 원문 key 또는 흡수(ABSORBED) 별칭의 같은 칸 key === 원문 key).
+ * 도로명 주소: same = 원문 key 가 있고 (아파트 key === 원문 key 또는 흡수(ABSORBED) 별칭의 도로명 key === 원문 key). 칸 독립.
+ * 법정동·단지명: 매처 이름 키(`법정동|단지명`)처럼 한 행 조합으로 판정합니다. 아파트 행 또는 같은 흡수 별칭 하나가
+ * 두 칸 모두 원문과 같으면 두 칸 모두 그 행 값으로 same. 그런 행이 없으면 아파트 행과만 칸별로 비교합니다
+ * (별칭 A 의 법정동 + 아파트 행의 단지명처럼 행을 섞어 같다고 보지 않음).
  * 원래 값(raw)끼리 비교해 색을 정하지 않습니다. 비교 결과를 연결이 틀렸다고 확정하지 않습니다.
  */
 export type KeyField = 'roadAddress' | 'legalDong' | 'name';
@@ -67,9 +70,39 @@ export function keyTooltip(value: MatchKeyValue, extra?: string): string {
   return lines.join('\n');
 }
 
+function absorbed(aliases: readonly KaptAlias[] | null | undefined): KaptAlias[] {
+  return (aliases ?? []).filter((item) => item.role === 'ABSORBED' && item.matchKeys);
+}
+
+function sameCompare(left: MatchKeyValue, right: MatchKeyValue, aliasCode?: string): KeyCompare {
+  return {
+    tone: 'same',
+    leftText: keyText(left),
+    rightText: keyText(right),
+    leftTooltip: keyTooltip(left),
+    rightTooltip: keyTooltip(
+      right,
+      aliasCode === undefined ? undefined : MATCH_KEY_COPY.aliasSame(aliasCode),
+    ),
+  };
+}
+
+/** 원문 법정동·단지명 key 가 둘 다 있고 그 행(아파트·별칭)의 두 key 가 모두 같은가 */
+function sameNamePair(source: MatchKeySet, row: MatchKeySet): boolean {
+  const legalDong = valueOf(source, 'legalDong').key;
+  const name = valueOf(source, 'name').key;
+  return (
+    legalDong !== null &&
+    name !== null &&
+    valueOf(row, 'legalDong').key === legalDong &&
+    valueOf(row, 'name').key === name
+  );
+}
+
 /**
  * 원문 ↔ 아파트 한 칸 비교. 어느 쪽이든 MatchKeySet 이 없으면 null(비교 불가 → 지금 화면처럼 색 없음).
- * 아파트 행 키가 다르고 흡수 별칭 키가 같으면 same 이고 오른쪽 글자·툴팁은 그 별칭 값입니다.
+ * 아파트 행이 다르고 흡수 별칭이 같으면 same 이고 오른쪽 글자·툴팁은 그 별칭 값입니다.
+ * 도로명 주소는 칸 독립, 법정동·단지명은 행 조합(파일 머리 설명)으로 별칭을 찾습니다.
  */
 export function compareKey(
   source: MatchKeySet | null | undefined,
@@ -80,38 +113,27 @@ export function compareKey(
   if (!source || !apartment) return null;
   const left = valueOf(source, field);
   const right = valueOf(apartment, field);
-  const leftText = keyText(left);
-  const leftTooltip = keyTooltip(left);
-  if (left.key !== null && right.key === left.key) {
-    return {
-      tone: 'same',
-      leftText,
-      rightText: keyText(right),
-      leftTooltip,
-      rightTooltip: keyTooltip(right),
-    };
-  }
-  const alias =
-    left.key === null
-      ? undefined
-      : (aliases ?? []).find(
-          (item) => item.role === 'ABSORBED' && item.matchKeys?.[field]?.key === left.key,
-        );
-  if (alias?.matchKeys) {
-    const aliasValue = valueOf(alias.matchKeys, field);
-    return {
-      tone: 'same',
-      leftText,
-      rightText: keyText(aliasValue),
-      leftTooltip,
-      rightTooltip: keyTooltip(aliasValue, MATCH_KEY_COPY.aliasSame(alias.kaptCode)),
-    };
+  if (field === 'roadAddress') {
+    if (left.key !== null && right.key === left.key) return sameCompare(left, right);
+    const alias =
+      left.key === null
+        ? undefined
+        : absorbed(aliases).find((item) => item.matchKeys?.roadAddress?.key === left.key);
+    if (alias?.matchKeys) return sameCompare(left, valueOf(alias.matchKeys, field), alias.kaptCode);
+  } else {
+    if (sameNamePair(source, apartment)) return sameCompare(left, right);
+    const alias = absorbed(aliases).find(
+      (item) => item.matchKeys && sameNamePair(source, item.matchKeys),
+    );
+    if (alias?.matchKeys) return sameCompare(left, valueOf(alias.matchKeys, field), alias.kaptCode);
+    // 조합으로 같은 행이 없으면 아파트 행과 칸별 비교(별칭은 보지 않음)
+    if (left.key !== null && right.key === left.key) return sameCompare(left, right);
   }
   return {
     tone: 'different',
-    leftText,
+    leftText: keyText(left),
     rightText: keyText(right),
-    leftTooltip,
+    leftTooltip: keyTooltip(left),
     rightTooltip: keyTooltip(right),
   };
 }

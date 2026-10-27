@@ -2,7 +2,7 @@
 title: '매칭 기준 값 비교 표시(초록/빨강) + 아파트 목록·상세의 연결 실거래 표시'
 type: 'feature'
 created: '2026-10-27'
-status: 'approved'            # 사용자 지시로 승인 게이트 생략 → 이 스펙대로 구현 진행
+status: 'done'            # 사용자 지시로 승인 게이트 생략 → 이 스펙대로 구현 진행
 baseline_commit: 'a4755f4ab386885105316bb23c2f7cc504617316'
 jira: 'S15P31F104-227 (225·224 후속 포함)'
 context:
@@ -32,7 +32,7 @@ API `apartmentId` 필터)을 추가한다.
   법정동 키 = 원문 `sggCd+umdCd`(10자리) / 아파트 `trim(legal_dong_code)`, 단지명 키 = `ApartmentNameKey.of(name, 동이름)`. 같은 원문이면 원문 쪽 키는
   결손 `triedKeys`의 `road=`·`name=` 값과 정확히 같아야 한다(`name=` 값 = `legalDong.key + "|" + name.key`).
 - 원문 `sggCd`·`umdCd`가 5자리 숫자가 아니면 원문 쪽 세 키 모두 null(매처가 `INVALID_FIELD`로 끝나 어떤 키도 시도하지 않는 것과 같게).
-- 화면 색 규칙(프론트, 정제 로직 없음): `same = sourceKey !== null && (apartmentKey === sourceKey || 흡수 별칭(ABSORBED) 중 같은 필드 키 === sourceKey)`.
+- 화면 색 규칙(프론트, 정제 로직 없음): 도로명은 `same = sourceKey !== null && (apartmentKey === sourceKey || 흡수 별칭(ABSORBED) 중 하나의 도로명 키 === sourceKey)`. 법정동·단지명은 매처처럼 한 쌍으로 본다 — 아파트 행 또는 같은 흡수 별칭 행 하나가 두 키를 모두 맞출 때만 둘 다 same, 그런 행이 없으면 각 칸을 아파트 행과만 비교(2026-10-27 검토 m1 반영).
   same → 값 글자 `BRAND.primary`, 아니면 `BRAND.error`. 양쪽 값 모두 같은 색. 아이콘·배지·추가 칸 없음. 보이는 글자는 `display`(키가 null이면 `raw`, 그것도 없으면 "—"), 툴팁에 원래 값.
 - 키 3행(단지명·도로명 주소·법정동)은 글자색으로만 표시하고 행 배경 강조(`differs`)를 하지 않는다. 건축연도 행의 `BUILD_YEAR_GAP` 배경 강조와 `ServerWarningList` 경고 표시는 그대로 둔다.
 - 모든 REST 변경은 필드·쿼리 파라미터 추가만이다(기존 필드 이름·의미·정렬·필터 불변). 프론트 타입은 새 필드를 optional로 두고, 없으면 지금 화면(색 없음)으로 그린다.
@@ -158,6 +158,7 @@ Flyway 마이그레이션이 필요해질 때, 이 스펙의 응답 필드 이�
 3. `GET /api/v1/admin/apartment/transaction-links` (227 목록) --
    - 쿼리 `apartmentId`(Long, 선택, 1 이상. 아니면 400 `COMMON_INVALID_REQUEST`, field `apartmentId`): 그 아파트에 붙은 연결만. 다른 필터와 AND.
    - `content[].sourceSample.matchKeys`: `MatchKeySet`(원문 표본 기준). `sourceSample`이 null이면 당연히 없음.
+   - `content[].apartment.matchKeys`: `MatchKeySet`(연결 아파트 행 기준, 2026-10-27 추가). 224 상세 `matchKeys`와 같은 `MatchKeySets.ofApartment(name, address, dongName, legalDongCode, districtCode)`. 목록 쿼리가 이미 읽는 apartment 행 값(+`dong_name`)으로 계산, 추가 조회 없음. 항상 있음.
 4. `GET /api/v1/admin/apartment/transaction-gaps/groups` (225 묶음) -- `content[].matchKeyCompare`: Object|null
    ```json
    "matchKeyCompare": {
@@ -197,6 +198,7 @@ AdminApartmentListItem.linkedAptSeqCount?: number
 AdminApartmentListItem.linkedAptSeqs?: string[]
 // transactionLinks.ts
 TransactionLinkSourceSample.matchKeys?: MatchKeySet | null
+TransactionLinkApartment.matchKeys?: MatchKeySet | null   // 2026-10-27 추가
 TransactionLinkFilter.apartmentId?: number
 // transactionGaps.ts
 export interface MatchVerdict { matched: boolean; matchMethod: string | null; apartmentId: number | null;
@@ -276,9 +278,13 @@ TransactionGapGroup.matchKeyCompare?: MatchKeyCompare | null
 
 ## Spec Change Log
 
+- 2026-10-27 구현 완료. 검토 m1 반영(별칭 비교를 법정동+단지명 쌍으로), 227 목록 도로명 열을 정제 표시값·색으로 통일(연결 아파트 matchKeys 추가). colorNote·otherMatched 문구 유지.
+
 - 2026-10-27 승인(사용자: "스펙 쓰고 쭉 구현까지", Ask First 없음). 범위: 매칭 키 초록/빨강 비교(227·225), 224 목록 연결 실거래 열(aptSeq 최대 5·거래 수), 224 상세 연결된 실거래 구역.
 
 - 2026-10-27 작성 중 범위 추가(사용자): 224 상세 "연결된 실거래" 구역, 224 목록 "연결 실거래" 열(aptSeq 값 + 거래 수). transaction-links에 `apartmentId` 필터가 없어 백엔드 최소 추가.
+
+- 2026-10-27 227 목록 연결 아파트 matchKeys 추가 — 목록 열을 정제 도로명으로 통일·색 표시(`content[].apartment.matchKeys`, 필드 추가만).
 
 ## Design Notes
 

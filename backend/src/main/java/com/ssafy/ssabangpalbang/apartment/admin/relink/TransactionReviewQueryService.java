@@ -164,7 +164,14 @@ public class TransactionReviewQueryService {
                 row.aptSeq(),
                 row.aptDong(),
                 new TransactionLinkItem.Apartment(
-                        row.apartmentId(), row.apartmentName(), row.address(), row.completionYearMonth(), row.legalDongCode()
+                        row.apartmentId(),
+                        row.apartmentName(),
+                        row.address(),
+                        row.completionYearMonth(),
+                        row.legalDongCode(),
+                        MatchKeySets.ofApartment(
+                                row.apartmentName(), row.address(), row.dongName(), row.legalDongCode(), row.districtCode()
+                        )
                 ),
                 row.transactionCount(),
                 row.matchMethods(),

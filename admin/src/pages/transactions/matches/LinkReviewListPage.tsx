@@ -30,6 +30,7 @@ import {
   type TransactionLinkItem,
 } from '@/api/transactionLinks';
 import { BRAND, SOFT_SHADOW } from '@/brand';
+import { MatchKeyText } from '@/components/MatchKeyText';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
 import { SEOUL_DISTRICTS } from '@/constants/seoulDistricts';
@@ -59,7 +60,13 @@ import {
   warningNeedsScopeHint,
   type LinkFilters,
 } from './linkFilters';
-import { buildLinkDetailUrl, formatActor, linkKey, toLinkRef } from './linkReview';
+import {
+  buildLinkDetailUrl,
+  formatActor,
+  linkKey,
+  listAddressTexts,
+  toLinkRef,
+} from './linkReview';
 import { MatchMethodTags, ReviewStatusTag, ToneTag, WarningTags } from './LinkTags';
 import { RELINK_PATH } from './relinkLink';
 
@@ -421,22 +428,33 @@ function LinkTable({
           ),
         },
         {
-          title: '원문 도로명·건축연도 → 아파트 주소·준공연월',
-          render: (_, item) => (
-            <>
-              <div>
-                {item.sourceSample ? (
-                  `${item.sourceSample.roadAddress ?? EMPTY_LABEL} · ${item.sourceSample.buildYear ?? EMPTY_LABEL}`
-                ) : (
-                  <SampleMissing item={item} />
-                )}
-              </div>
-              <SubText>
-                → {item.apartment.address ?? EMPTY_LABEL} ·{' '}
-                {item.apartment.completionYearMonth ?? EMPTY_LABEL}
-              </SubText>
-            </>
-          ),
+          title: '도로명 주소(원문 → 아파트) · 준공',
+          render: (_, item) => {
+            const address = listAddressTexts(item);
+            return (
+              <>
+                <div>
+                  {address.source && item.sourceSample ? (
+                    <>
+                      <MatchKeyText tone={address.source.tone} tooltip={address.source.tooltip}>
+                        {address.source.text}
+                      </MatchKeyText>
+                      {` · ${item.sourceSample.buildYear ?? EMPTY_LABEL}`}
+                    </>
+                  ) : (
+                    <SampleMissing item={item} />
+                  )}
+                </div>
+                <SubText>
+                  →{' '}
+                  <MatchKeyText tone={address.apartment.tone} tooltip={address.apartment.tooltip}>
+                    {address.apartment.text}
+                  </MatchKeyText>
+                  {` · ${item.apartment.completionYearMonth ?? EMPTY_LABEL}`}
+                </SubText>
+              </>
+            );
+          },
         },
         {
           title: '확인 필요',

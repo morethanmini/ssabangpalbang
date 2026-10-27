@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.apartment.admin.relink;
 
 import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
 import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.request.LinkReviewRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.LinkTransactionItem;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.TransactionLinkItem;
@@ -235,6 +236,28 @@ class TransactionReviewQueryPostgresTest {
         TransactionLinkItem noSource = queryService.getLinks(null, NO_SOURCE, null, null, null, null, null, null, null)
                 .content().get(0);
         assertThat(noSource.sourceSample()).isNull();
+    }
+
+    @Test
+    void 연결_아파트에는_224_상세와_같은_정제_기준_값을_붙인다() {
+        TransactionLinkItem partial = queryService.getLinks(null, PARTIAL, null, null, null, null, null, null, null)
+                .content().get(0);
+
+        MatchKeySet keys = partial.apartment().matchKeys();
+        assertThat(keys.roadAddress()).isEqualTo(new MatchKeyValue(
+                "11680|개포로109길|69|0", "강남구 개포로109길 69", "서울특별시 강남구 개포로109길 69"
+        ));
+        assertThat(keys.legalDong()).isEqualTo(new MatchKeyValue("1168010300", "개포동", "개포동 (1168010300)"));
+        assertThat(keys.name()).as("동 이름 접두(개포)와 접미(아파트)를 뗀 정규화 단지명")
+                .isEqualTo(new MatchKeyValue("자이", "자이", "개포자이아파트"));
+        assertThat(keys).as("224 상세 matchKeys와 같은 계산")
+                .isEqualTo(MatchKeySets.ofApartment(
+                        "개포자이아파트", "서울특별시 강남구 개포로109길 69", "개포동", "1168010300", "11680"
+                ));
+        TransactionLinkItem noSource = queryService.getLinks(null, NO_SOURCE, null, null, null, null, null, null, null)
+                .content().get(0);
+        assertThat(noSource.sourceSample()).as("원문이 없어도 아파트 쪽 기준 값은 있다").isNull();
+        assertThat(noSource.apartment().matchKeys().roadAddress().key()).isEqualTo("11680|개포로|100|0");
     }
 
     @Test

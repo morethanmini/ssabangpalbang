@@ -157,6 +157,108 @@ describe('compareKey: 키 문자열만 비교', () => {
   });
 });
 
+describe('흡수 별칭: 법정동·단지명은 같은 행 조합으로 판정(계약 검토 m1)', () => {
+  // 원문 (L=압구정동, N=한양3)
+  const absorbedAlias = (kaptCode: string, keys: KaptAlias['matchKeys']): KaptAlias => ({
+    kaptCode,
+    role: 'ABSORBED',
+    name: 'a',
+    address: null,
+    matchKeys: keys,
+  });
+  /** 아파트 행 (L, M): 법정동만 같음 */
+  const apartmentLM = makeKeySet(
+    ['11680|압구정로|401|0', '강남구 압구정로 401', '서울특별시 강남구 압구정로 401'],
+    ['1168011000', '압구정동', '압구정동 (1168011000)'],
+    ['현대', '현대', '압구정현대'],
+  );
+  /** 별칭 (L2, N): 단지명만 같음 */
+  const aliasL2N = makeKeySet(
+    ['11680|논현로|10|0', '강남구 논현로 10', '서울특별시 강남구 논현로 10'],
+    ['1168010800', '논현동', '논현동 (1168010800)'],
+    ['한양3', '한양3', '한양3차'],
+  );
+  /** 별칭 (L, N): 두 칸 모두 같음 */
+  const aliasLN = makeKeySet(
+    [null, null, '서울특별시 강남구 압구정동 1'],
+    ['1168011000', '압구정동', '압구정동 (1168011000)'],
+    ['한양3', '한양3', '압구정한양3차'],
+  );
+
+  it('아파트 행 (L, M) + 별칭 (L2, N), 원문 (L, N)이면 행을 섞지 않아 단지명 빨강 → 법정동·단지명 불일치', () => {
+    const aliases = [absorbedAlias('A1', aliasL2N)];
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, apartmentLM, aliases);
+    expect(keys?.legalDong).toMatchObject({ tone: 'same', rightText: '압구정동' });
+    expect(keys?.name).toEqual({
+      tone: 'different',
+      leftText: '한양3',
+      rightText: '현대',
+      leftTooltip: '원래 값: 한양3',
+      rightTooltip: '원래 값: 압구정현대',
+    });
+    expect(candidateResultLine(HANYANG_SOURCE_KEYS, apartmentLM, aliases)).toBe(
+      '도로명 주소도, 법정동·단지명도 달라요',
+    );
+  });
+
+  it('한 별칭이 법정동·단지명 모두 같으면 두 칸 모두 그 별칭 값과 안내로 초록', () => {
+    const aliases = [absorbedAlias('A1', aliasL2N), absorbedAlias('A2', aliasLN)];
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, apartmentLM, aliases);
+    expect(keys?.legalDong).toEqual({
+      tone: 'same',
+      leftText: '압구정동',
+      rightText: '압구정동',
+      leftTooltip: '원래 값: 압구정동 (1168011000)',
+      rightTooltip: '원래 값: 압구정동 (1168011000)\n병합으로 흡수한 단지코드 A2의 값과 같아요',
+    });
+    expect(keys?.name).toEqual({
+      tone: 'same',
+      leftText: '한양3',
+      rightText: '한양3',
+      leftTooltip: '원래 값: 한양3',
+      rightTooltip: '원래 값: 압구정한양3차\n병합으로 흡수한 단지코드 A2의 값과 같아요',
+    });
+    expect(candidateResultLine(HANYANG_SOURCE_KEYS, apartmentLM, aliases)).toBe(
+      '법정동·단지명이 같아요',
+    );
+  });
+
+  it('아파트 행이 두 칸 모두 같으면 별칭이 있어도 아파트 행 값(안내 없음)', () => {
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, HANYANG_APARTMENT_KEYS, [
+      absorbedAlias('A2', aliasLN),
+    ]);
+    expect(keys?.name.rightTooltip).toBe('원래 값: 압구정한양3단지');
+    expect(keys?.legalDong.rightTooltip).toBe('원래 값: 압구정동 (1168011000)');
+  });
+
+  it('원문 법정동 key 가 null 이면 별칭 조합으로도 같다고 보지 않는다(단지명은 아파트 행과 칸별 비교)', () => {
+    const source = makeKeySet(
+      ['11680|압구정로|321|0', '강남구 압구정로 321', '압구정로 00321-00000'],
+      [null, null, '압구정동 (116801100)'],
+      ['한양3', '한양3', '한양3'],
+    );
+    const keys = compareKeys(source, apartmentLM, [absorbedAlias('A2', aliasLN)]);
+    expect(keys?.legalDong.tone).toBe('different');
+    expect(keys?.name).toMatchObject({ tone: 'different', rightText: '현대' });
+  });
+
+  it('도로명 주소는 칸 독립: 법정동·단지명이 다른 별칭이라도 도로명 key 가 같으면 초록', () => {
+    const aliasRoad = makeKeySet(
+      ['11680|압구정로|321|0', '강남구 압구정로 321', '서울특별시 강남구 압구정로 321'],
+      ['1168010800', '논현동', '논현동 (1168010800)'],
+      ['다름', '다름', '다름'],
+    );
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, apartmentLM, [absorbedAlias('A3', aliasRoad)]);
+    expect(keys?.roadAddress).toMatchObject({
+      tone: 'same',
+      rightText: '강남구 압구정로 321',
+      rightTooltip:
+        '원래 값: 서울특별시 강남구 압구정로 321\n병합으로 흡수한 단지코드 A3의 값과 같아요',
+    });
+    expect(keys?.name.tone).toBe('different');
+  });
+});
+
 describe('keyRow', () => {
   it('비교되면 정제 값·톤·툴팁, 배경 강조 없음', () => {
     const keys = compareKeys(HANYANG_SOURCE_KEYS, HANYANG_APARTMENT_KEYS);

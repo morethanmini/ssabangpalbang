@@ -36613,7 +36613,7 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 
 S15P31F104-227 후속. 실거래 매처(match-v2)가 비교하는 세 기준 값을 **매처와 같은 정제 함수**로 계산해 준다. 관리자 화면은 원문 쪽과
 아파트 쪽 `key` 문자열이 같은지만 보고 색을 정한다(화면은 정제하지 않는다). 같은 형식이 아파트 상세 `matchKeys`·`kaptAliases[].matchKeys`,
-연결 검수 목록 `sourceSample.matchKeys`, 미매칭 묶음 `matchKeyCompare.source`에 쓰인다.
+연결 검수 목록 `sourceSample.matchKeys`·`apartment.matchKeys`, 미매칭 묶음 `matchKeyCompare.source`에 쓰인다.
 
 ```json
 {
@@ -38631,7 +38631,12 @@ GET /api/v1/admin/apartment/transaction-links?apartmentId=159&page=0&size=20
         "aptDong": "",
         "apartment": {
           "id": 501, "name": "개포자이아파트", "address": "서울특별시 강남구 개포로109길 69",
-          "completionYearMonth": "2004-06", "legalDongCode": "1168010300"
+          "completionYearMonth": "2004-06", "legalDongCode": "1168010300",
+          "matchKeys": {
+            "roadAddress": { "key": "11680|개포로109길|69|0", "display": "강남구 개포로109길 69", "raw": "서울특별시 강남구 개포로109길 69" },
+            "legalDong": { "key": "1168010300", "display": "개포동", "raw": "개포동 (1168010300)" },
+            "name": { "key": "자이", "display": "자이", "raw": "개포자이아파트" }
+          }
         },
         "transactionCount": 20,
         "matchMethods": ["NAME_PARTIAL"],
@@ -38665,6 +38670,7 @@ GET /api/v1/admin/apartment/transaction-links?apartmentId=159&page=0&size=20
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `aptDong` | String | 연결 동. 살아 있는 동 규칙이 있는 동이면 그 동, 아니면 `''`(단지 전체) |
+| `apartment.matchKeys` | Object | 연결 아파트 행의 매칭 기준 값(같은 "매칭 기준 값 형식", 2026-10-27 추가). 아파트 상세 `matchKeys`와 같은 계산이며 목록 행 값으로 계산한다(추가 조회 없음). 목록 열은 이 `display`(정제 도로명)로 보여 주고 `sourceSample.matchKeys`와 `key`가 같은지로 색을 정한다 |
 | `transactionCount` | Integer | 저장 거래 수 |
 | `matchMethods`, `matcherVersions` | Array(String) | 거래의 매칭 방식·매처 버전(중복 없음, 사전순) |
 | `sourceAvailable` | Boolean | 모든 거래에 원문이 있으면 true |

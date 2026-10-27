@@ -4,7 +4,13 @@ import type {
   StorableReviewStatus,
   TransactionLinkItem,
 } from '@/api/transactionLinks';
-import { compareKeys, keyRow, type CompareRowData } from '@/pages/transactions/matchKeyCompare';
+import {
+  compareKey,
+  compareKeys,
+  keyRow,
+  type CompareRowData,
+  type KeyTone,
+} from '@/pages/transactions/matchKeyCompare';
 import { EMPTY_LABEL, formatNumber, formatOptional } from '@/utils/format';
 
 import { REVIEW_COPY, SOURCE_COPY } from './copy';
@@ -136,6 +142,36 @@ export function sourceSampleState(
 }
 
 export type { CompareRowData } from '@/pages/transactions/matchKeyCompare';
+
+/** 목록 주소 글자 한 칸. tone 이 없으면 색·툴팁 없이 글자만 */
+export interface ListAddressText {
+  text: string;
+  tone?: KeyTone;
+  tooltip?: string;
+}
+
+/**
+ * 227 목록 "도로명 주소(원문 → 아파트) · 준공" 열의 주소 두 칸.
+ * 원문 표본·연결 아파트 모두 matchKeys 가 있으면 두 칸 모두 정제 표시값(roadAddress.display)이고
+ * 도로명 key 가 같으면 same(초록)·다르면 different(빨강), 툴팁은 원래 값. 목록 응답에는 흡수 별칭이 없어 아파트 행 key 만 봅니다.
+ * 한쪽이라도 없으면(옛 백엔드) 지금처럼 원래 값(원문 roadAddress·아파트 address)만. source 가 null 이면 원문 표본 없음.
+ */
+export function listAddressTexts(link: Pick<TransactionLinkItem, 'sourceSample' | 'apartment'>): {
+  source: ListAddressText | null;
+  apartment: ListAddressText;
+} {
+  const sample = link.sourceSample;
+  const compare = compareKey(sample?.matchKeys, link.apartment.matchKeys, [], 'roadAddress');
+  if (compare)
+    return {
+      source: { text: compare.leftText, tone: compare.tone, tooltip: compare.leftTooltip },
+      apartment: { text: compare.rightText, tone: compare.tone, tooltip: compare.rightTooltip },
+    };
+  return {
+    source: sample ? { text: text(sample.roadAddress) } : null,
+    apartment: { text: text(link.apartment.address) },
+  };
+}
 
 function text(value: string | null | undefined): string {
   return formatOptional(value, EMPTY_LABEL);

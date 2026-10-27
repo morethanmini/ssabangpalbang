@@ -49,6 +49,8 @@ export interface TransactionLinkApartment {
   address: string | null;
   completionYearMonth: string | null;
   legalDongCode: string | null;
+  /** 연결 아파트 행 기준 매칭 기준 값(224 상세 matchKeys 와 같은 계산). 옛 백엔드는 키 없음 */
+  matchKeys?: MatchKeySet | null;
 }
 
 export interface TransactionLinkSourceSample {

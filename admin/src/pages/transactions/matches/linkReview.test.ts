@@ -15,6 +15,7 @@ import {
   findLink,
   formatActor,
   linkKey,
+  listAddressTexts,
   otherCandidateIds,
   parseLinkDetailParams,
   pickSourceFields,
@@ -317,6 +318,60 @@ describe('원문 표본·비교 행', () => {
         }),
       ),
     ).toEqual([2202]);
+  });
+});
+
+describe('listAddressTexts: 227 목록 도로명 주소 열', () => {
+  const withKeys = (
+    sourceKeys: typeof HANYANG_SOURCE_KEYS | undefined,
+    apartmentKeys: typeof HANYANG_APARTMENT_KEYS | undefined,
+  ) => {
+    const base = link();
+    return link({
+      sourceSample: base.sourceSample && { ...base.sourceSample, matchKeys: sourceKeys },
+      apartment: { ...base.apartment, matchKeys: apartmentKeys },
+    });
+  };
+
+  it('도로명 key 가 다르면 두 칸 모두 정제 표시값·빨강, 툴팁은 원래 값', () => {
+    expect(listAddressTexts(withKeys(HANYANG_SOURCE_KEYS, HANYANG_APARTMENT_KEYS))).toEqual({
+      source: {
+        text: '강남구 압구정로 321',
+        tone: 'different',
+        tooltip: '원래 값: 압구정로 00321-00000',
+      },
+      apartment: {
+        text: '강남구 압구정로 401',
+        tone: 'different',
+        tooltip: '원래 값: 서울특별시 강남구 압구정로 401',
+      },
+    });
+  });
+
+  it('도로명 key 가 같으면 초록', () => {
+    const result = listAddressTexts(withKeys(HANYANG_SOURCE_KEYS, HANYANG_SOURCE_KEYS));
+    expect(result.source?.tone).toBe('same');
+    expect(result.apartment).toMatchObject({ tone: 'same', text: '강남구 압구정로 321' });
+  });
+
+  it('아파트 matchKeys 가 없으면(옛 백엔드) 원래 값만, 색 없음', () => {
+    expect(listAddressTexts(withKeys(HANYANG_SOURCE_KEYS, undefined))).toEqual({
+      source: { text: '언주로7길 6' },
+      apartment: { text: '서울특별시 강남구 개포로109길 69' },
+    });
+    expect(listAddressTexts(withKeys(undefined, HANYANG_APARTMENT_KEYS)).apartment).toEqual({
+      text: '서울특별시 강남구 개포로109길 69',
+    });
+  });
+
+  it('원문 표본이 없으면 source null, 아파트는 원래 값', () => {
+    const result = listAddressTexts(
+      link({
+        sourceSample: null,
+        apartment: { ...link().apartment, address: null, matchKeys: HANYANG_APARTMENT_KEYS },
+      }),
+    );
+    expect(result).toEqual({ source: null, apartment: { text: '—' } });
   });
 });
 
