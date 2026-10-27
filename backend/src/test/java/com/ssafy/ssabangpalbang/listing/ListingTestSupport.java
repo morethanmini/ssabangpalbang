@@ -25,6 +25,7 @@ import java.time.*;
 import java.util.*;
 import static org.mockito.Mockito.when;
 
+@org.springframework.test.context.jdbc.Sql("/bm-photo-legacy-fixture.sql")
 abstract class ListingTestSupport {
     static final Instant NOW=Instant.parse("2026-10-26T04:00:00Z");
     @Autowired PropertyListingService service;

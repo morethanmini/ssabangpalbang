@@ -18,6 +18,8 @@ repositories {
 }
 
 dependencies {
+    // BM photo display copies: read orientation, never retain uploaded metadata.
+    implementation 'com.drewnoakes:metadata-extractor:2.19.0'
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'

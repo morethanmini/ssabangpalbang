@@ -20,6 +20,8 @@ export interface SponsoredContent {
   description: string;
   actionLabel: string;
   imageUri?: string;
+  photos?: readonly import('./adPhotos').AdPhoto[];
+  representativePhotoId?: string | null;
   /** 확인된 광고 소재만. 없으면 실제 사진인 것처럼 장식 이미지를 생성하지 않는다. */
   imageSource?: import('react-native').ImageSourcePropType;
   status: 'APPROVED' | 'DRAFT' | 'PAUSED' | 'EXPIRED';
@@ -129,6 +131,7 @@ export function selectSponsoredContent(
       seen.has(ad.id) ||
       context.hiddenIds.includes(ad.id) ||
       ad.status !== 'APPROVED' ||
+      (screen.placement !== 'detail' && ad.category !== 'PRESALE') ||
       !ad.businessActive ||
       !ad.id.trim() ||
       !ad.advertiserName.trim() ||

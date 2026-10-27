@@ -41,6 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ActiveProfiles("bm-admin-integration-test")
 @AutoConfigureMockMvc
+@org.springframework.test.context.jdbc.Sql("/bm-photo-legacy-fixture.sql")
 abstract class BmAdminIntegrationTestSupport {
     static final String PASSWORD="isolated-test-password";
     static final String BUSINESSES="/api/v1/admin/bm/businesses";

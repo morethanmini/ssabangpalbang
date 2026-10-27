@@ -375,3 +375,28 @@ location /admin/ {
 ```
 
 - 검색 노출 방지: `index.html` 에 `noindex` 를 넣어 두었습니다.
+
+## BM 공통 사진 편집기 (FE-036 연결용)
+
+`BmPhotoManager`는 세 BM 유형의 **저장된 초안**에 끼우는 공통 모듈입니다. 전체 BM 폼 구현은 아닙니다.
+
+```tsx
+<BmPhotoManager
+  target={savedId ? { resource: 'presale-campaigns', id: savedId } : null}
+  onApplied={(result) => {
+    setTargetVersion(result.targetVersion);
+    setDetailsRevision(result.detailsRevision);
+    // 부모 폼의 기존 검수/상태 조회도 무효화: 사진 변경은 DRAFT + 승인 해제입니다.
+    queryClient.invalidateQueries({ queryKey: ['admin', 'bm', 'campaign', savedId] });
+  }}
+/>
+```
+
+- `resource`: `presale-campaigns` / `partners` / `listings`. 미저장 ID로 업로드하지 않습니다.
+- 적용 응답의 새 version을 부모에 반드시 반영한 후 다음 수정/검수 요청에 사용합니다.
+- 업로드 완료(READY)와 목록 적용은 별개입니다. 실패한 파일은 적용하지 않으며 409를 자동 덮어쓰지 않습니다.
+- JSON·인증 사진 조회는 기존 쿠키 세션/CSRF·401 캐시 정리 경로를 공유합니다. 외부 PUT에는 관리자 인증 정보를 넣지 않습니다.
+- 저장소 준비 전 503이며 기본 비활성입니다. `contracts/bm-ad-image-storage-v1.md`와 INF-008 실파일 E2E가 별도 선행 조건입니다.
+- 개발 서버의 `/admin/bm/photo-preview`에서 실제 공통 컴포넌트를 예시 어댑터로 확인할 수 있습니다. production에는 경로/예시 코드가 들어가지 않습니다. 기존 BM 준비 중 경로는 유지합니다.
+- JPEG/PNG 최대 20장, 장당 10MiB/24MP, 사용권 근거 500자. 미사용 업로드는 24시간 후 정리 대상이며 과거 적용 이력은 임의 삭제하지 않습니다.
+- 재시도는 성공한 PUT 단계를 보존해 같은 assetId/completeId의 완료 확인부터 재개합니다. 완료 응답만 유실돼도 PREPARE로 되돌아가지 않습니다. 미사용 grant가 만료됐으면 기존 자산 취소 후 새 요청 UUID로 준비하고, 준비 응답 유실 뒤 만료 재응답도 구분합니다.

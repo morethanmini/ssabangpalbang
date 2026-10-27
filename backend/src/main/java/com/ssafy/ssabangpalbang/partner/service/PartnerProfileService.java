@@ -23,6 +23,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service @RequiredArgsConstructor @Transactional
+@org.springframework.context.annotation.Import({com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard.class,com.ssafy.ssabangpalbang.bmphoto.repository.BmPhotoRepository.class})
 public class PartnerProfileService {
     private static final JsonMapper CANONICAL=JsonMapper.builder().addModule(new JavaTimeModule()).enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
     private final AdminBmAccessService access;
@@ -30,6 +31,7 @@ public class PartnerProfileService {
     private final PartnerProfileRepository profiles;
     private final PartnerProfileAuditRepository audits;
     private final Clock clock;
+    private final com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard photoReview;
     public record CreateResult(PartnerProfileResponse response,boolean alreadyCreated) {}
 
     public CreateResult create(PartnerRequests.Create r) {
@@ -67,14 +69,14 @@ public class PartnerProfileService {
         Long actor=access.requireActiveBmAdmin();if(r==null)PartnerValidation.invalid();PartnerValidation.text(r.reason(),500);
         var l=lock(id,r.version());var p=l.profile();var previous=p.getStatus();
         if(!previous.canTransitionTo(r.status()))throw error(ErrorCode.PARTNER_STATUS_INVALID);
-        if(r.status()==PartnerStatus.PENDING_REVIEW) {requireActive(l.business(),p.getServiceType());PartnerValidation.submission(p.details(),now());}
+        if(r.status()==PartnerStatus.PENDING_REVIEW) {photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.PARTNER,id);requireActive(l.business(),p.getServiceType());PartnerValidation.submission(p.details(),now());}
         Instant now=now();p.status(r.status(),actor,now);profiles.flush();audit(p,actor,"STATUS",previous,r.reason(),null,now);return response(p,l.business());
     }
     public PartnerProfileResponse review(Long id,PartnerRequests.Review r) {
         Long actor=access.requireActiveBmAdmin();PartnerValidation.review(r);var l=lock(id,r.version());var p=l.profile();
         if(!Objects.equals(l.business().getVersion(),r.businessVersion()))throw error(ErrorCode.PARTNER_VERSION_CONFLICT);
         if(p.getStatus()!=PartnerStatus.PENDING_REVIEW)throw error(ErrorCode.PARTNER_STATUS_INVALID);
-        if(r.decision()==PartnerRequests.Decision.APPROVE) {requireActive(l.business(),p.getServiceType());PartnerValidation.submission(p.details(),now());}
+        if(r.decision()==PartnerRequests.Decision.APPROVE) {photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.PARTNER,id);requireActive(l.business(),p.getServiceType());PartnerValidation.submission(p.details(),now());}
         Instant now=now();var previous=p.getStatus();p.review(r,actor,now);profiles.flush();audit(p,actor,"REVIEW",previous,r.reason(),r,now);return response(p,l.business());
     }
     public void delete(Long id,PartnerRequests.Delete r) {

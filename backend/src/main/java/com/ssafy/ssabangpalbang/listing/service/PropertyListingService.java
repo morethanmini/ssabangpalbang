@@ -22,6 +22,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service @RequiredArgsConstructor @Transactional
+@org.springframework.context.annotation.Import({com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard.class,com.ssafy.ssabangpalbang.bmphoto.repository.BmPhotoRepository.class})
 public class PropertyListingService {
     private final AdminBmAccessService access;
     private final BusinessPartnerRepository businesses;
@@ -29,6 +30,7 @@ public class PropertyListingService {
     private final PropertyListingRepository listings;
     private final PropertyListingAuditRepository audits;
     private final Clock clock;
+    private final com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard photoReview;
     public record CreateResult(ListingResponse response,boolean alreadyCreated) {}
     private record CreatePayload(Long officeId,String sourceReference,ListingDetails details) {}
 
@@ -80,7 +82,7 @@ public class PropertyListingService {
         Long actor=access.requireActiveBmAdmin();if(r==null)ListingValidation.invalid();ListingValidation.text(r.reason(),500);
         var p=lock(id,r.version());var previous=p.getStatus();if(!previous.canTransitionTo(r.status()))throw error(ErrorCode.LISTING_STATUS_INVALID);
         var context=context(p.getOfficeId(),p.getApartmentId());
-        if(r.status()==ListingStatus.PENDING_REVIEW){requireReady(context);ListingValidation.details(p.details(),now(),true);}
+        if(r.status()==ListingStatus.PENDING_REVIEW){photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
         Instant now=now();p.status(r.status(),actor,now);listings.flush();audit(p,actor,"STATUS",previous,r.reason(),null,context,now);return response(row(id));
     }
     public ListingResponse review(Long id,ListingRequests.Review r) {
@@ -89,7 +91,7 @@ public class PropertyListingService {
         if(!Objects.equals(r.businessVersion(),context.getBusinessVersion())||!Objects.equals(r.officeVersion(),context.getOfficeVersion())
                 ||!Objects.equals(r.apartmentFingerprint(),apartment.fingerprint()))throw error(ErrorCode.LISTING_VERSION_CONFLICT);
         if(p.getStatus()!=ListingStatus.PENDING_REVIEW)throw error(ErrorCode.LISTING_STATUS_INVALID);
-        if(r.decision()==ListingRequests.Decision.APPROVE){requireReady(context);ListingValidation.details(p.details(),now(),true);}
+        if(r.decision()==ListingRequests.Decision.APPROVE){photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
         var previous=p.getStatus();Instant now=now();p.review(r,apartment,actor,now);listings.flush();
         audit(p,actor,"REVIEW",previous,r.reason(),r,context,now);return response(row(id));
     }

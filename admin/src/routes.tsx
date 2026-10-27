@@ -6,7 +6,7 @@ import {
   SafetyCertificateOutlined,
   ShopOutlined,
 } from '@ant-design/icons';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 
 import type { AdminPermission, RouteAccess } from '@/auth/types';
 import { ApartmentDetailPage } from '@/pages/apartments/ApartmentDetailPage';
@@ -107,6 +107,24 @@ export const ADMIN_ROUTES: AdminRoute[] = [
   },
 
   // 아파트·실거래
+  ...(import.meta.env.DEV
+    ? [
+        {
+          path: '/bm/photo-preview',
+          title: '사진 관리 미리보기',
+          access: 'BM' as const,
+          menu: 'bm' as const,
+          element: (
+            <Suspense fallback={null}>
+              {(() => {
+                const Preview = lazy(() => import('@/features/bm/photos/BmPhotoPreviewPage'));
+                return <Preview />;
+              })()}
+            </Suspense>
+          ),
+        },
+      ]
+    : []),
   {
     path: '/apartments',
     title: '아파트 기준정보',

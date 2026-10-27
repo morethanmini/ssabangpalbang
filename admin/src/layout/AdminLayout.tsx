@@ -1,6 +1,6 @@
-import { LogoutOutlined, RightOutlined } from '@ant-design/icons';
-import { Avatar, Button, Flex, Layout, Menu, Typography, type MenuProps } from 'antd';
-import { useMemo } from 'react';
+import { LogoutOutlined, MenuOutlined, RightOutlined } from '@ant-design/icons';
+import { Avatar, Button, Drawer, Flex, Layout, Menu, Typography, type MenuProps } from 'antd';
+import { useMemo, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 
 import { useAuth } from '@/auth/context';
@@ -18,6 +18,7 @@ const { Sider, Header, Content } = Layout;
 export function AdminLayout() {
   const { session, logout } = useAuth();
   const location = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const items = useMemo<MenuProps['items']>(() => {
     const groups = buildVisibleMenu(MENU_GROUPS, ADMIN_ROUTES, session);
@@ -43,6 +44,7 @@ export function AdminLayout() {
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Sider
+        className="admin-sidebar"
         width={240}
         style={{
           borderRight: `1px solid ${BRAND.divider}`,
@@ -63,8 +65,24 @@ export function AdminLayout() {
           style={{ borderInlineEnd: 'none', paddingBottom: 24 }}
         />
       </Sider>
-      <Layout>
+      <Drawer
+        title="관리자 메뉴"
+        placement="left"
+        size={240}
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+      >
+        <Menu
+          mode="inline"
+          items={items}
+          selectedKeys={[activePath]}
+          defaultOpenKeys={MENU_GROUPS.map((group) => group.key)}
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      </Drawer>
+      <Layout style={{ minWidth: 0 }}>
         <Header
+          className="admin-header"
           style={{
             position: 'sticky',
             top: 0,
@@ -80,6 +98,13 @@ export function AdminLayout() {
         >
           {/* 현재 위치(메뉴 묶음 › 화면). 큰 제목은 각 화면의 PageHeader 가 그립니다. */}
           <Flex align="center" gap={8} style={{ fontSize: 14 }}>
+            <Button
+              className="admin-mobile-menu"
+              type="text"
+              icon={<MenuOutlined />}
+              aria-label="관리자 메뉴 열기"
+              onClick={() => setMobileMenuOpen(true)}
+            />
             {activeGroup && (
               <>
                 <span style={{ color: BRAND.muted }}>{activeGroup.label}</span>
@@ -92,6 +117,7 @@ export function AdminLayout() {
           </Flex>
           <Flex align="center" gap={12}>
             <Flex
+              className="admin-user-name"
               align="center"
               gap={8}
               style={{
@@ -112,7 +138,7 @@ export function AdminLayout() {
             </Button>
           </Flex>
         </Header>
-        <Content style={{ padding: 28 }}>
+        <Content className="admin-content" style={{ padding: 28, minWidth: 0 }}>
           <Outlet />
         </Content>
       </Layout>

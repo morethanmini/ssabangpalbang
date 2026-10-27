@@ -200,7 +200,23 @@ class Be033ErdV7ConstraintPostgresTest {
             "property_listing(updated_by_admin_id)->admin_account(id)",
             "property_listing(deleted_by_admin_id)->admin_account(id)",
             "property_listing_audit(listing_id)->property_listing(id)",
-            "property_listing_audit(actor_admin_id)->admin_account(id)"
+            "property_listing_audit(actor_admin_id)->admin_account(id)",
+            // V76-77 administrator-owned immutable BM photos.
+            "bm_photo_collection(campaign_id)->presale_campaign(id)",
+            "bm_photo_collection(partner_id)->partner_profile(id)",
+            "bm_photo_collection(listing_id)->property_listing(id)",
+            "bm_photo_collection(id,current_revision)->bm_photo_revision(collection_id,revision)",
+            "bm_photo_asset(collection_id)->bm_photo_collection(id)",
+            "bm_photo_asset(uploader_admin_id)->admin_account(id)",
+            "bm_photo_revision(collection_id)->bm_photo_collection(id)",
+            "bm_photo_revision(actor_admin_id)->admin_account(id)",
+            "bm_photo_revision(representative_asset_id,collection_id)->bm_photo_asset(id,collection_id)",
+            "bm_photo_revision_item(collection_id,revision)->bm_photo_revision(collection_id,revision)",
+            "bm_photo_revision_item(asset_id,collection_id)->bm_photo_asset(id,collection_id)",
+            "bm_photo_operation(collection_id)->bm_photo_collection(id)",
+            "bm_photo_operation(actor_admin_id)->admin_account(id)",
+            "bm_photo_operation(asset_id,collection_id)->bm_photo_asset(id,collection_id)",
+            "bm_photo_cleanup_intent(asset_id)->bm_photo_asset(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -296,7 +312,15 @@ class Be033ErdV7ConstraintPostgresTest {
             "partner_profile_audit(partner_id,partner_version)",
             "property_listing(office_id,source_reference)",
             "property_listing(created_by_admin_id,client_request_id)",
-            "property_listing_audit(listing_id,listing_version)"
+            "property_listing_audit(listing_id,listing_version)",
+            "bm_photo_collection(campaign_id)",
+            "bm_photo_collection(partner_id)",
+            "bm_photo_collection(listing_id)",
+            "bm_photo_asset(id,collection_id)",
+            "bm_photo_revision(collection_id,target_version)",
+            "bm_photo_revision_item(collection_id,revision,asset_id)",
+            "bm_photo_operation(collection_id,actor_admin_id,kind,client_request_id)",
+            "bm_photo_cleanup_intent(upload_key)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -654,7 +678,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
     );
 
-    /** Static expectations from V49-60 SQL; never derive expected values from the database under test. */
+    /** Static expectations from later SQL; never derive expected values from the database under test. */
     private static Map<String,List<String>> laterCheckFragments() {
         var m=new LinkedHashMap<String,List<String>>();
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
@@ -714,6 +738,37 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("property_listing.ck_listing_deleted",List.of("deleted_at is null","deleted_by_admin_id is null","="));
         auditChecks(m,"property_listing_audit","listing_version","snapshot",listingStates,"ck_listing_audit_review");
         m.put("property_listing_audit.property_listing_audit_details_revision_check",List.of("details_revision > 0"));
+        m.putAll(bmPhotoCheckFragments());
+        return Map.copyOf(m);
+    }
+    private static Map<String,List<String>> bmPhotoCheckFragments() {
+        var m=new LinkedHashMap<String,List<String>>();
+        m.put("bm_photo_collection.bm_photo_collection_current_revision_check",List.of("current_revision > 0"));
+        m.put("bm_photo_collection.bm_photo_collection_row_version_check",List.of("row_version >= 0"));
+        m.put("bm_photo_collection.ck_bm_photo_one_target",List.of("num_nonnulls","campaign_id","partner_id","listing_id","= 1"));
+        m.put("bm_photo_collection.ck_bm_photo_managed",List.of("managed","current_revision is not null","="));
+        m.put("bm_photo_asset.bm_photo_asset_state_check",List.of("state","pending","verifying","ready","failed","expired","cancelled"));
+        m.put("bm_photo_asset.bm_photo_asset_content_type_check",List.of("content_type","image/jpeg","image/png"));
+        m.put("bm_photo_asset.bm_photo_asset_size_bytes_check",List.of("size_bytes >= 1","size_bytes <= 10485760"));
+        m.put("bm_photo_asset.bm_photo_asset_prepared_headers_check",List.of("prepared_headers is null","jsonb_typeof","object"));
+        m.put("bm_photo_asset.bm_photo_asset_safe_content_type_check",List.of("safe_content_type","image/jpeg","image/png"));
+        m.put("bm_photo_asset.bm_photo_asset_safe_size_bytes_check",List.of("safe_size_bytes >= 1","safe_size_bytes <= 10485760"));
+        m.put("bm_photo_asset.bm_photo_asset_width_check",List.of("width > 0"));
+        m.put("bm_photo_asset.bm_photo_asset_height_check",List.of("height > 0"));
+        m.put("bm_photo_asset.bm_photo_asset_row_version_check",List.of("row_version >= 0"));
+        m.put("bm_photo_asset.ck_bm_photo_ready",List.of("state","ready","safe_key is not null","safe_content_type is not null","safe_size_bytes is not null","sha256 is not null","length","64","width is not null","height is not null","24000000"));
+        m.put("bm_photo_asset.ck_bm_photo_verify_lease",List.of("state","verifying","verification_token is not null","lease_until is not null","="));
+        m.put("bm_photo_revision.bm_photo_revision_revision_check",List.of("revision > 0"));
+        m.put("bm_photo_revision.bm_photo_revision_target_version_check",List.of("target_version >= 0"));
+        m.put("bm_photo_revision.bm_photo_revision_details_revision_check",List.of("details_revision > 0"));
+        m.put("bm_photo_revision.bm_photo_revision_reason_check",List.of("length","btrim","reason","> 0"));
+        m.put("bm_photo_revision_item.bm_photo_revision_item_position_check",List.of("\"position\" >= 0","\"position\" <= 19"));
+        m.put("bm_photo_operation.bm_photo_operation_kind_check",List.of("kind","prepare","complete","apply"));
+        m.put("bm_photo_operation.bm_photo_operation_fingerprint_check",List.of("length","fingerprint","64"));
+        m.put("bm_photo_operation.bm_photo_operation_state_check",List.of("state","pending","complete","failed"));
+        m.put("bm_photo_operation.bm_photo_operation_result_check",List.of("result is null","jsonb_typeof","object"));
+        m.put("bm_photo_cleanup_intent.bm_photo_cleanup_intent_content_type_check",List.of("content_type","image/jpeg","image/png"));
+        m.put("bm_photo_cleanup_intent.bm_photo_cleanup_intent_size_bytes_check",List.of("size_bytes >= 1","size_bytes <= 10485760"));
         return Map.copyOf(m);
     }
     private static List<String> withColumn(String column,List<String> values) {
@@ -894,7 +949,14 @@ class Be033ErdV7ConstraintPostgresTest {
             soft.assertThat(loadCheckConstraints()).as("check constraints")
                     .containsExactlyInAnyOrderElementsOf(expectedChecks);
         });
-        assertThat(loadDeferrableConstraintCount()).isZero();
+        // Only the collection/current-revision cycle may defer validation until commit.
+        assertThat(loadDeferrableConstraintCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT condeferrable AND condeferred
+                FROM pg_constraint
+                WHERE conrelid='public.bm_photo_collection'::regclass
+                  AND conname='fk_bm_photo_current_revision' AND contype='f'
+                """, Boolean.class)).isTrue();
 
         Map<String, String> checkDefinitions = loadCheckDefinitions();
         assertThat(expectedCheckFragments.keySet())

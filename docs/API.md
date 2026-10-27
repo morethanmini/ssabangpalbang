@@ -39018,6 +39018,35 @@ GET /api/v1/admin/apartment/relinks/12/items?page=0&size=50
 
 ---
 
+## 관리자 BM 공통 사진 (FE-036 / S15P31F104-213)
+
+관리자 전용 쿠키 세션·ACTIVE 계정·현재 BM 권한 필수. 변경 요청은 CSRF 필수. 앱 JWT로 대체하지 않는다. **일반 앱 공개 API가 아니며 실제 광고 피드는 DISABLED 유지**다.
+
+기본 경로: `/api/v1/admin/bm/{resource}/{targetId}/photos`. resource는 `presale-campaigns`, `partners`, `listings`만 허용한다.
+
+| 메서드·상대 경로 | 요청 / 성공 data |
+| --- | --- |
+| GET 기본 경로 | 현재 `PhotoSet` |
+| POST `/uploads` | `{clientRequestId:UUID,originalName,contentType,sizeBytes}` → `{assetId,uploadUrl,method:"PUT",requiredHeaders,expiresAt}` |
+| POST `/uploads/{assetId}/complete` | `{clientRequestId:UUID}` → `{assetId,state:"READY",previewPath,contentType,sizeBytes,width,height}` |
+| DELETE `/uploads/{assetId}` | 본인이 준비한 미적용 자산 취소 → null. 과거/현재 적용 자산에는 사용 불가 |
+| PUT 기본 경로 | `{clientRequestId,expectedTargetVersion,expectedPhotoRevision,orderedItems:[{assetId,rightsEvidence}],representativeAssetId,reason}` → 현재 `PhotoSet` |
+| GET `/{assetId}/content` | 인증된 표시용 사본 bytes. 성공은 image/jpeg 또는 image/png, 오류는 공통 envelope |
+
+JSON 액션은 최초/재시도 모두 200 공통 envelope, `Cache-Control:no-store`. content는 추가로 `X-Content-Type-Options:nosniff`, `Content-Disposition:inline`. JSON에 원본/private 객체 키·서명 GET URL·내부 토큰을 반환하지 않는다. 미적용 READY 사진은 업로드 관리자만, 과거/현재 적용 사진은 같은 대상 BM 관리자가 조회할 수 있다.
+
+`PhotoSet`은 `{targetVersion,detailsRevision,photoRevision,representativeAssetId,items:[{assetId,previewPath,contentType,sizeBytes,width,height,rightsEvidence}]}`. previewPath는 위 관리자 인증 content 경로이며 공개 이미지 URL이 아니다. 초기 빈 목록은 photoRevision 0/대표 null이다.
+
+- JPEG/PNG, 0~20장, 장당 1바이트~10MiB/24MP. 실제 디코딩·MIME·손상·애니메이션 검사 후 EXIF/GPS 제거, 회전 적용, 재인코딩한 **불변 사본**만 READY. 얼굴/번호판 비식별화와는 별개다.
+- 준비/완료는 적용 목록을 바꾸지 않는다. PUT 실제 변경 시 기존 대상 update·DRAFT·승인 해제·상세 revision 증가·감사·사진 revision을 한 트랜잭션으로 기록한다. 부모 폼은 새 targetVersion을 반영해야 한다.
+- 동일 UUID/본문은 멱등 처리, 다른 본문/오래된 version은 409. 적용 재시도는 오래된 응답이 아니라 현재 서버 사진을 반환한다. 같은 목록/순서/대표/근거는 revision을 늘리지 않는다.
+- 검수 시 관리 사진 모드 캠페인·매물은 사진/대표 필수, 제휴는 선택. 연결된 사진 모두의 사용권 근거(500자 이내 한 줄)가 필요하며 기존 자료 증빙을 대체하지 않는다.
+- 오류: 400 `BM_PHOTO_INVALID`, 404 `BM_PHOTO_NOT_FOUND`, 409 `BM_PHOTO_CONFLICT`, 413 `BM_PHOTO_TOO_LARGE`, 415 `BM_PHOTO_UNSUPPORTED`, 503 `BM_PHOTO_UNAVAILABLE`. 인증/CSRF/대상/version은 기존 BE-071/BM 오류도 사용한다.
+- 기본 `ssabangpalbang.bm.photos.enabled=false`. 활성화에는 명시적 `storage-hosts` HTTPS allowlist 및 기존 Gateway RestClient 필요. [BM_AD_IMAGE 저장소 계약](../contracts/bm-ad-image-storage-v1.md) 실검증 전에는 503으로 차단한다.
+- 외부 PUT에 관리자 쿠키/CSRF/Bearer 금지. 웹에서는 동일 출처 signed PUT도 거부한다. URL 만료는 준비 후 24시간 기한을 넘기지 못한다. 24시간 미사용 임시 파일 정리만 허용하고 과거 적용 파일은 보존한다.
+
+전체 폼/실저장소/공개 피드 완료와 구분한다. [요구사항](requirements/BM-PHOTOS.md), [검증 기록](review/BM-PHOTOS_VERIFICATION.md).
+
 ## 폐기된 API
 
 ### `GET /api/v1/reports/public/{publicId}`
