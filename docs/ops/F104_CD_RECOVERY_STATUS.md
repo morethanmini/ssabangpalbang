@@ -1,6 +1,6 @@
 # F104 CD 복구 현황 (S15P31F104-228)
 
-- 최종 갱신: 2026-10-27 13:40 KST, 기준 develop `e17b97d`
+- 최종 갱신: 2026-10-27 14:30 KST, 기준 develop `91680af`
 - 목표: develop 병합 → Jenkins `F104-backend-ci` SUCCESS → 기존 `f104-auto-deploy` timer가 Spring·FastAPI를 운영에 자동 교체 → health 통과
 - 비밀값은 이 문서·로그에 쓰지 않는다. 운영 서버 명령은 EC2 키를 가진 사람이 실행한다(Claude는 운영 SSH 금지).
 
@@ -22,13 +22,13 @@
 
 | 항목 | 상태 | 근거 |
 |---|---|---|
-| 운영 Spring | 구버전 | 2026-10-26 20:22 공개 `/v3/api-docs`에 신고·차단·계정 삭제 경로 없음, `/account/delete` 401, `/.well-known/assetlinks.json` 401 |
+| 운영 Spring·FastAPI | #52 `91680af` (2026-10-27 13:28 golive) | app 이미지 `29c8efbb…`·AI 이미지 `5caf8712…`, 두 revision 라벨 모두 `91680af02fac…`, healthy, 내부 health UP, 공개 `/actuator/health` 200, `/account/delete` 200, `/v3/api-docs` 200, `/.well-known/assetlinks.json` 401(7절) |
 | 운영 health | 200 | 공개 `/actuator/health` |
 | 운영 Flyway | V73(2026-10-27 11:09 컨트롤러 적용: 백업·격리 복원·행 수 83테이블 보존 확인 후 `PRODUCTION_FLYWAY_MIGRATION=PASS VERSION=73`) | 이하 이전 기록: V59 시점 CI #44 `577645d` 소스 최상위 V68. 미적용 V60·V66·V67·V68(V61~V65 없음). 운영 이력 57건 대비 게이트 PASS(적용분 체크섬 동일, 4건 모두 추가형). 기존 컨트롤러 SQL 정책은 V68의 FK `ON DELETE CASCADE`에서 멈춤 → 패치로 해결(V60~V68 통과, 파괴적 CASCADE는 계속 차단 확인) |
 | develop Flyway | V60 | `V60__add_property_listing.sql` |
 | V60 안전성 | 추가형(정적 판단 + 게이트) | 새 테이블 2개·인덱스·기존 테이블 FK만. DML·DROP·RENAME 없음. 이전 앱 호환은 정적 판단(ddl-auto none, Flyway 기본값은 미래 버전 무시). 운영 데이터 사본 검증은 `rehearsal` 몫 |
-| Jenkins CI 메모리 | 저장소 고정(이번 MR) | `backend/build.gradle` test: 힙 1024m, metaspace 256m, 40클래스마다 새 JVM. 계획서(CI 환경에서만)와 달리 조건 없이 적용: `backend/Dockerfile`의 `gradlew clean test bootJar`는 CI 환경변수가 없는데 같은 테스트를 돌리기 때문. 로컬 `test`도 이 설정을 쓴다 |
-| CD timer | inactive(마지막 관측, 인계 기록) | |
+| Jenkins CI 메모리 | Jenkins 홈 init script(`f104-ci-memory.gradle`, 로그 `F104_CI_MEMORY_INIT_APPLIED=YES`) | test JVM 힙 1024m, metaspace 256m, 40클래스마다 새 JVM, fork 1. 저장소 `backend/build.gradle`은 바꾸지 않는다(같은 설정이 운영 이미지 빌드까지 바꾸므로 MR에서 제외, develop 그대로). #47 전체 테스트 12분 28초 SUCCESS |
+| CD timer | active/enabled(2026-10-27 13:28, 컨트롤러 `8158af05…` 검토값 일치) | |
 | 기존 컨트롤러 | 검토 완료(2026-10-27 snapshot, sha256 `e6c2c485…` 등) | Jenkins 성공 큐(`f104-cd/requests/*.ready` + 빌드 archive SHA + `SUCCESS`)로 대상 선택, 락, 새 migration은 백업→격리 복원→Flyway→행 수 보존 확인 후 운영 적용(V58→V59 실적), 이미지 revision 라벨·ID 검증, 앱·AI 롤백을 이미 한다. 결함 4건은 `infra/cd/patch_controller.py`로 고친다(아래) |
 | 2026-10-27 snapshot 실패 원인 | 수정 | ssh 사용자 ubuntu는 Docker 소켓 권한이 없어 모든 `docker` 조회가 실패했고, 필수 조회 실패에도 PASS가 나왔다. `/home/ubuntu/apps/S15P31F104`는 git 저장소가 아니다. 이제 모든 `docker`는 `sudo -n`, git은 Jenkins workspace만 쓰고, 필수 조회 실패는 FAIL |
 | CD 중단 원인(2026-10-26) | 확인 | `f104-deploy-app` 150초 health 대기 중 실패 2회 → 자동 롤백 → timer 정지. 당시는 `BACKEND_IMAGE` 핀 수정(20:08 KST) 전 |
@@ -37,7 +37,7 @@
 
 | 파일 | 내용 |
 |---|---|
-| `backend/build.gradle` | test 태스크 메모리 상한. Jenkins와 `backend/Dockerfile`의 test 단계 모두 적용 |
+| (`backend/build.gradle`) | 변경 없음. 처음 MR에 넣었던 test 메모리 설정은 Jenkins init script와 중복이라 되돌렸다 |
 | `infra/cd/flyway_history_gate.py` | 운영 `flyway_schema_history`와 릴리즈 `db/migration` 비교. 적용된 버전의 누락·이름 변경·체크섬 변경(V51→V53 사고), 실패 이력, out-of-order, 최상위 `V*.sql` 외 스크립트(R__·하위 폴더·콜백), 비추가형 SQL(DML·DROP·RENAME·타입 변경·SET NOT NULL·기본값 없는 NOT NULL 컬럼 추가) 차단 |
 | `infra/cd/test_flyway_history_gate.py` | 게이트 단위 테스트 38건(저장소 V51 체크섬 415702483 = 운영 값, V60 추가형 포함) |
 | `infra/cd/patch_controller.py` + `test_patch_controller.py` | 기존 컨트롤러 3개 파일을 검토한 바이트(sha256 일치)에만 정확히 1회씩 치환, 문법 검사·`--self-test` 뒤 원자 교체, 원본은 `<파일>.before-228`. ① 성공 SHA가 있어도 Jenkins workspace HEAD가 더 새 빌드(실행 중·실패)면 계속 건너뛰던 문제 → 커밋 존재 + develop 조상 확인으로 교체 ①-2 SQL 정책이 모든 `CASCADE`를 막아 새 테이블 FK의 `ON DELETE CASCADE`(V68)도 차단 → FK 동작만 허용, `DROP … CASCADE`·`TRUNCATE`는 계속 차단 ①-3 배포 중 더 새 CI 성공이 생기면 이미지 빌드 뒤·마이그레이션 직전에 배포를 취소(`CI_REVISION_MOVED_DURING_BOOTSTRAP`)해 develop 병합이 잦으면 끝나지 않음 → 고정한 SHA가 여전히 SUCCESS+`.ready`면 계속 진행하고 다음 timer 실행이 최신 성공으로 갱신 ② 실패한 SHA를 1분마다 배포·롤백 반복 → 실패 표시 후 새 CI 성공이나 `--retry-failed`까지 건너뜀 ③ `f104-deploy-app` health 대기 150초 → 360초 ④ AI 이미지 staging이 유휴 Gradle daemon을 "CI 실행 중"으로 오인(명령줄에 `org.gradle.launcher`) → 실행 중 wrapper·test executor만 판단 |
@@ -127,7 +127,7 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 | 2026-10-27 패치 3차 | 패치·게이트 pytest 50 passed. 검토 원문(sha256 `e6c2c485…`·`57220aae…` 일치, 마스킹된 사본에서 복원해 해시로 확인)에 1·2차를 적용한 결과가 서버 `ALREADY_PATCHED` 값(`667cff24…`, `552652f7…`)과 같고, 그 상태에서 3차 업그레이드가 문법 검사·`--self-test`를 거쳐 `8158af05…`, `0e7d806f…` → 재실행 `ALREADY_PATCHED` |
 | 통합 시뮬레이션(`infra/cd/sim`, 실제 컨트롤러·deploy-app 코드) | 12 passed: 2차본으로 10-27 실패 재현, 빌드 ID가 유지되면 2차본도 PASS(원인 대조군), 3차본 정상 배포(빌드 1회, 기록한 이미지 실행, AI GMS_KEY 유지, 성공 표시), 앱 기동 실패(exit 1·OOM 137·unhealthy)마다 조건과 예외 로그 보존 후 롤백, 공개 health 실패(HTTP 코드 기록), 계정 삭제 URL 환경변수 불일치(컨테이너 교체 전 차단), AI 비밀값 변경(앱 롤백), AI 이미지를 무시하는 Compose 핀(이미지 불일치로 명명·양쪽 롤백), AI 기동 실패, 실패 SHA 건너뛰기와 `--retry-failed` |
 | stub 동작 테스트(2026-10-27) | 41 passed. 추가 14: 핀 파일 때문의 Compose 목록 변화는 drift 아님, 다른 override는 여전히 drift, AI 비밀값 변경 drift(값 미출력), 패치 3차 미설치 거부, 핀 파일 이미지 외 설정 거부, Compose가 `AI_IMAGE` 무시 시 거부, 진단 없는 실패 SHA 거부, 진단된 실패 SHA는 `--retry-failed`, 컨트롤러 실패 시 조건·deploy-app 판정·예외 클래스 출력, 진단 4종(원인 증명, ID 같으면 미증명 정지, 앱 unhealthy는 다른 원인으로 정지, 앱 외 실패 표시는 통과), Compose 이미지 해석 실패 |
-| 운영 단계 실행 | NOT_VERIFIED: 패치 3차 설치, 앱·AI 교체, timer, 자동 배포 |
+| 운영 단계 실행(2026-10-27 13:27~13:28 golive) | diagnose PASS(운영 containerd 저장소, `ad67eb5` 컨트롤러 빌드 `133d0ec69fba` ≠ deploy-app 재빌드 `0a9c3ad6275c`, `d234e94`도 같은 원인) → controller PASS(`667cff24…`→`8158af05…`, `552652f7…`→`0e7d806f…`) → deploy PASS(#52, 빌드 1회, `APP_LIVE_AUTO_DEPLOY=PASS`, `AI_LIVE_AUTO_DEPLOY=PASS`, Flyway 73, AI 비밀값 지문 동일) → timer PASS. 자동 배포(사람 명령 없는 다음 SHA)는 NOT_VERIFIED |
 
 ## 7. 남은 일
 
