@@ -43,7 +43,7 @@
 | `infra/cd/patch_controller.py` + `test_patch_controller.py` | 기존 컨트롤러 3개 파일을 검토한 바이트(sha256 일치)에만 정확히 1회씩 치환, 문법 검사·`--self-test` 뒤 원자 교체, 원본은 `<파일>.before-228`. ① 성공 SHA가 있어도 Jenkins workspace HEAD가 더 새 빌드(실행 중·실패)면 계속 건너뛰던 문제 → 커밋 존재 + develop 조상 확인으로 교체 ①-2 SQL 정책이 모든 `CASCADE`를 막아 새 테이블 FK의 `ON DELETE CASCADE`(V68)도 차단 → FK 동작만 허용, `DROP … CASCADE`·`TRUNCATE`는 계속 차단 ①-3 배포 중 더 새 CI 성공이 생기면 이미지 빌드 뒤·마이그레이션 직전에 배포를 취소(`CI_REVISION_MOVED_DURING_BOOTSTRAP`)해 develop 병합이 잦으면 끝나지 않음 → 고정한 SHA가 여전히 SUCCESS+`.ready`면 계속 진행하고 다음 timer 실행이 최신 성공으로 갱신 ② 실패한 SHA를 1분마다 배포·롤백 반복 → 실패 표시 후 새 CI 성공이나 `--retry-failed`까지 건너뜀 ③ `f104-deploy-app` health 대기 150초 → 360초 ④ AI 이미지 staging이 유휴 Gradle daemon을 "CI 실행 중"으로 오인(명령줄에 `org.gradle.launcher`) → 실행 중 wrapper·test executor만 판단 |
 | `infra/cd/ops/lib.sh` + `snapshot.sh` `controller.sh` `rehearsal.sh` `deploy.sh` `timer.sh` `watch.sh` | 운영 호스트에서 실행하는 단계. 모든 단계는 먼저 `sudo -n`·Docker API·컨테이너 접근을 확인한다 |
 | `infra/cd/ops/Invoke-F104Ops.ps1` | Windows PowerShell에서 단계 스크립트를 ssh로 실행, 로그는 `infra/cd/ops/out/`(git 제외) |
-| `infra/cd/ops/tests/stub_test.sh`, `mask_samples.txt` | docker·systemctl 등을 흉내 내 배포·차단·롤백·마스킹·진단 판단 41개 시나리오 검증 |
+| `infra/cd/ops/tests/stub_test.sh`, `mask_samples.txt` | docker·systemctl 등을 흉내 내 배포·차단·롤백·마스킹·진단·watch 판단 45개 시나리오 검증 |
 | `infra/cd/patch_controller.py` 패치 3차(2026-10-27) | ⑤ `f104-deploy-app`가 컨트롤러가 빌드·기록한 이미지를 재사용(0절 근본 원인) ⑥ health 실패 조건·이미지 ID·exit code·OOM·마지막 probe 출력, 실패 컨테이너 로그 보존(`status/<sha>.auto-{app,ai}-container.log`, `<sha>.app-failed-container.log`, 600). 서버의 1·2차 적용본(`667cff24…`, `552652f7…`)에서 원본 백업 기준으로 3차까지 올리고(`UPGRADING_FROM_RELEASE_2/1`), 결과 `8158af05…`, `0e7d806f…` |
 | `infra/cd/ops/diagnose.sh` | 읽기 전용. 실패 표시가 있는 SHA마다 컨트롤러 빌드 ID와 deploy-app 빌드 ID, deploy-app 판정, 컨트롤러 STOP을 대조해 `CAUSE`를 증명하고 `ops-228/diagnosis/<sha>.cause`에 기록. 이미지 저장소 종류, Compose 실제 이미지, 핀 파일, OOM, 메모리·디스크, 내부·공개 health 확인. 원인이 증명되지 않았거나 이번 수정으로 고쳐지지 않는 원인이면 FAIL(배포 진행 안 함) |
 | `infra/cd/sim/` | 실제 컨트롤러 `main()`과 실제 `f104-deploy-app`(검토 원문 + 패치)를 가짜 docker·compose·curl로 실행하는 통합 시뮬레이션 12개. 검토 원문은 저장소에 넣지 않으며 `F104_REVIEWED_SOURCES`가 없으면 건너뛴다 |
@@ -73,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 | rehearsal | 운영 DB·컨테이너 변경 없음. 호스트에 덤프 파일·임시 컨테이너(종료 시 삭제)·Flyway 이미지(없으면 pull) | 최신 CI SUCCESS SHA(develop) → 이력 게이트 → 디스크 여유 → 운영 `pg_dump -Fc`+sha256+`pg_restore --list` → `--network none` 임시 PostgreSQL 복원 → Flyway 11.7.2 migrate·validate → 기존 모든 테이블 행 수 동일 → `rehearsal/<sha>.pass` |
 | deploy | Spring·AI 컨테이너 교체(DB migration은 컨트롤러가 자체 백업·격리 리허설 후 적용) | 배포·CI 빌드 진행 중이면 중단, 대상이 컨트롤러 `--check`의 대상과 같아야 함, 신규 migration이면 리허설 필수 → 이전 이미지 롤백 태그 → `systemctl start f104-auto-deploy.service` 종료까지 대기 → 이미지 revision=SHA, healthy, 내부·공개 health, Flyway 최상위=릴리즈, Compose override·보호 환경변수 불변 → 실패 시 이전 이미지 롤백 |
 | timer | 기존 timer `enable --now` | 컨트롤러가 검토·패치본이고 운영이 최신 CI SUCCESS일 때만 |
-| watch | 없음 | 새 develop SHA가 CI SUCCESS 후 사람 명령 없이 운영에 반영되는지 관찰 |
+| watch | 없음(읽기 전용) | 기준은 마지막 ops 검증 배포의 SHA(`deployments/*.env`). 더 새 CI SUCCESS SHA가 app·AI revision, healthy, 공개 health 200이 되면 Jenkins 로그(`Started by`), 그 SHA의 컨트롤러 journal(시각 포함), 기준 이후 ops deploy·retry 실행 0건, 보호 환경변수 해시가 기준과 같음, Flyway 실패 이력 0, 내부 health를 출력. 그 SHA의 timer 배포가 실패하면 실패 조건을 출력하고 바로 FAIL |
 
 ## 4. 실패 원인별 대응
 

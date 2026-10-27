@@ -101,7 +101,8 @@ esac
 EOF
   printf '#!/usr/bin/env bash\necho "systemd-run $*" >> "$STUB_STATE/calls"; bash "$STUB_STATE/on_start"\n' > "$T/bin/systemd-run"
   printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n' > "$T/bin/sudo"
-  printf '#!/usr/bin/env bash\ncat "$STUB_STATE/journal" 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
+  # a query for the retry units alone (step deploy --retry-failed) reads its own file
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in "-u f104-auto-deploy-retry-"*) cat "$STUB_STATE/journal_retry" ;; *) cat "$STUB_STATE/journal" ;; esac 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
   printf '#!/usr/bin/env bash\ncat "$STUB_STATE/public_code"\n' > "$T/bin/curl"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/pgrep"
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(command -v "$PYTHON")" > "$T/bin/python3"
@@ -126,7 +127,7 @@ run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
       F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
-      F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 \
+      F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 F104_WATCH_MINUTES=1 F104_WATCH_POLL_SECONDS=0 \
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
     set -uo pipefail
@@ -356,6 +357,39 @@ check "diagnose: non-app failure marker is reported, not blocking" 'CAUSE=NOT_AN
 # 41. Compose would not start the AI image the controller passes
 new_env; touch "$S/pins_fixed_ai"; run_step diagnose
 check "diagnose: Compose image resolution is a release-path condition" 'F104_OPS_FAIL_REASON=RELEASE_PATH_CONDITION_FAILED' 'COMPOSE_IGNORES_IMAGE_OVERRIDE'
+
+# watch: baseline = last ops-verified deploy (golive put $OLD into production)
+snap_env() {  # protected keys of a stub env file, values hashed like protected_env
+  grep -E '^(SSABANGPALBANG_MEMBER_PURGE_ENABLED|MEDIA_GATEWAY_ENABLED|SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL|SPRING_PROFILES_ACTIVE|GMS_KEY)=' "$1" \
+    | sort | while IFS='=' read -r k v; do echo "$k=$(printf %s "$v" | sha256sum | cut -c1-12)"; done
+}
+watch_env() {  # golive baseline, then the timer released $SHA before watch started
+  new_env; echo active > "$S/timer.state"
+  B=20261027T042734Z; mkdir -p "$T/ops/deploy-$B" "$T/ops/deployments"
+  snap_env "$S/app.env" > "$T/ops/deploy-$B/env-app-before"; snap_env "$S/ai.env" > "$T/ops/deploy-$B/env-ai-before"
+  touch -d '2 minutes ago' "$T/ops/deploy-$B"
+  printf 'sha=%s\nat=%s\n' "$OLD" "$B" > "$T/ops/deployments/$B.env"
+  printf '2026-10-27T14:41:02+00:00 host f104-auto-deploy[1]: CI_SUCCESS_SHA=%s\n2026-10-27T14:43:40+00:00 host f104-auto-deploy[1]: APP_LIVE_AUTO_DEPLOY=PASS\n2026-10-27T14:44:10+00:00 host f104-auto-deploy[1]: AUTO_LIVE_RELEASE=PASS SHA=%s\n' "$SHA" "$SHA" > "$S/journal"
+}
+
+# 42. production moved to the new success before watch started: still proven, no manual deploy
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up; echo 1 > "$S/top"; run_step watch
+check "watch: automatic release proven against the golive baseline" "^AUTO_DEPLOYED_SHA=$SHA$" 'MANUAL_OPS_DEPLOYS_SINCE_BASELINE=0' \
+  'PROTECTED_SETTINGS=UNCHANGED since 20261027T042734Z' 'CD_EVIDENCE .*APP_LIVE_AUTO_DEPLOY=PASS' 'FLYWAY=top=1 failed_rows=0' '^F104_OPS_RESULT=PASS$' '!hidden'
+
+# 43. an ops deploy ran after the baseline: not evidence of automatic CD
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up; mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
+check "watch: a later ops deploy is not automatic CD" 'F104_OPS_FAIL_REASON=AUTO_DEPLOY_NOT_PROVEN' 'MANUAL_OPS_DEPLOYS_SINCE_BASELINE=1'
+
+# 44. the timer's release of the new success failed and rolled back: reason shown at once
+watch_env; touch "$T/status/$SHA.auto.release.failed"
+printf 'CI_SUCCESS_SHA=%s\nHEALTH_CHECK_FAILED=ssabangpalbang-prod-app-1 REASON=CONTAINER_EXITED EXIT_CODE=1\nSTOP=APP_AUTO_RELEASE_FAILED\n' "$SHA" > "$S/journal"; run_step watch
+check "watch: failed automatic release reports the failed condition" 'F104_OPS_FAIL_REASON=AUTO_DEPLOY_FAILED' 'CD_EVIDENCE HEALTH_CHECK_FAILED=.*REASON=CONTAINER_EXITED'
+
+# 45. a protected secret changed since the golive snapshot
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+sed -i 's/GMS_KEY=hidden/GMS_KEY=rotated/' "$S/ai.env"; run_step watch
+check "watch: secret change since the baseline fails" 'F104_OPS_FAIL_REASON=PROTECTED_SETTINGS_CHANGED' '!hidden' '!rotated'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

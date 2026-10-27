@@ -235,6 +235,18 @@ container_healthy() {
     = "${2:-healthy}" ]
 }
 
+PROTECTED_ENV='SSABANGPALBANG_MEMBER_PURGE_ENABLED|MEDIA_GATEWAY_ENABLED|SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL|SPRING_PROFILES_ACTIVE|GMS_KEY'
+
+# name=value for the protected keys, values hashed so nothing secret is printed. A container with
+# none of the keys yields empty output and success; only a failed inspect fails.
+# (grep's "no match" exit under pipefail made the AI container look changed: 2026-10-27 false drift.)
+protected_env() {
+  local env
+  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$env" | { grep -E "^($PROTECTED_ENV)=" || true; } | sort \
+    | while IFS='=' read -r k v; do echo "$k=$(printf %s "$v" | sha256sum | cut -c1-12)"; done
+}
+
 # Compose files a container was created from, without the image-pins override: that file only
 # chooses images (pins_file_check), so a container recreated through f104-compose after
 # 2026-10-26 lists it without any configuration having changed (2026-10-27 COMPOSE_OVERRIDES).

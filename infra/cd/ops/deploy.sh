@@ -20,17 +20,6 @@ WORK=$OPS_STATE/deploy-$TS
 mkdir -p "$WORK" "$OPS_STATE/deployments" || fail WORKDIR_CREATE_FAILED "$WORK"
 kv DEPLOY_WORKDIR "$WORK"
 WAIT_SECONDS=${F104_VERIFY_WAIT_SECONDS:-300}
-PROTECTED_ENV='SSABANGPALBANG_MEMBER_PURGE_ENABLED|MEDIA_GATEWAY_ENABLED|SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL|SPRING_PROFILES_ACTIVE|GMS_KEY'
-
-# name=value for the protected keys, values hashed so nothing secret is printed. A container with
-# none of the keys (the AI container) yields empty output and success; only a failed inspect fails.
-# (grep's "no match" exit under pipefail made the AI container look changed: 2026-10-27 false drift.)
-protected_env() {
-  local env
-  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null) || return 1
-  printf '%s\n' "$env" | { grep -E "^($PROTECTED_ENV)=" || true; } | sort \
-    | while IFS='=' read -r k v; do echo "$k=$(printf %s "$v" | sha256sum | cut -c1-12)"; done
-}
 
 sec "1. precheck"
 if activity=$(deploy_activity); then fail DEPLOY_ALREADY_RUNNING "$activity"; fi
