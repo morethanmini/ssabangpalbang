@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +49,17 @@ class AptBasisInfoClientTest {
         assertThat(client.getBasic("A99915801")).isPresent();
         assertThat(client.getDetail("A99915801")).isPresent();
         server.verify();
+    }
+
+    @Test
+    void usesKaptRequestDelayNotTradeDelay() {
+        DataLoadProperties properties = new DataLoadProperties();
+        properties.setRequestDelayMs(7);
+        properties.setKaptRequestDelayMs(2500);
+
+        AptBasisInfoClient configured = new AptBasisInfoClient(new RestTemplate(), SERVICE_KEY, properties);
+
+        assertThat(configured.delayMs()).isEqualTo(2500);
     }
 
     @Test

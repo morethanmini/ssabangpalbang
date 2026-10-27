@@ -39,6 +39,25 @@ class DataLoadPropertiesTest {
         assertThat(properties.getAptTradeUrl()).isEqualTo("https://example.test/trade");
     }
 
+    @Test
+    void 호출_간격_기본값은_실거래_120ms_K_apt_2000ms다() {
+        DataLoadProperties properties = bind(Map.of());
+
+        assertThat(properties.getRequestDelayMs()).isEqualTo(120);
+        assertThat(properties.getKaptRequestDelayMs()).isEqualTo(2000);
+    }
+
+    @Test
+    void K_apt_호출_간격은_실거래_간격과_따로_바인딩된다() {
+        DataLoadProperties properties = bind(Map.of(
+                "dataload.request-delay-ms", "0",
+                "dataload.kapt-request-delay-ms", "3000"
+        ));
+
+        assertThat(properties.getRequestDelayMs()).isZero();
+        assertThat(properties.getKaptRequestDelayMs()).isEqualTo(3000);
+    }
+
     private DataLoadProperties bind(Map<String, String> values) {
         return new Binder(new MapConfigurationPropertySource(values))
                 .bindOrCreate("dataload", DataLoadProperties.class);

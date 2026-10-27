@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.TradeFetchResult;
 import org.junit.jupiter.api.BeforeEach;
@@ -94,6 +95,17 @@ class AptTradeClientTest {
                 .andRespond(withSuccess(response(0, ""), XML_UTF_8));
         assertThat(configured.fetch("11680", "202609").totalCount()).isZero();
         configuredServer.verify();
+    }
+
+    @Test
+    void 호출_간격은_K_apt_간격이_아니라_request_delay_ms를_쓴다() {
+        DataLoadProperties properties = new DataLoadProperties();
+        properties.setRequestDelayMs(7);
+        properties.setKaptRequestDelayMs(2500);
+
+        AptTradeClient configured = new AptTradeClient(new RestTemplate(), FAKE_SERVICE_KEY, properties);
+
+        assertThat(configured.delayMs()).isEqualTo(7);
     }
 
     @Test

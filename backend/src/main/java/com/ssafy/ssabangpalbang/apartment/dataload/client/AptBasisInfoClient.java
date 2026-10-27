@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code response.body.item}이 객체가 아니거나 item의 {@code kaptCode}가 비어 있음. 게이트웨이 오류 봉투
  * ({@code OpenAPI_ServiceResponse}, HTTP 200으로도 옴)와 결과코드가 없거나 00·03이 아닌 응답은 예외다. V5는 없는 kaptCode에도 {@code resultCode=00}과 모든 필드가 null인 item을 준다.
  * 수치 필드({@code kaptdaCnt=1297.0}, {@code kaptdPcnt=120})는 숫자로 오며 문자열로 읽어 {@code ApartmentFieldMapper}가 해석한다.
- * 주소는 {@code dataload.kapt-basic-info-url}·{@code dataload.kapt-detail-info-url}.
+ * 주소는 {@code dataload.kapt-basic-info-url}·{@code dataload.kapt-detail-info-url},
+ * 호출 간격은 {@code dataload.kapt-request-delay-ms}다(실거래 API 간격과 별개).
  */
 @Component
 public class AptBasisInfoClient {
@@ -49,7 +50,7 @@ public class AptBasisInfoClient {
             DataLoadProperties properties
     ) {
         this(
-                restTemplate, serviceKey, properties.getRequestDelayMs(),
+                restTemplate, serviceKey, properties.getKaptRequestDelayMs(),
                 properties.getKaptBasicInfoUrl(), properties.getKaptDetailInfoUrl()
         );
     }
@@ -141,6 +142,11 @@ public class AptBasisInfoClient {
     private String text(JsonNode node, String field) {
         String value = node.path(field).asText(null);
         return value == null || value.isBlank() ? null : value;
+    }
+
+    /** 적용된 호출 간격(ms). 어느 설정을 쓰는지 테스트에서 확인한다. */
+    long delayMs() {
+        return delayMs;
     }
 
     private void delay() {

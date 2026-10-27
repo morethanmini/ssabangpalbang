@@ -332,12 +332,13 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
 | 키 | 기본값 | 설명 |
 | --- | --- | --- |
 | `batch.ingest.lawd-codes` | 서울 25개 구 | 5자리 숫자가 아니면 Partition을 만들기 전에 실패한다 |
-| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 수 분간 점유한다. 배치는 API 서버(`app`) 안에서 돌지만(13.1) 1000을 유지한다(2026-10-22 사용자 결정, 커넥션 점유는 감수) |
+| `batch.ingest.apartment.chunk-size` | `1000` | 서울은 구당 최대 약 231건이라 Partition 1개 = Chunk 1개다. Chunk 동안 외부 호출이 이어지므로 커넥션 1개를 오래 점유한다(강남구 231단지 × 기본·상세 2회 × K-apt 간격 2초 ≈ 15분). 배치는 API 서버(`app`) 안에서 돌지만(13.1) 1000을 유지한다(2026-10-22 사용자 결정, 커넥션 점유는 감수) |
 | `batch.ingest.apartment.retry-limit` | `3` | 외부 API 호출 1건당 **최대 시도 횟수(첫 호출 포함)**. 일시 장애에만 적용한다(8.5) |
 | `batch.ingest.apartment.retry-backoff-ms` | `1000` | 재시도 전 대기. 시도마다 2배로 늘린다(1s → 2s). `0`이면 대기하지 않는다 |
 | `dataload.connect-timeout` | `5s` | 공공데이터·카카오 공용 HTTP 빈(`publicDataRestTemplate`) |
 | `dataload.read-timeout` | `15s` | 위와 같음 |
-| `dataload.request-delay-ms` | `120` | 호출마다 두는 간격. 재시도 대기와 별개로 항상 둔다 |
+| `dataload.request-delay-ms` | `120` | 실거래(RTMS)·카카오 호출마다 두는 간격. 재시도 대기와 별개로 항상 둔다. `0` 이하면 간격 없음 |
+| `dataload.kapt-request-delay-ms` (`DATALOAD_KAPT_REQUEST_DELAY_MS`) | `2000` | K-apt 단지목록·기본정보·상세정보 호출마다 두는 간격(아래 참고). 재시도 대기와 별개. `0` 이하면 간격 없음. 숫자로만 지정한다(URL과 달리 빈 값 대체 없음) |
 | `dataload.kapt-list-url` (`DATALOAD_KAPT_LIST_URL`) | `https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4` | K-apt 단지목록 API 전체 URL(operation 포함) |
 | `dataload.kapt-basic-info-url` (`DATALOAD_KAPT_BASIC_INFO_URL`) | `https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5` | K-apt 기본정보 API 전체 URL |
 | `dataload.kapt-detail-info-url` (`DATALOAD_KAPT_DETAIL_INFO_URL`) | `https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5` | K-apt 상세정보 API 전체 URL |
@@ -348,6 +349,11 @@ K-apt 단지 기준정보를 `apartment`에 반복 적재하는 Job이다. 옛 `
   `AptBasisInfoClient`)와 테스트 픽스처(`src/test/resources/batch/fixtures/kapt-*.json`)를 함께 고친다.
 - 운영 compose(`infra/docker-compose.prod.yml`)는 `app`에 환경변수를 하나씩 전달하므로, 운영에서 주소를 바꾸려면 그 변수를
   `app` 환경에 추가해야 한다(현재는 전달하지 않아 기본값을 쓴다).
+- K-apt 호출 간격(S15P31F104-158 후속, 2026-10-27): K-apt 단지목록 V4·기본정보 V5는 연속 호출이 빠르면 HTTP 200 +
+  게이트웨이 봉투 `returnReasonCode=04`를 준다. 로컬 강남구 실측에서 간격 0.15초는 231건 전부 `04`, 약 1초는 약 70% 성공,
+  3초는 10/10 성공이었고, 짧게 몰아 부르면 몇 분간 단지목록까지 `04`가 이어졌다. 같은 시각 실거래 API는 정상이었다.
+  그래서 K-apt 간격을 실거래와 분리해 기본 2초로 둔다. 서울 전체 아파트 동기화는 기본·상세 합계 약 6,800회(13.4 호출량) × 2초
+  ≈ 3~4시간(응답 시간·재시도 별도)이 걸린다. `04`가 다시 늘면 간격을 3초로 올린다(약 5.7시간).
 
 서비스 키는 `PUBLIC_DATA_SERVICE_KEY`, `KAKAO_REST_API_KEY` 환경변수로만 주입한다(`public-data.service-key`,
 `kakao.rest-api-key`).
@@ -1097,7 +1103,7 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 
 - 바꾸지 않는 것: 다른 Job 이름의 실행, `COMPLETED`·`FAILED`·`STOPPED` 실행, `DONE`·`PENDING`·`FAILED` 원장,
   실행 중 실행과 runKey가 다른 `RUNNING` 원장.
-- 시간 기준(예: 30분 이상 갱신 없음)은 쓰지 않는다. 아파트 Job의 Chunk(1,000건, 외부 호출 포함 수 분)와 겹쳐 오판할 수
+- 시간 기준(예: 30분 이상 갱신 없음)은 쓰지 않는다. 아파트 Job의 Chunk(1,000건, 외부 호출 포함 최대 십수 분)와 겹쳐 오판할 수
   있고, 12.1 전제에서는 기동 시점에 실행 중인 배치가 있을 수 없다.
 - 원장을 먼저, 메타를 나중에 바꾼다. 도중에 실패하면 메타가 실행 중으로 남아 다음 기동에서 다시 정리된다.
   정리 실패는 `[batch-recovery] 기동 시 중단 실행 정리 실패, 원인 해결 후 재기동이 필요합니다 · {예외 클래스} · sqlState={SQLState}`

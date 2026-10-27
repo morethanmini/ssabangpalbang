@@ -12,6 +12,11 @@ import java.time.Duration;
  * <p>공공데이터포털은 API 버전을 올리면서 옛 operation을 폐기한다(2026-10 {@code AptListService3}·
  * {@code AptBasisInfoServiceV4} 폐기). 주소는 operation까지 포함한 전체 URL이며, 다음 교체 때 응답 필드가 같으면
  * 환경변수만 바꾸면 된다. 빈 값이면 기본값을 쓴다(compose의 {@code ${VAR:-}} 전달 대비).
+ *
+ * <p>호출 간격은 둘이다. {@code request-delay-ms}는 실거래(RTMS)·카카오, {@code kapt-request-delay-ms}는 K-apt
+ * 단지목록·기본정보·상세정보다. K-apt V4·V5는 연속 호출이 빠르면 HTTP 200 + 게이트웨이 봉투
+ * {@code returnReasonCode=04}를 준다(2026-10-27 실측: 0.15초 전부 실패, 약 1초 약 70% 성공, 3초 전부 성공).
+ * 0 이하면 간격을 두지 않는다.
  */
 @ConfigurationProperties(prefix = "dataload")
 public class DataLoadProperties {
@@ -26,6 +31,7 @@ public class DataLoadProperties {
             "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev";
 
     private long requestDelayMs = 120;
+    private long kaptRequestDelayMs = 2000;
     private Duration connectTimeout = Duration.ofSeconds(5);
     private Duration readTimeout = Duration.ofSeconds(15);
     private String kaptListUrl = DEFAULT_KAPT_LIST_URL;
@@ -39,6 +45,15 @@ public class DataLoadProperties {
 
     public void setRequestDelayMs(long requestDelayMs) {
         this.requestDelayMs = requestDelayMs;
+    }
+
+    /** K-apt 단지목록·기본정보·상세정보 API 호출 간격(ms). 실거래 API 간격과 따로 둔다. */
+    public long getKaptRequestDelayMs() {
+        return kaptRequestDelayMs;
+    }
+
+    public void setKaptRequestDelayMs(long kaptRequestDelayMs) {
+        this.kaptRequestDelayMs = kaptRequestDelayMs;
     }
 
     public Duration getConnectTimeout() {

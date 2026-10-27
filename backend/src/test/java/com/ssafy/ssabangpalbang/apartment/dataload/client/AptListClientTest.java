@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartment.dataload.client;
 
+import com.ssafy.ssabangpalbang.apartment.dataload.DataLoadProperties;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.ExternalApiException.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,17 @@ class AptListClientTest {
 
         assertThat(configured.findBySigunguCode("11680")).isEmpty();
         configuredServer.verify();
+    }
+
+    @Test
+    void usesKaptRequestDelayNotTradeDelay() {
+        DataLoadProperties properties = new DataLoadProperties();
+        properties.setRequestDelayMs(7);
+        properties.setKaptRequestDelayMs(2500);
+
+        AptListClient configured = new AptListClient(new RestTemplate(), SERVICE_KEY, properties);
+
+        assertThat(configured.delayMs()).isEqualTo(2500);
     }
 
     @Test

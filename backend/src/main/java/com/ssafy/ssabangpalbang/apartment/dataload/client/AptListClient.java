@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>응답 형식: {@code response.body.items}가 항목 배열(옛 형식 {@code items.item} 배열·단건도 읽는다),
  * {@code response.body.totalCount}가 전체 건수. 읽는 필드는 {@code kaptCode, kaptName, bjdCode, as2, as3}이다.
- * 주소는 {@code dataload.kapt-list-url}(기본 {@link DataLoadProperties#DEFAULT_KAPT_LIST_URL}).
+ * 주소는 {@code dataload.kapt-list-url}(기본 {@link DataLoadProperties#DEFAULT_KAPT_LIST_URL}),
+ * 호출 간격은 {@code dataload.kapt-request-delay-ms}다(실거래 API 간격과 별개).
  */
 @Component
 public class AptListClient {
@@ -46,7 +47,7 @@ public class AptListClient {
             @Value("${public-data.service-key:}") String serviceKey,
             DataLoadProperties properties
     ) {
-        this(restTemplate, serviceKey, properties.getRequestDelayMs(), properties.getKaptListUrl());
+        this(restTemplate, serviceKey, properties.getKaptRequestDelayMs(), properties.getKaptListUrl());
     }
 
     public AptListClient(RestTemplate restTemplate, String serviceKey, long delayMs) {
@@ -161,6 +162,11 @@ public class AptListClient {
     private String text(JsonNode node, String field) {
         String value = node.path(field).asText(null);
         return value == null || value.isBlank() ? null : value;
+    }
+
+    /** 적용된 호출 간격(ms). 어느 설정을 쓰는지 테스트에서 확인한다. */
+    long delayMs() {
+        return delayMs;
     }
 
     private void delay() {

@@ -213,6 +213,11 @@ public class AptTradeClient {
         return AptListClient.PublicDataUri.build(builder, serviceKey);
     }
 
+    /** 적용된 호출 간격(ms). 어느 설정을 쓰는지 테스트에서 확인한다. */
+    long delayMs() {
+        return delayMs;
+    }
+
     private void delay() {
         if (delayMs <= 0) {
             return;
