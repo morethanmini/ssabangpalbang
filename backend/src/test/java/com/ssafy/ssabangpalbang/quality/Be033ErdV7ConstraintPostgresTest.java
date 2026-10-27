@@ -493,6 +493,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_member_withdrawal_status_purge_scheduled_at",
             "idx_social_account_member_id",
             "idx_follow_following_id",
+            // V74: 탈퇴 파기 member_block blocked_id 단독 조건
+            "idx_member_block_blocked_id",
             "idx_file_derivative_source_file_id",
             "idx_ai_execution_run_feature_requested",
             "idx_ai_execution_run_status_requested",
@@ -807,6 +809,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
             Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
             Map.entry("idx_follow_following_id", index("follow", false, "btree", List.of("following_id"), List.of())),
+            Map.entry("idx_member_block_blocked_id", index("member_block", false, "btree", List.of("blocked_id"), List.of())),
             Map.entry("idx_file_derivative_source_file_id", index("file_derivative", false, "btree", List.of("source_file_id"), List.of())),
             Map.entry("idx_ai_execution_run_feature_requested", index("ai_execution_run", false, "btree", List.of("feature_type", "requested_at desc"), List.of())),
             Map.entry("idx_ai_execution_run_status_requested", index("ai_execution_run", false, "btree", List.of("status", "requested_at desc"), List.of())),
