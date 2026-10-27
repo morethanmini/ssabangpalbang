@@ -102,8 +102,7 @@ export function validateStoragePut(upload: UploadResponse, type: ImageType): voi
     url.hash ||
     (url.port && url.port !== '443') ||
     url.origin === window.location.origin ||
-    !Number.isFinite(expiry) ||
-    expiry <= Date.now()
+    !Number.isFinite(expiry)
   )
     throw invalid();
   const seen = new Set<string>();
@@ -124,6 +123,12 @@ export function validateStoragePut(upload: UploadResponse, type: ImageType): voi
     }
   }
   if (!matchedType) throw invalid();
+  if (expiry <= Date.now())
+    throw new ApiError(
+      409,
+      'CLIENT_PHOTO_GRANT_EXPIRED',
+      '업로드 기한이 끝났어요. 새 업로드를 준비합니다.',
+    );
 }
 export async function loadPhotos(target: TargetRef, signal?: AbortSignal): Promise<PhotoSet> {
   return photoSet(await request(path(target), { signal }), target);

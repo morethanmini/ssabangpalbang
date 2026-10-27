@@ -18,6 +18,7 @@
 - 최초 비어 있지 않은 적용만 managed=true, 이후 빈 목록도 true 유지. 원격 I/O 전/후 짧은 트랜잭션으로 권한/대상/lease를 재확인한다.
 - 도메인 update와 사진 snapshot/audit 버전 연결은 같은 트랜잭션. 기존 감사 JSON을 재작성하지 않고 immutable photo revision의 실제 target_version/details_revision/admin FK로 역참조한다.
 - 임시 원본/미사용 사본의 24시간 정리만 자동화. 과거 적용된 사본·증빙 영구 보관/파기 기간은 팀 합의 필요. 운영 DB repair/이력 수정/초기화는 수행하지 않았다.
+- 정리는 알려진 임시 키 삭제와 확정 키 복구를 분리한다. verify 장애 때 미확인 final을 삭제 완료로 표시하지 않는다. Gateway는 임시 키 삭제 후에도 기존 verify 매핑을 보존해야 하며, 404는 원본/복구 가능한 final 매핑이 모두 없다는 뜻이어야 한다. 이 계약의 실제 증명 전 활성화 금지.
 
 ## 관리자 아파트 매물 (BE-050, V60)
 

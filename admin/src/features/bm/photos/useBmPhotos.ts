@@ -12,9 +12,10 @@ import {
   type PhotoDraft,
 } from './photoDraft';
 import { PhotoEditorScope } from './photoScope';
+import { runPhotoUpload, type ResumableUpload } from './photoUpload';
 import type { BmPhotoApi, PhotoSet, TargetRef } from './types';
 
-type Job = {
+type Job = ResumableUpload & {
   id: string;
   file: File;
   progress: number;
@@ -117,35 +118,21 @@ export function useBmPhotos(
             job.error = undefined;
             sync();
           });
-          const prepared = await api.prepare(
+          const ready = await runPhotoUpload(
+            api,
             target,
-            {
-              clientRequestId: job.prepareId,
-              originalName: job.file.name,
-              contentType: job.file.type as 'image/jpeg' | 'image/png',
-              sizeBytes: job.file.size,
-            },
+            job,
             controller.signal,
-          );
-          job.assetId = prepared.assetId;
-          if (controller.signal.aborted || lease.signal.aborted) continue;
-          await api.put(prepared, job.file, {
-            signal: controller.signal,
-            onProgress: (progress) =>
+            (phase) =>
+              accept(() => {
+                job.status = phase;
+                sync();
+              }),
+            (progress) =>
               accept(() => {
                 job.progress = progress;
                 sync();
               }),
-          });
-          accept(() => {
-            job.status = 'verifying';
-            sync();
-          });
-          const ready = await api.complete(
-            target,
-            prepared.assetId,
-            job.completeId,
-            controller.signal,
           );
           accept(() => {
             edit((d) => addReadyPhoto(d, ready));

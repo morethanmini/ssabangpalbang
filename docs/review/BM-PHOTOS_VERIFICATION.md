@@ -8,9 +8,9 @@
 | --- | --- |
 | Docker | Desktop 재시작 후 Linux engine 29.8.0 응답 |
 | 사진/관련 백엔드 집중 단위 회귀 | 67/67 통과. 정책/코덱/Gateway/기존 BM HTTP·인증 포함 |
-| 사진 PostgreSQL | HTTP 6 + 승인/감사/경합 13 + 업로드/정리 10 + FK/스키마 3 = 32/32 통과 |
-| 확대 PostgreSQL 회귀 | 위 32 + 캠페인 10 + 매물 18 = 60/60 통과 |
-| 관리자 웹 | 전체 23/23, TypeScript, production build 통과. 기존 500kB chunk 경고 유지 |
+| 사진 PostgreSQL | HTTP 6 + 승인/감사/경합 13 + 업로드/정리 12 + FK/스키마 3 = 34/34 통과 |
+| 확대 PostgreSQL 회귀 | 위 34 + 캠페인 10 + 매물 18 + 제휴 13 + 제휴 관리자 HTTP 7 = 82/82 통과 |
+| 관리자 웹 | 전체 30/30, TypeScript, production build 통과. 기존 500kB chunk 경고 유지 |
 | 앱 | 전체 `npm test` 161/161, 광고 53/53, TypeScript 통과. 변경 파일 ESLint 별도 통과 |
 | 전체 backend `test postgresTest` | **미완주**. 약 13분간 Jackson JsonMixinModuleEntries의 광범위 클래스패스/파일시스템 탐색 확인(jcmd). 이 작업이 띄운 worker만 종료하여 Gradle exit -1. assertion 실패로 기록하지 않으며 전체 통과 주장 금지. postgresTest는 별도 위 집중 명령으로 검증 |
 | Flyway 번호 | 최종 fetch develop 및 F104 MR head 2~82 기존 최댓값 V73, 신규 V74/V75 충돌 없음. 공유 DB 적용/repair/기존 migration 변경 없음 |
@@ -19,7 +19,7 @@
 
 ```text
 backend: gradlew test --tests '*BmPhoto*Test' --tests '*MediaGatewayClientTest' --tests '*MediaGatewayConfigurationTest' --tests '*BmAdminSessionIntegrationTest' --tests '*AdminPresaleCampaignHttpTest' --tests '*PartnerAdminHttpTest' --tests '*ListingAdminHttpTest' --tests '*PresaleCampaignServiceTest'
-backend: gradlew postgresTest --tests '*BmPhoto*Test' --tests '*PresaleCampaignPostgresTest' --tests '*PropertyListingPostgresTest'
+backend: gradlew postgresTest --tests '*BmPhoto*Test' --tests '*PresaleCampaignPostgresTest' --tests '*PropertyListingPostgresTest' --tests '*PartnerProfilePostgresTest' --tests '*PartnerAdminHttpPostgresTest'
 admin: npm test / npm run typecheck / npm run build
 frontend: npm test / npm run test:advertising / npm run typecheck
 frontend: npm exec eslint -- src/features/advertising/{adPhotos.ts,useAdPhotos.ts,AdPhotoGallery.tsx,SponsoredCard.tsx,adModel.ts}
@@ -42,4 +42,9 @@ frontend: npm exec eslint -- src/features/advertising/{adPhotos.ts,useAdPhotos.t
 
 ## 최종 독립 리뷰
 
-직접 구현 후 독립 리뷰 예정. 결과와 수정/보류 항목을 아래에 갱신한다.
+독립 리뷰 범위 e17b97d..bfa2169, 읽기 전용으로 진행. Critical/Minor 없음, Important 2건 수용 후 단일 수정 패스.
+
+1. 완료 응답 유실/만료 grant 재시도: 기존 파이프라인에서 5건 RED(READY 후 PREPARE 503, 중복 PUT, 만료 재사용, 취소 후 계속 실행 등) → 단계 보존 `runPhotoUpload` GREEN. 실제 훅이 이 실행기를 사용한다. prepare 만료 재응답의 구분 코드 RED→GREEN, 추가 만료 응답 유실 복구 포함 관리자 전체 30/30. 서버 READY 후에는 같은 assetId/completeId로 완료 확인만 재개한다.
+2. 잘못된 크기 임시 객체 정리: 실제 PG `wrongSizeBytesExpireWithoutBlockingLaterCleanupCandidates`와 `cleanupDeletesTemporaryBytesButDoesNotMarkAnUnknownFinalKeyDeleted` RED→GREEN. 알려진 임시 키는 먼저 제거하고, 확정 키 조회 장애는 미해결로 남겨 재시도한다. 삭제 이후에도 verify 매핑을 보존하는 Gateway 계약을 명시했고, 확대 PG 82/82 통과.
+
+리뷰어가 실저장소, 전체 폼, 없는 FE-026 상세/네이티브 글꼴, 실제 광고 공개·과금·장기 보관 정책, 전체 백엔드 성공 판정을 보류한 항목은 위 미완료 경계로 유지한다. 새 동작을 운영 준비 완료로 간주하지 않는다. 전체 판단/비용 기록은 `BM-PHOTOS_EXECUTION_LOG.md`에 보존한다.

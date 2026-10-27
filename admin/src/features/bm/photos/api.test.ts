@@ -13,6 +13,33 @@ const data = {
 const response = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 describe('BM photo API boundary', () => {
+  it('distinguishes an expired prepare replay so the upload queue can start a fresh request', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          response({
+            success: true,
+            data: {
+              assetId: id,
+              uploadUrl: 'https://storage.example.test/a',
+              method: 'PUT',
+              requiredHeaders: { 'Content-Type': 'image/png' },
+              expiresAt: '2000-01-01T00:00:00Z',
+            },
+          }),
+        ),
+    );
+    await expect(
+      preparePhoto(target, {
+        clientRequestId: id,
+        originalName: 'a.png',
+        contentType: 'image/png',
+        sizeBytes: 100,
+      }),
+    ).rejects.toMatchObject({ code: 'CLIENT_PHOTO_GRANT_EXPIRED' });
+  });
   beforeEach(() => {
     vi.stubGlobal('window', { location: { origin: 'https://admin.example.test' } });
     vi.stubGlobal('document', { cookie: 'XSRF-TOKEN=csrf-test' });

@@ -142,6 +142,29 @@ class BmPhotoUploadServiceTest {
         assertThat(uploads.content(target,prepared.assetId()).bytes()).isEqualTo(before);
         assertThat(state(prepared.assetId())).isEqualTo("READY");
     }
+    @Test void wrongSizeBytesExpireWithoutBlockingLaterCleanupCandidates() throws Exception {
+        byte[] image=png();
+        var bad=uploads.prepare(target,new Prepare(UUID.randomUUID(),"bad.png","image/png",image.length));
+        storage.put(bad.uploadUrl(),new byte[]{1,2,3});
+        assertCode(()->uploads.complete(target,bad.assetId(),new Complete(UUID.randomUUID())),ErrorCode.BM_PHOTO_UNAVAILABLE);
+        clock.advance(Duration.ofSeconds(1));
+        var next=uploads.prepare(target,new Prepare(UUID.randomUUID(),"next.png","image/png",image.length));storage.put(next.uploadUrl(),image);
+        clock.advance(Duration.ofHours(25));
+        assertThat(cleanup.runOnce(clock.instant(),1).failed()).isZero();
+        assertThat(jdbc.queryForObject("SELECT raw_deleted_at IS NOT NULL FROM bm_photo_asset WHERE id=?",Boolean.class,bad.assetId())).isTrue();
+        assertThat(cleanup.runOnce(clock.instant(),1).failed()).isZero();
+        assertThat(storage.objects).isEmpty();
+        assertThat(cleanup.runOnce(clock.instant(),1).processed()).isZero();
+    }
+    @Test void cleanupDeletesTemporaryBytesButDoesNotMarkAnUnknownFinalKeyDeleted() throws Exception {
+        byte[] image=png();var prepared=uploads.prepare(target,new Prepare(UUID.randomUUID(),"a.png","image/png",image.length));storage.put(prepared.uploadUrl(),image);
+        storage.afterStore=()->{storage.failVerifies=true;throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);};
+        assertCode(()->uploads.complete(target,prepared.assetId(),new Complete(UUID.randomUUID())),ErrorCode.BM_PHOTO_UNAVAILABLE);
+        clock.advance(Duration.ofHours(25));assertThat(cleanup.runOnce(clock.instant(),50).failed()).isGreaterThan(0);
+        assertThat(storage.objects.keySet()).noneMatch(key->key.startsWith("bm-images/tmp/"));
+        assertThat(jdbc.queryForObject("SELECT final_deleted_at IS NULL FROM bm_photo_cleanup_intent WHERE asset_id=?",Boolean.class,prepared.assetId())).isTrue();
+        storage.failVerifies=false;assertThat(cleanup.runOnce(clock.instant(),50).failed()).isZero();assertThat(storage.objects).isEmpty();
+    }
     String state(UUID id){return jdbc.queryForObject("SELECT state FROM bm_photo_asset WHERE id=?",String.class,id);}
     static byte[] png() throws IOException {var out=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(32,16,BufferedImage.TYPE_INT_RGB),"png",out);return out.toByteArray();}
     static void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable call,ErrorCode code) {

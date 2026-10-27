@@ -30,12 +30,14 @@ public class BmPhotoCleanupService {
     private void clean(Job job,Instant now){
         Asset a=job.asset();
         if(a.rawDeletedAt()==null){
+            // Delete known temporary bytes even when their content cannot pass verify.
+            remove(a.uploadKey());
             String original=a.originalKey();if(original==null&&a.uploadKey()!=null)original=resolve(a.uploadKey(),a.type(),a.size());
-            remove(original);remove(a.uploadKey());tx.system(r->{r.rawDeleted(a.id(),now);return null;});
+            remove(original);tx.system(r->{r.rawDeleted(a.id(),now);return null;});
         }
         for(var intent:job.intents()){
-            String key=intent.finalKey();if(key==null){key=resolve(intent.uploadKey(),intent.type(),intent.size());String resolved=key;if(key!=null)tx.system(r->{r.resolveIntent(intent.uploadKey(),resolved);return null;});}
             if(intent.tempDeletedAt()==null){remove(intent.uploadKey());tx.system(r->{r.intentTempDeleted(intent.id(),now);return null;});}
+            String key=intent.finalKey();if(key==null){key=resolve(intent.uploadKey(),intent.type(),intent.size());String resolved=key;if(key!=null)tx.system(r->{r.resolveIntent(intent.uploadKey(),resolved);return null;});}
             if(intent.finalDeletedAt()==null&&!(job.preserve()&&Objects.equals(key,a.safeKey()))){remove(key);tx.system(r->{r.intentFinalDeleted(intent.id(),now);return null;});}
         }
         if(!job.preserve()&&a.safeDeletedAt()==null){remove(a.safeKey());tx.system(r->{r.safeDeleted(a.id(),now);return null;});}

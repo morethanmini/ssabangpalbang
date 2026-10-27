@@ -11,12 +11,13 @@ import java.util.function.Consumer;
 public class BmPhotoStorageFixture implements BmPhotoStorage {
     public final Map<String,byte[]> objects=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,VerifiedObject> verified=new HashMap<>();private final Clock clock;
-    public boolean failReads,failDeletes;public Duration uploadTtl=Duration.ofMinutes(5);public Runnable afterStore=()->{};
+    public boolean failReads,failDeletes,failVerifies;public Duration uploadTtl=Duration.ofMinutes(5);public Runnable afterStore=()->{};
     public BmPhotoStorageFixture(Clock clock){this.clock=clock;}
-    public void reset(){objects.clear();verified.clear();failReads=false;failDeletes=false;uploadTtl=Duration.ofMinutes(5);afterStore=()->{};}
+    public void reset(){objects.clear();verified.clear();failReads=false;failDeletes=false;failVerifies=false;uploadTtl=Duration.ofMinutes(5);afterStore=()->{};}
     public PreparedUpload prepare(String type,long bytes){String key="bm-images/tmp/"+UUID.randomUUID();return new PreparedUpload(key,"https://storage.example.test/"+key,"PUT",Map.of("Content-Type",type),clock.instant().plus(uploadTtl));}
     public void put(String url,byte[] bytes){objects.put(url.substring("https://storage.example.test/".length()),bytes.clone());}
     public VerifiedObject verify(String key,String type,long bytes){
+        if(failVerifies)throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);
         if(verified.containsKey(key))return verified.get(key);byte[] data=objects.get(key);
         if(data==null)throw new BusinessException(ErrorCode.BM_PHOTO_NOT_FOUND);
         if(data.length!=bytes)throw new BusinessException(ErrorCode.BM_PHOTO_UNAVAILABLE);

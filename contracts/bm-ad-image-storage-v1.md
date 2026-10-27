@@ -15,7 +15,12 @@ storage-host allowlist. No public ACL, redirect, administrator cookie/header, or
 Signed client PUT grants must expire no later than the pending asset's 24h retention deadline;
 longer grants are rejected so an already-cleaned temporary object cannot be recreated later.
 Verify MUST be idempotent per uploadKey: repeated verification returns the same immutable final key,
-even after a lost response. The final object cannot be overwritten by the original PUT URL. The
+even after a lost response **and after temporary upload-key deletion**. Delete only removes the
+explicitly named object, not its verify mapping or a different final object. Verify 404 after
+temporary deletion MUST mean neither a recoverable final mapping nor a source object exists;
+unavailable/unknown final lookup MUST fail, not return 404. This lets cleanup remove wrong-size
+temporary bytes without claiming an unknown final object was deleted.
+The final object cannot be overwritten by the original PUT URL. The
 backend registers derivative upload keys in a durable cleanup intent **before** sending bytes and
 can resolve/delete both temporary and verified keys on a later retry. Unknown purposes must fail,
 not fall back to member/study media. PNG/JPEG only, <=10MiB, destination headers restricted to
