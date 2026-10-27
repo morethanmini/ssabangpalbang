@@ -496,6 +496,8 @@ URL 규칙(`unmatchedFilters.ts`): `districtCode`는 `isSeoulDistrictCode`일 �
 
 ## Spec Change Log
 
+- 2026-10-27 미매칭 목록의 건수 막대 제거(사용자 결정): 페이지 첫 행 대비 비율이라 적은 건수(3건 vs 2건)에서 차이를 과장하고 페이지마다 기준이 바뀜. 건수 숫자만 표시.
+
 - 2026-10-27 구현 완료(출처 `_workspace/2026-10-27-225/03·05`). BE 선행: 묶음 조회 `aptSeq` 필터(브랜치 feature/S15P31F104-225-gap-group-aptseq-filter) — 225는 이 MR 머지 후 머지. 편차: 원문 미보관 판정은 최근 결손 100건 표본(표본임을 문구로 밝힘), 같은 범위·같은 대상 규칙이면 미리보기 blockReason이 있어도 적용 허용(BE가 재처리만 함), 재처리 COMPLETED+failedWithError>0은 partial, `applyGate` 추가. round1(검토 B1·m1~m3): 응답 묶음 aptSeq ≠ URL aptSeq면 요약 미사용·오류 안내, 서버로 보내는 aptSeq는 모두 URL 값, 제외 해제 재처리 실패는 경고, 규칙 삭제 detachedTransactions>0 경고·검수 링크, 적용 시 linkedApartments 보관.
 
 - 2026-10-27 승인. Ask First 1은 BE aptSeq 묶음 조회 추가로 결정(R1 승격, 별도 BE MR 선행), 2·3-1·3-3 권장안, 3-2 선택 재처리 기능 없음(규칙 적용 = 재처리). 구현 순서 224 → 227 → 225.
