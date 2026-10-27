@@ -17,6 +17,11 @@ Fixes
                           2. A failed release was retried every minute (timer OnUnitActiveSec=1min):
                              deploy, fail, roll back, again. A sha whose release failed after
                              staging is now skipped until a new CI success or --retry-failed.
+                          5. A newer CI success during a release cancelled it (after the image
+                             builds, and again before migrating), so with frequent develop merges
+                             no release ever finished. The pinned sha is kept while it is still a
+                             SUCCESS build with its .ready file; the next timer run moves on to the
+                             newer success. Running or failed builds are still never selected.
   f104-deploy-app         3. 150 s health wait was shorter than a cold Spring start with
                              migrations; now 360 s.
   f104-cd-services-worker 4. "CI busy" matched the idle Gradle daemon (its command line contains
@@ -66,6 +71,36 @@ TARGETS = {
              "        # (V68 apartment_review_pending); DROP ... CASCADE and TRUNCATE stay blocked.\n"
              "        checked = re.sub(r'\\bON\\s+(?:DELETE|UPDATE)\\s+CASCADE\\b', ' ', norm, flags=re.I)\n"
              "        if any(re.search(p, checked, re.I | re.S) for p in prohibited):\n"),
+            ("def migration_source(sha, dest):\n",
+             "def ci_sha_still_valid(volume, sha):\n"
+             "    # S15P31F104-228: a release pinned to sha stays valid while sha is still a SUCCESS build with\n"
+             "    # its .ready file. A newer success does not cancel it; the next timer run deploys the newer one.\n"
+             "    ready = volume / 'f104-cd' / 'requests' / (sha + '.ready')\n"
+             "    if not ready.is_file() or ready.is_symlink() or ready.read_text().strip() != sha:\n"
+             "        return False\n"
+             "    for p in (volume / 'jobs' / 'F104-backend-ci' / 'builds').glob('*/archive/.f104-ci-sha'):\n"
+             "        if p.is_file() and not p.is_symlink() and p.read_text().strip() == sha:\n"
+             "            bx = p.parents[1] / 'build.xml'\n"
+             "            if bx.is_file() and '<result>SUCCESS</result>' in bx.read_text(errors='replace'):\n"
+             "                return True\n"
+             "    return False\n"
+             "\n"
+             "\n"
+             "def migration_source(sha, dest):\n", 'v2'),
+            ("        if ci_sha(volume) != sha:\n"
+             "            fail('CI_REVISION_MOVED_DURING_BOOTSTRAP')\n",
+             "        if not ci_sha_still_valid(volume, sha):\n"
+             "            fail('CI_RELEASE_NO_LONGER_VALID_' + sha[:12])\n", 'v2'),
+            ("        if db_version(PG, user, database) != curr_v or ci_sha(volume) != sha:\n",
+             "        if db_version(PG, user, database) != curr_v or not ci_sha_still_valid(volume, sha):\n", 'v2'),
+            ("    # Recheck selected successful SHA after long image builds.\n"
+             "    selected = ci_sha(volume)\n"
+             "    if selected != sha:\n"
+             "        say('NEW_SUCCESSFUL_CI_DETECTED_DEPLOY_RETRY_NEXT_TIMER')\n"
+             "        return 0\n",
+             "    # S15P31F104-228: keep the pinned release after long image builds unless it stopped being valid.\n"
+             "    if not ci_sha_still_valid(volume, sha):\n"
+             "        fail('CI_RELEASE_NO_LONGER_VALID_' + sha[:12])\n", 'v2'),
             ("    say('AI_IMAGE_STAGING=PASS')\n",
              "    STATE['staged'] = True\n"
              "    say('AI_IMAGE_STAGING=PASS')\n"),
@@ -115,7 +150,7 @@ def sha256(data: bytes) -> str:
 
 
 def apply(text: str, edits):
-    for old, new in edits:
+    for old, new, *_ in edits:
         count = text.count(old)
         if count != 1:
             raise ValueError(f'expected exactly one occurrence, found {count}: {old.splitlines()[0][:70]!r}')
@@ -140,13 +175,22 @@ def patch(path_str: str, spec, dry_run: bool):
     backup = Path(path_str + '.before-228')
     current = path.read_bytes()
     current_sha = sha256(current)
-    if current_sha != spec['original']:
-        if backup.is_file() and sha256(backup.read_bytes()) == spec['original'] \
-                and apply(backup.read_text(encoding='utf-8'), spec['edits']).encode('utf-8') == current:
+    if current_sha == spec['original']:
+        patched = apply(current.decode('utf-8'), spec['edits']).encode('utf-8')
+    else:
+        # Already patched by this or the first release (edits without the 'v2' tag): recompute from
+        # the reviewed original kept in the backup, never from bytes we did not write.
+        if not (backup.is_file() and sha256(backup.read_bytes()) == spec['original']):
+            raise ValueError(f'{path} changed since review (sha256 {current_sha}); not patched')
+        original = backup.read_text(encoding='utf-8')
+        patched = apply(original, spec['edits']).encode('utf-8')
+        if patched == current:
             print(f'CONTROLLER_FILE={path} ALREADY_PATCHED SHA256={current_sha}')
             return current_sha
-        raise ValueError(f'{path} changed since review (sha256 {current_sha}); not patched')
-    patched = apply(current.decode('utf-8'), spec['edits']).encode('utf-8')
+        first_release = [e for e in spec['edits'] if len(e) == 2]
+        if apply(original, first_release).encode('utf-8') != current:
+            raise ValueError(f'{path} changed since review (sha256 {current_sha}); not patched')
+        print(f'CONTROLLER_FILE={path} UPGRADING_FROM_FIRST_PATCH SHA256={current_sha}')
     st = path.stat()
     fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=str(path.parent))
     tmp = Path(tmp_name)

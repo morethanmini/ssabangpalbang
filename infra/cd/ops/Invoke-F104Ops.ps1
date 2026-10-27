@@ -12,7 +12,7 @@
     timer      enable the existing f104-auto-deploy.timer (controller must be the reviewed/patched one; prod on latest CI success)
     watch      observe a later develop commit being deployed automatically (changes nothing)
     release    snapshot -> controller -> rehearsal -> deploy -> timer, stopping at the first FAIL
-    golive     rehearsal (reused when the same sha already passed) -> deploy -> timer
+    golive     controller (apply/upgrade the reviewed patch) -> deploy -> timer
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step release
@@ -93,7 +93,7 @@ function Invoke-Step([string]$Name) {
 }
 
 $steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
-         elseif ($Step -eq 'golive') { @('rehearsal', 'deploy', 'timer') } else { @($Step) }
+         elseif ($Step -eq 'golive') { @('controller', 'deploy', 'timer') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }

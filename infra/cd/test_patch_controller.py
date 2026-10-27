@@ -44,6 +44,33 @@ def test_second_run_reports_already_patched(tmp_path, capsys):
     assert 'ALREADY_PATCHED' in capsys.readouterr().out
 
 
+def test_file_with_first_release_is_upgraded_from_the_original_backup(tmp_path, capsys):
+    target = tmp_path / 'f104-auto-deploy'
+    first = ("main()\n", "main()  # first\n")
+    second = ("import sys\n", "import sys  # second\n", 'v2')
+    spec = spec_for(target, PY_SOURCE, [first])
+    pc.patch(str(target), spec, dry_run=False)          # server state after the first release
+    spec['edits'] = [first, second]
+    pc.patch(str(target), spec, dry_run=False)
+    assert target.read_text() == PY_SOURCE.replace("main()\n", "main()  # first\n").replace(
+        "import sys\n", "import sys  # second\n")
+    assert (tmp_path / 'f104-auto-deploy.before-228').read_text() == PY_SOURCE
+    assert 'UPGRADING_FROM_FIRST_PATCH' in capsys.readouterr().out
+    pc.patch(str(target), spec, dry_run=False)
+    assert 'ALREADY_PATCHED' in capsys.readouterr().out
+
+
+def test_patched_file_edited_on_server_is_refused(tmp_path):
+    target = tmp_path / 'f104-auto-deploy'
+    first = ("main()\n", "main()  # first\n")
+    spec = spec_for(target, PY_SOURCE, [first])
+    pc.patch(str(target), spec, dry_run=False)
+    target.write_text(target.read_text() + "# hand edit\n")
+    spec['edits'] = [first, ("import sys\n", "import sys  # second\n", 'v2')]
+    with pytest.raises(ValueError, match='changed since review'):
+        pc.patch(str(target), spec, dry_run=False)
+
+
 def test_file_changed_since_review_is_refused(tmp_path):
     target = tmp_path / 'f104-auto-deploy'
     spec = spec_for(target, PY_SOURCE, [("main()\n", "main()  # fixed\n")])
@@ -83,10 +110,10 @@ def test_reviewed_controller_edits_are_well_formed():
     # Every edit replaces a distinct anchor and the auto-deploy additions keep valid Python.
     import textwrap
     for path, spec in pc.TARGETS.items():
-        olds = [old for old, _ in spec['edits']]
+        olds = [edit[0] for edit in spec["edits"]]
         assert len(olds) == len(set(olds)), path
         assert len(spec['original']) == 64
-    for _, new in pc.TARGETS[pc.AUTO_DEPLOY]['edits']:
+    for _, new, *_ in pc.TARGETS[pc.AUTO_DEPLOY]["edits"]:
         body = textwrap.dedent(new)
         if body.rstrip().endswith(':'):
             body += '    pass\n'

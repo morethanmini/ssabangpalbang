@@ -150,7 +150,7 @@ check "deploy: verified release writes manifest" '^F104_OPS_RESULT=PASS$' "^APP_
 
 # 2. pending migration without rehearsal marker: controller must not run
 new_env; deploys_new_images; run_step deploy
-check "deploy: pending migration needs rehearsal" 'F104_OPS_FAIL_REASON=REHEARSAL_REQUIRED' '!CONTROLLER_EXIT'
+check "deploy: without an ops rehearsal the controller's own rehearsal is relied on" 'REHEARSAL_MARKER=NONE_FOR_TARGET_CONTROLLER_REHEARSES' 'CONTROLLER_EXIT=0' '^F104_OPS_RESULT=PASS$'
 
 # 3. no successful CI build (running + failed only)
 new_env; printf '42 FAILURE %s NOT_READY\n41 ABORTED %s NOT_READY\n' "$SHA" "$SHA" > "$S/builds"; run_step deploy
@@ -243,7 +243,7 @@ check "deploy: newest success not ready, no fallback to an older sha" 'F104_OPS_
 
 # 23. rehearsal from another production Flyway version is not reused for the deploy
 new_env; add_marker 0; deploys_new_images; run_step deploy
-check "deploy: stale rehearsal is refused" 'F104_OPS_FAIL_REASON=REHEARSAL_STALE' '!CONTROLLER_EXIT'
+check "deploy: a stale ops rehearsal is not reported as valid" 'REHEARSAL_MARKER=NONE_FOR_TARGET_CONTROLLER_REHEARSES' '^F104_OPS_RESULT=PASS$'
 
 # 24. a passed rehearsal of the same sha and production state is reused (no dump, no restore)
 new_env; add_marker; run_step rehearsal
