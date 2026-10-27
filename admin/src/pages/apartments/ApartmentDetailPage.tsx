@@ -49,6 +49,7 @@ import { parseApartmentId } from './apartmentForm';
 import { DETAIL_COPY } from './copy';
 import { readDetailFlash, type ApartmentDetailLocationState } from './detailFlash';
 import { KaptConvertModal } from './KaptConvertModal';
+import { LinkedTransactionsSection } from './LinkedTransactionsSection';
 import { MatchingWarningAlert } from './MatchingWarningAlert';
 import { MergeHistorySection } from './MergeHistorySection';
 import { findAbsorbingRepresentative } from './mergeForm';
@@ -320,6 +321,8 @@ function ApartmentDetail({ id }: { id: number }) {
           />
         </Card>
       )}
+
+      <LinkedTransactionsSection apartmentId={id} />
 
       <MergeHistorySection apartmentId={id} />
 

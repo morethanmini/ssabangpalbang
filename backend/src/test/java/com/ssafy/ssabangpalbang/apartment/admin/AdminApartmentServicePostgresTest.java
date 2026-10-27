@@ -17,6 +17,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateC
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptDuplicateItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptLinkDecisionResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.MatchingImpactWarning;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.KakaoGeocodingClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.GeocodingCandidate;
@@ -50,9 +52,16 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import javax.sql.DataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -144,6 +153,7 @@ class AdminApartmentServicePostgresTest {
         jdbcTemplate.update("DELETE FROM apartment_favorite WHERE apartment_id IN (" + fixtureApartments + ")");
         jdbcTemplate.update("DELETE FROM study WHERE apartment_id IN (" + fixtureApartments + ")");
         jdbcTemplate.update("DELETE FROM apartment_transaction WHERE apartment_id IN (" + fixtureApartments + ")");
+        jdbcTemplate.update("DELETE FROM apartment_kapt_alias WHERE apartment_id IN (" + fixtureApartments + ")");
         jdbcTemplate.update("DELETE FROM apartment WHERE complex_code LIKE 'MANUAL-%' OR complex_code LIKE 'T223-%'");
         jdbcTemplate.update("DELETE FROM member WHERE email LIKE 't223-%'");
     }
@@ -543,9 +553,120 @@ class AdminApartmentServicePostgresTest {
         assertThat(both.totalPages()).isEqualTo(1);
     }
 
+    @Test
+    void 목록은_연결_실거래_수_aptSeq_수_상위_5개_aptSeq를_쿼리_1회로_붙인다() {
+        long hanyang = kaptApartment("T223-L1", "이백이십칠연결한양", "서울특별시 강남구 압구정로 401");
+        long many = kaptApartment("T223-L2", "이백이십칠연결많음", "서울특별시 강남구 압구정로 402");
+        long none = kaptApartment("T223-L3", "이백이십칠연결없음", "서울특별시 강남구 압구정로 403");
+        linkedTransactions(hanyang, "T223-380", 4);
+        linkedTransactions(hanyang, "T223-211", 1);
+        linkedTransactions(hanyang, null, 2);
+        // 거래 수: a7 9, a6 8, a5 7, a4 6, a3 4, a2 3, a1 3 → 상위 5개는 거래 수↓, 같으면 aptSeq↑
+        int[] counts = {3, 3, 4, 6, 7, 8, 9};
+        for (int index = 0; index < counts.length; index++) {
+            linkedTransactions(many, "T223-a" + (index + 1), counts[index]);
+        }
+        AdminApartmentSearchCondition condition = AdminApartmentSearchCondition.of("이백이십칠연결", null, null, 0, 20);
+
+        Map<Long, AdminApartmentListItem> items = service.search(condition).content().stream()
+                .collect(Collectors.toMap(AdminApartmentListItem::id, item -> item));
+
+        assertThat(items.get(hanyang)).satisfies(item -> {
+            assertThat(item.linkedTransactionCount()).as("apt_seq 없는 옛 행도 센다").isEqualTo(7);
+            assertThat(item.linkedAptSeqCount()).isEqualTo(2);
+            assertThat(item.linkedAptSeqs()).containsExactly("T223-380", "T223-211");
+        });
+        assertThat(items.get(many)).satisfies(item -> {
+            assertThat(item.linkedTransactionCount()).isEqualTo(40);
+            assertThat(item.linkedAptSeqCount()).isEqualTo(7);
+            assertThat(item.linkedAptSeqs()).containsExactly("T223-a7", "T223-a6", "T223-a5", "T223-a4", "T223-a3");
+        });
+        assertThat(items.get(none)).satisfies(item -> {
+            assertThat(item.linkedTransactionCount()).isZero();
+            assertThat(item.linkedAptSeqCount()).isZero();
+            assertThat(item.linkedAptSeqs()).isEmpty();
+        });
+
+        AtomicInteger statements = new AtomicInteger();
+        AdminApartmentRepository counted = new AdminApartmentRepository(new JdbcTemplate(counting(statements)));
+        counted.search(condition);
+        counted.count(condition);
+        assertThat(statements).as("페이지 1 + 연결 집계 1 + count 1").hasValue(3);
+        statements.set(0);
+        counted.search(AdminApartmentSearchCondition.of("없는이백이십칠", null, null, 0, 20));
+        assertThat(statements).as("페이지가 비면 집계를 생략한다").hasValue(1);
+    }
+
+    @Test
+    void 상세는_아파트_행과_흡수_별칭의_매칭_기준_값을_준다() {
+        long hanyang = kaptApartment("T223-K20", "압구정한양3단지", "서울특별시 강남구 압구정로 401");
+        jdbcTemplate.update("""
+                INSERT INTO apartment_kapt_alias (kapt_code, apartment_id, role, name, address, legal_dong_code, dong_name)
+                VALUES ('T223-K20', ?, 'PRIMARY', '압구정한양3단지', '서울특별시 강남구 압구정로 401', '1168010300', '개포동'),
+                       ('T223-K21', ?, 'ABSORBED', '압구정한양4단지', '서울 강남구 압구정로 403', '1168011000', '압구정동')
+                """, hanyang, hanyang);
+
+        AdminApartmentDetailResponse detail = service.getDetail(hanyang);
+
+        assertThat(detail.matchKeys().roadAddress()).isEqualTo(new MatchKeyValue(
+                "11680|압구정로|401|0", "강남구 압구정로 401", "서울특별시 강남구 압구정로 401"
+        ));
+        assertThat(detail.matchKeys().legalDong()).isEqualTo(new MatchKeyValue("1168010300", "개포동", "개포동 (1168010300)"));
+        assertThat(detail.matchKeys().name()).isEqualTo(new MatchKeyValue("압구정한양3", "압구정한양3", "압구정한양3단지"));
+        assertThat(detail.kaptAliases()).hasSize(2);
+        assertThat(detail.kaptAliases().get(0).matchKeys()).as("PRIMARY는 아파트 행 값이 쓰인다").isNull();
+        MatchKeySet absorbed = detail.kaptAliases().get(1).matchKeys();
+        assertThat(absorbed.roadAddress().key()).as("시군구는 대표 아파트 값").isEqualTo("11680|압구정로|403|0");
+        assertThat(absorbed.legalDong()).isEqualTo(new MatchKeyValue("1168011000", "압구정동", "압구정동 (1168011000)"));
+        assertThat(absorbed.name().key()).isEqualTo("한양4");
+    }
+
     // ---------------------------------------------------------------------
     // 픽스처
     // ---------------------------------------------------------------------
+
+    /** 아파트에 저장 거래 {@code count}건(aptSeq가 null이면 V38 이전 옛 행). */
+    private static void linkedTransactions(long apartmentId, String aptSeq, int count) {
+        for (int index = 0; index < count; index++) {
+            jdbcTemplate.update("""
+                    INSERT INTO apartment_transaction (apartment_id, deal_date, dedup_key, apt_seq, apt_dong, match_method)
+                    VALUES (?, DATE '2026-09-01', ?, ?, '', 'ROAD_ADDRESS')
+                    """, apartmentId, "T227L|" + apartmentId + "|" + aptSeq + "|" + index, aptSeq);
+        }
+    }
+
+    /** 실행한 SQL 문 수를 세는 DataSource(연결마다 prepareStatement·createStatement 호출 수). */
+    private static DataSource counting(AtomicInteger statements) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, arguments) -> {
+                    Object result = invoke(dataSource, method, arguments);
+                    if (!(result instanceof Connection connection)) {
+                        return result;
+                    }
+                    return Proxy.newProxyInstance(
+                            Connection.class.getClassLoader(),
+                            new Class<?>[]{Connection.class},
+                            (connectionProxy, connectionMethod, connectionArguments) -> {
+                                String name = connectionMethod.getName();
+                                if (name.equals("prepareStatement") || name.equals("createStatement")) {
+                                    statements.incrementAndGet();
+                                }
+                                return invoke(connection, connectionMethod, connectionArguments);
+                            }
+                    );
+                }
+        );
+    }
+
+    private static Object invoke(Object target, Method method, Object[] arguments) throws Throwable {
+        try {
+            return method.invoke(target, arguments);
+        } catch (InvocationTargetException exception) {
+            throw exception.getCause();
+        }
+    }
 
     private static AdminApartmentCreateRequest request(String name, Boolean confirmDistinct, List<Long> confirmedIds) {
         return new AdminApartmentCreateRequest(

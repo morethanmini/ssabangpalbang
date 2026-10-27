@@ -38,11 +38,13 @@ export const RECOLLECT_REJECTED_CAUSE_LABELS: Readonly<Record<string, string>> =
     '적재 Job 등록이 거절됐어요. 잠시 뒤 다시 시도하거나 적재 담당자에게 알려 주세요.',
 };
 
-/** 비교 카드의 후보 출처 */
-export type CandidateOrigin = 'MATCHER' | 'STORED' | 'DUPLICATE' | 'SEARCH' | 'REGISTERED';
+/** 비교 카드의 후보 출처. SAME_KEY = 매칭 기준 값(도로명 주소 또는 법정동·단지명)이 원문과 같은 아파트 */
+export type CandidateOrigin =
+  'MATCHER' | 'SAME_KEY' | 'STORED' | 'DUPLICATE' | 'SEARCH' | 'REGISTERED';
 
 export const CANDIDATE_ORIGIN_LABELS: Readonly<Record<CandidateOrigin, string>> = {
   MATCHER: '매처 후보',
+  SAME_KEY: '같은 값 아파트',
   STORED: '이 aptSeq 저장 거래 연결',
   DUPLICATE: '주소·이름으로 찾은 단지',
   SEARCH: '검색으로 고름',

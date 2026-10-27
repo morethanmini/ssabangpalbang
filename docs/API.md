@@ -36490,7 +36490,10 @@ GET /api/v1/admin/apartment/apartments?keyword=개포&districtCode=11680&source=
         "dongName": "개포동",
         "source": "MANUAL",
         "householdCount": null,
-        "updatedAt": "2026-10-22T10:00:00+09:00"
+        "updatedAt": "2026-10-22T10:00:00+09:00",
+        "linkedTransactionCount": 5,
+        "linkedAptSeqCount": 2,
+        "linkedAptSeqs": ["11680-380", "11680-211"]
       }
     ],
     "totalElements": 1,
@@ -36501,6 +36504,16 @@ GET /api/v1/admin/apartment/apartments?keyword=개포&districtCode=11680&source=
   "timestamp": "2026-10-22T10:00:01+09:00"
 }
 ```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `linkedTransactionCount` | Long | 이 아파트에 연결된 저장 실거래(`apartment_transaction.apartment_id = id`) 수. 취소 거래와 `apt_seq`가 없는 옛 행(V38 재적재 전)도 센다. 없으면 0 (S15P31F104-227 후속) |
+| `linkedAptSeqCount` | Integer | 그 거래의 서로 다른 `aptSeq` 수(`apt_seq` null 제외). 없으면 0 |
+| `linkedAptSeqs` | Array(String) | `aptSeq` 최대 5개. 거래 수 내림차순 → `aptSeq` 오름차순. 없으면 `[]` |
+
+연결 집계는 페이지 아파트 id에 대한 grouped 쿼리 1회(`apartment_id = ANY(?) GROUP BY apartment_id, apt_seq`)로 붙인다. 정렬·필터·
+`totalElements`는 집계와 관계없다. `linkedTransactionCount`는 옛 행까지 세므로 상세 화면의 "연결된 실거래"(아래 "실거래 연결 검수 목록 조회"에
+`apartmentId` 필터, `aptSeq`가 있는 거래만)와 합계가 다를 수 있다.
 
 #### Exception
 
@@ -36549,7 +36562,12 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
     "createdAt": "2026-10-22T10:00:00+09:00",
     "updatedAt": "2026-10-22T10:00:00+09:00",
     "kaptLinkDecision": null,
-    "kaptAliases": []
+    "kaptAliases": [],
+    "matchKeys": {
+      "roadAddress": { "key": "11680|개포로|311|0", "display": "강남구 개포로 311", "raw": "서울특별시 강남구 개포로 311" },
+      "legalDong": { "key": "1168010300", "display": "개포동", "raw": "개포동 (1168010300)" },
+      "name": { "key": "주공6", "display": "주공6", "raw": "개포주공6단지" }
+    }
   },
   "timestamp": "2026-10-22T10:00:01+09:00"
 }
@@ -36559,8 +36577,14 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 
 ```json
 "kaptAliases": [
-  { "kaptCode": "A13581101", "role": "PRIMARY", "name": "등촌우성101동", "address": "서울특별시 강서구 화곡로68길 115" },
-  { "kaptCode": "A13581102", "role": "ABSORBED", "name": "등촌우성102동", "address": "서울특별시 강서구 화곡로68길 103" }
+  { "kaptCode": "A13581101", "role": "PRIMARY", "name": "등촌우성101동", "address": "서울특별시 강서구 화곡로68길 115",
+    "matchKeys": null },
+  { "kaptCode": "A13581102", "role": "ABSORBED", "name": "등촌우성102동", "address": "서울특별시 강서구 화곡로68길 103",
+    "matchKeys": {
+      "roadAddress": { "key": "11500|화곡로68길|103|0", "display": "강서구 화곡로68길 103", "raw": "서울특별시 강서구 화곡로68길 103" },
+      "legalDong": { "key": "1150010300", "display": "화곡동", "raw": "화곡동 (1150010300)" },
+      "name": { "key": "등촌우성102동", "display": "등촌우성102동", "raw": "등촌우성102동" }
+    } }
 ]
 ```
 
@@ -36581,7 +36605,36 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}
 | `kaptAliases[].kaptCode` | String | K-apt 단지코드. `PRIMARY`는 이 아파트의 `complexCode`와 같다 |
 | `kaptAliases[].role` | String | `PRIMARY`(대표 자신의 단지코드) 또는 `ABSORBED`(병합으로 흡수한 단지코드, 그 아파트 행은 지워짐) |
 | `kaptAliases[].name`·`address` | String / String, nullable | 그 단지코드의 마지막 K-apt 단지명·주소(동기화가 갱신) |
+| `kaptAliases[].matchKeys` | Object, nullable | 그 단지코드의 매칭 기준 값(아래 "매칭 기준 값 형식"). 매처가 흡수 별칭도 대표 아파트 후보로 보므로 `ABSORBED`만 값이 있고 `PRIMARY`는 null |
+| `matchKeys` | Object | 이 아파트 행의 매칭 기준 값(아래 "매칭 기준 값 형식", S15P31F104-227 후속). 자기 필드로 계산하는 파생 값이라 상세를 돌려주는 등록·수정·전환 응답에도 붙는다 |
 | `matchingWarning` | Object, nullable | 수정·`confirmDistinct` 등록 응답에만 붙는 매칭 영향 경고(아래 "매칭 영향 경고"). 상세 조회와 바뀔 거래가 없으면 null |
+
+#### 매칭 기준 값(`matchKeys`) 형식
+
+S15P31F104-227 후속. 실거래 매처(match-v2)가 비교하는 세 기준 값을 **매처와 같은 정제 함수**로 계산해 준다. 관리자 화면은 원문 쪽과
+아파트 쪽 `key` 문자열이 같은지만 보고 색을 정한다(화면은 정제하지 않는다). 같은 형식이 아파트 상세 `matchKeys`·`kaptAliases[].matchKeys`,
+연결 검수 목록 `sourceSample.matchKeys`, 미매칭 묶음 `matchKeyCompare.source`에 쓰인다.
+
+```json
+{
+  "roadAddress": { "key": "11680|압구정로|321|0", "display": "강남구 압구정로 321", "raw": "압구정로 00321-00000" },
+  "legalDong":   { "key": "1168011000",          "display": "압구정동",          "raw": "압구정동 (1168011000)" },
+  "name":        { "key": "한양3",               "display": "한양3",             "raw": "한양3" }
+}
+```
+
+- 세 필드 객체는 항상 있다. 각 `key`·`display`·`raw`는 String, nullable.
+- `key`(비교용, 계산할 수 없으면 null이고 그때 `display`도 null):
+  - 원문: `sggCd`·`umdCd`(trim)가 둘 다 5자리 숫자가 아니면 세 key 모두 null(매처가 `INVALID_FIELD`로 끝나 어떤 키도 시도하지 않는 것과 같다).
+    아니면 `roadAddress.key = sggCd|{도로명(공백 제거)}|{본번 int}|{부번 int}`(도로명·본번이 없으면 null), `legalDong.key = sggCd + umdCd`,
+    `name.key` = 정규화 단지명(`aptNm`, 동 접두 제거에 `umdNm`, 비면 null). 같은 원문이면 결손 `triedKeys`의 `road=` 값과
+    `roadAddress.key`가, `name=` 값과 `legalDong.key + "|" + name.key`가 같다.
+  - 아파트(행·흡수 별칭): `roadAddress.key = trim(district_code)|{address에서 시도·시군구를 뗀 도로명|본번|부번}`(도로명 주소 형식이 아니면 null,
+    흡수 별칭은 대표 아파트의 `district_code`), `legalDong.key = trim(legal_dong_code)`, `name.key` = 정규화 단지명(`name`, `dong_name`).
+- `display`(사람이 읽는 정제 값): `roadAddress`는 `"{구 이름} {도로명} {본번}"` + (부번이 0이 아니면 `"-{부번}"`). 구 이름은 서울 구 코드표,
+  없으면 시군구 코드 그대로. `legalDong`은 원문 `umdNm`·아파트 `dong_name`(비어 있으면 key). `name`은 key와 같다.
+- `raw`(툴팁용 원래 값): `roadAddress`는 원문 `"{roadNm} {roadNmBonbun}-{roadNmBubun}"`(빈 조각과 그 구분자 생략, 도로명이 없으면 null)·아파트
+  `address`. `legalDong`은 `"{이름} ({코드})"`(이름이 없으면 코드만, 둘 다 없으면 null, 원문 코드는 `sggCd + umdCd`). `name`은 원문 `aptNm`·아파트 `name`.
 
 #### Exception
 
@@ -37709,7 +37762,19 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?aptSeq=11680-9999
         ],
         "activeRules": [{ "ruleId": 17, "aptDong": "103", "apartmentId": 3382, "apartmentName": "역삼미등록빌" }],
         "storedTransactionCount": 2,
-        "linkedApartments": [{ "apartmentId": 3382, "name": "역삼미등록빌", "transactionCount": 2 }]
+        "linkedApartments": [{ "apartmentId": 3382, "name": "역삼미등록빌", "transactionCount": 2 }],
+        "matchKeyCompare": {
+          "source": {
+            "roadAddress": { "key": "11680|역삼로|314|0", "display": "강남구 역삼로 314", "raw": "역삼로 00314-00000" },
+            "legalDong": { "key": "1168010100", "display": "역삼동", "raw": "역삼동 (1168010100)" },
+            "name": { "key": "미등록빌", "display": "미등록빌", "raw": "역삼미등록빌" }
+          },
+          "sourceVariantCount": 2,
+          "sameRoadApartmentIds": [3382, 3383],
+          "sameNameApartmentIds": [3382],
+          "verdict": { "matched": true, "matchMethod": "ROAD_ADDRESS", "apartmentId": 3382,
+                       "reasonCode": null, "candidateApartmentIds": [] }
+        }
       }
     ],
     "totalElements": 1,
@@ -37718,6 +37783,23 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?aptSeq=11680-9999
     "totalPages": 1
   },
   "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+같은 값의 아파트가 없는 묶음의 `matchKeyCompare` 예(결손 `triedKeys`가 `[rule=11680-499|, road=11680|언주로|320|0, name=1168010100|상지리츠빌]`):
+
+```json
+"matchKeyCompare": {
+  "source": {
+    "roadAddress": { "key": "11680|언주로|320|0", "display": "강남구 언주로 320", "raw": "언주로 00320-00000" },
+    "legalDong": { "key": "1168010100", "display": "역삼동", "raw": "역삼동 (1168010100)" },
+    "name": { "key": "상지리츠빌", "display": "상지리츠빌", "raw": "상지리츠빌" }
+  },
+  "sourceVariantCount": 1,
+  "sameRoadApartmentIds": [],
+  "sameNameApartmentIds": [],
+  "verdict": { "matched": false, "matchMethod": null, "apartmentId": null,
+               "reasonCode": "APARTMENT_NOT_FOUND", "candidateApartmentIds": [] }
 }
 ```
 
@@ -37736,6 +37818,22 @@ GET /api/v1/admin/apartment/transaction-gaps/groups?aptSeq=11680-9999
 | `activeRules[]` | Array | 이 aptSeq의 살아 있는 수동 매칭 규칙(`aptDong` 빈 문자열 = 단지 전체) |
 | `storedTransactionCount` | Integer | 이 aptSeq로 이미 저장된 실거래 수 |
 | `linkedApartments[]` | Array | 저장 실거래가 연결된 아파트와 건수(많은 순). 둘 이상이면 분할 단지 의심(238 병합) |
+| `matchKeyCompare` | Object, nullable | 대표 원문의 매칭 기준 값과 지금 기준으로 본 같은 값의 아파트·판정(S15P31F104-227 후속, 아래 표). 묶음(필터 적용 후)에 읽을 수 있는 payload가 하나도 없으면 null |
+
+`matchKeyCompare` 필드. 같은 값의 아파트와 판정은 매처 스냅샷(아파트 + 병합 흡수 별칭 + 수동 규칙·지운 규칙)으로 계산하며, 스냅샷은 요청당 1회
+읽어 `candidateWarnings`와 함께 쓴다. 저장된 결손 사유(`countsByReason`)는 수집·재처리 "그때"의 판정이고 `verdict`는 "지금" 판정이다(재처리하면 이 판정대로 된다).
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `source` | Object | 대표 원문의 매칭 기준 값("관리자 아파트 상세 조회"의 "매칭 기준 값 형식"). 대표 = 읽을 수 있는 결손을 (`roadAddress.key`, `legalDong.key`, `name.key`) 조합으로 묶어 가장 많은 조합, 동수면 가장 큰 결손 id가 속한 조합. 그 조합의 가장 큰 id 결손 payload로 `display`·`raw`를 만든다 |
+| `sourceVariantCount` | Integer | 서로 다른 조합 수(1 이상) |
+| `sameRoadApartmentIds` | Array(Long) | 도로명 키가 같은 아파트 id(흡수 별칭은 대표 아파트 id, 오름차순·중복 없음). 원문 도로명 key가 null이면 `[]` |
+| `sameNameApartmentIds` | Array(Long) | 법정동 key + 단지명 key가 같은 아파트 id(같은 규칙). 둘 중 하나라도 null이면 `[]` |
+| `verdict.matched` | Boolean | 대표 원문을 지금 스냅샷으로 매칭하면 연결되는지 |
+| `verdict.matchMethod` | String, nullable | 연결일 때 `MANUAL_RULE`·`ROAD_ADDRESS`·`NAME` |
+| `verdict.apartmentId` | Long, nullable | 연결일 때 아파트 id |
+| `verdict.reasonCode` | String, nullable | 미매칭일 때 `APARTMENT_NOT_FOUND`(같은 값 아파트가 없거나 지운 수동 규칙의 아파트), `AMBIGUOUS_MATCH`, `REVIEW_REQUIRED`(단지명 부분일치 보류), `INVALID_FIELD`(원문 `sggCd`·`umdCd`가 5자리 숫자가 아님, 이때 `source` 세 key는 null) |
+| `verdict.candidateApartmentIds` | Array(Long) | 미매칭의 후보 id(최대 5, 매처 그대로). 연결이면 `[]` |
 
 `candidateWarnings[]` 항목(2026-10-26 결정 D5, 목록 조회도 같다):
 
@@ -38496,12 +38594,14 @@ URI: /api/v1/admin/apartment/transaction-links
 
 ```http
 GET /api/v1/admin/apartment/transaction-links?districtCode=11680&matchMethod=NAME_PARTIAL&reviewStatus=UNREVIEWED&warning=BUILD_YEAR_GAP&sourceAvailable=true&page=0&size=20
+GET /api/v1/admin/apartment/transaction-links?apartmentId=159&page=0&size=20
 ```
 
 | 파라미터 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | `districtCode` | String | N | 아파트 시군구 코드 숫자 5자리 |
 | `aptSeq` | String | N | aptSeq(20자 이하) |
+| `apartmentId` | Long | N | 1 이상. 그 아파트에 붙은 연결만(다른 필터와 AND, 경고 필터에도 적용). 관리자 아파트 상세의 "연결된 실거래" 구역이 쓴다(S15P31F104-227 후속) |
 | `matchMethod` | String | N | `MANUAL_RULE`, `ROAD_ADDRESS`, `NAME`, `NAME_PARTIAL`. 그 방식 거래가 하나라도 있는 연결 |
 | `matcherVersion` | String | N | 그 버전 거래가 하나라도 있는 연결(20자 이하) |
 | `reviewStatus` | String | N | `UNREVIEWED`, `CONFIRMED`, `ON_HOLD`, `STALE` |
@@ -38540,7 +38640,12 @@ GET /api/v1/admin/apartment/transaction-links?districtCode=11680&matchMethod=NAM
         "sourceMissingCount": 0,
         "sourceSample": {
           "sourceId": 77, "dedupKey": "11680-9001|2023-05-02|84.97|9|", "aptNm": "개포자이르네", "umdNm": "개포동",
-          "legalDongCode": "1168010300", "roadAddress": "언주로7길 6", "jibun": "1234", "buildYear": "2022"
+          "legalDongCode": "1168010300", "roadAddress": "언주로7길 6", "jibun": "1234", "buildYear": "2022",
+          "matchKeys": {
+            "roadAddress": { "key": "11680|언주로7길|6|0", "display": "강남구 언주로7길 6", "raw": "언주로7길 00006-00000" },
+            "legalDong": { "key": "1168010300", "display": "개포동", "raw": "개포동 (1168010300)" },
+            "name": { "key": "자이르네", "display": "자이르네", "raw": "개포자이르네" }
+          }
         },
         "warnings": ["ADDRESS_MISMATCH", "BUILD_YEAR_GAP"],
         "roadCandidateIds": [],
@@ -38565,6 +38670,7 @@ GET /api/v1/admin/apartment/transaction-links?districtCode=11680&matchMethod=NAM
 | `sourceAvailable` | Boolean | 모든 거래에 원문이 있으면 true |
 | `sourceMissingCount` | Integer | 원문 없는 거래 수 |
 | `sourceSample` | Object\|null | 가장 최근 원문 1건 |
+| `sourceSample.matchKeys` | Object | 그 원문의 매칭 기준 값("관리자 아파트 상세 조회"의 "매칭 기준 값 형식", S15P31F104-227 후속). 화면은 이것과 아파트 상세 `matchKeys`(흡수 별칭은 `kaptAliases[].matchKeys`)의 `key`를 비교한다 |
 | `warnings` | Array(String) | 차이 경고 코드(확정 아님) |
 | `roadCandidateIds` | Array(Long) | 원문 도로명 키의 후보 아파트 id(매처 스냅샷, 흡수 별칭 포함) |
 | `reviewStatus` | String | `UNREVIEWED`, `CONFIRMED`, `ON_HOLD`, `STALE` |
@@ -38574,7 +38680,7 @@ GET /api/v1/admin/apartment/transaction-links?districtCode=11680&matchMethod=NAM
 
 | HTTP | code | 상황 |
 | --- | --- | --- |
-| `400` | `COMMON_INVALID_REQUEST` | 필터 값 형식 오류(`field`: `districtCode`, `aptSeq`, `matchMethod`, `matcherVersion`, `reviewStatus`, `warning`, `page`, `size`) |
+| `400` | `COMMON_INVALID_REQUEST` | 필터 값 형식 오류(`field`: `districtCode`, `aptSeq`, `apartmentId`(1 미만·숫자 아님), `matchMethod`, `matcherVersion`, `reviewStatus`, `warning`, `page`, `size`) |
 
 ---
 

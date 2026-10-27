@@ -174,7 +174,7 @@ export const COMPARE_COPY = {
   noCandidates:
     '비교할 후보가 없어요. 아래 "다른 단지 찾기"로 기존 단지를 찾거나, 없으면 새 단지를 등록해 주세요.',
   candidateNote:
-    '강조는 서버가 매처 후보에 준 경고 행에만 해요. 그 밖의 후보는 값만 나란히 보여 줘요.',
+    '배경 강조는 서버가 매처 후보에 준 건축연도 경고 행에만 해요. 그 밖의 후보는 값만 나란히 보여 줘요.',
   searchTitle: '다른 단지 찾기',
   otherDistricts: '다른 시군구도 검색',
   registerNew: '새 단지 등록',

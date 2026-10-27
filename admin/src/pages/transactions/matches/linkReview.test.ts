@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { AdminApartmentDetail } from '@/api/apartments';
 import type { TransactionLinkItem } from '@/api/transactionLinks';
+import {
+  HANYANG_APARTMENT_KEYS,
+  HANYANG_SOURCE_KEYS,
+} from '@/pages/transactions/unmatched/testFixtures';
 
 import {
   buildLinkDetailUrl,
@@ -153,18 +157,76 @@ describe('원문 표본·비교 행', () => {
     );
   });
 
-  it('현재 연결 비교: 주소·법정동 행과 연도 행만 강조(서버 경고 기준)', () => {
+  it('현재 연결 비교: 배경 강조는 연도 행만(BUILD_YEAR_GAP), ADDRESS_MISMATCH 여도 키 행은 강조 없음', () => {
     const rows = compareRowsForCurrent(link());
     expect(rows.map((row) => [row.label, row.differs])).toEqual([
       ['단지명', false],
-      ['도로명/주소', true],
+      ['도로명 주소', false],
       ['지번', false],
-      ['법정동', true],
+      ['법정동', false],
       ['건축연도/준공연월', true],
     ]);
+    // matchKeys 가 없으면(옛 응답) 색 없이 원래 값
+    expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
+    expect(rows[1]).toMatchObject({
+      left: '언주로7길 6',
+      right: '서울특별시 강남구 개포로109길 69',
+    });
     expect(rows[0]).toMatchObject({ left: '개포자이르네', right: '개포자이아파트' });
     expect(rows[2]).toMatchObject({ left: '1234', right: '—' });
     expect(rows[4]).toMatchObject({ left: '2022', right: '2004-06' });
+  });
+
+  it('227 이름 일치(11680-380 ↔ #159): 도로명 빨강, 법정동·단지명 초록, 키 행 배경 강조 없음', () => {
+    const hanyang = link({
+      apartment: {
+        id: 159,
+        name: '압구정한양3단지',
+        address: '서울특별시 강남구 압구정로 401',
+        completionYearMonth: '1978-12',
+        legalDongCode: '1168011000',
+      },
+      sourceSample: {
+        sourceId: 1,
+        dedupKey: 'k',
+        aptNm: '한양3',
+        umdNm: '압구정동',
+        legalDongCode: '1168011000',
+        roadAddress: '압구정로 321',
+        jibun: null,
+        buildYear: null,
+        matchKeys: HANYANG_SOURCE_KEYS,
+      },
+      warnings: ['ADDRESS_MISMATCH'],
+    });
+    const current = {
+      id: 159,
+      name: '압구정한양3단지',
+      matchKeys: HANYANG_APARTMENT_KEYS,
+      kaptAliases: [],
+    } as unknown as AdminApartmentDetail;
+    const rows = compareRowsForCurrent(hanyang, current);
+    expect(rows.map((row) => [row.label, row.keyTone ?? null, row.differs])).toEqual([
+      ['단지명', 'same', false],
+      ['도로명 주소', 'different', false],
+      ['지번', null, false],
+      ['법정동', 'same', false],
+      ['건축연도/준공연월', null, false],
+    ]);
+    expect(rows[1]).toMatchObject({
+      left: '강남구 압구정로 321',
+      right: '강남구 압구정로 401',
+      leftTooltip: '원래 값: 압구정로 00321-00000',
+      rightTooltip: '원래 값: 서울특별시 강남구 압구정로 401',
+    });
+    // 현재 아파트 상세가 없으면(실패) 색 없이 link.apartment 값
+    const fallback = compareRowsForCurrent(hanyang);
+    expect(fallback[1]).toEqual({
+      label: '도로명 주소',
+      left: '압구정로 321',
+      right: '서울특별시 강남구 압구정로 401',
+      differs: false,
+    });
   });
 
   it('경고가 없으면 화면이 차이를 계산하지 않는다(값이 달라도 강조 없음)', () => {
@@ -210,7 +272,7 @@ describe('원문 표본·비교 행', () => {
     expect(rows.map((row) => row.label)).toEqual([
       '단지명',
       '단지코드',
-      '도로명/주소',
+      '도로명 주소',
       '지번',
       '법정동',
       '건축연도/준공연월',
@@ -218,6 +280,32 @@ describe('원문 표본·비교 행', () => {
     ]);
     expect(rows[1].right).toBe('A13579');
     expect(rows[6].right).toBe('900');
+    expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
+  });
+
+  it('후보 비교도 matchKeys 가 양쪽에 있으면 키 3행에 색', () => {
+    const detail = {
+      id: 2202,
+      complexCode: 'A13579',
+      name: '압구정한양3단지',
+      address: '서울특별시 강남구 압구정로 401',
+      dongName: '압구정동',
+      legalDongCode: '1168011000',
+      completionYearMonth: null,
+      householdCount: null,
+      matchKeys: HANYANG_APARTMENT_KEYS,
+      kaptAliases: [],
+    } as unknown as AdminApartmentDetail;
+    const withKeys = link({
+      sourceSample: { ...link().sourceSample!, matchKeys: HANYANG_SOURCE_KEYS },
+    });
+    const rows = compareRowsForCandidate(withKeys, detail);
+    expect(rows.filter((row) => row.keyTone).map((row) => [row.label, row.keyTone])).toEqual([
+      ['단지명', 'same'],
+      ['도로명 주소', 'different'],
+      ['법정동', 'same'],
+    ]);
+    expect(rows.every((row) => !row.differs)).toBe(true);
   });
 
   it('현재 연결이 아닌 후보만', () => {

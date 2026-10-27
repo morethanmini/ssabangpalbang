@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeyCompare;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.CandidateApartmentRow;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GapFilter;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapRepository.GapRow;
@@ -19,6 +21,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.Transac
 import com.ssafy.ssabangpalbang.apartment.admin.warning.SourceWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.warning.SourceWarnings;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
+import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchKeys;
+import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchKeys.Keys;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshot;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshotLoader;
 import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRepository;
@@ -51,6 +55,9 @@ import java.util.stream.Collectors;
  * <p>후보 경고(2026-10-26 사용자 결정 D5): 묶음·목록의 후보 아파트({@code candidateApartmentIds})마다 결손 원문과 비교한 경고를
  * 붙인다({@link SourceWarnings}, 226 검수 조회와 같은 규칙). 부분일치 보류({@code REVIEW_REQUIRED}) 결손은 저장 거래가 아니라 226
  * 검수 조회에 나오지 않으므로 여기서 주소·연도 차이를 보여 준다. 매처 스냅샷은 비교할 후보가 있을 때만 요청마다 한 번 읽는다.
+ *
+ * <p>기준 값 비교(S15P31F104-227 후속): 묶음마다 대표 원문의 매칭 기준 값, 같은 값의 아파트, 지금 스냅샷으로 다시 판정한 결과를
+ * 붙인다({@code matchKeyCompare}). 스냅샷은 후보 경고와 같은 요청 1회 값을 쓴다.
  */
 @Service
 @RequiredArgsConstructor
@@ -288,8 +295,62 @@ public class AdminTransactionGapQueryService {
                 links.stream().mapToInt(StoredLinkRow::transactionCount).sum(),
                 links.stream()
                         .map(link -> new LinkedApartment(link.apartmentId(), link.apartmentName(), link.transactionCount()))
-                        .toList()
+                        .toList(),
+                matchKeyCompare(gaps, warnings)
         );
+    }
+
+    /**
+     * 묶음 대표 원문의 기준 값 비교(S15P31F104-227 후속). 읽을 수 있는 결손을 (도로명 키, 법정동 키, 단지명 키) 조합으로 묶어 가장
+     * 많은 조합을 대표로 고른다. 동수면 가장 큰 결손 id가 속한 조합이다. 그 조합의 가장 큰 id 결손 payload로 값과 판정을 만든다.
+     * 읽을 수 있는 payload가 없으면 null(스냅샷도 읽지 않는다).
+     */
+    private static MatchKeyCompare matchKeyCompare(List<GapRow> gaps, CandidateWarnings warnings) {
+        Map<Keys, KeyVariant> variants = new HashMap<>();
+        for (GapRow gap : gaps) {
+            Optional<AptTradeItem> parsed = TransactionGapPayloads.item(gap.payloadJson());
+            if (parsed.isEmpty()) {
+                continue;
+            }
+            AptTradeItem item = parsed.get();
+            variants.computeIfAbsent(ApartmentMatchKeys.trade(MatchKeySets.tradeInput(item)), keys -> new KeyVariant())
+                    .add(gap.id(), item);
+        }
+        if (variants.isEmpty()) {
+            return null;
+        }
+        KeyVariant representative = variants.values().stream()
+                .max(Comparator.comparingInt(KeyVariant::count).thenComparingLong(KeyVariant::maxGapId))
+                .orElseThrow();
+        return MatchKeySets.compare(representative.latest(), variants.size(), warnings.snapshot());
+    }
+
+    /** 같은 기준 키 조합의 결손 수와 가장 큰 id 결손의 payload. */
+    private static final class KeyVariant {
+
+        private int count;
+        private long maxGapId = Long.MIN_VALUE;
+        private AptTradeItem latest;
+
+        void add(long gapId, AptTradeItem item) {
+            count++;
+            if (gapId > maxGapId) {
+                maxGapId = gapId;
+                latest = item;
+            }
+        }
+
+        int count() {
+            return count;
+        }
+
+        long maxGapId() {
+            return maxGapId;
+        }
+
+        AptTradeItem latest() {
+            return latest;
+        }
     }
 
     /**
@@ -311,17 +372,22 @@ public class AdminTransactionGapQueryService {
             if (apartment == null || source == null) {
                 return List.of();
             }
-            if (snapshot == null) {
-                snapshot = snapshotLoader.load();
-            }
             return SourceWarnings.of(
                     apartment.id(),
                     apartment.address(),
                     apartment.legalDongCode(),
                     apartment.completionYearMonth(),
                     source,
-                    SourceWarnings.roadCandidateIds(snapshot, source)
+                    SourceWarnings.roadCandidateIds(snapshot(), source)
             );
+        }
+
+        /** 요청 1회의 매처 스냅샷. 후보 경고와 묶음 기준 값 비교가 함께 쓴다(처음 필요할 때 한 번 읽는다). */
+        ApartmentMatchSnapshot snapshot() {
+            if (snapshot == null) {
+                snapshot = snapshotLoader.load();
+            }
+            return snapshot;
         }
 
         /** 결손 1건의 후보마다 그 결손 payload와 비교한 경고(후보 순서 유지). */

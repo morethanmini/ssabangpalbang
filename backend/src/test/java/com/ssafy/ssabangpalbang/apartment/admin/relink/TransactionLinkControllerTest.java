@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.apartment.admin.relink;
 
 import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentWebMvcTestSupport;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.request.LinkReviewRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.LinkReviewResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.TransactionLinkItem;
@@ -58,14 +60,19 @@ class TransactionLinkControllerTest extends AdminApartmentWebMvcTestSupport {
                         "1168010300"),
                 20, List.of("NAME_PARTIAL"), List.of("match-v1"), true, 0,
                 new TransactionLinkItem.SourceSample(77L, "11680-9001|2023-05-02|84.97|9|", "개포자이르네", "개포동",
-                        "1168010300", "언주로7길 6", "1234", "2022"),
+                        "1168010300", "언주로7길 6", "1234", "2022", new MatchKeySet(
+                        new MatchKeyValue("11680|언주로7길|6|0", "강남구 언주로7길 6", "언주로7길 00006-00000"),
+                        new MatchKeyValue("1168010300", "개포동", "개포동 (1168010300)"),
+                        new MatchKeyValue("개포자이르네", "개포자이르네", "개포자이르네")
+                )),
                 List.of("ADDRESS_MISMATCH", "BUILD_YEAR_GAP"), List.of(), "UNREVIEWED", null, null, null, null
         );
-        when(reviewQueryService.getLinks("11680", null, "NAME_PARTIAL", null, "UNREVIEWED", "BUILD_YEAR_GAP", false,
-                0, 20)).thenReturn(new PageResponse<>(List.of(item), 1, 0, 20, 1));
+        when(reviewQueryService.getLinks("11680", null, 501L, "NAME_PARTIAL", null, "UNREVIEWED", "BUILD_YEAR_GAP",
+                false, 0, 20)).thenReturn(new PageResponse<>(List.of(item), 1, 0, 20, 1));
 
         performAsAdmin(get(BASE)
                         .param("districtCode", "11680")
+                        .param("apartmentId", "501")
                         .param("matchMethod", "NAME_PARTIAL")
                         .param("reviewStatus", "UNREVIEWED")
                         .param("warning", "BUILD_YEAR_GAP")
@@ -78,10 +85,32 @@ class TransactionLinkControllerTest extends AdminApartmentWebMvcTestSupport {
                 .andExpect(jsonPath("$.data.content[0].apartment.name").value("개포자이아파트"))
                 .andExpect(jsonPath("$.data.content[0].sourceSample.aptNm").value("개포자이르네"))
                 .andExpect(jsonPath("$.data.content[0].sourceSample.buildYear").value("2022"))
+                .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.roadAddress.key").value("11680|언주로7길|6|0"))
+                .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.roadAddress.display")
+                        .value("강남구 언주로7길 6"))
+                .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.roadAddress.raw")
+                        .value("언주로7길 00006-00000"))
+                .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.legalDong.key").value("1168010300"))
+                .andExpect(jsonPath("$.data.content[0].sourceSample.matchKeys.name.key").value("개포자이르네"))
                 .andExpect(jsonPath("$.data.content[0].warnings[0]").value("ADDRESS_MISMATCH"))
                 .andExpect(jsonPath("$.data.content[0].warnings[1]").value("BUILD_YEAR_GAP"))
                 .andExpect(jsonPath("$.data.content[0].reviewStatus").value("UNREVIEWED"))
                 .andExpect(jsonPath("$.data.content[0].mismatchCount").doesNotExist());
+    }
+
+    @Test
+    void 목록의_apartmentId가_1_미만이거나_숫자가_아니면_400이다() throws Exception {
+        when(reviewQueryService.getLinks(isNull(), isNull(), eq(0L), isNull(), isNull(), isNull(), isNull(), isNull(),
+                isNull(), isNull())).thenAnswer(invocation -> RelinkQueryParameters.apartmentId(0L));
+
+        performAsAdmin(get(BASE).param("apartmentId", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("apartmentId"));
+        performAsAdmin(get(BASE).param("apartmentId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("apartmentId"));
     }
 
     @Test

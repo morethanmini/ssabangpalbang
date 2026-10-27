@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeyCompare;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem.LegalDong;
@@ -305,6 +307,130 @@ class AdminTransactionGapQueryPostgresTest {
         });
         assertThat(item.candidateWarnings()).extracting(CandidateWarning::apartmentId).containsExactly(gaepoXi, missing);
         assertThat(item.candidateWarnings().get(0).warnings()).containsExactly("ADDRESS_MISMATCH", "BUILD_YEAR_GAP");
+    }
+
+    @Test
+    void 같은_값의_아파트가_없는_묶음은_원문_기준_값과_APARTMENT_NOT_FOUND_판정을_준다() {
+        String seq = PREFIX + "S";
+        fixtures.pendingGap(sangji(seq, "언주로", 1));
+
+        MatchKeyCompare compare = onlyGroup(seq).matchKeyCompare();
+
+        assertThat(compare.source().roadAddress()).isEqualTo(
+                new MatchKeyValue("11680|언주로|320|0", "강남구 언주로 320", "언주로 00320-00000")
+        );
+        assertThat(compare.source().legalDong()).isEqualTo(new MatchKeyValue("1168010100", "역삼동", "역삼동 (1168010100)"));
+        assertThat(compare.source().name()).isEqualTo(new MatchKeyValue("상지리츠빌", "상지리츠빌", "상지리츠빌"));
+        assertThat(compare.sourceVariantCount()).isEqualTo(1);
+        assertThat(compare.sameRoadApartmentIds()).isEmpty();
+        assertThat(compare.sameNameApartmentIds()).isEmpty();
+        assertThat(compare.verdict()).isEqualTo(
+                new MatchKeyCompare.Verdict(false, null, null, "APARTMENT_NOT_FOUND", List.of())
+        );
+        assertThat(onlyGroup(X).matchKeyCompare().verdict().reasonCode())
+                .as("setUp 묶음도 같은 값 아파트가 없다").isEqualTo("APARTMENT_NOT_FOUND");
+    }
+
+    @Test
+    void 결손_뒤_같은_도로명_아파트가_생기면_지금_판정은_ROAD_ADDRESS_연결이다() {
+        String seq = PREFIX + "S";
+        fixtures.pendingGap(sangji(seq, "언주로", 1));
+        long added = apartment(PREFIX + "N1", "새로등록한단지", "서울특별시 강남구 언주로 320");
+
+        MatchKeyCompare compare = onlyGroup(seq).matchKeyCompare();
+
+        assertThat(compare.sameRoadApartmentIds()).containsExactly(added);
+        assertThat(compare.sameNameApartmentIds()).isEmpty();
+        assertThat(compare.verdict()).isEqualTo(new MatchKeyCompare.Verdict(true, "ROAD_ADDRESS", added, null, List.of()));
+    }
+
+    @Test
+    void 같은_도로명_아파트가_여럿이고_이름으로_좁히지_못하면_AMBIGUOUS_MATCH다() {
+        String seq = PREFIX + "S";
+        fixtures.pendingGap(sangji(seq, "언주로", 1));
+        long first = apartment(PREFIX + "N1", "가단지", "서울특별시 강남구 언주로 320");
+        long second = apartment(PREFIX + "N2", "나단지", "서울 강남구 언주로 320");
+
+        MatchKeyCompare compare = onlyGroup(seq).matchKeyCompare();
+
+        assertThat(compare.sameRoadApartmentIds()).containsExactly(first, second);
+        assertThat(compare.verdict().matched()).isFalse();
+        assertThat(compare.verdict().reasonCode()).isEqualTo("AMBIGUOUS_MATCH");
+        assertThat(compare.verdict().candidateApartmentIds()).containsExactly(first, second);
+    }
+
+    @Test
+    void 대표_원문은_가장_많은_키_조합이고_동수면_가장_큰_결손_id의_조합이다() {
+        String majority = PREFIX + "M";
+        fixtures.pendingGap(sangji(majority, "언주로", 1));
+        fixtures.pendingGap(sangji(majority, "언주로", 2));
+        fixtures.pendingGap(sangji(majority, "도곡로", 3));
+        String tie = PREFIX + "T";
+        fixtures.pendingGap(sangji(tie, "언주로", 1));
+        fixtures.pendingGap(sangji(tie, "도곡로", 2));
+
+        MatchKeyCompare byCount = onlyGroup(majority).matchKeyCompare();
+        MatchKeyCompare byLatest = onlyGroup(tie).matchKeyCompare();
+
+        assertThat(byCount.sourceVariantCount()).isEqualTo(2);
+        assertThat(byCount.source().roadAddress().key()).isEqualTo("11680|언주로|320|0");
+        assertThat(byLatest.sourceVariantCount()).isEqualTo(2);
+        assertThat(byLatest.source().roadAddress().key()).as("동수면 가장 최근 결손의 조합").isEqualTo("11680|도곡로|320|0");
+    }
+
+    @Test
+    void 원문_시군구_코드가_잘못되면_세_키가_null이고_INVALID_FIELD다() {
+        String seq = PREFIX + "I";
+        AptTradeItem invalid = new AptTradeItem(
+                "상지리츠빌", seq, "2026", "9", "15", "100,000", "84.97", "3", null, "언주로", "00320", "00000", "1168",
+                "10100", "", null, "역삼동", null, null
+        );
+        insertGap("RAW:t227-invalid", AdminTransactionPostgresFixtures.json(invalid), "INVALID_FIELD");
+
+        MatchKeyCompare compare = onlyGroup(seq).matchKeyCompare();
+
+        assertThat(compare.source().roadAddress().key()).isNull();
+        assertThat(compare.source().legalDong().key()).isNull();
+        assertThat(compare.source().name().key()).isNull();
+        assertThat(compare.sameRoadApartmentIds()).isEmpty();
+        assertThat(compare.verdict().reasonCode()).isEqualTo("INVALID_FIELD");
+    }
+
+    @Test
+    void 묶음의_payload를_하나도_읽지_못하면_matchKeyCompare는_null이다() {
+        String seq = PREFIX + "U";
+        insertGap("RAW:t227-unreadable", "{\"aptSeq\":\"" + seq + "\",\"floor\":5}", "APARTMENT_NOT_FOUND");
+
+        assertThat(onlyGroup(seq).matchKeyCompare()).isNull();
+    }
+
+    private TransactionGapGroupItem onlyGroup(String aptSeq) {
+        List<TransactionGapGroupItem> content = service.getGroups(aptSeq, null, null, null, null).content();
+        assertThat(content).hasSize(1);
+        return content.get(0);
+    }
+
+    /** 역삼동 상지리츠빌 원문(언주로·도곡로 320). {@code floor}로 결손을 구분한다. */
+    private static AptTradeItem sangji(String aptSeq, String roadNm, int floor) {
+        return new AptTradeItem(
+                "상지리츠빌", aptSeq, "2026", "9", "15", "100,000", "84.97", Integer.toString(floor), null, roadNm, "00320",
+                "00000", "11680", "10100", "", null, "역삼동", null, null
+        );
+    }
+
+    private static long apartment(String complexCode, String name, String address) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, address, district_code, dong_name, legal_dong_code, longitude, latitude)
+                VALUES (?, ?, ?, '11680', '역삼동', '1168010100', 127.03, 37.50)
+                RETURNING id
+                """, Long.class, complexCode, name, address);
+    }
+
+    private static void insertGap(String gapKey, String payloadJson, String reasonCode) {
+        jdbcTemplate.update("""
+                INSERT INTO ingest_gap (data_type, task_type, gap_key, payload, reason_code)
+                VALUES ('TRANSACTION', 'TRANSACTION_INGEST', ?, CAST(? AS jsonb), ?)
+                """, gapKey, payloadJson, reasonCode);
     }
 
     @Test

@@ -8,6 +8,7 @@ import type {
 import type { CandidateWarning, TransactionGap, TransactionGapGroup } from '@/api/transactionGaps';
 import { findSeoulDistrictName } from '@/constants/seoulDistricts';
 import type { ApartmentRegisterPrefill } from '@/pages/apartments/registerLink';
+import { compareKeys, keyRow, type CompareRowData } from '@/pages/transactions/matchKeyCompare';
 import { EMPTY_LABEL, formatNumber } from '@/utils/format';
 
 import {
@@ -371,7 +372,8 @@ export interface CandidateEntry {
 }
 
 /**
- * 비교 카드 후보: 매처 후보(서버 순서) → 저장 거래 연결 단지 → 중복 확인 후보 → 검색 선택 → 방금 등록.
+ * 비교 카드 후보: 매처 후보(서버 순서) → 같은 값 아파트(도로명 주소 같음 → 법정동·단지명 같음, 서버 matchKeyCompare)
+ * → 저장 거래 연결 단지 → 중복 확인 후보 → 검색 선택 → 방금 등록.
  * 같은 id 는 카드 하나로 합치고 출처 태그를 모읍니다.
  */
 export function collectCandidates(input: {
@@ -395,6 +397,9 @@ export function collectCandidates(input: {
   const warnings = new Map(input.group.candidateWarnings.map((w) => [w.apartmentId, w]));
   for (const id of input.group.candidateApartmentIds)
     add(id, 'MATCHER', { matcherWarning: warnings.get(id) ?? null });
+  const compare = input.group.matchKeyCompare;
+  for (const id of compare?.sameRoadApartmentIds ?? []) add(id, 'SAME_KEY');
+  for (const id of compare?.sameNameApartmentIds ?? []) add(id, 'SAME_KEY');
   for (const link of input.group.linkedApartments)
     add(link.apartmentId, 'STORED', { storedCount: link.transactionCount });
   for (const candidate of input.duplicateCandidates ?? [])
@@ -404,12 +409,7 @@ export function collectCandidates(input: {
   return [...entries.values()];
 }
 
-export interface CompareRowData {
-  label: string;
-  left: string;
-  right: string;
-  differs: boolean;
-}
+export type { CompareRowData } from '@/pages/transactions/matchKeyCompare';
 
 function joined(values: readonly string[]): string {
   const list = values.map((value) => value.trim()).filter(Boolean);
@@ -426,8 +426,10 @@ function text(value: string | null | undefined): string {
 }
 
 /**
- * 원문 요약 ↔ 후보. 강조는 매처 후보의 서버 경고 행에만:
- * ADDRESS_MISMATCH → 도로명/주소·법정동, BUILD_YEAR_GAP → 건축연도/준공연월. 화면이 경고 규칙을 다시 계산하지 않습니다.
+ * 원문 요약 ↔ 후보.
+ * 키 3행(단지명·도로명 주소·법정동)은 서버 matchKeyCompare.source(대표 원문) ↔ 후보 상세 matchKeys(+흡수 별칭)가 있으면
+ * 정제 값과 글자색(keyTone)·툴팁으로 보여 주고 배경 강조를 하지 않습니다. 없으면 지금처럼 원래 값만.
+ * 배경 강조는 매처 후보의 서버 경고 BUILD_YEAR_GAP 의 건축연도 행만. 화면이 경고 규칙을 다시 계산하지 않습니다.
  */
 export function candidateCompareRows(
   group: TransactionGapGroup,
@@ -435,36 +437,30 @@ export function candidateCompareRows(
   detail: AdminApartmentDetail | null | undefined,
 ): CompareRowData[] {
   const warnings = entry.origins.includes('MATCHER') ? (entry.matcherWarning?.warnings ?? []) : [];
-  const address = warnings.includes('ADDRESS_MISMATCH');
   const year = warnings.includes('BUILD_YEAR_GAP');
   const fallback = entry.matcherWarning;
   const district = findSeoulDistrictName(firstText(group.sigunguCodes));
   const roads = group.roadAddresses.map((road) => (district ? `${district} ${road}` : road));
+  const keys = compareKeys(group.matchKeyCompare?.source, detail?.matchKeys, detail?.kaptAliases);
   return [
-    {
-      label: '단지명',
+    keyRow('name', keys?.name, {
       left: joined(group.aptNames),
       right: text(detail?.name ?? fallback?.apartmentName),
-      differs: false,
-    },
+    }),
     { label: '단지코드', left: EMPTY_LABEL, right: text(detail?.complexCode), differs: false },
-    {
-      label: '도로명/주소',
+    keyRow('roadAddress', keys?.roadAddress, {
       left: joined(roads),
       right: text(detail?.address ?? fallback?.address),
-      differs: address,
-    },
+    }),
     { label: '지번', left: joined(group.jibuns), right: EMPTY_LABEL, differs: false },
-    {
-      label: '법정동',
+    keyRow('legalDong', keys?.legalDong, {
       left: legalDongText(group.legalDongs),
       right: detail
         ? detail.dongName && detail.legalDongCode
           ? `${detail.dongName} (${detail.legalDongCode})`
           : text(detail.dongName ?? detail.legalDongCode)
         : EMPTY_LABEL,
-      differs: address,
-    },
+    }),
     {
       label: '건축연도/준공연월',
       left: joined(group.buildYears),

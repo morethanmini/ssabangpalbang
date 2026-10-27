@@ -100,6 +100,10 @@ public class TransactionLinkRepository {
             link.append("      AND t.apt_seq = ?\n");
             parameters.add(filter.aptSeq());
         }
+        if (filter.apartmentId() != null) {
+            link.append("      AND t.apartment_id = ?\n");
+            parameters.add(filter.apartmentId());
+        }
         link.append("""
                 ), grouped AS (
                     SELECT l.apt_seq, l.link_dong, l.apartment_id,
@@ -395,11 +399,13 @@ public class TransactionLinkRepository {
 
     /**
      * @param currentMatcherVersion STALE 판정에 쓸 지금 매처 버전
+     * @param apartmentId           그 아파트에 붙은 연결만(S15P31F104-227 후속). null이면 거르지 않음
      * @param sourceAvailable       true: 모든 거래에 원문 있음, false: 원문 없는 거래가 있음, null: 거르지 않음
      */
     public record LinkFilter(
             String districtCode,
             String aptSeq,
+            Long apartmentId,
             String matchMethod,
             String matcherVersion,
             LinkReviewStatus reviewStatus,

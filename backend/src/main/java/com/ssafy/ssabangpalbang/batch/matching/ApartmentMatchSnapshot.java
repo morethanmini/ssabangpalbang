@@ -190,6 +190,19 @@ public final class ApartmentMatchSnapshot {
         return byRoadKey(roadKey(lawdCode, roadPart)).stream().map(Candidate::id).distinct().toList();
     }
 
+    /**
+     * 법정동코드 10자리 + 정규화 단지명({@link ApartmentNameKey#of(String, String)})이 같은 후보 아파트 id(중복 없음, 오름차순).
+     * 둘 중 하나라도 비면 빈 목록. 관리자 결손 묶음의 "같은 값의 아파트"가 쓴다({@link #roadCandidateIds}와 대칭, 매처와 같은 키).
+     */
+    public List<Long> nameCandidateIds(String legalDongCode, String normalizedName) {
+        String legalDong = trim(legalDongCode);
+        String name = trim(normalizedName);
+        if (legalDong.isEmpty() || name.isEmpty()) {
+            return List.of();
+        }
+        return byNameKey(nameKey(legalDong, name)).stream().map(Candidate::id).distinct().toList();
+    }
+
     List<Candidate> byRoadKey(String key) {
         return roadIndex.getOrDefault(key, List.of());
     }

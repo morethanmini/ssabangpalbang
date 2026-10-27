@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.apartment.admin.relink;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionLinkRepository.LinkFilter;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionLinkRepository.LinkKey;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.TransactionLinkRepository.LinkRow;
@@ -64,9 +65,29 @@ public class TransactionReviewQueryService {
             Integer page,
             Integer size
     ) {
+        return getLinks(districtCode, aptSeq, null, matchMethod, matcherVersion, reviewStatus, warning, sourceAvailable,
+                page, size);
+    }
+
+    /**
+     * 연결 목록. {@code apartmentId}가 있으면 그 아파트에 붙은 연결만이다(다른 필터와 AND, 경고 필터 경로 포함, S15P31F104-227 후속).
+     */
+    public PageResponse<TransactionLinkItem> getLinks(
+            String districtCode,
+            String aptSeq,
+            Long apartmentId,
+            String matchMethod,
+            String matcherVersion,
+            String reviewStatus,
+            String warning,
+            Boolean sourceAvailable,
+            Integer page,
+            Integer size
+    ) {
         LinkFilter filter = new LinkFilter(
                 RelinkQueryParameters.districtCode(districtCode),
                 RelinkQueryParameters.aptSeq(aptSeq),
+                RelinkQueryParameters.apartmentId(apartmentId),
                 RelinkQueryParameters.matchMethod(matchMethod),
                 RelinkQueryParameters.matcherVersion(matcherVersion),
                 RelinkQueryParameters.reviewStatus(reviewStatus),
@@ -102,9 +123,7 @@ public class TransactionReviewQueryService {
     ) {
         String normalizedAptSeq = RelinkQueryParameters.requiredAptSeq(aptSeq);
         String normalizedAptDong = RelinkQueryParameters.aptDong(aptDong);
-        if (apartmentId != null && apartmentId < 1) {
-            throw RelinkQueryParameters.invalid("apartmentId", "아파트 ID는 1 이상이어야 합니다.");
-        }
+        RelinkQueryParameters.apartmentId(apartmentId);
         int pageNumber = RelinkQueryParameters.page(page);
         int pageSize = RelinkQueryParameters.size(size);
         long total = linkRepository.countLinkTransactions(normalizedAptSeq, normalizedAptDong, apartmentId);
@@ -160,7 +179,8 @@ public class TransactionReviewQueryService {
                         SourceWarnings.legalDongCode(source),
                         SourceWarnings.roadAddress(source),
                         source.jibun(),
-                        source.buildYear()
+                        source.buildYear(),
+                        MatchKeySets.ofTrade(source)
                 ),
                 warnings,
                 roadCandidates,

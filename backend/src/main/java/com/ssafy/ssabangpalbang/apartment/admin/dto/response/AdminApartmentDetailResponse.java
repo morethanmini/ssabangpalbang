@@ -1,6 +1,9 @@
 package com.ssafy.ssabangpalbang.apartment.admin.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.ssafy.ssabangpalbang.apartment.admin.domain.ApartmentSource;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -14,6 +17,8 @@ import java.util.List;
  * @param kaptLinkDecision 이 단지와 관련된 K-apt 연결 결정(전환된 단지, 별개 확정 뒤 저장된 K-apt 단지). 없으면 null
  * @param kaptAliases      병합된 단지의 K-apt 단지코드 별칭(PRIMARY 먼저, 그다음 단지코드 오름차순). 병합되지 않았으면 빈 목록
  * @param matchingWarning  수정·{@code confirmDistinct} 등록 응답에만 붙는 매칭 영향 경고(2026-10-26 D1). 조회·바뀔 거래가 없으면 null
+ *
+ * <p>응답에는 파생 필드 {@code matchKeys}(매처가 비교하는 이 아파트 행의 기준 값, S15P31F104-227 후속)가 더 붙는다.
  */
 public record AdminApartmentDetailResponse(
         Long id,
@@ -42,6 +47,12 @@ public record AdminApartmentDetailResponse(
 
     public AdminApartmentDetailResponse {
         kaptAliases = kaptAliases == null ? List.of() : List.copyOf(kaptAliases);
+    }
+
+    /** 매처가 비교하는 이 아파트 행의 기준 값(도로명 키·법정동코드·정규화 단지명). 자기 필드로 계산하는 파생 값이다. */
+    @JsonProperty("matchKeys")
+    public MatchKeySet matchKeys() {
+        return MatchKeySets.ofApartment(name, address, dongName, legalDongCode, districtCode);
     }
 
     public AdminApartmentDetailResponse withKaptLinkDecision(KaptLinkDecisionResponse decision) {

@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response;
 
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -51,6 +53,7 @@ public record TransactionLinkItem(
      * @param sourceId      {@code transaction_source_record.id}
      * @param legalDongCode 원문 sggCd + umdCd
      * @param roadAddress   도로명 + 본번[-부번]
+     * @param matchKeys     매처가 비교하는 이 원문의 기준 값(S15P31F104-227 후속)
      */
     public record SourceSample(
             long sourceId,
@@ -60,7 +63,8 @@ public record TransactionLinkItem(
             String legalDongCode,
             String roadAddress,
             String jibun,
-            String buildYear
+            String buildYear,
+            MatchKeySet matchKeys
     ) {
     }
 }

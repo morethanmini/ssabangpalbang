@@ -60,6 +60,8 @@ public class TransactionLinkController {
     public ApiResponse<PageResponse<TransactionLinkItem>> getLinks(
             @Parameter(description = "시군구 코드 5자리", example = "11680") @RequestParam(required = false) String districtCode,
             @Parameter(description = "aptSeq", example = "11680-4220") @RequestParam(required = false) String aptSeq,
+            @Parameter(description = "아파트 ID(1 이상). 그 아파트에 붙은 연결만", example = "159")
+            @RequestParam(required = false) Long apartmentId,
             @Parameter(description = "매칭 방식 MANUAL_RULE, ROAD_ADDRESS, NAME, NAME_PARTIAL", example = "NAME")
             @RequestParam(required = false) String matchMethod,
             @Parameter(description = "매처 버전", example = "match-v1") @RequestParam(required = false) String matcherVersion,
@@ -74,8 +76,8 @@ public class TransactionLinkController {
     ) {
         return ApiResponse.success(
                 RelinkResponseCode.ADMIN_TRANSACTION_LINKS_SUCCESS,
-                reviewQueryService.getLinks(districtCode, aptSeq, matchMethod, matcherVersion, reviewStatus, warning,
-                        sourceAvailable, page, size)
+                reviewQueryService.getLinks(districtCode, aptSeq, apartmentId, matchMethod, matcherVersion, reviewStatus,
+                        warning, sourceAvailable, page, size)
         );
     }
 

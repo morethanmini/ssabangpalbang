@@ -9,14 +9,17 @@ import com.ssafy.ssabangpalbang.apartment.admin.domain.KaptAliasRole;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentCreateRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.request.AdminApartmentUpdateRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentDetailResponse;
+import com.ssafy.ssabangpalbang.apartment.admin.dto.response.AdminApartmentListItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.ApartmentDuplicateCheckResponse.Candidate;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.KaptAliasItem;
 import com.ssafy.ssabangpalbang.apartment.admin.dto.response.MatchingImpactWarning;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySets;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.global.response.PageResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -289,8 +292,10 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
     void 상세는_병합된_단지의_K_apt_단지코드_별칭을_돌려준다() throws Exception {
         when(adminApartmentService.getDetail(2107L)).thenReturn(detail(2107L, ApartmentSource.KAPT, null).withKaptAliases(
                 List.of(
-                        new KaptAliasItem("A13581101", KaptAliasRole.PRIMARY, "등촌우성101동", "서울특별시 강서구 화곡로68길 115"),
-                        new KaptAliasItem("A13581102", KaptAliasRole.ABSORBED, "등촌우성102동", null)
+                        new KaptAliasItem("A13581101", KaptAliasRole.PRIMARY, "등촌우성101동", "서울특별시 강서구 화곡로68길 115",
+                                null),
+                        new KaptAliasItem("A13581102", KaptAliasRole.ABSORBED, "등촌우성102동", null,
+                                MatchKeySets.ofApartment("등촌우성102동", null, "화곡동", "1150010300", "11500"))
                 )
         ));
 
@@ -301,7 +306,49 @@ class AdminApartmentControllerTest extends AdminApartmentWebMvcTestSupport {
                 .andExpect(jsonPath("$.data.kaptAliases[0].role").value("PRIMARY"))
                 .andExpect(jsonPath("$.data.kaptAliases[1].role").value("ABSORBED"))
                 .andExpect(jsonPath("$.data.kaptAliases[1].name").value("등촌우성102동"))
-                .andExpect(jsonPath("$.data.kaptAliases[1].address").doesNotExist());
+                .andExpect(jsonPath("$.data.kaptAliases[1].address").doesNotExist())
+                .andExpect(jsonPath("$.data.kaptAliases[0].matchKeys").value(nullValue()))
+                .andExpect(jsonPath("$.data.kaptAliases[1].matchKeys.roadAddress.key").value(nullValue()))
+                .andExpect(jsonPath("$.data.kaptAliases[1].matchKeys.legalDong.key").value("1150010300"))
+                .andExpect(jsonPath("$.data.kaptAliases[1].matchKeys.name.raw").value("등촌우성102동"));
+    }
+
+    @Test
+    void 상세는_매처와_같은_정제_기준_값을_matchKeys로_돌려준다() throws Exception {
+        when(adminApartmentService.getDetail(7L)).thenReturn(detail(7L, ApartmentSource.KAPT, null));
+
+        performAsAdmin(get(BASE + "/7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matchKeys.roadAddress.key").value("11680|개포로|311|0"))
+                .andExpect(jsonPath("$.data.matchKeys.roadAddress.display").value("강남구 개포로 311"))
+                .andExpect(jsonPath("$.data.matchKeys.roadAddress.raw").value("서울특별시 강남구 개포로 311"))
+                .andExpect(jsonPath("$.data.matchKeys.legalDong.key").value("1168010300"))
+                .andExpect(jsonPath("$.data.matchKeys.legalDong.display").value("개포동"))
+                .andExpect(jsonPath("$.data.matchKeys.legalDong.raw").value("개포동 (1168010300)"))
+                .andExpect(jsonPath("$.data.matchKeys.name.key").value("주공6"))
+                .andExpect(jsonPath("$.data.matchKeys.name.display").value("주공6"))
+                .andExpect(jsonPath("$.data.matchKeys.name.raw").value("개포주공6단지"));
+    }
+
+    @Test
+    void 목록은_연결_실거래_수_aptSeq_수_aptSeq_목록을_돌려준다() throws Exception {
+        OffsetDateTime now = OffsetDateTime.parse("2026-10-22T10:00:00+09:00");
+        when(adminApartmentService.search(any())).thenReturn(new PageResponse<>(List.of(
+                new AdminApartmentListItem(159L, "A10027875", "압구정한양3단지", "서울특별시 강남구 압구정로 401", "강남구",
+                        "압구정동", ApartmentSource.KAPT, 312, now, 5L, 2, List.of("11680-380", "11680-211")),
+                new AdminApartmentListItem(160L, "A10027876", "빈단지", "서울특별시 강남구 압구정로 1", "강남구",
+                        "압구정동", ApartmentSource.KAPT, null, now, 0L, 0, List.of())
+        ), 2, 0, 20, 1));
+
+        performAsAdmin(get(BASE).param("keyword", "압구정"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].linkedTransactionCount").value(5))
+                .andExpect(jsonPath("$.data.content[0].linkedAptSeqCount").value(2))
+                .andExpect(jsonPath("$.data.content[0].linkedAptSeqs[0]").value("11680-380"))
+                .andExpect(jsonPath("$.data.content[0].linkedAptSeqs[1]").value("11680-211"))
+                .andExpect(jsonPath("$.data.content[1].linkedTransactionCount").value(0))
+                .andExpect(jsonPath("$.data.content[1].linkedAptSeqCount").value(0))
+                .andExpect(jsonPath("$.data.content[1].linkedAptSeqs").isEmpty());
     }
 
     @Test

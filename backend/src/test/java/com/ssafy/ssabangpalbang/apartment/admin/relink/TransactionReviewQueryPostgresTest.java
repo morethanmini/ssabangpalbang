@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.admin.relink;
 
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
+import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.request.LinkReviewRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.LinkTransactionItem;
 import com.ssafy.ssabangpalbang.apartment.admin.relink.dto.response.TransactionLinkItem;
@@ -215,6 +217,56 @@ class TransactionReviewQueryPostgresTest {
         assertThat(withoutSource.content()).singleElement().satisfies(item -> {
             assertThat(item.sourceAvailable()).isFalse();
             assertThat(item.source()).isNull();
+        });
+    }
+
+    @Test
+    void 원문_표본에는_매처와_같은_정제_기준_값을_붙인다() {
+        TransactionLinkItem partial = queryService.getLinks(null, PARTIAL, null, null, null, null, null, null, null)
+                .content().get(0);
+
+        MatchKeySet keys = partial.sourceSample().matchKeys();
+        assertThat(keys.roadAddress()).isEqualTo(
+                new MatchKeyValue("11680|언주로7길|6|0", "강남구 언주로7길 6", "언주로7길 00006-00000")
+        );
+        assertThat(keys.legalDong()).isEqualTo(new MatchKeyValue("1168010300", "개포동", "개포동 (1168010300)"));
+        assertThat(keys.name()).as("동 이름 접두(개포)를 뗀 정규화 단지명")
+                .isEqualTo(new MatchKeyValue("자이르네", "자이르네", "개포자이르네"));
+        TransactionLinkItem noSource = queryService.getLinks(null, NO_SOURCE, null, null, null, null, null, null, null)
+                .content().get(0);
+        assertThat(noSource.sourceSample()).isNull();
+    }
+
+    @Test
+    void apartmentId_필터는_그_아파트에_붙은_연결만_다른_필터와_AND로_준다() {
+        PageResponse<TransactionLinkItem> alphaLinks = queryService.getLinks(
+                null, null, alpha, null, null, null, null, null, 0, 20
+        );
+
+        assertThat(alphaLinks.totalElements()).isEqualTo(3);
+        assertThat(alphaLinks.content()).extracting(TransactionLinkItem::aptSeq)
+                .containsExactlyInAnyOrder(NAME, NO_SOURCE, DONG);
+        assertThat(alphaLinks.content()).allSatisfy(item -> assertThat(item.apartment().id()).isEqualTo(alpha));
+        assertThat(queryService.getLinks(null, DONG, beta, null, null, null, null, null, null, null).content())
+                .singleElement().satisfies(item -> {
+                    assertThat(item.aptDong()).isEqualTo("101");
+                    assertThat(item.apartment().id()).isEqualTo(beta);
+                });
+        assertThat(queryService.getLinks(null, null, gaepoXi, null, null, null, "BUILD_YEAR_GAP", null, null, null)
+                .content()).as("경고 필터 경로").extracting(TransactionLinkItem::aptSeq).containsExactly(PARTIAL);
+        assertThat(queryService.getLinks(null, null, alpha, null, null, null, "BUILD_YEAR_GAP", null, null, null)
+                .totalElements()).isZero();
+        assertThat(queryService.getLinks(null, null, 987_654_321L, null, null, null, null, null, null, null)
+                .totalElements()).isZero();
+    }
+
+    @Test
+    void apartmentId가_1_미만이면_400이다() {
+        Throwable zero = catchThrowable(() -> queryService.getLinks(null, null, 0L, null, null, null, null, null, null, null));
+
+        assertThat(zero).isInstanceOfSatisfying(BusinessException.class, exception -> {
+            assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(exception.getData()).containsEntry("field", "apartmentId");
         });
     }
 
