@@ -1,7 +1,7 @@
 # BM 광고 공통 사진 업로드·관리 설계안
 
 - 작성일: 2026-10-27
-- 상태: 사용자 설계 승인 대기. 구현·운영 연동 완료 문서가 아님.
+- 상태: 2026-10-27 사용자 설계 승인. 구현·운영 연동 완료 문서가 아님.
 - 조사 기준: F104 `origin/develop` `d234e94`, 현재 FE-026 작업 트리.
 - 주 연계: [FE-036 / S15P31F104-213](https://ssafy.atlassian.net/browse/S15P31F104-213), [INF-008 / S15P31F104-239](https://ssafy.atlassian.net/browse/S15P31F104-239).
 - 연계 구현: BE-071 관리자 인증, BE-044 캠페인, BE-046/제휴 관리, BE-050 매물, FE-020/021/022/024/026 앱 표시.
@@ -119,7 +119,7 @@ Ant Design 및 기존 관리자 토큰·간격·폼 오류 스타일을 재사�
 ## 8. 관리자 API 계약
 
 공통 prefix: `/api/v1/admin/bm/{resource}/{targetId}/photos`.
-`resource`는 기존 도메인 경로와 맞춘 `presale-campaigns`, `partners`, `property-listings` 중 허용된 유형만 받고, 최종 접미 경로는 기존 컨트롤러와 중복 여부를 계획 단계에서 확정한다. 문자열을 SQL/저장소 경로로 직접 사용하지 않는다.
+`resource`는 기존 컨트롤러 경로를 확인한 `presale-campaigns`, `partners`, `listings` 중 허용된 유형만 받는다. 매물 경로는 `AdminPropertyListingController`와 같은 `listings`다. 문자열을 SQL/저장소 경로로 직접 사용하지 않는다.
 
 | 메서드·경로 | 입력·결과 |
 |---|---|
