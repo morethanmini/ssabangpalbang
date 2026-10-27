@@ -185,3 +185,11 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
   - `domainapply`가 검수한 바이트를 root 소유 `/usr/local/lib/f104-ops/`(0700)에 고정하고, 스크립트의 `patch_conf`를 사본에 적용해 diff·443 블록 위치·`nginx -t`를 확인한다(plan). apply는 CD lock 아래에서 `/etc/nginx`·`/etc/letsencrypt` 백업(root 전용), 후보 적용, 공유 파일(root 소유, CI 검증 커밋에서), certbot dry-run, 스크립트의 certbot 명령, 두 도메인·HTTP→HTTPS·`/ws` 응답 불변·인증서·갱신 dry-run 확인, 실패 시 원래 사이트 파일 복원.
   - `assetlinks.json`은 Play 출시 앱 서명 SHA-256(EAS #133, 효정·재명 담당 확인)이 있어야 `infra/nginx/install-app-link-assets.sh`로 설치한다. 그 전까지 앱 링크 미완료.
 - 실행 순서(운영 변경을 겹치지 않게): ① `prepare` = `controller`(패치 4차) → `migreview`(V76) → `envapply`(문의 이메일) → `domainapply` plan ② `머지승인` 후 MR !73 병합 → Jenkins → timer 자동 배포(V74·V76·V77 마이그레이션 포함) → `watch` ③ `domainapply -DomainMode apply` ④ 카카오·네이버 콜백 등록 확인 후 `envapply -PublicBaseUrl https://ssabangpalbang.kr -OAuthCallbacksConfirmed`.
+
+### 8-5. 2026-10-27 17:15 `prepare` 결과와 수정
+
+- `controller` PASS: 패치 4차 설치(`f104-auto-deploy` `8158af05…`→`3e0a5b70…`, `f104-deploy-app` `0e7d806f…`→`c61ae76d…`, self-test PASS). `migreview` PASS: V76 sha256 일치, `/etc/f104-reviewed-migrations.sha256`(root 644)에 기록, 컨트롤러가 기록을 읽음.
+- 그 사이 무인 자동 배포가 한 번 더 됐다: 운영 `259ff1c`, Flyway 74(V74 자동 이행), 실패 이력 0. #60 `2f88159`(V76 포함)는 패치 4차 설치 전에 timer가 시도해 실패 표시가 남았다(원인 확인은 `resume`의 `diagnose`가 STOP 코드로 출력). timer는 이 SHA를 건너뛰고, 다음 develop 성공(MR !73 병합 포함)은 V76 검토 기록으로 이행된다.
+- `envapply` FAIL `COMPOSE_ANCHOR_MISSING`(아무것도 바꾸지 않음): 운영 기본 Compose에는 계정 삭제 공개 주소 줄이 없고, 컨테이너의 값은 override 파일에서 온다. 수정: 실행 중 app 컨테이너의 `config_files` 라벨에 있는 파일 전부(Compose 순서, 나중 파일 우선)와 `.env.prod`를 백업하고, ① `.env.prod`에 값 설정 → ② Compose가 이미 그 값을 넘기면 끝(env_file 등) → ③ 아니면 키를 실제로 정의한 파일의 줄만 수정(리터럴 값) 또는 문의 키를 기본 주소 줄 옆(같은 들여쓰기·형식)에 추가 → ④ 기본 주소 줄도 없으면 기본 파일 app `environment` 블록 끝에 추가. 같은 키를 두 번 넣지 않고, 마지막 줄에 줄바꿈이 없어도 붙여 쓰지 않는다. 키 정의 위치(파일:줄, 값 없이)를 출력한다. 실패 시 모든 파일 원복.
+- 검증용 stub에 Compose 렌더러(`tests/compose_render.py`: 파일 순서 병합, map/list 형식, env_file, `${VAR:-기본값}`)를 추가하고 운영과 같은 배치(기본 파일에 줄 없음, override에 공개 주소)로 실패 재현·성공·반복 실행·env_file·앵커 없음·리터럴 교체를 검증.
+- 이어서 실행: `resume` = `diagnose`(읽기 전용) → `envapply` → `domainapply` plan. `controller`·`migreview`는 다시 하지 않는다.

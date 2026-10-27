@@ -18,6 +18,7 @@
     domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
                -DomainMode plan (default, no lasting change) or apply (nginx + certificate, rollback on failure)
     prepare    controller -> migreview -> envapply (contact e-mail) -> domainapply plan
+    resume     diagnose (read-only: failure markers, CD state) -> envapply -> domainapply plan
     envapply   set SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL (and with -PublicBaseUrl the official
                base URL) under the CD release lock, recreate only the app with the same image, verify,
                restore on failure. Never touches SSABANGPALBANG_MEMBER_PURGE_ENABLED
@@ -35,7 +36,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -123,7 +124,8 @@ function Invoke-Step([string]$Name) {
 $steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
          elseif ($Step -eq 'golive') { @('diagnose', 'controller', 'deploy', 'timer') }
          elseif ($Step -eq 'review') { @('envcheck', 'domaincheck') }
-         elseif ($Step -eq 'prepare') { @('controller', 'migreview', 'envapply', 'domainapply') } else { @($Step) }
+         elseif ($Step -eq 'prepare') { @('controller', 'migreview', 'envapply', 'domainapply') }
+         elseif ($Step -eq 'resume') { @('diagnose', 'envapply', 'domainapply') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }

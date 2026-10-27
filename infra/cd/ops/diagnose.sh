@@ -46,7 +46,7 @@ for marker in $MARKERS; do
   TAGID=$(docker image inspect -f '{{.Id}}' "ssabangpalbang-backend:f104-${S:0:12}" 2>/dev/null)
   STOPS=$(controller_lines "$S" '^STOP=' | sort -u | paste -sd' ' -)
   kv CONTROLLER_STOPS "${STOPS:-none in journal}"
-  controller_lines "$S" '^(HEALTH_CHECK_FAILED|LAST_HEALTH_PROBE|APP_TAG_REBUILT_DURING_DEPLOY|APP_TARGET_IMAGE_ID|COMMAND_FAILED|APP_AUTO_RELEASE_EXCEPTION|FAILED_CONTAINER_LOG)' | sort -u | sed 's/^/CONTROLLER_EVIDENCE /'
+  controller_lines "$S" '^(HEALTH_CHECK_FAILED|LAST_HEALTH_PROBE|APP_TAG_REBUILT_DURING_DEPLOY|APP_TARGET_IMAGE_ID|COMMAND_FAILED|APP_AUTO_RELEASE_EXCEPTION|FAILED_CONTAINER_LOG|REVIEW_REQUIRED_MIGRATION|HUMAN_REVIEWED_MIGRATION|PROD_FLYWAY|SOURCE_FLYWAY)' | sort -u | sed 's/^/CONTROLLER_EVIDENCE /'
   kv DEPLOY_APP_RESULT "${DA:-none}"
   kv CONTROLLER_BUILD_ID "${CB:-not found in $S.auto-backend-build.log}"
   kv DEPLOY_APP_BUILD_ID "${DB:-not found in $S.auto-app.log} (backend builds in that log: ${BUILDS:-0})"

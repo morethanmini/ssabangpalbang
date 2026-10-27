@@ -256,6 +256,11 @@ compose_files() {
     | tr ',' '\n' | { grep -v -x -F "$PINS_FILE" || true; } | paste -sd, -
 }
 
+# Every Compose file a container was created from, in Compose's order (later files win).
+compose_files_all() {
+  docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$1" 2>/dev/null | tr ',' '\n' | grep .
+}
+
 # The image-pins override may hold nothing but services.<name>.image entries.
 pins_file_check() {
   local body

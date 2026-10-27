@@ -163,25 +163,29 @@ S=$STUB_STATE
 if [ "$1" = config ]; then
   [ "${2:-}" = --quiet ] && exit 0
   ai=${AI_IMAGE:-ssabangpalbang-ai:prod}; [ -f "$S/pins_fixed_ai" ] && ai=ssabangpalbang-ai:prod
-  # the app gets the contact e-mail only when the host Compose file passes the key (env file value)
-  ce=""; grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:' "${F104_COMPOSE_FILE:-/nonexistent}" 2>/dev/null \
-    && ce=",\"SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL\":\"$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=//p' "$F104_ENV_FILE")\""
-  grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:' "${F104_COMPOSE_FILE:-/nonexistent}" 2>/dev/null \
-    && ce="$ce,\"SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL\":\"$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=//p' "$F104_ENV_FILE")\""
-  printf '{"services":{"app":{"image":"%s","environment":{"SPRING_PROFILES_ACTIVE":"prod"%s}},"ai":{"image":"%s","environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' \
-    "${BACKEND_IMAGE:-ssabangpalbang-backend:prod}" "$ce" "$ai" "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
+  # app environment: rendered from the files the app was created from (app.files), like Compose
+  appenv='{"SPRING_PROFILES_ACTIVE":"prod"}'
+  [ -f "$S/app.files" ] && appenv=$(python3 "$STUB_RENDER" "$F104_ENV_FILE" $(tr ',' ' ' < "$S/app.files"))
+  printf '{"services":{"app":{"image":"%s","environment":%s},"ai":{"image":"%s","environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' \
+    "${BACKEND_IMAGE:-ssabangpalbang-backend:prod}" "$appenv" "$ai" "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
   exit 0
 fi
+# __sync (fixtures) and up app: the app container takes the rendered environment
+sync_app_env() {
+  python3 "$STUB_RENDER" "$F104_ENV_FILE" $(tr ',' ' ' < "$S/app.files") | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+old = [l.rstrip("\n") for l in open(sys.argv[1]) if "=" in l]
+keep = [l for l in old if l.split("=", 1)[0] not in r]
+open(sys.argv[1], "w").write("".join(x + "\n" for x in keep + [k + "=" + v for k, v in r.items()]))' "$S/app.env"
+}
+if [ "$1" = __sync ]; then sync_app_env; exit 0; fi
 echo "BACKEND_IMAGE=${BACKEND_IMAGE:-} AI_IMAGE=${AI_IMAGE:-} $*" >> "$S/compose_calls"
 svc=${!#}; tag=${BACKEND_IMAGE:-$AI_IMAGE}; [ "$svc" = ai ] && tag=$AI_IMAGE
 id=$(cat "$S/tags/$(echo "$tag" | tr ':/' '__')")
 echo "$id" > "$S/$svc.image"; echo healthy > "$S/$svc.health"; echo up > "$S/$svc.internal"
-if [ "$svc" = app ] && [ -n "${F104_COMPOSE_FILE:-}" ]; then
-  grep -v -E '^SSABANGPALBANG_ACCOUNT_DELETION_(CONTACT_EMAIL|PUBLIC_BASE_URL)=' "$S/app.env" > "$S/app.env.new"
-  grep '^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=' "$F104_ENV_FILE" >> "$S/app.env.new"
-  grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:' "$F104_COMPOSE_FILE" \
-    && grep '^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=' "$F104_ENV_FILE" >> "$S/app.env.new"
-  mv "$S/app.env.new" "$S/app.env"
+if [ "$svc" = app ] && [ -f "$S/app.files" ]; then
+  sync_app_env
   if [ -f "$S/unhealthy_once" ]; then rm -f "$S/unhealthy_once"; echo unhealthy > "$S/app.health"; fi
 fi
 exit 0
@@ -193,7 +197,7 @@ EOF
 # host the review file is created with install -m 0644 and migreview requires exactly root 644.
 run_step() {
   (
-    export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
+    export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo STUB_RENDER=$HERE/compose_render.py F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
       F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
       F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 F104_WATCH_MINUTES=1 F104_WATCH_POLL_SECONDS=0 \
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
@@ -471,38 +475,49 @@ check "envcheck: reports key sources, container state, purge preview and CD stat
   'CONTAINER SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=ABSENT' '^PENDING_DUE_NOW=' '^TIMER=' '^F104_OPS_RESULT=PASS$' '!dainreason'
 
 # envapply: host Compose without the contact key (predates develop 1d38924), app on the latest success
-envapply_env() {
+envapply_env() {  # $1 = layout: override (production 2026-10-27, default), base, envfile, none
   new_env; set_container app sha256:preapp "$SHA" healthy up; echo sha256:preapp > "$S/tags/ssabangpalbang-backend_f104-x"
-  printf 'services:\n  app:\n    environment:\n      SSABANGPALBANG_MEMBER_PURGE_ENABLED: ${SSABANGPALBANG_MEMBER_PURGE_ENABLED:-false}\n      SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-x}\n      TZ: Asia/Seoul\n' > "$T/compose.yml"
+  local url='      SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-x}\n'
+  printf 'services:\n  app:\n    image: ${BACKEND_IMAGE:-x}\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n%s      TZ: Asia/Seoul\n  ai:\n    environment:\n      AI_PORT: "8000"\n' \
+    "$([ "${1:-override}" = base ] && printf "$url")" > "$T/compose.yml"
+  case "${1:-override}" in
+    override) printf 'services:\n  app:\n    environment:\n%s\n' "$(printf "$url")" > "$T/oauth.override.yml" ;;
+    envfile)  printf 'services:\n  app:\n    env_file: ${HOME}/.env.prod\n' > "$T/oauth.override.yml" ;;
+    *)        printf 'services:\n  app:\n    environment:\n      OAUTH_X: ${OAUTH_X:-y}\n' > "$T/oauth.override.yml" ;;
+  esac
   printf 'POSTGRES_PASSWORD=pw-secret\nSSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://k15f104.p.ssafy.io\n' > "$T/env.prod"
-  echo SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://k15f104.p.ssafy.io >> "$S/app.env"
-  cp "$T/compose.yml" "$T/compose.orig"; cp "$T/env.prod" "$T/env.orig"
+  echo "$T/compose.yml,$T/oauth.override.yml,$T/pins.yml" > "$S/app.files"
+  STUB_STATE=$S STUB_RENDER=$HERE/compose_render.py F104_ENV_FILE=$T/env.prod PATH="$T/bin:$PATH" "$T/bin/f104-compose" __sync
+  for f in compose.yml oauth.override.yml env.prod; do cp "$T/$f" "$T/$f.orig"; done
 }
+files_unchanged() { cmp -s "$T/compose.yml" "$T/compose.yml.orig" && cmp -s "$T/oauth.override.yml" "$T/oauth.override.yml.orig" && cmp -s "$T/env.prod" "$T/env.prod.orig"; }
 
 # 47. contact e-mail applied: Compose line added once, env key appended, app recreated with the same image
 envapply_env; run_step envapply
-check "envapply: contact e-mail reaches the app and the page, nothing else changes" '^RELEASE_LOCK=HELD$' 'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=APPENDED' 'COMPOSE_FILE=CONTACT_LINE_ADDED' \
+grep -c 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL' "$T/oauth.override.yml" | grep -qx 1 && cmp -s "$T/compose.yml" "$T/compose.yml.orig" && echo ADDED_ONCE_IN_OVERRIDE >> "$T/out"
+check "envapply: base URL only in an override (2026-10-27 COMPOSE_ANCHOR_MISSING) - contact added next to it" '^RELEASE_LOCK=HELD$' \
+  'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=APPENDED' 'ADDED_NEXT_TO_BASE_URL_IN .*oauth.override.yml' 'ADDED_ONCE_IN_OVERRIDE' 'KEY_SOURCE .*oauth.override.yml' \
   'RENDERED=app SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=expected' 'ACCOUNT_DELETE_PAGE=contact line with mailto shown' 'purge flag untouched' '^F104_OPS_RESULT=PASS$' '!pw-secret' '!dainreason'
 
 # 48. a release is due (production behind the latest success): nothing is touched
 envapply_env; set_container app sha256:preapp "$OLD" healthy up; run_step envapply
-cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_UNCHANGED >> "$T/out"
+files_unchanged && echo FILES_UNCHANGED >> "$T/out"
 check "envapply: waits for a pending release" 'F104_OPS_FAIL_REASON=RELEASE_PENDING' 'FILES_UNCHANGED' '!RELEASE_LOCK=HELD'
 
 # 49. the CD release lock stays busy: nothing is touched
 envapply_env; touch "$S/lock_busy"; run_step envapply
-cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_UNCHANGED >> "$T/out"
+files_unchanged && echo FILES_UNCHANGED >> "$T/out"
 check "envapply: refuses while a release holds the lock" 'F104_OPS_FAIL_REASON=RELEASE_LOCK_BUSY' 'FILES_UNCHANGED'
 
 # 50. the recreated app is unhealthy: both files restored, app recreated again with the same image
 envapply_env; touch "$S/unhealthy_once"; run_step envapply
-cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_RESTORED >> "$T/out"
+files_unchanged && echo FILES_RESTORED >> "$T/out"
 check "envapply: failed verification restores the files and the app" 'VERIFY_FAIL=' '^ROLLBACK=PASS$' 'FILES_RESTORED' 'F104_OPS_FAIL_REASON=ENVAPPLY_VERIFY_FAILED'
 
 # 51. already applied: no second change
-envapply_env; printf '      SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL: ${SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:-x}\n' >> "$T/compose.yml"
+envapply_env; printf '      SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL: ${SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:-x}\n' >> "$T/oauth.override.yml"
 echo 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=dainreason0617@gmail.com' >> "$T/env.prod"
-echo 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=dainreason0617@gmail.com' >> "$S/app.env"; run_step envapply
+STUB_STATE=$S STUB_RENDER=$HERE/compose_render.py F104_ENV_FILE=$T/env.prod PATH="$T/bin:$PATH" "$T/bin/f104-compose" __sync; run_step envapply
 check "envapply: already applied is a no-op" '^ACCOUNT_DELETION_SETTINGS=ALREADY_APPLIED$' '^F104_OPS_RESULT=PASS$' '!RELEASE_LOCK=HELD'
 
 # 52. new public base URL before patch release 4: every later release would fail, so refuse
@@ -571,6 +586,29 @@ domain_env; F104_DOMAIN_MODE=apply run_step domainapply
 [ -s "$T/assets/current/share/report-open.js" ] && echo SHARE_OK >> "$T/out"
 check "domainapply apply: new domain served, old domain and /ws unchanged" 'CERTBOT_DRY_RUN=PASS' 'SHARE_OK' \
   'APP_LINKS=NOT_COMPLETE' 'RENEWAL_DRY_RUN=PASS' '^F104_OPS_RESULT=PASS$'
+
+# 62. second run after a successful one: no second line anywhere, nothing recreated
+envapply_env; run_step envapply; cp "$T/out" "$T/out.first"; run_step envapply
+[ "$(cat "$T/compose.yml" "$T/oauth.override.yml" | grep -c SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL)" = 1 ] && echo ONE_LINE_TOTAL >> "$T/out"
+check "envapply: repeating after success changes nothing" '^ACCOUNT_DELETION_SETTINGS=ALREADY_APPLIED$' 'ONE_LINE_TOTAL' '!RELEASE_LOCK=HELD'
+
+# 63. Compose already passes the env file to the app (env_file): only .env.prod changes
+envapply_env envfile; run_step envapply
+cmp -s "$T/compose.yml" "$T/compose.yml.orig" && cmp -s "$T/oauth.override.yml" "$T/oauth.override.yml.orig" && echo COMPOSE_UNTOUCHED >> "$T/out"
+check "envapply: env_file layout needs no Compose edit" 'COMPOSE_EDIT=NOT_NEEDED' 'COMPOSE_UNTOUCHED' '^F104_OPS_RESULT=PASS$'
+
+# 64. no account-deletion line in any file: contact added at the end of the base app environment
+envapply_env none; run_step envapply
+grep -B1 -A1 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL' "$T/compose.yml" | grep -q 'TZ: Asia/Seoul' && echo IN_APP_ENVIRONMENT >> "$T/out"
+check "envapply: no anchor anywhere - added to the base app environment block" 'ADDED_TO_APP_ENVIRONMENT_IN .*compose.yml' 'IN_APP_ENVIRONMENT' '^F104_OPS_RESULT=PASS$'
+
+# 65. base URL literal in the override + new public URL: that line is replaced, nothing else
+envapply_env; sed -i 's#\${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-x}#https://k15f104.p.ssafy.io#' "$T/oauth.override.yml"
+STUB_STATE=$S STUB_RENDER=$HERE/compose_render.py F104_ENV_FILE=$T/env.prod PATH="$T/bin:$PATH" "$T/bin/f104-compose" __sync
+echo 'not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr")' >> "$T/deploy-app"
+F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=yes run_step envapply
+grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: https://ssabangpalbang.kr' "$T/oauth.override.yml" && echo LITERAL_NOW_NEW >> "$T/out"
+check "envapply: literal base URL in an override is replaced on its own line" 'LITERAL_REPLACED_IN .*oauth.override.yml' 'LITERAL_NOW_NEW' '^F104_OPS_RESULT=PASS$'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

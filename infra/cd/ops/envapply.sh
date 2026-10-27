@@ -9,8 +9,10 @@
 #             photo/voice, review and GPS data; verified unchanged below)
 #   precheck  production on the latest CI success (else the timer is about to recreate the app)
 #   change    under the CD controller's own release lock (the timer stays enabled; its minute run
-#             skips meanwhile): back up .env.prod and the host Compose file (cp -p), set the keys in
-#             .env.prod, add develop's Compose line for the contact key only if the host file lacks it
+#             skips meanwhile): back up .env.prod and every Compose file the app was created from
+#             (cp -p), set the keys in .env.prod; only if Compose then still lacks a value, edit the
+#             file that defines it (or add the contact key next to the base URL line, or at the end
+#             of the app environment block) — never a second line for a key
 #   check     rendered Compose: the keys have the values, every other app/ai setting hash-equal
 #   apply     recreate the app container only, with the image it runs now (no build, no pull)
 #   verify    same image id, healthy, internal/public health, the container has the values and all
@@ -24,7 +26,6 @@ URL_KEY=SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL
 CONTACT=${F104_CONTACT_EMAIL:-dainreason0617@gmail.com}
 NEW_URL=${F104_PUBLIC_BASE_URL:-}
 ENV_FILE=${F104_ENV_FILE:-$SRC/infra/.env.prod}
-COMPOSE_FILE=${F104_COMPOSE_FILE:-$SRC/infra/docker-compose.prod.yml}
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 WORK=$OPS_STATE/envapply-$TS
 mkdir -p "$WORK" || fail WORKDIR_CREATE_FAILED "$WORK"
@@ -86,8 +87,17 @@ FLYWAY_BEFORE=$(pg_ro "SELECT max(version::int) || '/' || (SELECT count(*) FROM 
 kv FLYWAY_TOP_AND_FAILED "$FLYWAY_BEFORE"
 kv PURGE_FLAG_CONTAINER "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>/dev/null | sed -n 's/^SSABANGPALBANG_MEMBER_PURGE_ENABLED=//p' | grep . || echo absent)"
 if has_all "$WORK/container-app-before" && page_ok "$PUBLIC_URL"; then kv ACCOUNT_DELETION_SETTINGS ALREADY_APPLIED; kv F104_OPS_RESULT PASS; exit 0; fi
-sudo -n grep -q -E "^[[:space:]]*$URL_KEY:" "$COMPOSE_FILE" \
-  || fail COMPOSE_ANCHOR_MISSING "host Compose has no $URL_KEY line"
+# The Compose files the running app was created from, in Compose's order (later files win). The
+# keys are set where the app's account-deletion settings already live: production's base file has
+# no base URL line, it comes from an override (2026-10-27 COMPOSE_ANCHOR_MISSING).
+mapfile -t CFILES < <(compose_files_all "$APP")
+[ "${#CFILES[@]}" -gt 0 ] || fail COMPOSE_FILES_UNKNOWN "$APP has no com.docker.compose.project.config_files label"
+for f in "${CFILES[@]}"; do sudo -n test -f "$f" || fail COMPOSE_FILE_MISSING "$f"; done
+kv COMPOSE_FILES "$(printf '%s\n' "${CFILES[@]}" | paste -sd, -)"
+for f in "${CFILES[@]}"; do
+  sudo -n grep -n -o -E '^[[:space:]]*(- )?(env_file|SSABANGPALBANG_ACCOUNT_DELETION_[A-Z_]+|SSABANGPALBANG_MEMBER_PURGE_ENABLED)' "$f" 2>/dev/null \
+    | sed -E "s#^([0-9]+):[[:space:]]*#KEY_SOURCE $f:\\1 #"
+done
 
 sec "2. change (under the CD controller's release lock)"
 unlock() { unlock_release; }
@@ -97,19 +107,27 @@ kv RELEASE_LOCK HELD
 if release_pending || [ "$(image_id_of "$APP")" != "$APP_IMAGE_ID" ]; then
   unlock; fail RELEASE_PENDING "a release ran or is due while waiting for the lock; run envapply again"
 fi
-sudo -n cp -p "$ENV_FILE" "$ENV_FILE.before-envapply-$TS" && sudo -n cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.before-envapply-$TS" \
-  || { unlock; fail BACKUP_FAILED; }
-kv BACKUPS "$ENV_FILE.before-envapply-$TS $COMPOSE_FILE.before-envapply-$TS"
+BACKUPS=("$ENV_FILE" "${CFILES[@]}")
+for f in "${BACKUPS[@]}"; do sudo -n cp -p "$f" "$f.before-envapply-$TS" || { unlock; fail BACKUP_FAILED "$f"; }; done
+kv BACKUPS "$(printf '%s.before-envapply-'"$TS"'\n' "${BACKUPS[@]}" | paste -sd' ' -)"
 restore() {
-  sudo -n cp -p "$ENV_FILE.before-envapply-$TS" "$ENV_FILE" && sudo -n cp -p "$COMPOSE_FILE.before-envapply-$TS" "$COMPOSE_FILE"
+  local f rc=0
+  for f in "${BACKUPS[@]}"; do sudo -n cp -p "$f.before-envapply-$TS" "$f" || rc=1; done
+  return $rc
 }
-# Edits in place, keeping owner and mode: set each key in .env.prod (replace or append); add
-# develop's Compose line for the contact key under the base URL line, same indentation, if missing.
-sudo -n python3 - "$ENV_FILE" "$COMPOSE_FILE" "${SETS[@]}" <<'PY' > "$WORK/edit.out" 2>&1
+# Edits in place, keeping owner and mode. Mode env: set each key in .env.prod (replace or append).
+# Mode compose: for a key Compose does not pass yet, a literal value is replaced on its own line; a
+# missing contact key is added next to the effective base URL line (same indentation and syntax),
+# else at the end of the app service's environment block of the base file. Never a second line.
+edit() {
+  sudo -n python3 - "$@" <<'PY' >> "$WORK/edit.out" 2>&1
 import os, re, sys
-env_path, compose_path, *sets = sys.argv[1:]
+mode, env_path, *rest = sys.argv[1:]
+files = rest[:rest.index('--')] if '--' in rest else []
+sets = rest[rest.index('--') + 1:] if '--' in rest else rest
 CONTACT_KEY = 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL'
 URL_KEY = 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL'
+DEFAULT_CONTACT = 'dainreason0617@gmail.com'
 
 def write(path, text):
     st = os.stat(path)
@@ -121,37 +139,113 @@ def write(path, text):
     os.chmod(tmp, st.st_mode & 0o7777)
     os.replace(tmp, path)
 
-lines = open(env_path, encoding='utf-8', newline='').read().splitlines(keepends=True)
+for kv in sets:
+    if kv.split('=', 1)[0] == 'SSABANGPALBANG_MEMBER_PURGE_ENABLED':
+        sys.exit('REFUSED_PURGE_FLAG')
+
+if mode == 'env':
+    lines = open(env_path, encoding='utf-8', newline='').read().splitlines(keepends=True)
+    for kv in sets:
+        key, value = kv.split('=', 1)
+        hits = [i for i, l in enumerate(lines) if re.match(re.escape(key) + r'=', l)]
+        if len(hits) > 1:
+            sys.exit('DUPLICATE_KEY_IN_ENV_FILE ' + key)
+        if hits:
+            eol = '\r\n' if lines[hits[0]].endswith('\r\n') else '\n'
+            lines[hits[0]] = key + '=' + value + eol
+            print('ENV_FILE ' + key + '=REPLACED')
+        else:
+            if lines and not lines[-1].endswith('\n'):
+                lines[-1] += '\n'
+            lines.append(key + '=' + value + '\n')
+            print('ENV_FILE ' + key + '=APPENDED')
+    write(env_path, ''.join(lines))
+    sys.exit(0)
+
+text = {f: open(f, encoding='utf-8', newline='').read().splitlines(keepends=True) for f in files}
+entry = lambda key: re.compile(r'^(\s*)(- )?' + re.escape(key) + r'\s*([:=])\s*(.*?)\s*$')
+
+def defining(key):
+    """(file, line index, match) of the effective (last) definition of key, or None."""
+    found = None
+    for f in files:
+        for i, l in enumerate(text[f]):
+            m = entry(key).match(l.rstrip('\r\n'))
+            if m:
+                found = (f, i, m)
+    return found
+
+def eol_of(lines):
+    return '\r\n' if any(l.endswith('\r\n') for l in lines) else '\n'
+
+def terminated(lines, i):
+    """Line i ends with a newline (a last line without one would swallow an inserted line)."""
+    if not lines[i].endswith('\n'):
+        lines[i] += eol_of(lines)
+
+def line_for(m, key, value, eol='\n'):
+    return m.group(1) + ('- ' + key + '=' + value if m.group(2) else key + ': ' + value) + eol
+
 for kv in sets:
     key, value = kv.split('=', 1)
-    if key == 'SSABANGPALBANG_MEMBER_PURGE_ENABLED':
-        sys.exit('REFUSED_PURGE_FLAG')
-    hits = [i for i, l in enumerate(lines) if re.match(re.escape(key) + r'=', l)]
-    if len(hits) > 1:
-        sys.exit('DUPLICATE_KEY_IN_ENV_FILE ' + key)
-    if hits:
-        eol = '\r\n' if lines[hits[0]].endswith('\r\n') else '\n'
-        lines[hits[0]] = key + '=' + value + eol
-        print('ENV_FILE ' + key + '=REPLACED')
-    else:
-        if lines and not lines[-1].endswith('\n'):
-            lines[-1] += '\n'
-        lines.append(key + '=' + value + '\n')
-        print('ENV_FILE ' + key + '=APPENDED')
-write(env_path, ''.join(lines))
-
-compose = open(compose_path, encoding='utf-8', newline='').read()
-if re.search(r'^\s*' + CONTACT_KEY + r':', compose, re.M):
-    print('COMPOSE_FILE=ALREADY_PASSES_CONTACT_KEY')
-else:
-    m = list(re.finditer(r'^(\s*)' + URL_KEY + r':[^\n]*\n', compose, re.M))
-    if len(m) != 1:
-        sys.exit('COMPOSE_ANCHOR_NOT_UNIQUE')
-    line = m[0].group(1) + CONTACT_KEY + ': ${' + CONTACT_KEY + ':-dainreason0617@gmail.com}\n'
-    write(compose_path, compose[:m[0].end()] + line + compose[m[0].end():])
-    print('COMPOSE_FILE=CONTACT_LINE_ADDED')
+    hit = defining(key)
+    if hit:
+        f, i, m = hit
+        if '${' in m.group(4):
+            print('COMPOSE ' + key + '=FROM_ENV_FILE_VIA ' + f)
+            continue
+        text[f][i] = line_for(m, key, value, eol_of(text[f]))
+        write(f, ''.join(text[f]))
+        print('COMPOSE ' + key + '=LITERAL_REPLACED_IN ' + f)
+        continue
+    if key != CONTACT_KEY:
+        sys.exit('KEY_NOT_IN_COMPOSE ' + key)
+    ref = '${' + key + ':-' + DEFAULT_CONTACT + '}'
+    anchor = defining(URL_KEY)
+    if anchor:
+        f, i, m = anchor
+        terminated(text[f], i)
+        text[f].insert(i + 1, line_for(m, key, ref, eol_of(text[f])))
+        write(f, ''.join(text[f]))
+        print('COMPOSE ' + key + '=ADDED_NEXT_TO_BASE_URL_IN ' + f)
+        continue
+    base = files[0]
+    lines = text[base]
+    app = next((i for i, l in enumerate(lines) if re.match(r'^  app:\s*$', l)), None)
+    if app is None:
+        sys.exit('APP_SERVICE_NOT_FOUND ' + base)
+    end = next((i for i in range(app + 1, len(lines)) if lines[i].strip() and not lines[i].startswith('   ')), len(lines))
+    env = next((i for i in range(app + 1, end) if re.match(r'^    environment:\s*$', lines[i])), None)
+    if env is None:
+        sys.exit('APP_ENVIRONMENT_NOT_FOUND ' + base)
+    children = [i for i in range(env + 1, end) if lines[i].strip() and not lines[i].lstrip().startswith('#')]
+    block = []
+    for i in children:
+        if len(lines[i]) - len(lines[i].lstrip(' ')) <= 4:
+            break
+        block.append(i)
+    if not block:
+        sys.exit('APP_ENVIRONMENT_EMPTY ' + base)
+    first = lines[block[0]]
+    indent = first[:len(first) - len(first.lstrip(' '))]
+    style_list = first.lstrip(' ').startswith('- ')
+    terminated(lines, block[-1])
+    new = indent + ('- ' + key + '=' + ref if style_list else key + ': ' + ref) + eol_of(lines)
+    lines.insert(block[-1] + 1, new)
+    write(base, ''.join(lines))
+    print('COMPOSE ' + key + '=ADDED_TO_APP_ENVIRONMENT_IN ' + base)
 PY
-EDIT_RC=$?
+}
+: > "$WORK/edit.out"
+edit env "$ENV_FILE" "${SETS[@]}"; EDIT_RC=$?
+if [ "$EDIT_RC" = 0 ]; then
+  rendered app > "$WORK/render-app-env-only" 2>/dev/null
+  if has_all "$WORK/render-app-env-only"; then
+    echo "COMPOSE_EDIT=NOT_NEEDED (Compose already passes the values from $ENV_FILE)" >> "$WORK/edit.out"
+  else
+    edit compose "$ENV_FILE" "${CFILES[@]}" -- "${SETS[@]}"; EDIT_RC=$?
+  fi
+fi
 mask < "$WORK/edit.out"
 [ "$EDIT_RC" = 0 ] || { restore; unlock; fail FILE_EDIT_FAILED "$(tail -1 "$WORK/edit.out" | mask)"; }
 
@@ -201,7 +295,7 @@ if recreate_app && result=$(verify_after); then
   kv FLYWAY_TOP_AND_FAILED "$FLYWAY_BEFORE (unchanged)"
   kv PUBLIC_HEALTH_HTTP "$(http_code "$PUBLIC_URL/actuator/health")"
   kv TIMER "$(systemctl is-active f104-auto-deploy.timer)/$(systemctl is-enabled f104-auto-deploy.timer)"
-  kv PERSISTENCE "values live in $ENV_FILE and $COMPOSE_FILE; the CD controller recreates the app from the same files"
+  kv PERSISTENCE "values live in $ENV_FILE and the Compose files above; the CD controller recreates the app from the same files"
   kv F104_OPS_RESULT PASS
   exit 0
 fi
