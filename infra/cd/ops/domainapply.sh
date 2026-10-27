@@ -49,10 +49,14 @@ site_restore() {  # original site file back, test, reload
 }
 
 sec "1. precheck"
+# A pending app release does not conflict with nginx/certificates; only a release running at the
+# same moment does, and apply holds the CD lock for that (2026-10-27: frequent develop merges kept a
+# release pending, so "no release pending" almost never held).
 if release_pending; then
-  fail RELEASE_PENDING "the timer will release #$BUILD ($SHA) next; run domainapply after it"
+  kv RELEASE_STATE "#$BUILD $SHA pending (apply waits for the CD lock and holds it; the release follows afterwards)"
 fi
-kv PRODUCTION "#$BUILD $SHA app=$APP_REV"
+kv PRODUCTION "app=$APP_REV latest_success=#$BUILD $SHA"
+[[ "$APP_REV" =~ ^[0-9a-f]{40}$ ]] || fail PRODUCTION_REVISION_UNKNOWN "$APP_REV"
 sudo -n test -f "$SCRIPT_SRC" || fail SCRIPT_MISSING "$SCRIPT_SRC"
 kv SCRIPT_SHA256 "$(sudo -n sha256sum "$SCRIPT_SRC" | cut -d' ' -f1)"
 [ "$(sudo -n sha256sum "$SCRIPT_SRC" | cut -d' ' -f1)" = "$REVIEWED_SHA" ] \
@@ -107,8 +111,10 @@ if [ "$MODE" = plan ]; then
 fi
 
 sec "3. apply (under the CD release lock)"
-hold_release_lock "$BK/lock-held" || fail RELEASE_LOCK_BUSY "a release holds the CD lock; run domainapply after it"
-if release_pending; then unlock_release; fail RELEASE_PENDING "a release is due; run domainapply after it"; fi
+# Wait (up to 45 min) for a running release to finish, then hold the lock: the timer's runs skip
+# until the change is verified; a pending release follows afterwards.
+F104_LOCK_WAIT_SECONDS=${F104_LOCK_WAIT_SECONDS:-2700} hold_release_lock "$LOGD/lock-held"   || fail RELEASE_LOCK_BUSY "a release held the CD lock for ${F104_LOCK_WAIT_SECONDS:-2700}s; nothing changed"
+kv RELEASE_LOCK "HELD (app=$(image_revision "$(image_id_of "$APP")"))"
 abort() {  # $1 reason, $2 detail
   site_restore && kv ROLLBACK "PASS (original $SITE restored, nginx reloaded)" || kv ROLLBACK "FAIL (restore $BK/site.orig by hand)"
   kv OLD_DOMAIN_AFTER_ROLLBACK "health=$(http_code "$PUBLIC_URL/actuator/health") ws=$(ws_code "$PUBLIC_URL")"
@@ -125,14 +131,14 @@ sudo -n cp "$BK/site.candidate" "$SITE" && sudo -n nginx -t >/dev/null 2>&1 && s
 kv NGINX_CANDIDATE RELOADED
 # Share files from the CI-verified commit production runs; root-owned. assetlinks.json is left out.
 STAGE=$(mktemp -d)
-docker exec "$JK" git -C "$WORKSPACE" archive "$SHA" infra/nginx/www/share 2>>"$ERRLOG" | tar -x -C "$STAGE" 2>>"$ERRLOG" \
-  && [ -s "$STAGE/infra/nginx/www/share/report-open.js" ] || { rm -rf "$STAGE"; abort SHARE_FILES_UNAVAILABLE "infra/nginx/www/share at $SHA"; }
+docker exec "$JK" git -C "$WORKSPACE" archive "$APP_REV" infra/nginx/www/share 2>>"$ERRLOG" | tar -x -C "$STAGE" 2>>"$ERRLOG" \
+  && [ -s "$STAGE/infra/nginx/www/share/report-open.js" ] || { rm -rf "$STAGE"; abort SHARE_FILES_UNAVAILABLE "infra/nginx/www/share at $APP_REV"; }
 sudo -n install -d -o root -g root -m 0755 "$ASSETS" "$ASSETS/share" || { rm -rf "$STAGE"; abort ASSET_DIR_FAILED "$ASSETS"; }
 for f in report-open.js report.webmanifest; do
   sudo -n install -o root -g root -m 0644 "$STAGE/infra/nginx/www/share/$f" "$ASSETS/share/$f" || { rm -rf "$STAGE"; abort ASSET_INSTALL_FAILED "$f"; }
 done
 rm -rf "$STAGE"
-kv SHARE_FILES "$ASSETS/share/{report-open.js,report.webmanifest} root 0644 from $SHA"
+kv SHARE_FILES "$ASSETS/share/{report-open.js,report.webmanifest} root 0644 from the running revision $APP_REV"
 kv OLD_DOMAIN_AFTER_RELOAD "health=$(http_code "$PUBLIC_URL/actuator/health") share_js=$(http_code "$PUBLIC_URL/share/report-open.js") ws=$(ws_code "$PUBLIC_URL")"
 [ "$(http_code "$PUBLIC_URL/actuator/health")" = 200 ] || abort OLD_DOMAIN_BROKEN_AFTER_RELOAD "health"
 # Let's Encrypt staging first: proves the HTTP-01 challenge for both names without a real certificate.

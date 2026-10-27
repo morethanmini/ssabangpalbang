@@ -499,10 +499,10 @@ check "envapply: base URL only in an override (2026-10-27 COMPOSE_ANCHOR_MISSING
   'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=APPENDED' 'ADDED_NEXT_TO_BASE_URL_IN .*oauth.override.yml' 'ADDED_ONCE_IN_OVERRIDE' 'KEY_SOURCE .*oauth.override.yml' \
   'RENDERED=app SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=expected' 'ACCOUNT_DELETE_PAGE=contact line with mailto shown' 'purge flag untouched' '^F104_OPS_RESULT=PASS$' '!pw-secret' '!dainreason'
 
-# 48. a release is due (production behind the latest success): nothing is touched
+# 48. a release is due but not running (2026-10-27: frequent develop merges): not a conflict; the
+#     change holds the CD lock and the release follows afterwards with the same edited files
 envapply_env; set_container app sha256:preapp "$OLD" healthy up; run_step envapply
-files_unchanged && echo FILES_UNCHANGED >> "$T/out"
-check "envapply: waits for a pending release" 'F104_OPS_FAIL_REASON=RELEASE_PENDING' 'FILES_UNCHANGED' '!RELEASE_LOCK=HELD'
+check "envapply: a pending (not running) release does not block" 'RELEASE_STATE=.*pending' '^RELEASE_LOCK=HELD$' '^F104_OPS_RESULT=PASS$'
 
 # 49. the CD release lock stays busy: nothing is touched
 envapply_env; touch "$S/lock_busy"; run_step envapply

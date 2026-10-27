@@ -62,8 +62,10 @@ page_ok() {  # $1 = base URL: the deletion page there shows the contact line wit
 others_except_keys() { grep -v -E "$SET_KEYS_RE" "$1"; }
 
 sec "1. precheck"
+# A pending release does not conflict (it will recreate the app from the same edited files later);
+# only one running at the same moment does, and the change below holds the CD lock for that.
 if release_pending; then
-  fail RELEASE_PENDING "the timer will release #$BUILD ($SHA) next and recreate the app (now $APP_REV); run envapply after it"
+  kv RELEASE_STATE "#$BUILD $SHA pending (envapply waits for the CD lock and holds it; the release follows afterwards)"
 fi
 kv LATEST_CI_SUCCESS "#$BUILD $SHA"; kv APP_REVISION "$APP_REV"
 APP_IMAGE_REF=$(docker inspect -f '{{.Config.Image}}' "$APP"); APP_IMAGE_ID=$(image_id_of "$APP")
@@ -101,11 +103,11 @@ done
 
 sec "2. change (under the CD controller's release lock)"
 unlock() { unlock_release; }
-hold_release_lock "$WORK/lock-held"   || fail RELEASE_LOCK_BUSY "a release held $RELEASE_LOCK_FILE for ${F104_LOCK_WAIT_SECONDS:-300}s; run envapply after it"
+F104_LOCK_WAIT_SECONDS=${F104_LOCK_WAIT_SECONDS:-2700} hold_release_lock "$WORK/lock-held"   || fail RELEASE_LOCK_BUSY "a release held $RELEASE_LOCK_FILE for ${F104_LOCK_WAIT_SECONDS:-2700}s; nothing changed"
 kv RELEASE_LOCK HELD
 # A release may have finished while waiting: then the app was just recreated from a new image.
-if release_pending || [ "$(image_id_of "$APP")" != "$APP_IMAGE_ID" ]; then
-  unlock; fail RELEASE_PENDING "a release ran or is due while waiting for the lock; run envapply again"
+if [ "$(image_id_of "$APP")" != "$APP_IMAGE_ID" ]; then
+  unlock; fail RELEASE_RAN_WHILE_WAITING "the app was recreated by a release while waiting; nothing changed, run envapply again"
 fi
 BACKUPS=("$ENV_FILE" "${CFILES[@]}")
 for f in "${BACKUPS[@]}"; do sudo -n cp -p "$f" "$f.before-envapply-$TS" || { unlock; fail BACKUP_FAILED "$f"; }; done
