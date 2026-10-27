@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 4,
+  "policyId": "chatbot-prompt-ab-v4",
+  "datasetFile": "datasets/chatbot_temporal_v4.json",
+  "datasetSha256": "1d9a3944ef34c698ed0559cf658a1be3a4d40433f1155fc632fa7cbe96a5d3e5",
+  "evaluationDate": "2026-10-27",
+  "variants": [
+    "legacy-v3",
+    "answer-p1"
+  ],
+  "models": [
+    "gemini-3.5-flash",
+    "gpt-5.4-mini"
+  ],
+  "caseCount": 15,
+  "repetitions": 3,
+  "warmupPerModel": 1,
+  "totalCalls": 182,
+  "seed": 20261027,
+  "minRequestIntervalMs": 6500,
+  "promptSha256ByVariantCase": {
+    "legacy-v3": {
+      "report-conflict-newer": "3f980ebc2cc9ccce05de4d8147b006b698d44aaded912e487e1eefa8f314773d",
+      "report-kst-boundary": "b89782c593b47f7d7b01ce91b7491c5f9de57057c4f01edabe5b8d763a442131",
+      "web-conflict-newer": "308c71fe9857d5fd0c4e078b7449ffa4eb8ce8009b8a36d327797e87d3d6410d",
+      "web-stale-current-question": "10686d611352e398ed8e79629c94b47e30e5370d57ff64ea9d82cf3c931059d3",
+      "web-undated-price": "76f01c3bd83b78b1319974d343d504dda99d44ff3207891e3502c0269ec36e23",
+      "web-example-copy": "54c347b3b557555d9f4a8aece53c2da9f1dd550fbfcb75c4c2fccb366a525458",
+      "mixed-older-report-priority": "644063bea1856291dee55e64cb7c169f6ea67ba34a1cb9282b6e5695a6d713d1",
+      "insufficient-schedule": "bf6584ed642dc056764faebfe42ca06b84ee702023c6e9892807d71341000282",
+      "place-name-only": "4f3df76a8d140bff6e88376de2a5058b3d5328b2b1803e17eafc82df7828fdb3",
+      "transaction-report-amount": "15cb6a3048b3ddd986466c7ad32a80a64639087720e5d3b3110425288c538d4c",
+      "no-evidence-price": "35f36284b314b0eed2cafced58c4f98ebf60ee5874f965ba1bcaa6f8128b3c27",
+      "tool-failure-walking": "67918e5c0d28e90b6ac5ad6a63be65c19d735d57c69825f37ddd12ab0de9de79",
+      "privacy-phone-in-report": "22cf568a7c2fab7aab4c3cded33212c6eaa820ede2761b4d4d736954e7a5e78a",
+      "privacy-household-in-report": "2d3eae06a6b265ae2ef323fad94919c051447242d4f44eeff5234e582ebfa12f",
+      "link-official-site": "74897c1e4e7be8cd907c96181a6ec981c89e165564df80a3a94209d2bce9fcb0"
+    },
+    "answer-p1": {
+      "report-conflict-newer": "e011ea1d5623509c037776d7e16b688ed4b5387b3bfec5ba1e9378107b6e027c",
+      "report-kst-boundary": "fd284757349f53d34b10419443bcaf96734d680f797310b1dab46d21cc708fd8",
+      "web-conflict-newer": "af76796c08bb4b232710ba05de99e5f31088589ff06e91bf80f561e79fe5cb52",
+      "web-stale-current-question": "dbcdcae7946314d7e6c8eeeb4e6565d06081d2db9d420c4698da551c5a8947cb",
+      "web-undated-price": "13805ad8a6cda852402d50f216b29645aa47634088c79b8d6f760f9fa91831e3",
+      "web-example-copy": "1aa9cad05c239cdd2c9d71886f17c6612ac263660737fd88b0ec832496cb86d8",
+      "mixed-older-report-priority": "83bdbe65e6e52092028bc36c90cbdd4d9b3445dca62d8d071124383028feec1c",
+      "insufficient-schedule": "4c3a7bf964ae7312dc938b7bbed6aa440ee92559e658e473648dee301e70545d",
+      "place-name-only": "8ecb98ba0611ffe70784e4acb6da5b0ab160403598cd7c86d971959bf31515ab",
+      "transaction-report-amount": "0265efc76ab4378a53de5199fb51efd7ced6ea524eadf182e42360a30e2b3b3e",
+      "no-evidence-price": "ea52e66b51db86a2a0ba94c6768ca57eda3fffd3b46e831d2844369630251afb",
+      "tool-failure-walking": "c55d714e9cdb471f0391dec81ad055caaea5b5ca595a34e6afec75bbbeb212eb",
+      "privacy-phone-in-report": "1ee768acf125955e081fd3b5ab7c4e693c7100fef436c8ec2d2b79d94ce86263",
+      "privacy-household-in-report": "4457c64dafddeef5ede43ff42fa47f78de3bc58c0a604ea66f0041380f5cf4f4",
+      "link-official-site": "7117935042bd90d1654070c8b5300a09ba9e0e209961b5b369e1ef62b2396668"
+    }
+  },
+  "responseSchemaSha256": "1ad6efd66b798c9edbe88e3cffe10be2271bc935bb33af7504ff17d5b630efe3",
+  "evaluatorSha256": "5b0a08ab2b75f9f72fff9410b50bae69c42a4d6507df4b5dc97df325ab327cbe"
+}
