@@ -1,4 +1,4 @@
-import { Flex, Progress, Table, Typography } from 'antd';
+import { Flex, Table, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -24,7 +24,7 @@ function warningCodes(group: TransactionGapGroup): string[] {
 
 /**
  * 묶음 표. 서버 순서(미매칭 건수↓, aptSeq↑) 그대로 보여 주고 화면이 다시 정렬하지 않습니다(열 정렬 없음).
- * 순위는 페이지를 이어서 매기고, 건수 막대는 이 페이지 첫 행(가장 많은 묶음) 대비입니다.
+ * 순위는 페이지를 이어서 매깁니다.
  */
 export function GroupTable({
   items,
@@ -46,7 +46,6 @@ export function GroupTable({
   /** "처리하기" 주소에 넣을 목록 조건 */
   list: UnmatchedListState;
 }) {
-  const max = Math.max(1, ...(items ?? []).map((group) => group.pendingGapCount));
   return (
     <Table<TransactionGapGroup>
       size="middle"
@@ -92,15 +91,7 @@ export function GroupTable({
           title: '미매칭',
           width: 120,
           render: (_, group) => (
-            <Flex vertical gap={2}>
-              <Typography.Text strong>{formatNumber(group.pendingGapCount)}건</Typography.Text>
-              <Progress
-                percent={(group.pendingGapCount / max) * 100}
-                showInfo={false}
-                size="small"
-                strokeColor={BRAND.primary}
-              />
-            </Flex>
+            <Typography.Text strong>{formatNumber(group.pendingGapCount)}건</Typography.Text>
           ),
         },
         {

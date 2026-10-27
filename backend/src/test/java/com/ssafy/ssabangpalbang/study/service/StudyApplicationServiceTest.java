@@ -220,6 +220,18 @@ class StudyApplicationServiceTest {
     }
 
     @Test
+    void rejectsWhenLeaderWithdrawalIsPending() {
+        stubEligibleApplicantAndStudy();
+        Member withdrawnLeader = leader();
+        ReflectionTestUtils.setField(withdrawnLeader, "status", MemberStatus.WITHDRAWN);
+        when(memberRepository.findById(99L)).thenReturn(Optional.of(withdrawnLeader));
+
+        assertError(ErrorCode.STUDY_APPLICATION_NOT_ALLOWED, () -> service.applyToStudy(
+                10L, 7L, request("RESIDENCE")));
+        verify(applicationRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void rejectsFullCapacity() {
         stubEligibleApplicantAndStudy();
         when(studyMemberRepository.countByStudyIdAndStatus(

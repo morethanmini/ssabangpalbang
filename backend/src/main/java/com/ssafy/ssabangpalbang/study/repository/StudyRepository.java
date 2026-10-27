@@ -77,8 +77,13 @@ public interface StudyRepository extends JpaRepository<Study, Long> {
               )
             """;
 
+    // 탈퇴 유예 중인 스터디장의 스터디는 승인할 사람이 없어 모집 목록에서 뺀다(BE-037). 복구하면 다시 보인다.
     String RECRUITING_FROM = """
             FROM study s
+            JOIN member leader
+                ON leader.id = s.leader_id
+               AND leader.status = 'ACTIVE'
+               AND leader.deleted_at IS NULL
             JOIN LATERAL (
                 SELECT count(*) AS cnt
                 FROM study_member sm
@@ -121,6 +126,19 @@ public interface StudyRepository extends JpaRepository<Study, Long> {
     List<Long> findActiveLeaderStudyIds(
             @Param("memberId") Long memberId
     );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM study s
+                JOIN field_session fs ON fs.study_id = s.id
+                WHERE s.leader_id = :leaderId
+                  AND s.deleted_at IS NULL
+                  AND s.status = 'IN_PROGRESS'
+                  AND fs.status = 'IN_PROGRESS'
+            )
+            """, nativeQuery = true)
+    boolean existsFieldVisitInProgressByLeaderId(@Param("leaderId") Long leaderId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM Study s WHERE s.id = :id AND s.deletedAt IS NULL")

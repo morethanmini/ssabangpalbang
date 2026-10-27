@@ -13,11 +13,12 @@ import jsonschema
 from pydantic import ValidationError
 
 from app.prompts.chatbot_prompt import (
+    ANSWER_SYSTEM_PROMPT,
     SEARCH_QUERY_SYSTEM_PROMPT,
-    SYSTEM_PROMPT,
+    build_answer_prompt,
     build_search_query,
     build_search_query_prompt,
-    build_user_prompt,
+    current_kst_date,
 )
 from app.providers.llm_provider import LlmProvider, LlmProviderError
 from app.providers.web_search_provider import (
@@ -423,12 +424,12 @@ class ChatbotAnswerService:
         hits: Sequence[ReportChunkHit],
         web_results: Sequence[WebSearchResult],
     ) -> LlmAnswerPayload:
-        user_prompt = build_user_prompt(
-            question, profile, hits, web_results
+        user_prompt = build_answer_prompt(
+            question, profile, hits, web_results, today=current_kst_date()
         )
         try:
             raw = await self.provider.complete_json(
-                SYSTEM_PROMPT, user_prompt
+                ANSWER_SYSTEM_PROMPT, user_prompt
             )
         except LlmProviderError as exc:
             raise ChatbotAnswerError("PROVIDER_FAILED", str(exc)) from exc

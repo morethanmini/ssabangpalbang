@@ -39,7 +39,8 @@ public class MemberDataPurgeService {
     }
 
     /**
-     * @return 이번 호출에서 파기했으면 true. 이미 처리됐거나 다른 곳에서 잡고 있으면 false.
+     * @return 이번 호출에서 파기했으면 true. 이미 처리됐거나 다른 곳에서 잡고 있거나,
+     *         스터디장으로 있는 스터디에서 임장이 진행 중이면 false.
      */
     @Transactional
     public boolean purge(Long withdrawalId) {
@@ -63,6 +64,9 @@ public class MemberDataPurgeService {
             );
         }
 
+        if (studyCancelService.hasFieldVisitInProgress(memberId)) {
+            return false; // 임장이 끝난 뒤 다음 실행에서 파기한다
+        }
         studyCancelService.cancelLeaderStudiesOfPurgedMember(memberId, now);
         memberDataPurgeRepository.deletePersonalData(memberId);
         if (withdrawal.isDeleteContents()) {

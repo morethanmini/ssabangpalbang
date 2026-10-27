@@ -18,13 +18,14 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import time
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -32,7 +33,11 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.prompts.chatbot_prompt import SYSTEM_PROMPT, build_user_prompt
+from app.prompts.chatbot_prompt import (
+    ANSWER_SYSTEM_PROMPT,
+    build_answer_prompt,
+    current_kst_date,
+)
 from app.providers.llm_provider import LlmProvider
 from app.providers.web_search_provider import (
     NullWebSearchProvider,
@@ -56,6 +61,7 @@ from app.services.chatbot_answer_service import (
 
 
 EVALUATION_DIR = Path(__file__).resolve().parent
+_PROMPT_TODAY = re.compile(r"\A\[오늘 날짜\]\n(\d{4}-\d{2}-\d{2})\n\n")
 DATASET_PATH = (
     EVALUATION_DIR
     / "datasets"
@@ -516,6 +522,22 @@ class TimedLiveWebProvider(WebSearchProvider):
             )
 
 
+def _prompt_today(user_prompt: str) -> date:
+    """Read the production [오늘 날짜] block; it must be the current KST day.
+
+    The service stamps the date itself, so a run crossing midnight may see
+    the previous day. Anything further away means the prompt was not built
+    by the production service.
+    """
+    match = _PROMPT_TODAY.match(user_prompt)
+    if match is None:
+        raise RuntimeError("user prompt is missing the production [오늘 날짜] block")
+    value = date.fromisoformat(match.group(1))
+    if abs((value - current_kst_date()).days) > 1:
+        raise RuntimeError("user prompt date is not the current KST date")
+    return value
+
+
 class ScriptedPromptProvider(LlmProvider):
     """Deterministic provider fed by actual prompt inputs and evidence order."""
 
@@ -548,13 +570,14 @@ class ScriptedPromptProvider(LlmProvider):
         system_prompt: str,
         user_prompt: str,
     ) -> None:
-        if system_prompt != SYSTEM_PROMPT:
+        if system_prompt != ANSWER_SYSTEM_PROMPT:
             raise RuntimeError("system prompt differs from production prompt")
-        expected_user_prompt = build_user_prompt(
+        expected_user_prompt = build_answer_prompt(
             case.question,
             self.state.profile,
             self.state.prompt_hits,
             self.state.web_results,
+            today=_prompt_today(user_prompt),
         )
         if user_prompt != expected_user_prompt:
             raise RuntimeError(

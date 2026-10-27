@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.auth.token.RefreshTokenStore;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
+import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -82,12 +83,14 @@ class MemberWithdrawalPostgresTest {
     @Autowired MemberDataPurgeService memberDataPurgeService;
     @Autowired MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
     @Autowired MemberWithdrawalRepository memberWithdrawalRepository;
+    @Autowired StudyRepository studyRepository;
 
     @MockitoBean RefreshTokenStore refreshTokenStore;
 
     @BeforeEach
     void setUp() {
         jdbcTemplate.update("DELETE FROM member_withdrawal");
+        jdbcTemplate.update("DELETE FROM field_session");
         jdbcTemplate.update("DELETE FROM study_member");
         jdbcTemplate.update("DELETE FROM study");
         jdbcTemplate.update("DELETE FROM post_comment");
@@ -251,6 +254,35 @@ class MemberWithdrawalPostgresTest {
                 "notification WHERE recipient_id = ? AND type = 'STUDY_CANCELED'",
                 memberId
         )).isOne();
+    }
+
+    @Test
+    void 스터디장이_탈퇴_유예_중이면_모집_목록에서_빠지고_임장_중인_스터디가_있으면_파기를_미룬다() {
+        Long leaderId = insertWithdrawnMember("leaving@example.com", "유예중스터디장");
+        Long activeLeaderId = insertMember("stay@example.com", "남는스터디장", "ACTIVE");
+        Long apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES ('BE037G', '유예 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class);
+        insertStudy(apartmentId, leaderId, "RECRUITING");
+        insertStudy(apartmentId, activeLeaderId, "RECRUITING");
+        Long inProgressId = insertStudy(apartmentId, leaderId, "IN_PROGRESS");
+        Long sessionId = jdbcTemplate.queryForObject(
+                "INSERT INTO field_session (study_id) VALUES (?) RETURNING id",
+                Long.class, inProgressId);
+        Long withdrawalId = insertWithdrawal(leaderId, false, Duration.ofDays(15));
+
+        assertThat(studyRepository.countRecruitingByApartmentId(apartmentId)).isOne();
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isFalse();
+        assertThat(studyStatus(inProgressId)).isEqualTo("IN_PROGRESS");
+        assertThat(count("member_withdrawal WHERE id = ? AND status = 'PENDING'", withdrawalId)).isOne();
+
+        jdbcTemplate.update("UPDATE field_session SET status = 'ENDED', ended_at = now() WHERE id = ?", sessionId);
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isTrue();
+        assertThat(studyStatus(inProgressId)).isEqualTo("CANCELED");
     }
 
     @Test

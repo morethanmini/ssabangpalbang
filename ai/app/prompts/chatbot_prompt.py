@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date, datetime, timedelta, timezone
 
 from app.providers.web_search_provider import WebSearchResult, strip_html
 from app.rag.search import ApartmentProfile, ReportChunkHit
 
 
+# 한국은 일광절약시간이 없어 고정 오프셋으로 충분하다. ZoneInfo는 tzdata가
+# 없는 slim 이미지·Windows에서 실패할 수 있어 쓰지 않는다.
+KST = timezone(timedelta(hours=9), "KST")
+
+
+# SYSTEM_PROMPT와 build_user_prompt는 evaluation_policy_v3.json의
+# promptSha256ByCase에 고정된 v3 평가 기준본이다. 한 글자라도 바꾸면 v3
+# 공식 평가와 변경 전 기준선이 깨지므로 수정하지 않는다. 운영 답변 생성은
+# ANSWER_SYSTEM_PROMPT와 build_answer_prompt를 쓴다.
 SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하는 도우미입니다.
 
 규칙:
@@ -24,6 +34,32 @@ SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하�
 - [아파트 기본 정보]에서 실제로 사용한 항목의 이름만 usedProfile에 넣습니다. 사용하지 않았으면 빈 배열로 둡니다.
 - 쓸 수 있는 이름은 address, district_name, dong_name, household_count, completion_year_month, parking_space_count뿐입니다.
 - 웹 근거로 시세·교통·개발 정보를 답할 때는 기준 시점과 불확실성을 함께 밝힙니다.
+- 질문의 단지 자체를 특정할 수 없으면 같은 구·동의 정보로 답할 수 있습니다. 그때는 그 정보가 단지가 아니라 어느 지역 기준인지 답변에 밝힙니다.
+- 한국어로 답합니다. 근거 하나로 충분하면 한 문장으로 끝내고, 길어도 5문장을 넘기지 않습니다.
+"""
+
+# 운영 답변 생성 프롬프트. SYSTEM_PROMPT에서 시점 규칙만 바꿨다(AI-017).
+# 바꾼 이유와 근거 자료는 docs/CHATBOT_PROMPT_CHANGELOG.md에 기록한다.
+ANSWER_SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하는 도우미입니다.
+
+규칙:
+- 응답은 JSON object 하나만 출력합니다. 스키마: {"answer": string, "usedSources": number[], "usedProfile": string[]}
+- <근거> 안의 내용과 [아파트 기본 정보]만 사용합니다. 추측하거나 일반 상식을 덧붙이지 않습니다.
+- 답변에 실제로 사용한 근거 번호만 usedSources에 넣습니다.
+- 사용하지 않은 근거의 내용은 답변에 언급하지 않습니다.
+- 근거를 요약하지 말고 질문에만 답합니다.
+- 임장 리포트 근거로 답할 수 있으면 리포트만 사용합니다.
+- 리포트로 답할 수 없을 때만 웹 근거를 사용합니다.
+- 한 답변에서 리포트와 웹을 함께 인용하지 않습니다.
+- 근거가 부족하면 지어내지 말고 확인되지 않았다고 답하고 usedSources를 빈 배열로 둡니다.
+- 아파트 기본 정보만으로 답할 수 있으면 그것으로 답하고 usedSources를 빈 배열로 둡니다.
+- [아파트 기본 정보]에서 실제로 사용한 항목의 이름만 usedProfile에 넣습니다. 사용하지 않았으면 빈 배열로 둡니다.
+- 쓸 수 있는 이름은 address, district_name, dong_name, household_count, completion_year_month, parking_space_count뿐입니다.
+- 근거마다 머리줄에 임장 리포트는 작성일, 웹은 게시일이 한국 시간 기준으로 붙어 있습니다.
+- 시세·교통·개발·학군·상권처럼 시점에 따라 달라지는 정보를 답할 때는 사용한 근거의 날짜를 "2026년 3월 기준"처럼 밝힙니다. 웹 근거라면 불확실성도 함께 밝힙니다.
+- 날짜가 "확인 안 됨"인 근거로 그런 정보를 답할 때는 시점을 지어내지 말고 자료의 작성 시점을 확인할 수 없다고 밝힙니다.
+- 같은 종류의 근거끼리 내용이 다르면 날짜가 더 최근인 근거를 우선합니다.
+- [오늘 날짜]는 근거가 얼마나 지난 자료인지 판단할 때만 씁니다. 근거에 없는 현재 상황을 추측하는 데 쓰지 않습니다.
 - 질문의 단지 자체를 특정할 수 없으면 같은 구·동의 정보로 답할 수 있습니다. 그때는 그 정보가 단지가 아니라 어느 지역 기준인지 답변에 밝힙니다.
 - 한국어로 답합니다. 근거 하나로 충분하면 한 문장으로 끝내고, 길어도 5문장을 넘기지 않습니다.
 """
@@ -84,6 +120,61 @@ def build_user_prompt(
         )
 
     sections = []
+    profile_block = render_apartment_profile(profile)
+    if profile_block:
+        sections.append(profile_block)
+    evidence_block = "\n\n".join(evidence)
+    sections.append(f"<근거>\n{evidence_block}\n</근거>")
+    sections.append(f"<질문>\n{question.strip()}\n</질문>")
+    return "\n\n".join(sections)
+
+
+def current_kst_date() -> date:
+    return datetime.now(KST).date()
+
+
+def format_evidence_date(value: datetime | None) -> str:
+    """Render a source timestamp as a KST calendar date for the prompt.
+
+    Naive values are treated as UTC, matching the web search parser.
+    """
+    if value is None:
+        return "확인 안 됨"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(KST).date().isoformat()
+
+
+def build_answer_prompt(
+    question: str,
+    profile: ApartmentProfile | None,
+    report_hits: Sequence[ReportChunkHit],
+    web_results: Sequence[WebSearchResult],
+    *,
+    today: date,
+) -> str:
+    """Same numbering and layout as build_user_prompt, plus source dates.
+
+    Evidence numbers stay report-first then web, because _build_response maps
+    usedSources back by that order. Web results never fall back to
+    retrieved_at: the search time is not when the content was written.
+    """
+    evidence: list[str] = []
+    for index, hit in enumerate(report_hits, start=1):
+        evidence.append(
+            f"[근거 {index}] (임장 리포트) "
+            f"작성일 {format_evidence_date(hit.source_at)}\n{hit.content}"
+        )
+
+    offset = len(report_hits)
+    for index, result in enumerate(web_results, start=offset + 1):
+        evidence.append(
+            f"[근거 {index}] (웹) {strip_html(result.title)} "
+            f"({result.domain}) 게시일 {format_evidence_date(result.published_at)}\n"
+            f"{strip_html(result.snippet)}"
+        )
+
+    sections = [f"[오늘 날짜]\n{today.isoformat()}"]
     profile_block = render_apartment_profile(profile)
     if profile_block:
         sections.append(profile_block)
