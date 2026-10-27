@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadModule } from './testUtils/loadModule.mjs';
 import { listing } from './testUtils/listingFixtures.mjs';
+import { listingCardPropsExpression } from './testUtils/componentContracts.mjs';
 const {
   listingNavigationTargets,
   filterListingModels,
   changeListingTradeType,
   listingModelsFromSponsored,
 } = await loadModule('listingModel');
+const listingModel = await loadModule('listingModel');
 test('매물과 단지는 서로 다른 정확한 ID로 이동한다', () => {
   assert.deepEqual(listingNavigationTargets(listing()), {
     listing: { pathname: '/(app)/listing/[id]', params: { id: '411' } },
@@ -63,4 +65,39 @@ test('공용 광고에서 매물 ID와 연결 단지가 맞는 구조화 모델�
     ]),
     [],
   );
+});
+
+test('상세 매물 투영과 실제 카드 props가 기존 대표 사진 및 이미지 fallback을 보존한다', async () => {
+  const propsFor = await listingCardPropsExpression();
+  const ad = {
+    category: 'LISTING',
+    id: 'listing-411',
+    apartmentIds: [101],
+    listing: listing(),
+    photos: [{ id: 'cover', url: 'https://images.example.com/cover.jpg' }],
+    representativePhotoId: 'cover',
+    imageUri: 'https://images.example.com/fallback.jpg',
+    imageSource: 17,
+  };
+  const row = listingModelsFromSponsored([ad])[0];
+  const props = propsFor(
+    row,
+    [ad],
+    listingModel.formatListingPrice,
+    listingModel.listingSponsoredCard,
+  );
+  assert.deepEqual(props.photos, ad.photos);
+  assert.equal(props.representativePhotoId, 'cover');
+  assert.equal(props.imageUri, ad.imageUri);
+  assert.equal(props.imageSource, 17);
+  assert.equal(props.title, '매매 14억 5,000만원');
+  const wrong = { ...ad, apartmentIds: [102] };
+  const isolated = propsFor(
+    row,
+    [wrong],
+    listingModel.formatListingPrice,
+    listingModel.listingSponsoredCard,
+  );
+  assert.equal(isolated.photos, undefined);
+  assert.equal(isolated.imageSource, undefined);
 });

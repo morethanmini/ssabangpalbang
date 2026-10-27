@@ -162,6 +162,7 @@ export function ContextualDetailAds({
               {hasListings ? (
                 <ListingSection
                   items={listingModels}
+                  sponsoredAds={ads}
                   context={{ placement: 'DETAIL', apartmentId }}
                   hiddenIds={source.hiddenIds}
                   onHide={source.hide}

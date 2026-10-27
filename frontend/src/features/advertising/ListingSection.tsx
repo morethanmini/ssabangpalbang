@@ -2,12 +2,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SOFT_GREEN_COLOR } from '@/constants/colors';
-import type { AdReportReason } from './adModel';
+import type { AdReportReason, SponsoredContent } from './adModel';
 import { SponsoredCard } from './SponsoredCard';
 import { listingSectionState, type ListingSectionMode } from './listingAccess';
 import {
   filterListingModels,
-  formatListingPrice,
+  listingSponsoredCard,
   type ListingCardModel,
   type ListingContext,
 } from './listingModel';
@@ -18,6 +18,7 @@ export function ListingSection({
   onOpenListing,
   onHide,
   onReport,
+  sponsoredAds = [],
   mode = 'READY',
 }: {
   items: readonly ListingCardModel[];
@@ -26,6 +27,7 @@ export function ListingSection({
   onOpenListing: (item: ListingCardModel) => void;
   onHide?: (id: string) => Promise<void>;
   onReport?: (input: { contentId: string; reason: AdReportReason }) => Promise<void>;
+  sponsoredAds?: readonly SponsoredContent[];
   mode?: ListingSectionMode;
 }) {
   const visible = filterListingModels(items, context, {}, hiddenIds),
@@ -71,22 +73,7 @@ export function ListingSection({
                 compact
                 titleLines={0}
                 descriptionLines={0}
-                ad={{
-                  id: 'listing-' + item.listingId,
-                  category: 'LISTING',
-                  advertiserName: item.officeName,
-                  title: formatListingPrice(item),
-                  description:
-                    item.apartmentName +
-                    ' · ' +
-                    item.exclusiveArea +
-                    '㎡\n' +
-                    item.floorDescription +
-                    ' · ' +
-                    item.moveInDescription,
-                  actionLabel: '매물 자세히 보기',
-                  imageUri: item.imageUri,
-                }}
+                ad={listingSponsoredCard(item, sponsoredAds)}
                 onOpen={() => onOpenListing(item)}
                 onHide={() => (onHide ? onHide('listing-' + item.listingId) : notConnected())}
                 onReport={onReport ?? notConnected}

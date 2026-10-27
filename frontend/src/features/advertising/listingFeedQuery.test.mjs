@@ -3,10 +3,37 @@ import test from 'node:test';
 import { loadModule } from './testUtils/loadModule.mjs';
 import { detailContext, feedBody, viewport } from './testUtils/listingFixtures.mjs';
 import { server, json, client, observe, waitFor, tick } from './testUtils/listingHttp.mjs';
+import { apartmentFavoriteSuccessFactory } from './testUtils/componentContracts.mjs';
 const { buildListingFeedRequest, canRequestListingFeed } = await loadModule('listingFeed');
 const { listingFeedQueryOptions } = await loadModule('listingFeedQuery');
 const descriptor = (context = detailContext, version = 7) =>
   buildListingFeedRequest(context, {}, version);
+
+test('실제 단지 찜 추가·해제 콜백은 상세 캐시만 갱신하고 매물 캐시·요청을 건드리지 않는다', async (t) => {
+  let sent = 0;
+  const origin = await server(t, (_req, res) => {
+    sent++;
+    json(res, feedBody());
+  });
+  const c = client(t);
+  const d = descriptor();
+  const options = listingFeedQueryOptions(d, (path, init) => fetch(origin + path, init));
+  const observer = observe(t, c, options);
+  await waitFor(observer, (result) => result.isSuccess);
+  const before = c.getQueryData(d.queryKey);
+  const success = (await apartmentFavoriteSuccessFactory())(c, 101);
+  c.setQueryData(['apartment', 101], { id: 101, favoritedByMe: false });
+  for (const favoritedByMe of [true, false]) {
+    success({ favoritedByMe });
+    assert.equal(c.getQueryData(['apartment', 101]).favoritedByMe, favoritedByMe);
+    assert.equal(c.getQueryState(d.queryKey).isInvalidated, false);
+    assert.equal(c.getQueryData(d.queryKey), before);
+  }
+  observer.setOptions({ ...options, enabled: false });
+  observe(t, c, options);
+  await tick();
+  assert.equal(sent, 1);
+});
 
 test('지도·지도 목록·찜·core·로그아웃·비활성에서는 observer가 있어도 매물을 요청하지 않는다', async (t) => {
   let sent = 0;
@@ -119,7 +146,8 @@ test('같은 단지에서 세션만 바뀌어도 이전 요청을 취소하고 �
   const oldStarted = new Promise((resolve) => (started = resolve));
   const gate = new Promise((resolve) => (release = resolve));
   t.after(() => release());
-  let calls = 0, oldAborted = false;
+  let calls = 0,
+    oldAborted = false;
   const versions = [];
   const origin = await server(t, async (_req, res) => {
     calls++;
@@ -131,11 +159,12 @@ test('같은 단지에서 세션만 바뀌어도 이전 요청을 취소하고 �
   });
   const transport = (path, init, session) => {
     versions.push(session.expectedSessionVersion);
-    if (versions.length === 1)
-      init.signal.addEventListener('abort', () => (oldAborted = true));
+    if (versions.length === 1) init.signal.addEventListener('abort', () => (oldAborted = true));
     return fetch(origin + path, init);
   };
-  const c = client(t), old = descriptor(detailContext, 7), next = descriptor(detailContext, 8);
+  const c = client(t),
+    old = descriptor(detailContext, 7),
+    next = descriptor(detailContext, 8);
   const o = observe(t, c, listingFeedQueryOptions(old, transport));
   await oldStarted;
   o.setOptions(listingFeedQueryOptions(next, transport));

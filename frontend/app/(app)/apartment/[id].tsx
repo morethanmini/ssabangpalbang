@@ -186,10 +186,6 @@ export default function ApartmentDetailScreen() {
       void queryClient.invalidateQueries({
         queryKey: ['member', 'me', 'favorite-apartments'],
       });
-      void queryClient.invalidateQueries({
-        queryKey: ['advertising', 'listings'],
-        refetchType: 'none',
-      });
     },
     onError: (error) => {
       // 공통 인증 계층이 로그인 화면 전환을 담당하므로 세션 전환 중에는 중복 경고를 띄우지 않습니다.

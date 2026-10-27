@@ -12,9 +12,9 @@ API.md의 추가 문서와 package.json 테스트 명령 충돌은 양쪽을 보
 | --- | --- |
 | 통합 전 최신 트리 frontend npm test | 164건 통과 |
 | listing 테스트 먼저 이관 | 없는 listing 모듈에 의해 5개 파일 RED 확인 |
-| 통합 후 frontend npm test | 192건, 실패/제외0 |
+| 최종 frontend npm test | 194건, 실패/제외0 |
 | npm run typecheck | 통과 |
-| 변경 프론트 TS/TSX ESLint | 25파일 통과 |
+| 변경 프론트 TS/TSX/JS/MJS ESLint | 26파일 통과 |
 | backend gradlew test | 3,404건, 실패/오류0, 조건부 제외37건 |
 | backend postgresTest (PropertyListing/PartnerFeed/CampaignFeed/BmPhoto/ERD constraints) | 실제 임시 PostgreSQL 87건 통과, 실패/오류/제외0 |
 | 실제 컴포넌트 esbuild 웹 번들 / git diff --check | 통과 |
@@ -39,3 +39,14 @@ API.md의 추가 문서와 package.json 테스트 명령 충돌은 양쪽을 보
 ## 남은 인수
 
 정상 앱은 비노출 상태를 유지한다. 공개 소재·법정 표시/권리·개인정보 검수, 라이브 검색/게시/문의·과금, HTTPS 실계정·Android 기기·접근성/네이티브 지도·폰트 인수는 별도다. 미정 정책은 확정하지 않았다. FE-026·FE-036 전체 완료가 아니며 이 MR 병합 대상은 FE-040뿐이다. 운영 DB/서버 배포·Flyway 이력 수정은 하지 않았다.
+
+## 최종 독립 리뷰·단일 수정 패스
+
+fresh gpt-6-astra/high가24ae80d..afdb8cd 전체를 읽기 전용 검토. Critical0, Important2, Minor0. 독립 집중 테스트49건 통과. 리뷰어는 전체 백엔드/PG를 재실행하지 않았으며 위 작성자 실행 증거와 구분한다. Important2는 다음 실제 실패를 먼저 확인하고 한 번의 수정 패스로 해결했다.
+
+1. 매물 투영에서 !88 사진/대표 ID/fallback 소실: 실제 `ContextualDetailAds → ListingSection → SponsoredCard`의 AST로 읽은 전달 표현식을 실행해 photos가 undefined인 RED 확인. 엄격한 매물 wire DTO를 확장하지 않고, 연결 ID·단지 검증된 공통 광고의 공개 미디어만 기존 카드에 전달. 대표 사진/이미지 fallback·다른 단지 미디어 차단 GREEN.
+2. 찜 변경의 광고 캐시 invalidation 잔존: 실제 단지 화면의 onSuccess 표현식과 실제 QueryClient/HTTP observer로 isInvalidated=true RED 확인. 해당 호출만 제거. 찜 추가/해제 시 단지 상세 갱신, 매물 캐시 동일 객체·fresh 상태, 30초 이내 재연결에도 요청1회 GREEN.
+
+테스트 헬퍼는 실제 TSX 표현식을 추출하고 구조가 달라지면 실패하며 별도 복제된 콜백을 시험하지 않는다. 테스트 함수의 최초 waitFor 인자 오류와 lint의 Buffer 미import는 제품 RED가 아니라 테스트 도구 오류로 수정했다. 최종 frontend194/타입/26파일 lint와 backend/PG 게이트 재통과. 수정 후 CUA 캡처 fixed-media-list-390.png에서 기존 카드 이미지도 확인했다. 새 갤러리/게시 기능 추가 없음.
+
+범위 밖 판단과 비용의 전체 목록은 FE-040_EXECUTION_LOG.md의 Ruling 절에 보존한다. 추가 minor 유보 없음.

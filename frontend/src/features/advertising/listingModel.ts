@@ -1,4 +1,4 @@
-import type { AdBounds } from './adModel';
+import type { AdBounds, SponsoredContent } from './adModel';
 
 export type ListingTradeType = 'SALE' | 'JEONSE' | 'MONTHLY_RENT';
 export interface ListingFilterValues {
@@ -415,4 +415,52 @@ export function listingModelsFromSponsored(
       ? [item]
       : [];
   });
+}
+
+/** Keep shared, already-approved photo presentation outside the strict listing wire DTO. */
+export function listingSponsoredCard(
+  item: ListingCardModel,
+  sponsoredAds: readonly SponsoredContent[] = [],
+): Pick<
+  SponsoredContent,
+  | 'id'
+  | 'category'
+  | 'advertiserName'
+  | 'title'
+  | 'description'
+  | 'actionLabel'
+  | 'imageUri'
+  | 'imageSource'
+  | 'photos'
+  | 'representativePhotoId'
+> {
+  const source = sponsoredAds.find((ad) => {
+    const row = normalizeListingCard(ad.listing);
+    return (
+      ad.category === 'LISTING' &&
+      ad.id === 'listing-' + item.listingId &&
+      ad.apartmentIds?.includes(item.apartmentId) &&
+      row?.listingId === item.listingId &&
+      row.apartmentId === item.apartmentId
+    );
+  });
+  return {
+    id: 'listing-' + item.listingId,
+    category: 'LISTING',
+    advertiserName: item.officeName,
+    title: formatListingPrice(item),
+    description:
+      item.apartmentName +
+      ' · ' +
+      item.exclusiveArea +
+      '㎡\n' +
+      item.floorDescription +
+      ' · ' +
+      item.moveInDescription,
+    actionLabel: '매물 자세히 보기',
+    imageUri: source?.imageUri ?? item.imageUri,
+    imageSource: source?.imageSource,
+    photos: source?.photos,
+    representativePhotoId: source?.representativePhotoId,
+  };
 }
