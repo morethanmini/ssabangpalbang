@@ -1,6 +1,9 @@
 package com.ssafy.ssabangpalbang.batch.gap;
 
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
+import com.ssafy.ssabangpalbang.batch.exclusion.IngestExclusionRuleRepository;
+import com.ssafy.ssabangpalbang.batch.exclusion.IngestExclusionSnapshot;
+import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.ExcludedGap;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.LockedGap;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.RetriedGap;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshotLoader;
@@ -22,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -38,6 +42,9 @@ import java.util.regex.Pattern;
  *       둘 다 같은 묶음 트랜잭션이다.</li>
  *   <li>묶음 처리 중 예외(DB 오류 등)가 나면 그 묶음을 롤백하고 재처리를 멈춘다. 매칭 실패는 오류가 아니다.</li>
  *   <li>매칭 스냅샷은 실행마다 새로 만든다(대상이 1건 이상일 때, 첫 묶음에서 1회).</li>
+ *   <li>제외 규칙(S15P31F104-207): 매칭 전에 살아 있는 제외 규칙을 본다(결손 {@code gap_key} → 다시 계산한 키·단지·동).
+ *       걸리면 저장하지 않고 결손을 {@code IGNORED}({@code exclusion_rule_id}, {@code resolved_by})로 닫는다. 같은 묶음
+ *       트랜잭션이며 결과 {@code excluded}로 센다. 제외 규칙 스냅샷도 실행마다 첫 묶음에서 1회 만든다.</li>
  * </ul>
  *
  * <p><b>호출 조건(207 관리자 호출 포함)</b>: 호출자 트랜잭션 밖에서, 수동 매칭 규칙·아파트 등록을 커밋한 뒤 호출해야 한다.
@@ -73,6 +80,7 @@ public class TransactionGapReprocessor {
     private final IngestGapRepository gapRepository;
     private final TransactionUpsertRepository upsertRepository;
     private final ApartmentMatchSnapshotLoader snapshotLoader;
+    private final Supplier<IngestExclusionSnapshot> exclusionLoader;
     private final TransactionTemplate transactionTemplate;
     private final int batchSize;
 
@@ -81,9 +89,22 @@ public class TransactionGapReprocessor {
             IngestGapRepository gapRepository,
             TransactionUpsertRepository upsertRepository,
             ApartmentMatchSnapshotLoader snapshotLoader,
+            IngestExclusionRuleRepository exclusionRuleRepository,
             PlatformTransactionManager transactionManager
     ) {
-        this(gapRepository, upsertRepository, snapshotLoader, transactionManager, DEFAULT_BATCH_SIZE);
+        this(gapRepository, upsertRepository, snapshotLoader, exclusionRuleRepository::loadSnapshot,
+                transactionManager, DEFAULT_BATCH_SIZE);
+    }
+
+    /** 제외 규칙 없이 만든다(207 이전 테스트용). */
+    public TransactionGapReprocessor(
+            IngestGapRepository gapRepository,
+            TransactionUpsertRepository upsertRepository,
+            ApartmentMatchSnapshotLoader snapshotLoader,
+            PlatformTransactionManager transactionManager
+    ) {
+        this(gapRepository, upsertRepository, snapshotLoader, IngestExclusionSnapshot::empty, transactionManager,
+                DEFAULT_BATCH_SIZE);
     }
 
     TransactionGapReprocessor(
@@ -93,12 +114,25 @@ public class TransactionGapReprocessor {
             PlatformTransactionManager transactionManager,
             int batchSize
     ) {
+        this(gapRepository, upsertRepository, snapshotLoader, IngestExclusionSnapshot::empty, transactionManager,
+                batchSize);
+    }
+
+    TransactionGapReprocessor(
+            IngestGapRepository gapRepository,
+            TransactionUpsertRepository upsertRepository,
+            ApartmentMatchSnapshotLoader snapshotLoader,
+            Supplier<IngestExclusionSnapshot> exclusionLoader,
+            PlatformTransactionManager transactionManager,
+            int batchSize
+    ) {
         if (batchSize <= 0) {
             throw new IllegalArgumentException("batchSize는 1 이상이어야 합니다.");
         }
         this.gapRepository = Objects.requireNonNull(gapRepository);
         this.upsertRepository = Objects.requireNonNull(upsertRepository);
         this.snapshotLoader = Objects.requireNonNull(snapshotLoader);
+        this.exclusionLoader = Objects.requireNonNull(exclusionLoader);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.batchSize = batchSize;
@@ -140,6 +174,7 @@ public class TransactionGapReprocessor {
             run.targeted += batch.locked;
             run.resolved += batch.resolved;
             run.stillFailed += batch.stillFailed;
+            run.excluded += batch.excluded;
             run.skipped += batch.unreadable;
             run.afterId = batch.lastId;
             if (batch.locked < batchSize) {
@@ -151,12 +186,12 @@ public class TransactionGapReprocessor {
         }
 
         ReprocessResult result = new ReprocessResult(
-                run.targeted, run.resolved, run.stillFailed, run.skipped, run.failedWithError
+                run.targeted, run.resolved, run.stillFailed, run.skipped, run.failedWithError, run.excluded
         );
         log.info("[batch-gap-reprocess] 결손 재처리 종료: scope={}, resolvedBy={}, 대상={}, 해결={}, 여전히 실패={}, "
-                        + "건너뜀={}, 오류로 롤백={}",
+                        + "제외={}, 건너뜀={}, 오류로 롤백={}",
                 scope, resolvedBy, result.targeted(), result.resolved(), result.stillFailed(),
-                result.skipped(), result.failedWithError());
+                result.excluded(), result.skipped(), result.failedWithError());
         return result;
     }
 
@@ -168,13 +203,21 @@ public class TransactionGapReprocessor {
         }
         batch.lastId = gaps.get(gaps.size() - 1).id();
         if (run.processor == null) {
-            run.processor = new TransactionSyncProcessor(new ApartmentMatcher(snapshotLoader.load()));
+            run.exclusions = exclusionLoader.get();
+            run.processor = new TransactionSyncProcessor(new ApartmentMatcher(snapshotLoader.load()), run.exclusions);
         }
 
         Map<String, TransactionSyncItem.Upsert> upserts = new LinkedHashMap<>();
         List<Long> resolvedIds = new ArrayList<>();
         List<RetriedGap> retried = new ArrayList<>();
+        List<ExcludedGap> excluded = new ArrayList<>();
         for (LockedGap gap : gaps) {
+            // 결손 키 그대로의 거래 제외 규칙(207)을 먼저 본다. RAW 키 결손이 이제 dedup_key를 만들 수 있게 됐어도 규칙은 결손 키로 만들었다.
+            Long byGapKey = run.exclusions.matchGapKey(gap.gapKey());
+            if (byGapKey != null) {
+                excluded.add(new ExcludedGap(gap.id(), byGapKey));
+                continue;
+            }
             AptTradeItem item;
             try {
                 item = TradePayloadReader.read(gap.payloadJson());
@@ -186,7 +229,9 @@ public class TransactionGapReprocessor {
                 continue;
             }
             TransactionSyncItem processed = run.processor.process(item);
-            if (processed instanceof TransactionSyncItem.Upsert upsert) {
+            if (processed instanceof TransactionSyncItem.Excluded skipped) {
+                excluded.add(new ExcludedGap(gap.id(), skipped.exclusionRuleId()));
+            } else if (processed instanceof TransactionSyncItem.Upsert upsert) {
                 // 같은 묶음에서 같은 dedup_key가 다시 나오면 마지막 값만 UPSERT한다(160 Writer와 같다).
                 upserts.put(upsert.dedupKey(), upsert);
                 resolvedIds.add(gap.id());
@@ -211,8 +256,17 @@ public class TransactionGapReprocessor {
                     "결손 재시도 기록 행 수가 다릅니다: expected=" + retried.size() + ", actual=" + marked
             );
         }
+        if (!excluded.isEmpty()) {
+            int ignored = gapRepository.ignoreExcluded(excluded, resolvedBy);
+            if (ignored != excluded.size()) {
+                throw new IllegalStateException(
+                        "제외 결손 기록 행 수가 다릅니다: expected=" + excluded.size() + ", actual=" + ignored
+                );
+            }
+        }
         batch.resolved = resolvedIds.size();
         batch.stillFailed = retried.size();
+        batch.excluded = excluded.size();
     }
 
     /** 원인 사슬에서 첫 SQLState. 없으면 {@code "-"}. */
@@ -234,7 +288,9 @@ public class TransactionGapReprocessor {
         private int stillFailed;
         private int skipped;
         private int failedWithError;
+        private int excluded;
         private TransactionSyncProcessor processor;
+        private IngestExclusionSnapshot exclusions;
     }
 
     private static final class Batch {
@@ -243,5 +299,6 @@ public class TransactionGapReprocessor {
         private int resolved;
         private int stillFailed;
         private int unreadable;
+        private int excluded;
     }
 }

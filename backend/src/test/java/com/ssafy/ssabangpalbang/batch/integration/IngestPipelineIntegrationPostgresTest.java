@@ -272,7 +272,7 @@ class IngestPipelineIntegrationPostgresTest {
         assertThat(fixtureTransactionCount()).isEqualTo(21);
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM apartment_transaction
-                WHERE apt_seq LIKE 'T164%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v1'
+                WHERE apt_seq LIKE 'T164%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v2'
                 """, Integer.class)).isEqualTo(21);
         assertThat(pendingTransactionGapCount()).isEqualTo(2);
         checker.assertNoViolations("정상 최초 적재");
@@ -425,7 +425,7 @@ class IngestPipelineIntegrationPostgresTest {
                 .containsEntry("gap_count", 2);
         Map<String, Object> ambiguousGap = pendingGap("AMBIGUOUS_MATCH");
         assertThat(ambiguousGap).containsEntry("gap_key", dedupKey(ambiguous))
-                .containsEntry("matcher_version", "match-v1");
+                .containsEntry("matcher_version", "match-v2");
         Map<String, Object> invalidGap = pendingGap("INVALID_FIELD");
         String rawKey = (String) invalidGap.get("gap_key");
         assertThat(rawKey).startsWith(RawGapKey.PREFIX).hasSize(68)

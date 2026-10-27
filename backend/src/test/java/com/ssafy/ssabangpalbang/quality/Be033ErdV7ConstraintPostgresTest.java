@@ -64,6 +64,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_record(checklist_item_id)->checklist_item(id)",
             "field_record(author_id)->member(id)",
             "field_record(photo_file_id)->file_meta(id)",
+            "field_record(source_record_id)->field_record(id)",
             "checklist_answer(checklist_item_id)->checklist_item(id)",
             "report(study_id)->study(id)",
             "report(apartment_id)->apartment(id)",
@@ -117,6 +118,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "checklist_generation_progress(session_id)->field_session(id)",
             "checklist_generation_progress(member_id)->member(id)",
             "apartment_match_rule(apartment_id)->apartment(id)",
+            "apartment_kapt_link_decision(apartment_id)->apartment(id)",
+            "apartment_kapt_alias(apartment_id)->apartment(id)",
+            "ingest_gap(exclusion_rule_id)->ingest_exclusion_rule(id)",
+            "transaction_relink_item(history_id)->transaction_relink_history(id)",
             "batch_job_execution(job_instance_id)->batch_job_instance(job_instance_id)",
             "batch_job_execution_params(job_execution_id)->batch_job_execution(job_execution_id)",
             "batch_step_execution(job_execution_id)->batch_job_execution(job_execution_id)",
@@ -128,6 +133,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "file_derivative(derivative_file_id)->file_meta(id)",
             "ai_execution_attempt(run_id)->ai_execution_run(id)",
             "ai_execution_event(run_id)->ai_execution_run(id)",
+            // BE-073 apartment_review_pending(215)
+            "apartment_review_pending(member_id)->member(id)",
+            "apartment_review_pending(field_session_id)->field_session(id)",
             // V45 photo_job(54), V46 file_derivative 임대(30)
             "photo_job(field_record_id)->field_record(id)",
             "photo_job(member_id)->member(id)",
@@ -201,7 +209,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_visit_route_waypoint_item(checklist_item_id)->checklist_item(id)",
             "member_review_tag(review_id)->member_review(id)",
             "admin_account_permission(admin_account_id)->admin_account(id)",
-            "field_record_transcript_segment(field_record_id)->field_record(id)"
+            "field_record_transcript_segment(field_record_id)->field_record(id)",
+            "apartment_review_pending(member_id)->member(id)",
+            "apartment_review_pending(field_session_id)->field_session(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -253,12 +263,15 @@ class Be033ErdV7ConstraintPostgresTest {
             "checklist_generation_progress(session_id,member_id,attempt_id)",
             "apartment_ingest_task(run_key,lawd_code)",
             "transaction_ingest_task(run_key,lawd_code,deal_ym)",
+            "transaction_source_record(content_hash)",
+            "transaction_link_review(apt_seq,apt_dong,apartment_id)",
             "batch_job_instance(job_name,job_key)",
             "file_derivative(source_file_id,derivative_kind,version)",
             "file_derivative(derivative_file_id)",
             "ai_execution_run(run_key)",
             "ai_execution_attempt(run_id,attempt_no)",
             "ai_execution_event(dedup_key)",
+            "apartment_review_pending(field_session_id,member_id)",
             "photo_job(job_id)",
             "photo_job(field_record_id,stage)",
             "photo_job_outbox(job_id,attempt_no)",
@@ -351,6 +364,38 @@ class Be033ErdV7ConstraintPostgresTest {
             "ingest_gap.ck_ingest_gap_status",
             "ingest_gap.ck_ingest_gap_resolved_by",
             "ingest_gap.ck_ingest_gap_resolution",
+            "apartment.ck_apartment_source",
+            "apartment.ck_apartment_source_complex_code",
+            "apartment_kapt_link_decision.ck_apartment_kapt_link_decision_decision",
+            "apartment_kapt_link_decision.ck_apartment_kapt_link_decision_converted",
+            "apartment_kapt_link_decision.ck_apartment_kapt_link_decision_kapt_code",
+            "apartment_kapt_alias.ck_apartment_kapt_alias_role",
+            "apartment_kapt_alias.ck_apartment_kapt_alias_kapt_code",
+            "apartment_kapt_alias.ck_apartment_kapt_alias_counts",
+            "apartment_merge_history.ck_apartment_merge_history_absorbed",
+            "transaction_source_record.ck_transaction_source_record_content_hash",
+            "transaction_source_record.ck_transaction_source_record_seen_count",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_scope",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_target",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_reason",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_actor",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_deletion",
+            "transaction_ingest_task.ck_transaction_ingest_task_excluded_count",
+            "transaction_link_review.ck_transaction_link_review_status",
+            "transaction_link_review.ck_transaction_link_review_reviewed_by",
+            "transaction_relink_history.ck_transaction_relink_history_operation",
+            "transaction_relink_history.ck_transaction_relink_history_status",
+            "transaction_relink_history.ck_transaction_relink_history_scope",
+            "transaction_relink_history.ck_transaction_relink_history_reason",
+            "transaction_relink_history.ck_transaction_relink_history_requested_by",
+            "transaction_relink_history.ck_transaction_relink_history_progress",
+            "transaction_relink_history.ck_transaction_relink_history_finished",
+            "transaction_relink_history.ck_transaction_relink_history_succeeded",
+            "transaction_relink_item.ck_transaction_relink_item_result",
+            "transaction_relink_item.ck_transaction_relink_item_detached",
+            // V73: 수동 단지 삭제·이관 이력(2026-10-26 결정 D1)
+            "apartment_transfer_history.ck_apartment_transfer_history_target",
+            "apartment_transfer_history.ck_apartment_transfer_history_reason",
             "member_withdrawal.member_withdrawal_channel_check",
             "member_withdrawal.member_withdrawal_status_check",
             "member_withdrawal.member_withdrawal_check",
@@ -367,6 +412,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_no",
             "ai_execution_attempt.ck_ai_execution_attempt_attempt_kind",
             "ai_execution_attempt.ck_ai_execution_attempt_status",
+            "apartment_review_pending.ck_apartment_review_pending_status",
             "photo_job.ck_photo_job_stage",
             "photo_job.ck_photo_job_status",
             "photo_job.ck_photo_job_attempt_no",
@@ -389,6 +435,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "content_report.ck_content_report_target_type",
             "content_report.ck_content_report_reason",
             "content_report.ck_content_report_status",
+            "content_report.ck_content_report_source",
+            "field_record.ck_field_record_voice_source",
             // V59 member_block(106)
             "member_block.ck_member_block_not_self"
     );
@@ -419,6 +467,28 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_member_review_reviewee_created",
             // V40: 살아 있는 수동 매칭 규칙끼리만 (apt_seq, apt_dong) 중복 금지(V38 UNIQUE 제약 대체)
             "uq_apartment_match_rule_active_apt_seq_dong",
+            // V69: 같은 시군구의 수동 단지 조회(동기화 보류 판정·관리자 목록)
+            "idx_apartment_district_source",
+            // V70: 병합 별칭(아파트당 PRIMARY 1개)·별칭 아파트별 조회·병합 이력 대표별 조회
+            "uq_apartment_kapt_alias_primary",
+            "idx_apartment_kapt_alias_apartment",
+            "idx_apartment_merge_history_representative",
+            // V71: 실거래 원문 연결 키, 살아 있는 제외 규칙 대상 중복 금지, 제외 규칙별 결손
+            "idx_transaction_source_record_dedup_key",
+            "idx_transaction_source_record_gap_key",
+            "idx_transaction_source_record_lawd_deal_ym",
+            "uq_ingest_exclusion_rule_active_transaction",
+            "uq_ingest_exclusion_rule_active_complex",
+            "idx_ingest_gap_exclusion_rule",
+            // V72: 재연결 이력 aptSeq·상태별 조회, 항목 이력별·거래 키별 조회, 원문 aptSeq 최대 id(검수 STALE 판정)
+            "idx_transaction_relink_history_apt_seq",
+            "idx_transaction_relink_history_status",
+            "idx_transaction_relink_item_history",
+            "idx_transaction_relink_item_dedup_key",
+            "idx_transaction_source_record_apt_seq",
+            // V73: 이관 이력 수동 단지별·대상 아파트별 조회
+            "idx_apartment_transfer_history_manual",
+            "idx_apartment_transfer_history_target",
             "uq_member_withdrawal_member_pending",
             "idx_member_withdrawal_status_purge_scheduled_at",
             "idx_social_account_member_id",
@@ -430,6 +500,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_ai_execution_run_session_member",
             "idx_ai_execution_event_run_occurred",
             "uq_ai_execution_open_report",
+            "idx_apartment_review_pending_member_status",
             "idx_photo_job_status_dispatched",
             "idx_photo_job_status_updated",
             "idx_photo_job_outbox_ready",
@@ -505,6 +576,37 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ingest_gap.ck_ingest_gap_status", List.of("status", "pending", "resolved", "ignored")),
             Map.entry("ingest_gap.ck_ingest_gap_resolved_by", List.of("resolved_by", "^(batch|admin:[0-9]+)$")),
             Map.entry("ingest_gap.ck_ingest_gap_resolution", List.of("status", "pending", "resolved_at is null", "resolved_by is null", "resolved_at is not null", "resolved_by is not null")),
+            Map.entry("apartment.ck_apartment_source", List.of("source", "kapt", "manual")),
+            Map.entry("apartment.ck_apartment_source_complex_code", List.of("source", "'manual'", "complex_code", "~~", "'manual-%'")),
+            Map.entry("apartment_kapt_link_decision.ck_apartment_kapt_link_decision_decision", List.of("decision", "converted", "distinct")),
+            Map.entry("apartment_kapt_link_decision.ck_apartment_kapt_link_decision_converted", List.of("decision", "converted", "apartment_id is not null")),
+            Map.entry("apartment_kapt_link_decision.ck_apartment_kapt_link_decision_kapt_code", List.of("kapt_code", "!~~", "'manual-%'")),
+            Map.entry("apartment_kapt_alias.ck_apartment_kapt_alias_role", List.of("role", "primary", "absorbed")),
+            Map.entry("apartment_kapt_alias.ck_apartment_kapt_alias_kapt_code", List.of("kapt_code", "!~~", "'manual-%'")),
+            Map.entry("apartment_kapt_alias.ck_apartment_kapt_alias_counts", List.of("household_count", ">= 0", "parking_space_count")),
+            Map.entry("apartment_merge_history.ck_apartment_merge_history_absorbed", List.of("cardinality", "absorbed_apartment_ids", ">= 1", "<= 5")),
+            Map.entry("transaction_source_record.ck_transaction_source_record_content_hash", List.of("content_hash", "^[0-9a-f]{64}$")),
+            Map.entry("transaction_source_record.ck_transaction_source_record_seen_count", List.of("seen_count >= 1")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_scope", List.of("scope", "transaction", "complex")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_target", List.of("scope", "gap_key is not null", "apt_seq is null", "apt_dong is null", "gap_key is null", "apt_seq is not null", "apt_dong is not null")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_reason", List.of("char_length", "btrim", "reason", ">= 1", "<= 500")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_actor", List.of("created_by", "^admin:[0-9]+$", "deleted_by is null")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_deletion", List.of("deleted_at is null", "deleted_by is null")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_excluded_count", List.of("excluded_count >= 0")),
+            Map.entry("transaction_link_review.ck_transaction_link_review_status", List.of("status", "unreviewed", "confirmed", "on_hold")),
+            Map.entry("transaction_link_review.ck_transaction_link_review_reviewed_by", List.of("reviewed_by", "^admin:[0-9]+$")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_operation", List.of("operation", "rule_apply", "rule_update", "rule_release", "rematch", "name_partial_conversion")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_status", List.of("status", "running", "succeeded", "partial", "failed")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_scope", List.of("operation", "name_partial_conversion", "apt_seq is null", "apt_dong is null", "apt_seq is not null", "apt_dong is not null")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_reason", List.of("char_length", "btrim", "reason", ">= 1", "<= 500")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_requested_by", List.of("requested_by", "^admin:[0-9]+$")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_progress", List.of("last_transaction_id >= 0", "attempt_count >= 1")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_finished", List.of("status", "running", "finished_at is null")),
+            Map.entry("transaction_relink_history.ck_transaction_relink_history_succeeded", List.of("status", "succeeded", "transactions_done", "recovery_done", "rule_changed")),
+            Map.entry("transaction_relink_item.ck_transaction_relink_item_result", List.of("result", "relinked", "detached", "unchanged", "skipped_no_source")),
+            Map.entry("transaction_relink_item.ck_transaction_relink_item_detached", List.of("result", "detached", "after_apartment_id is null", "gap_reason_code is not null")),
+            Map.entry("apartment_transfer_history.ck_apartment_transfer_history_target", List.of("manual_apartment_id", "<>", "target_apartment_id")),
+            Map.entry("apartment_transfer_history.ck_apartment_transfer_history_reason", List.of("char_length", "btrim", "reason", ">= 1", "<= 500")),
             Map.entry("member_withdrawal.member_withdrawal_channel_check", List.of("channel", "app", "web")),
             Map.entry("member_withdrawal.member_withdrawal_status_check", List.of("status", "pending", "cancelled", "completed")),
             Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at")),
@@ -521,6 +623,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_no", List.of("attempt_no >= 1")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_kind", List.of("attempt_kind", "first", "retry", "lease_reclaim")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed")),
+            Map.entry("apartment_review_pending.ck_apartment_review_pending_status", List.of("status", "pending", "completed", "voided")),
             Map.entry("photo_job.ck_photo_job_stage", List.of("stage", "quality_check")),
             Map.entry("photo_job.ck_photo_job_status", List.of("status", "pending", "processing", "review_required", "completed", "failed", "canceled")),
             Map.entry("photo_job.ck_photo_job_attempt_no", List.of("attempt_no >= 1")),
@@ -543,6 +646,8 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
             Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
+            Map.entry("content_report.ck_content_report_source", List.of("source", "member", "auto_moderation", "reporter_id")),
+            Map.entry("field_record.ck_field_record_voice_source", List.of("source_record_id", "source_version", "source_spans", "text", "array")),
             // V59 member_block(106)
             Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
     );
@@ -681,6 +786,23 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_notification_recipient_read_sent", index("notification", false, "btree", List.of("recipient_id", "is_read", "sent_at desc", "id desc"), List.of())),
             Map.entry("idx_member_review_reviewee_created", index("member_review", false, "btree", List.of("reviewee_id", "created_at desc", "id desc"), List.of())),
             Map.entry("uq_apartment_match_rule_active_apt_seq_dong", index("apartment_match_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("deleted_at is null"))),
+            Map.entry("idx_apartment_district_source", index("apartment", false, "btree", List.of("district_code", "source"), List.of())),
+            Map.entry("uq_apartment_kapt_alias_primary", index("apartment_kapt_alias", true, "btree", List.of("apartment_id"), List.of("role", "primary"))),
+            Map.entry("idx_apartment_kapt_alias_apartment", index("apartment_kapt_alias", false, "btree", List.of("apartment_id"), List.of())),
+            Map.entry("idx_apartment_merge_history_representative", index("apartment_merge_history", false, "btree", List.of("representative_apartment_id", "merged_at desc"), List.of())),
+            Map.entry("idx_transaction_source_record_dedup_key", index("transaction_source_record", false, "btree", List.of("dedup_key"), List.of())),
+            Map.entry("idx_transaction_source_record_gap_key", index("transaction_source_record", false, "btree", List.of("gap_key"), List.of())),
+            Map.entry("idx_transaction_source_record_lawd_deal_ym", index("transaction_source_record", false, "btree", List.of("lawd_code", "deal_ym"), List.of())),
+            Map.entry("uq_ingest_exclusion_rule_active_transaction", index("ingest_exclusion_rule", true, "btree", List.of("gap_key"), List.of("scope", "transaction", "deleted_at is null"))),
+            Map.entry("uq_ingest_exclusion_rule_active_complex", index("ingest_exclusion_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("scope", "complex", "deleted_at is null"))),
+            Map.entry("idx_ingest_gap_exclusion_rule", index("ingest_gap", false, "btree", List.of("exclusion_rule_id"), List.of("exclusion_rule_id is not null"))),
+            Map.entry("idx_transaction_relink_history_apt_seq", index("transaction_relink_history", false, "btree", List.of("apt_seq", "id desc"), List.of())),
+            Map.entry("idx_transaction_relink_history_status", index("transaction_relink_history", false, "btree", List.of("status", "id desc"), List.of())),
+            Map.entry("idx_transaction_relink_item_history", index("transaction_relink_item", false, "btree", List.of("history_id", "id"), List.of())),
+            Map.entry("idx_transaction_relink_item_dedup_key", index("transaction_relink_item", false, "btree", List.of("dedup_key"), List.of())),
+            Map.entry("idx_transaction_source_record_apt_seq", index("transaction_source_record", false, "btree", List.of("payload ->> 'aptseq'", "id"), List.of())),
+            Map.entry("idx_apartment_transfer_history_manual", index("apartment_transfer_history", false, "btree", List.of("manual_apartment_id"), List.of())),
+            Map.entry("idx_apartment_transfer_history_target", index("apartment_transfer_history", false, "btree", List.of("target_apartment_id", "transferred_at desc"), List.of())),
             Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
             Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
             Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
@@ -692,6 +814,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_ai_execution_run_session_member", index("ai_execution_run", false, "btree", List.of("field_session_id", "member_id"), List.of())),
             Map.entry("idx_ai_execution_event_run_occurred", index("ai_execution_event", false, "btree", List.of("run_id", "occurred_at", "id"), List.of())),
             Map.entry("uq_ai_execution_open_report", index("ai_execution_run", true, "btree", List.of("report_id"), List.of("feature_type", "report", "status", "pending", "in_progress"))),
+            Map.entry("idx_apartment_review_pending_member_status", index("apartment_review_pending", false, "btree", List.of("member_id", "status", "created_at desc"), List.of())),
             Map.entry("idx_photo_job_status_dispatched", index("photo_job", false, "btree", List.of("status", "last_dispatched_at"), List.of())),
             Map.entry("idx_photo_job_status_updated", index("photo_job", false, "btree", List.of("status", "updated_at"), List.of())),
             Map.entry("idx_photo_job_outbox_ready", index("photo_job_outbox", false, "btree", List.of("status", "next_attempt_at", "id"), List.of())),
@@ -863,6 +986,113 @@ class Be033ErdV7ConstraintPostgresTest {
         assertConstraintViolation(() -> jdbcTemplate.update("""
                 INSERT INTO follow (follower_id, following_id) VALUES (?, ?)
                 """, memberId, memberId), "23514", "follow_check");
+    }
+
+    @Test
+    void V43_제외_규칙_대상_CHECK와_살아_있는_규칙_부분_UNIQUE_원문_해시_UNIQUE를_PostgreSQL이_지킨다() {
+        try {
+            // TRANSACTION 범위에 aptSeq를 같이 넣으면 대상 CHECK 위반
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, gap_key, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('TRANSACTION', 'T207C|2026-09-15|84.96|12|101', 'T207C', '', '사유', 'ADMIN:0')
+                    """), "23514", "ck_ingest_exclusion_rule_target");
+            // 처리자 형식
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '사유', 'admin')
+                    """), "23514", "ck_ingest_exclusion_rule_actor");
+            // 살아 있는 같은 단지 규칙 2개 금지, 지운 규칙은 여러 개 허용
+            jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by, deleted_at, deleted_by)
+                    VALUES ('COMPLEX', 'T207C', '', '지운 규칙', 'ADMIN:0', now(), 'ADMIN:0')
+                    """);
+            jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '살아 있는 규칙', 'ADMIN:0')
+                    """);
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '중복', 'ADMIN:0')
+                    """), "23505", "uq_ingest_exclusion_rule_active_complex");
+            // 원문 해시 형식·중복
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES ('NOT-A-HASH', 'k', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """), "23514", "ck_transaction_source_record_content_hash");
+            String hash = "0".repeat(64);
+            jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES (?, 'k', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """, hash);
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES (?, 'k2', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """, hash), "23505", "uk_transaction_source_record_content_hash");
+        } finally {
+            jdbcTemplate.update("DELETE FROM ingest_exclusion_rule WHERE apt_seq = 'T207C'");
+            jdbcTemplate.update("DELETE FROM transaction_source_record WHERE gap_key IN ('k', 'k2')");
+        }
+    }
+
+    @Test
+    void V44_재연결_이력_완료_조건과_항목_결과_검수_연결_UNIQUE를_PostgreSQL이_지킨다() {
+        try {
+            // 규칙 작업은 규칙 변경·거래 갱신·결손 복구를 마치지 않으면 SUCCEEDED가 될 수 없다
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_relink_history (
+                        operation, apt_seq, apt_dong, scope, target, reason, status, requested_by, finished_at,
+                        rule_changed, transactions_done, recovery_done
+                    ) VALUES ('RULE_APPLY', 'T226C', '', '{}'::jsonb, '{}'::jsonb, '사유', 'SUCCEEDED', 'ADMIN:0', now(),
+                              TRUE, FALSE, TRUE)
+                    """), "23514", "ck_transaction_relink_history_succeeded");
+            // RUNNING이면 종료 시각이 없어야 한다
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_relink_history (operation, apt_seq, apt_dong, scope, target, reason, status,
+                                                            requested_by, finished_at)
+                    VALUES ('REMATCH', 'T226C', '', '{}'::jsonb, '{}'::jsonb, '사유', 'RUNNING', 'ADMIN:0', now())
+                    """), "23514", "ck_transaction_relink_history_finished");
+            // 전환은 aptSeq 범위가 없다
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_relink_history (operation, apt_seq, apt_dong, scope, target, reason, status,
+                                                            requested_by)
+                    VALUES ('NAME_PARTIAL_CONVERSION', 'T226C', '', '{}'::jsonb, '{}'::jsonb, '사유', 'RUNNING', 'ADMIN:0')
+                    """), "23514", "ck_transaction_relink_history_scope");
+            Long historyId = jdbcTemplate.queryForObject("""
+                    INSERT INTO transaction_relink_history (operation, apt_seq, apt_dong, scope, target, reason, status,
+                                                            requested_by)
+                    VALUES ('REMATCH', 'T226C', '', '{}'::jsonb, '{}'::jsonb, '사유', 'RUNNING', 'ADMIN:0')
+                    RETURNING id
+                    """, Long.class);
+            // DETACHED면 변경 후 아파트가 없고 결손 사유가 있어야 한다
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_relink_item (history_id, dedup_key, before_apartment_id, after_apartment_id, result)
+                    VALUES (?, 'k', 1, 2, 'DETACHED')
+                    """, historyId), "23514", "ck_transaction_relink_item_detached");
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_relink_item (history_id, dedup_key, after_apartment_id, result)
+                    VALUES (9223372036854770000, 'k', 1, 'UNCHANGED')
+                    """), "23503", "fk_transaction_relink_item_history");
+            // 검수는 연결당 1행
+            jdbcTemplate.update("""
+                    INSERT INTO transaction_link_review (apt_seq, apt_dong, apartment_id, status, reviewed_by)
+                    VALUES ('T226C', '', 1, 'CONFIRMED', 'ADMIN:0')
+                    """);
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_link_review (apt_seq, apt_dong, apartment_id, status, reviewed_by)
+                    VALUES ('T226C', '', 1, 'ON_HOLD', 'ADMIN:0')
+                    """), "23505", "uk_transaction_link_review_link");
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_link_review (apt_seq, apt_dong, apartment_id, status, reviewed_by)
+                    VALUES ('T226C', '101', 1, 'STALE', 'ADMIN:0')
+                    """), "23514", "ck_transaction_link_review_status");
+        } finally {
+            jdbcTemplate.update("DELETE FROM transaction_relink_item WHERE dedup_key = 'k'");
+            jdbcTemplate.update("DELETE FROM transaction_relink_history WHERE apt_seq = 'T226C'");
+            jdbcTemplate.update("DELETE FROM transaction_link_review WHERE apt_seq = 'T226C'");
+        }
     }
 
     private Set<String> loadForeignKeys() {

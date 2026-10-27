@@ -111,12 +111,28 @@ class TradeItemReaderTest {
         return readAll(items, 1, new ExecutionContext());
     }
 
+    @Test
+    void 쌍둥이로_바뀐_자리에도_바뀌기_전_원문을_함께_내보낸다() {
+        // S15P31F104-207: 원문 보관은 쌍둥이로 합쳐지기 전 원문 두 건을 모두 남긴다.
+        AptTradeItem high = trade().dealAmount("285,000").build();
+        AptTradeItem low = trade().dealAmount("280,000").area("84.9588").build();
+
+        List<TradeReadItem> read = readAllWithOriginals(List.of(low, high), 1, new ExecutionContext());
+
+        assertThat(read).extracting(TradeReadItem::item).containsExactly(high, high);
+        assertThat(read).extracting(TradeReadItem::original).containsExactly(low, high);
+    }
+
     private List<AptTradeItem> readAll(List<AptTradeItem> items, int pageCount, ExecutionContext context) {
+        return readAllWithOriginals(items, pageCount, context).stream().map(TradeReadItem::item).toList();
+    }
+
+    private List<TradeReadItem> readAllWithOriginals(List<AptTradeItem> items, int pageCount, ExecutionContext context) {
         when(tradeClient.fetch(LAWD_CODE, DEAL_YM)).thenReturn(new TradeFetchResult(items, items.size(), pageCount));
         TradeItemReader reader = new TradeItemReader(tradeClient, new RetryTemplate(), LAWD_CODE, DEAL_YM);
         reader.open(context);
-        List<AptTradeItem> read = new ArrayList<>();
-        AptTradeItem item;
+        List<TradeReadItem> read = new ArrayList<>();
+        TradeReadItem item;
         while ((item = reader.read()) != null) {
             read.add(item);
         }

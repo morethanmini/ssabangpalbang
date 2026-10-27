@@ -8,6 +8,8 @@ import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.IngestTaskType;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository.PendingGap;
 import com.ssafy.ssabangpalbang.batch.ledger.ApartmentPartitionLedgerListener;
 import com.ssafy.ssabangpalbang.batch.ledger.IngestTaskLedgerRepository;
+import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRecord;
+import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRepository;
 import com.ssafy.ssabangpalbang.batch.transaction.TransactionUpsertRepository.UpsertCounts;
 import org.springframework.batch.core.StepExecution;
 import org.springframework.batch.core.scope.context.StepContext;
@@ -39,7 +41,10 @@ import java.util.TreeMap;
  *       저장된 거래가 이번에 매칭에 실패한 경우다. 같은 키가 저장 거래와 PENDING 결손에 동시에 남지 않는다(불변식 5).</li>
  *   <li>결손 거래를 PENDING으로 기록(또는 {@code last_seen_at} 갱신)한다.</li>
  *   <li>원장 카운터를 누적한다. 합쳐진 중복 건은 {@code matched}에만 세고 {@code inserted/updated}에는 세지 않는다.
- *       떼어낸 거래는 결손({@code gap})으로만 센다(삭제 카운터는 없다).</li>
+ *       떼어낸 거래는 결손({@code gap})으로만 센다(삭제 카운터는 없다). 제외 규칙에 걸린 거래({@link TransactionSyncItem.Excluded},
+ *       S15P31F104-207)는 저장·결손 없이 {@code excluded}로만 센다. {@code fetched = matched + gap + excluded}.</li>
+ *   <li>항목마다 붙은 원문({@code source})을 {@code transaction_source_record}에 보관한다(내용 해시 UPSERT, 207).
+ *       매칭 성공·결손·제외 모두 보관한다.</li>
  * </ol>
  */
 public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
@@ -49,28 +54,37 @@ public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
     private final TransactionUpsertRepository upsertRepository;
     private final IngestGapRepository gapRepository;
     private final IngestTaskLedgerRepository ledgerRepository;
+    private final TransactionSourceRepository sourceRepository;
     private final ObjectMapper objectMapper;
 
     public TransactionSyncWriter(
             TransactionUpsertRepository upsertRepository,
             IngestGapRepository gapRepository,
             IngestTaskLedgerRepository ledgerRepository,
+            TransactionSourceRepository sourceRepository,
             ObjectMapper objectMapper
     ) {
         this.upsertRepository = Objects.requireNonNull(upsertRepository);
         this.gapRepository = Objects.requireNonNull(gapRepository);
         this.ledgerRepository = Objects.requireNonNull(ledgerRepository);
+        this.sourceRepository = Objects.requireNonNull(sourceRepository);
         this.objectMapper = Objects.requireNonNull(objectMapper);
     }
 
-    /** {@link JdbcTemplate}로 UPSERT 저장소를 직접 만든다(빈 없이 쓰는 테스트용). */
+    /** {@link JdbcTemplate}로 UPSERT·원문 저장소를 직접 만든다(빈 없이 쓰는 테스트용). */
     public TransactionSyncWriter(
             JdbcTemplate jdbcTemplate,
             IngestGapRepository gapRepository,
             IngestTaskLedgerRepository ledgerRepository,
             ObjectMapper objectMapper
     ) {
-        this(new TransactionUpsertRepository(jdbcTemplate), gapRepository, ledgerRepository, objectMapper);
+        this(
+                new TransactionUpsertRepository(jdbcTemplate),
+                gapRepository,
+                ledgerRepository,
+                new TransactionSourceRepository(jdbcTemplate),
+                objectMapper
+        );
     }
 
     @Override
@@ -82,8 +96,13 @@ public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
     public WriteResult write(long taskId, List<? extends TransactionSyncItem> items) {
         Map<String, TransactionSyncItem.Upsert> upserts = new LinkedHashMap<>();
         List<TransactionSyncItem.Gap> gaps = new ArrayList<>();
+        List<TransactionSourceRecord> sources = new ArrayList<>();
         int matched = 0;
+        int excluded = 0;
         for (TransactionSyncItem item : items) {
+            if (item.source() != null) {
+                sources.add(item.source());
+            }
             if (item instanceof TransactionSyncItem.Upsert upsert) {
                 matched++;
                 // 쌍둥이 거래 순번은 쓰지 않기로 했다(BATCH_INGEST 3.1 알려진 한계). 마지막 값이 남는다.
@@ -91,6 +110,9 @@ public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
                 upserts.put(upsert.dedupKey(), upsert);
             } else if (item instanceof TransactionSyncItem.Gap gap) {
                 gaps.add(gap);
+            } else if (item instanceof TransactionSyncItem.Excluded) {
+                // 제외 규칙(207): 저장·결손·떼어내기 없이 건수만 센다. 범위 안 PENDING 결손은 규칙 생성 때 IGNORED가 됐다.
+                excluded++;
             }
         }
 
@@ -113,9 +135,12 @@ public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
             gapRepository.upsertPending(gaps.stream().map(gap -> toPendingGap(taskId, gap)).toList());
         }
 
-        WriteResult result = new WriteResult(items.size(), matched, inserted, updated, gaps.size());
+        sourceRepository.upsert(taskId, sources);
+
+        WriteResult result = new WriteResult(items.size(), matched, inserted, updated, gaps.size(), excluded);
         ledgerRepository.addTransactionCounts(
-                taskId, result.fetched(), result.matched(), result.inserted(), result.updated(), result.gap()
+                taskId, result.fetched(), result.matched(), result.inserted(), result.updated(), result.gap(),
+                result.excluded()
         );
         return result;
     }
@@ -150,7 +175,14 @@ public class TransactionSyncWriter implements ItemWriter<TransactionSyncItem> {
         return stepExecution.getExecutionContext().getLong(ApartmentPartitionLedgerListener.TASK_ID_KEY);
     }
 
-    /** {@code fetched = matched + gap}, {@code matched >= inserted + updated}(차이 = 변경없음 + 합쳐진 중복). */
-    public record WriteResult(int fetched, int matched, int inserted, int updated, int gap) {
+    /**
+     * {@code fetched = matched + gap + excluded}, {@code matched >= inserted + updated}(차이 = 변경없음 + 합쳐진 중복).
+     */
+    public record WriteResult(int fetched, int matched, int inserted, int updated, int gap, int excluded) {
+
+        /** 제외 없는 결과(excluded = 0). */
+        public WriteResult(int fetched, int matched, int inserted, int updated, int gap) {
+            this(fetched, matched, inserted, updated, gap, 0);
+        }
     }
 }

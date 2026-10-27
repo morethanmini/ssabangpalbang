@@ -365,11 +365,22 @@ erDiagram
     }
 ```
 
+### V66 음성 분배 반영 출처 (FE-007, S15P31F104-45)
+
+- `V66__add_field_record_voice_source.sql`: `field_record`에 `source_record_id`(출처 STT 기록, 자기 참조 FK), `source_version`(반영 당시 STT 문장 SHA-256), `source_spans`(JSONB 배열 `[{seq, charStart, charEnd, startMs, endMs}]`)를 추가한다.
+- 세 값은 모두 NULL(직접 쓴 기록)이거나, `source_type='TEXT'`에서 모두 있어야 한다(`ck_field_record_voice_source`). 원래 STT 기록은 그대로 남는다.
+- 롤백: 새 열·제약·인덱스만 추가했으므로, 되돌릴 때는 새 버전 마이그레이션으로 `DROP CONSTRAINT`·`DROP INDEX`·`DROP COLUMN`을 한다(적용된 V66은 고치지 않는다).
+
 ## 아파트·실거래 배치 적재
 
 - `V38__add_batch_ingest_schema.sql`: 실거래 컬럼 추가, 작업 원장 2개, 결손 원장, 수동 매칭 규칙
 - `V39__add_spring_batch_metadata.sql`: Spring Batch 5.2.6 메타데이터(`batch_*` 6개 테이블, 시퀀스 3개)
 - `V40__add_apartment_match_rule_soft_delete.sql`: 수동 매칭 규칙 소프트 삭제(`deleted_at`, 살아 있는 규칙끼리만 부분 UNIQUE, 아래 "V40 수동 매칭 규칙 소프트 삭제")
+- `V69__add_apartment_manual_registration.sql`: 아파트 출처·수동 등록 기록 컬럼, K-apt 연결 결정 테이블(S15P31F104-223, 아래 "V69 아파트 수동 등록·K-apt 연결 결정")
+- `V70__add_apartment_merge.sql`: 분할 단지 병합 단지코드 별칭·병합 이력 테이블(S15P31F104-238, 아래 "V70 분할 단지 병합")
+- `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
+- `V72__add_transaction_link_review_and_relink.sql`: 저장 거래 연결 검수 상태, 재연결 이력·항목, 원문 aptSeq 표현식 인덱스(S15P31F104-226, 아래 "V72 기존 매칭 검수·재연결")
+- `V73__add_apartment_transfer_history.sql`: 수동 단지 삭제·이관 이력(S15P31F104-223 검토 반영, 2026-10-26 결정 D1, 아래 "V73 수동 단지 삭제·이관 이력")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -377,6 +388,10 @@ erDiagram
 erDiagram
     APARTMENT ||--o{ APARTMENT_TRANSACTION : "apartment_id"
     APARTMENT ||--o{ APARTMENT_MATCH_RULE : "apartment_id"
+    APARTMENT |o--o{ APARTMENT_KAPT_LINK_DECISION : "apartment_id (CONVERTED만)"
+    APARTMENT ||--o{ APARTMENT_KAPT_ALIAS : "apartment_id (병합 대표)"
+    INGEST_EXCLUSION_RULE |o--o{ INGEST_GAP : "exclusion_rule_id (V71)"
+    TRANSACTION_RELINK_HISTORY ||--o{ TRANSACTION_RELINK_ITEM : "history_id (V72)"
 
     APARTMENT_TRANSACTION {
         BIGINT id PK
@@ -427,6 +442,7 @@ erDiagram
         INT inserted_count
         INT updated_count
         INT gap_count
+        INT excluded_count "V71, fetched = matched + gap + excluded"
         INT page_count
         INT retry_count
         TIMESTAMPTZ started_at
@@ -454,6 +470,82 @@ erDiagram
         TIMESTAMPTZ last_retried_at
         TIMESTAMPTZ resolved_at
         VARCHAR_30 resolved_by
+        BIGINT exclusion_rule_id FK "V71, 제외 규칙으로 IGNORED"
+    }
+
+    TRANSACTION_SOURCE_RECORD {
+        BIGINT id PK "V71"
+        VARCHAR_64 content_hash UK "정규화 payload sha256"
+        VARCHAR_200 dedup_key "NULL 허용"
+        VARCHAR_200 gap_key
+        VARCHAR_5 lawd_code
+        VARCHAR_6 deal_ym
+        JSONB payload "160 payload + jibun, buildYear"
+        VARCHAR_12 first_seen_run_key
+        VARCHAR_12 last_seen_run_key
+        TIMESTAMPTZ first_seen_at
+        TIMESTAMPTZ last_seen_at
+        INT seen_count
+    }
+
+    TRANSACTION_LINK_REVIEW {
+        BIGINT id PK "V72"
+        VARCHAR_20 apt_seq "UK(apt_seq, apt_dong, apartment_id)"
+        VARCHAR_30 apt_dong "빈 문자열이면 단지 전체 연결"
+        BIGINT apartment_id "FK 없음(값 키)"
+        VARCHAR_20 status "UNREVIEWED, CONFIRMED, ON_HOLD"
+        VARCHAR_30 reviewed_by "ADMIN:{admin_account_id}, FK 없음"
+        TIMESTAMPTZ reviewed_at
+        VARCHAR_500 note
+        VARCHAR_20 basis_matcher_version "확인 당시 근거"
+        BIGINT basis_rule_id "확인 당시 적용 규칙"
+        BIGINT basis_source_max_id "확인 당시 aptSeq 원문 최대 id"
+    }
+
+    TRANSACTION_RELINK_HISTORY {
+        BIGINT id PK "V72"
+        VARCHAR_30 operation "RULE_APPLY, RULE_UPDATE, RULE_RELEASE, REMATCH, NAME_PARTIAL_CONVERSION"
+        VARCHAR_20 apt_seq "전환이면 NULL"
+        VARCHAR_30 apt_dong
+        JSONB scope
+        JSONB target
+        VARCHAR_500 reason
+        VARCHAR_10 status "RUNNING, SUCCEEDED, PARTIAL, FAILED"
+        JSONB counts
+        BOOLEAN rule_changed
+        BIGINT rule_id "FK 없음"
+        BIGINT last_transaction_id "재시도 시작 위치"
+        BOOLEAN transactions_done
+        BOOLEAN recovery_done
+        INT attempt_count
+        VARCHAR_200 last_error
+        VARCHAR_30 requested_by "ADMIN:{admin_account_id}"
+        TIMESTAMPTZ started_at
+        TIMESTAMPTZ finished_at
+    }
+
+    TRANSACTION_RELINK_ITEM {
+        BIGINT id PK "V72"
+        BIGINT history_id FK
+        BIGINT transaction_id "FK 없음(삭제된 거래 추적)"
+        VARCHAR_200 dedup_key
+        BIGINT before_apartment_id "FK 없음"
+        BIGINT after_apartment_id "DETACHED면 NULL"
+        VARCHAR_20 result "RELINKED, DETACHED, UNCHANGED, SKIPPED_NO_SOURCE"
+        VARCHAR_50 gap_reason_code
+    }
+
+    INGEST_EXCLUSION_RULE {
+        BIGINT id PK "V71"
+        VARCHAR_20 scope "TRANSACTION, COMPLEX"
+        VARCHAR_200 gap_key "TRANSACTION만"
+        VARCHAR_20 apt_seq "COMPLEX만"
+        VARCHAR_30 apt_dong "COMPLEX만, 빈 문자열이면 단지 전체"
+        VARCHAR_500 reason
+        VARCHAR_30 created_by "ADMIN:{admin_account_id}, FK 없음"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ deleted_at "소프트 삭제"
+        VARCHAR_30 deleted_by
     }
 
     APARTMENT_MATCH_RULE {
@@ -461,14 +553,67 @@ erDiagram
         VARCHAR_20 apt_seq "살아 있는 규칙끼리 (apt_seq, apt_dong) 부분 UNIQUE"
         VARCHAR_30 apt_dong
         BIGINT apartment_id FK
-        BIGINT created_by "member.id, FK 없음, NULL 허용"
+        BIGINT created_by "admin_account.id, FK 없음, NULL 허용"
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
         TIMESTAMPTZ deleted_at "V40 소프트 삭제, NULL이면 살아 있는 규칙"
     }
 
+    APARTMENT_KAPT_LINK_DECISION {
+        VARCHAR_50 kapt_code PK "V69"
+        VARCHAR_10 decision "CONVERTED, DISTINCT"
+        BIGINT apartment_id FK "CONVERTED면 NOT NULL"
+        BIGINT decided_by "admin_account.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ decided_at
+        VARCHAR_500 note
+    }
+
+    APARTMENT_KAPT_ALIAS {
+        VARCHAR_50 kapt_code PK "V70, MANUAL- 금지"
+        BIGINT apartment_id FK "병합 대표 apartment.id"
+        VARCHAR_10 role "PRIMARY(아파트당 1), ABSORBED"
+        VARCHAR_200 name
+        VARCHAR_300 address
+        VARCHAR_20 legal_dong_code
+        VARCHAR_50 dong_name
+        INT household_count
+        INT parking_space_count
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    APARTMENT_MERGE_HISTORY {
+        BIGINT id PK "V70"
+        BIGINT representative_apartment_id "FK 없음"
+        BIGINT_ARRAY absorbed_apartment_ids "1~5개, 지워진 id"
+        JSONB absorbed_snapshot
+        JSONB moved_counts
+        JSONB deleted_counts
+        BIGINT merged_by "admin_account.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ merged_at
+    }
+
+    APARTMENT_TRANSFER_HISTORY {
+        BIGINT id PK "V73"
+        BIGINT manual_apartment_id "지운 수동 단지, FK 없음"
+        BIGINT target_apartment_id "FK 없음, manual과 다름"
+        JSONB manual_snapshot
+        JSONB rule_relinks
+        BIGINT_ARRAY relink_history_ids "transaction_relink_history.id"
+        JSONB moved_counts
+        JSONB deleted_counts
+        VARCHAR_500 reason
+        BIGINT transferred_by "admin_account.id, FK 없음, NULL 허용"
+        TIMESTAMPTZ transferred_at
+    }
+
     APARTMENT {
         BIGINT id PK
+        VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
+        VARCHAR_10 source "V69, KAPT(기본) 또는 MANUAL"
+        VARCHAR_500 source_note "V69, NULL 허용"
+        BIGINT created_by "V69, admin_account.id, FK 없음"
+        BIGINT updated_by "V69, admin_account.id, FK 없음"
     }
 ```
 
@@ -482,7 +627,21 @@ erDiagram
 `RESTART IDENTITY`로 비우므로, 리셋 후 보존된 `created_by`와 `resolved_by`의 `ADMIN:n`은 재시딩된
 다른 회원을 가리킬 수 있다(데모 환경 한정, 이 값을 신뢰하지 않는다). 데모 리셋
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
-`apartment_match_rule`을 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
+`transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72),
+`apartment_transfer_history`(V73)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70),
+`transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72), `apartment_transfer_history.transferred_by`(V73)도
+같은 이유로 member FK가 없다
+(FK가 있으면 `TRUNCATE member CASCADE`가 `apartment`까지 비운다).
+
+관리자 행위자 컬럼(2026-10-26 develop 병합 시 BE-071 반영): 관리자 아파트·실거래 API(`/api/v1/admin/apartment/**`)가 남기는
+`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`, `apartment_merge_history.merged_by`,
+`apartment_transfer_history.transferred_by`, `apartment_match_rule.created_by`와 `ADMIN:{id}` 문자열(`ingest_gap.resolved_by`,
+`ingest_exclusion_rule.created_by`·`deleted_by`, `transaction_link_review.reviewed_by`, `transaction_relink_history.requested_by`)의 id는
+앱 회원 `member.id`가 아니라 관리자 계정 `admin_account.id`다. 컬럼 형식·CHECK는 그대로이고 FK도 두지 않는다(BE-071 V55의
+`*_by_admin_id` FK 컬럼 방식과 다르다). V38·V69~V73의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
+고치지 않는 원칙에 따라 그대로 둔다. 가드 적용 전(로컬·테스트에서만 켜졌던 임시 공개 시기)에 쌓인 값은 회원 id이거나 NULL·`ADMIN:0`일 수 있다.
 
 ### V38 제약 조건과 인덱스
 
@@ -525,6 +684,162 @@ erDiagram
 | `apartment_match_rule` | UNIQUE 제거 | `uk_apartment_match_rule_apt_seq_dong` | V38 제약을 내렸다 |
 
 기존 행은 모두 살아 있는 규칙으로 남는다(V38 UNIQUE를 지켜 온 데이터라 새 인덱스와 충돌하지 않는다).
+
+### V69 아파트 수동 등록·K-apt 연결 결정
+
+`V69__add_apartment_manual_registration.sql`(S15P31F104-223, ADMIN-BE-001). K-apt에 없는 단지를 관리자가 `apartment`에 직접
+등록하고(`source = MANUAL`, `complex_code = MANUAL-{UUID v4}`), 아파트 동기화가 수동 단지와 같아 보여 보류한 K-apt 단지에 대한
+관리자 결정을 남긴다. API는 [API.md](API.md) "관리자 아파트 기준정보 API", 동기화 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 8.9.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment` | 컬럼 | `source` | `VARCHAR(10) NOT NULL DEFAULT 'KAPT'`. 기존 행은 모두 `KAPT` |
+| `apartment` | 컬럼 | `source_note` | `VARCHAR(500)` NULL 허용. 수동 등록 근거·출처 |
+| `apartment` | 컬럼 | `created_by`·`updated_by` | `BIGINT` NULL 허용. 관리자 계정 `admin_account.id`(BE-071), FK 없음. K-apt 단지는 NULL |
+| `apartment` | CHECK | `ck_apartment_source` | `source IN (KAPT, MANUAL)` |
+| `apartment` | CHECK | `ck_apartment_source_complex_code` | `(source = 'MANUAL') = (complex_code LIKE 'MANUAL-%')`. 수동 단지만 `MANUAL-` 접두사를 쓴다 |
+| `apartment` | INDEX | `idx_apartment_district_source` | `(district_code, source)`. 같은 시군구 수동 단지 조회 |
+| `apartment_kapt_link_decision` | PK | — | `kapt_code`. kaptCode당 1행, 마지막 결정으로 덮는다 |
+| `apartment_kapt_link_decision` | CHECK | `ck_apartment_kapt_link_decision_decision` | `decision IN (CONVERTED, DISTINCT)` |
+| `apartment_kapt_link_decision` | CHECK | `ck_apartment_kapt_link_decision_converted` | `decision <> 'CONVERTED' OR apartment_id IS NOT NULL` |
+| `apartment_kapt_link_decision` | CHECK | `ck_apartment_kapt_link_decision_kapt_code` | `kapt_code NOT LIKE 'MANUAL-%'` |
+| `apartment_kapt_link_decision` | FK | `fk_apartment_kapt_link_decision_apartment` | `apartment_id -> apartment.id` |
+
+- `CONVERTED`: 수동 단지(`apartment_id`)의 `complex_code`를 kaptCode로, `source`를 `KAPT`로 바꿨다. `apartment.id`는 그대로라
+  찜·스터디·리포트·실거래 등 참조를 옮기지 않는다. `DISTINCT`: 별개 단지로 확정했다(`apartment_id` NULL). 다음 동기화가 새 행으로 저장한다.
+- `Apartment` JPA 엔티티는 V69 컬럼을 매핑하지 않는다(H2 스키마로 엔티티를 쓰는 테스트 보호). 관리자 API·동기화는 JDBC로 읽고 쓰며,
+  JPA로 넣는 행은 DB 기본값으로 `source = 'KAPT'`가 된다.
+- 적용 시 기존 데이터: 행을 바꾸지 않는다. 기존 `complex_code`에 `MANUAL-`로 시작하는 값이 있으면 CHECK 추가가 실패한다
+  (적용 전 `SELECT count(*) FROM apartment WHERE complex_code LIKE 'MANUAL-%'`가 0이어야 한다).
+
+### V70 분할 단지 병합
+
+`V70__add_apartment_merge.sql`(S15P31F104-238, ADMIN-BE-004). K-apt가 단지코드 여러 개로 나눠 등록한 한 단지를 관리자가 아파트 1개로
+병합한다. 흡수 아파트를 가리키는 모든 행을 대표 `apartment.id`로 옮기고 흡수 행을 지우며, 단지코드는 별칭으로 남긴다. API는
+[API.md](API.md) "분할 단지 병합", 동기화·매칭 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 8.10.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_kapt_alias` | PK | — | `kapt_code`. 단지코드당 1행(한 단지코드는 한 아파트에만 묶인다) |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_role` | `role IN (PRIMARY, ABSORBED)` |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_kapt_code` | `kapt_code NOT LIKE 'MANUAL-%'`(수동 단지는 별칭을 만들지 않는다) |
+| `apartment_kapt_alias` | CHECK | `ck_apartment_kapt_alias_counts` | `household_count`·`parking_space_count`는 NULL 또는 0 이상 |
+| `apartment_kapt_alias` | FK | `fk_apartment_kapt_alias_apartment` | `apartment_id -> apartment.id` |
+| `apartment_kapt_alias` | UNIQUE INDEX | `uq_apartment_kapt_alias_primary` | `(apartment_id) WHERE role = 'PRIMARY'`. 아파트당 PRIMARY 1개 |
+| `apartment_kapt_alias` | INDEX | `idx_apartment_kapt_alias_apartment` | `(apartment_id)` |
+| `apartment_merge_history` | PK | — | `id BIGSERIAL` |
+| `apartment_merge_history` | CHECK | `ck_apartment_merge_history_absorbed` | `cardinality(absorbed_apartment_ids) BETWEEN 1 AND 5` |
+| `apartment_merge_history` | INDEX | `idx_apartment_merge_history_representative` | `(representative_apartment_id, merged_at DESC)` |
+
+- `apartment_kapt_alias`: 병합된 아파트의 K-apt 단지코드별 마지막 K-apt 값(`name`, `address`, `legal_dong_code`, `dong_name`,
+  `household_count`, `parking_space_count`). `PRIMARY`는 대표 자신의 `complex_code`, `ABSORBED`는 흡수한 단지코드(그 `apartment` 행은
+  지워졌다). 대표 `apartment.household_count`·`parking_space_count`는 이 표의 합계(값이 있는 행만, 모두 NULL이면 NULL)다.
+  `dong_name`은 매처·중복 확인의 단지명 키가 동 이름 접두사를 떼는 데 쓴다(스펙 목록 밖 컬럼, 238 changes 참고).
+  아파트 동기화는 이 표에 있는 단지코드를 `apartment`에 INSERT하지 않는다.
+- `apartment_merge_history`: 대표 id, 흡수 id 배열, 흡수 아파트 직전 값 스냅샷(JSON 배열: `id`, `complexCode`, `source`, `name`,
+  `address`, `latitude`, `longitude`, `householdCount`, `parkingSpaceCount`), 테이블별 이전·삭제 행 수, 병합자, 시각. 옮긴 행 id는
+  남기지 않는다(되돌리기 없음). `representative_apartment_id`는 FK가 없다(대표가 나중에 다른 병합에 흡수돼 지워져도 이력은 남는다).
+- 병합 참조 이전 대상은 스키마의 `REFERENCES apartment` 전수와 같아야 한다(`ApartmentReferenceCoveragePostgresTest`). `apartment`를
+  참조하는 테이블을 새로 만들면 그 테스트가 실패하므로 `ApartmentReferenceMover`에 이전 규칙을 함께 추가한다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
+
+### V71 실거래 원문·결손 제외 규칙
+
+`V71__add_transaction_source_and_exclusion.sql`(S15P31F104-207, ADMIN-BE-002). 실거래 Job이 받은 원문을 내용이 다를 때만 새 행으로
+보관하고, 관리자가 연결하지 않기로 한 실거래를 거래·단지(동) 단위로 수집·재처리에서 뺀다. API는 [API.md](API.md) "관리자 실거래 미매칭
+연결 API", 배치 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 15절.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `transaction_source_record` | UNIQUE | `uk_transaction_source_record_content_hash` | `(content_hash)`. 같은 내용은 1행, 다시 오면 `last_seen_*`·`seen_count`만 갱신 |
+| `transaction_source_record` | CHECK | `ck_transaction_source_record_content_hash` | `content_hash ~ '^[0-9a-f]{64}$'` |
+| `transaction_source_record` | CHECK | `ck_transaction_source_record_seen_count` | `seen_count >= 1` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_dedup_key` | `(dedup_key)` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_gap_key` | `(gap_key)` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_lawd_deal_ym` | `(lawd_code, deal_ym)` |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_scope` | `scope IN (TRANSACTION, COMPLEX)` |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_target` | `TRANSACTION`이면 `gap_key`만, `COMPLEX`면 `apt_seq`·`apt_dong`만 NOT NULL |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_reason` | `char_length(btrim(reason))` 1~500 |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_actor` | `created_by`·`deleted_by`는 `^ADMIN:[0-9]+$`(`deleted_by`는 NULL 허용) |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_deletion` | `(deleted_at IS NULL) = (deleted_by IS NULL)` |
+| `ingest_exclusion_rule` | UNIQUE INDEX | `uq_ingest_exclusion_rule_active_transaction` | `(gap_key) WHERE scope = 'TRANSACTION' AND deleted_at IS NULL` |
+| `ingest_exclusion_rule` | UNIQUE INDEX | `uq_ingest_exclusion_rule_active_complex` | `(apt_seq, apt_dong) WHERE scope = 'COMPLEX' AND deleted_at IS NULL` |
+| `transaction_ingest_task` | 컬럼 | `excluded_count` | `INT NOT NULL DEFAULT 0`. 기존 행 0 |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_excluded_count` | `excluded_count >= 0` |
+| `ingest_gap` | 컬럼 | `exclusion_rule_id` | `BIGINT` NULL 허용 |
+| `ingest_gap` | FK | `fk_ingest_gap_exclusion_rule` | `exclusion_rule_id -> ingest_exclusion_rule.id`(규칙은 소프트 삭제만 해 FK가 끊기지 않는다) |
+| `ingest_gap` | INDEX | `idx_ingest_gap_exclusion_rule` | `(exclusion_rule_id) WHERE exclusion_rule_id IS NOT NULL`. 해제 시 되돌릴 결손 조회 |
+
+- `transaction_source_record`: 원문 payload(160 결손 payload 필드 + `jibun`, `buildYear`, 서비스 키 없음), 연결 키(`dedup_key` 원문으로 계산,
+  계산 불가면 NULL / `gap_key` / `lawd_code` / `deal_ym`), 처음·마지막 관측 runKey·시각, 받은 횟수. FK가 없다(거래·결손과 키로만 연결,
+  거래가 지워져도 원문은 남는다). 이 마이그레이션 전에 저장된 거래는 원문이 없다.
+- `ingest_exclusion_rule.created_by`·`deleted_by`는 `ingest_gap.resolved_by`와 같은 `ADMIN:{id}` 문자열(BE-071 관리자 계정 id)이며
+  FK가 없다(데모 리셋 보존).
+- 원장 불변식이 `fetched = matched + gap + excluded`로 바뀐다(정합성 점검 I1). 점검 SQL에 I10·I11(살아 있는 제외 규칙 범위에 PENDING 결손·저장
+  거래 없음)과 정보 쿼리 INFO1(원문 없는 저장 거래 수)을 더했다.
+- 적용 시 기존 데이터: 새 테이블·컬럼만 추가한다(`excluded_count` 기본 0, `exclusion_rule_id` NULL). 기존 행은 바꾸지 않는다.
+
+### V72 기존 매칭 검수·재연결
+
+`V72__add_transaction_link_review_and_relink.sql`(S15P31F104-226, ADMIN-BE-003). 저장 거래를 연결 단위로 검수하고, 잘못 붙은 aptSeq(+동)·기간의
+저장 거래를 다시 연결한 이력을 남긴다. API는 [API.md](API.md) "관리자 기존 매칭 검수·재연결 API", 엔진·매처 정책은 [BATCH_INGEST.md](BATCH_INGEST.md) 16절.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `transaction_link_review` | UNIQUE | `uk_transaction_link_review_link` | `(apt_seq, apt_dong, apartment_id)`. 연결당 1행 |
+| `transaction_link_review` | CHECK | `ck_transaction_link_review_status` | `status IN (UNREVIEWED, CONFIRMED, ON_HOLD)`. `STALE`은 저장하지 않고 조회 때 근거 비교로 표시 |
+| `transaction_link_review` | CHECK | `ck_transaction_link_review_reviewed_by` | `reviewed_by ~ '^ADMIN:[0-9]+$'` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_operation` | `operation IN (RULE_APPLY, RULE_UPDATE, RULE_RELEASE, REMATCH, NAME_PARTIAL_CONVERSION)` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_status` | `status IN (RUNNING, SUCCEEDED, PARTIAL, FAILED)` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_scope` | 전환이면 `apt_seq`·`apt_dong` NULL, 그 밖은 NOT NULL |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_reason` | `char_length(btrim(reason))` 1~500 |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_requested_by` | `requested_by ~ '^ADMIN:[0-9]+$'` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_progress` | `last_transaction_id >= 0 AND attempt_count >= 1` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_finished` | `(status = 'RUNNING') = (finished_at IS NULL)` |
+| `transaction_relink_history` | CHECK | `ck_transaction_relink_history_succeeded` | `SUCCEEDED`면 `transactions_done AND recovery_done`, 규칙 작업이면 `rule_changed`도(규칙만 바뀌고 거래 갱신이 안 끝난 성공 금지) |
+| `transaction_relink_history` | INDEX | `idx_transaction_relink_history_apt_seq` | `(apt_seq, id DESC)` |
+| `transaction_relink_history` | INDEX | `idx_transaction_relink_history_status` | `(status, id DESC)` |
+| `transaction_relink_item` | FK | `fk_transaction_relink_item_history` | `history_id -> transaction_relink_history.id` |
+| `transaction_relink_item` | CHECK | `ck_transaction_relink_item_result` | `result IN (RELINKED, DETACHED, UNCHANGED, SKIPPED_NO_SOURCE)` |
+| `transaction_relink_item` | CHECK | `ck_transaction_relink_item_detached` | `DETACHED` ⇔ `after_apartment_id IS NULL` ⇔ `gap_reason_code IS NOT NULL` |
+| `transaction_relink_item` | INDEX | `idx_transaction_relink_item_history` | `(history_id, id)` |
+| `transaction_relink_item` | INDEX | `idx_transaction_relink_item_dedup_key` | `(dedup_key)`. 떼어낸 거래의 결손·원문 추적 |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_apt_seq` | `((payload ->> 'aptSeq'), id)`. 검수 STALE 판정의 aptSeq 원문 최대 id |
+
+- 검수·이력의 `apartment_id`(검수 `apartment_id`, 항목 `before_apartment_id`·`after_apartment_id`)와 이력 `rule_id`, 항목 `transaction_id`에는 FK를 두지
+  않는다. 병합(V70)으로 흡수된 아파트가 지워지거나 재연결로 거래 행이 삭제돼도 이력이 남아야 하기 때문이다. 병합은 이 값을 옮기지 않는다: 흡수
+  아파트의 검수 행은 현재 연결과 맞지 않아 목록에 보이지 않고 대표 아파트 연결은 미검수로 다시 검수한다(참조 전수 테스트의 FK 없는 `*apartment_id*`
+  허용 목록에 추가).
+- 처리자(`reviewed_by`, `requested_by`)는 `ingest_gap.resolved_by`와 같은 `ADMIN:{id}` 문자열(BE-071 관리자 계정 id)이며 FK가 없다(데모 리셋 보존).
+- 정합성 점검 SQL에 I12(`match_method = 'NAME_PARTIAL'` 저장 거래 0건)를 더했다. 배포 시 전환(BATCH_INGEST 16.6) 전에는 위반으로 나온다.
+- 적용 시 기존 데이터: 새 테이블·인덱스만 추가한다. 기존 행은 바꾸지 않는다(이미 저장된 `NAME_PARTIAL` 거래는 운영 절차인 전환 API로 옮긴다).
+
+### V73 수동 단지 삭제·이관 이력
+
+`V73__add_apartment_transfer_history.sql`(S15P31F104-223 검토 반영, 2026-10-26 결정 D1). 수동 단지(`source = 'MANUAL'`)를 같은 시군구의
+다른 아파트로 이관하고 지울 때 1행을 남긴다. 이관은 수동 단지 저장 거래의 `(apt_seq, apt_dong)`마다 수동 규칙을 대상으로 저장·수정하고
+226 재연결(전체 기간)로 옮긴 뒤(재연결 상세는 `transaction_relink_history`), 실거래 외 참조를 238 병합과 같은 규칙으로 옮기고 수동 단지 행을
+지운다. 병합(238)은 수동 단지를 흡수하지 않는다. API는 [API.md](API.md) "수동 단지 삭제·이관".
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_transfer_history` | PK | — | `id BIGSERIAL` |
+| `apartment_transfer_history` | CHECK | `ck_apartment_transfer_history_target` | `manual_apartment_id <> target_apartment_id` |
+| `apartment_transfer_history` | CHECK | `ck_apartment_transfer_history_reason` | `char_length(btrim(reason)) BETWEEN 1 AND 500` |
+| `apartment_transfer_history` | INDEX | `idx_apartment_transfer_history_manual` | `(manual_apartment_id)` |
+| `apartment_transfer_history` | INDEX | `idx_apartment_transfer_history_target` | `(target_apartment_id, transferred_at DESC)` |
+
+- `manual_snapshot`: 삭제 직전 수동 단지 값(`id`, `complexCode`, `name`, `address`, `legalDongCode`, `dongName`, `latitude`, `longitude`,
+  `householdCount`, `parkingSpaceCount`)와 `discardedMatchRules`(이관에서 대상으로 옮기지 않고 지운 "지운 수동 매칭 규칙" 행 배열:
+  `id`, `aptSeq`, `aptDong`, `deletedAt`, round1 N1. 스키마 변경 없이 JSON 키만 추가). `rule_relinks`: 규칙·재연결 단계 배열(`aptSeq`,
+  `aptDong`, `operation`, `ruleId`, `relinkHistoryId`, `status`). `moved_counts`·`deleted_counts`: 병합과 같은 테이블별 이전·삭제 수.
+  `deleted_counts`에는 지운 규칙 수 `apartment_match_rule`이 더해진다(V73 컬럼 주석의 `apartment_favorite`·`apartment_image` 외).
+- `manual_apartment_id`·`target_apartment_id`에는 FK를 두지 않는다. 수동 단지는 이관과 함께 지워지고, 대상도 나중에 병합으로 지워질 수
+  있어 이력이 남아야 한다(참조 전수 테스트의 FK 없는 `*apartment_id*` 허용 목록에 추가). `transferred_by`도 데모 리셋 때문에 FK가 없다.
+- 재연결이 끝나지 않아(`PARTIAL`·`FAILED`) 수동 단지를 지우지 않았으면 이 표에는 행이 없다(재연결 이력만 남는다).
+- 정합성 점검 I9처럼 사라진 아파트 id를 빼고 비교하는 절차는 병합 이력(`absorbed_apartment_ids`)과 함께 이 표의 `manual_apartment_id`도
+  뺀다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
 
 ### V38 적용 시 기존 데이터
 
@@ -604,6 +919,26 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 `ai.execution.report-stale-after` 기본 1시간)을 넘긴 열린 Run을 `INCOMPLETE`(결과 unknown)로 표시한다.
 Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL로만 찾을 수 있다.
 
+## 아파트 리뷰 작성 대기 (BE-073 1단계)
+
+`V68__add_apartment_review_pending.sql`(S15P31F104-215, develop V66·V67 병합 뒤 V68로 재조정, 박진우 요청 반영). 임장 종료 직후
+참여자별 「리뷰 작성 필요」 상태를 한 행으로 남긴다. 리뷰 테이블(BE-072, 214)은 아직 없어 `review_id`에는 FK가 없다.
+
+| 테이블 | 주요 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_review_pending` | `member_id`, `apartment_id`, `study_id`, `field_session_id`, `status`(PENDING/COMPLETED/VOIDED), `ended_at`, `completed_at`, `review_id` | 참여 종료와 같은 트랜잭션에서 만든다. 같은 세션·회원은 한 행(UNIQUE). 본인이 종료를 취소하면 VOIDED, 다시 종료하면 PENDING으로 되살리고, 리뷰 제출 시 COMPLETED(214 연동 후) |
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_review_pending` | FK | `fk_apartment_review_pending_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_review_pending` | FK | `fk_apartment_review_pending_session` | `field_session_id -> field_session.id` ON DELETE CASCADE |
+| `apartment_review_pending` | UNIQUE | `uq_apartment_review_pending_session_member` | `(field_session_id, member_id)` |
+| `apartment_review_pending` | CHECK | `ck_apartment_review_pending_status` | `status IN (PENDING, COMPLETED, VOIDED)` |
+| `apartment_review_pending` | INDEX | `idx_apartment_review_pending_member_status` | `(member_id, status, created_at DESC)` |
+
+- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
+- 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+
 ## 관리자 웹 계정 (BE-071)
 
 `V48__create_admin_account.sql`(S15P31F104-211). 관리자 웹 전용 계정·권한·감사 이력이다. 앱 회원(`member`)과 분리해
@@ -655,6 +990,12 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
+
+### V67 자동 점검 신고 구분 (BE-028, S15P31F104-114)
+
+- `V67__add_content_report_source.sql`: `content_report.source`(`MEMBER` 기본, `AUTO_MODERATION`). 자동 신고는 `reporter_id`가 NULL이어야 한다(`ck_content_report_source`). 회원 신고에서 NULL `reporter_id`는 탈퇴 신고자라 `source`로 구분한다.
+- `uk_content_report_auto_open_target`: `(target_type, target_id) WHERE source = 'AUTO_MODERATION' AND status IN ('RECEIVED','IN_REVIEW')` — 처리 전 자동 신고는 글마다 하나. 다시 걸리면 그 행의 사유·내용을 고친다. 처리(`ACTIONED`·`DISMISSED`)된 뒤 다시 걸리면 새로 접수한다.
+- 롤백: 새 버전으로 인덱스·제약·열을 지운다(적용된 V67은 고치지 않는다).
 
 ## 사용자 차단 (BE-023)
 

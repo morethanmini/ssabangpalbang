@@ -284,7 +284,14 @@ class OpenApiDocumentationTest {
                 .contains("effectiveAt")
                 .contains("nextVisit");
         assertThat(openApiDocument).doesNotContain("ultraFineDustValue");
-        assertThat(openApiDocument).doesNotContain("\"warning\"");
+        // 홈 응답 스키마에만 옛 warning 필드가 없어야 한다. 관리자 검수 API의 warning 조회 파라미터는 무관하다.
+        document.at("/components/schemas").fields().forEachRemaining(schema -> {
+            if (schema.getKey().startsWith("Home")) {
+                assertThat(schema.getValue().toString())
+                        .as(schema.getKey())
+                        .doesNotContain("\"warning\"");
+            }
+        });
     }
 
     @Test

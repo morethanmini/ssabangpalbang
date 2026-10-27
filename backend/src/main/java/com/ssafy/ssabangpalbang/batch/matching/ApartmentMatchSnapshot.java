@@ -15,7 +15,8 @@ import java.util.stream.Collectors;
 
 /**
  * 매칭용 불변 인덱스. Job 1회 실행 동안 쓰며, 생성 후 바뀌지 않는다.
- * 모든 후보 목록은 apartment id 오름차순이다(같은 입력이면 항상 같은 결과).
+ * 모든 후보 목록은 apartment id 오름차순이다(같은 입력이면 항상 같은 결과). 병합 흡수 별칭(S15P31F104-238)은 대표 아파트
+ * id의 후보로 들어가므로 한 목록에 같은 id가 이름키를 달리해 여러 번 있을 수 있다.
  * Spring Batch {@code ExecutionContext}에 넣지 않는다(DB에 직렬화된다).
  *
  * <p>수동 규칙은 살아 있는 규칙(수동 매칭)과 지운 규칙(자동 매칭 금지 표시, 2026-10-21 사용자 결정 D2)으로 나눠 둔다.
@@ -28,6 +29,7 @@ public final class ApartmentMatchSnapshot {
     private final Map<String, List<Candidate>> nameIndex;
     private final Map<String, List<Candidate>> legalDongIndex;
     private final int apartmentCount;
+    private final int aliasCount;
 
     private ApartmentMatchSnapshot(
             Map<RuleKey, Long> manualRules,
@@ -35,7 +37,8 @@ public final class ApartmentMatchSnapshot {
             Map<String, List<Candidate>> roadIndex,
             Map<String, List<Candidate>> nameIndex,
             Map<String, List<Candidate>> legalDongIndex,
-            int apartmentCount
+            int apartmentCount,
+            int aliasCount
     ) {
         this.manualRules = manualRules;
         this.deletedRules = deletedRules;
@@ -43,36 +46,49 @@ public final class ApartmentMatchSnapshot {
         this.nameIndex = nameIndex;
         this.legalDongIndex = legalDongIndex;
         this.apartmentCount = apartmentCount;
+        this.aliasCount = aliasCount;
     }
 
     public static ApartmentMatchSnapshot of(Collection<ApartmentRow> apartments, Collection<MatchRuleRow> rules) {
+        return of(apartments, List.of(), rules);
+    }
+
+    /**
+     * @param absorbedAliases 병합으로 흡수된 단지코드의 이름·주소(S15P31F104-238). {@code id}는 대표 아파트 id다. 대표 아파트의
+     *                        후보로 같은 인덱스에 들어가며, 한 인덱스 목록에 같은 아파트가 여러 번 있을 수 있다(이름키가 다르면).
+     *                        매처는 후보를 아파트 id 기준으로 센다
+     */
+    public static ApartmentMatchSnapshot of(
+            Collection<ApartmentRow> apartments,
+            Collection<ApartmentRow> absorbedAliases,
+            Collection<MatchRuleRow> rules
+    ) {
         Objects.requireNonNull(apartments, "apartments");
+        Objects.requireNonNull(absorbedAliases, "absorbedAliases");
         Objects.requireNonNull(rules, "rules");
         List<ApartmentRow> sorted = apartments.stream()
                 .sorted(Comparator.comparingLong(ApartmentRow::id))
+                .toList();
+        List<ApartmentRow> sortedAliases = absorbedAliases.stream()
+                .sorted(Comparator.comparingLong(ApartmentRow::id)
+                        .thenComparing(ApartmentRow::name, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(ApartmentRow::address, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .toList();
 
         Map<String, List<Candidate>> road = new HashMap<>();
         Map<String, List<Candidate>> name = new HashMap<>();
         Map<String, List<Candidate>> legalDong = new HashMap<>();
         for (ApartmentRow apartment : sorted) {
-            Candidate candidate = new Candidate(
-                    apartment.id(), ApartmentNameKey.of(apartment.name(), apartment.dongName())
-            );
-            String lawdCode = trim(apartment.districtCode());
-            String roadPart = RoadAddressKey.fromFullAddress(apartment.address());
-            if (!lawdCode.isEmpty() && !roadPart.isEmpty()) {
-                road.computeIfAbsent(roadKey(lawdCode, roadPart), key -> new ArrayList<>()).add(candidate);
-            }
-            String legalDongCode = trim(apartment.legalDongCode());
-            if (!legalDongCode.isEmpty()) {
-                legalDong.computeIfAbsent(legalDongCode, key -> new ArrayList<>()).add(candidate);
-                if (!candidate.nameKey().isEmpty()) {
-                    name.computeIfAbsent(nameKey(legalDongCode, candidate.nameKey()), key -> new ArrayList<>())
-                            .add(candidate);
-                }
-            }
+            index(apartment, road, name, legalDong);
         }
+        for (ApartmentRow alias : sortedAliases) {
+            index(alias, road, name, legalDong);
+        }
+        // 별칭 후보를 뒤에 넣었으므로 id 오름차순으로 다시 맞춘다(안정 정렬이라 같은 id는 아파트 행 후보가 먼저다).
+        Comparator<Candidate> byId = Comparator.comparingLong(Candidate::id);
+        road.values().forEach(candidates -> candidates.sort(byId));
+        name.values().forEach(candidates -> candidates.sort(byId));
+        legalDong.values().forEach(candidates -> candidates.sort(byId));
 
         Map<RuleKey, Long> manual = rules.stream()
                 .filter(rule -> !rule.deleted())
@@ -109,8 +125,38 @@ public final class ApartmentMatchSnapshot {
                 freeze(road),
                 freeze(name),
                 freeze(legalDong),
-                sorted.size()
+                sorted.size(),
+                sortedAliases.size()
         );
+    }
+
+    /** 아파트 행 또는 흡수 별칭 1건을 세 인덱스에 넣는다. 같은 목록에 같은 후보(id·이름키)는 한 번만 넣는다. */
+    private static void index(
+            ApartmentRow row,
+            Map<String, List<Candidate>> road,
+            Map<String, List<Candidate>> name,
+            Map<String, List<Candidate>> legalDong
+    ) {
+        Candidate candidate = new Candidate(row.id(), ApartmentNameKey.of(row.name(), row.dongName()));
+        String lawdCode = trim(row.districtCode());
+        String roadPart = RoadAddressKey.fromFullAddress(row.address());
+        if (!lawdCode.isEmpty() && !roadPart.isEmpty()) {
+            addOnce(road.computeIfAbsent(roadKey(lawdCode, roadPart), key -> new ArrayList<>()), candidate);
+        }
+        String legalDongCode = trim(row.legalDongCode());
+        if (!legalDongCode.isEmpty()) {
+            addOnce(legalDong.computeIfAbsent(legalDongCode, key -> new ArrayList<>()), candidate);
+            if (!candidate.nameKey().isEmpty()) {
+                addOnce(name.computeIfAbsent(nameKey(legalDongCode, candidate.nameKey()), key -> new ArrayList<>()),
+                        candidate);
+            }
+        }
+    }
+
+    private static void addOnce(List<Candidate> candidates, Candidate candidate) {
+        if (!candidates.contains(candidate)) {
+            candidates.add(candidate);
+        }
     }
 
     static String roadKey(String lawdCode, String roadPart) {
@@ -131,6 +177,19 @@ public final class ApartmentMatchSnapshot {
         return deletedRules.getOrDefault(new RuleKey(aptSeq, aptDong), Set.of());
     }
 
+    /**
+     * 실거래 원문 도로명(시군구 + 도로명 + 본번·부번)과 같은 도로명 키의 후보 아파트 id(중복 없음, 오름차순). 도로명이 없거나
+     * 후보가 없으면 빈 목록. 226 검수 조회의 "같은 도로명 키 후보 2개 이상" 경고가 쓴다(매처와 같은 키 정규화).
+     */
+    public List<Long> roadCandidateIds(String sggCd, String roadNm, String roadNmBonbun, String roadNmBubun) {
+        String lawdCode = trim(sggCd);
+        String roadPart = RoadAddressKey.fromParts(roadNm, roadNmBonbun, roadNmBubun);
+        if (lawdCode.isEmpty() || roadPart.isEmpty()) {
+            return List.of();
+        }
+        return byRoadKey(roadKey(lawdCode, roadPart)).stream().map(Candidate::id).distinct().toList();
+    }
+
     List<Candidate> byRoadKey(String key) {
         return roadIndex.getOrDefault(key, List.of());
     }
@@ -145,6 +204,11 @@ public final class ApartmentMatchSnapshot {
 
     public int apartmentCount() {
         return apartmentCount;
+    }
+
+    /** 인덱스에 넣은 병합 흡수 별칭 수(S15P31F104-238). */
+    public int aliasCount() {
+        return aliasCount;
     }
 
     /** 살아 있는 수동 규칙 수. */

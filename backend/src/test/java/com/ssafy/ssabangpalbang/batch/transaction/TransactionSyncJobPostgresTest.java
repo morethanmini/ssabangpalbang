@@ -126,6 +126,8 @@ class TransactionSyncJobPostgresTest {
     @AfterEach
     void cleanup() {
         jdbcTemplate.update("DELETE FROM ingest_gap");
+        jdbcTemplate.update("DELETE FROM ingest_exclusion_rule");
+        jdbcTemplate.update("DELETE FROM transaction_source_record");
         jdbcTemplate.update("DELETE FROM transaction_ingest_task");
         jdbcTemplate.update("DELETE FROM apartment_match_rule");
         jdbcTemplate.update("DELETE FROM apartment_transaction WHERE apt_seq LIKE 'T160J-%'");
@@ -163,7 +165,7 @@ class TransactionSyncJobPostgresTest {
         ));
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM apartment_transaction
-                WHERE apt_seq LIKE 'T160J-%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v1'
+                WHERE apt_seq LIKE 'T160J-%' AND match_method = 'ROAD_ADDRESS' AND matcher_version = 'match-v2'
                 """, Integer.class)).isEqualTo(MATCHED);
         assertThat(apartmentCount()).as("미매칭 거래로 apartment 행을 만들지 않는다").isEqualTo(apartmentsBefore);
     }
@@ -572,6 +574,92 @@ class TransactionSyncJobPostgresTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM apartment_transaction WHERE apt_seq = 'T160J-OLD'", Integer.class
         )).isZero();
+    }
+
+    // ---------------------------------------------------------------------
+    // S15P31F104-207: 원문 보관, 제외 규칙, lawdCodes
+    // ---------------------------------------------------------------------
+
+    @Test
+    void 같은_Partition을_두_번_수집하면_원문_행_수는_항목_수와_같고_seen_count는_2다() throws Exception {
+        givenTrades(GANGNAM, standardTrades());
+        JobExecution first = run();
+        JobExecution second = run();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM transaction_source_record WHERE gap_key LIKE 'T160J-%'", Integer.class
+        )).isEqualTo(MATCHED + UNMATCHED);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT DISTINCT seen_count FROM transaction_source_record WHERE gap_key LIKE 'T160J-%'", Integer.class
+        )).containsExactly(2);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT DISTINCT first_seen_run_key || '>' || last_seen_run_key
+                FROM transaction_source_record WHERE gap_key LIKE 'T160J-%'
+                """, String.class)).containsExactly(
+                first.getJobParameters().getString("runKey") + ">" + second.getJobParameters().getString("runKey")
+        );
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM transaction_source_record
+                WHERE gap_key LIKE 'T160J-U%' AND dedup_key = gap_key AND lawd_code = '11680' AND deal_ym = '202609'
+                """, Integer.class)).as("결손 거래 원문도 보관한다").isEqualTo(UNMATCHED);
+    }
+
+    @Test
+    void 단지_제외_규칙의_거래는_결손_저장_없이_excluded_count로만_세고_원장_불변식을_지킨다() throws Exception {
+        jdbcTemplate.update("""
+                INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                VALUES ('COMPLEX', 'T160J-U1', '', '테스트 제외', 'ADMIN:0'),
+                       ('COMPLEX', 'T160J-1', '', '매칭되는 단지도 제외', 'ADMIN:0')
+                """);
+        givenTrades(GANGNAM, standardTrades());
+
+        JobExecution execution = run();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(task(execution, GANGNAM)).containsEntry("fetched_count", 237)
+                .containsEntry("matched_count", MATCHED - 1)
+                .containsEntry("gap_count", UNMATCHED - 1)
+                .containsEntry("excluded_count", 2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM ingest_gap WHERE gap_key LIKE 'T160J-U1|%'", Integer.class
+        )).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM apartment_transaction WHERE apt_seq = 'T160J-1'", Integer.class
+        )).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM transaction_source_record WHERE gap_key LIKE 'T160J-U1|%' OR gap_key LIKE 'T160J-1|%'",
+                Integer.class
+        )).as("제외된 거래의 원문은 보관한다").isEqualTo(2);
+    }
+
+    @Test
+    void lawdCodes를_주면_그_구만_Partition을_만든다() throws Exception {
+        givenTrades(GANGNAM, standardTrades());
+        String runKey = nextRunKey();
+
+        JobExecution execution = jobLauncher.run(transactionSyncJob, new JobParametersBuilder()
+                .addString("runKey", runKey)
+                .addString("fromYm", "202608")
+                .addString("toYm", DEAL_YM)
+                .addString("lawdCodes", GANGNAM)
+                .toJobParameters());
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT lawd_code || '_' || deal_ym FROM transaction_ingest_task WHERE run_key = ? ORDER BY deal_ym",
+                String.class, runKey
+        )).containsExactly("11680_202608", "11680_202609");
+        verify(tradeClient, times(0)).fetch(SEOCHO, DEAL_YM);
+    }
+
+    @Test
+    void lawdCodes_형식이_틀리면_Job_파라미터_검증에서_거부한다() {
+        assertThatThrownBy(() -> jobLauncher.run(transactionSyncJob, new JobParametersBuilder()
+                .addString("runKey", nextRunKey())
+                .addString("fromYm", DEAL_YM)
+                .addString("toYm", DEAL_YM)
+                .addString("lawdCodes", "11680,1165")
+                .toJobParameters())).isInstanceOf(JobParametersInvalidException.class);
     }
 
     /** 수집 범위(202609) 밖인 2019-01 계약 거래의 미매칭 결손. payload는 160 Writer와 같은 형식이다. */

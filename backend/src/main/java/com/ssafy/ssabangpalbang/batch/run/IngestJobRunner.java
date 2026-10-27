@@ -27,6 +27,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -283,6 +284,105 @@ public class IngestJobRunner {
     }
 
     /**
+     * 새 runKey로 지정한 구·기간만 {@code transactionSyncJob}을 실행한다(S15P31F104-207 원문 보완 재수집). 아파트 Job은 돌리지
+     * 않는다. 실행·재시작·파이프라인과 같은 잠금 안에서 실행 중 검사 후 등록하고 바로 돌아온다.
+     *
+     * <ul>
+     *   <li>구 목록이 비었거나 형식이 다르면 {@code INVALID}({@code LAWD_CODES}), 기간이 실거래 Job 파라미터 검증을 통과하지 못하면
+     *       {@code INVALID}({@code PERIOD}). 아무것도 실행하지 않는다.</li>
+     *   <li>잠금은 기다리지 않는다({@code tryLock}, 관리자 요청이라 {@link #runExclusive}와 같다). 다른 스레드가 잠금을 쥐고 있으면
+     *       (다른 실행 등록·관리자 변경 중) 바로 {@code ALREADY_RUNNING}(jobExecutionId null).</li>
+     *   <li>적재 Job이 실행 중이거나 파이프라인이 진행 중이면 {@code ALREADY_RUNNING}.</li>
+     *   <li>등록하면 {@code STARTED}(runKey, 실거래 jobExecutionId). Job 파라미터는 {@code runKey, fromYm, toYm, lawdCodes}다.</li>
+     * </ul>
+     *
+     * @param lawdCodes 시군구 코드 5자리 목록(중복은 한 번만). 설정 {@code batch.ingest.lawd-codes} 포함 여부는 호출자가 확인한다
+     */
+    public TransactionRecollectResult startTransactionRecollect(
+            List<String> lawdCodes,
+            String fromYm,
+            String toYm,
+            PipelineTrigger trigger
+    ) {
+        Objects.requireNonNull(trigger, "trigger");
+        Job transactionJob = jobs.get(IngestJobNames.TRANSACTION_SYNC);
+        if (transactionJob == null) {
+            return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.JOB_NOT_REGISTERED,
+                    "실거래 적재 Job이 등록돼 있지 않습니다.");
+        }
+        if (lawdCodes == null || lawdCodes.isEmpty()) {
+            return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.LAWD_CODES,
+                    "lawdCodes가 필요합니다.");
+        }
+        if (fromYm == null || toYm == null) {
+            return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.PERIOD,
+                    "fromYm·toYm(yyyyMM)이 필요합니다.");
+        }
+        String lawdCodesValue = TransactionSyncJobParametersValidator.formatLawdCodes(
+                List.copyOf(new LinkedHashSet<>(lawdCodes))
+        );
+        try {
+            TransactionSyncJobParametersValidator.parseLawdCodes(lawdCodesValue);
+        } catch (IllegalArgumentException exception) {
+            return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.LAWD_CODES,
+                    "lawdCodes는 쉼표로 구분한 5자리 숫자여야 합니다.");
+        }
+        if (!lock.tryLock()) {
+            return TransactionRecollectResult.alreadyRunning(null, "다른 적재 등록 또는 관리자 변경이 실행 중입니다.");
+        }
+        try {
+            String runKey;
+            try {
+                runKey = runKeyGenerator.next();
+            } catch (IllegalStateException exception) {
+                return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.RUN_KEY_EXHAUSTED,
+                        exception.getMessage());
+            }
+            JobParameters parameters = new JobParametersBuilder()
+                    .addString(ApartmentPartitionLedgerListener.RUN_KEY_PARAMETER, runKey)
+                    .addString(TransactionSyncJobParametersValidator.FROM_YM_PARAMETER, fromYm)
+                    .addString(TransactionSyncJobParametersValidator.TO_YM_PARAMETER, toYm)
+                    .addString(TransactionSyncJobParametersValidator.LAWD_CODES_PARAMETER, lawdCodesValue)
+                    .toJobParameters();
+            try {
+                transactionJob.getJobParametersValidator().validate(parameters);
+            } catch (JobParametersInvalidException exception) {
+                // runKey는 방금 만든 값이고 lawdCodes는 위에서 확인했으므로 남는 검증 실패는 기간이다.
+                return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.PERIOD,
+                        "재수집 기간이 올바르지 않습니다 · " + exception.getMessage());
+            }
+            Optional<JobExecution> running = findRunningIngestExecution();
+            if (running.isPresent()) {
+                JobExecution execution = running.get();
+                return TransactionRecollectResult.alreadyRunning(execution.getId(),
+                        "적재 Job이 실행 중입니다 · job=" + execution.getJobInstance().getJobName()
+                                + " · jobExecutionId=" + execution.getId());
+            }
+            String activeRunKey = activePipelineRunKey;
+            if (activeRunKey != null) {
+                return TransactionRecollectResult.alreadyRunning(null,
+                        "적재 파이프라인이 진행 중입니다 · runKey=" + activeRunKey);
+            }
+            JobExecution execution = launcher.run(transactionJob, parameters);
+            launchedExecutionIds.add(execution.getId());
+            log.info("[batch-recollect] 실거래 재수집 시작 · trigger={} · runKey={} · lawdCodes={} · fromYm={} · toYm={}"
+                            + " · jobExecutionId={}",
+                    trigger, runKey, lawdCodesValue, fromYm, toYm, execution.getId());
+            return TransactionRecollectResult.started(runKey, execution.getId(),
+                    "실거래 재수집을 시작했습니다 · runKey=" + runKey + " · jobExecutionId=" + execution.getId());
+        } catch (JobExecutionAlreadyRunningException exception) {
+            return TransactionRecollectResult.alreadyRunning(null, "실거래 Job이 이미 실행 중입니다.");
+        } catch (JobInstanceAlreadyCompleteException | JobRestartException | JobParametersInvalidException exception) {
+            log.warn("[batch-recollect] 실거래 재수집 시작 거절 · trigger={} · {}",
+                    trigger, exception.getClass().getSimpleName());
+            return TransactionRecollectResult.invalid(TransactionRecollectResult.InvalidCause.LAUNCH_REJECTED,
+                    "실거래 재수집을 시작하지 못했습니다 · " + exception.getMessage());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
      * 파이프라인 전용 스레드에서 실행한다. 아파트 Job 등록 결과({@code apartmentLaunch})를 기다린 뒤 진행하고, 등록이
      * 취소되면 바로 끝낸다. 끝나면(예외·인터럽트 포함) 파이프라인 진행 표시를 지운다.
      */
@@ -440,6 +540,44 @@ public class IngestJobRunner {
         return IngestJobNames.ALL.stream()
                 .flatMap(name -> jobExplorer.findRunningJobExecutions(name).stream())
                 .min(Comparator.comparing(JobExecution::getId));
+    }
+
+    /**
+     * 적재 Job과 겹치면 안 되는 관리자 변경(238 아파트 병합, 207 규칙 적용·삭제·제외 생성·해제, 226 재연결)을 실행·재시작과 같은
+     * 잠금 안에서 실행한다. 잠금을 잡은 뒤 적재 Job이 실행 중이거나 파이프라인(두 Job 사이 대기 포함)이 진행 중이면
+     * {@code action}을 부르지 않고 {@link IngestJobRunningException}을 던진다. {@code action}이 끝날 때까지(트랜잭션 커밋 포함)
+     * 새 실행·재시작은 잠금을 기다린다. 배치를 실행하는 인스턴스가 하나라는 전제(12.1)는 실행·재시작과 같다.
+     *
+     * <p>잠금은 기다리지 않는다(S15P31F104-226): 다른 스레드가 쥐고 있으면(다른 관리자 변경 실행 중, Job 등록 중) 바로
+     * {@link IngestJobRunningException}이다. 관리자 변경끼리도 한 번에 하나만 실행하고 뒤 요청은 409로 끝난다. 같은 스레드의 중첩
+     * 호출은 재진입한다.
+     */
+    public <T> T runExclusive(Supplier<T> action) {
+        Objects.requireNonNull(action, "action");
+        if (!lock.tryLock()) {
+            throw new IngestJobRunningException(null, "다른 적재 등록 또는 관리자 변경이 실행 중입니다");
+        }
+        try {
+            Optional<JobExecution> running = findRunningIngestExecution();
+            if (running.isPresent()) {
+                JobExecution execution = running.get();
+                throw new IngestJobRunningException(execution.getId(),
+                        "적재 Job이 실행 중입니다 · job=" + execution.getJobInstance().getJobName()
+                                + " · jobExecutionId=" + execution.getId());
+            }
+            String activeRunKey = activePipelineRunKey;
+            if (activeRunKey != null) {
+                throw new IngestJobRunningException(null, "적재 파이프라인이 진행 중입니다 · runKey=" + activeRunKey);
+            }
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** 적재 Job이 실행 중이거나 파이프라인이 진행 중이면 true. 잠금 없이 보는 값이라 안내용으로만 쓴다. */
+    public boolean isIngestActive() {
+        return activePipelineRunKey != null || findRunningIngestExecution().isPresent();
     }
 
     /** 실행·재시작과 같은 잠금 안에서 실행한다(기동 시 정리용). */

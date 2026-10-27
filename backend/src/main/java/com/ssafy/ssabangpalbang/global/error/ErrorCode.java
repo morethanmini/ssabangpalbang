@@ -559,6 +559,183 @@ public enum ErrorCode implements ResponseCode {
             "정렬 기준을 확인해 주세요."
     ),
 
+    // ADMIN-BE-001(S15P31F104-223): 관리자 아파트 기준정보·수동 등록
+    APARTMENT_COORDINATE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_COORDINATE_INVALID",
+            "좌표가 국내 범위(위도 33.0~38.7, 경도 124.5~131.9)를 벗어났습니다."
+    ),
+    APARTMENT_LEGAL_DONG_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_LEGAL_DONG_MISMATCH",
+            "주소 검색 결과의 법정동코드와 입력한 법정동코드가 일치하지 않습니다."
+    ),
+    APARTMENT_KAPT_DUPLICATE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "APARTMENT_KAPT_DUPLICATE_NOT_FOUND",
+            "보류 중인 K-apt 중복 의심 단지를 찾을 수 없습니다."
+    ),
+    APARTMENT_DUPLICATE_SUSPECTED(
+            HttpStatus.CONFLICT,
+            "APARTMENT_DUPLICATE_SUSPECTED",
+            "같은 단지로 보이는 기존 아파트가 있습니다. 후보를 확인한 뒤 별개 단지로 확인해 주세요."
+    ),
+    APARTMENT_KAPT_LOAD_FAILED(
+            HttpStatus.CONFLICT,
+            "APARTMENT_KAPT_LOAD_FAILED",
+            "K-apt 목록에 있지만 적재에 실패한 단지입니다. 수동 등록 대신 아파트 동기화를 다시 실행해 주세요."
+    ),
+    APARTMENT_SOURCE_READ_ONLY(
+            HttpStatus.CONFLICT,
+            "APARTMENT_SOURCE_READ_ONLY",
+            "K-apt 동기화 아파트는 관리자 API로 수정할 수 없습니다."
+    ),
+    APARTMENT_KAPT_CODE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "APARTMENT_KAPT_CODE_CONFLICT",
+            "이미 같은 K-apt 단지코드의 아파트가 있습니다."
+    ),
+    APARTMENT_GEOCODING_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "APARTMENT_GEOCODING_UNAVAILABLE",
+            "주소 검색 서비스에 일시적으로 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+
+    // ADMIN-BE-004(S15P31F104-238): 분할 단지 병합
+    APARTMENT_MERGE_INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_INVALID_TARGET",
+            "병합 대상이 올바르지 않습니다. 대표 아파트와 다른 아파트를 1~5개, 중복 없이 골라 주세요."
+    ),
+    APARTMENT_MERGE_DISTRICT_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_DISTRICT_MISMATCH",
+            "같은 시군구의 아파트끼리만 병합할 수 있습니다."
+    ),
+    APARTMENT_MERGE_KAPT_INTO_MANUAL(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_KAPT_INTO_MANUAL",
+            "K-apt 단지를 수동 등록 단지에 흡수할 수 없습니다. 수동 단지를 먼저 K-apt 단지로 전환해 주세요."
+    ),
+    APARTMENT_MERGE_RENTAL_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_RENTAL_NOT_ALLOWED",
+            "이름에 '임대'가 들어간 단지는 병합할 수 없습니다."
+    ),
+    APARTMENT_MERGE_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "APARTMENT_MERGE_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 병합할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+
+    // 2026-10-26 검토 반영(223·238): 수동 단지 흡수 금지, 등록·전환·별개 확정·이관 배타 실행, 수동 단지 삭제·이관
+    APARTMENT_MERGE_MANUAL_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_MERGE_MANUAL_NOT_ALLOWED",
+            "수동 등록 단지는 병합으로 흡수할 수 없습니다. 수동 단지 삭제·이관을 이용해 주세요."
+    ),
+    ADMIN_APARTMENT_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "ADMIN_APARTMENT_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+    APARTMENT_TRANSFER_NOT_MANUAL(
+            HttpStatus.CONFLICT,
+            "APARTMENT_TRANSFER_NOT_MANUAL",
+            "수동 등록 단지만 삭제·이관할 수 있습니다."
+    ),
+    APARTMENT_TRANSFER_INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_INVALID_TARGET",
+            "이관 대상은 수동 단지와 다른 아파트여야 합니다."
+    ),
+    APARTMENT_TRANSFER_DISTRICT_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "APARTMENT_TRANSFER_DISTRICT_MISMATCH",
+            "같은 시군구의 아파트로만 이관할 수 있습니다."
+    ),
+
+    // S15P31F104-207(ADMIN-BE-002): 실거래 미매칭 수동 연결·제외·재수집
+    MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED",
+            "이 aptSeq로 다른 아파트에 이미 저장된 거래가 있어 규칙을 적용할 수 없습니다. 기존 거래 재연결(relinkPreviewPath)을 이용해 주세요."
+    ),
+    MATCH_RULE_NOTHING_TO_COVER(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_NOTHING_TO_COVER",
+            "이 동으로 연결할 미매칭 거래가 없습니다."
+    ),
+    MATCH_RULE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_CONFLICT",
+            "같은 aptSeq·동의 수동 매칭 규칙이 이미 다른 아파트로 있습니다. 기존 거래 재연결의 규칙 수정(RULE_UPDATE, relinkRequest)을 이용해 주세요."
+    ),
+    MATCH_RULE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MATCH_RULE_NOT_FOUND",
+            "수동 매칭 규칙을 찾을 수 없습니다."
+    ),
+    EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED(
+            HttpStatus.CONFLICT,
+            "EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED",
+            "제외 범위에 이미 저장된 거래가 있어 제외 규칙을 만들 수 없습니다. 기존 거래 재매칭 기능을 이용해 주세요."
+    ),
+    EXCLUSION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "EXCLUSION_NOT_FOUND",
+            "결손 제외 규칙을 찾을 수 없습니다."
+    ),
+    INGEST_GAP_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "INGEST_GAP_NOT_FOUND",
+            "실거래 결손을 찾을 수 없습니다."
+    ),
+    ADMIN_TRANSACTION_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "ADMIN_TRANSACTION_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+
+    // S15P31F104-226(ADMIN-BE-003): 기존 매칭 검수·재연결
+    RELINK_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "RELINK_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중이라 재연결할 수 없습니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+    RELINK_SCOPE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "RELINK_SCOPE_INVALID",
+            "재연결 범위나 목표가 올바르지 않습니다."
+    ),
+    RELINK_HISTORY_NOT_RETRYABLE(
+            HttpStatus.CONFLICT,
+            "RELINK_HISTORY_NOT_RETRYABLE",
+            "이미 완료된 재연결 이력은 다시 실행할 수 없습니다."
+    ),
+    RELINK_HISTORY_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "RELINK_HISTORY_NOT_FOUND",
+            "재연결 이력을 찾을 수 없습니다."
+    ),
+    TRANSACTION_LINK_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "TRANSACTION_LINK_NOT_FOUND",
+            "이 aptSeq·동으로 해당 아파트에 저장된 거래가 없습니다."
+    ),
+
+    // 2026-10-26 관리자 BE 검토 반영(207·226)
+    ADMIN_TRANSACTION_RECOLLECT_REJECTED(
+            HttpStatus.CONFLICT,
+            "ADMIN_TRANSACTION_RECOLLECT_REJECTED",
+            "실거래 재수집을 시작하지 못했습니다(오늘 실행 키 소진 등). 잠시 뒤 다시 시도하거나 운영자에게 문의해 주세요."
+    ),
+    RELINK_TARGET_INVALID(
+            HttpStatus.CONFLICT,
+            "RELINK_TARGET_INVALID",
+            "재연결 목표 규칙이나 아파트가 더 이상 유효하지 않아 이어서 실행할 수 없습니다. 새로 미리보기 후 재연결해 주세요."
+    ),
+
     // BE-026: 아파트 챗봇 게이트웨이
     CHATBOT_CONVERSATION_NOT_FOUND(
             HttpStatus.NOT_FOUND,
@@ -927,6 +1104,11 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.BAD_REQUEST,
             "MEMBER_REVIEW_TAG_INVALID",
             "유효하지 않거나 중복된 평가 태그입니다."
+    ),
+    CONTENT_MODERATION_BLOCKED(
+            HttpStatus.BAD_REQUEST,
+            "CONTENT_MODERATION_BLOCKED",
+            "올릴 수 없는 내용이 있어요. 고친 뒤 다시 올려 주세요."
     ),
     CONTENT_REPORT_TARGET_NOT_FOUND(
             HttpStatus.NOT_FOUND,
@@ -1329,6 +1511,16 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.SERVICE_UNAVAILABLE,
             "FIELD_RECORD_DISTRIBUTION_UNAVAILABLE",
             "체크리스트 분배 제안을 일시적으로 사용할 수 없습니다."
+    ),
+    FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED(
+            HttpStatus.CONFLICT,
+            "FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED",
+            "음성 기록 문장이 바뀌었습니다. 분배 제안을 다시 받아 확인해 주세요."
+    ),
+    FIELD_RECORD_DISTRIBUTION_SOURCE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "FIELD_RECORD_DISTRIBUTION_SOURCE_INVALID",
+            "반영할 문장 범위가 음성 기록과 맞지 않습니다."
     ),
     FIELD_RECORD_STT_PROCESSING(
             HttpStatus.CONFLICT,

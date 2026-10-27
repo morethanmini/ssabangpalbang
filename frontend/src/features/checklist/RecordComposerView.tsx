@@ -29,6 +29,10 @@ import {
   type FieldRecord,
 } from '@/features/checklist/api/fieldRecords';
 import { useChecklistItemStt } from '@/features/checklist/useChecklistItemStt';
+import {
+  type DistributionItemOption,
+  VoiceDistributionReviewView,
+} from '@/features/checklist/VoiceDistributionReviewView';
 import { uploadMedia } from '@/features/media/api/mediaUpload';
 import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
 import { useAuthStore } from '@/store/authStore';
@@ -55,9 +59,13 @@ interface RecordComposerViewProps {
   onRecordCountChange: (checklistItemId: number, recordCount: number) => void;
   /** STT 완료 후 페이지 크기와 무관한 서버의 실제 recordCount를 새로 조회합니다. */
   onSttRecordCountRefresh: (checklistItemId: number) => Promise<void>;
+  /** 음성 메모를 항목별로 나눌 때(FE-007) 고를 수 있는 본인 체크리스트 항목. */
+  distributionItems?: DistributionItemOption[];
 }
 
 type RecordsState = 'loading' | 'success' | 'error';
+
+const NO_DISTRIBUTION_ITEMS: DistributionItemOption[] = [];
 
 // 홈 화면 "내 스터디 만들기"(진초록 배경) 버튼과 같은 조합 — 그 버튼의 아이콘·글씨 색.
 const SAVE_BUTTON_TEXT_COLOR = '#AEFBCF';
@@ -75,6 +83,7 @@ export function RecordComposerView({
   onBack,
   onRecordCountChange,
   onSttRecordCountRefresh,
+  distributionItems = NO_DISTRIBUTION_ITEMS,
 }: RecordComposerViewProps) {
   const accessToken = useAuthStore((s) => s.accessToken);
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
@@ -83,6 +92,7 @@ export function RecordComposerView({
   const [recordsState, setRecordsState] = useState<RecordsState>('loading');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [distributionRecordId, setDistributionRecordId] = useState<number | null>(null);
   const recordsRequestRef = useRef(0);
 
   const loadRecords = useCallback(
@@ -303,6 +313,33 @@ export function RecordComposerView({
     [checklistItemId, onRecordCountChange, readOnly, studyId],
   );
 
+  const handleDistributionApplied = useCallback(
+    (appliedItemIds: number[]) => {
+      // 다른 항목에 생긴 메모 수도 목록 배지에 반영하고, 지금 항목의 메모 목록을 새로 읽습니다.
+      for (const appliedItemId of appliedItemIds) {
+        void onSttRecordCountRefresh(appliedItemId).catch(() => undefined);
+      }
+      void loadRecords(false);
+    },
+    [loadRecords, onSttRecordCountRefresh],
+  );
+
+  if (distributionRecordId !== null) {
+    return (
+      <VoiceDistributionReviewView
+        items={distributionItems}
+        onApplied={handleDistributionApplied}
+        onClose={() => {
+          onInputFocusChange(false);
+          setDistributionRecordId(null);
+        }}
+        onInputFocusChange={onInputFocusChange}
+        recordId={distributionRecordId}
+        studyId={studyId}
+      />
+    );
+  }
+
   return (
     <View style={styles.container}>
       <Pressable
@@ -484,11 +521,42 @@ export function RecordComposerView({
                 )}
               </View>
               <RecordContent record={record} />
+              {canDistribute(record, readOnly) && (
+                <Pressable
+                  accessibilityLabel="음성 메모를 항목별로 나누기"
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: isSttOperationActive }}
+                  disabled={isSttOperationActive}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    onInputFocusChange(false);
+                    setDistributionRecordId(record.sourceId);
+                  }}
+                  style={({ pressed }) => [
+                    styles.distributeButton,
+                    isSttOperationActive && styles.actionIconDisabled,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons color={DARK_GREEN_COLOR} name="git-branch-outline" size={14} />
+                  <Text style={styles.distributeButtonText}>항목별로 나누기</Text>
+                </Pressable>
+              )}
             </View>
           ))}
         </View>
       ) : null}
     </View>
+  );
+}
+
+function canDistribute(record: FieldRecord, readOnly: boolean): boolean {
+  return (
+    !readOnly &&
+    record.isMine &&
+    record.sourceType === 'STT' &&
+    record.sttStatus === 'DONE' &&
+    (record.textContent?.trim().length ?? 0) > 0
   );
 }
 
@@ -523,6 +591,17 @@ function RecordContent({ record }: { record: FieldRecord }) {
               ? '음성 변환에 실패한 기록입니다.'
               : '음성 내용을 변환하고 있습니다.')}
         </Text>
+      </View>
+    );
+  }
+
+  if (record.voiceSource) {
+    return (
+      <View style={styles.sttRecordBody}>
+        <Text style={styles.recordTypeLabel}>
+          {record.voiceSource.sourceChanged ? '음성 메모에서 옮김 · 원문이 바뀜' : '음성 메모에서 옮김'}
+        </Text>
+        <Text style={styles.savedContent}>{record.textContent ?? ''}</Text>
       </View>
     );
   }
@@ -709,6 +788,17 @@ const styles = StyleSheet.create({
   },
   unavailableRecord: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sttRecordBody: { gap: 4 },
+  distributeButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E4FFF0',
+  },
+  distributeButtonText: { fontSize: 12, fontWeight: '700', color: DARK_GREEN_COLOR },
   recordTypeLabel: { fontSize: 11, fontWeight: '700', color: PRIMARY_COLOR },
   savedPhoto: {
     width: '100%',

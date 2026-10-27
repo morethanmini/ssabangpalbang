@@ -15,7 +15,7 @@
     "test:field-visit-return": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/field/activeFieldVisitReturn.test.mjs",
     "test:field-track": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/field/fieldTrackSnapshot.test.mjs",
     "test:release-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/field/navigationCamera.test.mjs src/lib/geo.test.mjs src/features/study/studyNoticePagination.test.mjs src/features/study/studySchedulePicker.test.mjs",
-    "test:checklist": "node --test src/features/checklist/checklistModel.test.mjs src/features/checklist/savePendingTextDrafts.test.mjs",
+    "test:checklist": "node --test src/features/checklist/checklistModel.test.mjs src/features/checklist/savePendingTextDrafts.test.mjs src/features/checklist/voiceDistributionModel.test.mjs",
     "test:android-permissions": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/androidPermissionPolicy.test.mjs",
     "check:android-permissions": "node scripts/check-android-permissions.mjs",
     "test:release-track": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/releaseTrack.test.mjs",

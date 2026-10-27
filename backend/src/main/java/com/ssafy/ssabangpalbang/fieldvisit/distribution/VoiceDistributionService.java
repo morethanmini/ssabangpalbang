@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecordTranscriptSegment;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.service.FieldRecordFingerprint;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitReadStatus;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
@@ -133,11 +134,13 @@ public class VoiceDistributionService {
             ));
         }
         return new VoiceDistributionResponse(
-                recordId, record.getChecklistItemId(), !stored.isEmpty(), spans, response.model()
+                recordId, record.getChecklistItemId(), !stored.isEmpty(), spans, response.model(),
+                FieldRecordFingerprint.ofSourceText(record.getTextContent())
         );
     }
 
-    private static List<VoiceDistributionAiRequest.Segment> segments(
+    /** 분배 제안과 반영(FE-007)이 같은 구간·조각 기준을 쓰도록 공유한다. */
+    static List<VoiceDistributionAiRequest.Segment> segments(
             FieldRecord record,
             List<FieldRecordTranscriptSegment> stored
     ) {

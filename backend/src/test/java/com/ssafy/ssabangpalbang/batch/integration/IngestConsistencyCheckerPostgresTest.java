@@ -117,6 +117,75 @@ class IngestConsistencyCheckerPostgresTest {
     }
 
     @Test
+    void I1_제외_건수까지_더해_fetched와_같으면_정상이고_다르면_잡는다() {
+        // S15P31F104-207: fetched = matched + gap + excluded
+        long execution = jobExecution("transactionSyncJob", "COMPLETED", Map.of(
+                "transactionSyncWorkerStep:11680_202608", "COMPLETED",
+                "transactionSyncWorkerStep:11680_202609", "COMPLETED"
+        ));
+        long consistent = transactionTask("11680", "202608", "DONE", execution, 10, 7, 7, 0, 2);
+        jdbcTemplate.update("UPDATE transaction_ingest_task SET excluded_count = 1 WHERE id = ?", consistent);
+        long broken = transactionTask("11680", "202609", "DONE", execution, 10, 7, 7, 0, 3);
+        jdbcTemplate.update("UPDATE transaction_ingest_task SET excluded_count = 1 WHERE id = ?", broken);
+
+        assertThat(checker.violationsOf("I1")).singleElement()
+                .satisfies(violation -> {
+                    assertThat(violation.subject()).contains("id=" + broken + " ");
+                    assertThat(violation.detail()).contains("excluded=1");
+                });
+    }
+
+    @Test
+    void I10_I11_살아_있는_제외_규칙_범위의_PENDING_결손과_저장_거래를_잡고_지운_규칙은_보지_않는다() {
+        String dedupKey = "T164C-1|2026-09-15|84.96|12|101";
+        transaction(dedupKey, "ROAD_ADDRESS", apartmentId);
+        long pending = jdbcTemplate.queryForObject("""
+                INSERT INTO ingest_gap (data_type, task_type, gap_key, payload, reason_code)
+                VALUES ('TRANSACTION', 'TRANSACTION_INGEST', 'T164C-X|2026-09-15|84.96|3|',
+                        '{"aptSeq":"T164C-X"}'::jsonb, 'APARTMENT_NOT_FOUND')
+                RETURNING id
+                """, Long.class);
+        jdbcTemplate.update("""
+                INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                VALUES ('COMPLEX', 'T164C-X', '', '점검', 'ADMIN:0'),
+                       ('COMPLEX', 'T164C-1', '101', '점검', 'ADMIN:0')
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO ingest_exclusion_rule (scope, gap_key, reason, created_by, deleted_at, deleted_by)
+                VALUES ('TRANSACTION', 'T164C-X|2026-09-15|84.96|3|', '지운 규칙', 'ADMIN:0', now(), 'ADMIN:0')
+                """);
+        try {
+            assertThat(checker.violationsOf("I10")).singleElement()
+                    .satisfies(violation -> assertThat(violation.subject()).contains("id=" + pending + " "));
+            assertThat(checker.violationsOf("I11")).singleElement()
+                    .satisfies(violation -> assertThat(violation.subject()).contains("dedup_key=" + dedupKey));
+            assertThat(checker.info("INFO1")).singleElement()
+                    .satisfies(row -> assertThat(row.detail()).contains("1건"));
+
+            jdbcTemplate.update("UPDATE ingest_exclusion_rule SET deleted_at = now(), deleted_by = 'ADMIN:0'"
+                    + " WHERE deleted_at IS NULL");
+            assertThat(checker.violationsOf("I10")).isEmpty();
+            assertThat(checker.violationsOf("I11")).isEmpty();
+        } finally {
+            jdbcTemplate.update("DELETE FROM ingest_gap");
+            jdbcTemplate.update("DELETE FROM ingest_exclusion_rule");
+        }
+    }
+
+    @Test
+    void I12_부분일치_저장_거래를_요약_1행으로_잡는다() {
+        transaction("T164C-P1|2026-09-15|84.96|3|101", "NAME_PARTIAL", apartmentId);
+        transaction("T164C-P1|2026-09-15|84.96|4|101", "NAME_PARTIAL", apartmentId);
+        transaction("T164C-P1|2026-09-15|84.96|5|101", "ROAD_ADDRESS", apartmentId);
+
+        assertThat(checker.violationsOf("I12")).singleElement()
+                .satisfies(violation -> assertThat(violation.detail()).contains("2건"));
+
+        jdbcTemplate.update("DELETE FROM apartment_transaction WHERE match_method = 'NAME_PARTIAL'");
+        assertThat(checker.violationsOf("I12")).isEmpty();
+    }
+
+    @Test
     void I2_아파트_원장_DONE의_fetched가_합보다_작으면_잡는다() {
         long execution = jobExecution("apartmentSyncJob", "COMPLETED",
                 Map.of("apartmentSyncWorkerStep:lawd-11680", "COMPLETED"));

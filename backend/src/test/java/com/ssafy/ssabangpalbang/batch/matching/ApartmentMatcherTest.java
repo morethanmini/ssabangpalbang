@@ -237,6 +237,32 @@ class ApartmentMatcherTest {
     }
 
     @Test
+    void 카카오_약칭_주소로_등록한_수동_단지도_도로명으로_매칭한다() {
+        // 223 수동 등록은 카카오 주소 검색의 약칭 주소("서울 강남구 …")를 그대로 저장할 수 있다(2026-10-26 검토 B High).
+        ApartmentMatcher matcher = matcher(List.of(
+                apartment(5, "역삼수동단지", "서울 강남구 역삼로 314", "역삼동", YEOKSAM)
+        ));
+
+        assertThat(matcher.match(road("다른이름", "역삼로", "00314", "00000")))
+                .isEqualTo(new Matched(5, MatchMethod.ROAD_ADDRESS, VERSION));
+    }
+
+    @Test
+    void 약칭_주소와_정식_주소의_같은_도로명은_한_도로명_키다() {
+        ApartmentMatcher matcher = matcher(List.of(
+                apartment(5, "역삼래미안", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),
+                apartment(6, "역삼수동단지", "서울 강남구 역삼로 314", "역삼동", YEOKSAM)
+        ));
+
+        assertThat(matcher.match(road("역삼수동단지", "역삼로", "314", "0")))
+                .isEqualTo(new Matched(6, MatchMethod.ROAD_ADDRESS, VERSION));
+        assertThat(matcher.match(road("다른이름", "역삼로", "314", "0")))
+                .isInstanceOf(MatchResult.Unmatched.class)
+                .extracting(result -> ((MatchResult.Unmatched) result).reasonCode())
+                .isEqualTo(GapReasonCode.AMBIGUOUS_MATCH);
+    }
+
+    @Test
     void 도로명_후보가_여럿이면_단지명이_같은_하나로_확정한다() {
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(10, "역삼푸르지오", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),
@@ -382,22 +408,27 @@ class ApartmentMatcherTest {
     }
 
     @Test
-    void 같은_법정동에서_포함_관계인_단지가_하나면_부분일치로_매칭한다() {
+    void 같은_법정동에서_포함_관계인_단지가_하나여도_부분일치는_확정하지_않고_REVIEW_REQUIRED다() {
+        // S15P31F104-226 match-v2: 부분일치 후보는 1개여도 저장하지 않고 관리자 확인을 기다린다.
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(21, "개나리푸르지오", null, "도곡동", DOGOK),
                 apartment(22, "타워팰리스", null, "도곡동", DOGOK),
                 apartment(23, "역삼개나리푸르지오", null, "역삼동", YEOKSAM)
         ));
 
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "역삼개나리푸르지오", null, null, null, null, null)))
-                .isEqualTo(new Matched(21, MatchMethod.NAME_PARTIAL, VERSION));
-        // 반대 방향(아파트 이름이 거래 이름을 포함)도 부분일치다.
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "타워", null, null, null, null, null)))
-                .isEqualTo(new Matched(22, MatchMethod.NAME_PARTIAL, VERSION));
+        Unmatched contained = (Unmatched) matcher.match(
+                trade(DOGOK, "도곡동", "역삼개나리푸르지오", null, null, null, null, null));
+        assertThat(contained.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(contained.candidateIds()).containsExactly(21L);
+        assertThat(contained.matcherVersion()).isEqualTo("match-v2");
+        // 반대 방향(아파트 이름이 거래 이름을 포함)도 부분일치 후보다.
+        Unmatched containing = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "타워", null, null, null, null, null));
+        assertThat(containing.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(containing.candidateIds()).containsExactly(22L);
     }
 
     @Test
-    void 부분일치_후보가_여럿이면_AMBIGUOUS다() {
+    void 부분일치_후보가_여럿이어도_REVIEW_REQUIRED이고_후보를_모두_남긴다() {
         ApartmentMatcher matcher = matcher(List.of(
                 apartment(32, "개나리래미안", null, "도곡동", DOGOK),
                 apartment(31, "개나리푸르지오", null, "도곡동", DOGOK)
@@ -405,9 +436,9 @@ class ApartmentMatcherTest {
 
         Unmatched result = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "개나리", null, null, null, null, null));
 
-        assertThat(result.reasonCode()).isEqualTo(GapReasonCode.AMBIGUOUS_MATCH);
+        assertThat(result.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
         assertThat(result.candidateIds()).containsExactly(31L, 32L);
-        assertThat(result.detail()).contains("stage=NAME_PARTIAL");
+        assertThat(result.detail()).contains("stage=NAME_PARTIAL", "candidates=2");
     }
 
     @Test
@@ -420,9 +451,10 @@ class ApartmentMatcherTest {
         // 거래 쪽 1자: "숲"은 41을 포함 관계로 찾을 수 있지만 비교하지 않는다(정확 일치 42는 NAME 단계).
         assertThat(matcher.match(trade(DOGOK, "도곡동", "숲", null, null, null, null, null)))
                 .isEqualTo(new Matched(42, MatchMethod.NAME, VERSION));
-        // 아파트 쪽 1자: "숲"(42)은 "숲속" 거래와 포함 관계지만 비교하지 않는다. 41만 후보다.
-        assertThat(matcher.match(trade(DOGOK, "도곡동", "숲속", null, null, null, null, null)))
-                .isEqualTo(new Matched(41, MatchMethod.NAME_PARTIAL, VERSION));
+        // 아파트 쪽 1자: "숲"(42)은 "숲속" 거래와 포함 관계지만 비교하지 않는다. 41만 후보다(match-v2: 확정하지 않음).
+        Unmatched partial = (Unmatched) matcher.match(trade(DOGOK, "도곡동", "숲속", null, null, null, null, null));
+        assertThat(partial.reasonCode()).isEqualTo(GapReasonCode.REVIEW_REQUIRED);
+        assertThat(partial.candidateIds()).containsExactly(41L);
 
         ApartmentMatcher onlyLong = matcher(List.of(apartment(41, "숲속마을", null, "도곡동", DOGOK)));
         Unmatched result = (Unmatched) onlyLong.match(trade(DOGOK, "도곡동", "숲", null, null, null, null, null));
@@ -537,12 +569,15 @@ class ApartmentMatcherTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void 스냅샷_생성_후_거래_10000건을_매칭해도_DB_조회는_생성_때의_2회뿐이다() {
+    void 스냅샷_생성_후_거래_10000건을_매칭해도_DB_조회는_생성_때의_3회뿐이다() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         doReturn(List.of(
                 apartment(1, "역삼래미안", "서울특별시 강남구 역삼로 314", "역삼동", YEOKSAM),
                 apartment(2, "개나리푸르지오", null, "도곡동", DOGOK)
         )).when(jdbcTemplate).query(eq(ApartmentMatchSnapshotLoader.APARTMENT_SQL), any(RowMapper.class));
+        // 병합 흡수 별칭은 조회 1회(238).
+        doReturn(List.of()).when(jdbcTemplate)
+                .query(eq(ApartmentMatchSnapshotLoader.ABSORBED_ALIAS_SQL), any(RowMapper.class));
         // 지운 규칙도 같은 규칙 조회 1회로 읽는다(D2).
         doReturn(List.of(new MatchRuleRow("X", "", 2), new MatchRuleRow("Y", "", 1, true)))
                 .when(jdbcTemplate).query(eq(ApartmentMatchSnapshotLoader.MATCH_RULE_SQL), any(RowMapper.class));
@@ -560,6 +595,8 @@ class ApartmentMatcherTest {
         }
 
         verify(jdbcTemplate, times(1)).query(eq(ApartmentMatchSnapshotLoader.APARTMENT_SQL), any(RowMapper.class));
+        verify(jdbcTemplate, times(1))
+                .query(eq(ApartmentMatchSnapshotLoader.ABSORBED_ALIAS_SQL), any(RowMapper.class));
         verify(jdbcTemplate, times(1)).query(eq(ApartmentMatchSnapshotLoader.MATCH_RULE_SQL), any(RowMapper.class));
         verifyNoMoreInteractions(jdbcTemplate);
     }

@@ -27,9 +27,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class IngestConsistencyChecker {
 
     static final String SQL_RESOURCE = "db/ops/batch_ingest_consistency_check.sql";
-    static final List<String> INVARIANTS = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8");
+    /**
+     * 파일 순서. I10·I11은 207 제외 규칙 불변식, I12는 226 부분일치 저장 거래 0건, INFO1은 정보 쿼리(위반으로 세지 않는다).
+     * 불변식 9는 SQL이 없다(14절 절차).
+     */
+    static final List<String> INVARIANTS = List.of(
+            "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I10", "I11", "I12", "INFO1"
+    );
+    static final String INFO_PREFIX = "INFO";
 
-    private static final Pattern MARKER = Pattern.compile("^--\\s*\\[(I\\d+)]");
+    private static final Pattern MARKER = Pattern.compile("^--\\s*\\[(INFO\\d+|I\\d+)]");
 
     private final JdbcTemplate jdbcTemplate;
     private final List<LabeledQuery> queries;
@@ -44,10 +51,13 @@ final class IngestConsistencyChecker {
         return parse(readResource());
     }
 
-    /** 모든 점검 쿼리를 실행해 위반 행을 돌려준다. 비어 있으면 정상이다. */
+    /** 모든 점검 쿼리(INFO 제외)를 실행해 위반 행을 돌려준다. 비어 있으면 정상이다. */
     List<Violation> check() {
         List<Violation> violations = new ArrayList<>();
         for (LabeledQuery query : queries) {
+            if (query.invariant().startsWith(INFO_PREFIX)) {
+                continue;
+            }
             violations.addAll(jdbcTemplate.query(query.sql(), (resultSet, rowNumber) -> new Violation(
                     resultSet.getString("invariant"),
                     resultSet.getString("subject"),
@@ -73,6 +83,18 @@ final class IngestConsistencyChecker {
     /** 파일에 있는 쿼리의 불변식 번호(파일 순서). */
     List<String> invariantLabels() {
         return queries.stream().map(LabeledQuery::invariant).toList();
+    }
+
+    /** 정보 쿼리({@code INFO*}) 결과. 위반이 아니다. */
+    List<Violation> info(String label) {
+        return queries.stream()
+                .filter(query -> query.invariant().equals(label))
+                .flatMap(query -> jdbcTemplate.query(query.sql(), (resultSet, rowNumber) -> new Violation(
+                        resultSet.getString("invariant"),
+                        resultSet.getString("subject"),
+                        resultSet.getString("detail")
+                )).stream())
+                .toList();
     }
 
     /** 불변식 9 준비: 현재 {@code apartment.id} 집합. 점검 SQL에는 없다(실행 전 스냅샷이 필요하다). */

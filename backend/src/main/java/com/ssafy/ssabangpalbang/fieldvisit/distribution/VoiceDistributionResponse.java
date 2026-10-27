@@ -10,13 +10,15 @@ import java.util.List;
  * @param spans           문장 단위 구간(원문 순서). 미분류도 빠짐없이 포함한다
  * @param segmentsAvailable 받아쓰기 구간(AI-007)이 있으면 true. false면 전체 문장을 시각 없이 나눈 것이다
  * @param model           분류에 쓴 임베딩 모델
+ * @param sourceVersion   제안을 만든 STT 문장의 버전. 반영(FE-007) 요청에 그대로 보내면, 그 사이 원문이 바뀐 경우 409로 막는다
  */
 public record VoiceDistributionResponse(
         Long recordId,
         Long checklistItemId,
         boolean segmentsAvailable,
         List<Span> spans,
-        String model
+        String model,
+        String sourceVersion
 ) {
 
     /**

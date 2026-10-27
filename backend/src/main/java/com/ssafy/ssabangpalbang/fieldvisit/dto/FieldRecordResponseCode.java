@@ -31,6 +31,14 @@ public enum FieldRecordResponseCode implements ResponseCode {
     FIELD_RECORD_DISTRIBUTION_SUCCESS(
             "FIELD_RECORD_DISTRIBUTION_SUCCESS",
             "음성 기록의 체크리스트 분배 제안을 만들었습니다."
+    ),
+    FIELD_RECORD_DISTRIBUTION_APPLY_SUCCESS(
+            "FIELD_RECORD_DISTRIBUTION_APPLY_SUCCESS",
+            "음성 기록 문장을 체크리스트 항목에 반영했습니다."
+    ),
+    FIELD_RECORD_DISTRIBUTION_ALREADY_APPLIED(
+            "FIELD_RECORD_DISTRIBUTION_ALREADY_APPLIED",
+            "이미 반영된 요청입니다."
     );
 
     private final String code;
