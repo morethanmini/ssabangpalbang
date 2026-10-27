@@ -19,7 +19,7 @@ export const VERDICT_COPY: Record<
     tone: 'info',
     title: '자동으로 찾은 기존 단지 후보가 없어요',
     description:
-      '같은 시군구에서 자동으로 찾은 기존 단지 후보가 없어요. 도로명·단지명 기준이라 표기가 다르면 못 찾을 수 있어요.',
+      '같은 시군구에서 자동으로 찾은 기존 단지 후보가 없어요. 도로명·단지명 기준이라 표기가 다르면 못 찾을 수 있어요. K-apt 등록 여부는 확정할 수 없어요.',
   },
   DUPLICATE_SUSPECTED: {
     tone: 'warning',
@@ -55,6 +55,8 @@ export const DUPLICATE_CHECK_COPY = {
   stale: '입력이 바뀌어 다시 확인이 필요해요',
   candidatesChanged: '후보가 바뀌었어요. 새 후보를 비교하고 다시 확인해 주세요.',
   confirmAll: '모든 후보에 "별개 단지임을 확인"을 체크해야 등록할 수 있어요.',
+  notCheckedPlace:
+    '지도 검색 결과를 고르면 중복 확인을 자동으로 해요. 직접 입력했다면 이름·주소·법정동코드를 채운 뒤 "중복 확인"을 눌러 주세요.',
 } as const;
 
 /** 등록 버튼이 꺼진 이유(registrationGate 결과별) */
@@ -84,6 +86,30 @@ export const LIST_COPY = {
 export const FIND_EXISTING_COPY = {
   empty: "검색 결과가 없어요. 표기(띄어쓰기·'아파트'·'N단지')가 다를 수 있어요.",
   hint: '찾는 단지가 목록에 없으면 다른 표기·주소로도 찾아본 뒤, 아래에서 주소 검색과 중복 확인을 거쳐 등록해 주세요.',
+} as const;
+
+/** 등록 화면 카카오 지도 장소 검색 문구(키·SDK URL 은 넣지 않고 env 이름과 현재 주소만) */
+export const PLACE_SEARCH_COPY = {
+  title: '지도에서 단지 찾기',
+  placeholder: '아파트 이름으로 찾기 (예: 역삼 래미안)',
+  idle: '단지 이름을 검색하고 결과를 누르면 아래 칸이 채워져요. 다시 누르면 고친 값도 그 장소 값으로 바뀌어요(선택 항목은 그대로).',
+  empty:
+    '검색 결과가 없어요. 동 이름을 붙이거나 다른 표기로 찾아 보세요. 지도에 없는 신축이면 아래 칸을 직접 채우고 지도를 눌러 위치를 정해 주세요.',
+  searchFailed: (origin: string) =>
+    `장소 검색에 실패했어요. 잠시 뒤 다시 시도하거나 카카오 콘솔 사이트 도메인 등록(지금 주소: ${origin})을 확인해 주세요.`,
+  noKey: '카카오 지도 키(VITE_KAKAO_MAP_APP_KEY)가 없어 지도 검색 없이 등록해요.',
+  loadFailed: (origin: string) =>
+    `카카오 지도를 불러오지 못했어요. 네트워크, JavaScript 키, 카카오 콘솔 사이트 도메인 등록(지금 주소: ${origin})을 확인해 주세요.`,
+  outsideSeoul: '서울 밖',
+  registered: '이미 등록됨',
+  sameAddress: '같은 주소 단지 있음',
+  source: '카카오맵 검색 결과',
+  openKakao: '카카오맵',
+  jibun: (address: string) => `지번: ${address} (참고, 저장하지 않아요)`,
+  noRoadAddress: '도로명 주소가 없어 중복 확인이 단지명으로만 기존 단지를 찾아요.',
+  legalDongNotFound: "법정동을 찾지 못했어요. 직접 입력하거나 '주소 검색'을 눌러 주세요.",
+  pinHint: '핀을 끌어 위치를 고칠 수 있어요. 핀이 없으면 지도를 눌러 놓아 주세요.',
+  optionalTitle: '선택 항목 (세대수·준공 연월·주차 대수) — 모르면 비워 두세요',
 } as const;
 
 export const GEOCODE_COPY = {

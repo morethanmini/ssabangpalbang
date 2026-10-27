@@ -41,6 +41,20 @@ export const APARTMENT_FORM_FIELDS = [
 
 export type ApartmentFormField = (typeof APARTMENT_FORM_FIELDS)[number];
 
+/** 선택 항목(모르면 비움 → null). 등록 화면 지도 검색 배치에서는 접어 둡니다. */
+export const OPTIONAL_FIELDS = [
+  'householdCount',
+  'completionYearMonth',
+  'parkingSpaceCount',
+] as const satisfies readonly ApartmentFormField[];
+
+/** 오류 칸 이름 중 선택 항목이 있는지(접힌 선택 항목을 펼칠지 판단) */
+export function hasOptionalFieldError(names: readonly (string | null | undefined)[]): boolean {
+  return names.some(
+    (name) => typeof name === 'string' && (OPTIONAL_FIELDS as readonly string[]).includes(name),
+  );
+}
+
 export const LIMITS = {
   name: 200,
   address: 300,

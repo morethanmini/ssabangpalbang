@@ -15,6 +15,8 @@ cp .env.example .env.local   # VITE_ADMIN_AUTH_MODE=mock 이면 가짜 로그인
 npm run dev                  # http://localhost:5174/admin/
 ```
 
+`.env.local` 의 `VITE_KAKAO_MAP_APP_KEY` 에 카카오 앱 **JavaScript 키**를 넣으면 아파트 수동 등록 화면에서 카카오 지도 장소 검색을 씁니다(비우면 기존 등록 화면, 아래 "아파트 기준정보 > 지도").
+
 | 명령                | 내용                                                                                                                        |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `npm run dev`       | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달)                                       |
@@ -163,7 +165,7 @@ export function AdCampaignListPage() {
 | 주소                          | 화면                                                                                                         |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `/apartments`                 | 목록·검색(검색어·시군구·출처, URL 쿼리로 새로고침·뒤로가기 유지, 화면 페이지 1부터·API 0부터)                |
-| `/apartments/new`             | 수동 등록: 1) 기존 단지 찾기 → 2) 주소 검색·지도 좌표·등록 정보 → 3) 서버 중복 확인 → 등록                   |
+| `/apartments/new`             | 수동 등록: 지도 장소 검색 → 자동 채움·자동 중복 확인 → 등록(키 없거나 SDK 실패 시 기존 단계)                 |
 | `/apartments/:id`             | 상세(지도 읽기 전용, K-apt 연결 결정·병합 별칭·연결된 실거래·병합 이력). 404 면 병합 이력으로 대표 단지 안내 |
 | `/apartments/:id/edit`        | 수동 단지 수정(PATCH 전체 교체). K-apt 단지는 폼 대신 수정 불가 안내                                         |
 | `/apartments/kapt-duplicates` | K-apt 보류 목록: 수동 단지로 전환 / 별개 단지로 확정                                                         |
@@ -210,12 +212,24 @@ export function AdCampaignListPage() {
 - 지도 코드는 `components/apartment/CoordinateMapView.tsx` 한 곳이고 `CoordinateMap` 이 `React.lazy` 로 처음 열 때만 불러옵니다.
   지도를 바꾸려면 이 두 파일과 의존성만 바꾸면 됩니다.
 - 좌표는 주소 검색(카카오) 결과 WGS84 를 그대로 쓰고, 지도 클릭·마커 드래그와 위도·경도 칸이 서로 맞춰집니다.
+- **등록 화면(`/apartments/new`)만 카카오 지도 웹 SDK** 를 씁니다(나머지 상세·수정·225·227·이관은 위 Leaflet 그대로).
+  - 키: `VITE_KAKAO_MAP_APP_KEY`(카카오 앱 JavaScript 키, 백엔드 `KAKAO_REST_API_KEY` 와 다른 키). 브라우저 번들에 들어가는 공개 키라
+    카카오 콘솔 Web 플랫폼 사이트 도메인으로 사용처를 제한합니다. 키·SDK URL 은 콘솔·화면·로그에 남기지 않습니다.
+  - 지연 로드: 등록 화면에 들어올 때만 `components/apartment/kakao/kakaoMapsLoader.ts` 가 `dapi.kakao.com/v2/maps/sdk.js?…&libraries=services&autoload=false`
+    를 붙이고 `kakao.maps.load` 를 기다립니다(10초 제한, 같은 탭에서 한 번만). 키가 없거나 실패하면 기존(224) 등록 화면 + 안내·[다시 시도].
+  - 장소 검색(`Places.keywordSearch`, 서울 경계 사각형·15건) → 결과를 누르면 단지명·주소(도로명 우선)·법정동코드(`Geocoder.addressSearch` 의 `b_code`)·
+    시군구·법정동 이름(`region_3depth_name`, 행정동 아님)·좌표(장소 좌표, 핀 드래그로 수정)·등록 근거 "카카오맵: 이름 (place_url)" 8칸을 덮어쓰고 중복 확인을 자동 실행합니다.
+    서울 밖 결과는 흐리게 맨 뒤(선택 불가). "이미 등록됨"·"같은 주소 단지 있음"은 목록 API 로 본 참고 표시이고 최종 판단은 중복 확인입니다.
+  - 카카오 로고·저작권 표기는 SDK 가 그리는 그대로 두고 가리지 않습니다. 순수 로직은 `pages/apartments/placeSearch.ts`(단위 테스트).
 
 ### 로컬 확인
 
 - 주소 검색·등록·주소를 바꾼 수정은 서버가 카카오 주소 검색을 부르므로 백엔드에 유효한 `KAKAO_REST_API_KEY`(로컬 API 사용 설정)가 필요합니다.
   없거나 거절되면 503 `APARTMENT_GEOCODING_UNAVAILABLE` 이 나고 화면은 입력을 유지한 채 다시 시도를 안내합니다.
 - 아파트 화면은 가짜 로그인(`mock`)·목업 응답으로 확인하지 않습니다. `VITE_ADMIN_AUTH_MODE=server` 로 실제 백엔드에 붙여 확인합니다.
+- 등록 화면 지도 검색: `.env.local` 에 `VITE_KAKAO_MAP_APP_KEY`(JavaScript 키)를 넣고 `npm run dev` 를 다시 시작합니다. 카카오 콘솔 → 앱 → 플랫폼 → Web
+  사이트 도메인에 `http://localhost:5174`(운영 `https://ssabangpalbang.kr`)가 있어야 합니다. 로컬 확인 주소는 `http://localhost:5174/admin/apartments/new` 입니다.
+  개발 서버는 `localhost` 로 떠서 환경에 따라 IP 주소(127.0.0.1)로는 열리지 않고, 열리더라도 카카오에 등록한 도메인(`localhost`)과 달라 SDK 로드나 장소 검색이 실패합니다.
 
 ## 매칭 검수·재연결 (ADMIN-FE-003)
 
@@ -381,6 +395,8 @@ location /admin/ {
 ```
 
 - 검색 노출 방지: `index.html` 에 `noindex` 를 넣어 두었습니다.
+- 등록 화면 카카오 지도: 운영 빌드(`npm run build`) 때 `VITE_KAKAO_MAP_APP_KEY` 를 env 로 주입해야 번들에 들어갑니다(없으면 기존 등록 화면).
+  CSP 헤더를 붙이면 `script-src`·`img-src`·`connect-src` 에 `dapi.kakao.com`, `*.daumcdn.net`·`*.kakaocdn.net`(지도 타일·SDK 본체·이미지)을 허용해야 합니다.
 
 ## BM 공통 사진 편집기 (FE-036 연결용)
 

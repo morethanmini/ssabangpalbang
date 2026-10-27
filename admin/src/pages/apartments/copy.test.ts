@@ -29,6 +29,9 @@ describe('아파트 화면 문구', () => {
       const returnCopy = copy.registerReturnCopy(screen);
       return [returnCopy.back, returnCopy.ok, returnCopy.created('A10020000')];
     }),
+    copy.PLACE_SEARCH_COPY.searchFailed('http://localhost:5174'),
+    copy.PLACE_SEARCH_COPY.loadFailed('http://localhost:5174'),
+    copy.PLACE_SEARCH_COPY.jibun('서울 강남구 개포동 189'),
   ];
   const all = [...collectStrings(rest), ...generated];
 
@@ -75,6 +78,9 @@ describe('아파트 화면 문구', () => {
       "검색 결과가 없어요. 표기(띄어쓰기·'아파트'·'N단지')가 다를 수 있어요.",
     );
     expect(copy.VERDICT_COPY.NO_CANDIDATE.description).toContain('표기가 다르면 못 찾을 수 있어요');
+    expect(copy.VERDICT_COPY.NO_CANDIDATE.description).toContain(
+      'K-apt 등록 여부는 확정할 수 없어요',
+    );
     expect(copy.VERDICT_COPY.KAPT_LOAD_FAILED.description).toContain('아파트 동기화를 다시 실행');
   });
 
@@ -86,5 +92,16 @@ describe('아파트 화면 문구', () => {
     expect(generated[0]).toBe(
       '다음 수집에서 매칭이 바뀔 수 있는 저장 거래 12건(이 단지 3·다른 단지 8, 원문 없음 1)',
     );
+  });
+
+  it('지도 장소 검색 문구: 실패 안내는 env 이름·현재 주소만 쓴다', () => {
+    const origin = 'http://localhost:5174';
+    expect(copy.PLACE_SEARCH_COPY.loadFailed(origin)).toContain(`지금 주소: ${origin}`);
+    expect(copy.PLACE_SEARCH_COPY.searchFailed(origin)).toContain(`지금 주소: ${origin}`);
+    expect(copy.PLACE_SEARCH_COPY.noKey).toContain('VITE_KAKAO_MAP_APP_KEY');
+    expect(copy.PLACE_SEARCH_COPY.jibun('서울 강남구 개포동 189')).toBe(
+      '지번: 서울 강남구 개포동 189 (참고, 저장하지 않아요)',
+    );
+    expect(copy.DUPLICATE_CHECK_COPY.notCheckedPlace).toContain('자동으로');
   });
 });

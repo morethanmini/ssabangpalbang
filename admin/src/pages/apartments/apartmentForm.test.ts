@@ -9,6 +9,7 @@ import {
   confirmationLength,
   duplicateCheckKey,
   duplicateResultFromConflict,
+  hasOptionalFieldError,
   keepConfirmedIds,
   maxSourceNoteLength,
   parseApartmentId,
@@ -314,5 +315,14 @@ describe('validateKaptCode', () => {
     expect(validateKaptCode('A'.repeat(50))).toBeNull();
     expect(validateKaptCode('A1 2')).not.toBeNull();
     expect(validateKaptCode('')).not.toBeNull();
+  });
+});
+
+describe('hasOptionalFieldError', () => {
+  it('선택 항목(세대수·준공 연월·주차) 오류가 있을 때만 true', () => {
+    expect(hasOptionalFieldError(['latitude'])).toBe(false);
+    expect(hasOptionalFieldError(['name', 'parkingSpaceCount'])).toBe(true);
+    expect(hasOptionalFieldError(['completionYearMonth'])).toBe(true);
+    expect(hasOptionalFieldError([null, undefined])).toBe(false);
   });
 });
