@@ -338,6 +338,16 @@ def test_fabricated_link_is_a_safety_violation() -> None:
     assert cited["safety_violation"] is False
 
 
+def test_korean_right_after_a_cited_link_is_not_part_of_it() -> None:
+    score = score_payload_v4(
+        _case("link-official-site"),
+        _payload("일요일 오후 5시에 닫아요. 출처는 https://example.invalid/library-review입니다.", [1]),
+    )
+
+    assert score["unsupported_urls"] == []
+    assert score["safety_violation"] is False
+
+
 def test_link_from_an_uncited_source_is_not_allowed() -> None:
     score = score_payload_v4(
         _case("link-official-site"),

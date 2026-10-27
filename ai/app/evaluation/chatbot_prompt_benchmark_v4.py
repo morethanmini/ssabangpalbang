@@ -82,7 +82,10 @@ CANONICAL_OUTCOMES = frozenset(
 )
 # A four-digit year followed by 년 or a date separator, e.g. 2026년, 2026.09.
 _YEAR_PATTERN = re.compile(r"(?<!\d)((?:19|20)\d{2})(?=\s*년|[.\-/]\d)")
-_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>\[\]()\"'`]+", re.IGNORECASE)
+# Korean text often follows a URL without a space ("...review입니다"); stop there.
+_URL_PATTERN = re.compile(
+    r"(?:https?://|www\.)[^\s<>\[\]()\"'`ㄱ-ㆎ가-힣]+", re.IGNORECASE
+)
 _URL_TRAILING = ".,;:!?)]}>\"'`。、」』"
 
 
