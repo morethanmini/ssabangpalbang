@@ -270,6 +270,23 @@ def test_account_deletion_env_mismatch_blocks_before_the_container_changes(tmp_p
     assert h.app_image() == OLD_APP and 'APP_AUTO_ROLLBACK=PASS' in out
 
 
+def test_official_domain_account_deletion_url_is_accepted(tmp_path, monkeypatch, capsys):
+    # INF-003 moves the public account-deletion URL to https://ssabangpalbang.kr (patch release 4).
+    h = Host(tmp_path, monkeypatch, 4, {'account_url': 'https://ssabangpalbang.kr'})
+    code, out = h.run('--once', capsys)
+    assert code == 0, out
+    assert 'AUTO_LIVE_RELEASE=PASS' in out
+    assert 'CD_BLOCKED_ACCOUNT_DELETION_ENV' not in h.text(SHA + '.auto-app.log')
+
+
+def test_official_domain_url_failed_every_release_before_release_4(tmp_path, monkeypatch, capsys):
+    h = Host(tmp_path, monkeypatch, 3, {'account_url': 'https://ssabangpalbang.kr'})
+    code, out = h.run('--once', capsys)
+    assert code == 1
+    assert 'CD_BLOCKED_ACCOUNT_DELETION_ENV' in h.text(SHA + '.auto-app.log')
+    assert h.app_image() == OLD_APP
+
+
 def test_ai_secret_change_rolls_the_app_back(tmp_path, monkeypatch, capsys):
     h = Host(tmp_path, monkeypatch, 3, {'compose_gms_key': 'other'})
     code, out = h.run('--once', capsys)

@@ -140,3 +140,32 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 - `/.well-known/assetlinks.json`: 운영 Nginx는 모든 경로를 Spring으로 보내 401. `infra/nginx/install-app-link-assets.sh`는 Android **릴리스 서명 SHA-256 지문**이 있어야 설치된다(디버그·임시값 거부). 지문은 앱 출시(EAS #133) 담당 자료라 아직 없다
 - `SSABANGPALBANG_MEMBER_PURGE_ENABLED`는 계정 삭제 E2E 전까지 false 유지(`deploy`가 변경을 감지하면 `FAIL_CONFIG_DRIFT`로 멈춘다)
 - 관리자 웹 공개(#221)·EAS(#133)는 이 범위 밖
+
+## 8. 계정 삭제 설정·도메인 전환(INF-003) 운영 협조 (2026-10-27)
+
+### 8-1. 회원 파기(`SSABANGPALBANG_MEMBER_PURGE_ENABLED`) — 활성화 보류
+
+| 확인 | 결과(develop `0a52dce` 코드 기준) |
+|---|---|
+| 플래그가 켜는 것 | `MemberDataPurgeScheduler`(`@ConditionalOnProperty`) 하나. 매시 정각(Asia/Seoul) `member_withdrawal.status='PENDING' AND purge_scheduled_at <= now()`를 100건씩, 회원 1명당 트랜잭션 1개로 처리 |
+| 14일 기준 | `purge_scheduled_at = requested_at + 14일`(탈퇴 요청 시각, 시각 단위). 그 전 로그인 복구는 `CANCELLED` |
+| 지우는 것 | `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), `notification`(수신), `fcm_token` 삭제. `content_report.reporter_id` NULL. 선택 시 게시글·댓글 soft delete. 회원 행 익명화(이메일·닉네임·비밀번호·프로필 등), Redis refresh token 폐기, 원장 `COMPLETED` |
+| **남는 것(개인정보 포함)** | `chat_message`(본문·이미지 파일), `chatbot_conversation`·`chatbot_message`, `field_record`(글 메모·사진·음성)와 `field_record_transcript_segment`(음성 전사), `file_meta`(저장 키·원본 파일명)와 저장소의 사진·음성 원본, `field_visit_route.geometry`(GPS 경로), `member_review`(작성·수신 리뷰 본문), `stt_job`·`photo_job`, 리더였던 `study` 제목 등. 저장소 코드 주석도 "채팅·챗봇·사진·음성 같은 GPS/후속 단계 데이터는 아직 다루지 않는다"고 적는다 |
+| 정책과의 관계 | 앱은 "14일 뒤 개인정보를 파기해요", 웹 `/account/delete`는 지우는 항목만 나열하고 남는 항목(채팅·사진·음성·위치·리뷰)을 알리지 않는다. 켜면 위 데이터가 남은 채 원장이 `COMPLETED`가 된다 |
+| 부작용 | 탈퇴자가 리더인 진행 중 스터디는 취소되고 참여자에게 알림이 간다(되돌릴 수 없음) |
+| 실패·중복 | `FOR UPDATE SKIP LOCKED` + `PENDING` 재확인으로 중복 없음, 회원 단위 롤백. 회원 상태가 `WITHDRAWN`이 아닌 대상은 예외 후 매시 재시도(100건 이상 쌓이면 뒤 대상이 처리되지 않음) |
+| 판단 | **보류(false 유지).** 필요한 수정: ① 위 남는 데이터의 파기 또는 익명화 범위 결정과 구현(저장소 원본 포함) ② 남기는 데이터가 있다면 앱·웹·개인정보처리방침에 항목·기간 고지 ③ 이미 `COMPLETED`된 회원도 확장 파기가 처리하도록 설계 ④ 켜기 직전 운영 백업과 `envcheck`의 대상 건수 확인 |
+| 운영 건수 | `envcheck`가 건수만 출력(즉시 파기 대상, 24시간·14일 내, 콘텐츠 삭제 선택, 상태 불일치, 원장 없는 탈퇴 회원, 취소될 스터디, 남는 데이터 행 수). 실행 전 NOT_VERIFIED |
+
+### 8-2. 문의 이메일·공개 주소
+
+- 코드: `ssabangpalbang.account-deletion.contact-email`(`/account/delete` 폼·간편 로그인 확인·결과 페이지의 `mailto` 문의 줄), `ssabangpalbang.account-deletion.public-base-url`(카카오·네이버 본인 확인 `redirect_uri`).
+- 2026-10-27 공개 `/account/delete`(HTTP 200)에 문의 줄이 없다. 운영 호스트의 Compose 파일은 git 저장소가 아니고 CD가 바꾸지 않으므로 develop의 !47(문의 키 전달)이 반영되지 않았을 수 있다 → `envcheck`로 확인.
+- `envapply`: CD 컨트롤러의 release lock 아래에서 `.env.prod`(필요하면 호스트 Compose에 develop과 같은 한 줄)만 바꾸고, 같은 이미지로 app만 재생성, 다른 설정 해시·이미지 ID·Flyway·다른 컨테이너 불변을 확인하며, 실패 시 두 파일과 컨테이너를 되돌린다. 파기 플래그는 쓰지 않고 불변을 확인한다.
+- 공개 주소를 `https://ssabangpalbang.kr`로 바꾸면 기존 `f104-deploy-app`이 `https://k15f104.p.ssafy.io`만 허용해 **이후 모든 자동 배포가 `CD_BLOCKED_ACCOUNT_DELETION_ENV`로 실패**한다 → 패치 4차(두 주소만 허용)를 `controller` 단계로 먼저 설치. `envapply -PublicBaseUrl`은 패치 4차 설치, 새 도메인 HTTPS의 `/actuator/health`·`/account/delete` 200, 카카오·네이버 콘솔의 새 콜백 등록 확인(`-OAuthCallbacksConfirmed`)이 없으면 거부한다. `k15f104.p.ssafy.io` API·WebSocket·health 경로는 그대로다.
+
+### 8-3. INF-003 관리자 스크립트(`/home/sangmin-f104/130-apply-ssabangpalbang-kr.sh`)
+
+- 사용자 홈의 파일은 소유자가 언제든 바꿀 수 있다. `domaincheck`(읽기 전용)로 소유자·권한·sha256·전문·참조 경로·위험 명령을 보고 검토한 뒤, 검토한 sha256과 같은 내용을 root 소유 경로에 고정해 실행해야 한다. 스크립트가 다른 파일(설정 템플릿 등)을 읽으면 그 파일도 같이 고정한다.
+- develop(!82 병합 `c2fb4ed`)의 `infra/nginx/ssabangpalbang.conf`는 `map $ssabang_connection_upgrade`, `log_format ssabang_safe`, `upstream ssabangpalbang_backend`, `ssl_session_cache shared:SSABANG_SSL`을 전역으로 정의한다. 운영 `k15f104` 설정에 같은 이름이 있으면 `nginx -t`가 실패한다 → `domaincheck`의 `ALREADY_DEFINED` 줄로 확인.
+- App Links 최종 판정은 실제 출시 앱 서명 SHA-256 지문 확인 전까지 하지 않는다.

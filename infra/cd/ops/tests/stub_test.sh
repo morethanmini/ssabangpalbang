@@ -75,6 +75,7 @@ case "$cmd" in
       *State.Status*) echo running ;;
       *config_files*) cat "$S/$c.files" 2>/dev/null || echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
       *Config.Env*) cat "$S/$c.env" ;;
+      *Config.Image*) echo ssabangpalbang-backend:f104-x ;;
     esac ;;
   image)
     fmt=$3; ref=$4
@@ -103,22 +104,58 @@ EOF
   printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n' > "$T/bin/sudo"
   # a query for the retry units alone (step deploy --retry-failed) reads its own file
   printf '#!/usr/bin/env bash\ncase "$1 $2" in "-u f104-auto-deploy-retry-"*) cat "$STUB_STATE/journal_retry" ;; *) cat "$STUB_STATE/journal" ;; esac 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
-  printf '#!/usr/bin/env bash\ncat "$STUB_STATE/public_code"\n' > "$T/bin/curl"
+  # /account/delete (no -w) renders the contact line when the app container has the e-mail
+  cat > "$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+S=$STUB_STATE
+case "$*" in
+  *-w*ssabangpalbang.kr*) cat "$S/new_domain_code" 2>/dev/null || cat "$S/public_code" ;;
+  *-w*) cat "$S/public_code" ;;
+  *account/delete*) ce=$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=//p' "$S/app.env")
+                    [ -n "$ce" ] && printf '<p class="contact">contact <a href="mailto:%s">%s</a></p>\n' "$ce" "$ce" ;;
+  *) cat "$S/public_code" ;;
+esac
+exit 0
+EOF
+  # flock: busy when lock_busy exists, otherwise runs the command after the lock file argument
+  cat > "$T/bin/flock" <<'EOF'
+#!/usr/bin/env bash
+[ -f "$STUB_STATE/lock_busy" ] && exit 1
+while [ $# -gt 0 ]; do case "$1" in -w) shift 2 ;; -o|-n) shift ;; *) break ;; esac; done
+shift
+echo flock >> "$STUB_STATE/calls"
+exec "$@"
+EOF
   printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/pgrep"
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(command -v "$PYTHON")" > "$T/bin/python3"
   cat > "$T/bin/f104-compose" <<'EOF'
 #!/usr/bin/env bash
 S=$STUB_STATE
 if [ "$1" = config ]; then
+  [ "${2:-}" = --quiet ] && exit 0
   ai=${AI_IMAGE:-ssabangpalbang-ai:prod}; [ -f "$S/pins_fixed_ai" ] && ai=ssabangpalbang-ai:prod
-  printf '{"services":{"app":{"image":"%s"},"ai":{"image":"%s","environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' \
-    "${BACKEND_IMAGE:-ssabangpalbang-backend:prod}" "$ai" "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
+  # the app gets the contact e-mail only when the host Compose file passes the key (env file value)
+  ce=""; grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:' "${F104_COMPOSE_FILE:-/nonexistent}" 2>/dev/null \
+    && ce=",\"SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL\":\"$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=//p' "$F104_ENV_FILE")\""
+  grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:' "${F104_COMPOSE_FILE:-/nonexistent}" 2>/dev/null \
+    && ce="$ce,\"SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL\":\"$(sed -n 's/^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=//p' "$F104_ENV_FILE")\""
+  printf '{"services":{"app":{"image":"%s","environment":{"SPRING_PROFILES_ACTIVE":"prod"%s}},"ai":{"image":"%s","environment":{"AI_PORT":"8000","GMS_KEY":"%s"}}}}\n' \
+    "${BACKEND_IMAGE:-ssabangpalbang-backend:prod}" "$ce" "$ai" "$(cat "$S/compose_gms_key" 2>/dev/null || echo hidden)"
   exit 0
 fi
 echo "BACKEND_IMAGE=${BACKEND_IMAGE:-} AI_IMAGE=${AI_IMAGE:-} $*" >> "$S/compose_calls"
 svc=${!#}; tag=${BACKEND_IMAGE:-$AI_IMAGE}; [ "$svc" = ai ] && tag=$AI_IMAGE
 id=$(cat "$S/tags/$(echo "$tag" | tr ':/' '__')")
 echo "$id" > "$S/$svc.image"; echo healthy > "$S/$svc.health"; echo up > "$S/$svc.internal"
+if [ "$svc" = app ] && [ -n "${F104_COMPOSE_FILE:-}" ]; then
+  grep -v -E '^SSABANGPALBANG_ACCOUNT_DELETION_(CONTACT_EMAIL|PUBLIC_BASE_URL)=' "$S/app.env" > "$S/app.env.new"
+  grep '^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=' "$F104_ENV_FILE" >> "$S/app.env.new"
+  grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:' "$F104_COMPOSE_FILE" \
+    && grep '^SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=' "$F104_ENV_FILE" >> "$S/app.env.new"
+  mv "$S/app.env.new" "$S/app.env"
+  if [ -f "$S/unhealthy_once" ]; then rm -f "$S/unhealthy_once"; echo unhealthy > "$S/app.health"; fi
+fi
+exit 0
 EOF
   chmod +x "$T/bin/"*
 }
@@ -129,6 +166,8 @@ run_step() {
       F104_COMPOSE=$T/bin/f104-compose F104_VERIFY_WAIT_SECONDS=0 F104_TARGET_SHA='' F104_TIMER_FORCE='' \
       F104_CI_WAIT_MINUTES=${CI_WAIT_MINUTES:-0} F104_CI_POLL_SECONDS=0 F104_WATCH_MINUTES=1 F104_WATCH_POLL_SECONDS=0 \
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
+      F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
+      F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 \
       F104_REVIEWED_CONTROLLER_SHA256="$(cat "$S/reviewed" 2>/dev/null)"
     set -uo pipefail
     # shellcheck source=/dev/null
@@ -390,6 +429,67 @@ check "watch: failed automatic release reports the failed condition" 'F104_OPS_F
 watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
 sed -i 's/GMS_KEY=hidden/GMS_KEY=rotated/' "$S/ai.env"; run_step watch
 check "watch: secret change since the baseline fails" 'F104_OPS_FAIL_REASON=PROTECTED_SETTINGS_CHANGED' '!hidden' '!rotated'
+
+# 46. envcheck is read-only and prints counts and comparisons, never the address itself
+new_env; run_step envcheck
+check "envcheck: reports key sources, container state, purge preview and CD state" 'COMPOSE_RENDERS SSABANGPALBANG_MEMBER_PURGE_ENABLED=ABSENT' \
+  'CONTAINER SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=ABSENT' '^PENDING_DUE_NOW=' '^TIMER=' '^F104_OPS_RESULT=PASS$' '!dainreason'
+
+# envapply: host Compose without the contact key (predates develop 1d38924), app on the latest success
+envapply_env() {
+  new_env; set_container app sha256:preapp "$SHA" healthy up; echo sha256:preapp > "$S/tags/ssabangpalbang-backend_f104-x"
+  printf 'services:\n  app:\n    environment:\n      SSABANGPALBANG_MEMBER_PURGE_ENABLED: ${SSABANGPALBANG_MEMBER_PURGE_ENABLED:-false}\n      SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-x}\n      TZ: Asia/Seoul\n' > "$T/compose.yml"
+  printf 'POSTGRES_PASSWORD=pw-secret\nSSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://k15f104.p.ssafy.io\n' > "$T/env.prod"
+  echo SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://k15f104.p.ssafy.io >> "$S/app.env"
+  cp "$T/compose.yml" "$T/compose.orig"; cp "$T/env.prod" "$T/env.orig"
+}
+
+# 47. contact e-mail applied: Compose line added once, env key appended, app recreated with the same image
+envapply_env; run_step envapply
+check "envapply: contact e-mail reaches the app and the page, nothing else changes" '^RELEASE_LOCK=HELD$' 'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=APPENDED' 'COMPOSE_FILE=CONTACT_LINE_ADDED' \
+  'RENDERED=app SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=expected' 'ACCOUNT_DELETE_PAGE=contact line with mailto shown' 'purge flag untouched' '^F104_OPS_RESULT=PASS$' '!pw-secret' '!dainreason'
+
+# 48. a release is due (production behind the latest success): nothing is touched
+envapply_env; set_container app sha256:preapp "$OLD" healthy up; run_step envapply
+cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_UNCHANGED >> "$T/out"
+check "envapply: waits for a pending release" 'F104_OPS_FAIL_REASON=RELEASE_PENDING' 'FILES_UNCHANGED' '!RELEASE_LOCK=HELD'
+
+# 49. the CD release lock stays busy: nothing is touched
+envapply_env; touch "$S/lock_busy"; run_step envapply
+cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_UNCHANGED >> "$T/out"
+check "envapply: refuses while a release holds the lock" 'F104_OPS_FAIL_REASON=RELEASE_LOCK_BUSY' 'FILES_UNCHANGED'
+
+# 50. the recreated app is unhealthy: both files restored, app recreated again with the same image
+envapply_env; touch "$S/unhealthy_once"; run_step envapply
+cmp -s "$T/compose.yml" "$T/compose.orig" && cmp -s "$T/env.prod" "$T/env.orig" && echo FILES_RESTORED >> "$T/out"
+check "envapply: failed verification restores the files and the app" 'VERIFY_FAIL=' '^ROLLBACK=PASS$' 'FILES_RESTORED' 'F104_OPS_FAIL_REASON=ENVAPPLY_VERIFY_FAILED'
+
+# 51. already applied: no second change
+envapply_env; printf '      SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL: ${SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL:-x}\n' >> "$T/compose.yml"
+echo 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=dainreason0617@gmail.com' >> "$T/env.prod"
+echo 'SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL=dainreason0617@gmail.com' >> "$S/app.env"; run_step envapply
+check "envapply: already applied is a no-op" '^ACCOUNT_DELETION_SETTINGS=ALREADY_APPLIED$' '^F104_OPS_RESULT=PASS$' '!RELEASE_LOCK=HELD'
+
+# 52. new public base URL before patch release 4: every later release would fail, so refuse
+envapply_env; F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=yes run_step envapply
+check "envapply: base URL needs patch release 4" 'F104_OPS_FAIL_REASON=RELEASE_FIX_4_NOT_INSTALLED' '!RELEASE_LOCK=HELD'
+
+# 53. the new domain does not answer over HTTPS yet
+envapply_env; echo 'not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr")' >> "$T/deploy-app"; echo 000 > "$S/new_domain_code"
+F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=yes run_step envapply
+check "envapply: base URL needs the new domain serving" 'F104_OPS_FAIL_REASON=NEW_DOMAIN_NOT_SERVING' '!RELEASE_LOCK=HELD'
+
+# 54. callbacks not confirmed in the Kakao/Naver consoles
+envapply_env; echo 'not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr")' >> "$T/deploy-app"
+F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr run_step envapply
+check "envapply: base URL needs confirmed OAuth callbacks" 'F104_OPS_FAIL_REASON=OAUTH_CALLBACKS_NOT_CONFIRMED' '!RELEASE_LOCK=HELD'
+
+# 55. both settings applied together; the base URL line is replaced, nothing else changes
+envapply_env; echo 'not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr")' >> "$T/deploy-app"
+F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=yes run_step envapply
+grep -q '^SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=https://ssabangpalbang.kr$' "$T/env.prod" && grep -q '^POSTGRES_PASSWORD=pw-secret$' "$T/env.prod" && echo ENV_FILE_OK >> "$T/out"
+check "envapply: contact e-mail and new base URL applied together" 'ENV_FILE SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL=REPLACED' \
+  'ACCOUNT_DELETE_PAGE=contact line with mailto shown on .* and https://ssabangpalbang.kr' 'ENV_FILE_OK' '^F104_OPS_RESULT=PASS$' '!pw-secret'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

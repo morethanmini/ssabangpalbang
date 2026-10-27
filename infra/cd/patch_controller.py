@@ -41,6 +41,10 @@ Fixes
                              this exact sha (revision label) is reused; the build runs only when no
                              such image exists. A failed health wait keeps the container state and
                              log before the rollback.
+                          8. (v4) The account-deletion public URL check accepted only
+                             https://k15f104.p.ssafy.io. INF-003 (S15P31F104-130) moves it to
+                             https://ssabangpalbang.kr, which would fail every later release
+                             (CD_BLOCKED_ACCOUNT_DELETION_ENV). Exactly these two URLs pass.
   f104-cd-services-worker 4. "CI busy" matched the idle Gradle daemon (its command line contains
                              org.gradle.launcher), which lives for hours after a build and blocked
                              AI image staging. Busy now means a running wrapper or test executor.
@@ -235,6 +239,10 @@ TARGETS = {
         'original': '57220aae87c43a65bcc794059bdbacdb9e20c0cf8de346b6b0564547a81c0e51',
         'kind': 'bash',
         'edits': [
+            ('if e.get("SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL") != "https://k15f104.p.ssafy.io":\n',
+             '# S15P31F104-228 (v4): INF-003 moves the public account-deletion URL to the official domain.\n'
+             'if e.get("SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL") not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr"):\n',
+             'v4'),
             ("for i in $(seq 1 30); do\n",
              "for i in $(seq 1 72); do  # S15P31F104-228: up to 360 s for a cold start with migrations\n"),
             ('docker build --label "org.opencontainers.image.revision=$SHA" -t "$TAG" -f "$STAGE/backend/Dockerfile" "$STAGE/backend"\n',
@@ -271,7 +279,7 @@ def sha256(data: bytes) -> str:
 
 
 def release_level(edit) -> int:
-    """Patch release that introduced an edit: untagged = 1 (first release), 'v2' = 2, 'v3' = 3."""
+    """Patch release that introduced an edit: untagged = 1 (first release), 'v2' = 2, 'v3' = 3, ..."""
     return int(edit[2][1:]) if len(edit) > 2 else 1
 
 

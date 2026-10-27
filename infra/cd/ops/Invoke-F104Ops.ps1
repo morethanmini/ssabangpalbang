@@ -8,6 +8,14 @@
     snapshot   read-only state: controller hashes and --check, CI queue, containers, Flyway, Jenkins (no changes)
     diagnose   read-only: proves why failed app releases failed (build ids, deploy-app verdict, STOP codes)
                and checks production-only release conditions (Compose image resolution, image pins, OOM, health)
+    envcheck   read-only: where SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL / _MEMBER_PURGE_ENABLED come from,
+               what the app container has, member purge preview (counts only), CD state
+    domaincheck read-only review of the INF-003 admin script (owner, sha256, full text, risky commands),
+               nginx global-name conflicts, certificates, DNS, what the new domain answers
+    review     envcheck -> domaincheck
+    envapply   set SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL (and with -PublicBaseUrl the official
+               base URL) under the CD release lock, recreate only the app with the same image, verify,
+               restore on failure. Never touches SSABANGPALBANG_MEMBER_PURGE_ENABLED
     controller apply infra/cd/patch_controller.py to the reviewed controller files (backup, check, atomic)
     rehearsal  prod pg_dump -Fc backup + isolated restore + Flyway migrate + row-count check
     deploy     run the existing f104-auto-deploy.service once, verify images/health/Flyway, rollback on failure
@@ -22,7 +30,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -30,6 +38,10 @@ param(
   [string]$ReviewedControllerSha256 = '',
   [int]$WatchMinutes = 60,
   [switch]$TimerForce,
+  [ValidateSet('', 'https://ssabangpalbang.kr')]
+  [string]$PublicBaseUrl = '',
+  # Kakao/Naver consoles list <PublicBaseUrl>/account/delete/oauth/{kakao,naver}/callback (INF-003 confirmed).
+  [switch]$OAuthCallbacksConfirmed,
   [string]$KeyPath = (Join-Path $HOME '.ssh\ssafy-f104\K15F104T.pem'),
   [string]$Target = 'ubuntu@k15f104.p.ssafy.io',
   [string]$OutDir = '',
@@ -49,9 +61,11 @@ function Get-RemoteScript([string]$Name) {
   $lib = [IO.File]::ReadAllText((Join-Path $Here 'lib.sh'))
   $body = [IO.File]::ReadAllText((Join-Path $Here "$Name.sh"))
   $force = if ($TimerForce) { 'yes' } else { '' }
+  $oauth = if ($OAuthCallbacksConfirmed) { 'yes' } else { '' }
   $script = @"
 set -uo pipefail
 export F104_TARGET_SHA='$TargetSha' F104_WATCH_MINUTES='$WatchMinutes' F104_TIMER_FORCE='$force' F104_REVIEWED_CONTROLLER_SHA256='$ReviewedControllerSha256'
+export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth'
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
 printf '%s' '$gate' | base64 -d > "`$F104_OPS_TMP/flyway_history_gate.py"
 printf '%s' '$patcher' | base64 -d > "`$F104_OPS_TMP/patch_controller.py"
@@ -95,7 +109,8 @@ function Invoke-Step([string]$Name) {
 }
 
 $steps = if ($Step -eq 'release') { @('snapshot', 'controller', 'rehearsal', 'deploy', 'timer') }
-         elseif ($Step -eq 'golive') { @('diagnose', 'controller', 'deploy', 'timer') } else { @($Step) }
+         elseif ($Step -eq 'golive') { @('diagnose', 'controller', 'deploy', 'timer') }
+         elseif ($Step -eq 'review') { @('envcheck', 'domaincheck') } else { @($Step) }
 foreach ($name in $steps) {
   $ok = Invoke-Step $name
   if ($PrintOnly) { $ok; continue }
