@@ -336,7 +336,7 @@ async def test_prompt_uses_single_system_prompt_and_numbered_types() -> None:
     service.web_search_provider = WebProvider()
     service.settings = ChatbotSettings(lazy_web_enabled=False)
     await service.answer(_request())
-    assert llm.last_system == chatbot_prompt.SYSTEM_PROMPT
+    assert llm.last_system == chatbot_prompt.ANSWER_SYSTEM_PROMPT
     assert "(임장 리포트)" in llm.last_user
     assert "[근거 2] (웹)" in llm.last_user
     assert "<b>" not in llm.last_user
