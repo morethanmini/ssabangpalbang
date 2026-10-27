@@ -2,6 +2,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { appLinkHost, resolveAppLinkOrigin } from './appLinkOrigin';
+
 /**
  * 네이티브 설정의 단일 지점입니다 (§4.5, §8.2).
  * android/ 는 커밋하지 않으므로(§8.3) 여기에 없는 설정은 prebuild 시 사라집니다.
@@ -189,6 +191,8 @@ function validateReleaseEnvironment(): string | undefined {
 const GOOGLE_SERVICES_JSON = validateReleaseEnvironment();
 
 const KAKAO_APP_KEY = process.env.EXPO_PUBLIC_KAKAO_APP_KEY ?? '';
+// 공유 링크·앱 링크 도메인. 단일 지점은 appLinkOrigin.js 입니다 (FE-018).
+const APP_LINK_ORIGIN = resolveAppLinkOrigin(process.env.EXPO_PUBLIC_APP_LINK_ORIGIN);
 const EAS_PROJECT_ID = 'e93e1e1c-53c8-4005-a7f3-a881fd1efad5';
 const ANDROID_NOTIFICATION_CHANNEL_ID = 'ssabangpalbang-alerts';
 
@@ -217,7 +221,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             category: ['BROWSABLE', 'DEFAULT'],
             data: {
               scheme: 'https',
-              host: 'i15a701.p.ssafy.io',
+              host: appLinkHost(APP_LINK_ORIGIN),
               pathPrefix: '/open/report/',
             },
           },
@@ -250,7 +254,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
 
   plugins: [
     'expo-router',
-    './plugins/with-installed-related-apps',
+    ['./plugins/with-installed-related-apps', { origin: APP_LINK_ORIGIN }],
     'expo-secure-store',
     'expo-font',
     'expo-asset',
