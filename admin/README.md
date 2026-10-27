@@ -276,6 +276,57 @@ export function AdCampaignListPage() {
 3. 연결을 열어 원문 비교·후보 카드·검수 저장(완료·보류·취소)을 확인합니다. 저장 거래에 aptSeq 가 없는 옛 적재분은 목록에 나오지 않습니다.
 4. 재연결은 **로컬 복제 DB 에서만** 실행합니다(되돌리기 없음). 미리보기 요청 본문에서 규칙 작업의 `fromYm`·`toYm` 키가 없는지 확인합니다.
 
+## 미매칭 실거래 (ADMIN-FE-002)
+
+매칭에 실패한 실거래(결손, `ingest_gap` PENDING)를 aptSeq 단위로 모아 원문과 후보 단지를 비교하고, 범위를 골라 연결 규칙을 적용하거나 제외합니다(짝 BE 207·226).
+
+### 화면 주소
+
+| 주소                                                         | 화면                                                                                         |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `/transactions/unmatched?districtCode=&reasonCode=&page=`    | 묶음 목록(메뉴 "미매칭 실거래"). 맨 위 "부분일치 확인 필요" 구역(`reviewPage`) + 전체 묶음   |
+| `/transactions/unmatched?aptSeq=11680-9999`(+ 목록 조건)     | aptSeq 작업 화면. 범위 복원 `scope=COMPLEX\|DONG`·`aptDong`, 224 등록 복귀 `linkApartmentId` |
+| `/transactions/unmatched/exclusions?aptSeq=&includeDeleted=` | 제외 규칙 목록·해제(메뉴 없음, 헤더 버튼으로 진입)                                           |
+
+- 묶음 목록은 서버 순서(미매칭 건수↓, aptSeq↑) 그대로이고 순위는 페이지를 이어서 매깁니다. 사유 필터를 쓰면 건수·동·기간·사유 집계도 그 사유 결손만 센 값입니다.
+- 작업 화면 요약은 묶음 조회 aptSeq 필터 `GET /apartment/transaction-gaps/groups?aptSeq=…`(정확 일치, 0 또는 1행, 2026-10-27 BE 추가)만 씁니다. 0행이면 "남은 미매칭 거래가 없어요" + 검수·제외 목록 링크입니다.
+  응답 묶음 aptSeq 가 주소의 aptSeq 와 다르면(이 필터가 없는 백엔드는 쿼리를 무시하고 전체 1위 묶음을 돌려줌) 그 묶음을 쓰지 않고 "서버가 aptSeq 필터를 지원하지 않아요" 오류 화면을 보여 줍니다.
+  규칙 미리보기·적용, 단지 제외, 224 등록 prefill, 재연결·검수 링크의 aptSeq 는 모두 주소 값입니다. 이 화면은 BE aptSeq 필터 MR 이 먼저 머지돼야 씁니다.
+- aptSeq 가 1~20자가 아니면 API 를 부르지 않고 404 화면입니다. 허용 밖 쿼리 값은 무시합니다(`unmatchedFilters.ts`).
+
+### 판정 구분
+
+부분일치 확인 필요(`REVIEW_REQUIRED`) · 후보 여러 개(`AMBIGUOUS_MATCH`) · 기존 단지를 찾지 못함(`APARTMENT_NOT_FOUND`) · 원문 값 오류(`INVALID_FIELD`·`PARSE_ERROR`) ·
+K-apt 수집 실패 단지와 같음(224 중복 확인 `KAPT_LOAD_FAILED`) · 미등재 의심(후보 없음 + 224 중복 확인 `NO_CANDIDATE`일 때만, 항상 "K-apt 등록 여부는 확정할 수 없어요"와 함께) ·
+원문 미보관(최근 결손 100건 표본의 `sourceRecordIds=[]`, 표본이면 표본 기준임을 밝힘) · 동 정보 없음(`countsByDong[""]`).
+224 중복 확인(`POST duplicate-check`)은 매처 후보가 없는 묶음의 작업 화면에서만 부르고 목록 행마다 부르지 않습니다. 문구 금지어는 `copy.test.ts` 가 검사합니다.
+
+### 연결 규칙·제외 규칙
+
+- 범위는 "단지 전체"/"특정 동" 라디오를 **둘 다 선택 안 된 상태**로 시작합니다. "특정 동"인데 동이 비면 요청을 만들지 않습니다(단지 전체로 바꾸지 않음). 단지 전체만 `aptDong: ''`.
+- 규칙 적용은 영향 미리보기 → 확인 체크 → 적용만 허용합니다. 적용 본문은 미리보기와 같은 `{aptSeq, aptDong, apartmentId}` 이고, 범위·대상이 바뀌면 다시 미리보기입니다.
+  적용이 곧 범위 안 PENDING 결손 재처리이고 이후 수집도 규칙을 따릅니다(결손 선택 재처리 기능은 두지 않음).
+- 결과는 `reprocess` 로 성공/일부/실패/건너뜀을 나누고, 성공이 아니면 "다시 처리"(같은 본문 재적용 → 서버가 `created=false` + 재처리)를 줍니다. 네트워크 오류·5xx 는 자동 재요청 없이 규칙·결손을 다시 불러옵니다.
+- 저장 거래를 바꿔야 하는 경우는 이 화면에서 바꾸지 않고 227 재연결 화면으로 넘깁니다(`buildRelinkUrl(…, { from: 'unmatched', returnTo })`):
+  미리보기 `EXISTING_TRANSACTIONS_AFFECTED` → `RULE_APPLY`, 같은 범위 다른 아파트 규칙 → `RULE_UPDATE`, 적용 409 → `data.relinkRequest`,
+  단지 제외 409 → 범위만, 규칙 삭제 미리보기 `attachedTransactions>0` → `RULE_RELEASE`.
+- 제외는 개별 거래(`TRANSACTION`, 결손 목록 행)·단지/동(`COMPLEX`, 헤더 버튼) 둘이고 사유가 필수입니다. 해제는 제외 목록에서 확인 창만 두고 사유를 받지 않습니다(API 본문 없음).
+- 새 단지 등록은 224 `buildApartmentRegisterUrl(registerPrefill(묶음), 현재 작업 화면 URL)` 이고, 돌아오면 `linkApartmentId` 를 대상으로 고른 뒤 주소에서 지웁니다.
+
+### API 모듈
+
+- `src/api/transactionGaps.ts` — 묶음(`aptSeq` 필터 포함)·결손·원문 조회, 원문 재수집. 쿼리 키 `['admin', 'apartment', 'transaction-gaps', …]`
+- `src/api/exclusions.ts` — 제외 생성·목록·해제. 쿼리 키 `['admin', 'apartment', 'exclusions', …]`
+- `src/api/matchRules.ts` — 227 목록 조회에 미리보기·적용·삭제 미리보기·삭제를 더함
+- 변경 성공·일부·409 충돌 뒤 `invalidateQueries({ queryKey: ['admin', 'apartment'] })` 한 번으로 묶음·결손·규칙·제외·227·224 캐시를 함께 갱신합니다.
+
+### 로컬 확인
+
+1. 백엔드 local + `VITE_ADMIN_AUTH_MODE=server` 로 띄우고 로그인합니다(224 와 같음).
+2. 결손 사례 찾기:
+   `SELECT payload->>'aptSeq' AS apt_seq, reason_code, count(*) FROM ingest_gap WHERE data_type='TRANSACTION' AND status='PENDING' GROUP BY 1,2 ORDER BY 3 DESC LIMIT 30;`
+3. 규칙 적용·제외·해제는 **로컬 복제 DB 에서만** 실행합니다(되돌리기 어려움). 원문 재수집은 공공데이터를 호출하므로 키·호출량을 확인한 뒤 작은 범위(1구·1개월)로만 합니다.
+
 ## 권한과 보안
 
 - 메뉴 묶음 하나 = 권한 하나: 커뮤니티 `COMMUNITY`, 수익 모델 `BM`, 아파트·실거래 `APARTMENT`, 리뷰·인증 `REVIEW`, AI 운영 `AI_OPS`
