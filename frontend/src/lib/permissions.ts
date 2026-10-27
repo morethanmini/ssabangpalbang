@@ -1,14 +1,15 @@
 import { Linking } from 'react-native';
 
 import { appAlert } from '@/components/AppDialog';
+import { locationPermissionMessage } from '@/lib/locationPermissionCopy';
+import { releaseTrack } from '@/lib/releaseTrack';
 
 export type PermissionKind = 'location' | 'camera' | 'photo' | 'notification' | 'microphone';
 
 const BEFORE_REQUEST_COPY: Record<PermissionKind, { title: string; message: string }> = {
   location: {
     title: '위치 권한이 필요해요',
-    message:
-      '주변 아파트를 지도에 표시하고, 임장 시작 시 대상 아파트 근처인지 확인하기 위해 위치 정보를 사용해요. 위치는 확인 목적으로만 사용하고 저장하지 않아요.',
+    message: locationPermissionMessage(releaseTrack),
   },
   camera: {
     title: '카메라 권한이 필요해요',

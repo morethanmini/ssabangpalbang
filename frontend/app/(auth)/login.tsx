@@ -32,6 +32,7 @@ import {
   usePendingAppLinkStore,
 } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { openSupportMail } from '@/lib/openSupportMail';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   BUTTON_BACKGROUND_COLOR,
@@ -318,6 +319,17 @@ export default function LoginScreen() {
                 )}
               </View>
             )}
+
+            {/* 로그인하지 못해도 운영자에게 연락할 수 있어야 합니다 (FE-012) */}
+            <Pressable
+              onPress={() => void openSupportMail()}
+              accessibilityRole="link"
+              style={styles.supportLink}
+            >
+              <Text style={styles.signupLinkText}>
+                로그인에 문제가 있나요? <Text style={styles.signupLinkAccent}>문의하기</Text>
+              </Text>
+            </Pressable>
           </View>
         </ScrollView>
 
@@ -415,6 +427,10 @@ const styles = StyleSheet.create({
   signupLinkAccent: {
     color: PRIMARY_COLOR,
     fontWeight: '700',
+  },
+  supportLink: {
+    alignSelf: 'center',
+    paddingVertical: 8,
   },
 
   dividerRow: {

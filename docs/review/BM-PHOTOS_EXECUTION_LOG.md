@@ -1,5 +1,13 @@
 # BM 사진 구현 실행·판단 기록
 
+## 2026-10-27 MR 준비 재검증
+
+- 사용자 완료 코드 push/MR 요청에 따라 origin/develop 0a52dce 통합. 관리자 client.ts의 ApiError.data와 사진 requestBlob/공통 unwrap을 모두 유지하여 단일 충돌 해결.
+- 통합 트리에서 backend 집중 단위 67/67 + 실제 PostgreSQL 82/82, 관리자 전체 360/360 + typecheck/build, 앱 전체 174/174 + typecheck 통과.
+- 관리자 npm ci 최초 실행은 이 작업의 Vite/esbuild 파일 잠금으로 EPERM. 해당 미리보기 프로세스만 중지한 뒤 같은 명령 재실행 성공. 다른 작업 서버/dirty worktree 보존.
+- develop 및 F104 MR refs 2~86 확인: 공유 최대 V73, 본 작업의 V74/V75 충돌 없음. 기존 migration/운영 DB 수정 없음.
+- 전체 backend suite 미완주와 실제 Gateway, FE-036 전체 폼, FE-026 상세/네이티브 연동 대기는 해소된 것으로 간주하지 않음.
+
 승인된 직접 구현 + 최종 독립 리뷰 기록. 전체 backend suite의 미완주, 실저장소/전체 폼/FE-026 연결 대기 상태는 검증 보고서와 함께 읽는다. 아래는 보존용 실행 기록이며 현재 운영 상태를 보장하지 않는다.
 
 # SDD ledger — plan: docs/superpowers/plans/2026-10-27-bm-ad-photos.md

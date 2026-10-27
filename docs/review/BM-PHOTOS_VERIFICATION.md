@@ -1,6 +1,15 @@
 # BM 사진 모듈 검증·인수 기록
 
-2026-10-27. 최신 fetched develop e17b97d 기반 `codex/S15P31F104-213-bm-ad-photos`. 시작 커밋 1214445만 원격 push, Jira In Progress 확인. 완료 코드 원격 push/MR/병합/운영 배포는 수행하지 않음.
+2026-10-27. develop e17b97d에서 시작한 `codex/S15P31F104-213-bm-ad-photos`. 시작 커밋 1214445 push 후 Jira In Progress 확인. 사용자 승인에 따라 MR 준비 중 최신 develop 0a52dce를 통합하고 아래 재검증 완료. 병합·운영 배포는 수행하지 않음.
+
+## MR 전 최신 develop 통합 검증
+
+- 기준: 0a52dced2651bf164a9806f0fb1d8ce0e18822c6. 관리자 공통 API 충돌은 새 `ApiError.data` 전달과 사진용 `requestBlob`을 모두 보존하여 해결.
+- 백엔드 집중 단위 회귀 67/67, PostgreSQL 회귀 82/82 통과(실패·오류·skip 0, `BUILD SUCCESSFUL`).
+- 관리자 전체 360/360 및 TypeScript/production build 통과. 기존 chunk-size 경고만 유지.
+- 앱 전체 174/174 및 TypeScript 통과.
+- fetch한 develop과 F104 MR head 2~86에 V74/V75 충돌 없음. 기존 적용 마이그레이션 수정·운영 DB 변경 없음.
+- 전체 backend suite 미완주와 실 Gateway/네이티브/전체 입력 폼 연동 대기 경계는 아래 기록대로 유지.
 
 ## 실행 결과
 

@@ -120,5 +120,5 @@ test('정적 랜딩은 공유 URL과 앱 진입 URL을 분리한다', () => {
   ]);
   assert.doesNotMatch(manifest, /example\.com\/apps\/ssabangpalbang/);
   assert.match(manifest, /"id": "com\.ssafy\.ssabangpalbang"/);
-  assert.match(nginx, /return 302 https:\/\/i15a701\.p\.ssafy\.io\/report\/\$report_id\?install=1;/);
+  assert.match(nginx, /return 302 https:\/\/ssabangpalbang\.kr\/report\/\$report_id\?install=1;/);
 });

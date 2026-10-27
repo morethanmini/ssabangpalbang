@@ -61,7 +61,7 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                         List.of("ADDRESS_MISMATCH", "BUILD_YEAR_GAP"))),
                 List.of(), 0, List.of()
         );
-        when(queryService.getGroups("11680", "APARTMENT_NOT_FOUND", 0, 20))
+        when(queryService.getGroups(null, "11680", "APARTMENT_NOT_FOUND", 0, 20))
                 .thenReturn(new PageResponse<>(List.of(group), 1, 0, 20, 1));
 
         performAsAdmin(get("/api/v1/admin/apartment/transaction-gaps/groups")
@@ -77,6 +77,37 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
                 .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].apartmentId").value(501))
                 .andExpect(jsonPath("$.data.content[0].candidateWarnings[0].warnings[1]").value("BUILD_YEAR_GAP"))
                 .andExpect(jsonPath("$.data.totalElements").value(1));
+    }
+
+    @Test
+    void 묶음_조회는_aptSeq를_다른_필터와_함께_넘기고_없으면_빈_페이지다() throws Exception {
+        when(queryService.getGroups("11680-4220", "11680", "AMBIGUOUS_MATCH", null, null))
+                .thenReturn(new PageResponse<>(List.of(), 0, 0, 20, 0));
+
+        performAsAdmin(get("/api/v1/admin/apartment/transaction-gaps/groups")
+                        .param("aptSeq", "11680-4220")
+                        .param("districtCode", "11680")
+                        .param("reasonCode", "AMBIGUOUS_MATCH"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("ADMIN_TRANSACTION_GAP_GROUPS_SUCCESS"))
+                .andExpect(jsonPath("$.data.content").isEmpty())
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0));
+
+        verify(queryService).getGroups("11680-4220", "11680", "AMBIGUOUS_MATCH", null, null);
+    }
+
+    @Test
+    void 묶음_조회_aptSeq가_길면_400_COMMON_INVALID_REQUEST다() throws Exception {
+        String tooLong = "1".repeat(21);
+        when(queryService.getGroups(tooLong, null, null, null, null)).thenThrow(
+                AdminTransactionQueryParameters.invalid("aptSeq", "aptSeq는 20자 이하여야 합니다.")
+        );
+
+        performAsAdmin(get("/api/v1/admin/apartment/transaction-gaps/groups").param("aptSeq", tooLong))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("aptSeq"));
     }
 
     @Test

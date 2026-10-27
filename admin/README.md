@@ -15,12 +15,12 @@ cp .env.example .env.local   # VITE_ADMIN_AUTH_MODE=mock 이면 가짜 로그인
 npm run dev                  # http://localhost:5174/admin/
 ```
 
-| 명령 | 내용 |
-| --- | --- |
-| `npm run dev` | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달) |
-| `npm run typecheck` | 타입 검사 |
-| `npm test` | 권한·메뉴 규칙 단위 테스트 |
-| `npm run build` | 타입 검사 후 `dist/` 생성 |
+| 명령                | 내용                                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`       | 개발 서버 (`/api` 요청은 `VITE_DEV_API_TARGET`, 기본 `http://localhost:8080` 로 전달)                                       |
+| `npm run typecheck` | 타입 검사                                                                                                                   |
+| `npm test`          | 단위 테스트(권한·메뉴, 아파트 화면의 요청 변환·등록 게이트·오류 매핑·URL 계약·문구 금지어·병합/이관 판단, 검수·재연결 판단) |
+| `npm run build`     | 타입 검사 후 `dist/` 생성                                                                                                   |
 
 ### 개발용 가짜 로그인 (`VITE_ADMIN_AUTH_MODE=mock`)
 
@@ -48,9 +48,12 @@ src/
 │  ├─ access.ts        접근 판단(허용·로그인 필요·403) — 문지기와 메뉴가 같은 기준 사용
 │  ├─ AuthProvider.tsx 세션 복구(booting)·로그인·로그아웃·세션 만료 시 캐시 비우기
 │  └─ RequireAccess.tsx 라우트 문지기
-├─ components/         BrandMark(영문 로고)·PageHeader(화면 큰 제목)·FullPageSpinner
+├─ components/         BrandMark(영문 로고)·PageHeader(화면 큰 제목)·FullPageSpinner·공용 조회 오류/확인 패널, apartment/ 아파트 공용
 ├─ layout/AdminLayout.tsx 왼쪽 메뉴 + 상단 바 + 본문
-└─ pages/              로그인·홈·403·404·준비 중 화면
+├─ hooks/              useSingleFlight(변경 요청 연타 방지)
+├─ constants/          서울 25개 구 코드
+├─ utils/format.ts     시각(Asia/Seoul)·숫자·"모름" 표시
+└─ pages/              로그인·홈·403·404·준비 중 화면, apartments/ 아파트 기준정보, transactions/matches/ 매칭 검수·재연결
 ```
 
 ## 화면 추가하는 법 (담당자용)
@@ -60,26 +63,34 @@ src/
 ```ts
 import { request } from './client';
 
-export interface AdCampaign { id: number; title: string; status: 'PENDING' | 'ACTIVE' | 'STOPPED' }
+export interface AdCampaign {
+  id: number;
+  title: string;
+  status: 'PENDING' | 'ACTIVE' | 'STOPPED';
+}
 
 export const getAdCampaigns = (page: number) =>
-  request<{ content: AdCampaign[]; totalElements: number }>('/bm/ads', { query: { page, size: 20 } });
+  request<{ content: AdCampaign[]; totalElements: number }>('/bm/ads', {
+    query: { page, size: 20 },
+  });
 
-export const stopAdCampaign = (id: number) => request<void>(`/bm/ads/${id}/stop`, { method: 'POST' });
+export const stopAdCampaign = (id: number) =>
+  request<void>(`/bm/ads/${id}/stop`, { method: 'POST' });
 ```
 
 - 주소는 `/api/v1/admin` 뒤 부분만 씁니다. 쿠키·에러·401(세션 만료) 처리는 `client.ts` 가 알아서 합니다.
 - API 주소 앞부분은 권한마다 정해져 있습니다. 서버가 이 앞부분으로 권한을 검사하므로(BE-071) 다른 앞부분을 쓰면 403 이 납니다.
 
-  | 권한 | API 앞부분 | 예 |
-  | --- | --- | --- |
-  | `COMMUNITY` | `/community/` | `/community/reports` |
-  | `BM` | `/bm/` | `/bm/ads` |
+  | 권한        | API 앞부분           | 예                                  |
+  | ----------- | -------------------- | ----------------------------------- |
+  | `COMMUNITY` | `/community/`        | `/community/reports`                |
+  | `BM`        | `/bm/`               | `/bm/ads`                           |
   | `APARTMENT` | `/apartment/` (단수) | `/apartment/transactions/unmatched` |
-  | `REVIEW` | `/review/` | `/review/verifications` |
-  | `AI_OPS` | `/ai-ops/` | `/ai-ops/runs` |
+  | `REVIEW`    | `/review/`           | `/review/verifications`             |
+  | `AI_OPS`    | `/ai-ops/`           | `/ai-ops/runs`                      |
 
   화면 주소(`/apartments`, `/ai/runs` 등)와는 따로입니다.
+
 - `fetch` 를 화면에서 직접 쓰지 마세요.
 
 ### 2. 화면 만들기 — `src/pages/<화면>.tsx`
@@ -107,7 +118,12 @@ export function AdCampaignListPage() {
         { title: '제목', dataIndex: 'title' },
         { title: '상태', dataIndex: 'status', render: (s) => <Tag>{s}</Tag> },
       ]}
-      pagination={{ current: page + 1, pageSize: 20, total: data?.totalElements, onChange: (p) => setPage(p - 1) }}
+      pagination={{
+        current: page + 1,
+        pageSize: 20,
+        total: data?.totalElements,
+        onChange: (p) => setPage(p - 1),
+      }}
     />
   );
 }
@@ -130,13 +146,186 @@ export function AdCampaignListPage() {
 
 ### 주소 규칙
 
-| 종류 | 형식 | 예 |
-| --- | --- | --- |
+| 종류 | 형식                    | 예                       |
+| ---- | ----------------------- | ------------------------ |
 | 목록 | `/<메뉴>/<대상 복수형>` | `/bm/ads`, `/apartments` |
-| 상세 | `/<메뉴>/<대상>/:id` | `/bm/ads/12` |
-| 등록 | `/<메뉴>/<대상>/new` | `/bm/ads/new` |
+| 상세 | `/<메뉴>/<대상>/:id`    | `/bm/ads/12`             |
+| 등록 | `/<메뉴>/<대상>/new`    | `/bm/ads/new`            |
 
 숫자만 있는 주소(`/admin/1`)는 쓰지 않습니다. 브라우저 주소에는 앞에 `/admin` 이 붙습니다.
+
+## 아파트 기준정보 (ADMIN-FE-001)
+
+지라 S15P31F104-224. 짝 BE: 223(기준정보·수동 등록), 238(분할 단지 병합), 수동 단지 삭제·이관(D1). 스펙 `docs/review/spec-admin-apartment-web.md`.
+
+### 화면 주소
+
+| 주소                          | 화면                                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/apartments`                 | 목록·검색(검색어·시군구·출처, URL 쿼리로 새로고침·뒤로가기 유지, 화면 페이지 1부터·API 0부터)  |
+| `/apartments/new`             | 수동 등록: 1) 기존 단지 찾기 → 2) 주소 검색·지도 좌표·등록 정보 → 3) 서버 중복 확인 → 등록     |
+| `/apartments/:id`             | 상세(지도 읽기 전용, K-apt 연결 결정·병합 별칭·병합 이력). 404 면 병합 이력으로 대표 단지 안내 |
+| `/apartments/:id/edit`        | 수동 단지 수정(PATCH 전체 교체). K-apt 단지는 폼 대신 수정 불가 안내                           |
+| `/apartments/kapt-duplicates` | K-apt 보류 목록: 수동 단지로 전환 / 별개 단지로 확정                                           |
+| `/apartments/merge`           | 분할 단지 병합(K-apt 단지끼리, 미리보기 → 확인 → 실행)                                         |
+| `/apartments/:id/transfer`    | 수동 단지 삭제·이관(미리보기 → 확인 → 실행, 미완료면 수동 단지 유지)                           |
+
+메뉴는 "아파트 기준정보" 하나이고 하위 화면은 헤더 버튼으로 들어갑니다(모두 `APARTMENT` 권한).
+법정동 이름 검색은 목록 API 가 지원하지 않아 시군구 필터 + 검색어 + 결과 표의 법정동 열로 대신합니다.
+
+### 225(미매칭)·227(검수·재연결)이 가져다 쓰는 것
+
+- `src/api/apartments.ts` — 타입·요청 함수·쿼리 키 `apartmentKeys`(모두 `['admin', 'apartment', ...]`).
+  병합·이관·전환 뒤에는 사라진 id 의 `detail` 을 `removeQueries` 하고 `apartmentKeys.all` 을 무효화합니다.
+- `src/api/apiErrors.ts` — `isIngestRunningError`, `hasErrorCode`, `getValidationError`, `getErrorData`,
+  `describeApiError`(401 은 null, 403·실행 중 409·네트워크 문구), `toFormFieldErrors`(서버 `data.field` → 폼 칸).
+  `client.ts` 의 `ApiError.data` 에 서버 실패 응답 `data` 가 실립니다(없으면 `null`).
+  조회(GET) 실패 문구는 `describeQueryError` — 403 을 "권한이 없어요."로만 보여 주고(보안 토큰·새로고침 안내 없음) 그 밖은 `describeApiError` 와 같습니다.
+- 공용 컴포넌트 — `QueryErrorResult`(403 재시도 없음·404·실패+다시 시도), `ServerWarningList`, `ImpactPreviewPanel`
+  (확인 체크 + 중복 제출 방지 실행 버튼), `CompareCard`, `apartment/ApartmentSourceTag`, `apartment/ApartmentSearchSelect`,
+  `apartment/CoordinateMap`, `apartment/ReferenceCountsTable`. 변경 버튼은 `hooks/useSingleFlight` 로 연타를 막습니다.
+- 등록 화면 진입·복귀 계약 — `src/pages/apartments/registerLink.ts`
+
+  ```ts
+  // 225 → 등록 화면
+  navigate(
+    buildApartmentRegisterUrl(
+      { name, address, legalDongCode, dongName, aptSeq },
+      '/transactions/unmatched?aptSeq=11680-9999',
+    ),
+  );
+  // 등록(또는 "이 단지 사용") 뒤 → /transactions/unmatched?aptSeq=11680-9999&linkApartmentId=4001
+  // 225 복귀 화면: parseLinkApartmentId(location.search) 로 읽고 replace 로 주소에서 지웁니다.
+  ```
+
+  `returnTo` 는 `/transactions/` 로 시작하는 앱 내부 경로만 받고(그 밖은 무시하고 일반 등록처럼 동작), `legalDongCode` 는 숫자 10자리일 때만 채웁니다.
+  `classifyReturnTo(returnTo)` 가 경로로 돌아갈 화면을 고릅니다: `/transactions/unmatched…` → "미매칭 화면", `/transactions/matches…`(227 재연결 포함) → "검수·재연결 화면", 그 밖 → "이전 화면". 등록 화면의 상단 안내·뒤로 버튼·성공 창 버튼 문구가 이 값을 씁니다.
+
+### 지도
+
+- Leaflet + OpenStreetMap 타일(`leaflet`, `react-leaflet` 5, `@types/leaflet`). 키·도메인 등록이 필요 없고 지도 오른쪽 아래에
+  "© OpenStreetMap contributors" 를 표기합니다. 마커는 이미지 대신 `BRAND` 색 점(`L.divIcon`)입니다.
+- 지도 코드는 `components/apartment/CoordinateMapView.tsx` 한 곳이고 `CoordinateMap` 이 `React.lazy` 로 처음 열 때만 불러옵니다.
+  지도를 바꾸려면 이 두 파일과 의존성만 바꾸면 됩니다.
+- 좌표는 주소 검색(카카오) 결과 WGS84 를 그대로 쓰고, 지도 클릭·마커 드래그와 위도·경도 칸이 서로 맞춰집니다.
+
+### 로컬 확인
+
+- 주소 검색·등록·주소를 바꾼 수정은 서버가 카카오 주소 검색을 부르므로 백엔드에 유효한 `KAKAO_REST_API_KEY`(로컬 API 사용 설정)가 필요합니다.
+  없거나 거절되면 503 `APARTMENT_GEOCODING_UNAVAILABLE` 이 나고 화면은 입력을 유지한 채 다시 시도를 안내합니다.
+- 아파트 화면은 가짜 로그인(`mock`)·목업 응답으로 확인하지 않습니다. `VITE_ADMIN_AUTH_MODE=server` 로 실제 백엔드에 붙여 확인합니다.
+
+## 매칭 검수·재연결 (ADMIN-FE-003)
+
+지라 S15P31F104-227. 짝 BE: 226(검수 목록·검수 상태·재연결 미리보기/실행/재시도·이력), 207(수동 매칭 규칙 목록). 스펙 `docs/review/spec-admin-transaction-link-review-web.md`.
+화면 코드는 `src/pages/transactions/matches/`, 판단 로직은 같은 폴더의 순수 `.ts`(`*.test.ts` 로 검증)입니다.
+
+### 화면 주소
+
+| 주소                                                        | 화면                                                                                                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/transactions/matches`                                     | 검수 목록. 맨 위 "의심 연결"(같은 주소 후보 여러 개, 별도 조회·자체 페이지) + 아래 전체 목록(서버 정렬 그대로). 필터·빠른 보기는 URL 쿼리와 맞춤 |
+| `/transactions/matches/links/:aptSeq?aptDong=&apartmentId=` | 연결 상세: 원문 ↔ 현재 아파트·같은 주소 후보 비교(지도), 검수(완료·보류·취소), 저장 거래                                                         |
+| `/transactions/matches/relink`                              | 재연결: 범위(단지 전체/특정 동, 명시 선택) → 목표 → 미리보기 → 확인 → 실행 → 결과·재시도                                                         |
+| `/transactions/matches/relinks`                             | 재연결 이력 목록(aptSeq·상태 필터)                                                                                                               |
+| `/transactions/matches/relinks/:historyId`                  | 재연결 이력 상세·항목·재시도                                                                                                                     |
+
+메뉴는 "매칭 검수·재매칭" 하나이고 나머지는 헤더 버튼·상세에서 들어갑니다(모두 `APARTMENT` 권한).
+검수 목록 정렬은 서버 고정(부분일치(v1) → 이름 일치 → 그 밖, 거래 수↓)이라 화면이 다시 정렬하지 않습니다. 계약 기간 필터는 아직 없습니다(BE 요청 R1·R2).
+
+### 225(미매칭)가 가져다 쓰는 것
+
+- `src/api/matchRules.ts` — 207 규칙 목록 `getMatchRules`·`matchRuleKeys`. 225 가 이 파일에 미리보기·적용·삭제를 더합니다.
+- `src/api/transactionLinks.ts`(검수 목록·연결 거래·검수 저장), `src/api/relinks.ts`(재연결·이력) — 쿼리 키는 `['admin', 'apartment', 'transaction-links' | 'relinks', …]`.
+- 재연결 화면 진입 계약 — `src/pages/transactions/matches/relinkLink.ts`(정본)
+
+  ```ts
+  // 207 적용 409(MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED·MATCH_RULE_CONFLICT)의 data.relinkRequest
+  const prefill = relinkPrefillFromRequest(getErrorData(error, code)?.relinkRequest);
+  if (prefill)
+    navigate(
+      buildRelinkUrl(prefill, {
+        from: 'unmatched',
+        returnTo: '/transactions/unmatched?aptSeq=11680-9999',
+      }),
+    );
+  // → /transactions/matches/relink?aptSeq=11680-9999&scope=COMPLEX&type=RULE_APPLY&apartmentId=3382&from=unmatched&returnTo=…
+  // 제외 409(relinkRequest 없음): buildRelinkUrl({ aptSeq, scope: { kind: 'COMPLEX' } }, { from: 'unmatched', returnTo })
+  ```
+
+  쿼리: `aptSeq`(≤20자), `scope`(`COMPLEX`|`DONG`, `DONG` 이면 `aptDong` ≤30자), `type`(`RULE_APPLY`|`RULE_UPDATE`|`RULE_RELEASE`|`REMATCH`),
+  `apartmentId`·`ruleId`(양의 정수), `from`(`unmatched`|`review`|`history`), `returnTo`(224 `sanitizeReturnTo` 통과 값만, "돌아가기" 링크에만 사용).
+  잘못된 값은 그 항목만 무시하고, `fromYm`·`toYm`·`reason` 은 읽지 않습니다. `scope` 가 없으면 범위를 관리자가 직접 고릅니다.
+
+- "저장 거래 연결 보기" → `buildLinkListUrl({ aptSeq })`(`linkFilters.ts`) = `/transactions/matches?aptSeq=…`.
+
+### 지켜야 하는 규칙
+
+- 규칙 작업(`RULE_APPLY`·`RULE_UPDATE`·`RULE_RELEASE`)은 (aptSeq, 동) 전체에 걸리므로 요청에 `fromYm`·`toYm` 키를 넣지 않습니다(D2). 기간은 재판정(`REMATCH`)만, 비우면 전체.
+- 목표 종류는 범위 키의 살아 있는 규칙 유무로 정합니다(없음 → 적용·재판정, 있음 → 변경·해제·재판정, `ruleId` 는 그 규칙으로 고정).
+- 미리보기 → 확인 → 실행만 허용합니다. 사유를 뺀 입력이 바뀌면 다시 미리보기, 실행 응답을 받으면 같은 미리보기로 다시 실행하지 않고 재시도 API 로만 이어서 맞춥니다.
+- 실행·재시도는 HTTP 200 이어도 `status !== 'SUCCEEDED'` 면 미완료입니다. 실행이 네트워크 오류·5xx 로 끝나면 자동 재요청하지 않고 이력 확인을 안내합니다.
+- 실행 중 409 `RELINK_INGEST_RUNNING` 은 224 `INGEST_RUNNING_CODES` 에 없어 `relinkErrors.ts` 의 `isRelinkBlockedError` 가 함께 판별합니다.
+- 차이 경고는 "확인 필요" 표시입니다. 경고 수를 합산하지 않고, 화면이 경고 규칙을 다시 계산하지 않습니다(`copy.test.ts` 가 금지어 검사).
+- 부분일치 전환(`/relinks/name-partial-conversion`)은 운영 절차라 화면에서 부르지 않고 이력 표시만 합니다.
+
+### 로컬 확인
+
+1. 백엔드 local + `VITE_ADMIN_AUTH_MODE=server` 로 띄우고 로그인합니다(224 와 같음).
+2. `/admin/transactions/matches` → 필터·빠른 보기·페이지가 URL 에 반영되고 새로고침 뒤에도 같은 요청을 보내는지 DevTools Network 로 봅니다.
+3. 연결을 열어 원문 비교·후보 카드·검수 저장(완료·보류·취소)을 확인합니다. 저장 거래에 aptSeq 가 없는 옛 적재분은 목록에 나오지 않습니다.
+4. 재연결은 **로컬 복제 DB 에서만** 실행합니다(되돌리기 없음). 미리보기 요청 본문에서 규칙 작업의 `fromYm`·`toYm` 키가 없는지 확인합니다.
+
+## 미매칭 실거래 (ADMIN-FE-002)
+
+매칭에 실패한 실거래(결손, `ingest_gap` PENDING)를 aptSeq 단위로 모아 원문과 후보 단지를 비교하고, 범위를 골라 연결 규칙을 적용하거나 제외합니다(짝 BE 207·226).
+
+### 화면 주소
+
+| 주소                                                         | 화면                                                                                         |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `/transactions/unmatched?districtCode=&reasonCode=&page=`    | 묶음 목록(메뉴 "미매칭 실거래"). 맨 위 "부분일치 확인 필요" 구역(`reviewPage`) + 전체 묶음   |
+| `/transactions/unmatched?aptSeq=11680-9999`(+ 목록 조건)     | aptSeq 작업 화면. 범위 복원 `scope=COMPLEX\|DONG`·`aptDong`, 224 등록 복귀 `linkApartmentId` |
+| `/transactions/unmatched/exclusions?aptSeq=&includeDeleted=` | 제외 규칙 목록·해제(메뉴 없음, 헤더 버튼으로 진입)                                           |
+
+- 묶음 목록은 서버 순서(미매칭 건수↓, aptSeq↑) 그대로이고 순위는 페이지를 이어서 매깁니다. 사유 필터를 쓰면 건수·동·기간·사유 집계도 그 사유 결손만 센 값입니다.
+- 작업 화면 요약은 묶음 조회 aptSeq 필터 `GET /apartment/transaction-gaps/groups?aptSeq=…`(정확 일치, 0 또는 1행, 2026-10-27 BE 추가)만 씁니다. 0행이면 "남은 미매칭 거래가 없어요" + 검수·제외 목록 링크입니다.
+  응답 묶음 aptSeq 가 주소의 aptSeq 와 다르면(이 필터가 없는 백엔드는 쿼리를 무시하고 전체 1위 묶음을 돌려줌) 그 묶음을 쓰지 않고 "서버가 aptSeq 필터를 지원하지 않아요" 오류 화면을 보여 줍니다.
+  규칙 미리보기·적용, 단지 제외, 224 등록 prefill, 재연결·검수 링크의 aptSeq 는 모두 주소 값입니다. 이 화면은 BE aptSeq 필터 MR 이 먼저 머지돼야 씁니다.
+- aptSeq 가 1~20자가 아니면 API 를 부르지 않고 404 화면입니다. 허용 밖 쿼리 값은 무시합니다(`unmatchedFilters.ts`).
+
+### 판정 구분
+
+부분일치 확인 필요(`REVIEW_REQUIRED`) · 후보 여러 개(`AMBIGUOUS_MATCH`) · 기존 단지를 찾지 못함(`APARTMENT_NOT_FOUND`) · 원문 값 오류(`INVALID_FIELD`·`PARSE_ERROR`) ·
+K-apt 수집 실패 단지와 같음(224 중복 확인 `KAPT_LOAD_FAILED`) · 미등재 의심(후보 없음 + 224 중복 확인 `NO_CANDIDATE`일 때만, 항상 "K-apt 등록 여부는 확정할 수 없어요"와 함께) ·
+원문 미보관(최근 결손 100건 표본의 `sourceRecordIds=[]`, 표본이면 표본 기준임을 밝힘) · 동 정보 없음(`countsByDong[""]`).
+224 중복 확인(`POST duplicate-check`)은 매처 후보가 없는 묶음의 작업 화면에서만 부르고 목록 행마다 부르지 않습니다. 문구 금지어는 `copy.test.ts` 가 검사합니다.
+
+### 연결 규칙·제외 규칙
+
+- 범위는 "단지 전체"/"특정 동" 라디오를 **둘 다 선택 안 된 상태**로 시작합니다. "특정 동"인데 동이 비면 요청을 만들지 않습니다(단지 전체로 바꾸지 않음). 단지 전체만 `aptDong: ''`.
+- 규칙 적용은 영향 미리보기 → 확인 체크 → 적용만 허용합니다. 적용 본문은 미리보기와 같은 `{aptSeq, aptDong, apartmentId}` 이고, 범위·대상이 바뀌면 다시 미리보기입니다.
+  적용이 곧 범위 안 PENDING 결손 재처리이고 이후 수집도 규칙을 따릅니다(결손 선택 재처리 기능은 두지 않음).
+- 결과는 `reprocess` 로 성공/일부/실패/건너뜀을 나누고, 성공이 아니면 "다시 처리"(같은 본문 재적용 → 서버가 `created=false` + 재처리)를 줍니다. 네트워크 오류·5xx 는 자동 재요청 없이 규칙·결손을 다시 불러옵니다.
+- 저장 거래를 바꿔야 하는 경우는 이 화면에서 바꾸지 않고 227 재연결 화면으로 넘깁니다(`buildRelinkUrl(…, { from: 'unmatched', returnTo })`):
+  미리보기 `EXISTING_TRANSACTIONS_AFFECTED` → `RULE_APPLY`, 같은 범위 다른 아파트 규칙 → `RULE_UPDATE`, 적용 409 → `data.relinkRequest`,
+  단지 제외 409 → 범위만, 규칙 삭제 미리보기 `attachedTransactions>0` → `RULE_RELEASE`.
+- 제외는 개별 거래(`TRANSACTION`, 결손 목록 행)·단지/동(`COMPLEX`, 헤더 버튼) 둘이고 사유가 필수입니다. 해제는 제외 목록에서 확인 창만 두고 사유를 받지 않습니다(API 본문 없음).
+- 새 단지 등록은 224 `buildApartmentRegisterUrl(registerPrefill(묶음), 현재 작업 화면 URL)` 이고, 돌아오면 `linkApartmentId` 를 대상으로 고른 뒤 주소에서 지웁니다.
+
+### API 모듈
+
+- `src/api/transactionGaps.ts` — 묶음(`aptSeq` 필터 포함)·결손·원문 조회, 원문 재수집. 쿼리 키 `['admin', 'apartment', 'transaction-gaps', …]`
+- `src/api/exclusions.ts` — 제외 생성·목록·해제. 쿼리 키 `['admin', 'apartment', 'exclusions', …]`
+- `src/api/matchRules.ts` — 227 목록 조회에 미리보기·적용·삭제 미리보기·삭제를 더함
+- 변경 성공·일부·409 충돌 뒤 `invalidateQueries({ queryKey: ['admin', 'apartment'] })` 한 번으로 묶음·결손·규칙·제외·227·224 캐시를 함께 갱신합니다.
+
+### 로컬 확인
+
+1. 백엔드 local + `VITE_ADMIN_AUTH_MODE=server` 로 띄우고 로그인합니다(224 와 같음).
+2. 결손 사례 찾기:
+   `SELECT payload->>'aptSeq' AS apt_seq, reason_code, count(*) FROM ingest_gap WHERE data_type='TRANSACTION' AND status='PENDING' GROUP BY 1,2 ORDER BY 3 DESC LIMIT 30;`
+3. 규칙 적용·제외·해제는 **로컬 복제 DB 에서만** 실행합니다(되돌리기 어려움). 원문 재수집은 공공데이터를 호출하므로 키·호출량을 확인한 뒤 작은 범위(1구·1개월)로만 합니다.
 
 ## 권한과 보안
 
@@ -147,11 +336,11 @@ export function AdCampaignListPage() {
 
 ## 백엔드(BE-071) 인증 계약
 
-| 요청 | 응답 |
-| --- | --- |
+| 요청                                                    | 응답                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------- |
 | `POST /api/v1/admin/auth/login` `{ loginId, password }` | 관리자 세션 쿠키(HttpOnly) 발급 + `{ adminId, name, permissions[] }` |
-| `GET /api/v1/admin/auth/me` | 세션이 있으면 위와 같은 정보, 없으면 401 |
-| `POST /api/v1/admin/auth/logout` | 세션 폐기 |
+| `GET /api/v1/admin/auth/me`                             | 세션이 있으면 위와 같은 정보, 없으면 401                             |
+| `POST /api/v1/admin/auth/logout`                        | 세션 폐기                                                            |
 
 - 응답은 백엔드 공통 형식 `{ success, code, message, data }` 를 그대로 씁니다.
 - 앱 토큰(Bearer)은 쓰지 않습니다. 모든 요청에 `credentials: 'include'`.

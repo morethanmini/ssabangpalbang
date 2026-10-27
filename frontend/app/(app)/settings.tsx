@@ -63,8 +63,9 @@ import {
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { env } from '@/lib/env';
 import { queryClient } from '@/lib/queryClient';
-import { isCoreTrack, releaseTrack } from '@/lib/releaseTrack';
-import { buildAccountDeletionUrl, buildSupportMailUrl } from '@/lib/support';
+import { openSupportMail } from '@/lib/openSupportMail';
+import { isCoreTrack } from '@/lib/releaseTrack';
+import { buildAccountDeletionUrl } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 
@@ -269,21 +270,6 @@ export default function SettingsScreen() {
       await WebBrowser.openBrowserAsync(TERMS_OF_SERVICE_URL);
     } catch {
       appAlert('안내', '이용약관을 열지 못했어요. 잠시 후 다시 시도해 주세요.');
-    }
-  };
-
-  // 메일 앱이 없거나 열리지 않으면 주소를 안내해 다른 메일로도 보낼 수 있게 합니다.
-  const openSupportMail = async () => {
-    const url = buildSupportMailUrl(SUPPORT_EMAIL, {
-      appVersion,
-      releaseTrack,
-      platform: Platform.OS,
-      osVersion: Platform.Version,
-    });
-    try {
-      await Linking.openURL(url);
-    } catch {
-      appAlert('문의하기', `메일 앱을 열지 못했어요.\n${SUPPORT_EMAIL} 로 메일을 보내 주세요.`);
     }
   };
 

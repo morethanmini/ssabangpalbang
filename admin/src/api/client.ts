@@ -13,27 +13,30 @@ export const API_BASE = '/api/v1/admin';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
+  /** 실패 응답의 서버 data(필드 오류·중복 후보 등). 없으면 null */
+  readonly data: unknown;
 
-  constructor(status: number, code: string | null, message: string) {
+  constructor(status: number, code: string | null, message: string, data: unknown = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
 /** 401 — 로그인 안 됨·세션 만료·세션 회수 */
 export class SessionExpiredError extends ApiError {
-  constructor(code: string | null, message: string) {
-    super(401, code, message);
+  constructor(code: string | null, message: string, data: unknown = null) {
+    super(401, code, message, data);
     this.name = 'SessionExpiredError';
   }
 }
 
 /** 403 — 로그인은 됐지만 이 기능 권한이 없음 */
 export class ForbiddenError extends ApiError {
-  constructor(code: string | null, message: string) {
-    super(403, code, message);
+  constructor(code: string | null, message: string, data: unknown = null) {
+    super(403, code, message, data);
     this.name = 'ForbiddenError';
   }
 }
@@ -101,16 +104,21 @@ async function unwrap<T>(response: Response, skipUnauthorizedHandler = false): P
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
   const code = envelope?.code ?? null;
   const message = envelope?.message || '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+  const errorData: unknown = envelope?.data ?? null;
 
   if (response.status === 401) {
     if (!skipUnauthorizedHandler) unauthorizedHandler?.();
-    throw new SessionExpiredError(code, envelope?.message || '로그인이 필요해요.');
+    throw new SessionExpiredError(code, envelope?.message || '로그인이 필요해요.', errorData);
   }
   if (response.status === 403) {
-    throw new ForbiddenError(code, envelope?.message || '이 기능을 사용할 권한이 없어요.');
+    throw new ForbiddenError(
+      code,
+      envelope?.message || '이 기능을 사용할 권한이 없어요.',
+      errorData,
+    );
   }
   if (!response.ok || !envelope?.success) {
-    throw new ApiError(response.status, code, message);
+    throw new ApiError(response.status, code, message, errorData);
   }
   return envelope.data as T;
 }

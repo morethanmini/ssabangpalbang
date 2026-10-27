@@ -9,8 +9,22 @@ import {
 import { lazy, Suspense, type ReactNode } from 'react';
 
 import type { AdminPermission, RouteAccess } from '@/auth/types';
+import { ApartmentDetailPage } from '@/pages/apartments/ApartmentDetailPage';
+import { ApartmentEditPage } from '@/pages/apartments/ApartmentEditPage';
+import { ApartmentListPage } from '@/pages/apartments/ApartmentListPage';
+import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
+import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
+import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
+import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
+import { LinkDetailPage } from '@/pages/transactions/matches/LinkDetailPage';
+import { LinkReviewListPage } from '@/pages/transactions/matches/LinkReviewListPage';
+import { RelinkHistoryDetailPage } from '@/pages/transactions/matches/RelinkHistoryDetailPage';
+import { RelinkHistoryListPage } from '@/pages/transactions/matches/RelinkHistoryListPage';
+import { RelinkPage } from '@/pages/transactions/matches/RelinkPage';
+import { ExclusionListPage } from '@/pages/transactions/unmatched/ExclusionListPage';
+import { UnmatchedPage } from '@/pages/transactions/unmatched/UnmatchedPage';
 
 /**
  * 관리자 웹 화면 목록표 (앤테나 routes 패턴).
@@ -116,21 +130,90 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '아파트 기준정보',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('아파트 기준정보', '최태선', 'ADMIN-FE-001'),
+    element: <ApartmentListPage />,
+  },
+  // 아파트 기준정보 하위 화면(메뉴 없음, 헤더 버튼으로 진입). 고정 경로가 :id 보다 먼저 맞습니다.
+  {
+    path: '/apartments/new',
+    title: '아파트 수동 등록',
+    access: 'APARTMENT',
+    element: <ApartmentRegisterPage />,
+  },
+  {
+    path: '/apartments/kapt-duplicates',
+    title: 'K-apt 보류 목록',
+    access: 'APARTMENT',
+    element: <KaptDuplicateListPage />,
+  },
+  {
+    path: '/apartments/merge',
+    title: '분할 단지 병합',
+    access: 'APARTMENT',
+    element: <ApartmentMergePage />,
+  },
+  {
+    path: '/apartments/:id',
+    title: '아파트 상세',
+    access: 'APARTMENT',
+    element: <ApartmentDetailPage />,
+  },
+  {
+    path: '/apartments/:id/edit',
+    title: '수동 단지 수정',
+    access: 'APARTMENT',
+    element: <ApartmentEditPage />,
+  },
+  {
+    path: '/apartments/:id/transfer',
+    title: '수동 단지 삭제·이관',
+    access: 'APARTMENT',
+    element: <ApartmentTransferPage />,
   },
   {
     path: '/transactions/unmatched',
     title: '미매칭 실거래',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('미매칭 실거래', '최태선', 'ADMIN-FE-002'),
+    element: <UnmatchedPage />,
+  },
+  // 미매칭 하위 화면(메뉴 없음, 목록·작업 화면 헤더 버튼으로 진입). 작업 화면은 같은 경로의 ?aptSeq= 입니다.
+  {
+    path: '/transactions/unmatched/exclusions',
+    title: '제외 규칙 목록',
+    access: 'APARTMENT',
+    element: <ExclusionListPage />,
   },
   {
     path: '/transactions/matches',
     title: '매칭 검수·재매칭',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('매칭 검수·재매칭', '최태선', 'ADMIN-FE-003'),
+    element: <LinkReviewListPage />,
+  },
+  // 매칭 검수·재연결 하위 화면(메뉴 없음, 목록 헤더 버튼·상세에서 진입)
+  {
+    path: '/transactions/matches/links/:aptSeq',
+    title: '연결 상세',
+    access: 'APARTMENT',
+    element: <LinkDetailPage />,
+  },
+  {
+    path: '/transactions/matches/relink',
+    title: '재연결',
+    access: 'APARTMENT',
+    element: <RelinkPage />,
+  },
+  {
+    path: '/transactions/matches/relinks',
+    title: '재연결 이력',
+    access: 'APARTMENT',
+    element: <RelinkHistoryListPage />,
+  },
+  {
+    path: '/transactions/matches/relinks/:historyId',
+    title: '재연결 이력 상세',
+    access: 'APARTMENT',
+    element: <RelinkHistoryDetailPage />,
   },
 
   // 리뷰·인증
