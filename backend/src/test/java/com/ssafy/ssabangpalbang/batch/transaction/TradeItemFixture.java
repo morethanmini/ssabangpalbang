@@ -25,6 +25,8 @@ final class TradeItemFixture {
     String aptDong = "101";
     String cancellationDay;
     String legalDongName = "역삼동";
+    String jibun;
+    String buildYear;
 
     static TradeItemFixture trade() {
         return new TradeItemFixture();
@@ -92,11 +94,18 @@ final class TradeItemFixture {
         return this;
     }
 
+    /** S15P31F104-207 원문 보관 필드(정규화·매칭에는 쓰지 않는다). */
+    TradeItemFixture source(String jibunValue, String buildYearValue) {
+        jibun = jibunValue;
+        buildYear = buildYearValue;
+        return this;
+    }
+
     AptTradeItem build() {
         return new AptTradeItem(
                 aptName, aptSeq, dealYear, dealMonth, dealDay, dealAmount, exclusiveArea, floor,
                 cancellationType, roadName, roadMainNumber, roadSubNumber, sigunguCode, legalDongCode,
-                aptDong, cancellationDay, legalDongName
+                aptDong, cancellationDay, legalDongName, jibun, buildYear
         );
     }
 }

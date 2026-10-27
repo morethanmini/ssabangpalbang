@@ -17,7 +17,7 @@
 
 | 번호 | 불변식 | 점검 방법 | 비고 |
 | --- | --- | --- | --- |
-| I1 | 실거래 원장 `DONE`: `fetched = matched + gap`, `matched ≥ inserted + updated` | SQL, 위반 원장 1행씩 | `FAILED` 원장은 마지막 실행이 중간에 끝나 보지 않는다 |
+| I1 | 실거래 원장 `DONE`: `fetched = matched + gap + excluded`, `matched ≥ inserted + updated` | SQL, 위반 원장 1행씩 | `FAILED` 원장은 마지막 실행이 중간에 끝나 보지 않는다. `excluded`는 207 제외 규칙으로 센 거래 수(V71, 2026-10-26 갱신) |
 | I2 | 아파트 원장 `DONE`: `fetched ≥ inserted + updated + gap` | SQL, 위반 원장 1행씩 | |
 | I3 | 원장 `DONE` ↔ 같은 runKey·Partition의 마지막 Worker Step 실행 `COMPLETED`, 원장 `FAILED` ↔ `FAILED` | SQL, 위반 원장 1행씩 | 원장 `job_execution_id`가 메타에 없으면(메타 정리) 건너뛴다. Job 실행 중에는 짧은 틈에 위반으로 보일 수 있다 |
 | I4 | `RUNNING` 원장은 그 원장의 `job_execution_id`가 실행 중(`STARTING`·`STARTED`·`STOPPING`)일 때만 있다 | SQL, 위반 원장 1행씩 | 강제 종료 직후에는 메타도 실행 중이라 위반으로 안 나온다(기동 시 정리 대상, BATCH_INGEST 12.4) |
@@ -228,7 +228,7 @@ D2 떼어내기는 매칭 실패에만 적용한다. 점검 SQL I5는 `status = 
    `/status`의 `latestRun.finishedAt`까지 대기 → 실패 Partition이 있으면 `restart` 후 결과를 그대로 기록한다.
 8. **점검**:
    `psql -h 127.0.0.1 -p 55432 -U "$REHEARSAL_PG_USER" -d ssabangpalbang_rehearsal -v ON_ERROR_STOP=1 -f backend/src/main/resources/db/ops/batch_ingest_consistency_check.sql`
-   → 모든 쿼리 0행인지, 같은 접속으로 아래가 0행인지(I9) 본다. 병합으로 정상적으로 지워진 id는 뺀다.
+   → 모든 쿼리 0행인지(`INFO1`은 정보라 0행이 아닐 수 있다), 같은 접속으로 아래가 0행인지(I9) 본다. 병합으로 정상적으로 지워진 id는 뺀다.
 
    ```sql
    SELECT id FROM verify_apartment_id_before

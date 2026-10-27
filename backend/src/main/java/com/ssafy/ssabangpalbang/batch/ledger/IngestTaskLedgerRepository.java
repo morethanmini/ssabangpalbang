@@ -124,6 +124,7 @@ public class IngestTaskLedgerRepository {
                     inserted_count = 0,
                     updated_count = 0,
                     gap_count = 0,
+                    excluded_count = 0,
                     page_count = 0,
                     retry_count = retry_count + CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END,
                     started_at = now(),
@@ -140,8 +141,25 @@ public class IngestTaskLedgerRepository {
         return id;
     }
 
-    /** Chunk 커밋과 같은 트랜잭션에서 호출한다. */
+    /** Chunk 커밋과 같은 트랜잭션에서 호출한다. 제외 건수는 0이다. */
     public void addTransactionCounts(long taskId, int fetched, int matched, int inserted, int updated, int gap) {
+        addTransactionCounts(taskId, fetched, matched, inserted, updated, gap, 0);
+    }
+
+    /**
+     * Chunk 커밋과 같은 트랜잭션에서 호출한다. {@code fetched = matched + gap + excluded}(S15P31F104-207).
+     *
+     * @param excluded 제외 규칙으로 저장·결손 없이 센 거래 수
+     */
+    public void addTransactionCounts(
+            long taskId,
+            int fetched,
+            int matched,
+            int inserted,
+            int updated,
+            int gap,
+            int excluded
+    ) {
         jdbcTemplate.update("""
                 UPDATE transaction_ingest_task
                 SET fetched_count = fetched_count + ?,
@@ -149,9 +167,10 @@ public class IngestTaskLedgerRepository {
                     inserted_count = inserted_count + ?,
                     updated_count = updated_count + ?,
                     gap_count = gap_count + ?,
+                    excluded_count = excluded_count + ?,
                     updated_at = now()
                 WHERE id = ?
-                """, fetched, matched, inserted, updated, gap, taskId);
+                """, fetched, matched, inserted, updated, gap, excluded, taskId);
     }
 
     /**
@@ -176,7 +195,7 @@ public class IngestTaskLedgerRepository {
                             updated_at = now()
                         WHERE run_key = ? AND lawd_code = ? AND deal_ym = ?
                         RETURNING id, fetched_count, matched_count, inserted_count, updated_count,
-                                  gap_count, page_count
+                                  gap_count, page_count, excluded_count
                         """,
                 (resultSet, rowNumber) -> new TransactionTaskCounts(
                         resultSet.getLong("id"),
@@ -185,7 +204,8 @@ public class IngestTaskLedgerRepository {
                         resultSet.getInt("inserted_count"),
                         resultSet.getInt("updated_count"),
                         resultSet.getInt("gap_count"),
-                        resultSet.getInt("page_count")
+                        resultSet.getInt("page_count"),
+                        resultSet.getInt("excluded_count")
                 ),
                 success ? "DONE" : "FAILED",
                 pageCount,
@@ -238,6 +258,7 @@ public class IngestTaskLedgerRepository {
     public record ApartmentTaskCounts(long id, int fetched, int inserted, int updated, int gap) {
     }
 
+    /** @param excluded 제외 규칙으로 센 거래 수(S15P31F104-207). {@code fetched = matched + gap + excluded} */
     public record TransactionTaskCounts(
             long id,
             int fetched,
@@ -245,7 +266,12 @@ public class IngestTaskLedgerRepository {
             int inserted,
             int updated,
             int gap,
-            int pageCount
+            int pageCount,
+            int excluded
     ) {
+
+        public TransactionTaskCounts(long id, int fetched, int matched, int inserted, int updated, int gap, int pageCount) {
+            this(id, fetched, matched, inserted, updated, gap, pageCount, 0);
+        }
     }
 }

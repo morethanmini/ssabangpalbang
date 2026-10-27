@@ -10,7 +10,9 @@ import org.springframework.batch.item.ExecutionContext;
 import org.springframework.batch.item.ItemStreamReader;
 import org.springframework.retry.support.RetryTemplate;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -21,9 +23,10 @@ import java.util.Objects;
  * 상태를 저장하지 않는다(saveState=false). 실패한 Partition은 처음부터 다시 처리하며 Writer UPSERT가 멱등이다.
  *
  * <p>같은 {@code dedup_key}로 정규화되는 거래는 {@link TradeDuplicateResolver}가 Partition 전체를 보고 정한 1건으로
- * 바꿔 내보낸다(항목 수는 그대로). 응답 순서·Chunk 경계와 무관하게 같은 값이 저장된다.
+ * 바꿔 내보낸다(항목 수는 그대로). 응답 순서·Chunk 경계와 무관하게 같은 값이 저장된다. 바꾸기 전 원문은
+ * {@link TradeReadItem#original()}로 함께 내보내 원문 보관(S15P31F104-207)에 쓴다(쌍둥이 원문도 모두 보관된다).
  */
-public class TradeItemReader implements ItemStreamReader<AptTradeItem> {
+public class TradeItemReader implements ItemStreamReader<TradeReadItem> {
 
     private static final Logger log = LoggerFactory.getLogger(TradeItemReader.class);
     // 스펙 가정(구·월당 수천 건)을 넘는 규모면 메모리 적재 방식을 다시 검토해야 하므로 경고만 남긴다.
@@ -33,7 +36,7 @@ public class TradeItemReader implements ItemStreamReader<AptTradeItem> {
     private final RetryTemplate retryTemplate;
     private final String lawdCode;
     private final String dealYm;
-    private Iterator<AptTradeItem> iterator;
+    private Iterator<TradeReadItem> iterator;
 
     public TradeItemReader(AptTradeClient tradeClient, RetryTemplate retryTemplate, String lawdCode, String dealYm) {
         this.tradeClient = Objects.requireNonNull(tradeClient);
@@ -51,11 +54,17 @@ public class TradeItemReader implements ItemStreamReader<AptTradeItem> {
                     lawdCode, dealYm, result.totalCount());
         }
         // 쌍둥이 거래(같은 dedup_key)는 Partition 전체에서 응답 순서와 무관한 1건으로 정한다(Chunk 경계 포함).
-        iterator = TradeDuplicateResolver.resolve(result.items()).iterator();
+        List<AptTradeItem> originals = result.items();
+        List<AptTradeItem> resolved = TradeDuplicateResolver.resolve(originals);
+        List<TradeReadItem> items = new ArrayList<>(originals.size());
+        for (int index = 0; index < originals.size(); index++) {
+            items.add(new TradeReadItem(originals.get(index), resolved.get(index)));
+        }
+        iterator = items.iterator();
     }
 
     @Override
-    public AptTradeItem read() {
+    public TradeReadItem read() {
         if (iterator == null || !iterator.hasNext()) {
             return null;
         }

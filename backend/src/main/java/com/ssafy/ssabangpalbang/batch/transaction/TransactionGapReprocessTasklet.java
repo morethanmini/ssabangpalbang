@@ -51,6 +51,7 @@ public class TransactionGapReprocessTasklet implements Tasklet {
         context.putInt(CONTEXT_PREFIX + "stillFailed", result.stillFailed());
         context.putInt(CONTEXT_PREFIX + "skipped", result.skipped());
         context.putInt(CONTEXT_PREFIX + "failedWithError", result.failedWithError());
+        context.putInt(CONTEXT_PREFIX + "excluded", result.excluded());
 
         if (result.hasError()) {
             throw new IllegalStateException(

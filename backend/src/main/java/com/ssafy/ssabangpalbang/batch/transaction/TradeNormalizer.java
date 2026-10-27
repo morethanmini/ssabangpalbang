@@ -115,10 +115,22 @@ public final class TradeNormalizer {
     }
 
     /**
-     * 결손 payload(실거래). 161 재처리가 이 값만으로 다시 정규화·매칭할 수 있도록 API 원문 필드명을 쓴다.
-     * 값은 앞뒤 공백을 제거하고 빈 값은 뺀다(RAW 키 규칙, BATCH_INGEST 3.3). 서비스 키는 들어가지 않는다.
+     * 결손 payload(실거래)이자 원문 보관 payload(207). 161 재처리가 이 값만으로 다시 정규화·매칭할 수 있도록 API 원문
+     * 필드명을 쓴다. 값은 앞뒤 공백을 제거하고 빈 값은 뺀다(RAW 키 규칙, BATCH_INGEST 3.3). 서비스 키는 들어가지 않는다.
+     * 207에서 {@code jibun}·{@code buildYear}를 더했다(검수용 원문, 정규화·매칭에는 쓰지 않는다).
      */
     public static Map<String, String> payload(AptTradeItem item) {
+        Map<String, String> payload = keyPayload(item);
+        put(payload, "jibun", item.jibun());
+        put(payload, "buildYear", item.buildYear());
+        return payload;
+    }
+
+    /**
+     * {@code RAW:} 결손 키를 계산하는 payload: 160 계약 17개 필드만 쓴다. 207에서 payload에 더한 {@code jibun}·{@code buildYear}를
+     * 키에서 빼, 같은 거래의 RAW 키가 기능 배포 전후로 바뀌지 않게 한다(바뀌면 같은 결손이 PENDING 2행이 된다).
+     */
+    static Map<String, String> keyPayload(AptTradeItem item) {
         Map<String, String> payload = new LinkedHashMap<>();
         put(payload, "sggCd", item.sigunguCode());
         put(payload, "umdCd", item.legalDongCode());
@@ -205,7 +217,7 @@ public final class TradeNormalizer {
     }
 
     private static Invalid invalid(AptTradeItem item, String detail) {
-        return new Invalid(GapReasonCode.INVALID_FIELD, RawGapKey.of(payload(item)), detail);
+        return new Invalid(GapReasonCode.INVALID_FIELD, RawGapKey.of(keyPayload(item)), detail);
     }
 
     private static void put(Map<String, String> payload, String key, String value) {

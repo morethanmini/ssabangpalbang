@@ -120,6 +120,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_match_rule(apartment_id)->apartment(id)",
             "apartment_kapt_link_decision(apartment_id)->apartment(id)",
             "apartment_kapt_alias(apartment_id)->apartment(id)",
+            "ingest_gap(exclusion_rule_id)->ingest_exclusion_rule(id)",
             "batch_job_execution(job_instance_id)->batch_job_instance(job_instance_id)",
             "batch_job_execution_params(job_execution_id)->batch_job_execution(job_execution_id)",
             "batch_step_execution(job_execution_id)->batch_job_execution(job_execution_id)",
@@ -261,6 +262,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "checklist_generation_progress(session_id,member_id,attempt_id)",
             "apartment_ingest_task(run_key,lawd_code)",
             "transaction_ingest_task(run_key,lawd_code,deal_ym)",
+            "transaction_source_record(content_hash)",
             "batch_job_instance(job_name,job_key)",
             "file_derivative(source_file_id,derivative_kind,version)",
             "file_derivative(derivative_file_id)",
@@ -369,6 +371,14 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_kapt_alias.ck_apartment_kapt_alias_kapt_code",
             "apartment_kapt_alias.ck_apartment_kapt_alias_counts",
             "apartment_merge_history.ck_apartment_merge_history_absorbed",
+            "transaction_source_record.ck_transaction_source_record_content_hash",
+            "transaction_source_record.ck_transaction_source_record_seen_count",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_scope",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_target",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_reason",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_actor",
+            "ingest_exclusion_rule.ck_ingest_exclusion_rule_deletion",
+            "transaction_ingest_task.ck_transaction_ingest_task_excluded_count",
             "member_withdrawal.member_withdrawal_channel_check",
             "member_withdrawal.member_withdrawal_status_check",
             "member_withdrawal.member_withdrawal_check",
@@ -446,6 +456,13 @@ class Be033ErdV7ConstraintPostgresTest {
             "uq_apartment_kapt_alias_primary",
             "idx_apartment_kapt_alias_apartment",
             "idx_apartment_merge_history_representative",
+            // V71: 실거래 원문 연결 키, 살아 있는 제외 규칙 대상 중복 금지, 제외 규칙별 결손
+            "idx_transaction_source_record_dedup_key",
+            "idx_transaction_source_record_gap_key",
+            "idx_transaction_source_record_lawd_deal_ym",
+            "uq_ingest_exclusion_rule_active_transaction",
+            "uq_ingest_exclusion_rule_active_complex",
+            "idx_ingest_gap_exclusion_rule",
             "uq_member_withdrawal_member_pending",
             "idx_member_withdrawal_status_purge_scheduled_at",
             "idx_social_account_member_id",
@@ -542,6 +559,14 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("apartment_kapt_alias.ck_apartment_kapt_alias_kapt_code", List.of("kapt_code", "!~~", "'manual-%'")),
             Map.entry("apartment_kapt_alias.ck_apartment_kapt_alias_counts", List.of("household_count", ">= 0", "parking_space_count")),
             Map.entry("apartment_merge_history.ck_apartment_merge_history_absorbed", List.of("cardinality", "absorbed_apartment_ids", ">= 1", "<= 5")),
+            Map.entry("transaction_source_record.ck_transaction_source_record_content_hash", List.of("content_hash", "^[0-9a-f]{64}$")),
+            Map.entry("transaction_source_record.ck_transaction_source_record_seen_count", List.of("seen_count >= 1")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_scope", List.of("scope", "transaction", "complex")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_target", List.of("scope", "gap_key is not null", "apt_seq is null", "apt_dong is null", "gap_key is null", "apt_seq is not null", "apt_dong is not null")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_reason", List.of("char_length", "btrim", "reason", ">= 1", "<= 500")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_actor", List.of("created_by", "^admin:[0-9]+$", "deleted_by is null")),
+            Map.entry("ingest_exclusion_rule.ck_ingest_exclusion_rule_deletion", List.of("deleted_at is null", "deleted_by is null")),
+            Map.entry("transaction_ingest_task.ck_transaction_ingest_task_excluded_count", List.of("excluded_count >= 0")),
             Map.entry("member_withdrawal.member_withdrawal_channel_check", List.of("channel", "app", "web")),
             Map.entry("member_withdrawal.member_withdrawal_status_check", List.of("status", "pending", "cancelled", "completed")),
             Map.entry("member_withdrawal.member_withdrawal_check", List.of("purge_scheduled_at", ">", "requested_at")),
@@ -725,6 +750,12 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("uq_apartment_kapt_alias_primary", index("apartment_kapt_alias", true, "btree", List.of("apartment_id"), List.of("role", "primary"))),
             Map.entry("idx_apartment_kapt_alias_apartment", index("apartment_kapt_alias", false, "btree", List.of("apartment_id"), List.of())),
             Map.entry("idx_apartment_merge_history_representative", index("apartment_merge_history", false, "btree", List.of("representative_apartment_id", "merged_at desc"), List.of())),
+            Map.entry("idx_transaction_source_record_dedup_key", index("transaction_source_record", false, "btree", List.of("dedup_key"), List.of())),
+            Map.entry("idx_transaction_source_record_gap_key", index("transaction_source_record", false, "btree", List.of("gap_key"), List.of())),
+            Map.entry("idx_transaction_source_record_lawd_deal_ym", index("transaction_source_record", false, "btree", List.of("lawd_code", "deal_ym"), List.of())),
+            Map.entry("uq_ingest_exclusion_rule_active_transaction", index("ingest_exclusion_rule", true, "btree", List.of("gap_key"), List.of("scope", "transaction", "deleted_at is null"))),
+            Map.entry("uq_ingest_exclusion_rule_active_complex", index("ingest_exclusion_rule", true, "btree", List.of("apt_seq", "apt_dong"), List.of("scope", "complex", "deleted_at is null"))),
+            Map.entry("idx_ingest_gap_exclusion_rule", index("ingest_gap", false, "btree", List.of("exclusion_rule_id"), List.of("exclusion_rule_id is not null"))),
             Map.entry("uq_member_withdrawal_member_pending", index("member_withdrawal", true, "btree", List.of("member_id"), List.of("status", "pending"))),
             Map.entry("idx_member_withdrawal_status_purge_scheduled_at", index("member_withdrawal", false, "btree", List.of("status", "purge_scheduled_at"), List.of())),
             Map.entry("idx_social_account_member_id", index("social_account", false, "btree", List.of("member_id"), List.of())),
@@ -908,6 +939,55 @@ class Be033ErdV7ConstraintPostgresTest {
         assertConstraintViolation(() -> jdbcTemplate.update("""
                 INSERT INTO follow (follower_id, following_id) VALUES (?, ?)
                 """, memberId, memberId), "23514", "follow_check");
+    }
+
+    @Test
+    void V43_제외_규칙_대상_CHECK와_살아_있는_규칙_부분_UNIQUE_원문_해시_UNIQUE를_PostgreSQL이_지킨다() {
+        try {
+            // TRANSACTION 범위에 aptSeq를 같이 넣으면 대상 CHECK 위반
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, gap_key, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('TRANSACTION', 'T207C|2026-09-15|84.96|12|101', 'T207C', '', '사유', 'ADMIN:0')
+                    """), "23514", "ck_ingest_exclusion_rule_target");
+            // 처리자 형식
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '사유', 'admin')
+                    """), "23514", "ck_ingest_exclusion_rule_actor");
+            // 살아 있는 같은 단지 규칙 2개 금지, 지운 규칙은 여러 개 허용
+            jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by, deleted_at, deleted_by)
+                    VALUES ('COMPLEX', 'T207C', '', '지운 규칙', 'ADMIN:0', now(), 'ADMIN:0')
+                    """);
+            jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '살아 있는 규칙', 'ADMIN:0')
+                    """);
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO ingest_exclusion_rule (scope, apt_seq, apt_dong, reason, created_by)
+                    VALUES ('COMPLEX', 'T207C', '', '중복', 'ADMIN:0')
+                    """), "23505", "uq_ingest_exclusion_rule_active_complex");
+            // 원문 해시 형식·중복
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES ('NOT-A-HASH', 'k', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """), "23514", "ck_transaction_source_record_content_hash");
+            String hash = "0".repeat(64);
+            jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES (?, 'k', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """, hash);
+            assertConstraintViolation(() -> jdbcTemplate.update("""
+                    INSERT INTO transaction_source_record (
+                        content_hash, gap_key, lawd_code, deal_ym, payload, first_seen_run_key, last_seen_run_key
+                    ) VALUES (?, 'k2', '11680', '202609', '{}'::jsonb, '20261023_001', '20261023_001')
+                    """, hash), "23505", "uk_transaction_source_record_content_hash");
+        } finally {
+            jdbcTemplate.update("DELETE FROM ingest_exclusion_rule WHERE apt_seq = 'T207C'");
+            jdbcTemplate.update("DELETE FROM transaction_source_record WHERE gap_key IN ('k', 'k2')");
+        }
     }
 
     private Set<String> loadForeignKeys() {

@@ -4,6 +4,13 @@ import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.apartment.admin.merge.AdminApartmentMergeController;
 import com.ssafy.ssabangpalbang.apartment.admin.merge.ApartmentMergeService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminExclusionController;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminExclusionService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleController;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapController;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapQueryService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionRecollectService;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
@@ -23,13 +30,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 관리자 아파트 API 전체(223·238)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
+ * 관리자 아파트·실거래 API 전체(223·238·207)에 BE-071 관리자 가드가 걸리는지 컨트롤러마다 대표 경로로 확인한다.
  * 세션 없음 401, 앱 Access Token 401, APARTMENT 권한 없음 403, 변경 요청 XSRF 없음 403, 옛 경로(접두 {@code /apartment} 없음)
  * 403, APARTMENT 관리자는 통과. 거부된 요청은 서비스를 부르지 않는다.
  */
 @WebMvcTest({
         AdminApartmentController.class,
-        AdminApartmentMergeController.class
+        AdminApartmentMergeController.class,
+        AdminTransactionGapController.class,
+        AdminMatchRuleController.class,
+        AdminExclusionController.class
 })
 @Import({
         AuthSecurityConfiguration.class,
@@ -43,12 +53,18 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
     /** 컨트롤러마다 대표 조회 경로 하나. */
     private static final List<String> READ_PATHS = List.of(
             BASE + "/apartments",
-            BASE + "/apartments/merge-candidates"
+            BASE + "/apartments/merge-candidates",
+            BASE + "/transaction-gaps/groups",
+            BASE + "/match-rules",
+            BASE + "/exclusions"
     );
 
     /** 변경 경로 대표. 본문 검증보다 보안 체인이 먼저다. */
     private static final List<String> WRITE_PATHS = List.of(
-            BASE + "/apartments/merge"
+            BASE + "/apartments/merge",
+            BASE + "/transactions/recollect",
+            BASE + "/match-rules",
+            BASE + "/exclusions"
     );
 
     @MockitoBean
@@ -56,6 +72,18 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     @MockitoBean
     private ApartmentMergeService mergeService;
+
+    @MockitoBean
+    private AdminTransactionGapQueryService gapQueryService;
+
+    @MockitoBean
+    private AdminTransactionRecollectService recollectService;
+
+    @MockitoBean
+    private AdminMatchRuleService matchRuleService;
+
+    @MockitoBean
+    private AdminExclusionService exclusionService;
 
     @Test
     void 관리자_세션이_없으면_조회_변경_모두_401이다() throws Exception {
@@ -114,7 +142,10 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
     @Test
     void 접두_apartment가_없는_옛_경로는_APARTMENT_관리자여도_403이다() throws Exception {
         for (String path : List.of(
-                "/api/v1/admin/apartments"
+                "/api/v1/admin/apartments",
+                "/api/v1/admin/transaction-gaps/groups",
+                "/api/v1/admin/match-rules",
+                "/api/v1/admin/exclusions"
         )) {
             performAsAdmin(get(path)).andExpect(status().isForbidden());
         }
@@ -133,6 +164,9 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
     }
 
     private void verifyNoServiceCalled() {
-        verifyNoInteractions(adminApartmentService, mergeService);
+        verifyNoInteractions(
+                adminApartmentService, mergeService, gapQueryService, recollectService,
+                matchRuleService, exclusionService
+        );
     }
 }

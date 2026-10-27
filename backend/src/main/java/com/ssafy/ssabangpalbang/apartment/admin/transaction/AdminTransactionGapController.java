@@ -1,0 +1,142 @@
+package com.ssafy.ssabangpalbang.apartment.admin.transaction;
+
+import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentPaths;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.TransactionRecollectRequest;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.AdminTransactionResponseCode;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapItem;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionRecollectResponse;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionSourceResponse;
+import com.ssafy.ssabangpalbang.global.response.ApiResponse;
+import com.ssafy.ssabangpalbang.global.response.PageResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 관리자 미매칭 실거래 조회·원문 조회·원문 보완 재수집 API(S15P31F104-207, ADMIN-BE-002).
+ * BE-071 관리자 보안 체인이 {@link AdminApartmentPaths#BASE} 아래 경로를 관리자 웹 세션과
+ * {@code APARTMENT} 권한으로 검사한다(없으면 401, 권한 없으면 403).
+ */
+@RestController
+@RequiredArgsConstructor
+@Validated
+@Tag(
+        name = "관리자 실거래 결손",
+        description = "매칭에 실패한 실거래(PENDING 결손)를 aptSeq별로 묶어 보고, 원문을 확인하고, 원문을 보완 재수집합니다. "
+                + "BE-071 관리자 웹 세션과 APARTMENT 권한 필수(변경 요청은 XSRF 토큰 포함)"
+)
+public class AdminTransactionGapController {
+
+    private final AdminTransactionGapQueryService queryService;
+    private final AdminTransactionRecollectService recollectService;
+
+    @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS + "/groups")
+    @Operation(
+            summary = "미매칭 실거래 묶음 조회",
+            description = "PENDING 실거래 결손을 payload aptSeq로 묶어 결손이 많은 순으로 반환합니다. 묶음마다 단지명 표기, 법정동, 도로명·지번·"
+                    + "건축연도(원문), 동·계약월·사유별 건수, 후보 아파트, 살아 있는 수동 규칙, "
+                    + "이미 저장된 거래와 연결 아파트를 담습니다."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "묶음 조회 성공"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "시군구·사유·페이지 값이 올바르지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 변경 요청의 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)")
+    })
+    public ApiResponse<PageResponse<TransactionGapGroupItem>> getGroups(
+            @Parameter(description = "시군구 코드 5자리(payload sggCd)", example = "11680")
+            @RequestParam(required = false) String districtCode,
+            @Parameter(description = "사유 APARTMENT_NOT_FOUND, AMBIGUOUS_MATCH, INVALID_FIELD, PARSE_ERROR", example = "APARTMENT_NOT_FOUND")
+            @RequestParam(required = false) String reasonCode,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_GAP_GROUPS_SUCCESS,
+                queryService.getGroups(districtCode, reasonCode, page, size)
+        );
+    }
+
+    @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS)
+    @Operation(
+            summary = "미매칭 실거래 목록 조회",
+            description = "PENDING 실거래 결손을 최근순으로 반환합니다. payload(원문), 매처가 시도한 키, 후보 아파트, 원문 id를 담습니다."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "목록 조회 성공"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "aptSeq·동·기간·사유·페이지 값이 올바르지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 변경 요청의 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)")
+    })
+    public ApiResponse<PageResponse<TransactionGapItem>> getGaps(
+            @Parameter(description = "aptSeq", example = "11680-4220") @RequestParam(required = false) String aptSeq,
+            @Parameter(description = "동", example = "101") @RequestParam(required = false) String aptDong,
+            @Parameter(description = "계약년월 시작 yyyyMM", example = "202107") @RequestParam(required = false) String fromYm,
+            @Parameter(description = "계약년월 끝 yyyyMM", example = "202112") @RequestParam(required = false) String toYm,
+            @Parameter(description = "사유", example = "AMBIGUOUS_MATCH") @RequestParam(required = false) String reasonCode,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_GAPS_SUCCESS,
+                queryService.getGaps(aptSeq, aptDong, fromYm, toYm, reasonCode, page, size)
+        );
+    }
+
+    @GetMapping(AdminApartmentPaths.TRANSACTION_SOURCES)
+    @Operation(
+            summary = "실거래 원문 조회",
+            description = "dedupKey 또는 gapKey로 보관된 API 원문을 처음 관측순으로 반환합니다. 같은 거래로 합쳐진 정정·쌍둥이 원문이 여러 행일 수 있습니다. "
+                    + "원문 보관 기능 배포 전에 저장된 거래는 sourceAvailable=false입니다."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "원문 조회 성공(없으면 빈 목록)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "dedupKey·gapKey 중 하나만 보내지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 변경 요청의 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)")
+    })
+    public ApiResponse<TransactionSourceResponse> getSources(
+            @Parameter(description = "dedup_key", example = "11680-4220|2026-09-15|84.97|12|101")
+            @RequestParam(required = false) String dedupKey,
+            @Parameter(description = "결손 gap_key(dedup_key 또는 RAW: 키)") @RequestParam(required = false) String gapKey
+    ) {
+        return ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_SOURCES_SUCCESS,
+                queryService.getSources(dedupKey, gapKey)
+        );
+    }
+
+    @PostMapping(AdminApartmentPaths.TRANSACTIONS + "/recollect")
+    @Operation(
+            summary = "실거래 원문 보완 재수집",
+            description = "지정한 구·계약월만 새 runKey로 실거래 적재 Job을 실행합니다(아파트 Job은 실행하지 않음). 비동기로 진행되며 바로 202를 "
+                    + "반환합니다. 적재 Job이 실행 중이면 409입니다."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "202", description = "재수집 시작"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "구 코드·기간 오류 또는 수집 설정에 없는 구"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 변경 요청의 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "적재 Job·다른 관리자 변경 실행 중(ADMIN_TRANSACTION_INGEST_RUNNING) 또는 runKey 소진·등록 거절(ADMIN_TRANSACTION_RECOLLECT_REJECTED)")
+    })
+    public ResponseEntity<ApiResponse<TransactionRecollectResponse>> recollect(
+            @Valid @RequestBody TransactionRecollectRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_RECOLLECT_STARTED,
+                recollectService.recollect(request)
+        ));
+    }
+}

@@ -2,9 +2,12 @@ package com.ssafy.ssabangpalbang.batch.run;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.JobInstance;
 import org.springframework.batch.core.JobParameters;
+import org.springframework.batch.core.JobParametersInvalidException;
+import org.springframework.batch.core.JobParametersValidator;
 import org.springframework.batch.core.explore.JobExplorer;
 import org.springframework.batch.core.repository.JobRepository;
 
@@ -19,13 +22,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * S15P31F104-238 {@link IngestJobRunner#runExclusive}: 적재 Job이 없으면 작업을 실행하고, 실행 중이면 작업을 부르지 않고
- * {@link IngestJobRunningException}을 던진다. Batch 저장소는 mock이다.
+ * {@link IngestJobRunningException}을 던진다. 207 재수집({@link IngestJobRunner#startTransactionRecollect})은 잠금을 기다리지 않고
+ * (2026-10-26 검토 반영) 실패 원인을 구분한다. Batch 저장소는 mock이다.
  */
 class IngestJobRunnerExclusiveTest {
 
@@ -102,5 +109,86 @@ class IngestJobRunnerExclusiveTest {
             release.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void 재수집은_다른_관리자_변경이_잠금을_쥐고_있으면_기다리지_않고_ALREADY_RUNNING이고_runKey를_만들지_않는다() throws Exception {
+        when(jobExplorer.findRunningJobExecutions(anyString())).thenReturn(Set.of());
+        RunKeyGenerator runKeyGenerator = mock(RunKeyGenerator.class);
+        IngestJobRunner recollectRunner = recollectRunner(transactionJob(), runKeyGenerator);
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> first = executor.submit(() -> recollectRunner.runExclusive(() -> {
+                holding.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+                return "규칙 적용";
+            }));
+            assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
+
+            TransactionRecollectResult result = recollectRunner.startTransactionRecollect(
+                    List.of("11680"), "202107", "202112", PipelineTrigger.ADMIN_RECOLLECT
+            );
+
+            assertThat(result.status()).isEqualTo(RunStatus.ALREADY_RUNNING);
+            assertThat(result.jobExecutionId()).isNull();
+            verifyNoInteractions(runKeyGenerator);
+            release.countDown();
+            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo("규칙 적용");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void 재수집_실패는_원인을_구분한다() throws Exception {
+        when(jobExplorer.findRunningJobExecutions(anyString())).thenReturn(Set.of());
+        Job transactionJob = transactionJob();
+        RunKeyGenerator runKeyGenerator = mock(RunKeyGenerator.class);
+        when(runKeyGenerator.next()).thenReturn("20261026_001");
+        IngestJobRunner recollectRunner = recollectRunner(transactionJob, runKeyGenerator);
+
+        assertThat(runner.startTransactionRecollect(List.of("11680"), "202107", "202112", PipelineTrigger.ADMIN_RECOLLECT)
+                .cause()).as("실거래 Job 미등록").isEqualTo(TransactionRecollectResult.InvalidCause.JOB_NOT_REGISTERED);
+        assertThat(recollectRunner.startTransactionRecollect(List.of("1168"), "202107", "202112",
+                PipelineTrigger.ADMIN_RECOLLECT).cause()).isEqualTo(TransactionRecollectResult.InvalidCause.LAWD_CODES);
+        assertThat(recollectRunner.startTransactionRecollect(List.of("11680"), null, "202112",
+                PipelineTrigger.ADMIN_RECOLLECT).cause()).isEqualTo(TransactionRecollectResult.InvalidCause.PERIOD);
+
+        JobParametersValidator validator = mock(JobParametersValidator.class);
+        doThrow(new JobParametersInvalidException("fromYm은 toYm보다 늦을 수 없습니다.")).when(validator).validate(any());
+        when(transactionJob.getJobParametersValidator()).thenReturn(validator);
+        TransactionRecollectResult period = recollectRunner.startTransactionRecollect(
+                List.of("11680"), "202112", "202107", PipelineTrigger.ADMIN_RECOLLECT
+        );
+        assertThat(period.status()).isEqualTo(RunStatus.INVALID);
+        assertThat(period.cause()).isEqualTo(TransactionRecollectResult.InvalidCause.PERIOD);
+
+        when(runKeyGenerator.next()).thenThrow(new IllegalStateException("오늘 runKey를 모두 사용했습니다"));
+        assertThat(recollectRunner.startTransactionRecollect(List.of("11680"), "202107", "202112",
+                PipelineTrigger.ADMIN_RECOLLECT).cause()).isEqualTo(TransactionRecollectResult.InvalidCause.RUN_KEY_EXHAUSTED);
+    }
+
+    private static Job transactionJob() {
+        Job job = mock(Job.class);
+        when(job.getName()).thenReturn(IngestJobNames.TRANSACTION_SYNC);
+        return job;
+    }
+
+    private IngestJobRunner recollectRunner(Job transactionJob, RunKeyGenerator runKeyGenerator) {
+        return new IngestJobRunner(
+                List.of(transactionJob),
+                mock(JobRepository.class),
+                jobExplorer,
+                mock(BatchMetadataQueryRepository.class),
+                runKeyGenerator,
+                mock(IngestPipelineExecutor.class)
+        );
     }
 }

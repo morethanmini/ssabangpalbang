@@ -2,15 +2,16 @@ package com.ssafy.ssabangpalbang.batch.transaction;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptTradeClient;
-import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptTradeItem;
 import com.ssafy.ssabangpalbang.batch.BatchIngestProperties;
 import com.ssafy.ssabangpalbang.batch.apartment.ApartmentSyncJobConfig;
+import com.ssafy.ssabangpalbang.batch.exclusion.IngestExclusionRuleRepository;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
 import com.ssafy.ssabangpalbang.batch.gap.TransactionGapReprocessor;
 import com.ssafy.ssabangpalbang.batch.ledger.IngestTaskLedgerRepository;
 import com.ssafy.ssabangpalbang.batch.ledger.TransactionPartitionLedgerListener;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatchSnapshotLoader;
 import com.ssafy.ssabangpalbang.batch.matching.ApartmentMatcher;
+import com.ssafy.ssabangpalbang.batch.source.TransactionSourceRepository;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.Step;
 import org.springframework.batch.core.configuration.annotation.JobScope;
@@ -29,6 +30,7 @@ import org.springframework.retry.support.RetryTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
+import java.util.List;
 
 /**
  * TransactionSyncJob(S15P31F104-160): {@code lawd_code × 계약월} Partition마다 국토부 실거래 API 전체 페이지 조회 →
@@ -36,7 +38,10 @@ import java.time.Clock;
  *
  * <ul>
  *   <li>Job 이름 {@code transactionSyncJob}, identifying 파라미터 {@code runKey}(yyyyMMdd_NNN), {@code fromYm},
- *       {@code toYm}(yyyyMM). 실행 경로·runKey 생성·ApartmentSyncJob 뒤 순서 실행은 163.</li>
+ *       {@code toYm}(yyyyMM), 선택 {@code lawdCodes}(쉼표 구분, 없으면 {@code batch.ingest.lawd-codes} 전체, 207 재수집).
+ *       실행 경로·runKey 생성·ApartmentSyncJob 뒤 순서 실행은 163.</li>
+ *   <li>원문 보관·제외 규칙(207): Reader가 쌍둥이로 바꾸기 전 원문을 함께 넘기고, Processor가 매칭 전에 제외 규칙
+ *       스냅샷(JobExecution마다 1회)을 보며, Writer가 같은 Chunk 트랜잭션에서 원문을 {@code transaction_source_record}에 보관한다.</li>
  *   <li>Partition은 {@link SyncTaskExecutor}로 순차 실행한다(공공데이터 호출 한도·간격 준수).
  *       한 Partition이 실패해도 나머지는 실행되고 Job은 FAILED로 끝난다.</li>
  *   <li>매칭 스냅샷은 JobExecution마다 한 번 만든다(@JobScope Processor가 매처를 갖는다).
@@ -115,7 +120,7 @@ public class TransactionSyncJobConfig {
             TransactionPartitionLedgerListener transactionPartitionLedgerListener
     ) {
         return new StepBuilder(WORKER_STEP_NAME, jobRepository)
-                .<AptTradeItem, TransactionSyncItem>chunk(
+                .<TradeReadItem, TransactionSyncItem>chunk(
                         properties.getTransaction().getChunkSize(), transactionManager
                 )
                 .reader(tradeItemReader)
@@ -132,9 +137,13 @@ public class TransactionSyncJobConfig {
             BatchIngestProperties properties,
             @Value("#{jobParameters['runKey']}") String runKey,
             @Value("#{jobParameters['fromYm']}") String fromYm,
-            @Value("#{jobParameters['toYm']}") String toYm
+            @Value("#{jobParameters['toYm']}") String toYm,
+            @Value("#{jobParameters['lawdCodes']}") String lawdCodes
     ) {
-        return new TransactionPartitioner(ledgerRepository, properties.getLawdCodes(), runKey, fromYm, toYm);
+        List<String> selected = TransactionSyncJobParametersValidator.parseLawdCodes(lawdCodes);
+        return new TransactionPartitioner(
+                ledgerRepository, selected == null ? properties.getLawdCodes() : selected, runKey, fromYm, toYm
+        );
     }
 
     @Bean
@@ -149,13 +158,19 @@ public class TransactionSyncJobConfig {
     }
 
     /**
-     * JobExecution마다 스냅샷(아파트 1회 + 수동 규칙 1회 조회)을 한 번 만들어 모든 Partition이 함께 쓴다.
-     * 스냅샷을 만든 뒤 추가된 아파트·수동 규칙은 다음 실행부터 반영된다.
+     * JobExecution마다 매칭 스냅샷(아파트·별칭·수동 규칙 조회)과 제외 규칙 스냅샷(207, 조회 1회)을 한 번 만들어 모든
+     * Partition이 함께 쓴다. 스냅샷을 만든 뒤 추가된 아파트·수동 규칙은 다음 실행부터 반영된다. 관리자 규칙 적용·제외 변경은
+     * 적재 Job 실행 중에 하지 않는다({@code IngestJobRunner#runExclusive}).
      */
     @Bean
     @JobScope
-    public TransactionSyncProcessor transactionSyncProcessor(ApartmentMatchSnapshotLoader snapshotLoader) {
-        return new TransactionSyncProcessor(new ApartmentMatcher(snapshotLoader.load()));
+    public TransactionSyncProcessor transactionSyncProcessor(
+            ApartmentMatchSnapshotLoader snapshotLoader,
+            IngestExclusionRuleRepository exclusionRuleRepository
+    ) {
+        return new TransactionSyncProcessor(
+                new ApartmentMatcher(snapshotLoader.load()), exclusionRuleRepository.loadSnapshot()
+        );
     }
 
     @Bean
@@ -163,9 +178,12 @@ public class TransactionSyncJobConfig {
             TransactionUpsertRepository transactionUpsertRepository,
             IngestGapRepository gapRepository,
             IngestTaskLedgerRepository ledgerRepository,
+            TransactionSourceRepository sourceRepository,
             ObjectMapper objectMapper
     ) {
-        return new TransactionSyncWriter(transactionUpsertRepository, gapRepository, ledgerRepository, objectMapper);
+        return new TransactionSyncWriter(
+                transactionUpsertRepository, gapRepository, ledgerRepository, sourceRepository, objectMapper
+        );
     }
 
     @Bean

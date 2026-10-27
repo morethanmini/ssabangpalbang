@@ -33,7 +33,7 @@ import java.util.function.Function;
  * <p>숫자 해석에 실패한 항목({@code PARSE_ERROR}, {@code gap_key} = dedup_key) 중 정상 항목과 dedup_key가 같은 것도
  * 쌍둥이로 보고 남는 1건으로 바꾼다(2026-10-21, 164-A). 결손으로 두면 같은 키가 저장과 PENDING 결손에 동시에 남아
  * 불변식 5가 깨지고, Chunk 순서에 따라 RESOLVED·PENDING이 갈린다. 바뀐 항목은 정상 거래로 처리되므로 {@code matched}로
- * 세고 {@code fetched = matched + gap}은 그대로다. 같은 키의 정상 항목이 없는 {@code PARSE_ERROR}와 키를 만들 수 없는
+ * 세고 {@code fetched = matched + gap + excluded}(207 제외 규칙 반영)는 그대로다. 같은 키의 정상 항목이 없는 {@code PARSE_ERROR}와 키를 만들 수 없는
  * 항목({@code INVALID_FIELD}, RAW 키)은 건드리지 않는다.
  */
 final class TradeDuplicateResolver {
@@ -55,7 +55,10 @@ final class TradeDuplicateResolver {
             AptTradeItem::legalDongCode,
             AptTradeItem::aptDong,
             AptTradeItem::cancellationDay,
-            AptTradeItem::legalDongName
+            AptTradeItem::legalDongName,
+            // 207 원문 필드. 앞 필드가 모두 같은 쌍둥이도 응답 순서와 무관하게 정해지도록 마지막에 비교한다.
+            AptTradeItem::jibun,
+            AptTradeItem::buildYear
     );
 
     static final Comparator<Candidate> ORDER = Comparator

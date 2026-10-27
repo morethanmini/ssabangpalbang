@@ -378,6 +378,7 @@ erDiagram
 - `V40__add_apartment_match_rule_soft_delete.sql`: 수동 매칭 규칙 소프트 삭제(`deleted_at`, 살아 있는 규칙끼리만 부분 UNIQUE, 아래 "V40 수동 매칭 규칙 소프트 삭제")
 - `V69__add_apartment_manual_registration.sql`: 아파트 출처·수동 등록 기록 컬럼, K-apt 연결 결정 테이블(S15P31F104-223, 아래 "V69 아파트 수동 등록·K-apt 연결 결정")
 - `V70__add_apartment_merge.sql`: 분할 단지 병합 단지코드 별칭·병합 이력 테이블(S15P31F104-238, 아래 "V70 분할 단지 병합")
+- `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -387,6 +388,7 @@ erDiagram
     APARTMENT ||--o{ APARTMENT_MATCH_RULE : "apartment_id"
     APARTMENT |o--o{ APARTMENT_KAPT_LINK_DECISION : "apartment_id (CONVERTED만)"
     APARTMENT ||--o{ APARTMENT_KAPT_ALIAS : "apartment_id (병합 대표)"
+    INGEST_EXCLUSION_RULE |o--o{ INGEST_GAP : "exclusion_rule_id (V71)"
 
     APARTMENT_TRANSACTION {
         BIGINT id PK
@@ -437,6 +439,7 @@ erDiagram
         INT inserted_count
         INT updated_count
         INT gap_count
+        INT excluded_count "V71, fetched = matched + gap + excluded"
         INT page_count
         INT retry_count
         TIMESTAMPTZ started_at
@@ -464,6 +467,35 @@ erDiagram
         TIMESTAMPTZ last_retried_at
         TIMESTAMPTZ resolved_at
         VARCHAR_30 resolved_by
+        BIGINT exclusion_rule_id FK "V71, 제외 규칙으로 IGNORED"
+    }
+
+    TRANSACTION_SOURCE_RECORD {
+        BIGINT id PK "V71"
+        VARCHAR_64 content_hash UK "정규화 payload sha256"
+        VARCHAR_200 dedup_key "NULL 허용"
+        VARCHAR_200 gap_key
+        VARCHAR_5 lawd_code
+        VARCHAR_6 deal_ym
+        JSONB payload "160 payload + jibun, buildYear"
+        VARCHAR_12 first_seen_run_key
+        VARCHAR_12 last_seen_run_key
+        TIMESTAMPTZ first_seen_at
+        TIMESTAMPTZ last_seen_at
+        INT seen_count
+    }
+
+    INGEST_EXCLUSION_RULE {
+        BIGINT id PK "V71"
+        VARCHAR_20 scope "TRANSACTION, COMPLEX"
+        VARCHAR_200 gap_key "TRANSACTION만"
+        VARCHAR_20 apt_seq "COMPLEX만"
+        VARCHAR_30 apt_dong "COMPLEX만, 빈 문자열이면 단지 전체"
+        VARCHAR_500 reason
+        VARCHAR_30 created_by "ADMIN:{admin_account_id}, FK 없음"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ deleted_at "소프트 삭제"
+        VARCHAR_30 deleted_by
     }
 
     APARTMENT_MATCH_RULE {
@@ -471,7 +503,7 @@ erDiagram
         VARCHAR_20 apt_seq "살아 있는 규칙끼리 (apt_seq, apt_dong) 부분 UNIQUE"
         VARCHAR_30 apt_dong
         BIGINT apartment_id FK
-        BIGINT created_by "member.id, FK 없음, NULL 허용"
+        BIGINT created_by "admin_account.id, FK 없음, NULL 허용"
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
         TIMESTAMPTZ deleted_at "V40 소프트 삭제, NULL이면 살아 있는 규칙"
@@ -531,17 +563,18 @@ erDiagram
 `RESTART IDENTITY`로 비우므로, 리셋 후 보존된 `created_by`와 `resolved_by`의 `ADMIN:n`은 재시딩된
 다른 회원을 가리킬 수 있다(데모 환경 한정, 이 값을 신뢰하지 않는다). 데모 리셋
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
-`apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70)를
-보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
+`transaction_source_record`·`ingest_exclusion_rule`(V71)을 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70)도
 같은 이유로 member FK가 없다
 (FK가 있으면 `TRUNCATE member CASCADE`가 `apartment`까지 비운다).
 
-관리자 행위자 컬럼(2026-10-26 develop 병합 시 BE-071 반영): 관리자 아파트 API(`/api/v1/admin/apartment/**`)가 남기는
-`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`, `apartment_merge_history.merged_by`와
-`ADMIN:{id}` 문자열(`ingest_gap.resolved_by`)의 id는
+관리자 행위자 컬럼(2026-10-26 develop 병합 시 BE-071 반영): 관리자 아파트·실거래 API(`/api/v1/admin/apartment/**`)가 남기는
+`apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`, `apartment_merge_history.merged_by`,
+`apartment_match_rule.created_by`와 `ADMIN:{id}` 문자열(`ingest_gap.resolved_by`,
+`ingest_exclusion_rule.created_by`·`deleted_by`)의 id는
 앱 회원 `member.id`가 아니라 관리자 계정 `admin_account.id`다. 컬럼 형식·CHECK는 그대로이고 FK도 두지 않는다(BE-071 V55의
-`*_by_admin_id` FK 컬럼 방식과 다르다). V69·V70의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
+`*_by_admin_id` FK 컬럼 방식과 다르다). V38·V69~V71의 컬럼 COMMENT에 남은 `member.id`·`ADMIN:{member_id}` 표기는 적용된 마이그레이션을
 고치지 않는 원칙에 따라 그대로 둔다. 가드 적용 전(로컬·테스트에서만 켜졌던 임시 공개 시기)에 쌓인 값은 회원 id이거나 NULL·`ADMIN:0`일 수 있다.
 
 ### V38 제약 조건과 인덱스
@@ -643,6 +676,42 @@ erDiagram
 - 병합 참조 이전 대상은 스키마의 `REFERENCES apartment` 전수와 같아야 한다(`ApartmentReferenceCoveragePostgresTest`). `apartment`를
   참조하는 테이블을 새로 만들면 그 테스트가 실패하므로 `ApartmentReferenceMover`에 이전 규칙을 함께 추가한다.
 - 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
+
+### V71 실거래 원문·결손 제외 규칙
+
+`V71__add_transaction_source_and_exclusion.sql`(S15P31F104-207, ADMIN-BE-002). 실거래 Job이 받은 원문을 내용이 다를 때만 새 행으로
+보관하고, 관리자가 연결하지 않기로 한 실거래를 거래·단지(동) 단위로 수집·재처리에서 뺀다. API는 [API.md](API.md) "관리자 실거래 미매칭
+연결 API", 배치 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 15절.
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `transaction_source_record` | UNIQUE | `uk_transaction_source_record_content_hash` | `(content_hash)`. 같은 내용은 1행, 다시 오면 `last_seen_*`·`seen_count`만 갱신 |
+| `transaction_source_record` | CHECK | `ck_transaction_source_record_content_hash` | `content_hash ~ '^[0-9a-f]{64}$'` |
+| `transaction_source_record` | CHECK | `ck_transaction_source_record_seen_count` | `seen_count >= 1` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_dedup_key` | `(dedup_key)` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_gap_key` | `(gap_key)` |
+| `transaction_source_record` | INDEX | `idx_transaction_source_record_lawd_deal_ym` | `(lawd_code, deal_ym)` |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_scope` | `scope IN (TRANSACTION, COMPLEX)` |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_target` | `TRANSACTION`이면 `gap_key`만, `COMPLEX`면 `apt_seq`·`apt_dong`만 NOT NULL |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_reason` | `char_length(btrim(reason))` 1~500 |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_actor` | `created_by`·`deleted_by`는 `^ADMIN:[0-9]+$`(`deleted_by`는 NULL 허용) |
+| `ingest_exclusion_rule` | CHECK | `ck_ingest_exclusion_rule_deletion` | `(deleted_at IS NULL) = (deleted_by IS NULL)` |
+| `ingest_exclusion_rule` | UNIQUE INDEX | `uq_ingest_exclusion_rule_active_transaction` | `(gap_key) WHERE scope = 'TRANSACTION' AND deleted_at IS NULL` |
+| `ingest_exclusion_rule` | UNIQUE INDEX | `uq_ingest_exclusion_rule_active_complex` | `(apt_seq, apt_dong) WHERE scope = 'COMPLEX' AND deleted_at IS NULL` |
+| `transaction_ingest_task` | 컬럼 | `excluded_count` | `INT NOT NULL DEFAULT 0`. 기존 행 0 |
+| `transaction_ingest_task` | CHECK | `ck_transaction_ingest_task_excluded_count` | `excluded_count >= 0` |
+| `ingest_gap` | 컬럼 | `exclusion_rule_id` | `BIGINT` NULL 허용 |
+| `ingest_gap` | FK | `fk_ingest_gap_exclusion_rule` | `exclusion_rule_id -> ingest_exclusion_rule.id`(규칙은 소프트 삭제만 해 FK가 끊기지 않는다) |
+| `ingest_gap` | INDEX | `idx_ingest_gap_exclusion_rule` | `(exclusion_rule_id) WHERE exclusion_rule_id IS NOT NULL`. 해제 시 되돌릴 결손 조회 |
+
+- `transaction_source_record`: 원문 payload(160 결손 payload 필드 + `jibun`, `buildYear`, 서비스 키 없음), 연결 키(`dedup_key` 원문으로 계산,
+  계산 불가면 NULL / `gap_key` / `lawd_code` / `deal_ym`), 처음·마지막 관측 runKey·시각, 받은 횟수. FK가 없다(거래·결손과 키로만 연결,
+  거래가 지워져도 원문은 남는다). 이 마이그레이션 전에 저장된 거래는 원문이 없다.
+- `ingest_exclusion_rule.created_by`·`deleted_by`는 `ingest_gap.resolved_by`와 같은 `ADMIN:{id}` 문자열(BE-071 관리자 계정 id)이며
+  FK가 없다(데모 리셋 보존).
+- 원장 불변식이 `fetched = matched + gap + excluded`로 바뀐다(정합성 점검 I1). 점검 SQL에 I10·I11(살아 있는 제외 규칙 범위에 PENDING 결손·저장
+  거래 없음)과 정보 쿼리 INFO1(원문 없는 저장 거래 수)을 더했다.
+- 적용 시 기존 데이터: 새 테이블·컬럼만 추가한다(`excluded_count` 기본 0, `exclusion_rule_id` NULL). 기존 행은 바꾸지 않는다.
 
 ### V38 적용 시 기존 데이터
 

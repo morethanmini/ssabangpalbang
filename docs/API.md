@@ -425,6 +425,18 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/admin/apartment/apartments/merge` | 분할 단지 병합 실행 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}/merge-history` | 아파트 병합 이력 조회 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments/merge-candidates` | 아파트 병합 후보 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-gaps/groups` | 미매칭 실거래 묶음 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-gaps` | 미매칭 실거래 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-sources` | 실거래 원문 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/match-rules/preview` | 수동 매칭 규칙 미리보기 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/match-rules` | 수동 매칭 규칙 적용 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/match-rules` | 수동 매칭 규칙 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/match-rules/{ruleId}/delete-preview` | 수동 매칭 규칙 삭제 미리보기 (관리자) | 진행 중 | 최태선 |
+| `DELETE` | `/api/v1/admin/apartment/match-rules/{ruleId}` | 수동 매칭 규칙 삭제 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/exclusions` | 결손 제외 규칙 생성 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/exclusions` | 결손 제외 규칙 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `DELETE` | `/api/v1/admin/apartment/exclusions/{exclusionId}` | 결손 제외 규칙 해제 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/transactions/recollect` | 실거래 원문 보완 재수집 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/reports/{reportId}/retry` | 실패한 리포트 재생성 요청 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences/{sourceId}` | 리포트 근거 원문 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/reports/{reportId}/evidences` | 리포트 근거 목록 조회 | 완료 | 박재명 |
@@ -36364,21 +36376,22 @@ S15P31F104-223(ADMIN-BE-001). K-apt 단지목록에 없는 단지(소규모·주
 (`ApartmentSyncJob`)가 수동 단지와 같아 보여 보류한 K-apt 단지를 전환·별개 확정하는 API다. 화면은 S15P31F104-224, 실거래
 미매칭 연결은 207이 맡는다. 배치 쪽 규칙은 `docs/BATCH_INGEST.md` 8.9가 정본이다.
 
-- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트 API(223·238)는 모두
-  `/api/v1/admin/apartment/**` 아래에 있다(2026-10-26 develop 병합 시 BE-071 반영. 이전 `/api/v1/admin/apartments/**`처럼
-  접두 `apartment` 없는 경로는 관리자 체인에서 `403`이다).
+- 경로 접두는 `/api/v1/admin/apartment/apartments`다. 관리자 아파트·실거래 API(223·238·207)는 모두
+  `/api/v1/admin/apartment/**` 아래에 있다(2026-10-26 develop 병합 시 BE-071 반영. 이전 `/api/v1/admin/apartments/**`,
+  `/api/v1/admin/transaction-gaps/**` 등 접두 `apartment` 없는 경로는 관리자 체인에서 `403`이다).
 - **인증·권한(BE-071):** 위 "관리자 웹 인증 정책"을 따른다. 관리자 웹 세션(`SSBP_ADMIN_SESSION`)과 `APARTMENT` 권한이 있어야 하고,
   변경 요청(`POST`·`PUT`·`PATCH`·`DELETE`)은 `X-XSRF-TOKEN` 헤더가 필요하다. 앱 Access Token으로는 호출할 수 없다(`401`).
   보안 체인이 본문 검증·서비스 호출보다 먼저 거르므로 거부된 요청은 아무것도 바꾸지 않는다.
 - **행위자:** 인증된 관리자(`AdminPrincipal`)의 관리자 계정 id(`admin_account.id`, 앱 회원 id 아님)를 남긴다. 숫자 컬럼
-  (`createdBy`·`updatedBy`·`decidedBy`·`mergedBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
+  (`createdBy`·`updatedBy`·`decidedBy`·`mergedBy`, 규칙 `createdBy`)은 그 id, 문자열 컬럼(결손 `resolved_by`, 제외 규칙
+  `created_by`·`deleted_by`)은 `ADMIN:{관리자 계정 id}`다. 컬럼 형식·CHECK는 그대로다.
 - 응답은 공통 5필드 `ApiResponse<T>`다. 시각은 Asia/Seoul ISO-8601 오프셋이다.
 - 수동 단지: `complexCode = MANUAL-{UUID v4}`, `source = MANUAL`. K-apt 단지: `complexCode = kaptCode`, `source = KAPT`.
   수동 단지는 일반 단지와 같은 `apartment` 행이라 검색·지도·찜·스터디·실거래 매칭에 그대로 쓰인다.
 - 단지는 `apartmentId`를 바꾸지 않는다. 같은 주소라는 이유만으로 두 단지를 합치지 않는다. 단지 행을 지우는 경우는 관리자가
   고른 분할 단지 병합(K-apt 단지끼리, 아래 238)뿐이다.
 - **동시 실행(2026-10-26 검토 반영):** 등록·전환·별개 확정은 162 `IngestJobRunner` 잠금 안에서 실행한다. 아파트·실거래 적재 Job,
-  파이프라인, 다른 관리자 변경(병합 등, 같은 요청의 동시 중복 포함)이 실행 중이면 기다리지 않고(`tryLock`)
+  파이프라인, 다른 관리자 변경(병합·207 규칙/제외 등, 같은 요청의 동시 중복 포함)이 실행 중이면 기다리지 않고(`tryLock`)
   `409 ADMIN_APARTMENT_INGEST_RUNNING`이고
   아무것도 바꾸지 않는다(동기화가 같은 단지를 동시에 새 행으로 만드는 경쟁 방지). 카카오 호출은 잠금 밖에서 한다. 수정(PATCH)은 잠그지 않는다.
 - **도로명 키:** 중복 확인·동기화 보류·실거래 매칭이 쓰는 도로명 키(`도로명|본번|부번`)는 시도·시군구를 떼고 만든다. 시도는 정식
@@ -37012,7 +37025,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 - **대표 값:** `id`·`complexCode`·이름·주소·좌표·법정동·준공연월은 대표 값 그대로다. 세대수·주차는 별칭 합계(값이 있는 것만 더함,
   모두 없으면 null)다.
 - **적재 Job·다른 관리자 변경과 배타:** 162 `IngestJobRunner` 잠금을 기다리지 않고 잡는다(`tryLock`). 잠금을 잡지 못하거나(같은 병합의
-  동시 요청, 223 등록·전환 등 다른 관리자 변경 실행 중) 아파트·실거래 적재 Job이 실행 중이거나 파이프라인이
+  동시 요청, 223 등록·전환, 207 규칙·제외 등 다른 관리자 변경 실행 중) 아파트·실거래 적재 Job이 실행 중이거나 파이프라인이
   진행 중이면 `409 APARTMENT_MERGE_INGEST_RUNNING`이고 아무것도 바꾸지 않는다. 병합이 끝날 때까지(커밋 포함) 새 적재 실행·재시작은 잠금을 기다린다.
 - **되돌리기 없음(2026-10-22 사용자 결정):** 분리 API는 없다. 이력에는 건수·흡수 아파트 스냅샷만 남기고 옮긴 행 id는 남기지 않는다.
   흡수 아파트 id로 들어오는 사용자 API 요청은 `404`가 된다(리다이렉트는 Deferred).
@@ -37307,6 +37320,785 @@ GET /api/v1/admin/apartment/apartments/merge-candidates?districtCode=11500
 | HTTP | code | 상황 |
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `districtCode`가 숫자 5자리가 아님. `data`: `{ "field": "districtCode", "reason" }` |
+
+---
+
+## 관리자 실거래 미매칭 연결 API 공통 정책
+
+S15P31F104-207(ADMIN-BE-002). 단지 매칭에 실패해 결손(`ingest_gap` PENDING)으로 남은 실거래를 관리자가 aptSeq별로 보고, 보관된 API 원문으로
+근거를 확인한 뒤 수동 매칭 규칙으로 연결하거나 제외 규칙으로 빼는 API다. 화면은 S15P31F104-225. 배치 쪽 규칙(원문 보관, 제외 판정, 재처리)은
+`docs/BATCH_INGEST.md` 15절이 정본이다.
+
+- 경로: `/api/v1/admin/apartment/transaction-gaps/**`, `/api/v1/admin/apartment/transaction-sources`, `/api/v1/admin/apartment/match-rules/**`,
+  `/api/v1/admin/apartment/exclusions/**`, `/api/v1/admin/apartment/transactions/recollect`.
+- **인증·권한:** "관리자 아파트 기준정보 API 공통 정책"과 같다(BE-071 관리자 웹 세션 + `APARTMENT` 권한, 변경은 XSRF 필요, 거부되면 본문 검증보다 먼저
+  `401`·`403`이고 아무것도 바꾸지 않음). 처리자는 인증된 관리자의 관리자 계정 id다: 수동 규칙 `created_by`는 그 id(운영 SQL로 넣은 규칙은 null),
+  결손 `resolved_by`·제외 규칙 `created_by`·`deleted_by`는 `ADMIN:{관리자 계정 id}`.
+- **이미 저장된 거래의 `apartmentId`는 바꾸지 않는다.** 바꿔야 하는 경우(`EXISTING_TRANSACTIONS_AFFECTED`, 같은 키 다른 아파트 규칙
+  `MATCH_RULE_CONFLICT`)는 409로 막고 기존 거래 재매칭(S15P31F104-226)에 맡긴다. 규칙 삭제(기존 거래를 떼어내 결손으로 되돌림)만 예외로 노출한다.
+- **적재 Job·다른 관리자 변경과 배타:** 규칙 적용·삭제, 제외 생성·해제는 적재 Job(아파트·실거래)이 실행 중이거나 파이프라인이 진행 중이면
+  `409 ADMIN_TRANSACTION_INGEST_RUNNING`이고 아무것도 바꾸지 않는다(Job이 시작 때 만든 규칙 스냅샷으로 끝까지 수집하기 때문). 다른 관리자 변경
+  (238 병합, 다른 207 변경)이 실행 중이어도 기다리지 않고 같은 409다(같은 잠금). 조회·미리보기는 막지 않는다.
+- **즉시 재처리:** 규칙 적용·제외 해제는 저장(커밋) 뒤 그 범위의 결손을 바로 재처리하고 결과를 `reprocess`로 돌려준다. 재처리가 실패해도
+  규칙은 남고 `reprocess.status=FAILED`이며 다음 정기 적재가 처리한다.
+- 공공데이터 API는 조회 API에서 부르지 않는다. 원문 보완은 재수집 API가 적재 Job으로만 한다.
+- 응답은 공통 5필드 `ApiResponse<T>`, 시각은 Asia/Seoul ISO-8601 오프셋이다. 목록 페이지는 `{content, totalElements, page, size, totalPages}`이고
+  `page` 기본 0, `size` 1~100 기본 20이다.
+
+#### 공통 Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 본문·파라미터 형식 오류. `data`는 `{ "field", "reason" }` |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료, 앱 Access Token만 보냄 |
+| `403` | `COMMON_FORBIDDEN` | `APARTMENT` 권한 없음, 변경 요청의 XSRF 토큰 누락·불일치 |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | (변경 API·재수집) 적재 Job 실행 중이거나 다른 관리자 변경·실행 등록이 잠금을 쥐고 있음(기다리지 않음). `data` null |
+
+#### `reprocess` 객체(규칙 적용·제외 해제 응답)
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `status` | String | `COMPLETED`(오류 없음), `FAILED`(재처리 묶음 DB 오류로 중단, 규칙은 유지), `NOT_RUN`(되돌린 결손이 없어 실행 안 함) |
+| `targeted` | Integer | 잠가 처리를 시도한 PENDING 결손 수 |
+| `resolved` | Integer | 실거래로 저장하고 `RESOLVED`로 닫은 수 |
+| `stillFailed` | Integer | 다시 매칭에 실패해 PENDING으로 남은 수 |
+| `skipped` | Integer | payload를 읽지 못했거나 대상이 아니었던 수 |
+| `failedWithError` | Integer | 오류로 롤백된 묶음의 결손 수(0보다 크면 `FAILED`) |
+| `excluded` | Integer | 살아 있는 제외 규칙에 걸려 `IGNORED`로 닫은 수 |
+
+---
+
+## 미매칭 실거래 묶음 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps/groups
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+PENDING 실거래 결손을 payload `aptSeq`로 묶어 결손이 많은 순(같으면 aptSeq 오름차순)으로 돌려준다. `aptSeq`가 없는 결손(키를 만들 수 없는
+`RAW:` 결손)은 묶지 않는다(결손 목록·거래 제외로 다룬다). 값은 결손 payload(API 원문) 기준이다.
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-gaps/groups?districtCode=11680&reasonCode=APARTMENT_NOT_FOUND&page=0&size=20
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `districtCode` | String | N | 시군구 코드 숫자 5자리(payload `sggCd`) |
+| `reasonCode` | String | N | `APARTMENT_NOT_FOUND`, `AMBIGUOUS_MATCH`, `INVALID_FIELD`, `PARSE_ERROR` |
+| `page`, `size` | Integer | N | 공통 정책 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_GAP_GROUPS_SUCCESS",
+  "message": "미매칭 실거래 묶음 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "aptSeq": "11680-9999",
+        "pendingGapCount": 12,
+        "lastSeenAt": "2026-10-23T03:10:00+09:00",
+        "aptNames": ["역삼미등록빌", "역삼 미등록빌"],
+        "sigunguCodes": ["11680"],
+        "legalDongs": [{ "code": "1168010100", "name": "역삼동" }],
+        "roadAddresses": ["역삼로 314"],
+        "jibuns": ["123-4"],
+        "buildYears": ["2004"],
+        "countsByDong": { "101": 7, "102": 5 },
+        "countsByMonth": { "202608": 6, "202609": 6 },
+        "countsByReason": { "AMBIGUOUS_MATCH": 1, "APARTMENT_NOT_FOUND": 11 },
+        "candidateApartmentIds": [3382, 3383],
+        "activeRules": [{ "ruleId": 17, "aptDong": "103", "apartmentId": 3382, "apartmentName": "역삼미등록빌" }],
+        "storedTransactionCount": 2,
+        "linkedApartments": [{ "apartmentId": 3382, "name": "역삼미등록빌", "transactionCount": 2 }]
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `pendingGapCount` | Integer | 필터에 맞는 PENDING 결손 수 |
+| `aptNames` | Array(String) | 단지명 표기(원문 그대로, 많이 나온 순, 최대 10개) |
+| `legalDongs[]` | Array | 법정동 코드(`sggCd`+`umdCd` 10자리)와 이름(`umdNm`, 없으면 null) |
+| `roadAddresses` | Array(String) | 도로명 + 본번[-부번](선행 0 제거) |
+| `jibuns`, `buildYears` | Array(String) | 원문 지번·건축연도. 원문 보관(207) 배포 뒤 수집된 결손에만 있다 |
+| `countsByDong` | Object | 동 → 건수. 동이 없으면 키 `""` |
+| `countsByMonth` | Object | 계약월(yyyyMM) → 건수 |
+| `countsByReason` | Object | 사유 → 건수 |
+| `candidateApartmentIds` | Array(Long) | 매처가 하나로 확정하지 못한 후보 아파트 id 합집합(`AMBIGUOUS_MATCH` 결손) |
+| `activeRules[]` | Array | 이 aptSeq의 살아 있는 수동 매칭 규칙(`aptDong` 빈 문자열 = 단지 전체) |
+| `storedTransactionCount` | Integer | 이 aptSeq로 이미 저장된 실거래 수 |
+| `linkedApartments[]` | Array | 저장 실거래가 연결된 아파트와 건수(많은 순). 둘 이상이면 분할 단지 의심(238 병합) |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `districtCode` 숫자 5자리 아님, `reasonCode` 값 아님, `page`·`size` 범위 |
+
+---
+
+## 미매칭 실거래 목록 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+PENDING 실거래 결손을 최근 id 순으로 돌려준다. 제외 규칙(거래 1건)은 여기 나온 `id`로 만든다.
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-gaps?aptSeq=11680-9999&aptDong=101&fromYm=202608&toYm=202609&reasonCode=AMBIGUOUS_MATCH&page=0&size=20
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | N | payload `aptSeq`(20자 이하) |
+| `aptDong` | String | N | payload `aptDong`(30자 이하). 빈 값이면 거르지 않는다 |
+| `fromYm`, `toYm` | String | N | 계약년월 yyyyMM(양 끝 포함). `fromYm ≤ toYm` |
+| `reasonCode` | String | N | 묶음 조회와 같다 |
+| `page`, `size` | Integer | N | 공통 정책 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_GAPS_SUCCESS",
+  "message": "미매칭 실거래 목록 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "id": 5012,
+        "gapKey": "11680-9999|2026-08-15|84.96|1|101",
+        "reasonCode": "AMBIGUOUS_MATCH",
+        "reasonDetail": "candidateApartmentIds=3382,3383 stage=ROAD_ADDRESS, candidates=2, sameName=0, nameKey=역삼미등록빌, keys=[rule=11680-9999|101, road=11680|역삼로|314|0]",
+        "triedKeys": ["rule=11680-9999|101", "road=11680|역삼로|314|0"],
+        "candidateApartmentIds": [3382, 3383],
+        "matcherVersion": "match-v1",
+        "retryCount": 2,
+        "payload": {
+          "aptDong": "101", "aptNm": "역삼미등록빌", "aptSeq": "11680-9999", "buildYear": "2004",
+          "dealAmount": "100,000", "dealDay": "15", "dealMonth": "8", "dealYear": "2026", "excluUseAr": "84.9612",
+          "floor": "1", "jibun": "123-4", "roadNm": "역삼로", "roadNmBonbun": "00314", "roadNmBubun": "00000",
+          "sggCd": "11680", "umdCd": "10100", "umdNm": "역삼동"
+        },
+        "sourceRecordIds": [88123],
+        "createdAt": "2026-08-20T03:10:00+09:00",
+        "lastSeenAt": "2026-10-23T03:10:00+09:00",
+        "lastRetriedAt": "2026-10-22T03:40:00+09:00"
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `triedKeys` | Array(String) | 매처가 시도한 키(`reasonDetail`의 `keys=[..]`, 없으면 빈 배열) |
+| `candidateApartmentIds` | Array(Long) | 확정하지 못한 후보(없으면 빈 배열) |
+| `payload` | Object | 결손 payload(API 원문 필드명·값). 서비스 키 없음 |
+| `sourceRecordIds` | Array(Long) | 같은 `gapKey`의 보관 원문 id. 원문 보관 배포 전 결손이면 빈 배열 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq`·`aptDong` 길이, `fromYm`·`toYm` 형식·순서, `reasonCode`, `page`·`size` |
+
+---
+
+## 실거래 원문 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-sources
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+보관된 실거래 API 원문을 처음 관측순으로 돌려준다. 원문은 내용이 다를 때만 새 행이 생기므로, 같은 거래로 합쳐진 정정(가격만 다름)·쌍둥이
+원문이 여러 행일 수 있다. 원문 보관 배포 전에 저장된 거래는 원문이 없고 `sourceAvailable=false`다(원문이 있는 것처럼 보여 주지 않는다).
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-sources?dedupKey=11680-4220|2026-09-15|84.97|12|101
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `dedupKey` | String | 둘 중 하나 | 저장 거래 키(200자 이하). 같은 키로 합쳐진 원문과 같은 키의 결손 원문을 함께 찾는다 |
+| `gapKey` | String | 둘 중 하나 | 결손 키(dedup_key 또는 `RAW:` 키) |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_SOURCES_SUCCESS",
+  "message": "실거래 원문 조회에 성공했습니다.",
+  "data": {
+    "key": "11680-4220|2026-09-15|84.97|12|101",
+    "keyType": "DEDUP_KEY",
+    "sourceAvailable": true,
+    "storedTransaction": { "id": 901, "apartmentId": 2107, "matchMethod": "ROAD_ADDRESS", "price": 285000, "canceled": false },
+    "sources": [
+      {
+        "id": 88120,
+        "contentHash": "3f1c…(64자)",
+        "dedupKey": "11680-4220|2026-09-15|84.97|12|101",
+        "gapKey": "11680-4220|2026-09-15|84.97|12|101",
+        "lawdCode": "11680",
+        "dealYm": "202609",
+        "payload": { "aptSeq": "11680-4220", "dealAmount": "280,000", "jibun": "123-4", "buildYear": "2004" },
+        "firstSeenRunKey": "20261001_001",
+        "lastSeenRunKey": "20261002_001",
+        "firstSeenAt": "2026-10-01T03:12:00+09:00",
+        "lastSeenAt": "2026-10-02T03:12:00+09:00",
+        "seenCount": 2
+      }
+    ]
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `sourceAvailable` | Boolean | 원문이 1건 이상이면 true |
+| `storedTransaction` | Object, nullable | 이 키(`dedup_key`)로 저장된 거래. 없으면 null |
+| `sources[].dedupKey` | String, nullable | 원문으로 계산한 dedup_key. 숫자 해석 실패·키 불가 원문은 null |
+| `sources[].seenCount` | Integer | 이 내용을 받은 횟수(같은 내용 재수집 시 증가) |
+| `sources[].payload` | Object | 결손 payload 필드 + `jibun`, `buildYear`. 서비스 키 없음 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `dedupKey`·`gapKey` 둘 다 없거나 둘 다 있음, 200자 초과 |
+
+---
+
+## 수동 매칭 규칙 미리보기
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/match-rules/preview
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+규칙 `(aptSeq, aptDong) → apartmentId`를 적용하면 어떻게 되는지 계산한다. 데이터를 바꾸지 않고 잠그지도 않는다. 적용 API는 같은 계산을 서버에서
+다시 한다.
+
+### Request
+
+```json
+{
+  "aptSeq": "11680-9999",
+  "aptDong": "101",
+  "apartmentId": 3382
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | Y | 1~20자(앞뒤 공백 제거) |
+| `aptDong` | String | N | 30자 이하. 생략·빈 문자열이면 단지 전체 규칙 |
+| `apartmentId` | Long | Y | 연결할 아파트 id(1 이상). 수동 등록 단지(223)도 된다 |
+
+### 처리 기준
+
+- `pendingGapsCovered`: 이 aptSeq의 PENDING 결손 중 이 규칙으로 다시 매칭될 수. 재처리와 같은 코드(정규화 → 제외 규칙 → 매처)로 판정한다.
+  동 규칙이 단지 전체 규칙보다 먼저인 매처 순서가 반영된다.
+- `pendingGapsNotCovered`: 같은 aptSeq지만 덮이지 않는 수(다른 동, 동 정보 없음, `sggCd`·`umdCd` 형식 오류, 제외 규칙 범위, 다른 동 규칙이 있는 동).
+- `existingTransactionsAffected`: 이 aptSeq(+동)으로 이미 저장된 거래 중 `apartmentId`가 다른 것의 수. 단지 전체 규칙이면 살아 있는 동 규칙이
+  따로 있는 동의 거래는 뺀다.
+- 적용 불가(`representable=false`): `existingTransactionsAffected > 0`(`EXISTING_TRANSACTIONS_AFFECTED`, 226 재매칭 경로 필요), 동 규칙인데
+  `pendingGapsCovered = 0`(`NOTHING_TO_COVER`).
+- `splitComplexWarning`: 이 aptSeq의 결손 후보가 둘 이상이거나 저장 거래가 둘 이상의 아파트에 걸쳐 있으면 true. 적용은 막지 않으며 먼저
+  분할 단지 병합(238)을 권한다(2026-10-22 사용자 결정).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_MATCH_RULE_PREVIEW_SUCCESS",
+  "message": "수동 매칭 규칙 적용 결과를 미리 계산했습니다.",
+  "data": {
+    "pendingGapsCovered": 7,
+    "pendingGapsNotCovered": 5,
+    "existingTransactionsAffected": 0,
+    "representable": true,
+    "blockReason": null,
+    "splitComplexWarning": false,
+    "candidateApartmentIds": [],
+    "activeRule": null,
+    "ingestRunning": false
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `blockReason` | String, nullable | `EXISTING_TRANSACTIONS_AFFECTED`, `NOTHING_TO_COVER`. 적용 가능하면 null |
+| `candidateApartmentIds` | Array(Long) | 결손 후보 id와 저장 거래 아파트 id의 합집합(오름차순) |
+| `activeRule` | Object, nullable | 같은 aptSeq·동의 살아 있는 규칙 `{ruleId, apartmentId}`. 다른 아파트면 적용은 `409 MATCH_RULE_CONFLICT` |
+| `ingestRunning` | Boolean | 적재 Job 실행 중이라 지금 적용하면 409(잠금 없이 본 값, 안내용) |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq` 누락·20자 초과, `aptDong` 30자 초과, `apartmentId` 누락·1 미만 |
+| `404` | `APARTMENT_NOT_FOUND` | 대상 아파트 없음. `data`: `{ "apartmentId" }` |
+
+---
+
+## 수동 매칭 규칙 적용
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/match-rules
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+요청 본문은 미리보기와 같다.
+
+### 처리 기준
+
+1. 적재 Job·파이프라인 실행 중이거나 다른 관리자 변경(같은 요청의 동시 중복 포함)이 잠금을 쥐고 있으면 `409 ADMIN_TRANSACTION_INGEST_RUNNING`(기다리지 않음, `tryLock`).
+2. 한 트랜잭션: 대상 아파트 공유 잠금(없으면 404) → 같은 aptSeq·동의 살아 있는 규칙 잠금(같은 아파트면 그 규칙을 그대로 쓰고 3단계를 건너뜀,
+   다른 아파트면 `409 MATCH_RULE_CONFLICT`) → 미리보기 재계산(적용 불가면 409) → 규칙 INSERT(살아 있는 규칙끼리 부분 UNIQUE, 동시 요청도 1행).
+3. 커밋 뒤 그 범위 결손 재처리(단지 전체 규칙은 그 aptSeq 전체, 동 규칙은 그 동만). 해결된 결손은 `RESOLVED`(`resolved_by=ADMIN:{id}`), 저장 거래는
+   `matchMethod=MANUAL_RULE`이다.
+
+### Response
+
+#### 201 Created(새 규칙) / 200 OK(같은 규칙이 이미 있음)
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_MATCH_RULE_CREATE_SUCCESS",
+  "message": "수동 매칭 규칙을 적용했습니다.",
+  "data": {
+    "ruleId": 17,
+    "created": true,
+    "reprocess": {
+      "status": "COMPLETED", "targeted": 12, "resolved": 12, "stillFailed": 0,
+      "skipped": 0, "failedWithError": 0, "excluded": 0
+    }
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+같은 규칙이 이미 있으면 `200`, `code=ADMIN_MATCH_RULE_ALREADY_EXISTS`, `created=false`이고 재처리는 다시 한다(남은 결손이 없으면 `targeted=0`).
+
+#### Exception
+
+| HTTP | code | 상황 | `data` |
+| --- | --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 미리보기와 같다 | `{ "field", "reason" }` |
+| `404` | `APARTMENT_NOT_FOUND` | 대상 아파트 없음 | `{ "apartmentId" }` |
+| `409` | `MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED` | 다른 아파트로 저장된 거래가 있음(226 재매칭 필요) | `{ "blockReason", "pendingGapsCovered", "pendingGapsNotCovered", "existingTransactionsAffected" }` |
+| `409` | `MATCH_RULE_NOTHING_TO_COVER` | 동 규칙인데 덮을 결손이 없음 | `{ "blockReason", "pendingGapsCovered", "pendingGapsNotCovered", "existingTransactionsAffected" }` |
+| `409` | `MATCH_RULE_CONFLICT` | 같은 aptSeq·동의 살아 있는 규칙이 다른 아파트로 있음 | `{ "ruleId", "apartmentId" }` |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 또는 다른 관리자 변경 실행 중 | null |
+
+409이면 규칙·거래·결손이 바뀌지 않는다. 재처리 실패는 오류 응답이 아니라 `reprocess.status=FAILED`다.
+
+---
+
+## 수동 매칭 규칙 목록 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/match-rules
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/match-rules?aptSeq=11680-9999&includeDeleted=false
+```
+
+| Query | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `aptSeq` | String | N | 20자 이하. 생략하면 전체 |
+| `includeDeleted` | Boolean | N | 기본 false. true면 지운 규칙도 포함 |
+
+### Response
+
+#### 200 OK
+
+최근 생성순.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_MATCH_RULE_LIST_SUCCESS",
+  "message": "수동 매칭 규칙 목록 조회에 성공했습니다.",
+  "data": [
+    {
+      "id": 17,
+      "aptSeq": "11680-9999",
+      "aptDong": "",
+      "apartmentId": 3382,
+      "apartmentName": "역삼미등록빌",
+      "createdBy": 9,
+      "createdAt": "2026-10-23T10:00:00+09:00",
+      "updatedAt": "2026-10-23T10:00:00+09:00",
+      "deletedAt": null
+    }
+  ],
+  "timestamp": "2026-10-23T10:00:01+09:00"
+}
+```
+
+`aptDong` 빈 문자열은 단지 전체 규칙이다. `createdBy`는 관리자 계정 id(운영 SQL로 넣은 규칙은 null). 지운 규칙(`deletedAt` 있음)은 그 aptSeq(+동) 거래를 그 아파트에
+자동 매칭하지 않는 표시로 남는다(`docs/BATCH_INGEST.md` 9.7).
+
+---
+
+## 수동 매칭 규칙 삭제 미리보기
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/match-rules/{ruleId}/delete-preview
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+지금 삭제하면 단지에서 떼어내 미매칭(PENDING)으로 돌아갈 저장 거래 수를 계산한다. 데이터를 바꾸지 않는다.
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_MATCH_RULE_DELETE_PREVIEW_SUCCESS",
+  "message": "수동 매칭 규칙 삭제 영향을 계산했습니다.",
+  "data": { "ruleId": 17, "deleted": false, "attachedTransactions": 12 },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+`deleted=true`면 이미 지운 규칙이라 `attachedTransactions=0`이다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `ruleId` 1 미만 |
+| `404` | `MATCH_RULE_NOT_FOUND` | 규칙 없음. `data`: `{ "ruleId" }` |
+
+---
+
+## 수동 매칭 규칙 삭제
+
+Domain: Admin Transaction
+Method: DELETE
+Progress: 진행 중
+URI: /api/v1/admin/apartment/match-rules/{ruleId}
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+규칙을 소프트 삭제하고 그 규칙(`MANUAL_RULE`)으로 붙어 있던 저장 거래를 단지에서 떼어내 PENDING 결손(`APARTMENT_NOT_FOUND`)으로 되돌린다
+(2026-10-21 사용자 결정 D2, `docs/BATCH_INGEST.md` 9.7). 한 트랜잭션이다. 적재 Job·다른 관리자 변경 실행 중이면 409다(기다리지 않음).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_MATCH_RULE_DELETE_SUCCESS",
+  "message": "수동 매칭 규칙을 삭제했습니다.",
+  "data": { "ruleId": 17, "status": "DELETED", "detachedTransactions": 12 },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+이미 지운 규칙이면 `status=ALREADY_DELETED`, `detachedTransactions=0`이고 아무것도 바꾸지 않는다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `ruleId` 1 미만 |
+| `404` | `MATCH_RULE_NOT_FOUND` | 규칙 없음 |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 또는 다른 관리자 변경 실행 중(기다리지 않음) |
+
+---
+
+## 결손 제외 규칙 생성
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/exclusions
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+연결하지 않을 실거래(데이터 오류·대상 아님)를 정규 수집·재처리에서 뺀다. 제외된 거래는 매칭하지 않고 저장도 결손도 만들지 않으며 적재 원장
+`excluded_count`로만 센다(원문은 보관). 결손을 `IGNORED`로만 바꾸면 다음 수집에서 같은 결손이 다시 생기므로 규칙으로 남긴다.
+
+### Request
+
+```json
+{ "scope": "COMPLEX", "aptSeq": "11680-9999", "aptDong": "", "reason": "오피스텔 거래가 아파트로 신고된 건" }
+```
+
+```json
+{ "scope": "TRANSACTION", "gapId": 5012, "reason": "계약일 오기 신고" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `scope` | String | Y | `TRANSACTION`(결손 1건) 또는 `COMPLEX`(단지·동) |
+| `gapId` | Long | `TRANSACTION`만 Y | 실거래 결손 id(1 이상). 그 결손의 `gapKey`가 대상이다. `COMPLEX`에는 보내지 않는다 |
+| `aptSeq` | String | `COMPLEX`만 Y | 20자 이하. `TRANSACTION`에는 보내지 않는다 |
+| `aptDong` | String | N | `COMPLEX`의 동(30자 이하). 생략·빈 문자열이면 단지 전체 |
+| `reason` | String | Y | 1~500자 |
+
+### 처리 기준
+
+1. 적재 Job·파이프라인 실행 중이거나 다른 관리자 변경(같은 요청의 동시 중복 포함)이 잠금을 쥐고 있으면 409(기다리지 않음, `tryLock`).
+2. 한 트랜잭션: 같은 대상의 살아 있는 규칙이 있으면 그 규칙을 돌려준다 → 범위 안에 이미 저장된 거래가 있으면 409(226) → 규칙 INSERT(살아 있는
+   규칙끼리 부분 UNIQUE) → 범위 안 PENDING 결손을 `IGNORED`(`resolved_by=ADMIN:{id}`, 규칙 id 기록)로 바꾼다.
+
+### Response
+
+#### 201 Created(새 규칙) / 200 OK(같은 대상 규칙이 이미 있음)
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_EXCLUSION_CREATE_SUCCESS",
+  "message": "결손 제외 규칙을 만들었습니다.",
+  "data": { "exclusionId": 3, "created": true, "ignoredGaps": 12 },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+이미 있으면 `200`, `code=ADMIN_EXCLUSION_ALREADY_EXISTS`, `created=false`, `ignoredGaps=0`이다(사유는 처음 값 유지).
+
+#### Exception
+
+| HTTP | code | 상황 | `data` |
+| --- | --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `scope` 누락·값 오류, `TRANSACTION`인데 `gapId` 없음(또는 `aptSeq`·`aptDong` 보냄), `COMPLEX`인데 `aptSeq` 없음(또는 `gapId` 보냄), 사유 누락·500자 초과 | `{ "field", "reason" }` |
+| `404` | `INGEST_GAP_NOT_FOUND` | `gapId`의 실거래 결손 없음 | `{ "gapId" }` |
+| `409` | `EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED` | 범위 안에 이미 저장된 거래가 있음(226) | `{ "existingTransactions" }` |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 또는 다른 관리자 변경 실행 중(기다리지 않음) | null |
+
+---
+
+## 결손 제외 규칙 목록 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/exclusions
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/exclusions?includeDeleted=false
+```
+
+### Response
+
+#### 200 OK
+
+최근 생성순.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_EXCLUSION_LIST_SUCCESS",
+  "message": "결손 제외 규칙 목록 조회에 성공했습니다.",
+  "data": [
+    {
+      "id": 3,
+      "scope": "COMPLEX",
+      "gapKey": null,
+      "aptSeq": "11680-9999",
+      "aptDong": "",
+      "reason": "오피스텔 거래가 아파트로 신고된 건",
+      "createdBy": "ADMIN:9",
+      "createdAt": "2026-10-23T10:00:00+09:00",
+      "deletedAt": null,
+      "deletedBy": null,
+      "ignoredGaps": 12
+    }
+  ],
+  "timestamp": "2026-10-23T10:00:01+09:00"
+}
+```
+
+`scope=TRANSACTION`이면 `gapKey`만, `COMPLEX`면 `aptSeq`·`aptDong`만 값이 있다. `ignoredGaps`는 이 규칙으로 지금 `IGNORED`인 결손 수다.
+
+---
+
+## 결손 제외 규칙 해제
+
+Domain: Admin Transaction
+Method: DELETE
+Progress: 진행 중
+URI: /api/v1/admin/apartment/exclusions/{exclusionId}
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+규칙을 소프트 삭제하고 그 규칙으로 `IGNORED`가 된 결손을 PENDING으로 되돌린 뒤(같은 결손 키의 PENDING이 이미 있으면 그쪽을 남기고 이 행은 그대로),
+규칙 범위 안 보관 원문(`transaction_source_record`)으로 PENDING 결손을 다시 만들고(2026-10-26 결정 D3, 아래) 커밋한 다음, 되돌린 결손과 다시
+만든 결손을 함께 즉시 재처리한다. 적재 Job·다른 관리자 변경 실행 중이면 409다.
+
+- **원문 재생성(D3):** 규칙이 살아 있는 동안 처음 들어온 거래는 결손 없이 제외로만 세어져 되돌릴 `IGNORED` 결손이 없다(최근 3개월 밖이면 정기
+  수집으로도 돌아오지 않는다). 그래서 범위(거래 1건이면 그 `gap_key`, 단지면 원문 `aptSeq`(+`aptDong`)) 안 원문을 `gap_key`별 최신 1건(마지막 관측
+  시각 → id 내림차순)으로 골라 PENDING 결손을 만든다. 이미 저장된 키, 이미 PENDING인 키(방금 되돌린 결손 포함), 다른 살아 있는 제외 규칙에 걸리는
+  키는 뺀다. 원문 보관(207) 배포 전 거래는 원문이 없어 만들 수 없다(재수집 API로 원문을 먼저 채운다).
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_EXCLUSION_DELETE_SUCCESS",
+  "message": "결손 제외 규칙을 해제했습니다.",
+  "data": {
+    "exclusionId": 3,
+    "status": "DELETED",
+    "reopenedGaps": 12,
+    "recreatedFromSource": 3,
+    "reprocess": {
+      "status": "COMPLETED", "targeted": 15, "resolved": 0, "stillFailed": 15,
+      "skipped": 0, "failedWithError": 0, "excluded": 0
+    }
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `reopenedGaps` | Integer | 이 규칙으로 `IGNORED`였다가 PENDING으로 되돌린 결손 수 |
+| `recreatedFromSource` | Integer | 범위 안 원문으로 새로 만든 PENDING 결손 수(D3) |
+| `reprocess` | Object | 되돌린 결손 + 다시 만든 결손의 즉시 재처리 결과(공통 정책 `reprocess` 객체). 대상이 없으면 `NOT_RUN` |
+
+이미 해제한 규칙이면 `status=ALREADY_DELETED`, `reopenedGaps=0`, `recreatedFromSource=0`, `reprocess.status=NOT_RUN`이다. 되돌린 결손이 다른 살아 있는
+제외 규칙 범위면 재처리가 다시 `IGNORED`로 닫는다(`reprocess.excluded`).
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `exclusionId` 1 미만 |
+| `404` | `EXCLUSION_NOT_FOUND` | 규칙 없음. `data`: `{ "exclusionId" }` |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 또는 다른 관리자 변경 실행 중 |
+
+---
+
+## 실거래 원문 보완 재수집
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transactions/recollect
+담당자: 최태선
+연동여부: 관리자 화면(225)
+
+원문이 없는 저장 거래(원문 보관 배포 전 저장분)의 원문을 채우거나 특정 구·기간을 다시 받을 때 쓴다. 새 runKey로 지정한 구·계약월만 실거래 적재
+Job(`transactionSyncJob`, 마지막 결손 재처리 Step 포함)을 실행한다. 아파트 Job은 실행하지 않는다. 비동기로 진행되며 바로 202를 돌려준다. 진행 상황은
+`runKey`로 내부 배치 상태·원장을 본다.
+
+### Request
+
+```json
+{ "lawdCodes": ["11680"], "fromYm": "202107", "toYm": "202112" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `lawdCodes` | Array(String) | Y | 시군구 코드 숫자 5자리 1~25개(중복은 한 번). 수집 설정(`batch.ingest.lawd-codes`)에 있는 값만 |
+| `fromYm`, `toYm` | String | Y | 계약년월 yyyyMM(양 끝 포함). `fromYm ≤ toYm ≤ 현재 월`, `fromYm ≥ 200601`, 기간 ≤ `batch.ingest.transaction.max-months` |
+
+### Response
+
+#### 202 Accepted
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_RECOLLECT_STARTED",
+  "message": "실거래 재수집을 시작했습니다.",
+  "data": {
+    "runKey": "20261023_004",
+    "jobExecutionId": 55,
+    "lawdCodes": ["11680"],
+    "fromYm": "202107",
+    "toYm": "202112"
+  },
+  "timestamp": "2026-10-23T10:00:00+09:00"
+}
+```
+
+원장(`transaction_ingest_task`)에는 이 runKey로 `lawdCodes × [fromYm..toYm]` Partition만 생긴다(예: 11680 × 6개월 = 6행).
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `lawdCodes` 비었거나 형식 오류·수집 설정에 없는 구(`field=lawdCodes`). 기간 형식·검증 실패만 `field=fromYm`(`reason`에 사유) |
+| `409` | `ADMIN_TRANSACTION_INGEST_RUNNING` | 적재 Job 실행 중, 파이프라인 진행 중, 또는 다른 관리자 변경·실행 등록이 잠금을 쥐고 있음(기다리지 않음, 2026-10-26) |
+| `409` | `ADMIN_TRANSACTION_RECOLLECT_REJECTED` | 그날 runKey 999개 소진(`data.cause=RUN_KEY_EXHAUSTED`) 또는 Spring Batch가 실행 등록을 거절(`data.cause=LAUNCH_REJECTED`) |
+| `500` | `COMMON_INTERNAL_SERVER_ERROR` | 실거래 적재 Job이 등록돼 있지 않음(서버 설정 문제) |
 
 ---
 

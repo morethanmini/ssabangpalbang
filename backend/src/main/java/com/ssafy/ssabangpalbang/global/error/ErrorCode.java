@@ -640,6 +640,55 @@ public enum ErrorCode implements ResponseCode {
             "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
     ),
 
+    // S15P31F104-207(ADMIN-BE-002): 실거래 미매칭 수동 연결·제외·재수집
+    MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED",
+            "이 aptSeq로 다른 아파트에 이미 저장된 거래가 있어 규칙을 적용할 수 없습니다."
+    ),
+    MATCH_RULE_NOTHING_TO_COVER(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_NOTHING_TO_COVER",
+            "이 동으로 연결할 미매칭 거래가 없습니다."
+    ),
+    MATCH_RULE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MATCH_RULE_CONFLICT",
+            "같은 aptSeq·동의 수동 매칭 규칙이 이미 다른 아파트로 있습니다."
+    ),
+    MATCH_RULE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MATCH_RULE_NOT_FOUND",
+            "수동 매칭 규칙을 찾을 수 없습니다."
+    ),
+    EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED(
+            HttpStatus.CONFLICT,
+            "EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED",
+            "제외 범위에 이미 저장된 거래가 있어 제외 규칙을 만들 수 없습니다. 기존 거래 재매칭 기능을 이용해 주세요."
+    ),
+    EXCLUSION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "EXCLUSION_NOT_FOUND",
+            "결손 제외 규칙을 찾을 수 없습니다."
+    ),
+    INGEST_GAP_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "INGEST_GAP_NOT_FOUND",
+            "실거래 결손을 찾을 수 없습니다."
+    ),
+    ADMIN_TRANSACTION_INGEST_RUNNING(
+            HttpStatus.CONFLICT,
+            "ADMIN_TRANSACTION_INGEST_RUNNING",
+            "아파트·실거래 적재 또는 다른 관리자 변경이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
+    ),
+
+    // 2026-10-26 관리자 BE 검토 반영(207)
+    ADMIN_TRANSACTION_RECOLLECT_REJECTED(
+            HttpStatus.CONFLICT,
+            "ADMIN_TRANSACTION_RECOLLECT_REJECTED",
+            "실거래 재수집을 시작하지 못했습니다(오늘 실행 키 소진 등). 잠시 뒤 다시 시도하거나 운영자에게 문의해 주세요."
+    ),
+
     // BE-026: 아파트 챗봇 게이트웨이
     CHATBOT_CONVERSATION_NOT_FOUND(
             HttpStatus.NOT_FOUND,
