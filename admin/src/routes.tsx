@@ -23,6 +23,8 @@ import { LinkReviewListPage } from '@/pages/transactions/matches/LinkReviewListP
 import { RelinkHistoryDetailPage } from '@/pages/transactions/matches/RelinkHistoryDetailPage';
 import { RelinkHistoryListPage } from '@/pages/transactions/matches/RelinkHistoryListPage';
 import { RelinkPage } from '@/pages/transactions/matches/RelinkPage';
+import { ExclusionListPage } from '@/pages/transactions/unmatched/ExclusionListPage';
+import { UnmatchedPage } from '@/pages/transactions/unmatched/UnmatchedPage';
 
 /**
  * 관리자 웹 화면 목록표 (앤테나 routes 패턴).
@@ -154,7 +156,14 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '미매칭 실거래',
     access: 'APARTMENT',
     menu: 'apartment',
-    element: placeholder('미매칭 실거래', '최태선', 'ADMIN-FE-002'),
+    element: <UnmatchedPage />,
+  },
+  // 미매칭 하위 화면(메뉴 없음, 목록·작업 화면 헤더 버튼으로 진입). 작업 화면은 같은 경로의 ?aptSeq= 입니다.
+  {
+    path: '/transactions/unmatched/exclusions',
+    title: '제외 규칙 목록',
+    access: 'APARTMENT',
+    element: <ExclusionListPage />,
   },
   {
     path: '/transactions/matches',
