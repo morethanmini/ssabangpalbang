@@ -1,4 +1,5 @@
 import type { PartnerServiceType } from './partnerFeed';
+import type { ListingCardModel } from './listingModel';
 
 export type AdPlacement = 'map' | 'list' | 'detail';
 export type AdCategory = 'PRESALE' | 'SERVICE' | 'LISTING';
@@ -11,6 +12,8 @@ export type AdScreenContext = {
   districtCode?: string | null;
 };
 export interface SponsoredContent {
+  /** Listing ID/apartment linkage is checked before structured listing UI consumes this. */
+  listing?: ListingCardModel;
   id: string;
   advertiserName: string;
   category: AdCategory;
@@ -88,6 +91,8 @@ function matchesScreen(ad: SponsoredContent, context: AdScreenContext): boolean 
       return false;
     return !ad.apartmentIds?.length || ad.apartmentIds.includes(context.apartmentId ?? 0);
   }
+  // 지도와 그 하단 목록은 분양 광고 전용이다. 소재의 placements로 우회하지 않는다.
+  if (ad.category !== 'PRESALE') return false;
   const { bounds: b } = context;
   const point = ad.location;
   return (

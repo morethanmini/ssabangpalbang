@@ -37,6 +37,23 @@ const selection = (overrides = {}) => ({
   policy: { maxCount: 2, minRepeatMs: 60_000 },
   ...overrides,
 });
+
+test('단지 상세 매물을 선택해도 구조화된 호가 정보와 공통 대표 사진을 함께 보존한다', () => {
+  const item = ad({
+    id: 'listing-411', category: 'LISTING', placements: ['detail'], apartmentIds: [101],
+    listing: { listingId: 411, apartmentId: 101, priceType: 'ASKING', price: { saleWon: '9007199254740993' } },
+    photos: [{ id: 'cover-411', url: 'https://images.example.com/411.jpg', position: 0 }],
+    representativePhotoId: 'cover-411',
+  });
+  const selected = model.selectSponsoredContent([item], selection({
+    placement: 'detail', apartmentId: 101, districtCode: '11200',
+  }));
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].listing.listingId, 411);
+  assert.equal(selected[0].listing.price.saleWon, '9007199254740993');
+  assert.equal(selected[0].photos[0].url, 'https://images.example.com/411.jpg');
+  assert.equal(selected[0].representativePhotoId, 'cover-411');
+});
 test('노출 개수·빈도 미정이면 광고를 삽입하지 않는다', () => {
   for (const policy of [
     null,
@@ -107,6 +124,24 @@ test('서울 지도 안의 광고만 보여주고 영역 밖·위치 없음·서
     ['campaign-1'],
   );
 });
+test('지도와 지도 하단 목록은 분양 광고만 선택하고 숨긴 분양을 매물로 대체하지 않는다', () => {
+  const candidates = [
+    ad({ id: 'listing', category: 'LISTING', apartmentIds: [7] }),
+    ad({ id: 'partner', category: 'SERVICE' }),
+    ad({ id: 'presale' }),
+  ];
+  for (const placement of ['map', 'list']) {
+    assert.deepEqual(
+      model.selectSponsoredContent(candidates, selection({ placement })).map((item) => item.id),
+      ['presale'],
+    );
+    assert.deepEqual(
+      model.selectSponsoredContent(candidates, selection({ placement, hiddenIds: ['presale'] })),
+      [],
+    );
+  }
+});
+
 test('중개 매물은 현재 단지에 연결된 광고만 보여준다', () => {
   const result = model.selectSponsoredContent(
     [
