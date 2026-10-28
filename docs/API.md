@@ -12234,6 +12234,15 @@ URI: /api/v1/studies/{studyId}/field-visit/checklist/generate
 
 생성 방식은 feature flag `CHECKLIST_CATALOG_SELECTION_ENABLED`(기본 false)로 병행한다.
 
+**단지 특성 반영(AI-009, S15P31F104-46, 카탈로그 경로):** 대상 아파트의 공공데이터로 아래 특성을 판단해 맞는 카탈로그 항목 점수를 올리고(+10, 회원 차량·자녀 조건과 같은 크기), **단지 특성이 없었다면 뽑히지 않았을 항목**에만 `selectionReason`을 붙인다(공통 핵심 항목과 특성 없이도 고를 항목은 `null`). 값이 없거나 형식이 다르면 판단하지 않고 기본 결과를 준다. 공통 핵심 항목·개수·중복 금지 검증은 그대로다. 연식·수치만으로 결함을 단정하지 않으며 문구는 "한 번 더 확인"으로만 쓴다.
+
+| 특성 | 기준 | 올리는 항목 태그 | `selectionReason` |
+| --- | --- | --- | --- |
+| 오래된 단지 | 준공년월(`YYYY-MM`·`YYYYMM`)부터 만 30년 이상 | `MAINTENANCE` | 준공 30년이 넘은 단지라 관리 상태를 한 번 더 확인해요 |
+| 주차가 빠듯한 단지 | 주차대수 ÷ 세대수 < 1.0 | `PARKING` | 세대당 주차 대수가 1대보다 적은 단지라 주차를 한 번 더 확인해요 |
+
+기준값 근거(2026-10-28 운영 단지 2,873개): 30년 이상 733개(26%), 세대당 1대 미만 872개(30%). 20년 기준은 69%가 해당돼 구분되지 않는다. 이유는 `checklist_item.selection_reason`에 저장되고 생성 응답·내 체크리스트 조회의 각 항목에 `selectionReason`(없으면 `null`)으로 나간다.
+
 - flag false: 기존 AI-002 경로. Spring → FastAPI `POST /internal/v1/checklists/generate`
   → GMS Gemini가 category/title/subtitle를 생성한다.
 - flag true(AI-002-1): Spring이 v3 카탈로그를 필터·점수·shortlist한 뒤 FastAPI
@@ -12360,7 +12369,8 @@ AI 입력에서 제외: `householdType`, `budget`, `interestRegion`, 공개 동�
             "displayOrder": 1,
             "isCompleted": false,
             "completedAt": null,
-            "recordCount": 0
+            "recordCount": 0,
+            "selectionReason": null
           },
           {
             "checklistItemId": 502,

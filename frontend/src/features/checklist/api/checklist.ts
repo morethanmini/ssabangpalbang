@@ -15,6 +15,8 @@ export interface ChecklistItem {
   isCompleted: boolean;
   completedAt: string | null;
   recordCount: number;
+  /** AI-009: 단지 특성(준공 30년 이상·세대당 주차 1대 미만) 때문에 넣은 항목이면 그 이유. */
+  selectionReason?: string | null;
 }
 
 export interface ChecklistCategory {
@@ -103,6 +105,8 @@ export interface ChecklistGenerateItem {
   isCompleted: boolean;
   completedAt: string | null;
   recordCount: number;
+  /** AI-009: 단지 특성(준공 30년 이상·세대당 주차 1대 미만) 때문에 넣은 항목이면 그 이유. */
+  selectionReason?: string | null;
 }
 
 export interface ChecklistGenerateCategory {

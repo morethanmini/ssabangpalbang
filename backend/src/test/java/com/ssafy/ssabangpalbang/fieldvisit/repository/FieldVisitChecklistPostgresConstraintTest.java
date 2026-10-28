@@ -222,6 +222,23 @@ class FieldVisitChecklistPostgresConstraintTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void 체크리스트_항목의_선택_이유를_저장하고_다시_읽는다() {
+        Long sessionId = insertFieldSession(studyId);
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        ChecklistItem withReason = checklistItemRepository.saveAndFlush(ChecklistItem.create(
+                mine.getId(), "관리", "외벽 상태", null, 1, null, "준공 30년이 넘은 단지라 관리 상태를 한 번 더 확인해요"
+        ));
+        ChecklistItem plain = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "교통", "역까지 거리", null, 2, null)
+        );
+        entityManager.clear();
+
+        assertThat(checklistItemRepository.findById(withReason.getId()).orElseThrow().getSelectionReason())
+                .isEqualTo("준공 30년이 넘은 단지라 관리 상태를 한 번 더 확인해요");
+        assertThat(checklistItemRepository.findById(plain.getId()).orElseThrow().getSelectionReason()).isNull();
+    }
+
     private Long insertMember(String email, String nickname) {
         jdbcTemplate.update(
                 "INSERT INTO member (email, nickname, age_group_public_agreed, "

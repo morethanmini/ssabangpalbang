@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +35,8 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class ChecklistCatalogSelectionService {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     private final FieldVisitAiProperties properties;
     private final ChecklistCatalogLoader catalogLoader;
@@ -79,6 +83,14 @@ public class ChecklistCatalogSelectionService {
             }
             scored = candidateScorer.score(filtered, context);
             shortlist = shortlistSelector.selectShortlist(scored, context);
+            if (!context.apartmentTraits().isEmpty()) {
+                ChecklistSelectionContext traitFree = context.withoutApartmentTraits();
+                context = context.withTraitFreeSelection(shortlistSelector
+                        .selectFinalFallback(candidateScorer.score(filtered, traitFree), traitFree)
+                        .stream()
+                        .map(candidate -> candidate.item().itemCode())
+                        .collect(java.util.stream.Collectors.toSet()));
+            }
         } catch (RuntimeException exception) {
             log.warn(
                     "Catalog filter/score/shortlist failed; using hardcoded fallback. cause={}",
@@ -126,7 +138,8 @@ public class ChecklistCatalogSelectionService {
             }
             ChecklistAiGenerateResponse snapshot = snapshotAssembler.toGenerateResponse(
                     response.itemCodes(),
-                    catalog
+                    catalog,
+                    context::apartmentReasonFor
             );
             return GeneratedChecklistContent.ai(snapshot);
         } catch (ChecklistAiConnectionException exception) {
@@ -185,7 +198,8 @@ public class ChecklistCatalogSelectionService {
                 mappedPriorities,
                 mappedPurpose,
                 shortlistSize,
-                target
+                target,
+                ApartmentTrait.of(input.apartment(), YearMonth.now(SEOUL))
         );
     }
 
@@ -272,7 +286,7 @@ public class ChecklistCatalogSelectionService {
                     .map(scoredCandidate -> scoredCandidate.item().itemCode())
                     .toList();
             ChecklistAiGenerateResponse snapshot =
-                    snapshotAssembler.toGenerateResponse(itemCodes, catalog);
+                    snapshotAssembler.toGenerateResponse(itemCodes, catalog, context::apartmentReasonFor);
             return GeneratedChecklistContent.fallback(snapshot, reason,
                     aiCalled, "CATALOG",
                     List.of(new GeneratedChecklistContent.FallbackStep("CATALOG", reason)));

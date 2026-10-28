@@ -404,6 +404,11 @@ erDiagram
     }
 ```
 
+### V81 체크리스트 항목 선택 이유 (AI-009, S15P31F104-46)
+
+- `V81__add_checklist_item_selection_reason.sql`: `checklist_item.selection_reason VARCHAR(200) NULL`. 단지 특성(준공 30년 이상, 세대당 주차 1대 미만) 때문에 넣은 항목의 이유. 기존 항목·공통 기준 항목은 NULL.
+- 롤백: 새 버전으로 열을 지운다(적용된 V81은 고치지 않는다).
+
 ### V66 음성 분배 반영 출처 (FE-007, S15P31F104-45)
 
 - `V66__add_field_record_voice_source.sql`: `field_record`에 `source_record_id`(출처 STT 기록, 자기 참조 FK), `source_version`(반영 당시 STT 문장 SHA-256), `source_spans`(JSONB 배열 `[{seq, charStart, charEnd, startMs, endMs}]`)를 추가한다.

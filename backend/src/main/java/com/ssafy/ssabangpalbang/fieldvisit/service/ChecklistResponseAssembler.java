@@ -164,7 +164,8 @@ final class ChecklistResponseAssembler {
                 item.getDisplayOrder(),
                 isCompleted(answer),
                 answer == null ? null : toOffset(answer.getCompletedAt()),
-                recordCount
+                recordCount,
+                item.getSelectionReason()
         );
     }
 
@@ -191,7 +192,8 @@ final class ChecklistResponseAssembler {
                 isCompleted(answer),
                 answer == null ? null : toOffset(answer.getCompletedAt()),
                 recordCount,
-                recordSummary
+                recordSummary,
+                item.getSelectionReason()
         );
     }
 

@@ -26,7 +26,12 @@ class AiExecutionFallbackTrailTest {
         var brokenAssembler = new ChecklistCatalogSnapshotAssembler() {
             @Override
             public com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiGenerateResponse
-            toGenerateResponse(List<String> codes, ChecklistCatalog catalog) {
+            toGenerateResponse(
+                    List<String> codes,
+                    ChecklistCatalog catalog,
+                    java.util.function.Function<
+                            com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogItem, String> reasonFor
+            ) {
                 throw new ChecklistCatalogException("snapshot failed");
             }
         };

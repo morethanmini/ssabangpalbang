@@ -31,7 +31,8 @@ public record ChecklistGenerateResponse(
             int displayOrder,
             boolean isCompleted,
             OffsetDateTime completedAt,
-            int recordCount
+            int recordCount,
+            String selectionReason
     ) {
     }
 }
