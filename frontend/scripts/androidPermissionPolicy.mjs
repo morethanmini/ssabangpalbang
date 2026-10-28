@@ -90,15 +90,19 @@ export function evaluateManifest(manifest, track) {
   for (const name of FORBIDDEN_IN_ALL) {
     if (permissions.has(name)) errors.push(`금지 권한 포함: ${name}`);
   }
+  for (const name of DEBUG_ONLY_PERMISSIONS) {
+    if (!permissions.has(name)) continue;
+    if (manifest.debuggable) {
+      warnings.push(`디버그 빌드 전용 권한(릴리즈에는 없어야 함): ${name}`);
+    } else {
+      errors.push(`릴리즈 금지 권한 포함: ${name}`);
+    }
+  }
 
   if (track === 'core') {
     for (const name of FORBIDDEN_IN_CORE) {
-      if (!permissions.has(name)) continue;
-      if (manifest.debuggable && DEBUG_ONLY_PERMISSIONS.includes(name)) {
-        warnings.push(`디버그 빌드 전용 권한(릴리즈에는 없어야 함): ${name}`);
-      } else {
-        errors.push(`core 금지 권한 포함: ${name}`);
-      }
+      if (!permissions.has(name) || DEBUG_ONLY_PERMISSIONS.includes(name)) continue;
+      errors.push(`core 금지 권한 포함: ${name}`);
     }
     for (const type of manifest.foregroundServiceTypes) {
       if (type === 'location') {
