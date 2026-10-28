@@ -3,7 +3,15 @@ import { readFile } from 'node:fs/promises';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import * as ts from 'typescript';
-import { swipeGalleryHandlers, photoPagerInitializer } from './testUtils/componentContracts.mjs';
+import {
+  swipeGalleryHandlers,
+  photoPagerInitializer,
+  fullscreenGalleryHandlers,
+  fullscreenPageHandler,
+  fullscreenModalContract,
+  pagerPhotoPress,
+  inlinePagerKey,
+} from './testUtils/componentContracts.mjs';
 const source = await readFile(new URL('./adPhotos.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -138,4 +146,77 @@ test('representative image positions the real pager after content layout, not on
   initialize();
   initialize();
   assert.deepEqual(calls, [{ x: 344, y: 0, animated: false }]);
+});
+test('only a currently available photo opens fullscreen and closing restores the inline page without resetting the photo ID', async () => {
+  const selected = [],
+    visible = [],
+    scrolled = [];
+  const actions = (await fullscreenGalleryHandlers())(
+    [photo('a'), photo('b')],
+    { index: 1 },
+    344,
+    (id) => selected.push(id),
+    (flag) => visible.push(flag),
+    { current: { scrollTo: (arg) => scrolled.push(arg) } },
+  );
+  actions.openPhoto('private-or-expired');
+  assert.deepEqual(visible, []);
+  actions.openPhoto('b');
+  assert.deepEqual(selected, ['b']);
+  assert.deepEqual(visible, [true]);
+  actions.closeViewer();
+  assert.deepEqual(visible, [true, false]);
+  assert.deepEqual(selected, ['b']);
+  // A pre-unmount scroll can be undone by the modal restoring focus to the old thumbnail.
+  assert.deepEqual(scrolled, []);
+});
+test('inline pager remounts across viewer visibility changes and initializes at the retained selection', async () => {
+  const keyFor = await inlinePagerKey(),
+    photos = [photo('a'), photo('b')];
+  assert.notEqual(keyFor(photos, 344, true), keyFor(photos, 344, false));
+  const calls = [];
+  const initialize = (await photoPagerInitializer())(
+    { x: 344, y: 0 },
+    { current: false },
+    { current: { scrollTo: (arg) => calls.push(arg) } },
+  );
+  initialize();
+  assert.deepEqual(calls, [{ x: 344, y: 0, animated: false }]);
+});
+test('fullscreen scroll uses its own measured viewport width rather than the inline thumbnail width', async () => {
+  const selected = [];
+  const scroll = (await fullscreenPageHandler())(
+    { width: 390, height: 700 },
+    [photo('a'), photo('b')],
+    (id) => selected.push(id),
+    model.galleryIndexForOffset,
+  );
+  scroll({ nativeEvent: { contentOffset: { x: 390 } } });
+  scroll({ nativeEvent: { contentOffset: { x: 0 } } });
+  scroll({ nativeEvent: { contentOffset: { x: NaN } } });
+  assert.deepEqual(selected, ['b', 'a']);
+});
+test('native modal request-close uses the real close callback and fullscreen pager contains the image at viewport height', async () => {
+  let closed = 0;
+  const close = () => closed++;
+  const props = (await fullscreenModalContract())(
+    true,
+    close,
+    { width: 390, height: 700 },
+    { index: 1 },
+  );
+  assert.equal(props.visible, true);
+  assert.equal(props.onRequestClose, close);
+  props.onRequestClose();
+  assert.equal(closed, 1);
+  assert.equal(props.fit, 'contain');
+  assert.equal(props.width, 390);
+  assert.equal(props.height, 700);
+  assert.equal(props.initialIndex, 1);
+});
+test('actual image press callback opens the tapped photo ID rather than the representative or row index', async () => {
+  const selected = [];
+  const press = (await pagerPhotoPress())(photo('b'), (id) => selected.push(id));
+  press();
+  assert.deepEqual(selected, ['b']);
 });
