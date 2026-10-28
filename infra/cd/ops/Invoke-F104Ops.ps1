@@ -17,8 +17,10 @@
                credentials as presence + sha12 only, runtime RAG check (synthetic request only while RAG is
                disabled), stdout/stderr log counts, chatbot answer status/latency counts, RAG DB readiness
     ragenable  S15P31F104-23 chatbot RAG with a dedicated read-only DB role. -RagMode plan (default, read-only)
+               , probe (plan + one real chatbot LLM call, synthetic question, no DB)
                or apply -TargetSha <sha production runs>: role (SELECT on 5 tables, SCRAM verifier), model
-               warm-up, .env.prod RAG keys, recreate ai only, verify incl. one real answer, rollback on failure
+               warm-up, .env.prod RAG keys (+ CHATBOT_AI_API_BASE_URL/MODEL when the chatbot LLM client is
+               not configured), recreate ai only, verify incl. one real answer, rollback on failure
     migreview  record a person's review of one migration file (-MigrationName, -MigrationSha256) in the root-owned
                /etc/f104-reviewed-migrations.sha256 (patch release 4 honors it for trigger functions)
     domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
@@ -60,7 +62,7 @@ param(
   [string]$MigrationSha256 = '',
   [ValidateSet('plan', 'apply')]
   [string]$DomainMode = 'plan',
-  [ValidateSet('plan', 'apply')]
+  [ValidateSet('plan', 'probe', 'apply')]
   [string]$RagMode = 'plan',
   [string]$KeyPath = (Join-Path $HOME '.ssh\ssafy-f104\K15F104T.pem'),
   [string]$Target = 'ubuntu@k15f104.p.ssafy.io',

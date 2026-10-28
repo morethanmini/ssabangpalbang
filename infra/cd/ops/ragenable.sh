@@ -4,6 +4,7 @@
 #         table/pgvector/index state, log_statement, memory/disk, model cache and a real download probe,
 #         CD state and release lock, leftovers of earlier runs (password files, .env.prod backups,
 #         the last warm-up error), Kumho Daewoo apartment id
+#   probe plan + one real chatbot LLM call (synthetic question, no DB) with the LLM settings apply would set
 #   apply (person-approved; -RagMode apply -TargetSha <sha the AI and app run>)
 #     precheck  same as plan + production runs TargetSha, .env.prod still has RAG_ENABLED=false and an
 #               empty RAG account, the role is absent or exactly the NOLOGIN role an earlier run left
@@ -14,7 +15,9 @@
 #                  LOGIN; SELECT on apartment, apartment_rag_document, apartment_transaction, report,
 #                  study only, default_transaction_read_only=on, statement_timeout 10s; the password is
 #                  generated here and sent to PostgreSQL as a SCRAM verifier (never as plain text)
-#               3. back up .env.prod, set RAG_ENABLED=true, AI_REPORT_DB_USER/PASSWORD
+#               3. back up .env.prod, set RAG_ENABLED=true, AI_REPORT_DB_USER/PASSWORD, and when the
+#                  chatbot LLM client is not configured CHATBOT_AI_API_BASE_URL/CHATBOT_AI_MODEL (the GMS
+#                  Gemini endpoint and model the ai container already has in GMS_GEMINI_*)
 #               4. rendered Compose: only those keys change for ai, nothing for app
 #               5. recreate the ai container only, same image
 #     verify    health ragEnabled=true, RAG settings valid, role session read-only with exactly the
@@ -27,6 +30,9 @@
 # 2026-10-28 first apply failed MODEL_WARMUP_FAILED: `timeout 900 docker exec` ran the docker binary
 # instead of lib.sh's sudo wrapper function (the ssh user is not in the docker group). Commands run
 # under timeout/xargs must call `sudo -n docker` themselves.
+# 2026-10-28 second apply: RAG worked (role, model, health) but the answer failed PROVIDER_FAILED. The chatbot
+# LLM client takes AI_API_BASE_URL/AI_MODEL (or CHATBOT_AI_*), which .env.prod (from .env.prod.example) leaves
+# empty; the checklist works because it reads GMS_GEMINI_*. The client was "not configured" and never called GMS.
 export LC_ALL=C
 MODE=${F104_RAG_MODE:-plan}
 ROLE=f104_rag_reader
@@ -47,7 +53,7 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 1' HUP INT TERM
 trap '' PIPE
-case "$MODE" in plan|apply) ;; *) fail INVALID_RAG_MODE "$MODE" ;; esac
+case "$MODE" in plan|probe|apply) ;; *) fail INVALID_RAG_MODE "$MODE" ;; esac
 
 fp() { printf '%s' "$1" | sha256sum | cut -c1-12; }
 envval() { sudo -n sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -1 | tr -d '"'"'"'\r'; }
@@ -68,8 +74,18 @@ rendered() {
   HOME=/home/ubuntu "$COMPOSE" config --format json 2>>"$ERRLOG" \
     | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["services"][sys.argv[1]].get("environment") or {}))' "$1" | hash_env
 }
-CHANGED_KEYS_RE='^(RAG_ENABLED|RAG_DB_USER|RAG_DB_PASSWORD|AI_REPORT_DB_USER|AI_REPORT_DB_PASSWORD)='
+CHANGED_KEYS_RE='^(RAG_ENABLED|RAG_DB_USER|RAG_DB_PASSWORD|AI_REPORT_DB_USER|AI_REPORT_DB_PASSWORD|CHATBOT_AI_API_BASE_URL|CHATBOT_AI_MODEL)='
 without_changed() { grep -v -E "$CHANGED_KEYS_RE" "$1"; }
+# The chatbot's LLM client as the ai code builds it (extra args: docker exec -e overrides). No LLM call.
+llm_state() {
+  docker exec "$@" "$AI" python -c '
+from urllib.parse import urlsplit
+from app.providers.llm_provider import create_llm_provider
+from app.schemas.chatbot import CHATBOT_ANSWER_RESPONSE_SCHEMA
+p = create_llm_provider(CHATBOT_ANSWER_RESPONSE_SCHEMA, purpose="CHATBOT")
+base = getattr(p, "endpoint_url", None) or getattr(p, "base_url", "")
+print("configured=%s client=%s host=%s model=%s" % (p.is_configured(), type(p).__name__, urlsplit(base).hostname or "EMPTY", getattr(p, "model", "") or "EMPTY"))' 2>&1 | tail -1 | mask
+}
 
 # Everything that decides what the role can do, as one comparable line (constant SQL).
 ROLE_STATE_SQL="
@@ -149,6 +165,20 @@ done
 AI_IMAGE_REF=$(docker inspect -f '{{.Config.Image}}' "$AI"); AI_IMAGE_ID=$(image_id_of "$AI")
 AI_REV=$(image_revision "$AI_IMAGE_ID"); APP_REV=$(image_revision "$(image_id_of "$APP")")
 kv REVISIONS "ai=$AI_REV app=$APP_REV"
+# Chatbot LLM settings apply would add: the GMS Gemini endpoint/model the ai container already has.
+GMS_MODEL=$(ai_env GMS_GEMINI_MODEL); GMS_ENDPOINT=$(ai_env GMS_GEMINI_ENDPOINT_URL)
+LLM_MODEL=${F104_CHATBOT_LLM_MODEL:-$GMS_MODEL}
+LLM_BASE=${F104_CHATBOT_LLM_BASE_URL:-}
+if [ -z "$LLM_BASE" ] && [ -n "$GMS_MODEL" ] && [ "${GMS_ENDPOINT%/v1beta/models/"$GMS_MODEL":generateContent}" != "$GMS_ENDPOINT" ]; then
+  LLM_BASE=${GMS_ENDPOINT%/v1beta/models/"$GMS_MODEL":generateContent}
+fi
+ENV_LLM_BASE=$(envval CHATBOT_AI_API_BASE_URL); ENV_LLM_MODEL=$(envval CHATBOT_AI_MODEL)
+LLM_NOW=$(llm_state)
+LLM_PROPOSED=$(llm_state -e CHATBOT_AI_API_BASE_URL="$LLM_BASE" -e CHATBOT_AI_MODEL="$LLM_MODEL")
+case "$LLM_NOW" in configured=True*) SET_LLM=no ;; *) SET_LLM=yes ;; esac
+kv CHATBOT_LLM_NOW "$LLM_NOW"
+kv ENV_CHATBOT_LLM "CHATBOT_AI_API_BASE_URL=${ENV_LLM_BASE:-EMPTY} CHATBOT_AI_MODEL=${ENV_LLM_MODEL:-EMPTY}"
+kv CHATBOT_LLM_PROPOSED "set=$SET_LLM CHATBOT_AI_API_BASE_URL=${LLM_BASE:-UNKNOWN} CHATBOT_AI_MODEL=${LLM_MODEL:-UNKNOWN} -> $LLM_PROPOSED"
 DB_NAME=$(pg_ro "SELECT current_database()")
 ROLE_COUNT=$(pg_ro "SELECT count(*) FROM pg_roles WHERE rolname = 'f104_rag_reader'")
 ROLE_LOGIN=$(pg_ro "SELECT coalesce((SELECT rolcanlogin::text FROM pg_roles WHERE rolname = 'f104_rag_reader'), 'absent')")
@@ -203,11 +233,32 @@ apply would:
   2. role $ROLE: $([ "$ROLE_COUNT" = 1 ] && echo "reuse the existing NOLOGIN role (only when ROLE_MATCHES_EXPECTED=yes): new SCRAM verifier + LOGIN" || echo "CREATE ROLE ... LOGIN (SCRAM verifier) NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 10, default_transaction_read_only=on, statement_timeout=10s, idle_in_transaction_session_timeout=30s, CONNECT/USAGE, SELECT ON $TABLES")
   3. .env.prod (backup first): RAG_ENABLED=true, AI_REPORT_DB_USER=$ROLE, AI_REPORT_DB_PASSWORD=<generated>
      (AI_REPORT_DB_ENABLED stays $(envval AI_REPORT_DB_ENABLED))
+     $([ "$SET_LLM" = yes ] && echo "and CHATBOT_AI_API_BASE_URL=$LLM_BASE, CHATBOT_AI_MODEL=$LLM_MODEL (chatbot LLM client only)" || echo "chatbot LLM client already configured: CHATBOT_AI_* unchanged")
   4. recreate ai only with $AI_IMAGE_REF ($AI_IMAGE_ID)
   5. verify incl. one real Kumho Daewoo answer (1-2 LLM calls), else roll back (.env.prod restored,
      ai recreated, role NOLOGIN)
 PLAN
-if [ "$MODE" = plan ]; then finish_step; exit 0; fi
+if [ "$MODE" = probe ]; then
+  sec "1b. chatbot LLM probe (one real call: synthetic question, no apartment, no DB)"
+  PROBE=$(docker exec -i -e CHATBOT_AI_API_BASE_URL="$LLM_BASE" -e CHATBOT_AI_MODEL="$LLM_MODEL" "$AI" python - <<'PY' 2>&1 | mask | tail -3
+import asyncio, time
+from app.prompts.chatbot_prompt import ANSWER_SYSTEM_PROMPT, build_answer_prompt, current_kst_date
+from app.providers.llm_provider import LlmProviderError, create_llm_provider
+from app.schemas.chatbot import CHATBOT_ANSWER_RESPONSE_SCHEMA
+p = create_llm_provider(CHATBOT_ANSWER_RESPONSE_SCHEMA, purpose="CHATBOT")
+prompt = build_answer_prompt("이 단지의 세대수를 알려 주세요.", None, [], [], today=current_kst_date())
+t0 = time.monotonic()
+try:
+    d = asyncio.run(p.complete_json(ANSWER_SYSTEM_PROMPT, prompt))
+    print("LLM_PROBE=OK fields=%s answer_chars=%d elapsed_s=%.1f" % (",".join(sorted(d)), len(str(d.get("answer") or "")), time.monotonic() - t0))
+except LlmProviderError as e:
+    print("LLM_PROBE=FAIL status=%s message=%s elapsed_s=%.1f" % (e.status_code, str(e)[:120], time.monotonic() - t0))
+PY
+)
+  printf '%s\n' "$PROBE"
+  printf '%s\n' "$PROBE" | grep -q '^LLM_PROBE=OK' || fail LLM_PROBE_FAILED "see LLM_PROBE"
+fi
+if [ "$MODE" != apply ]; then finish_step; exit 0; fi
 
 sec "2. apply preconditions"
 [ -n "${F104_TARGET_SHA:-}" ] || fail TARGET_SHA_REQUIRED "pass -TargetSha <the develop sha production runs>"
@@ -228,6 +279,13 @@ kv ROLE_ACTION "$ROLE_ACTION"
 [ "$(sudo -n grep -c -E '^(RAG_ENABLED|AI_REPORT_DB_USER|AI_REPORT_DB_PASSWORD)=' "$ENV_FILE")" = 3 ] \
   || fail ENV_KEYS_NOT_EXACTLY_ONCE "RAG_ENABLED/AI_REPORT_DB_USER/AI_REPORT_DB_PASSWORD must each appear once"
 [ -n "$APT_ID" ] || fail KUMHO_DAEWOO_NOT_FOUND
+if [ "$SET_LLM" = yes ]; then
+  [ -z "$ENV_LLM_BASE" ] && [ -z "$ENV_LLM_MODEL" ] || fail ENV_CHATBOT_LLM_ALREADY_SET "the client is not configured but CHATBOT_AI_* has values; review (nothing changed)"
+  for k in CHATBOT_AI_API_BASE_URL CHATBOT_AI_MODEL; do
+    [ "$(sudo -n grep -c "^$k=" "$ENV_FILE")" -le 1 ] || fail ENV_KEYS_NOT_EXACTLY_ONCE "$k appears more than once"
+  done
+  case "$LLM_PROPOSED" in configured=True*) ;; *) fail CHATBOT_LLM_NOT_CONFIGURABLE "$LLM_PROPOSED (nothing changed)" ;; esac
+fi
 case "$MODEL_STATE $MODEL_PROBE" in *cached=True*|*download=OK*) ;; *) fail MODEL_NOT_REACHABLE "$MODEL_STATE $MODEL_PROBE" ;; esac
 container_healthy "$AI" && container_healthy "$APP" || fail CONTAINERS_NOT_HEALTHY
 
@@ -355,14 +413,20 @@ kv ROLE_READY "$ROLE ($ROLE_ACTION, LOGIN, state as expected)"
 sudo -n cp -p "$ENV_FILE" "$ENV_FILE.before-ragenable-$TS" || abort BACKUP_FAILED "$ENV_FILE"
 kv BACKUP "$ENV_FILE.before-ragenable-$TS"
 PHASE=env
-sudo -n python3 - "$ENV_FILE" "$WORK/rag.pw" <<'PY' > "$WORK/edit.out" 2>&1
+sudo -n python3 - "$ENV_FILE" "$WORK/rag.pw" "$SET_LLM" "$LLM_BASE" "$LLM_MODEL" <<'PY' > "$WORK/edit.out" 2>&1
 import os, re, sys
-path, pw_file = sys.argv[1:]
+path, pw_file, set_llm, llm_base, llm_model = sys.argv[1:]
 pw = open(pw_file).read()
 values = {"RAG_ENABLED": "true", "AI_REPORT_DB_USER": "f104_rag_reader", "AI_REPORT_DB_PASSWORD": pw}
+optional = {"CHATBOT_AI_API_BASE_URL": llm_base, "CHATBOT_AI_MODEL": llm_model} if set_llm == "yes" else {}
 lines = open(path, encoding="utf-8", newline="").read().splitlines(keepends=True)
-for key, value in values.items():
+for key, value in {**values, **optional}.items():
     hits = [i for i, l in enumerate(lines) if re.match(re.escape(key) + "=", l)]
+    if not hits and key in optional:  # absent from .env.prod: append
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(key + "=" + value + "\n")
+        continue
     if len(hits) != 1:
         sys.exit("KEY_COUNT_NOT_ONE " + key)
     eol = "\r\n" if lines[hits[0]].endswith("\r\n") else "\n"
@@ -392,21 +456,28 @@ diff <(without_changed "$WORK/render-ai-before") <(without_changed "$WORK/render
 PW_SHA=$(sha256sum < "$WORK/rag.pw" | cut -c1-12)
 grep -q -x "RAG_ENABLED=$(fp true)" "$WORK/render-ai-after" && grep -q -x "RAG_DB_USER=$(fp "$ROLE")" "$WORK/render-ai-after" \
   && grep -q -x "RAG_DB_PASSWORD=$PW_SHA" "$WORK/render-ai-after" || abort RENDERED_RAG_VALUES_WRONG ai
-kv RENDERED "ai RAG_ENABLED/RAG_DB_USER/RAG_DB_PASSWORD (and AI_REPORT_DB_USER/PASSWORD) set; app and every other ai setting unchanged"
+if [ "$SET_LLM" = yes ]; then
+  grep -q -x "CHATBOT_AI_API_BASE_URL=$(fp "$LLM_BASE")" "$WORK/render-ai-after" \
+    && grep -q -x "CHATBOT_AI_MODEL=$(fp "$LLM_MODEL")" "$WORK/render-ai-after" || abort RENDERED_CHATBOT_LLM_WRONG ai
+fi
+kv RENDERED "ai RAG_ENABLED/RAG_DB_USER/RAG_DB_PASSWORD (and AI_REPORT_DB_USER/PASSWORD)$([ "$SET_LLM" = yes ] && echo ", CHATBOT_AI_API_BASE_URL/MODEL") set; app and every other ai setting unchanged"
 
 sec "5. recreate ai (same image)"
 PHASE=ai
 recreate_ai || abort AI_RECREATE_FAILED "$(tail -1 "$WORK/compose-up.log" | mask | cut -c1-200)"
-kv AI_RECREATED "$(docker inspect -f '{{.State.StartedAt}}' "$AI") image=$AI_IMAGE_ID"
+AI_STARTED=$(docker inspect -f '{{.State.StartedAt}}' "$AI")
+kv AI_RECREATED "$AI_STARTED image=$AI_IMAGE_ID"
 
 sec "6. verify"
 VERIFY=$(docker exec -i -e F104_APT_ID="$APT_ID" "$AI" python - <<'PY' 2>&1 | mask
 import json, os, time, urllib.error, urllib.request
 import psycopg
+from app.providers.llm_provider import create_llm_provider
 from app.rag.config import RagSettings, is_rag_enabled
-from app.schemas.chatbot import INSUFFICIENT_EVIDENCE_ANSWER
+from app.schemas.chatbot import CHATBOT_ANSWER_RESPONSE_SCHEMA, INSUFFICIENT_EVIDENCE_ANSWER
 out = []
 out.append("RUNTIME_RAG_ENABLED=%s" % is_rag_enabled())
+out.append("CHATBOT_LLM_CONFIGURED=%s" % create_llm_provider(CHATBOT_ANSWER_RESPONSE_SCHEMA, purpose="CHATBOT").is_configured())
 s = RagSettings.from_env()
 with psycopg.connect(host=s.host, port=s.port, dbname=s.database, user=s.user, password=s.password, connect_timeout=5) as c:
     cur = c.cursor()
@@ -435,12 +506,18 @@ printf '%s\n' "$VERIFY"
 fails=""
 for want in RUNTIME_RAG_ENABLED=True ROLE_READ_ONLY=on SELECT_apartment=True SELECT_apartment_rag_document=True \
             SELECT_apartment_transaction=True SELECT_report=True SELECT_study=True WRITE_RAG=False SELECT_member=False \
-            HEALTH_RAG_ENABLED=True ANSWER_HTTP=200; do
+            HEALTH_RAG_ENABLED=True CHATBOT_LLM_CONFIGURED=True ANSWER_HTTP=200; do
   printf '%s\n' "$VERIFY" | grep -q -F "$want" || fails="$fails $want"
 done
 [ "$(others_ids)" = "$(cat "$WORK/others-before")" ] || fails="$fails OTHER_CONTAINER_RECREATED"
 case "$(model_state)" in *cached=True*) ;; *) fails="$fails MODEL_NOT_CACHED" ;; esac
-[ -z "$fails" ] || abort VERIFY_FAILED "missing:$fails"
+if [ -n "$fails" ]; then
+  # The rollback replaces the recreated container and its log: keep the failure lines first.
+  echo "ai failure log lines since the recreate (code, cause type, provider status):"
+  docker logs --since "$AI_STARTED" "$AI" 2>&1 | grep -a -E 'chatbot answer failed|JSON parse failed|query rewrite failed|not configured' \
+    | mask | cut -c1-220 | tail -6
+  abort VERIFY_FAILED "missing:$fails"
+fi
 PHASE=done
 unlock
 kv RAG_ENABLE_RESULT PASS
