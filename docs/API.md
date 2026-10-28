@@ -39161,6 +39161,50 @@ JSON 액션은 최초/재시도 모두 200 공통 envelope, `Cache-Control:no-st
 
 전체 폼/실저장소/공개 피드 완료와 구분한다. [요구사항](requirements/BM-PHOTOS.md), [검증 기록](review/BM-PHOTOS_VERIFICATION.md).
 
+---
+
+## FE-040 / FE-026 앱 아파트 매물 조회 — 비노출 계약
+
+2026-10-27 전달 단위: S15P31F104-241(FE-040). 제한 조회·UI 통합만 해당하며 FE-026/FE-036의 전체 공개 인수 완료가 아니다. 정책 정본은 `docs/requirements/FE-026.md`, 이번 통합 근거는 `docs/review/FE-040_VERIFICATION.md`를 참조한다.
+
+2026-10-27 화면 정책: 현재 앱의 매물 조회·카드·필터는 단지 상세(DETAIL)에만 둔다. 지도 마커·선택 광고 카드·지도 하단 목록은 분양(PRESALE) 전용이며 매물·제휴 광고를 표시하거나 매물 API를 요청하지 않는다. 찜 화면은 장소/리포트·겹쳐/목록·검색/정렬을 유지하고 광고·광고 진입점·광고 조회를 제공하지 않는다. 찜한 단지에서 기존 단지 상세로 이동한 후 해당 단지의 매물·제휴를 확인한다. 아래 MAP/LIST/FAVORITES 서버·전송 계약은 호환용 DISABLED 응답만 보존하며 해당 화면의 노출 승인으로 간주하지 않는다.
+
+앱 JWT 전용. 관리자 쿠키만으로 접근할 수 없고 BE-050의 원본·검수·감사 데이터를 재사용하지 않는다. 실제 게시 승인·조회 DTO·문의·청구는 별도 범위이며 현재 데이터 검색/노출 활성화 기능은 없다.
+
+### `GET /api/v1/advertising/listings`
+
+- Query `placement=MAP|LIST|DETAIL|FAVORITES` 필수. MAP/LIST는 화면 viewport의 `west,south,east,north`(유한 좌표·정상 순서)가 필요하다. DETAIL은 양의 `apartmentId` 하나이며 서버에서 현재 서울 25개 자치구를 확인한다. FAVORITES는 인증된 사용자 문맥만 표시하며 사용자 ID/찜 ID 배열을 입력·응답하지 않는다. 서로 다른 문맥 필드를 혼용하지 않는다.
+- `tradeType=SALE|JEONSE|MONTHLY_RENT` 선택. SALE은 `minSaleWon,maxSaleWon`, JEONSE는 `minDepositWon,maxDepositWon`, MONTHLY_RENT는 보증금 두 값과 `minMonthlyRentWon,maxMonthlyRentWon`을 사용한다. 전체 거래유형에는 가격 필터를 넣지 않는다.
+- 금액은 원화 정수 문자열(최대 18자리), 면적 `minAreaM2,maxAreaM2`는 양수·소수 최대 2자리·BE-050 정밀도 한도(10자리) 내 문자열. 최소>최대·음수·지수/공백·타입에 맞지 않는 가격 필드는 400. 빈 문자열은 미입력이며 0원을 생성하지 않는다. 금액 9007199254740993도 문자열 그대로 반환한다.
+- 선택 `beforeId>0`, `size=1..100`(기술 기본20). 현재는 항상 빈 목록으로 nextCursor=null/hasMore=false다. 알 수 없는 query key/중복 key/활성화·미리보기·개인화·기기 GPS 입력은 400이다.
+- 성공은 ApiResponse code `LISTING_FEED_SUCCESS`, `Cache-Control: no-store`.
+
+```json
+{
+  "mode":"DISABLED","displayEnabled":false,"asOf":"2026-10-26T00:00:00Z",
+  "context":{"placement":"DETAIL","apartmentId":1,"bounds":null,
+    "filters":{"tradeType":null,"minSaleWon":null,"maxSaleWon":null,
+      "minDepositWon":null,"maxDepositWon":null,"minMonthlyRentWon":null,
+      "maxMonthlyRentWon":null,"minAreaM2":null,"maxAreaM2":null}},
+  "items":[],"nextCursor":null,"hasMore":false,
+  "policy":{"maxCount":null,"minRepeatMs":null}
+}
+```
+
+context는 요청 화면/필터만 정규화하며 MAP/LIST bounds는 west/south/east/north 객체다. DISABLED는 조건에 맞는 데이터가 없는 EMPTY와 다르다. 관리자/사업자 식별자·소유자 연락처·원본 사진/증빙/감사·찜 이력은 없다. DETAIL의 미존재 단지404/APARTMENT_NOT_FOUND, 비서울/잘못된 입력400/INVALID_INPUT_VALUE. 지도 문맥은 단지·사업자/매물/찜 테이블을 검색하지 않는다.
+
+### `GET /api/v1/advertising/listings/{listingId}`
+
+앱 JWT 필수. 양의 Long ID는 존재/승인 여부와 관계없이 항상404/LISTING_NOT_FOUND. 0/음수/형식 오류/추가 query는400. ID를 추측하거나 실제 관리자 검수 완료 ID를 알아도 상세/연락처를 노출하지 않는다. 앱은 '현재 볼 수 없는 매물이에요'로 처리하며 관리자 API/개발 fixture로 폴백하지 않는다.
+
+### 클라이언트·정책 경계
+
+2026-10-27 매물 UI 단순화: 목록·상세의 확인일 표시, 거래유형/가격/면적 필터 UI, 별도 단지 정보 이동 버튼과 footer 공간을 제거한다. 현재 화면 조회에는 빈 필터를 사용하며 중개 매물 카드의 단지명·가격·전용면적·층·입주 정보와 광고/호가 안내는 유지한다. 카드의 매물 상세 진입과 뒤로 가기는 유지한다. 내부 확인일·기존 서버/전송의 필터 정밀도 검증 계약은 변경하지 않는다. 이사/인테리어 업체 분류 탭은 별개로 유지한다.
+
+core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gate와 표시 모델·섹션은 DETAIL만 허용한다. 응답은 비활성 계약만 엄격히 받아들이고 ACTIVE/ADMIN_PREVIEW/items 비어 있지 않음/다른 문맥 응답을 거부한다. 세션·선택 단지·필터별 캐시 분리·취소를 적용한다. 찜 변경은 광고 조회·광고 캐시 무효화를 유발하지 않는다. 정상 앱에는 광고 진입점/샘플을 표시하지 않으며 개발 미리보기만 기존 UI를 사용한다. 노출 수·간격·빈도·기간·가격·중복/이의제기·공개 검수/개인정보 정책은 팀 합의 필요다. Flyway/ERD/영속 모델 변경 없음.
+
+---
+
 ## 폐기된 API
 
 ### `GET /api/v1/reports/public/{publicId}`
