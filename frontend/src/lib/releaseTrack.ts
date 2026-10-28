@@ -26,6 +26,7 @@ export const APP_HOME_ROUTE = isCoreTrack ? '/(app)/(tabs)/map' : '/(app)/(tabs)
  * 그룹 세그먼트가 빠지므로 '/study/3', '/home' 형태로 비교합니다.
  */
 const CORE_BLOCKED_SEGMENTS = new Set([
+  'listing',
   'ads-preview',
   'home',
   'community',

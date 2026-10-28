@@ -10,6 +10,12 @@ import java.util.Optional;
 
 public interface ApartmentRepository extends JpaRepository<Apartment, Long> {
 
+    /** Bounded scalar PK lookup, including null district on an existing apartment. */
+    interface ListingFeedDistrict { Long getId(); String getDistrictCode(); }
+
+    @Query("select a.id as id,a.districtCode as districtCode from Apartment a where a.id=:id")
+    Optional<ListingFeedDistrict> findListingFeedDistrict(@Param("id") Long id);
+
     Optional<Apartment> findByComplexCode(String complexCode);
 
     List<Apartment> findByDistrictCode(String districtCode);
