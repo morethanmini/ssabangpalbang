@@ -35966,11 +35966,11 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 `averageRating`은 소수 첫째 자리 반올림, 리뷰가 없으면 `null`. `ratingCounts`는 0.5점을 내림해 센다(4.5점은 `"4"`).
 
-## 리포트 공개본 (BE-011)
+## 리포트 공개본 (BE-011·BE-012)
 
-담당: 이상민(S15P31F104-34). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
+담당: 이상민(S15P31F104-34 생성, S15P31F104-36 철회). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
-기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013). 철회는 BE-012.
+기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
 
 | Method | URI | 누가 | 설명 |
@@ -35980,6 +35980,9 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 비식별 사본 승인 |
 | POST | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 만들기 |
 | GET | `/api/v1/report-publications/{publicationId}` | 로그인 회원 누구나 | 공개본 조회 |
+| DELETE | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 철회 |
+| DELETE | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 철회 |
+| DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
 
 공개 조건(POST):
 
@@ -36075,6 +36078,20 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 ```
 
 작성자는 "참여자 N"으로만 보인다(D5). 회원 ID·닉네임, 참여자 참조(`P1`), 근거 기록 ID, 원본 메모·STT·녹음·동선·원본 사진은 응답과 저장 스냅샷 어디에도 없다. `photos[].url`은 사본 URL 발급이 일시적으로 실패하면 `null`일 수 있다.
+
+### 철회 (BE-012)
+
+모두 `data` 없음이고 다시 보내도 같다. 철회한 공개본은 지우지 않고 `WITHDRAWN`으로 남겨 철회 시각·회원·사유(`LEADER`·`CONSENT_REVOKED`·`PHOTO_REVOKED`)를 기록한다.
+
+| API | 성공 코드 | 동작 |
+| --- | --- | --- |
+| `DELETE /publication` | `REPORT_PUBLICATION_WITHDRAW_SUCCESS` | 스터디장만(아니면 `403`). 살아 있는 공개본을 내린다. 없어도 성공 |
+| `DELETE /publication/consent` | `REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS` | 임장 참여자만(아니면 `403`). 동의를 지우고, 동의가 있었으면 살아 있는 공개본도 내린다(텍스트 공개는 작성자 전원 동의가 조건) |
+| `DELETE /publication/photos/{fieldRecordId}` | `REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS` | 사진 작성자만(아니면 `403`, 이 리포트 사진이 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`). 그 사진의 승인을 지우고, 살아 있는 공개본에 그 사진이 들어 있으면 공개본을 내린다 |
+
+- 철회된 공개본은 `GET /report-publications/{publicationId}`가 `404`이고, 공개 전 점검의 `publicationId`는 `null`이다. 새 사진 URL은 그 순간부터 발급하지 않는다.
+- 이미 발급된 사진 URL은 응답의 `expiresAt`(미디어 게이트웨이가 정한 만료 시각)까지 유효하다. 내려받은 파일의 회수는 보장하지 않는다(PM-001 정책 7).
+- 스터디장이 다시 공개하면 새 `publicationId`·`version`이 생긴다(D3: 숨긴 뒤 재검토하고 재공개). 승인을 철회한 사진은 `NOT_APPROVED`로 빠진다.
 
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
