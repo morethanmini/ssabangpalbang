@@ -13,6 +13,9 @@
     domaincheck read-only review of the INF-003 admin script (owner, sha256, full text, risky commands),
                nginx global-name conflicts, certificates, DNS, what the new domain answers
     review     envcheck -> domaincheck
+    chatbotcheck read-only (S15P31F104-23): why chatbot answers end FAILED - AI RAG flag/settings source,
+               credentials as presence + sha12 only, runtime RAG check (synthetic request only while RAG is
+               disabled), stdout/stderr log counts, chatbot answer status/latency counts, RAG DB readiness
     migreview  record a person's review of one migration file (-MigrationName, -MigrationSha256) in the root-owned
                /etc/f104-reviewed-migrations.sha256 (patch release 4 honors it for trigger functions)
     domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
@@ -36,7 +39,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'chatbotcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
