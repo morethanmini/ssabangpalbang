@@ -107,8 +107,8 @@ Java 기본 루트는 `backend/src/main/java/com/ssafy/ssabangpalbang/`, 테스�
 - [x] **Step 5: API/ERD/요구사항 문서 갱신.** 새 키·3SP/활성 스프린트·BE-074 연결·신규 endpoint·미출시를 명시. PM-025 확정 보존 정책은 유지하되 미구현이며, 제공자/TTL·재사용 기간은 미정. 기존 BE-074/INF-004를 완료 처리하지 않는다.
 - [x] **Step 6: `./gradlew test --no-daemon --console=plain`, `git diff --check` 실행.** JUnit XML로 실행/실패/오류/skip 집계. 기본 test의 postgres/stt-kafka-e2e/matching-eval 제외를 명시하고 선택 통합 테스트를 실행했다고 주장하지 않는다.
 - [x] **Step 7: 검증 문서에 RED/GREEN·전체 결과·테스트 한계를 기록하고 `feat(<키>): 본인확인 차단 조회 계약과 문서 추가` 로컬 커밋.**
-- [ ] **Step 8: 직접 구현 전체 브랜치의 마지막 독립 리뷰 1회.** 실제 제공자 암호 검증·DB/분산 replay 방지·이름 암호화/파기·거주 신청 연동 미검증을 명시. Important/Critical 수정 시 TDD와 관련/전체 회귀를 재실행한다.
-- [ ] **Step 9: 신규 Jira에 실제 완료 범위/커밋/검증/남은 관문만 기록하고 사용자에게 결과 전달.** 완료 코드 push/MR/Done/배포는 하지 않는다. 원 BE-074와 INF-004 상태 유지.
+- [x] **Step 8: 직접 구현 전체 브랜치의 마지막 독립 리뷰 1회.** 실제 제공자 암호 검증·DB/분산 replay 방지·이름 암호화/파기·거주 신청 연동 미검증을 명시. Important/Critical 수정 시 TDD와 관련/전체 회귀를 재실행한다.
+- [x] **Step 9: 신규 Jira에 실제 완료 범위/커밋/검증/남은 관문만 기록하고 사용자에게 결과 전달.** 완료 코드 push/MR/Done/배포는 하지 않는다. 원 BE-074와 INF-004 상태 유지. Jira 검증 댓글 284935, 신규 기능은 여전히 In Progress이며 원격에는 착수 커밋만 있다.
 
 ## Self-review
 
