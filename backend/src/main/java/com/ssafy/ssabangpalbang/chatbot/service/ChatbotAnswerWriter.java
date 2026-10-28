@@ -34,6 +34,10 @@ public class ChatbotAnswerWriter {
     static final String GENERIC_FAIL_REASON =
             "답변을 생성하지 못했습니다. 잠시 후 다시 질문해 주세요.";
 
+    /** AI가 기능 비활성(RAG_DISABLED)으로 거절했을 때다. 다시 질문해도 같으므로 재시도를 권하지 않는다. */
+    static final String UNAVAILABLE_FAIL_REASON =
+            "현재 챗봇 답변 기능을 사용할 수 없습니다.";
+
     private final ChatbotAiClient aiClient;
     private final ChatbotMessageRepository messageRepository;
     private final ChatbotConversationRepository conversationRepository;
@@ -72,18 +76,28 @@ public class ChatbotAnswerWriter {
                     event.assistantMessageId()
             ));
         } catch (RuntimeException exception) {
+            ChatbotAiException aiException =
+                    exception instanceof ChatbotAiException found ? found : null;
             log.warn(
-                    "AI 답변 호출이 실패했습니다. messageId={}",
+                    "AI 답변 호출이 실패했습니다. messageId={}, aiErrorCode={}, retryable={}",
                     event.assistantMessageId(),
+                    aiException == null ? null : aiException.getErrorCode(),
+                    aiException != null && aiException.isRetryable(),
                     exception
             );
             if (deferRetryableFailure
-                    && exception instanceof ChatbotAiException aiException
+                    && aiException != null
                     && aiException.isRetryable()) {
                 message.deferRetry(Instant.now());
                 return;
             }
-            failAndTouch(message, event.conversationId());
+            failAndTouch(
+                    message,
+                    event.conversationId(),
+                    aiException != null && aiException.isDisabled()
+                            ? UNAVAILABLE_FAIL_REASON
+                            : GENERIC_FAIL_REASON
+            );
             return;
         }
 
@@ -93,7 +107,7 @@ public class ChatbotAnswerWriter {
                     "AI가 빈 답변을 반환했습니다. messageId={}",
                     event.assistantMessageId()
             );
-            failAndTouch(message, event.conversationId());
+            failAndTouch(message, event.conversationId(), GENERIC_FAIL_REASON);
             return;
         }
 
@@ -137,9 +151,13 @@ public class ChatbotAnswerWriter {
         return message;
     }
 
-    private void failAndTouch(ChatbotMessage message, Long conversationId) {
+    private void failAndTouch(
+            ChatbotMessage message,
+            Long conversationId,
+            String failReason
+    ) {
         Instant completedAt = Instant.now();
-        message.fail(GENERIC_FAIL_REASON, completedAt);
+        message.fail(failReason, completedAt);
         touchConversation(conversationId, completedAt);
     }
 

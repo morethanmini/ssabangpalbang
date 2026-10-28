@@ -23978,6 +23978,14 @@ basisType = NONE
 - 성공 시 `content`, `basisType`, `basisLabel`, `sourcesJson`, `completedAt`을 저장하고 `status = COMPLETED`로 변경한다.
 - 실패 시 `status = FAILED`, 정제된 `failReason`, `completedAt`을 저장한다.
 - 성공·실패 갱신 후 대화의 `lastMessageAt`을 AI 메시지 완료 시각으로 갱신할 수 있다.
+- 실패 사유 구분(2026-10-28, S15P31F104-23): AI 오류 응답의 `detail.code = RAG_DISABLED`(챗봇 RAG 비활성 설정,
+  현재 HTTP 503)로 거절하면 다시 질문해도 같으므로 재시도하지 않고 바로 `FAILED`로 저장하며 `failReason`은
+  `현재 챗봇 답변 기능을 사용할 수 없습니다.`이다. 그 밖의 AI 실패(연결·타임아웃·5xx·빈 답변)는 기존 문구
+  `답변을 생성하지 못했습니다. 잠시 후 다시 질문해 주세요.`를 쓴다. 유실 이벤트 복구도 `RAG_DISABLED`는
+  `PENDING`으로 되돌리지 않는다.
+- 서버 로그에는 AI 오류 코드(`aiErrorCode`)만 남기고 AI 응답 본문은 남기지 않는다. AI 서버도 실패 코드와
+  원인 예외 클래스·제공자 HTTP 상태만 기록하고, 5xx 본문의 `detail.message`는 고정 문구다(질문·DB·제공자 오류
+  문자열 미포함). `detail.code`는 기존 값 그대로다.
 
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 
