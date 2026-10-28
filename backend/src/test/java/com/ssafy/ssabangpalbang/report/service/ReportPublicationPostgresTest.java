@@ -351,6 +351,49 @@ class ReportPublicationPostgresTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void 리포트_완료_뒤_기록이_지워진_미동의_작성자도_동의_대상이다() {
+        service.consent(leader, reportId);
+        // 탈퇴 파기는 기록을 지우지 않고 deleted_at만 찍는다. 분석문에는 이미 그 기록이 들어가 있다.
+        jdbc.update("UPDATE field_record SET deleted_at = now() + INTERVAL '1 minute' WHERE author_id = ?",
+                participant);
+
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_CONSENT_MISSING);
+
+        // 리포트 완료 전에 지운 기록은 분석문에 들어가지 않았으므로 동의 대상이 아니다.
+        jdbc.update("UPDATE field_record SET deleted_at = now() - INTERVAL '1 hour' WHERE author_id = ?",
+                participant);
+        assertThat(service.publish(leader, reportId).version()).isEqualTo(1);
+    }
+
+    @Test
+    void 기록이_없는_참여자는_동의할_수_없고_동의를_지워도_공개본을_내리지_못한다() {
+        long silent = member("silent");
+        jdbc.update("""
+                INSERT INTO field_participant (session_id, member_id, status, started_at, ended_at, end_reason)
+                VALUES (?, ?, 'ENDED', now() - INTERVAL '2 hours', now() - INTERVAL '1 hour', 'COMPLETED')
+                """, sessionId, silent);
+        consentAll();
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        assertError(() -> service.consent(silent, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        // 이전 규칙으로 남은 동의 행이 있어도 철회가 공개본을 내리지 않는다.
+        jdbc.update("INSERT INTO report_publication_consent (report_id, member_id) VALUES (?, ?)", reportId, silent);
+        service.revokeConsent(silent, reportId);
+
+        assertThat(service.get(outsider, publicationId).publicationId()).isEqualTo(publicationId);
+    }
+
+    @Test
+    void 스터디가_취소되면_기존_공개본이_있어도_공개_요청은_409고_점검에도_공개본이_없다() {
+        consentAll();
+        service.publish(leader, reportId);
+        jdbc.update("UPDATE study SET canceled_at = now() WHERE id = ?", studyId);
+
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        assertThat(service.preview(leader, reportId).publicationId()).isNull();
+    }
+
     private void consentAll() {
         service.consent(leader, reportId);
         service.consent(participant, reportId);
