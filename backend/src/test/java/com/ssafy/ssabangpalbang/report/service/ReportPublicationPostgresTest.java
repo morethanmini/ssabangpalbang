@@ -47,7 +47,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * S15P31F104-34(BE-011) 리포트 공개본을 실제 PostgreSQL(Flyway 전체)에서 검증한다: 동의 누락·텍스트 위험·처리 실패 차단,
- * 스터디장 전용, 중복 요청, 사진 사본 승인·재처리·제외 구성, 공개 JSON의 비공개 필드 부재, 공개 뒤 사본 회수.
+ * 스터디장 전용, 중복 요청, 사진 사본 승인·재처리·제외 구성, 공개 JSON의 비공개 필드 부재, 공개 뒤 사본 회수,
+ * S15P31F104-36(BE-012) 스터디장 철회·동의 철회·사진 승인 철회와 재공개.
  */
 @Tag("postgres")
 @Testcontainers
@@ -277,6 +278,77 @@ class ReportPublicationPostgresTest {
         jdbc.update("UPDATE study SET deleted_at = now() WHERE id = ?", studyId);
 
         assertError(() -> service.get(outsider, publicationId), ErrorCode.REPORT_NOT_FOUND);
+    }
+
+    @Test
+    void 스터디장이_철회하면_조회가_막히고_다시_공개하면_새_버전이_된다() {
+        consentAll();
+        long first = service.publish(leader, reportId).publicationId();
+
+        assertError(() -> service.withdraw(participant, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        service.withdraw(leader, reportId);
+        service.withdraw(leader, reportId);
+
+        assertError(() -> service.get(outsider, first), ErrorCode.REPORT_NOT_FOUND);
+        assertThat(service.preview(leader, reportId).publicationId()).isNull();
+        assertThat(jdbc.queryForMap("SELECT status, withdraw_reason, withdrawn_by FROM report_publication WHERE id = ?",
+                first))
+                .containsEntry("status", "WITHDRAWN")
+                .containsEntry("withdraw_reason", "LEADER")
+                .containsEntry("withdrawn_by", leader);
+
+        ReportPublicationResponse second = service.publish(leader, reportId);
+        assertThat(second.publicationId()).isNotEqualTo(first);
+        assertThat(second.version()).isEqualTo(2);
+    }
+
+    @Test
+    void 작성자가_동의를_철회하면_공개본이_내려가고_다시_동의할_때까지_공개할_수_없다() {
+        consentAll();
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        assertError(() -> service.revokeConsent(outsider, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        service.revokeConsent(participant, reportId);
+        service.revokeConsent(participant, reportId);
+
+        assertError(() -> service.get(outsider, publicationId), ErrorCode.REPORT_NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT withdraw_reason FROM report_publication WHERE id = ?",
+                String.class, publicationId)).isEqualTo("CONSENT_REVOKED");
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_CONSENT_MISSING);
+    }
+
+    @Test
+    void 공개본에_들어간_사진의_승인을_철회하면_내려가고_재공개하면_그_사진이_빠진다() {
+        long record = photo(participant, "READY");
+        long other = photo(participant, "READY");
+        consentAll();
+        long copy = latestDerivative(record);
+        service.approvePhoto(participant, reportId, record, copy);
+        long first = service.publish(leader, reportId).publicationId();
+
+        // 공개본에 없는 사진의 승인 철회는 공개본을 건드리지 않는다.
+        service.revokePhotoApproval(participant, reportId, other);
+        assertThat(service.get(outsider, first).photos()).hasSize(1);
+
+        assertError(() -> service.revokePhotoApproval(leader, reportId, record), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        service.revokePhotoApproval(participant, reportId, record);
+
+        assertError(() -> service.get(outsider, first), ErrorCode.REPORT_NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT withdraw_reason FROM report_publication WHERE id = ?",
+                String.class, first)).isEqualTo("PHOTO_REVOKED");
+        ReportPublicationResponse republished = service.publish(leader, reportId);
+        assertThat(republished.photos()).isEmpty();
+        assertThat(republished.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 2));
+    }
+
+    @Test
+    void 철회_사유와_철회_정보는_함께_있어야_한다() {
+        consentAll();
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        assertThatThrownBy(() -> jdbc.update(
+                "UPDATE report_publication SET status = 'WITHDRAWN' WHERE id = ?", publicationId))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private void consentAll() {
