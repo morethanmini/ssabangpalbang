@@ -3203,7 +3203,7 @@ URI: /api/v1/members/me
 
 탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글, 댓글, 임장 기록과 리포트 근거는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 게시글·댓글도 삭제한다.
+회원이 작성한 게시글·댓글·채팅·스터디원 평가는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제한다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가는 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트는 스터디 공동 결과물이라 남긴다.
 
 ### Request
 
@@ -3226,7 +3226,7 @@ URI: /api/v1/members/me
 | --- | --- | --- | --- |
 | `refreshToken` | String | Y | 폐기할 현재 Refresh Token |
 | `confirmationText` | String | Y | 탈퇴 확인 문구 `회원탈퇴` |
-| `deleteContents` | Boolean | N | 작성한 게시글·댓글도 함께 삭제할지 여부. 생략하면 `false` |
+| `deleteContents` | Boolean | N | 작성한 게시글·댓글·채팅·스터디원 평가도 함께 삭제할지 여부. 생략하면 `false` |
 
 #### Request Header
 
@@ -3249,10 +3249,12 @@ Authorization: Bearer {accessToken}
 - 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
     - 이메일·닉네임을 임의 값으로 바꾸고 비밀번호 해시·연령대·알림 동의를 지운다(`status`는 `WITHDRAWN` 유지).
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
-    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제한다.
+    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
+    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제하고, 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`를 삭제한다.
+    - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
-- 채팅·챗봇 대화·사진·음성 등 GPS/후속 단계 데이터의 파기는 해당 기능 출시 범위에서 추가한다.
+- 임장 경로(`field_visit_route`)는 아파트 좌표에서 계산한 스터디 공용 경로라 개인 위치가 아니어서 남긴다. STT·사진 작업 행(`stt_job`, `photo_job`)은 개인 내용 없이 파일·기록을 가리키기만 해서 남긴다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
 ### Response
@@ -3416,7 +3418,7 @@ Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 �
 | `email` | Y | 가입한 이메일 |
 | `password` | Y | 계정 비밀번호 |
 | `confirmationText` | Y | 확인 문구 `회원탈퇴` |
-| `deleteContents` | N | `true`면 작성 게시글·댓글도 파기 시점에 삭제 |
+| `deleteContents` | N | `true`면 작성 게시글·댓글·채팅·스터디원 평가도 파기 시점에 삭제 |
 
 ### 처리 기준
 
