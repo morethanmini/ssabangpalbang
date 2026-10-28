@@ -7,8 +7,8 @@ test('1인 스터디는 보조 문구가 없다(총합이 곧 한 사람의 체�
   assert.equal(checklistTotalNote(9, 1), null);
 });
 
-test('여러 명이고 나누어떨어지면 인원×1인당 개수로 보여 준다', () => {
-  assert.equal(checklistTotalNote(12, 3), '참여자 3명 × 1인당 4개');
+test('여러 명이고 나누어떨어지면 합산이며 1인당은 평균으로만 보여 준다', () => {
+  assert.equal(checklistTotalNote(12, 3), '참여자 3명 합산 · 1인당 평균 4개');
 });
 
 test('나누어떨어지지 않으면 합산임을 알린다(항목 수가 사람마다 다른 경우)', () => {
