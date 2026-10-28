@@ -35875,7 +35875,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 담당: 이상민(S15P31F104-214). 정책: [PM-025](requirements/PM-025.md) #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
 모든 API는 앱 로그인이 필요하다(`Authorization: Bearer {accessToken}`, 미인증 `401`). 없는 아파트는 `404 APARTMENT_NOT_FOUND`.
-임장 인증·거주 인증 배지와 "인증 리뷰만 보기"는 215 2단계·218 이후에 응답 필드로 더한다.
+목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 임장 인증·거주 인증 배지와 "인증 리뷰만 보기" 필터는 215 2단계·218 이후에 더한다.
 
 | Method | URI | 설명 |
 | --- | --- | --- |
@@ -35931,7 +35931,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 | 파라미터 | 필수 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `cursor` | N | 없음 | 이전 응답의 `nextCursor` |
+| `experienceType` | N | 없음 | `VISITED` 또는 `RESIDENT`. 주면 그 경험 유형만. 다른 값은 `400` |
+| `cursor` | N | 없음 | 이전 응답의 `nextCursor`(같은 `experienceType`으로 이어서 조회) |
 | `size` | N | 20 | 1~50 |
 
 ```json
@@ -35957,7 +35958,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 ### GET /reviews/summary
 
-`APARTMENT_REVIEW_SUMMARY_SUCCESS`. 인증 여부와 관계없이 공개 리뷰를 모두 센다(차단과 관계없이 같은 값).
+`APARTMENT_REVIEW_SUMMARY_SUCCESS`. 인증 여부와 관계없이 공개 리뷰를 모두 센다(차단과 관계없이 같은 값). 쿼리 파라미터 `experienceType`(`VISITED`·`RESIDENT`)을 주면 그 경험 유형만 센다.
 
 ```json
 { "reviewCount": 3, "averageRating": 3.2, "ratingCounts": { "1": 1, "2": 0, "3": 0, "4": 2, "5": 0 } }
