@@ -843,6 +843,26 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_FAVORITE_NOT_ALLOWED",
             "생성이 완료된 리포트만 찜할 수 있습니다."
     ),
+    REPORT_PUBLICATION_FORBIDDEN(
+            HttpStatus.FORBIDDEN,
+            "REPORT_PUBLICATION_FORBIDDEN",
+            "이 리포트 공개본을 다룰 권한이 없습니다."
+    ),
+    REPORT_PUBLICATION_UNAVAILABLE(
+            HttpStatus.CONFLICT,
+            "REPORT_PUBLICATION_UNAVAILABLE",
+            "지금은 공개본을 만들거나 승인할 수 없는 상태입니다."
+    ),
+    REPORT_PUBLICATION_CONSENT_MISSING(
+            HttpStatus.CONFLICT,
+            "REPORT_PUBLICATION_CONSENT_MISSING",
+            "공개에 동의하지 않은 기록 작성자가 있습니다."
+    ),
+    REPORT_PUBLICATION_TEXT_RISK(
+            HttpStatus.CONFLICT,
+            "REPORT_PUBLICATION_TEXT_RISK",
+            "개인정보 확인이 필요한 문장이 있어 공개할 수 없습니다."
+    ),
     REPORT_INTERNAL_AUTHENTICATION_FAILED(
             HttpStatus.UNAUTHORIZED,
             "REPORT_INTERNAL_AUTHENTICATION_FAILED",

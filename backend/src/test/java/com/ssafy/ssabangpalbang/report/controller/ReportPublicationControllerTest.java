@@ -1,0 +1,84 @@
+package com.ssafy.ssabangpalbang.report.controller;
+
+import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
+import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.report.service.ReportPublicationService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.Map;
+
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(ReportPublicationController.class)
+@Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class})
+class ReportPublicationControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private ReportPublicationService service;
+
+    @MockitoBean
+    private JwtTokenProvider jwtTokenProvider;
+
+    @BeforeEach
+    void login() {
+        when(jwtTokenProvider.parseAccessToken("tok")).thenReturn(7L);
+    }
+
+    @Test
+    void 로그인하지_않으면_공개본도_볼_수_없다() throws Exception {
+        mockMvc.perform(get("/api/v1/report-publications/3")).andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 사본_ID가_없으면_400이다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/photos/9").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 사본_승인은_경로와_본문의_ID를_그대로_넘긴다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/photos/9").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":11}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_PHOTO_APPROVE_SUCCESS"));
+
+        verify(service).approvePhoto(7L, 5L, 9L, 11L);
+    }
+
+    @Test
+    void 미동의_작성자가_있으면_409와_인원수를_준다() throws Exception {
+        doThrow(new BusinessException(ErrorCode.REPORT_PUBLICATION_CONSENT_MISSING,
+                Map.of("requiredCount", 2, "consentedCount", 1L)))
+                .when(service).publish(7L, 5L);
+
+        mockMvc.perform(post("/api/v1/reports/5/publication").header("Authorization", "Bearer tok"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_CONSENT_MISSING"));
+    }
+}
