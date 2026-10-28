@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Image, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { TAB_LABEL_FONT_BOLD, TAB_LABEL_FONT_SEMIBOLD } from '@/components/TabIcon';
@@ -10,12 +11,20 @@ import {
   SOFT_GREEN_COLOR,
   SURFACE_COLOR,
 } from '@/constants/colors';
-import { formatListingPrice, normalizeListingCard, type ListingCardModel } from './listingModel';
+import {
+  formatListingPrice,
+  normalizeListingCard,
+  type ListingCardModel,
+  type ListingDetailMedia,
+} from './listingModel';
+import { AdPhotoGallery } from './AdPhotoGallery';
 export function ListingDetailScene({
   item,
+  media,
   onBack,
 }: {
   item: ListingCardModel;
+  media?: ListingDetailMedia;
   onBack: () => void;
 }) {
   const insets = useSafeAreaInsets(),
@@ -38,6 +47,11 @@ export function ListingDetailScene({
           <Text style={styles.badgeText}>광고 · 호가</Text>
         </View>
       </View>
+      <ListingDetailPhotos
+        key={JSON.stringify([row.listingId, media])}
+        media={media}
+        name={row.apartmentName}
+      />
       <View style={styles.summary}>
         <Text style={styles.eyebrow}>중개 매물 광고</Text>
         <Text style={styles.name}>{row.apartmentName}</Text>
@@ -72,9 +86,50 @@ export function ListingDetailScene({
     </ScrollView>
   );
 }
+function ListingDetailPhotos({ media, name }: { media?: ListingDetailMedia; name: string }) {
+  if (media?.photos != null && (!Array.isArray(media.photos) || media.photos.length > 0))
+    return (
+      <AdPhotoGallery
+        photos={media.photos}
+        representativeId={media.representativePhotoId}
+        accessibilityLabel={`${name} 매물`}
+      />
+    );
+  const source = media?.imageSource ?? (media?.imageUri ? { uri: media.imageUri } : undefined);
+  return source ? <SingleListingPhoto source={source} name={name} /> : null;
+}
+function SingleListingPhoto({ source, name }: { source: ImageSourcePropType; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed)
+    return (
+      <View style={styles.photoFallback}>
+        <Ionicons name="image-outline" size={20} color={LABEL_COLOR} />
+        <Text style={styles.label}>사진을 불러올 수 없어요</Text>
+      </View>
+    );
+  return (
+    <Image
+      source={source}
+      style={styles.photo}
+      resizeMode="cover"
+      accessibilityLabel={`${name} 매물 사진`}
+      accessibilityIgnoresInvertColors
+      onError={() => setFailed(true)}
+    />
+  );
+}
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: SURFACE_COLOR },
   content: { paddingHorizontal: 22, gap: 22 },
+  photo: { height: 190, width: '100%', borderRadius: 16, backgroundColor: SOFT_GREEN_COLOR },
+  photoFallback: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    backgroundColor: SOFT_GREEN_COLOR,
+    borderRadius: 12,
+  },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   headerTitle: { flex: 1, fontSize: 15, color: DARK_GREEN_COLOR, fontFamily: TAB_LABEL_FONT_BOLD },
   badge: {

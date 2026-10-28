@@ -74,3 +74,37 @@ export async function apartmentFavoriteSuccessFactory() {
     )
   ).create;
 }
+
+export async function listingDetailSelectionFactory() {
+  const file = await source('../AdPreviewExperience.tsx');
+  const variable = find(
+    file,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'source',
+  );
+  assert.ok(variable && ts.isObjectLiteralExpression(variable.initializer));
+  const open = variable.initializer.properties.find(
+    (n) => ts.isPropertyAssignment(n) && n.name.getText(file) === 'open',
+  );
+  return (
+    await compile(
+      `export function create(setSelectedListing, setNotice, normalizeListingCard, buildListingDetailPresentation) { return ${open.initializer.getText(file)}; }`,
+    )
+  ).create;
+}
+export async function listingDetailGalleryProps() {
+  const file = await source('../ListingDetailScene.tsx');
+  const gallery = find(
+    file,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'AdPhotoGallery',
+  );
+  assert.ok(gallery, 'detail must render its shared photo viewer');
+  const value = (name) =>
+    gallery.attributes.properties
+      .find((n) => ts.isJsxAttribute(n) && n.name.getText(file) === name)
+      .initializer.expression.getText(file);
+  return (
+    await compile(
+      `export function propsFor(media, row) { return {photos:${value('photos')},representativeId:${value('representativeId')}}; }`,
+    )
+  ).propsFor;
+}

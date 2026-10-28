@@ -1,4 +1,5 @@
 import type { AdBounds, SponsoredContent } from './adModel';
+import { normalizeAdPhotos } from './adPhotos';
 
 export type ListingTradeType = 'SALE' | 'JEONSE' | 'MONTHLY_RENT';
 export interface ListingFilterValues {
@@ -463,4 +464,49 @@ export function listingSponsoredCard(
     photos: source?.photos,
     representativePhotoId: source?.representativePhotoId,
   };
+}
+
+export type ListingDetailMedia = Pick<
+  SponsoredContent,
+  'photos' | 'representativePhotoId' | 'imageUri' | 'imageSource'
+>;
+
+function publicListingImage(input: unknown): ListingDetailMedia['imageSource'] {
+  if (typeof input === 'number')
+    return Number.isSafeInteger(input) && input > 0 ? input : undefined;
+  // Metro assets are numeric on device; the existing web harness bundles them as /assets/ paths.
+  if (
+    typeof input === 'string' &&
+    /^\/assets\/[a-zA-Z0-9_./-]+$/.test(input) &&
+    !input.includes('..')
+  )
+    return { uri: input };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const source = input as Record<string, unknown>;
+  if (!keys(source, ['uri', 'width', 'height', 'scale'])) return undefined;
+  const photo = normalizeAdPhotos([{ id: 'legacy', url: source.uri }], Date.now())[0];
+  return photo ? { uri: photo.url } : undefined;
+}
+
+export function buildListingDetailPresentation(
+  ad: SponsoredContent,
+): { item: ListingCardModel; media: ListingDetailMedia } | null {
+  if (!ad) return null;
+  const item = listingModelsFromSponsored([ad])[0];
+  if (!item) return null;
+  const source = listingSponsoredCard(item, [ad]);
+  const registered =
+    source.photos != null && (!Array.isArray(source.photos) || source.photos.length > 0);
+  const media: ListingDetailMedia = {
+    photos: normalizeAdPhotos(source.photos, Date.now()),
+    representativePhotoId: source.representativePhotoId,
+  };
+  // A declared photo grant must never fall through to an expired URL in a legacy image field.
+  if (!registered) {
+    const uri = normalizeAdPhotos([{ id: 'legacy', url: source.imageUri }], Date.now())[0]?.url;
+    const imageSource = publicListingImage(source.imageSource);
+    if (uri) media.imageUri = uri;
+    if (imageSource !== undefined) media.imageSource = imageSource;
+  }
+  return { item, media };
 }

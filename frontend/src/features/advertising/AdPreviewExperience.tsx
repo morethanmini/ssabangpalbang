@@ -19,7 +19,7 @@ import { ApartmentListCard, type ApartmentListRow } from '@/features/map/Apartme
 import { AdvertisingProvider, type AdvertisingSource } from './AdPlacements';
 import { SponsoredCard, SponsoredMarker } from './SponsoredCard';
 import { ListingDetailScene } from './ListingDetailScene';
-import { normalizeListingCard, type ListingCardModel } from './listingModel';
+import { buildListingDetailPresentation, type ListingCardModel } from './listingModel';
 import {
   createAdVisibilitySession,
   insertSponsoredRows,
@@ -202,7 +202,8 @@ export function AdPreviewExperience({
 }) {
   const [screen, setScreen] = useState<AdPreviewScreen>(initialScreen);
   const [selectedAd, setSelectedAd] = useState<string | null>(null);
-  const [selectedListing, setSelectedListing] = useState<ListingCardModel | null>(null);
+  const [selectedListing, setSelectedListing] =
+    useState<ReturnType<typeof buildListingDetailPresentation>>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [favorite, setFavorite] = useState(true);
   const [now] = useState(Date.now);
@@ -239,9 +240,9 @@ export function AdPreviewExperience({
       throw new Error('실제 신고 API는 연결 전입니다.');
     },
     open: (ad) => {
-      const item = normalizeListingCard(ad.listing);
-      if (item) {
-        setSelectedListing(item);
+      const presentation = buildListingDetailPresentation(ad);
+      if (presentation) {
+        setSelectedListing(presentation);
         setNotice(null);
       } else setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.');
     },
@@ -293,7 +294,11 @@ export function AdPreviewExperience({
         )}
         <View style={styles.scene}>
           {selectedListing ? (
-            <ListingDetailScene item={selectedListing} onBack={() => setSelectedListing(null)} />
+            <ListingDetailScene
+              item={selectedListing.item}
+              media={selectedListing.media}
+              onBack={() => setSelectedListing(null)}
+            />
           ) : screen === 'detail' ? (
             <>
               <ApartmentDetailScene
