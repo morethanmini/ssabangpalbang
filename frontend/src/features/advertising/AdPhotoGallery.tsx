@@ -111,7 +111,7 @@ function SwipeGallery({
   return (
     <View style={styles.root}>
       <View
-        style={styles.swipeImageBox}
+        style={styles.imageBox}
         accessible
         accessibilityRole={available.length > 1 ? 'adjustable' : 'button'}
         accessibilityLabel={`${accessibilityLabel}, 사진 ${view.index + 1}/${view.count}`}
@@ -147,8 +147,8 @@ function SwipeGallery({
             pagerRef={pager}
             photos={available}
             width={width}
-            height={(width * 3) / 4}
-            fit="contain"
+            height={190}
+            fit="cover"
             initialIndex={view.index}
             accessibilityLabel={accessibilityLabel}
             onScroll={selectPage}
@@ -460,7 +460,6 @@ const styles = StyleSheet.create({
     backgroundColor: SURFACE_COLOR,
   },
   imageBox: { height: 190, backgroundColor: SOFT_BACKGROUND_COLOR },
-  swipeImageBox: { aspectRatio: 4 / 3, backgroundColor: SOFT_BACKGROUND_COLOR },
   swipeStrip: { flex: 1 },
   counter: {
     position: 'absolute',

@@ -32,6 +32,8 @@
 
 ## Task 2: User review — uncropped inline photos
 
+**Superseded by user's final clarification:** Whole-photo contain applies only after opening fullscreen. Restore inline190px/cover, retaining fullscreen contain/swipe/current selection. Task2 records the intermediate review, not the final inline specification.
+
 **User refinement:** Both portrait and landscape photos must show the whole source rather than filling/cropping. A consistent fixed frame is acceptable. Keep fullscreen contain as implemented.
 **Files:** same gallery/test utility/tests, requirements/contract/verification.
 **Interfaces:** SwipeGallery passes PhotoPager explicit fit='contain', height=width*3/4; the parent uses aspectRatio4/3 so each inline page shares a stable frame. Legacy button gallery is unchanged.
