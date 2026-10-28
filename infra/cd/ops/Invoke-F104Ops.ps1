@@ -16,6 +16,9 @@
     chatbotcheck read-only (S15P31F104-23): why chatbot answers end FAILED - AI RAG flag/settings source,
                credentials as presence + sha12 only, runtime RAG check (synthetic request only while RAG is
                disabled), stdout/stderr log counts, chatbot answer status/latency counts, RAG DB readiness
+    ragenable  S15P31F104-23 chatbot RAG with a dedicated read-only DB role. -RagMode plan (default, read-only)
+               or apply -TargetSha <sha production runs>: role (SELECT on 5 tables, SCRAM verifier), model
+               warm-up, .env.prod RAG keys, recreate ai only, verify incl. one real answer, rollback on failure
     migreview  record a person's review of one migration file (-MigrationName, -MigrationSha256) in the root-owned
                /etc/f104-reviewed-migrations.sha256 (patch release 4 honors it for trigger functions)
     domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
@@ -39,7 +42,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'chatbotcheck', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'chatbotcheck', 'ragenable', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -57,6 +60,8 @@ param(
   [string]$MigrationSha256 = '',
   [ValidateSet('plan', 'apply')]
   [string]$DomainMode = 'plan',
+  [ValidateSet('plan', 'apply')]
+  [string]$RagMode = 'plan',
   [string]$KeyPath = (Join-Path $HOME '.ssh\ssafy-f104\K15F104T.pem'),
   [string]$Target = 'ubuntu@k15f104.p.ssafy.io',
   [string]$OutDir = '',
@@ -81,7 +86,7 @@ function Get-RemoteScript([string]$Name) {
 set -uo pipefail
 export F104_TARGET_SHA='$TargetSha' F104_WATCH_MINUTES='$WatchMinutes' F104_TIMER_FORCE='$force' F104_REVIEWED_CONTROLLER_SHA256='$ReviewedControllerSha256'
 export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth'
-export F104_MIGRATION_NAME='$MigrationName' F104_MIGRATION_SHA256='$MigrationSha256' F104_DOMAIN_MODE='$DomainMode'
+export F104_MIGRATION_NAME='$MigrationName' F104_MIGRATION_SHA256='$MigrationSha256' F104_DOMAIN_MODE='$DomainMode' F104_RAG_MODE='$RagMode'
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
 printf '%s' '$gate' | base64 -d > "`$F104_OPS_TMP/flyway_history_gate.py"
 printf '%s' '$patcher' | base64 -d > "`$F104_OPS_TMP/patch_controller.py"
