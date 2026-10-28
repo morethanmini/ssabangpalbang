@@ -35966,6 +35966,116 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 `averageRating`은 소수 첫째 자리 반올림, 리뷰가 없으면 `null`. `ratingCounts`는 0.5점을 내림해 센다(4.5점은 `"4"`).
 
+## 리포트 공개본 (BE-011)
+
+담당: 이상민(S15P31F104-34). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
+원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
+기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013). 철회는 BE-012.
+모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
+
+| Method | URI | 누가 | 설명 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/reports/{reportId}/publication/preview` | 임장 참여자·스터디장 | 공개 전 점검(저장 안 함) |
+| PUT | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 |
+| PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 비식별 사본 승인 |
+| POST | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 만들기 |
+| GET | `/api/v1/report-publications/{publicationId}` | 로그인 회원 누구나 | 공개본 조회 |
+
+공개 조건(POST):
+
+- 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`.
+- 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`.
+- 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
+- 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
+- 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`. 이미 공개 중이면 새로 만들지 않고 그 공개본을 돌려준다(리포트당 살아 있는 공개본 1개).
+
+`excludedPhotos[].reason`
+
+| 값 | 뜻 |
+| --- | --- |
+| `MASKING_PENDING` | 비식별 사본이 없거나 처리 중(재처리 중 포함) |
+| `MASKING_REVIEW_REQUIRED` | 자동 비식별 결과를 사람이 확인해야 함(FE-004) |
+| `MASKING_FAILED` | 비식별 실패 |
+| `NOT_APPROVED` | 사진 작성자가 최신 사본을 승인하지 않음 |
+| `UNAVAILABLE` | 공개 뒤 사본이 내려가거나 재처리됨(조회 때만) |
+
+### GET /publication/preview
+
+`REPORT_PUBLICATION_PREVIEW_SUCCESS`. 임장 참여자나 스터디장이 아니면 `403`.
+
+```json
+{
+  "reportId": 12,
+  "publicationId": null,
+  "publishable": false,
+  "blockers": ["CONSENT_MISSING"],
+  "consent": { "requiredCount": 3, "consentedCount": 2, "requiredOfMe": true, "consentedByMe": false },
+  "textRiskCount": 0,
+  "includedPhotoCount": 1,
+  "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }],
+  "myPhotos": [
+    {
+      "fieldRecordId": 301,
+      "category": "NOISE",
+      "derivativeId": 88,
+      "derivativeStatus": "READY",
+      "approved": false,
+      "previewUrl": "https://...",
+      "previewExpiresAt": "2026-10-29T02:00:00Z"
+    }
+  ]
+}
+```
+
+`blockers`: `REPORT_NOT_READY`, `CONSENT_MISSING`, `TEXT_RISK`. `myPhotos`는 내가 찍은 사진과 최신 비식별 사본이며 `previewUrl`은 `READY` 사본일 때만 있다(원본 URL은 주지 않는다).
+
+### PUT /publication/consent
+
+`REPORT_PUBLICATION_CONSENT_SUCCESS`, `data` 없음. 임장 참여자가 아니면 `403`, 공개할 수 없는 리포트면 `409 REPORT_PUBLICATION_UNAVAILABLE`. 다시 보내도 같다.
+
+### PUT /publication/photos/{fieldRecordId}
+
+`REPORT_PUBLICATION_PHOTO_APPROVE_SUCCESS`, `data` 없음. 다시 보내도 같다.
+
+```json
+{ "derivativeId": 88 }
+```
+
+사진 작성자가 아니면 `403`. 이 리포트의 사진이 아니거나, `derivativeId`가 그 사진의 최신 사본이 아니거나, 최신 사본이 `READY`가 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`. 재처리로 새 사본이 생기면 이전 승인은 쓰지 않으므로 다시 승인해야 한다.
+
+### POST /publication, GET /report-publications/{publicationId}
+
+`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
+
+```json
+{
+  "publicationId": 4,
+  "reportId": 12,
+  "version": 1,
+  "apartmentId": 15,
+  "apartmentName": "래미안",
+  "visitedOn": "2026-10-20",
+  "publishedAt": "2026-10-29T01:00:00Z",
+  "content": {
+    "title": "...",
+    "summary": "...",
+    "metrics": { "totalChecklistItemCount": 12, "completedChecklistItemCount": 9, "averageCompletionRate": 75.0, "fieldRecordCount": 20 },
+    "topPositiveFeatures": [{ "rank": 1, "label": "조용함", "summary": "...", "mentionCount": 2 }],
+    "topCautionFeatures": [],
+    "commonOpinions": [{ "category": "NOISE", "label": "...", "opinionType": "POSITIVE", "summary": "...", "participantCount": 2 }],
+    "conflictingOpinions": [{ "category": "PARKING", "label": "...", "summary": "...", "positiveParticipantCount": 1, "cautionParticipantCount": 1 }],
+    "categories": [{
+      "category": "NOISE", "summary": "...", "positiveOpinionCount": 2, "cautionOpinionCount": 0, "dataSufficient": true,
+      "participantOpinions": [{ "participantLabel": "참여자 1", "opinionType": "POSITIVE", "summary": "..." }]
+    }]
+  },
+  "photos": [{ "photoId": 88, "category": "NOISE", "url": "https://...", "expiresAt": "2026-10-29T02:00:00Z" }],
+  "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }]
+}
+```
+
+작성자는 "참여자 N"으로만 보인다(D5). 회원 ID·닉네임, 참여자 참조(`P1`), 근거 기록 ID, 원본 메모·STT·녹음·동선·원본 사진은 응답과 저장 스냅샷 어디에도 없다. `photos[].url`은 사본 URL 발급이 일시적으로 실패하면 `null`일 수 있다.
+
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
 Base URI: `/api/v1/admin/bm/broker-offices`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + BM 권한 필요.
