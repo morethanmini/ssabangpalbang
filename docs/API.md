@@ -7,6 +7,35 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### BE-078 본인확인 capability 차단 조회 (2026-10-28)
+
+S15P31F104-269는 BE-074/217의 **독립 준비 Task**다. 실제 본인확인 시작·완료 API나 거주 인증 출시가 아니다. PM-025 #1·#2를 유지한다.
+
+- `GET /api/v1/identity-verifications/capabilities`: 기존 앱 Bearer JWT 필수. 미인증·잘못된/만료 토큰·관리자 쿠키만 있는 요청은 401.
+- 인증된 정상 GET은 `200`, `Cache-Control: no-store`, 공통 envelope의 `success:true`, `code:IDENTITY_VERIFICATION_CAPABILITIES_SUCCESS`, message `현재 본인확인 및 거주 인증은 비활성 상태입니다.`.
+- `data`는 아래 고정 값만 반환한다. 서버 조회 성공을 회원 본인확인 성공·거주 인증·배지 부여로 해석하지 않는다.
+
+```json
+{
+  "availability": "DISABLED",
+  "verificationEnabled": false,
+  "residencyVerificationEnabled": false,
+  "blockedReasons": [
+    "PROVIDER_NOT_CONFIGURED",
+    "LIVE_VERIFICATION_NOT_IMPLEMENTED",
+    "RESIDENCY_VERIFICATION_NOT_RELEASED"
+  ]
+}
+```
+
+- 모든 query parameter(활성화/회원/제공자/빈 값/반복 값 포함)는 `400 COMMON_INVALID_REQUEST`. 입력 원문을 응답하지 않는다. 같은 경로의 POST/PUT/PATCH/DELETE는 인증 후 405.
+- 인증 시작·완료·콜백·목업 성공 경로는 없다. 설정·profile·환경변수·쿼리로 실인증/가짜 인증 성공을 켤 수 없다. 테스트 목업은 test 소스에만 있고 운영 제공자 bean은 없다.
+- 내부 검증 모델은 회원/제공자/참조/명시 기한을 대조하고 미확인·실패·취소·만료·같은 인스턴스의 재검증을 거부한다. 이 모델은 HTTP·회원/거주 상태에 연결되지 않으며 실제 제공자 암호 검증이나 DB/분산 중복 방지 수단이 아니다.
+- 실명·전화번호·CI/DI·증빙·서명값을 수집/저장하지 않는다. 본인확인 제공자·TTL/재사용 기간은 미정이다. 테스트 픽스처의 10분을 운영 정책으로 사용하지 않는다.
+- PM-025 #2의 심사 중 검증 이름 암호화/지정 관리자 접근/심사 확정 후 30일 파기는 후속 실제 연동 범위다. 가입·탐색·스터디·일반 리뷰의 인증 요구는 바꾸지 않는다. DB/Flyway·앱 화면·운영 설정 변경 없음.
+
+상세 범위: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
+
 ### BE-077 문의 capability 차단 조회 (2026-10-28)
 
 BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **문의 접수 API가 아니다.**
