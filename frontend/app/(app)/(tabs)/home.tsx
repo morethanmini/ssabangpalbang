@@ -33,6 +33,7 @@ import {
 import { GlossyFill } from '@/components/GlossyFill';
 import { formatTodayLabel, formatVisitDateBadge, formatVisitTime } from '@/features/home/formatHomeDate';
 import { HomeBackgroundIcons } from '@/features/home/HomeBackgroundIcons';
+import { HOME_VISIT_COPY, resolveHomeVisitState } from '@/features/home/homeVisitState';
 import { HomeApiError, type FineDustGrade } from '@/features/home/types';
 import { useHomeLocation } from '@/features/home/useHomeLocation';
 import { homeSummaryQueryKey, useHomeSummary } from '@/features/home/useHomeSummary';
@@ -151,7 +152,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const location = useHomeLocation();
-  const { data, error, isLoading } = useHomeSummary(location);
+  const { data, error, isLoading, refetch } = useHomeSummary(location);
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const isDeveloperLocationEnabled = useDeveloperLocationStore((state) => state.isEnabled);
@@ -236,6 +237,13 @@ export default function HomeScreen() {
   }, [disableDeveloperLocation, enableDeveloperLocation, isDeveloperLocationEnabled, navigateOnce]);
 
   const nextVisit = data?.nextVisit;
+  // 조회 실패·시작 전을 "예정된 임장이 없어요"로 보여 주지 않도록, 없음은 서버가 없다고 답했을 때만 씁니다.
+  const visitState = resolveHomeVisitState({
+    isLoading,
+    hasData: data !== undefined,
+    exists: nextVisit?.exists === true,
+    hasError: error !== null,
+  });
   // 임장일 날짜 배지. (임장 날짜·시간의 예보는 백엔드 예보 필드가 붙으면 여기에 추가 예정 —
   // 현재 API의 weather는 '오늘 현재 날씨'라 미래 임장일에 붙이면 오해 소지가 있어 표시하지 않음.)
   const visitDateText = nextVisit?.startAt ? formatVisitDateBadge(nextVisit.startAt) : null;
@@ -328,7 +336,7 @@ export default function HomeScreen() {
         {/* 보여 줄 데이터가 아직 하나도 없을 때만 스켈레톤. 위치가 늦게 잡혀 queryKey가
             바뀌는 등으로 재조회가 시작돼도, 이미 그린 내용이 스켈레톤으로 되돌아가지
             않게 합니다(useHomeSummary의 placeholderData와 짝). */}
-        {isLoading && data === undefined ? (
+        {visitState === 'LOADING' ? (
           <HomeDdaySkeleton />
         ) : nextVisit?.exists ? (
           <>
@@ -394,10 +402,22 @@ export default function HomeScreen() {
               </View>
             </Pressable>
           </>
+        ) : visitState === 'ERROR' ? (
+          <View style={styles.emptyVisit}>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.errorTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>{HOME_VISIT_COPY.errorSubtitle}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void refetch()}
+              style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.retryText}>{HOME_VISIT_COPY.retry}</Text>
+            </Pressable>
+          </View>
         ) : (
           <View style={styles.emptyVisit}>
-            <Text style={styles.emptyVisitTitle}>예정된 임장이 없어요</Text>
-            <Text style={styles.emptyVisitSubtitle}>스터디를 찾아 다음 임장을 계획해보세요.</Text>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.emptyTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>{HOME_VISIT_COPY.emptySubtitle}</Text>
           </View>
         )}
       </View>
@@ -652,6 +672,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: 'IBMPlexSansKR_400Regular',
     color: '#17211C',
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(166, 240, 196, 0.9)',
+  },
+  retryText: {
+    fontSize: 14,
+    fontFamily: 'IBMPlexSansKR_700Bold',
+    color: DARK_GREEN_COLOR,
   },
 
   visitCard: {
