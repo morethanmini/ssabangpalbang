@@ -35,11 +35,11 @@
 
 - [x] 설계 범위 승인.
 - [x] 이 계획의 사용자 검토·확인(2026-10-28).
-- [ ] F104의 BE 코드/본인확인 분리 업무 중복 검색. 없다면 `[BE-078] 본인확인 제공자 연동 규격·서버 검증 기반과 차단 조회 API` Task 생성(코드는 생성 직전 중복 조회로 확정). 담당 박재명, 3SP, 활성 스프린트로 설정하고 Epic S15P31F104-209에 연결한다.
-- [ ] 새 Task → BE-074(217)의 구현 선행 관계, PM-025(210)/BE-017(56)의 선행/관련 관계를 정리한다. 전체 BE-074/거주 인증 완료로 처리하지 않는다.
-- [ ] 실제 remote/clean linked worktree 확인 후 `git fetch origin refs/heads/develop:refs/remotes/origin/develop`. 최신 develop에서 `codex/<신규 실제 Jira 키>-identity-verification-preparation` 생성. 현재 미추적 설계·계획 외의 변경을 섞지 않는다.
-- [ ] `git commit --allow-empty -m "chore(<신규 키>): 작업 시작"` → 해당 브랜치만 최초 push → 새 Jira 실제 In Progress 확인. 실패 시 To Do인 해당 이슈만 정상 전환으로 보완한다.
-- [ ] Java 17에서 기본 backend test 기준선 확인. 기존 실패가 있으면 신규 실패와 구분하고 원인 조사 전 무관 코드를 수정하지 않는다.
+- [x] F104의 BE 코드/본인확인 분리 업무 중복 검색. 없다면 `[BE-078] 본인확인 제공자 연동 규격·서버 검증 기반과 차단 조회 API` Task 생성(코드는 생성 직전 중복 조회로 확정). 담당 박재명, 3SP, 활성 스프린트로 설정하고 Epic S15P31F104-209에 연결한다.
+- [x] 새 Task → BE-074(217)의 구현 선행 관계, PM-025(210)/BE-017(56)의 선행/관련 관계를 정리한다. 전체 BE-074/거주 인증 완료로 처리하지 않는다.
+- [x] 실제 remote/clean linked worktree 확인 후 `git fetch origin refs/heads/develop:refs/remotes/origin/develop`. 최신 develop에서 `codex/<신규 실제 Jira 키>-identity-verification-preparation` 생성. 현재 미추적 설계·계획 외의 변경을 섞지 않는다.
+- [x] `git commit --allow-empty -m "chore(<신규 키>): 작업 시작"` → 해당 브랜치만 최초 push → 새 Jira 실제 In Progress 확인. 실패 시 To Do인 해당 이슈만 정상 전환으로 보완한다.
+- [x] Java 17에서 기본 backend test 기준선 확인. 기존 실패가 있으면 신규 실패와 구분하고 원인 조사 전 무관 코드를 수정하지 않는다.
 
 착수 결과: BE-078/S15P31F104-269, 박재명, 3SP, S02(58953), Epic 209. PM-025/210·BE-017/56 → 269 → BE-074/217 Blocks 관계. 최신 develop `91b2f3a`, 브랜치 `codex/S15P31F104-269-identity-verification-preparation`, 빈 시작 커밋 `93b19f0` 최초 푸시 및 실제 In Progress 확인 완료.
 
@@ -72,7 +72,7 @@ Java 기본 루트는 `backend/src/main/java/com/ssafy/ssabangpalbang/`, 테스�
 - `verify(long authenticatedMemberId, IdentityVerificationProvider provider, Instant now): boolean`; `cancel(): boolean`; `status(): Status`; `verifiedAt(): Optional<Instant>`.
 - Status는 `PENDING/VERIFIED/FAILED/CANCELLED/EXPIRED`. verify/cancel은 같은 인스턴스에서 직렬화한다. 검증 성공은 이 내부 모델의 상태일 뿐 실제 회원 인증이나 재사용 가능한 인증 토큰이 아니다.
 
-- [ ] **Step 1: 생성·검증 실패 테스트 작성.** 합성 UUID/회원 7/제공자 `TEST_ONLY`/참조 `synthetic-reference`, 생성 `2026-10-28T00:00:00Z`, 명시 만료 `2026-10-28T00:10:00Z` 사용. 이 10분은 테스트 픽스처이지 제품 TTL이 아니다.
+- [x] **Step 1: 생성·검증 실패 테스트 작성.** 합성 UUID/회원 7/제공자 `TEST_ONLY`/참조 `synthetic-reference`, 생성 `2026-10-28T00:00:00Z`, 명시 만료 `2026-10-28T00:10:00Z` 사용. 이 10분은 테스트 픽스처이지 제품 TTL이 아니다.
   - null 식별자/시각, 0·음수 회원, 공백 제공자/참조, expiresAt <= createdAt은 값 없는 IllegalArgumentException. 합성 참조를 예외/toString에 포함하지 않는다.
   - 정상 조회는 true/VERIFIED/완료 시각을 반환. 동일 모델의 두 번째 검증은 false이며 제공자를 재호출하지 않는다.
   - 다른 회원(0/음수 포함)·null 제공자·다른 provider.code는 조회 전 false이며 PENDING을 훼손하지 않는다. null now는 값 없는 IllegalArgumentException.
@@ -81,10 +81,10 @@ Java 기본 루트는 `backend/src/main/java/com/ssafy/ssabangpalbang/`, 테스�
   - 성공 완료 시각은 createdAt <= completedAt <= now 및 completedAt < expiresAt만 허용한다. 미래/생성 전/만료 시각은 false/FAILED.
   - 취소 전 검증 성공 없음. 최초 cancel은 true/CANCELLED, 반복 cancel 및 VERIFIED/FAILED/EXPIRED에서 cancel은 false로 상태를 유지한다. 취소/실패/만료/검증 완료 뒤 verify는 false이며 조회하지 않는다.
   - 테스트용 제공자는 test 클래스의 대역만 사용한다. 같은 모델을 재호출하는 테스트와 별개 모델 간 영속 중복 방지 미지원 사실을 구분한다.
-- [ ] **Step 2: `./gradlew test --tests '*identityverification.IdentityVerificationAttemptTest' --no-daemon --console=plain` 실행 → 새 타입 부재로 RED 확인.**
-- [ ] **Step 3: 위 시그니처/상태 규칙만 구현.** 생성자 private, 바인딩 필드 final, 상태 변경 직렬화. 조회 실패는 원문을 로그/예외에 내보내지 않는다. provided now는 향후 서버 시계 책임이며 HTTP 입력을 받지 않는다.
-- [ ] **Step 4: 같은 테스트 재실행 → GREEN.** 제공자 호출 횟수·반환 상태·시각을 검증한다.
-- [ ] **Step 5: 신규 실제 키의 `feat(<키>): 본인확인 서버 검증 기반 추가` 로컬 커밋.**
+- [x] **Step 2: `./gradlew test --tests '*identityverification.IdentityVerificationAttemptTest' --no-daemon --console=plain` 실행 → 새 타입 부재로 RED 확인.**
+- [x] **Step 3: 위 시그니처/상태 규칙만 구현.** 생성자 private, 바인딩 필드 final, 상태 변경 직렬화. 조회 실패는 원문을 로그/예외에 내보내지 않는다. provided now는 향후 서버 시계 책임이며 HTTP 입력을 받지 않는다.
+- [x] **Step 4: 같은 테스트 재실행 → GREEN.** 제공자 호출 횟수·반환 상태·시각을 검증한다.
+- [x] **Step 5: 신규 실제 키의 `feat(<키>): 본인확인 서버 검증 기반 추가` 로컬 커밋.**
 
 ## Task 2: 비활성 capability HTTP 계약·문서·전체 검증
 
@@ -97,16 +97,16 @@ Java 기본 루트는 `backend/src/main/java/com/ssafy/ssabangpalbang/`, 테스�
 - controller `get(MultiValueMap<String,String> parameters): ResponseEntity<ApiResponse<IdentityVerificationCapabilitiesResponse>>`, Cache-Control no-store.
 - ResponseCode `IDENTITY_VERIFICATION_CAPABILITIES_SUCCESS`, 메시지 `현재 본인확인 및 거주 인증은 비활성 상태입니다.`.
 
-- [ ] **Step 1: HTTP 실패 테스트 작성.** 기존 InquiryCapabilitiesHttpTest와 같은 제한된 MVC 구성에서 실제 AuthSecurityConfiguration/GlobalExceptionHandler/새 기능 bean과 JWT provider 테스트 대역 사용.
+- [x] **Step 1: HTTP 실패 테스트 작성.** 기존 InquiryCapabilitiesHttpTest와 같은 제한된 MVC 구성에서 실제 AuthSecurityConfiguration/GlobalExceptionHandler/새 기능 bean과 JWT provider 테스트 대역 사용.
   - Bearer 누락/관리자 쿠키만/잘못된 토큰/만료 토큰은 401. 유효 토큰은 200/no-store와 위 4개 응답 필드/정확한 값을 검증.
   - 임의/활성화/빈 값/중복 쿼리는 400/COMMON_INVALID_REQUEST이며 값 미반영. POST/PUT/PATCH/DELETE는 인증 후 405.
   - 새 패키지의 RequestMappingHandlerMapping에는 capability 조회만 있고 시작·완료·콜백·목업 성공 핸들러가 없음을 검증. Provider/Attempt 구현 bean도 등록되지 않는다.
-- [ ] **Step 2: HTTP 테스트 실행 → 미등록 경로 404 등으로 RED 확인.**
-- [ ] **Step 3: 위 HTTP 계약 구현.** 요청 본문/제공자/상태 모델 주입 없이 비활성 상수만 반환. 모든 쿼리는 ErrorCode.INVALID_INPUT_VALUE로 거부한다.
-- [ ] **Step 4: `./gradlew test --tests '*identityverification.*' --no-daemon --console=plain` → 모든 신규 테스트 GREEN.**
-- [ ] **Step 5: API/ERD/요구사항 문서 갱신.** 새 키·3SP/활성 스프린트·BE-074 연결·신규 endpoint·미출시를 명시. PM-025 확정 보존 정책은 유지하되 미구현이며, 제공자/TTL·재사용 기간은 미정. 기존 BE-074/INF-004를 완료 처리하지 않는다.
-- [ ] **Step 6: `./gradlew test --no-daemon --console=plain`, `git diff --check` 실행.** JUnit XML로 실행/실패/오류/skip 집계. 기본 test의 postgres/stt-kafka-e2e/matching-eval 제외를 명시하고 선택 통합 테스트를 실행했다고 주장하지 않는다.
-- [ ] **Step 7: 검증 문서에 RED/GREEN·전체 결과·테스트 한계를 기록하고 `feat(<키>): 본인확인 차단 조회 계약과 문서 추가` 로컬 커밋.**
+- [x] **Step 2: HTTP 테스트 실행 → 미등록 경로 404 등으로 RED 확인.**
+- [x] **Step 3: 위 HTTP 계약 구현.** 요청 본문/제공자/상태 모델 주입 없이 비활성 상수만 반환. 모든 쿼리는 ErrorCode.INVALID_INPUT_VALUE로 거부한다.
+- [x] **Step 4: `./gradlew test --tests '*identityverification.*' --no-daemon --console=plain` → 모든 신규 테스트 GREEN.**
+- [x] **Step 5: API/ERD/요구사항 문서 갱신.** 새 키·3SP/활성 스프린트·BE-074 연결·신규 endpoint·미출시를 명시. PM-025 확정 보존 정책은 유지하되 미구현이며, 제공자/TTL·재사용 기간은 미정. 기존 BE-074/INF-004를 완료 처리하지 않는다.
+- [x] **Step 6: `./gradlew test --no-daemon --console=plain`, `git diff --check` 실행.** JUnit XML로 실행/실패/오류/skip 집계. 기본 test의 postgres/stt-kafka-e2e/matching-eval 제외를 명시하고 선택 통합 테스트를 실행했다고 주장하지 않는다.
+- [x] **Step 7: 검증 문서에 RED/GREEN·전체 결과·테스트 한계를 기록하고 `feat(<키>): 본인확인 차단 조회 계약과 문서 추가` 로컬 커밋.**
 - [ ] **Step 8: 직접 구현 전체 브랜치의 마지막 독립 리뷰 1회.** 실제 제공자 암호 검증·DB/분산 replay 방지·이름 암호화/파기·거주 신청 연동 미검증을 명시. Important/Critical 수정 시 TDD와 관련/전체 회귀를 재실행한다.
 - [ ] **Step 9: 신규 Jira에 실제 완료 범위/커밋/검증/남은 관문만 기록하고 사용자에게 결과 전달.** 완료 코드 push/MR/Done/배포는 하지 않는다. 원 BE-074와 INF-004 상태 유지.
 
