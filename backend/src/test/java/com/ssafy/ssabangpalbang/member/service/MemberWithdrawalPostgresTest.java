@@ -99,6 +99,7 @@ class MemberWithdrawalPostgresTest {
                 "checklist_item",
                 "checklist",
                 "chat_message",
+                "file_derivative",
                 "file_meta",
                 "member_review"
         }) {
@@ -284,6 +285,23 @@ class MemberWithdrawalPostgresTest {
         assertThat(memberDataPurgeService.findFilesToErase(100))
                 .extracting(file -> file.fileId())
                 .containsExactly(data.photoFileId(), data.chatImageFileId());
+    }
+
+    @Test
+    void 비식별_사본은_원본보다_먼저_지울_대상에_오른다() {
+        GpsData data = insertGpsData("BE037S");
+        Long copyFileId = insertFile(data.memberId(), "FIELD_PHOTO", "BE037S/copy.jpg");
+        jdbcTemplate.update("""
+                INSERT INTO file_derivative (source_file_id, derivative_file_id, derivative_kind, version, status)
+                VALUES (?, ?, 'PUBLIC_REDACTED', 1, 'READY')
+                """, data.photoFileId(), copyFileId);
+
+        assertThat(memberDataPurgeService.purge(data.withdrawalId(false))).isTrue();
+
+        // 원본을 먼저 지우면 사본은 DB에서만 삭제 표시돼 저장소 객체가 남는다.
+        assertThat(memberDataPurgeService.findFilesToErase(100))
+                .extracting(file -> file.fileId())
+                .containsExactly(copyFileId, data.photoFileId());
     }
 
     @Test

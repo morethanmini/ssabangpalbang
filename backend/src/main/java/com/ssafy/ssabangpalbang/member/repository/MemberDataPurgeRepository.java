@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 탈퇴 유예가 끝난 회원의 core 단계 개인 데이터를 정리한다.
  *
- * <p>게시글·댓글·채팅·내가 쓴 스터디원 평가는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
+ * <p>게시글·댓글·채팅·내가 쓴 스터디원 평가·아파트 리뷰는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
  * 회원이 탈퇴할 때 함께 삭제를 고른 경우에만 {@link #softDeleteContents}로 지운다.
  * 이미 만든 임장 리포트는 스터디의 공동 결과물이라 남긴다.
  *
@@ -193,7 +193,12 @@ public class MemberDataPurgeRepository {
                               WHERE w.member_id = f.owner_id
                                 AND w.status = 'COMPLETED'
                           )
-                        ORDER BY f.id
+                        -- 비식별 사본을 원본보다 먼저 지운다. 원본을 먼저 지우면 retireForDeletedSource가
+                        -- 사본을 DB에서만 삭제 표시해 저장소 객체가 남는다.
+                        ORDER BY EXISTS (
+                                     SELECT 1 FROM file_derivative d WHERE d.derivative_file_id = f.id
+                                 ) DESC,
+                                 f.id
                         LIMIT ?
                         """,
                 (rs, rowNum) -> new FileToErase(rs.getLong("id"), rs.getLong("owner_id")),

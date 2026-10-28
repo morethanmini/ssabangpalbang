@@ -3241,7 +3241,7 @@ URI: /api/v1/members/me
 
 탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글·댓글·채팅·스터디원 평가는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제한다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가는 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트는 스터디 공동 결과물이라 남긴다.
+회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제한다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가는 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트는 스터디 공동 결과물이라 남긴다.
 
 ### Request
 
@@ -3264,7 +3264,7 @@ URI: /api/v1/members/me
 | --- | --- | --- | --- |
 | `refreshToken` | String | Y | 폐기할 현재 Refresh Token |
 | `confirmationText` | String | Y | 탈퇴 확인 문구 `회원탈퇴` |
-| `deleteContents` | Boolean | N | 작성한 게시글·댓글·채팅·스터디원 평가도 함께 삭제할지 여부. 생략하면 `false` |
+| `deleteContents` | Boolean | N | 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제할지 여부. 생략하면 `false` |
 
 #### Request Header
 
@@ -3281,7 +3281,7 @@ Authorization: Bearer {accessToken}
   - 유예 기간에는 승인할 사람이 없으므로 그 스터디는 모집 목록·모집 스터디 수(`recruitingStudyCount`)에서 빠지고, 새 신청은 `409 STUDY_APPLICATION_NOT_ALLOWED`다. 복구하면 다시 보인다.
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
-- 작성 게시글·댓글·채팅·스터디원 평가는 보존하되 공개 화면에서 회원 정보를 비식별화한다. 현장 기록은 파기 때 내용을 지운다(아래 파기 항목).
+- 작성 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 보존하되 공개 화면에서 회원 정보를 비식별화한다. 현장 기록은 파기 때 내용을 지운다(아래 파기 항목).
 - `member_withdrawal`에 탈퇴 요청을 `PENDING`으로 기록하고 파기 예정 시각(`purgeScheduledAt` = 요청 시각 + 14일)을 저장한다.
 - 파기 예정 시각 전에 로그인해서 복구하면 회원은 `ACTIVE`, 원장은 `CANCELLED`가 된다. 이미 거절·제외된 스터디 신청·멤버 관계는 되돌리지 않는다.
 - 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
@@ -3456,7 +3456,7 @@ Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 �
 | `email` | Y | 가입한 이메일 |
 | `password` | Y | 계정 비밀번호 |
 | `confirmationText` | Y | 확인 문구 `회원탈퇴` |
-| `deleteContents` | N | `true`면 작성 게시글·댓글·채팅·스터디원 평가도 파기 시점에 삭제 |
+| `deleteContents` | N | `true`면 작성 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 파기 시점에 삭제 |
 
 ### 처리 기준
 
@@ -36019,7 +36019,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | Method | URI | 누가 | 설명 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/reports/{reportId}/publication/preview` | 임장 참여자·스터디장 | 공개 전 점검(저장 안 함) |
-| PUT | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 |
+| PUT | `/api/v1/reports/{reportId}/publication/consent` | 기록 작성자 본인 | 내 기록 공개 동의 |
 | PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 비식별 사본 승인 |
 | POST | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 만들기 |
 | GET | `/api/v1/report-publications/{publicationId}` | 로그인 회원 누구나 | 공개본 조회 |
@@ -36029,8 +36029,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 공개 조건(POST):
 
-- 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`.
-- 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`.
+- 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
+- 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
 - 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
 - 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`. 이미 공개 중이면 새로 만들지 않고 그 공개본을 돌려준다(리포트당 살아 있는 공개본 1개).
@@ -36077,7 +36077,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 ### PUT /publication/consent
 
-`REPORT_PUBLICATION_CONSENT_SUCCESS`, `data` 없음. 임장 참여자가 아니면 `403`, 공개할 수 없는 리포트면 `409 REPORT_PUBLICATION_UNAVAILABLE`. 다시 보내도 같다.
+`REPORT_PUBLICATION_CONSENT_SUCCESS`, `data` 없음. 기록 작성자가 아니면(기록이 없는 참여자 포함) `403`, 공개할 수 없는 리포트면 `409 REPORT_PUBLICATION_UNAVAILABLE`. 다시 보내도 같다.
 
 ### PUT /publication/photos/{fieldRecordId}
 
@@ -36129,7 +36129,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | API | 성공 코드 | 동작 |
 | --- | --- | --- |
 | `DELETE /publication` | `REPORT_PUBLICATION_WITHDRAW_SUCCESS` | 스터디장만(아니면 `403`). 살아 있는 공개본을 내린다. 없어도 성공 |
-| `DELETE /publication/consent` | `REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS` | 임장 참여자만(아니면 `403`). 동의를 지우고, 동의가 있었으면 살아 있는 공개본도 내린다(텍스트 공개는 작성자 전원 동의가 조건) |
+| `DELETE /publication/consent` | `REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS` | 임장 참여자만(아니면 `403`). 동의를 지우고, 기록 작성자의 동의였으면 살아 있는 공개본도 내린다(텍스트 공개는 작성자 전원 동의가 조건). 기록이 없는 참여자의 동의는 지워도 공개본에 영향이 없다 |
 | `DELETE /publication/photos/{fieldRecordId}` | `REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS` | 사진 작성자만(아니면 `403`, 이 리포트 사진이 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`). 그 사진의 승인을 지우고, 살아 있는 공개본에 그 사진이 들어 있으면 공개본을 내린다 |
 
 - 철회된 공개본은 `GET /report-publications/{publicationId}`가 `404`이고, 공개 전 점검의 `publicationId`는 `null`이다. 새 사진 URL은 그 순간부터 발급하지 않는다.

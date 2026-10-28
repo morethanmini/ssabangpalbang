@@ -63,12 +63,12 @@ public class ReportPublicationService {
     private final PublicTextResidualRiskDetector residualRiskDetector;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
 
-    /** 기록 작성자(임장 참여자) 본인의 공개 동의. 다시 보내도 같다. */
+    /** 기록 작성자 본인의 공개 동의. 기록이 없는 참여자는 동의 대상이 아니라 403이다. 다시 보내도 같다. */
     @Transactional
     public void consent(Long memberId, Long reportId) {
         validateActiveMember(memberId);
         SourceRow source = source(reportId);
-        if (!repository.isParticipant(source.sessionId(), memberId)) {
+        if (!isContributor(source, memberId)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         if (readResult(source) == null) {
@@ -125,7 +125,7 @@ public class ReportPublicationService {
         List<ContributorRow> contributors = assessment.contributors();
         return new ReportPublicationPreviewResponse(
                 reportId,
-                repository.findLivePublicationId(reportId).orElse(null),
+                source.sourceValid() ? repository.findLivePublicationId(reportId).orElse(null) : null,
                 assessment.blockers().isEmpty(),
                 assessment.blockers(),
                 new ReportPublicationPreviewResponse.Consent(
@@ -163,6 +163,10 @@ public class ReportPublicationService {
         SourceRow source = lockedSource(reportId);
         if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        // 스터디가 삭제·취소되면 살아 있는 공개본도 조회되지 않으므로 기존 공개본을 돌려주지 않는다.
+        if (!source.sourceValid()) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
         }
         Optional<Long> live = repository.findLivePublicationId(reportId);
         if (live.isPresent()) {
@@ -211,7 +215,10 @@ public class ReportPublicationService {
         withdrawLive(reportId, ReportPublicationWithdrawReason.LEADER, memberId);
     }
 
-    /** 기록 작성자가 공개 동의를 철회한다. 텍스트 공개는 작성자 전원 동의가 조건이라 살아 있는 공개본도 내린다. */
+    /**
+     * 기록 작성자가 공개 동의를 철회한다. 텍스트 공개는 작성자 전원 동의가 조건이라 살아 있는 공개본도 내린다.
+     * 기록이 없는 참여자의 동의는 공개 조건이 아니므로 지워도 공개본을 내리지 않는다.
+     */
     @Transactional
     public void revokeConsent(Long memberId, Long reportId) {
         validateActiveMember(memberId);
@@ -219,7 +226,7 @@ public class ReportPublicationService {
         if (!repository.isParticipant(source.sessionId(), memberId)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
-        if (repository.deleteConsent(reportId, memberId) > 0) {
+        if (repository.deleteConsent(reportId, memberId) > 0 && isContributor(source, memberId)) {
             withdrawLive(reportId, ReportPublicationWithdrawReason.CONSENT_REVOKED, memberId);
         }
     }
@@ -255,6 +262,11 @@ public class ReportPublicationService {
     @Transactional
     public Optional<Long> withdrawLive(Long reportId, ReportPublicationWithdrawReason reason, Long actorId) {
         return repository.withdrawLive(reportId, actorId, reason.name());
+    }
+
+    private boolean isContributor(SourceRow source, Long memberId) {
+        return repository.findContributors(source.reportId(), source.sessionId()).stream()
+                .anyMatch(contributor -> contributor.memberId().equals(memberId));
     }
 
     private SourceRow lockedSource(Long reportId) {

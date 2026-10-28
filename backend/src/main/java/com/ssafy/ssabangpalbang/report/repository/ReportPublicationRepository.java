@@ -75,7 +75,10 @@ public class ReportPublicationRepository {
                 .single();
     }
 
-    /** 그 임장에 지우지 않은 기록을 남긴 작성자와 공개 동의 여부. */
+    /**
+     * 리포트 분석문에 들어간 기록의 작성자와 공개 동의 여부. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의
+     * 작성자도 남긴다. 분석문에는 이미 그 기록이 반영돼 있어서, 빼면 동의 없이 공개된다.
+     */
     public List<ContributorRow> findContributors(Long reportId, Long sessionId) {
         return jdbc.sql("""
                         SELECT a.author_id,
@@ -84,9 +87,11 @@ public class ReportPublicationRepository {
                                    WHERE c.report_id = :reportId AND c.member_id = a.author_id
                                ) AS consented
                         FROM (
-                            SELECT DISTINCT author_id
-                            FROM field_record
-                            WHERE session_id = :sessionId AND deleted_at IS NULL
+                            SELECT DISTINCT fr.author_id
+                            FROM field_record fr
+                            JOIN report r ON r.id = :reportId
+                            WHERE fr.session_id = :sessionId
+                              AND (fr.deleted_at IS NULL OR fr.deleted_at > r.completed_at)
                         ) a
                         ORDER BY a.author_id
                         """)

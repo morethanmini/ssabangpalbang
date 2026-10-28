@@ -216,7 +216,7 @@ export default function SettingsScreen() {
   const accessToken = useAuthStore((state) => state.accessToken);
   const [activeSheet, setActiveSheet] = useState<ConfirmationSheet>(null);
   const [withdrawalText, setWithdrawalText] = useState('');
-  // 작성한 게시글·댓글·채팅·스터디원 평가도 파기 시점에 함께 지울지(기본은 남기고 작성자만 "탈퇴한 회원"으로)
+  // 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 파기 시점에 함께 지울지(기본은 남기고 작성자만 "탈퇴한 회원"으로)
   const [deleteContents, setDeleteContents] = useState(false);
   const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -842,7 +842,7 @@ export default function SettingsScreen() {
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
                         챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가는 지워요. 게시글·댓글·채팅과
-                        쓴 스터디원 평가는 &quot;탈퇴한 회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
+                        쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한 회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
@@ -868,9 +868,9 @@ export default function SettingsScreen() {
                   </View>
 
                   <View style={styles.deleteContentsRow}>
-                    <Text style={styles.deleteContentsText}>작성한 게시글·댓글·채팅·스터디원 평가도 함께 삭제</Text>
+                    <Text style={styles.deleteContentsText}>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제</Text>
                     <Switch
-                      accessibilityLabel="작성한 게시글, 댓글, 채팅, 스터디원 평가도 함께 삭제"
+                      accessibilityLabel="작성한 게시글, 댓글, 채팅, 스터디원 평가, 아파트 리뷰도 함께 삭제"
                       disabled={isWithdrawing}
                       ios_backgroundColor={BORDER_COLOR}
                       onValueChange={setDeleteContents}
