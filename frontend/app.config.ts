@@ -13,14 +13,44 @@ import { appLinkHost, resolveAppLinkOrigin } from './appLinkOrigin';
  * 빌드 설정을 평가하는 Node.js 단계에서 확인합니다.
  */
 
+const EXPLICIT_BUILD_PROFILE = process.env.EAS_BUILD_PROFILE?.trim().toLowerCase() || '';
 const BUILD_PROFILE = (
-  process.env.EAS_BUILD_PROFILE?.trim() ||
+  EXPLICIT_BUILD_PROFILE ||
   process.env.APP_ENV?.trim() ||
   'development'
 ).toLowerCase();
-const IS_RELEASE_BUILD = BUILD_PROFILE === 'preview' || BUILD_PROFILE === 'production';
+const APP_ENV = (process.env.APP_ENV?.trim() || BUILD_PROFILE).toLowerCase();
+const INTERNAL_PROFILE_VARIANTS: Record<string, string> = {
+  'preview-gps': 'gps-test',
+  'preview-gps-developer': 'gps-developer-test',
+  'preview-core': 'core-test',
+  'verify-core-aab': 'core-test',
+};
+const INTERNAL_VARIANT_TRACKS: Record<string, string> = {
+  'gps-test': 'gps',
+  'gps-developer-test': 'gps',
+  'core-test': 'core',
+};
+const APP_VARIANT = process.env.APP_VARIANT || '';
+const IS_RELEASE_BUILD =
+  APP_ENV === 'preview' ||
+  APP_ENV === 'production' ||
+  BUILD_PROFILE === 'preview' ||
+  BUILD_PROFILE === 'production' ||
+  Object.hasOwn(INTERNAL_PROFILE_VARIANTS, BUILD_PROFILE);
 // Google Play 단계별 출시 트랙 (PLAY-CORE-001/002, FE-017). JS 쪽 판단은 src/lib/releaseTrack.ts 와 같은 기준입니다.
 const IS_CORE_TRACK = process.env.EXPO_PUBLIC_RELEASE_TRACK?.trim().toLowerCase() === 'core';
+// EAS의 로컬 config 평가에는 프로필 이름이 없을 수 있다. 명시된 프로필은 아래에서
+// 변형/트랙과 대조하여 운영 profile에 테스트 런타임·개발자 플래그가 섞이지 않게 한다.
+const IS_GPS_DEVELOPER_TEST_BUILD =
+  APP_VARIANT === 'gps-developer-test' &&
+  !IS_CORE_TRACK &&
+  APP_ENV === 'preview' &&
+  (!EXPLICIT_BUILD_PROFILE || EXPLICIT_BUILD_PROFILE === 'preview-gps-developer');
+const IS_GPS_TEST_BUILD =
+  (APP_VARIANT === 'gps-test' && !IS_CORE_TRACK) || IS_GPS_DEVELOPER_TEST_BUILD;
+const IS_CORE_TEST_BUILD = APP_VARIANT === 'core-test' && IS_CORE_TRACK;
+const IS_INTERNAL_TEST_BUILD = IS_GPS_TEST_BUILD || IS_CORE_TEST_BUILD;
 /**
  * core(GPS 없는 선행 버전)에서는 위치·임장·사진/음성·푸시 기능이 없으므로, 라이브러리가
  * 자동으로 붙이는 권한까지 merged manifest 에서 제거합니다(tools:node="remove").
@@ -153,7 +183,26 @@ function validateGoogleServicesJson(): string | undefined {
   return googleServicesJson;
 }
 
+function validateBuildVariant(): void {
+  const expectedVariant = INTERNAL_PROFILE_VARIANTS[EXPLICIT_BUILD_PROFILE];
+  const expectedTrack = INTERNAL_VARIANT_TRACKS[APP_VARIANT];
+  if (expectedVariant && APP_VARIANT !== expectedVariant) {
+    throw new Error(`[${BUILD_PROFILE}] APP_VARIANT does not match the internal build profile.`);
+  }
+  if (
+    expectedTrack &&
+    (APP_ENV !== 'preview' ||
+      (EXPLICIT_BUILD_PROFILE && expectedVariant !== APP_VARIANT) ||
+      process.env.EXPO_PUBLIC_RELEASE_TRACK?.trim() !== expectedTrack)
+  ) {
+    throw new Error(
+      `[${BUILD_PROFILE}] Internal APP_VARIANT requires its preview profile and release track.`,
+    );
+  }
+}
+
 function validateReleaseEnvironment(): string | undefined {
+  validateBuildVariant();
   if (!IS_RELEASE_BUILD) {
     return IS_CORE_TRACK ? undefined : process.env.GOOGLE_SERVICES_JSON?.trim() || undefined;
   }
@@ -176,7 +225,7 @@ function validateReleaseEnvironment(): string | undefined {
   }
 
   const demoMode = requireReleaseValue('EXPO_PUBLIC_DEMO_MODE_ENABLED').toLowerCase();
-  if (demoMode !== 'false') {
+  if (demoMode !== 'false' && !(IS_GPS_DEVELOPER_TEST_BUILD && demoMode === 'true')) {
     throw new Error(
       `[${BUILD_PROFILE}] EXPO_PUBLIC_DEMO_MODE_ENABLED must be exactly false for a release build.`,
     );
@@ -249,6 +298,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           // 백그라운드 위치 추적은 범위 밖입니다 (§6.4). 임장 궤적은 사용자가 알림으로
           // 확인할 수 있는 포그라운드 서비스(foregroundServiceType=location)로만 모읍니다.
           'android.permission.ACCESS_BACKGROUND_LOCATION',
+          // 개발 클라이언트 전용 오버레이 권한은 릴리스 GPS에도 남기지 않는다.
+          ...(IS_RELEASE_BUILD ? ['android.permission.SYSTEM_ALERT_WINDOW'] : []),
         ],
   },
 
@@ -376,10 +427,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
 
   updates: {
     url: `https://u.expo.dev/${EAS_PROJECT_ID}`,
+    ...(IS_INTERNAL_TEST_BUILD ? { enabled: false } : {}),
   },
-  runtimeVersion: {
-    policy: 'fingerprint',
-  },
+  // 원격 secret Firebase 파일로 로컬/원격 fingerprint가 달라지는 것을 피한다.
+  // OTA 미수신 테스트 변형만 고정 런타임을 쓰며 일반/운영 fingerprint는 유지한다.
+  runtimeVersion: IS_GPS_DEVELOPER_TEST_BUILD
+    ? 'gps-developer-test-20261023-1'
+    : IS_GPS_TEST_BUILD
+      ? 'gps-test-20261023-1'
+      : IS_CORE_TEST_BUILD
+        ? 'core-test-20261023-1'
+        : { policy: 'fingerprint' },
 
   extra: {
     eas: { projectId: EAS_PROJECT_ID },

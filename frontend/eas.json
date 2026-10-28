@@ -23,6 +23,41 @@
         "buildType": "apk"
       }
     },
+    "preview-gps": {
+      "extends": "preview",
+      "channel": "preview-gps",
+      "env": {
+        "APP_ENV": "preview",
+        "APP_VARIANT": "gps-test",
+        "EXPO_PUBLIC_RELEASE_TRACK": "gps",
+        "EXPO_PUBLIC_DEMO_MODE_ENABLED": "false"
+      }
+    },
+    "preview-gps-developer": {
+      "extends": "preview-gps",
+      "channel": "preview-gps-developer",
+      "env": {
+        "APP_ENV": "preview",
+        "APP_VARIANT": "gps-developer-test",
+        "EXPO_PUBLIC_RELEASE_TRACK": "gps",
+        "EXPO_PUBLIC_DEMO_MODE_ENABLED": "true"
+      }
+    },
+    "preview-core": {
+      "extends": "preview",
+      "channel": "preview-core",
+      "env": {
+        "APP_ENV": "preview",
+        "APP_VARIANT": "core-test",
+        "EXPO_PUBLIC_RELEASE_TRACK": "core",
+        "EXPO_PUBLIC_DEMO_MODE_ENABLED": "false"
+      }
+    },
+    "verify-core-aab": {
+      "extends": "preview-core",
+      "distribution": "store",
+      "android": { "buildType": "app-bundle" }
+    },
     "production": {
       "distribution": "store",
       "environment": "production",

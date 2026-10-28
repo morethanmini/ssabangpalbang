@@ -76,19 +76,21 @@ test('목적이 정해지지 않은 위험 권한이 새로 붙으면 경고한�
   assert.equal(result.warnings.length, 1);
 });
 
-test('디버그 빌드의 SYSTEM_ALERT_WINDOW 는 경고, 릴리즈에서는 실패다', () => {
+test('모든 트랙에서 SYSTEM_ALERT_WINDOW 는 디버그만 허용하고 릴리즈에서는 실패다', () => {
   const permissions = ['android.permission.INTERNET', 'android.permission.SYSTEM_ALERT_WINDOW'];
-  const debug = evaluateManifest(
-    { permissions, foregroundServiceTypes: [], debuggable: true },
-    'core',
-  );
-  assert.deepEqual(debug.errors, []);
-  assert.equal(debug.warnings.length, 2);
-  const release = evaluateManifest(
-    { permissions, foregroundServiceTypes: [], debuggable: false },
-    'core',
-  );
-  assert.equal(release.errors.length, 1);
+  for (const track of ['core', 'gps']) {
+    const debug = evaluateManifest(
+      { permissions, foregroundServiceTypes: [], debuggable: true },
+      track,
+    );
+    assert.deepEqual(debug.errors, [], track);
+    assert.equal(debug.warnings.length, 2, track);
+    const release = evaluateManifest(
+      { permissions, foregroundServiceTypes: [], debuggable: false },
+      track,
+    );
+    assert.equal(release.errors.length, 1, track);
+  }
 });
 
 test('인터넷 권한이 없으면 실패한다', () => {
