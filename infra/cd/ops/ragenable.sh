@@ -36,12 +36,22 @@ WARMUP_SECONDS=${F104_WARMUP_SECONDS:-900}
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 WORK=$OPS_STATE/ragenable-$TS
 mkdir -p "$WORK" && chmod 700 "$WORK" || fail WORKDIR_CREATE_FAILED "$WORK"
-trap 'rm -f "$WORK/rag.pw" "$WORK/rag.verifier"' EXIT
+# What this run changed so far (none | role | env | ai | done | rolled_back). If the step ends any other
+# way than through abort/finish (ssh dropped, signal), the exit handler rolls the change back. SIGPIPE is
+# ignored so a closed output stream cannot kill the step between a change and its rollback.
+PHASE=none
+on_exit() {
+  case "$PHASE" in role|env|ai) echo "INTERRUPTED_AFTER_CHANGE=$PHASE (rolling back)"; rollback; unlock_release ;; esac
+  rm -f "$WORK/rag.pw" "$WORK/rag.verifier" "$WORK/role.out"
+}
+trap on_exit EXIT
+trap 'exit 1' HUP INT TERM
+trap '' PIPE
 case "$MODE" in plan|apply) ;; *) fail INVALID_RAG_MODE "$MODE" ;; esac
 
 fp() { printf '%s' "$1" | sha256sum | cut -c1-12; }
 envval() { sudo -n sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -1 | tr -d '"'"'"'\r'; }
-describe() { if [ -z "$1" ]; then echo EMPTY; else echo "SET(len=${#1} sha12=$(fp "$1"))"; fi; }
+describe() { if [ -z "$1" ]; then echo EMPTY; else echo "SET(len=${#1})"; fi; }
 ai_env() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$AI" 2>/dev/null | sed -n "s/^$1=//p" | head -1; }
 hash_env() {
   python3 -c '
@@ -65,7 +75,7 @@ without_changed() { grep -v -E "$CHANGED_KEYS_RE" "$1"; }
 ROLE_STATE_SQL="
 WITH r AS (
   SELECT oid AS role_oid, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit,
-         rolconnlimit, rolconfig
+         rolconnlimit, rolconfig, rolvaliduntil
   FROM pg_roles WHERE rolname = 'f104_rag_reader')
 SELECT 'attrs=' || rolsuper || rolcreatedb || rolcreaterole || rolreplication || rolbypassrls || rolinherit
   || ' connlimit=' || rolconnlimit
@@ -81,12 +91,21 @@ SELECT 'attrs=' || rolsuper || rolcreatedb || rolcreaterole || rolreplication ||
       FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a WHERE a.grantee = r.role_oid), '')
   || ' memberships=' || (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.role_oid OR m.roleid = r.role_oid)
   || ' owns=' || (SELECT count(*) FROM pg_class c WHERE c.relowner = r.role_oid)
+  || ' shdeps=' || (SELECT coalesce(string_agg(d.deptype::text || ':' || d.classid::regclass::text, ',' ORDER BY d.deptype, d.classid::regclass::text), '')
+      FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.role_oid)
+  || ' default_acls=' || (SELECT count(*) FROM pg_default_acl a
+      WHERE a.defaclrole = r.role_oid OR EXISTS (SELECT 1 FROM aclexplode(a.defaclacl) x WHERE x.grantee = r.role_oid))
+  || ' db_settings=' || (SELECT count(*) FROM pg_db_role_setting s WHERE s.setrole = r.role_oid AND s.setdatabase <> 0)
+  || ' valid_until=' || coalesce(rolvaliduntil::text, 'none')
 FROM r"
 expected_role_state() {
   printf '%s' "attrs=falsefalsefalsefalsefalsefalse connlimit=10"
   printf '%s' " config=default_transaction_read_only=on,idle_in_transaction_session_timeout=30s,statement_timeout=10s"
   printf '%s' " tables=public.apartment:SELECT,public.apartment_rag_document:SELECT,public.apartment_transaction:SELECT,public.report:SELECT,public.study:SELECT"
   printf '%s' " columns=0 schemas=public:USAGE databases=$1:CONNECT memberships=0 owns=0"
+  # ACL references only: the 5 tables, the database and the schema (anything owned or granted elsewhere adds entries)
+  printf '%s' " shdeps=a:pg_class,a:pg_class,a:pg_class,a:pg_class,a:pg_class,a:pg_database,a:pg_namespace"
+  printf '%s' " default_acls=0 db_settings=0 valid_until=none"
 }
 model_state() {
   docker exec -e F104_MODEL="$MODEL" "$AI" python -c '
@@ -141,6 +160,7 @@ if [ "$ROLE_COUNT" = 1 ]; then
   kv ROLE_MATCHES_EXPECTED "$ROLE_MATCH"
   kv ROLE_SESSIONS "$(pg_ro "SELECT count(*) FROM pg_stat_activity WHERE usename = 'f104_rag_reader'")"
 fi
+kv SERVER_VERSION "$(pg_ro "SHOW server_version")"
 kv LOG_STATEMENT "$(pg_ro "SHOW log_statement")"
 kv PASSWORD_ENCRYPTION "$(pg_ro "SHOW password_encryption")"
 kv TABLES_PRESENT "$(pg_ro "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('apartment', 'apartment_rag_document', 'apartment_transaction', 'report', 'study')")/5"
@@ -212,15 +232,51 @@ case "$MODEL_STATE $MODEL_PROBE" in *cached=True*|*download=OK*) ;; *) fail MODE
 container_healthy "$AI" && container_healthy "$APP" || fail CONTAINERS_NOT_HEALTHY
 
 sec "3. change (under the CD release lock)"
-# Password files an earlier failed run left (the 2026-10-28 first apply did not remove them).
-STALE=$(sudo -n sh -c 'ls -1 "$1"/ragenable-*/rag.pw "$1"/ragenable-*/rag.verifier 2>/dev/null | grep -v -F "$2/"' sh "$OPS_STATE" "$WORK" | wc -l)
-sudo -n sh -c 'for f in "$1"/ragenable-*/rag.pw "$1"/ragenable-*/rag.verifier; do [ -e "$f" ] && rm -f "$f"; done; true' sh "$OPS_STATE"
-kv STALE_PASSWORD_FILES_REMOVED "$STALE"
 unlock() { unlock_release; }
+role_nologin() {
+  printf '%s\n' "ALTER ROLE f104_rag_reader NOLOGIN;" \
+    | docker exec -i "$PG" sh -c 'psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' >> "$WORK/role.out" 2>&1
+}
+restore_env() { sudo -n cp -p "$ENV_FILE.before-ragenable-$TS" "$ENV_FILE"; }
+recreate_ai() {
+  AI_IMAGE=$AI_IMAGE_REF HOME=/home/ubuntu "$COMPOSE" up -d --no-deps --no-build ai >> "$WORK/compose-up.log" 2>&1 || return 1
+  local _
+  for _ in $(seq 1 "${F104_HEALTH_TRIES:-72}"); do
+    [ "$(image_id_of "$AI")" = "$AI_IMAGE_ID" ] && container_healthy "$AI" && return 0
+    sleep 5
+  done
+  return 1
+}
+# Undo what this run changed and report what the undo achieved (checked, not assumed).
+rollback() {
+  local p=$PHASE
+  case "$p" in role|env|ai) ;; *) return 0 ;; esac
+  PHASE=rolling_back
+  if [ "$p" != role ]; then
+    restore_env && sudo -n cmp -s "$ENV_FILE.before-ragenable-$TS" "$ENV_FILE" && kv ROLLBACK_ENV restored || kv ROLLBACK_ENV FAILED
+  fi
+  if [ "$p" = ai ]; then
+    recreate_ai && kv ROLLBACK_AI "recreated with RAG disabled, healthy" || kv ROLLBACK_AI "FAILED (check $AI)"
+  fi
+  role_nologin
+  if [ "$(pg_ro "SELECT coalesce((SELECT rolcanlogin::text FROM pg_roles WHERE rolname = 'f104_rag_reader'), 'absent')")" != true ]; then
+    kv ROLLBACK_ROLE "NOLOGIN (or absent)"
+  else
+    kv ROLLBACK_ROLE "FAILED (the role can still log in)"
+  fi
+  PHASE=rolled_back
+}
+abort() { rollback; unlock; fail "$1" "$2"; }
+# The release lock ends by itself after F104_LOCK_SECONDS: longer than warm-up + recreate + verify + rollback.
+export F104_LOCK_SECONDS=${F104_LOCK_SECONDS:-3600}
 F104_LOCK_WAIT_SECONDS=${F104_LOCK_WAIT_SECONDS:-2700} hold_release_lock "$WORK/lock-held" \
   || fail RELEASE_LOCK_BUSY "nothing changed"
 kv RELEASE_LOCK HELD
 [ "$(image_id_of "$AI")" = "$AI_IMAGE_ID" ] || { unlock; fail RELEASE_RAN_WHILE_WAITING "nothing changed"; }
+# Password files an earlier failed run left (the 2026-10-28 first apply did not remove them).
+STALE=$(sudo -n sh -c 'ls -1 "$1"/ragenable-*/rag.pw "$1"/ragenable-*/rag.verifier 2>/dev/null | grep -v -F "$2/"' sh "$OPS_STATE" "$WORK" | wc -l)
+sudo -n sh -c 'for f in "$1"/ragenable-*/rag.pw "$1"/ragenable-*/rag.verifier; do [ -e "$f" ] && rm -f "$f"; done; true' sh "$OPS_STATE"
+kv STALE_PASSWORD_FILES_REMOVED "$STALE"
 OTHERS="$APP $PG ssabangpalbang-prod-redis-1 ssabangpalbang-prod-kafka-1"
 # A missing container only drops its line (inspect fails); pipefail must not turn that into a change.
 others_ids() { { for c in $OTHERS; do docker inspect -f "$c {{.Id}}" "$c" 2>/dev/null; done; true; } | { grep -E '^[^ ]+ [0-9a-f]{64}$' || true; }; }
@@ -229,7 +285,7 @@ rendered app > "$WORK/render-app-before" && rendered ai > "$WORK/render-ai-befor
 
 echo "warming the embedding model before any database change (first download can take minutes)"
 # sudo -n docker, not the docker function: timeout cannot run a shell function.
-timeout "$WARMUP_SECONDS" sudo -n docker exec -e F104_MODEL="$MODEL" "$AI" python -c '
+timeout -k 10 "$WARMUP_SECONDS" sudo -n docker exec -e F104_MODEL="$MODEL" "$AI" python -c '
 import os
 from app.rag.embedder import get_shared_embedder_for
 e = get_shared_embedder_for(os.environ["F104_MODEL"], os.getenv("RAG_EMBEDDING_DEVICE", "cpu"))
@@ -242,6 +298,18 @@ grep -E '^MODEL_WARM' "$WORK/warmup.log" || {
   unlock; fail MODEL_WARMUP_FAILED "nothing else changed (no role change, .env.prod unchanged)"
 }
 case "$(model_state)" in *cached=True*) kv MODEL_CACHED yes ;; *) unlock; fail MODEL_NOT_CACHED_AFTER_WARMUP "nothing else changed" ;; esac
+
+# The role may have changed while waiting for the lock and warming the model: decide again.
+NOW_COUNT=$(pg_ro "SELECT count(*) FROM pg_roles WHERE rolname = 'f104_rag_reader'")
+NOW_LOGIN=$(pg_ro "SELECT coalesce((SELECT rolcanlogin::text FROM pg_roles WHERE rolname = 'f104_rag_reader'), 'absent')")
+NOW_SESSIONS=$(pg_ro "SELECT count(*) FROM pg_stat_activity WHERE usename = 'f104_rag_reader'")
+if [ "$ROLE_ACTION" = create ]; then
+  [ "$NOW_COUNT" = 0 ] || { unlock; fail ROLE_CHANGED_WHILE_WAITING "the role appeared (nothing changed)"; }
+else
+  [ "$NOW_COUNT" = 1 ] && [ "$NOW_LOGIN" = false ] && [ "$NOW_SESSIONS" = 0 ] \
+    && [ "$(pg_ro "$ROLE_STATE_SQL")" = "$(expected_role_state "$DB_NAME")" ] \
+    || { unlock; fail ROLE_CHANGED_WHILE_WAITING "count=$NOW_COUNT login=$NOW_LOGIN sessions=$NOW_SESSIONS (nothing changed)"; }
+fi
 
 # Password and SCRAM verifier: generated here, kept in mode-600 files under $WORK (removed on exit).
 python3 - "$WORK" <<'PY' || { unlock; fail PASSWORD_GENERATION_FAILED; }
@@ -275,19 +343,18 @@ GRANT USAGE ON SCHEMA public TO f104_rag_reader;
 GRANT SELECT ON TABLE apartment, apartment_rag_document, apartment_transaction, report, study TO f104_rag_reader;
 SQL
 }
-role_nologin() {
-  printf '%s\n' "ALTER ROLE f104_rag_reader NOLOGIN;" \
-    | docker exec -i "$PG" sh -c 'psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' >> "$WORK/role.out" 2>&1
-}
+# From here on every failure goes through abort (or the exit handler): the role is at least NOLOGIN again.
+# psql output stays in role.out (removed on exit) and only SQLSTATEs/exception names are printed:
+# an echoed statement would carry the verifier.
+PHASE=role
 role_sql | docker exec -i "$PG" sh -c 'psql -X -1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v db="$POSTGRES_DB"' \
-  >> "$WORK/role.out" 2>&1 || { unlock; fail ROLE_CHANGE_FAILED "$(tail -1 "$WORK/role.out" | mask | cut -c1-200) (transaction rolled back; nothing else changed)"; }
-[ "$(pg_ro "$ROLE_STATE_SQL")" = "$(expected_role_state "$DB_NAME")" ] \
-  || { role_nologin; unlock; fail ROLE_STATE_AFTER_CHANGE_UNEXPECTED "role set NOLOGIN"; }
+  >> "$WORK/role.out" 2>&1 || abort ROLE_CHANGE_FAILED "$(error_summary 3 < "$WORK/role.out" | tr '\n' ' ')"
+[ "$(pg_ro "$ROLE_STATE_SQL")" = "$(expected_role_state "$DB_NAME")" ] || abort ROLE_STATE_AFTER_CHANGE_UNEXPECTED "state differs"
 kv ROLE_READY "$ROLE ($ROLE_ACTION, LOGIN, state as expected)"
 
-sudo -n cp -p "$ENV_FILE" "$ENV_FILE.before-ragenable-$TS" || { role_nologin; unlock; fail BACKUP_FAILED "role NOLOGIN"; }
+sudo -n cp -p "$ENV_FILE" "$ENV_FILE.before-ragenable-$TS" || abort BACKUP_FAILED "$ENV_FILE"
 kv BACKUP "$ENV_FILE.before-ragenable-$TS"
-restore_env() { sudo -n cp -p "$ENV_FILE.before-ragenable-$TS" "$ENV_FILE"; }
+PHASE=env
 sudo -n python3 - "$ENV_FILE" "$WORK/rag.pw" <<'PY' > "$WORK/edit.out" 2>&1
 import os, re, sys
 path, pw_file = sys.argv[1:]
@@ -302,43 +369,34 @@ for key, value in values.items():
     lines[hits[0]] = key + "=" + value + eol
 st = os.stat(path)
 tmp = path + ".ragenable-tmp"
-with open(tmp, "w", encoding="utf-8", newline="") as f:
-    f.write("".join(lines))
-if hasattr(os, "chown"):  # always on the Linux host; absent where the stub tests run on Windows
-    os.chown(tmp, st.st_uid, st.st_gid)
-os.chmod(tmp, st.st_mode & 0o7777)
-os.replace(tmp, path)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        f.write("".join(lines))
+    if hasattr(os, "chown"):  # always on the Linux host; absent where the stub tests run on Windows
+        os.chown(tmp, st.st_uid, st.st_gid)
+    os.chmod(tmp, st.st_mode & 0o7777)
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp):
+        os.remove(tmp)
 print("ENV_FILE_EDITED")
 PY
-grep -q ENV_FILE_EDITED "$WORK/edit.out" || { restore_env; role_nologin; unlock; fail ENV_EDIT_FAILED "$(tail -1 "$WORK/edit.out" | mask)"; }
+grep -q ENV_FILE_EDITED "$WORK/edit.out" || abort ENV_EDIT_FAILED "$(tail -1 "$WORK/edit.out" | mask)"
 
 sec "4. rendered Compose check"
-rollback_files() { restore_env; role_nologin; unlock; fail "$1" "$2 (.env.prod restored, role NOLOGIN, ai not recreated)"; }
-rendered app > "$WORK/render-app-after" && rendered ai > "$WORK/render-ai-after" || rollback_files COMPOSE_CONFIG_UNREADABLE render
-cmp -s "$WORK/render-app-before" "$WORK/render-app-after" || rollback_files APP_SETTINGS_WOULD_CHANGE app
+rendered app > "$WORK/render-app-after" && rendered ai > "$WORK/render-ai-after" || abort COMPOSE_CONFIG_UNREADABLE render
+cmp -s "$WORK/render-app-before" "$WORK/render-app-after" || abort APP_SETTINGS_WOULD_CHANGE app
 diff <(without_changed "$WORK/render-ai-before") <(without_changed "$WORK/render-ai-after") > /dev/null \
-  || rollback_files OTHER_AI_SETTINGS_WOULD_CHANGE ai
+  || abort OTHER_AI_SETTINGS_WOULD_CHANGE ai
 PW_SHA=$(sha256sum < "$WORK/rag.pw" | cut -c1-12)
 grep -q -x "RAG_ENABLED=$(fp true)" "$WORK/render-ai-after" && grep -q -x "RAG_DB_USER=$(fp "$ROLE")" "$WORK/render-ai-after" \
-  && grep -q -x "RAG_DB_PASSWORD=$PW_SHA" "$WORK/render-ai-after" || rollback_files RENDERED_RAG_VALUES_WRONG ai
+  && grep -q -x "RAG_DB_PASSWORD=$PW_SHA" "$WORK/render-ai-after" || abort RENDERED_RAG_VALUES_WRONG ai
 kv RENDERED "ai RAG_ENABLED/RAG_DB_USER/RAG_DB_PASSWORD (and AI_REPORT_DB_USER/PASSWORD) set; app and every other ai setting unchanged"
 
 sec "5. recreate ai (same image)"
-recreate_ai() {
-  AI_IMAGE=$AI_IMAGE_REF HOME=/home/ubuntu "$COMPOSE" up -d --no-deps --no-build ai >> "$WORK/compose-up.log" 2>&1 || return 1
-  local _
-  for _ in $(seq 1 "${F104_HEALTH_TRIES:-72}"); do
-    [ "$(image_id_of "$AI")" = "$AI_IMAGE_ID" ] && container_healthy "$AI" && return 0
-    sleep 5
-  done
-  return 1
-}
-rollback_all() {
-  restore_env; recreate_ai && kv ROLLBACK_AI "recreated with RAG disabled, healthy" || kv ROLLBACK_AI "FAILED (check $AI)"
-  role_nologin && kv ROLLBACK_ROLE NOLOGIN || kv ROLLBACK_ROLE FAILED
-  unlock; fail "$1" "$2"
-}
-recreate_ai || rollback_all AI_RECREATE_FAILED "$(tail -1 "$WORK/compose-up.log" | mask | cut -c1-200)"
+PHASE=ai
+recreate_ai || abort AI_RECREATE_FAILED "$(tail -1 "$WORK/compose-up.log" | mask | cut -c1-200)"
 kv AI_RECREATED "$(docker inspect -f '{{.State.StartedAt}}' "$AI") image=$AI_IMAGE_ID"
 
 sec "6. verify"
@@ -346,6 +404,7 @@ VERIFY=$(docker exec -i -e F104_APT_ID="$APT_ID" "$AI" python - <<'PY' 2>&1 | ma
 import json, os, time, urllib.error, urllib.request
 import psycopg
 from app.rag.config import RagSettings, is_rag_enabled
+from app.schemas.chatbot import INSUFFICIENT_EVIDENCE_ANSWER
 out = []
 out.append("RUNTIME_RAG_ENABLED=%s" % is_rag_enabled())
 s = RagSettings.from_env()
@@ -364,7 +423,8 @@ t0 = time.monotonic()
 try:
     with urllib.request.urlopen(req, timeout=70) as r:
         d = json.loads(r.read())
-        out.append("ANSWER_HTTP=200 basisType=%s sources=%d answer_chars=%d elapsed_s=%.1f" % (d.get("basisType"), len(d.get("sources") or []), len(d.get("answer") or ""), time.monotonic() - t0))
+        grounded = (d.get("answer") or "").strip() not in ("", INSUFFICIENT_EVIDENCE_ANSWER)
+        out.append("ANSWER_HTTP=200 basisType=%s sources=%d answer_chars=%d grounded_answer=%s elapsed_s=%.1f" % (d.get("basisType"), len(d.get("sources") or []), len(d.get("answer") or ""), grounded, time.monotonic() - t0))
 except urllib.error.HTTPError as e:
     code = json.loads(e.read() or b"{}").get("detail", {}).get("code")
     out.append("ANSWER_HTTP=%s code=%s elapsed_s=%.1f" % (e.code, code, time.monotonic() - t0))
@@ -380,7 +440,8 @@ for want in RUNTIME_RAG_ENABLED=True ROLE_READ_ONLY=on SELECT_apartment=True SEL
 done
 [ "$(others_ids)" = "$(cat "$WORK/others-before")" ] || fails="$fails OTHER_CONTAINER_RECREATED"
 case "$(model_state)" in *cached=True*) ;; *) fails="$fails MODEL_NOT_CACHED" ;; esac
-[ -z "$fails" ] || rollback_all VERIFY_FAILED "missing:$fails"
+[ -z "$fails" ] || abort VERIFY_FAILED "missing:$fails"
+PHASE=done
 unlock
 kv RAG_ENABLE_RESULT PASS
 finish_step
