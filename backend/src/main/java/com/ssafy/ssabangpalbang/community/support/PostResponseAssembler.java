@@ -27,6 +27,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class PostResponseAssembler {
@@ -468,6 +470,13 @@ public class PostResponseAssembler {
                     toSeoulDateTime(accessUrl.expiresAt())
             );
         } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.MEDIA_GATEWAY_UNAVAILABLE) {
+                // INF-008: 저장소 연결이 안 돼도 글 본문은 열리게 하고 그 첨부만 볼 수 없음으로 둔다
+                // (목록 썸네일 issueAll과 같은 기준). URL·키는 남기지 않는다.
+                log.warn("[post-attachment] 파일 저장소 연결 실패로 첨부를 숨김 · postId={} · fileId={}",
+                        attachment.getPostId(), file.fileId());
+                return unavailableAttachment(attachment, file);
+            }
             if (exception.getErrorCode() != ErrorCode.MEDIA_FILE_NOT_FOUND
                     && exception.getErrorCode()
                     != ErrorCode.MEDIA_ACCESS_DENIED) {
