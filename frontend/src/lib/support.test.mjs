@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildAccountDeletionUrl, buildSupportMailUrl } from './support.ts';
+import { ACCOUNT_DELETION_URL, buildAccountDeletionUrl, buildSupportMailUrl } from './support.ts';
 
 test('문의 메일은 받는 사람·제목·앱 정보가 채워진 mailto 주소다', () => {
   const url = buildSupportMailUrl('help@example.com', {
@@ -31,7 +31,7 @@ test('본문 줄바꿈·한글이 인코딩되어 메일 앱에서 깨지지 않
   assert.match(decodeURIComponent(url), /앱 버전: 알 수 없음 \(gps\)/);
 });
 
-test('웹 계정 삭제 주소는 API 서버 주소 뒤의 /account/delete 다', () => {
+test('웹 계정 삭제 주소는 도메인 뒤의 /account/delete 다', () => {
   assert.equal(
     buildAccountDeletionUrl('https://api.example.com'),
     'https://api.example.com/account/delete',
@@ -40,4 +40,8 @@ test('웹 계정 삭제 주소는 API 서버 주소 뒤의 /account/delete 다',
     buildAccountDeletionUrl('https://api.example.com/'),
     'https://api.example.com/account/delete',
   );
+});
+
+test('앱의 웹 계정 삭제 주소는 Play Console 에 등록할 출시 도메인 주소다', () => {
+  assert.equal(ACCOUNT_DELETION_URL, 'https://ssabangpalbang.kr/account/delete');
 });

@@ -61,11 +61,10 @@ import {
   suspendFcmTokenRegistration,
 } from '@/features/notification/fcmToken';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
-import { env } from '@/lib/env';
 import { queryClient } from '@/lib/queryClient';
 import { openSupportMail } from '@/lib/openSupportMail';
 import { isCoreTrack } from '@/lib/releaseTrack';
-import { buildAccountDeletionUrl } from '@/lib/support';
+import { ACCOUNT_DELETION_URL } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 
@@ -275,7 +274,7 @@ export default function SettingsScreen() {
 
   const openWebAccountDeletion = async () => {
     try {
-      await WebBrowser.openBrowserAsync(buildAccountDeletionUrl(env.apiBaseUrl));
+      await WebBrowser.openBrowserAsync(ACCOUNT_DELETION_URL);
     } catch {
       appAlert('안내', '계정 삭제 안내 페이지를 열지 못했어요. 잠시 후 다시 시도해 주세요.');
     }
