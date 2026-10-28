@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartmentreview.service;
 
+import com.ssafy.ssabangpalbang.apartmentreview.domain.ApartmentReviewExperienceType;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.request.ApartmentReviewUpsertRequest;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.response.ApartmentReviewListResponse;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.response.ApartmentReviewMyResponse;
@@ -78,9 +79,15 @@ public class ApartmentReviewService {
     }
 
     @Transactional(readOnly = true)
-    public ApartmentReviewListResponse list(Long viewerId, Long apartmentId, Long cursor, int size) {
+    public ApartmentReviewListResponse list(
+            Long viewerId,
+            Long apartmentId,
+            ApartmentReviewExperienceType experienceType,
+            Long cursor,
+            int size
+    ) {
         requireApartment(apartmentId);
-        List<ListRow> fetched = repository.findPublished(apartmentId, viewerId, cursor, size + 1);
+        List<ListRow> fetched = repository.findPublished(apartmentId, experienceType, viewerId, cursor, size + 1);
         boolean hasNext = fetched.size() > size;
         List<ListRow> page = hasNext ? fetched.subList(0, size) : fetched;
         List<ApartmentReviewListResponse.Item> content = page.stream()
@@ -91,9 +98,9 @@ public class ApartmentReviewService {
     }
 
     @Transactional(readOnly = true)
-    public ApartmentReviewSummaryResponse summarize(Long apartmentId) {
+    public ApartmentReviewSummaryResponse summarize(Long apartmentId, ApartmentReviewExperienceType experienceType) {
         requireApartment(apartmentId);
-        SummaryRow row = repository.summarize(apartmentId);
+        SummaryRow row = repository.summarize(apartmentId, experienceType);
         Map<String, Long> counts = new LinkedHashMap<>();
         for (int star = 1; star <= 5; star++) {
             counts.put(String.valueOf(star), row.starCounts().get(star - 1));

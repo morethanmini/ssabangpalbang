@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.apartmentreview.controller;
 
+import com.ssafy.ssabangpalbang.apartmentreview.domain.ApartmentReviewExperienceType;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.request.ApartmentReviewUpsertRequest;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.response.ApartmentReviewListResponse;
 import com.ssafy.ssabangpalbang.apartmentreview.dto.response.ApartmentReviewMyResponse;
@@ -74,21 +75,28 @@ public class ApartmentReviewController {
     @GetMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "공개 리뷰 목록",
-            description = "최신순. cursor는 이전 응답의 nextCursor입니다. 내가 차단한 회원의 리뷰는 보이지 않습니다.")
+            description = "최신순. cursor는 이전 응답의 nextCursor입니다. 내가 차단한 회원의 리뷰는 보이지 않습니다. "
+                    + "experienceType을 주면 그 경험 유형만 봅니다.")
     public ApiResponse<ApartmentReviewListResponse> list(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long apartmentId,
+            @RequestParam(required = false) ApartmentReviewExperienceType experienceType,
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size
     ) {
-        return ApiResponse.success(Code.LIST_SUCCESS, service.list(member.memberId(), apartmentId, cursor, size));
+        return ApiResponse.success(Code.LIST_SUCCESS,
+                service.list(member.memberId(), apartmentId, experienceType, cursor, size));
     }
 
     @GetMapping("/summary")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "리뷰 집계", description = "공개 리뷰 수·평균 별점·1~5점 분포(0.5점은 내림).")
-    public ApiResponse<ApartmentReviewSummaryResponse> summarize(@PathVariable @Positive Long apartmentId) {
-        return ApiResponse.success(Code.SUMMARY_SUCCESS, service.summarize(apartmentId));
+    @Operation(summary = "리뷰 집계",
+            description = "공개 리뷰 수·평균 별점·1~5점 분포(0.5점은 내림). experienceType을 주면 그 경험 유형만 셉니다.")
+    public ApiResponse<ApartmentReviewSummaryResponse> summarize(
+            @PathVariable @Positive Long apartmentId,
+            @RequestParam(required = false) ApartmentReviewExperienceType experienceType
+    ) {
+        return ApiResponse.success(Code.SUMMARY_SUCCESS, service.summarize(apartmentId, experienceType));
     }
 
     private enum Code implements ResponseCode {
