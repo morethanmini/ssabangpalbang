@@ -46,7 +46,8 @@ public class ChecklistWriter {
                     item.title(),
                     item.subtitle(),
                     item.displayOrder(),
-                    item.example()
+                    item.example(),
+                    item.selectionReason()
             ));
         }
         List<ChecklistItem> savedItems = checklistItemRepository.saveAll(items);

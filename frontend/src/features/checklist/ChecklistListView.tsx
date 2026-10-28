@@ -177,6 +177,12 @@ export function ChecklistListView({
             )}
           </View>
           {item.subtitle ? <Text style={styles.itemSubtitle}>{item.subtitle}</Text> : null}
+          {item.selectionReason ? (
+            <View style={styles.selectionReasonRow}>
+              <Ionicons color={PRIMARY_COLOR} name="business-outline" size={12} />
+              <Text style={styles.selectionReason}>{item.selectionReason}</Text>
+            </View>
+          ) : null}
         </View>
 
         <Pressable
@@ -455,6 +461,8 @@ const styles = StyleSheet.create({
     color: MUTED_TEXT_COLOR,
     lineHeight: 17,
   },
+  selectionReasonRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginTop: 2 },
+  selectionReason: { flex: 1, fontSize: 11, color: PRIMARY_COLOR, lineHeight: 16 },
   // 배경은 GlossyFill(파스텔 파랑 구슬 질감)이 그림.
   recordButton: {
     width: RECORD_BUTTON_SIZE,

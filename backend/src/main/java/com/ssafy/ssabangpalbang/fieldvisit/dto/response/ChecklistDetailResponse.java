@@ -45,7 +45,8 @@ public record ChecklistDetailResponse(
             boolean isCompleted,
             OffsetDateTime completedAt,
             int recordCount,
-            RecordSummaryResponse recordSummary
+            RecordSummaryResponse recordSummary,
+            String selectionReason
     ) {
     }
 

@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiSelectResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiTimeoutException;
 import com.ssafy.ssabangpalbang.fieldvisit.client.FakeChecklistSelectAiClient;
 import com.ssafy.ssabangpalbang.fieldvisit.config.FieldVisitAiProperties;
+import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiGenerateResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.ChecklistPersonalizationInput;
 import com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistFallbackReason;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FallbackChecklistProvider;
@@ -517,7 +518,11 @@ class ChecklistCatalogSelectionUnitTest {
                 new ChecklistCatalogSnapshotAssembler() {
                     @Override
                     public com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiGenerateResponse
-                    toGenerateResponse(List<String> itemCodes, ChecklistCatalog source) {
+                    toGenerateResponse(
+                            List<String> itemCodes,
+                            ChecklistCatalog source,
+                            java.util.function.Function<ChecklistCatalogItem, String> reasonFor
+                    ) {
                         throw new ChecklistCatalogException("snapshot failed");
                     }
                 };
@@ -561,6 +566,157 @@ class ChecklistCatalogSelectionUnitTest {
                 .isEqualTo(ChecklistFallbackReason.CATALOG_UNAVAILABLE);
         assertThat(content.response().items()).hasSize(25);
         assertThat(selectClient.getCallCount()).isZero();
+    }
+
+    @Test
+    void 회원_조건이_같아도_단지_특성이_다르면_항목과_선택_이유가_달라진다() {
+        ChecklistCatalogSelectionService service = newService(
+                FakeChecklistSelectAiClient.throwing(new ChecklistAiTimeoutException("timeout")),
+                assembler
+        );
+
+        GeneratedChecklistContent agedTight = service.resolve(inputWithApartment(1200, "1988-03", 700, false));
+        GeneratedChecklistContent newRoomy = service.resolve(inputWithApartment(1200, "2019-11", 1800, false));
+
+        List<String> agedTitles = agedTight.response().items().stream()
+                .map(ChecklistAiGenerateResponse.Item::title).toList();
+        List<String> newTitles = newRoomy.response().items().stream()
+                .map(ChecklistAiGenerateResponse.Item::title).toList();
+        assertThat(agedTitles).hasSize(25).doesNotHaveDuplicates();
+        assertThat(newTitles).hasSize(25).doesNotHaveDuplicates();
+        assertThat(agedTitles).isNotEqualTo(newTitles);
+        assertThat(agedTight.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .contains(ApartmentTrait.AGED.reason());
+        assertThat(newRoomy.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .containsOnlyNulls();
+    }
+
+    @Test
+    void 차량이_있는_회원은_주차가_빠듯한_단지에서_주차_항목에_이유가_붙는다() {
+        GeneratedChecklistContent tight = service().resolve(inputWithApartment(1200, "2019-11", 700, true));
+        GeneratedChecklistContent roomy = service().resolve(inputWithApartment(1200, "2019-11", 1800, true));
+
+        assertThat(tight.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .contains(ApartmentTrait.PARKING_TIGHT.reason())
+                .doesNotContain(ApartmentTrait.AGED.reason());
+        assertThat(roomy.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .containsOnlyNulls();
+    }
+
+    @Test
+    void 단지_특성이_있어도_공통_핵심_항목_보장은_유지된다() {
+        ChecklistCatalogSelectionService service = newService(
+                FakeChecklistSelectAiClient.throwing(new ChecklistAiTimeoutException("timeout")),
+                assembler
+        );
+        List<String> commonCoreTitles = filter.filter(catalog).stream()
+                .filter(ChecklistCatalogItem::isCommonCoreFlag)
+                .map(ChecklistCatalogItem::title)
+                .toList();
+
+        List<String> aged = service.resolve(inputWithApartment(1200, "1988-03", 700, true)).response().items()
+                .stream().map(ChecklistAiGenerateResponse.Item::title).toList();
+
+        // 선택기는 공통 핵심 항목을 점수순으로 최대 4개 먼저 담는다(ChecklistShortlistSelector).
+        assertThat(aged.stream().filter(commonCoreTitles::contains).count())
+                .isGreaterThanOrEqualTo(Math.min(4, commonCoreTitles.size()));
+    }
+
+    @Test
+    void 단지_정보가_없으면_특성을_판단하지_않고_기본_결과를_준다() {
+        ChecklistSelectionContext context = service().buildContext(inputWithApartment(null, null, null, false));
+        assertThat(context.apartmentTraits()).isEmpty();
+        assertThat(ApartmentTrait.of(null, java.time.YearMonth.of(2026, 1))).isEmpty();
+        assertThat(ApartmentTrait.of(
+                new ChecklistPersonalizationInput.ApartmentSection(1L, "단지", "서울", "강남구", "역삼동", 0, "준공미상", 10),
+                java.time.YearMonth.of(2026, 1)
+        )).isEmpty();
+        assertThat(ApartmentTrait.of(
+                new ChecklistPersonalizationInput.ApartmentSection(1L, "단지", "서울", "강남구", "역삼동", 1000, "1996-01", 1000),
+                java.time.YearMonth.of(2026, 1)
+        )).containsExactly(ApartmentTrait.AGED);
+        assertThat(ApartmentTrait.of(
+                new ChecklistPersonalizationInput.ApartmentSection(1L, "단지", "서울", "강남구", "역삼동", 1000, "199701", 999),
+                java.time.YearMonth.of(2026, 1)
+        )).containsExactly(ApartmentTrait.PARKING_TIGHT);
+    }
+
+    @Test
+    void 준공_30년은_년월까지_보고_형식이_다르면_판단하지_않는다() {
+        java.time.YearMonth jan2026 = java.time.YearMonth.of(2026, 1);
+        assertThat(ApartmentTrait.of(apartment("1996-01"), jan2026)).containsExactly(ApartmentTrait.AGED);
+        assertThat(ApartmentTrait.of(apartment("1996-02"), jan2026)).isEmpty();
+        assertThat(ApartmentTrait.of(apartment("199512"), jan2026)).containsExactly(ApartmentTrait.AGED);
+        assertThat(ApartmentTrait.of(apartment("1988xx"), jan2026)).isEmpty();
+        assertThat(ApartmentTrait.of(apartment("1988-13"), jan2026)).isEmpty();
+        assertThat(ApartmentTrait.of(apartment("2030-01"), jan2026)).isEmpty();
+    }
+
+    @Test
+    void 공통_핵심_항목이나_특성_없이도_고를_항목에는_선택_이유를_붙이지_않는다() {
+        ChecklistCatalogItem coreMaintenance = filter.filter(catalog).stream()
+                .filter(ChecklistCatalogItem::isCommonCoreFlag)
+                .filter(ApartmentTrait.AGED::matches)
+                .findFirst()
+                .orElseThrow();
+        ChecklistCatalogItem plainMaintenance = filter.filter(catalog).stream()
+                .filter(item -> !item.isCommonCoreFlag())
+                .filter(ApartmentTrait.AGED::matches)
+                .findFirst()
+                .orElseThrow();
+        ChecklistSelectionContext aged = service().buildContext(inputWithApartment(1200, "1988-03", 1800, false));
+
+        assertThat(aged.apartmentReasonFor(coreMaintenance)).isNull();
+        assertThat(aged.apartmentReasonFor(plainMaintenance)).isEqualTo(ApartmentTrait.AGED.reason());
+        assertThat(aged.withTraitFreeSelection(java.util.Set.of(plainMaintenance.itemCode()))
+                .apartmentReasonFor(plainMaintenance)).isNull();
+        assertThat(aged.withoutApartmentTraits().apartmentReasonFor(plainMaintenance)).isNull();
+    }
+
+    @Test
+    void 선택_이유가_붙은_항목은_단지_특성_없이는_뽑히지_않았을_항목이다() {
+        GeneratedChecklistContent aged = service().resolve(inputWithApartment(1200, "1988-03", 1800, false));
+        List<String> baselineTitles = service().resolve(inputWithApartment(1200, "2019-11", 1800, false))
+                .response().items().stream().map(ChecklistAiGenerateResponse.Item::title).toList();
+
+        List<ChecklistAiGenerateResponse.Item> withReason = aged.response().items().stream()
+                .filter(item -> item.selectionReason() != null)
+                .toList();
+        assertThat(withReason).isNotEmpty();
+        assertThat(withReason).extracting(ChecklistAiGenerateResponse.Item::title)
+                .doesNotContainAnyElementsOf(baselineTitles);
+    }
+
+    private static ChecklistPersonalizationInput.ApartmentSection apartment(String completionYearMonth) {
+        return new ChecklistPersonalizationInput.ApartmentSection(
+                1L, "단지", "서울", "강남구", "역삼동", 1000, completionYearMonth, 1500
+        );
+    }
+
+    private ChecklistCatalogSelectionService service() {
+        return newService(FakeChecklistSelectAiClient.throwing(new ChecklistAiTimeoutException("timeout")),
+                assembler);
+    }
+
+    private ChecklistPersonalizationInput inputWithApartment(
+            Integer householdCount,
+            String completionYearMonth,
+            Integer parkingSpaceCount,
+            boolean hasVehicle
+    ) {
+        return new ChecklistPersonalizationInput(
+                new ChecklistPersonalizationInput.MemberOnboardingSection(
+                        "RESIDENCE", "SINGLE", hasVehicle, false, List.of("TRANSPORT", "SAFETY"), "THIRTIES"
+                ),
+                new ChecklistPersonalizationInput.ApartmentSection(
+                        1L, "단지", "서울", "강남구", "역삼동", householdCount, completionYearMonth, parkingSpaceCount
+                ),
+                new ChecklistPersonalizationInput.StudySection(7L, "RESIDENCE", "임장 목표")
+        );
     }
 
     private ChecklistCatalogSelectionService newService(

@@ -19,6 +19,8 @@ public class ChecklistCandidateScorer {
     public static final int CHILDREN_BOOST = 10;
     public static final int PURPOSE_BOOST = 10;
     public static final int COMMON_CORE_BOOST = 15;
+    /** AI-009: 단지 특성(준공 30년 이상, 세대당 주차 1대 미만)에 맞는 항목. 회원 조건(차량·자녀)과 같은 크기다. */
+    public static final int APARTMENT_TRAIT_BOOST = 10;
 
     public static final int RELEVANCE_MIN = 45;
     public static final int RELEVANCE_MAX = 100;
@@ -82,6 +84,11 @@ public class ChecklistCandidateScorer {
         }
         if (item.isCommonCoreFlag()) {
             score += COMMON_CORE_BOOST;
+        }
+        for (ApartmentTrait trait : context.apartmentTraits()) {
+            if (trait.matches(item)) {
+                score += APARTMENT_TRAIT_BOOST;
+            }
         }
         return score;
     }

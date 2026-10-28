@@ -51,6 +51,12 @@ public class ChecklistItem {
     @Column(columnDefinition = "TEXT")
     private String example;
 
+    public static final int SELECTION_REASON_MAX_LENGTH = 200;
+
+    /** AI-009: 단지 특성 때문에 넣은 항목이면 그 이유(예: 준공 30년 이상). 공통 기준으로 고른 항목은 null. */
+    @Column(name = "selection_reason", length = SELECTION_REASON_MAX_LENGTH)
+    private String selectionReason;
+
     public static ChecklistItem create(
             Long checklistId,
             String category,
@@ -58,6 +64,18 @@ public class ChecklistItem {
             String subtitle,
             int displayOrder,
             String example
+    ) {
+        return create(checklistId, category, title, subtitle, displayOrder, example, null);
+    }
+
+    public static ChecklistItem create(
+            Long checklistId,
+            String category,
+            String title,
+            String subtitle,
+            int displayOrder,
+            String example,
+            String selectionReason
     ) {
         if (category == null || category.isBlank()) {
             throw new IllegalArgumentException(
@@ -88,6 +106,12 @@ public class ChecklistItem {
         item.subtitle = subtitle;
         item.displayOrder = displayOrder;
         item.example = example;
+        if (selectionReason != null && !selectionReason.isBlank()) {
+            item.selectionReason = selectionReason.codePointCount(0, selectionReason.length())
+                    > SELECTION_REASON_MAX_LENGTH
+                    ? selectionReason.substring(0, selectionReason.offsetByCodePoints(0, SELECTION_REASON_MAX_LENGTH))
+                    : selectionReason;
+        }
         return item;
     }
 }
