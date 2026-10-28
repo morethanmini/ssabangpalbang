@@ -1,0 +1,382 @@
+package com.ssafy.ssabangpalbang.report.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
+import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
+import com.ssafy.ssabangpalbang.member.domain.Member;
+import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
+import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
+import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
+import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExcludedPhoto;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExclusionReason;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse.Blocker;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository;
+import jakarta.validation.Validation;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * S15P31F104-34(BE-011) 리포트 공개본을 실제 PostgreSQL(Flyway 전체)에서 검증한다: 동의 누락·텍스트 위험·처리 실패 차단,
+ * 스터디장 전용, 중복 요청, 사진 사본 승인·재처리·제외 구성, 공개 JSON의 비공개 필드 부재, 공개 뒤 사본 회수.
+ */
+@Tag("postgres")
+@Testcontainers
+class ReportPublicationPostgresTest {
+
+    private static final String SECRET_MEMO = "현관 비밀번호 메모 원문";
+    private static final String RESULT_JSON = """
+            {
+              "title": "%s",
+              "summary": "%s",
+              "metrics": {"totalChecklistItemCount": 2, "completedChecklistItemCount": 1,
+                          "averageCompletionRate": 50.0, "fieldRecordCount": 3},
+              "topPositiveFeatures": [{"rank": 1, "label": "조용함", "summary": "밤에도 조용합니다",
+                                       "mentionCount": 1, "participantRefs": ["P1"]}],
+              "topCautionFeatures": [],
+              "commonOpinions": [],
+              "conflictingOpinions": [],
+              "categories": [{"category": "NOISE", "summary": "소음이 적습니다", "positiveOpinionCount": 1,
+                              "cautionOpinionCount": 0, "dataSufficient": true,
+                              "participantOpinions": [{"participantRef": "P1", "participantLabel": "참여자 1",
+                                                       "opinionType": "POSITIVE", "summary": "조용해요"}]}]
+            }
+            """;
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = Be033PostgresContainerFactory.create();
+
+    private static JdbcTemplate jdbc;
+    private static JdbcClient jdbcClient;
+
+    private ReportPublicationService service;
+    private long leader;
+    private long participant;
+    private long outsider;
+    private long studyId;
+    private long sessionId;
+    private long itemId;
+    private long reportId;
+
+    @BeforeAll
+    static void migrate() {
+        Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()
+        );
+        dataSource.setDriverClassName("org.postgresql.Driver");
+        jdbc = new JdbcTemplate(dataSource);
+        jdbcClient = JdbcClient.create(dataSource);
+    }
+
+    @BeforeEach
+    void setUp() {
+        MemberRepository members = mock(MemberRepository.class);
+        Member active = mock(Member.class);
+        when(active.getStatus()).thenReturn(MemberStatus.ACTIVE);
+        when(members.findById(anyLong())).thenReturn(Optional.of(active));
+        MediaAccessUrlProvider urls = mock(MediaAccessUrlProvider.class);
+        when(urls.issueAll(any())).thenAnswer(invocation -> ((Collection<Long>) invocation.getArgument(0)).stream()
+                .collect(Collectors.toMap(Function.identity(),
+                        id -> new MediaAccessUrl("https://media.test/" + id, Instant.parse("2026-10-29T02:00:00Z")))));
+        service = new ReportPublicationService(
+                members,
+                new ReportPublicationRepository(jdbcClient),
+                new ObjectMapper().findAndRegisterModules(),
+                Validation.buildDefaultValidatorFactory().getValidator(),
+                new PublicTextPrivacyInspector(),
+                new PublicTextResidualRiskDetector(),
+                urls
+        );
+        seed("임장 리포트", "단지 동선이 편합니다");
+    }
+
+    @Test
+    void 기록_작성자_전원이_동의해야_공개되고_공개_JSON에는_원본_필드가_없다() {
+        service.consent(leader, reportId);
+
+        assertThatThrownBy(() -> service.publish(leader, reportId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_CONSENT_MISSING);
+        assertThat(service.preview(participant, reportId).blockers()).containsExactly(Blocker.CONSENT_MISSING);
+
+        service.consent(participant, reportId);
+        service.consent(participant, reportId);
+        ReportPublicationResponse published = service.publish(leader, reportId);
+
+        assertThat(published.reportId()).isEqualTo(reportId);
+        assertThat(published.version()).isEqualTo(1);
+        assertThat(published.content().title()).isEqualTo("임장 리포트");
+        assertThat(published.content().categories().get(0).participantOpinions().get(0).participantLabel())
+                .isEqualTo("참여자 1");
+        String stored = jdbc.queryForObject(
+                "SELECT CAST(content_json AS TEXT) FROM report_publication WHERE id = ?", String.class,
+                published.publicationId());
+        assertThat(stored).doesNotContain("participantRef", "P1", SECRET_MEMO, "photoFileId", "authorId");
+        assertThat(service.get(outsider, published.publicationId()).publicationId())
+                .isEqualTo(published.publicationId());
+    }
+
+    @Test
+    void 다시_요청해도_공개본은_하나고_같은_공개본을_돌려준다() {
+        consentAll();
+
+        ReportPublicationResponse first = service.publish(leader, reportId);
+        ReportPublicationResponse second = service.publish(leader, reportId);
+
+        assertThat(second.publicationId()).isEqualTo(first.publicationId());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM report_publication WHERE report_id = ?",
+                Long.class, reportId)).isEqualTo(1L);
+        assertThat(service.preview(leader, reportId).publicationId()).isEqualTo(first.publicationId());
+        // 잠금을 우회한 동시 삽입도 DB가 막는다(살아 있는 공개본은 리포트당 하나).
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO report_publication (report_id, version, content_json, published_by)
+                VALUES (?, 2, '{}'::jsonb, ?)
+                """, reportId, leader)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void 스터디장만_공개하고_참여자만_동의한다() {
+        consentAll();
+
+        assertError(() -> service.publish(participant, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        assertError(() -> service.consent(outsider, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        assertError(() -> service.preview(outsider, reportId), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+    }
+
+    @Test
+    void 가리지_않은_전화번호나_보류_문구가_있으면_공개하지_않는다() {
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        consentAll();
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_TEXT_RISK);
+        assertThat(service.preview(leader, reportId).textRiskCount()).isEqualTo(1);
+
+        seed(PublicTextResidualRiskDetector.HELD_PLACEHOLDER, "요약");
+        consentAll();
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_TEXT_RISK);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM report_publication WHERE report_id = ?",
+                Long.class, reportId)).isZero();
+    }
+
+    @Test
+    void BE010이_이미_가린_치환_문구는_위험으로_보지_않는다() {
+        seed("임장 리포트", "관리실 [연락처 비공개], 문의 [이메일 비공개], 101동 [호수 비공개]");
+        consentAll();
+
+        assertThat(service.preview(leader, reportId).textRiskCount()).isZero();
+        assertThat(service.publish(leader, reportId).content().summary()).contains("[연락처 비공개]");
+    }
+
+    @Test
+    void 생성에_실패했거나_스터디가_취소된_리포트는_공개할_수_없다() {
+        consentAll();
+        jdbc.update("UPDATE study SET canceled_at = now() WHERE id = ?", studyId);
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+
+        seed("임장 리포트", "요약");
+        consentAll();
+        jdbc.update("UPDATE report SET status = 'FAILED', progress_stage = NULL, completed_at = NULL, "
+                + "result_json = NULL WHERE id = ?", reportId);
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+    }
+
+    @Test
+    void 작성자가_승인한_최신_READY_사본만_공개하고_나머지는_사유별로_센다() {
+        long approved = photo(participant, "READY");
+        long notApproved = photo(participant, "READY");
+        photo(participant, "REVIEW_REQUIRED");
+        photo(leader, "FAILED");
+        long reprocessed = photo(participant, "READY");
+        consentAll();
+
+        long approvedCopy = latestDerivative(approved);
+        service.approvePhoto(participant, reportId, approved, approvedCopy);
+        service.approvePhoto(participant, reportId, approved, approvedCopy);
+        service.approvePhoto(participant, reportId, reprocessed, latestDerivative(reprocessed));
+        addDerivative(reprocessed, 2, "PENDING");
+
+        assertError(() -> service.approvePhoto(leader, reportId, notApproved, latestDerivative(notApproved)),
+                ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        long staleCopy = jdbc.queryForObject("SELECT id FROM file_derivative WHERE source_file_id = "
+                + "(SELECT photo_file_id FROM field_record WHERE id = ?) AND version = 1", Long.class, reprocessed);
+        assertError(() -> service.approvePhoto(participant, reportId, reprocessed, staleCopy),
+                ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+
+        ReportPublicationPreviewResponse preview = service.preview(participant, reportId);
+        assertThat(preview.myPhotos()).hasSize(4);
+        assertThat(preview.myPhotos().get(0).previewUrl()).startsWith("https://media.test/");
+
+        ReportPublicationResponse published = service.publish(leader, reportId);
+
+        assertThat(published.photos()).singleElement().satisfies(view -> {
+            assertThat(view.photoId()).isEqualTo(approvedCopy);
+            assertThat(view.category()).isEqualTo("NOISE");
+            assertThat(view.url()).startsWith("https://media.test/");
+        });
+        assertThat(published.excludedPhotos()).containsExactlyInAnyOrder(
+                new ExcludedPhoto(ExclusionReason.MASKING_PENDING, 1),
+                new ExcludedPhoto(ExclusionReason.MASKING_REVIEW_REQUIRED, 1),
+                new ExcludedPhoto(ExclusionReason.MASKING_FAILED, 1),
+                new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1)
+        );
+    }
+
+    @Test
+    void 공개_뒤_사본이_내려가면_그_사진은_빠지고_UNAVAILABLE로_센다() {
+        long record = photo(participant, "READY");
+        consentAll();
+        long copy = latestDerivative(record);
+        service.approvePhoto(participant, reportId, record, copy);
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        jdbc.update("UPDATE file_derivative SET status = 'FAILED' WHERE id = ?", copy);
+        ReportPublicationResponse after = service.get(outsider, publicationId);
+
+        assertThat(after.photos()).isEmpty();
+        assertThat(after.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.UNAVAILABLE, 1));
+    }
+
+    @Test
+    void 원본_스터디가_삭제되면_공개본도_조회되지_않는다() {
+        consentAll();
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        jdbc.update("UPDATE study SET deleted_at = now() WHERE id = ?", studyId);
+
+        assertError(() -> service.get(outsider, publicationId), ErrorCode.REPORT_NOT_FOUND);
+    }
+
+    private void consentAll() {
+        service.consent(leader, reportId);
+        service.consent(participant, reportId);
+    }
+
+    private void seed(String title, String summary) {
+        long apartmentId = jdbc.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES (?, 'BE011 단지', 127.0, 37.5) RETURNING id
+                """, Long.class, "BE011-" + UUID.randomUUID());
+        leader = member("leader");
+        participant = member("participant");
+        outsider = member("outsider");
+        studyId = jdbc.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, goal, capacity, title, status)
+                VALUES (?, ?, 'goal', 5, 'be011', 'COMPLETED') RETURNING id
+                """, Long.class, apartmentId, leader);
+        sessionId = jdbc.queryForObject("""
+                INSERT INTO field_session (study_id, status, started_at, ended_at, ended_by_id, end_reason)
+                VALUES (?, 'ENDED', now() - INTERVAL '2 hours', now() - INTERVAL '1 hour', ?, 'ALL_COMPLETED')
+                RETURNING id
+                """, Long.class, studyId, leader);
+        for (long member : new long[]{leader, participant}) {
+            jdbc.update("""
+                    INSERT INTO field_participant (session_id, member_id, status, started_at, ended_at, end_reason)
+                    VALUES (?, ?, 'ENDED', now() - INTERVAL '2 hours', now() - INTERVAL '1 hour', 'COMPLETED')
+                    """, sessionId, member);
+        }
+        long checklistId = jdbc.queryForObject(
+                "INSERT INTO checklist (session_id, member_id, is_fallback) VALUES (?, ?, FALSE) RETURNING id",
+                Long.class, sessionId, participant);
+        itemId = jdbc.queryForObject("""
+                INSERT INTO checklist_item (checklist_id, category, title, subtitle, display_order)
+                VALUES (?, 'NOISE', '소음 확인', '부제', 1) RETURNING id
+                """, Long.class, checklistId);
+        record(leader, "TEXT", "조용한 편", null);
+        record(participant, "TEXT", SECRET_MEMO, null);
+        reportId = jdbc.queryForObject("""
+                INSERT INTO report (study_id, apartment_id, field_session_id, status, progress_stage,
+                                    result_json, completed_at)
+                VALUES (?, ?, ?, 'DONE', 'COMPLETED', ?::jsonb, now())
+                RETURNING id
+                """, Long.class, studyId, apartmentId, sessionId, RESULT_JSON.formatted(title, summary));
+    }
+
+    private long member(String role) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        return jdbc.queryForObject("""
+                INSERT INTO member (email, nickname, age_group_public_agreed,
+                                    service_notification_agreed, ad_notification_agreed)
+                VALUES (?, ?, FALSE, TRUE, FALSE) RETURNING id
+                """, Long.class, "be011-" + role + "-" + suffix + "@test.local", "be011-" + suffix);
+    }
+
+    private long record(long author, String sourceType, String text, Long photoFileId) {
+        return jdbc.queryForObject("""
+                INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type, text_content,
+                                          photo_file_id, client_request_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """, Long.class, sessionId, itemId, author, sourceType, text, photoFileId,
+                UUID.randomUUID().toString());
+    }
+
+    /** 사진 기록과 version 1 사본을 만든다. 반환값은 field_record ID. */
+    private long photo(long author, String derivativeStatus) {
+        long recordId = record(author, "PHOTO", null, file(author));
+        addDerivative(recordId, 1, derivativeStatus);
+        return recordId;
+    }
+
+    private void addDerivative(long recordId, int version, String status) {
+        long sourceFileId = jdbc.queryForObject(
+                "SELECT photo_file_id FROM field_record WHERE id = ?", Long.class, recordId);
+        Long copyFileId = "PENDING".equals(status) ? null : file(leader);
+        jdbc.update("""
+                INSERT INTO file_derivative (source_file_id, derivative_file_id, derivative_kind, version, status)
+                VALUES (?, ?, 'PUBLIC_REDACTED', ?, ?)
+                """, sourceFileId, copyFileId, version, status);
+    }
+
+    private long latestDerivative(long recordId) {
+        return jdbc.queryForObject("""
+                SELECT d.id FROM file_derivative d JOIN field_record fr ON fr.photo_file_id = d.source_file_id
+                WHERE fr.id = ? ORDER BY d.version DESC LIMIT 1
+                """, Long.class, recordId);
+    }
+
+    private long file(long owner) {
+        return jdbc.queryForObject("""
+                INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,
+                                       size_bytes, upload_status)
+                VALUES (?, ?, 'FIELD_PHOTO', 'photo.jpg', ?, 'image/jpeg', 100, 'COMPLETED') RETURNING id
+                """, Long.class, owner, studyId, "field-photo/be011-" + UUID.randomUUID() + ".jpg");
+    }
+
+    private static void assertError(Runnable call, ErrorCode expected) {
+        assertThatThrownBy(call::run)
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(expected);
+    }
+}

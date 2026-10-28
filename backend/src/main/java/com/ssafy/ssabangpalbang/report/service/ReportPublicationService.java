@@ -1,0 +1,383 @@
+package com.ssafy.ssabangpalbang.report.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
+import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
+import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
+import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
+import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
+import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
+import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExcludedPhoto;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExclusionReason;
+import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse.Blocker;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.ContributorRow;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.PhotoRow;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.ServablePhotoRow;
+import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.SourceRow;
+import jakarta.validation.Validator;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+/**
+ * BE-011 안전한 리포트 공개본(PM-001 정책).
+ *
+ * <ul>
+ *   <li>공개 요청은 스터디장만 한다(D1). 다른 사람의 사진·분석문을 대신 승인하지 못한다.</li>
+ *   <li>분석문은 여러 작성자의 기록을 합쳐 기여자를 나눌 수 없으므로 기록 작성자 전원이 동의해야 공개한다(D2).</li>
+ *   <li>사진은 작성자가 승인한 최신 READY 비식별 사본만 넣는다. 나머지는 공개를 막지 않고 사유별 건수로 남긴다.</li>
+ *   <li>공개 텍스트에 보류 문구나 개인정보 형식이 남아 있으면 공개하지 않는다(BE-010).</li>
+ *   <li>살아 있는 공개본은 리포트당 하나다. 다시 요청하면 새로 만들지 않고 있는 공개본을 돌려준다.</li>
+ * </ul>
+ *
+ * 기존 리포트 상세·자동 게시물·RAG는 바꾸지 않는다(PM-001 정책 2, 연동은 BE-013).
+ */
+@Service
+@RequiredArgsConstructor
+public class ReportPublicationService {
+
+    private final MemberRepository memberRepository;
+    private final ReportPublicationRepository repository;
+    private final ObjectMapper objectMapper;
+    private final Validator validator;
+    private final PublicTextPrivacyInspector inspector;
+    private final PublicTextResidualRiskDetector residualRiskDetector;
+    private final MediaAccessUrlProvider mediaAccessUrlProvider;
+
+    /** 기록 작성자(임장 참여자) 본인의 공개 동의. 다시 보내도 같다. */
+    @Transactional
+    public void consent(Long memberId, Long reportId) {
+        validateActiveMember(memberId);
+        SourceRow source = source(reportId);
+        if (!repository.isParticipant(source.sessionId(), memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        if (readResult(source) == null) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        }
+        repository.saveConsent(reportId, memberId);
+    }
+
+    /** 사진 작성자가 검토한 최신 READY 사본을 공개용으로 승인한다. 다시 보내도 같다. */
+    @Transactional
+    public void approvePhoto(Long memberId, Long reportId, Long fieldRecordId, Long derivativeId) {
+        validateActiveMember(memberId);
+        SourceRow source = source(reportId);
+        if (readResult(source) == null) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        }
+        PhotoRow photo = repository.findSessionPhotos(source.sessionId()).stream()
+                .filter(row -> row.fieldRecordId().equals(fieldRecordId))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
+                        Map.of("fieldRecordId", fieldRecordId)
+                ));
+        if (!photo.authorId().equals(memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        if (!derivativeId.equals(photo.derivativeId())
+                || photo.derivativeStatus() != FileDerivativeStatus.READY) {
+            throw new BusinessException(
+                    ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
+                    Map.of("fieldRecordId", fieldRecordId)
+            );
+        }
+        repository.savePhotoApproval(fieldRecordId, derivativeId);
+    }
+
+    /** 참여자·스터디장이 공개 전에 구성과 막힌 이유를 본다. 저장하지 않는다. */
+    @Transactional(readOnly = true)
+    public ReportPublicationPreviewResponse preview(Long memberId, Long reportId) {
+        validateActiveMember(memberId);
+        SourceRow source = source(reportId);
+        if (!memberId.equals(source.leaderId())
+                && !repository.isParticipant(source.sessionId(), memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        Assessment assessment = assess(source);
+        List<PhotoRow> myPhotos = assessment.photos().stream()
+                .filter(photo -> photo.authorId().equals(memberId))
+                .toList();
+        Map<Long, MediaAccessUrl> previewUrls = mediaAccessUrlProvider.issueAll(myPhotos.stream()
+                .filter(photo -> photo.derivativeStatus() == FileDerivativeStatus.READY)
+                .map(PhotoRow::derivativeFileId)
+                .toList());
+        List<ContributorRow> contributors = assessment.contributors();
+        return new ReportPublicationPreviewResponse(
+                reportId,
+                repository.findLivePublicationId(reportId).orElse(null),
+                assessment.blockers().isEmpty(),
+                assessment.blockers(),
+                new ReportPublicationPreviewResponse.Consent(
+                        contributors.size(),
+                        (int) contributors.stream().filter(ContributorRow::consented).count(),
+                        contributors.stream().anyMatch(c -> c.memberId().equals(memberId)),
+                        contributors.stream().anyMatch(c -> c.memberId().equals(memberId) && c.consented())
+                ),
+                assessment.textRiskCount(),
+                assessment.included().size(),
+                assessment.excluded(),
+                myPhotos.stream()
+                        .map(photo -> {
+                            MediaAccessUrl url = photo.derivativeStatus() == FileDerivativeStatus.READY
+                                    ? previewUrls.get(photo.derivativeFileId())
+                                    : null;
+                            return new ReportPublicationPreviewResponse.MyPhoto(
+                                    photo.fieldRecordId(),
+                                    photo.category(),
+                                    photo.derivativeId(),
+                                    photo.derivativeStatus(),
+                                    photo.approved(),
+                                    url == null ? null : url.url(),
+                                    url == null ? null : url.expiresAt()
+                            );
+                        })
+                        .toList()
+        );
+    }
+
+    /** 스터디장의 공개 요청. 검사를 통과하면 새 공개 버전을 만들고, 이미 공개 중이면 그 공개본을 돌려준다. */
+    @Transactional
+    public ReportPublicationResponse publish(Long memberId, Long reportId) {
+        validateActiveMember(memberId);
+        SourceRow source = repository.findSourceForUpdate(reportId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
+        if (!memberId.equals(source.leaderId())) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        Optional<Long> live = repository.findLivePublicationId(reportId);
+        if (live.isPresent()) {
+            return find(live.get());
+        }
+
+        Assessment assessment = assess(source);
+        if (assessment.blockers().contains(Blocker.REPORT_NOT_READY)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        }
+        if (assessment.blockers().contains(Blocker.CONSENT_MISSING)) {
+            List<ContributorRow> contributors = assessment.contributors();
+            throw new BusinessException(
+                    ErrorCode.REPORT_PUBLICATION_CONSENT_MISSING,
+                    Map.of(
+                            "requiredCount", contributors.size(),
+                            "consentedCount", contributors.stream().filter(ContributorRow::consented).count()
+                    )
+            );
+        }
+        if (assessment.blockers().contains(Blocker.TEXT_RISK)) {
+            throw new BusinessException(
+                    ErrorCode.REPORT_PUBLICATION_TEXT_RISK,
+                    Map.of("textRiskCount", assessment.textRiskCount())
+            );
+        }
+
+        ReportPublicationContent content = new ReportPublicationContent(
+                assessment.text(),
+                assessment.included().stream()
+                        .map(photo -> new ReportPublicationContent.Photo(photo.derivativeId(), photo.category()))
+                        .toList(),
+                assessment.excluded()
+        );
+        return find(repository.insertPublication(reportId, memberId, write(content)));
+    }
+
+    /** 활성 로그인 회원 누구나 본다(PM-001 권한표). 철회·원본 스터디 삭제·취소된 공개본은 없는 것으로 본다. */
+    @Transactional(readOnly = true)
+    public ReportPublicationResponse get(Long memberId, Long publicationId) {
+        validateActiveMember(memberId);
+        return find(publicationId);
+    }
+
+    private ReportPublicationResponse find(Long publicationId) {
+        ReportPublicationRepository.PublicationRow row = repository.findPublished(publicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
+        ReportPublicationContent content = read(row.contentJson());
+
+        Map<Long, Long> servableFileIds = repository.findServablePhotos(content.photos().stream()
+                        .map(ReportPublicationContent.Photo::derivativeId)
+                        .toList())
+                .stream()
+                .collect(Collectors.toMap(ServablePhotoRow::derivativeId, ServablePhotoRow::derivativeFileId));
+        Map<Long, MediaAccessUrl> urls = mediaAccessUrlProvider.issueAll(servableFileIds.values());
+
+        List<ReportPublicationResponse.PhotoView> photos = new ArrayList<>();
+        int unavailable = 0;
+        for (ReportPublicationContent.Photo photo : content.photos()) {
+            Long fileId = servableFileIds.get(photo.derivativeId());
+            if (fileId == null) {
+                unavailable++;
+                continue;
+            }
+            MediaAccessUrl url = urls.get(fileId);
+            photos.add(new ReportPublicationResponse.PhotoView(
+                    photo.derivativeId(),
+                    photo.category(),
+                    url == null ? null : url.url(),
+                    url == null ? null : url.expiresAt()
+            ));
+        }
+        List<ExcludedPhoto> excluded = new ArrayList<>(content.excludedPhotos());
+        if (unavailable > 0) {
+            excluded.add(new ExcludedPhoto(ExclusionReason.UNAVAILABLE, unavailable));
+        }
+
+        return new ReportPublicationResponse(
+                row.id(),
+                row.reportId(),
+                row.version(),
+                row.apartmentId(),
+                row.apartmentName(),
+                row.visitedOn(),
+                row.publishedAt(),
+                content.text(),
+                List.copyOf(photos),
+                List.copyOf(excluded)
+        );
+    }
+
+    private Assessment assess(SourceRow source) {
+        ReportGenerationResultRequest result = readResult(source);
+        ReportPublicationContent.Text text = result == null ? null : ReportPublicationContent.Text.from(result);
+        int textRiskCount = text == null
+                ? 0
+                : (int) text.freeTexts().stream().filter(this::hasPrivacyRisk).count();
+        List<ContributorRow> contributors = repository.findContributors(source.reportId(), source.sessionId());
+        List<PhotoRow> photos = repository.findSessionPhotos(source.sessionId());
+
+        List<PhotoRow> included = new ArrayList<>();
+        Map<ExclusionReason, Integer> excludedCounts = new EnumMap<>(ExclusionReason.class);
+        for (PhotoRow photo : photos) {
+            ExclusionReason reason = exclusionReason(photo);
+            if (reason == null) {
+                included.add(photo);
+            } else {
+                excludedCounts.merge(reason, 1, Integer::sum);
+            }
+        }
+
+        List<Blocker> blockers = new ArrayList<>();
+        if (text == null) {
+            blockers.add(Blocker.REPORT_NOT_READY);
+        }
+        if (contributors.stream().anyMatch(contributor -> !contributor.consented())) {
+            blockers.add(Blocker.CONSENT_MISSING);
+        }
+        if (textRiskCount > 0) {
+            blockers.add(Blocker.TEXT_RISK);
+        }
+        return new Assessment(
+                text,
+                textRiskCount,
+                contributors,
+                photos,
+                List.copyOf(included),
+                excludedCounts.entrySet().stream()
+                        .map(entry -> new ExcludedPhoto(entry.getKey(), entry.getValue()))
+                        .toList(),
+                List.copyOf(blockers)
+        );
+    }
+
+    private static ExclusionReason exclusionReason(PhotoRow photo) {
+        if (photo.derivativeStatus() == null) {
+            return ExclusionReason.MASKING_PENDING;
+        }
+        return switch (photo.derivativeStatus()) {
+            case REVIEW_REQUIRED -> ExclusionReason.MASKING_REVIEW_REQUIRED;
+            case FAILED -> ExclusionReason.MASKING_FAILED;
+            case READY -> photo.approved() ? null : ExclusionReason.NOT_APPROVED;
+            case PENDING -> ExclusionReason.MASKING_PENDING;
+        };
+    }
+
+    /** 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다. */
+    private boolean hasPrivacyRisk(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        try {
+            return value.contains(PublicTextResidualRiskDetector.HELD_PLACEHOLDER)
+                    || !inspector.inspect(value).isEmpty()
+                    || residualRiskDetector.hasRisk(value);
+        } catch (RuntimeException | StackOverflowError exception) {
+            return true;
+        }
+    }
+
+    private SourceRow source(Long reportId) {
+        return repository.findSource(reportId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
+    }
+
+    /** 공개할 수 있는 완료 리포트면 결과를, 아니면 null을 돌려준다. */
+    private ReportGenerationResultRequest readResult(SourceRow source) {
+        if (!source.sourceValid()
+                || source.status() != ReportStatus.DONE
+                || !ReportProgressStage.COMPLETED.name().equals(source.progressStage())
+                || source.completedAt() == null
+                || source.resultJson() == null
+                || source.resultJson().isBlank()) {
+            return null;
+        }
+        try {
+            ReportGenerationResultRequest result =
+                    objectMapper.readValue(source.resultJson(), ReportGenerationResultRequest.class);
+            return validator.validate(result).isEmpty() ? result : null;
+        } catch (JsonProcessingException | IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
+    private void validateActiveMember(Long memberId) {
+        memberRepository.findById(memberId)
+                .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
+                .filter(member -> member.getDeletedAt() == null)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+    }
+
+    private String write(ReportPublicationContent content) {
+        try {
+            return objectMapper.writeValueAsString(content);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Report publication content serialization failed", exception);
+        }
+    }
+
+    private ReportPublicationContent read(String json) {
+        try {
+            return objectMapper.readValue(json, ReportPublicationContent.class);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Invalid report publication content", exception);
+        }
+    }
+
+    private record Assessment(
+            ReportPublicationContent.Text text,
+            int textRiskCount,
+            List<ContributorRow> contributors,
+            List<PhotoRow> photos,
+            List<PhotoRow> included,
+            List<ExcludedPhoto> excluded,
+            List<Blocker> blockers
+    ) {
+    }
+}

@@ -219,7 +219,14 @@ class Be033ErdV7ConstraintPostgresTest {
             "bm_photo_operation(collection_id)->bm_photo_collection(id)",
             "bm_photo_operation(actor_admin_id)->admin_account(id)",
             "bm_photo_operation(asset_id,collection_id)->bm_photo_asset(id,collection_id)",
-            "bm_photo_cleanup_intent(asset_id)->bm_photo_asset(id)"
+            "bm_photo_cleanup_intent(asset_id)->bm_photo_asset(id)",
+            // V79 report_publication(34)
+            "report_publication(report_id)->report(id)",
+            "report_publication(published_by)->member(id)",
+            "report_publication_consent(report_id)->report(id)",
+            "report_publication_consent(member_id)->member(id)",
+            "report_publication_photo_approval(field_record_id)->field_record(id)",
+            "report_publication_photo_approval(derivative_id)->file_derivative(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -324,7 +331,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "bm_photo_revision(collection_id,target_version)",
             "bm_photo_revision_item(collection_id,revision,asset_id)",
             "bm_photo_operation(collection_id,actor_admin_id,kind,client_request_id)",
-            "bm_photo_cleanup_intent(upload_key)"
+            "bm_photo_cleanup_intent(upload_key)",
+            // V79 report_publication(34)
+            "report_publication(report_id,version)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -471,7 +480,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_review.ck_apartment_review_rating",
             "apartment_review.ck_apartment_review_experience_type",
             "apartment_review.ck_apartment_review_status",
-            "apartment_review.ck_apartment_review_deleted_reason"
+            "apartment_review.ck_apartment_review_deleted_reason",
+            // V79 report_publication(34)
+            "report_publication.ck_report_publication_version",
+            "report_publication.ck_report_publication_status"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -546,7 +558,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_content_report_target",
             // V78 apartment_review(214)
             "uq_apartment_review_member_apartment_live",
-            "idx_apartment_review_apartment_published"
+            "idx_apartment_review_apartment_published",
+            // V79 report_publication(34)
+            "uq_report_publication_report_live"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -692,7 +706,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("apartment_review.ck_apartment_review_rating", List.of("rating >=", "rating <=", "trunc")),
             Map.entry("apartment_review.ck_apartment_review_experience_type", List.of("experience_type", "visited", "resident")),
             Map.entry("apartment_review.ck_apartment_review_status", List.of("status", "published", "hidden", "deleted")),
-            Map.entry("apartment_review.ck_apartment_review_deleted_reason", List.of("deleted_reason", "author", "withdrawal", "merge"))
+            Map.entry("apartment_review.ck_apartment_review_deleted_reason", List.of("deleted_reason", "author", "withdrawal", "merge")),
+            // V79 report_publication(34)
+            Map.entry("report_publication.ck_report_publication_version", List.of("version >= 1")),
+            Map.entry("report_publication.ck_report_publication_status", List.of("status", "published", "withdrawn"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
@@ -900,7 +917,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_content_report_target", index("content_report", false, "btree", List.of("target_type", "target_id"), List.of())),
             // V78 apartment_review(214)
             Map.entry("uq_apartment_review_member_apartment_live", index("apartment_review", true, "btree", List.of("member_id", "apartment_id"), List.of("status", "deleted"))),
-            Map.entry("idx_apartment_review_apartment_published", index("apartment_review", false, "btree", List.of("apartment_id", "id desc"), List.of("status", "published")))
+            Map.entry("idx_apartment_review_apartment_published", index("apartment_review", false, "btree", List.of("apartment_id", "id desc"), List.of("status", "published"))),
+            // V79 report_publication(34)
+            Map.entry("uq_report_publication_report_live", index("report_publication", true, "btree", List.of("report_id"), List.of("status", "published")))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
