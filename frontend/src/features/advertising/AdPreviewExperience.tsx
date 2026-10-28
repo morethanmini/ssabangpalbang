@@ -19,6 +19,8 @@ import { ApartmentListCard, type ApartmentListRow } from '@/features/map/Apartme
 import { AdvertisingProvider, type AdvertisingSource } from './AdPlacements';
 import { SponsoredCard, SponsoredMarker } from './SponsoredCard';
 import { ListingDetailScene } from './ListingDetailScene';
+import { PresaleDetailScene } from './PresaleDetailScene';
+import { buildPresaleDetail, type PresaleDetailModel } from './presaleDetail';
 import { buildListingDetailPresentation, type ListingCardModel } from './listingModel';
 import {
   createAdVisibilitySession,
@@ -80,7 +82,27 @@ const LISTING_EXAMPLES: ListingCardModel[] = [
 ];
 const EXAMPLES: SponsoredContent[] = [
   {
-    id: 'preview-presale',
+    id: 'presale-12',
+    presale: {
+      campaignId: 12,
+      siteName: '옥수 리버파크 · 예시',
+      address: '서울특별시 성동구 옥수동 · 예시 위치',
+      supply: { totalUnits: 240, availableUnits: 12, asOf: '2026-10-27', source: '예시 모집 공고' },
+      price: {
+        minWon: '1450000000',
+        maxWon: '1600000000',
+        basis: '전용 84㎡ · 예시 가격',
+        asOf: '2026-10-27',
+        source: '예시 모집 공고',
+      },
+      officialUrl: null,
+      officialLinkReviewed: false,
+    },
+    photos: [
+      { id: 'layout', url: 'https://fixtures.example.test/layout.png' },
+      { id: 'layout-two', url: 'https://fixtures.example.test/layout-two.png' },
+    ],
+    representativePhotoId: 'layout',
     advertiserName: '분양사 · 예시',
     category: 'PRESALE',
     title: '옥수동 신규 분양 안내',
@@ -204,6 +226,7 @@ export function AdPreviewExperience({
   const [selectedAd, setSelectedAd] = useState<string | null>(null);
   const [selectedListing, setSelectedListing] =
     useState<ReturnType<typeof buildListingDetailPresentation>>(null);
+  const [selectedPresale, setSelectedPresale] = useState<PresaleDetailModel | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [favorite, setFavorite] = useState(true);
   const [now] = useState(Date.now);
@@ -244,7 +267,13 @@ export function AdPreviewExperience({
       if (presentation) {
         setSelectedListing(presentation);
         setNotice(null);
-      } else setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.');
+      } else {
+        const presale = buildPresaleDetail(ad, now);
+        if (presale) {
+          setSelectedPresale(presale);
+          setNotice(null);
+        } else setNotice('예시 광고예요. 실제 광고 상세·상담 연결은 API 연동 후 제공돼요.');
+      }
     },
   };
   const ads = selectSponsoredContent(EXAMPLES, {
@@ -280,6 +309,7 @@ export function AdPreviewExperience({
                 onPress={() => {
                   setNotice(null);
                   setSelectedListing(null);
+                  setSelectedPresale(null);
                   setScreen(value);
                 }}
                 style={[styles.tool, screen === value && styles.toolActive]}
@@ -299,6 +329,8 @@ export function AdPreviewExperience({
               media={selectedListing.media}
               onBack={() => setSelectedListing(null)}
             />
+          ) : selectedPresale ? (
+            <PresaleDetailScene item={selectedPresale} onBack={() => setSelectedPresale(null)} />
           ) : screen === 'detail' ? (
             <>
               <ApartmentDetailScene
@@ -429,7 +461,7 @@ export function AdPreviewExperience({
               <Text style={styles.mapNotice}>지도 배경은 웹 배치 검토용</Text>
             </>
           )}
-          {!selectedListing ? <FloatingTabBar activeTab="map" /> : null}
+          {!selectedListing && !selectedPresale ? <FloatingTabBar activeTab="map" /> : null}
           {notice && (
             <Pressable
               accessibilityRole="button"

@@ -8,8 +8,8 @@ import {
   memberBlockErrorMessage,
 } from './memberBlock.ts';
 
-test('차단 API가 운영에 배포되기 전에는 차단 메뉴가 꺼져 있다', () => {
-  assert.equal(MEMBER_BLOCK_ENABLED, false);
+test('차단 API가 운영에 배포돼 차단 메뉴가 켜져 있다', () => {
+  assert.equal(MEMBER_BLOCK_ENABLED, true);
 });
 
 test('서버 오류는 앱 문구로 바꾸고, 모르는 오류는 동작별 실패 문구다', () => {

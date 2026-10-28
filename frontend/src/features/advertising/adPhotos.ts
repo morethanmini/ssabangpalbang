@@ -81,3 +81,15 @@ export function galleryView(
 export function galleryStep(index: number, direction: -1 | 1, count: number): number {
   return Math.max(0, Math.min(Math.max(0, count - 1), index + direction));
 }
+
+export function galleryIndexForOffset(offset: number, width: number, count: number): number | null {
+  if (
+    !Number.isFinite(offset) ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    !Number.isSafeInteger(count) ||
+    count <= 0
+  )
+    return null;
+  return Math.max(0, Math.min(count - 1, Math.round(offset / width)));
+}

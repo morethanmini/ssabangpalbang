@@ -50,6 +50,28 @@ class BmCampaignFeedHttpTest extends BmAdminIntegrationTestSupport {
         mvc.perform(get(PREVIEW+QUERY)).andExpect(status().isUnauthorized());
         var cookie=loginBm();
         mvc.perform(get(APP+QUERY).secure(true).cookie(cookie.session())).andExpect(status().isUnauthorized());
+        mvc.perform(get(APP+"/1")).andExpect(status().isUnauthorized());
+        mvc.perform(get(APP+"/1").secure(true).cookie(cookie.session())).andExpect(status().isUnauthorized());
+    }
+    @Test void approvedAndGuessedCampaignDetailsStayPrivateAndAreNotCached() throws Exception {
+        var c=loginBm();long id=approved(c);long rows=count("presale_campaign"),audits=count("presale_campaign_audit");
+        when(appTokens.parseAccessToken("test-app-user")).thenReturn(999L);
+        for(long target:List.of(id,Long.MAX_VALUE)) {
+            var response=mvc.perform(get(APP+"/"+target).header("Authorization","Bearer test-app-user"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.code").value("CAMPAIGN_NOT_FOUND"))
+                    .andExpect(jsonPath("$.data").isEmpty()).andReturn();
+            assertThat(response.getResponse().getContentAsString()).doesNotContain("contract-test","rights-test","material-test","businessId");
+        }
+        assertThat(count("presale_campaign")).isEqualTo(rows);assertThat(count("presale_campaign_audit")).isEqualTo(audits);
+    }
+    @ParameterizedTest @ValueSource(strings={"0","-1","abc","9223372036854775808","1?enabled=true","1?preview=true","1?mode=ADMIN_PREVIEW","1?x=1&x=2"})
+    void detailRejectsInvalidIdsAndAnyQueryInsteadOfTreatingThemAsActivation(String suffix) throws Exception {
+        when(appTokens.parseAccessToken("test-app-user")).thenReturn(999L);
+        mvc.perform(get(APP+"/"+suffix).header("Authorization","Bearer test-app-user"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
     }
     @Test void communityPermissionDoesNotGrantBmPreview() throws Exception {
         var account=newAccount(AdminPermission.COMMUNITY);var c=login(account.getLoginId(),PASSWORD);

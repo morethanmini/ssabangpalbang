@@ -1,13 +1,13 @@
 /**
  * 회원 차단(FE-010). 서버 차단 API(BE-023)와 차단 반영(BE-024, 스터디 채팅 BE-035).
  *
- * 차단 API가 운영 서버에 배포되기 전까지 차단 메뉴·목록을 숨겨 둔다(가짜 성공 금지).
- * 배포되는 날 MEMBER_BLOCK_ENABLED 만 true 로 바꾼다.
+ * 차단 API가 운영 서버에 배포돼(2026-10-27 확인) MEMBER_BLOCK_ENABLED 를 켰다.
+ * 서버에서 문제가 생기면 이 값만 false 로 돌리면 차단 메뉴·목록이 다시 숨는다.
  * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
  */
 
-/** 차단 API가 운영 서버에 배포되기 전까지 false. */
-export const MEMBER_BLOCK_ENABLED = false;
+/** true 면 프로필 차단 메뉴·차단 목록이 보인다. false 로 돌리면 전부 숨는다. */
+export const MEMBER_BLOCK_ENABLED = true;
 
 /** 내 차단 목록 쿼리 키. 차단·해제 후 이 키로 무효화한다. */
 export const MY_BLOCKS_QUERY_KEY = ['member', 'me', 'blocks'] as const;
