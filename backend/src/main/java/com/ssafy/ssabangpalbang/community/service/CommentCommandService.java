@@ -304,6 +304,8 @@ public class CommentCommandService {
         return postRepository.findByIdForShare(postId)
                 .filter(post -> post.getStatus() == PostStatus.ACTIVE)
                 .filter(post -> !post.isDeleted())
+                // BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 목록·상세처럼 없는 글로 본다.
+                .filter(post -> !post.isAutoReport() || postQueryRepository.isVisible(post.getId()))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));

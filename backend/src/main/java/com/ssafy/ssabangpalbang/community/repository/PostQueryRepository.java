@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.community.repository;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.Projections;
+import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.ssafy.ssabangpalbang.apartment.domain.QApartment;
 import com.ssafy.ssabangpalbang.community.domain.BoardType;
@@ -18,6 +19,8 @@ import com.ssafy.ssabangpalbang.community.repository.projection.PostReactionCoun
 import com.ssafy.ssabangpalbang.community.support.PostCursor;
 import com.ssafy.ssabangpalbang.member.domain.QMember;
 import com.ssafy.ssabangpalbang.report.domain.QReport;
+import com.ssafy.ssabangpalbang.study.domain.QStudy;
+import com.ssafy.ssabangpalbang.study.domain.StudyStatus;
 import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -77,12 +80,20 @@ public class PostQueryRepository {
                 .leftJoin(report).on(report.id.eq(post.reportId))
                 .where(
                         post.id.eq(postId),
-                        post.status.eq(PostStatus.ACTIVE),
-                        post.deletedAt.isNull()
+                        visible(post)
                 )
                 .fetchOne();
 
         return Optional.ofNullable(row);
+    }
+
+    /** 목록·상세와 같은 기준으로 지금 보이는 글인지(BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 숨김). */
+    public boolean isVisible(Long postId) {
+        QPost post = QPost.post;
+        return queryFactory.selectOne()
+                .from(post)
+                .where(post.id.eq(postId), visible(post))
+                .fetchFirst() != null;
     }
 
     public Optional<PostInteractionRow> findInteractions(
@@ -329,7 +340,28 @@ public class PostQueryRepository {
 
     private BooleanExpression visible(QPost post) {
         return post.status.eq(PostStatus.ACTIVE)
-                .and(post.deletedAt.isNull());
+                .and(post.deletedAt.isNull())
+                .and(post.autoReport.isFalse().or(autoReportSourceValid(post)));
+    }
+
+    /**
+     * BE-013: 자동 리포트 글은 원본 리포트를 볼 수 있을 때만 보인다. 스터디가 삭제·취소되면 리포트 상세(source_valid)와
+     * 챗봇 RAG가 막히므로 커뮤니티 목록·상세에서도 같이 숨긴다. 글 자체는 바꾸지 않아(조회 조건) 다시 실행해도 같다.
+     * JDBC 쿼리용 같은 조건은 {@link AutoReportPostVisibilitySql#SOURCE_VISIBLE}.
+     */
+    private BooleanExpression autoReportSourceValid(QPost post) {
+        QReport sourceReport = new QReport("autoReportSource");
+        QStudy sourceStudy = new QStudy("autoReportStudy");
+        return JPAExpressions.selectOne()
+                .from(sourceReport)
+                .join(sourceStudy).on(sourceStudy.id.eq(sourceReport.studyId))
+                .where(
+                        sourceReport.id.eq(post.reportId),
+                        sourceStudy.deletedAt.isNull(),
+                        sourceStudy.canceledAt.isNull(),
+                        sourceStudy.status.ne(StudyStatus.CANCELED)
+                )
+                .exists();
     }
 
     /** 조회자가 차단한 작성자의 글을 뺀다(BE-024). 작성자 없는 자동 리포트 글은 남긴다(NULL NOT IN은 거짓). */

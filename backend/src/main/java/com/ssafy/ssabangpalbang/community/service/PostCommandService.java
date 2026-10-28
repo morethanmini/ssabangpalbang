@@ -206,6 +206,9 @@ public class PostCommandService {
                 .filter(candidate ->
                         candidate.getStatus() == PostStatus.ACTIVE)
                 .filter(candidate -> candidate.getDeletedAt() == null)
+                // BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 목록·상세처럼 없는 글로 본다.
+                .filter(candidate -> !candidate.isAutoReport()
+                        || postQueryRepository.isVisible(candidate.getId()))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));
@@ -242,6 +245,9 @@ public class PostCommandService {
                 .filter(candidate ->
                         candidate.getStatus() == PostStatus.ACTIVE)
                 .filter(candidate -> candidate.getDeletedAt() == null)
+                // BE-013: 좋아요와 같이 숨긴 자동 리포트 글은 없는 글로 본다.
+                .filter(candidate -> !candidate.isAutoReport()
+                        || postQueryRepository.isVisible(candidate.getId()))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));

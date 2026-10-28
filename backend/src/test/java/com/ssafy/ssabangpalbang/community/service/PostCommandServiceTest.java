@@ -524,6 +524,26 @@ class PostCommandServiceTest {
     }
 
     @Test
+    void 원본_스터디가_삭제_취소된_자동_리포트_글은_좋아요와_좋아요_취소를_막는다() {
+        Post post = activePost();
+        ReflectionTestUtils.setField(post, "authorId", null);
+        ReflectionTestUtils.setField(post, "autoReport", true);
+        ReflectionTestUtils.setField(post, "reportId", 81L);
+        when(memberRepository.findByIdForShare(7L))
+                .thenReturn(Optional.of(activeMember()));
+        when(postRepository.findByIdForShare(154L))
+                .thenReturn(Optional.of(post));
+        when(postRepository.findByIdForUpdate(154L))
+                .thenReturn(Optional.of(post));
+        when(postQueryRepository.isVisible(154L)).thenReturn(false);
+
+        assertError(() -> postCommandService.like(7L, 154L), ErrorCode.POST_NOT_FOUND);
+        assertError(() -> postCommandService.unlike(7L, 154L), ErrorCode.POST_NOT_FOUND);
+
+        verifyNoInteractions(postCommandRepository);
+    }
+
+    @Test
     void rejectsDeletedPostBeforeWritingLike() {
         Post post = activePost();
         ReflectionTestUtils.setField(post, "deletedAt", NOW);
@@ -571,6 +591,7 @@ class PostCommandServiceTest {
                 .thenReturn(Optional.of(activeMember()));
         when(postRepository.findByIdForUpdate(154L))
                 .thenReturn(Optional.of(post));
+        when(postQueryRepository.isVisible(154L)).thenReturn(true);
         when(postCommandRepository.deleteLike(154L, 7L))
                 .thenReturn(1);
         when(postQueryRepository.findInteractions(154L, 7L))
