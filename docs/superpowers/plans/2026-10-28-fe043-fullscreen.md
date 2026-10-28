@@ -29,3 +29,12 @@
 2. Minimal opt-in fullscreen implementation, reuse measured pager with contain viewport height, safe close button and small count. Inline pager repositions on close using current photo only. Run focused tests: expected GREEN, existing listing/initial-position regressions unchanged.
 3. Run full `npm test`, home7, typecheck, changed-file eslint: expected exit0. Browser actual tap/open/current page/swipe/close/reopen/resize/single/failed/empty and screenshot proof, no external navigation. Update requirement/UI contract/review docs.
 4. Commit `feat(S15P31F104-266): 분양 사진 전체화면 뷰어`; task-done full frontend gate. Review-package9444e11..HEAD with one fresh reviewer, fix Important/Critical via RED→GREEN if any; archive ledger and preserve branch. Keep both265/266 non-Done pending integration.
+
+## Task 2: User review — uncropped inline photos
+
+**User refinement:** Both portrait and landscape photos must show the whole source rather than filling/cropping. A consistent fixed frame is acceptable. Keep fullscreen contain as implemented.
+**Files:** same gallery/test utility/tests, requirements/contract/verification.
+**Interfaces:** SwipeGallery passes PhotoPager explicit fit='contain', height=width*3/4; the parent uses aspectRatio4/3 so each inline page shares a stable frame. Legacy button gallery is unchanged.
+1. Test actual inline pager props for contain and4:3 dimensions at320/390; expected RED missing contain/height.
+2. Use a4:3 fixed-ratio frame with soft neutral background. Center/contain photo with blank space as needed, no stretch, no aspect-based cropping. Expected GREEN and unchanged selection/swipe behavior.
+3. Actual component browser check portrait and landscape samples in inline and fullscreen. Full npm test/home/type/lint gate exit0. Commit fix with266 key, task-done, then resume the one interrupted final review on updated full range (not a second reviewer).

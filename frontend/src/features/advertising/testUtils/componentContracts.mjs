@@ -196,6 +196,28 @@ export async function inlinePagerKey() {
     )
   ).create;
 }
+export async function inlinePagerPresentation() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SwipeGallery');
+  const pager = find(
+    fn,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'PhotoPager',
+  );
+  const value = (name) => {
+    const attr = pager.attributes.properties.find(
+      (n) => ts.isJsxAttribute(n) && n.name.getText(file) === name,
+    );
+    if (!attr) return 'undefined';
+    return ts.isJsxExpression(attr.initializer)
+      ? attr.initializer.expression.getText(file)
+      : attr.initializer.getText(file);
+  };
+  return (
+    await compile(
+      `export function propsFor(width){return {fit:${value('fit')},height:${value('height')}};}`,
+    )
+  ).propsFor;
+}
 export async function fullscreenPageHandler() {
   const file = await source('../AdPhotoGallery.tsx');
   const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'FullscreenGallery');

@@ -11,6 +11,7 @@ import {
   fullscreenModalContract,
   pagerPhotoPress,
   inlinePagerKey,
+  inlinePagerPresentation,
 } from './testUtils/componentContracts.mjs';
 const source = await readFile(new URL('./adPhotos.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
@@ -195,6 +196,14 @@ test('fullscreen scroll uses its own measured viewport width rather than the inl
   scroll({ nativeEvent: { contentOffset: { x: 0 } } });
   scroll({ nativeEvent: { contentOffset: { x: NaN } } });
   assert.deepEqual(selected, ['b', 'a']);
+});
+test('inline presale photos contain the whole source in one consistent 4:3 frame at every width', async () => {
+  const propsFor = await inlinePagerPresentation();
+  for (const width of [274, 320, 344, 390]) {
+    const props = propsFor(width);
+    assert.equal(props.fit, 'contain');
+    assert.equal(props.height, (width * 3) / 4);
+  }
 });
 test('native modal request-close uses the real close callback and fullscreen pager contains the image at viewport height', async () => {
   let closed = 0;
