@@ -4,6 +4,7 @@
  * - 앱 화면의 리포트 공유 주소 (src/features/report/reportShareLink.ts)
  * - gps 빌드의 앱 링크 intentFilters host (app.config.ts)
  * - 설치 앱 확인용 asset_statements (plugins/with-installed-related-apps.js)
+ * - 앱 설정의 웹 계정 삭제 주소 (src/lib/support.ts)
  * 가 모두 이 값을 씁니다. 도메인을 바꿀 때는 EXPO_PUBLIC_APP_LINK_ORIGIN 만 바꾸거나
  * 아래 기본값 한 줄만 고칩니다.
  *
