@@ -81,7 +81,7 @@ export function ChatbotModal({
   const chatLocation = useChatbotLocation();
   const isLocating = chatLocation.status === 'locating';
   const hasCurrentLocation = chatLocation.location !== null;
-  // 답변 신고(FE-014). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
+  // 답변 신고(FE-014). CONTENT_REPORT_ENABLED 가 false 면 버튼이 안 보인다.
   const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
   const [reportedMessageIds, setReportedMessageIds] = useState<ReadonlySet<number>>(new Set());
   const [reportNotice, setReportNotice] = useState<string | null>(null);

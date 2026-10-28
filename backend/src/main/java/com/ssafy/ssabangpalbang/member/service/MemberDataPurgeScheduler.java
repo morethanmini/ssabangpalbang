@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.member.service;
 
+import com.ssafy.ssabangpalbang.media.service.MediaService;
+import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository.FileToErase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,6 +25,7 @@ public class MemberDataPurgeScheduler {
     private static final int BATCH_SIZE = 100;
 
     private final MemberDataPurgeService memberDataPurgeService;
+    private final MediaService mediaService;
 
     // ponytail: 한 번에 100명만 처리한다. 밀리면 다음 시각에 이어서 처리된다.
     @Scheduled(
@@ -38,6 +41,23 @@ public class MemberDataPurgeScheduler {
         }
         if (purgedCount > 0) {
             log.info("탈퇴 회원 개인정보 파기 완료: purgedCount={}", purgedCount);
+        }
+        eraseFiles();
+    }
+
+    // 파기 트랜잭션이 끝난 뒤 저장소 원본을 지운다. 실패한 파일은 다음 실행에서 다시 고른다.
+    // ponytail: 계속 실패하는 파일이 100개 쌓이면 뒤 파일이 밀린다. 그러면 시도 횟수 컬럼을 둔다.
+    private void eraseFiles() {
+        for (FileToErase file : memberDataPurgeService.findFilesToErase(BATCH_SIZE)) {
+            try {
+                mediaService.delete(file.ownerId(), file.fileId());
+            } catch (RuntimeException exception) {
+                log.warn(
+                        "탈퇴 회원 파일 삭제에 실패했습니다. fileId={}",
+                        file.fileId(),
+                        exception
+                );
+            }
         }
     }
 

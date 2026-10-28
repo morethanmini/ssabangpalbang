@@ -18,7 +18,7 @@ public record MemberWithdrawalRequest(
         )
         String confirmationText,
         @Schema(
-                description = "작성한 게시글·댓글도 함께 삭제할지 여부. "
+                description = "작성한 게시글·댓글·채팅·스터디원 평가도 함께 삭제할지 여부. "
                         + "생략하면 false이며, 남긴 글은 작성자가 \"탈퇴한 회원\"으로 표시됩니다. "
                         + "삭제는 유예 기간(14일)이 끝나 개인정보를 파기할 때 처리합니다.",
                 example = "false"

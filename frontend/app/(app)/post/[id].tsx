@@ -240,7 +240,7 @@ function PostDetailContent({
   const [commentText, setCommentText] = useState('');
   const [editingComment, setEditingComment] = useState<CommunityComment | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
-  // 남의 글·댓글 신고(FE-009). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 버튼이 안 보인다.
+  // 남의 글·댓글 신고(FE-009). CONTENT_REPORT_ENABLED 가 false 면 버튼이 안 보인다.
   const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   // edge-to-edge + New Arch에선 adjustResize가 창을 안 줄여 키보드가 하단 바를 덮음.

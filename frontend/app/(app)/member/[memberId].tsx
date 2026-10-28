@@ -396,7 +396,7 @@ export default function PublicProfileScreen() {
       );
     },
   });
-  // 회원 차단·해제(FE-010). 차단 API 운영 배포 전까지 MEMBER_BLOCK_ENABLED 가 false 라 메뉴가 안 보인다.
+  // 회원 차단·해제(FE-010). MEMBER_BLOCK_ENABLED 가 false 면 메뉴가 안 보인다.
   const blockMutation = useMutation({
     mutationFn: (target: { memberId: number; nickname: string; block: boolean }) =>
       target.block ? blockMember(target.memberId) : unblockMember(target.memberId),
