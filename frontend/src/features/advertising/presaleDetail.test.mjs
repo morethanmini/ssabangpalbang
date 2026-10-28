@@ -4,8 +4,12 @@ import { loadModule } from './testUtils/loadModule.mjs';
 import {
   listingDetailSelectionFactory,
   presaleGalleryProps,
+  presaleSwipeEnabled,
 } from './testUtils/componentContracts.mjs';
 const model = await loadModule('presaleDetail');
+test('분양 상세는 공통 갤러리의 슬라이드 모드로 연결한다', async () => {
+  assert.equal(await presaleSwipeEnabled(), true);
+});
 const NOW = Date.parse('2026-10-28T03:00:00Z');
 const ad = (patch = {}) => ({
   id: 'presale-12',

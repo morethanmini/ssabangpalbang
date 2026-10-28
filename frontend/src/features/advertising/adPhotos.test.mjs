@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import * as ts from 'typescript';
+import { swipeGalleryHandlers, photoPagerInitializer } from './testUtils/componentContracts.mjs';
 const source = await readFile(new URL('./adPhotos.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -82,4 +83,59 @@ test('card chooses a normalized representative before the old fallback image', (
   );
   assert.equal(model.representativePhoto([photo('a')], 'missing', now)?.id, 'a');
   assert.equal(model.representativePhoto([], null, now), null);
+});
+test('swipe offset selects the nearest page and clamps bounce/overflow without accepting invalid measurements', () => {
+  for (const [offset, width, count, want] of [
+    [0, 100, 3, 0],
+    [49, 100, 3, 0],
+    [51, 100, 3, 1],
+    [200, 100, 3, 2],
+    [-70, 100, 3, 0],
+    [900, 100, 3, 2],
+    [50, 100, 1, 0],
+    [1, 0, 3, null],
+    [NaN, 100, 3, null],
+    [Infinity, 100, 3, null],
+    [1, Infinity, 3, null],
+    [1, 100, 0, null],
+    [1, 100, 1.5, null],
+  ])
+    assert.equal(model.galleryIndexForOffset(offset, width, count), want);
+});
+test('actual swipe handlers select photo IDs from scroll offsets and navigate via accessibility without visible arrows', async () => {
+  const photos = [photo('a'), photo('b'), photo('c')],
+    selected = [],
+    scrolled = [];
+  const handlers = (await swipeGalleryHandlers())(
+    photos,
+    100,
+    (id) => selected.push(id),
+    model.galleryIndexForOffset,
+    model.galleryStep,
+    { current: { scrollTo: (arg) => scrolled.push(arg) } },
+    { index: 1, count: 3 },
+  );
+  handlers.selectPage({ nativeEvent: { contentOffset: { x: 200 } } });
+  handlers.selectPage({ nativeEvent: { contentOffset: { x: NaN } } });
+  handlers.selectPage({ nativeEvent: { contentOffset: { x: -40 } } });
+  handlers.adjustPage({ nativeEvent: { actionName: 'increment' } });
+  handlers.adjustPage({ nativeEvent: { actionName: 'decrement' } });
+  handlers.adjustPage({ nativeEvent: { actionName: 'activate' } });
+  assert.deepEqual(selected, ['c', 'a', 'c', 'a']);
+  assert.deepEqual(scrolled, [
+    { x: 200, y: 0, animated: true },
+    { x: 0, y: 0, animated: true },
+  ]);
+});
+test('representative image positions the real pager after content layout, not on every counter render', async () => {
+  const calls = [],
+    initialized = { current: false },
+    ref = { current: null };
+  const initialize = (await photoPagerInitializer())({ x: 344, y: 0 }, initialized, ref);
+  initialize();
+  assert.equal(initialized.current, false);
+  ref.current = { scrollTo: (value) => calls.push(value) };
+  initialize();
+  initialize();
+  assert.deepEqual(calls, [{ x: 344, y: 0, animated: false }]);
 });

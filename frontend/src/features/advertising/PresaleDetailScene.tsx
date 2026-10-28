@@ -98,7 +98,9 @@ export function PresaleDetailScene({
           </GlassIconButton>
           <Text style={styles.headerTitle}>분양 안내</Text>
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>광고</Text>
+            <Text style={styles.badgeText} numberOfLines={1}>
+              광고 · {item.advertiserName}
+            </Text>
           </View>
         </View>
         {!available ? (
@@ -112,6 +114,7 @@ export function PresaleDetailScene({
         ) : (
           <>
             <AdPhotoGallery
+              swipe
               key={item.campaignId}
               photos={item.photos}
               representativeId={item.representativePhotoId}
@@ -157,20 +160,6 @@ export function PresaleDetailScene({
                 기준일 {item.supply?.asOf ?? '미제공'} · 출처 {item.supply?.source ?? '미제공'}
               </Text>
             </View>
-            <View style={styles.advertiser}>
-              <Ionicons name="business-outline" size={22} color={DARK_GREEN_COLOR} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.label}>광고 정보 제공</Text>
-                <Text style={styles.officeName}>{item.advertiserName}</Text>
-              </View>
-            </View>
-            <View style={styles.notice}>
-              <Ionicons name="information-circle-outline" size={19} color={DARK_GREEN_COLOR} />
-              <Text style={styles.noticeText}>
-                광고주가 제공한 분양 안내로, 실거래가·공공 데이터와 달라요. 가격과 잔여 세대는
-                변동될 수 있으니 공식 공고에서 최종 확인해 주세요.
-              </Text>
-            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ disabled: !link || opening }}
@@ -186,9 +175,6 @@ export function PresaleDetailScene({
               </Text>
               <Ionicons name="open-outline" size={18} color={SURFACE_COLOR} />
             </Pressable>
-            <Text style={styles.externalNote}>
-              외부 홈페이지로 이동하며, 상담 정보는 전송하지 않아요.
-            </Text>
           </>
         )}
         {notice ? (
@@ -239,6 +225,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   headerTitle: { flex: 1, fontSize: 15, color: DARK_GREEN_COLOR, fontFamily: TAB_LABEL_FONT_BOLD },
   badge: {
+    maxWidth: '55%',
     paddingHorizontal: 10,
     paddingVertical: 6,
     backgroundColor: SOFT_GREEN_COLOR,
@@ -271,22 +258,6 @@ const styles = StyleSheet.create({
     color: DARK_GREEN_COLOR,
     fontFamily: TAB_LABEL_FONT_SEMIBOLD,
   },
-  advertiser: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  officeName: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: DARK_GREEN_COLOR,
-    fontFamily: TAB_LABEL_FONT_SEMIBOLD,
-  },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: SOFT_GREEN_COLOR,
-    padding: 15,
-    borderRadius: 18,
-  },
-  noticeText: { flex: 1, fontSize: 12, lineHeight: 20, color: DARK_GREEN_COLOR },
   button: {
     minHeight: 50,
     borderRadius: 18,
@@ -305,13 +276,6 @@ const styles = StyleSheet.create({
     fontFamily: TAB_LABEL_FONT_BOLD,
   },
   disabled: { opacity: 0.42 },
-  externalNote: {
-    fontSize: 11,
-    lineHeight: 19,
-    color: LABEL_COLOR,
-    textAlign: 'center',
-    marginTop: -10,
-  },
   feedback: { fontSize: 13, lineHeight: 22, color: DARK_GREEN_COLOR },
   unavailable: { paddingVertical: 90, gap: 18, alignItems: 'center' },
   scrim: { flex: 1, backgroundColor: MODAL_SCRIM_COLOR, justifyContent: 'center', padding: 24 },
