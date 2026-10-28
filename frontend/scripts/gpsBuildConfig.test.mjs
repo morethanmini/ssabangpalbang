@@ -286,3 +286,23 @@ test('EAS 아카이브는 앱/계약은 포함하고 로컬 비밀값·다른 �
     assert.equal(matcher.ignores(file), true, file);
   }
 });
+
+test('EAS 아카이브는 기존 비밀 파일·임시 토큰 제외 규칙을 보존한다', () => {
+  const matcher = ignore().add(readFileSync(new URL('../../.easignore', import.meta.url), 'utf8'));
+  for (const file of [
+    'frontend/firebase-service-account.json',
+    'contracts/firebase-service-account-prod.json',
+    'frontend/tmp_session.token',
+    'contracts/tmp_import.token',
+    'frontend/tmp_keys.json',
+    'frontend/tmp_private/credentials.txt',
+    'frontend/tmp/debug.txt',
+    'frontend/.secrets/service-account.json',
+    'frontend/application-secret.yml',
+    'contracts/application-local-secret.yaml',
+    'contracts/public-data-sync-kit/config.json',
+    'frontend/build/local-output.txt',
+  ]) {
+    assert.equal(matcher.ignores(file), true, file);
+  }
+});

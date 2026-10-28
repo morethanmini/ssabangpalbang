@@ -31,15 +31,15 @@
 
 **Interfaces:** 기존 EAS profile inheritance와 APP_VARIANT/EXPO_PUBLIC_RELEASE_TRACK, Expo `getConfig`의 exp, `evaluateManifest(manifest, track)`.
 
-- [ ] 기존 npm test/typecheck 기준선을 확인한다. 의존성을 재설치하거나 junction을 덮어쓰지 않는다.
-- [ ] 9dcf5d3의 gpsBuildConfig 회귀를 재사용하되 최신 확장자 없는 TS import를 처리하는 실제 Expo config loader로 평가한다. 합성 입력을 명시하고 APP_LINK_ORIGIN=''로 환경 오염을 차단한다. 기대 앱 링크는 ssabangpalbang.kr이며 core는 intentFilters=[].
-- [ ] 기존 Android 권한 테스트에 양 트랙 릴리스 오버레이 거부와 양 트랙 debug 경고 회귀를 먼저 추가한다.
-- [ ] focused 테스트를 실행해 missing profile/OTA·runtime/변형 guard/오버레이 등 의도한 실패를 확인한다. 테스트 하네스 자체 오류는 product RED로 계산하지 않는다.
-- [ ] 최소 설정 패치를 적용한다. app.config의 과거 i15→k15 host hunk는 제외하고 현재 appLinkHost(APP_LINK_ORIGIN)를 유지한다. 최신 package.json에 새 test:build-config만 추가하고 전체 test 연결을 보존한다.
-- [ ] focused 회귀 및 전체 npm test, `npm run typecheck`, 변경 JS/TS 파일 ESLint, diff check를 실행한다. 프로필·링크·권한·archive 경계가 실패 없이 검증돼야 한다.
-- [ ] 요구사항·권한 문서·검증 기록에 이전 AAB와 이번 소스 검증, 미실행 외부/기기 관문을 분리한다.
-- [ ] 로컬 커밋 후 전체 브랜치 최종 독립 리뷰 1회. Critical/Important만 테스트-first 수정 후 재검증하고 판단/미검증 한계를 기록한다.
-- [ ] Jira에 코드/검증 증빙을 남기고 로컬 결과를 인계한다. 완료 코드 푸시·MR/배포/Done은 하지 않는다.
+- [x] 기존 npm test/typecheck 기준선을 확인한다. 의존성을 재설치하거나 junction을 덮어쓰지 않는다.
+- [x] 9dcf5d3의 gpsBuildConfig 회귀를 재사용하되 최신 확장자 없는 TS import를 처리하는 실제 Expo config loader로 평가한다. 합성 입력을 명시하고 APP_LINK_ORIGIN=''로 환경 오염을 차단한다. 기대 앱 링크는 ssabangpalbang.kr이며 core는 intentFilters=[].
+- [x] 기존 Android 권한 테스트에 양 트랙 릴리스 오버레이 거부와 양 트랙 debug 경고 회귀를 먼저 추가한다.
+- [x] focused 테스트를 실행해 missing profile/OTA·runtime/변형 guard/오버레이 등 의도한 실패를 확인한다. 테스트 하네스 자체 오류는 product RED로 계산하지 않는다.
+- [x] 최소 설정 패치를 적용한다. app.config의 과거 i15→k15 host hunk는 제외하고 현재 appLinkHost(APP_LINK_ORIGIN)를 유지한다. 최신 package.json에 새 test:build-config만 추가하고 전체 test 연결을 보존한다.
+- [x] focused 회귀 및 전체 npm test, `npm run typecheck`, 변경 JS/TS 파일 ESLint, diff check를 실행한다. 프로필·링크·권한·archive 경계가 실패 없이 검증돼야 한다.
+- [x] 요구사항·권한 문서·검증 기록에 이전 AAB와 이번 소스 검증, 미실행 외부/기기 관문을 분리한다.
+- [x] 로컬 커밋 후 전체 브랜치 최종 독립 리뷰 1회. Critical/Important만 테스트-first 수정 후 재검증하고 판단/미검증 한계를 기록한다.
+- [x] Jira에 코드/검증 증빙을 남기고 로컬 결과를 인계한다. 완료 코드 푸시·MR/배포/Done은 하지 않는다.
 
 ## Self-Review
 

@@ -11,11 +11,29 @@ Jira S15P31F104-268. 기준 develop 8ed2127, 시작 커밋 5a264ec.
 
 ## 통합 회귀 결과
 
-- `npm test`: 전체 234/234 통과, fail/skip 0. 기존 220건과 신규 build config 14건을 모두 실행했다. Android 권한 회귀에는 양 트랙 release overlay 거부/debug 경고를 포함한다.
+- 리뷰 수정 전 `npm test`: 전체 234/234 통과, fail/skip 0. 기존 220건과 신규 build config 14건을 모두 실행했다. Android 권한 회귀에는 양 트랙 release overlay 거부/debug 경고를 포함한다.
 - `npm run typecheck`: exit 0.
 - `eslint app.config.ts scripts/androidPermissionPolicy.mjs scripts/androidPermissionPolicy.test.mjs scripts/gpsBuildConfig.test.mjs`: exit 0, 출력 없음.
 - `git diff --check`: exit 0.
-- 최종 독립 리뷰는 로컬 구현 커밋 후 수행하며 별도로 결과를 기록한다. 새 산출물/실기기 검증은 수행하지 않았다.
+- 최종 독립 리뷰는 로컬 구현 커밋 후 수행했고 아래에 결과를 기록했다. 새 산출물/실기기 검증은 수행하지 않았다.
+
+## 최종 독립 리뷰와 수정
+
+- 8ed2127..622cdd8 전체 브랜치 독립 리뷰: Critical 0 / Important(P2) 1 / Minor 0. 리뷰어는 focused 21/21와 diff check를 독립 실행했다. 전체 suite/type/lint/backend는 구현자의 별도 실행 증빙이다.
+- P2: 루트 `.easignore`가 기존 Firebase 서비스 계정·임시 토큰 제외 규칙 일부를 빠뜨렸다. `requireCommit=true`의 full-Git 업로드는 커밋 콘텐츠를 복제하므로 현재 유출의 증거는 아니지만, 기본/No-VCS 경로 및 tracked sensitive file 방어에 공백이 있었다.
+- 합성 `frontend/firebase-service-account.json` 경로가 포함되는 실패를 먼저 재현했다. root/frontend gitignore를 검토하고 두 허용 루트에 적용되는 서비스 계정·임시 토큰/디렉터리·비밀 설정·생성물 제외를 보존했다. 기존 입력 포함 회귀와 신규 비밀 파일 회귀 2/2 통과. 실제 비밀 파일 내용은 읽지 않았다.
+- 수정 후 `npm test` **235/235**, fail/skip 0 (기존 220 + build config 15). `npm run typecheck`, 변경 JS/TS 4개 ESLint, `git diff --check` 모두 exit 0. 같은 변경에 대한 재리뷰는 하지 않고 테스트-first 수정과 전체 suite로 검증했다.
+- Critical/Important 미해결 0, 보류 Minor 0. 실제 archive/새 native 산출물·외부/기기 관문은 아래 판단 경계에 남긴다. 완료 코드 푸시·MR·배포·원 업무 Done 처리는 하지 않는다.
+
+### 리뷰에서 판단을 유보한 부분에 대한 결정
+
+1. 실제 EAS CLI 아카이브: 합성 패턴·필수 입력 fixture만 이번 소스 관문으로 사용한다. CLI/버전별 실제 파일 집합은 차이가 있을 수 있어 이후 검사 필요.
+2. 실비밀 파일: 내용/존재는 검사하지 않고 알려진 경로를 제외한다. 유출이 있었다고 주장하지 않는다. 새 이름의 비밀값·tracked 파일은 업로드 전 별도 감사 필요.
+3. native manifest·서명·설치/업데이트·런타임 OTA: 현재 미실행, 원 업무 193/133 유지. config와 native 결과 차이 가능성은 남는다.
+4. GPS 미전송·Mapbox·OAuth/assetlinks·푸시·서버/Play·STT: 외부/기기 관문과 STT 보류 유지. 해당 통합의 동작 보장은 없다.
+5. 기존 demo 검증·core 개발 오버레이: 이번에 변경하지 않는다. 출시 용도로 쓰려면 기존 동작도 별도 검증 필요.
+6. 일반 build/out 생성물: 실제 존재/업로드는 확인하지 않았다. 기존 제외 규칙만 업로드 경계에 보존하며 실제 아카이브 완전성은 미검증이다.
+7. 전체 검증 독립성: 리뷰어는 focused/diff만 재실행했고, 전체 프론트·타입·린트·백엔드는 구현자가 실행했다. 전체 관문은 두 명의 독립 실행 증빙이 아니다.
 
 ## 병합 develop 백엔드 검증
 
