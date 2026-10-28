@@ -15,8 +15,11 @@
  * 비밀값을 넣지 않습니다.
  */
 
-/** 기본값. 운영 도메인이 정해지면 이 값을 바꿉니다(아직 옛 프로젝트 도메인 그대로). */
-const DEFAULT_APP_LINK_ORIGIN = 'https://i15a701.p.ssafy.io';
+/**
+ * 기본값. 출시 도메인 ssabangpalbang.kr (2026-10-27 INF-003 결정). API·WebSocket 주소와는 별개입니다.
+ * App Link host 는 APK 에 박히므로, 서버에 이 도메인의 HTTPS·assetlinks.json 이 올라간 뒤 gps 빌드를 만듭니다.
+ */
+const DEFAULT_APP_LINK_ORIGIN = 'https://ssabangpalbang.kr';
 
 /**
  * "https://호스트" 만 허용합니다. 경로·쿼리·끝 슬래시·포트가 붙으면 앱 링크 검증과 공유
