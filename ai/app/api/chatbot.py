@@ -121,9 +121,19 @@ def _answer_timeout_seconds() -> float:
     Spring receives a coded failure instead of cutting the connection while the
     LLM retries (each call may take AI_READ_TIMEOUT × (1 + AI_JSON_RETRY_COUNT))."""
     raw = os.getenv("CHATBOT_ANSWER_TIMEOUT_SECONDS", "").strip()
-    value = DEFAULT_ANSWER_TIMEOUT_SECONDS if not raw else float(raw)
+    if not raw:
+        return DEFAULT_ANSWER_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
     if not math.isfinite(value) or value <= 0:
-        raise ValueError("CHATBOT_ANSWER_TIMEOUT_SECONDS must be greater than 0")
+        # A typo must not turn every chatbot answer into a bare 500.
+        logger.warning(
+            "invalid CHATBOT_ANSWER_TIMEOUT_SECONDS; using %s",
+            DEFAULT_ANSWER_TIMEOUT_SECONDS,
+        )
+        return DEFAULT_ANSWER_TIMEOUT_SECONDS
     return value
 
 

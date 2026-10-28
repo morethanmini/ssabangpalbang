@@ -152,6 +152,29 @@ def test_default_time_budget_stays_below_spring_read_timeout(monkeypatch) -> Non
     assert chatbot._answer_timeout_seconds() < 60
 
 
+@pytest.mark.parametrize("raw", ["50s", "0", "-1", "inf", "nan"])
+def test_invalid_time_budget_falls_back_to_the_default(monkeypatch, raw) -> None:
+    monkeypatch.setenv("CHATBOT_ANSWER_TIMEOUT_SECONDS", raw)
+
+    assert chatbot._answer_timeout_seconds() == chatbot.DEFAULT_ANSWER_TIMEOUT_SECONDS
+
+
+def test_rag_connection_has_a_connect_timeout(monkeypatch) -> None:
+    import psycopg
+    import pgvector.psycopg
+
+    from app.rag import db
+    from app.rag.config import RagSettings
+
+    captured = {}
+    monkeypatch.setattr(psycopg, "connect", lambda **kwargs: captured.update(kwargs) or object())
+    monkeypatch.setattr(pgvector.psycopg, "register_vector", lambda connection: None)
+
+    db.connect(RagSettings("postgres", 5432, "ssabang", "reader", "not-a-secret"))
+
+    assert captured["connect_timeout"] == db.CONNECT_TIMEOUT_SECONDS
+
+
 @pytest.mark.asyncio
 async def test_slow_service_build_does_not_block_the_event_loop(monkeypatch) -> None:
     """The first build loads the embedding model; other requests must still run."""
