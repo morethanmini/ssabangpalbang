@@ -1,11 +1,41 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-26
+> 최종 갱신: 2026-10-28
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
+
+### BE-077 문의 capability 차단 조회 (2026-10-28)
+
+BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **문의 접수 API가 아니다.**
+
+- `GET /api/v1/advertising/inquiries/capabilities`: 기존 앱 Bearer JWT 필수. 관리자 쿠키만 있거나 미인증/유효하지 않은 토큰은 401.
+- 인증된 정상 GET은 `200`, `Cache-Control: no-store`, `success:true`, `code:INQUIRY_CAPABILITIES_SUCCESS`, message `현재 상담 문의 접수는 비활성 상태입니다.`.
+- `data`는 아래 고정 값만 반환한다. 조회 성공을 문의 생성·동의 증빙·전달·청구 성공으로 해석하지 않는다.
+
+```json
+{
+  "availability": "DISABLED",
+  "intakeEnabled": false,
+  "deliveryEnabled": false,
+  "billingEnabled": false,
+  "deliveryMode": "ADMIN_MANUAL",
+  "contactCheckMode": "ADMIN_REACHABILITY_CHECK",
+  "unprocessedMaxDays": 30,
+  "blockedReasons": ["DATA_LIFECYCLE_CONTRACT_PENDING", "INTAKE_NOT_IMPLEMENTED"]
+}
+```
+
+- 모든 query parameter를 거부한다(활성화/preview/업체 ID/빈 값/반복 값 포함): `400 COMMON_INVALID_REQUEST`, 입력 원문 응답 없음.
+- 이 경로의 POST는 등록하지 않아 인증 후 405다. 실제 접수·연락처 조회·관리자 전달 경로도 만들지 않는다.
+- 30일은 미처리 문의에 적용할 파일럿 운영 상한이다. 현재 실제 자료 저장이나 삭제 배치가 실행된다는 의미가 아니다.
+- 새 순수 상태 모델은 미확인 연락처·다른 수신 업체·종료 상태·미처리 30일 경계의 전달 기록을 거부한다. 확인 성공은 유효 상담이나 과금을 뜻하지 않는다. 전달 후 취소/철회해도 과거 전달 사실은 보존하며 업체 사본 삭제는 별도로 추적해야 한다.
+- 실제 소유권·관리자 권한·현재 업체/광고 적격성·동의 증빙·DB 영속 멱등성·삭제/백업 처리는 BE-040/BE-016 후속이다. 이 기반만으로 실제 개인정보 접수/전달을 개방하지 않는다.
+- 기존 광고 피드·문의 버튼의 비활성 상태는 그대로다. 이번 Task의 앱 UI·ERD/스키마·Flyway·운영 설정 변경은 없다.
+
+상세 범위: [BM-INQUIRY-FOUNDATION.md](requirements/BM-INQUIRY-FOUNDATION.md).
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
@@ -23978,6 +24008,19 @@ basisType = NONE
 - 성공 시 `content`, `basisType`, `basisLabel`, `sourcesJson`, `completedAt`을 저장하고 `status = COMPLETED`로 변경한다.
 - 실패 시 `status = FAILED`, 정제된 `failReason`, `completedAt`을 저장한다.
 - 성공·실패 갱신 후 대화의 `lastMessageAt`을 AI 메시지 완료 시각으로 갱신할 수 있다.
+- 실패 사유 구분(2026-10-28, S15P31F104-23): AI 오류 응답의 `detail.code = RAG_DISABLED`(챗봇 RAG 비활성 설정,
+  현재 HTTP 503)로 거절하면 다시 질문해도 같으므로 재시도하지 않고 바로 `FAILED`로 저장하며 `failReason`은
+  `현재 챗봇 답변 기능을 사용할 수 없습니다.`이다. 그 밖의 AI 실패(연결·타임아웃·5xx·빈 답변)는 기존 문구
+  `답변을 생성하지 못했습니다. 잠시 후 다시 질문해 주세요.`를 쓴다. 유실 이벤트 복구도 `RAG_DISABLED`는
+  `PENDING`으로 되돌리지 않는다.
+- 서버 로그에는 AI 오류 코드(`aiErrorCode`)만 남기고 AI 응답 본문은 남기지 않는다. AI 서버도 실패 코드와
+  원인 예외 클래스·제공자 HTTP 상태만 기록하고, 5xx 본문의 `detail.message`는 고정 문구다(질문·DB·제공자 오류
+  문자열 미포함). `detail.code`는 기존 값 그대로다.
+- 시간 예산(2026-10-28 2차, S15P31F104-23): AI 답변 전체(서비스 준비·임베딩 모델 로딩·DB·LLM 재시도 포함)는
+  `CHATBOT_ANSWER_TIMEOUT_SECONDS`(기본 50초) 안에 끝나지 않으면 HTTP 504 `detail.code = ANSWER_TIMEOUT`이다.
+  Spring 읽기 제한(`CHATBOT_AI_READ_TIMEOUT` 60초)보다 짧게 유지해 Spring이 연결을 끊기 전에 코드가 있는 실패를
+  받는다(Spring은 5xx로 보아 일반 실패 문구로 저장). 임베딩 모델 로딩 실패는 502 `EMBEDDING_FAILED`, RAG DB
+  연결은 5초 안에 실패하면 502 `RAG_DB_FAILED`다. 모델 로딩은 이벤트 루프 밖에서 실행되어 그동안에도 Health는 응답한다.
 
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 

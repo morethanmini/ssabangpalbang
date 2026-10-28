@@ -6,7 +6,11 @@ package com.ssafy.ssabangpalbang.chatbot.client;
  */
 public class ChatbotAiException extends RuntimeException {
 
+    /** FastAPI가 기능 비활성으로 거절한 응답 코드다. 설정을 바꾸기 전에는 재시도해도 같다. */
+    public static final String RAG_DISABLED = "RAG_DISABLED";
+
     private final boolean retryable;
+    private final String errorCode;
 
     public ChatbotAiException(String message) {
         this(message, null, false);
@@ -21,11 +25,30 @@ public class ChatbotAiException extends RuntimeException {
             Throwable cause,
             boolean retryable
     ) {
+        this(message, cause, retryable, null);
+    }
+
+    public ChatbotAiException(
+            String message,
+            Throwable cause,
+            boolean retryable,
+            String errorCode
+    ) {
         super(message, cause);
         this.retryable = retryable;
+        this.errorCode = errorCode;
     }
 
     public boolean isRetryable() {
         return retryable;
+    }
+
+    /** FastAPI {@code detail.code}. 응답에 코드가 없거나 형식이 다르면 null이다. */
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    public boolean isDisabled() {
+        return RAG_DISABLED.equals(errorCode);
     }
 }
