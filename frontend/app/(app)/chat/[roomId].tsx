@@ -250,7 +250,7 @@ export default function ChatRoomScreen() {
     messageId: number;
     originalContent: string;
   } | null>(null);
-  // 남의 메시지 신고(FE-009). 신고 API 운영 배포 전까지 CONTENT_REPORT_ENABLED 가 false 라 메뉴가 안 뜬다.
+  // 남의 메시지 신고(FE-009). CONTENT_REPORT_ENABLED 가 false 면 메뉴가 안 뜬다.
   const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   const startEditing = (message: ChatMessage) => {

@@ -1,14 +1,14 @@
 /**
  * 콘텐츠 신고(FE-009 게시글·댓글·스터디 채팅·공유 리포트, FE-013 AI 리포트 문구, FE-014 챗봇 답변).
  *
- * 신고는 서버 신고 API(docs/API.md "콘텐츠 신고 접수")로 보낸다. API가 운영 서버에 배포되기
- * 전까지는 모든 신고 버튼을 화면에 보이지 않게 숨겨 둔다(가짜 성공 금지). 배포되는 날
- * CONTENT_REPORT_ENABLED 만 true 로 바꾼다.
+ * 신고는 서버 신고 API(docs/API.md "콘텐츠 신고 접수")로 보낸다. API가 운영 서버에 배포돼
+ * (2026-10-27 확인) CONTENT_REPORT_ENABLED 를 켰다. 서버에서 문제가 생기면 이 값만 false 로
+ * 돌리면 모든 신고 버튼이 다시 숨는다.
  * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
  */
 
-/** 신고 API가 운영 서버에 배포되기 전까지 false. true 가 되면 모든 화면에 신고 버튼이 나타난다. */
-export const CONTENT_REPORT_ENABLED = false;
+/** true 면 모든 화면에 신고 버튼이 나타난다. false 로 돌리면 전부 숨는다. */
+export const CONTENT_REPORT_ENABLED = true;
 
 /** 신고 대상. 서버 ContentReportTargetType 중 앱에 진입점이 있는 것. */
 export type ContentReportTargetType =

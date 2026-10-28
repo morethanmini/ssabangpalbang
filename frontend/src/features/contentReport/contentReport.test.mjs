@@ -15,8 +15,8 @@ import {
 
 const chatbotTarget = { targetType: 'CHATBOT_ANSWER', targetId: 42, targetPart: null };
 
-test('신고 API가 운영에 배포되기 전에는 모든 신고 버튼이 꺼져 있다', () => {
-  assert.equal(CONTENT_REPORT_ENABLED, false);
+test('신고 API가 운영에 배포돼 신고 버튼이 켜져 있다', () => {
+  assert.equal(CONTENT_REPORT_ENABLED, true);
 });
 
 test('AI 내용은 서버 사유 중 5개, 사람이 쓴 내용은 7개 전부를 쓴다', () => {
