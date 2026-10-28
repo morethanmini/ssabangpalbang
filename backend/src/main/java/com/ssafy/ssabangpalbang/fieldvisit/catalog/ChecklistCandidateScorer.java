@@ -21,6 +21,11 @@ public class ChecklistCandidateScorer {
     public static final int COMMON_CORE_BOOST = 15;
     /** AI-009: 단지 특성(준공 30년 이상, 세대당 주차 1대 미만)에 맞는 항목. 회원 조건(차량·자녀)과 같은 크기다. */
     public static final int APARTMENT_TRAIT_BOOST = 10;
+    /**
+     * AI-010: 같은 단지 과거 리포트에서 주의 의견이 나온 분류의 항목. 실제 방문 관찰이라 단지 특성(공공데이터)보다
+     * 크게 두되, 회원이 고른 우선순위(35)보다는 작다. 10이면 차량 없는 회원에게 주차 분류가 한 항목도 들어가지 않았다.
+     */
+    public static final int PAST_CAUTION_BOOST = 20;
 
     public static final int RELEVANCE_MIN = 45;
     public static final int RELEVANCE_MAX = 100;
@@ -89,6 +94,9 @@ public class ChecklistCandidateScorer {
             if (trait.matches(item)) {
                 score += APARTMENT_TRAIT_BOOST;
             }
+        }
+        if (context.pastCautionFor(item) != null) {
+            score += PAST_CAUTION_BOOST;
         }
         return score;
     }

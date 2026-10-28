@@ -71,7 +71,7 @@ class AiExecutionFallbackTrailTest {
                 new ChecklistCatalogFilter(), new ChecklistCandidateScorer(),
                 new ChecklistShortlistSelector(), selectClient,
                 new ChecklistSelectResponseValidator(), assembler,
-                new FallbackChecklistProvider());
+                new FallbackChecklistProvider(), (apartmentId, studyId, source) -> java.util.Map.of());
     }
 
     private static ChecklistPersonalizationInput input() {

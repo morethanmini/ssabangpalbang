@@ -22,6 +22,7 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -47,6 +48,7 @@ public class ChecklistCatalogSelectionService {
     private final ChecklistSelectResponseValidator selectResponseValidator;
     private final ChecklistCatalogSnapshotAssembler snapshotAssembler;
     private final FallbackChecklistProvider hardcodedFallbackProvider;
+    private final PastReportCautionReader pastReportCautionReader;
 
     public GeneratedChecklistContent resolve(ChecklistPersonalizationInput input) {
         try {
@@ -73,7 +75,7 @@ public class ChecklistCatalogSelectionService {
         List<ChecklistCandidateScorer.ScoredCandidate> scored;
         List<ChecklistCandidateScorer.ScoredCandidate> shortlist;
         try {
-            context = buildContext(input);
+            context = buildContext(input).withPastCautions(readPastCautions(input, catalog));
             List<ChecklistCatalogItem> filtered = catalogFilter.filter(catalog);
             if (filtered.size() < ChecklistSelectResponseValidator.MIN_ITEMS) {
                 return hardcodedFallback(
@@ -201,6 +203,28 @@ public class ChecklistCatalogSelectionService {
                 target,
                 ApartmentTrait.of(input.apartment(), YearMonth.now(SEOUL))
         );
+    }
+
+    /** AI-010: 과거 리포트를 못 읽어도 체크리스트 생성은 막지 않는다(단지 특성·기본 결과로 진행). */
+    private Map<String, PastReportCaution> readPastCautions(
+            ChecklistPersonalizationInput input,
+            ChecklistCatalog catalog
+    ) {
+        if (input.apartment() == null || input.apartment().apartmentId() == null) {
+            return Map.of();
+        }
+        try {
+            return pastReportCautionReader.read(
+                    input.apartment().apartmentId(),
+                    input.study() == null ? null : input.study().studyId(),
+                    catalog
+            );
+        } catch (RuntimeException exception) {
+            // ChecklistService.generate에는 트랜잭션이 없어 여기서 삼켜도 이후 저장이 깨지지 않는다.
+            log.warn("Past report cautions unavailable; continuing without them. apartmentId={} cause={}",
+                    input.apartment().apartmentId(), exception.toString());
+            return Map.of();
+        }
     }
 
     private ChecklistAiSelectRequest toSelectRequest(

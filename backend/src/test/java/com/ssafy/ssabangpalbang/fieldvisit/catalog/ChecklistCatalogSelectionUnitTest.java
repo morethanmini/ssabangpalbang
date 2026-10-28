@@ -500,7 +500,8 @@ class ChecklistCatalogSelectionUnitTest {
                 selectClient,
                 selectValidator,
                 assembler,
-                new FallbackChecklistProvider()
+                new FallbackChecklistProvider(),
+                (apartmentId, studyId, source) -> java.util.Map.of()
         );
 
         GeneratedChecklistContent content = service.resolve(sampleInput());
@@ -557,7 +558,8 @@ class ChecklistCatalogSelectionUnitTest {
                 selectClient,
                 selectValidator,
                 assembler,
-                new FallbackChecklistProvider()
+                new FallbackChecklistProvider(),
+                (apartmentId, studyId, source) -> java.util.Map.of()
         );
 
         GeneratedChecklistContent content = service.resolve(sampleInput());
@@ -691,6 +693,54 @@ class ChecklistCatalogSelectionUnitTest {
                 .doesNotContainAnyElementsOf(baselineTitles);
     }
 
+    @Test
+    void 과거_리포트에서_주의가_나온_분류의_항목에_방문일과_함께_재확인_이유를_붙인다() {
+        PastReportCaution parking = new PastReportCaution("PRK", 2, java.time.LocalDate.of(2026, 10, 20), true);
+        ChecklistCatalogSelectionService withHistory = new ChecklistCatalogSelectionService(
+                properties, loader, filter, scorer, shortlistSelector,
+                FakeChecklistSelectAiClient.throwing(new ChecklistAiTimeoutException("timeout")),
+                selectValidator, assembler, new FallbackChecklistProvider(),
+                (apartmentId, studyId, source) -> java.util.Map.of("PRK", parking)
+        );
+        ChecklistPersonalizationInput input = inputWithApartment(1200, "2019-11", 1800, false);
+
+        GeneratedChecklistContent withCaution = withHistory.resolve(input);
+        GeneratedChecklistContent without = service().resolve(input);
+
+        assertThat(withCaution.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .contains(parking.reason());
+        assertThat(without.response().items())
+                .extracting(ChecklistAiGenerateResponse.Item::selectionReason)
+                .containsOnlyNulls();
+        // 주의가 나온 분류의 뽑힌 항목에는 모두 출처 방문일이 담긴 재확인 이유가 붙는다.
+        List<String> parkingTitles = filter.filter(catalog).stream()
+                .filter(item -> "PRK".equals(item.categoryCode()))
+                .map(ChecklistCatalogItem::title)
+                .toList();
+        assertThat(withCaution.response().items())
+                .filteredOn(item -> parkingTitles.contains(item.title()))
+                .isNotEmpty()
+                .allSatisfy(item -> assertThat(item.selectionReason()).isEqualTo(parking.reason()));
+    }
+
+    @Test
+    void 과거_리포트를_못_읽어도_체크리스트는_만든다() {
+        ChecklistCatalogSelectionService failingHistory = new ChecklistCatalogSelectionService(
+                properties, loader, filter, scorer, shortlistSelector,
+                FakeChecklistSelectAiClient.throwing(new ChecklistAiTimeoutException("timeout")),
+                selectValidator, assembler, new FallbackChecklistProvider(),
+                (apartmentId, studyId, source) -> {
+                    throw new IllegalStateException("db down");
+                }
+        );
+
+        GeneratedChecklistContent content = failingHistory.resolve(inputWithApartment(1200, "2019-11", 1800, false));
+
+        assertThat(content.response().items()).hasSize(25);
+        assertThat(content.fallbackTier()).isEqualTo("CATALOG");
+    }
+
     private static ChecklistPersonalizationInput.ApartmentSection apartment(String completionYearMonth) {
         return new ChecklistPersonalizationInput.ApartmentSection(
                 1L, "단지", "서울", "강남구", "역삼동", 1000, completionYearMonth, 1500
@@ -732,7 +782,8 @@ class ChecklistCatalogSelectionUnitTest {
                 selectClient,
                 selectValidator,
                 snapshotAssembler,
-                new FallbackChecklistProvider()
+                new FallbackChecklistProvider(),
+                (apartmentId, studyId, source) -> java.util.Map.of()
         );
     }
 
