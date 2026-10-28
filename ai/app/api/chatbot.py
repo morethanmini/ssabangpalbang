@@ -6,6 +6,7 @@ Only this module knows about transport — the service stays reusable either way
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -27,6 +28,7 @@ from app.services.chatbot_answer_service import (
 )
 
 router = APIRouter(prefix="/internal/v1/chatbot", tags=["chatbot"])
+logger = logging.getLogger(__name__)
 
 
 def _build_service() -> ChatbotAnswerService:
@@ -53,6 +55,10 @@ async def generate_answer(
     request: ChatbotAnswerRequest,
 ) -> ChatbotAnswerResponse:
     if not is_rag_enabled():
+        logger.warning(
+            "chatbot answer rejected code=RAG_DISABLED messageId=%s",
+            request.messageId,
+        )
         raise HTTPException(
             status_code=503,
             detail={
@@ -64,22 +70,44 @@ async def generate_answer(
     try:
         service = _build_service()
     except ChatbotAnswerError as exc:
-        raise _failure(exc) from exc
+        raise _failure(exc, request) from exc
     except Exception as exc:
+        _log_failure("RAG_DB_FAILED", exc, request)
         raise HTTPException(
             status_code=502,
-            detail={"code": "RAG_DB_FAILED", "message": str(exc)},
+            detail={
+                "code": "RAG_DB_FAILED",
+                "message": "Chatbot answer service could not be prepared",
+            },
         ) from exc
 
     try:
         return await service.answer(request)
     except ChatbotAnswerError as exc:
         # Spring treats any 5xx as technical AI failure → fallback.
-        raise _failure(exc) from exc
+        raise _failure(exc, request) from exc
 
 
-def _failure(exc: ChatbotAnswerError) -> HTTPException:
+def _failure(
+    exc: ChatbotAnswerError, request: ChatbotAnswerRequest
+) -> HTTPException:
+    _log_failure(exc.code, exc.__cause__ or exc, request)
+    # The code is the contract; the message stays fixed because exception text
+    # can carry DB accounts or provider output.
     return HTTPException(
         status_code=502,
-        detail={"code": exc.code, "message": exc.message},
+        detail={"code": exc.code, "message": "Chatbot answer generation failed"},
+    )
+
+
+def _log_failure(
+    code: str, cause: BaseException, request: ChatbotAnswerRequest
+) -> None:
+    """Log the code and cause type only: messages can carry DB or provider text."""
+    logger.warning(
+        "chatbot answer failed code=%s messageId=%s cause=%s providerStatus=%s",
+        code,
+        request.messageId,
+        type(cause).__name__,
+        getattr(cause, "status_code", None),
     )
