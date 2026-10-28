@@ -302,6 +302,42 @@ class ReportPublicationPostgresTest {
         assertThat(second.version()).isEqualTo(2);
     }
 
+    /**
+     * BE-013(S15P31F104-37): 공개본 생성·철회·재공개는 기존 요약 경로(자동 게시글·RAG)를 바꾸지 않는다(PM-001 기존 정책 2·D4).
+     * 신규 공개본 내용이 그 경로로 새어 나가거나, 공개본마다 자동 게시글이 늘어나지 않는다.
+     */
+    @Test
+    void 공개본을_만들고_철회하고_다시_공개해도_기존_자동_게시글과_RAG는_그대로다() {
+        long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
+        long postId = jdbc.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content, status, is_auto_report, report_id, apartment_id,
+                                  view_count, created_at, updated_at)
+                VALUES ('INFORMATION', NULL, '기존 자동 글', '기존 요약', 'ACTIVE', TRUE, ?, ?, 0, now(), now())
+                RETURNING id
+                """, Long.class, reportId, apartmentId);
+        jdbc.update("""
+                INSERT INTO apartment_rag_document (apartment_id, source_type, source_id, content, reindex_key)
+                VALUES (?, 'REPORT', ?, '기존 요약 청크', ?)
+                """, apartmentId, reportId, "report:" + reportId + ":summary");
+        consentAll();
+
+        service.publish(leader, reportId);
+        service.withdraw(leader, reportId);
+        service.publish(leader, reportId);
+
+        assertThat(jdbc.queryForMap("SELECT title, content, status FROM post WHERE id = ?", postId))
+                .containsEntry("title", "기존 자동 글")
+                .containsEntry("content", "기존 요약")
+                .containsEntry("status", "ACTIVE");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM post WHERE report_id = ? AND is_auto_report = TRUE", Long.class, reportId))
+                .isEqualTo(1L);
+        assertThat(jdbc.queryForList(
+                "SELECT content FROM apartment_rag_document WHERE source_type = 'REPORT' AND source_id = ?",
+                String.class, reportId))
+                .containsExactly("기존 요약 청크");
+    }
+
     @Test
     void 작성자가_동의를_철회하면_공개본이_내려가고_다시_동의할_때까지_공개할_수_없다() {
         consentAll();

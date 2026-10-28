@@ -233,6 +233,7 @@ class CommentCommandServiceTest {
         ReflectionTestUtils.setField(post, "authorId", null);
         ReflectionTestUtils.setField(post, "autoReport", true);
         ReflectionTestUtils.setField(post, "reportId", 81L);
+        when(postQueryRepository.isVisible(POST_ID)).thenReturn(true);
         stubSavedComment();
         when(postQueryRepository.findInteractions(POST_ID, MEMBER_ID))
                 .thenReturn(Optional.of(new PostInteractionRow(
@@ -251,6 +252,17 @@ class CommentCommandServiceTest {
         );
 
         assertThat(response.comment().isPostAuthor()).isFalse();
+    }
+
+    @Test
+    void 원본_스터디가_삭제_취소된_자동_리포트_글에는_댓글을_달_수_없다() {
+        ReflectionTestUtils.setField(post, "authorId", null);
+        ReflectionTestUtils.setField(post, "autoReport", true);
+        ReflectionTestUtils.setField(post, "reportId", 81L);
+        when(postQueryRepository.isVisible(POST_ID)).thenReturn(false);
+
+        assertPostNotFound();
+        verifyNoInteractions(postCommentRepository);
     }
 
     @Test

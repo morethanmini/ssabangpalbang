@@ -34,7 +34,7 @@ public class CommentQueryRepository {
                         WHERE id = ?
                           AND status = 'ACTIVE'
                           AND deleted_at IS NULL
-                        """,
+                          AND """ + AutoReportPostVisibilitySql.SOURCE_VISIBLE,
                 (resultSet, rowNumber) ->
                         new CommentPostContextRow(
                                 resultSet.getLong("id"),
@@ -227,6 +227,7 @@ public class CommentQueryRepository {
                             (
                                 post.status = 'ACTIVE'
                                 AND post.deleted_at IS NULL
+                                AND """ + AutoReportPostVisibilitySql.SOURCE_VISIBLE + """
                             ) AS post_available,
                             (
                                 SELECT COUNT(*)

@@ -24,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "DROP TABLE IF EXISTS member_block",
         "DROP TABLE IF EXISTS post_comment",
         "DROP TABLE IF EXISTS post",
+        "DROP TABLE IF EXISTS report",
+        "DROP TABLE IF EXISTS study",
         "DROP TABLE IF EXISTS member",
         "CREATE TABLE member ("
                 + "id BIGINT PRIMARY KEY, "
@@ -36,7 +38,15 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "id BIGINT PRIMARY KEY, "
                 + "author_id BIGINT, "
                 + "status VARCHAR(20) NOT NULL, "
+                + "is_auto_report BOOLEAN NOT NULL DEFAULT FALSE, "
+                + "report_id BIGINT, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE)",
+        "CREATE TABLE report (id BIGINT PRIMARY KEY, study_id BIGINT)",
+        "CREATE TABLE study ("
+                + "id BIGINT PRIMARY KEY, "
+                + "status VARCHAR(20) NOT NULL, "
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "canceled_at TIMESTAMP WITH TIME ZONE)",
         "CREATE TABLE post_comment ("
                 + "id BIGINT PRIMARY KEY, "
                 + "post_id BIGINT NOT NULL, "
@@ -54,6 +64,8 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "DROP TABLE IF EXISTS member_block",
                 "DROP TABLE IF EXISTS post_comment",
                 "DROP TABLE IF EXISTS post",
+                "DROP TABLE IF EXISTS report",
+                "DROP TABLE IF EXISTS study",
                 "DROP TABLE IF EXISTS member"
         },
         executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD
