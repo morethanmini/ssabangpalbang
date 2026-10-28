@@ -103,9 +103,16 @@ public class ApartmentReviewRepository {
     /**
      * 공개 리뷰 최신순(id 내림차순). 조회자가 차단한 작성자의 리뷰는 뺀다(BE-024: 숨김은 차단한 사람 화면에서만).
      *
-     * @param beforeId 이 ID보다 작은 리뷰만(첫 페이지는 null)
+     * @param experienceType 이 경험 유형만(null이면 전체)
+     * @param beforeId       이 ID보다 작은 리뷰만(첫 페이지는 null)
      */
-    public List<ListRow> findPublished(Long apartmentId, Long viewerId, Long beforeId, int limit) {
+    public List<ListRow> findPublished(
+            Long apartmentId,
+            ApartmentReviewExperienceType experienceType,
+            Long viewerId,
+            Long beforeId,
+            int limit
+    ) {
         return jdbc.sql("""
                         SELECT r.id, r.member_id, r.rating, r.content, r.experience_type, r.edited_at, r.created_at,
                                m.nickname, m.profile_image_url, m.selected_character_id,
@@ -114,6 +121,7 @@ public class ApartmentReviewRepository {
                         JOIN member m ON m.id = r.member_id
                         WHERE r.apartment_id = :apartmentId
                           AND r.status = 'PUBLISHED'
+                          AND (CAST(:experienceType AS VARCHAR) IS NULL OR r.experience_type = :experienceType)
                           AND r.id < :beforeId
                           AND NOT EXISTS (
                               SELECT 1
@@ -125,6 +133,7 @@ public class ApartmentReviewRepository {
                         LIMIT :limit
                         """)
                 .param("apartmentId", apartmentId)
+                .param("experienceType", nameOrNull(experienceType))
                 .param("viewerId", viewerId)
                 .param("beforeId", beforeId == null ? Long.MAX_VALUE : beforeId)
                 .param("limit", limit)
@@ -132,7 +141,8 @@ public class ApartmentReviewRepository {
                 .list();
     }
 
-    public SummaryRow summarize(Long apartmentId) {
+    /** @param experienceType 이 경험 유형만(null이면 전체) */
+    public SummaryRow summarize(Long apartmentId, ApartmentReviewExperienceType experienceType) {
         return jdbc.sql("""
                         SELECT count(*) AS review_count,
                                round(avg(rating), 1) AS average_rating,
@@ -142,9 +152,12 @@ public class ApartmentReviewRepository {
                                count(*) FILTER (WHERE rating >= 4 AND rating < 5) AS star4,
                                count(*) FILTER (WHERE rating = 5) AS star5
                         FROM apartment_review
-                        WHERE apartment_id = :apartmentId AND status = 'PUBLISHED'
+                        WHERE apartment_id = :apartmentId
+                          AND status = 'PUBLISHED'
+                          AND (CAST(:experienceType AS VARCHAR) IS NULL OR experience_type = :experienceType)
                         """)
                 .param("apartmentId", apartmentId)
+                .param("experienceType", nameOrNull(experienceType))
                 .query((rs, row) -> new SummaryRow(
                         rs.getLong("review_count"),
                         rs.getBigDecimal("average_rating"),
@@ -152,6 +165,10 @@ public class ApartmentReviewRepository {
                                 rs.getLong("star4"), rs.getLong("star5"))
                 ))
                 .single();
+    }
+
+    private static String nameOrNull(ApartmentReviewExperienceType experienceType) {
+        return experienceType == null ? null : experienceType.name();
     }
 
     private static ListRow listRow(ResultSet rs, int row) throws SQLException {

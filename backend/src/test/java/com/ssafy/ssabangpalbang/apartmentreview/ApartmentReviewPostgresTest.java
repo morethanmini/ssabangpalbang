@@ -163,7 +163,7 @@ class ApartmentReviewPostgresTest {
 
     @Test
     void 없는_아파트는_404다() {
-        assertThatThrownBy(() -> service.summarize(Long.MAX_VALUE))
+        assertThatThrownBy(() -> service.summarize(Long.MAX_VALUE, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.APARTMENT_NOT_FOUND);
@@ -183,8 +183,8 @@ class ApartmentReviewPostgresTest {
         jdbcTemplate.update("INSERT INTO member_block (blocker_id, blocked_id) VALUES (?, ?)", viewer, blocked);
         jdbcTemplate.update("UPDATE member SET status = 'WITHDRAWN', deleted_at = now() WHERE id = ?", withdrawn);
 
-        ApartmentReviewListResponse first = service.list(viewer, apartment, null, 2);
-        ApartmentReviewListResponse second = service.list(viewer, apartment, first.nextCursor(), 2);
+        ApartmentReviewListResponse first = service.list(viewer, apartment, null, null, 2);
+        ApartmentReviewListResponse second = service.list(viewer, apartment, null, first.nextCursor(), 2);
 
         assertThat(first.content()).extracting(ApartmentReviewListResponse.Item::content)
                 .containsExactly("최신", "탈퇴한 사람");
@@ -194,7 +194,7 @@ class ApartmentReviewPostgresTest {
         assertThat(second.content()).extracting(ApartmentReviewListResponse.Item::content).containsExactly("내 리뷰");
         assertThat(second.content().get(0).mine()).isTrue();
         assertThat(second.hasNext()).isFalse();
-        assertThat(service.list(blocked, apartment, null, 10).content()).hasSize(4);
+        assertThat(service.list(blocked, apartment, null, null, 10).content()).hasSize(4);
     }
 
     @Test
@@ -206,13 +206,36 @@ class ApartmentReviewPostgresTest {
         long hidden = service.upsert(member(), apartment, request("5.0", null)).reviewId();
         jdbcTemplate.update("UPDATE apartment_review SET status = 'HIDDEN' WHERE id = ?", hidden);
 
-        ApartmentReviewSummaryResponse summary = service.summarize(apartment);
+        ApartmentReviewSummaryResponse summary = service.summarize(apartment, null);
 
         assertThat(summary.reviewCount()).isEqualTo(3);
         assertThat(summary.averageRating()).isEqualByComparingTo("3.2");
         assertThat(summary.ratingCounts()).containsExactly(
                 Map.entry("1", 1L), Map.entry("2", 0L), Map.entry("3", 0L), Map.entry("4", 2L), Map.entry("5", 0L));
-        assertThat(service.summarize(apartment()).averageRating()).isNull();
+        assertThat(service.summarize(apartment(), null).averageRating()).isNull();
+    }
+
+    @Test
+    void 경험_유형을_주면_목록과_집계가_그_유형만_본다() {
+        long apartment = apartment();
+        service.upsert(member(), apartment, request("5.0", "방문1", ApartmentReviewExperienceType.VISITED));
+        service.upsert(member(), apartment, request("3.0", "방문2", ApartmentReviewExperienceType.VISITED));
+        service.upsert(member(), apartment, request("1.0", "거주", ApartmentReviewExperienceType.RESIDENT));
+        long viewer = member();
+
+        assertThat(service.list(viewer, apartment, ApartmentReviewExperienceType.RESIDENT, null, 10).content())
+                .extracting(ApartmentReviewListResponse.Item::content).containsExactly("거주");
+        assertThat(service.list(viewer, apartment, ApartmentReviewExperienceType.VISITED, null, 1))
+                .satisfies(page -> {
+                    assertThat(page.content()).extracting(ApartmentReviewListResponse.Item::content).containsExactly("방문2");
+                    assertThat(page.hasNext()).isTrue();
+                });
+        assertThat(service.list(viewer, apartment, null, null, 10).content()).hasSize(3);
+
+        ApartmentReviewSummaryResponse visited = service.summarize(apartment, ApartmentReviewExperienceType.VISITED);
+        assertThat(visited.reviewCount()).isEqualTo(2);
+        assertThat(visited.averageRating()).isEqualByComparingTo("4.0");
+        assertThat(service.summarize(apartment, null).reviewCount()).isEqualTo(3);
     }
 
     @Test
@@ -287,7 +310,15 @@ class ApartmentReviewPostgresTest {
     }
 
     private static ApartmentReviewUpsertRequest request(String rating, String content) {
-        return new ApartmentReviewUpsertRequest(new BigDecimal(rating), content, ApartmentReviewExperienceType.VISITED);
+        return request(rating, content, ApartmentReviewExperienceType.VISITED);
+    }
+
+    private static ApartmentReviewUpsertRequest request(
+            String rating,
+            String content,
+            ApartmentReviewExperienceType experienceType
+    ) {
+        return new ApartmentReviewUpsertRequest(new BigDecimal(rating), content, experienceType);
     }
 
     private long apartment() {

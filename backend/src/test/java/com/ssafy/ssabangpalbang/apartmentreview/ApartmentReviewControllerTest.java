@@ -76,6 +76,18 @@ class ApartmentReviewControllerTest {
     }
 
     @Test
+    void 없는_경험_유형으로_거르면_400이다() throws Exception {
+        mockMvc.perform(get("/api/v1/apartments/15/reviews").param("experienceType", "OWNER")
+                        .header("Authorization", "Bearer tok"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/apartments/15/reviews/summary").param("experienceType", "OWNER")
+                        .header("Authorization", "Bearer tok"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void 목록_size는_50까지다() throws Exception {
         mockMvc.perform(get("/api/v1/apartments/15/reviews").param("size", "51")
                         .header("Authorization", "Bearer tok"))
