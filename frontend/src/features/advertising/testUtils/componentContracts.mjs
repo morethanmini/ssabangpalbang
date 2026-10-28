@@ -87,9 +87,26 @@ export async function listingDetailSelectionFactory() {
   );
   return (
     await compile(
-      `export function create(setSelectedListing, setNotice, normalizeListingCard, buildListingDetailPresentation) { return ${open.initializer.getText(file)}; }`,
+      `export function create(setSelectedListing, setNotice, normalizeListingCard, buildListingDetailPresentation, setSelectedPresale = () => {}, buildPresaleDetail = () => null, now = Date.now()) { return ${open.initializer.getText(file)}; }`,
     )
   ).create;
+}
+export async function presaleGalleryProps() {
+  const file = await source('../PresaleDetailScene.tsx');
+  const gallery = find(
+    file,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'AdPhotoGallery',
+  );
+  assert.ok(gallery, 'presale must use the shared gallery');
+  const value = (name) =>
+    gallery.attributes.properties
+      .find((n) => ts.isJsxAttribute(n) && n.name.getText(file) === name)
+      .initializer.expression.getText(file);
+  return (
+    await compile(
+      `export function propsFor(item) { return {photos:${value('photos')},representativeId:${value('representativeId')}}; }`,
+    )
+  ).propsFor;
 }
 export async function listingDetailGalleryProps() {
   const file = await source('../ListingDetailScene.tsx');
@@ -107,4 +124,45 @@ export async function listingDetailGalleryProps() {
       `export function propsFor(media, row) { return {photos:${value('photos')},representativeId:${value('representativeId')}}; }`,
     )
   ).propsFor;
+}
+export async function presaleSwipeEnabled() {
+  const file = await source('../PresaleDetailScene.tsx');
+  const gallery = find(
+    file,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'AdPhotoGallery',
+  );
+  const attr = gallery.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'swipe',
+  );
+  const expression = !attr ? 'false' : (attr.initializer?.expression?.getText(file) ?? 'true');
+  return (await compile(`export const enabled=${expression};`)).enabled;
+}
+export async function swipeGalleryHandlers() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SwipeGallery');
+  assert.ok(fn, 'swipe gallery implementation must exist');
+  const expression = (name) =>
+    find(
+      fn,
+      (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === name,
+    ).initializer.getText(file);
+  return (
+    await compile(
+      `export function create(available,width,setActiveId,galleryIndexForOffset,galleryStep,pager,view) {return {selectPage:${expression('selectPage')},adjustPage:${expression('adjustPage')}};}`,
+    )
+  ).create;
+}
+export async function photoPagerInitializer() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'PhotoPager');
+  const variable = find(
+    fn,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'initialize',
+  );
+  assert.ok(variable?.initializer, 'pager needs real layout initialization');
+  return (
+    await compile(
+      `export function create(initialOffset,initialized,pagerRef){return ${variable.initializer.getText(file)};}`,
+    )
+  ).create;
 }
