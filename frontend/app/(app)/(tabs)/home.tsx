@@ -33,6 +33,7 @@ import {
 import { GlossyFill } from '@/components/GlossyFill';
 import { formatTodayLabel, formatVisitDateBadge, formatVisitTime } from '@/features/home/formatHomeDate';
 import { HomeBackgroundIcons } from '@/features/home/HomeBackgroundIcons';
+import { ApartmentReviewPendingPrompt } from '@/features/apartmentReview/ApartmentReviewPendingPrompt';
 import { HOME_VISIT_COPY, resolveHomeVisitState } from '@/features/home/homeVisitState';
 import { HomeApiError, type FineDustGrade } from '@/features/home/types';
 import { useHomeLocation } from '@/features/home/useHomeLocation';
@@ -332,6 +333,9 @@ export default function HomeScreen() {
             </GlassIconButton>
           </View>
         </View>
+
+        {/* 임장을 마치고 아직 안 쓴 단지 리뷰가 있으면 다시 알려 줍니다(FE-037). */}
+        <ApartmentReviewPendingPrompt />
 
         {/* 보여 줄 데이터가 아직 하나도 없을 때만 스켈레톤. 위치가 늦게 잡혀 queryKey가
             바뀌는 등으로 재조회가 시작돼도, 이미 그린 내용이 스켈레톤으로 되돌아가지

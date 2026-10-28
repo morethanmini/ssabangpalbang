@@ -39,6 +39,12 @@ import {
 } from '@/features/apartment/components/detail/ApartmentDetailListSheet';
 import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
 import { ApartmentTransactionSheet } from '@/features/apartment/components/detail/ApartmentTransactionSheet';
+import { ApartmentReviewFormSheet } from '@/features/apartmentReview/ApartmentReviewFormSheet';
+import { ApartmentReviewSheet } from '@/features/apartmentReview/ApartmentReviewSheet';
+import {
+  apartmentReviewQueryKeys,
+  getApartmentReviewSummary,
+} from '@/features/apartmentReview/api/apartmentReviewApi';
 import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/favorites';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { isCoreTrack } from '@/lib/releaseTrack';
@@ -108,6 +114,8 @@ export default function ApartmentDetailScreen() {
   const [activePanel, setActivePanel] = useState<ApartmentDetailPanel | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
+  const [isReviewSheetOpen, setIsReviewSheetOpen] = useState(false);
+  const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
   const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
   const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(
     AppState.currentState === 'active',
@@ -154,6 +162,13 @@ export default function ApartmentDetailScreen() {
     queryKey: ['apartment', apartmentId, 'reports', LIST_SIZE] as const,
     enabled: isValidId && activePanel === 'reports',
     queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE),
+  });
+
+  // 단지 리뷰(FE-037)는 공개 UGC 라 gps 빌드에만 있습니다(core 범위 제외).
+  const reviewSummaryQuery = useQuery({
+    queryKey: apartmentReviewQueryKeys.summary(apartmentId, null),
+    enabled: isValidId && !isCoreTrack,
+    queryFn: () => getApartmentReviewSummary(apartmentId, null),
   });
 
   const detail = detailQuery.data;
@@ -269,6 +284,8 @@ export default function ApartmentDetailScreen() {
           onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
           onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
           onOpenTransactions={() => setIsTransactionSheetOpen(true)}
+          onOpenReviews={isCoreTrack ? undefined : () => setIsReviewSheetOpen(true)}
+          reviewSummary={reviewSummaryQuery.data ?? null}
           onRetryTransactions={() => void transactionsQuery.refetch()}
           onShare={() => void handleShare()}
           onToggleFavorite={() => favoriteMutation.mutate()}
@@ -283,6 +300,24 @@ export default function ApartmentDetailScreen() {
           onClose={() => setIsTransactionSheetOpen(false)}
           visible={isTransactionSheetOpen}
         />
+
+        {!isCoreTrack && (
+          <>
+            <ApartmentReviewSheet
+              apartmentId={apartmentId}
+              apartmentName={detail.name}
+              onClose={() => setIsReviewSheetOpen(false)}
+              onWrite={() => setIsReviewFormOpen(true)}
+              visible={isReviewSheetOpen}
+            />
+            <ApartmentReviewFormSheet
+              apartmentId={apartmentId}
+              apartmentName={detail.name}
+              onClose={() => setIsReviewFormOpen(false)}
+              visible={isReviewFormOpen}
+            />
+          </>
+        )}
 
         <ApartmentDetailListSheet
           apartmentName={detail.name}

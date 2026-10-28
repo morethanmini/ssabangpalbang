@@ -12,11 +12,11 @@ export const CONTENT_REPORT_ENABLED = true;
 
 /** 신고 대상. 서버 ContentReportTargetType 중 앱에 진입점이 있는 것. */
 export type ContentReportTargetType =
-  'POST' | 'COMMENT' | 'CHAT_MESSAGE' | 'AI_REPORT' | 'CHATBOT_ANSWER';
+  'POST' | 'COMMENT' | 'CHAT_MESSAGE' | 'AI_REPORT' | 'CHATBOT_ANSWER' | 'APARTMENT_REVIEW';
 
 export interface ContentReportTarget {
   targetType: ContentReportTargetType;
-  /** postId·commentId·messageId·reportId. */
+  /** postId·commentId·messageId·reportId·아파트 리뷰 reviewId. */
   targetId: number;
   /** 리포트 안의 문구 위치(예: SUMMARY, CATEGORY:교통). 서버는 AI_REPORT 에만 받는다. 그 밖에는 null. */
   targetPart: string | null;
