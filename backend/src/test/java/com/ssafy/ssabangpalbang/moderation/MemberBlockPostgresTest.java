@@ -25,6 +25,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -161,7 +162,7 @@ class MemberBlockPostgresTest {
         memberBlockService.block(aId, meId);
         memberBlockService.block(bId, cId);
 
-        memberDataPurgeRepository.deletePersonalData(meId);
+        memberDataPurgeRepository.deletePersonalData(meId, Instant.now());
 
         assertThat(jdbcTemplate.queryForList(
                 "SELECT blocker_id FROM member_block", Long.class

@@ -31,6 +31,11 @@ public class MemberDataPurgeService {
     private final Clock clock;
 
     @Transactional(readOnly = true)
+    public List<MemberDataPurgeRepository.FileToErase> findFilesToErase(int limit) {
+        return memberDataPurgeRepository.findFilesToErase(clock.instant(), limit);
+    }
+
+    @Transactional(readOnly = true)
     public List<Long> findPurgeDueIds(int limit) {
         return memberWithdrawalRepository.findPurgeDueIds(
                 clock.instant(),
@@ -68,7 +73,7 @@ public class MemberDataPurgeService {
             return false; // 임장이 끝난 뒤 다음 실행에서 파기한다
         }
         studyCancelService.cancelLeaderStudiesOfPurgedMember(memberId, now);
-        memberDataPurgeRepository.deletePersonalData(memberId);
+        memberDataPurgeRepository.deletePersonalData(memberId, now);
         if (withdrawal.isDeleteContents()) {
             memberDataPurgeRepository.softDeleteContents(memberId, now);
         }

@@ -89,6 +89,21 @@ class MemberWithdrawalPostgresTest {
 
     @BeforeEach
     void setUp() {
+        for (String table : new String[]{
+                "chatbot_message",
+                "chatbot_conversation",
+                "field_visit_start_request",
+                "field_participant",
+                "field_record_transcript_segment",
+                "field_record",
+                "checklist_item",
+                "checklist",
+                "chat_message",
+                "file_meta",
+                "member_review"
+        }) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
         jdbcTemplate.update("DELETE FROM member_withdrawal");
         jdbcTemplate.update("DELETE FROM field_session");
         jdbcTemplate.update("DELETE FROM study_member");
@@ -225,6 +240,150 @@ class MemberWithdrawalPostgresTest {
         verify(refreshTokenStore).revokeAll(memberId);
 
         assertThat(memberDataPurgeService.purge(withdrawalId)).isFalse();
+    }
+
+    @Test
+    void 파기하면_챗봇_임장_기록_받은_평가를_지우고_채팅과_쓴_평가는_남긴다() {
+        GpsData data = insertGpsData("BE037P");
+
+        assertThat(memberDataPurgeService.purge(data.withdrawalId(false))).isTrue();
+
+        assertThat(count("chatbot_conversation WHERE member_id = ?", data.memberId())).isZero();
+        assertThat(count("chatbot_message")).isZero();
+        assertThat(count("field_visit_start_request WHERE member_id = ?", data.memberId())).isZero();
+        assertThat(count("field_record_transcript_segment")).isZero();
+        assertThat(count(
+                "field_record WHERE author_id = ? AND text_content IS NULL AND deleted_at IS NOT NULL",
+                data.memberId()
+        )).isOne();
+        assertThat(count("member_review WHERE reviewee_id = ?", data.memberId())).isZero();
+        assertThat(count("file_meta WHERE owner_id = ? AND original_name IS NOT NULL", data.memberId()))
+                .isZero();
+
+        assertThat(count("member_review WHERE reviewer_id = ?", data.memberId())).isOne();
+        assertThat(count(
+                "chat_message WHERE sender_id = ? AND content IS NOT NULL AND deleted_at IS NULL",
+                data.memberId()
+        )).isOne();
+        assertThat(memberDataPurgeService.findFilesToErase(100))
+                .extracting(file -> file.fileId())
+                .containsExactly(data.photoFileId());
+    }
+
+    @Test
+    void 글도_삭제를_고르면_채팅_본문과_쓴_평가_채팅_사진까지_지운다() {
+        GpsData data = insertGpsData("BE037Q");
+
+        assertThat(memberDataPurgeService.purge(data.withdrawalId(true))).isTrue();
+
+        assertThat(count(
+                "chat_message WHERE sender_id = ? AND content IS NULL AND deleted_at IS NOT NULL",
+                data.memberId()
+        )).isOne();
+        assertThat(count("member_review WHERE reviewer_id = ?", data.memberId())).isZero();
+        assertThat(memberDataPurgeService.findFilesToErase(100))
+                .extracting(file -> file.fileId())
+                .containsExactly(data.photoFileId(), data.chatImageFileId());
+    }
+
+    @Test
+    void 파기_전이거나_탈퇴하지_않은_회원의_파일은_지울_대상이_아니다() {
+        GpsData data = insertGpsData("BE037R");
+        data.withdrawalId(false);
+        jdbcTemplate.update("UPDATE file_meta SET expires_at = now() - interval '1 day'");
+
+        assertThat(memberDataPurgeService.findFilesToErase(100)).isEmpty();
+    }
+
+    private record GpsData(
+            Long memberId,
+            Long photoFileId,
+            Long chatImageFileId,
+            java.util.function.Function<Boolean, Long> withdrawal
+    ) {
+        Long withdrawalId(boolean deleteContents) {
+            return withdrawal.apply(deleteContents);
+        }
+    }
+
+    /** 탈퇴 회원이 챗봇·임장·채팅·평가 데이터를 남긴 상태를 만든다. 다른 회원 데이터도 하나씩 섞는다. */
+    private GpsData insertGpsData(String complexCode) {
+        Long memberId = insertWithdrawnMember(complexCode + "@example.com", "떠남" + complexCode);
+        Long otherId = insertMember(complexCode + "-o@example.com", "남음" + complexCode, "ACTIVE");
+        Long apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES (?, '임장 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class, complexCode);
+        Long conversationId = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id)
+                VALUES (?, ?) RETURNING id
+                """, Long.class, memberId, apartmentId);
+        jdbcTemplate.update("""
+                INSERT INTO chatbot_message (conversation_id, role, content)
+                VALUES (?, 'USER', '우리 집 근처 학교 알려줘')
+                """, conversationId);
+
+        Long studyId = insertStudy(apartmentId, otherId, "COMPLETED");
+        Long sessionId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_session (study_id, status, ended_at)
+                VALUES (?, 'ENDED', now()) RETURNING id
+                """, Long.class, studyId);
+        Long participantId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_participant (session_id, member_id, status, ended_at)
+                VALUES (?, ?, 'ENDED', now()) RETURNING id
+                """, Long.class, sessionId, memberId);
+        jdbcTemplate.update("""
+                INSERT INTO field_visit_start_request (
+                    member_id, study_id, session_id, participant_id,
+                    client_request_id, request_fingerprint
+                ) VALUES (?, ?, ?, ?, 'start-1', 'location-hash')
+                """, memberId, studyId, sessionId, participantId);
+        Long checklistId = jdbcTemplate.queryForObject("""
+                INSERT INTO checklist (session_id, member_id) VALUES (?, ?) RETURNING id
+                """, Long.class, sessionId, memberId);
+        Long itemId = jdbcTemplate.queryForObject("""
+                INSERT INTO checklist_item (checklist_id, category, title, display_order)
+                VALUES (?, 'SAFETY', '조명', 1) RETURNING id
+                """, Long.class, checklistId);
+        Long photoFileId = insertFile(memberId, "FIELD_PHOTO", complexCode + "/photo.jpg");
+        Long chatImageFileId = insertFile(memberId, "CHAT_IMAGE", complexCode + "/chat.jpg");
+        insertFile(otherId, "FIELD_PHOTO", complexCode + "/other.jpg");
+        Long recordId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_record (
+                    session_id, checklist_item_id, author_id, source_type,
+                    text_content, photo_file_id, client_request_id
+                ) VALUES (?, ?, ?, 'PHOTO', '현관 앞 가로등이 어두움', ?, ?)
+                RETURNING id
+                """, Long.class, sessionId, itemId, memberId, photoFileId, complexCode + "-record");
+        jdbcTemplate.update("""
+                INSERT INTO field_record_transcript_segment (field_record_id, seq, start_ms, end_ms, text_content)
+                VALUES (?, 0, 0, 1000, '목소리 전사')
+                """, recordId);
+
+        jdbcTemplate.update("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, content)
+                VALUES (?, ?, 'TEXT', '내일 몇 시에 만나요?')
+                """, studyId, memberId);
+        jdbcTemplate.update("""
+                INSERT INTO member_review (study_id, reviewer_id, reviewee_id, content)
+                VALUES (?, ?, ?, '준비를 많이 해 왔어요'), (?, ?, ?, '시간을 잘 지켜요')
+                """, studyId, otherId, memberId, studyId, memberId, otherId);
+
+        return new GpsData(
+                memberId,
+                photoFileId,
+                chatImageFileId,
+                deleteContents -> insertWithdrawal(memberId, deleteContents, Duration.ofDays(15))
+        );
+    }
+
+    private Long insertFile(Long ownerId, String fileUsage, String s3Key) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO file_meta (owner_id, file_usage, original_name, s3_key, upload_status)
+                VALUES (?, ?, '내 사진.jpg', ?, 'COMPLETED')
+                RETURNING id
+                """, Long.class, ownerId, fileUsage, s3Key);
     }
 
     @Test
