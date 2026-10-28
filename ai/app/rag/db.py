@@ -13,6 +13,8 @@ from app.rag.report_documents import ReportRow
 
 LOGGER = logging.getLogger("index_public")
 
+CONNECT_TIMEOUT_SECONDS = 5
+
 
 _SELECT_APARTMENTS = """
 SELECT id, name, address, district_name, dong_name,
@@ -125,6 +127,9 @@ def connect(settings: RagSettings) -> Any:
         dbname=settings.database,
         user=settings.user,
         password=settings.password,
+        # Without a limit an unreachable database holds the request until the
+        # OS gives up, far past Spring's read timeout.
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
     )
     register_vector(connection)
     return connection

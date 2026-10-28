@@ -204,6 +204,58 @@ class ChatbotAnswerWriterTest {
     }
 
     @Test
+    void AI_기능_비활성이면_재시도를_권하지_않는_문구로_FAILED를_저장한다() {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 503(RAG_DISABLED)를 반환했습니다.",
+                null,
+                false,
+                ChatbotAiException.RAG_DISABLED
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason())
+                .isEqualTo(ChatbotAnswerWriter.UNAVAILABLE_FAIL_REASON)
+                .doesNotContain("RAG")
+                .doesNotContain("503");
+        assertThat(conversation.getLastMessageAt())
+                .isEqualTo(message.getCompletedAt());
+    }
+
+    @Test
+    void 복구_중_AI_기능_비활성이면_PENDING으로_되돌리지_않고_FAILED로_끝낸다() {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 503(RAG_DISABLED)를 반환했습니다.",
+                null,
+                false,
+                ChatbotAiException.RAG_DISABLED
+        ));
+
+        writer.recover(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason())
+                .isEqualTo(ChatbotAnswerWriter.UNAVAILABLE_FAIL_REASON);
+    }
+
+    @Test
+    void 코드가_있는_일시_장애는_기존_일반_문구를_쓴다() {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 502(PROVIDER_FAILED)를 반환했습니다.",
+                null,
+                true,
+                "PROVIDER_FAILED"
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason())
+                .isEqualTo(ChatbotAnswerWriter.GENERIC_FAIL_REASON);
+    }
+
+    @Test
     void b7_빈_answer는_FAILED로_저장한다() {
         when(aiClient.generateAnswer(any())).thenReturn(
                 aiResponse("WEB", "웹 기반", "   ", List.of())
