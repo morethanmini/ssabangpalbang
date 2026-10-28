@@ -39,6 +39,7 @@ import {
   type ReportCategory,
   type ReportFeature,
 } from '@/features/report/api/reportDetail';
+import { checklistChipNote, checklistTotalNote } from '@/features/report/checklistCountLabel';
 import { ReportMascotSprite } from '@/features/report/ReportMascotSprite';
 import { createReportShareUrl } from '@/features/report/reportShareLink';
 import { useToggleReportFavorite } from '@/features/report/api/useReportFavorite';
@@ -564,6 +565,10 @@ export default function ReportDetailScreen() {
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
+  const totalChecklistNote = checklistTotalNote(
+    report.metrics.totalChecklistItemCount,
+    report.study.participantCount,
+  );
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
     heroTitleLayout?.reportId === report.reportId
@@ -774,9 +779,15 @@ export default function ReportDetailScreen() {
               size={23}
             />
           </Pressable>
+          {totalChecklistNote !== null ? (
+            <Text style={styles.checkNote}>{totalChecklistNote}</Text>
+          ) : null}
           {checklistOpen ? (
             report.categories.length > 0 ? (
               <View style={styles.checkGrid}>
+                <Text style={styles.checkChipNote}>
+                  {checklistChipNote(report.study.participantCount)}
+                </Text>
                 {report.categories.map((category) => (
                   <View key={category.category} style={styles.checkChip}>
                     <View style={styles.checkCountBadge}>
@@ -1135,6 +1146,20 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  checkNote: {
+    marginTop: 6,
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  checkChipNote: {
+    width: '100%',
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 13,
+    lineHeight: 18,
   },
   checkGrid: { marginTop: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   checkChip: {

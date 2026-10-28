@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -256,7 +257,7 @@ class ContentReportPostgresTest {
     void 신고자_파기_시_신고_기록은_남고_신고자_연결만_끊긴다() {
         report(ContentReportTargetType.POST, postId, ContentReportReason.SPAM, null);
 
-        memberDataPurgeRepository.deletePersonalData(reporterId);
+        memberDataPurgeRepository.deletePersonalData(reporterId, Instant.now());
 
         assertThat(countReports()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
