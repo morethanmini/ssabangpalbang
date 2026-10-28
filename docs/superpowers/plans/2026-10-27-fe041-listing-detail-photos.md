@@ -48,8 +48,8 @@
 - [x] Run focused new/detail/adPhotos tests. Expected: all GREEN, including target switches, first/last boundaries and no invalid/expired fallback bypass.
 - [x] Run full `npm test`, `npm run typecheck`, changed TS/TSX/JS/MJS ESLint and `git diff --check` (lint paths must not be empty). Expected:0failure/error; previous194 is a baseline reference, not a substitute for a fresh count.
 - [x] Build a clearly labeled isolated current-component preview. CUA verify320/390px: no photo/one/multiple, representative missing, previous/next counter and boundaries, source target change, image failure/expiry, retained price/ad disclosure, no removed controls. Controlled image transport fixtures may be used only in harness; do not relax production URL checks to show localhost images.
-- [ ] Record requirements/evidence and actual limits. One final independent whole-branch review, one TDD fix pass for Important/Critical; no re-review loop. Existing Java/API/schema are unchanged: run additional backend checks only if the implementation changes that boundary or finds a concrete regression.
-- [ ] Hand off tested work on264, leaving241/188/189/213 completion independent. Completion-code push/MR/merge/deploy follow the user's explicit authorization at that point; this request has approved the new task/design, not an operational release.
+- [x] Record requirements/evidence and actual limits. One final independent whole-branch review, one TDD fix pass for Important/Critical; no re-review loop. Existing Java/API/schema are unchanged: run additional backend checks only if the implementation changes that boundary or finds a concrete regression.
+- [x] Hand off tested work on264, leaving241/188/189/213 completion independent. Completion-code push/MR/merge/deploy follow the user's explicit authorization at that point; this request has approved the new task/design, not an operational release.
 
 ## Self-review / handoff
 
