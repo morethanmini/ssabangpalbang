@@ -946,7 +946,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 | 테이블 | 주요 컬럼 | 설명 |
 | --- | --- | --- |
-| `apartment_review_pending` | `member_id`, `apartment_id`, `study_id`, `field_session_id`, `status`(PENDING/COMPLETED/VOIDED), `ended_at`, `completed_at`, `review_id` | 참여 종료와 같은 트랜잭션에서 만든다. 같은 세션·회원은 한 행(UNIQUE). 본인이 종료를 취소하면 VOIDED, 다시 종료하면 PENDING으로 되살리고, 리뷰 제출 시 COMPLETED(214 연동 후) |
+| `apartment_review_pending` | `member_id`, `apartment_id`, `study_id`, `field_session_id`, `status`(PENDING/COMPLETED/VOIDED), `ended_at`, `completed_at`, `review_id` | 참여 종료와 같은 트랜잭션에서 만든다. 같은 세션·회원은 한 행(UNIQUE). 본인이 종료를 취소하면 VOIDED, 다시 종료하면 PENDING으로 되살리고, 리뷰를 제출하면 COMPLETED(같은 회원·아파트의 대기, BE-072) |
 
 | 테이블 | 구분 | 이름 | 정의 |
 | --- | --- | --- | --- |
@@ -958,6 +958,32 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 - `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
 - 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+
+## 아파트 리뷰 (BE-072)
+
+`V78__create_apartment_review.sql`(S15P31F104-214). 정책은 [PM-025](requirements/PM-025.md) #4·#5·#6·#9.
+
+- 회원·아파트당 지우지 않은 리뷰는 하나다. PM-025 #4의 `UNIQUE (member_id, apartment_id)`를 `status <> 'DELETED'` 부분 유니크로 건다. 단지 병합 때 밀려난 리뷰를 `DELETED`로 남긴 채 대표 단지로 옮겨야 해서다(#9).
+- 작성·수정은 `INSERT … ON CONFLICT DO UPDATE` 한 문장이다. 내용이 실제로 바뀔 때만 `edited_at`을 찍는다(재전송은 "수정됨"이 아니다). 숨긴(`HIDDEN`) 리뷰는 고치지 않는다.
+- 작성자가 지운 뒤 다시 쓰면 새 행이 생긴다. 지운 행은 `deleted_reason`(AUTHOR/WITHDRAWAL/MERGE)과 함께 남는다.
+- `experience_type`은 작성자가 고르는 값이다. 임장·거주 인증 배지는 저장하지 않고 계산한다(215 2단계·218).
+- 단지 병합·이관(`ApartmentReferenceMover`)은 같은 회원의 리뷰가 겹치면 `updated_at`이 가장 늦은 것만 남기고 나머지를 `DELETED`(MERGE)로 바꾼 뒤 모두 옮긴다.
+- 탈퇴 파기에서 "글도 삭제"를 고르면 `DELETED`(WITHDRAWAL), 고르지 않으면 남고 작성자는 "탈퇴한 회원"으로 보인다.
+
+| 테이블 | 주요 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_review` | `apartment_id`, `member_id`, `rating` NUMERIC(2,1), `content`(500, NULL 가능), `experience_type`(VISITED/RESIDENT), `status`(PUBLISHED/HIDDEN/DELETED), `deleted_reason`, `edited_at`, `created_at`, `updated_at` | 별점 1~5점 0.5 단위. 공개 목록·집계는 PUBLISHED만 |
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_review` | FK | `fk_apartment_review_apartment` | `apartment_id -> apartment.id` |
+| `apartment_review` | FK | `fk_apartment_review_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_review` | CHECK | `ck_apartment_review_rating` | `rating BETWEEN 1 AND 5`, 0.5 단위 |
+| `apartment_review` | CHECK | `ck_apartment_review_experience_type` | `experience_type IN (VISITED, RESIDENT)` |
+| `apartment_review` | CHECK | `ck_apartment_review_status` | `status IN (PUBLISHED, HIDDEN, DELETED)` |
+| `apartment_review` | CHECK | `ck_apartment_review_deleted_reason` | `DELETED`일 때만 `deleted_reason IN (AUTHOR, WITHDRAWAL, MERGE)` |
+| `apartment_review` | UNIQUE INDEX | `uq_apartment_review_member_apartment_live` | `(member_id, apartment_id) WHERE status <> 'DELETED'` |
+| `apartment_review` | INDEX | `idx_apartment_review_apartment_published` | `(apartment_id, id DESC) WHERE status = 'PUBLISHED'` — 공개 목록 |
 
 ## 관리자 웹 계정 (BE-071)
 
@@ -1006,7 +1032,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER)` — 아파트 리뷰는 BE-072 뒤 다음 버전에서 넓힌다 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW)` — 아파트 리뷰는 V78에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
