@@ -24016,6 +24016,11 @@ basisType = NONE
 - 서버 로그에는 AI 오류 코드(`aiErrorCode`)만 남기고 AI 응답 본문은 남기지 않는다. AI 서버도 실패 코드와
   원인 예외 클래스·제공자 HTTP 상태만 기록하고, 5xx 본문의 `detail.message`는 고정 문구다(질문·DB·제공자 오류
   문자열 미포함). `detail.code`는 기존 값 그대로다.
+- 시간 예산(2026-10-28 2차, S15P31F104-23): AI 답변 전체(서비스 준비·임베딩 모델 로딩·DB·LLM 재시도 포함)는
+  `CHATBOT_ANSWER_TIMEOUT_SECONDS`(기본 50초) 안에 끝나지 않으면 HTTP 504 `detail.code = ANSWER_TIMEOUT`이다.
+  Spring 읽기 제한(`CHATBOT_AI_READ_TIMEOUT` 60초)보다 짧게 유지해 Spring이 연결을 끊기 전에 코드가 있는 실패를
+  받는다(Spring은 5xx로 보아 일반 실패 문구로 저장). 임베딩 모델 로딩 실패는 502 `EMBEDDING_FAILED`, RAG DB
+  연결은 5초 안에 실패하면 502 `RAG_DB_FAILED`다. 모델 로딩은 이벤트 루프 밖에서 실행되어 그동안에도 Health는 응답한다.
 
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 

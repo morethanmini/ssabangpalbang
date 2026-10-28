@@ -255,3 +255,23 @@ def test_consecutive_requests_load_embedding_model_once(api) -> None:
     assert client.post("/internal/v1/rag/reports/73").status_code == 200
 
     assert model_loads["count"] == 1
+
+
+def test_database_failure_hides_database_text(api, monkeypatch) -> None:
+    """A read-only RAG role rejects index writes; the body must not echo the DB text."""
+    client, store, _ = api
+    store.add_report(_done_report())
+
+    def read_only(*args, **kwargs):
+        raise RuntimeError(
+            'cannot execute DELETE in a read-only transaction for user "rag_reader"'
+        )
+
+    monkeypatch.setattr(report_indexer, "delete_stale_report_chunks", read_only)
+
+    response = client.post("/internal/v1/rag/reports/73")
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "RAG_DB_FAILED"
+    assert "read-only" not in response.text
+    assert "rag_reader" not in response.text
