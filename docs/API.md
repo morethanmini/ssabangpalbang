@@ -19,6 +19,14 @@
 - 조회 키는 세션 버전·placement·bounds로 분리한다. QueryObserver 이탈 시 signal 취소, 재시도/폴링 없음. 광고 조회 실패로 일반 단지 조회/지도 오류 상태를 덮어쓰지 않는다.
 - 상세/신고/숨김/성과·이미지 계약이나 서버 schema/ERD 변경 없음. 전체 FE-021 인수 완료는 Android 지도 연동과 공개 조건 확인을 별도로 통과해야 한다.
 
+### FE-042 앱 분양 광고 상세 차단 조회 (2026-10-28)
+
+- `GET /api/v1/advertising/presale-campaigns/{campaignId}`: 기존 앱 Bearer JWT 필수. 관리자 쿠키만으로는 401.
+- 양수 Long ID는 승인/존재 여부와 관계없이 `404`, `success:false`, `code:CAMPAIGN_NOT_FOUND`, `data:null`, `Cache-Control:no-store`. DB/관리자 자료 조회·로그/감사 생성 없음.
+- 0/음수/비숫자/Long 초과 ID 및 모든 query parameter는 `400 COMMON_INVALID_REQUEST`. 활성화/preview query도 거부.
+- 성공 상세/공개 활성화 계약은 아직 없음. 프론트는 200/관리자 응답을 상세 자료로 수용하지 않음. `/presale/[id]`는 인증·세션·취소·core 경계를 보존한 이용 불가 화면.
+- 상세 콘텐츠(위치·공급·가격 기준일/출처·사진·검수된 공식 HTTPS 링크)는 개발 미리보기 전용 표시 모델. 운영 피드/관리자 DTO에 예시를 섞지 않음. 문의·공개 전환·과금·DB/ERD 변경 없음. FE-022 전체 인수는 후속.
+
 ### BE-044 분양 광고 조회·관리자 미리보기 (2026-10-24)
 
 | GET 경로 | 인증 | 성공 code / mode |

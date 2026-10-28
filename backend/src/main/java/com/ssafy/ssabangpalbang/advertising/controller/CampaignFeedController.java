@@ -5,12 +5,15 @@ import com.ssafy.ssabangpalbang.advertising.dto.response.CampaignFeedResponse;
 import com.ssafy.ssabangpalbang.advertising.response.CampaignResponseCode;
 import com.ssafy.ssabangpalbang.advertising.service.CampaignFeedService;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 @RestController @RequiredArgsConstructor
@@ -24,5 +27,15 @@ public class CampaignFeedController {
     public ResponseEntity<ApiResponse<CampaignFeedResponse>> get(@Valid @ModelAttribute CampaignFeedQuery query) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(CampaignResponseCode.CAMPAIGN_FEED_SUCCESS,service.disabled(query)));
+    }
+
+    @GetMapping("/{campaignId}")
+    @Operation(summary="미공개 앱 분양 광고 상세",description="앱 JWT 필수. 공개 승인 전에는 모든 양의 ID에 동일한 404/no-store를 제공하며 관리자 자료를 조회하지 않습니다. Query parameter는 허용하지 않습니다.")
+    public ResponseEntity<ApiResponse<Object>> detail(@PathVariable Long campaignId,
+            @RequestParam MultiValueMap<String,String> parameters) {
+        if(campaignId==null||campaignId<=0||!parameters.isEmpty())
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        return ResponseEntity.status(ErrorCode.CAMPAIGN_NOT_FOUND.getStatus()).cacheControl(CacheControl.noStore())
+                .body(ApiResponse.failure(ErrorCode.CAMPAIGN_NOT_FOUND));
     }
 }
