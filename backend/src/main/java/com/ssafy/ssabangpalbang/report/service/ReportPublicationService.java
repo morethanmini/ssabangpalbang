@@ -15,6 +15,7 @@ import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExcludedPhoto;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExclusionReason;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationWithdrawReason;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
@@ -159,8 +160,7 @@ public class ReportPublicationService {
     @Transactional
     public ReportPublicationResponse publish(Long memberId, Long reportId) {
         validateActiveMember(memberId);
-        SourceRow source = repository.findSourceForUpdate(reportId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
+        SourceRow source = lockedSource(reportId);
         if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
@@ -198,6 +198,68 @@ public class ReportPublicationService {
                 assessment.excluded()
         );
         return find(repository.insertPublication(reportId, memberId, write(content)));
+    }
+
+    /** 스터디장이 살아 있는 공개본 전체를 철회한다(D3). 공개본이 없어도 성공한다. */
+    @Transactional
+    public void withdraw(Long memberId, Long reportId) {
+        validateActiveMember(memberId);
+        SourceRow source = lockedSource(reportId);
+        if (!memberId.equals(source.leaderId())) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        withdrawLive(reportId, ReportPublicationWithdrawReason.LEADER, memberId);
+    }
+
+    /** 기록 작성자가 공개 동의를 철회한다. 텍스트 공개는 작성자 전원 동의가 조건이라 살아 있는 공개본도 내린다. */
+    @Transactional
+    public void revokeConsent(Long memberId, Long reportId) {
+        validateActiveMember(memberId);
+        SourceRow source = lockedSource(reportId);
+        if (!repository.isParticipant(source.sessionId(), memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        if (repository.deleteConsent(reportId, memberId) > 0) {
+            withdrawLive(reportId, ReportPublicationWithdrawReason.CONSENT_REVOKED, memberId);
+        }
+    }
+
+    /**
+     * 사진 작성자가 사본 승인을 철회한다. 그 사진이 살아 있는 공개본에 들어 있으면 공개본을 내린다(D3).
+     * 스터디장이 다시 공개하면 그 사진이 빠진 새 버전이 된다.
+     */
+    @Transactional
+    public void revokePhotoApproval(Long memberId, Long reportId, Long fieldRecordId) {
+        validateActiveMember(memberId);
+        SourceRow source = lockedSource(reportId);
+        PhotoRow photo = repository.findSessionPhotos(source.sessionId()).stream()
+                .filter(row -> row.fieldRecordId().equals(fieldRecordId))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
+                        Map.of("fieldRecordId", fieldRecordId)
+                ));
+        if (!photo.authorId().equals(memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        List<Long> revoked = repository.deletePhotoApprovals(fieldRecordId);
+        if (repository.livePublicationHasPhoto(reportId, revoked)) {
+            withdrawLive(reportId, ReportPublicationWithdrawReason.PHOTO_REVOKED, memberId);
+        }
+    }
+
+    /**
+     * 살아 있는 공개본을 WITHDRAWN으로 내린다. 그 순간부터 조회·새 사진 URL 발급이 막힌다.
+     * 공개 요청과 겹치지 않도록 리포트 행을 잠근 트랜잭션 안에서 부른다(BE-013 전환도 이 메서드를 쓴다).
+     */
+    @Transactional
+    public Optional<Long> withdrawLive(Long reportId, ReportPublicationWithdrawReason reason, Long actorId) {
+        return repository.withdrawLive(reportId, actorId, reason.name());
+    }
+
+    private SourceRow lockedSource(Long reportId) {
+        return repository.findSourceForUpdate(reportId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
     }
 
     /** 활성 로그인 회원 누구나 본다(PM-001 권한표). 철회·원본 스터디 삭제·취소된 공개본은 없는 것으로 본다. */

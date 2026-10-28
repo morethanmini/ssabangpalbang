@@ -21,6 +21,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -69,6 +70,21 @@ class ReportPublicationControllerTest {
                 .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_PHOTO_APPROVE_SUCCESS"));
 
         verify(service).approvePhoto(7L, 5L, 9L, 11L);
+    }
+
+    @Test
+    void 철회_API는_DELETE로_각_서비스를_부른다() throws Exception {
+        mockMvc.perform(delete("/api/v1/reports/5/publication").header("Authorization", "Bearer tok"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_WITHDRAW_SUCCESS"));
+        mockMvc.perform(delete("/api/v1/reports/5/publication/consent").header("Authorization", "Bearer tok"))
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS"));
+        mockMvc.perform(delete("/api/v1/reports/5/publication/photos/9").header("Authorization", "Bearer tok"))
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS"));
+
+        verify(service).withdraw(7L, 5L);
+        verify(service).revokeConsent(7L, 5L);
+        verify(service).revokePhotoApproval(7L, 5L, 9L);
     }
 
     @Test

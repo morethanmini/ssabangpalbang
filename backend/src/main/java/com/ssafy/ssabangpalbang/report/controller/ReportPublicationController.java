@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,11 +23,11 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** BE-011 리포트 공개본. 원본 리포트와 공개 버전 ID를 분리하고, 동의·사본 승인·텍스트 점검을 통과한 내용만 공개한다. */
+/** BE-011·BE-012 리포트 공개본. 원본 리포트와 공개 버전 ID를 분리하고, 동의·사본 승인·텍스트 점검을 통과한 내용만 공개하며, 철회하면 바로 내린다. */
 @RestController
 @RequiredArgsConstructor
 @Validated
-@Tag(name = "리포트 공개본", description = "BE-011 동의·비식별 사본 승인·텍스트 점검을 통과한 공개본 생성·조회")
+@Tag(name = "리포트 공개본", description = "BE-011 동의·비식별 사본 승인·텍스트 점검을 통과한 공개본 생성·조회, BE-012 철회")
 public class ReportPublicationController {
 
     private final ReportPublicationService service;
@@ -82,6 +83,46 @@ public class ReportPublicationController {
         return ApiResponse.success(Code.PUBLISH_SUCCESS, service.publish(member.memberId(), reportId));
     }
 
+    @DeleteMapping("/api/v1/reports/{reportId}/publication")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "공개본 철회",
+            description = "스터디장만. 살아 있는 공개본을 내립니다. 그 순간부터 조회(404)와 새 사진 URL 발급이 막히고, "
+                    + "이미 발급된 사진 URL은 게이트웨이 만료 시각(expiresAt)까지 유효합니다. 공개본이 없어도 성공합니다. "
+                    + "다시 공개하면 새 버전이 됩니다.")
+    public ApiResponse<Void> withdraw(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId
+    ) {
+        service.withdraw(member.memberId(), reportId);
+        return ApiResponse.success(Code.WITHDRAW_SUCCESS);
+    }
+
+    @DeleteMapping("/api/v1/reports/{reportId}/publication/consent")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "내 기록 공개 동의 철회",
+            description = "임장 참여자 본인만. 공개 중이면 공개본이 함께 내려갑니다. 동의한 적이 없어도 성공합니다.")
+    public ApiResponse<Void> revokeConsent(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId
+    ) {
+        service.revokeConsent(member.memberId(), reportId);
+        return ApiResponse.success(Code.CONSENT_REVOKE_SUCCESS);
+    }
+
+    @DeleteMapping("/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "내 사진 사본 승인 철회",
+            description = "사진 작성자 본인만. 그 사진이 공개본에 들어 있으면 공개본이 내려가고, "
+                    + "스터디장이 다시 공개하면 이 사진이 빠진 새 버전이 됩니다.")
+    public ApiResponse<Void> revokePhotoApproval(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId,
+            @PathVariable @Positive Long fieldRecordId
+    ) {
+        service.revokePhotoApproval(member.memberId(), reportId, fieldRecordId);
+        return ApiResponse.success(Code.PHOTO_REVOKE_SUCCESS);
+    }
+
     @GetMapping("/api/v1/report-publications/{publicationId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "공개본 조회",
@@ -99,7 +140,10 @@ public class ReportPublicationController {
         CONSENT_SUCCESS("REPORT_PUBLICATION_CONSENT_SUCCESS", "공개에 동의했습니다."),
         PHOTO_APPROVE_SUCCESS("REPORT_PUBLICATION_PHOTO_APPROVE_SUCCESS", "사진 공개 사본을 승인했습니다."),
         PUBLISH_SUCCESS("REPORT_PUBLICATION_PUBLISH_SUCCESS", "리포트를 공개했습니다."),
-        GET_SUCCESS("REPORT_PUBLICATION_GET_SUCCESS", "공개 리포트를 조회했습니다.");
+        GET_SUCCESS("REPORT_PUBLICATION_GET_SUCCESS", "공개 리포트를 조회했습니다."),
+        WITHDRAW_SUCCESS("REPORT_PUBLICATION_WITHDRAW_SUCCESS", "공개본을 철회했습니다."),
+        CONSENT_REVOKE_SUCCESS("REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS", "공개 동의를 철회했습니다."),
+        PHOTO_REVOKE_SUCCESS("REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS", "사진 공개 사본 승인을 철회했습니다.");
 
         private final String code;
         private final String message;

@@ -167,6 +167,65 @@ public class ReportPublicationRepository {
                 .update();
     }
 
+    public int deleteConsent(Long reportId, Long memberId) {
+        return jdbc.sql("DELETE FROM report_publication_consent WHERE report_id = :reportId AND member_id = :memberId")
+                .param("reportId", reportId)
+                .param("memberId", memberId)
+                .update();
+    }
+
+    /** 그 사진 기록의 사본 승인을 모두 지우고, 지운 사본 ID를 돌려준다. */
+    public List<Long> deletePhotoApprovals(Long fieldRecordId) {
+        return jdbc.sql("""
+                        DELETE FROM report_publication_photo_approval
+                        WHERE field_record_id = :fieldRecordId
+                        RETURNING derivative_id
+                        """)
+                .param("fieldRecordId", fieldRecordId)
+                .query(Long.class)
+                .list();
+    }
+
+    /** 살아 있는 공개본 스냅샷에 이 사본 중 하나라도 들어 있는가. */
+    public boolean livePublicationHasPhoto(Long reportId, List<Long> derivativeIds) {
+        if (derivativeIds.isEmpty()) {
+            return false;
+        }
+        return jdbc.sql("""
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM report_publication p,
+                                 jsonb_array_elements(p.content_json -> 'photos') photo
+                            WHERE p.report_id = :reportId
+                              AND p.status = 'PUBLISHED'
+                              AND CAST(photo ->> 'derivativeId' AS BIGINT) IN (:ids)
+                        )
+                        """)
+                .param("reportId", reportId)
+                .param("ids", derivativeIds)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** 살아 있는 공개본을 철회한다. 없거나 이미 철회됐으면 비어 있다. */
+    public Optional<Long> withdrawLive(Long reportId, Long actorId, String reason) {
+        return jdbc.sql("""
+                        UPDATE report_publication
+                        SET status = 'WITHDRAWN',
+                            withdrawn_at = now(),
+                            withdrawn_by = :actorId,
+                            withdraw_reason = :reason,
+                            updated_at = now()
+                        WHERE report_id = :reportId AND status = 'PUBLISHED'
+                        RETURNING id
+                        """)
+                .param("reportId", reportId)
+                .param("actorId", actorId)
+                .param("reason", reason)
+                .query(Long.class)
+                .optional();
+    }
+
     public Optional<Long> findLivePublicationId(Long reportId) {
         return jdbc.sql("SELECT id FROM report_publication WHERE report_id = :reportId AND status = 'PUBLISHED'")
                 .param("reportId", reportId)

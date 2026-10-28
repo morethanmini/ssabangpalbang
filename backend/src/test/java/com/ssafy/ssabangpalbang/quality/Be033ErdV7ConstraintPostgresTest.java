@@ -226,7 +226,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication_consent(report_id)->report(id)",
             "report_publication_consent(member_id)->member(id)",
             "report_publication_photo_approval(field_record_id)->field_record(id)",
-            "report_publication_photo_approval(derivative_id)->file_derivative(id)"
+            "report_publication_photo_approval(derivative_id)->file_derivative(id)",
+            // V80 report_publication 철회(36)
+            "report_publication(withdrawn_by)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -483,7 +485,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_review.ck_apartment_review_deleted_reason",
             // V79 report_publication(34)
             "report_publication.ck_report_publication_version",
-            "report_publication.ck_report_publication_status"
+            "report_publication.ck_report_publication_status",
+            // V80 report_publication 철회(36)
+            "report_publication.ck_report_publication_withdrawal"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -709,7 +713,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("apartment_review.ck_apartment_review_deleted_reason", List.of("deleted_reason", "author", "withdrawal", "merge")),
             // V79 report_publication(34)
             Map.entry("report_publication.ck_report_publication_version", List.of("version >= 1")),
-            Map.entry("report_publication.ck_report_publication_status", List.of("status", "published", "withdrawn"))
+            Map.entry("report_publication.ck_report_publication_status", List.of("status", "published", "withdrawn")),
+            // V80 report_publication 철회(36)
+            Map.entry("report_publication.ck_report_publication_withdrawal",
+                    List.of("withdrawn_at is not null", "withdrawn_by is not null", "leader", "consent_revoked", "photo_revoked"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
