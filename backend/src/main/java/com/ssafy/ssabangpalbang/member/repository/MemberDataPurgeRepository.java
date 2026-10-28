@@ -160,6 +160,18 @@ public class MemberDataPurgeRepository {
                 "DELETE FROM member_review WHERE reviewer_id = ?",
                 memberId
         );
+        jdbcTemplate.update(
+                """
+                        UPDATE apartment_review
+                        SET status = 'DELETED',
+                            deleted_reason = 'WITHDRAWAL',
+                            updated_at = ?
+                        WHERE member_id = ?
+                          AND status <> 'DELETED'
+                        """,
+                timestamp,
+                memberId
+        );
         markFilesForErasure(memberId, timestamp, "'CHAT_IMAGE', 'POST_ATTACHMENT'");
     }
 

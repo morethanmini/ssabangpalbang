@@ -1105,6 +1105,11 @@ public enum ErrorCode implements ResponseCode {
             "MEMBER_REVIEW_TAG_INVALID",
             "유효하지 않거나 중복된 평가 태그입니다."
     ),
+    APARTMENT_REVIEW_HIDDEN(
+            HttpStatus.CONFLICT,
+            "APARTMENT_REVIEW_HIDDEN",
+            "운영 정책에 따라 숨겨진 리뷰는 수정할 수 없습니다."
+    ),
     CONTENT_MODERATION_BLOCKED(
             HttpStatus.BAD_REQUEST,
             "CONTENT_MODERATION_BLOCKED",

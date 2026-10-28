@@ -150,6 +150,7 @@ class ApartmentMergeServicePostgresTest {
                 entry("apartment_match_rule", 2),
                 entry("apartment_kapt_link_decision", 1),
                 entry("property_listing", 0),
+                entry("apartment_review", 0),
                 entry("apartment_review_pending", 0),
                 entry("apartment_favorite", 2),
                 entry("apartment_image", 0),
