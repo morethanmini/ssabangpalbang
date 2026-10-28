@@ -136,6 +136,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // BE-073 apartment_review_pending(215)
             "apartment_review_pending(member_id)->member(id)",
             "apartment_review_pending(field_session_id)->field_session(id)",
+            // V78 apartment_review(214)
+            "apartment_review(apartment_id)->apartment(id)",
+            "apartment_review(member_id)->member(id)",
             // V45 photo_job(54), V46 file_derivative 임대(30)
             "photo_job(field_record_id)->field_record(id)",
             "photo_job(member_id)->member(id)",
@@ -227,7 +230,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "admin_account_permission(admin_account_id)->admin_account(id)",
             "field_record_transcript_segment(field_record_id)->field_record(id)",
             "apartment_review_pending(member_id)->member(id)",
-            "apartment_review_pending(field_session_id)->field_session(id)"
+            "apartment_review_pending(field_session_id)->field_session(id)",
+            "apartment_review(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -462,7 +466,12 @@ class Be033ErdV7ConstraintPostgresTest {
             "content_report.ck_content_report_source",
             "field_record.ck_field_record_voice_source",
             // V59 member_block(106)
-            "member_block.ck_member_block_not_self"
+            "member_block.ck_member_block_not_self",
+            // V78 apartment_review(214)
+            "apartment_review.ck_apartment_review_rating",
+            "apartment_review.ck_apartment_review_experience_type",
+            "apartment_review.ck_apartment_review_status",
+            "apartment_review.ck_apartment_review_deleted_reason"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -534,7 +543,10 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             "idx_admin_audit_log_admin_account_created",
             // V57 content_report(102)
-            "idx_content_report_target"
+            "idx_content_report_target",
+            // V78 apartment_review(214)
+            "uq_apartment_review_member_apartment_live",
+            "idx_apartment_review_apartment_published"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -669,13 +681,18 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
             Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout")),
             // V57 content_report(102)
-            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer")),
+            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review")),
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
             Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
             Map.entry("content_report.ck_content_report_source", List.of("source", "member", "auto_moderation", "reporter_id")),
             Map.entry("field_record.ck_field_record_voice_source", List.of("source_record_id", "source_version", "source_spans", "text", "array")),
             // V59 member_block(106)
-            Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>"))
+            Map.entry("member_block.ck_member_block_not_self", List.of("blocker_id", "blocked_id", "<>")),
+            // V78 apartment_review(214)
+            Map.entry("apartment_review.ck_apartment_review_rating", List.of("rating >=", "rating <=", "trunc")),
+            Map.entry("apartment_review.ck_apartment_review_experience_type", List.of("experience_type", "visited", "resident")),
+            Map.entry("apartment_review.ck_apartment_review_status", List.of("status", "published", "hidden", "deleted")),
+            Map.entry("apartment_review.ck_apartment_review_deleted_reason", List.of("deleted_reason", "author", "withdrawal", "merge"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
@@ -880,7 +897,10 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             Map.entry("idx_admin_audit_log_admin_account_created", index("admin_audit_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
             // V57 content_report(102)
-            Map.entry("idx_content_report_target", index("content_report", false, "btree", List.of("target_type", "target_id"), List.of()))
+            Map.entry("idx_content_report_target", index("content_report", false, "btree", List.of("target_type", "target_id"), List.of())),
+            // V78 apartment_review(214)
+            Map.entry("uq_apartment_review_member_apartment_live", index("apartment_review", true, "btree", List.of("member_id", "apartment_id"), List.of("status", "deleted"))),
+            Map.entry("idx_apartment_review_apartment_published", index("apartment_review", false, "btree", List.of("apartment_id", "id desc"), List.of("status", "published")))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

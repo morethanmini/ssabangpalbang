@@ -26,6 +26,7 @@ import java.util.Set;
  *   <li>{@code apartment_image}(PK {@code apartment_id}): 대표에 이미지가 있으면 흡수 쪽 행을 모두 지운다. 없으면 흡수 아파트 중 id가
  *       가장 작은 아파트의 행을 옮기고 나머지는 지운다. 객체 파일은 지우지 않는다.</li>
  *   <li>{@code apartment_kapt_alias}: 흡수 아파트가 이전 병합의 대표였으면 그 별칭을 모두 대표로 옮기고 {@code ABSORBED}로 바꾼다.</li>
+ *   <li>{@code apartment_review}: 옮기기 전에 같은 회원의 겹치는 리뷰를 정리한다({@link #REVIEW_CONFLICT_RETIRE}).</li>
  * </ul>
  *
  * <p>{@code updated_at}은 바꾸지 않는다(게시글·스터디·리포트의 "수정됨" 표시가 바뀌지 않게).
@@ -48,8 +49,27 @@ public class ApartmentReferenceMover {
             "apartment_rag_document",
             "apartment_match_rule",
             "apartment_kapt_link_decision",
-            "property_listing"
+            "property_listing",
+            "apartment_review"
     );
+
+    /**
+     * {@code apartment_review}: 회원당 지우지 않은 리뷰 1개(부분 유니크). 대표·흡수 아파트에 같은 회원의 리뷰가 겹치면 가장 최근에 고친
+     * 것만 남기고 나머지는 {@code DELETED}(사유 {@code MERGE})로 바꾼 뒤 모두 옮긴다(PM-025 #9).
+     */
+    private static final String REVIEW_CONFLICT_RETIRE = """
+            UPDATE apartment_review r
+            SET status = 'DELETED', deleted_reason = 'MERGE'
+            WHERE (r.apartment_id = ? OR r.apartment_id = ANY (?))
+              AND r.status <> 'DELETED'
+              AND EXISTS (
+                  SELECT 1 FROM apartment_review o
+                  WHERE o.member_id = r.member_id
+                    AND (o.apartment_id = ? OR o.apartment_id = ANY (?))
+                    AND o.status <> 'DELETED'
+                    AND (o.updated_at, o.id) > (r.updated_at, r.id)
+              )
+            """;
 
     /**
      * FK 없이 {@code apartment_id}를 저장하는 테이블. 병합·이관을 막지 않으려고 FK를 두지 않았으므로 여기서 함께 옮긴다.
@@ -133,6 +153,7 @@ public class ApartmentReferenceMover {
     /** 흡수 아파트를 가리키는 행을 대표로 옮긴다. 호출자 트랜잭션 안에서 부른다. */
     public MoveCounts move(long representativeId, List<Long> absorbedIds) {
         Long[] absorbed = MergeStatements.ids(absorbedIds);
+        update(REVIEW_CONFLICT_RETIRE, representativeId, absorbed, representativeId, absorbed);
         Map<String, Integer> moves = new LinkedHashMap<>();
         for (String table : MOVED_TABLES) {
             moves.put(table, update(

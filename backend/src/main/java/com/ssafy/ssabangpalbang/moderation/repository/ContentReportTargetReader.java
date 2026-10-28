@@ -33,7 +33,25 @@ public class ContentReportTargetReader {
             case MEMBER_REVIEW -> readMemberReview(targetId);
             case AI_REPORT -> readAiReport(targetId, reporterId);
             case CHATBOT_ANSWER -> readChatbotAnswer(targetId, reporterId);
+            case APARTMENT_REVIEW -> readApartmentReview(targetId);
         };
+    }
+
+    /** 공개 리뷰만 신고할 수 있다(ApartmentReviewRepository 공개 목록과 같은 조건). */
+    private Optional<Target> readApartmentReview(Long reviewId) {
+        return jdbc.sql("""
+                        SELECT member_id, rating, content
+                        FROM apartment_review
+                        WHERE id = :id AND status = 'PUBLISHED'
+                        """)
+                .param("id", reviewId)
+                .query((rs, row) -> new Target(
+                        rs.getLong("member_id"),
+                        rs.getString("content") == null
+                                ? "별점 " + rs.getBigDecimal("rating")
+                                : "별점 " + rs.getBigDecimal("rating") + "\n\n" + rs.getString("content")
+                ))
+                .optional();
     }
 
     private Optional<Target> readPost(Long postId) {

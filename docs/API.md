@@ -35842,7 +35842,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 - 인증: `Authorization: Bearer {accessToken}`. 본인 것만 조회되며 다른 회원의 대기는 보이지 않는다. 미인증은 `401`.
 - 대기는 임장 참여가 종료될 때(본인 종료·스터디장 마감·과반수 종료) 같은 요청 안에서 만들어진다. 같은 요청을 반복해도 한 건이다. 본인이 종료를 취소하면 사라지고 다시 종료하면 되살아난다. 앱을 닫았다 열어도 이 목록으로 복구된다. 리뷰를 쓰지 않아도 참여 종료·리포트 생성·리포트 열람은 막히지 않는다.
-- 리뷰 제출 후 대기를 완료하는 연동은 BE-072(리뷰 API) 이후이며 아직 연결되어 있지 않다(그동안 제출해도 목록에 남는다).
+- 아파트 리뷰를 제출하면(`PUT /api/v1/apartments/{apartmentId}/reviews/me`, BE-072) 같은 회원·단지의 대기가 완료되어 목록에서 빠진다. 리뷰를 지워도 대기는 다시 생기지 않는다.
 
 응답 `data`
 
@@ -35870,6 +35870,100 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | `endedAt` | String | 본인의 참여가 끝난 시각(UTC) |
 
 미정(팀 합의 필요): 단지별 실제 참여 판정 근거 세부, 임장 인증 부여·회수·운영자 보정 기준, 재방문 리뷰 갱신, 리뷰 삭제 시 대기 재생성, 참여 시간이 매우 짧은 종료를 대기에서 뺄지. 이 문서는 위 항목을 확정하지 않는다.
+
+## 아파트 리뷰 (BE-072)
+
+담당: 이상민(S15P31F104-214). 정책: [PM-025](requirements/PM-025.md) #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
+모든 API는 앱 로그인이 필요하다(`Authorization: Bearer {accessToken}`, 미인증 `401`). 없는 아파트는 `404 APARTMENT_NOT_FOUND`.
+임장 인증·거주 인증 배지와 "인증 리뷰만 보기"는 215 2단계·218 이후에 응답 필드로 더한다.
+
+| Method | URI | 설명 |
+| --- | --- | --- |
+| PUT | `/api/v1/apartments/{apartmentId}/reviews/me` | 내 리뷰 작성·수정 |
+| GET | `/api/v1/apartments/{apartmentId}/reviews/me` | 내 리뷰 조회 |
+| DELETE | `/api/v1/apartments/{apartmentId}/reviews/me` | 내 리뷰 삭제 |
+| GET | `/api/v1/apartments/{apartmentId}/reviews` | 공개 리뷰 목록 |
+| GET | `/api/v1/apartments/{apartmentId}/reviews/summary` | 리뷰 집계 |
+
+### PUT /reviews/me
+
+없으면 만들고 있으면 고친다. 같은 요청을 다시 보내도 리뷰는 하나이고, 내용이 바뀐 경우에만 `edited`가 `true`가 된다.
+제출하면 이 단지의 리뷰 작성 대기(BE-073)가 완료된다. 금칙 표현은 `400 CONTENT_MODERATION_BLOCKED`, 검토가 필요한 표현은 저장 후 자동 신고로 접수된다.
+
+```json
+{ "rating": 4.5, "content": "역까지 평지라 걷기 편해요", "experienceType": "VISITED" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `rating` | Number | Y | 1.0~5.0, 0.5 단위. 범위 밖·0.5 단위가 아니면 `400` |
+| `content` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
+| `experienceType` | String | Y | `VISITED` 방문, `RESIDENT` 거주(본인 선택, 인증 아님) |
+
+응답 `data`(`APARTMENT_REVIEW_UPSERT_SUCCESS`, 200)는 아래 내 리뷰와 같다. 관리자가 숨긴 리뷰는 고칠 수 없다: `409 APARTMENT_REVIEW_HIDDEN`.
+
+### GET /reviews/me
+
+`APARTMENT_REVIEW_MY_SUCCESS`. 리뷰가 없으면 `data`가 `null`이다(앱은 "작성하기"를 띄운다).
+
+```json
+{
+  "reviewId": 31,
+  "apartmentId": 15,
+  "rating": 4.5,
+  "content": "역까지 평지라 걷기 편해요",
+  "experienceType": "VISITED",
+  "status": "PUBLISHED",
+  "edited": false,
+  "createdAt": "2026-10-29T01:00:00Z"
+}
+```
+
+`status`는 `PUBLISHED` 또는 `HIDDEN`(관리자가 숨김, 본인에게만 보임).
+
+### DELETE /reviews/me
+
+`APARTMENT_REVIEW_DELETE_SUCCESS`, `data` 없음. 지울 리뷰가 없어도 성공한다. 지운 뒤 다시 쓰면 새 리뷰가 된다.
+
+### GET /reviews
+
+공개(`PUBLISHED`) 리뷰를 최신순으로 준다. 내가 차단한 회원의 리뷰는 빠진다(BE-024와 같이 차단한 사람 화면에서만).
+
+| 파라미터 | 필수 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `cursor` | N | 없음 | 이전 응답의 `nextCursor` |
+| `size` | N | 20 | 1~50 |
+
+```json
+{
+  "content": [
+    {
+      "reviewId": 31,
+      "rating": 4.5,
+      "content": "역까지 평지라 걷기 편해요",
+      "experienceType": "VISITED",
+      "edited": false,
+      "createdAt": "2026-10-29T01:00:00Z",
+      "author": { "memberId": 7, "nickname": "팔방", "profileImageUrl": null, "selectedCharacterId": "PALBANG" },
+      "mine": false
+    }
+  ],
+  "nextCursor": 31,
+  "hasNext": true
+}
+```
+
+탈퇴한 작성자는 `author.memberId`가 `null`, `nickname`이 `탈퇴한 회원`이다. 신고는 `POST /api/v1/content-reports`에 `targetType=APARTMENT_REVIEW`.
+
+### GET /reviews/summary
+
+`APARTMENT_REVIEW_SUMMARY_SUCCESS`. 인증 여부와 관계없이 공개 리뷰를 모두 센다(차단과 관계없이 같은 값).
+
+```json
+{ "reviewCount": 3, "averageRating": 3.2, "ratingCounts": { "1": 1, "2": 0, "3": 0, "4": 2, "5": 0 } }
+```
+
+`averageRating`은 소수 첫째 자리 반올림, 리뷰가 없으면 `null`. `ratingCounts`는 0.5점을 내림해 센다(4.5점은 `"4"`).
 
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
@@ -36040,8 +36134,8 @@ URI: /api/v1/content-reports
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER` |
-| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID |
 | `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
 | `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
 | `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
