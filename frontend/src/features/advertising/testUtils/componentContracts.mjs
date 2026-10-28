@@ -148,7 +148,7 @@ export async function swipeGalleryHandlers() {
     ).initializer.getText(file);
   return (
     await compile(
-      `export function create(available,width,setActiveId,galleryIndexForOffset,galleryStep,pager,view) {return {selectPage:${expression('selectPage')},adjustPage:${expression('adjustPage')}};}`,
+      `export function create(available,width,setActiveId,galleryIndexForOffset,galleryStep,pager,view,fullscreen=false) {return {selectPage:${expression('selectPage')},adjustPage:${expression('adjustPage')}};}`,
     )
   ).create;
 }
@@ -164,5 +164,107 @@ export async function photoPagerInitializer() {
     await compile(
       `export function create(initialOffset,initialized,pagerRef){return ${variable.initializer.getText(file)};}`,
     )
+  ).create;
+}
+export async function fullscreenGalleryHandlers() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SwipeGallery');
+  const expression = (name) => {
+    const variable = find(fn, (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === name);
+    assert.ok(variable?.initializer, `real ${name} handler must exist`);
+    return variable.initializer.getText(file);
+  };
+  return (
+    await compile(
+      `export function create(available,view,width,setActiveId,setFullscreen,pager){return {openPhoto:${expression('openPhoto')},closeViewer:${expression('closeViewer')}};}`,
+    )
+  ).create;
+}
+export async function inlinePagerKey() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SwipeGallery');
+  const pager = find(
+    fn,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'PhotoPager',
+  );
+  const key = pager.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'key',
+  ).initializer.expression;
+  return (
+    await compile(
+      `export function create(available,width,fullscreen){return ${key.getText(file)};}`,
+    )
+  ).create;
+}
+export async function inlinePagerPresentation() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SwipeGallery');
+  const pager = find(
+    fn,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'PhotoPager',
+  );
+  const value = (name) => {
+    const attr = pager.attributes.properties.find(
+      (n) => ts.isJsxAttribute(n) && n.name.getText(file) === name,
+    );
+    if (!attr) return 'undefined';
+    return ts.isJsxExpression(attr.initializer)
+      ? attr.initializer.expression.getText(file)
+      : attr.initializer.getText(file);
+  };
+  return (
+    await compile(
+      `export function propsFor(width){return {fit:${value('fit')},height:${value('height')}};}`,
+    )
+  ).propsFor;
+}
+export async function fullscreenPageHandler() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'FullscreenGallery');
+  assert.ok(fn, 'fullscreen gallery must exist');
+  const handler = find(
+    fn,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'selectPage',
+  );
+  return (
+    await compile(
+      `export function create(viewport,photos,onSelect,galleryIndexForOffset,visible=true){return ${handler.initializer.getText(file)};}`,
+    )
+  ).create;
+}
+export async function fullscreenModalContract() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'FullscreenGallery');
+  assert.ok(fn, 'fullscreen gallery must exist');
+  const modal = find(fn, (n) => ts.isJsxOpeningElement(n) && n.tagName.getText(file) === 'Modal');
+  const pager = find(
+    fn,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'PhotoPager',
+  );
+  const value = (node, name) => {
+    const init = node.attributes.properties.find(
+      (n) => ts.isJsxAttribute(n) && n.name.getText(file) === name,
+    ).initializer;
+    return ts.isJsxExpression(init) ? init.expression.getText(file) : init.getText(file);
+  };
+  return (
+    await compile(
+      `export function propsFor(visible,onClose,viewport,view){return {visible:${value(modal, 'visible')},onRequestClose:${value(modal, 'onRequestClose')},fit:${value(pager, 'fit')},width:${value(pager, 'width')},height:${value(pager, 'height')},initialIndex:${value(pager, 'initialIndex')}};}`,
+    )
+  ).propsFor;
+}
+export async function pagerPhotoPress() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'PhotoPager');
+  const pressable = find(
+    fn,
+    (n) => ts.isJsxOpeningElement(n) && n.tagName.getText(file) === 'Pressable',
+  );
+  assert.ok(pressable, 'photo pager needs a tappable image');
+  const callback = pressable.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'onPress',
+  ).initializer.expression;
+  return (
+    await compile(`export function create(photo,onPhotoPress){return ${callback.getText(file)};}`)
   ).create;
 }

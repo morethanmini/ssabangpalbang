@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRef, useState, type RefObject } from 'react';
 import {
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BORDER_COLOR,
   DARK_GREEN_COLOR,
@@ -67,13 +69,23 @@ function SwipeGallery({
 }) {
   const [activeId, setActiveId] = useState<string | null>(null),
     [failed, setFailed] = useState<string[]>([]),
-    [width, setWidth] = useState(0);
+    [width, setWidth] = useState(0),
+    [fullscreen, setFullscreen] = useState(false);
   const pager = useRef<ScrollView>(null);
   const view = galleryView(photos, representativeId, activeId, failed),
     available = photos.filter((photo) => !failed.includes(photo.url));
   const selectPage = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (fullscreen) return;
     const index = galleryIndexForOffset(event.nativeEvent.contentOffset.x, width, available.length);
     if (index !== null) setActiveId(available[index]!.id);
+  };
+  const openPhoto = (photoId: string) => {
+    if (!available.some((photo) => photo.id === photoId)) return;
+    setActiveId(photoId);
+    setFullscreen(true);
+  };
+  const closeViewer = () => {
+    setFullscreen(false);
   };
   const adjustPage = (event: AccessibilityActionEvent) => {
     const action = event.nativeEvent.actionName;
@@ -84,6 +96,10 @@ function SwipeGallery({
     if (!photo) return;
     pager.current?.scrollTo({ x: index * width, y: 0, animated: true });
     setActiveId(photo.id);
+  };
+  const accessibilityAction = (event: AccessibilityActionEvent) => {
+    if (event.nativeEvent.actionName === 'activate' && view.photo) openPhoto(view.photo.id);
+    else adjustPage(event);
   };
   if (!view.photo)
     return (
@@ -96,8 +112,8 @@ function SwipeGallery({
     <View style={styles.root}>
       <View
         style={styles.imageBox}
-        accessible={available.length > 1}
-        accessibilityRole={available.length > 1 ? 'adjustable' : undefined}
+        accessible
+        accessibilityRole={available.length > 1 ? 'adjustable' : 'button'}
         accessibilityLabel={`${accessibilityLabel}, 사진 ${view.index + 1}/${view.count}`}
         accessibilityValue={{
           min: 1,
@@ -105,16 +121,20 @@ function SwipeGallery({
           now: view.index + 1,
           text: `${view.index + 1}/${view.count}`,
         }}
-        accessibilityHint="좌우로 밀어서 사진을 넘길 수 있어요"
-        accessibilityActions={
-          available.length > 1
+        accessibilityHint="사진을 누르면 전체화면으로 볼 수 있어요. 좌우로 밀어서 사진을 넘길 수 있어요"
+        accessibilityActions={[
+          { name: 'activate', label: '사진 전체화면으로 보기' },
+          ...(available.length > 1
             ? [
                 { name: 'increment', label: '다음 사진' },
                 { name: 'decrement', label: '이전 사진' },
               ]
-            : undefined
-        }
-        onAccessibilityAction={adjustPage}
+            : []),
+        ]}
+        onAccessibilityAction={accessibilityAction}
+        onAccessibilityTap={() => {
+          if (view.photo) openPhoto(view.photo.id);
+        }}
         onLayout={({ nativeEvent }) => {
           const next = nativeEvent.layout.width;
           if (Number.isFinite(next) && next > 0) setWidth(next);
@@ -122,13 +142,17 @@ function SwipeGallery({
       >
         {width > 0 ? (
           <PhotoPager
-            key={JSON.stringify([available.map((photo) => photo.url), width])}
+            // Recreate after closing so modal focus restoration cannot scroll an old thumbnail back.
+            key={JSON.stringify([available.map((photo) => photo.url), width, fullscreen])}
             pagerRef={pager}
             photos={available}
             width={width}
+            height={190}
+            fit="cover"
             initialIndex={view.index}
             accessibilityLabel={accessibilityLabel}
             onScroll={selectPage}
+            onPhotoPress={openPhoto}
             onError={(url) => setFailed((old) => (old.includes(url) ? old : [...old, url]))}
           />
         ) : null}
@@ -138,7 +162,133 @@ function SwipeGallery({
           </Text>
         </View>
       </View>
+      {fullscreen ? (
+        <FullscreenGallery
+          visible={fullscreen}
+          photos={available}
+          activeId={view.photo.id}
+          accessibilityLabel={accessibilityLabel}
+          onSelect={setActiveId}
+          onClose={closeViewer}
+          onError={(url) => setFailed((old) => (old.includes(url) ? old : [...old, url]))}
+        />
+      ) : null}
     </View>
+  );
+}
+function FullscreenGallery({
+  visible,
+  photos,
+  activeId,
+  accessibilityLabel,
+  onSelect,
+  onClose,
+  onError,
+}: {
+  visible: boolean;
+  photos: readonly AdPhoto[];
+  activeId: string;
+  accessibilityLabel: string;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+  onError: (url: string) => void;
+}) {
+  const insets = useSafeAreaInsets(),
+    pager = useRef<ScrollView>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const view = galleryView(photos, null, activeId, []);
+  const selectPage = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = galleryIndexForOffset(
+      event.nativeEvent.contentOffset.x,
+      viewport.width,
+      photos.length,
+    );
+    if (visible && index !== null) onSelect(photos[index]!.id);
+  };
+  const adjustPage = (event: AccessibilityActionEvent) => {
+    const action = event.nativeEvent.actionName;
+    if (!visible || (action !== 'increment' && action !== 'decrement') || viewport.width <= 0)
+      return;
+    const index = galleryStep(view.index, action === 'increment' ? 1 : -1, view.count),
+      photo = photos[index];
+    if (!photo) return;
+    onSelect(photo.id);
+    pager.current?.scrollTo({ x: index * viewport.width, y: 0, animated: true });
+  };
+  return (
+    <Modal
+      visible={visible}
+      onRequestClose={onClose}
+      animationType="fade"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
+      <View
+        accessibilityViewIsModal
+        style={[styles.fullscreen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+      >
+        <View style={styles.fullscreenHeader}>
+          <Text style={styles.fullscreenTitle}>사진 보기</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="사진 전체화면 닫기"
+            onPress={onClose}
+            style={styles.close}
+            hitSlop={4}
+          >
+            <Ionicons name="close" size={26} color={SURFACE_COLOR} />
+          </Pressable>
+        </View>
+        <View
+          style={styles.fullscreenViewport}
+          accessible={photos.length > 1}
+          accessibilityRole={photos.length > 1 ? 'adjustable' : undefined}
+          accessibilityLabel={`${accessibilityLabel}, 전체화면 사진 ${view.index + 1}/${view.count}`}
+          accessibilityValue={{
+            min: 1,
+            max: view.count,
+            now: view.index + 1,
+            text: `${view.index + 1}/${view.count}`,
+          }}
+          accessibilityActions={
+            photos.length > 1
+              ? [
+                  { name: 'increment', label: '다음 사진' },
+                  { name: 'decrement', label: '이전 사진' },
+                ]
+              : undefined
+          }
+          onAccessibilityAction={adjustPage}
+          onLayout={({ nativeEvent }) => {
+            const { width, height } = nativeEvent.layout;
+            if (width > 0 && height > 0) setViewport({ width, height });
+          }}
+        >
+          {viewport.width > 0 && viewport.height > 0 ? (
+            <PhotoPager
+              key={JSON.stringify([photos.map((photo) => photo.url), viewport])}
+              pagerRef={pager}
+              photos={photos}
+              width={viewport.width}
+              height={viewport.height}
+              fit="contain"
+              initialIndex={view.index}
+              accessibilityLabel={`${accessibilityLabel} 전체화면`}
+              onScroll={selectPage}
+              onError={onError}
+            />
+          ) : null}
+          {view.photo ? (
+            <View pointerEvents="none" style={styles.fullscreenCounter}>
+              <Text accessibilityLiveRegion="polite" style={styles.counterText}>
+                {view.index + 1}/{view.count}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
   );
 }
 function PhotoPager({
@@ -149,6 +299,9 @@ function PhotoPager({
   accessibilityLabel,
   onScroll,
   onError,
+  height = 190,
+  fit = 'cover',
+  onPhotoPress,
 }: {
   photos: readonly AdPhoto[];
   width: number;
@@ -157,6 +310,9 @@ function PhotoPager({
   accessibilityLabel: string;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onError: (url: string) => void;
+  height?: number;
+  fit?: 'cover' | 'contain';
+  onPhotoPress?: (photoId: string) => void;
 }) {
   // Only initialize position on mount/resize/photo-set change. A counter update during a drag
   // must not rewrite native contentOffset and pull the finger to a page boundary mid-gesture.
@@ -181,17 +337,32 @@ function PhotoPager({
       scrollEventThrottle={16}
       style={styles.swipeStrip}
     >
-      {photos.map((photo, index) => (
-        <Image
-          key={photo.url}
-          source={{ uri: photo.url }}
-          resizeMode="cover"
-          style={{ width, height: 190 }}
-          accessibilityLabel={`${accessibilityLabel}, 사진 ${index + 1}/${photos.length}`}
-          accessibilityIgnoresInvertColors
-          onError={() => onError(photo.url)}
-        />
-      ))}
+      {photos.map((photo, index) => {
+        const image = (
+          <Image
+            key={photo.url}
+            source={{ uri: photo.url }}
+            resizeMode={fit}
+            style={{ width, height }}
+            accessibilityLabel={`${accessibilityLabel}, 사진 ${index + 1}/${photos.length}`}
+            accessibilityIgnoresInvertColors
+            onError={() => onError(photo.url)}
+          />
+        );
+        return onPhotoPress ? (
+          <Pressable
+            key={photo.url}
+            onPress={() => onPhotoPress(photo.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`${accessibilityLabel}, 사진 ${index + 1} 전체화면으로 보기`}
+            style={{ width, height }}
+          >
+            {image}
+          </Pressable>
+        ) : (
+          image
+        );
+      })}
     </ScrollView>
   );
 }
@@ -261,6 +432,26 @@ function Gallery({
   );
 }
 const styles = StyleSheet.create({
+  fullscreen: { flex: 1, backgroundColor: '#000' },
+  fullscreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  fullscreenTitle: { color: SURFACE_COLOR, fontSize: 14, paddingLeft: 8 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  fullscreenViewport: { flex: 1 },
+  fullscreenCounter: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
   root: {
     borderRadius: 16,
     overflow: 'hidden',
