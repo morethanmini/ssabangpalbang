@@ -69,7 +69,7 @@ class MemberDataPurgeServiceTest {
 
         assertThat(purged).isTrue();
         verify(studyCancelService).cancelLeaderStudiesOfPurgedMember(MEMBER_ID, NOW);
-        verify(memberDataPurgeRepository).deletePersonalData(MEMBER_ID);
+        verify(memberDataPurgeRepository).deletePersonalData(MEMBER_ID, NOW);
         verify(memberDataPurgeRepository, never())
                 .softDeleteContents(anyLong(), any());
         verify(refreshTokenStore).revokeAll(MEMBER_ID);
