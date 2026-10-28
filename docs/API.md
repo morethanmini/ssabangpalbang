@@ -9596,7 +9596,7 @@ reportId != null
 - `post_attachment.display_order` 순서로 반환한다.
 - 파일이 없으면 빈 배열을 반환한다.
 - 파일 접근 URL은 현재 요청 시점에 발급한 Presigned URL 또는 CDN URL이다.
-- 파일이 삭제·만료됐으면 해당 항목을 제외하거나 `available = false`로 반환한다.
+- 파일이 삭제·만료됐거나 파일 저장소(Media Gateway)에 일시적으로 연결할 수 없으면 `available = false`, `fileUrl = null`로 반환한다. 글 상세 자체는 실패시키지 않는다(INF-008).
 - 내부 S3 Key는 노출하지 않는다.
 
 #### 6. 좋아요·댓글 정보
