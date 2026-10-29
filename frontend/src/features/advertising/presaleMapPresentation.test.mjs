@@ -4,6 +4,7 @@ import { loadModule } from './testUtils/loadModule.mjs';
 import {
   presaleSelectionFactory,
   renderSponsoredMarker,
+  renderAdDisclosure,
   presaleStatusFactory,
   presalePresentFactory,
 } from './testUtils/componentContracts.mjs';
@@ -80,19 +81,31 @@ test('실제 광고 선택 wiring은 지도3·목록2를 분리하고 선택 헤
     0,
   );
 });
-test('실제 마커는 미분양 유형과 광고 배지를 함께 표시하고 선택 동작을 보존한다', () => {
+test('분양·미분양 마커는 광고 배지를 통일하고 제목·선택 동작을 보존한다', () => {
   let selected = false;
   const React = { createElement: (tag, props, ...children) => ({ tag, props, children }) };
-  const tree = renderMarker(React, { ...ad(1), campaignType: 'UNSOLD' }, () => {
-    selected = true;
-  });
-  const texts = (node) =>
-    typeof node === 'string' ? node : (node?.children ?? []).map(texts).join(' ');
-  assert.match(texts(tree), /광고 · 미분양/);
-  assert.match(texts(tree), /분양1/);
-  tree.props.onPress();
-  assert.equal(selected, true);
-  assert.equal(tree.props.accessibilityState.selected, true);
+  for (const campaignType of ['PRESALE', 'UNSOLD']) {
+    const tree = renderMarker(React, { ...ad(1), campaignType }, () => {
+      selected = true;
+    });
+    const texts = (node) =>
+      typeof node === 'string' ? node : (node?.children ?? []).map(texts).join(' ');
+    assert.equal(tree.children[0].children[0].children[0], '광고');
+    assert.match(texts(tree), /분양1/);
+    tree.props.onPress();
+    assert.equal(selected, true);
+    assert.equal(tree.props.accessibilityState.selected, true);
+  }
+});
+
+test('분양·미분양 카드 배지는 광고만 표시하고 기존 제휴 배지는 바꾸지 않는다', async () => {
+  const render = await renderAdDisclosure();
+  const React = { createElement: (tag, props, ...children) => ({ tag, props, children }) };
+  for (const campaignType of ['PRESALE', 'UNSOLD', undefined]) {
+    const tree = render(React, 'PRESALE', campaignType);
+    assert.equal(tree.children[0].children[0], '광고');
+  }
+  assert.equal(render(React, 'SERVICE', undefined).children[0].children[0], '광고 · 제휴');
 });
 
 test('실제 조회 wiring은 새 응답 전에 시계를 갱신해 지속 광고가 자기 cooldown에 막히지 않는다', async () => {

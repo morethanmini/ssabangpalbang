@@ -304,6 +304,28 @@ export async function renderSponsoredMarker() {
     .render;
 }
 
+export async function renderAdDisclosure() {
+  const file = await source('../SponsoredCard.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'AdDisclosure');
+  assert.ok(fn);
+  const { outputText } = ts.transpileModule(
+    `export function render(React, category, campaignType) {
+      const Text='text', View='view', styles={};
+      ${fn.getText(file).replace(/^export /, '')}
+      return AdDisclosure({category,campaignType});
+    }`,
+    {
+      compilerOptions: {
+        jsx: ts.JsxEmit.React,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  );
+  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
+    .render;
+}
+
 export async function presaleStatusFactory() {
   const file = await source('../usePresaleFeedStatus.ts');
   const fn = find(

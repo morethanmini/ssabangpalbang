@@ -41,24 +41,10 @@ const REPORT_REASONS: { value: AdReportReason; label: string }[] = [
   { value: 'OTHER', label: '그 밖의 문제가 있어요' },
 ];
 
-export function AdDisclosure({
-  category,
-  campaignType,
-}: {
-  category: AdCategory;
-  campaignType?: 'PRESALE' | 'UNSOLD';
-}) {
+export function AdDisclosure({ category }: { category: AdCategory }) {
   return (
     <View style={styles.disclosure}>
-      <Text style={styles.disclosureText}>
-        {category === 'SERVICE'
-          ? '광고 · 제휴'
-          : campaignType === 'UNSOLD'
-            ? '광고 · 미분양'
-            : campaignType === 'PRESALE'
-              ? '광고 · 분양'
-              : '광고'}
-      </Text>
+      <Text style={styles.disclosureText}>{category === 'SERVICE' ? '광고 · 제휴' : '광고'}</Text>
     </View>
   );
 }
@@ -83,11 +69,7 @@ export function SponsoredMarker({
     >
       <View style={[styles.markerBadge, selected && styles.markerBadgeSelected]}>
         <Text style={[styles.markerBadgeText, selected && styles.markerBadgeTextSelected]}>
-          {ad.campaignType === 'UNSOLD'
-            ? '광고 · 미분양'
-            : ad.campaignType === 'PRESALE'
-              ? '광고 · 분양'
-              : '광고'}
+          광고
         </Text>
       </View>
       <Text numberOfLines={1} style={[styles.markerTitle, selected && styles.markerTitleSelected]}>
@@ -102,7 +84,6 @@ export interface SponsoredCardProps {
     SponsoredContent,
     | 'id'
     | 'category'
-    | 'campaignType'
     | 'advertiserName'
     | 'title'
     | 'description'
@@ -187,7 +168,7 @@ export function SponsoredCard({
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
       <View style={styles.header}>
-        <AdDisclosure category={ad.category} campaignType={ad.campaignType} />
+        <AdDisclosure category={ad.category} />
         <Text numberOfLines={1} style={styles.advertiser}>
           {ad.advertiserName}
         </Text>
