@@ -36426,6 +36426,157 @@ URI: /api/v1/content-reports/{reportId}
 
 ---
 
+## 관리자 신고함·콘텐츠 조회 (BE-021)
+
+담당자: 이상민. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + 경로마다 정해진 권한이 필요하다. 모두 GET이라 XSRF 헤더는 필요 없다. 앱 JWT로는 쓸 수 없다.
+판정·조치(상태 변경, 처리자 기록)는 BE-022에서 만든다. 아파트 리뷰 점수·본문을 운영자가 고치는 입력은 없다. 운영 기준은 [PM-010](requirements/PM-010.md).
+
+| Method | URI | 권한 | 설명 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/admin/community/reports` | `COMMUNITY` | 게시글·댓글·채팅·멤버 평가 신고함 |
+| GET | `/api/v1/admin/review/reports` | `REVIEW` | 아파트 리뷰 신고함 |
+| GET | `/api/v1/admin/ai-ops/reports` | `AI_OPS` | AI 리포트·챗봇 답변 신고함 |
+| GET | `/api/v1/admin/{community\|review\|ai-ops}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
+| GET | `/api/v1/admin/community/posts`, `/api/v1/admin/community/posts/{postId}` | `COMMUNITY` | 게시글 검색·상세 |
+| GET | `/api/v1/admin/community/comments`, `/api/v1/admin/community/comments/{commentId}` | `COMMUNITY` | 댓글 검색·상세 |
+| GET | `/api/v1/admin/review/apartment-reviews`, `/api/v1/admin/review/apartment-reviews/{reviewId}` | `REVIEW` | 아파트 리뷰 검색·상세 |
+
+권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`.
+권한은 요청마다 DB에서 다시 읽는다. 권한을 회수하면 다음 요청부터 `403`이다.
+
+### 신고함
+
+신고 대상 하나가 한 줄이다. 가장 오래된 미처리(`RECEIVED`·`IN_REVIEW`) 신고 순으로 정렬하고, 미처리가 없는 대상은 뒤로 간다(그 안에서는 최근 신고 순).
+목록에는 원문·스냅샷을 넣지 않는다. 내용은 신고 대상 상세에서 본다.
+
+| Query | 타입 | 설명 |
+| --- | --- | --- |
+| `status` | String, 여러 번 | `RECEIVED`, `IN_REVIEW`, `ACTIONED`, `DISMISSED`. 예: `status=RECEIVED&status=IN_REVIEW`. 없으면 모든 상태 |
+| `targetType` | String | 그 경로 권한의 대상 유형만. 다른 권한의 유형이면 `400` |
+| `reason` | String | 신고 사유 |
+| `source` | String | `MEMBER` 회원 신고, `AUTO_MODERATION` 저장 전 자동 점검(BE-028) |
+| `ownerId` | Long | 피신고자 회원 ID |
+| `from`, `to` | ISO-8601 오프셋 일시 | 신고 시각 `[from, to)`. `from >= to`면 `400` |
+| `page`, `size` | Integer | 기본 0, 20. `size`는 1~100 |
+
+집계(`reportCount`·`openReportCount`·`reasonCounts`)는 필터를 통과한 신고만 센다. `reasonCounts`에는 1건 이상인 사유만 있다.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_REPORT_INBOX_SUCCESS",
+  "message": "신고함 조회에 성공했습니다.",
+  "data": {
+    "content": [
+      {
+        "targetType": "POST",
+        "targetId": 5,
+        "owner": { "memberId": 12, "nickname": "작성자" },
+        "reportCount": 3,
+        "openReportCount": 2,
+        "reasonCounts": { "ABUSE": 2, "SPAM": 1 },
+        "oldestOpenReportedAt": "2026-10-29T01:00:00Z",
+        "latestReportedAt": "2026-10-29T03:00:00Z"
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  }
+}
+```
+
+`owner`는 신고 당시 피신고자다. AI 리포트·챗봇 답변처럼 작성자가 사람이 아니면 `null`이다.
+
+### 신고 대상 상세
+
+지금 원문과 그 대상의 모든 신고(최신순)를 준다. 신고자·설명·신고 당시 스냅샷이 들어 있어 열 때마다 `admin_audit_log`에 `REPORT_TARGET_VIEWED`와 대상 유형·ID를 남긴다.
+
+- 원문이 지워졌으면 `content.state`가 `DELETED`, 행 자체가 없으면 `content`가 `null`이다. 스냅샷은 그대로 보인다.
+- 채팅은 신고된 메시지 하나만 보인다. 앞뒤 대화 조회와 채팅 검색은 없다.
+- 익명 멤버 평가의 작성자(`content.author`)는 이 관리자 화면에만 나온다.
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_REPORT_TARGET_GET_SUCCESS",
+  "message": "신고 대상 조회에 성공했습니다.",
+  "data": {
+    "targetType": "POST",
+    "targetId": 5,
+    "owner": { "memberId": 12, "nickname": "작성자" },
+    "content": {
+      "type": "POST",
+      "id": 5,
+      "state": "ACTIVE",
+      "author": { "memberId": 12, "nickname": "작성자" },
+      "title": "제목",
+      "body": "본문",
+      "parentId": null,
+      "category": "FREE",
+      "rating": null,
+      "createdAt": "2026-10-28T10:00:00Z"
+    },
+    "reports": [
+      {
+        "reportId": 100,
+        "source": "MEMBER",
+        "reporter": { "memberId": 30, "nickname": "신고자" },
+        "reason": "ABUSE",
+        "description": "욕설이 있어요",
+        "snapshot": "제목\n\n본문",
+        "targetPart": null,
+        "status": "RECEIVED",
+        "createdAt": "2026-10-29T01:00:00Z",
+        "updatedAt": "2026-10-29T01:00:00Z"
+      }
+    ]
+  }
+}
+```
+
+`content` 칸은 유형마다 쓰임이 다르다.
+
+| 유형 | `parentId` | `category` | `rating` | `state` |
+| --- | --- | --- | --- | --- |
+| `POST` | 없음 | 게시판(`INFORMATION`·`FREE`) | 없음 | `ACTIVE`·`HIDDEN`·`DELETED` |
+| `COMMENT` | 게시글 ID | 없음 | 없음 | `ACTIVE`·`DELETED` |
+| `CHAT_MESSAGE` | 스터디 ID | 메시지 종류 | 없음 | `ACTIVE`·`DELETED` |
+| `MEMBER_REVIEW` | 스터디 ID | 없음 | 별점 | `ACTIVE` |
+| `APARTMENT_REVIEW` | 단지 ID | 경험 유형(`VISITED`·`RESIDENT`) | 별점 | `ACTIVE`(공개)·`HIDDEN`·`DELETED` |
+| `AI_REPORT` | 스터디 ID | 리포트 생성 상태 | 없음 | `ACTIVE`. 본문은 넣지 않는다 |
+| `CHATBOT_ANSWER` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자 없음 |
+
+신고자가 탈퇴해 연결이 끊긴 신고와 자동 점검 신고는 `reporter`가 `null`이다.
+
+### 콘텐츠 검색·상세
+
+신고가 없는 글·댓글·아파트 리뷰도 찾는다. 숨김·삭제된 것도 나온다. 최신순.
+
+| URI | Query |
+| --- | --- |
+| `/community/posts` | `keyword`(제목·본문), `authorId`, `boardType`, `state` |
+| `/community/comments` | `keyword`, `postId`, `authorId`, `state` |
+| `/review/apartment-reviews` | `keyword`, `apartmentId`, `memberId`, `state` |
+
+- `keyword`는 100자 이하, 앞뒤 공백을 지우고 부분 일치(대소문자 무시)로 찾는다. `%`·`_`는 글자 그대로 본다.
+- `state`는 `ACTIVE`·`HIDDEN`·`DELETED`. `page`·`size`는 신고함과 같다.
+- 목록 `data.content[]`는 `{ content, reportCount, openReportCount }`이고 `content.body`는 앞 200자다. 성공 code `ADMIN_CONTENT_LIST_SUCCESS`.
+- 상세 `data`는 `{ content, reports }`다. `reports`는 신고 이력 요약(`reportId`, `source`, `reason`, `targetPart`, `status`, `createdAt`, `updatedAt`)이고 신고자·설명·스냅샷은 없다. 성공 code `ADMIN_CONTENT_GET_SUCCESS`. 감사 기록은 남기지 않는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 허용 값 밖의 필터, 다른 권한 경로의 대상 유형, `from >= to`, `size` 범위 밖, `keyword` 100자 초과 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·정지. 앱 토큰만 보낸 경우 |
+| `403` | `COMMON_FORBIDDEN` | 그 경로 권한이 없는 관리자 |
+| `404` | `CONTENT_REPORT_NOT_FOUND` | 신고 대상 상세인데 그 대상에 신고가 없음 |
+| `404` | `POST_NOT_FOUND`, `COMMENT_NOT_FOUND`, `COMMON_RESOURCE_NOT_FOUND` | 게시글·댓글·아파트 리뷰 상세의 대상이 없음 |
+
+---
+
 ## 관리자 아파트 매물 등록·단지 연결·검수 (BE-050)
 
 Base URI: `/api/v1/admin/bm/listings`. 담당 박재명. BE-049 사무소와 BE-071 관리자 인증 재사용.
