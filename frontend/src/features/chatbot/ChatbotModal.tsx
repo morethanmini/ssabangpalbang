@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,6 +39,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 
 import { SpriteSheetView } from './SpriteSheetView';
 import { locationBasisLabel } from './chatbotLocation';
+import { selectDisplayPhotos } from './chatbotPhotos';
 import { useChatbotConversation } from './useChatbotConversation';
 import { type ChatbotLocationStatus, useChatbotLocation } from './useChatbotLocation';
 import type { ChatbotMessage } from './api/types';
@@ -509,6 +511,37 @@ function LocationNotice({
   );
 }
 
+function PhotoStrip({ message }: { message: ChatbotMessage }) {
+  const photos = selectDisplayPhotos(message.photos, Date.now());
+  if (photos.length === 0) {
+    return null;
+  }
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.photoStrip}
+      contentContainerStyle={styles.photoStripContent}
+    >
+      {photos.map((photo) => (
+        <View key={photo.photoId} style={styles.photoItem}>
+          <Image
+            accessibilityLabel={photo.caption || '임장 사진'}
+            resizeMode="cover"
+            source={{ uri: photo.url }}
+            style={styles.photoImage}
+          />
+          {photo.caption.length > 0 && (
+            <Text numberOfLines={2} style={styles.photoCaption}>
+              {photo.caption}
+            </Text>
+          )}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
 function MessageBubble({
   message,
   locationBasis,
@@ -553,6 +586,7 @@ function MessageBubble({
                 ? (message.failReason ?? '답변을 생성하지 못했어요. 다시 질문해 주세요.')
                 : message.content}
             </Text>
+            {!isFailed && <PhotoStrip message={message} />}
             {!isFailed && message.basisLabel !== null && (
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
@@ -706,6 +740,22 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_400Regular',
   },
   failText: { color: '#C4342B' },
+  photoStrip: { marginTop: 8 },
+  photoStripContent: { gap: 8 },
+  photoItem: { width: 132 },
+  photoImage: {
+    width: 132,
+    height: 99,
+    borderRadius: 10,
+    backgroundColor: BADGE_BG,
+  },
+  photoCaption: {
+    marginTop: 4,
+    color: MUTED,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
   badge: {
     alignSelf: 'flex-start',
     marginTop: 8,
