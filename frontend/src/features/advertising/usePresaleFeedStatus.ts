@@ -8,8 +8,12 @@ import type { AdScreenContext } from './adModel';
 import { buildPresaleFeedRequest, canRequestPresaleFeed } from './presaleFeed';
 import { presaleFeedQueryOptions } from './presaleFeedQuery';
 
-/** 앱 조회만 연결한다. 관리자 preview나 아직 미승인인 활성 광고를 UI source로 만들지 않는다. */
-export function usePresaleFeedStatus(context: AdScreenContext, enabled: boolean) {
+/** 실제 앱용 응답만 반환한다. 관리자 preview는 사용하지 않는다. */
+export function usePresaleFeedStatus(
+  context: AdScreenContext,
+  enabled: boolean,
+  onResponse?: () => void,
+) {
   const status = useAuthStore((state) => state.status);
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -20,7 +24,22 @@ export function usePresaleFeedStatus(context: AdScreenContext, enabled: boolean)
     placement: context.placement,
   });
   const request = requestEnabled ? buildPresaleFeedRequest(context, sessionVersion) : null;
-  const query = useQuery(presaleFeedQueryOptions(request, authenticatedFetch));
+  const options = presaleFeedQueryOptions(request, authenticatedFetch);
+  const query = useQuery({
+    ...options,
+    queryFn: async (input: { signal: AbortSignal }) => {
+      const data = await options.queryFn(input);
+      // Query가 새 데이터를 알리기 전에 표시 시계를 갱신한다. 1초 tick을 기다리지 않는다.
+      onResponse?.();
+      return data;
+    },
+  });
   // source=null이어도 첫 bounds를 조회할 수 있도록 표시 준비 여부와 분리한다.
-  return { requestEnabled, status: query.status };
+  return {
+    requestEnabled,
+    status: query.status,
+    data: query.data,
+    isError: query.isError,
+    isFetching: query.isFetching,
+  };
 }

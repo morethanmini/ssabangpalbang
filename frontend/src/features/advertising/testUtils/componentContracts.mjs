@@ -268,3 +268,91 @@ export async function pagerPhotoPress() {
     await compile(`export function create(photo,onPhotoPress){return ${callback.getText(file)};}`)
   ).create;
 }
+
+export async function presaleSelectionFactory() {
+  const file = await source('../AdPlacements.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'useSponsoredAds');
+  assert.ok(fn);
+  return (
+    await compile(`export function create(selectSponsoredContent, inherited, isCoreTrack = false) {
+    const SourceContext = {}, useContext = () => inherited;
+    ${fn.getText(file).replace(/^export /, '')}
+    return useSponsoredAds;
+  }`)
+  ).create;
+}
+
+export async function renderSponsoredMarker() {
+  const file = await source('../SponsoredCard.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SponsoredMarker');
+  assert.ok(fn);
+  const { outputText } = ts.transpileModule(
+    `export function render(React, ad, onPress) {
+    const Pressable='button', Text='text', View='view', styles={};
+    ${fn.getText(file).replace(/^export /, '')}
+    return SponsoredMarker({ad,onPress,selected:true});
+  }`,
+    {
+      compilerOptions: {
+        jsx: ts.JsxEmit.React,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  );
+  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
+    .render;
+}
+
+export async function renderAdDisclosure() {
+  const file = await source('../SponsoredCard.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'AdDisclosure');
+  assert.ok(fn);
+  const { outputText } = ts.transpileModule(
+    `export function render(React, category, campaignType) {
+      const Text='text', View='view', styles={};
+      ${fn.getText(file).replace(/^export /, '')}
+      return AdDisclosure({category,campaignType});
+    }`,
+    {
+      compilerOptions: {
+        jsx: ts.JsxEmit.React,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  );
+  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
+    .render;
+}
+
+export async function presaleStatusFactory() {
+  const file = await source('../usePresaleFeedStatus.ts');
+  const fn = find(
+    file,
+    (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'usePresaleFeedStatus',
+  );
+  assert.ok(fn);
+  return (
+    await compile(`export function create(useQuery, useAuthStore, authenticatedFetch, buildPresaleFeedRequest, canRequestPresaleFeed, presaleFeedQueryOptions) {
+    const isCoreTrack=false;
+    ${fn.getText(file).replace(/^export /, '')}
+    return usePresaleFeedStatus;
+  }`)
+  ).create;
+}
+
+export async function presalePresentFactory() {
+  const file = await source('../usePresaleAdvertising.ts');
+  const variable = find(
+    file,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'present',
+  );
+  assert.ok(variable && ts.isCallExpression(variable.initializer));
+  const callback = variable.initializer.arguments[0];
+  return (
+    await compile(
+      `export function create(isCurrent, session, revalidating) { return ${callback.getText(file)}; }`,
+    )
+  ).create;
+}
