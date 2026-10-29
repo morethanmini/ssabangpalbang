@@ -848,7 +848,7 @@ export default function SettingsScreen() {
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
                         차단 목록도 함께 지워요. 신고 기록은 처리 후 1년 동안 보관하고, 신고한
-                        사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일 남았다가 지워져요.
+                        사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
