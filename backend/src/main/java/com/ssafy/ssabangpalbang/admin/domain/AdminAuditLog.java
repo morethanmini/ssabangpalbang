@@ -41,6 +41,13 @@ public class AdminAuditLog {
     @Column(name = "ip_address", length = 45)
     private String ipAddress;
 
+    /** 열람한 대상 유형. 로그인 기록은 비어 있다. */
+    @Column(name = "target_type", length = 30)
+    private String targetType;
+
+    @Column(name = "target_id")
+    private Long targetId;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -56,6 +63,21 @@ public class AdminAuditLog {
         log.loginId = loginId;
         log.action = action;
         log.ipAddress = ipAddress;
+        return log;
+    }
+
+    /** 특정 대상을 연 기록. 예: 신고 대상 상세 열람(BE-021). */
+    public static AdminAuditLog ofTarget(
+            Long adminAccountId,
+            String loginId,
+            AdminAuditAction action,
+            String ipAddress,
+            String targetType,
+            Long targetId
+    ) {
+        AdminAuditLog log = of(adminAccountId, loginId, action, ipAddress);
+        log.targetType = targetType;
+        log.targetId = targetId;
         return log;
     }
 }
