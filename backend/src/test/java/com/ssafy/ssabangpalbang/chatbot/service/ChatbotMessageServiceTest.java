@@ -52,6 +52,8 @@ class ChatbotMessageServiceTest {
     private ChatbotMessageRepository messageRepository;
     @Mock
     private ApartmentRepository apartmentRepository;
+    @Mock
+    private ChatbotPublicPhotoService publicPhotoService;
 
     private ChatbotMessageService service;
 
@@ -61,7 +63,8 @@ class ChatbotMessageServiceTest {
                 conversationRepository,
                 messageRepository,
                 apartmentRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                publicPhotoService
         );
     }
 

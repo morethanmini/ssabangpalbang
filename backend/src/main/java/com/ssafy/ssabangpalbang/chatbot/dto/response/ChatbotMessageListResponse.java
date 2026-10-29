@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageRole;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -50,6 +51,15 @@ public record ChatbotMessageListResponse(
             List<SourceBody> sources,
             Long apartmentId
     ) {
+        return messageFrom(message, sources, apartmentId, List.of());
+    }
+
+    public static MessageBody messageFrom(
+            ChatbotMessage message,
+            List<SourceBody> sources,
+            Long apartmentId,
+            List<PhotoBody> photos
+    ) {
         List<SourceBody> enriched = sources.stream()
                 .map(source -> source.withContext(apartmentId))
                 .toList();
@@ -70,7 +80,8 @@ public record ChatbotMessageListResponse(
                 message.getFailReason(),
                 message.getStatus() == ChatbotMessageStatus.FAILED,
                 toSeoul(message.getCreatedAt()),
-                toSeoul(message.getCompletedAt())
+                toSeoul(message.getCompletedAt()),
+                photos == null ? List.of() : List.copyOf(photos)
         );
     }
 
@@ -113,7 +124,44 @@ public record ChatbotMessageListResponse(
             String failReason,
             boolean retryable,
             OffsetDateTime createdAt,
-            OffsetDateTime completedAt
+            OffsetDateTime completedAt,
+            List<PhotoBody> photos
+    ) {
+
+        /** 사진 없는 메시지(사용자 질문·v1 호환)용이다. */
+        public MessageBody(
+                Long messageId,
+                String role,
+                String content,
+                String status,
+                String basisType,
+                String basisLabel,
+                String evidenceStatus,
+                String contractVersion,
+                List<SourceBody> sources,
+                String failReason,
+                boolean retryable,
+                OffsetDateTime createdAt,
+                OffsetDateTime completedAt
+        ) {
+            this(messageId, role, content, status, basisType, basisLabel, evidenceStatus,
+                    contractVersion, sources, failReason, retryable, createdAt, completedAt, List.of());
+        }
+    }
+
+    /**
+     * 답변에 붙은 임장 공개 사진(AI-012). 승인된 비식별 사본의 접근 URL만 담고 원본·EXIF·개인 동선은 없다.
+     * {@code caption}은 서버가 범주·방문일로 만든 고정 문구다.
+     */
+    public record PhotoBody(
+            Long photoId,
+            String url,
+            Instant urlExpiresAt,
+            String category,
+            Long reportId,
+            Long apartmentId,
+            LocalDate visitedOn,
+            String caption
     ) {
     }
 

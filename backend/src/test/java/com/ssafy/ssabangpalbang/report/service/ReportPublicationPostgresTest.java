@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotPublicPhotoRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
@@ -253,6 +254,41 @@ class ReportPublicationPostgresTest {
                 new ExcludedPhoto(ExclusionReason.MASKING_FAILED, 1),
                 new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1)
         );
+    }
+
+    /** S15P31F104-51(AI-012) 챗봇이 쓰는 공개 사진 조회: 승인된 최신 READY 사본만, 철회·재처리·다른 단지는 제외한다. */
+    @Test
+    void 챗봇_공개_사진은_살아_있는_공개본의_승인된_사본만_내보내고_철회되면_빠진다() {
+        ChatbotPublicPhotoRepository chatbotPhotos = new ChatbotPublicPhotoRepository(jdbcClient);
+        long approved = photo(participant, "READY");
+        photo(participant, "READY");
+        consentAll();
+        long copy = latestDerivative(approved);
+        service.approvePhoto(participant, reportId, approved, copy);
+        long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
+
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
+
+        service.publish(leader, reportId);
+
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).singleElement().satisfies(found -> {
+            assertThat(found.derivativeId()).isEqualTo(copy);
+            assertThat(found.category()).isEqualTo("NOISE");
+            assertThat(found.reportId()).isEqualTo(reportId);
+            assertThat(found.visitedOn()).isNotNull();
+        });
+        assertThat(chatbotPhotos.findServableByDerivativeIds(apartmentId, java.util.List.of(copy))).hasSize(1);
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId + 9_999)).isEmpty();
+
+        jdbc.update("UPDATE file_derivative SET status = 'FAILED' WHERE id = ?", copy);
+        assertThat(chatbotPhotos.findServableByDerivativeIds(apartmentId, java.util.List.of(copy))).isEmpty();
+        jdbc.update("UPDATE file_derivative SET status = 'READY' WHERE id = ?", copy);
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).hasSize(1);
+
+        service.revokePhotoApproval(participant, reportId, approved);
+
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
+        assertThat(chatbotPhotos.findServableByDerivativeIds(apartmentId, java.util.List.of(copy))).isEmpty();
     }
 
     @Test

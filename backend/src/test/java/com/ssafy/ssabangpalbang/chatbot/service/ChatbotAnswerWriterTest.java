@@ -40,6 +40,8 @@ class ChatbotAnswerWriterTest {
     private ChatbotMessageRepository messageRepository;
     @Mock
     private ChatbotConversationRepository conversationRepository;
+    @Mock
+    private ChatbotPublicPhotoService publicPhotoService;
 
     private ChatbotAnswerWriter writer;
     private ChatbotMessage message;
@@ -51,7 +53,8 @@ class ChatbotAnswerWriterTest {
                 aiClient,
                 messageRepository,
                 conversationRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                publicPhotoService
         );
         message = ChatbotMessage.assistantPlaceholder(CONVERSATION_ID);
         ReflectionTestUtils.setField(message, "id", MESSAGE_ID);

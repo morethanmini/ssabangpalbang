@@ -55,6 +55,11 @@ public class ChatbotMessage {
     @Column(name = "sources_json", columnDefinition = "jsonb")
     private String sourcesJson;
 
+    /** 답변에 붙인 공개 사진 참조(사본 ID·범주). URL은 저장하지 않고 조회할 때 다시 확인한다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "photo_refs_json", columnDefinition = "jsonb")
+    private String photoRefsJson;
+
     @Column(name = "fail_reason", length = 500)
     private String failReason;
 
@@ -127,6 +132,7 @@ public class ChatbotMessage {
         this.basisType = null;
         this.basisLabel = null;
         this.sourcesJson = null;
+        this.photoRefsJson = null;
         this.failReason = null;
         this.completedAt = null;
     }
@@ -148,6 +154,11 @@ public class ChatbotMessage {
         this.sourcesJson = sourcesJson;
         this.failReason = null;
         this.completedAt = completedAt;
+    }
+
+    /** 완료된 답변에 공개 사진 참조를 붙인다. 참조가 없으면(null) 사진 없는 답변이다. */
+    public void attachPhotoRefs(String photoRefsJson) {
+        this.photoRefsJson = photoRefsJson;
     }
 
     /** V1 CHECK 제약: FAILED면 failReason이 반드시 있어야 한다. */
