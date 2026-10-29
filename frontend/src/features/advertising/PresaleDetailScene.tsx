@@ -124,7 +124,7 @@ export function PresaleDetailScene({
           <>
             <AdPhotoGallery
               swipe
-              key={item.campaignId}
+              key={`${item.campaignId}:${item.photoRevision ?? 0}`}
               photos={item.photos}
               representativeId={item.representativePhotoId}
               accessibilityLabel={`${item.siteName} 분양`}

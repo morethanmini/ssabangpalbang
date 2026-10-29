@@ -29,6 +29,7 @@ export function presaleDetailWithPhotos(live: LiveDetail, base: string) {
   const origin = apiOrigin(base);
   return {
     ...live.item,
+    photoRevision: live.photoRevision,
     photos: origin ? live.photos.map((p) => ({ id: p.id, url: origin + p.contentPath })) : [],
   };
 }

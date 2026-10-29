@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadModule } from './testUtils/loadModule.mjs';
 import { detailBody, DETAIL_NOW, PHOTO_ID } from './testUtils/presaleDetailFixtures.mjs';
+import { presaleGalleryResetKey } from './testUtils/componentContracts.mjs';
 const model = await loadModule('presaleDetail');
 const media = await loadModule('presaleDetailMedia');
 const read = (body = detailBody()) =>
@@ -12,6 +13,23 @@ const read = (body = detailBody()) =>
     undefined,
     () => DETAIL_NOW,
   );
+
+test('사진 검수 revision 변경만 실제 갤러리의 실패·선택·전체화면 상태를 폐기한다', async () => {
+  const live = await read(),
+    key = await presaleGalleryResetKey();
+  const initial = media.presaleDetailWithPhotos(live, 'https://api.example.test');
+  const normalPoll = media.presaleDetailWithPhotos(
+    { ...live, asOf: '2026-10-29T07:00:20Z', requestStartedAt: DETAIL_NOW + 20_000 },
+    'https://api.example.test',
+  );
+  assert.equal(key(initial), key(normalPoll));
+  const revised = media.presaleDetailWithPhotos(
+    { ...live, photoRevision: 4 },
+    'https://api.example.test',
+  );
+  assert.deepEqual(initial.photos, revised.photos);
+  assert.notEqual(key(initial), key(revised));
+});
 test('현재 캠페인 content 경로에만 메모리 인증을 전달하고 상세 모델에는 토큰을 남기지 않는다', async () => {
   const live = await read(),
     item = media.presaleDetailWithPhotos(live, 'https://api.example.test');

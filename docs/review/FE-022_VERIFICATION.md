@@ -39,4 +39,20 @@
 
 운영 gate 기본false·실광고/실데이터·배포·DB/Flyway/ERD·신규 의존성 변경 없음. 가격/숨김 기간/이의제기 미정 유지. 상담·전화·성과/청구는 별도 업무. 아직 Story Done으로 처리하지 않음.
 
-최종 독립 리뷰는 작업 단위 검증 후 진행하며, 결과와 필수 수정 재현 테스트를 이 기록에 추가한다.
+## 최종 독립 리뷰와 한 번의 보완
+
+한 명의 fresh-context/read-only 리뷰: Critical0, Important1, Minor1. 사진 revision 변경을 Scene의 갤러리 reset identity에 연결하지 않아 이전 로드 실패가 남는 Important를 재현했다. 같은 캠페인/사진 UUID/URL/대표를 유지한 revision3→4에서 실제 갤러리 key가12로 같아지는 RED를 확인한 뒤, 공개 표시 모델에 검증된 photoRevision을 전달하고 실제 key를 campaignId:photoRevision으로 변경해 GREEN을 확인했다. 같은 revision의 정상 polling에서는 key가 같아 선택·전체화면을 유지한다.
+
+EOF 공백은 최종 범위 `git diff --check ff45662..83dd0c6`을 exit1로 만든 검증 게이트 문제로 재분류하고 같은 보완에서 제거했다. 별도 추측성 스타일 수정을 하지 않았다.
+
+보완 후 전체 프론트 **291/291 pass,0fail/skip**, 타입·변경 ESLint exit0, 기준 ff45662 대비 diff 검사 exit0. Android/Hermes 번들도 보완 코드로 다시 export exit0. 로그 `fe022-review-all/type/lint/green/ red.log`, `fe022-review-android-export.log`(자료 workspace tmp). 백엔드는 보완에서 변경하지 않았으며 위 실제 PostgreSQL20건 결과가 같은 서버 코드에 해당한다. 재리뷰를 반복하지 않고 한 번의 보완과 RED→GREEN/전체 회귀로 확인했다.
+
+리뷰에서 따로 판단하지 않은 항목도 다음 기준으로 확인했다.
+
+- !131 실제 미병합과 최신 APK/LIVE 인수 미실시는 선행·증거 경계로 유지. 실제 계정/운영 승인 없이 완료를 주장하지 않음.
+- 같은 사진 revision에서 실패 이미지를 제외하는 기존 동작은 유지. 토큰 갱신만으로 자동 사진 재시도를 추가하지 않아 일시 실패는 재진입 또는 새 사진 revision이 필요할 수 있음.
+- HTTP/IP/임의 포트 기반 개발 사진은 계속 차단. 현재 HTTPS 동일 origin 계약의 의도된 제한.
+- native 이미지 캐시/redirect/실제 헤더 전달은 Node 회귀만으로 안전성을 단정하지 않음. 현재 source 계약과 서버 no-store/권한은 별도 검증했지만 native 수송 인수는 남음.
+- 같은 revision polling의 선택 유지, 공개 필드 외 데이터 제거, 늦은 세션 응답·404/실패·공식 URL 변경 경로는 리뷰와 회귀에서 추가 코드 결함을 발견하지 못함. 미검증 native 타이밍까지 통과했다는 뜻은 아님.
+
+미수정 Critical/Important 없음. 운영 공개/Story Done 승인은 별도 인수 경계를 유지한다.

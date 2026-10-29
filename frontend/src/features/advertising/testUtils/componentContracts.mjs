@@ -437,3 +437,19 @@ export async function presaleCurrentGuard() {
     )
   ).create;
 }
+
+export async function presaleGalleryResetKey() {
+  const file = await source('../PresaleDetailScene.tsx');
+  const gallery = find(
+    file,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'AdPhotoGallery',
+  );
+  const key = gallery.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'key',
+  );
+  return (
+    await compile(
+      `export function keyFor(item){return ${key.initializer.expression.getText(file)};}`,
+    )
+  ).keyFor;
+}

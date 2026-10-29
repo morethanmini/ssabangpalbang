@@ -24,6 +24,7 @@ export interface PresaleDetailData {
   officialLinkReviewed: boolean;
 }
 export interface PresaleDetailModel extends PresaleDetailData {
+  photoRevision?: number;
   title: string;
   description: string;
   advertiserName: string;
