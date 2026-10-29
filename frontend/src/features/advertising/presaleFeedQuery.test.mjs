@@ -7,6 +7,7 @@ import { loadModule } from './testUtils/loadModule.mjs';
 
 const { buildPresaleFeedRequest, canRequestPresaleFeed } = await loadModule('presaleFeed');
 const { presaleFeedQueryOptions } = await loadModule('presaleFeedQuery');
+const { currentPresaleFeed } = await loadModule('presaleSession');
 const bounds = { ne: [127.03, 37.55], sw: [127, 37.53] };
 const request = (version = 9, placement = 'map', viewport = bounds) =>
   buildPresaleFeedRequest({ placement, bounds: viewport }, version);
@@ -67,6 +68,58 @@ function waitFor(observer, predicate) {
   });
 }
 const transportAt = (origin) => (path, init) => fetch(`${origin}${path}`, init);
+
+test('LIVE만20초에 재검증해30초 신선도에 여유를 두고 DISABLED·비활성 화면은 polling하지 않는다', () => {
+  const options = presaleFeedQueryOptions(request(), async () => new Response());
+  assert.equal(options.refetchInterval({ state: { data: { mode: 'LIVE' } } }), 20000);
+  assert.equal(options.refetchInterval({ state: { data: { mode: 'DISABLED' } } }), false);
+  assert.equal(
+    presaleFeedQueryOptions(null, async () => new Response()).refetchInterval({
+      state: { data: { mode: 'LIVE' } },
+    }),
+    false,
+  );
+  assert.equal(options.refetchIntervalInBackground, false);
+});
+
+test('실제 HTTP LIVE 캐시는 안전 DTO만 보관하고 재검증 실패 시 화면 후보를 제거한다', async (t) => {
+  let fail = false;
+  const origin = await server(t, (_req, res) =>
+    json(
+      res,
+      fail
+        ? {}
+        : {
+            success: true,
+            code: 'CAMPAIGN_FEED_SUCCESS',
+            data: {
+              mode: 'LIVE',
+              displayEnabled: true,
+              asOf: '2026-10-29T01:00:00Z',
+              items: [],
+              nextCursor: null,
+              hasMore: false,
+              policy: { maxCount: 3, minRepeatMs: 600000, listGap: 6 },
+              internalContact: 'private',
+            },
+          },
+      fail ? 503 : 200,
+    ),
+  );
+  const client = queryClient(t);
+  client.setQueryData(['ordinary-apartments'], [{ id: 1 }]);
+  const observer = observe(t, client, presaleFeedQueryOptions(request(), transportAt(origin)));
+  const live = await waitFor(observer, (r) => r.isSuccess);
+  assert.equal(live.data.mode, 'LIVE');
+  assert.equal(JSON.stringify(live.data).includes('private'), false);
+  assert.notEqual(currentPresaleFeed(live.data, true, live.isError, Date.now()), null);
+  fail = true;
+  await observer.refetch();
+  const failed = observer.getCurrentResult();
+  assert.equal(failed.isError, true);
+  assert.equal(currentPresaleFeed(failed.data, true, failed.isError, Date.now()), null);
+  assert.deepEqual(client.getQueryData(['ordinary-apartments']), [{ id: 1 }]);
+});
 
 test('조회 gate가 닫히거나 bounds가 없으면 observer가 있어도 요청하지 않는다', async (t) => {
   let sent = 0;

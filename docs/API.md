@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-28
+> 최종 갱신: 2026-10-29
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -68,15 +68,19 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
-광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 분양 광고 조회 계약은 아래 절을 따른다. FE-021에서 앱의 비활성 조회 어댑터를 연결했다. 일반 앱은 여전히 빈 응답이며, 활성 후보의 UI source 주입·신고 접수·운영 배포는 후속 작업이다.
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. FE-021은 아래 LIVE 안전 어댑터를 연결하되 운영 기본 gate=false를 유지한다. 신고 접수·운영 공개는 후속이다.
 
-### FE-021 앱 조회 어댑터 (2026-10-24)
+### FE-021 앱 LIVE 지도 어댑터 (2026-10-29)
 
 - GPS 인증 세션의 포커스/foreground 지도·일반 단지 영역에서만 MAP/LIST 요청. 검색 입력/결과·자치구·상세·core에서는 요청하지 않는다.
 - 화면 bounds와 size=20만 전달한다. 앱 공통 JWT/재발급·세션 경계 처리를 재사용하고, 관리자 쿠키는 보내지 않는다(`credentials: omit`, `cache: no-store`).
-- 성공 code와 DISABLED/빈 items/null 정책을 엄격히 검사한다. 관리자 preview·활성/불완전 응답은 수용하지 않고 앱 AdvertisingSource는 null 유지한다. 예시 광고를 운영값으로 전환하지 않는다.
-- 조회 키는 세션 버전·placement·bounds로 분리한다. QueryObserver 이탈 시 signal 취소, 재시도/폴링 없음. 광고 조회 실패로 일반 단지 조회/지도 오류 상태를 덮어쓰지 않는다.
-- 상세/신고/숨김/성과·이미지 계약이나 서버 schema/ERD 변경 없음. 전체 FE-021 인수 완료는 Android 지도 연동과 공개 조건 확인을 별도로 통과해야 한다.
+- 성공 code·DISABLED 빈 배열/null 정책 또는 LIVE의 승인·기간·실제 서울 코드·viewport·placement·공개 필드만 수용한다. 관리자 preview·원본 URL·비공개 필드는 캐시에 보관하지 않는다.
+- LIVE 정책은 MAP maxCount=3 / LIST maxCount=2, minRepeatMs=600000, listGap=6이다. 선택 카드1개도 목록 총2개에 포함한다. 분양/미분양만 지도에 표시하며 일반 단지 순서를 바꾸지 않는다.
+- 조회 키는 세션 버전·placement·bounds로 분리한다. 최대5페이지(페이지당20스캔)까지 감소 keyset을 따라 빈 페이지도 이어 읽는다. 반복/역행/중복/후속 오류 시 부분 성공을 반환하지 않는다.
+- LIVE는 활성 지도에서20초 주기로 재검증하고 응답 신선도는 요청 시작 기준30초로 제한한다. DISABLED는 polling하지 않는다. 새 응답 전달 전에 표시 시계를 갱신하며 진행 중인 정상 재검증의 일시 비노출을 화면 이탈/재노출로 집계하지 않는다. 오류·세션/실제 화면 이탈 후보는 제거한다. QueryObserver 이탈 시 signal 취소, 자동 재시도 없음. 중지 반영은 push가 아닌 재검증 상한이며 일반 단지 상태와 분리한다.
+- 기존 인증 /members/me의 memberId로 기기 SecureStore 키만 분리한다. 광고 요청에는 프로필·회원 ID를 추가하지 않는다. 저장 값은 광고 숨김 ID·최근 표시 시각뿐이다. 숨김 저장 성공 후 모든 배치에 적용하며 저장 실패 시 광고만 비노출한다. 현재 화면에서 유지된 광고는 재노출이 아니며 이탈·복귀/앱 재시작에는10분 제한을 적용한다.
+- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 미연결 신고를 성공으로 표시하지 않는다.
+- 서버 schema/ERD/Flyway·운영 설정 변경 없음. 전체 FE-021 인수 완료는 Android Mapbox/실서버 검증을 별도로 통과해야 한다.
 
 ### BE-044 앱 게시 조회 완료 계약 (2026-10-29)
 
@@ -93,7 +97,7 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 - 모두 기존 앱 Bearer JWT 필수이며 관리자 쿠키만으로는 401. 모든 성공/차단 응답은 no-store. 사진은 inline/nosniff.
 - 상세/사진은 query parameter를 허용하지 않는다. campaignId는 양수 Long, assetId는 UUID. 형식 오류는 400.
 - 목록 query·제한 스캔·커서는 아래 10/24 계약과 동일하다. size는 DB 스캔 크기이며 광고 빈도 정책이 아니다.
-- LIVE도 policy.maxCount/minRepeatMs/listGap은 null. 정책 확정 없이 프론트에서 임의 빈도·간격을 만들지 않는다.
+- FE-021 사용자 승인(10/29): LIVE policy는 MAP `{maxCount:3,minRepeatMs:600000,listGap:6}`, LIST `{maxCount:2,minRepeatMs:600000,listGap:6}`. DISABLED와 관리자 preview의 null 정책은 그대로다. 운영 gate 활성화 승인은 이 수치 확정과 별개다.
 - 캠페인 미삭제/APPROVED/현재=승인 revision, 광고주 미삭제/ACTIVE/DEVELOPER_ADVERTISER, 필수 자료·출처·사용권·계약·서울 코드·`[startsAt,endsAt)`를 매번 재확인한다. 목록은 viewport/placement도 확인한다.
 - 기본 검수용 관리자 응답의 externalDisplayEnabled/displayEligible=false는 변경하지 않는다. 관리자 미리보기와 별개의 앱용 공개 allow-list를 사용한다.
 

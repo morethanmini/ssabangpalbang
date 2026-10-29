@@ -80,7 +80,9 @@ class BmCampaignPublicationPostgresTest extends BmAdminIntegrationTestSupport {
     @Test void liveListAndDetailExposeOnlyReviewedPublicFieldsWithoutWrites()throws Exception{
         var c=loginBm();var d=draft(c,-60,600,127.0);approve(c,d.id());long audits=count("presale_campaign_audit"),revisions=count("presale_campaign_revision");
         var page=feed("");assertThat(page.path("mode").asText()).isEqualTo("LIVE");assertThat(page.path("displayEnabled").asBoolean()).isTrue();assertThat(page.path("items").findValuesAsText("campaignId")).contains(Long.toString(d.id()));
-        assertThat(page.path("policy").path("maxCount").isNull()).isTrue();assertThat(page.path("policy").path("minRepeatMs").isNull()).isTrue();assertThat(page.path("policy").path("listGap").isNull()).isTrue();
+        assertThat(page.path("policy").path("maxCount").asInt()).isEqualTo(3);assertThat(page.path("policy").path("minRepeatMs").asLong()).isEqualTo(600000);assertThat(page.path("policy").path("listGap").asInt()).isEqualTo(6);
+        var list=data(mvc.perform(get(APP+QUERY.replace("placement=MAP","placement=LIST")).header("Authorization","Bearer test-app-user")).andExpect(status().isOk()).andReturn());
+        assertThat(list.path("policy").path("maxCount").asInt()).isEqualTo(2);assertThat(list.path("policy").path("minRepeatMs").asLong()).isEqualTo(600000);assertThat(list.path("policy").path("listGap").asInt()).isEqualTo(6);
         var row=detail(d.id());assertThat(row.path("advertisement").path("campaignId").asLong()).isEqualTo(d.id());assertThat(row.path("presale").path("siteName").asText()).isEqualTo("서울 가상 분양");
         assertThat(row.path("presale").path("price").path("minWon").asText()).isEqualTo("500000000");assertThat(row.path("presale").path("price").path("asOf").asText()).isEqualTo("2026-10-20");
         assertThat(row.path("presale").path("officialLinkReviewed").asBoolean()).isTrue();assertThat(row.path("photos").isArray()).isTrue();
