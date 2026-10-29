@@ -211,6 +211,8 @@ export default function ChatRoomScreen() {
     isConnected,
     isStudyCompleted,
     fatalError,
+    blockedSend,
+    clearBlockedSend,
     sendText,
     sendImage,
     deleteMessage,
@@ -385,6 +387,23 @@ export default function ChatRoomScreen() {
 
     appAlert('채팅방 오류', message, [{ text: '확인', onPress: goBackOrHome }]);
   }, [fatalError]);
+
+  // BE-028: 주민등록번호·불법 홍보처럼 막힌 메시지는 저장되지 않으므로 알리고, 입력칸이 비었으면 글을 되돌린다.
+  useEffect(() => {
+    if (!blockedSend) return;
+    const { message, text } = blockedSend;
+    // cancel 스타일이라 뒤로가기·배경 탭으로 닫아도 같은 동작을 한다.
+    appAlert('보내지 못했어요', message, [
+      {
+        text: '확인',
+        style: 'cancel',
+        onPress: () => {
+          if (text) setInputText((current) => (current.length === 0 ? text : current));
+          clearBlockedSend();
+        },
+      },
+    ]);
+  }, [blockedSend, clearBlockedSend]);
 
   const renderItems = useMemo(
     () => buildRenderItems(hideBlockedSenders(messages, blockedMemberIds)),

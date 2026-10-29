@@ -12,6 +12,10 @@ import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberRole;
@@ -37,6 +41,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -88,7 +93,11 @@ class ChatNewStudyFlowRegressionTest {
                 chatMessageRepository,
                 chatReadStatusRepository,
                 mediaPresignedUrlProvider,
-                eventPublisher
+                eventPublisher,
+                new CommunityTextModerationService(
+                        new CommunityTextModerator(new PublicTextPrivacyInspector()),
+                        mock(AutoModerationReportRepository.class)
+                )
         );
     }
 

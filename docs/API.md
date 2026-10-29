@@ -28634,6 +28634,7 @@ Content-Type: application/json
 | --- | --- | --- |
 | 400 | `COMMON_INVALID_REQUEST` | content가 비어 있음 |
 | 400 | `CHAT_MESSAGE_TYPE_INVALID` | TEXT 메시지가 아님(IMAGE·SYSTEM) |
+| 400 | `CONTENT_MODERATION_BLOCKED` | BE-028: 새 본문에 주민등록번호 형식이나 불법 홍보 표현이 있음. 원문은 바뀌지 않음 |
 | 401 | `UNAUTHORIZED` | Access Token 없음/무효 |
 | 403 | `CHAT_FORBIDDEN` | 해당 스터디의 ACTIVE 멤버가 아님 |
 | 403 | `CHAT_MESSAGE_EDIT_FORBIDDEN` | 본인이 보낸 메시지가 아님 |
@@ -28771,6 +28772,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_STUDY_COMPLETED` | STOMP ERROR 프레임 | SEND 시 스터디가 `COMPLETED` 상태임(SUBSCRIBE는 허용) |
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
+| `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
 | `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
@@ -28784,6 +28786,7 @@ TEXT / IMAGE / SYSTEM
 - 완료된 스터디는 기존 채팅 구독·이력 조회는 허용하되 신규 TEXT·IMAGE 발행은 차단한다.
 - 연결 해제 후 재접속하면 REST 채팅 이력 API로 누락 메시지를 복원한다.
 - 사진 메시지는 먼저 `CHAT_IMAGE` 용도의 파일 업로드를 완료한 뒤 `imageFileId`를 발행한다.
+- BE-028 채팅 글 점검(전송·수정): 스터디원끼리 약속을 잡는 대화라 커뮤니티 글보다 좁게 막는다. 주민등록번호 형식과 불법 도박·조건만남 홍보만 막고, 휴대전화 번호·오픈채팅 링크·욕설은 막지 않는다. 개인 대화라 운영자 신고 큐(자동 신고)에도 올리지 않는다. 로그에는 사유 코드만 남긴다.
 
 ### BE-013 채팅 IMAGE 메시지 처리 범위 완료
 
