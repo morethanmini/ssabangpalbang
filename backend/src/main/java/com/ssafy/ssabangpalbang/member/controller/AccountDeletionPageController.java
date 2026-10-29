@@ -198,12 +198,13 @@ public class AccountDeletionPageController {
                   <li>14일이 지나면 이메일·닉네임·비밀번호, 소셜 로그인 연결, 관심 단지·리포트 찜,
                       팔로우·차단 목록, 알림 기록, 챗봇 대화, 임장 기록(메모·사진·음성),
                       받은 스터디원 평가를 지우고 계정 정보를 익명 처리해요.</li>
-                  <li>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.
+                  <li>작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.
                       함께 지우려면 아래에서 선택해 주세요.</li>
                   <li>이미 만들어진 임장 리포트는 스터디의 공동 결과물이라 남아요.</li>
                   <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
                   <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
                       스터디원에게 알림이 가요.</li>
+                  <li>지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.</li>
                 </ul>
                 %s
                 <form method="post" action="%s">
@@ -211,7 +212,7 @@ public class AccountDeletionPageController {
                   <label>비밀번호<input type="password" name="password" autocomplete="current-password" required></label>
                   <label>확인 문구 (회원탈퇴 입력)<input type="text" name="confirmationText" required></label>
                   <label class="check"><input type="checkbox" name="deleteContents" value="true">
-                    작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제</label>
+                    작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제</label>
                   <button type="submit">계정 삭제 요청</button>
                 </form>
                 <p class="divider">네이버·카카오로 가입했다면</p>
@@ -230,17 +231,18 @@ public class AccountDeletionPageController {
                 <ul>
                   <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
                   <li>14일이 지나면 챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가도 지워요.</li>
-                  <li>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.</li>
+                  <li>작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.</li>
                   <li>이미 만들어진 임장 리포트는 스터디의 공동 결과물이라 남아요.</li>
                   <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
                   <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
                       스터디원에게 알림이 가요.</li>
+                  <li>지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.</li>
                 </ul>
                 <form method="post" action="%s/social">
                   <input type="hidden" name="token" value="%s">
                   <label>확인 문구 (회원탈퇴 입력)<input type="text" name="confirmationText" required></label>
                   <label class="check"><input type="checkbox" name="deleteContents" value="true">
-                    작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제</label>
+                    작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제</label>
                   <button type="submit">계정 삭제 요청</button>
                 </form>
                 %s
