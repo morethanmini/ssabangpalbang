@@ -12,6 +12,10 @@ import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -65,7 +70,11 @@ class ChatMessageServiceTest {
                 chatMessageWriter,
                 chatImageValidator,
                 memberRepository,
-                mediaPresignedUrlProvider
+                mediaPresignedUrlProvider,
+                new CommunityTextModerationService(
+                        new CommunityTextModerator(new PublicTextPrivacyInspector()),
+                        mock(AutoModerationReportRepository.class)
+                )
         );
         lenient().when(chatMessageRepository.findBySenderIdAndClientMessageId(SENDER_ID, CLIENT_MESSAGE_ID))
                 .thenReturn(Optional.empty());
@@ -85,6 +94,50 @@ class ChatMessageServiceTest {
                 eq(CLIENT_MESSAGE_ID), any(ChatSenderResponse.class)
         );
         verifyNoInteractions(chatImageValidator);
+    }
+
+    @Test
+    void 주민등록번호나_불법_홍보가_있는_TEXT는_저장하지_않고_CONTENT_MODERATION_BLOCKED를_던진다() {
+        for (String content : new String[]{"제 번호 900101-1234567 확인용", "토토 사이트 추천합니다 가입코드 777"}) {
+            ChatMessageSendRequest request = new ChatMessageSendRequest("TEXT", content, null, CLIENT_MESSAGE_ID);
+
+            assertThatThrownBy(() -> chatMessageService.handleSend(STUDY_ID, SENDER_ID, request))
+                    .isInstanceOf(ChatSendRejectedException.class)
+                    .satisfies(exception -> {
+                        ChatSendRejectedException rejected = (ChatSendRejectedException) exception;
+                        assertThat(rejected.getErrorCode()).isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+                        assertThat(rejected.getClientMessageId()).isEqualTo(CLIENT_MESSAGE_ID);
+                        assertThat(rejected.getMessage()).doesNotContain(content);
+                    });
+        }
+        verify(chatMessageWriter, never()).saveText(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 막힌_메시지를_고쳐_같은_clientMessageId로_다시_보내면_저장한다() {
+        assertThatThrownBy(() -> chatMessageService.handleSend(STUDY_ID, SENDER_ID,
+                new ChatMessageSendRequest("TEXT", "제 번호 900101-1234567 확인용", null, CLIENT_MESSAGE_ID)))
+                .isInstanceOf(ChatSendRejectedException.class);
+
+        chatMessageService.handleSend(STUDY_ID, SENDER_ID,
+                new ChatMessageSendRequest("TEXT", "번호는 따로 알려 드릴게요", null, CLIENT_MESSAGE_ID));
+
+        verify(chatMessageWriter, times(1)).saveText(
+                eq(STUDY_ID), eq(SENDER_ID), eq("번호는 따로 알려 드릴게요"),
+                eq(CLIENT_MESSAGE_ID), any(ChatSenderResponse.class)
+        );
+    }
+
+    @Test
+    void 스터디원끼리_연락처나_오픈채팅_링크를_나누는_TEXT는_저장한다() {
+        String content = "늦으면 010-1234-5678로 연락 주세요 open.kakao.com/o/sAbCdEf";
+        ChatMessageSendRequest request = new ChatMessageSendRequest("TEXT", content, null, CLIENT_MESSAGE_ID);
+
+        chatMessageService.handleSend(STUDY_ID, SENDER_ID, request);
+
+        verify(chatMessageWriter).saveText(
+                eq(STUDY_ID), eq(SENDER_ID), eq(content), eq(CLIENT_MESSAGE_ID), any(ChatSenderResponse.class)
+        );
     }
 
     @Test
