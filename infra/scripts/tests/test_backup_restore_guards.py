@@ -15,12 +15,14 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP_SCRIPT = ROOT / "infra" / "scripts" / "backup-postgres.sh"
 RESTORE_SCRIPT = ROOT / "infra" / "scripts" / "restore-postgres-isolated.sh"
+PRUNE_SCRIPT = ROOT / "infra" / "scripts" / "prune-db-dumps.sh"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -681,7 +683,162 @@ class RestoreGuardsTest(ScriptTestCase):
         self.assertIn("partially restored", result.stderr)
 
 
+class PruneDumpsTest(ScriptTestCase):
+    """BE-016 Q1: dumps older than 7 days go, the newest always stays, dry-run by default."""
+
+    BOOTSTRAP = "cd/db-auto-bootstrap-{stamp}/pre-migration.dump"
+    REHEARSAL = "cd/ops-228/rehearsal-{stamp}/prod-{stamp}.dump"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.cfg = self.tmp_path / "cfg"
+        (self.cfg / "cd").mkdir(parents=True)
+
+    def make_dump(self, pattern: str, stamp: str, age_days: float, root: Path | None = None) -> tuple[Path, Path]:
+        dump = (root or self.cfg) / pattern.format(stamp=stamp)
+        dump.parent.mkdir(parents=True, exist_ok=True)
+        dump.write_bytes(b"FAKE-DUMP-BYTES")
+        checksum = Path(str(dump) + ".sha256")
+        checksum.write_text(f"{'0' * 64}  {dump.name}\n", encoding="utf-8", newline="\n")
+        when = time.time() - age_days * 86400
+        for path in (dump, checksum):
+            os.utime(path, (when, when))
+        return dump, checksum
+
+    def run_prune(self, *args: str, **env_overrides: str) -> subprocess.CompletedProcess[str]:
+        assert self.bash is not None
+        env = self.base_env()
+        env.update({"DUMP_ROOT": to_bash_path(self.cfg)})
+        env.update(env_overrides)
+        return subprocess.run(
+            [str(self.bash), to_bash_path(PRUNE_SCRIPT), *args],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+
+    def test_prune_dry_run_lists_without_deleting(self) -> None:
+        old, old_sum = self.make_dump(self.BOOTSTRAP, "20261019T000000Z", 10)
+        new, _ = self.make_dump(self.REHEARSAL, "20261028T000000Z", 1)
+        result = self.run_prune()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("PRUNE_MODE=dry-run", result.stdout)
+        self.assertRegex(result.stdout, r"WOULD_DELETE age_days=10 dump=\S*pre-migration\.dump checksum=present")
+        self.assertRegex(result.stdout, r"KEEP newest age_days=1 dump=\S*prod-20261028T000000Z\.dump")
+        for path in (old, old_sum, new):
+            self.assertTrue(path.exists(), path)
+
+    def test_prune_apply_deletes_only_expired_pairs(self) -> None:
+        expired = [
+            self.make_dump(self.BOOTSTRAP, "20261019T000000Z", 10),
+            self.make_dump(self.REHEARSAL, "20261020T000000Z", 9),
+        ]
+        within = self.make_dump(self.BOOTSTRAP, "20261023T000000Z", 6)
+        newest = self.make_dump(self.REHEARSAL, "20261027T000000Z", 2)
+        result = self.run_prune("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("SUMMARY kept=2 expired=2 deleted=2 failed=0", result.stdout)
+        for dump, checksum in expired:
+            self.assertFalse(dump.exists(), dump)
+            self.assertFalse(checksum.exists(), checksum)
+            self.assertTrue(dump.parent.is_dir(), "directories are not removed")
+        for dump, checksum in (within, newest):
+            self.assertTrue(dump.exists(), dump)
+            self.assertTrue(checksum.exists(), checksum)
+
+    def test_prune_always_keeps_newest_dump(self) -> None:
+        oldest, _ = self.make_dump(self.BOOTSTRAP, "20261001T000000Z", 28)
+        newest, newest_sum = self.make_dump(self.REHEARSAL, "20261010T000000Z", 19)
+        result = self.run_prune("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertFalse(oldest.exists())
+        self.assertTrue(newest.exists())
+        self.assertTrue(newest_sum.exists())
+        self.assertRegex(result.stdout, r"KEEP newest age_days=19 ")
+
+    def test_prune_forbidden_root_exits_1_without_deleting(self) -> None:
+        forbidden = self.tmp_path / "postgres-prod-data"
+        (forbidden / "cd").mkdir(parents=True)
+        old, _ = self.make_dump(self.BOOTSTRAP, "20261001T000000Z", 28, root=forbidden)
+        self.make_dump(self.BOOTSTRAP, "20261002T000000Z", 27, root=forbidden)
+        result = self.run_prune("--apply", DUMP_ROOT=to_bash_path(forbidden))
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("forbidden path", result.stderr)
+        self.assertTrue(old.exists())
+
+    def test_prune_rejects_bad_arguments_and_days(self) -> None:
+        old, _ = self.make_dump(self.BOOTSTRAP, "20261001T000000Z", 28)
+        self.make_dump(self.BOOTSTRAP, "20261002T000000Z", 27)
+        for args, env in (
+            (("--apply-now",), {}),
+            (("--apply",), {"RETENTION_DAYS": "0"}),
+            (("--apply",), {"RETENTION_DAYS": "7d"}),
+            (("--apply",), {"DUMP_ROOT": to_bash_path(self.tmp_path / "missing")}),
+        ):
+            result = self.run_prune(*args, **env)
+            self.assertEqual(result.returncode, 1, (args, env, result.stdout))
+            self.assertTrue(old.exists(), (args, env))
+
+    def test_prune_ignores_files_outside_the_dump_patterns(self) -> None:
+        self.make_dump(self.REHEARSAL, "20261028T000000Z", 1)
+        others = []
+        for rel in (
+            "cd/db-auto-bootstrap-20261001T000000Z/notes.log",
+            "cd/other-20261001T000000Z/pre-migration.dump",
+            "cd/ops-228/rehearsal-20261001T000000Z/tmp-pg.env",
+            "cd/status/abc.auto.release.failed",
+        ):
+            path = self.cfg / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+            when = time.time() - 30 * 86400
+            os.utime(path, (when, when))
+            others.append(path)
+        result = self.run_prune("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("SUMMARY kept=1 expired=0 deleted=0 failed=0", result.stdout)
+        for path in others:
+            self.assertTrue(path.exists(), path)
+
+    def test_prune_sourcing_backup_script_defines_guard_only(self) -> None:
+        self.install_fake_pg_dump()
+        assert self.bash is not None
+        env = self.base_env()
+        result = subprocess.run(
+            [
+                str(self.bash),
+                "-c",
+                'source "$1" && is_forbidden_path /srv/postgres-prod-data && echo GUARD_LOADED',
+                "sh",
+                to_bash_path(BACKUP_SCRIPT),
+            ],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GUARD_LOADED", result.stdout)
+        self.assertNotIn("BACKUP_DIR is required", result.stderr)
+        self.assertNotIn("pg_dump", self.fake_calls())
+
+
 class StaticPolicyTest(unittest.TestCase):
+    def test_prune_script_defaults_to_dry_run_and_reuses_backup_guard(self) -> None:
+        prune = PRUNE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('mode="dry-run"', prune)
+        self.assertIn("--apply", prune)
+        self.assertIn('source "${HERE}/backup-postgres.sh"', prune)
+        self.assertIn("is_forbidden_path", prune)
+        self.assertIn('RETENTION_DAYS="${RETENTION_DAYS:-7}"', prune)
+
     def test_scripts_keep_core_safety_phrases(self) -> None:
         backup = BACKUP_SCRIPT.read_text(encoding="utf-8")
         restore = RESTORE_SCRIPT.read_text(encoding="utf-8")
