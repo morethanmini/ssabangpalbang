@@ -69,8 +69,8 @@ import { DistrictCountCard } from '@/features/map/DistrictCountCard';
 import { POI_LABEL_STYLE_OVERRIDE, useFacilityFilters } from '@/features/map/facilityFilters';
 import { isMapSheetExpanded } from '@/features/map/mapSheetControls';
 import { ApartmentListCard as ApartmentRowItem } from '@/features/map/ApartmentListCard';
-import { useSponsoredAds } from '@/features/advertising/AdPlacements';
-import { usePresaleFeedStatus } from '@/features/advertising/usePresaleFeedStatus';
+import { useSponsoredAds, useAdvertisingSource } from '@/features/advertising/AdPlacements';
+import { usePresaleAdvertising } from '@/features/advertising/usePresaleAdvertising';
 import {
   createAdViewportScheduler,
   insertSponsoredRows,
@@ -447,11 +447,7 @@ export default function MapScreen() {
     AppState.currentState === 'active',
   );
   const [selectedAdId, setSelectedAdId] = useState<string | null>(null);
-  const { ads: mapAds, source: advertisingSource } = useSponsoredAds({
-    placement: 'map',
-    bounds: adViewport,
-  });
-  const { ads: listAds } = useSponsoredAds({ placement: 'list', bounds: adViewport });
+  const inheritedAdvertisingSource = useAdvertisingSource();
   const adViewportScheduler = useMemo(
     () => createAdViewportScheduler(setAdViewport, VIEWPORT_DEBOUNCE_MS),
     [],
@@ -640,15 +636,21 @@ export default function MapScreen() {
     searchInput.trim().length === 0 &&
     !isRemoteList &&
     !isDistrictMode;
-  const appFeedEnabled = advertisingContextActive && advertisingSource === null;
-  const mapFeedStatus = usePresaleFeedStatus(
+  const appFeedEnabled = advertisingContextActive && inheritedAdvertisingSource === null;
+  const liveAdvertising = usePresaleAdvertising(adViewport, appFeedEnabled);
+  const effectiveAdvertisingSource = inheritedAdvertisingSource ?? liveAdvertising.source;
+  const { ads: mapAds, source: advertisingSource } = useSponsoredAds(
     { placement: 'map', bounds: adViewport },
-    appFeedEnabled,
+    effectiveAdvertisingSource,
   );
-  usePresaleFeedStatus({ placement: 'list', bounds: adViewport }, appFeedEnabled);
-  // 요청 가능 여부와 광고 표시 준비를 분리한다. 현재 DISABLED 앱 응답은 source=null 유지.
+  const { ads: listAds } = useSponsoredAds(
+    { placement: 'list', bounds: adViewport },
+    effectiveAdvertisingSource,
+  );
+  // 첫 bounds 요청은 source.ready에 의존하지 않는다.
   const advertisingReady =
-    advertisingContextActive && (advertisingSource?.ready === true || mapFeedStatus.requestEnabled);
+    advertisingContextActive &&
+    (inheritedAdvertisingSource?.ready === true || liveAdvertising.requestEnabled);
   useEffect(() => {
     if (!advertisingReady) {
       adViewportScheduler.cancel();
@@ -1436,8 +1438,30 @@ export default function MapScreen() {
     organicListData,
     listAds,
     isRemoteList ? null : (advertisingSource?.listGap ?? null),
-    { headerId: selectedAd?.id, maxCount: advertisingSource?.policy?.maxCount ?? null },
+    {
+      headerId: selectedAd?.id,
+      maxCount:
+        (advertisingSource?.placements?.list?.policy ?? advertisingSource?.policy)?.maxCount ??
+        null,
+    },
   );
+  // 실제 지도 마커/삽입된 카드만 기기 내 재노출 기록에 포함한다. 과금 노출은 아니다.
+  const presentedAdIds = [
+    ...new Set([
+      ...mapAds.map((ad) => ad.id),
+      ...listData
+        .filter((row): row is SponsoredContent => typeof row.id === 'string')
+        .map((ad) => ad.id),
+      ...(selectedAd ? [selectedAd.id] : []),
+    ]),
+  ]
+    .sort()
+    .join(',');
+  const presentPresaleAds = liveAdvertising.present;
+  useEffect(() => {
+    if (!inheritedAdvertisingSource)
+      presentPresaleAds(presentedAdIds ? presentedAdIds.split(',') : []);
+  }, [inheritedAdvertisingSource, presentPresaleAds, presentedAdIds]);
 
   const sheetSubtitle = isDistrictZoom
     ? districtSummaryQuery.isLoading

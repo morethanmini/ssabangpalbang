@@ -268,3 +268,38 @@ export async function pagerPhotoPress() {
     await compile(`export function create(photo,onPhotoPress){return ${callback.getText(file)};}`)
   ).create;
 }
+
+export async function presaleSelectionFactory() {
+  const file = await source('../AdPlacements.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'useSponsoredAds');
+  assert.ok(fn);
+  return (
+    await compile(`export function create(selectSponsoredContent, inherited, isCoreTrack = false) {
+    const SourceContext = {}, useContext = () => inherited;
+    ${fn.getText(file).replace(/^export /, '')}
+    return useSponsoredAds;
+  }`)
+  ).create;
+}
+
+export async function renderSponsoredMarker() {
+  const file = await source('../SponsoredCard.tsx');
+  const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SponsoredMarker');
+  assert.ok(fn);
+  const { outputText } = ts.transpileModule(
+    `export function render(React, ad, onPress) {
+    const Pressable='button', Text='text', View='view', styles={};
+    ${fn.getText(file).replace(/^export /, '')}
+    return SponsoredMarker({ad,onPress,selected:true});
+  }`,
+    {
+      compilerOptions: {
+        jsx: ts.JsxEmit.React,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  );
+  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
+    .render;
+}

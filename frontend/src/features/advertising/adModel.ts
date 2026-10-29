@@ -18,6 +18,7 @@ export interface SponsoredContent {
   id: string;
   advertiserName: string;
   category: AdCategory;
+  campaignType?: 'PRESALE' | 'UNSOLD';
   /** SERVICE 카드만 사용. 확인되지 않은 업종은 제휴 필터 결과에 넣지 않는다. */
   serviceType?: PartnerServiceType;
   title: string;
