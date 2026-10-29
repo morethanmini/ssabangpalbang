@@ -497,6 +497,7 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
+| `GET` | `/api/v1/apartments/{apartmentId}/reports/cumulative` | 같은 단지 누적 리포트 조회 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
 | `GET` | `/api/v1/regions/districts/{districtCode}/dongs` | 선택한 구의 동 목록 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/apartments/{apartmentId}/studies` | 아파트별 모집 스터디 목록 조회 | 완료 | 최태선 |
@@ -19045,6 +19046,87 @@ content가 빈 배열
 ```
 
 ---
+
+## 같은 단지 누적 리포트 조회
+
+Method: GET
+Progress: 완료
+URI: /api/v1/apartments/{apartmentId}/reports/cumulative
+담당자: 박진우
+연동여부: Yes
+
+AI-011(S15P31F104-49). 같은 단지를 여러 스터디가 서로 다른 날 방문한 리포트를 방문일별로 모아, 분야별 반복 의견·상충 의견·최근 변화·새 관찰을 보여 준다.
+
+- **원본을 바꾸지 않는다.** 저장하지 않고 조회할 때마다 다시 만든다. 원본 리포트가 삭제·취소되면 다음 조회부터 빠진다.
+- **원본 선택:** 리포트 상세와 같은 열람 기준(생성 완료 `DONE`, 스터디 삭제·취소 아님, 스터디·단지·임장 세션 일치, 진행 단계 `COMPLETED`). 방문일(임장 시작) 기준 최근 10개까지. 다른 단지 리포트는 섞지 않는다.
+- **쓰는 정보:** 리포트에 이미 있는 제목·요약·분야별 요약과 의견 수만 쓴다. 참여자 의견 문장, 근거 원문(사진·메모·음성 변환문)은 읽지 않는다. 외부 모델을 쓰지 않는다(규칙 기반).
+- 예전 리포트의 분야 이름(`주차환경` 등)은 지금 체크리스트 분야 이름으로 맞춘다. `현장 총평`은 분야 목록에서 뺀다.
+- 읽을 수 없는 리포트 JSON은 그 리포트만 빼고, 숫자가 아닌 의견 수는 0으로 본다.
+
+### 규칙
+
+| 값 | 뜻 |
+| --- | --- |
+| `REPEATED_CAUTION` | 그 분야에 주의 의견이 있었던 방문이 2번 이상 |
+| `REPEATED_POSITIVE` | 그 분야에 좋다는 의견이 있었던 방문이 2번 이상 |
+| `CONFLICTING` | 그 분야에 좋다는 의견과 주의 의견이 모두 있었음(한 방문 안이든 여러 방문에 걸쳐서든) |
+| `NEW_IN_LATEST` | 방문일이 2개 이상인데 그 분야 의견이 최근 방문일에만 있음 |
+| `recentChange: IMPROVED` | 의견이 있던 직전 방문일엔 주의가 있었는데 최근 방문일엔 주의가 없음 |
+| `recentChange: WORSENED` | 의견이 있던 직전 방문일엔 주의가 없었는데 최근 방문일엔 주의가 있음 |
+
+같은 날 여러 스터디가 방문했으면 그날을 한 방문일로 묶어 비교한다(같은 날 안의 차이는 `CONFLICTING`으로만 표시). `note`의 "방문 N번"은 그 분야 의견이 있었던 방문 수다.
+
+`categories`는 반복 주의·상충·최근 변화가 있는 분야가 먼저 오고, 그다음 방문 수가 많은 순, 이름순이다.
+
+### Request
+
+- HTTP Method: `GET`
+- URI: `/api/v1/apartments/{apartmentId}/reports/cumulative`
+- 인증 필요: 필요(활성 회원)
+
+### Response
+
+```json
+{
+  "success": true,
+  "code": "REPORT_CUMULATIVE_SUCCESS",
+  "message": "단지 누적 리포트 조회에 성공했습니다.",
+  "data": {
+    "apartmentId": 1,
+    "visitCount": 2,
+    "firstVisitedOn": "2026-09-01",
+    "lastVisitedOn": "2026-10-20",
+    "visits": [
+      { "reportId": 52, "visitedOn": "2026-10-20", "title": "주말 오후 임장", "summary": "역이 가깝고 주차는 나아졌어요." },
+      { "reportId": 48, "visitedOn": "2026-09-01", "title": "평일 저녁 임장", "summary": "주차 공간이 부족했어요." }
+    ],
+    "categories": [
+      {
+        "category": "주차·차량",
+        "signals": ["CONFLICTING"],
+        "recentChange": "IMPROVED",
+        "note": "좋다는 의견과 주의 의견이 함께 있어요. 직전 방문과 달리 최근 방문(2026년 10월 20일)에서는 주의 의견이 없었어요.",
+        "entries": [
+          { "reportId": 52, "visitedOn": "2026-10-20", "summary": "지하 주차장 자리가 남았어요.", "positiveOpinionCount": 1, "cautionOpinionCount": 0 },
+          { "reportId": 48, "visitedOn": "2026-09-01", "summary": "저녁에 이중 주차가 많았어요.", "positiveOpinionCount": 0, "cautionOpinionCount": 2 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- 리포트가 없으면 `visitCount: 0`, 빈 목록을 200으로 준다. 앱은 방문이 2번 이상이고 `note`가 있는 분야가 있을 때만 리포트 목록 위에 누적 요약 카드를 보여 준다.
+- `note`는 규칙으로 만든 문장이며 안내할 내용이 없으면 `null`이다.
+
+### Error
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT_VALUE` 등 | 아파트 ID가 숫자가 아님 |
+| 401 | `UNAUTHORIZED` | 인증 없음 |
+| 404 | `MEMBER_NOT_FOUND` | 활성 회원이 아님 |
+| 404 | `APARTMENT_NOT_FOUND` | 아파트가 없음 |
 
 ## 아파트 키워드·현재 위치 주변 검색
 

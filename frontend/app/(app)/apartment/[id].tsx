@@ -27,6 +27,7 @@ import {
 } from '@/constants/colors';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import {
+  getApartmentCumulativeReport,
   getApartmentDetail,
   getApartmentReports,
   getApartmentStudies,
@@ -39,6 +40,7 @@ import {
 } from '@/features/apartment/components/detail/ApartmentDetailListSheet';
 import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
 import { ApartmentTransactionSheet } from '@/features/apartment/components/detail/ApartmentTransactionSheet';
+import { buildCumulativeHighlights } from '@/features/apartment/cumulativeReport';
 import { ApartmentReviewFormSheet } from '@/features/apartmentReview/ApartmentReviewFormSheet';
 import { ApartmentReviewSheet } from '@/features/apartmentReview/ApartmentReviewSheet';
 import {
@@ -162,6 +164,16 @@ export default function ApartmentDetailScreen() {
     queryKey: ['apartment', apartmentId, 'reports', LIST_SIZE] as const,
     enabled: isValidId && activePanel === 'reports',
     queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE),
+  });
+
+  // AI-011: 방문 리포트가 2개 이상일 때만 누적 요약을 읽는다. 실패하면 카드만 숨기고 목록은 그대로 보인다.
+  const cumulativeQuery = useQuery({
+    queryKey: ['apartment', apartmentId, 'reports', 'cumulative'] as const,
+    enabled:
+      isValidId &&
+      activePanel === 'reports' &&
+      (detailQuery.data?.completedReportCount ?? 0) >= 2,
+    queryFn: () => getApartmentCumulativeReport(apartmentId),
   });
 
   // 단지 리뷰(FE-037)는 공개 UGC 라 gps 빌드에만 있습니다(core 범위 제외).
@@ -321,6 +333,7 @@ export default function ApartmentDetailScreen() {
 
         <ApartmentDetailListSheet
           apartmentName={detail.name}
+          cumulative={buildCumulativeHighlights(cumulativeQuery.data)}
           isError={activeQuery.isError}
           isPending={activeQuery.isPending}
           items={activeItems}

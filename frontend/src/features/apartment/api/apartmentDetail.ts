@@ -137,6 +137,33 @@ export interface ApartmentReport {
   favoritedByMe: boolean;
 }
 
+/** AI-011 같은 단지 누적 리포트(GET /api/v1/apartments/{id}/reports/cumulative). */
+export interface CumulativeReportEntry {
+  reportId: number;
+  /** 'YYYY-MM-DD' */
+  visitedOn: string;
+  summary: string | null;
+  positiveOpinionCount: number;
+  cautionOpinionCount: number;
+}
+
+export interface CumulativeReportCategory {
+  category: string;
+  signals: string[];
+  recentChange: 'IMPROVED' | 'WORSENED' | null;
+  note: string | null;
+  entries: CumulativeReportEntry[];
+}
+
+export interface CumulativeReport {
+  apartmentId: number;
+  visitCount: number;
+  firstVisitedOn: string | null;
+  lastVisitedOn: string | null;
+  visits: { reportId: number; visitedOn: string; title: string | null; summary: string | null }[];
+  categories: CumulativeReportCategory[];
+}
+
 export interface PageData<T> {
   content: T[];
   totalElements: number;
@@ -229,5 +256,12 @@ export function getApartmentReports(
   return get<PageData<ApartmentReport>>(
     `/api/v1/apartments/${apartmentId}/reports?${query.toString()}`,
     '공개 리포트를 불러오지 못했습니다.',
+  );
+}
+
+export function getApartmentCumulativeReport(apartmentId: number): Promise<CumulativeReport> {
+  return get<CumulativeReport>(
+    `/api/v1/apartments/${apartmentId}/reports/cumulative`,
+    '누적 리포트를 불러오지 못했습니다.',
   );
 }
