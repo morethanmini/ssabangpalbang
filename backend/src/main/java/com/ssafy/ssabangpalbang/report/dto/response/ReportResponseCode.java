@@ -50,6 +50,10 @@ public enum ReportResponseCode implements ResponseCode {
     REPORT_ALREADY_UNFAVORITED(
             "REPORT_ALREADY_UNFAVORITED",
             "이미 찜하지 않은 리포트입니다."
+    ),
+    REPORT_CUMULATIVE_SUCCESS(
+            "REPORT_CUMULATIVE_SUCCESS",
+            "단지 누적 리포트 조회에 성공했습니다."
     );
 
     private final String code;
