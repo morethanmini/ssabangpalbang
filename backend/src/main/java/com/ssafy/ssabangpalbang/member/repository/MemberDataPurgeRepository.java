@@ -11,9 +11,10 @@ import java.util.List;
 /**
  * 탈퇴 유예가 끝난 회원의 core 단계 개인 데이터를 정리한다.
  *
- * <p>게시글·댓글·채팅·내가 쓴 스터디원 평가·아파트 리뷰는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
+ * <p>게시글·댓글·채팅·내가 쓴 스터디원 평가·아파트 리뷰·보낸 쪽지는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
  * 회원이 탈퇴할 때 함께 삭제를 고른 경우에만 {@link #softDeleteContents}로 지운다.
- * 이미 만든 임장 리포트는 스터디의 공동 결과물이라 남긴다.
+ * 이미 만든 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·일정은 스터디의 공동 기록이라 남긴다.
+ * 이 범위를 바꾸면 docs/API.md "회원 탈퇴" 처리 기준과 {@code AccountDeletionPageController} 안내를 함께 고친다.
  *
  * <p>저장소의 사진·음성 원본은 여기서 {@code expires_at}만 지금으로 당겨 두고,
  * 트랜잭션이 끝난 뒤 {@link #findFilesToErase}로 골라 미디어 게이트웨이에서 지운다.
@@ -21,6 +22,9 @@ import java.util.List;
 @Repository
 @RequiredArgsConstructor
 public class MemberDataPurgeRepository {
+
+    public static final String PURGED_POST_TITLE = "삭제된 글";
+    public static final String PURGED_POST_CONTENT = "탈퇴한 회원이 삭제한 글입니다.";
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -53,6 +57,20 @@ public class MemberDataPurgeRepository {
         );
         jdbcTemplate.update(
                 "DELETE FROM notification WHERE recipient_id = ?",
+                memberId
+        );
+        // 팔로우·스터디 신청 알림 본문에는 보낸 회원의 닉네임이 들어 있어 받은 사람 쪽에서도 지운다.
+        jdbcTemplate.update(
+                """
+                        DELETE FROM notification
+                        WHERE actor_id = ?
+                          AND type IN ('MEMBER_FOLLOWED', 'STUDY_APPLICATION_SUBMITTED')
+                        """,
+                memberId
+        );
+        // 신청 행과 상태는 스터디 이력이라 남기고, 본인이 쓴 소개글만 지운다.
+        jdbcTemplate.update(
+                "UPDATE study_application SET intro = NULL WHERE applicant_id = ? AND intro IS NOT NULL",
                 memberId
         );
         jdbcTemplate.update(
@@ -118,32 +136,50 @@ public class MemberDataPurgeRepository {
 
     /**
      * 자동 리포트 게시글은 회원이 삭제할 수 없는 공용 리포트라 남긴다.
+     *
+     * <p>게시글·댓글·아파트 리뷰는 삭제 표시와 함께 본문도 비운다(게시글은 제약 때문에 제목·본문을 고정 문구로 바꾼다).
+     * 이미 지운 글도 본문이 DB에 남아 있으므로 같이 비운다. 신고 대응에 필요한 내용은 {@code content_report.snapshot}이 따로 보관한다.
      */
     public void softDeleteContents(Long memberId, Instant deletedAt) {
         Timestamp timestamp = Timestamp.from(deletedAt);
+        // post.title·content는 ck_post_title_not_blank·ck_post_content_length(V6)로 비울 수 없어
+        // 원문 대신 고정 문구를 넣는다.
         jdbcTemplate.update(
                 """
                         UPDATE post
-                        SET deleted_at = ?,
+                        SET title = ?,
+                            content = ?,
+                            deleted_at = COALESCE(deleted_at, ?),
                             updated_at = ?
                         WHERE author_id = ?
                           AND is_auto_report = FALSE
-                          AND deleted_at IS NULL
+                          AND (deleted_at IS NULL OR title <> ? OR content <> ?)
+                        """,
+                PURGED_POST_TITLE,
+                PURGED_POST_CONTENT,
+                timestamp,
+                timestamp,
+                memberId,
+                PURGED_POST_TITLE,
+                PURGED_POST_CONTENT
+        );
+        // post_comment.content는 NOT NULL이라 빈 문자열로 비운다.
+        jdbcTemplate.update(
+                """
+                        UPDATE post_comment
+                        SET content = '',
+                            deleted_at = COALESCE(deleted_at, ?),
+                            updated_at = ?
+                        WHERE author_id = ?
+                          AND (deleted_at IS NULL OR content <> '')
                         """,
                 timestamp,
                 timestamp,
                 memberId
         );
+        // 쪽지는 알림 행이 곧 본문이다. 글 삭제를 고르지 않았으면 남기고 발신자만 익명 닉네임으로 보인다.
         jdbcTemplate.update(
-                """
-                        UPDATE post_comment
-                        SET deleted_at = ?,
-                            updated_at = ?
-                        WHERE author_id = ?
-                          AND deleted_at IS NULL
-                        """,
-                timestamp,
-                timestamp,
+                "DELETE FROM notification WHERE actor_id = ? AND type = 'MESSAGE'",
                 memberId
         );
         jdbcTemplate.update(
@@ -163,11 +199,15 @@ public class MemberDataPurgeRepository {
         jdbcTemplate.update(
                 """
                         UPDATE apartment_review
-                        SET status = 'DELETED',
-                            deleted_reason = 'WITHDRAWAL',
+                        SET content = NULL,
+                            deleted_reason = CASE
+                                WHEN status = 'DELETED' THEN deleted_reason
+                                ELSE 'WITHDRAWAL'
+                            END,
+                            status = 'DELETED',
                             updated_at = ?
                         WHERE member_id = ?
-                          AND status <> 'DELETED'
+                          AND (status <> 'DELETED' OR content IS NOT NULL)
                         """,
                 timestamp,
                 memberId

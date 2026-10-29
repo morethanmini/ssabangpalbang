@@ -25,7 +25,11 @@ import com.ssafy.ssabangpalbang.study.repository.StudyApplicationRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -272,6 +276,32 @@ class MemberWithdrawalServiceTest {
                 .containsEntry("sessionId", 5L);
         verifyNoInteractions(fcmTokenRepository, refreshTokenStore);
         verify(memberWithdrawalRepository, never()).save(any(MemberWithdrawal.class));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 탈퇴_접수는_앱과_웹_모두_회원ID_원장ID_채널만_로그에_남긴다(CapturedOutput output) {
+        Member appMember = activeMember();
+        stubValidRequest(appMember);
+        when(memberWithdrawalRepository.save(any(MemberWithdrawal.class)))
+                .thenAnswer(invocation -> {
+                    MemberWithdrawal saved = invocation.getArgument(0);
+                    ReflectionTestUtils.setField(saved, "id", 77L);
+                    return saved;
+                });
+
+        service.withdraw(MEMBER_ID, request("회원탈퇴"));
+        when(memberRepository.findByIdForUpdate(MEMBER_ID))
+                .thenReturn(Optional.of(activeMember()));
+        service.requestWithdrawal(MEMBER_ID, MemberWithdrawalChannel.WEB, false);
+
+        String logs = output.getOut() + output.getErr();
+        assertThat(logs)
+                .contains("memberId=1 withdrawalId=77 channel=APP")
+                .contains("memberId=1 withdrawalId=77 channel=WEB")
+                .doesNotContain("member@example.com")
+                .doesNotContain("임장러")
+                .doesNotContain(REFRESH_TOKEN);
     }
 
     @Test

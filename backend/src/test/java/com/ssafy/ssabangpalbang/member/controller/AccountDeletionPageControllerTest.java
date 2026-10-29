@@ -67,6 +67,36 @@ class AccountDeletionPageControllerTest {
     }
 
     @Test
+    void 두_삭제_화면은_확장된_파기_범위와_남는_자료_백업_처리를_같은_문구로_안내한다() throws Exception {
+        when(webSocialAccountDeletionService.verify(
+                SocialProvider.KAKAO,
+                "code",
+                "state"
+        )).thenReturn("confirm-token");
+
+        String formPage = mockMvc.perform(get("/account/delete"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String socialPage = mockMvc.perform(get("/account/delete/oauth/kakao/callback")
+                        .param("code", "code")
+                        .param("state", "state"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        for (String page : new String[]{formPage, socialPage}) {
+            org.assertj.core.api.Assertions.assertThat(page)
+                    .contains("내가 보낸 팔로우·스터디 신청 알림, 스터디 신청 소개글")
+                    .contains("채팅과 보낸 쪽지는 익명화된 닉네임(탈퇴회원#…)으로 보여요")
+                    .contains("작성자가 \"탈퇴한 회원\"으로")
+                    .contains("선택하면 제목·본문까지 지워요")
+                    .contains("제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남아요")
+                    .contains("백업 보존 기간이 지나면 함께 사라져요")
+                    .contains("아파트 리뷰와 보낸 쪽지도 함께 삭제")
+                    .doesNotContain("모든 백업에서 즉시");
+        }
+    }
+
+    @Test
     void 소셜_본인_확인을_시작하면_제공자_로그인_화면으로_보낸다() throws Exception {
         when(webSocialAccountDeletionService.authorizeUrl(SocialProvider.KAKAO))
                 .thenReturn("https://kauth.kakao.com/oauth/authorize?state=s");

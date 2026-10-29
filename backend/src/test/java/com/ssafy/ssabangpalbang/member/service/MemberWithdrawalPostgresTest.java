@@ -3,13 +3,18 @@ package com.ssafy.ssabangpalbang.member.service;
 import com.ssafy.ssabangpalbang.auth.token.RefreshTokenStore;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalChannel;
+import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -83,6 +88,7 @@ class MemberWithdrawalPostgresTest {
     @Autowired MemberDataPurgeService memberDataPurgeService;
     @Autowired MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
     @Autowired MemberWithdrawalRepository memberWithdrawalRepository;
+    @Autowired MemberWithdrawalService memberWithdrawalService;
     @Autowired StudyRepository studyRepository;
 
     @MockitoBean RefreshTokenStore refreshTokenStore;
@@ -107,6 +113,7 @@ class MemberWithdrawalPostgresTest {
         }
         jdbcTemplate.update("DELETE FROM member_withdrawal");
         jdbcTemplate.update("DELETE FROM field_session");
+        jdbcTemplate.update("DELETE FROM study_application");
         jdbcTemplate.update("DELETE FROM study_member");
         jdbcTemplate.update("DELETE FROM study");
         jdbcTemplate.update("DELETE FROM post_comment");
@@ -114,6 +121,7 @@ class MemberWithdrawalPostgresTest {
         jdbcTemplate.update("DELETE FROM notification");
         jdbcTemplate.update("DELETE FROM follow");
         jdbcTemplate.update("DELETE FROM apartment_favorite");
+        jdbcTemplate.update("DELETE FROM apartment_review");
         jdbcTemplate.update("DELETE FROM apartment");
         jdbcTemplate.update("DELETE FROM fcm_token");
         jdbcTemplate.update("DELETE FROM social_account");
@@ -494,6 +502,220 @@ class MemberWithdrawalPostgresTest {
         assertThat(memberWithdrawalRecoveryService.isPendingEmail(
                 "back@example.com"
         )).isFalse();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void withdrawalAcceptanceLogsIdsAndChannelAfterCommitWithoutPersonalData(CapturedOutput output) {
+        Long memberId = insertMember("t3log@example.test", "로그확인회원", "ACTIVE");
+
+        memberWithdrawalService.requestWithdrawal(memberId, MemberWithdrawalChannel.WEB, false);
+
+        Long withdrawalId = jdbcTemplate.queryForObject(
+                "SELECT id FROM member_withdrawal WHERE member_id = ?",
+                Long.class,
+                memberId
+        );
+        assertThat(output.getOut() + output.getErr())
+                .contains("[member-withdrawal]")
+                .contains("memberId=" + memberId + " withdrawalId=" + withdrawalId + " channel=WEB")
+                .doesNotContain("t3log@example.test")
+                .doesNotContain("로그확인회원");
+    }
+
+    @Test
+    void purgeDeletesNotificationsWhoseBodyCarriesWithdrawnActorNickname() {
+        Long memberId = insertWithdrawnMember("t3a@example.test", "떠나는알림회원");
+        Long otherId = insertMember("t3a-b@example.test", "받는회원", "ACTIVE");
+        Long leaderId = insertMember("t3a-c@example.test", "스터디장", "ACTIVE");
+        Long apartmentId = insertApartment("BE016A");
+        Long studyId = insertStudy(apartmentId, leaderId, "RECRUITING");
+        insertNotification(otherId, memberId, "MEMBER_FOLLOWED", "'떠나는알림회원'님이 팔로우했어요.", "t3a-follow");
+        insertNotification(leaderId, memberId, "STUDY_APPLICATION_SUBMITTED",
+                "떠나는알림회원님이 스터디에 신청했어요.", "t3a-apply");
+        insertNotification(memberId, otherId, "MEMBER_FOLLOWED", "'받는회원'님이 팔로우했어요.", "t3a-received");
+        insertNotification(otherId, null, "REPORT_COMPLETED", "리포트가 완성됐어요.", "t3a-system");
+        insertNotification(otherId, leaderId, "MEMBER_FOLLOWED", "'스터디장'님이 팔로우했어요.", "t3a-unrelated");
+        Long withdrawalId = insertWithdrawal(memberId, false, Duration.ofDays(15));
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isTrue();
+
+        assertThat(count(
+                "notification WHERE actor_id = ? AND type IN ('MEMBER_FOLLOWED', 'STUDY_APPLICATION_SUBMITTED')",
+                memberId
+        )).isZero();
+        assertThat(count("notification WHERE recipient_id = ?", memberId)).isZero();
+        assertThat(count("notification WHERE idempotency_key IN ('t3a-system', 't3a-unrelated')"))
+                .isEqualTo(2);
+        assertThat(studyStatus(studyId)).isEqualTo("RECRUITING");
+    }
+
+    @Test
+    void purgeClearsStudyApplicationIntroButKeepsStatus() {
+        Long memberId = insertWithdrawnMember("t3b@example.test", "떠나는신청자");
+        Long otherId = insertMember("t3b-o@example.test", "남는신청자", "ACTIVE");
+        Long leaderId = insertMember("t3b-c@example.test", "신청받는스터디장", "ACTIVE");
+        Long apartmentId = insertApartment("BE016B");
+        Long studyId = insertStudy(apartmentId, leaderId, "RECRUITING");
+        Long applicationId = jdbcTemplate.queryForObject("""
+                INSERT INTO study_application (study_id, applicant_id, intro, status, decided_at)
+                VALUES (?, ?, '테스트 소개', 'REJECTED', now())
+                RETURNING id
+                """, Long.class, studyId, memberId);
+        Long otherApplicationId = jdbcTemplate.queryForObject("""
+                INSERT INTO study_application (study_id, applicant_id, intro)
+                VALUES (?, ?, '남는 소개')
+                RETURNING id
+                """, Long.class, studyId, otherId);
+        Long withdrawalId = insertWithdrawal(memberId, false, Duration.ofDays(15));
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isTrue();
+
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT intro, status, decided_at FROM study_application WHERE id = ?",
+                applicationId
+        )).containsEntry("intro", null)
+                .containsEntry("status", "REJECTED")
+                .doesNotContainEntry("decided_at", null);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT intro FROM study_application WHERE id = ?",
+                String.class,
+                otherApplicationId
+        )).isEqualTo("남는 소개");
+    }
+
+    @Test
+    void purgeDeletesSentMessagesOnlyWhenDeleteContents() {
+        Long keepingId = insertWithdrawnMember("t3c-keep@example.test", "쪽지남김");
+        Long deletingId = insertWithdrawnMember("t3c-delete@example.test", "쪽지지움");
+        Long recipientId = insertMember("t3c-r@example.test", "쪽지받는회원", "ACTIVE");
+        insertNotification(recipientId, keepingId, "MESSAGE", "남는 쪽지", "t3c-keep");
+        insertNotification(recipientId, deletingId, "MESSAGE", "지울 쪽지", "t3c-delete");
+        Long keepingWithdrawalId = insertWithdrawal(keepingId, false, Duration.ofDays(15));
+        Long deletingWithdrawalId = insertWithdrawal(deletingId, true, Duration.ofDays(15));
+
+        assertThat(memberDataPurgeService.purge(keepingWithdrawalId)).isTrue();
+        assertThat(memberDataPurgeService.purge(deletingWithdrawalId)).isTrue();
+
+        assertThat(count("notification WHERE actor_id = ? AND type = 'MESSAGE'", keepingId))
+                .isOne();
+        assertThat(count("notification WHERE actor_id = ? AND type = 'MESSAGE'", deletingId))
+                .isZero();
+        // 남긴 쪽지의 발신자는 채팅과 같이 익명화된 닉네임으로 보인다.
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE id = ?",
+                String.class,
+                keepingId
+        )).startsWith("탈퇴회원#");
+    }
+
+    @Test
+    void purgeClearsPostCommentAndReviewBodiesOnlyWhenDeleteContents() {
+        Long deletingId = insertWithdrawnMember("t3d-delete@example.test", "본문지움");
+        Long keepingId = insertWithdrawnMember("t3d-keep@example.test", "본문남김");
+        Long apartmentId = insertApartment("BE016D");
+        Long otherApartmentId = insertApartment("BE016E");
+        Long livePostId = insertPost(deletingId, "남아 있던 본문", false);
+        Long deletedPostId = insertPost(deletingId, "이미 지운 본문", true);
+        Long keptPostId = insertPost(keepingId, "남길 본문", false);
+        Long commentId = insertComment(livePostId, deletingId, "지울 댓글", false);
+        Long deletedCommentId = insertComment(keptPostId, deletingId, "이미 지운 댓글", true);
+        Long keptCommentId = insertComment(keptPostId, keepingId, "남길 댓글", false);
+        Long reviewId = insertReview(apartmentId, deletingId, "PUBLISHED", null, "지울 리뷰");
+        Long authorDeletedReviewId = insertReview(otherApartmentId, deletingId, "DELETED", "AUTHOR", "이미 지운 리뷰");
+        Long keptReviewId = insertReview(apartmentId, keepingId, "PUBLISHED", null, "남길 리뷰");
+
+        assertThat(memberDataPurgeService.purge(
+                insertWithdrawal(deletingId, true, Duration.ofDays(15))
+        )).isTrue();
+        assertThat(memberDataPurgeService.purge(
+                insertWithdrawal(keepingId, false, Duration.ofDays(15))
+        )).isTrue();
+
+        for (Long postId : new Long[]{livePostId, deletedPostId}) {
+            assertThat(count(
+                    "post WHERE id = ? AND title = ? AND content = ? AND deleted_at IS NOT NULL",
+                    postId,
+                    MemberDataPurgeRepository.PURGED_POST_TITLE,
+                    MemberDataPurgeRepository.PURGED_POST_CONTENT
+            )).as("post %d", postId).isOne();
+        }
+        for (Long id : new Long[]{commentId, deletedCommentId}) {
+            assertThat(count("post_comment WHERE id = ? AND content = '' AND deleted_at IS NOT NULL", id))
+                    .as("comment %d", id)
+                    .isOne();
+        }
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT content, status, deleted_reason FROM apartment_review WHERE id = ?",
+                reviewId
+        )).containsEntry("content", null)
+                .containsEntry("status", "DELETED")
+                .containsEntry("deleted_reason", "WITHDRAWAL");
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT content, status, deleted_reason FROM apartment_review WHERE id = ?",
+                authorDeletedReviewId
+        )).containsEntry("content", null)
+                .containsEntry("status", "DELETED")
+                .containsEntry("deleted_reason", "AUTHOR");
+
+        assertThat(count("post WHERE id = ? AND title = '제목' AND content = '남길 본문' AND deleted_at IS NULL", keptPostId))
+                .isOne();
+        assertThat(count("post_comment WHERE id = ? AND content = '남길 댓글' AND deleted_at IS NULL", keptCommentId))
+                .isOne();
+        assertThat(count("apartment_review WHERE id = ? AND content = '남길 리뷰' AND status = 'PUBLISHED'", keptReviewId))
+                .isOne();
+    }
+
+    private Long insertApartment(String complexCode) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES (?, '파기 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class, complexCode);
+    }
+
+    private void insertNotification(
+            Long recipientId,
+            Long actorId,
+            String type,
+            String body,
+            String idempotencyKey
+    ) {
+        jdbcTemplate.update("""
+                INSERT INTO notification (recipient_id, actor_id, type, body, idempotency_key)
+                VALUES (?, ?, ?, ?, ?)
+                """, recipientId, actorId, type, body, idempotencyKey);
+    }
+
+    private Long insertPost(Long authorId, String content, boolean deleted) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content, deleted_at)
+                VALUES ('FREE', ?, '제목', ?, CASE WHEN ? THEN now() END)
+                RETURNING id
+                """, Long.class, authorId, content, deleted);
+    }
+
+    private Long insertComment(Long postId, Long authorId, String content, boolean deleted) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post_comment (post_id, author_id, content, deleted_at)
+                VALUES (?, ?, ?, CASE WHEN ? THEN now() END)
+                RETURNING id
+                """, Long.class, postId, authorId, content, deleted);
+    }
+
+    private Long insertReview(
+            Long apartmentId,
+            Long memberId,
+            String status,
+            String deletedReason,
+            String content
+    ) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO apartment_review (
+                    apartment_id, member_id, rating, content, experience_type, status, deleted_reason
+                ) VALUES (?, ?, 4.5, ?, 'VISITED', ?, ?)
+                RETURNING id
+                """, Long.class, apartmentId, memberId, content, status, deletedReason);
     }
 
     private Long insertWithdrawnMember(String email, String nickname) {

@@ -40,6 +40,29 @@ public class AccountDeletionPageController {
     private static final String CONTENT_SECURITY_POLICY =
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
                     + "form-action 'self'; frame-ancestors 'none'";
+    // 파기 범위 안내. MemberDataPurgeRepository와 docs/API.md "회원 탈퇴" 처리 기준이 같은 항목을 말해야 한다.
+    private static final String DELETION_NOTICE = """
+            <ul>
+              <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
+              <li>14일이 지나면 이메일·닉네임·비밀번호, 소셜 로그인 연결, 관심 단지·리포트 찜,
+                  팔로우·차단 목록, 받은 알림, 내가 보낸 팔로우·스터디 신청 알림, 스터디 신청 소개글,
+                  챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가를 지우고 계정 정보를 익명 처리해요.</li>
+              <li>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 남아요.
+                  게시글·댓글·아파트 리뷰는 작성자가 "탈퇴한 회원"으로, 채팅과 보낸 쪽지는 익명화된 닉네임(탈퇴회원#…)으로 보여요.
+                  스터디원 평가에는 원래 작성자가 보이지 않아요.
+                  함께 지우려면 아래에서 선택해 주세요. 선택하면 제목·본문까지 지워요.</li>
+              <li>스터디장으로 만든 스터디의 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남아요.</li>
+              <li>이미 만들어진 임장 리포트는 스터디의 공동 결과물이라 남아요.</li>
+              <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
+              <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
+                  스터디원에게 알림이 가요.</li>
+              <li>서비스 백업에 남아 있던 정보는 백업 보존 기간이 지나면 함께 사라져요.</li>
+            </ul>
+            """;
+    private static final String DELETE_CONTENTS_CHECKBOX = """
+            <label class="check"><input type="checkbox" name="deleteContents" value="true">
+              작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지도 함께 삭제</label>
+            """;
 
     private final WebAccountDeletionService webAccountDeletionService;
     private final WebSocialAccountDeletionService webSocialAccountDeletionService;
@@ -193,25 +216,13 @@ public class AccountDeletionPageController {
         return layout("""
                 <h1>싸방팔방 계정 삭제 요청</h1>
                 <p>앱을 지웠어도 이 페이지에서 계정 삭제를 요청할 수 있어요.</p>
-                <ul>
-                  <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
-                  <li>14일이 지나면 이메일·닉네임·비밀번호, 소셜 로그인 연결, 관심 단지·리포트 찜,
-                      팔로우·차단 목록, 알림 기록, 챗봇 대화, 임장 기록(메모·사진·음성),
-                      받은 스터디원 평가를 지우고 계정 정보를 익명 처리해요.</li>
-                  <li>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.
-                      함께 지우려면 아래에서 선택해 주세요.</li>
-                  <li>이미 만들어진 임장 리포트는 스터디의 공동 결과물이라 남아요.</li>
-                  <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
-                  <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
-                      스터디원에게 알림이 가요.</li>
-                </ul>
+                %s
                 %s
                 <form method="post" action="%s">
                   <label>이메일<input type="email" name="email" autocomplete="email" required></label>
                   <label>비밀번호<input type="password" name="password" autocomplete="current-password" required></label>
                   <label>확인 문구 (회원탈퇴 입력)<input type="text" name="confirmationText" required></label>
-                  <label class="check"><input type="checkbox" name="deleteContents" value="true">
-                    작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제</label>
+                  %s
                   <button type="submit">계정 삭제 요청</button>
                 </form>
                 <p class="divider">네이버·카카오로 가입했다면</p>
@@ -220,31 +231,36 @@ public class AccountDeletionPageController {
                   <a class="naver" href="%s/oauth/naver">네이버로 본인 확인</a>
                 </div>
                 %s
-                """.formatted(error, PATH, PATH, PATH, contactSection()));
+                """.formatted(
+                DELETION_NOTICE,
+                error,
+                PATH,
+                DELETE_CONTENTS_CHECKBOX,
+                PATH,
+                PATH,
+                contactSection()
+        ));
     }
 
     private String socialConfirmPage(String token) {
         return layout("""
                 <h1>본인 확인이 끝났어요</h1>
                 <p>아래에서 확인 문구를 입력하면 계정 삭제를 요청해요. 이 화면은 10분 동안만 유효해요.</p>
-                <ul>
-                  <li>요청 후 <b>14일 동안</b>은 앱에서 다시 로그인하면 계정을 복구할 수 있어요.</li>
-                  <li>14일이 지나면 챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가도 지워요.</li>
-                  <li>작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰는 작성자가 "탈퇴한 회원"으로 바뀌어 남아요.</li>
-                  <li>이미 만들어진 임장 리포트는 스터디의 공동 결과물이라 남아요.</li>
-                  <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
-                  <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
-                      스터디원에게 알림이 가요.</li>
-                </ul>
+                %s
                 <form method="post" action="%s/social">
                   <input type="hidden" name="token" value="%s">
                   <label>확인 문구 (회원탈퇴 입력)<input type="text" name="confirmationText" required></label>
-                  <label class="check"><input type="checkbox" name="deleteContents" value="true">
-                    작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰도 함께 삭제</label>
+                  %s
                   <button type="submit">계정 삭제 요청</button>
                 </form>
                 %s
-                """.formatted(PATH, HtmlUtils.htmlEscape(token), contactSection()));
+                """.formatted(
+                DELETION_NOTICE,
+                PATH,
+                HtmlUtils.htmlEscape(token),
+                DELETE_CONTENTS_CHECKBOX,
+                contactSection()
+        ));
     }
 
     private String resultPage(WebAccountDeletionService.Result result) {
