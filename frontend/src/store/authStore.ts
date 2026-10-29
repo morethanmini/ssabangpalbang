@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { discardApartmentReviewDrafts } from '@/features/apartmentReview/apartmentReviewDraftStorage';
 import { discardFieldTrack } from '@/features/field/fieldTrackRunner';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import { tokenStorage } from '@/lib/tokenStorage';
@@ -139,8 +140,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ) {
           // 세션이 끝나면 임장 궤적 수집도 함께 끊고 메모리에 남은 좌표를 버립니다.
           // 로그아웃 뒤에도 위치를 계속 모으거나, 다음 사용자에게 이전 사용자의
-          // 경로가 남아 보이면 안 됩니다.
+          // 경로가 남아 보이면 안 됩니다. 쓰다 만 아파트 리뷰도 같은 이유로 지웁니다.
           discardFieldTrack();
+          discardApartmentReviewDrafts();
           set((state) => ({
             accessToken: null,
             status: 'unauthenticated',

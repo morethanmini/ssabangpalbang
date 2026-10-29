@@ -44,6 +44,7 @@ import { GlassSurface } from '@/components/GlassSurface';
 import { ApartmentFactBubbles } from '@/features/apartment/components/detail/ApartmentFactBubbles';
 import { formatCompletionYearMonth } from '@/features/apartment/format';
 import { apartmentImageSource } from '@/lib/apartmentImage';
+import { REVIEW_STAR_COLOR } from '@/features/apartmentReview/ReviewStars';
 import { ChatbotFab } from '@/features/chatbot/ChatbotFab';
 import { ContextualDetailAds } from '@/features/advertising/AdPlacements';
 
@@ -77,6 +78,10 @@ type ApartmentDetailSceneProps = {
   onOpenStudies?: () => void;
   /** 실거래 목록 시트를 엽니다. 없으면 진입 버튼을 그리지 않습니다(광고 미리보기 등). */
   onOpenTransactions?: () => void;
+  /** 단지 리뷰 시트를 엽니다(FE-037). 없으면 진입 버튼을 그리지 않습니다(core 빌드). */
+  onOpenReviews?: () => void;
+  /** 리뷰 진입 버튼에 보여 줄 요약. 아직 못 받았으면 null. */
+  reviewSummary?: { averageRating: number | null; reviewCount: number } | null;
   /** 추이 차트용 실거래 조회를 다시 시도합니다. */
   onRetryTransactions?: () => void;
   onShare: () => void;
@@ -179,6 +184,8 @@ export function ApartmentDetailScene({
   onOpenReports,
   onOpenStudies,
   onOpenTransactions,
+  onOpenReviews,
+  reviewSummary = null,
   onRetryTransactions,
   onShare,
   onToggleFavorite,
@@ -394,19 +401,40 @@ export function ApartmentDetailScene({
         reserveChatbotSpace={onOpenChatbot !== undefined}
       />
 
-      {onOpenTransactions !== undefined ? (
+      {onOpenTransactions !== undefined || onOpenReviews !== undefined ? (
         <View
           style={[styles.transactionEntryRow, { bottom: Math.max(98, insets.bottom + 88) + 76 }]}
         >
-          <Pressable
-            accessibilityLabel="실거래 전체 보기"
-            accessibilityRole="button"
-            onPress={onOpenTransactions}
-            style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
-          >
-            <Ionicons color={DARK_GREEN_COLOR} name="receipt-outline" size={15} />
-            <Text style={styles.transactionEntryText}>실거래 전체 보기</Text>
-          </Pressable>
+          {onOpenTransactions !== undefined ? (
+            <Pressable
+              accessibilityLabel="실거래 전체 보기"
+              accessibilityRole="button"
+              onPress={onOpenTransactions}
+              style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
+            >
+              <Ionicons color={DARK_GREEN_COLOR} name="receipt-outline" size={15} />
+              <Text style={styles.transactionEntryText}>실거래 전체 보기</Text>
+            </Pressable>
+          ) : null}
+          {onOpenReviews !== undefined ? (
+            <Pressable
+              accessibilityLabel={
+                reviewSummary === null || reviewSummary.reviewCount === 0
+                  ? '단지 리뷰 보기, 아직 리뷰 없음'
+                  : `단지 리뷰 보기, 평균 ${reviewSummary.averageRating ?? '-'}점, ${reviewSummary.reviewCount}개`
+              }
+              accessibilityRole="button"
+              onPress={onOpenReviews}
+              style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
+            >
+              <Ionicons color={REVIEW_STAR_COLOR} name="star" size={15} />
+              <Text style={styles.transactionEntryText}>
+                {reviewSummary === null || reviewSummary.reviewCount === 0
+                  ? '리뷰 남기기'
+                  : `${(reviewSummary.averageRating ?? 0).toFixed(1)} · 리뷰 ${reviewSummary.reviewCount}`}
+              </Text>
+            </Pressable>
+          ) : null}
           {transactionsFailed && onRetryTransactions !== undefined ? (
             <Pressable
               accessibilityLabel="실거래 추이를 불러오지 못했어요. 다시 시도"

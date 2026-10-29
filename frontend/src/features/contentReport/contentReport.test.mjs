@@ -27,7 +27,7 @@ test('AI 내용은 서버 사유 중 5개, 사람이 쓴 내용은 7개 전부�
     );
     assert.equal(contentReportTitle(targetType), 'AI 내용 신고');
   }
-  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE']) {
+  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE', 'APARTMENT_REVIEW']) {
     const values = contentReportReasons(targetType).map((reason) => reason.value);
     assert.deepEqual(values, [
       'ABUSE',
@@ -54,7 +54,7 @@ test('챗봇 답변 신고는 문구 위치 없이 숫자 id 와 description 으
 });
 
 test('게시글·댓글·채팅 신고도 문구 위치 없이 보낸다', () => {
-  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE']) {
+  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE', 'APARTMENT_REVIEW']) {
     const request = buildContentReportRequest(
       { targetType, targetId: 5, targetPart: null },
       'SPAM',
