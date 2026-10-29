@@ -28,11 +28,22 @@ from app.messaging.report_runtime import ReportRuntime, create_report_runtime
 from app.messaging.stt_runtime import SttRuntime, create_stt_runtime
 from app.rag.config import RagSettings, is_rag_enabled
 
+# httpx는 INFO에서 요청 URL 전체를 찍는다(S3 서명 다운로드 URL, Kakao 검색 ?query=).
+# httpcore는 DEBUG에서 같은 요청을 찍는다. LOG_LEVEL=DEBUG여도 낮아지지 않게 고정한다.
+_URL_LOGGING_LIBRARIES = ("httpx", "httpcore")
+
+
+def configure_logging() -> None:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    for name in _URL_LOGGING_LIBRARIES:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 load_ai_env()
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-)
+configure_logging()
 
 
 @asynccontextmanager

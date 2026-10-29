@@ -291,7 +291,8 @@ class ChatbotAnswerService:
         fallback_query: str,
     ) -> list[WebSearchResult]:
         query = await self._rewrite_query(request, profile, fallback_query)
-        logger.info("Chatbot web search query: %s", query)
+        # 검색어는 질문에서 나오므로(재작성 실패 시 질문 원문) 길이만 남긴다.
+        logger.info("Chatbot web search query length=%d", len(query))
         filter_enabled = (
             self.rewrite_provider is not None
             and self.settings.web_result_filter_enabled
