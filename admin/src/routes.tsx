@@ -16,6 +16,7 @@ import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
 import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
 import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
+import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 import { LinkDetailPage } from '@/pages/transactions/matches/LinkDetailPage';
@@ -105,6 +106,20 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     menu: 'bm',
     element: placeholder('중개사·매물', '박진우', 'FE-036'),
   },
+
+  // 임장 현황(MENTOR-12): 서버 admin.field-visit-overview.enabled 가 꺼져 있으면 404 라서
+  // 빌드 값 VITE_FIELD_VISIT_OVERVIEW=true(또는 개발 서버)일 때만 등록한다.
+  ...(import.meta.env.DEV || import.meta.env.VITE_FIELD_VISIT_OVERVIEW === 'true'
+    ? [
+        {
+          path: '/apartment/field-visits',
+          title: '임장 현황',
+          access: 'APARTMENT' as const,
+          menu: 'apartment' as const,
+          element: <FieldVisitOverviewPage />,
+        },
+      ]
+    : []),
 
   // 아파트·실거래
   ...(import.meta.env.DEV
