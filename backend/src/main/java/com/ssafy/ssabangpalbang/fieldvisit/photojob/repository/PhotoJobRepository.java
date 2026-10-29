@@ -32,6 +32,32 @@ public interface PhotoJobRepository extends JpaRepository<PhotoJob, Long> {
             @Param("stage") PhotoJobStage stage
     );
 
+    /** BE-076: 같은 사진을 함께 쓰는 기록들 중 하나가 가진 작업. */
+    @Query("""
+            select job
+            from PhotoJob job
+            where job.fieldRecordId in :fieldRecordIds
+              and job.stage = :stage
+            order by job.id
+            """)
+    List<PhotoJob> findByFieldRecordIdInAndStage(
+            @Param("fieldRecordIds") List<Long> fieldRecordIds,
+            @Param("stage") PhotoJobStage stage
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select job
+            from PhotoJob job
+            where job.fieldRecordId in :fieldRecordIds
+              and job.stage = :stage
+            order by job.id
+            """)
+    List<PhotoJob> findByFieldRecordIdInAndStageForUpdate(
+            @Param("fieldRecordIds") List<Long> fieldRecordIds,
+            @Param("stage") PhotoJobStage stage
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select job from PhotoJob job where job.jobId = :jobId")
     Optional<PhotoJob> findByJobIdForUpdate(@Param("jobId") String jobId);

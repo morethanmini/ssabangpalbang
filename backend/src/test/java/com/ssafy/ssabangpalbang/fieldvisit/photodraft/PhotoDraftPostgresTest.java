@@ -1,5 +1,9 @@
 package com.ssafy.ssabangpalbang.fieldvisit.photodraft;
 
+import com.ssafy.ssabangpalbang.fieldvisit.dto.request.FieldRecordUpdateRequest;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.PhotoJobDispatchPort;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobService;
+import com.ssafy.ssabangpalbang.fieldvisit.service.FieldRecordService;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
@@ -41,7 +45,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Tag("postgres")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
-        "management.health.redis.enabled=false"
+        "management.health.redis.enabled=false",
+        "ssabangpalbang.fieldvisit.photo-job.enabled=true",
+        "ssabangpalbang.fieldvisit.photo-job.request-topic=photo-draft-test.request",
+        "ssabangpalbang.fieldvisit.photo-job.result-topic=photo-draft-test.result",
+        "ssabangpalbang.fieldvisit.photo-job.result-dlt-topic=photo-draft-test.result.dlt",
+        "ssabangpalbang.fieldvisit.photo-job.consumer-group=photo-draft-test",
+        // 발행은 가짜 포트로 대신하고, 이 테스트는 작업 행만 본다.
+        "ssabangpalbang.fieldvisit.photo-job.outbox-poll-interval=1h",
+        "ssabangpalbang.fieldvisit.photo-job.watchdog-interval=1h"
 })
 @ActiveProfiles("test")
 @Testcontainers
@@ -85,6 +97,15 @@ class PhotoDraftPostgresTest {
 
     @MockitoBean
     private SttAudioDeletionPort sttAudioDeletionPort;
+
+    @MockitoBean
+    private PhotoJobDispatchPort photoJobDispatchPort;
+
+    @Autowired
+    private PhotoJobService photoJobService;
+
+    @Autowired
+    private FieldRecordService fieldRecordService;
 
     @Autowired
     private PhotoDraftService photoDraftService;
@@ -361,6 +382,120 @@ class PhotoDraftPostgresTest {
 
         assertThat(succeeded).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ?", draftId)).isEqualTo(2);
+    }
+
+    @Test
+    void 같은_사진을_세_항목에_적용해도_품질_점검은_한_번이고_세_기록이_같은_작업을_본다() {
+        Long draftId = createDraft();
+
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰 1", true), entry(itemB, "관찰 2", true), entry(itemUntouched, "관찰 3", false)
+        ));
+
+        assertThat(count("SELECT COUNT(*) FROM photo_job WHERE photo_file_id = ?", photoFileId)).isEqualTo(1);
+        List<String> jobIds = result.body().records().stream()
+                .map(item -> photoJobService.get(studyId, memberId, item.photoRecordId()).jobId())
+                .distinct()
+                .toList();
+        assertThat(jobIds).hasSize(1);
+    }
+
+    @Test
+    void 작업을_가진_기록을_지우면_같은_사진의_다른_기록이_이어받고_모두_지우면_취소된다() {
+        Long draftId = createDraft();
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰 1", false), entry(itemB, "관찰 2", false)
+        ));
+        Long first = result.body().records().get(0).photoRecordId();
+        Long second = result.body().records().get(1).photoRecordId();
+        Long owner = jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId);
+        Long other = owner.equals(first) ? second : first;
+
+        fieldRecordService.delete(studyId, memberId, owner);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId)).isEqualTo(other);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM photo_job WHERE photo_file_id = ?",
+                String.class, photoFileId)).isNotEqualTo("CANCELED");
+        assertThat(photoJobService.get(studyId, memberId, other).jobId()).isNotNull();
+
+        fieldRecordService.delete(studyId, memberId, other);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM photo_job WHERE photo_file_id = ?",
+                String.class, photoFileId)).isEqualTo("CANCELED");
+    }
+
+    @Test
+    void 작업을_가진_기록의_사진을_바꾸면_예전_사진_작업은_다른_기록에_남고_새_사진은_따로_점검한다() {
+        Long draftId = createDraft();
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰 1", false), entry(itemB, "관찰 2", false)
+        ));
+        Long owner = jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId);
+        Long other = result.body().records().stream()
+                .map(PhotoDraftApplyResponse.AppliedItem::photoRecordId)
+                .filter(id -> !id.equals(owner))
+                .findFirst()
+                .orElseThrow();
+        Long newPhoto = insertPhoto(memberId);
+
+        fieldRecordService.update(studyId, memberId, owner, new FieldRecordUpdateRequest(null, null, newPhoto));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId)).isEqualTo(other);
+        assertThat(jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, newPhoto)).isEqualTo(owner);
+    }
+
+    @Test
+    void 사진을_바꿨다_되돌린_기록을_지워도_작업이_겹치지_않고_다른_기록의_작업은_남는다() {
+        Long draftId = createDraft();
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰 1", false), entry(itemB, "관찰 2", false)
+        ));
+        Long owner = jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId);
+        Long other = result.body().records().stream()
+                .map(PhotoDraftApplyResponse.AppliedItem::photoRecordId)
+                .filter(id -> !id.equals(owner))
+                .findFirst()
+                .orElseThrow();
+        Long newPhoto = insertPhoto(memberId);
+
+        fieldRecordService.update(studyId, memberId, owner, new FieldRecordUpdateRequest(null, null, newPhoto));
+        fieldRecordService.update(studyId, memberId, owner, new FieldRecordUpdateRequest(null, null, photoFileId));
+        fieldRecordService.delete(studyId, memberId, owner);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM photo_job WHERE field_record_id = ? AND stage = 'QUALITY_CHECK'",
+                String.class, other)).isNotEqualTo("CANCELED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM photo_job WHERE field_record_id = ? AND stage = 'QUALITY_CHECK'",
+                String.class, owner)).isEqualTo("CANCELED");
+    }
+
+    @Test
+    void 작업이_없는_기록을_지워도_작업은_남고_어느_기록에서_취소해도_같은_작업이_취소되며_응답은_조회한_기록이다() {
+        Long draftId = createDraft();
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰 1", false), entry(itemB, "관찰 2", false), entry(itemUntouched, "관찰 3", false)
+        ));
+        Long owner = jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId);
+        List<Long> others = result.body().records().stream()
+                .map(PhotoDraftApplyResponse.AppliedItem::photoRecordId)
+                .filter(id -> !id.equals(owner))
+                .toList();
+
+        fieldRecordService.delete(studyId, memberId, others.get(0));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT field_record_id FROM photo_job WHERE photo_file_id = ?",
+                Long.class, photoFileId)).isEqualTo(owner);
+        var canceled = photoJobService.cancel(studyId, memberId, others.get(1));
+        assertThat(canceled.response().recordId()).isEqualTo(others.get(1));
+        assertThat(photoJobService.get(studyId, memberId, owner).status().name()).isEqualTo("CANCELED");
     }
 
     private Long createDraft() {
