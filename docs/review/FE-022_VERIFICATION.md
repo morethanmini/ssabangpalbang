@@ -56,3 +56,12 @@ EOF 공백은 최종 범위 `git diff --check ff45662..83dd0c6`을 exit1로 만�
 - 같은 revision polling의 선택 유지, 공개 필드 외 데이터 제거, 늦은 세션 응답·404/실패·공식 URL 변경 경로는 리뷰와 회귀에서 추가 코드 결함을 발견하지 못함. 미검증 native 타이밍까지 통과했다는 뜻은 아님.
 
 미수정 Critical/Important 없음. 운영 공개/Story Done 승인은 별도 인수 경계를 유지한다.
+
+## 2026-10-29 MR 게시 전 최신 합본 검증·업무 분리
+
+- MR !131의 커밋/diff_refs/변경 파일이 비어 `commits_status`로 멈춰 있었다. 실제 Git merge-tree는 충돌 없음을 확인했고, develop136b783을 정상 병합한 bd8a2d3을 push하여 !131이 커밋8개·변경24파일·mergeable·충돌 없음으로 복구됨을 GitLab API에서 확인했다.
+- FE-022 브랜치에 bd8a2d3을 일반 merge한709c51e에서 프론트 전체291/291 pass,0fail/skip, 타입·변경 TS/TSX ESLint exit0. `fe045-final-all/type/lint.log`(자료 workspace tmp).
+- 이 합본의 backend는 !131 동기화 검증 트리와 동일하며 회원 삭제/복구 단위18/18·PostgreSQL 캠페인20/20/회원 탈퇴9/9가 통과했다. 최신 develop에서 들어온 회원 탈퇴 변경도 회귀 확인했다. 전체 백엔드 재실행으로 확대 해석하지 않는다.
+- 최신 합본1b7d4d4에서 Android/Hermes export도 다시 exit0 확인했다. 기존 EAS preview 환경을 메모리에 주입해 로컬 번들/HBC/metadata를 생성했으며 APK 설치·EAS 빌드·OTA/배포는 하지 않았다. 로그 `fe045-final-android.log`(자료 workspace tmp).
+- 구현·자동 회귀는 FE-045(S15P31F104-272, 박재명,3SP,활성S02)로 분리하고 시작1b7d4d4 push 후 실제 Jira In Progress 확인. 기존178 커밋은 보존하고 새 브랜치/MR 제목의 자동화 키는272 하나만 사용한다.
+- 병합 순서는 !131 → FE-045 MR. FE-022/FE-021은 네이티브·실서버 인수 전 In Progress 유지한다. MR 병합·배포·운영 gate 변경은 하지 않았다.
