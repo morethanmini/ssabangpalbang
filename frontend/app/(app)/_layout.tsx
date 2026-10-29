@@ -3,7 +3,10 @@ import { StyleSheet, View } from 'react-native';
 
 import { SplashScreen } from '@/components/SplashScreen';
 import { ActiveFieldVisitReturnButton } from '@/features/field/ActiveFieldVisitReturnButton';
-import { parsePendingReportId } from '@/features/navigation/pendingAppLinkStore';
+import {
+  parsePendingReportId,
+  parsePendingPresaleId,
+} from '@/features/navigation/pendingAppLinkStore';
 import { useFcmTokenRegistration } from '@/features/notification/useFcmTokenRegistration';
 import { usePushNotificationSync } from '@/features/notification/usePushNotificationSync';
 import { APP_HOME_ROUTE, isCoreTrack, isPathBlockedInCore } from '@/lib/releaseTrack';
@@ -31,6 +34,7 @@ export default function AppLayout() {
 
   if (status === 'unauthenticated') {
     const returnToReportId = parsePendingReportId(pathname);
+    const returnToPresaleId = parsePendingPresaleId(pathname);
     const isInvalidReportAppLink =
       /^(?:\/\(app\))?\/open\/report(?:\/|$)/.test(pathname) && !returnToReportId;
 
@@ -48,7 +52,9 @@ export default function AppLayout() {
                 pathname: '/(auth)/login',
                 params: { returnToReportId },
               }
-            : '/(auth)/login'
+            : returnToPresaleId
+              ? { pathname: '/(auth)/login', params: { returnToPresaleId } }
+              : '/(auth)/login'
         }
       />
     );

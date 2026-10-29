@@ -108,7 +108,11 @@ function ActivePresaleDetail({
       refresh,
     ),
   );
-  useAuthStore((s) => s.accessToken);
+  const accessToken = useAuthStore((s) => s.accessToken),
+    authStatus = useAuthStore((s) => s.status),
+    authVersion = useAuthStore((s) => s.sessionVersion);
+  const renderActive =
+    authStatus === 'authenticated' && authVersion === sessionVersion && accessToken !== null;
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -127,17 +131,9 @@ function ActivePresaleDetail({
     useAuthStore.getState().status === 'authenticated' &&
     useAuthStore.getState().sessionVersion === sessionVersion &&
     useAuthStore.getState().accessToken !== null;
-  const live = currentPresaleDetail(query.data, isCurrent(), query.isError, now);
+  const live = currentPresaleDetail(query.data, renderActive, query.isError, now);
   const imageSource = (photo: AdPhoto) =>
-    live
-      ? presalePhotoSource(
-          photo.url,
-          live,
-          env.apiBaseUrl,
-          useAuthStore.getState().accessToken,
-          isCurrent() && currentPresaleDetail(query.data, true, query.isError, Date.now()) !== null,
-        )
-      : null;
+    live ? presalePhotoSource(photo.url, live, env.apiBaseUrl, accessToken, renderActive) : null;
   const followOfficial = (ticket: OfficialLinkTicket) =>
     confirmPresaleOfficial(
       ticket,
