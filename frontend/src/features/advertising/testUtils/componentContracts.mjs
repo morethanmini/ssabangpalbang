@@ -356,3 +356,100 @@ export async function presalePresentFactory() {
     )
   ).create;
 }
+
+export async function presaleImageSourceContract() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const pager = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'PhotoPager');
+  const image = find(
+    pager,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'Image',
+  );
+  const attr = image.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'source',
+  );
+  return (
+    await compile(
+      `export function sourceFor(photo,imageSource){return ${attr.initializer.expression.getText(file)};}`,
+    )
+  ).sourceFor;
+}
+export async function presaleImageForwarding() {
+  const file = await source('../AdPhotoGallery.tsx');
+  const values = [];
+  function walk(n) {
+    if (
+      ts.isJsxSelfClosingElement(n) &&
+      ['SwipeGallery', 'Gallery', 'PhotoPager', 'FullscreenGallery'].includes(
+        n.tagName.getText(file),
+      )
+    ) {
+      const attr = n.attributes.properties.find(
+        (a) => ts.isJsxAttribute(a) && a.name.getText(file) === 'imageSource',
+      );
+      values.push(
+        attr?.initializer && ts.isJsxExpression(attr.initializer)
+          ? attr.initializer.expression.getText(file)
+          : 'undefined',
+      );
+    }
+    ts.forEachChild(n, walk);
+  }
+  walk(file);
+  return (await compile(`export function forward(imageSource){return [${values.join(',')}];}`))
+    .forward;
+}
+
+export async function renderPresaleLiveBranch() {
+  const file = await source('../../../../app/(app)/presale/[id].tsx');
+  const fn = find(
+    file,
+    (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'ActivePresaleDetail',
+  );
+  assert.ok(fn, 'actual active detail route must exist');
+  const branch = find(fn, (n) => ts.isIfStatement(n) && n.expression.getText(file) === 'live');
+  assert.ok(branch, 'actual route must gate the success Scene on validated live data');
+  const code = `export function render(React,live,presaleDetailWithPhotos,imageSource,followOfficial,back){ const PresaleDetailScene='scene',env={apiBaseUrl:'https://api.example.test'}; ${branch.getText(file)} return null; }`;
+  const { outputText } = ts.transpileModule(code, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+    },
+  });
+  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
+    .render;
+}
+
+export async function presaleCurrentGuard() {
+  const file = await source('../../../../app/(app)/presale/[id].tsx');
+  const fn = find(
+    file,
+    (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'ActivePresaleDetail',
+  );
+  const variable = find(
+    fn,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'isCurrent',
+  );
+  assert.ok(variable);
+  return (
+    await compile(
+      `export function create(mounted,screenLive,AppState,useAuthStore,sessionVersion){return ${variable.initializer.getText(file)};}`,
+    )
+  ).create;
+}
+
+export async function presaleGalleryResetKey() {
+  const file = await source('../PresaleDetailScene.tsx');
+  const gallery = find(
+    file,
+    (n) => ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'AdPhotoGallery',
+  );
+  const key = gallery.attributes.properties.find(
+    (n) => ts.isJsxAttribute(n) && n.name.getText(file) === 'key',
+  );
+  return (
+    await compile(
+      `export function keyFor(item){return ${key.initializer.expression.getText(file)};}`,
+    )
+  ).keyFor;
+}

@@ -24,6 +24,7 @@ export interface PresaleDetailData {
   officialLinkReviewed: boolean;
 }
 export interface PresaleDetailModel extends PresaleDetailData {
+  photoRevision?: number;
   title: string;
   description: string;
   advertiserName: string;
@@ -295,4 +296,190 @@ export async function fetchPresaleDetailStatus(
   )
     return 'UNAVAILABLE';
   throw new Error('분양 상세 응답을 확인하지 못했습니다.');
+}
+
+export interface PresaleContentPhoto {
+  id: string;
+  contentPath: string;
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+}
+export type PresaleDetailResult =
+  | { mode: 'UNAVAILABLE' }
+  | {
+      mode: 'LIVE';
+      asOf: string;
+      requestStartedAt: number;
+      revision: number;
+      item: PresaleDetailModel;
+      photoRevision: number;
+      photos: readonly PresaleContentPhoto[];
+    };
+const record = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const positive = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const instant = (v: unknown): v is string =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && Number.isFinite(Date.parse(v));
+const uuid = (v: unknown): v is string =>
+  typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+function detailFailure(): never {
+  throw new Error('분양 상세 응답을 확인하지 못했습니다.');
+}
+
+/** Only the public detail contract reaches Query cache, never admin entities or image credentials. */
+export async function fetchPresaleDetail(
+  campaignId: number,
+  transport: PresaleFeedTransport,
+  sessionVersion: number,
+  signal?: AbortSignal,
+  clock: () => number = Date.now,
+): Promise<PresaleDetailResult> {
+  assertNotAborted(signal);
+  if (!positive(campaignId) || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0)
+    detailFailure();
+  const started = clock();
+  if (!Number.isFinite(started)) detailFailure();
+  const response = await transport(
+    `/api/v1/advertising/presale-campaigns/${campaignId}`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      cache: 'no-store',
+      signal,
+    },
+    { expectedSessionVersion: sessionVersion },
+  );
+  assertNotAborted(signal);
+  const body = record(await response.json().catch(() => null));
+  assertNotAborted(signal);
+  if (
+    response.status === 404 &&
+    body?.success === false &&
+    body.code === 'CAMPAIGN_NOT_FOUND' &&
+    body.data == null
+  )
+    return { mode: 'UNAVAILABLE' };
+  const d = record(body?.data),
+    a = record(d?.advertisement),
+    p = record(d?.presale),
+    loc = record(a?.location);
+  if (
+    !response.ok ||
+    body?.success !== true ||
+    body.code !== 'CAMPAIGN_DETAIL_SUCCESS' ||
+    !d ||
+    !a ||
+    !p ||
+    !instant(d.asOf) ||
+    a.campaignId !== campaignId ||
+    p.campaignId !== campaignId ||
+    a.id !== `presale-${campaignId}` ||
+    !positive(a.revision) ||
+    a.category !== 'PRESALE' ||
+    (a.campaignType !== 'PRESALE' && a.campaignType !== 'UNSOLD') ||
+    a.status !== 'APPROVED' ||
+    a.businessActive !== true ||
+    !instant(a.startsAt) ||
+    !instant(a.endsAt) ||
+    !Array.isArray(a.regionCodes) ||
+    a.regionCodes.length === 0 ||
+    !a.regionCodes.every((v) => typeof v === 'string' && SEOUL.has(v)) ||
+    !Array.isArray(a.placements) ||
+    a.placements.length === 0 ||
+    !a.placements.every((v) => v === 'map' || v === 'list') ||
+    !loc ||
+    typeof loc.longitude !== 'number' ||
+    !Number.isFinite(loc.longitude) ||
+    Math.abs(loc.longitude) > 180 ||
+    typeof loc.latitude !== 'number' ||
+    !Number.isFinite(loc.latitude) ||
+    Math.abs(loc.latitude) > 90 ||
+    !text(a.title, 200) ||
+    !text(a.description, 2000) ||
+    !Array.isArray(d.photos) ||
+    d.photos.length > 20 ||
+    !Number.isSafeInteger(d.photoRevision) ||
+    (d.photoRevision as number) < 0
+  )
+    detailFailure();
+  const photos: PresaleContentPhoto[] = [],
+    ids = new Set<string>();
+  for (const raw of d.photos) {
+    const photo = record(raw);
+    if (
+      !photo ||
+      !uuid(photo.id) ||
+      ids.has(photo.id) ||
+      photo.contentPath !==
+        `/api/v1/advertising/presale-campaigns/${campaignId}/photos/${photo.id}/content` ||
+      !['image/jpeg', 'image/png', 'image/webp'].includes(photo.contentType as string) ||
+      !positive(photo.width) ||
+      !positive(photo.height)
+    )
+      detailFailure();
+    ids.add(photo.id);
+    photos.push({
+      id: photo.id,
+      contentPath: photo.contentPath as string,
+      contentType: photo.contentType as PresaleContentPhoto['contentType'],
+      width: photo.width,
+      height: photo.height,
+    });
+  }
+  if (
+    d.representativePhotoId !== null &&
+    (!uuid(d.representativePhotoId) || !ids.has(d.representativePhotoId))
+  )
+    detailFailure();
+  const item = buildPresaleDetail(
+    {
+      id: a.id,
+      category: 'PRESALE',
+      advertiserName: text(a.advertiserName, 200) ?? '',
+      title: text(a.title, 200)!,
+      description: text(a.description, 2000)!,
+      actionLabel: text(a.actionLabel, 100) ?? '분양 정보 보기',
+      placements: a.placements as ('map' | 'list')[],
+      status: a.status,
+      businessActive: true,
+      startsAt: a.startsAt,
+      endsAt: a.endsAt,
+      regionCodes: a.regionCodes,
+      presale: p as unknown as PresaleDetailData,
+      photos: [],
+      representativePhotoId: d.representativePhotoId,
+    } as SponsoredContent,
+    Date.parse(d.asOf),
+  );
+  if (!presaleAvailable(item, Date.parse(d.asOf))) detailFailure();
+  return {
+    mode: 'LIVE',
+    asOf: d.asOf,
+    requestStartedAt: started,
+    revision: a.revision,
+    item: item!,
+    photoRevision: d.photoRevision as number,
+    photos,
+  };
+}
+
+export function currentPresaleDetail(
+  data: PresaleDetailResult | undefined,
+  active: boolean,
+  error: boolean,
+  now: number,
+) {
+  if (
+    !active ||
+    error ||
+    data?.mode !== 'LIVE' ||
+    !Number.isFinite(now) ||
+    now < data.requestStartedAt ||
+    now - data.requestStartedAt >= 30_000
+  )
+    return null;
+  const serverNow = Date.parse(data.asOf) + now - data.requestStartedAt;
+  return presaleAvailable(data.item, serverNow) ? { ...data, serverNow } : null;
 }

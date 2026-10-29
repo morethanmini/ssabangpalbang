@@ -39721,6 +39721,14 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 
 ---
 
+## FE-022 앱 분양 상세 연결 (2026-10-29)
+
+기존 공개 GET `/api/v1/advertising/presale-campaigns/{campaignId}`의 CAMPAIGN_DETAIL_SUCCESS를 앱 ID route가 소비한다. `advertisement`/`presale`의 요청 ID 일치·서울·현재 승인/기간, photoRevision·대표 UUID·정확한 photo contentPath 메타데이터만 검증·선별하고 관리 엔티티 원문을 보관하지 않는다. 정확한 CAMPAIGN_NOT_FOUND/404만 이용 불가, 인증/서버/오염 오류는 오류다.
+
+사진 GET `/api/v1/advertising/presale-campaigns/{campaignId}/photos/{assetId}/content`는 현재 앱 인증 필수·no-store인 기존 서버 계약을 사용한다. 클라이언트는 검증된 앱 API origin의 정확한 같은 캠페인 경로에만 메모리 인증을 전달하고, 외부 이미지/관리자/서명 URL을 사용하지 않는다. 단순 ID route 진입도 같은 서버 조회를 거치며 로그인 후 허용된 같은 캠페인으로 복귀한다.
+
+상세 LIVE20초 재조회/요청 시작 기준30초 신선도 및 화면·계정·ID 격리. 공식 안내 확인 때 상세를 다시 조회해 현재 승인·기간·같은 URL/캠페인·세션/화면을 재확인한다. 운영 gate/스키마/Flyway/연락처 전달/청구/배포 변경은 없다. `docs/requirements/FE-022.md`와 검증 기록 참조.
+
 ## 폐기된 API
 
 ### `GET /api/v1/reports/public/{publicId}`

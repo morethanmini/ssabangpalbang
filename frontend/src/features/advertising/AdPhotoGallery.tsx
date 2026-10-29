@@ -11,6 +11,7 @@ import {
   type AccessibilityActionEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type ImageURISource,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -23,18 +24,22 @@ import {
 import { galleryIndexForOffset, galleryStep, galleryView, type AdPhoto } from './adPhotos';
 import { useAdPhotos } from './useAdPhotos';
 
+export type AdImageSource = (photo: AdPhoto) => ImageURISource | null;
+
 export interface AdPhotoGalleryProps {
   photos: unknown;
   representativeId?: string | null;
   accessibilityLabel: string;
   /** Presale UI review only; other existing detail screens retain their current controls. */
   swipe?: boolean;
+  imageSource?: AdImageSource;
 }
 export function AdPhotoGallery({
   photos: input,
   representativeId,
   accessibilityLabel,
   swipe = false,
+  imageSource,
 }: AdPhotoGalleryProps) {
   const photos = useAdPhotos(input);
   // New target, order, representative or signed URL resets image failures and selection, not a stale index.
@@ -47,6 +52,7 @@ export function AdPhotoGallery({
         photos={photos}
         representativeId={representativeId}
         accessibilityLabel={accessibilityLabel}
+        imageSource={imageSource}
       />
     );
   return (
@@ -55,6 +61,7 @@ export function AdPhotoGallery({
       photos={photos}
       representativeId={representativeId}
       accessibilityLabel={accessibilityLabel}
+      imageSource={imageSource}
     />
   );
 }
@@ -62,10 +69,12 @@ function SwipeGallery({
   photos,
   representativeId,
   accessibilityLabel,
+  imageSource,
 }: {
   photos: readonly AdPhoto[];
   representativeId?: string | null;
   accessibilityLabel: string;
+  imageSource?: AdImageSource;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null),
     [failed, setFailed] = useState<string[]>([]),
@@ -153,6 +162,7 @@ function SwipeGallery({
             accessibilityLabel={accessibilityLabel}
             onScroll={selectPage}
             onPhotoPress={openPhoto}
+            imageSource={imageSource}
             onError={(url) => setFailed((old) => (old.includes(url) ? old : [...old, url]))}
           />
         ) : null}
@@ -170,6 +180,7 @@ function SwipeGallery({
           accessibilityLabel={accessibilityLabel}
           onSelect={setActiveId}
           onClose={closeViewer}
+          imageSource={imageSource}
           onError={(url) => setFailed((old) => (old.includes(url) ? old : [...old, url]))}
         />
       ) : null}
@@ -184,6 +195,7 @@ function FullscreenGallery({
   onSelect,
   onClose,
   onError,
+  imageSource,
 }: {
   visible: boolean;
   photos: readonly AdPhoto[];
@@ -192,6 +204,7 @@ function FullscreenGallery({
   onSelect: (id: string) => void;
   onClose: () => void;
   onError: (url: string) => void;
+  imageSource?: AdImageSource;
 }) {
   const insets = useSafeAreaInsets(),
     pager = useRef<ScrollView>(null);
@@ -277,6 +290,7 @@ function FullscreenGallery({
               accessibilityLabel={`${accessibilityLabel} 전체화면`}
               onScroll={selectPage}
               onError={onError}
+              imageSource={imageSource}
             />
           ) : null}
           {view.photo ? (
@@ -302,6 +316,7 @@ function PhotoPager({
   height = 190,
   fit = 'cover',
   onPhotoPress,
+  imageSource,
 }: {
   photos: readonly AdPhoto[];
   width: number;
@@ -313,6 +328,7 @@ function PhotoPager({
   height?: number;
   fit?: 'cover' | 'contain';
   onPhotoPress?: (photoId: string) => void;
+  imageSource?: AdImageSource;
 }) {
   // Only initialize position on mount/resize/photo-set change. A counter update during a drag
   // must not rewrite native contentOffset and pull the finger to a page boundary mid-gesture.
@@ -341,7 +357,7 @@ function PhotoPager({
         const image = (
           <Image
             key={photo.url}
-            source={{ uri: photo.url }}
+            source={(imageSource ? imageSource(photo) : { uri: photo.url }) ?? undefined}
             resizeMode={fit}
             style={{ width, height }}
             accessibilityLabel={`${accessibilityLabel}, 사진 ${index + 1}/${photos.length}`}
@@ -370,10 +386,12 @@ function Gallery({
   photos,
   representativeId,
   accessibilityLabel,
+  imageSource,
 }: {
   photos: readonly AdPhoto[];
   representativeId?: string | null;
   accessibilityLabel: string;
+  imageSource?: AdImageSource;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null),
     [failed, setFailed] = useState<string[]>([]);
@@ -391,7 +409,7 @@ function Gallery({
       <View style={styles.imageBox}>
         <Image
           key={view.photo.url}
-          source={{ uri: view.photo.url }}
+          source={(imageSource ? imageSource(view.photo) : { uri: view.photo.url }) ?? undefined}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
           accessibilityLabel={`${accessibilityLabel}, 사진 ${view.index + 1}/${view.count}`}

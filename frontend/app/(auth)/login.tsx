@@ -30,6 +30,7 @@ import {
 import {
   takePostAuthRoute,
   usePendingAppLinkStore,
+  pendingLoginPath,
 } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
 import { openSupportMail } from '@/lib/openSupportMail';
@@ -57,13 +58,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** RN의 style aspectRatio + width:'100%' 조합이 일부 환경에서 레이아웃 전에 이미지 원본
  * 픽셀 크기를 그대로 써버리는 경우가 있어서, 실제 측정된 너비로 높이를 직접 계산합니다. */
-function SocialLoginButtonImage({
-  source,
-  aspectRatio,
-}: {
-  source: number;
-  aspectRatio: number;
-}) {
+function SocialLoginButtonImage({ source, aspectRatio }: { source: number; aspectRatio: number }) {
   const [width, setWidth] = useState(0);
 
   return (
@@ -97,7 +92,10 @@ function validate(email: string): FieldErrors {
 
 /** 로그인 화면. POST /api/v1/auth/login 호출 후 온보딩 완료 여부로 분기 */
 export default function LoginScreen() {
-  const params = useLocalSearchParams<{ returnToReportId?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    returnToReportId?: string | string[];
+    returnToPresaleId?: string | string[];
+  }>();
   const signIn = useAuthStore((s) => s.signIn);
   const setSocialSignupData = useSocialSignupStore((s) => s.set);
   const capturePendingPath = usePendingAppLinkStore((s) => s.capturePath);
@@ -119,10 +117,12 @@ export default function LoginScreen() {
   const [socialLoadingProvider, setSocialLoadingProvider] = useState<SocialProvider | null>(null);
 
   useEffect(() => {
-    const rawReportId = params.returnToReportId;
-    const reportId = Array.isArray(rawReportId) ? rawReportId[0] : rawReportId;
-    if (reportId) capturePendingPath(`/open/report/${reportId}`);
-  }, [capturePendingPath, params.returnToReportId]);
+    const path = pendingLoginPath({
+      returnToReportId: params.returnToReportId,
+      returnToPresaleId: params.returnToPresaleId,
+    });
+    if (path) capturePendingPath(path);
+  }, [capturePendingPath, params.returnToReportId, params.returnToPresaleId]);
 
   // 탈퇴 유예(14일) 중인 계정이면 복구할지 묻고, 복구를 고르면 같은 로그인을 restoreWithdrawal로 다시 보낸다.
   const askRestoreWithdrawal = (purgeScheduledAt: string | undefined, onRestore: () => void) => {
@@ -176,7 +176,10 @@ export default function LoginScreen() {
       if (err instanceof SocialLoginError && err.code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
         // 인가 코드는 한 번만 쓸 수 있어서, 복구할 때는 간편 로그인부터 다시 받는다.
         askRestoreWithdrawal(err.purgeScheduledAt, () => void handleSocialLogin(provider, true));
-      } else if (err instanceof OAuthProviderNotConfiguredError || err instanceof SocialLoginError) {
+      } else if (
+        err instanceof OAuthProviderNotConfiguredError ||
+        err instanceof SocialLoginError
+      ) {
         setFormError(err.message);
       } else {
         setFormError('간편 로그인에 실패했습니다. 잠시 후 다시 시도해주세요.');
@@ -314,7 +317,8 @@ export default function LoginScreen() {
                 <Text style={styles.formErrorText}>{formError}</Text>
                 {showSocialLoginHint && (
                   <Text style={styles.formErrorHint}>
-                    네이버 또는 카카오 계정으로 가입한 회원일 수 있어요. 간편 로그인을 이용해 주세요.
+                    네이버 또는 카카오 계정으로 가입한 회원일 수 있어요. 간편 로그인을 이용해
+                    주세요.
                   </Text>
                 )}
               </View>
