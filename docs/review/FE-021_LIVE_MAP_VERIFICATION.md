@@ -7,6 +7,8 @@
 로컬 예시 미리보기를 다시 빌드했다. 브라우저 자동 제어 연결 오류로 이 수정 후 열린 탭의 새 스크린샷은 확인하지 못했으며, 아래 기존 UI 검증과 구분한다.
 
 대상 S15P31F104-177 / codex/S15P31F104-177-presale-feed-adapter / develop5423209 기준.
+MR 준비 시 구현 단위를 FE-044(S15P31F104-271)로 분리했다. 최종 MR 브랜치는 `codex/S15P31F104-271-presale-live-map`이며 기존177 커밋은 보존한다. FE-021은 Android/실서버 인수 전 In Progress 유지. 분리 Task의 담당은 jaemyungp47,3SP·S02이며 상위 Story의5SP·S02는 변경하지 않았다.
+최종 MR 준비 재검증: frontend 전체271/271 pass,0fail/skip; TypeScript 및 변경 TS/TSX ESLint exit0. PostgreSQL9개 묶음91건의 Gradle 결과는 UP-TO-DATE/BUILD SUCCESSFUL로 재확인했다. backend 구현·스키마·운영 설정은 기존3622건 검증 이후 변경하지 않았다.
 2026-10-29 사용자 승인: 지도3·선택1·단지6개 간격·목록2·동일 광고10분. 선택 헤더도 목록 총2개에 포함한다.
 
 ## 코드 범위
