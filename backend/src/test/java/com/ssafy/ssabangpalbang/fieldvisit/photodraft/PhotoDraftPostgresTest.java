@@ -1,0 +1,477 @@
+package com.ssafy.ssabangpalbang.fieldvisit.photodraft;
+
+import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
+import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.service.GatewayMediaAccessUrlProvider;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.images.builder.ImageFromDockerfile;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * BE-076(S15P31F104-236) 사진 초안 접수·적용을 실제 PostgreSQL(Flyway 전체)에서 검증한다. 값은 모두 지어낸 것이다.
+ */
+@Tag("postgres")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=false",
+        "management.health.redis.enabled=false"
+})
+@ActiveProfiles("test")
+@Testcontainers
+class PhotoDraftPostgresTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = buildContainer();
+
+    private static PostgreSQLContainer<?> buildContainer() {
+        ImageFromDockerfile image = new ImageFromDockerfile(
+                "ssabangpalbang-postgres-test", false
+        ).withDockerfile(Path.of("..", "infra", "postgres", "Dockerfile"));
+        String imageId = image.get();
+        return new PostgreSQLContainer<>(
+                DockerImageName.parse(imageId).asCompatibleSubstituteFor("postgres")
+        )
+                .withDatabaseName("ssabangpalbang_test")
+                .withUsername("test")
+                .withPassword("test");
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.flyway.enabled", () -> "true");
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", () -> 6379);
+        registry.add("spring.kafka.bootstrap-servers", () -> "127.0.0.1:9092");
+    }
+
+    @MockitoBean
+    private GatewayMediaAccessUrlProvider mediaAccessUrlProvider;
+
+    @MockitoBean
+    private SttDispatchPort sttDispatchPort;
+
+    @MockitoBean
+    private SttAudioDeletionPort sttAudioDeletionPort;
+
+    @Autowired
+    private PhotoDraftService photoDraftService;
+
+    @Autowired
+    private PhotoDraftApplyService photoDraftApplyService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private Long studyId;
+    private Long memberId;
+    private Long otherMemberId;
+    private Long sessionId;
+    private Long itemA;
+    private Long itemB;
+    private Long itemUntouched;
+    private Long otherMembersItem;
+    private Long photoFileId;
+
+    @BeforeEach
+    void setUp() {
+        cleanup();
+        seed();
+    }
+
+    @Test
+    void 두_항목에_적용하면_사진_연결과_관찰문과_완료가_함께_반영되고_고르지_않은_항목은_그대로다() {
+        jdbcTemplate.update("""
+                INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type, text_content,
+                                          client_request_id)
+                VALUES (?, ?, ?, 'TEXT', '기존 메모', ?)
+                """, sessionId, itemA, memberId, UUID.randomUUID().toString());
+        Long draftId = createDraft();
+
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "주차장 입구에 물이 고여 있음", true),
+                entry(itemB, "벽에 금이 보임", false)
+        ));
+
+        assertThat(result.replayed()).isFalse();
+        assertThat(result.body().status()).isEqualTo("APPLIED");
+        assertThat(result.body().records()).hasSize(2)
+                .allSatisfy(item -> {
+                    assertThat(item.photoRecordId()).isNotNull();
+                    assertThat(item.textRecordId()).isNotNull();
+                });
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ? AND source_type = 'PHOTO' "
+                + "AND photo_file_id = ?", draftId, photoFileId)).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ? AND source_type = 'TEXT'",
+                draftId)).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE text_content = '기존 메모'")).isEqualTo(1);
+        assertThat(completed(itemA)).isTrue();
+        assertThat(count("SELECT COUNT(*) FROM checklist_answer WHERE checklist_item_id = ?", itemB)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE checklist_item_id = ?", itemUntouched)).isZero();
+        assertThat(photoDraftService.get(studyId, memberId, draftId).appliedRecords()).hasSize(2);
+    }
+
+    @Test
+    void 같은_키_재전송은_처음_결과를_주고_다른_내용이나_새_키는_막으며_기록을_더_만들지_않는다() {
+        Long draftId = createDraft();
+        String key = UUID.randomUUID().toString();
+        List<PhotoDraftApplyRequest.Entry> entries = List.of(entry(itemA, "관찰", true));
+        PhotoDraftApplyService.ApplyResult first = apply(draftId, key, entries);
+
+        PhotoDraftApplyService.ApplyResult replay = apply(draftId, key, entries);
+
+        assertThat(replay.replayed()).isTrue();
+        assertThat(replay.body().records()).isEqualTo(first.body().records());
+        assertError(() -> apply(draftId, key, List.of(entry(itemA, "다른 관찰", true))),
+                ErrorCode.FIELD_PHOTO_DRAFT_APPLY_CONFLICT);
+        assertError(() -> apply(draftId, UUID.randomUUID().toString(), entries),
+                ErrorCode.FIELD_PHOTO_DRAFT_ALREADY_APPLIED);
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ?", draftId)).isEqualTo(2);
+    }
+
+    @Test
+    void 다른_초안에_쓴_적용_키는_다시_쓸_수_없다() {
+        String key = UUID.randomUUID().toString();
+        apply(createDraft(), key, List.of(entry(itemA, "관찰", true)));
+        Long other = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), insertPhoto(memberId))).body().draftId();
+
+        assertError(() -> apply(other, key, List.of(entry(itemB, "관찰", true))),
+                ErrorCode.FIELD_PHOTO_DRAFT_APPLY_CONFLICT);
+    }
+
+    @Test
+    void 완료를_고르지_않아도_이미_완료된_항목은_완료로_남고_추천을_안_쓰면_관찰_ID가_없다() {
+        jdbcTemplate.update("INSERT INTO checklist_answer (checklist_item_id, is_completed, completed_at) "
+                + "VALUES (?, true, now())", itemA);
+        Long draftId = createDraft();
+
+        PhotoDraftApplyService.ApplyResult result = apply(draftId, UUID.randomUUID().toString(),
+                List.of(entry(itemA, "관찰", false)));
+
+        assertThat(result.body().records().get(0).completed()).isTrue();
+        assertThat(completed(itemA)).isTrue();
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ? "
+                + "AND source_observation_id IS NULL", draftId)).isEqualTo(2);
+    }
+
+    @Test
+    void 같은_사진을_새_키로_다시_접수하면_기존_초안을_돌려주고_취소_뒤에는_새로_만든다() {
+        Long first = createDraft();
+
+        PhotoDraftService.CreateResult again = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), photoFileId));
+        assertThat(again.created()).isFalse();
+        assertThat(again.body().draftId()).isEqualTo(first);
+
+        photoDraftService.cancel(studyId, memberId, first);
+        PhotoDraftService.CreateResult fresh = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), photoFileId));
+        assertThat(fresh.created()).isTrue();
+        assertThat(fresh.body().draftId()).isNotEqualTo(first);
+    }
+
+    @Test
+    void 항목_하나라도_틀리면_아무것도_바꾸지_않는다() {
+        Long draftId = createDraft();
+
+        assertError(() -> apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰", true),
+                entry(otherMembersItem, "남의 항목", true)
+        )), ErrorCode.CHECKLIST_ITEM_ACCESS_DENIED);
+        assertError(() -> apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰", true),
+                entry(itemA, "같은 항목", true)
+        )), ErrorCode.CHECKLIST_ITEM_DUPLICATED);
+        assertError(() -> apply(draftId, UUID.randomUUID().toString(), List.of(
+                entry(itemA, "관찰", true),
+                entry(itemB, "   ", true)
+        )), ErrorCode.FIELD_RECORD_PAYLOAD_INVALID);
+
+        assertThat(count("SELECT COUNT(*) FROM field_record")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM checklist_answer")).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM field_photo_draft WHERE id = ?", String.class, draftId))
+                .isEqualTo("READY");
+    }
+
+    @Test
+    void 이미_완료된_항목은_처음_완료_시각을_유지한다() {
+        jdbcTemplate.update("""
+                INSERT INTO checklist_answer (checklist_item_id, is_completed, completed_at)
+                VALUES (?, true, TIMESTAMPTZ '2026-10-20 10:00:00+09')
+                """, itemA);
+        Long draftId = createDraft();
+
+        apply(draftId, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true)));
+
+        Timestamp completedAt = jdbcTemplate.queryForObject(
+                "SELECT completed_at FROM checklist_answer WHERE checklist_item_id = ?", Timestamp.class, itemA);
+        assertThat(completedAt.toInstant()).isEqualTo(java.time.Instant.parse("2026-10-20T01:00:00Z"));
+    }
+
+    @Test
+    void 추천을_쓴_항목은_지금_추천_버전과_같아야_한다() {
+        Long draftId = createDraft();
+        PhotoDraftApplyRequest.Entry withObservation =
+                new PhotoDraftApplyRequest.Entry(itemA, "관찰", "obs-1", true);
+
+        assertError(() -> photoDraftApplyService.apply(studyId, memberId, draftId,
+                        new PhotoDraftApplyRequest(UUID.randomUUID().toString(), null, List.of(withObservation))),
+                ErrorCode.FIELD_PHOTO_DRAFT_STALE);
+
+        jdbcTemplate.update("UPDATE field_photo_draft SET suggestion_version = 'v-now', analysis_state = 'SUCCEEDED' "
+                + "WHERE id = ?", draftId);
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_suggestion (draft_id, observation_id, checklist_item_id, observation_text,
+                                                          reason, uncertainty, display_order)
+                VALUES (?, 'obs-1', ?, '추천 관찰', '이유', 'LOW', 1)
+                """, draftId, itemA);
+        assertError(() -> photoDraftApplyService.apply(studyId, memberId, draftId,
+                        new PhotoDraftApplyRequest(UUID.randomUUID().toString(), "v-old", List.of(withObservation))),
+                ErrorCode.FIELD_PHOTO_DRAFT_STALE);
+
+        PhotoDraftApplyService.ApplyResult ok = photoDraftApplyService.apply(studyId, memberId, draftId,
+                new PhotoDraftApplyRequest(UUID.randomUUID().toString(), "v-now", List.of(withObservation)));
+
+        assertThat(ok.body().records()).hasSize(1);
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_observation_id = 'obs-1'")).isEqualTo(2);
+        assertThat(photoDraftService.get(studyId, memberId, draftId).suggestions()).hasSize(1);
+    }
+
+    @Test
+    void 접수는_같은_키_같은_사진이면_기존_초안이고_다른_사진이면_막는다() {
+        String key = UUID.randomUUID().toString();
+        PhotoDraftService.CreateResult first = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(key, photoFileId));
+        PhotoDraftService.CreateResult again = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(key, photoFileId));
+
+        assertThat(first.created()).isTrue();
+        assertThat(first.body().status()).isEqualTo("READY");
+        assertThat(first.body().analysis().state()).isEqualTo("NOT_RUN");
+        assertThat(again.created()).isFalse();
+        assertThat(again.body().draftId()).isEqualTo(first.body().draftId());
+        Long otherPhoto = insertPhoto(memberId);
+        assertError(() -> photoDraftService.create(studyId, memberId, new PhotoDraftCreateRequest(key, otherPhoto)),
+                ErrorCode.FIELD_RECORD_IDEMPOTENCY_KEY_REUSED);
+    }
+
+    @Test
+    void 남의_초안은_보이지_않고_남의_사진으로는_초안을_만들_수_없다() {
+        Long draftId = createDraft();
+
+        assertError(() -> photoDraftService.get(studyId, otherMemberId, draftId), ErrorCode.FIELD_PHOTO_DRAFT_NOT_FOUND);
+        assertError(() -> apply(otherMemberId, draftId, UUID.randomUUID().toString(), List.of(entry(otherMembersItem,
+                "관찰", true))), ErrorCode.FIELD_PHOTO_DRAFT_NOT_FOUND);
+        assertError(() -> photoDraftService.create(studyId, otherMemberId,
+                        new PhotoDraftCreateRequest(UUID.randomUUID().toString(), photoFileId)),
+                ErrorCode.FIELD_RECORD_PHOTO_INVALID);
+    }
+
+    @Test
+    void 취소한_초안은_적용할_수_없고_적용한_초안은_취소할_수_없으며_삭제된_사진은_적용하지_않는다() {
+        Long canceled = createDraft();
+        assertThat(photoDraftService.cancel(studyId, memberId, canceled).status()).isEqualTo("CANCELED");
+        assertThat(photoDraftService.cancel(studyId, memberId, canceled).status()).isEqualTo("CANCELED");
+        assertError(() -> apply(canceled, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true))),
+                ErrorCode.FIELD_PHOTO_DRAFT_CANCELED);
+
+        Long applied = createDraft();
+        apply(applied, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true)));
+        assertError(() -> photoDraftService.cancel(studyId, memberId, applied),
+                ErrorCode.FIELD_PHOTO_DRAFT_ALREADY_APPLIED);
+
+        Long otherPhoto = insertPhoto(memberId);
+        Long deletedPhotoDraft = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), otherPhoto)).body().draftId();
+        jdbcTemplate.update("UPDATE file_meta SET deleted_at = now() WHERE id = ?", otherPhoto);
+        assertError(() -> apply(deletedPhotoDraft, UUID.randomUUID().toString(), List.of(entry(itemB, "관찰", true))),
+                ErrorCode.FIELD_RECORD_PHOTO_INVALID);
+    }
+
+    @Test
+    void 임장이_끝나면_적용할_수_없다() {
+        Long draftId = createDraft();
+        jdbcTemplate.update("UPDATE field_participant SET status = 'ENDED' WHERE member_id = ?", memberId);
+
+        assertError(() -> apply(draftId, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true))),
+                ErrorCode.FIELD_PARTICIPANT_ALREADY_ENDED);
+        assertThat(count("SELECT COUNT(*) FROM field_record")).isZero();
+    }
+
+    @Test
+    void 같은_초안을_동시에_적용해도_한_번만_반영된다() throws Exception {
+        Long draftId = createDraft();
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Boolean>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            Callable<Boolean> task = () -> {
+                start.await();
+                try {
+                    apply(draftId, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true)));
+                    return true;
+                } catch (BusinessException exception) {
+                    return false;
+                }
+            };
+            futures.add(pool.submit(task));
+        }
+        start.countDown();
+        int succeeded = 0;
+        for (Future<Boolean> future : futures) {
+            if (future.get()) {
+                succeeded++;
+            }
+        }
+        pool.shutdown();
+
+        assertThat(succeeded).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM field_record WHERE source_photo_draft_id = ?", draftId)).isEqualTo(2);
+    }
+
+    private Long createDraft() {
+        return photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), photoFileId)).body().draftId();
+    }
+
+    private PhotoDraftApplyService.ApplyResult apply(Long draftId, String key, List<PhotoDraftApplyRequest.Entry> entries) {
+        return apply(memberId, draftId, key, entries);
+    }
+
+    private PhotoDraftApplyService.ApplyResult apply(
+            Long member,
+            Long draftId,
+            String key,
+            List<PhotoDraftApplyRequest.Entry> entries
+    ) {
+        return photoDraftApplyService.apply(studyId, member, draftId, new PhotoDraftApplyRequest(key, null, entries));
+    }
+
+    private static PhotoDraftApplyRequest.Entry entry(Long itemId, String text, boolean complete) {
+        return new PhotoDraftApplyRequest.Entry(itemId, text, null, complete);
+    }
+
+    private static void assertError(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call)
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(expected);
+    }
+
+    private boolean completed(Long itemId) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT is_completed FROM checklist_answer WHERE checklist_item_id = ?", Boolean.class, itemId));
+    }
+
+    private long count(String sql, Object... args) {
+        Long value = jdbcTemplate.queryForObject(sql, Long.class, args);
+        return value == null ? 0 : value;
+    }
+
+    private void seed() {
+        Long apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES (?, 'BE076', 127.0, 37.5) RETURNING id
+                """, Long.class, "BE076-" + UUID.randomUUID());
+        memberId = insertMember("be076-me");
+        otherMemberId = insertMember("be076-other");
+        studyId = jdbcTemplate.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, goal, capacity, title, status)
+                VALUES (?, ?, 'goal', 5, 'be076', 'IN_PROGRESS') RETURNING id
+                """, Long.class, apartmentId, memberId);
+        jdbcTemplate.update("""
+                INSERT INTO study_member (study_id, member_id, status)
+                VALUES (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE')
+                """, studyId, memberId, studyId, otherMemberId);
+        sessionId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_session (study_id, status) VALUES (?, 'IN_PROGRESS') RETURNING id
+                """, Long.class, studyId);
+        jdbcTemplate.update("""
+                INSERT INTO field_participant (session_id, member_id, status)
+                VALUES (?, ?, 'IN_PROGRESS'), (?, ?, 'IN_PROGRESS')
+                """, sessionId, memberId, sessionId, otherMemberId);
+        Long checklistId = insertChecklist(memberId);
+        Long otherChecklistId = insertChecklist(otherMemberId);
+        itemA = insertItem(checklistId, "배수", 1);
+        itemB = insertItem(checklistId, "외벽", 2);
+        itemUntouched = insertItem(checklistId, "놀이터", 3);
+        otherMembersItem = insertItem(otherChecklistId, "남의 항목", 1);
+        photoFileId = insertPhoto(memberId);
+    }
+
+    private Long insertChecklist(Long member) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO checklist (session_id, member_id, is_fallback) VALUES (?, ?, false) RETURNING id
+                """, Long.class, sessionId, member);
+    }
+
+    private Long insertItem(Long checklistId, String title, int order) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO checklist_item (checklist_id, category, title, display_order)
+                VALUES (?, '단지 외부', ?, ?) RETURNING id
+                """, Long.class, checklistId, title, order);
+    }
+
+    private Long insertPhoto(Long owner) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,
+                                       size_bytes, upload_status)
+                VALUES (?, ?, 'FIELD_PHOTO', 'p.jpg', ?, 'image/jpeg', 10, 'COMPLETED')
+                RETURNING id
+                """, Long.class, owner, studyId, "field/" + UUID.randomUUID() + ".jpg");
+    }
+
+    private Long insertMember(String prefix) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO member (email, nickname, age_group_public_agreed, service_notification_agreed,
+                                    ad_notification_agreed)
+                VALUES (?, ?, false, true, false) RETURNING id
+                """, Long.class, prefix + "-" + suffix + "@test.local", prefix + suffix);
+    }
+
+    private void cleanup() {
+        for (String table : List.of("photo_job_outbox", "photo_job", "field_record", "field_photo_draft_suggestion",
+                "field_photo_draft", "checklist_answer", "checklist_item", "checklist", "field_participant",
+                "field_session", "report", "file_meta", "study_member")) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
+        jdbcTemplate.update("DELETE FROM study WHERE title = 'be076'");
+        jdbcTemplate.update("DELETE FROM apartment WHERE name = 'BE076'");
+        jdbcTemplate.update("DELETE FROM member WHERE email LIKE 'be076-%@test.local'");
+    }
+}

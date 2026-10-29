@@ -2,8 +2,8 @@
 
 - Jira: S15P31F104-236 [BE-076] (담당 박진우)
 - 함께 쓰는 이슈: S15P31F104-40 [FE-006] 화면(박진우), S15P31F104-41 [AI-005] 항목 추천(박효정), S15P31F104-39 [AI-004] 사진 관찰(박진우), S15P31F104-42 [AI-006] 리포트 반영(박효정), S15P31F104-237 [QA-014]
-- 상태: **합의 요청 초안**. 아래 "합의할 것"이 정해지면 구현합니다. 코드는 아직 없습니다.
-- 마이그레이션: **V83 예약**(2026-10-29 기준 develop·원격 브랜치 최고 V82). 윤다인(Dani) 님 확인 필요.
+- 상태: **1단계 구현됨(2026-10-29)**. 초안 접수·조회·일괄 적용·취소와 V83 스키마는 구현했습니다. 아래 "합의할 것" 1~3(AI 작업 연결, 품질 점검 중복, 보관 기간)은 합의 뒤 2단계로 합니다. 지금 초안은 바로 `READY`이고 추천은 빈 목록입니다.
+- 마이그레이션: **V83** `V83__create_field_photo_draft.sql`(2026-10-29 기준 develop·원격 브랜치 최고 V82). 윤다인(Dani) 님 확인 필요. `photo_job.draft_id`는 합의 뒤 별도 마이그레이션으로 추가합니다.
 
 ## 1. 흐름
 
@@ -30,8 +30,9 @@
 ```
 
 - `photoFileId`: 본인이 올린 `FIELD_PHOTO` 파일, 업로드 완료(기존 `FieldPhotoValidator` 기준).
-- 멱등: 같은 `clientRequestId` + 같은 사진이면 기존 초안을 200으로 돌려줍니다. 같은 키에 다른 사진이면 409.
-- 응답 201: `{ draftId, status: "ANALYZING" | "READY", photo: {...}, createdAt }`
+- 멱등: 같은 `clientRequestId` + 같은 사진이면 기존 초안을 200으로 돌려줍니다. 같은 키에 다른 사진이면 400 `FIELD_RECORD_IDEMPOTENCY_KEY_REUSED`(기존 기록 API와 같음).
+- 키가 달라도 같은 사진의 취소하지 않은 초안이 있으면 그 초안을 200으로 돌려줍니다. 같은 사진을 초안 두 개로 두 번 적용하지 않게 사진마다 활성 초안은 하나입니다.
+- 응답 201: `{ draftId, status: "ANALYZING" | "READY", photoFileId, analysis, suggestionVersion, suggestions, appliedRecords, createdAt, appliedAt }`(조회 응답과 같은 모양)
   - AI-005가 아직 없으면 바로 `READY`이고 제안은 빈 목록입니다.
 
 ### [2] 초안 조회 `GET /photo-drafts/{draftId}`
@@ -89,7 +90,9 @@
 - **멱등:**
   - 같은 `applyRequestId` + 같은 내용 → 처음 결과를 200으로 다시 줍니다.
   - 같은 `applyRequestId` + 다른 내용 → 409 `FIELD_PHOTO_DRAFT_APPLY_CONFLICT`
-  - 이미 `APPLIED`인 초안에 새 `applyRequestId` → 409 `FIELD_PHOTO_DRAFT_ALREADY_APPLIED` + 이미 만든 기록 ID(새로 만들지 않음)
+  - 이미 `APPLIED`인 초안에 새 `applyRequestId` → 409 `FIELD_PHOTO_DRAFT_ALREADY_APPLIED`(새로 만들지 않음). 이미 만든 기록은 초안 조회의 `appliedRecords`로 확인
+  - 다른 초안에 이미 쓴 `applyRequestId` → 409 `FIELD_PHOTO_DRAFT_APPLY_CONFLICT`
+  - 재요청 응답은 지금 상태를 보여 줍니다(그 사이 지운 기록은 빠지고, 완료를 풀었으면 `completed=false`)
   - 동시 요청은 초안 행 잠금(`SELECT ... FOR UPDATE`)으로 하나만 통과
 - 응답 201: `{ draftId, status: "APPLIED", records: [{ checklistItemId, photoRecordId, textRecordId, completed }] }`
 - 기존 API(항목별 사진/텍스트 기록, `PUT /checklist/answers`)는 그대로 둡니다.
