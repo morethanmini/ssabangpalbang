@@ -1,5 +1,71 @@
 # BE-044 검증 및 운영 연동 경계
 
+## 2026-10-29 관리자 HTTP 상태 전이 재검증
+
+기준: develop `c5775f7`, Jira S15P31F104-176. 기존 캠페인 구현을 재작성하지 않고
+`BmCampaignLifecycleHttpTest` 5건을 추가했다. 운영 코드·API·DB 스키마·Flyway·가격/노출 정책 변경은 없다.
+2026-10-29 사용자 푸시/MR 요청에 따라 이번 검증의 병합 단위를 [QA-015 / S15P31F104-270](../requirements/QA-015.md)으로 분리했다.
+MR 자동 완료 대상은 신규 검증 Task만이며 BE-044는 In Progress를 유지한다.
+아래의 10/24 기록은 당시 실행 이력이며 현재 완료 범위는 이 절을 기준으로 구분한다.
+
+| 인수 기준 | 현재 검증 근거 | 범위·남은 조건 |
+|---|---|---|
+| 기간 경계 | 실제 관리자 로그인 후 HTTP 조회: 시작 직전 SCHEDULED, 시작 시각 READY, 종료 직전 READY, 종료 시각 EXPIRED | 시작 포함/종료 제외. 저장 상태 APPROVED와 시간 기반 적격성을 구분 |
+| 소재 변경 | 승인 후 PUT 시 DRAFT·revision 증가·승인 해제, 과거 revision 보존, 오래된 version 재요청 409 | 사진 변경에 의한 승인 해제는 기존 PostgreSQL 사진 suite로 별도 검증 |
+| 중지 후 재개 | SUSPENDED에서 직접 승인/검수 우회 409, 재제출 후 새 검수로만 승인 | 실패 시 감사 건수 불변 |
+| 계약 만료 | 계약·캠페인 종료 시각의 승인 요청 400, 상태/version/승인 revision/감사 보존 | 신규 계약·가격 정책을 정한 것이 아님 |
+| 논리 삭제 | 삭제 후 조회 404, 최초 생성 재시도 409, 캠페인·revision·감사 행 보존 | 운영 보관 기간은 여전히 팀 합의 필요 |
+| 관리자 신원·트랜잭션·DB | 기존 PostgreSQL 8개 suite 71건 통과, 실패/오류/skip 0 | Flyway·FK·잠금/경합·감사 롤백·사진 HTTP/승인 해제 포함. 격리 DB 결과 |
+| 외부 광고 차단 | 새 성공 응답에 externalDisplayEnabled=false 및 displayEligible=false 확인. 기존 피드 suite에서 앱 차단 계약 검증 | 실제 광고 송출·운영 공개 승인이 아님 |
+
+### 실행 결과
+
+- 변경 전 전체 기본 suite: 470클래스, 3,602건 = 3,565통과 + 기존 조건부37skip, 실패/오류0 (9분35초).
+- 추가 HTTP suite: 최초 5/5 통과(41초), 독립 리뷰 보강 후 5/5 재통과(2분16초), 실패/오류/skip0. 기존 동작의 특성화 테스트이며 새 기능 RED→GREEN 구현으로 주장하지 않는다.
+- PostgreSQL: 8클래스, 71/71 통과, 실패/오류/skip0 (5분35초).
+- 변경 후 전체 기본 suite: 471클래스, 3,607건 = 3,570통과 + 기존 조건부37skip, 실패/오류0 (22분44초, exit0). 신규 HTTP 5건도 이 전체 실행에서 모두 통과했다.
+- 최종 `git diff --check c5775f7..HEAD` 통과. 변경 파일은 신규 테스트·이 요구사항/검증 문서·승인된 계획서뿐이며 운영 코드/API/ERD/Flyway 변경 없음.
+
+```powershell
+# backend, Java 17 / Docker Desktop
+.\gradlew.bat test --tests '*BmCampaignLifecycleHttpTest' --console=plain
+.\gradlew.bat postgresTest --tests '*PresaleCampaignPostgresTest' --tests '*CampaignFeedPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*BmPhotoApprovalPostgresTest' --tests '*AdminBmPhotoHttpPostgresTest' --console=plain
+.\gradlew.bat test --info --console=plain
+```
+
+PostgreSQL 건수: 업체14 + 캠페인10 + 피드15 + 관리자 세션7 + 권한5 + actor 이관1 + 사진 승인13 + 사진 HTTP6.
+새 HTTP suite는 실제 로그인·세션 store·쿠키/CSRF·필터·서비스·H2 영속성을 사용한다.
+Redis I/O와 앱 JWT 파서는 기존 격리 fixture를 재사용하므로 운영 Redis transport·실제 HTTPS·실계정 검증을 대신하지 않는다.
+기간 fixture는 20초 이내여서 30분 로그인 유휴 만료와 캠페인 기간 경계를 혼동하지 않는다.
+기본 `test`는 설정상 PostgreSQL·STT Kafka E2E·matching-eval 태그를 제외한다. 이번 PostgreSQL 실행은 위 8개 suite만 별도 선택했다.
+기존 조건부37skip을 성공 건수에 포함하지 않으며, 운영 인프라/STT 왕복/매칭 평가까지 모두 검증했다는 의미가 아니다.
+실행 중 JVM CDS 경고(bootstrap classpath appended)가 있었으나 테스트 실패는 아니며 JVM 옵션을 우회 변경하지 않았다.
+
+### 독립 리뷰 및 보강
+
+읽기 전용 독립 리뷰: Critical0 / Important1 / Minor0. 거부된 HTTP 쓰기에서 일부 필드·감사 건수만
+확인하면 감사 없이 행 내용을 변경하는 회귀를 놓칠 수 있다는 검증 누락을 확인했다.
+오래된 PUT·중지 상태의 직접 승인/검수·만료 검수·삭제된 생성 재요청 각각의 직전/직후에
+해당 캠페인의 전체 row 및 정렬된 revision·audit row 스냅샷을 비교하도록 보강했다.
+만료 사례는 시계 이동 후 스냅샷을 채취한다. 실제 운영 코드는 변경하지 않았다.
+
+검증 감도 확인: 격리 H2의 row_version만 의도적으로 증가시키자 소재 변경 사례의 새 스냅샷 비교가 실패했다
+(1건 실패, 2분16초). 주입 코드를 제거한 뒤 5/5 통과했다. 이는 테스트 누락 보완의 RED→GREEN 근거이며
+운영 구현에 결함이 있었다는 의미는 아니다. 최종 소스에는 변경 주입 코드가 없고 두 번째 리뷰는 수행하지 않는다.
+첫 전체 실행의 Executor -1/연결 종료는 위 보강을 위한 테스트 worker 중단 결과로 성공 건수에 포함하지 않는다.
+보강 후 전체 실행의 exit0과 XML 471클래스/3,607건/실패0/오류0/skip37을 별도로 확인했다.
+최종 리뷰 보강은 한 번의 수정·검증으로 종료했다. 현재 기록은 내부 검증의 완료 증빙이며 실제 광고 공개나 Jira 전체 완료의 증빙이 아니다.
+
+### 완료 판단과 제외 범위
+
+- 내부 등록·검수·상태/삭제·사진 변경 승인 해제의 회귀 근거를 보강한 작업이다. BE-044 전체를 Done 처리하지 않는다.
+- BE-044 자체의 게시 잔여: 앱 목록은 CampaignFeedService.disabled()의 DISABLED/빈 items, 상세는 CampaignFeedController.detail()의 동일404다. 승인·계약·기간·지역에 맞는 광고의 안전한 목록/상세 정상 조회와 중지·변경·만료·삭제 후 비노출을 구현·통합 검증해야 한다. 설정만 켜면 게시되는 현재 구조가 아니다.
+- FE-036 관리자 화면, FE-021/022 앱 지도·상세 UI, 성과 집계·과금은 별도 이슈의 완료 범위다. 이를 모두 BE-044 자체 잔여 개발로 합치거나 후행 UI Done을 BE-044의 선행 조건으로 만들지 않는다.
+- 배포 환경의 실계정·BM 권한·HTTPS/CORS/Redis·환경별 Flyway 사전점검은 운영 개방 조건이다. 게시 경로를 테스트 환경에서 검증해 개발 완료를 판정하는 것과 실제 상업 광고의 운영 활성화는 분리한다.
+- 공개 피드 활성화·실제 광고 게시·과금/계약 운영 검증은 수행하지 않았다. 관리자 미리보기를 앱 데이터로 전용하지 않는다.
+- 가격·노출 개수/빈도·검수 책임·중복/이의제기/보관 기간은 기존 팀 합의 필요 상태 유지.
+- API/ERD 계약이 바뀌지 않아 해당 정본은 수정하지 않는다. 운영 DB·계정·권한·서버·비밀값도 변경하지 않았다.
+
 ## 2026-10-26 MR !48 적용 버전 정정
 
 현재 업체 정본은 운영 적용 원본 V51이고 STT는 V52, 캠페인은 V54다. MR !48은 업체 V51을 복구하고 중복 재배치된 V53을 제거한다.
