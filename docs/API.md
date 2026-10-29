@@ -14761,6 +14761,31 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 }
 ```
 
+#### 임장 공개 사진 (`photos`, S15P31F104-51 · AI-012)
+
+사진을 묻는 질문("주차장 사진 보여줘")의 완료된 AI 답변 메시지에는 `photos` 배열이 붙는다. 다른 메시지·사진이 없는 답변은 항상 빈 배열이다. 기존 필드는 그대로이며 클라이언트는 `photos`를 무시해도 텍스트 답변이 동작한다.
+
+```
+"photos": [
+  {
+    "photoId": 311,
+    "url": "https://media.example/derivatives/311?sig=…",
+    "urlExpiresAt": "2026-10-30T10:00:00Z",
+    "category": "주차",
+    "reportId": 48,
+    "apartmentId": 15,
+    "visitedOn": "2026-10-20",
+    "caption": "주차 임장 사진 · 2026-10-20"
+  }
+]
+```
+
+- 사진은 그 단지 리포트의 **살아 있는(PUBLISHED) 공개본**에 들어 있고 작성자가 승인한 **비식별 사본**(`READY`)만 담는다. 원본·EXIF·개인 동선·원본 서명 URL은 응답에 없다.
+- 답변을 저장할 때 질문 범주에 맞는 사본 ID만 `chatbot_message.photo_refs_json`에 남기고, **조회할 때마다** 공개본이 철회·삭제됐는지, 사본이 재처리·실패·삭제됐는지 다시 확인한다. 철회된 사진은 이전 대화에서도 다시 보이지 않는다(`photos`에서 빠진다).
+- 범주는 임장 체크리스트 범주 문자열이 질문에 들어 있거나 동의어(주차장→주차, 놀이터→놀이 등)로 이어질 때만 맞다고 본다. 물은 범주의 사진이 없으면 다른 범주·다른 단지 사진으로 대체하지 않고 `photos`를 비운다. 범주를 특정하지 않은 사진 질문은 최근 사진을 보여 준다.
+- 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
+- `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
+
 #### 답변 생성 실패 메시지 예시
 
 ```
