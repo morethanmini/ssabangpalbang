@@ -21,13 +21,14 @@
 - 변경 전 전체 기본 suite: 470클래스, 3,602건 = 3,565통과 + 기존 조건부37skip, 실패/오류0 (9분35초).
 - 추가 HTTP suite: 최초 5/5 통과(41초), 독립 리뷰 보강 후 5/5 재통과(2분16초), 실패/오류/skip0. 기존 동작의 특성화 테스트이며 새 기능 RED→GREEN 구현으로 주장하지 않는다.
 - PostgreSQL: 8클래스, 71/71 통과, 실패/오류/skip0 (5분35초).
-- 변경 후 전체 기본 suite: 리뷰 보강을 위해 첫 실행을 의도적으로 중단했고, 보강된 최종 소스로 다시 검증한다. 최종 결과 확인 전 전체 검증 완료로 판단하지 않는다.
+- 변경 후 전체 기본 suite: 471클래스, 3,607건 = 3,570통과 + 기존 조건부37skip, 실패/오류0 (22분44초, exit0). 신규 HTTP 5건도 이 전체 실행에서 모두 통과했다.
+- 최종 `git diff --check c5775f7..HEAD` 통과. 변경 파일은 신규 테스트·이 요구사항/검증 문서·승인된 계획서뿐이며 운영 코드/API/ERD/Flyway 변경 없음.
 
 ```powershell
 # backend, Java 17 / Docker Desktop
 .\gradlew.bat test --tests '*BmCampaignLifecycleHttpTest' --console=plain
 .\gradlew.bat postgresTest --tests '*PresaleCampaignPostgresTest' --tests '*CampaignFeedPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*BmPhotoApprovalPostgresTest' --tests '*AdminBmPhotoHttpPostgresTest' --console=plain
-.\gradlew.bat test --console=plain
+.\gradlew.bat test --info --console=plain
 ```
 
 PostgreSQL 건수: 업체14 + 캠페인10 + 피드15 + 관리자 세션7 + 권한5 + actor 이관1 + 사진 승인13 + 사진 HTTP6.
@@ -50,6 +51,8 @@ Redis I/O와 앱 JWT 파서는 기존 격리 fixture를 재사용하므로 운�
 (1건 실패, 2분16초). 주입 코드를 제거한 뒤 5/5 통과했다. 이는 테스트 누락 보완의 RED→GREEN 근거이며
 운영 구현에 결함이 있었다는 의미는 아니다. 최종 소스에는 변경 주입 코드가 없고 두 번째 리뷰는 수행하지 않는다.
 첫 전체 실행의 Executor -1/연결 종료는 위 보강을 위한 테스트 worker 중단 결과로 성공 건수에 포함하지 않는다.
+보강 후 전체 실행의 exit0과 XML 471클래스/3,607건/실패0/오류0/skip37을 별도로 확인했다.
+최종 리뷰 보강은 한 번의 수정·검증으로 종료했다. 현재 기록은 내부 검증의 완료 증빙이며 실제 광고 공개나 Jira 전체 완료의 증빙이 아니다.
 
 ### 완료 판단과 제외 범위
 
