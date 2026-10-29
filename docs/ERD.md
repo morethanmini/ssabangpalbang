@@ -404,6 +404,11 @@ erDiagram
     }
 ```
 
+### V82 관리자 감사 기록 대상 (BE-021, S15P31F104-104)
+
+- `V82__add_admin_audit_log_target.sql`: `admin_audit_log.target_type VARCHAR(30) NULL`, `target_id BIGINT NULL`, `ck_admin_audit_log_action`에 `REPORT_TARGET_VIEWED` 추가. 관리자가 신고 대상 상세(신고 설명·신고 당시 스냅샷)를 열면 어떤 대상을 봤는지 남긴다(PM-010 관리자 접근 기록). 기존 로그인 기록은 두 칸이 NULL.
+- 롤백: 새 버전으로 CHECK를 되돌리고 열을 지운다(적용된 V82는 고치지 않는다).
+
 ### V81 체크리스트 항목 선택 이유 (AI-009, S15P31F104-46)
 
 - `V81__add_checklist_item_selection_reason.sql`: `checklist_item.selection_reason VARCHAR(200) NULL`. 단지 특성(준공 30년 이상, 세대당 주차 1대 미만) 때문에 넣은 항목의 이유. 기존 항목·공통 기준 항목은 NULL.
@@ -1022,7 +1027,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- |
 | `admin_account` | `login_id` UNIQUE, `password_hash`(BCrypt), `name`, `status`(ACTIVE/DISABLED) | 첫 관리자는 서버 기동 시 환경변수로 만든다 |
 | `admin_account_permission` | PK `(admin_account_id, permission)`, `permission`(COMMUNITY/BM/APARTMENT/REVIEW/AI_OPS) | 관리자 웹 메뉴 묶음 권한. 계정을 지우면 함께 지워진다(CASCADE) |
-| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `created_at` | 로그인 성공·실패·잠금·로그아웃. 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL |
+| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `target_type`·`target_id`(NULL 가능, V82), `created_at` | 로그인 성공·실패·잠금·로그아웃, 신고 대상 상세 열람(BE-021, 대상 유형·ID 기록). 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL. 로그인 기록은 대상 칸이 NULL |
 
 ### 제약 조건과 인덱스
 
@@ -1033,7 +1038,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `admin_account_permission` | FK | (자동 이름) | `admin_account_id -> admin_account.id ON DELETE CASCADE` |
 | `admin_account_permission` | CHECK | `ck_admin_account_permission_permission` | `permission IN (COMMUNITY, BM, APARTMENT, REVIEW, AI_OPS)` |
 | `admin_audit_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
-| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT)` — 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
+| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT, REPORT_TARGET_VIEWED)`. V82에서 `REPORT_TARGET_VIEWED` 추가. 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
 | `admin_audit_log` | INDEX | `idx_admin_audit_log_admin_account_created` | `(admin_account_id, created_at)` |
 
 ## 콘텐츠 신고 (BE-019·BE-020)
