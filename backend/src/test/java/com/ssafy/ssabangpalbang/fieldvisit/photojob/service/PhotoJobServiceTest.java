@@ -10,7 +10,6 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityDecision;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityVerdict;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.response.PhotoJobResponseCode;
-import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitParticipation;
@@ -46,7 +45,6 @@ class PhotoJobServiceTest {
 
     private FieldVisitAccessService accessService;
     private FieldRecordRepository recordRepository;
-    private PhotoJobRepository jobRepository;
     private PhotoJobEnqueuer enqueuer;
     private PhotoJob job;
 
@@ -54,7 +52,6 @@ class PhotoJobServiceTest {
     void setUp() {
         accessService = mock(FieldVisitAccessService.class);
         recordRepository = mock(FieldRecordRepository.class);
-        jobRepository = mock(PhotoJobRepository.class);
         enqueuer = mock(PhotoJobEnqueuer.class);
 
         FieldSession session = mock(FieldSession.class);
@@ -68,7 +65,7 @@ class PhotoJobServiceTest {
         when(recordRepository.findByIdAndSessionIdForUpdate(RECORD_ID, 100L))
                 .thenReturn(Optional.of(record));
         job = PhotoJob.create("pjob-1", RECORD_ID, AUTHOR_ID, STUDY_ID, 300L, PhotoJobStage.QUALITY_CHECK, NOW);
-        when(jobRepository.findByFieldRecordIdAndStageForUpdate(RECORD_ID, PhotoJobStage.QUALITY_CHECK))
+        when(enqueuer.findJobForUpdate(any(FieldRecord.class)))
                 .thenReturn(Optional.of(job));
     }
 
@@ -134,7 +131,7 @@ class PhotoJobServiceTest {
         done.completeQualityCheck(
                 PhotoQualityVerdict.OK, List.of(), PhotoCaptionPolicy.NORMAL, "v1", NOW, NOW
         );
-        when(jobRepository.findByFieldRecordIdAndStageForUpdate(RECORD_ID, PhotoJobStage.QUALITY_CHECK))
+        when(enqueuer.findJobForUpdate(any(FieldRecord.class)))
                 .thenReturn(Optional.of(done));
         assertThatThrownBy(() -> service.cancel(STUDY_ID, AUTHOR_ID, RECORD_ID))
                 .extracting("errorCode")
@@ -169,7 +166,6 @@ class PhotoJobServiceTest {
         return new PhotoJobService(
                 accessService,
                 recordRepository,
-                jobRepository,
                 enqueuer,
                 PhotoJobPropertiesFixture.properties(enabled, 10, 3),
                 Clock.fixed(NOW.plusSeconds(5).toInstant(), ZoneOffset.UTC)
