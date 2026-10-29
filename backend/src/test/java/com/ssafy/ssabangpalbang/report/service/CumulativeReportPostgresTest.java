@@ -113,6 +113,42 @@ class CumulativeReportPostgresTest {
     }
 
     @Test
+    void 원본이_다시_생성_중이면_빠지고_다시_완료되면_출처_버전이_바뀐다() {
+        long older = report(apartment, "COMPLETED", false, false, "2026-09-01", "주차·차량", 0, 2);
+        long newer = report(apartment, "COMPLETED", false, false, "2026-10-20", "주차·차량", 1, 0);
+        CumulativeReportResponse before = service.getCumulative(leader, apartment);
+
+        jdbcTemplate.update("""
+                UPDATE report SET status = 'PENDING', progress_stage = 'RECORD_COLLECTION', result_json = NULL,
+                                  completed_at = NULL
+                WHERE id = ?
+                """, newer);
+        CumulativeReportResponse retrying = service.getCumulative(leader, apartment);
+
+        assertThat(retrying.visits()).extracting(CumulativeReportResponse.Visit::reportId).containsExactly(older);
+        assertThat(retrying.sourceVersion()).isNotEqualTo(before.sourceVersion());
+        assertThat(retrying.categories().get(0).recentChange()).isNull();
+        assertThat(before.refreshingSourceCount()).isZero();
+        assertThat(retrying.refreshingSourceCount()).isEqualTo(1);
+
+        jdbcTemplate.update("""
+                UPDATE report SET status = 'DONE', progress_stage = 'COMPLETED',
+                                  result_json = (SELECT result_json FROM report WHERE id = ?),
+                                  completed_at = now()
+                WHERE id = ?
+                """, older, newer);
+        CumulativeReportResponse regenerated = service.getCumulative(leader, apartment);
+
+        assertThat(regenerated.visits()).extracting(CumulativeReportResponse.Visit::reportId)
+                .containsExactly(newer, older);
+        assertThat(regenerated.sourceVersion())
+                .isNotEqualTo(before.sourceVersion())
+                .isNotEqualTo(retrying.sourceVersion());
+        assertThat(regenerated.accessScope()).isEqualTo("ACTIVE_MEMBER");
+        assertThat(regenerated.refreshingSourceCount()).isZero();
+    }
+
+    @Test
     void 최근_10개_리포트까지만_합친다() {
         for (int day = 1; day <= 12; day++) {
             report(apartment, "COMPLETED", false, false, "2026-10-%02d".formatted(day), "교통 접근", 1, 0);

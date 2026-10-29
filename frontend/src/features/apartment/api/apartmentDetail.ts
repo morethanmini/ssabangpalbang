@@ -160,8 +160,22 @@ export interface CumulativeReport {
   visitCount: number;
   firstVisitedOn: string | null;
   lastVisitedOn: string | null;
-  visits: { reportId: number; visitedOn: string; title: string | null; summary: string | null }[];
+  visits: {
+    reportId: number;
+    visitedOn: string;
+    title: string | null;
+    summary: string | null;
+    /** 출처 리포트 생성 완료 시각(출처 버전) */
+    completedAt: string | null;
+  }[];
   categories: CumulativeReportCategory[];
+  /** BE-014: 조회할 때마다 새로 만든 시각 */
+  generatedAt: string;
+  /** 출처 리포트 ID·완료 시각으로 만든 버전. 리포트가 없으면 null */
+  sourceVersion: string | null;
+  accessScope: 'ACTIVE_MEMBER';
+  /** 다시 만들거나 처음 만드는 중이라 아직 반영되지 않은 같은 단지 리포트 수 */
+  refreshingSourceCount: number;
 }
 
 export interface PageData<T> {
