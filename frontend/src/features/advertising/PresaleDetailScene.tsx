@@ -21,7 +21,7 @@ import {
   SOFT_GREEN_COLOR,
   SURFACE_COLOR,
 } from '@/constants/colors';
-import { AdPhotoGallery } from './AdPhotoGallery';
+import { AdPhotoGallery, type AdImageSource } from './AdPhotoGallery';
 import {
   followOfficialLink,
   officialLinkTicket,
@@ -34,12 +34,19 @@ import {
 export function PresaleDetailScene({
   item,
   onBack,
+  imageSource,
+  onFollowOfficial,
+  nowMs,
 }: {
   item: PresaleDetailModel;
   onBack: () => void;
+  imageSource?: AdImageSource;
+  nowMs?: number;
+  onFollowOfficial?: (ticket: OfficialLinkTicket) => Promise<'OPENED' | 'UNAVAILABLE' | 'FAILED'>;
 }) {
   const insets = useSafeAreaInsets(),
-    [now, setNow] = useState(Date.now);
+    [localNow, setNow] = useState(Date.now);
+  const now = nowMs ?? localNow;
   const [ticket, setTicket] = useState<OfficialLinkTicket | null>(null),
     [notice, setNotice] = useState<string | null>(null),
     [opening, setOpening] = useState(false);
@@ -55,7 +62,7 @@ export function PresaleDetailScene({
     const timer = future.length
       ? setTimeout(
           () => setNow(Date.now()),
-          Math.min(2147483647, Math.max(1, Math.min(...future) - Date.now())),
+          Math.min(2147483647, Math.max(1, Math.min(...future) - now)),
         )
       : undefined;
     const listener = AppState.addEventListener('change', (state) => {
@@ -72,9 +79,11 @@ export function PresaleDetailScene({
     if (!ticket || opening) return;
     setTicket(null);
     setOpening(true);
-    const result = await followOfficialLink(ticket, current.current, Date.now(), (url) =>
-      Linking.openURL(url),
-    );
+    const result = onFollowOfficial
+      ? await onFollowOfficial(ticket)
+      : await followOfficialLink(ticket, current.current, Date.now(), (url) =>
+          Linking.openURL(url),
+        );
     if (!current.current) return;
     setOpening(false);
     if (result !== 'OPENED')
@@ -119,6 +128,7 @@ export function PresaleDetailScene({
               photos={item.photos}
               representativeId={item.representativePhotoId}
               accessibilityLabel={`${item.siteName} 분양`}
+              imageSource={imageSource}
             />
             <View style={styles.summary}>
               <Text style={styles.eyebrow}>분양 · 미분양 안내</Text>
@@ -166,7 +176,7 @@ export function PresaleDetailScene({
               disabled={!link || opening}
               onPress={() => {
                 setNotice(null);
-                setTicket(officialLinkTicket(current.current, Date.now()));
+                setTicket(officialLinkTicket(current.current, now));
               }}
               style={[styles.button, (!link || opening) && styles.disabled]}
             >

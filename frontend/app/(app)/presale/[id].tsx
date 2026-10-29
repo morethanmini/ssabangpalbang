@@ -1,25 +1,43 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
-import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SURFACE_COLOR } from '@/constants/colors';
 import {
-  fetchPresaleDetailStatus,
+  currentPresaleDetail,
   presaleRouteDescriptor,
+  type OfficialLinkTicket,
 } from '@/features/advertising/presaleDetail';
+import { presaleDetailQueryOptions } from '@/features/advertising/presaleDetailQuery';
+import {
+  confirmPresaleOfficial,
+  presaleDetailWithPhotos,
+  presalePhotoSource,
+} from '@/features/advertising/presaleDetailMedia';
+import { PresaleDetailScene } from '@/features/advertising/PresaleDetailScene';
+import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
+import { env } from '@/lib/env';
 
-/** Public route intentionally has no preview fixtures, admin request or success-detail fallback. */
+/** Public app contract only. No preview fixtures or administrator response fallback. */
 export default function PresaleScreen() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>(),
-    router = useRouter(),
-    insets = useSafeAreaInsets();
+    router = useRouter();
   const status = useAuthStore((s) => s.status),
     token = useAuthStore((s) => s.accessToken),
     sessionVersion = useAuthStore((s) => s.sessionVersion);
@@ -31,34 +49,151 @@ export default function PresaleScreen() {
     enabled,
     sessionVersion,
   });
-  const query = useQuery({
-    queryKey:
-      route.kind === 'REQUEST'
-        ? route.queryKey
-        : ['advertising', 'presale-detail', 'blocked', sessionVersion],
-    enabled: route.kind === 'REQUEST',
-    queryFn: ({ signal }) => {
-      if (route.kind !== 'REQUEST') throw new Error('분양 광고 조회 문맥이 없습니다.');
-      return fetchPresaleDetailStatus(route.campaignId, authenticatedFetch, sessionVersion, signal);
-    },
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-    placeholderData: undefined,
-    throwOnError: false,
-  });
   if (route.kind === 'CORE_BLOCKED') return <Redirect href={APP_HOME_ROUTE} />;
   if (route.kind === 'AUTH_REQUIRED') return <Redirect href="/(auth)/login" />;
-  const loading = route.kind === 'REQUEST' && query.isPending;
-  const message =
-    route.kind === 'INVALID'
-      ? '광고 번호를 확인해 주세요.'
-      : query.isError
-        ? '분양 안내를 불러오지 못했어요.'
-        : loading
-          ? '분양 안내를 확인하고 있어요.'
-          : '현재 볼 수 없는 광고예요';
   const back = () => (router.canGoBack() ? router.back() : router.replace(APP_HOME_ROUTE));
+  return (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      {route.kind === 'REQUEST' ? (
+        <ActivePresaleDetail
+          key={`${sessionVersion}:${route.campaignId}`}
+          campaignId={route.campaignId}
+          sessionVersion={sessionVersion}
+          back={back}
+        />
+      ) : (
+        <PresaleState
+          back={back}
+          message={
+            route.kind === 'INVALID' ? '광고 번호를 확인해 주세요.' : '현재 볼 수 없는 광고예요'
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function ActivePresaleDetail({
+  campaignId,
+  sessionVersion,
+  back,
+}: {
+  campaignId: number;
+  sessionVersion: number;
+  back: () => void;
+}) {
+  const activationId = useId(),
+    mounted = useRef(true),
+    screenLive = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      screenLive.current = true;
+      return () => {
+        screenLive.current = false;
+      };
+    }, []),
+  );
+  const [now, setNow] = useState(Date.now);
+  // An activation-specific key prevents a cached frame on fast blur/background -> resume.
+  const refresh = useCallback(() => setNow(Date.now()), []);
+  const query = useQuery(
+    presaleDetailQueryOptions(
+      {
+        campaignId,
+        sessionVersion,
+        queryKey: ['advertising', 'presale-detail', sessionVersion, campaignId, activationId],
+      },
+      authenticatedFetch,
+      refresh,
+    ),
+  );
+  useAuthStore((s) => s.accessToken);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (query.data?.mode !== 'LIVE') return;
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [query.data?.mode, refresh]);
+  const isCurrent = () =>
+    mounted.current &&
+    screenLive.current &&
+    AppState.currentState === 'active' &&
+    useAuthStore.getState().status === 'authenticated' &&
+    useAuthStore.getState().sessionVersion === sessionVersion &&
+    useAuthStore.getState().accessToken !== null;
+  const live = currentPresaleDetail(query.data, isCurrent(), query.isError, now);
+  const imageSource = (photo: AdPhoto) =>
+    live
+      ? presalePhotoSource(
+          photo.url,
+          live,
+          env.apiBaseUrl,
+          useAuthStore.getState().accessToken,
+          isCurrent() && currentPresaleDetail(query.data, true, query.isError, Date.now()) !== null,
+        )
+      : null;
+  const followOfficial = (ticket: OfficialLinkTicket) =>
+    confirmPresaleOfficial(
+      ticket,
+      async () => {
+        const result = await query.refetch({ throwOnError: true });
+        if (result.isError || !result.data)
+          throw new Error('분양 안내를 다시 확인하지 못했습니다.');
+        return result.data;
+      },
+      isCurrent,
+      (url) => Linking.openURL(url),
+    );
+  if (live)
+    return (
+      <PresaleDetailScene
+        item={presaleDetailWithPhotos(live, env.apiBaseUrl)}
+        nowMs={live.serverNow}
+        imageSource={imageSource}
+        onFollowOfficial={followOfficial}
+        onBack={back}
+      />
+    );
+  const loading = query.isPending || query.isFetching;
+  return (
+    <PresaleState
+      back={back}
+      loading={loading}
+      error={query.isError}
+      message={
+        query.isError
+          ? '분양 안내를 불러오지 못했어요.'
+          : loading
+            ? '분양 안내를 확인하고 있어요.'
+            : '현재 볼 수 없는 광고예요'
+      }
+      retry={() => {
+        void query.refetch();
+      }}
+    />
+  );
+}
+
+function PresaleState({
+  back,
+  message,
+  loading = false,
+  error = false,
+  retry,
+}: {
+  back: () => void;
+  message: string;
+  loading?: boolean;
+  error?: boolean;
+  retry?: () => void;
+}) {
+  const insets = useSafeAreaInsets();
   return (
     <View style={[styles.root, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 20 }]}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -74,20 +209,14 @@ export default function PresaleScreen() {
         ) : (
           <Ionicons name="business-outline" size={36} color={LABEL_COLOR} />
         )}
-        <Text accessibilityRole={query.isError ? 'alert' : 'text'} style={styles.message}>
+        <Text accessibilityRole={error ? 'alert' : 'text'} style={styles.message}>
           {message}
         </Text>
         {!loading ? (
           <Text style={styles.note}>광고의 기간과 공개 상태에 따라 표시되지 않을 수 있어요.</Text>
         ) : null}
-        {query.isError && route.kind === 'REQUEST' ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              void query.refetch();
-            }}
-            style={styles.button}
-          >
+        {error && retry ? (
+          <Pressable accessibilityRole="button" onPress={retry} style={styles.button}>
             <Text style={styles.buttonText}>다시 확인</Text>
           </Pressable>
         ) : null}
