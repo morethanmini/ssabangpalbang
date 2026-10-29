@@ -9,10 +9,17 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +52,9 @@ public class CumulativeReportAssembler {
     private static final String SUMMARY_CATEGORY = "현장 총평";
     private static final int MAX_COUNT = 100_000;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy년 M월 d일");
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    /** 분야 이름 맞추기·정렬·신호 규칙을 바꾸면 올린다. 같은 출처여도 결과가 달라지므로 출처 버전에 섞는다. */
+    static final String RULE_VERSION = "v1";
 
     /**
      * 예전 리포트의 분야 이름을 지금 체크리스트 분야 이름으로 맞춘다. 2026-10-28 운영 리포트에서 확인한 이름이며
@@ -66,21 +76,33 @@ public class CumulativeReportAssembler {
 
     private final ObjectMapper objectMapper;
 
-    public CumulativeReportResponse assemble(Long apartmentId, List<SourceRow> rows) {
+    public CumulativeReportResponse assemble(
+            Long apartmentId,
+            List<SourceRow> rows,
+            Instant generatedAt,
+            int refreshingSourceCount
+    ) {
         List<ParsedVisit> visits = new ArrayList<>();
         for (SourceRow row : rows) {
             parse(row).ifPresent(visits::add);
         }
-        return assembleParsed(apartmentId, visits);
+        return assembleParsed(apartmentId, visits, generatedAt, refreshingSourceCount);
     }
 
-    static CumulativeReportResponse assembleParsed(Long apartmentId, List<ParsedVisit> parsedVisits) {
+    static CumulativeReportResponse assembleParsed(
+            Long apartmentId,
+            List<ParsedVisit> parsedVisits,
+            Instant generatedAt,
+            int refreshingSourceCount
+    ) {
+        OffsetDateTime generated = generatedAt.atZone(SEOUL).toOffsetDateTime();
         List<ParsedVisit> newestFirst = parsedVisits.stream()
                 .sorted(Comparator.comparing(ParsedVisit::visitedOn).reversed()
                         .thenComparing(Comparator.comparingLong(ParsedVisit::reportId).reversed()))
                 .toList();
         if (newestFirst.isEmpty()) {
-            return new CumulativeReportResponse(apartmentId, 0, null, null, List.of(), List.of());
+            return new CumulativeReportResponse(apartmentId, 0, null, null, List.of(), List.of(),
+                    generated, null, CumulativeReportResponse.ACCESS_SCOPE_ACTIVE_MEMBER, refreshingSourceCount);
         }
         ParsedVisit latest = newestFirst.get(0);
 
@@ -114,10 +136,34 @@ public class CumulativeReportAssembler {
                 newestFirst.get(newestFirst.size() - 1).visitedOn(),
                 latest.visitedOn(),
                 newestFirst.stream()
-                        .map(v -> new CumulativeReportResponse.Visit(v.reportId(), v.visitedOn(), v.title(), v.summary()))
+                        .map(v -> new CumulativeReportResponse.Visit(v.reportId(), v.visitedOn(), v.title(), v.summary(),
+                                v.completedAt() == null ? null : v.completedAt().atZone(SEOUL).toOffsetDateTime()))
                         .toList(),
-                List.copyOf(categories)
+                List.copyOf(categories),
+                generated,
+                sourceVersion(newestFirst),
+                CumulativeReportResponse.ACCESS_SCOPE_ACTIVE_MEMBER,
+                refreshingSourceCount
         );
+    }
+
+    /**
+     * 규칙 버전과 출처 리포트 ID·방문일·완료 시각으로 만든 버전(BE-014). 출처가 빠지거나 더해지거나 다시 생성되거나
+     * 규칙이 바뀌면 바뀐다. 읽을 수 없어 뺀 리포트는 결과에도 없으므로 버전에도 넣지 않는다. 내용 원문은 넣지 않는다.
+     */
+    static String sourceVersion(List<ParsedVisit> visits) {
+        StringBuilder key = new StringBuilder(RULE_VERSION).append('|');
+        visits.stream()
+                .sorted(Comparator.comparingLong(ParsedVisit::reportId))
+                .forEach(v -> key.append(v.reportId()).append(':').append(v.visitedOn()).append(':')
+                        .append(v.completedAt() == null ? "" : v.completedAt().getEpochSecond() + "." + v.completedAt().getNano())
+                        .append(';'));
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(key.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 8);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
     }
 
     private static CumulativeReportResponse.Category category(
@@ -278,6 +324,7 @@ public class CumulativeReportAssembler {
             return Optional.of(new ParsedVisit(
                     row.reportId(),
                     row.visitedOn(),
+                    row.completedAt(),
                     text(root.get("title")),
                     text(root.get("summary")),
                     List.copyOf(categories)
@@ -304,7 +351,7 @@ public class CumulativeReportAssembler {
         return (int) Math.min(value, MAX_COUNT);
     }
 
-    record ParsedVisit(long reportId, LocalDate visitedOn, String title, String summary,
+    record ParsedVisit(long reportId, LocalDate visitedOn, Instant completedAt, String title, String summary,
                        List<ParsedCategory> categories) {
     }
 

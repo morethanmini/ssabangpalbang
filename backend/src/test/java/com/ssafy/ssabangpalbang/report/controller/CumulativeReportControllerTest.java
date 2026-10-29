@@ -19,6 +19,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.eq;
@@ -55,14 +56,19 @@ class CumulativeReportControllerTest {
     @Test
     void 누적_리포트를_방문일과_출처와_함께_반환한다() throws Exception {
         LocalDate visitedOn = LocalDate.of(2026, 10, 20);
+        OffsetDateTime completedAt = OffsetDateTime.parse("2026-10-20T18:00:00+09:00");
         when(cumulativeReportService.getCumulative(eq(1L), eq(7L)))
                 .thenReturn(new CumulativeReportResponse(
                         7L, 1, visitedOn, visitedOn,
-                        List.of(new CumulativeReportResponse.Visit(48L, visitedOn, "제목", "요약")),
+                        List.of(new CumulativeReportResponse.Visit(48L, visitedOn, "제목", "요약", completedAt)),
                         List.of(new CumulativeReportResponse.Category(
                                 "주차·차량", List.of(), null, null,
                                 List.of(new CumulativeReportResponse.Entry(48L, visitedOn, "좁아요", 0, 2))
-                        ))
+                        )),
+                        OffsetDateTime.parse("2026-10-29T10:00:00+09:00"),
+                        "3f9a1c0d7b2e4a65",
+                        CumulativeReportResponse.ACCESS_SCOPE_ACTIVE_MEMBER,
+                        1
                 ));
 
         mockMvc.perform(get(URI, 7L))
@@ -72,7 +78,12 @@ class CumulativeReportControllerTest {
                 .andExpect(jsonPath("$.data.lastVisitedOn").value("2026-10-20"))
                 .andExpect(jsonPath("$.data.visits[0].reportId").value(48))
                 .andExpect(jsonPath("$.data.categories[0].entries[0].visitedOn").value("2026-10-20"))
-                .andExpect(jsonPath("$.data.categories[0].entries[0].cautionOpinionCount").value(2));
+                .andExpect(jsonPath("$.data.categories[0].entries[0].cautionOpinionCount").value(2))
+                .andExpect(jsonPath("$.data.visits[0].completedAt").value("2026-10-20T18:00:00+09:00"))
+                .andExpect(jsonPath("$.data.generatedAt").value("2026-10-29T10:00:00+09:00"))
+                .andExpect(jsonPath("$.data.refreshingSourceCount").value(1))
+                .andExpect(jsonPath("$.data.sourceVersion").value("3f9a1c0d7b2e4a65"))
+                .andExpect(jsonPath("$.data.accessScope").value("ACTIVE_MEMBER"));
     }
 
     @Test

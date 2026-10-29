@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -23,6 +25,7 @@ public class CumulativeReportQueryRepository {
     static final String SQL = """
             SELECT r.id AS report_id,
                    (fs.started_at AT TIME ZONE 'Asia/Seoul')::date AS visited_on,
+                   r.completed_at,
                    CAST(r.result_json AS TEXT) AS result_json
             FROM report r
             JOIN study s ON s.id = r.study_id
@@ -41,6 +44,21 @@ public class CumulativeReportQueryRepository {
             LIMIT :limit
             """;
 
+    /** 다시 만들거나 처음 만드는 중이라 아직 누적본에 들어가지 않은 같은 단지 리포트(BE-014 갱신 중 표시). */
+    static final String REFRESHING_SQL = """
+            SELECT COUNT(*)
+            FROM report r
+            JOIN study s ON s.id = r.study_id
+            JOIN field_session fs ON fs.id = r.field_session_id
+            WHERE r.apartment_id = :apartmentId
+              AND r.status IN ('PENDING', 'IN_PROGRESS')
+              AND s.apartment_id = r.apartment_id
+              AND fs.study_id = r.study_id
+              AND s.deleted_at IS NULL
+              AND s.canceled_at IS NULL
+              AND s.status <> 'CANCELED'
+            """;
+
     private final JdbcClient jdbcClient;
 
     public List<SourceRow> findRecentSources(Long apartmentId) {
@@ -50,11 +68,25 @@ public class CumulativeReportQueryRepository {
                 .query((rs, rowNum) -> new SourceRow(
                         rs.getLong("report_id"),
                         rs.getObject("visited_on", LocalDate.class),
+                        toInstant(rs.getTimestamp("completed_at")),
                         rs.getString("result_json")
                 ))
                 .list();
     }
 
-    public record SourceRow(long reportId, LocalDate visitedOn, String resultJson) {
+    public int countRefreshingSources(Long apartmentId) {
+        Long count = jdbcClient.sql(REFRESHING_SQL)
+                .param("apartmentId", apartmentId)
+                .query(Long.class)
+                .single();
+        return count == null ? 0 : (int) Math.min(count, Integer.MAX_VALUE);
+    }
+
+    private static Instant toInstant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    /** @param completedAt 리포트 결과는 생성 완료 때만 바뀌고 그때마다 새로 찍히므로 원본 버전으로 쓴다(BE-014). */
+    public record SourceRow(long reportId, LocalDate visitedOn, Instant completedAt, String resultJson) {
     }
 }

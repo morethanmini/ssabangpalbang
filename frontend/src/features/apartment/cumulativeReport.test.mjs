@@ -58,6 +58,7 @@ test('안내 문구가 있는 분야만 서버 순서대로 4개까지 보여 �
 
   assert.equal(result.title, '방문 2번 누적 요약');
   assert.equal(result.periodLabel, '2026.09.01 ~ 2026.10.20');
+  assert.equal(result.refreshingNotice, null);
   assert.deepEqual(
     result.items.map((item) => [item.category, item.badge]),
     [
@@ -78,6 +79,14 @@ test('방문별 날짜와 의견 수를 출처 리포트와 함께 남긴다', (
       [1, '2026.09.01', '주의 2'],
     ],
   );
+});
+
+test('아직 반영되지 않은 리포트가 있으면 안내한다', () => {
+  const result = buildCumulativeHighlights({
+    ...report([category('주차·차량', '안내')]),
+    refreshingSourceCount: 1,
+  });
+  assert.equal(result.refreshingNotice, '만들고 있는 리포트 1개는 완료되면 반영돼요.');
 });
 
 test('안내할 분야가 없으면 카드를 만들지 않는다', () => {

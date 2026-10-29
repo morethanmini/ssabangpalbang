@@ -24,6 +24,8 @@ export type CumulativeHighlight = {
 export type CumulativeHighlights = {
   title: string;
   periodLabel: string;
+  /** 아직 반영되지 않은 리포트 안내(BE-014). 없으면 null */
+  refreshingNotice: string | null;
   items: CumulativeHighlight[];
 };
 
@@ -95,6 +97,10 @@ export function buildCumulativeHighlights(report: CumulativeReport | undefined |
   return {
     title: `방문 ${report.visitCount}번 누적 요약`,
     periodLabel: `${formatVisitDate(report.firstVisitedOn)} ~ ${formatVisitDate(report.lastVisitedOn)}`,
+    refreshingNotice:
+      (report.refreshingSourceCount ?? 0) > 0
+        ? `만들고 있는 리포트 ${report.refreshingSourceCount}개는 완료되면 반영돼요.`
+        : null,
     items,
   };
 }

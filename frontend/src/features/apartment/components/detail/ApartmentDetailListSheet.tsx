@@ -160,6 +160,9 @@ function CumulativeCard({
         <Text style={styles.cardMeta}>{cumulative.periodLabel}</Text>
       </View>
       <Text style={styles.cardMeta}>여러 스터디의 방문 리포트를 방문일별로 모았어요.</Text>
+      {cumulative.refreshingNotice !== null ? (
+        <Text style={styles.cardMeta}>{cumulative.refreshingNotice}</Text>
+      ) : null}
       {cumulative.items.map((item) => (
         <View key={item.category} style={styles.cumulativeItem}>
           <View style={styles.badgeRow}>

@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.report.dto.response;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -21,8 +22,22 @@ public record CumulativeReportResponse(
         @Schema(description = "출처 방문 리포트(최근 방문순)")
         List<Visit> visits,
         @Schema(description = "분야별 누적 의견. 반복 주의·상충·최근 변화가 있는 분야가 먼저 온다")
-        List<Category> categories
+        List<Category> categories,
+        @Schema(description = "이 누적본을 만든 시각. 저장하지 않고 조회할 때마다 만든다")
+        OffsetDateTime generatedAt,
+        @Schema(description = "누적 규칙 버전과 출처 리포트 ID·방문일·완료 시각으로 만든 버전. "
+                + "출처가 빠지거나 더해지거나 다시 생성되거나 규칙이 바뀌면 바뀐다. 리포트가 없으면 null",
+                example = "3f9a1c0d7b2e4a65", nullable = true)
+        String sourceVersion,
+        @Schema(description = "출처에 적용한 열람 범위. ACTIVE_MEMBER = 활성 회원이 리포트 상세로 볼 수 있는 완료 리포트",
+                example = "ACTIVE_MEMBER")
+        String accessScope,
+        @Schema(description = "다시 만들거나 처음 만드는 중이라 아직 반영되지 않은 같은 단지 리포트 수. 완료되면 다음 조회에 들어온다",
+                example = "0")
+        int refreshingSourceCount
 ) {
+
+    public static final String ACCESS_SCOPE_ACTIVE_MEMBER = "ACTIVE_MEMBER";
 
     @Schema(description = "출처 방문 리포트")
     public record Visit(
@@ -33,7 +48,9 @@ public record CumulativeReportResponse(
             @Schema(description = "리포트 제목")
             String title,
             @Schema(description = "리포트 요약")
-            String summary
+            String summary,
+            @Schema(description = "출처 리포트 생성 완료 시각(출처 버전)")
+            OffsetDateTime completedAt
     ) {
     }
 
