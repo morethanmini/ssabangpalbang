@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 탈퇴 유예가 끝난 회원의 core 단계 개인 데이터를 정리한다.
  *
- * <p>게시글·댓글·채팅·내가 쓴 스터디원 평가·아파트 리뷰는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
+ * <p>게시글·댓글·채팅·쪽지·내가 쓴 스터디원 평가·아파트 리뷰는 작성자 표시만 "탈퇴한 회원"으로 바뀌고 남는다.
  * 회원이 탈퇴할 때 함께 삭제를 고른 경우에만 {@link #softDeleteContents}로 지운다.
  * 이미 만든 임장 리포트는 스터디의 공동 결과물이라 남긴다.
  *
@@ -53,6 +53,16 @@ public class MemberDataPurgeRepository {
         );
         jdbcTemplate.update(
                 "DELETE FROM notification WHERE recipient_id = ?",
+                memberId
+        );
+        // 다른 회원이 받은 팔로우·스터디 신청 알림은 본문에 보낸 사람의 당시 닉네임이 들어 있다.
+        // ponytail: actor_id 인덱스가 없어 회원당 한 번 전체를 훑는다. 알림이 많이 쌓이면 idx_notification_actor_id
+        jdbcTemplate.update(
+                """
+                        DELETE FROM notification
+                        WHERE actor_id = ?
+                          AND type IN ('MEMBER_FOLLOWED', 'STUDY_APPLICATION_SUBMITTED')
+                        """,
                 memberId
         );
         jdbcTemplate.update(
@@ -154,6 +164,11 @@ public class MemberDataPurgeRepository {
                         WHERE sender_id = ?
                         """,
                 timestamp,
+                memberId
+        );
+        // 쪽지는 받은 회원의 알림으로만 저장된다.
+        jdbcTemplate.update(
+                "DELETE FROM notification WHERE actor_id = ? AND type = 'MESSAGE'",
                 memberId
         );
         jdbcTemplate.update(
