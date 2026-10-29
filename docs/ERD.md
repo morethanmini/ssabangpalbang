@@ -18,6 +18,7 @@ S15P31F104-267은 BE-040 전체 기능의 독립 선행 구현이다. 문의 종
 후속 BE-040/BE-016에서만 원본 연락처·문의 내용과 동의/전달 증빙의 분리 저장, 소유권·관리자 권한·현재 업체 적격성, 영속 멱등성, 취소/전달 경쟁, 목적 달성/미처리 30일 파기, 계정 삭제·백업 복원 후 재삭제를 설계·검증한다.
 이는 **아직 구현된 테이블이나 삭제 작업이 아니다**. 증빙의 별도 보존 항목/기간과 가격·중복·이의제기 기간은 미정이며 이번 ERD에 임의 컬럼/관계를 추가하지 않는다.
 상세: [BM-INQUIRY-FOUNDATION.md](requirements/BM-INQUIRY-FOUNDATION.md).
+테이블별 보존 기간·파기 시점의 정본은 [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md)다(BE-016). 새 테이블은 그 문서 6절 체크리스트를 따른다.
 
 ## 관리자 BM 공통 사진 (FE-036 공통 모듈, V76·V77)
 
@@ -409,6 +410,12 @@ erDiagram
         TIMESTAMPTZ created_at
     }
 ```
+
+### V83 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
+
+- `V83__add_member_purge_actor_index.sql`: `CREATE INDEX idx_notification_actor_id ON notification (actor_id) WHERE actor_id IS NOT NULL`. 탈퇴 파기가 탈퇴자가 actor인 알림(`MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`, `deleteContents=true`일 때 보낸 쪽지 `MESSAGE`)을 회원 1명당 트랜잭션 안에서 지울 때 `notification` 전체를 훑지 않게 한다. 시스템 알림은 `actor_id`가 NULL이라 인덱스에서 뺀다. 테이블·열·데이터 변경 없음.
+- 원장 없는 탈퇴 회원 backfill은 V83에 없다(CD 마이그레이션 게이트가 데이터 변경 SQL을 막는다). 운영에서 사람이 SQL 1회로 처리한다([F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) 8-1-1).
+- 롤백: 새 버전으로 인덱스를 지운다(적용된 V83은 고치지 않는다).
 
 ### V82 관리자 감사 기록 대상 (BE-021, S15P31F104-104)
 

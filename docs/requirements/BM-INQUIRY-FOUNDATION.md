@@ -5,6 +5,7 @@
 - 관련: BE-040/172의 독립 구현 선행, PM-018/169·BE-016/55 관련.
 - 승인: 2026-10-28 설계·계획 및 분리 Task 생성/구현/테스트 범위 승인.
 - 코드 기준: develop `24ed286`, 브랜치 `codex/S15P31F104-267-inquiry-foundation`.
+- 보존·파기 계약: [DATA_RETENTION_INVENTORY.md](../privacy/DATA_RETENTION_INVENTORY.md) 5-3절(172). 기간 정본은 인벤토리이고, 172가 테이블을 만들 때 그 문서 6절 체크리스트를 같은 MR에서 처리한다.
 
 ## 구현 범위
 

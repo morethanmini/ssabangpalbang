@@ -107,7 +107,7 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 
 ## 5. 백업·롤백
 
-- 백업: `rehearsal`이 `/home/ubuntu/.config/ssabangpalbang-f104/cd/ops-228/rehearsal-<UTC>/prod-<UTC>.dump`(+`.sha256`, mode 600)에 남긴다. 회원 데이터가 들어 있으므로 보존 기간·삭제는 팀 결정이 필요하다(스크립트는 지우지 않고 개수만 출력).
+- 백업: `rehearsal`이 `/home/ubuntu/.config/ssabangpalbang-f104/cd/ops-228/rehearsal-<UTC>/prod-<UTC>.dump`(+`.sha256`, mode 600)에 남긴다. 회원 데이터가 들어 있으므로 보존 기간·삭제는 팀 결정이 필요하다(스크립트는 지우지 않고 개수만 출력). → 2026-10-29 BE-016 Q1로 **7일** 확정. 정리는 `infra/scripts/prune-db-dumps.sh`(기본 dry-run, `--apply`만 삭제, 최신 1개 유지, 사람이 실행). 절차는 [INF-007](../INF-007_OPERATIONS.md) "Backup retention·복원 후 재파기".
 - 앱 롤백: `deploy`가 실행 전 이미지를 `ssabangpalbang-backend:f104-rollback-<UTC>`, `ssabangpalbang-ai:f104-rollback-<UTC>`로 태그하고, 검증 실패 시 `BACKEND_IMAGE=`/`AI_IMAGE=` + `f104-compose up -d --no-deps --no-build app|ai`로 되돌린다. 저장소 `infra/docker-compose.prod.yml`의 ai는 `ssabangpalbang-ai:prod` 고정이라, AI 롤백은 서버의 `AI_IMAGE` override(인계 기록상 2026-10-26 적용)에 의존한다. 롤백 성공은 이미지 ID·health·설정 불변을 다시 비교해 판정한다.
 - DB: 자동 롤백하지 않는다. 게이트가 추가형 migration만 통과시키므로 이전 앱이 새 스키마에서 동작한다. 복원이 필요하면 별도 승인 후 격리 검증을 거쳐 진행한다(운영 DB 덮어쓰기 금지).
 
@@ -134,11 +134,11 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 - 운영: 3절 실행. 결과(빌드 번호·SHA·이미지 ID·Flyway·health·timer·자동 배포 로그)로 이 문서 갱신
 - 운영에서만 확인되는 위험: 운영 Docker가 containerd 저장소인지와 두 빌드 로그의 이미지 ID(→ `diagnose`가 판정, 다르면 정지), 핀 파일 내용과 Compose의 `AI_IMAGE` 반영(→ `diagnose`·`deploy` 사전 확인), 새 AI 이미지의 실제 기동(로컬에서 실행하지 않음, 실패 시 조건·로그 보존 후 롤백), 메모리·디스크 여유(출력만), 배포 중 외부 요인(SMTP·Kafka·Redis 장애)
 - 실패 표시가 남은 `d234e94`는 더 새 SHA가 배포되면 대상이 아니므로 그대로 둔다(기록 보존)
-- 덤프 보존 기간·삭제 정책(회원 데이터 포함) 팀 결정
+- ~~덤프 보존 기간·삭제 정책(회원 데이터 포함) 팀 결정~~ → 7일(BE-016 Q1, 5절). 정리 자동 실행(timer)은 후속
 - `backend/Dockerfile`이 CI가 이미 통과한 테스트를 이미지 빌드에서 다시 돌린다(배포 시간 증가). 줄일지는 별도 결정
 - `/account/delete`, 신고·차단 API는 최신 Spring 배포 뒤 판정(develop `AuthSecurityConfiguration`은 `/account/delete`를 공개한다)
 - `/.well-known/assetlinks.json`: 운영 Nginx는 모든 경로를 Spring으로 보내 401. `infra/nginx/install-app-link-assets.sh`는 Android **릴리스 서명 SHA-256 지문**이 있어야 설치된다(디버그·임시값 거부). 지문은 앱 출시(EAS #133) 담당 자료라 아직 없다
-- `SSABANGPALBANG_MEMBER_PURGE_ENABLED`는 계정 삭제 E2E 전까지 false 유지(`deploy`가 변경을 감지하면 `FAIL_CONFIG_DRIFT`로 멈춘다)
+- `SSABANGPALBANG_MEMBER_PURGE_ENABLED`는 계정 삭제 E2E 전까지 false 유지(`deploy`가 변경을 감지하면 `FAIL_CONFIG_DRIFT`로 멈춘다). 활성화 절차는 8-1-1
 - 관리자 웹 공개(#221)·EAS(#133)는 이 범위 밖
 
 ## 8. 계정 삭제 설정·도메인 전환(INF-003) 운영 협조 (2026-10-27)
@@ -156,6 +156,52 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 | 실패·중복 | `FOR UPDATE SKIP LOCKED` + `PENDING` 재확인으로 중복 없음, 회원 단위 롤백. 회원 상태가 `WITHDRAWN`이 아닌 대상은 예외 후 매시 재시도(100건 이상 쌓이면 뒤 대상이 처리되지 않음) |
 | 판단 | **보류(false 유지).** 필요한 수정: ① 위 남는 데이터의 파기 또는 익명화 범위 결정과 구현(저장소 원본 포함) ② 남기는 데이터가 있다면 앱·웹·개인정보처리방침에 항목·기간 고지 ③ 이미 `COMPLETED`된 회원도 확장 파기가 처리하도록 설계 ④ 켜기 직전 운영 백업과 `envcheck`의 대상 건수 확인 |
 | 운영 건수 | `envcheck`가 건수만 출력(즉시 파기 대상, 24시간·14일 내, 콘텐츠 삭제 선택, 상태 불일치, 원장 없는 탈퇴 회원, 취소될 스터디, 남는 데이터 행 수). 실행 전 NOT_VERIFIED |
+
+#### 8-1-1. BE-016(S15P31F104-55) 이후 활성화 절차 (2026-10-29, 아직 켜지 않음)
+
+위 표는 develop `0a52dce` 기준 판단 기록이다. BE-016이 판단 칸의 ①~③을 다음처럼 처리했고, ④와 켜는 단계는 아래 절차로 진행한다. 보존 범위 정본은 [DATA_RETENTION_INVENTORY.md](../privacy/DATA_RETENTION_INVENTORY.md) 2-3절이다.
+
+- ① 파기 범위: 탈퇴자가 actor인 팔로우·신청 알림 삭제, 신청 소개글 NULL, `deleteContents=true`면 보낸 쪽지 삭제와 게시글·댓글·아파트 리뷰 본문 비움(게시글 제목도 고정 문구, 이미 삭제된 행 포함), 실패·미요청 STT 음성 24시간 만료 정리. 스터디장이 쓴 스터디 본문은 공동 기록이라 남기고 고지한다. 원장 없는 탈퇴 회원은 V83이 아니라 아래 5단계의 수동 SQL로 처리한다(V83은 인덱스만, CD 마이그레이션 게이트가 INSERT를 막음).
+- ② 고지: API.md와 웹 `/account/delete`는 같은 MR에서 맞춘다. 앱 `settings.tsx` 문구는 Deferred(frontend).
+- ③ 이미 `COMPLETED`인 회원: `retentioncheck`의 `COMPLETED_REPURGE_DECISION`이 `NOT_NEEDED`일 때만 진행한다. `NEEDED`면 멈추고 재파기 방식을 정한다(스케줄러는 `COMPLETED` 원장을 다시 고르지 않는다).
+
+**순서(앞 단계가 끝나야 다음으로 간다)**
+
+| # | 단계 | 확인 방법 | 기록 |
+|---|---|---|---|
+| 1 | BE-016 MR(T3 파기 확장, T4 V83 인덱스, T5 STT 만료 정리, 파기 스케줄러 로그 마스킹)이 develop에 병합되고 CD로 운영에 배포됨 | `-Step watch` 또는 `snapshot`: 운영 이미지 revision이 병합 SHA 이후, Flyway top ≥ 83 | SHA·Flyway |
+| 2 | 계정 삭제 E2E(테스트 계정) | 로컬: 테스트 계정으로 팔로우·신청·쪽지·챗봇·임장 기록 생성 → 탈퇴 → `purge_scheduled_at`을 과거로 당긴 DB에서 플래그 on 1회 실행 → 인벤토리 "삭제" 행 0행, 게이트웨이 원본 404. 운영: 테스트 계정 탈퇴 접수가 `PENDING` 원장을 만드는지만 확인(운영 DB 시각은 바꾸지 않음) | `docs/review/BE-016_VERIFICATION.md` |
+| 3 | 승인 | 1~2 결과와 사전 `-Step retentioncheck` 건수를 Dani에게 전달하고 **2026-11-10 14:06 KST(가장 이른 파기 기한) 전에** 승인을 받음. 승인 없이는 4단계부터 하지 않음 | 승인 시각·승인자 |
+| 4 | 스위치 직전 백업 | `-Step rehearsal`로 당일 덤프 생성(또는 승인된 백업), `retentioncheck`의 `DUMP_NEWEST_AGE_DAYS=0` | 덤프 경로·sha256 |
+| 5 | 원장 없는 탈퇴 회원 backfill SQL 1회(사람이 실행, Q5) | 아래 SQL. 실행 전 대상 수(2026-10-27 운영 3명)를 세고, INSERT 행 수가 같을 때만 `COMMIT`, 다르면 `ROLLBACK` 후 멈춤. 기존 원장 행은 바꾸지 않는다 | 대상 수·INSERT 행 수 |
+| 6 | `-Step retentioncheck` PASS | `WITHDRAWN_MEMBERS_WITHOUT_LEDGER=0`, `CONTAINER SSABANGPALBANG_MEMBER_PURGE_ENABLED`가 `false` 또는 `ABSENT`, `COMPLETED_REPURGE_DECISION=NOT_NEEDED`. 하나라도 다르거나 단계가 FAIL이면 켜지 않음 | 건수만 BE-016_VERIFICATION |
+| 7 | 스위치 켜기 | 아래 "켜는 단계" | 켠 시각 |
+
+5단계 SQL(운영 DB, 쓰기 세션). `psql`을 열어 한 문장씩 실행하고 결과를 확인한 뒤 직접 `COMMIT`한다. 스크립트로 한 번에 흘려보내지 않는다.
+
+```sql
+BEGIN;
+SELECT count(*) FROM member m
+ WHERE m.status = 'WITHDRAWN'
+   AND NOT EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = m.id);
+INSERT INTO member_withdrawal (member_id, channel, delete_contents, status, requested_at, purge_scheduled_at)
+SELECT m.id, 'APP', FALSE, 'PENDING', COALESCE(m.deleted_at, m.updated_at), COALESCE(m.deleted_at, m.updated_at) + INTERVAL '14 days'
+  FROM member m
+ WHERE m.status = 'WITHDRAWN'
+   AND NOT EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = m.id);
+-- INSERT 행 수가 위 count와 같으면 COMMIT, 다르면 ROLLBACK
+COMMIT;
+```
+
+- 이 회원들은 탈퇴한 지 14일이 이미 지나 `purge_scheduled_at`이 과거다. 스위치를 켜면 **첫 정각 실행에서 바로 파기된다.** 플래그가 꺼져 있는 동안에는 원장만 생기고 아무 일도 일어나지 않는다.
+- `channel='APP'`, `delete_contents=FALSE`는 기록이 없어서 정한 기본값이다(작성 글은 남고 작성자 표시만 바뀐다).
+
+**켜는 단계(사람이 실행)**
+
+- `envapply`는 파기 플래그를 바꾸지 않으며 BE-016에서도 코드를 바꾸지 않았다(Q6 결정). 현재 이 플래그를 켜는 검증된 단계는 **없다.**
+- 필요한 것: 플래그 전용 승인 단계(예: `envapply`에 플래그 옵션 추가 — 위 선행 조건 확인, CD release lock, `.env.prod` 한 줄 변경, 같은 이미지로 app만 재생성, 다른 설정 해시 불변 확인, 실패 시 원복). `deploy`·`watch`는 `SSABANGPALBANG_MEMBER_PURGE_ENABLED`를 보호 환경변수로 비교하므로(`lib.sh` `PROTECTED_ENV`) 손으로 바꾸면 `watch`가 `PROTECTED_SETTINGS_CHANGED`로 실패한다. 이 단계는 별도 MR·리뷰로 만들고, 만들기 전에 담당자에게 확인한다.
+- 켠 뒤 첫 정각(Asia/Seoul) 실행 후 `retentioncheck`: `WITHDRAWAL_PENDING_DUE_NOW=0`(5단계 backfill 원장 포함), `WITHDRAWAL_COMPLETED` 증가, `ACTOR_NOTIFICATIONS_COMPLETED=0`, `APPLICATION_INTROS_COMPLETED=0`, `SENT_MESSAGES_COMPLETED_DELETE_CONTENTS=0`. 결과는 건수만 BE-016_VERIFICATION에 남긴다.
+- 문제가 생기면 플래그를 같은 단계로 `false`로 되돌린다. 이미 파기된 회원은 되돌릴 수 없고, 되살리려고 백업을 복원하지 않는다(복원 시에는 [INF-007](../INF-007_OPERATIONS.md) "Backup retention·복원 후 재파기" 절차를 따른다).
 
 ### 8-2. 문의 이메일·공개 주소
 

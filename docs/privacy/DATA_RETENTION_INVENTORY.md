@@ -1,0 +1,385 @@
+# 데이터 보존·파기 인벤토리와 계약 (BE-016)
+
+- Jira: S15P31F104-55 (BE-016). 스펙: [spec-s15p31f104-55.md](../review/spec-s15p31f104-55.md)
+- 기준 코드: `origin/develop` `5423209` + BE-016 작업 트리(2026-10-29 수정 라운드1). BE-016이 바꾸지 않은 파일의 줄 번호는
+  `5423209`와 같다. BE-016이 바꾼 파일(`MemberDataPurgeRepository`, `MemberDataPurgeScheduler`, `MemberWithdrawalService`,
+  `AccountDeletionPageController`)은 메서드·상수 이름과 수정 라운드1 최종 작업 트리의 줄 번호를 함께 적는다(8-1절). 병합 전에
+  다시 바뀌면 8-1절만 고친다.
+- 상태: **정본.** 보존 기간·파기 시점·처리 주체는 이 문서가 기준이다. 다른 문서(PM-010, BM-INQUIRY-FOUNDATION,
+  GPS 선언, INF-007, ERD, API.md)의 값이 이 문서와 다르면 이 문서를 먼저 고치고 그 문서를 맞춘다.
+- 참조하는 일감: 124(개인정보처리방침, Dani), 127(BE-032 위치 확인자료), 172(BE-040 문의), 221(INF-007 증빙).
+  각 일감이 쓸 값은 [5절 계약](#5-계약)에 있다.
+
+## 0. 표기
+
+| 표기 | 뜻 |
+| --- | --- |
+| 단계 | `core`(선행 출시 앱 범위), `gps`(위치·임장·STT), `후속`(UGC·AI·BM·운영). 1절 참고 |
+| 활성 | `on` / `off` / `확인 필요`. 운영 설정 기준(1절) |
+| 보존 기간 | 확정값, 또는 `미정(Q#)`(7절). 법정 기간은 근거 확인 전까지 숫자를 확정하지 않는다 |
+| 근거 | `파일명:줄` 또는 `클래스.메서드`. 전체 경로는 [8절 근거 파일 색인](#8-근거-파일-색인). `V1:34`는 Flyway `V1__init_schema.sql` 34행. 클래스 없이 쓴 `deletePersonalData`·`softDeleteContents`·`findFilesToErase`는 `MemberDataPurgeRepository`의 메서드 |
+| (BE-016 이번 MR) | 이 MR에서 새로 생기거나 바뀌는 동작 |
+| 파기 스케줄러 | `MemberDataPurgeScheduler`. 매시 정각(Asia/Seoul) 100명씩, 회원 1명당 트랜잭션 1개(`FOR UPDATE SKIP LOCKED`), 트랜잭션 뒤 저장소 원본 삭제. 운영 플래그 `SSABANGPALBANG_MEMBER_PURGE_ENABLED`는 2026-10-29 현재 **false**(활성화 절차는 [F104_CD_RECOVERY_STATUS.md 8-1](../ops/F104_CD_RECOVERY_STATUS.md)) |
+
+## 1. 범위·단계 정의
+
+| 단계 | 뜻 | 근거 |
+| --- | --- | --- |
+| core | 로그인 → 단지 검색 → 단지 상세·실거래 → 관심 단지. 위치·임장·AI·채팅·UGC·BM 진입점이 없는 앱 빌드 | [PLAY_CORE_SCOPE_DRAFT.md](../PLAY_CORE_SCOPE_DRAFT.md) 1절 |
+| gps | 위치 사용 5종(홈 날씨, 지도 내 위치, 임장 시작 확인, 챗봇 위치 질문, 임장 궤적), 임장 기록·STT·스터디 | [GPS_LOCATION_DECLARATION.md](../GPS_LOCATION_DECLARATION.md) 1절 |
+| 후속 | 커뮤니티·채팅·쪽지·팔로우·리뷰, AI(챗봇·리포트), BM(광고·사업자·문의), 운영(관리자·신고) | 같은 문서 1절 "core에서 빼는 것" |
+
+**활성 판정 기준.** 운영 Compose 기본값(`infra/docker-compose.prod.yml`), `infra/.env.prod.example`,
+`docs/ops/F104_CD_RECOVERY_STATUS.md` 운영 확인 기록 순으로 본다. 서버 실제 `.env.prod`와 다를 수 있는 항목은
+`확인 필요`로 적고 운영 점검 단계 `retentioncheck`(BE-016 이번 MR)가 확정한다. core 앱 빌드에서 진입점을 숨겨도
+서버 API가 켜져 있으면 gps 빌드·구버전 앱으로 수집이 가능하므로 `on(서버)`로 본다.
+
+**대상에서 뺀 것.** 소비자 결제(140/152), 원스토어(145), 구 BM(93), RAG 아파트 재임베딩(232~235, 폐기),
+쓰지 않는 기능(금융·대출 입력 등)은 수집 대상으로 적지 않는다. 127의 GPS 기록 상세는 5-2절에서 계약만 참조한다.
+
+## 2. 자료 인벤토리
+
+### 2-1. DB (PostgreSQL, 볼륨 `postgres-prod-data`)
+
+"탈퇴 파기 시"는 **이번 MR 이후 동작**이다(파기 플래그가 켜진 뒤 적용).
+
+| 자료 | 저장 위치(근거) | 단계 | 활성 | 보존 기간 | 파기 트리거 | 처리 주체 | 탈퇴 파기 시 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 계정(이메일·비밀번호 해시·닉네임·프로필 URL·연령대·동의 플래그) | `member` V1:34, `Member.java:144` `anonymize()` | core | on | 탈퇴 요청 후 14일(`MemberWithdrawal.java:33` `GRACE_PERIOD`) | 원장 `purge_scheduled_at` 도래 | 파기 스케줄러 | 익명화(이메일·닉네임 임의값, 해시·연령대·동의 NULL/false). 행·`created_at`은 남음 |
+| 소셜 계정(provider·소셜 ID·이메일) | `social_account` V1:64 | core | on | 탈퇴 파기까지 | 같음 | 파기 스케줄러 | 삭제 `deletePersonalData` |
+| 온보딩 선호(목적·가구·예산·관심 지역·우선순위) | `member_preference` V1:51 | gps(core는 온보딩 건너뜀) | on(서버) | 탈퇴 파기까지 | 같음 | 파기 스케줄러 | 삭제 `deletePersonalData` |
+| 관심 단지·관심 리포트 | `apartment_favorite` V1:151, `report_favorite` V1:353 | core / gps | on | 회원이 해제하거나 탈퇴 파기까지 | 해제, 탈퇴 파기 | 회원 / 파기 스케줄러 | 삭제 `deletePersonalData` |
+| 팔로우·차단 | `follow` V1:83, `member_block` V59 | 후속 | on | 해제하거나 탈퇴 파기까지 | 해제, 탈퇴 파기 | 회원 / 파기 스케줄러 | 양방향 삭제 `deletePersonalData` |
+| 알림(받은 것) | `notification` V1:92(`recipient_id`) | gps / 후속 | on | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData`:59 |
+| 알림(탈퇴자가 actor). 팔로우·스터디 신청 알림 본문에 탈퇴자 닉네임이 들어감 | `notification.actor_id`, 본문 생성 `MemberFollowService.java:206`, `StudyNotificationPortImpl.java:38` | 후속 | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | `type IN ('MEMBER_FOLLOWED','STUDY_APPLICATION_SUBMITTED')` 행 삭제 `deletePersonalData`:63~70 (BE-016 이번 MR). 조회용 부분 인덱스 `notification(actor_id)`는 `V83__add_member_purge_actor_index.sql` (BE-016 이번 MR) |
+| 쪽지(보낸 것) = `notification.type='MESSAGE'`, body=본문 | `MemberMessageWriter.java:31`, `Notification.java:23` | 후속 | on | `deleteContents=true`: 탈퇴 파기까지. false: 받은 회원의 알림으로 남음(상한 `미정(Q4)`) | 탈퇴 파기 | 파기 스케줄러 | `deleteContents=true`면 삭제 `softDeleteContents`:182 (BE-016 이번 MR, Q3a). false면 남고, 발신자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같음, 유예 중에는 원래 닉네임) |
+| FCM 토큰·deviceId | `fcm_token` V1:74 | gps(core는 등록 안 함) | 확인 필요(`FCM_ENABLED`: compose 기본 false, example true) | 기기 등록 동안. 무효 토큰 정리 없음(Deferred) | 로그아웃(`DELETE /{deviceId}/fcm-token`), 탈퇴 접수 | 회원 / 백엔드 | 탈퇴 접수 즉시 삭제 `MemberWithdrawalService.requestWithdrawal` + 파기 때 다시 `deletePersonalData` |
+| 탈퇴 원장 | `member_withdrawal` V41 | core | on | `미정(Q10)` | — | — | 유지(`COMPLETED` 기록). 원장 없는 `WITHDRAWN` 회원(운영 3명, 2026-10-27)은 스케줄러가 처리하지 않는다. 파기 플래그를 켜기 직전 운영에서 **사람이 backfill SQL을 1회 실행**해 `PENDING` 원장을 만든다(Q5, [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1). V83은 인덱스만 담는다(CD 게이트가 데이터 변경 SQL을 막음). 기존 원장 행은 바꾸지 않음 |
+| 신고(신고자·대상·사유·설명·스냅샷) | `content_report` V57·V67 | 후속 | on | 처리 후 1년, 스냅샷은 이의제기 기간 종료 시 파기(PM-010 #1·#2) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 신고자 연결만 끊음 `deletePersonalData` |
+| 챗봇 대화·메시지(질문 원문) | `chatbot_conversation`·`chatbot_message` V1:479·487 | 후속(AI) | 확인 필요(AI `RAG_ENABLED`: example false, 운영 활성화 진행 중) | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
+| 챗봇 "내 위치" 좌표 | 요청 DTO `ChatbotMessageCreateRequest.java:31`(저장·전달 코드 없음) | gps | on(수신만) | 저장하지 않음 | — | — | 해당 없음 |
+| 임장 시작 위치 해시 | `field_visit_start_request.request_fingerprint` V11, 생성 `FieldVisitStartFingerprint.java:19`(좌표 소수 7자리 문자열의 SHA-256, 솔트 없음 → 위치 파생값으로 취급) | gps | on | `미정(Q4·Q9)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
+| 임장 경로 | `field_visit_route`·`field_visit_route_waypoint` V18·V19 | gps | on | 스터디 존속 동안 | — | — | 남김. 단지 좌표로 계산한 스터디 공용 경로라 개인 위치가 아님(`FieldVisitRouteService.java:125`) |
+| 임장 궤적(포그라운드 서비스) | 기기 내부만([GPS 선언](../GPS_LOCATION_DECLARATION.md) 1절 #5·2절) | gps | on(앱) | 서버로 보내지 않음. 로그아웃 시 기기에서 삭제 | — | 앱 | 해당 없음 |
+| 임장 참여·체크리스트(체류 시간, 개인화 체크리스트 항목·완료 여부) | `field_participant` V1:267, `checklist`·`checklist_item`·`checklist_answer` V1:280~315 | gps | on | 스터디 존속 동안 | — | — | 남김(리포트 근거). 항목 문구가 회원 선호에서 만들어질 수 있음 → **확인 필요**(BE-016에서는 파기 범위 변경 없음) |
+| 현장 기록(메모·사진 ID·STT 상태) | `field_record` V1:300 | gps | on | 탈퇴 파기까지(리포트 근거라 행 유지) | 탈퇴 파기 | 파기 스케줄러 | `text_content` NULL + soft delete `deletePersonalData` |
+| STT 전사 구간 | `field_record_transcript_segment` V52 | gps | on(`STT_ENABLED=true`) | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
+| STT·사진 작업 원장(ID·상태·코드) | `stt_job`·`stt_job_attempt` V5, `photo_job` V45 | gps | STT on / 사진 작업 off | 유지(개인 내용 없음) | — | — | 남김 |
+| 파일 메타(원본 파일명·저장 키·만료 시각) | `file_meta` V1:219 | gps / 후속 | on(`MEDIA_GATEWAY_ENABLED=true`) | `STT_AUDIO`만 업로드 +24h 만료(`MediaMutationService.java:122`, `application.yaml:161`) | 만료, 사용자 삭제, 탈퇴 파기 | 백엔드 → 미디어 게이트웨이 | `original_name` NULL, 용도별 `expires_at`을 파기 시각으로 당김(`deletePersonalData`·`softDeleteContents`) |
+| 비식별 사본 메타 | `file_derivative` V43 | 후속 | off(`DEIDENTIFICATION_ENABLED` 미전달) | 원본과 같이 | 원본 삭제 | 파기 스케줄러 | 사본을 원본보다 먼저 지움(`findFilesToErase` 정렬) |
+| 채팅 | `chat_message` V1:235, `chat_read_status` V1:245 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 본문 NULL(`softDeleteContents`:187), 첨부 원본 삭제(`markFilesForErasure`). false면 남고 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 보인다. 읽음 상태는 남음 |
+| 게시글·댓글·좋아요·첨부 | `post`·`post_comment`·`post_like`·`post_attachment` V1:365~404 | 후속 | on | `deleteContents=false`: 작성자 "탈퇴한 회원"으로 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 soft delete와 **본문을 DB에서도 비움**(BE-016 이번 MR, Q3b). 게시글은 빈 값을 막는 DB 제약(V6 `ck_post_title_not_blank`·`ck_post_content_length`) 때문에 **제목을 "삭제된 글", 본문을 "탈퇴한 회원이 삭제한 글입니다."로 덮어쓰고**(`PURGED_POST_TITLE`·`PURGED_POST_CONTENT` :26~27, `softDeleteContents`:149, 결정2), 댓글 본문은 빈 문자열(:169). **이미 소프트 삭제된 글·댓글도 본문을 비운다**(삭제 시각은 유지). 자동 리포트 게시글은 남김. 신고 대응은 `content_report.snapshot`이 따로 보관 |
+| 스터디원 평가 | `member_review`·`member_review_tag` V28·V32 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기 | 파기 스케줄러 | 받은 것 삭제(`deletePersonalData`), 쓴 것은 `deleteContents=true`일 때 삭제(`softDeleteContents`). `deleteContents=false`로 남은 평가는 응답에 작성자가 없다(`MemberReviewItemResponse`) |
+| 아파트 리뷰·작성 대기 | `apartment_review` V78, `apartment_review_pending` V68(본문 없음) | 후속 | on | `deleteContents=false`: 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 `status='DELETED'`와 **본문 NULL**(`softDeleteContents`:201, BE-016 이번 MR, Q3b). **이미 삭제된 리뷰도 본문을 비우고, 기존 `deleted_reason`(AUTHOR·MERGE 등)은 그대로 둔다**(새로 지우는 리뷰만 `WITHDRAWAL`). 작성 대기 행은 남음 |
+| 스터디 신청 소개글 | `study_application.intro` V1:184 | gps | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | **항상 NULL** `deletePersonalData`:73, 신청 행·상태는 유지 (BE-016 이번 MR, Q3d) |
+| 스터디장이 쓴 스터디 제목·소개·목표·공지·일정(모임 장소)·멤버 | `study`·`study_notice`·`schedule`·`study_member` V1:159~207 | gps | on | 스터디 존속 동안 | — | — | **남김(공동 기록, Q3c).** API.md·웹 안내에 고지. 진행 중 스터디는 취소(`MemberDataPurgeService.java:75`) |
+| 리포트·근거·공개본·동의 | `report` V1:327, `report_evidence` V1:344, `report_publication` V79·V80 | 후속(AI) | 생성 확인 필요(`REPORT_KAFKA_ENABLED` 기본 false) | 스터디 공동 결과물로 유지 | — | — | 남김(고지됨) |
+| RAG 문서(리포트 청크·임베딩) | `apartment_rag_document` V1:514·V35, AI `db.py:105` `_DELETE_INELIGIBLE_REPORT_DOCUMENTS` | 후속(AI) | 확인 필요 | 리포트와 같음 | 리포트 비공개 전환 | AI 색인 CLI | 남김. 색인 전 개인정보 가림 `report_documents.py:273` |
+| AI 실행 이력(코드·건수) | `ai_execution_run/attempt/event` V47, `AiExecutionWriter.java:252` | 후속 | on | 유지(개인 내용 없음) | — | — | 남김(`member_id`는 익명화된 회원) |
+| 관리자 계정·접근 기록(login_id·IP·행위·대상) | `admin_account`·`admin_audit_log` V48, V82 | 후속(운영) | on | 접근 기록 1년(PM-010 #6) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 회원과 무관 |
+| 사업자 계정(상호·사업자번호·담당자 이름·전화·이메일) | `business_account` V49·V50(담당자 열), soft delete V51 | 후속(BM, 관리자 입력) | on | `미정(Q7)` | 업체 삭제 | 관리자 | 회원과 무관 |
+| BM 광고 사진·분양·중개·파트너·매물 | V54~V60, V76·V77, `BmPhotoCleanupScheduler.java:15` | 후속(BM) | on(관리자) | 광고 운영 기간 | 사진 정리 의도 기록 | 백엔드(10분 주기) | 개인 회원 자료 아님 |
+| BM 문의 | 테이블 없음(순수 모델, [ERD.md](../ERD.md) BM 문의 절) | 후속(172) | off(capabilities DISABLED) | 5-3절 | 5-3절 | 172 구현 | 172가 테이블을 만들 때 6절 체크리스트 적용 |
+
+### 2-2. 저장소·캐시·메시지
+
+| 자료 | 위치(근거) | 단계 | 활성 | 보존 기간 | 파기 트리거 | 처리 주체 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 사진·음성·채팅 이미지·게시 첨부 원본 | S3(미디어 게이트웨이 Lambda, 저장소 밖), `MediaGatewayClient.java` | gps / 후속 | on | 사용자 삭제 또는 `file_meta.expires_at`까지 | 사용자 삭제, 탈퇴 파기(`MemberDataPurgeScheduler.eraseFiles`:51, 100건/시, 실패 시 다음 시각 재시도), STT 성공 후 정리(`SttResultHandler.java:94`) | 백엔드 → 게이트웨이 |
+| STT 음성 원본(실패·미요청) | 같음, `file_usage='STT_AUDIO'` | gps | on | 업로드 +24h | `expires_at` 경과 + 진행 중(`PENDING`·`PROCESSING`) STT 작업 없음 | `SttAudioExpiryScheduler` (BE-016 이번 MR, Q11, 기본 10분 주기, 게이트웨이 실패 시 다음 주기 재시도). 그 전에는 만료 후에도 남았음(G7) |
+| S3 버전 관리·수명주기 규칙 | 게이트웨이 계정 설정(저장소 밖) | gps / 후속 | 확인 필요 | 확인 필요 | — | 게이트웨이 담당(Deferred) |
+| Refresh Token | Redis `auth:refresh:{memberId}` `RefreshTokenStore.java:19` | core | on | 30일(`application.yaml:114`) | 로그아웃, 탈퇴 접수·파기(`revokeAll`, `MemberWithdrawalService.requestWithdrawal`) | 백엔드 |
+| 비밀번호 재설정 코드·쿨다운·시도 | Redis `auth:password-reset:*` `PasswordResetCodeStore.java:21~24` | core | on | TTL(코드 10분) | TTL | Redis. 키에 이메일 원문(Deferred: 해시 키) |
+| 소셜 가입 임시 토큰 | Redis `auth:social-signup:{sha256}` `SocialSignupTokenStore.java:19` | core | on | TTL | TTL | Redis |
+| 웹 계정 삭제 OAuth state·확인 토큰 | Redis `account-deletion:*` `WebSocialAccountDeletionService.java:37~40` | core | on | 10분, 사용 시 즉시 삭제 | TTL·`getAndDelete` | Redis |
+| 공개 API 속도 제한(경로+IP) | Redis `rate-limit:public:{uri}:{ip}` `PublicEndpointRateLimitFilter.java:33,62` | core | on | 1분 | TTL | Redis |
+| 신고 속도 제한 | Redis `rate-limit:content-report:{memberId}` `ContentReportRateLimiter.java:19` | 후속 | on | 1시간 | TTL | Redis |
+| 관리자 세션·로그인 실패 | Redis `admin:session:{sha256}` `AdminSessionStore.java:28`, `admin:login-failure:{loginId}` `AdminLoginFailureStore.java:16` | 후속(운영) | on | 유휴·절대 만료 TTL, 잠금 시간 | TTL | Redis |
+| AI STT 결과 캐시(전사 원문 포함) | Redis `stt:attempt:{sttId}:{attemptNo}:result` `config.py:218~222` | gps | on | 7일(604800초) | TTL | Redis. **탈퇴 파기와 무관하게 최대 7일 남음**(G11, 고지로 처리) |
+| AI 사진 작업 결과 캐시 | Redis `photo-job:attempt:*` `config.py:361~365` | 후속 | off | 7일 | TTL | Redis |
+| Redis 영속화 | `redis-server --appendonly yes` (`docker-compose.prod.yml:38~43`) | 공통 | on | 위 TTL을 따름(AOF 디스크 사본) | TTL·재작성 | Redis |
+| Kafka STT 요청·결과(objectKey, 전사 `textContent`) | `field-visit.stt.*.v1` (`application.yaml:221~224`), 토픽 retention 명시 없음 | gps | on | 브로커 기본값(**확인 필요**, `retentioncheck`가 `retention.ms` 출력) | 보존 기간 경과 | Kafka |
+| Kafka 리포트 요청·DLT | `REPORT_KAFKA_RETENTION_MS` 604800000 (`docker-compose.prod.yml:139~140`) | 후속 | off | 7일 | 보존 기간 경과 | Kafka |
+| 홈 날씨 캐시(좌표 소수 3자리, 회원 무관) | Caffeine `HomeWeatherService.java:155~168` | gps | on | 메모리 15분~1시간 | 만료 | 백엔드 |
+| 기기 저장(토큰·궤적) | 앱 SecureStore·모듈 상태 | core / gps | on | 로그아웃 시 궤적 삭제(GPS 선언 2절) | 로그아웃 | 앱 |
+
+### 2-3. 탈퇴 파기 범위 요약 (이번 MR 이후)
+
+| 구분 | 항목 |
+| --- | --- |
+| 탈퇴 접수 즉시 | Refresh Token 전체 폐기, FCM 토큰 삭제, 대기 신청 `REJECTED`, 일반 멤버 `REMOVED` |
+| 14일 뒤 파기(항상) | 계정 익명화, 소셜 계정·선호·관심·팔로우·차단·받은 알림·FCM 토큰 삭제, **탈퇴자가 actor인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED` 알림 삭제**(BE-016 이번 MR), 챗봇 대화, 임장 시작 위치 해시, 받은 스터디원 평가, 전사 구간 삭제, 현장 기록 본문 비움, **스터디 신청 소개글 NULL**(BE-016 이번 MR), 파일명 비움, 사진·음성 원본 삭제, 신고자 연결 끊기, 스터디장인 진행 중 스터디 취소 |
+| 14일 뒤 파기(`deleteContents=true`일 때만) | **보낸 쪽지 삭제**(BE-016 이번 MR), 게시글(자동 리포트 제외)·댓글·아파트 리뷰 삭제 처리와 **본문 비움, 게시글 제목 고정 문구로 덮어쓰기**(BE-016 이번 MR, 이미 소프트 삭제된 글·댓글·리뷰 포함, 삭제된 리뷰의 기존 `deleted_reason` 유지), 채팅 본문 비움, 쓴 스터디원 평가 삭제, 채팅 이미지·게시 첨부 원본 삭제 |
+| 남는 것 | `deleteContents=false`인 게시글·댓글·아파트 리뷰(작성자 "탈퇴한 회원"), 채팅·보낸 쪽지(작성자는 파기 뒤 익명화된 닉네임 `탈퇴회원#…`, 유예 14일 동안은 기존 닉네임), 쓴 스터디원 평가(작성자 비노출), 스터디장이 쓴 스터디 제목·소개·공지·모임 장소(공동 기록), 임장 리포트·공개본, 임장 경로, STT·사진 작업 행, AI 실행 이력, 신고 기록(신고자 연결 없음, 처리 후 1년), 탈퇴 원장 |
+| 파기 후에도 일정 기간 남는 사본 | DB 덤프(7일 보존, 가장 최근 덤프 1개는 다음 덤프가 생길 때까지 유지, 4-2절), AI STT 결과 캐시(최대 7일), Kafka STT 토픽(브로커 보존 기간), app·ai 로그(내부 ID만), nginx 로그(IP·UA). 로그 30일은 잠정 목표로 기간 보장 아님(4-1절) |
+| 원장 없는 탈퇴 회원 | 파기 플래그를 켜기 직전 운영에서 사람이 backfill SQL을 1회 실행해 `PENDING` 원장을 만든다(`requested_at`=탈퇴 시각, +14일, Q5). 파기 기한이 이미 지났으므로 플래그를 켠 뒤 첫 정각 실행에서 파기된다. 절차는 [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1 |
+
+고지 위치: [API.md](../API.md) "회원 탈퇴" 처리 기준, 웹 `/account/delete`(`AccountDeletionPageController.DELETION_NOTICE`:44~61, 폼·소셜 확인 화면 공통),
+앱 `settings.tsx:836~858`(앱 문구 갱신은 Deferred, frontend), 개인정보처리방침(124).
+
+## 3. 외부 전송·수탁 (124 위탁·국외 이전 입력)
+
+| 수신자 | 보내는 자료(근거) | 단계 | 활성 | 124 확인 사항 |
+| --- | --- | --- | --- | --- |
+| Kakao·Naver OAuth | 인가 코드 → 소셜 ID·이메일 수신 | core | on | 제3자 제공 아님(이용자가 직접 인증). 처리방침 수집 경로에 기재 |
+| SMTP(`MAIL_HOST`) | 이메일 주소, 비밀번호 재설정 코드 | core | on | 수탁자명·국외 여부 확인 필요 |
+| AWS(S3·Lambda, ap-northeast-2) | 사진·음성·채팅 이미지·게시 첨부 원본 | gps / 후속 | on | 수탁. 버전 관리·복제 확인 필요(2-2절) |
+| OpenAI Whisper(`STT_PROVIDER=openai`, `.env.prod.example:176~178`) | 음성 원본 | gps | on | 국외 이전(미국) 여부·수탁자 보존 기간 확인 필요 |
+| SSAFY GMS → Google Gemini(`GMS_GEMINI_ENDPOINT_URL`, `.env.prod.example:45`) | 체크리스트 개인화 입력, 챗봇 질문, 리포트 입력(현장 기록 텍스트) | 후속(AI) | 일부 on | 국외 이전·수탁 관계(SSAFY 경유) 확인 필요 |
+| Firebase FCM | 알림 제목·본문(채팅 미리보기 포함 `ChatMessagePushListener.java:112~120`), 토큰 | gps | 확인 필요 | 국외 이전 확인 필요 |
+| Open-Meteo·Kakao 로컬·기상청 | 홈 위치 좌표(`HomeController.java:65~77`) | gps | on | 회원 식별자 없이 좌표만. 위치정보 제공 해당 여부는 127·144 결과 |
+| Kakao 웹 검색(AI) | 챗봇 재작성 질의 | 후속 | off(`WEB_SEARCH_PROVIDER=none`, example) | 켤 때 다시 검토 |
+| Mapbox | SDK 텔레메트리 | core | 확인 필요 | `미정(Q12)`, Deferred(FE·124) |
+
+## 4. 로그·백업·캐시
+
+### 4-1. 서버·SDK 로그
+
+보존 기간: **30일은 잠정 목표(Q2)이며 기간 보장이 아니다.** 현재 회전은 크기 기준(app·ai·redis·kafka 10MB×5)이라 로그 양에 따라
+30일보다 짧거나 길게 남을 수 있고, PostgreSQL·nginx는 회전 설정을 아직 확인하지 못했다. 일반 로그에 적용할 법령은 Dani 확인 필요.
+개인정보취급자 접속기록 1년은 `admin_audit_log`에 적용한다(PM-010 #6). 이번 작업에서 로그 회전 설정은 바꾸지 않았고,
+`retentioncheck`가 현재 설정을 출력한다.
+
+| 로그 | 위치(근거) | 담기는 값 | 현재 회전 |
+| --- | --- | --- | --- |
+| app(Spring) stdout | `application-prod.yaml:87~90` INFO, `docker-compose.prod.yml:291~295` json-file | memberId 등 내부 ID, 예외 클래스. 탈퇴 접수 한 줄(memberId·withdrawalId·channel, `MemberWithdrawalService.logAcceptedAfterCommit`:133, 호출 :120). DB 예외는 클래스·SQLState만 남김(`DatabaseFailureLogging`, BE-016 이번 MR). 적용 범위는 전역 예외 처리기(`GlobalExceptionHandler`), 채팅 예외 처리기(`ChatMessageExceptionHandler`), 탈퇴 파기 스케줄러 `MemberDataPurgeScheduler.purgeSafely`(:65·70, 결정4)이고, 같은 스케줄러의 `eraseFiles` 실패 로그는 fileId·예외 클래스만 남긴다(:51·57). 그 밖에서 직접 남기는 예외 로그에는 적용되지 않는다 | 10MB×5(크기 기준) |
+| ai(FastAPI) stdout | `main.py:32~35`, `docker-compose.prod.yml:440~444` | 상태·건수. httpx 요청 URL(서명 URL)과 챗봇 검색어 원문은 남기지 않음(T7, BE-016 이번 MR) | 10MB×5(크기 기준) |
+| redis·kafka stdout | `docker-compose.prod.yml:62~66`, `:119~123` | 서버 상태 | 10MB×5 |
+| PostgreSQL 서버 로그 | 컨테이너 stdout. Compose에 `logging` 지정 없음(`docker-compose.prod.yml:4~32`) | 오류 시 DETAIL에 값이 들어갈 수 있음 | Docker 데몬 기본값 **확인 필요**(`retentioncheck`가 LogConfig·`log_statement` 출력) |
+| nginx access/error | `ssabangpalbang.conf:6~9`(`ssabang_safe`: `$uri`만, 쿼리 제외), `:22~23` | IP·경로·UA | 호스트 logrotate **확인 필요**(`retentioncheck`가 `/etc/logrotate.d/nginx` 출력) |
+| 관리자 접근 기록 | `admin_audit_log` | login_id·IP·행위·대상 | 1년(PM-010 #6), 정리 작업 없음 |
+| CD·ops 출력 | `infra/cd/ops/lib.sh` `mask` | 마스킹된 값, 건수 | 운영자 PC·호스트 파일 |
+| 앱 SDK | Mapbox(`package.json:41` `@rnmapbox/maps` 10.3.5), expo-notifications(core 끔). 크래시·분석 SDK 없음 | Mapbox 텔레메트리 | `미정(Q12)` |
+
+app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId, sttId 등), 상태·에러 코드, 예외 클래스명, 건수·길이뿐이다.
+이메일·전화·정확 좌표·질문/전사 원문·토큰·서명 URL·재설정 코드는 남기지 않는다. nginx 접근 로그는 이 규칙의 예외로 IP·UA·경로를
+담는다(쿼리 제외). PostgreSQL 서버 로그는 오류 DETAIL에 행 값이 들어갈 수 있다.
+
+### 4-2. 백업
+
+| 대상 | 위치(근거) | 보존 기간 | 정리 방식 | 처리 주체 |
+| --- | --- | --- | --- | --- |
+| 배포 전 DB 덤프 | `$CFG/cd/db-auto-bootstrap-*/pre-migration.dump`, `$CFG/cd/ops-228/rehearsal-*/prod-*.dump`(+`.sha256`, mode 600). 목록은 `envcheck.sh:91` | **7일(Q1 확정).** 단 가장 최근 복구용 덤프 1개는 나이와 관계없이 다음 덤프가 생길 때까지 유지 | `prune-db-dumps.sh`(BE-016 이번 MR): 기본 dry-run, `--apply`일 때만 7일 지난 덤프와 checksum 삭제. **정기 실행은 아직 설정하지 않음**(124 게시 전 확정) | 운영자(사람이 실행) |
+| 수동 백업 도구 덤프 | `backup-postgres.sh`가 만든 `BACKUP_DIR` 파일 | 7일(Q1) | 같은 원칙. 스케줄러 없음 | 운영자 |
+| S3 버전·복제 | 게이트웨이 계정(저장소 밖) | 확인 필요 | — | 게이트웨이 담당 |
+
+- DB 덤프에는 회원 자료가 들어 있다. 탈퇴 파기된 자료는 그 시점 이전 덤프에 남고, 덤프가 정리될 때 함께 사라진다.
+  백업에서도 바로 지워졌다고 고지하지 않는다(123 인수 조건).
+- 덤프가 남는 기간은 두 조건에 묶인다. ① 가장 최근 덤프 1개는 7일이 지나도 다음 덤프가 생길 때까지 남는다(복구 지점 유지).
+  ② 정리 스크립트의 정기 실행(timer)이 아직 없어, 운영자가 실행하기 전까지는 7일이 지난 덤프도 남는다. 그 전까지는
+  `retentioncheck`의 `DUMPS_OLDER_THAN_7D`를 보고 사람이 정리한다. 124 고지 문구를 게시하기 전에 정기 실행 방식을 확정한다.
+- 저장소 원본(사진·음성·증빙)은 DB 덤프에 들어가지 않는다. 덤프에는 `file_meta` 메타데이터만 있다(PM-010 #10).
+- 복원 후 재파기 절차: [INF-007_OPERATIONS.md "Backup retention·복원 후 재파기"](../INF-007_OPERATIONS.md#backup-retention복원-후-재파기).
+
+### 4-3. 파기 후에도 남을 수 있는 사본 (124 고지 입력)
+
+| 사본 | 남는 기간 | 근거 |
+| --- | --- | --- |
+| DB 덤프 | 7일 보존. 가장 최근 덤프 1개는 다음 덤프가 생길 때까지 유지, 정리 정기 실행 미설정 | 4-2절 |
+| AI STT 결과 캐시(전사 원문) | 7일 | `config.py:218~222` |
+| Kafka STT 토픽(objectKey·전사) | 브로커 보존 기간(확인 필요) | 2-2절 |
+| app·ai 로그(내부 ID만) | 30일 잠정 목표. 현재 크기 기준 회전(10MB×5)이라 기간 보장 아님 | 4-1절 |
+| nginx 접근 로그(IP·UA·경로) | 30일 잠정 목표. 호스트 logrotate 확인 필요 | 4-1절 |
+| Redis AOF | 각 키 TTL | 2-2절 |
+
+## 5. 계약
+
+124·127·172·221이 이 절의 값을 그대로 쓴다. 열은 스펙 Contracts의 정의를 따른다.
+
+| 자료 | 단계 | 보존 기간 | 파기 트리거 | 파기 방법 | 처리 주체 | 백업 처리 | 고지 위치 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 계정 식별정보(이메일·닉네임·비밀번호 해시·연령대·동의) | core | 탈퇴 요청 후 14일 | 원장 `purge_scheduled_at` 도래 | 익명화(행 유지) | 파기 스케줄러 | 덤프 7일 보존(가장 최근 1개는 다음 덤프까지 유지), 덤프 정리 시 소멸. 복원 시 재파기(4-2절) | API.md, 웹 `/account/delete`, 앱 설정, 처리방침 |
+| 소셜 계정·선호·관심·팔로우·차단·받은 알림 | core / gps / 후속 | 탈퇴 파기까지. 받은 알림의 활성 회원 상한 `미정(Q4)` | 같음 | 행 삭제 | 파기 스케줄러 | 같음 | 같음 |
+| 탈퇴자가 actor인 팔로우·신청 알림 | 후속 | 탈퇴 파기까지 | 같음 | 행 삭제 (BE-016 이번 MR) | 파기 스케줄러 | 같음 | API.md, 웹 |
+| 보낸 쪽지 | 후속 | `deleteContents=true`: 탈퇴 파기까지. false: 받은 회원 쪽에 남음(`미정(Q4)`) | 같음 | 행 삭제(true) / 남김, 발신자는 익명화된 닉네임 `탈퇴회원#…`(false) | 파기 스케줄러 | 같음 | API.md, 웹 (앱은 Deferred) |
+| FCM 토큰 | gps | 기기 등록 동안 | 로그아웃, 탈퇴 접수 | 행 삭제 | 백엔드 | 같음 | API.md |
+| 챗봇 대화 | 후속 | 탈퇴 파기까지, 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 행 삭제 | 파기 스케줄러 | 같음 | API.md, 웹, 앱 |
+| 임장 기록 본문·전사·사진·음성 원본 | gps | 탈퇴 파기까지. 음성 원본은 업로드 +24h | 탈퇴 파기, 음성 만료 | 본문 NULL·soft delete, 전사 삭제, 원본은 게이트웨이 삭제 | 파기 스케줄러, `SttAudioExpiryScheduler`(BE-016 이번 MR) | DB 덤프엔 메타데이터만. 원본은 저장소 수명주기(확인 필요). STT 캐시 최대 7일 | API.md, 웹, 앱 |
+| 임장 시작 위치 해시 | gps | `미정(Q4·Q9)`, 탈퇴 시 파기 | 탈퇴 파기 | 행 삭제 | 파기 스케줄러 | 덤프 7일 | API.md, 127 |
+| 게시글·댓글·아파트 리뷰 | 후속 | false: 남김(작성자 "탈퇴한 회원"). true: 탈퇴 파기까지 | 탈퇴 파기(true) | soft delete + 본문 비움, 게시글 제목 고정 문구, 이미 삭제된 행 포함 (BE-016 이번 MR) | 파기 스케줄러 | 덤프 7일 | API.md, 웹, 앱 |
+| 채팅·쓴 스터디원 평가 | 후속 | false: 남김(채팅 작성자는 익명화된 닉네임 `탈퇴회원#…`). true: 탈퇴 파기까지 | 탈퇴 파기(true) | 채팅 본문 NULL, 평가 삭제, 첨부 원본 삭제 | 파기 스케줄러 | 덤프 7일 | API.md, 웹, 앱 |
+| 스터디 신청 소개글 | gps | 탈퇴 파기까지 | 탈퇴 파기 | NULL (BE-016 이번 MR) | 파기 스케줄러 | 덤프 7일 | API.md, 웹 |
+| 스터디장이 쓴 스터디 제목·소개·공지·모임 장소 | gps | 스터디 존속 동안(공동 기록) | — | 남김 | — | — | API.md·웹에 "공동 기록이라 남는다" |
+| 임장 리포트·공개본 | 후속 | 스터디 공동 결과물로 유지 | — | 남김 | — | — | API.md, 웹, 앱 |
+| 신고 기록 | 후속 | 처리 후 1년. 스냅샷은 이의제기 기간 종료 시 | 기간 도래, 탈퇴 시 신고자 연결 끊기 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 7일 | 웹("처리 후 1년"), 처리방침 |
+| 관리자 접근 기록 | 후속(운영) | 1년 | 기간 도래 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 7일 | 처리방침(개인정보취급자) |
+| 거주 증빙 원본·실명 결과 | 후속(221) | 승인·반려 확정 후 30일 | 확정 +30일, 탈퇴 | 저장소 원본 삭제, 이름 파기 | 221 구현 | DB 덤프엔 메타데이터만, 원본은 저장소 수명주기 | 처리방침, 증빙 동의 화면 |
+| 사업자 담당자 연락처 | 후속(BM) | `미정(Q7)` | 업체 삭제 | 미정 | 관리자 | 덤프 7일 | 처리방침(해당 시) |
+| BM 문의 원본 | 후속(172) | 미처리 30일, 목적 달성·취소·철회 시 삭제 | 5-3절 | 172 구현 | 172 구현 | 덤프 7일 | 문의 동의 화면, 처리방침 |
+| BM 문의 동의·전달 증빙 | 후속(172) | `미정(Q8)` | 미정 | 미정 | 172 구현 | 덤프 7일 | 같음 |
+| 위치정보 이용·제공사실 확인자료 | gps(127) | `미정(Q9)` | 미정 | 미정 | 127 구현 | 덤프 7일 | 위치기반서비스 약관(해당 시) |
+| 탈퇴 원장 | core | `미정(Q10)` | — | — | — | 덤프 7일 | — |
+| 서버 로그(app·ai·nginx) | 공통 | 30일 잠정 목표(Q2). 현재 크기 기준 회전(10MB×5)이라 기간 보장 아님 | 회전 | 로그 회전(설정 변경은 후속) | 운영자 | 해당 없음 | 처리방침(접속 로그) |
+| DB 덤프 | 공통 | 7일(Q1). 가장 최근 덤프 1개는 다음 덤프가 생길 때까지 유지 | 생성 +7일 | `prune-db-dumps.sh --apply` (BE-016 이번 MR). 정기 실행 미설정(124 게시 전 확정) | 운영자 | — | 처리방침 백업 문구 |
+| Redis 단기 키·AI STT 결과 캐시 | core / gps | 각 TTL(STT 결과 7일) | TTL | 자동 만료 | Redis | AOF는 TTL을 따름 | 처리방침(STT 캐시 최대 7일) |
+
+### 5-1. 124 개인정보처리방침 (Dani)
+
+- 수집 항목: 2-1·2-2절 "자료" 열. core만 수집하는 항목과 gps·후속 항목을 단계 열로 나눈다.
+- 보유 기간·파기 시점: 위 표 "보존 기간"·"파기 트리거". `미정(Q#)` 항목은 7절 결정 뒤 채운다.
+- 파기 방법: 전자 파일은 행 삭제·값 비움·익명화, 저장소 원본은 게이트웨이 삭제.
+- 위탁·국외 이전: 3절 표. "124 확인 사항" 열을 처리방침 작성 때 확인한다.
+- 백업 문구(안): "삭제된 정보는 장애 복구용 백업에 남을 수 있으며, 백업 보존 기간(7일)이 지나 백업이 정리될 때 함께
+  삭제됩니다. 가장 최근 백업 1개는 다음 백업이 만들어질 때까지 보관됩니다." 백업에서도 바로 지워졌다고 표시하지 않는다.
+  정리 스크립트의 정기 실행이 정해지기 전에는 게시하지 않는다(4-2절).
+- 로그 문구: 접속 로그(IP 등)는 30일 보관이 잠정 목표이고 현재는 크기 기준으로 회전된다. 기간을 약속하는 문구는 Q2 확정과
+  회전 설정 변경 뒤에 쓴다.
+- 파기 후 잔존 사본: 4-3절(STT 결과 캐시 최대 7일, 덤프, 로그).
+
+### 5-2. 127 위치정보 (BE-032)
+
+- 서버는 원좌표를 저장하지 않는다. 임장 시작 위치는 `field_visit_start_request.request_fingerprint`(좌표 해시)만 저장하고
+  탈퇴 파기 때 삭제한다. 활성 회원 상한은 `미정(Q4·Q9)`.
+- 홈 날씨 좌표는 소수 3자리로 반올림해 메모리 캐시(15분~1시간)에만 두고, 챗봇 "내 위치" 좌표는 저장·전달하지 않는다.
+- 임장 궤적은 기기 안에만 있고 서버로 보내지 않는다.
+- backend 로그에는 정확 좌표를 남기지 않는다(스펙 C표 L13).
+- 이용·제공사실 확인자료 보존 기간: `미정(Q9)`. 후보 6개월(위치정보법 제16조②), 적용 여부는 144 결과에 따른다(근거 확인 필요).
+
+### 5-3. 172 BM 문의 (BE-040)
+
+- 문의 원본(연락처·문의 내용): **미처리 30일**, 목적 달성·취소·철회 시 삭제. 전달 완료만으로 목적 달성을 판정하지 않는다
+  ([BM-INQUIRY-FOUNDATION.md](../requirements/BM-INQUIRY-FOUNDATION.md)).
+- 동의·전달 증빙: `미정(Q8)`. 후보 1년 / 3년, 근거 확인 필요(Dani·172).
+- 탈퇴 시 처리: 172가 만드는 문의 테이블을 탈퇴 파기 경로(`MemberDataPurgeRepository`)에 넣는다. 업체 사본은 삭제 요청과 삭제 확인을
+  구분해 기록한다.
+- 백업: DB 덤프 보존 기간(Q1, 7일)이 지나 덤프가 정리될 때 소멸(가장 최근 덤프 1개 예외, 4-2절).
+- 172는 새 테이블을 만들 때 같은 MR에 인벤토리 행 추가, 파기 경로, `retentioncheck` 건수를 넣는다(6절 체크리스트).
+
+### 5-4. 221 증빙 (INF-007)
+
+- 거주 증빙 원본: 승인·반려 확정 후 30일(PM-010 #3). 실명 결과는 심사 중에만 암호화 보관하고 원본과 같이 파기(PM-010 #4).
+- 관리자 접근 기록: 1년, 월 1회 점검(PM-010 #6).
+- 백업: DB 백업엔 메타데이터만 두고, 원본은 저장소 수명주기로 파기(PM-010 #10). DB 덤프 보존 7일(Q1).
+- 탈퇴 회원 원본은 탈퇴 파기 뒤 저장소에 없어야 한다(PM-010 인수 조건). 221이 테이블을 만들 때 6절 체크리스트를 적용한다.
+
+## 6. 후속 기능 추가 체크리스트
+
+새 테이블·컬럼·저장소 용도·외부 전송을 추가하는 MR은 같은 MR에서 다음을 처리한다.
+
+- [ ] 회원과 연결되거나 자유 텍스트·연락처·위치·파일을 담으면 2절에 행을 추가한다(근거 `file:line`, 단계, 활성, 보존 기간 또는 `미정(Q#)`, 파기 트리거, 처리 주체).
+- [ ] 탈퇴 파기 경로: `MemberDataPurgeRepository`의 `deletePersonalData`(항상) 또는 `softDeleteContents`(`deleteContents=true`)에 넣고, `MemberWithdrawalPostgresTest`에 케이스를 추가한다. 다른 회원 화면에 탈퇴자 닉네임·본문이 복사되는지(알림 본문 등) 확인한다.
+- [ ] 저장소 원본: `file_usage`를 `markFilesForErasure` 대상에 넣거나 별도 만료 정리 작업을 둔다. 사본은 원본보다 먼저 지운다.
+- [ ] 기간 정리 작업이 필요하면 스케줄러와 끄는 플래그를 두고, 기본값은 꺼 둔다.
+- [ ] `infra/cd/ops/retentioncheck.sh`에 대상 건수를 추가한다(값 없이 `count(*)`만).
+- [ ] 고지: API.md 처리 기준, 웹 `/account/delete`(`AccountDeletionPageController`), 앱 `settings.tsx`, 124 처리방침 입력(5-1절)을 맞춘다.
+- [ ] 로그: 내부 ID·상태·코드·건수만 남긴다(4-1절).
+- [ ] 외부로 보내면 3절에 수신자를 추가한다.
+- [ ] 5절 계약 표에 행을 추가한다. 법정 기간은 근거 확인 전까지 `미정(Q#)`으로 둔다.
+
+## 7. 미정 결정
+
+2026-10-29 담당자(mandy9766) 승인 기준.
+
+| Q | 항목 | 상태 | 값·후보 | 근거·확인 필요 |
+| --- | --- | --- | --- | --- |
+| Q1 | 백업 덤프 보존 기간·정리 방식·복원 후 재파기 | **확정** | 7일. `prune-db-dumps.sh` 기본 dry-run, `--apply`만 삭제, 가장 최근 덤프 1개는 다음 덤프까지 유지. 정기 실행 방식은 미설정(124 게시 전 확정) | INF-007 권고. 복원 절차는 INF-007 "Backup retention·복원 후 재파기" |
+| Q2 | 서버 로그 보존 기간 | **잠정 목표** | 30일. 현재 크기 기준 회전(10MB×5)이라 기간 보장 아님 | 일반 로그 적용 법령 **Dani 확인 필요**. 회전 설정 변경은 후속 |
+| Q3 | 탈퇴 파기 범위 추가 | **확정** | (a) 보낸 쪽지: `deleteContents=true`일 때 삭제, false면 남고 발신자는 익명화된 닉네임(`탈퇴회원#…`, 라운드1 결정3) (b) 게시글·댓글·아파트 리뷰 본문 비움(true일 때, 이미 삭제된 행 포함), 게시글 제목도 고정 문구(라운드1 결정2) (c) 스터디장 본문 남김+고지 (d) 신청 소개글 항상 NULL | 제품 결정 |
+| Q4 | 활성 회원 자료 상한(챗봇 대화·알림·시작 위치 해시) | 미정 | 챗봇: 탈퇴 시까지 / 마지막 대화 후 1년. 알림 90일. 시작 위치 해시: 세션 종료 후 30일 | 제품 결정. 위치 해시는 127과 함께 |
+| Q5 | 원장 없는 탈퇴 회원 | **확정(라운드1 변경)** | 운영에서 사람이 backfill SQL 1회 실행(플래그를 켜기 직전, 백업 뒤). 기존 원장 불변. V83은 인덱스만 | 처음 결정한 V83 backfill은 CD 마이그레이션 게이트가 INSERT를 막아 불가(`flyway_history_gate.py`). 절차는 F104_CD_RECOVERY_STATUS.md 8-1-1 |
+| Q6 | 파기 플래그 활성 시점·승인자 | **확정(절차)** | T3·T4 배포 → 테스트 계정 E2E → 2026-11-10 14:06 KST 전 Dani 승인 → 백업 → backfill SQL 1회 → `retentioncheck`(`WITHDRAWN_MEMBERS_WITHOUT_LEDGER=0`) → 사람이 켬 | [F104_CD_RECOVERY_STATUS.md 8-1](../ops/F104_CD_RECOVERY_STATUS.md) |
+| Q7 | 사업자 담당자 연락처 | 미정 | 업체 삭제 시 즉시 비움 / 거래 발생 시 5년 | 전자상거래법 계약 기록 5년은 실제 거래(과금) 시에만 해당 가능. **근거 확인 필요**(Dani·172). 현재 과금 미구현 |
+| Q8 | 172 문의 동의·전달 증빙 | 미정 | 1년 / 3년 | 동의 증빙 법정 기준 **근거 확인 필요**(Dani·172) |
+| Q9 | 127 위치 이용·제공사실 확인자료 | 미정 | 6개월 | 위치정보법 제16조②. 적용 여부는 144 결과, **근거 확인 필요** |
+| Q10 | 탈퇴 원장 보존 | 미정 | 파기 완료 후 1년 / 영구(개인정보 없음) | 파기 이행 증빙 목적 |
+| Q11 | 실패·미요청 STT 음성 24시간 정리 | **확정** | 만료 즉시 정리(`SttAudioExpiryScheduler`, BE-016 이번 MR) | 만료 후 재시도는 이미 거부(`SttRetryTransaction.java:149~150`) |
+| Q12 | core 지도 Mapbox 텔레메트리 | Deferred | 끄기(`setTelemetryEnabled(false)`) / 데이터 보안 선언 | FE·124 확인 |
+
+## 8. 근거 파일 색인
+
+표에서 파일명으로 줄인 근거의 전체 경로다(기준 `5423209` + BE-016 작업 트리).
+
+| 파일명 | 경로 |
+| --- | --- |
+| `MemberDataPurgeRepository.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/repository/MemberDataPurgeRepository.java` |
+| `MemberDataPurgeService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberDataPurgeService.java` |
+| `MemberDataPurgeScheduler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberDataPurgeScheduler.java` |
+| `MemberWithdrawal.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/domain/MemberWithdrawal.java` |
+| `V83` (BE-016 이번 MR) | `backend/src/main/resources/db/migration/V83__add_member_purge_actor_index.sql` |
+| `SttAudioExpiryScheduler.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/service/SttAudioExpiryScheduler.java` |
+| `SttAudioExpiryQueryRepository.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/repository/SttAudioExpiryQueryRepository.java` |
+| `DatabaseFailureLogging.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/global/error/DatabaseFailureLogging.java` |
+| `GlobalExceptionHandler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/global/error/GlobalExceptionHandler.java` |
+| `ChatMessageExceptionHandler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/chat/controller/ChatMessageExceptionHandler.java` |
+| `flyway_history_gate.py` | `infra/cd/flyway_history_gate.py` |
+| `MemberWithdrawalService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberWithdrawalService.java` |
+| `Member.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/domain/Member.java` |
+| `MemberFollowService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberFollowService.java` |
+| `StudyNotificationPortImpl.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/study/service/port/StudyNotificationPortImpl.java` |
+| `MemberMessageWriter.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberMessageWriter.java` |
+| `Notification.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/notification/entity/Notification.java` |
+| `ChatbotMessageCreateRequest.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/chatbot/dto/request/ChatbotMessageCreateRequest.java` |
+| `FieldVisitStartFingerprint.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/service/FieldVisitStartFingerprint.java` |
+| `FieldVisitRouteService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/service/FieldVisitRouteService.java` |
+| `MediaMutationService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/media/service/MediaMutationService.java` |
+| `MediaGatewayClient.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/media/gateway/MediaGatewayClient.java` |
+| `SttResultHandler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/service/SttResultHandler.java` |
+| `SttRetryTransaction.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/service/SttRetryTransaction.java` |
+| `RefreshTokenStore.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/auth/token/RefreshTokenStore.java` |
+| `PasswordResetCodeStore.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/auth/token/PasswordResetCodeStore.java` |
+| `SocialSignupTokenStore.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/auth/token/SocialSignupTokenStore.java` |
+| `WebSocialAccountDeletionService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/WebSocialAccountDeletionService.java` |
+| `PublicEndpointRateLimitFilter.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/auth/security/PublicEndpointRateLimitFilter.java` |
+| `ContentReportRateLimiter.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/moderation/service/ContentReportRateLimiter.java` |
+| `AdminSessionStore.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/admin/security/AdminSessionStore.java` |
+| `AdminLoginFailureStore.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/admin/security/AdminLoginFailureStore.java` |
+| `HomeWeatherService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/home/weather/HomeWeatherService.java` |
+| `HomeController.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/home/controller/HomeController.java` |
+| `ChatMessagePushListener.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/chat/event/ChatMessagePushListener.java` |
+| `AiExecutionWriter.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/aiexecution/AiExecutionWriter.java` |
+| `AccountDeletionPageController.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/controller/AccountDeletionPageController.java` |
+| `BmPhotoCleanupScheduler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/bmphoto/service/BmPhotoCleanupScheduler.java` |
+| `application.yaml` | `backend/src/main/resources/application.yaml` |
+| `application-prod.yaml` | `backend/src/main/resources/application-prod.yaml` |
+| `V1` | `backend/src/main/resources/db/migration/V1__init_schema.sql` |
+| `V5` | `backend/src/main/resources/db/migration/V5__add_stt_job_tables.sql` |
+| `V11` | `backend/src/main/resources/db/migration/V11__add_field_visit_start_request.sql` |
+| `V18`·`V19` | `backend/src/main/resources/db/migration/V18__add_field_visit_route.sql`, `backend/src/main/resources/db/migration/V19__add_field_visit_walking_path.sql` |
+| `V28`·`V32` | `backend/src/main/resources/db/migration/V28__add_member_review.sql`, `backend/src/main/resources/db/migration/V32__member_review_tags_and_likes.sql` |
+| `V35` | `backend/src/main/resources/db/migration/V35__change_rag_embedding_dimension_384.sql` |
+| `V41` | `backend/src/main/resources/db/migration/V41__create_member_withdrawal.sql` |
+| `V43` | `backend/src/main/resources/db/migration/V43__add_file_derivative.sql` |
+| `V45` | `backend/src/main/resources/db/migration/V45__add_photo_job_tables.sql` |
+| `V47` | `backend/src/main/resources/db/migration/V47__create_ai_execution_history.sql` |
+| `V48` | `backend/src/main/resources/db/migration/V48__create_admin_account.sql` |
+| `V49`·`V50`·`V51` | `backend/src/main/resources/db/migration/V49__add_business_draft.sql`, `backend/src/main/resources/db/migration/V50__admin_managed_businesses.sql`, `backend/src/main/resources/db/migration/V51__business_lifecycle_and_soft_delete.sql` |
+| `V52` | `backend/src/main/resources/db/migration/V52__add_field_record_transcript_segment.sql` |
+| `V57`·`V67` | `backend/src/main/resources/db/migration/V57__create_content_report.sql`, `backend/src/main/resources/db/migration/V67__add_content_report_source.sql` |
+| `V59` | `backend/src/main/resources/db/migration/V59__add_member_block.sql` |
+| `V68` | `backend/src/main/resources/db/migration/V68__add_apartment_review_pending.sql` |
+| `V78` | `backend/src/main/resources/db/migration/V78__create_apartment_review.sql` |
+| `V79`·`V80` | `backend/src/main/resources/db/migration/V79__create_report_publication.sql`, `backend/src/main/resources/db/migration/V80__add_report_publication_withdrawal.sql` |
+| `V82` | `backend/src/main/resources/db/migration/V82__add_admin_audit_log_target.sql` |
+| `main.py` | `ai/app/main.py` |
+| `config.py` | `ai/app/config.py` |
+| `db.py` | `ai/app/rag/db.py` |
+| `report_documents.py` | `ai/app/rag/report_documents.py` |
+| `docker-compose.prod.yml` | `infra/docker-compose.prod.yml` |
+| `.env.prod.example` | `infra/.env.prod.example` |
+| `ssabangpalbang.conf` | `infra/nginx/ssabangpalbang.conf` |
+| `envcheck.sh` | `infra/cd/ops/envcheck.sh` |
+| `retentioncheck.sh` (BE-016 이번 MR) | `infra/cd/ops/retentioncheck.sh` |
+| `prune-db-dumps.sh` (BE-016 이번 MR) | `infra/scripts/prune-db-dumps.sh` |
+| `backup-postgres.sh` | `infra/scripts/backup-postgres.sh` |
+| `settings.tsx` | `frontend/app/(app)/settings.tsx` |
+| `package.json` | `frontend/package.json` |
+
+### 8-1. BE-016이 바꾼 파일의 줄 (수정 라운드1 최종 작업 트리, 2026-10-29)
+
+| 파일 | 위치 | 줄 |
+| --- | --- | --- |
+| `MemberDataPurgeRepository.java` | `PURGED_POST_TITLE`·`PURGED_POST_CONTENT` | 26~27 |
+| | `deletePersonalData` | 31~135 (받은 알림 59, actor 알림 63~70, 신청 소개글 73) |
+| | `softDeleteContents` | 143~216 (게시글 제목·본문 149, 댓글 169, 보낸 쪽지 182, 채팅 187, 아파트 리뷰 201) |
+| | `findFilesToErase` / `markFilesForErasure` | 222~248 / 250~262 |
+| `MemberDataPurgeScheduler.java` | `eraseFiles` / `purgeSafely` | 51(로그 57) / 65(`logIfDatabaseFailure` 70) |
+| `MemberWithdrawalService.java` | 탈퇴 접수 로그 호출 / `logAcceptedAfterCommit` | 120 / 133 |
+| `AccountDeletionPageController.java` | `DELETION_NOTICE` / `DELETE_CONTENTS_CHECKBOX` | 44~61(파기 47~49, 남는 글·발신자 50~53, 공동 기록 54, 백업 59) / 62~ |
+| `docs/API.md` | 회원 탈퇴 머리말 / `deleteContents=true` 처리 / false 쪽지 표시 / 백업 | 3311 / 3360 / 3361 / 3367 |
+
+## 변경 이력
+
+| 날짜 | 변경 | 근거 |
+| --- | --- | --- |
+| 2026-10-29 | 최초 작성. 스펙 Design Notes A~D와 확정 결정 Q1~Q12 반영 | S15P31F104-55 |
+| 2026-10-29 | 수정 라운드1: Q5를 운영 수동 SQL로 변경(V83은 인덱스만), 쪽지·채팅 발신자 표시를 실제 동작(`탈퇴회원#…`)으로, 덤프·로그 기간 표현을 실제 동작에 맞춤, 게시글 제목 덮어쓰기·이미 삭제된 행 처리, DB 예외 로그 마스킹 범위, 근거 표기를 메서드 이름으로 | 계약 리뷰 B1·M1·M2·m1·m2·m4, 사용자 결정 1~4 |

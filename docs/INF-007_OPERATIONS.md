@@ -10,6 +10,10 @@ This document covers:
 - Phase 1: REPORT Kafka producer wiring, broker health, backup/restore tooling
 - Phase 2: AI Report Worker consumer, rejection/DLT policy, offset rules, health
 
+Retention periods for logs, dumps and data are owned by
+[DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) (BE-016); this guide only
+describes the tooling.
+
 ## Current AI / Backend report status
 
 | Jira | Status |
@@ -268,6 +272,13 @@ Contract Stub Kafka-only E2E도 계속 사용 가능하다.
 
 ## Log locations
 
+Retention target (BE-016 Q2): 30 days, **provisional target only, not a guarantee.** Dani still has
+to confirm which law applies to general server logs. Current rotation is size-based
+(`max-size=10m`, `max-file=5` for app, ai, redis, kafka), so how many days a log survives depends on
+log volume; PostgreSQL and host nginx rotation are not confirmed yet. BE-016 did not change rotation;
+`Invoke-F104Ops -Step retentioncheck` prints the live Docker LogConfig per container, the nginx
+logrotate settings and the PostgreSQL log settings.
+
 ### Spring Boot (`app`)
 
 - stdout/stderr via Docker json-file logging
@@ -340,11 +351,78 @@ Script: `infra/scripts/backup-postgres.sh`
 - owner-only file permissions (`umask 077` / `chmod 600`)
 - validates `POSTGRES_DB` identifier format
 - rejects empty/forbidden backup directories and PostgreSQL data paths
-- recommended policy: daily, retain 7 days
+- recommended policy: daily, retain 7 days (decided in BE-016 Q1, see the next section)
 - scheduler and auto-deletion are out of this phase
 
 **Gate 3 did not execute this script against any real database.**
 Any real run requires separate explicit approval.
+
+## Backup retention·복원 후 재파기
+
+BE-016 (S15P31F104-55) decision Q1, 2026-10-29: **database dumps are kept 7 days**, except that the
+newest dump is kept as the restore point until a newer dump exists. Dumps contain member data, so a
+member purged by the withdrawal scheduler stays in older dumps until those dumps are pruned. Pruning
+is not scheduled yet (see below), so the 7 days is a retention rule applied by a person, not an
+automatic bound. Never describe purged data as already gone
+from backups; use the wording in [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md)
+5-1. Storage originals (photos, audio, evidence) are not in database dumps; dumps hold `file_meta`
+metadata only (PM-010 #10).
+
+### Pruning dumps
+
+Script: `infra/scripts/prune-db-dumps.sh` (run on the host by a person, never by CD)
+
+- targets only `$CFG/cd/db-auto-bootstrap-*/pre-migration.dump` and
+  `$CFG/cd/ops-228/rehearsal-*/prod-*.dump`, plus the `<dump>.sha256` next to each
+- default is a dry run (`WOULD_DELETE` lines, nothing deleted); `--apply` deletes
+- deletes dumps strictly older than `RETENTION_DAYS` (default 7)
+- the newest dump is always kept, whatever its age
+- refuses forbidden roots with exit 1, using `is_forbidden_path` from `backup-postgres.sh`
+- does not follow symlinks and never removes directories or other files
+
+```
+sudo bash infra/scripts/prune-db-dumps.sh           # review the list
+sudo bash infra/scripts/prune-db-dumps.sh --apply   # delete what the list showed
+```
+
+`retentioncheck` reports the dumps, their age and `DUMPS_OLDER_THAN_7D`. Regular execution of the
+prune is not set up yet (follow-up, e.g. a systemd timer; to be settled before the privacy policy
+(124) publishes a backup period). Until then expired dumps stay until a person runs it. Dumps written by `backup-postgres.sh` into `BACKUP_DIR` follow the same 7 days and
+are deleted by hand until that tool gets a scheduler.
+
+### After restoring a database dump
+
+A restore brings back the database as it was at dump time. The withdrawal ledger
+(`member_withdrawal`) lives only in that database, so do the following before reopening the app to
+users. Any restore into production needs separate approval (see "Absolute production PostgreSQL
+protection").
+
+1. Record the dump time (UTC) of the restored file.
+2. Run `Invoke-F104Ops -Step retentioncheck` and keep the counts.
+3. Withdrawals that were `PENDING` in the dump and are now past `purge_scheduled_at` are purged
+   again by the scheduler at its next hourly run (purge flag on). Members purged after the dump time
+   are `PENDING` in the restored database, so they are purged again the same way.
+4. Withdrawals requested **after** the dump time are missing from the restored database (those
+   members look active again). Re-apply them with their original request time so that
+   `purge_scheduled_at` stays request + 14 days: `member.status = 'WITHDRAWN'`, a `PENDING` ledger
+   row, refresh tokens and FCM tokens revoked. Source of the member IDs: the pre-restore database if
+   it can still be read (`member_withdrawal.created_at` after the dump time, IDs and times only).
+   If the old database cannot be read, use the app log: every accepted withdrawal (app and web)
+   writes one INFO line after commit, `[member-withdrawal] ... memberId=… withdrawalId=… channel=…`
+   (`MemberWithdrawalService.logAcceptedAfterCommit`, BE-016). Caveat: app logs rotate by size
+   (10MB×5), so for an older dump the lines from the dump time on may already be gone; check that
+   the oldest app log line is older than the dump time before relying on it. Run any SQL for this
+   only as a reviewed script with separate approval.
+5. Content a user deleted after the dump time (posts, comments, files) also comes back. Storage
+   originals deleted after the dump time are already gone; mark those `file_meta` rows deleted
+   again in the same reviewed script.
+6. V83 only adds an index; it does not create ledgers. If the restored database has `WITHDRAWN`
+   members without a ledger (`retentioncheck` `WITHDRAWN_MEMBERS_WITHOUT_LEDGER` > 0, e.g. a dump
+   taken before the one-time backfill), run the same one-time backfill SQL again as in
+   [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) 8-1-1 step 5 (person, approval,
+   count check before `COMMIT`).
+7. After the first hourly run, run `retentioncheck` again: `WITHDRAWAL_PENDING_DUE_NOW=0`, and the
+   BE-016 target counts for `COMPLETED` ledgers are 0.
 
 ## Isolated restore tooling
 
