@@ -26,11 +26,12 @@ export function usePresaleAdvertising(bounds: AdBounds | null, enabled: boolean)
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
   const accessToken = useAuthStore((s) => s.accessToken);
   const status = useAuthStore((s) => s.status);
-  const mapQuery = usePresaleFeedStatus({ placement: 'map', bounds }, enabled);
-  const listQuery = usePresaleFeedStatus({ placement: 'list', bounds }, enabled);
+  const [localNow, setLocalNow] = useState(Date.now);
+  const refreshClock = useCallback(() => setLocalNow(Date.now()), []);
+  const mapQuery = usePresaleFeedStatus({ placement: 'map', bounds }, enabled, refreshClock);
+  const listQuery = usePresaleFeedStatus({ placement: 'list', bounds }, enabled, refreshClock);
   const active = enabled && status === 'authenticated' && !!accessToken;
   const hasLive = mapQuery.data?.mode === 'LIVE' || listQuery.data?.mode === 'LIVE';
-  const [localNow, setLocalNow] = useState(Date.now);
   useEffect(() => {
     if (!active || !hasLive) return;
     const timer = setInterval(() => setLocalNow(Date.now()), 1000);
@@ -113,12 +114,19 @@ export function usePresaleAdvertising(bounds: AdBounds | null, enabled: boolean)
         router.push(route);
     },
   };
+  const revalidating =
+    active &&
+    (mapQuery.isFetching || listQuery.isFetching) &&
+    !mapQuery.isError &&
+    !listQuery.isError;
   const present = useCallback(
     (ids: readonly string[]) => {
+      // 신선도 만료로 잠시 비노출돼도 진행 중인 정상 재검증을 화면 이탈로 보지 않는다.
+      if (ids.length === 0 && revalidating) return;
       if (isCurrent() && session?.getSnapshot().ready)
         void session.present(ids, Date.now()).catch(() => {});
     },
-    [isCurrent, session],
+    [isCurrent, session, revalidating],
   );
   return { source, requestEnabled: mapQuery.requestEnabled, present };
 }

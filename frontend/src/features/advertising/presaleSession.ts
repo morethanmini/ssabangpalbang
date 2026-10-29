@@ -4,6 +4,8 @@ type Storage = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
 };
+// 인증 세션 교체/재마운트 후에도 같은 계정 키의 읽기-수정-쓰기는 하나의 순서를 따른다.
+const storageQueues = new WeakMap<Storage, Map<string, Promise<unknown>>>();
 type Snapshot = {
   ready: boolean;
   hiddenIds: readonly string[];
@@ -39,17 +41,38 @@ function parse(raw: string | null): Pick<Snapshot, 'hiddenIds' | 'shownAt'> {
 /** 기기 내 표시 제어. 과금 실적이 아니며 계정별 키에는 광고 ID/시각만 저장한다. */
 export function createPresaleSession(storage: Storage, key: string) {
   let snapshot: Snapshot = { ready: false, hiddenIds: [], shownAt: {}, activeIds: [] };
-  let queue: Promise<unknown> = Promise.resolve(),
-    generation = 0;
+  let generation = 0;
+  let queues = storageQueues.get(storage);
+  if (!queues) {
+    queues = new Map();
+    storageQueues.set(storage, queues);
+  }
+  const sharedQueues = queues;
   const listeners = new Set<() => void>();
   const publish = (next: Snapshot) => {
     snapshot = next;
     listeners.forEach((fn) => fn());
   };
   const enqueue = (operation: () => Promise<void>) => {
-    const next = queue.then(operation);
-    queue = next.catch(() => {});
+    const next = (sharedQueues.get(key) ?? Promise.resolve()).then(operation);
+    sharedQueues.set(
+      key,
+      next.catch(() => {}),
+    );
     return next;
+  };
+  const readLatest = async () => {
+    try {
+      const latest = parse(await storage.getItem(key));
+      publish({
+        ...snapshot,
+        ...latest,
+        activeIds: snapshot.activeIds.filter((id) => !latest.hiddenIds.includes(id)),
+      });
+    } catch {
+      publish({ ...snapshot, ready: false, activeIds: [] });
+      throw new Error('광고 표시 설정을 읽지 못했습니다.');
+    }
   };
   const save = async (hiddenIds: readonly string[], shownAt: Readonly<Record<string, number>>) => {
     try {
@@ -80,6 +103,7 @@ export function createPresaleSession(storage: Storage, key: string) {
       enqueue(async () => {
         if (!snapshot.ready || !validId(id))
           throw new Error('광고 표시 설정을 확인하지 못했습니다.');
+        await readLatest();
         const hiddenIds = [...new Set([...snapshot.hiddenIds, id])];
         await save(hiddenIds, snapshot.shownAt);
         publish({ ...snapshot, hiddenIds, activeIds: snapshot.activeIds.filter((v) => v !== id) });
@@ -89,6 +113,7 @@ export function createPresaleSession(storage: Storage, key: string) {
       return enqueue(async () => {
         if (!snapshot.ready || !ids.every(validId) || !Number.isFinite(now) || now < 0)
           throw new Error('광고 표시 설정을 확인하지 못했습니다.');
+        await readLatest();
         const activeIds = [...new Set(ids)].filter((id) => !snapshot.hiddenIds.includes(id));
         const shownAt = { ...snapshot.shownAt };
         for (const id of activeIds) if (!snapshot.activeIds.includes(id)) shownAt[id] = now;

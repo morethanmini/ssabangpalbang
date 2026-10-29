@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadModule } from './testUtils/loadModule.mjs';
-import { presaleSelectionFactory, renderSponsoredMarker } from './testUtils/componentContracts.mjs';
+import {
+  presaleSelectionFactory,
+  renderSponsoredMarker,
+  presaleStatusFactory,
+  presalePresentFactory,
+} from './testUtils/componentContracts.mjs';
 const model = await loadModule('adModel');
 const select = await presaleSelectionFactory();
 const renderMarker = await renderSponsoredMarker();
@@ -88,4 +93,84 @@ test('실제 마커는 미분양 유형과 광고 배지를 함께 표시하고 
   tree.props.onPress();
   assert.equal(selected, true);
   assert.equal(tree.props.accessibilityState.selected, true);
+});
+
+test('실제 조회 wiring은 새 응답 전에 시계를 갱신해 지속 광고가 자기 cooldown에 막히지 않는다', async () => {
+  const feed = await loadModule('presaleFeed'),
+    query = await loadModule('presaleFeedQuery'),
+    sessionApi = await loadModule('presaleSession');
+  let raw = null;
+  const session = sessionApi.createPresaleSession(
+    { getItem: async () => raw, setItem: async (k, v) => (raw = v) },
+    'member.1',
+  );
+  await session.load();
+  await session.present(['presale-1'], Date.now() - 500);
+  let clock = Date.now() - 500;
+  const factory = await presaleStatusFactory();
+  const auth = { status: 'authenticated', sessionVersion: 9, accessToken: 'test' };
+  let options;
+  const hook = factory(
+    (o) => {
+      options = o;
+      return { status: 'pending', data: undefined, isError: false, isFetching: true };
+    },
+    (s) => s(auth),
+    async () =>
+      new Response(
+        JSON.stringify({
+          success: true,
+          code: 'CAMPAIGN_FEED_SUCCESS',
+          data: {
+            mode: 'LIVE',
+            displayEnabled: true,
+            asOf: '2026-10-29T00:00:00Z',
+            items: [{ ...ad(1), campaignId: 1, revision: 1 }],
+            hasMore: false,
+            nextCursor: null,
+            policy: { maxCount: 3, minRepeatMs: 600000, listGap: 6 },
+          },
+        }),
+      ),
+    feed.buildPresaleFeedRequest,
+    feed.canRequestPresaleFeed,
+    query.presaleFeedQueryOptions,
+  );
+  // The actual hook's query options are captured at the Query boundary, then its real queryFn runs.
+  hook({ placement: 'map', bounds }, true, () => {
+    clock = Date.now();
+  });
+  const data = await options.queryFn({ signal: new AbortController().signal });
+  const live = sessionApi.currentPresaleFeed(data, true, false, clock);
+  assert.notEqual(live, null, 'new response must be judged using refreshed clock');
+  const visible = model.selectSponsoredContent(live.items, {
+    placement: 'map',
+    bounds,
+    policy: live.policy,
+    hiddenIds: [],
+    shownAt: sessionApi.presalePresentationHistory(session.getSnapshot(), clock, live.now),
+    now: live.now,
+  });
+  assert.deepEqual(
+    visible.map((a) => a.id),
+    ['presale-1'],
+  );
+  assert.deepEqual(session.getSnapshot().activeIds, ['presale-1']);
+});
+test('실제 bridge present 콜백은 재검증 중 빈 결과를 화면 이탈로 처리하지 않는다', async () => {
+  const api = await loadModule('presaleSession');
+  let raw = null;
+  const session = api.createPresaleSession(
+    { getItem: async () => raw, setItem: async (k, v) => (raw = v) },
+    'member.1',
+  );
+  await session.load();
+  await session.present(['presale-12'], 1000);
+  const factory = await presalePresentFactory();
+  factory(() => true, session, true)([]);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(session.getSnapshot().activeIds, ['presale-12']);
+  factory(() => true, session, false)([]);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(session.getSnapshot().activeIds, []);
 });

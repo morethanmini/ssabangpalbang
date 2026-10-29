@@ -69,9 +69,9 @@ function waitFor(observer, predicate) {
 }
 const transportAt = (origin) => (path, init) => fetch(`${origin}${path}`, init);
 
-test('LIVE만30초 재검증하며 DISABLED와 비활성 화면은 polling하지 않는다', () => {
+test('LIVE만20초에 재검증해30초 신선도에 여유를 두고 DISABLED·비활성 화면은 polling하지 않는다', () => {
   const options = presaleFeedQueryOptions(request(), async () => new Response());
-  assert.equal(options.refetchInterval({ state: { data: { mode: 'LIVE' } } }), 30000);
+  assert.equal(options.refetchInterval({ state: { data: { mode: 'LIVE' } } }), 20000);
   assert.equal(options.refetchInterval({ state: { data: { mode: 'DISABLED' } } }), false);
   assert.equal(
     presaleFeedQueryOptions(null, async () => new Response()).refetchInterval({

@@ -22,7 +22,7 @@ export function presaleFeedQueryOptions(
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchInterval: (query: { state: { data?: PresaleFeed } }) =>
-      request !== null && query.state.data?.mode === 'LIVE' ? 30_000 : false,
+      request !== null && query.state.data?.mode === 'LIVE' ? 20_000 : false,
     refetchIntervalInBackground: false,
     throwOnError: false as const,
   };

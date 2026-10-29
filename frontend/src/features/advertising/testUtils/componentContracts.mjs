@@ -303,3 +303,34 @@ export async function renderSponsoredMarker() {
   return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`))
     .render;
 }
+
+export async function presaleStatusFactory() {
+  const file = await source('../usePresaleFeedStatus.ts');
+  const fn = find(
+    file,
+    (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'usePresaleFeedStatus',
+  );
+  assert.ok(fn);
+  return (
+    await compile(`export function create(useQuery, useAuthStore, authenticatedFetch, buildPresaleFeedRequest, canRequestPresaleFeed, presaleFeedQueryOptions) {
+    const isCoreTrack=false;
+    ${fn.getText(file).replace(/^export /, '')}
+    return usePresaleFeedStatus;
+  }`)
+  ).create;
+}
+
+export async function presalePresentFactory() {
+  const file = await source('../usePresaleAdvertising.ts');
+  const variable = find(
+    file,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'present',
+  );
+  assert.ok(variable && ts.isCallExpression(variable.initializer));
+  const callback = variable.initializer.arguments[0];
+  return (
+    await compile(
+      `export function create(isCurrent, session, revalidating) { return ${callback.getText(file)}; }`,
+    )
+  ).create;
+}

@@ -5,7 +5,7 @@
 
 ## 코드 범위
 
-- 실제 앱 JWT LIVE/DISABLED allow-list, 최대5페이지 keyset, 취소/계정/viewport 경계 및 LIVE30초 재검증.
+- 실제 앱 JWT LIVE/DISABLED allow-list, 최대5페이지 keyset, 취소/계정/viewport 경계 및 LIVE20초 주기/신선도30초 재검증.
 - 기존 마커/카드/아파트 행 재사용. 분양/미분양 배지만 구분하며 검색·자치구·core·찜·매물/제휴 영역은 확장하지 않음.
 - 계정별 SecureStore 숨김/최근 표시 시각, 계속 표시 중인 광고의 자기 쿨다운 제외, 이탈/재시작 복원·실패/경합 처리.
 - 기존 숫자 campaignId 상세 경로 연결. FE-022 성공 상세/사진, BE-043 실제 신고, BE-041 청구 이벤트는 별도.
@@ -20,13 +20,26 @@ Windows PowerShell / Node22.23.1 / 기존 frontend node_modules / Java17 / Docke
 |---|---|
 | LIVE 어댑터 TDD | 기존 코드에서8건 중5건 LIVE 거부로 RED →18/18(기존 DISABLED 포함) GREEN |
 | 서버 정책 TDD | PostgreSQL20건 중1건 maxCount 기대3/실제null RED →20/20 GREEN |
-| 계정 표시 상태 | 숨김/복원/계정 격리·읽기/쓰기 실패·자기 쿨다운·이탈 대기 경합·신선도·숫자 상세 경로7건 GREEN |
-| 실제 공유 UI wiring | 지도3/목록2/선택 총량/6행 간격/일반 행 순서·core/다른 유형 차단, 실제 SponsoredMarker JSX 배지/선택 콜백2건 GREEN |
+| 계정 표시 상태 | 숨김/복원/계정 격리·읽기/쓰기 실패·자기 쿨다운·이탈/세션 간 대기 경합·최신 저장 보존·신선도·숫자 상세 경로9건 GREEN |
+| 실제 공유 UI wiring | 지도3/목록2/선택 총량/6행 간격/일반 행 순서·core/다른 유형 차단, 실제 마커 JSX·새 응답 시계 갱신·재검증 present callback4건 GREEN |
 | 실제 HTTP QueryObserver | LIVE 안전 캐시·재검증503 광고 제거·일반 단지 캐시 보존, 기존 계정/bounds 취소 회귀 GREEN |
-| frontend 전체 npm test |266/266 pass,0fail/skip(16개 하위 명령 모두 실행) |
+| frontend 전체 npm test |270/270 pass,0fail/skip(16개 하위 명령 모두 실행) |
 | TypeScript / 변경 TS·TSX ESLint | exit0 / exit0(오류·경고 없음) |
 
-전체 백엔드와 추가 PostgreSQL 회귀, 최종 독립 리뷰는 실행 결과 확인 후 아래에 기록한다.
+백엔드 전체 기본 회귀:473 suites/3622 tests,3585 pass+기존37 skip,0fail/error,9분13초.
+PostgreSQL9개 회귀 묶음:91/91 pass,0fail/error/skip,2분13초. 캠페인 LIST 정책2개도 실제 HTTP/DB 경로에서 확인했다.
+
+## 독립 리뷰 및 수정
+
+단일 독립 리뷰: Critical0 / Important2 / Minor1. Important 두 건은 실제 재현 테스트4건을 먼저 실패시킨 후 수정했다.
+
+- 새 응답 전에 표시 시계 갱신. 실제 조회 queryFn과 bridge present callback으로 정상 재조회가 자기10분 제한을 발동하지 않는지 검증.20초 polling/30초 신선도 headroom으로 정상 지연 공백을 줄이고, 진행 중 재검증 공백은 실제 화면 이탈과 구분한다. 실패/실제 이탈/만료는 계속 비노출한다.
+- 동일 저장 키의 세션 간 load/read-modify-write를 공유 queue로 직렬화한다. 이전 저장의 지연 완료·오래된 snapshot이 새 숨김 결과를 덮어쓰지 않는지 두 인스턴스로 검증한다.
+- Minor 보류: 오래된 shownAt 이력 정리. 미정인 숨김 ID 보존 기간과 혼합하지 않는다.
+- 판단:20초 polling은30초 신선도에 여유를 두는 기술 선택이며 이전30초 주기보다 요청량이 약1.5배다. 노출 개수/간격/재노출10분 정책은 그대로다.
+- 판단: Android·실서버 인수는 확인 전 완료로 보지 않는다(기기/운영 설정 통합 위험 미검증). 상세·신고·과금은 각 별도 업무로 남기며 해당 기능은 아직 미연결이다. 미정인 숨김 기간·가격·이의제기는 운영 전 팀 합의가 필요하다.
+
+리뷰 수정 후 최종 프론트 전체270/270, 타입/변경 ESLint exit0, PostgreSQL9개/91건(변경 없음으로 Gradle UP-TO-DATE 재확인) 통과. 기본 백엔드 구현은 위3622건 실행 이후 변경하지 않았다. 새 전체 리뷰를 반복하지 않고 Important4재현의 RED→GREEN과 전체 회귀로 수정 효과를 확인했다.
 
 ## 인수 검증 구분
 

@@ -70,11 +70,13 @@ test('숨김·읽기·저장 실패는 광고만 fail closed하고 거짓 숨김
 test('쓰기 직렬화와 대기 중 화면 이탈은 오래된 active 집합을 복구하지 않는다', async () => {
   let release;
   const writes = [];
+  let raw = null;
   const s = {
-    getItem: async () => null,
+    getItem: async () => raw,
     setItem: async (k, v) => {
       writes.push(JSON.parse(v));
       if (writes.length === 1) await new Promise((r) => (release = r));
+      raw = v;
     },
   };
   const a = create(s);
@@ -139,4 +141,52 @@ test('선택한 캠페인은 숫자 ID로 기존 상세 경로에 연결되고 �
     'REQUEST',
   );
   assert.equal(api.presaleCampaignRoute({ id: 'presale-invalid' }), null);
+});
+
+test('같은 계정 새 세션의 숨김을 이전 세션의 지연 저장이 덮어쓰지 않는다', async () => {
+  let raw = null,
+    release,
+    started;
+  const arrived = new Promise((r) => (started = r));
+  let first = true;
+  const s = {
+    getItem: async () => raw,
+    setItem: async (k, v) => {
+      if (first) {
+        first = false;
+        started();
+        await new Promise((r) => (release = r));
+      }
+      raw = v;
+    },
+  };
+  const a = create(s);
+  await a.load();
+  const old = a.present(['presale-12'], 1000);
+  await arrived;
+  a.pause();
+  const b = create(s);
+  const next = (async () => {
+    await b.load();
+    await b.hide('presale-13');
+  })();
+  await new Promise((r) => setTimeout(r, 5));
+  release();
+  await old;
+  await next;
+  const restored = create(s);
+  await restored.load();
+  assert.deepEqual(restored.getSnapshot().hiddenIds, ['presale-13']);
+});
+test('같은 키의 오래된 snapshot도 최신 저장소의 숨김을 보존하며 read-modify-write한다', async () => {
+  const s = memory(),
+    a = create(s),
+    b = create(s);
+  await a.load();
+  await b.load();
+  await b.hide('presale-13');
+  await a.present(['presale-12'], 1000);
+  const restored = create(s);
+  await restored.load();
+  assert.deepEqual(restored.getSnapshot().hiddenIds, ['presale-13']);
 });
