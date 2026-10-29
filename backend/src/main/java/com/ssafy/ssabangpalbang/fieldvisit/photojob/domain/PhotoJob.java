@@ -270,6 +270,15 @@ public class PhotoJob {
         resetForNextAttempt(requestedAt);
     }
 
+    /**
+     * BE-076: 같은 사진을 함께 쓰는 다른 기록으로 작업을 넘긴다. 작업을 가진 기록이 지워지거나 사진이 바뀌어도
+     * 같은 사진의 다른 기록이 결과를 이어서 쓴다. 상태·결과는 그대로다.
+     */
+    public void reassignRecord(Long newFieldRecordId, OffsetDateTime now) {
+        fieldRecordId = Objects.requireNonNull(newFieldRecordId);
+        updatedAt = Objects.requireNonNull(now);
+    }
+
     /** 기록의 사진이 바뀌면 새 사진으로 처음부터 다시 처리한다. */
     public void restartForNewPhoto(Long newPhotoFileId, OffsetDateTime requestedAt) {
         photoFileId = Objects.requireNonNull(newPhotoFileId);

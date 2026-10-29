@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobOutboxRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldSessionRepository;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
 import com.ssafy.ssabangpalbang.media.domain.FileUsage;
@@ -36,6 +37,7 @@ class PhotoJobEnqueuerTest {
             OffsetDateTime.of(2026, 10, 22, 11, 0, 0, 0, ZoneOffset.UTC);
 
     private PhotoJobRepository jobRepository;
+    private FieldRecordRepository recordRepository;
     private PhotoJobOutboxRepository outboxRepository;
     private FieldSessionRepository sessionRepository;
     private FileMetaRepository fileMetaRepository;
@@ -43,6 +45,7 @@ class PhotoJobEnqueuerTest {
     @BeforeEach
     void setUp() {
         jobRepository = mock(PhotoJobRepository.class);
+        recordRepository = mock(FieldRecordRepository.class);
         outboxRepository = mock(PhotoJobOutboxRepository.class);
         sessionRepository = mock(FieldSessionRepository.class);
         fileMetaRepository = mock(FileMetaRepository.class);
@@ -142,6 +145,7 @@ class PhotoJobEnqueuerTest {
     private PhotoJobEnqueuer enqueuer(boolean enabled) {
         return new PhotoJobEnqueuer(
                 jobRepository,
+                recordRepository,
                 outboxRepository,
                 sessionRepository,
                 fileMetaRepository,

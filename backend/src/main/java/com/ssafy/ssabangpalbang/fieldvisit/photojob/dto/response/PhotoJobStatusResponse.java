@@ -44,6 +44,11 @@ public record PhotoJobStatusResponse(
     }
 
     public static PhotoJobStatusResponse from(PhotoJob job, int maxUserRetries) {
+        return from(job, job.getFieldRecordId(), maxUserRetries);
+    }
+
+    /** BE-076: 같은 사진을 여러 항목이 함께 쓰는 작업이면, 응답의 recordId는 조회한 기록으로 둔다. */
+    public static PhotoJobStatusResponse from(PhotoJob job, Long recordId, int maxUserRetries) {
         Quality quality = job.getQualityVerdict() == null
                 ? null
                 : new Quality(
@@ -57,7 +62,7 @@ public record PhotoJobStatusResponse(
                 && job.getRetryCount() < maxUserRetries;
         return new PhotoJobStatusResponse(
                 job.getJobId(),
-                job.getFieldRecordId(),
+                recordId,
                 job.getStage(),
                 job.getStatus(),
                 job.getAttemptNo(),

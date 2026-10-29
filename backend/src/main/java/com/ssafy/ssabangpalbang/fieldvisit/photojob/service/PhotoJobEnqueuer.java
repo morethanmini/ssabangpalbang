@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobOutbox;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobOutboxRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldSessionRepository;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
 import com.ssafy.ssabangpalbang.media.repository.FileMetaRepository;
@@ -18,6 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * PHOTO 현장 기록의 생성·사진 교체·삭제에 맞춰 사진 작업을 만들거나 정리한다.
@@ -33,6 +38,7 @@ public class PhotoJobEnqueuer {
     static final String UNKNOWN_CONTENT_TYPE = "application/octet-stream";
 
     private final PhotoJobRepository photoJobRepository;
+    private final FieldRecordRepository fieldRecordRepository;
     private final PhotoJobOutboxRepository outboxRepository;
     private final FieldSessionRepository fieldSessionRepository;
     private final FileMetaRepository fileMetaRepository;
@@ -45,12 +51,76 @@ public class PhotoJobEnqueuer {
         if (!properties.enabled() || !isPhoto(record)) {
             return;
         }
-        if (photoJobRepository
-                .findByFieldRecordIdAndStage(record.getId(), FIRST_STAGE)
-                .isPresent()) {
+        // BE-076: 사진 초안으로 여러 항목에 같은 사진을 붙이면 품질 점검은 한 번만 한다.
+        if (findJob(record, false).isPresent()) {
             return;
         }
         createJob(record, OffsetDateTime.now(clock));
+    }
+
+    /**
+     * 이 기록의 품질 점검 작업. 자기 작업이 없으면 같은 사진 초안·같은 사진으로 만든 다른 기록의 작업을 함께 쓴다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<PhotoJob> findJob(FieldRecord record) {
+        return findJob(record, false);
+    }
+
+    /** {@link #findJob(FieldRecord)}와 같되 작업 행을 잠근다. */
+    @Transactional
+    public Optional<PhotoJob> findJobForUpdate(FieldRecord record) {
+        return findJob(record, true);
+    }
+
+    private Optional<PhotoJob> findJob(FieldRecord record, boolean forUpdate) {
+        Optional<PhotoJob> own = forUpdate
+                ? photoJobRepository.findByFieldRecordIdAndStageForUpdate(record.getId(), FIRST_STAGE)
+                : photoJobRepository.findByFieldRecordIdAndStage(record.getId(), FIRST_STAGE);
+        if (own.isPresent() || record.getSourcePhotoDraftId() == null || record.getPhotoFileId() == null) {
+            return own;
+        }
+        List<Long> siblingIds = fieldRecordRepository
+                .findLivePhotoSiblings(record.getSourcePhotoDraftId(), record.getPhotoFileId()).stream()
+                .map(FieldRecord::getId)
+                .filter(id -> !id.equals(record.getId()))
+                .toList();
+        if (siblingIds.isEmpty()) {
+            return Optional.empty();
+        }
+        List<PhotoJob> shared = forUpdate
+                ? photoJobRepository.findByFieldRecordIdInAndStageForUpdate(siblingIds, FIRST_STAGE)
+                : photoJobRepository.findByFieldRecordIdInAndStage(siblingIds, FIRST_STAGE);
+        return shared.stream()
+                .filter(job -> job.getPhotoFileId().equals(record.getPhotoFileId()))
+                .findFirst();
+    }
+
+    /** 작업을 가진 기록에서 떨어질 때, 같은 사진을 쓰는 다른 살아 있는 기록이 있으면 그 기록에 넘긴다. */
+    private boolean handOverToSibling(PhotoJob job, FieldRecord leaving, OffsetDateTime now) {
+        if (leaving.getSourcePhotoDraftId() == null) {
+            return false;
+        }
+        // 같은 시간에 다른 기록이 지워져도 지워진 기록에 넘기지 않도록 잠근 뒤 고른다.
+        List<Long> candidates = fieldRecordRepository
+                .findLivePhotoSiblingsForUpdate(leaving.getSourcePhotoDraftId(), job.getPhotoFileId()).stream()
+                .map(FieldRecord::getId)
+                .filter(id -> !id.equals(leaving.getId()))
+                .toList();
+        if (candidates.isEmpty()) {
+            return false;
+        }
+        // 사진을 바꿨다 되돌린 기록처럼 이미 자기 작업이 있는 기록에는 넘기지 않는다(기록·단계 유일 제약).
+        Set<Long> owners = photoJobRepository.findByFieldRecordIdInAndStage(candidates, FIRST_STAGE).stream()
+                .map(PhotoJob::getFieldRecordId)
+                .collect(Collectors.toSet());
+        Optional<Long> heir = candidates.stream().filter(id -> !owners.contains(id)).findFirst();
+        if (heir.isEmpty()) {
+            return false;
+        }
+        job.reassignRecord(heir.get(), now);
+        // 바로 이어서 이 기록의 새 작업을 넣을 수 있게 넘긴 것을 먼저 반영한다(기록·단계 유일 제약).
+        photoJobRepository.flush();
+        return true;
     }
 
     @Transactional
@@ -71,6 +141,12 @@ public class PhotoJobEnqueuer {
         if (job.getPhotoFileId().equals(record.getPhotoFileId())) {
             return;
         }
+        // BE-076: 예전 사진을 아직 쓰는 다른 기록이 있으면 작업은 그 기록에 남기고, 이 기록은 새로 점검한다.
+        if (handOverToSibling(job, record, now)) {
+            // 큐가 꺼져 있어도 새 사진 작업을 만들어 둔다(아래 다시 대기시키는 경우와 같이, 다시 켜면 처리된다).
+            createJob(record, now);
+            return;
+        }
         // 큐가 꺼져 있어도 새 사진 기준으로 다시 대기시켜, 다시 켜면 그대로 처리된다.
         job.restartForNewPhoto(record.getPhotoFileId(), now);
         enqueueCurrentAttempt(job, now);
@@ -78,10 +154,21 @@ public class PhotoJobEnqueuer {
 
     @Transactional
     public void onRecordDeleted(Long recordId) {
-        photoJobRepository
+        PhotoJob job = photoJobRepository
                 .findByFieldRecordIdAndStageForUpdate(recordId, FIRST_STAGE)
-                .filter(PhotoJob::isCancelable)
-                .ifPresent(job -> job.cancel(OffsetDateTime.now(clock)));
+                .orElse(null);
+        if (job == null) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        // BE-076: 같은 사진을 쓰는 다른 기록이 남아 있으면 취소하지 않고 그 기록에 넘긴다.
+        FieldRecord deleted = fieldRecordRepository.findById(recordId).orElse(null);
+        if (deleted != null && handOverToSibling(job, deleted, now)) {
+            return;
+        }
+        if (job.isCancelable()) {
+            job.cancel(now);
+        }
     }
 
     private void createJob(FieldRecord record, OffsetDateTime now) {
