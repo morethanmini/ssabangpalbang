@@ -41,7 +41,9 @@ public class CampaignPublicationReader {
             if(!d.placements().contains(query.placement())||d.longitude()<query.west()||d.longitude()>query.east()||d.latitude()<query.south()||d.latitude()>query.north())continue;
             if(photos.read(c.id())!=null)items.add(item(c));
         }
-        return new CampaignFeedResponse("LIVE",true,now,items,more?page.get(page.size()-1).id():null,more,new CampaignFeedResponse.Policy(null,null,null));
+        // FE-021 승인 정책(2026-10-29). 운영 delivery gate의 기본 false는 별도로 유지한다.
+        int maxCount=query.placement()==com.ssafy.ssabangpalbang.advertising.domain.CampaignPlacement.MAP?3:2;
+        return new CampaignFeedResponse("LIVE",true,now,items,more?page.get(page.size()-1).id():null,more,new CampaignFeedResponse.Policy(maxCount,600000L,6));
     }
     public CampaignDetailResponse detail(long id){
         Instant now=now();var c=required(id,now);var manifest=photos.read(id);if(manifest==null)notFound();

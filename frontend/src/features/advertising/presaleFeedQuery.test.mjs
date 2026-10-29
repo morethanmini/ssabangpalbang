@@ -68,6 +68,14 @@ function waitFor(observer, predicate) {
 }
 const transportAt = (origin) => (path, init) => fetch(`${origin}${path}`, init);
 
+test('LIVE만30초 재검증하며 DISABLED와 비활성 화면은 polling하지 않는다', () => {
+  const options = presaleFeedQueryOptions(request(), async () => new Response());
+  assert.equal(options.refetchInterval({ state: { data: { mode: 'LIVE' } } }), 30000);
+  assert.equal(options.refetchInterval({ state: { data: { mode: 'DISABLED' } } }), false);
+  assert.equal(presaleFeedQueryOptions(null, async () => new Response()).refetchInterval({ state: { data: { mode: 'LIVE' } } }), false);
+  assert.equal(options.refetchIntervalInBackground, false);
+});
+
 test('조회 gate가 닫히거나 bounds가 없으면 observer가 있어도 요청하지 않는다', async (t) => {
   let sent = 0;
   const origin = await server(t, (_req, res) => {
