@@ -1,7 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { GlossyFill } from '@/components/GlossyFill';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
@@ -117,6 +117,9 @@ interface ChecklistListViewProps {
    */
   focusedWaypointId?: number | null;
   onCloseFocusedWaypoint?: () => void;
+  /** FE-006: 사진 한 장으로 여러 항목을 기록하는 공통 카메라. 없으면 버튼을 감춥니다. */
+  onStartPhotoDraft?: () => void;
+  isPreparingPhotoDraft?: boolean;
 }
 
 export function ChecklistListView({
@@ -132,6 +135,8 @@ export function ChecklistListView({
   route,
   focusedWaypointId,
   onCloseFocusedWaypoint,
+  onStartPhotoDraft,
+  isPreparingPhotoDraft = false,
 }: ChecklistListViewProps) {
   const progress = totalCount === 0 ? 0 : completedCount / totalCount;
   const groups = useMemo(() => buildGroups(categories, route), [categories, route]);
@@ -302,6 +307,26 @@ export function ChecklistListView({
         </View>
       )}
 
+      {!readOnly && onStartPhotoDraft && (
+        <Pressable
+          accessibilityLabel="사진 한 장으로 여러 항목 기록"
+          accessibilityRole="button"
+          accessibilityState={{ disabled: isPreparingPhotoDraft, busy: isPreparingPhotoDraft }}
+          disabled={isPreparingPhotoDraft}
+          onPress={onStartPhotoDraft}
+          style={({ pressed }) => [styles.photoDraftButton, pressed && styles.pressed]}
+        >
+          {isPreparingPhotoDraft ? (
+            <ActivityIndicator color={PRIMARY_COLOR} size="small" />
+          ) : (
+            <Ionicons color={PRIMARY_COLOR} name="camera-outline" size={16} />
+          )}
+          <Text style={styles.photoDraftButtonText}>
+            {isPreparingPhotoDraft ? '사진을 올리는 중…' : '사진 한 장으로 여러 항목 기록'}
+          </Text>
+        </Pressable>
+      )}
+
       {readOnly && (
         <Text style={styles.readOnlyNotice}>
           종료된 임장입니다. 체크와 기록은 더 이상 바꿀 수 없어요.
@@ -326,6 +351,20 @@ const RECORD_BUTTON_SIZE = 26;
 
 const styles = StyleSheet.create({
   container: { gap: 4 },
+  photoDraftButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: BORDER_COLOR,
+    backgroundColor: '#E4FFF0',
+  },
+  photoDraftButtonText: { fontSize: 12, fontWeight: '700', color: DARK_GREEN_COLOR },
   progressHeader: {
     flexDirection: 'row',
     alignItems: 'baseline',

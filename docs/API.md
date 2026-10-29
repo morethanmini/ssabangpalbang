@@ -18297,7 +18297,7 @@ Method: POST / GET / POST / DELETE
 Progress: 1단계 완료(AI 항목 추천 연결 전)
 URI: /api/v1/studies/{studyId}/field-visit/photo-drafts
 담당자: 박진우
-연동여부: No(FE-006 화면 연결 전)
+연동여부: Yes(FE-006 체크리스트 "사진 한 장으로 여러 항목 기록")
 
 BE-076(S15P31F104-236). 사진 1장을 항목을 고르기 전에 초안으로 받고, 사용자가 고른 항목마다 사진 연결·관찰문·완료를 한 번에 적용한다. 설계: `docs/contracts/be-076-photo-draft-apply-DRAFT.md`.
 
