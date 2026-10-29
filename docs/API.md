@@ -78,12 +78,50 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 - 조회 키는 세션 버전·placement·bounds로 분리한다. QueryObserver 이탈 시 signal 취소, 재시도/폴링 없음. 광고 조회 실패로 일반 단지 조회/지도 오류 상태를 덮어쓰지 않는다.
 - 상세/신고/숨김/성과·이미지 계약이나 서버 schema/ERD 변경 없음. 전체 FE-021 인수 완료는 Android 지도 연동과 공개 조건 확인을 별도로 통과해야 한다.
 
-### FE-042 앱 분양 광고 상세 차단 조회 (2026-10-28)
+### BE-044 앱 게시 조회 완료 계약 (2026-10-29)
+
+운영 기본값은 **비활성**이다. 서버 설정 `ssabangpalbang.advertising.presale.delivery-enabled=false`(미설정도 false)를 유지한다.
+아래 true 경로는 격리 테스트에서만 실행했다. 이번 변경에 운영 환경변수·배포·실제 광고 공개는 포함하지 않는다.
+사용자 query/header 또는 관리자 검수 승인만으로 이 설정을 바꿀 수 없다.
+
+| GET 경로 | 기본 false | 명시적 true 및 현재 게시 조건 충족 |
+|---|---|---|
+| `/api/v1/advertising/presale-campaigns` | 기존 DISABLED/빈 items, DB 후보 읽기 없음 | CAMPAIGN_FEED_SUCCESS, mode=LIVE, displayEnabled=true |
+| `/api/v1/advertising/presale-campaigns/{campaignId}` | CAMPAIGN_NOT_FOUND / 404 | CAMPAIGN_DETAIL_SUCCESS / 200 |
+| `/api/v1/advertising/presale-campaigns/{campaignId}/photos/{assetId}/content` | CAMPAIGN_NOT_FOUND / 404 | 검증된 현재 표시용 사본 bytes / 200 |
+
+- 모두 기존 앱 Bearer JWT 필수이며 관리자 쿠키만으로는 401. 모든 성공/차단 응답은 no-store. 사진은 inline/nosniff.
+- 상세/사진은 query parameter를 허용하지 않는다. campaignId는 양수 Long, assetId는 UUID. 형식 오류는 400.
+- 목록 query·제한 스캔·커서는 아래 10/24 계약과 동일하다. size는 DB 스캔 크기이며 광고 빈도 정책이 아니다.
+- LIVE도 policy.maxCount/minRepeatMs/listGap은 null. 정책 확정 없이 프론트에서 임의 빈도·간격을 만들지 않는다.
+- 캠페인 미삭제/APPROVED/현재=승인 revision, 광고주 미삭제/ACTIVE/DEVELOPER_ADVERTISER, 필수 자료·출처·사용권·계약·서울 코드·`[startsAt,endsAt)`를 매번 재확인한다. 목록은 viewport/placement도 확인한다.
+- 기본 검수용 관리자 응답의 externalDisplayEnabled/displayEligible=false는 변경하지 않는다. 관리자 미리보기와 별개의 앱용 공개 allow-list를 사용한다.
+
+상세 data는 `asOf`, `advertisement`(기존 CampaignFeedItem), `presale`, `photoRevision`, `representativePhotoId`, `photos`다.
+`presale`은 campaignId/siteName/address, supply(totalUnits/availableUnits/asOf/source), price(minWon/maxWon/basis/asOf/source), officialUrl/officialLinkReviewed만 포함한다.
+금액은 정밀도 보존을 위해 십진 정수 **문자열**이다. 분양 안내 가격이며 실거래가가 아니다. 기준일·출처를 함께 표시한다.
+`officialLinkReviewed=true`는 현재 자료 검수를 통과한 HTTPS 안내 링크라는 의미이며 서비스의 투자 판단 보장을 뜻하지 않는다.
+사진은 id/contentPath/contentType/width/height만 포함한다. contentPath는 위 앱 JWT 사진 경로이며 원본/서명 URL/스토리지 키가 아니다.
+대표 ID는 현재 목록의 사진 중 하나이며 사진 미사용 기존 소재는 photoRevision=0/대표null/photos=[]이다.
+내부 계약·사용권 근거·예산·개인 연락처·관리자/회원 ID·멱등 키·감사는 반환하지 않는다.
+
+사진 관리에 진입한 캠페인은 현재 목록 전체가 유효해야 한다. READY/대표/순서/사용권/표시 사본 검사가 실패하면
+캠페인 전체를 비노출 처리하며 이전 사진·기존 참조로 폴백하지 않는다. 사진 변경은 기존 쓰기 경로에서 승인 해제 후 재검수한다.
+일반 문구 변경 후 재검수를 통과한 경우에는 변경되지 않은 현재 사진을 그대로 사용할 수 있다.
+목록/상세는 read-only REPEATABLE_READ DB snapshot, 사진은 저장소 I/O 전후의 **서로 다른** DB snapshot으로
+게시 조건과 캠페인/사진 버전을 확인한다. 읽는 도중 중지·삭제·만료·자료 변경은 사진 반환을 거부한다.
+사본 크기/SHA-256 불일치 또는 저장소 준비 실패는 503 BM_PHOTO_UNAVAILABLE, 부적격/미존재/다른 대상 사진은 동일404다.
+
+출시 순서: 정책·계약·소재 승인 → FE LIVE/상세/인증 사진 어댑터 연결과 기기 검증 → 운영 담당자의 별도 활성화 승인 → 설정 true 및 재배포.
+기존 FE-021/FE-042는 비활성 응답만 수용하므로 **이번 백엔드 구현만으로 운영 설정을 켜면 안 된다**.
+롤백은 설정 false와 기존 배포 절차로 수행한다. schema/Flyway/DB repair·삭제는 필요 없다. 광고 실적·과금·신고·운영 계약 실증은 별도 업무다.
+
+### FE-042 앱 분양 광고 상세 차단 조회 (2026-10-28 기본 비활성 계약)
 
 - `GET /api/v1/advertising/presale-campaigns/{campaignId}`: 기존 앱 Bearer JWT 필수. 관리자 쿠키만으로는 401.
-- 양수 Long ID는 승인/존재 여부와 관계없이 `404`, `success:false`, `code:CAMPAIGN_NOT_FOUND`, `data:null`, `Cache-Control:no-store`. DB/관리자 자료 조회·로그/감사 생성 없음.
+- 게시 설정이 기본 false이면 양수 Long ID는 승인/존재 여부와 관계없이 `404`, `success:false`, `code:CAMPAIGN_NOT_FOUND`, `data:null`, `Cache-Control:no-store`. DB/관리자 자료 조회·로그/감사 생성 없음.
 - 0/음수/비숫자/Long 초과 ID 및 모든 query parameter는 `400 COMMON_INVALID_REQUEST`. 활성화/preview query도 거부.
-- 성공 상세/공개 활성화 계약은 아직 없음. 프론트는 200/관리자 응답을 상세 자료로 수용하지 않음. `/presale/[id]`는 인증·세션·취소·core 경계를 보존한 이용 불가 화면.
+- 10/29 백엔드 성공 상세 계약은 위 절에 추가했다. 기존 프론트는 아직 200/관리자 응답을 상세 자료로 수용하지 않음. `/presale/[id]`는 인증·세션·취소·core 경계를 보존한 이용 불가 화면.
 - 상세 콘텐츠(위치·공급·가격 기준일/출처·사진·검수된 공식 HTTPS 링크)는 개발 미리보기 전용 표시 모델. 운영 피드/관리자 DTO에 예시를 섞지 않음. 문의·공개 전환·과금·DB/ERD 변경 없음. FE-022 전체 인수는 후속.
 
 ### BE-044 분양 광고 조회·관리자 미리보기 (2026-10-24)
@@ -93,8 +131,8 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 | `/api/v1/advertising/presale-campaigns` | 기존 앱 Bearer JWT | CAMPAIGN_FEED_SUCCESS / DISABLED |
 | `/api/v1/admin/bm/presale-campaigns/preview` | BE-071 관리자 쿠키, 현재 ACTIVE + BM 권한 | CAMPAIGN_PREVIEW_SUCCESS / ADMIN_PREVIEW |
 
-두 경로는 `Cache-Control: no-store`. 일반 앱 요청은 어떤 승인 자료·쿼리/헤더/환경값이 있어도
-items=[]이며 DB 후보 조회를 하지 않는다. 외부 게시 활성화 옵션은 없다. 관리자 응답도
+두 경로는 `Cache-Control: no-store`. 기본 게시 설정 false에서 일반 앱 요청은 어떤 승인 자료·쿼리/헤더가 있어도
+items=[]이며 DB 후보 조회를 하지 않는다. 10/29 서버 전용 게시 설정과 LIVE 경로는 위 절을 따른다. 관리자 응답도
 `displayEnabled=false`인 내부 미리보기일 뿐 일반 앱으로 전달하거나 게시 승인으로 간주하지 않는다.
 
 공통 query:
@@ -126,7 +164,7 @@ items=[]이며 DB 후보 조회를 하지 않는다. 외부 게시 활성화 옵
 }
 ```
 
-실제 앱 경로는 mode=DISABLED, items=[], nextCursor=null, hasMore=false다. 두 경로 모두
+기본 비활성 앱 경로는 mode=DISABLED, items=[], nextCursor=null, hasMore=false다. 두 경로 모두
 노출 개수·간격·재노출 등 정책은 null이며 예시값으로 채우지 않는다. 이미지 URL·랜딩/연락처·가격은
 이번 DTO에 없다. 특히 원본 소재 참조, 사용권/계약 근거, 예산, 내부 연락처/관리자/회원 ID,
 멱등성 키·감사는 반환하지 않는다.
@@ -138,13 +176,13 @@ nextCursor는 **반환된 광고가 아닌 마지막 스캔 행의 ID**다. 다�
 빈 페이지를 전체 결과 없음으로 오인하지 않는다. 커서는 스냅샷이 아니므로 조회 사이 변경은 다음 조회에 반영한다.
 노출 이벤트·감사/상태 변경은 일어나지 않는다.
 
-프론트 source 연결, 광고 상세/이미지, 신고·중지 전파·성과 집계 및 정책 확정 후 외부 노출은 별도 작업이다.
+프론트 source 연결, 상세/이미지 어댑터, 신고·성과 집계 및 정책 확정 후 운영 노출은 별도 작업이다.
 관리자 쿠키를 일반 앱에 배포하거나 관리자 미리보기를 운영 피드로 사용하지 않는다.
 
 ### BE-044 분양·미분양 캠페인 내부 관리 (2026-10-24)
 
 Jira [S15P31F104-176](https://ssafy.atlassian.net/browse/S15P31F104-176), 요구사항 [BE-044](requirements/BE-044.md).
-**구현 상태: BE-071 실제 관리자 계정·세션 연동 구현, 운영 미배포/공개 게시 미구현.**
+**구현 상태: BE-071 실제 관리자 계정·세션 및 기본 비활성 앱 게시 조회 구현. 운영 공개·FE 활성 연동은 별도 승인 대상.**
 관리자 전용 쿠키·BM 권한·CSRF를 사용하고 서비스에서도 현재 admin_account ACTIVE 및 BM 권한 행을 잠가 재확인한다.
 행위자 FK는 실제 admin_account.id다. 기존 member 이력은 V55에서 보존하며 같은 숫자 ID를 재해석하지 않는다.
 격리 환경의 정상 로그인/만료/권한 회수 통합 검증과 실제 운영 계정·환경 검증은 구분한다.

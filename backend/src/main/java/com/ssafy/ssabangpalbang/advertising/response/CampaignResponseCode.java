@@ -5,7 +5,8 @@ import lombok.RequiredArgsConstructor;
 
 @Getter @RequiredArgsConstructor
 public enum CampaignResponseCode implements ResponseCode {
-    CAMPAIGN_FEED_SUCCESS("CAMPAIGN_FEED_SUCCESS","현재 앱 광고 노출은 비활성 상태입니다."),
+    CAMPAIGN_FEED_SUCCESS("CAMPAIGN_FEED_SUCCESS","분양 광고 조회 결과입니다."),
+    CAMPAIGN_DETAIL_SUCCESS("CAMPAIGN_DETAIL_SUCCESS","분양 광고 상세를 조회했습니다."),
     CAMPAIGN_PREVIEW_SUCCESS("CAMPAIGN_PREVIEW_SUCCESS","관리자 광고 미리보기를 조회했습니다. 외부 노출은 비활성 상태입니다."),
     CAMPAIGN_CREATED("CAMPAIGN_CREATED","캠페인 초안을 등록했습니다."),
     CAMPAIGN_ALREADY_CREATED("CAMPAIGN_ALREADY_CREATED","현재 캠페인 정보를 반환합니다."),
