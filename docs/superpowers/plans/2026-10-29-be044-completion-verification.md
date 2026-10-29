@@ -42,9 +42,9 @@
 - [x] Run `gradlew.bat postgresTest --tests '*PresaleCampaignPostgresTest' --tests '*CampaignFeedPostgresTest' --tests '*AdminBusinessPostgresTest' --tests '*BmAdminSessionPostgresTest' --tests '*BmAdminAuthorizationPostgresTest' --tests '*BmActorMigrationPostgresTest' --tests '*BmPhotoApprovalPostgresTest' --tests '*AdminBmPhotoHttpPostgresTest' --console=plain`. Result: 8 classes,71/71 passed, failure/error/skip0 (5m35s) on isolated PostgreSQL with current Flyway.
 - [ ] Run the full default backend suite after any test/code additions; aggregate XML totals and disclose optional skips/warnings. Run git diff --check and confirm no migration/security/publication-policy drift.
 - [x] Record the acceptance matrix: implementation, current reproducible test evidence, and external/policy/UI/operational gates separately. Existing registration/review/internal readiness must not be rewritten or falsely labeled actual publication.
-- [ ] Obtain one fresh final independent review of changed tests/docs and any justified fix. No extra features or deferred N+1 optimization.
+- [x] Obtain one fresh final independent review of changed tests/docs. Critical0/Important1/Minor0; one fix pass added full campaign/revision/audit snapshots around rejected writes. Isolated row-version fault injection RED, removed injection, focused5 GREEN. No production fix, extra features, N+1 optimization or re-review. Replacement whole-suite run remains required.
 - [ ] Hand off verified local changes and exact remaining gates; no automatic push/MR/Done/deployment.
 
 ## Execution Status
 
-User approved this exact test-only plan on2026-10-29 ("계획대로 회귀 테스트 추가·검증"). Baseline passed, five HTTP characterization cases passed, PostgreSQL71 passed. Final whole-suite verification and independent review are pending. No production behavior change.
+User approved this exact test-only plan on2026-10-29 ("계획대로 회귀 테스트 추가·검증"). Baseline passed, five HTTP characterization cases passed, PostgreSQL71 passed. Independent review's one Important assertion gap fixed and focused5 re-passed. Final whole-suite verification is pending after deliberately interrupting the first run for that fix. No production behavior change.

@@ -6,6 +6,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,8 +66,10 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
                 "SELECT details FROM presale_campaign_revision WHERE campaign_id=? AND revision=1",
                 String.class, f.id())).isEqualTo(reviewed);
 
+        var beforeReplay = snapshot(f);
         mvc.perform(write(put(CAMPAIGNS + "/" + f.id()), f.cookies()).content(request.toString()))
                 .andExpect(status().isConflict());
+        assertThat(snapshot(f)).isEqualTo(beforeReplay);
         assertThat(auditCount(f)).isEqualTo(4);
     }
 
@@ -75,10 +80,14 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
         approve(f, 1, 1);
         changeStatus(f, 2, "SUSPENDED");
 
+        var beforeDirectApproval = snapshot(f);
         mvc.perform(write(patch(CAMPAIGNS + "/" + f.id() + "/status"), f.cookies())
                 .content(statusBody(3, "APPROVED").toString())).andExpect(status().isConflict());
+        assertThat(snapshot(f)).isEqualTo(beforeDirectApproval);
+        var beforeReview = snapshot(f);
         mvc.perform(write(post(CAMPAIGNS + "/" + f.id() + "/reviews"), f.cookies())
                 .content(reviewBody(3, 1).toString())).andExpect(status().isConflict());
+        assertThat(snapshot(f)).isEqualTo(beforeReview);
         assertThat(detail(f).path("status").asText()).isEqualTo("SUSPENDED");
         assertThat(auditCount(f)).isEqualTo(4);
 
@@ -95,8 +104,10 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
         submit(f, 0);
         clock.advance(Duration.ofSeconds(20));
 
+        var beforeReview = snapshot(f);
         mvc.perform(write(post(CAMPAIGNS + "/" + f.id() + "/reviews"), f.cookies())
                 .content(reviewBody(1, 1).toString())).andExpect(status().isBadRequest());
+        assertThat(snapshot(f)).isEqualTo(beforeReview);
         var current = detail(f);
         assertThat(current.path("status").asText()).isEqualTo("PENDING_REVIEW");
         assertThat(current.path("version").asLong()).isEqualTo(1);
@@ -117,8 +128,10 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
 
         mvc.perform(get(CAMPAIGNS + "/" + f.id()).secure(true).cookie(f.cookies().session()))
                 .andExpect(status().isNotFound());
+        var beforeReplay = snapshot(f);
         mvc.perform(write(post(CAMPAIGNS), f.cookies()).content(f.request().toString()))
                 .andExpect(status().isConflict());
+        assertThat(snapshot(f)).isEqualTo(beforeReplay);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign WHERE id=? AND deleted_at IS NOT NULL",
                 Long.class, f.id())).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_revision WHERE campaign_id=?",
@@ -179,6 +192,24 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
         return jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=?", Long.class, f.id());
     }
 
+    private CampaignSnapshot snapshot(Fixture f) {
+        return new CampaignSnapshot(
+                snapshotRows("SELECT * FROM presale_campaign WHERE id=?", f.id()),
+                snapshotRows("SELECT * FROM presale_campaign_revision WHERE campaign_id=? ORDER BY revision", f.id()),
+                snapshotRows("SELECT * FROM presale_campaign_audit WHERE campaign_id=? ORDER BY id", f.id()));
+    }
+
+    private List<Map<String, String>> snapshotRows(String sql, long campaignId) {
+        return jdbc.query(sql, (rs, rowNumber) -> {
+            Map<String, String> values = new LinkedHashMap<>();
+            var columns = rs.getMetaData();
+            for (int column = 1; column <= columns.getColumnCount(); column++) {
+                values.put(columns.getColumnLabel(column), rs.getString(column));
+            }
+            return values;
+        }, campaignId);
+    }
+
     private static void assertReadiness(JsonNode response, String phase, boolean contentEligible) {
         assertThat(response.path("eligibility").path("phase").asText()).isEqualTo(phase);
         assertThat(response.path("eligibility").path("contentEligible").isBoolean()).isTrue();
@@ -191,4 +222,7 @@ class BmCampaignLifecycleHttpTest extends BmAdminIntegrationTestSupport {
     }
 
     private record Fixture(AdminCookies cookies, long id, ObjectNode request) {}
+    private record CampaignSnapshot(List<Map<String, String>> campaign,
+                                    List<Map<String, String>> revisions,
+                                    List<Map<String, String>> audits) {}
 }
