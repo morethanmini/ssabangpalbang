@@ -49,6 +49,7 @@ import {
   communityPostsQueryKey,
   useCommunityPostsInfinite,
 } from '@/features/community/api/useCommunityPosts';
+import { PostTextRow } from '@/features/community/PostTextRow';
 import { avatarColorFromNickname } from '@/features/community/avatarColor';
 import { getFavoriteReports } from '@/features/member/api/favorites';
 import {
@@ -773,9 +774,12 @@ export default function CommunityScreen() {
     // 그것이 실제 1위일 때만 "지금 1위" 뱃지를 단다.
     isTopRanked: index === 0 && source.hotRank === 1,
   }));
-  const trending = visiblePosts
-    .filter((post) => !featuredIds.has(post.postId))
-    .map(toTrending);
+  // 자유·정보 게시판은 텍스트 목록형, 전체·리포트는 카드형. 리포트 글은 어느 경우에도 카드형이다.
+  const useTextList = selectedCategory === 'FREE' || selectedCategory === 'INFORMATION';
+  const textListPosts = useTextList ? visiblePosts.filter((post) => !isReportPost(post)) : [];
+  const trending = useTextList
+    ? []
+    : visiblePosts.filter((post) => !featuredIds.has(post.postId)).map(toTrending);
 
   const refetchAll = useCallback(() => {
     void postsQuery.refetch();
@@ -1119,6 +1123,22 @@ export default function CommunityScreen() {
                   onAuthorPress={openMemberProfile}
                   onOpenPost={openPost}
                 />
+              )}
+
+              {textListPosts.length > 0 && (
+                <View>
+                  {textListPosts.map((post) => (
+                    <PostTextRow
+                      key={post.postId}
+                      title={post.title}
+                      authorNickname={post.author.nickname}
+                      timeLabel={formatRelativeTime(post.createdAt)}
+                      commentCount={post.commentCount}
+                      likeCount={post.likeCount}
+                      onPress={() => openPost(post.postId)}
+                    />
+                  ))}
+                </View>
               )}
 
               {/* ④ 지금 뜨는 이야기 — 메인 카드 외 다른 글이 있을 때만. */}
