@@ -67,6 +67,16 @@ class BmCampaignFeedHttpTest extends BmAdminIntegrationTestSupport {
         }
         assertThat(count("presale_campaign")).isEqualTo(rows);assertThat(count("presale_campaign_audit")).isEqualTo(audits);
     }
+    @Test void defaultOffPhotoRouteDoesNotLookUpPrivatePhotoTablesOrAllowQueryActivation() throws Exception {
+        // This H2 context intentionally has no BM photo tables/storage. An accidental read would fail, not return404.
+        when(appTokens.parseAccessToken("test-app-user")).thenReturn(999L);
+        String photo=APP+"/1/photos/"+UUID.randomUUID()+"/content";
+        mvc.perform(get(photo).header("Authorization","Bearer test-app-user"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CAMPAIGN_NOT_FOUND"))
+                .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")));
+        mvc.perform(get(photo+"?enabled=true").header("Authorization","Bearer test-app-user"))
+                .andExpect(status().isBadRequest());
+    }
     @ParameterizedTest @ValueSource(strings={"0","-1","abc","9223372036854775808","1?enabled=true","1?preview=true","1?mode=ADMIN_PREVIEW","1?x=1&x=2"})
     void detailRejectsInvalidIdsAndAnyQueryInsteadOfTreatingThemAsActivation(String suffix) throws Exception {
         when(appTokens.parseAccessToken("test-app-user")).thenReturn(999L);
