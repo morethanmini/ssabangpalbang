@@ -32,7 +32,7 @@
 - [x] Run `gradlew.bat postgresTest --tests '*BmCampaignPublicationPostgresTest' --console=plain`; expect behavioral failures against current disabled code before product changes. Actual20 cases/15 expected failures.
 - [x] Implement default-off facade and reader, exact DTO allow-list and current photo proxy. No schema changes.
 - [x] Same focused command passes all new cases, plus `test --tests '*BmCampaignFeedHttpTest' --tests '*BmCampaignLifecycleHttpTest' --tests '*CampaignLifecycleTest'` remains green. ActualPG20/20 and existing default selected suites pass; new default-off photo guard is included in final whole suite.
-- [ ] Commit verified implementation locally with the exact Jira key.
+- [x] Commit verified implementation locally with the exact Jira key. efd3a2f.
 
 ### Task 2: Completion evidence and regression
 
@@ -40,6 +40,10 @@
 **Interfaces:** Task1 HTTP/JSON/status/transaction guarantees; no changed SQL or FE contract activation.
 
 - [x] Document default-off switch, live/detail/photo allow-list, app adapter dependency, rollout/rollback and unchanged policies.
-- [ ] Run campaign/business/admin/photo PostgreSQL suites and entire default backend test suite. Independently aggregate XML counts and report all failures/skips.
-- [ ] Run git diff --check and audit no migration, secret or production env changes. Independent final review, one TDD fix pass for important findings.
-- [ ] Record acceptance met in code/tests separately from remaining merge/deployment/operator/FE rollout. Do not mislabel operational release complete.
+- [x] Run campaign/business/admin/photo PostgreSQL suites and entire default backend test suite. Independently aggregate XML counts and report all failures/skips. Default3622cases/3585pass+37existing skip; PG91pass,fail/error0.
+- [x] Run git diff --check and audit no migration, secret or production env changes.
+- [x] Record acceptance met in code/tests separately from remaining merge/deployment/operator/FE rollout. Do not mislabel operational release complete.
+
+## Final review
+
+After task completion, one independent whole-branch review; one TDD fix pass for Critical/Important findings. Final review outcomes go in verification evidence and the execution ledger.
