@@ -39,6 +39,30 @@ public enum FieldRecordResponseCode implements ResponseCode {
     FIELD_RECORD_DISTRIBUTION_ALREADY_APPLIED(
             "FIELD_RECORD_DISTRIBUTION_ALREADY_APPLIED",
             "이미 반영된 요청입니다."
+    ),
+    FIELD_PHOTO_DRAFT_CREATE_SUCCESS(
+            "FIELD_PHOTO_DRAFT_CREATE_SUCCESS",
+            "사진 초안을 만들었습니다."
+    ),
+    FIELD_PHOTO_DRAFT_ALREADY_CREATED(
+            "FIELD_PHOTO_DRAFT_ALREADY_CREATED",
+            "이미 만든 사진 초안입니다."
+    ),
+    FIELD_PHOTO_DRAFT_DETAIL_SUCCESS(
+            "FIELD_PHOTO_DRAFT_DETAIL_SUCCESS",
+            "사진 초안을 조회했습니다."
+    ),
+    FIELD_PHOTO_DRAFT_APPLY_SUCCESS(
+            "FIELD_PHOTO_DRAFT_APPLY_SUCCESS",
+            "사진을 고른 항목에 적용했습니다."
+    ),
+    FIELD_PHOTO_DRAFT_APPLY_REPLAYED(
+            "FIELD_PHOTO_DRAFT_APPLY_REPLAYED",
+            "이미 적용한 요청입니다."
+    ),
+    FIELD_PHOTO_DRAFT_CANCEL_SUCCESS(
+            "FIELD_PHOTO_DRAFT_CANCEL_SUCCESS",
+            "사진 초안을 취소했습니다."
     );
 
     private final String code;

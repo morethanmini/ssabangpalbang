@@ -23,6 +23,9 @@ public interface FieldRecordRepository extends JpaRepository<FieldRecord, Long> 
 
     Optional<FieldRecord> findByIdAndSessionId(Long id, Long sessionId);
 
+    /** BE-076: 사진 초안 일괄 적용으로 만든 기록(재요청 때 처음 결과를 다시 돌려줄 때 쓴다). */
+    List<FieldRecord> findBySourcePhotoDraftIdAndDeletedAtIsNullOrderByIdAsc(Long sourcePhotoDraftId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT r

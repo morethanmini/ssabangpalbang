@@ -1537,6 +1537,31 @@ public enum ErrorCode implements ResponseCode {
             "FIELD_RECORD_DISTRIBUTION_UNAVAILABLE",
             "체크리스트 분배 제안을 일시적으로 사용할 수 없습니다."
     ),
+    FIELD_PHOTO_DRAFT_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "FIELD_PHOTO_DRAFT_NOT_FOUND",
+            "사진 초안을 찾을 수 없습니다."
+    ),
+    FIELD_PHOTO_DRAFT_CANCELED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_DRAFT_CANCELED",
+            "취소한 사진 초안입니다. 사진을 다시 올려 주세요."
+    ),
+    FIELD_PHOTO_DRAFT_ALREADY_APPLIED(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_DRAFT_ALREADY_APPLIED",
+            "이미 항목에 적용한 사진입니다."
+    ),
+    FIELD_PHOTO_DRAFT_APPLY_CONFLICT(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_DRAFT_APPLY_CONFLICT",
+            "같은 요청 키로 다른 내용을 보냈습니다. 새로 고친 뒤 다시 시도해 주세요."
+    ),
+    FIELD_PHOTO_DRAFT_STALE(
+            HttpStatus.CONFLICT,
+            "FIELD_PHOTO_DRAFT_STALE",
+            "사진 추천이 바뀌었습니다. 초안을 다시 불러와 확인해 주세요."
+    ),
     FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED(
             HttpStatus.CONFLICT,
             "FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED",

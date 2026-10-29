@@ -496,6 +496,7 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
+| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 1단계 | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports/cumulative` | 같은 단지 누적 리포트 조회 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
@@ -18289,6 +18290,84 @@ Content-Type: application/json
 - `409 FIELD_RECORD_DISTRIBUTION_SOURCE_CHANGED`: 제안 뒤 원문이 바뀜
 
 ---
+
+## 사진 초안 접수·조회·일괄 적용·취소
+
+Method: POST / GET / POST / DELETE
+Progress: 1단계 완료(AI 항목 추천 연결 전)
+URI: /api/v1/studies/{studyId}/field-visit/photo-drafts
+담당자: 박진우
+연동여부: No(FE-006 화면 연결 전)
+
+BE-076(S15P31F104-236). 사진 1장을 항목을 고르기 전에 초안으로 받고, 사용자가 고른 항목마다 사진 연결·관찰문·완료를 한 번에 적용한다. 설계: `docs/contracts/be-076-photo-draft-apply-DRAFT.md`.
+
+- 지금은 AI 항목 추천(AI-005)이 연결 전이라 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다. 사용자가 직접 항목을 골라 적용한다.
+- 초안은 리포트 근거가 아니다. 적용해서 만든 `field_record`만 리포트에 들어간다.
+- 권한: 활성 회원, 이 스터디 임장의 진행 중 참여자(접수·적용·취소). 조회는 본인 초안만(남의 초안은 404).
+
+| 동작 | 경로 | 성공 |
+| --- | --- | --- |
+| 접수 | `POST /photo-drafts` `{clientRequestId, photoFileId}` | 201 `FIELD_PHOTO_DRAFT_CREATE_SUCCESS`, 같은 키·같은 사진 재전송 200 `FIELD_PHOTO_DRAFT_ALREADY_CREATED` |
+| 조회 | `GET /photo-drafts/{draftId}` | 200 `FIELD_PHOTO_DRAFT_DETAIL_SUCCESS` |
+| 적용 | `POST /photo-drafts/{draftId}/apply` | 201 `FIELD_PHOTO_DRAFT_APPLY_SUCCESS`, 같은 키·같은 내용 재전송 200 `FIELD_PHOTO_DRAFT_APPLY_REPLAYED` |
+| 취소 | `DELETE /photo-drafts/{draftId}` | 200 `FIELD_PHOTO_DRAFT_CANCEL_SUCCESS`(이미 취소면 그대로) |
+
+### 적용 요청
+
+```json
+{
+  "applyRequestId": "2f1c8f8e-8a0e-4b8f-9a55-3a8f8f1d2c11",
+  "suggestionVersion": null,
+  "entries": [
+    { "checklistItemId": 501, "observationText": "주차장 입구에 물이 고여 있음", "observationId": null, "complete": true },
+    { "checklistItemId": 517, "observationText": "외벽에 금이 보임", "observationId": null, "complete": false }
+  ]
+}
+```
+
+- 항목마다 같은 사진으로 `PHOTO` 기록 1건, 관찰문으로 `TEXT` 기록 1건을 새로 만든다(`source_photo_draft_id`로 출처를 남김). 기존 메모는 덮어쓰지 않는다.
+- `complete=true`면 완료로 바꾸고, 이미 완료된 항목은 처음 완료 시각을 유지한다. `false`면 완료 상태를 건드리지 않는다.
+- 항목은 1~50개, 관찰문은 공백이 아닌 2000자 이하, 같은 항목 중복 불가.
+- 추천을 고쳐 쓴 항목(`observationId`)이 있으면 `suggestionVersion`이 지금 값과 같아야 한다.
+
+### 응답
+
+```json
+{
+  "draftId": 31,
+  "status": "APPLIED",
+  "records": [
+    { "checklistItemId": 501, "photoRecordId": 1201, "textRecordId": 1202, "completed": true },
+    { "checklistItemId": 517, "photoRecordId": 1203, "textRecordId": 1204, "completed": false }
+  ]
+}
+```
+
+### Error
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT_VALUE` 등 요청값 검증 | 항목 0개·50개 초과, 관찰문 공백·2000자 초과, 키 형식 오류 |
+| 400 | `FIELD_RECORD_PAYLOAD_INVALID` | 서비스에서 다시 확인한 빈 관찰문·형식 오류 |
+| 400 | `CHECKLIST_ITEM_DUPLICATED` | 같은 항목을 두 번 보냄 |
+| 400 | `FIELD_RECORD_PHOTO_INVALID` | 본인 사진이 아니거나, 업로드 전이거나, 삭제됨 |
+| 400 | `FIELD_RECORD_IDEMPOTENCY_KEY_REUSED` | 접수 키를 다른 사진에 다시 씀 |
+| 403 | `CHECKLIST_ITEM_ACCESS_DENIED` | 본인 체크리스트 항목이 아님 |
+| 403 | `FIELD_RECORD_CREATE_FORBIDDEN` | 이 임장의 참여자가 아님 |
+| 404 | `FIELD_PHOTO_DRAFT_NOT_FOUND` | 초안이 없거나 본인 초안이 아님 |
+| 404 | `CHECKLIST_NOT_FOUND` | 본인 체크리스트가 아직 없음 |
+| 404 | `MEDIA_FILE_NOT_FOUND` | 사진 파일이 없음 |
+| 409 | `FIELD_PHOTO_DRAFT_ALREADY_APPLIED` | 이미 적용한 초안에 새 키로 적용, 적용한 초안 취소 |
+| 409 | `FIELD_PHOTO_DRAFT_APPLY_CONFLICT` | 같은 적용 키에 다른 내용, 다른 초안에 쓴 키 재사용(동시 요청 포함) |
+| 409 | `FIELD_PHOTO_DRAFT_CANCELED` | 취소한 초안 적용 |
+| 409 | `FIELD_PHOTO_DRAFT_STALE` | 추천 버전이 바뀜 |
+| 409 | `FIELD_PARTICIPANT_ALREADY_ENDED`, `FIELD_VISIT_REPORT_LOCKED` 등 | 임장 종료·리포트 생성 후(기존 기록 쓰기 정책과 같음) |
+
+- 하나라도 거절되면 아무것도 바꾸지 않는다. 같은 초안의 적용이 동시에 와도 하나만 통과한다.
+- 같은 사진을 키를 바꿔 다시 접수하면 취소하지 않은 기존 초안을 200으로 돌려준다(사진마다 활성 초안 하나).
+- 재요청(200) 응답은 지금 상태를 보여 준다. 그 사이 지운 기록은 빠지고, 완료를 풀었으면 `completed=false`다.
+- 임장이 끝난 뒤에는 재요청도 기존 쓰기 정책대로 거절된다. 결과는 초안 조회로 확인한다.
+- 지금은 항목마다 같은 사진의 품질 점검 작업이 하나씩 생긴다(한 번만 하도록 바꾸는 것은 합의 뒤 2단계).
 
 ## 현장 기록 목록 조회
 
