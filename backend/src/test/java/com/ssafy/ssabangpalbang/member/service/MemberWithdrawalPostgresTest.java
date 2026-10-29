@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -266,6 +267,8 @@ class MemberWithdrawalPostgresTest {
                 "chat_message WHERE sender_id = ? AND content IS NOT NULL AND deleted_at IS NULL",
                 data.memberId()
         )).isOne();
+        assertThat(actorNotificationTypes(data.memberId()))
+                .containsExactlyInAnyOrder("MESSAGE", "STUDY_NOTICE_CREATED");
         assertThat(memberDataPurgeService.findFilesToErase(100))
                 .extracting(file -> file.fileId())
                 .containsExactly(data.photoFileId());
@@ -282,9 +285,19 @@ class MemberWithdrawalPostgresTest {
                 data.memberId()
         )).isOne();
         assertThat(count("member_review WHERE reviewer_id = ?", data.memberId())).isZero();
+        assertThat(actorNotificationTypes(data.memberId()))
+                .containsExactly("STUDY_NOTICE_CREATED");
         assertThat(memberDataPurgeService.findFilesToErase(100))
                 .extracting(file -> file.fileId())
                 .containsExactly(data.photoFileId(), data.chatImageFileId());
+    }
+
+    private List<String> actorNotificationTypes(Long actorId) {
+        return jdbcTemplate.queryForList(
+                "SELECT type FROM notification WHERE actor_id = ?",
+                String.class,
+                actorId
+        );
     }
 
     @Test
@@ -387,6 +400,17 @@ class MemberWithdrawalPostgresTest {
                 INSERT INTO member_review (study_id, reviewer_id, reviewee_id, content)
                 VALUES (?, ?, ?, '준비를 많이 해 왔어요'), (?, ?, ?, '시간을 잘 지켜요')
                 """, studyId, otherId, memberId, studyId, memberId, otherId);
+        jdbcTemplate.update("""
+                INSERT INTO notification (recipient_id, actor_id, type, body, idempotency_key)
+                VALUES (?, ?, 'MEMBER_FOLLOWED', '''떠남''님이 회원님을 팔로우하기 시작했어요.', ?),
+                       (?, ?, 'STUDY_APPLICATION_SUBMITTED', '''떠남''님이 스터디에 참여를 신청했어요.', ?),
+                       (?, ?, 'MESSAGE', '다음 임장도 같이 가요', ?),
+                       (?, ?, 'STUDY_NOTICE_CREATED', '스터디 공지', ?)
+                """,
+                otherId, memberId, complexCode + "-follow",
+                otherId, memberId, complexCode + "-apply",
+                otherId, memberId, complexCode + "-message",
+                otherId, memberId, complexCode + "-notice");
 
         return new GpsData(
                 memberId,

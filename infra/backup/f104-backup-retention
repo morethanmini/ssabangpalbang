@@ -1,0 +1,66 @@
+#!/bin/sh
+# BE-031(S15P31F104-230): 운영 DB 덤프 30일 보존. 기준은 리포 docs/requirements/BE-031.md
+# - 만든 지 30일 지난 덤프 폴더를 지운다.
+# - 복원 검증된 가장 최신 덤프 폴더는 나이와 상관없이 남긴다(백업 생성이 멈춰도 마지막 복구본 보호).
+# - 복원 검증된 덤프를 하나도 못 찾으면 아무것도 지우지 않는다.
+# - DRY_RUN=1이면 지울 대상만 기록한다. RETENTION_DAYS로 기간을 바꿔 dry-run 할 수 있다.
+CD=${F104_CD_DIR:-/home/ubuntu/.config/ssabangpalbang-f104/cd}
+LOG=${F104_RETENTION_LOG:-/var/log/f104-backup-retention.log}
+DAYS=${RETENTION_DAYS:-30}
+MODE=DELETE
+[ "${DRY_RUN:-0}" = 1 ] && MODE=DRY_RUN
+
+log() {
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $MODE $*" | tee -a "$LOG" | logger -t f104-backup-retention
+}
+
+# 덤프 폴더 세 종류: CD 자동 배포, 초기 수동 리허설, ops-228 리허설
+backup_dirs() {
+  find "$CD" "$CD/ops-228" -mindepth 1 -maxdepth 1 -type d \
+    \( -name 'db-auto-bootstrap-*' -o -name 'db-rehearsal-*' -o -name 'rehearsal-*' \) "$@" 2>/dev/null
+}
+
+# 복원 검증: CD 자동 배포는 격리 DB에 복원한 뒤 Flyway 검증이 통과한 것,
+# ops-228 리허설은 sha256이 맞고 격리 복원 Flyway 검증 로그가 있는 것
+verified() {
+  case "$1" in
+    */db-auto-bootstrap-*)
+      [ -s "$1/pre-migration.dump" ] \
+        && grep -q '^Successfully validated' "$1/isolated-flyway.log" 2>/dev/null \
+        && ! grep -q '^ERROR' "$1/isolated-flyway.log"
+      ;;
+    */rehearsal-*)
+      for sum in "$1"/prod-*.dump.sha256; do
+        [ -f "$sum" ] && sha256sum -c --status "$sum" && [ -s "$1/flyway-validate.log" ] && return 0
+      done
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+KEEP=$(backup_dirs -printf '%T@ %p\n' | sort -rn | while read -r _ dir; do
+  if verified "$dir"; then echo "$dir"; break; fi
+done)
+if [ -z "$KEEP" ]; then
+  log "SKIP no verified backup found, nothing deleted"
+  exit 0
+fi
+log "KEEP latest verified $KEEP"
+
+count=0
+failed=0
+for dir in $(backup_dirs -mtime +"$DAYS" | sort); do
+  [ "$dir" = "$KEEP" ] && continue
+  count=$((count + 1))
+  if [ "$MODE" = DRY_RUN ]; then
+    log "WOULD_DELETE $dir"
+  elif rm -rf -- "$dir"; then
+    log "DELETED $dir"
+  else
+    failed=$((failed + 1))
+    log "FAILED $dir"
+  fi
+done
+log "DONE retention_days=$DAYS candidates=$count failed=$failed"
+[ "$failed" -eq 0 ]
