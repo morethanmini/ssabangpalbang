@@ -9,6 +9,8 @@ import { deleteChatMessage } from '@/features/chat/api/deleteChatMessage';
 import { editChatMessage } from '@/features/chat/api/editChatMessage';
 import { getChatMessages } from '@/features/chat/api/getChatMessages';
 import { markChatRead } from '@/features/chat/api/markChatRead';
+import { promptRulesConsent } from '@/features/communityRules/consentPrompt';
+import { RULES_AGREEMENT_REQUIRED } from '@/features/communityRules/agreement';
 import { ChatApiError, type ChatMessage } from '@/features/chat/types';
 
 interface ChatFatalError {
@@ -18,8 +20,27 @@ interface ChatFatalError {
   clientMessageId?: string;
 }
 
-/** 거절 응답과 맞춰 볼 최근 TEXT 전송 수. 더 오래된 전송은 막혀도 안내만 하고 글은 되돌리지 않는다. */
-const RECENT_TEXT_SEND_LIMIT = 20;
+/** 거절 응답과 맞춰 볼 최근 전송 수. 더 오래된 전송은 막혀도 안내만 하고 글은 되돌리지 않는다. */
+const RECENT_SEND_LIMIT = 20;
+
+interface ChatSendBody {
+  messageType: 'TEXT' | 'IMAGE';
+  content: string | null;
+  imageFileId: number | null;
+}
+
+export interface ChatReadyImage {
+  uri: string;
+  status: 'ready';
+  fileId: number;
+}
+
+interface RecentChatSend {
+  body: ChatSendBody;
+  image: ChatReadyImage | null;
+  sessionVersion: number;
+  consentRetried: boolean;
+}
 
 export type ChatConnectionState =
   | 'connecting'
@@ -27,11 +48,13 @@ export type ChatConnectionState =
   | 'reconnecting'
   | 'disconnected';
 
-/** BE-028: 서버 점검에 막혀 저장되지 않은 메시지. 화면이 안내하고 입력칸에 되돌려 줍니다. */
+/** BE-028 점검에 막히거나 이용 규칙 동의(FE-012)를 하지 않아 저장되지 않은 메시지. 화면이 안내하고 입력칸에 되돌려 줍니다. */
 export interface ChatBlockedSend {
   message: string;
   /** 막힌 글(전송 ID로 찾음). 못 찾으면 null 이라 안내만 합니다. */
   text: string | null;
+  /** 이미 업로드한 첨부를 다시 선택·업로드하지 않고 보낼 수 있게 복구합니다. */
+  image: ChatReadyImage | null;
 }
 
 export interface UseChatRoomOptions {
@@ -88,6 +111,7 @@ function parseErrorPayload(body: string): ChatFatalError | null {
  */
 export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
   const accessToken = useAuthStore((state) => state.accessToken);
+  const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const initialStudyCompleted = options.isStudyCompleted ?? false;
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -103,8 +127,9 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
   const [isStudyCompleted, setIsStudyCompleted] = useState(initialStudyCompleted);
   const [fatalError, setFatalError] = useState<ChatFatalError | null>(null);
   const [blockedSend, setBlockedSend] = useState<ChatBlockedSend | null>(null);
-  /** clientMessageId → 보낸 글. 거절 응답이 오면 이 ID로 막힌 글을 찾습니다. */
-  const recentTextSendsRef = useRef(new Map<string, string>());
+  /** clientMessageId → 보낸 내용. 거절 응답이 오면 이 ID로 막힌 전송을 찾습니다. */
+  const recentSendsRef = useRef(new Map<string, RecentChatSend>());
+  const consentPendingRef = useRef(new Set<string>());
   const [activeStudyId, setActiveStudyId] = useState(studyId);
 
   const clientRef = useRef<Client | null>(null);
@@ -143,6 +168,13 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
   useEffect(() => {
     studyIdRef.current = studyId;
   }, [studyId]);
+
+  // 토큰 재발급은 같은 세션이라 대기 중인 전송을 유지한다. 계정·방 변경이나 종료 때만 폐기한다.
+  useEffect(() => {
+    const recent = recentSendsRef.current;
+    const pending = consentPendingRef.current;
+    return () => { recent.clear(); pending.clear(); };
+  }, [studyId, sessionVersion]);
 
   // 최초 이력 로딩. 성공(재발급 포함) 후에만 STOMP를 허용합니다.
   useEffect(() => {
@@ -253,9 +285,51 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
           setIsStudyCompleted(true);
         } else if (payload?.code === 'CONTENT_MODERATION_BLOCKED') {
           const id = payload.clientMessageId;
-          const text = id === undefined ? null : (recentTextSendsRef.current.get(id) ?? null);
-          if (id !== undefined) recentTextSendsRef.current.delete(id);
-          setBlockedSend({ message: payload.message, text });
+          const text = id === undefined ? null : (recentSendsRef.current.get(id)?.body.content ?? null);
+          if (id !== undefined) recentSendsRef.current.delete(id);
+          setBlockedSend({ message: payload.message, text, image: null });
+        } else if (payload?.code === RULES_AGREEMENT_REQUIRED) {
+          // FE-012: 동의 전 전송은 저장되지 않았다. 규칙을 보여 주고, 동의하면 같은 전송 ID로 다시 보낸다.
+          const id = payload.clientMessageId;
+          const sent = id === undefined ? undefined : recentSendsRef.current.get(id);
+          if (id === undefined || sent === undefined) {
+            setBlockedSend({ message: payload.message, text: null, image: null });
+            return;
+          }
+          const restore = (message = payload.message) => {
+            recentSendsRef.current.delete(id);
+            // 사진·글을 함께 보냈다면 같은 동의창의 결과가 두 번 돌아온다. 둘 다 복구한다.
+            setBlockedSend((current) => ({
+              message,
+              text: [current?.text, sent.body.content].filter(Boolean).join('\n') || null,
+              image: current?.image ?? sent.image,
+            }));
+          };
+          // 같은 거절 알림에는 동의 요청과 재전송을 한 번만 수행한다.
+          if (consentPendingRef.current.has(id)) return;
+          if (sent.consentRetried) { restore(); return; }
+          consentPendingRef.current.add(id);
+          void promptRulesConsent(sent.sessionVersion).then((accepted) => {
+            if (!consentPendingRef.current.delete(id)) return;
+            const currentSession = useAuthStore.getState();
+            if (studyIdRef.current !== connectedStudyId || currentSession.sessionVersion !== sent.sessionVersion) return;
+            // 동의 API의 토큰 재발급으로 기존 소켓이 폐기될 수 있으므로 현재 연결을 사용한다.
+            const currentClient = clientRef.current;
+            if (accepted && currentClient?.connected
+              && currentClient.connectHeaders.Authorization === `Bearer ${currentSession.accessToken}`) {
+              try {
+                sent.consentRetried = true;
+                currentClient.publish({
+                  destination: `/pub/studies/${connectedStudyId}/chat/messages`,
+                  body: JSON.stringify({ ...sent.body, clientMessageId: id }),
+                });
+                return;
+              } catch {
+                // 전송 실패한 글과 사진은 입력칸에 복구한다.
+              }
+            }
+            restore(accepted ? '채팅 연결이 바뀌었어요. 연결 후 다시 보내 주세요.' : payload.message);
+          });
         }
       });
 
@@ -315,50 +389,45 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
   }, [studyId, accessToken, initialHistoryReady, markReadSafely]);
 
   const publish = useCallback(
-    (body: {
-      messageType: 'TEXT' | 'IMAGE';
-      content: string | null;
-      imageFileId: number | null;
-    }): string | null => {
+    (body: ChatSendBody, image: ChatReadyImage | null = null): boolean => {
       const client = clientRef.current;
       if (!client?.connected) {
-        return null;
+        return false;
       }
       const clientMessageId = Crypto.randomUUID();
+      const recent = recentSendsRef.current;
+      recent.set(clientMessageId, { body, image, sessionVersion: useAuthStore.getState().sessionVersion, consentRetried: false });
       try {
         client.publish({
           destination: `/pub/studies/${studyId}/chat/messages`,
           body: JSON.stringify({ ...body, clientMessageId }),
         });
-        return clientMessageId;
       } catch {
+        recent.delete(clientMessageId);
         console.warn('[Chat] Failed to publish STOMP message.');
-        return null;
+        return false;
       }
-    },
-    [studyId],
-  );
-
-  const sendText = useCallback(
-    (text: string): boolean => {
-      const clientMessageId = publish({ messageType: 'TEXT', content: text, imageFileId: null });
-      if (clientMessageId === null) return false;
-      const recent = recentTextSendsRef.current;
-      recent.set(clientMessageId, text);
-      if (recent.size > RECENT_TEXT_SEND_LIMIT) {
+      if (recent.size > RECENT_SEND_LIMIT) {
         const oldest = recent.keys().next().value;
         if (oldest !== undefined) recent.delete(oldest);
       }
       return true;
     },
+    [studyId],
+  );
+
+  const sendText = useCallback(
+    (text: string): boolean => publish({ messageType: 'TEXT', content: text, imageFileId: null }),
     [publish],
   );
 
   const clearBlockedSend = useCallback(() => setBlockedSend(null), []);
 
   const sendImage = useCallback(
-    (imageFileId: number): boolean =>
-      publish({ messageType: 'IMAGE', content: null, imageFileId }) !== null,
+    (imageFileId: number, previewUri: string): boolean => publish(
+      { messageType: 'IMAGE', content: null, imageFileId },
+      { uri: previewUri, fileId: imageFileId, status: 'ready' },
+    ),
     [publish],
   );
 

@@ -37148,6 +37148,13 @@ URI: /api/v1/members/me/ugc-rules-agreement
 - 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
 - 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
 
+### 앱 동의 흐름·공개 페이지
+
+- 앱의 규칙 본문 버전은 숫자 `1`이다. 동의 버튼을 누르면 GET으로 현재 버전을 확인한 뒤, 화면에 보여 준 버전과 같을 때만 POST한다. 버전이 다르면 업데이트를 안내하며 서버 버전으로 자동 동의하지 않는다.
+- 동의 성공 뒤 REST 작성 요청은 한 번 재전송한다. STOMP 채팅은 원래 `clientMessageId`와 글·사진 payload로 현재 소켓에서 다시 보낸다. 토큰 갱신으로 새 연결이 아직 준비되지 않았거나 동의를 취소하면 글과 업로드 완료 사진을 입력칸에 복구한다. 로그인 세션·채팅방이 바뀌었거나 화면이 종료됐으면 이전 전송은 폐기한다.
+- `GET /community-rules`: 인증 없이 현재 규칙을 HTML로 제공한다. 서버의 `UgcRulesAgreementService.CURRENT_VERSION`에 해당하는 `community-rules/{version}.txt`를 읽는다. 앱 본문·버전과의 일치를 자동 검사한다.
+- 보안 설정과 nginx에 `/community-rules` 공개 경로를 추가한다. nginx 설정은 운영 서버에 별도 반영하고 공개 주소를 확인해야 한다.
+
 ### Exception
 
 | HTTP | code | 상황 |

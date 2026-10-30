@@ -153,6 +153,7 @@ function AccountRow({
     | 'log-out-outline'
     | 'mail-outline'
     | 'person-remove-outline'
+    | 'people-outline'
     | 'reader-outline'
     | 'ban-outline';
   onPress: () => void;
@@ -713,6 +714,13 @@ export default function SettingsScreen() {
 
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
+          <AccountRow
+            description="글·채팅·쪽지를 쓸 때 지킬 규칙을 확인해요."
+            icon="people-outline"
+            onPress={() => router.push('/community-rules' as import('expo-router').Href)}
+            title="커뮤니티 이용 규칙"
+          />
+          <View style={styles.divider} />
           <AccountRow
             description="서비스 이용 규칙을 확인해요."
             icon="reader-outline"
