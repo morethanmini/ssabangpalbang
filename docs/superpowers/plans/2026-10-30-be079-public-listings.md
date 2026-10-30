@@ -26,29 +26,29 @@
 **Files:** listing/dto/{ListingFeedResponse,PublicListingItem,PublicListingDetail}.java, listing/service/{ListingDeliveryProperties,ListingPublicationReader,ListingAppService}.java, listing/repository/PropertyListingRepository.java, listing/controller/ListingFeedController.java.
 **Interfaces:** `ListingAppService.feed(ListingFeedQuery):ListingFeedResponse`, `detail(long):PublicListingDetail`; 기존 `ListingFeedService.disabled`, `ListingReadinessService.evaluate` 재사용.
 
-- [ ] `BmListingLiveHttpTest`에 승인 매물 DETAIL LIVE/공개 필드, gate-true non-DETAIL 비노출, 상세200/자격 변경404를 먼저 작성.
-- [ ] `gradlew test --tests '*BmListingLiveHttpTest'` 실행. Expected: 현재 DISABLED/404로 정상 단언 실패.
-- [ ] 공개 DTO/새 snapshot reader/서버 gate와 controller를 구현. `PublicListingItem` 금액은 String, private fields 없음. 후보 keyset은 마지막 scan ID 사용.
-- [ ] 같은 HTTP 테스트와 기존 `BmListingFeedHttpTest`, `ListingFeedQueryTest` 실행. Expected:0fail.
-- [ ] 해당 구현/테스트만 `feat(S15P31F104-273): 승인 매물 공개 조회 경계`로 로컬 commit.
+- [x] `BmListingLiveHttpTest`에 승인 매물 DETAIL LIVE/공개 필드, gate-true non-DETAIL 비노출, 상세200/자격 변경404를 먼저 작성.
+- [x] `gradlew test --tests '*BmListingLiveHttpTest'` 실행. Expected: 현재 DISABLED/404로 정상 단언 실패.
+- [x] 공개 DTO/새 snapshot reader/서버 gate와 controller를 구현. `PublicListingItem` 금액은 String, private fields 없음. 후보 keyset은 마지막 scan ID 사용.
+- [x] 같은 HTTP 테스트와 기존 `BmListingFeedHttpTest`, `ListingFeedQueryTest` 실행. Expected:0fail.
+- [x] 해당 구현/테스트만 `feat(S15P31F104-273): 승인 매물 공개 조회 경계`로 로컬 commit.
 
 ### Task 2: 검수 사진과 실제 PostgreSQL 경계
 
 **Files:** listing/service/ListingPublicPhotos.java, ListingAppService.java, ListingFeedController.java; test/listing/ListingPublicationPostgresTest.java.
 **Interfaces:** reader의 `photo(long,UUID):PhotoTicket`, `ListingAppService.photo(long,UUID):PhotoContent`. manifest revision/asset signature를 I/O 앞뒤 비교한다.
 
-- [ ] 실제 PostgreSQL 테스트로 gate/상세·목록/빈 후보 커서/정밀 필터·타 단지, 매핑·사업자/사무소 변경, 현재 검수 사진 경로/권리 비노출, 사진 I/O 중 중지/만료/변경·변조 bytes를 작성.
-- [ ] `gradlew postgresTest --tests '*ListingPublicationPostgresTest'` 실행. Expected: 구현 전 사진 계약 실패(RED).
-- [ ] 현재 managed manifest 검증과 bytes 재검증/no-store/nosniff를 구현. 읽기에서 admin 권한/lock/원본 사본 접근 없음.
-- [ ] 위 PostgreSQL + 기존 `PropertyListingPostgresTest` 실행. Expected:0fail/skip.
-- [ ] `feat(S15P31F104-273): 검수 사진 공개와 조회 중 철회 검증` 로컬 commit.
+- [x] 실제 PostgreSQL 테스트로 gate/상세·목록/빈 후보 커서/정밀 필터·타 단지, 매핑·사업자/사무소 변경, 현재 검수 사진 경로/권리 비노출, 사진 I/O 중 중지/만료/변경·변조 bytes를 작성.
+- [x] `gradlew postgresTest --tests '*ListingPublicationPostgresTest'` 실행. Expected: 구현 전 사진 계약 실패(RED).
+- [x] 현재 managed manifest 검증과 bytes 재검증/no-store/nosniff를 구현. 읽기에서 admin 권한/lock/원본 사본 접근 없음.
+- [x] 위 PostgreSQL + 기존 `PropertyListingPostgresTest` 실행. Expected:0fail/skip.
+- [x] `feat(S15P31F104-273): 검수 사진 공개와 조회 중 철회 검증` 로컬 commit.
 
 ### Task 3: 문서·전체 회귀·독립 리뷰
 
 **Files:** docs/API.md, docs/requirements/{BE-079,FE-026,FE-021,FE-022}.md, docs/review/BE-079_VERIFICATION.md.
 **Interfaces:** Task1/2 실제 공개 DTO·gate·HTTP 상태 정본. FE-021/022는 사용자 승인으로 앱 실행 인수를 생략해 Done임을 기록하고 통과로 표현하지 않는다.
 
-- [ ] API 정본/요구사항/검증 문서를 실제 코드에 맞춘다. 미정 정책·FE-026 잔여와 운영 비활성 경계 명시.
-- [ ] `gradlew test`, PostgreSQL 관련 회귀, `git diff --check` 실행. Expected:0fail/error(기존 skip 구분).
-- [ ] 전체 브랜치 독립 리뷰 1회. Important는 실제 재현 RED→GREEN 보완, 전체 회귀로 확인.
-- [ ] 문서·증거를 로컬 commit. 완료 코드 push/MR/병합·배포는 별도 요청 전 수행하지 않음.
+- [x] API 정본/요구사항/검증 문서를 실제 코드에 맞춘다. 미정 정책·FE-026 잔여와 운영 비활성 경계 명시. 문서 Minor 1건은 검증 기록에 이관.
+- [x] `gradlew test`, PostgreSQL 관련 회귀, `git diff --check` 실행. Expected:0fail/error(기존 skip 구분).
+- [x] 전체 브랜치 독립 리뷰 1회. Critical/Important0, Minor2 기록·이관.
+- [x] 문서·증거를 로컬 commit. 완료 코드 push/MR/병합·배포는 별도 요청 전 수행하지 않음.
