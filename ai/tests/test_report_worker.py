@@ -103,6 +103,7 @@ async def test_happy_path_stage_order_and_full_result_passthrough() -> None:
     assert command.processing_token == "tok-1"
     assert command.processing_attempt == 1
     assert command.generation_result.title == "정상 리포트"
+    assert command.generation is command.generation_result._generation
     assert command.evidence_result.claims
     assert all(
         call.processing_token == "tok-1" for call in backend.progress_calls

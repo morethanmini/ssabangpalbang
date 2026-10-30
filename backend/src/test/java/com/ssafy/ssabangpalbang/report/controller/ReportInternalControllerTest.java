@@ -30,6 +30,8 @@ import java.util.List;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -320,6 +322,31 @@ class ReportInternalControllerTest {
                 .andExpect(content().string(""));
 
         verify(reportCompleteService).complete(any(), any());
+    }
+
+    @Test
+    void 완료_요청의_생성_정보를_받고_모르는_생성_필드는_400을_반환한다() throws Exception {
+        String withGeneration = validCompleteRequest().replace(
+                "\"evidenceResult\"",
+                "\"generation\": {\"mode\": \"LLM\", \"provider\": \"gms-gemini\", "
+                        + "\"modelName\": \"alias\", \"modelVersion\": null, "
+                        + "\"promptVersion\": \"sha256-prompt\"}, \"evidenceResult\""
+        );
+        mockMvc.perform(put("/internal/v1/reports/{reportId}/complete", 48L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withGeneration))
+                .andExpect(status().isNoContent());
+        verify(reportCompleteService).complete(
+                eq(48L),
+                argThat(request -> request.generation() != null
+                        && "sha256-prompt".equals(request.generation().promptVersion()))
+        );
+
+        mockMvc.perform(put("/internal/v1/reports/{reportId}/complete", 48L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withGeneration.replace("\"mode\": \"LLM\"",
+                                "\"mode\": \"LLM\", \"temperature\": 0")))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
