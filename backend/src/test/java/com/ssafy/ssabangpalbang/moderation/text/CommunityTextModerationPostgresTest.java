@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.community.service.CommentCommandService;
 import com.ssafy.ssabangpalbang.community.service.PostCommandService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -82,7 +83,9 @@ class CommunityTextModerationPostgresTest {
 
     @BeforeEach
     void setUp() {
-        for (String table : List.of("content_report", "post_comment", "post_attachment", "post", "member")) {
+        for (String table : List.of(
+                "ugc_rules_agreement", "content_report", "post_comment", "post_attachment", "post", "member"
+        )) {
             jdbcTemplate.update("DELETE FROM " + table);
         }
         authorId = jdbcTemplate.queryForObject("""
@@ -90,6 +93,11 @@ class CommunityTextModerationPostgresTest {
                 VALUES ('writer@example.com', 'hash', '글쓴이')
                 RETURNING id
                 """, Long.class);
+        // FE-012: 작성 API는 이용 규칙 동의가 먼저다. 이 테스트는 동의한 회원의 금칙어 점검만 본다.
+        jdbcTemplate.update(
+                "INSERT INTO ugc_rules_agreement (member_id, rules_version) VALUES (?, ?)",
+                authorId, UgcRulesAgreementService.CURRENT_VERSION
+        );
     }
 
     @Test

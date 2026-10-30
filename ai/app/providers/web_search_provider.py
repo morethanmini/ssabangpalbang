@@ -165,7 +165,8 @@ class KakaoWebSearchProvider(WebSearchProvider):
         for document in documents[:top_k]:
             url = (document.get("url") or "").strip()
             title = strip_html(document.get("title", ""))
-            if not url or not title:
+            # The url is shown to app users as a link: drop javascript:, data: etc.
+            if urlparse(url).scheme.lower() not in ("http", "https") or not title:
                 continue
             results.append(
                 WebSearchResult(

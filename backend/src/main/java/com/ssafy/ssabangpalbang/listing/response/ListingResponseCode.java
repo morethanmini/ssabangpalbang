@@ -4,6 +4,7 @@ import lombok.*;
 @Getter @RequiredArgsConstructor
 public enum ListingResponseCode implements ResponseCode {
     LISTING_FEED_SUCCESS("LISTING_FEED_SUCCESS","앱 매물 조회 상태를 확인했습니다."),
+    LISTING_DETAIL_SUCCESS("LISTING_DETAIL_SUCCESS","공개 매물을 조회했습니다."),
     LISTING_CREATED("LISTING_CREATED","매물 초안을 등록했습니다."),
     LISTING_ALREADY_CREATED("LISTING_ALREADY_CREATED","현재 관리 매물을 반환합니다."),
     LISTING_GET_SUCCESS("LISTING_GET_SUCCESS","관리 매물을 조회했습니다."),

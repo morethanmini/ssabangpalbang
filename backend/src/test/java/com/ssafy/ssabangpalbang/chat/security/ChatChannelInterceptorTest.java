@@ -11,6 +11,8 @@ import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.Message;
@@ -22,12 +24,14 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.security.Principal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -59,6 +63,9 @@ class ChatChannelInterceptorTest {
                 memberRepository,
                 studyMembershipPort
         );
+        lenient().when(memberRepository.existsByIdAndStatusAndDeletedAtIsNull(
+                MEMBER_ID, MemberStatus.ACTIVE
+        )).thenReturn(true);
     }
 
     @Test
@@ -127,6 +134,40 @@ class ChatChannelInterceptorTest {
                 .satisfies(exception -> assertThat(
                         ((BusinessException) exception).getErrorCode())
                         .isEqualTo(ErrorCode.CHAT_CONNECTION_UNAUTHORIZED));
+    }
+
+    @Test
+    void CONNECT_상태가_ACTIVE여도_deletedAt이_있으면_CHAT_CONNECTION_UNAUTHORIZED를_던진다() {
+        Message<?> connectMessage = connectMessage("Bearer good-token");
+        Member member = member(MemberStatus.ACTIVE);
+        ReflectionTestUtils.setField(member, "deletedAt", Instant.parse("2026-10-30T00:00:00Z"));
+        when(jwtTokenProvider.parseAccessToken("good-token")).thenReturn(MEMBER_ID);
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member));
+
+        assertThatThrownBy(() -> interceptor.preSend(connectMessage, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode())
+                        .isEqualTo(ErrorCode.CHAT_CONNECTION_UNAUTHORIZED));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StompCommand.class, names = {"SUBSCRIBE", "SEND"})
+    void CONNECT_뒤에_탈퇴한_회원의_SUBSCRIBE_SEND는_멤버십과_무관하게_막는다(StompCommand command) {
+        // 탈퇴한 스터디장처럼 스터디 멤버십이 아직 ACTIVE여도 막혀야 한다.
+        lenient().when(studyMembershipPort.isStudyMember(STUDY_ID, MEMBER_ID)).thenReturn(true);
+        lenient().when(studyMembershipPort.isStudyOpenForSend(STUDY_ID)).thenReturn(true);
+        when(memberRepository.existsByIdAndStatusAndDeletedAtIsNull(MEMBER_ID, MemberStatus.ACTIVE))
+                .thenReturn(false);
+        String destination = command == StompCommand.SEND ? SEND_DESTINATION : SUBSCRIBE_DESTINATION;
+        Message<?> frame = authenticatedFrame(command, destination);
+
+        assertThatThrownBy(() -> interceptor.preSend(frame, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode())
+                        .isEqualTo(ErrorCode.CHAT_CONNECTION_UNAUTHORIZED));
+        verify(studyMembershipPort, never()).isStudyMember(any(), any());
     }
 
     @Test

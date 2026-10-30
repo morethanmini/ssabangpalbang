@@ -61,6 +61,18 @@ export interface ChatbotSource {
   url: string | null;
 }
 
+/** 답변에 붙는 승인된 비식별 임장 사진(BE-012 공개본 사본). 철회된 사진은 서버가 빼서 준다. */
+export interface ChatbotPhoto {
+  photoId: number;
+  url: string | null;
+  urlExpiresAt?: string | null;
+  category?: string | null;
+  reportId?: number | null;
+  apartmentId?: number | null;
+  visitedOn?: string | null;
+  caption?: string | null;
+}
+
 /**
  * 대화 메시지 한 건. 이력 조회(content[])는 failReason·retryable을 항상 포함하고,
  * 질문 전송 응답의 userMessage/assistantMessage는 일부를 생략하므로 optional로 둔다.
@@ -74,6 +86,8 @@ export interface ChatbotMessage {
   basisType: ChatbotBasisType;
   basisLabel: string | null;
   sources: ChatbotSource[];
+  /** 사진 질문 답변에만 있다. 없으면 undefined. */
+  photos?: ChatbotPhoto[];
   failReason?: string | null;
   retryable?: boolean;
   createdAt: string;

@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageRole;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -50,6 +51,15 @@ public record ChatbotMessageListResponse(
             List<SourceBody> sources,
             Long apartmentId
     ) {
+        return messageFrom(message, sources, apartmentId, List.of());
+    }
+
+    public static MessageBody messageFrom(
+            ChatbotMessage message,
+            List<SourceBody> sources,
+            Long apartmentId,
+            List<PhotoBody> photos
+    ) {
         List<SourceBody> enriched = sources.stream()
                 .map(source -> source.withContext(apartmentId))
                 .toList();
@@ -70,7 +80,8 @@ public record ChatbotMessageListResponse(
                 message.getFailReason(),
                 message.getStatus() == ChatbotMessageStatus.FAILED,
                 toSeoul(message.getCreatedAt()),
-                toSeoul(message.getCompletedAt())
+                toSeoul(message.getCompletedAt()),
+                photos == null ? List.of() : List.copyOf(photos)
         );
     }
 
@@ -113,7 +124,44 @@ public record ChatbotMessageListResponse(
             String failReason,
             boolean retryable,
             OffsetDateTime createdAt,
-            OffsetDateTime completedAt
+            OffsetDateTime completedAt,
+            List<PhotoBody> photos
+    ) {
+
+        /** 사진 없는 메시지(사용자 질문·v1 호환)용이다. */
+        public MessageBody(
+                Long messageId,
+                String role,
+                String content,
+                String status,
+                String basisType,
+                String basisLabel,
+                String evidenceStatus,
+                String contractVersion,
+                List<SourceBody> sources,
+                String failReason,
+                boolean retryable,
+                OffsetDateTime createdAt,
+                OffsetDateTime completedAt
+        ) {
+            this(messageId, role, content, status, basisType, basisLabel, evidenceStatus,
+                    contractVersion, sources, failReason, retryable, createdAt, completedAt, List.of());
+        }
+    }
+
+    /**
+     * 답변에 붙은 임장 공개 사진(AI-012). 승인된 비식별 사본의 접근 URL만 담고 원본·EXIF·개인 동선은 없다.
+     * {@code caption}은 서버가 범주·방문일로 만든 고정 문구다.
+     */
+    public record PhotoBody(
+            Long photoId,
+            String url,
+            Instant urlExpiresAt,
+            String category,
+            Long reportId,
+            Long apartmentId,
+            LocalDate visitedOn,
+            String caption
     ) {
     }
 
@@ -124,6 +172,7 @@ public record ChatbotMessageListResponse(
      * 그대로 돌려준다(날짜만 오는 값이 있어 일시로 변환하지 않는다).
      * {@code retrievedAt}은 근거를 <b>조회한 시점</b>이며 {@code sources_json}에 같은 키가 있을 때만 채워진다
      * (없으면 {@code null}, 값은 변환하지 않는다).
+     * {@code transactionFilter}는 실거래 출처에만 있으며, 상세 화면 실거래 목록을 같은 조건으로 여는 데 쓴다.
      */
     public record SourceBody(
             String sourceType,
@@ -135,7 +184,8 @@ public record ChatbotMessageListResponse(
             @JsonAlias("sourceAt") String observedAt,
             String retrievedAt,
             Long apartmentId,
-            String referenceId
+            String referenceId,
+            TransactionFilterBody transactionFilter
     ) {
         /** 대화의 아파트와 출처 식별자(sourceId·reportId 중 있는 값, 문자열)를 채운다. v1 필드는 그대로다. */
         SourceBody withContext(Long conversationApartmentId) {
@@ -143,8 +193,16 @@ public record ChatbotMessageListResponse(
             return new SourceBody(
                     sourceType, sourceId, reportId, title, sectionLabel, url,
                     observedAt, retrievedAt, conversationApartmentId,
-                    id == null ? null : String.valueOf(id)
+                    id == null ? null : String.valueOf(id),
+                    transactionFilter
             );
         }
+    }
+
+    /**
+     * 실거래 근거가 요약한 조건. {@code GET /apartments/{apartmentId}/transactions}의
+     * {@code exclusiveArea}(㎡, ±0.05, null이면 전체 면적)·{@code fromDate}(yyyy-MM-dd, 포함)와 같은 뜻이다.
+     */
+    public record TransactionFilterBody(Double exclusiveArea, String fromDate) {
     }
 }

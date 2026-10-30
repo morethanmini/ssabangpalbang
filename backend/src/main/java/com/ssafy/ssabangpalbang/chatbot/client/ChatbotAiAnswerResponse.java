@@ -34,7 +34,16 @@ public record ChatbotAiAnswerResponse(
             String title,
             String sectionLabel,
             String url,
-            String sourceAt
+            String sourceAt,
+            TransactionFilter transactionFilter
     ) {
+    }
+
+    /**
+     * 실거래 출처(REAL_ESTATE_TRANSACTION)가 요약한 조건이다. 실거래 목록 API
+     * {@code GET /apartments/{id}/transactions}의 같은 이름 파라미터로 그대로 쓴다.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record TransactionFilter(Double exclusiveArea, String fromDate) {
     }
 }

@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Schedule;
 import com.ssafy.ssabangpalbang.study.domain.ScheduleStatus;
 import com.ssafy.ssabangpalbang.study.domain.Study;
@@ -40,6 +41,7 @@ public class StudyScheduleService {
     private final StudyMemberRepository studyMemberRepository;
     private final ScheduleRepository scheduleRepository;
     private final StudyNotificationPort notificationPort;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional
     public StudyScheduleCreateResponse createSchedule(
@@ -52,6 +54,7 @@ public class StudyScheduleService {
         leader(study, memberId, ErrorCode.STUDY_SCHEDULE_CREATE_FORBIDDEN);
         writable(study, ErrorCode.STUDY_SCHEDULE_CREATE_NOT_ALLOWED);
         valid(request.startAt(), request.endAt());
+        ugcRulesAgreementService.requireAgreed(memberId);
 
         Schedule schedule = scheduleRepository.findByStudyId(studyId)
                 .map(existing -> {
@@ -111,6 +114,7 @@ public class StudyScheduleService {
                     Map.of("scheduleStatus", "COMPLETED")
             );
         }
+        ugcRulesAgreementService.requireAgreed(memberId);
 
         boolean notificationChanged = request.startAt() != null
                 && !request.startAt().equals(schedule.getStartAt())

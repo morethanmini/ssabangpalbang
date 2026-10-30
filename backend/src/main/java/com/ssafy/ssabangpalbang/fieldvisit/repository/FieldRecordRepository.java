@@ -23,6 +23,40 @@ public interface FieldRecordRepository extends JpaRepository<FieldRecord, Long> 
 
     Optional<FieldRecord> findByIdAndSessionId(Long id, Long sessionId);
 
+    /** BE-076: 사진 초안 일괄 적용으로 만든 기록(재요청 때 처음 결과를 다시 돌려줄 때 쓴다). */
+    List<FieldRecord> findBySourcePhotoDraftIdAndDeletedAtIsNullOrderByIdAsc(Long sourcePhotoDraftId);
+
+    /** BE-076: 같은 사진 초안에서 같은 사진으로 만든 살아 있는 PHOTO 기록들(품질 점검 작업을 함께 쓴다). */
+    @Query("""
+            SELECT r
+            FROM FieldRecord r
+            WHERE r.sourcePhotoDraftId = :draftId
+              AND r.photoFileId = :photoFileId
+              AND r.sourceType = com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecordSourceType.PHOTO
+              AND r.deletedAt IS NULL
+            ORDER BY r.id ASC
+            """)
+    List<FieldRecord> findLivePhotoSiblings(
+            @Param("draftId") Long draftId,
+            @Param("photoFileId") Long photoFileId
+    );
+
+    /** {@link #findLivePhotoSiblings}와 같되 행을 잠근다. 잠근 뒤 다시 읽어 그 사이 지워진 기록은 빠진다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT r
+            FROM FieldRecord r
+            WHERE r.sourcePhotoDraftId = :draftId
+              AND r.photoFileId = :photoFileId
+              AND r.sourceType = com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecordSourceType.PHOTO
+              AND r.deletedAt IS NULL
+            ORDER BY r.id ASC
+            """)
+    List<FieldRecord> findLivePhotoSiblingsForUpdate(
+            @Param("draftId") Long draftId,
+            @Param("photoFileId") Long photoFileId
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT r

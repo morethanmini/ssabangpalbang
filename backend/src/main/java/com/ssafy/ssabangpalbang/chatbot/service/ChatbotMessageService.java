@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.MessageBody;
+import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PhotoBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.SourceBody;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
@@ -19,7 +20,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -34,6 +37,7 @@ public class ChatbotMessageService {
     private final ChatbotMessageRepository messageRepository;
     private final ApartmentRepository apartmentRepository;
     private final ObjectMapper objectMapper;
+    private final ChatbotPublicPhotoService publicPhotoService;
 
     @Transactional(readOnly = true)
     public ChatbotMessageListResponse getMessages(
@@ -77,11 +81,18 @@ public class ChatbotMessageService {
         Long nextCursor = hasNext
                 ? page.get(page.size() - 1).getId()
                 : null;
+        Map<Long, String> photoRefs = new HashMap<>();
+        page.stream()
+                .filter(message -> message.getPhotoRefsJson() != null)
+                .forEach(message -> photoRefs.put(message.getId(), message.getPhotoRefsJson()));
+        Map<Long, List<PhotoBody>> photos =
+                publicPhotoService.resolveAll(apartmentId, photoRefs);
         List<MessageBody> content = page.stream()
                 .map(message -> ChatbotMessageListResponse.messageFrom(
                         message,
                         parseSources(message),
-                        apartmentId
+                        apartmentId,
+                        photos.getOrDefault(message.getId(), List.of())
                 ))
                 .toList();
         boolean hasResponseInProgress =

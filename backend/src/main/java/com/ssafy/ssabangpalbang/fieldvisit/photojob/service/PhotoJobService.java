@@ -6,7 +6,6 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityDecision;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.dto.response.PhotoJobStatusResponse;
-import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.response.PhotoJobResponseCode;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
@@ -32,7 +31,6 @@ public class PhotoJobService {
 
     private final FieldVisitAccessService fieldVisitAccessService;
     private final FieldRecordRepository fieldRecordRepository;
-    private final PhotoJobRepository photoJobRepository;
     private final PhotoJobEnqueuer enqueuer;
     private final PhotoJobProperties properties;
     private final Clock clock;
@@ -51,10 +49,9 @@ public class PhotoJobService {
                 .findByIdAndSessionId(recordId, readStatus.sessionId())
                 .filter(found -> !found.isDeleted())
                 .orElseThrow(() -> new BusinessException(ErrorCode.FIELD_RECORD_NOT_FOUND));
-        PhotoJob job = photoJobRepository
-                .findByFieldRecordIdAndStage(record.getId(), PhotoJobEnqueuer.FIRST_STAGE)
+        PhotoJob job = enqueuer.findJob(record)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FIELD_PHOTO_JOB_NOT_FOUND));
-        return toResponse(job);
+        return toResponse(job, recordId);
     }
 
     @Transactional
@@ -64,7 +61,7 @@ public class PhotoJobService {
                 || job.getStatus() == PhotoJobStatus.PROCESSING) {
             return new Result(
                     PhotoJobResponseCode.FIELD_PHOTO_JOB_ALREADY_IN_PROGRESS,
-                    toResponse(job)
+                    toResponse(job, recordId)
             );
         }
         if (job.getStatus() != PhotoJobStatus.FAILED || !job.isRetryable()) {
@@ -79,7 +76,7 @@ public class PhotoJobService {
         OffsetDateTime now = OffsetDateTime.now(clock);
         job.prepareRetry(now);
         enqueuer.enqueueCurrentAttempt(job, now);
-        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_RETRY_ACCEPTED, toResponse(job));
+        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_RETRY_ACCEPTED, toResponse(job, recordId));
     }
 
     @Transactional
@@ -88,14 +85,14 @@ public class PhotoJobService {
         if (job.getStatus() == PhotoJobStatus.CANCELED) {
             return new Result(
                     PhotoJobResponseCode.FIELD_PHOTO_JOB_ALREADY_CANCELED,
-                    toResponse(job)
+                    toResponse(job, recordId)
             );
         }
         if (!job.isCancelable()) {
             throw new BusinessException(ErrorCode.FIELD_PHOTO_JOB_CANCEL_NOT_ALLOWED);
         }
         job.cancel(OffsetDateTime.now(clock));
-        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_CANCELED, toResponse(job));
+        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_CANCELED, toResponse(job, recordId));
     }
 
     @Transactional
@@ -109,14 +106,14 @@ public class PhotoJobService {
         if (job.getUserDecision() == decision) {
             return new Result(
                     PhotoJobResponseCode.FIELD_PHOTO_JOB_DECISION_ALREADY_SAVED,
-                    toResponse(job)
+                    toResponse(job, recordId)
             );
         }
         if (job.getStatus() != PhotoJobStatus.REVIEW_REQUIRED) {
             throw new BusinessException(ErrorCode.FIELD_PHOTO_JOB_DECISION_NOT_ALLOWED);
         }
         job.decide(decision, OffsetDateTime.now(clock));
-        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_DECISION_SAVED, toResponse(job));
+        return new Result(PhotoJobResponseCode.FIELD_PHOTO_JOB_DECISION_SAVED, toResponse(job, recordId));
     }
 
     private PhotoJob lockAuthorJob(Long studyId, Long memberId, Long recordId) {
@@ -135,16 +132,13 @@ public class PhotoJobService {
         if (!memberId.equals(record.getAuthorId())) {
             throw new BusinessException(ErrorCode.FIELD_RECORD_UPDATE_FORBIDDEN);
         }
-        return photoJobRepository
-                .findByFieldRecordIdAndStageForUpdate(
-                        record.getId(),
-                        PhotoJobEnqueuer.FIRST_STAGE
-                )
+        // BE-076: 같은 사진을 여러 항목에 붙였으면 어느 기록에서 해도 함께 쓰는 작업 하나를 바꾼다.
+        return enqueuer.findJobForUpdate(record)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FIELD_PHOTO_JOB_NOT_FOUND));
     }
 
-    private PhotoJobStatusResponse toResponse(PhotoJob job) {
-        return PhotoJobStatusResponse.from(job, properties.maxUserRetries());
+    private PhotoJobStatusResponse toResponse(PhotoJob job, Long recordId) {
+        return PhotoJobStatusResponse.from(job, recordId, properties.maxUserRetries());
     }
 
     public record Result(PhotoJobResponseCode responseCode, PhotoJobStatusResponse response) {

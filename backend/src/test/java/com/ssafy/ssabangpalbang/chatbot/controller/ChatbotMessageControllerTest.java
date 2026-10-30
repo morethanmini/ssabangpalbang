@@ -180,7 +180,7 @@ class ChatbotMessageControllerTest {
                                 52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED", "2",
                                 List.of(new ChatbotMessageListResponse.SourceBody(
                                         "WEB", null, null, "공개 자료", null,
-                                        "https://example.com/a", "2026-10-01", "2026-10-23T09:00:00+09:00", 15L, null
+                                        "https://example.com/a", "2026-10-01", "2026-10-23T09:00:00+09:00", 15L, null, null
                                 )),
                                 null, false, now, now
                         )),

@@ -43,7 +43,7 @@ write_stubs() {
   cat > "$T/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 S=$STUB_STATE
-name_of() { case "$1" in *app*) echo app ;; *-ai-*|*ai-1) echo ai ;; *postgres*) echo pg ;; *jenkins*) echo jk ;; *) echo "$1" ;; esac; }
+name_of() { case "$1" in *app*) echo app ;; *-ai-*|*ai-1) echo ai ;; *postgres*) echo pg ;; *jenkins*) echo jk ;; *kafka*) echo kafka ;; *redis*) echo redis ;; *) echo "$1" ;; esac; }
 cmd=$1; shift
 case "$cmd" in
   exec)
@@ -64,10 +64,23 @@ case "$cmd" in
             *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
             *"max(version"*) cat "$S/top" ;;
             *"NOT success"*) echo 0 ;;
+            *"SHOW "*) cat "$S/pg_show" 2>/dev/null || echo none ;;
+            # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
+            *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
+      kafka) case "$*" in
+               *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
+field-visit.stt.result.v1
+field-visit.stt.request.dlq.v1
+__consumer_offsets
+' ;;
+               *--describe*) [ -f "$S/kafka_fail" ] && { echo "org.apache.kafka.common.errors.TimeoutException" >&2; exit 1; }
+                             echo '  retention.ms=604800000 sensitive=false synonyms={DEFAULT_CONFIG:log.retention.hours=168}' ;;
+             esac ;;
       app) [ "$(cat "$S/app.internal")" = up ] && echo '{"status":"UP"}' ;;
       ai) [ "$(cat "$S/ai.internal")" = up ] ;;
     esac ;;
+  info) echo json-file ;;
   version) [ -f "$S/docker_down" ] && { echo "permission denied while trying to connect to the docker API" >&2; exit 1; }; echo 27.0 ;;
   inspect)
     fmt=$2; c=$(name_of "$3")
@@ -78,6 +91,8 @@ case "$cmd" in
       *config_files*) cat "$S/$c.files" 2>/dev/null || echo "/apps/infra/docker-compose.prod.yml,/cfg/firebase.override.yml,/cfg/oauth.override.yml,/cfg/stt-paused.override.yml" ;;
       *Config.Env*) cat "$S/$c.env" ;;
       *Config.Image*) echo ssabangpalbang-backend:f104-x ;;
+      *LogConfig*) cat "$S/$c.logconfig" 2>/dev/null || echo 'json-file {"max-file":"5","max-size":"10m"}' ;;
+      *Config.Cmd*) cat "$S/$c.cmd" 2>/dev/null || echo '["redis-server","--appendonly","yes","--requirepass","hidden"]' ;;
     esac ;;
   image)
     fmt=$3; ref=$4
@@ -103,7 +118,7 @@ case "$1" in
 esac
 EOF
   printf '#!/usr/bin/env bash\necho "systemd-run $*" >> "$STUB_STATE/calls"; bash "$STUB_STATE/on_start"\n' > "$T/bin/systemd-run"
-  printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n' > "$T/bin/sudo"
+  printf '#!/usr/bin/env bash\n[ "$1" = -n ] && shift\n[ -f "$STUB_STATE/sudo_needs_password" ] && { echo "sudo: a password is required" >&2; exit 1; }\n# sudo_deny: a sudoers policy that refuses commands mentioning the given text\n[ -f "$STUB_STATE/sudo_deny" ] && case "$*" in *"$(cat "$STUB_STATE/sudo_deny")"*) echo "sudo: a password is required" >&2; exit 1 ;; esac\nexec "$@"\n' > "$T/bin/sudo"
   # a query for the retry units alone (step deploy --retry-failed) reads its own file
   printf '#!/usr/bin/env bash\ncase "$1 $2" in "-u f104-auto-deploy-retry-"*) cat "$STUB_STATE/journal_retry" ;; *) cat "$STUB_STATE/journal" ;; esac 2>/dev/null; exit 0\n' > "$T/bin/journalctl"
   # /account/delete (no -w) renders the contact line when the app container has the e-mail
@@ -609,6 +624,76 @@ echo 'not in ("https://k15f104.p.ssafy.io", "https://ssabangpalbang.kr")' >> "$T
 F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=yes run_step envapply
 grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: https://ssabangpalbang.kr' "$T/oauth.override.yml" && echo LITERAL_NOW_NEW >> "$T/out"
 check "envapply: literal base URL in an override is replaced on its own line" 'LITERAL_REPLACED_IN .*oauth.override.yml' 'LITERAL_NOW_NEW' '^F104_OPS_RESULT=PASS$'
+
+# retentioncheck: host dumps (one past 30 days), f104-backup-retention cron and log, nginx logrotate, the CD config dir under $T
+retention_env() {
+  new_env
+  mkdir -p "$T/cfg/cd/db-auto-bootstrap-20261019T000000Z" "$T/cfg/cd/ops-228/rehearsal-20261028T000000Z" "$T/nginxlog"
+  touch -d '40 days ago' "$T/cfg/cd/db-auto-bootstrap-20261019T000000Z/pre-migration.dump"
+  mkdir -p "$T/cfg/cd/db-rehearsal-20261020T000000Z"; touch -d '10 days ago' "$T/cfg/cd/db-rehearsal-20261020T000000Z/production.dump"
+  touch -d '1 day ago' "$T/cfg/cd/ops-228/rehearsal-20261028T000000Z/prod-20261028T000000Z.dump"
+  printf '#!/bin/sh\n' > "$T/cron-retention"
+  printf '2026-10-29T06:25:01Z DELETE KEEP latest verified /x/cd/db-auto-bootstrap-1\n2026-10-29T06:25:02Z DELETE DONE retention_days=30 candidates=0 failed=0\n' > "$T/retention.log"
+  printf '/var/log/nginx/*.log {\n  daily\n  rotate 14\n  compress\n}\n' > "$T/logrotate-nginx"
+  touch -d '3 days ago' "$T/nginxlog/access.log.1.gz"; touch "$T/nginxlog/access.log"
+}
+retention_run() { F104_CONFIG_DIR=$T/cfg F104_NGINX_LOGROTATE=$T/logrotate-nginx F104_NGINX_LOG_DIR=$T/nginxlog \
+  F104_RETENTION_CRON=$T/cron-retention F104_RETENTION_LOG=$T/retention.log run_step retentioncheck; }
+
+# 66. read-only report: flag, ledger and BE-016 target counts, dump ages, log/Kafka/Redis settings
+retention_env; retention_run
+check "retentioncheck: counts and settings only, every lookup answered" \
+  '^COMPOSE_RENDERS SSABANGPALBANG_MEMBER_PURGE_ENABLED=ABSENT' '^CONTAINER SSABANGPALBANG_MEMBER_PURGE_ENABLED=false$' \
+  '^WITHDRAWAL_COMPLETED=0$' '^WITHDRAWN_MEMBERS_WITHOUT_LEDGER=0$' '^ACTOR_NOTIFICATIONS_PENDING=0$' '^SENT_MESSAGES_COMPLETED_DELETE_CONTENTS=0$' \
+  '^APPLICATION_INTROS_NO_LEDGER=0$' '^STT_AUDIO_EXPIRED_IN_STORAGE=0$' '^COMPLETED_REPURGE_DECISION=NOT_NEEDED' \
+  '^DUMP=age_days=40 path=.*/pre-migration\.dump$' '^DUMP=age_days=10 path=.*/production\.dump$' '^DUMPS_TOTAL=3$' '^DUMPS_OLDER_THAN_30D=1 ' '^DUMP_NEWEST_AGE_DAYS=1$' \
+  '^RETENTION_CRON=PRESENT ' '^RETENTION_LAST_RUN=2026-10-29T06:25:02Z DELETE DONE retention_days=30 candidates=0 failed=0$' '!db-auto-bootstrap-1' \
+  '^LOG_CONFIG ssabangpalbang-prod-postgres-1=json-file ' '^NGINX_LOGROTATE_FREQUENCY=daily$' '^NGINX_LOGROTATE_ROTATE=14$' \
+  '^NGINX_LOG_FILES=count=2 oldest_age_days=3$' '^PG_LOG_STATEMENT=none$' \
+  '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
+  '^REDIS_APPENDONLY=yes ' '^F104_OPS_RESULT=PASS$' '!hidden'
+
+# 67. ledgers purged before BE-016 still have actor notifications / intros / sent messages: re-purge decision
+retention_env; echo 3 > "$S/pg_count"; retention_run
+check "retentioncheck: rows left by a purge before BE-016 ask for a re-purge decision" '^WITHDRAWAL_COMPLETED=3$'   'COMPLETED_REPURGE_DECISION=NEEDED \(COMPLETED=3, BE-016 targets still present=9' '^F104_OPS_RESULT=PASS$'
+
+# 68. a query answering with row content (mask samples) and a logrotate mail address: nothing leaks, step fails
+retention_env; cp "$HERE/mask_samples.txt" "$S/pg_count"; printf '  mail someone@example.org\n' >> "$T/logrotate-nginx"; retention_run
+check "retentioncheck: non-count answers and logrotate contents are never printed" 'REQUIRED_FAIL=RETENTION_QUERY_NOT_A_COUNT' \
+  '^NGINX_LOGROTATE_MAIL_DIRECTIVES=1$' 'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!s3cr3t' '!example\.org' '!F104_OPS_RESULT=PASS'
+
+# 69. the database does not answer: FAIL, never PASS
+retention_env; touch "$S/pg_fail"; retention_run
+check "retentioncheck: a failed database lookup fails the step" 'REQUIRED_FAIL=RETENTION_QUERY' '^WITHDRAWAL_PENDING=QUERY_FAILED$' \
+  'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 70. Kafka topic config unreadable: FAIL
+retention_env; touch "$S/kafka_fail"; retention_run
+check "retentioncheck: an unreadable Kafka topic config fails the step" 'REQUIRED_FAIL=KAFKA_TOPIC_CONFIG' \
+  'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 71. sudo refuses the logrotate lookup: reported as a failure, never as an absent file (m5)
+retention_env; echo logrotate-nginx > "$S/sudo_deny"; retention_run
+check "retentioncheck: a sudo refusal on the logrotate file fails the step" 'REQUIRED_FAIL=NGINX_LOGROTATE_UNREADABLE' \
+  '!^NGINX_LOGROTATE=ABSENT' 'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 72. sudo refuses the nginx log directory lookup: failure, not ABSENT (m5)
+retention_env; echo nginxlog > "$S/sudo_deny"; retention_run
+check "retentioncheck: a sudo refusal on the nginx log directory fails the step" 'REQUIRED_FAIL=NGINX_LOG_DIR_UNREADABLE' \
+  '!^NGINX_LOG_FILES=ABSENT' 'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 73. files really absent: ABSENT and the step still passes
+retention_env; rm -f "$T/logrotate-nginx"; rm -rf "$T/nginxlog"; retention_run
+check "retentioncheck: absent logrotate file and log directory are reported as ABSENT" '^NGINX_LOGROTATE=ABSENT ' \
+  '^NGINX_LOG_FILES=ABSENT ' '^F104_OPS_RESULT=PASS$'
+
+# 74. f104-backup-retention not installed yet: reported, not a failure
+retention_env; rm -f "$T/cron-retention" "$T/retention.log"; retention_run
+check "retentioncheck: missing retention cron and log are reported as ABSENT" '^RETENTION_CRON=ABSENT ' '^RETENTION_LAST_RUN=none ' '^F104_OPS_RESULT=PASS$'
+
+# 75. sudo refuses the retention log: failure, not "none"
+retention_env; echo retention.log > "$S/sudo_deny"; retention_run
+check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQUIRED_FAIL=RETENTION_LOG_UNREADABLE' '!^RETENTION_LAST_RUN=none' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

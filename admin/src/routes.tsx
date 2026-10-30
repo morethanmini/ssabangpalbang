@@ -16,6 +16,10 @@ import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
 import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
 import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
+import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
+import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
+import { ListingAdminPage } from '@/pages/bm/listings/ListingAdminPage';
+import { PartnerListPage } from '@/pages/bm/partners/PartnerListPage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
@@ -83,28 +87,28 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '사업자 관리',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('사업자 관리', '박진우', 'FE-036'),
+    element: <BusinessListPage />,
   },
   {
     path: '/bm/ads',
     title: '분양 광고',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('분양 광고', '박진우', 'FE-036'),
+    element: <CampaignListPage />,
   },
   {
     path: '/bm/partners',
     title: '이사·인테리어 제휴',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('이사·인테리어 제휴', '박진우', 'FE-036'),
+    element: <PartnerListPage />,
   },
   {
     path: '/bm/listings',
     title: '중개사·매물',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('중개사·매물', '박진우', 'FE-036'),
+    element: <ListingAdminPage />,
   },
 
   // 임장 현황(MENTOR-12): 서버 admin.field-visit-overview.enabled 가 꺼져 있으면 404 라서

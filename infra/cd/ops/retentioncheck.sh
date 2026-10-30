@@ -1,0 +1,247 @@
+# shellcheck shell=bash
+# Step "retentioncheck" (read-only, S15P31F104-55 BE-016): data retention state before the member
+# purge flag is turned on, and again after a database restore.
+#   1. member purge flag: what Compose renders for the app and what the running app container has
+#   2. withdrawal ledger by status, withdrawn members without a ledger, rows the BE-016 purge
+#      extension targets (actor notifications and application intros per ledger state, sent messages
+#      of deleteContents withdrawals), expired STT audio still in storage
+#   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
+#      whether infra/backup/f104-backup-retention is installed and what its last run logged
+#   4. log settings: Docker LogConfig per container, nginx logrotate, PostgreSQL log settings
+#   5. Kafka STT topic retention.ms, Redis appendonly (from the container command, no AUTH)
+# Changes nothing. Prints counts and settings only: never e-mail, nickname, coordinates, tokens or
+# message bodies. Every lookup is required: one failure makes the step FAIL.
+# Inventory and decisions: docs/privacy/DATA_RETENTION_INVENTORY.md
+export LC_ALL=C
+REDIS=${F104_REDIS_CONTAINER:-ssabangpalbang-prod-redis-1}
+KAFKA=${F104_KAFKA_CONTAINER:-ssabangpalbang-prod-kafka-1}
+KAFKA_BOOTSTRAP=${F104_KAFKA_BOOTSTRAP:-kafka:19092}
+NGINX_LOGROTATE=${F104_NGINX_LOGROTATE:-/etc/logrotate.d/nginx}
+NGINX_LOG_DIR=${F104_NGINX_LOG_DIR:-/var/log/nginx}
+DUMP_RETENTION_DAYS=30  # BE-031 / infra/backup/f104-backup-retention (S15P31F104-230)
+RETENTION_CRON=${F104_RETENTION_CRON:-/etc/cron.daily/f104-backup-retention}
+RETENTION_LOG=${F104_RETENTION_LOG:-/var/log/f104-backup-retention.log}
+PURGE_KEY=SSABANGPALBANG_MEMBER_PURGE_ENABLED
+NOW=$(date +%s)
+
+# describe_flag VALUE: the purge flag is a boolean; anything else is shown by length only.
+describe_flag() {
+  case "$1" in
+    '') echo EMPTY ;;
+    true|false) echo "$1" ;;
+    *) echo "OTHER(len=${#1})" ;;
+  esac
+}
+
+# count NAME LABEL SQL: one integer from a read-only query, or a required failure. A value that is
+# not an integer is never printed (a wrong query must not leak row content). Sets COUNT_VALUE.
+count() {
+  local v
+  COUNT_VALUE=
+  if ! v=$(pg_ro "$3" 2>>"$ERRLOG"); then
+    req_fail RETENTION_QUERY "$2"; kv "$1" QUERY_FAILED; return
+  fi
+  if [[ $v =~ ^[0-9]+$ ]]; then kv "$1" "$v"; COUNT_VALUE=$v; else req_fail RETENTION_QUERY_NOT_A_COUNT "$2"; kv "$1" NOT_A_COUNT; fi
+}
+
+# setting NAME LABEL SQL: one PostgreSQL setting value (identifier-like), or a required failure.
+setting() {
+  local v
+  if ! v=$(pg_ro "$3" 2>>"$ERRLOG"); then
+    req_fail RETENTION_SETTING "$2"; kv "$1" QUERY_FAILED; return
+  fi
+  if [[ $v =~ ^-?[A-Za-z0-9_]{1,40}$ ]]; then kv "$1" "$v"; else req_fail RETENTION_SETTING_UNEXPECTED "$2"; kv "$1" UNEXPECTED; fi
+}
+
+age_days() { echo $(( (NOW - ${1%.*}) / 86400 )); }
+
+# host_path TEST PATH: PRESENT or ABSENT as root (TEST is -f or -d). Prints nothing when sudo itself
+# fails, so a permission problem is never reported as an absent file.
+host_path() { sudo -n sh -c 'if [ "$1" "$2" ]; then echo PRESENT; elif [ -e "$2" ]; then echo WRONG_TYPE; else echo ABSENT; fi' sh "$1" "$2" 2>>"$ERRLOG"; }
+# access_preflight already required non-interactive sudo; a policy that denies some commands is still
+# possible, so every host lookup below checks its own sudo result.
+sudo -n true 2>>"$ERRLOG" || req_fail SUDO_NONINTERACTIVE_UNAVAILABLE
+
+sec "1. member purge flag (values are true/false only)"
+RENDERED=$(HOME=/home/ubuntu "$COMPOSE" config --format json 2>>"$ERRLOG" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["services"]["app"].get("environment") or {}
+e = dict(x.split("=", 1) for x in e if "=" in x) if isinstance(e, list) else e
+k = sys.argv[1]
+print("<absent>" if k not in e else str(e[k] or ""))' "$PURGE_KEY" 2>>"$ERRLOG")
+if [ -z "$RENDERED" ]; then
+  req_fail COMPOSE_CONFIG_UNREADABLE "f104-compose config"; kv "COMPOSE_RENDERS $PURGE_KEY" UNREADABLE
+elif [ "$RENDERED" = '<absent>' ]; then
+  kv "COMPOSE_RENDERS $PURGE_KEY" "ABSENT (code default false)"
+else
+  kv "COMPOSE_RENDERS $PURGE_KEY" "$(describe_flag "$RENDERED")"
+fi
+if LIVE=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>>"$ERRLOG"); then
+  if printf '%s\n' "$LIVE" | grep -q "^$PURGE_KEY="; then
+    kv "CONTAINER $PURGE_KEY" "$(describe_flag "$(printf '%s\n' "$LIVE" | sed -n "s/^$PURGE_KEY=//p" | tail -1)")"
+  else
+    kv "CONTAINER $PURGE_KEY" "ABSENT (code default false)"
+  fi
+else
+  req_fail APP_ENV_UNREADABLE "$APP"; kv "CONTAINER $PURGE_KEY" UNREADABLE
+fi
+
+sec "2. withdrawal ledger and purge targets (counts only)"
+count WITHDRAWAL_PENDING pending "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING'"
+count WITHDRAWAL_PENDING_DUE_NOW due "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING' AND purge_scheduled_at <= now()"
+count WITHDRAWAL_CANCELLED cancelled "SELECT count(*) FROM member_withdrawal WHERE status = 'CANCELLED'"
+count WITHDRAWAL_COMPLETED completed "SELECT count(*) FROM member_withdrawal WHERE status = 'COMPLETED'"
+COMPLETED_N=$COUNT_VALUE
+RESIDUE=0  # BE-016 targets still present for COMPLETED ledgers (purged before the extension)
+count WITHDRAWN_MEMBERS_WITHOUT_LEDGER legacy "SELECT count(*) FROM member m WHERE m.status = 'WITHDRAWN' AND NOT EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = m.id)"
+# Rows the BE-016 extension removes or clears, split by the actor's ledger state:
+#   pending   = will be handled by the next purge once the flag is on
+#   completed = left by a purge that ran before the extension (re-purge decision needed if > 0)
+#   no_ledger = withdrawn members without a ledger: the one-time backfill SQL run by a person right
+#               before the purge flag is turned on (F104_CD_RECOVERY_STATUS.md 8-1-1) makes this 0.
+#               V87 only adds an index and creates no ledger.
+for state in pending completed no_ledger; do
+  case "$state" in
+    pending)   who="EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = @ID@ AND w.status = 'PENDING')" ;;
+    completed) who="EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = @ID@ AND w.status = 'COMPLETED')" ;;
+    no_ledger) who="EXISTS (SELECT 1 FROM member m WHERE m.id = @ID@ AND m.status = 'WITHDRAWN') AND NOT EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = @ID@)" ;;
+  esac
+  n_actor=${who//@ID@/n.actor_id}; a_appl=${who//@ID@/a.applicant_id}
+  STATE=$(echo "$state" | tr '[:lower:]' '[:upper:]')
+  count "ACTOR_NOTIFICATIONS_$STATE" "actor_$state" "SELECT count(*) FROM notification n WHERE n.type IN ('MEMBER_FOLLOWED', 'STUDY_APPLICATION_SUBMITTED') AND n.actor_id IS NOT NULL AND $n_actor"
+  [ "$state" = completed ] && RESIDUE=$((RESIDUE + ${COUNT_VALUE:-0}))
+  count "APPLICATION_INTROS_$STATE" "intro_$state" "SELECT count(*) FROM study_application a WHERE a.intro IS NOT NULL AND $a_appl"
+  [ "$state" = completed ] && RESIDUE=$((RESIDUE + ${COUNT_VALUE:-0}))
+done
+# Sent messages go only when the member chose deleteContents (Q3a); the others stay by design.
+for state in PENDING COMPLETED; do
+  count "SENT_MESSAGES_${state}_DELETE_CONTENTS" "messages_$state" "SELECT count(*) FROM notification n WHERE n.type = 'MESSAGE' AND EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = n.actor_id AND w.status = '$state' AND w.delete_contents)"
+  [ "$state" = COMPLETED ] && RESIDUE=$((RESIDUE + ${COUNT_VALUE:-0}))
+done
+count STT_AUDIO_EXPIRED_IN_STORAGE stt_expired "SELECT count(*) FROM file_meta WHERE file_usage = 'STT_AUDIO' AND upload_status = 'COMPLETED' AND deleted_at IS NULL AND expires_at <= now()"
+count STT_AUDIO_EXPIRED_WITH_ACTIVE_JOB stt_active "SELECT count(*) FROM file_meta f WHERE f.file_usage = 'STT_AUDIO' AND f.upload_status = 'COMPLETED' AND f.deleted_at IS NULL AND f.expires_at <= now() AND EXISTS (SELECT 1 FROM stt_job j WHERE j.audio_file_id = f.id AND j.status IN ('PENDING', 'PROCESSING'))"
+# Spec I/O matrix: COMPLETED=0 -> go on; rows left by a purge that ran before BE-016 -> ask how to
+# re-purge before turning the flag on (the scheduler never revisits COMPLETED ledgers).
+if [ -n "$COMPLETED_N" ] && [ "$RESIDUE" -gt 0 ]; then
+  kv COMPLETED_REPURGE_DECISION "NEEDED (COMPLETED=$COMPLETED_N, BE-016 targets still present=$RESIDUE: decide how to re-purge first)"
+elif [ -n "$COMPLETED_N" ]; then
+  kv COMPLETED_REPURGE_DECISION "NOT_NEEDED (COMPLETED=$COMPLETED_N, BE-016 targets still present=0)"
+fi
+
+sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
+# Same three dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228 rehearsal.
+if DUMPS=$(sudo -n find "$CFG/cd" -maxdepth 3 -type f \( -path "$CFG/cd/db-auto-bootstrap-*/pre-migration.dump" \
+             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \) \
+             -printf '%T@ %p\n' 2>>"$ERRLOG"); then
+  total=0; over=0; newest=
+  while read -r mtime path; do
+    [ -n "$path" ] || continue
+    d=$(age_days "$mtime"); total=$((total + 1))
+    [ $((NOW - ${mtime%.*})) -gt $((DUMP_RETENTION_DAYS * 86400)) ] && over=$((over + 1))
+    { [ -z "$newest" ] || [ "$d" -lt "$newest" ]; } && newest=$d
+    kv DUMP "age_days=$d path=$path" | mask
+  done < <(printf '%s\n' "$DUMPS" | sort -rn)
+  kv DUMPS_TOTAL "$total"
+  kv "DUMPS_OLDER_THAN_${DUMP_RETENTION_DAYS}D" "$over (f104-backup-retention deletes their folders daily, except the newest restore-verified dump)"
+  kv DUMP_NEWEST_AGE_DAYS "${newest:-none}"
+else
+  req_fail DUMP_LIST "$CFG/cd"; kv DUMPS UNREADABLE
+fi
+CRON_STATE=$(host_path -f "$RETENTION_CRON")
+case "$CRON_STATE" in
+  PRESENT|ABSENT) kv RETENTION_CRON "$CRON_STATE $RETENTION_CRON" ;;
+  *) req_fail RETENTION_CRON_UNREADABLE "$RETENTION_CRON ${CRON_STATE:-sudo failed}"; kv RETENTION_CRON UNREADABLE ;;
+esac
+LOG_STATE=$(host_path -f "$RETENTION_LOG")
+if [ "$LOG_STATE" = PRESENT ]; then
+  # Only the fixed summary line of the newest run (time, mode, counts); folder paths are not printed.
+  if LAST=$(sudo -n tail -n 500 "$RETENTION_LOG" 2>>"$ERRLOG"); then
+    kv RETENTION_LAST_RUN "$(printf '%s\n' "$LAST" | sed -n -E 's/^([0-9T:-]+Z) (DELETE|DRY_RUN) (DONE retention_days=[0-9]+ candidates=[0-9]+ failed=[0-9]+|SKIP no verified backup found).*/\1 \2 \3/p' | tail -1)"
+  else
+    req_fail RETENTION_LOG_UNREADABLE "$RETENTION_LOG"; kv RETENTION_LAST_RUN UNREADABLE
+  fi
+elif [ "$LOG_STATE" = ABSENT ]; then
+  kv RETENTION_LAST_RUN "none ($RETENTION_LOG absent)"
+else
+  req_fail RETENTION_LOG_UNREADABLE "$RETENTION_LOG ${LOG_STATE:-sudo failed}"; kv RETENTION_LAST_RUN UNREADABLE
+fi
+
+sec "4. log settings"
+DEFAULT_DRIVER=$(docker info --format '{{.LoggingDriver}}' 2>>"$ERRLOG")
+if [ -n "$DEFAULT_DRIVER" ]; then kv DOCKER_DEFAULT_LOG_DRIVER "$DEFAULT_DRIVER"; else req_fail DOCKER_INFO; kv DOCKER_DEFAULT_LOG_DRIVER UNREADABLE; fi
+for c in "$APP" "$AI" "$PG" "$REDIS" "$KAFKA"; do
+  if lc=$(docker inspect -f '{{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}' "$c" 2>>"$ERRLOG") && [ -n "$lc" ]; then
+    kv "LOG_CONFIG $c" "$lc" | mask
+  else
+    req_fail LOG_CONFIG "$c"; kv "LOG_CONFIG $c" UNREADABLE
+  fi
+done
+LR_STATE=$(host_path -f "$NGINX_LOGROTATE")
+if [ "$LR_STATE" = PRESENT ]; then
+  if LR=$(sudo -n cat "$NGINX_LOGROTATE" 2>>"$ERRLOG"); then
+    # Directives only; the file is never printed as is (a mail directive would carry an address).
+    LR=$(printf '%s\n' "$LR" | sed -e 's/#.*//')
+    kv NGINX_LOGROTATE_FILE "$NGINX_LOGROTATE"
+    kv NGINX_LOGROTATE_FREQUENCY "$(printf '%s\n' "$LR" | grep -o -w -E 'hourly|daily|weekly|monthly|yearly' | sort -u | paste -sd, -)"
+    kv NGINX_LOGROTATE_ROTATE "$(printf '%s\n' "$LR" | sed -n -E 's/^[[:space:]]*rotate[[:space:]]+(-?[0-9]+).*/\1/p' | paste -sd, -)"
+    kv NGINX_LOGROTATE_MAXAGE "$(printf '%s\n' "$LR" | sed -n -E 's/^[[:space:]]*maxage[[:space:]]+([0-9]+).*/\1/p' | paste -sd, -)"
+    kv NGINX_LOGROTATE_SIZE "$(printf '%s\n' "$LR" | sed -n -E 's/^[[:space:]]*(size|maxsize|minsize)[[:space:]]+([0-9]+[kMG]?).*/\1=\2/p' | paste -sd, -)"
+    kv NGINX_LOGROTATE_COMPRESS "$(printf '%s\n' "$LR" | grep -c -w -E '^[[:space:]]*compress')"
+    kv NGINX_LOGROTATE_MAIL_DIRECTIVES "$(printf '%s\n' "$LR" | grep -c -E '^[[:space:]]*mail[[:space:]]')"
+  else
+    req_fail NGINX_LOGROTATE_UNREADABLE "$NGINX_LOGROTATE"; kv NGINX_LOGROTATE UNREADABLE
+  fi
+elif [ "$LR_STATE" = ABSENT ]; then
+  kv NGINX_LOGROTATE "ABSENT $NGINX_LOGROTATE"
+else
+  req_fail NGINX_LOGROTATE_UNREADABLE "$NGINX_LOGROTATE ${LR_STATE:-sudo failed}"; kv NGINX_LOGROTATE UNREADABLE
+fi
+NL_STATE=$(host_path -d "$NGINX_LOG_DIR")
+if [ "$NL_STATE" = PRESENT ]; then
+  if NLOGS=$(sudo -n find "$NGINX_LOG_DIR" -maxdepth 1 -type f -printf '%T@\n' 2>>"$ERRLOG"); then
+    oldest=$(printf '%s\n' "$NLOGS" | grep . | sort -n | head -1)
+    kv NGINX_LOG_FILES "count=$(printf '%s\n' "$NLOGS" | grep -c .) oldest_age_days=$([ -n "$oldest" ] && age_days "$oldest" || echo none)"
+  else
+    req_fail NGINX_LOG_DIR_UNREADABLE "$NGINX_LOG_DIR"; kv NGINX_LOG_FILES UNREADABLE
+  fi
+elif [ "$NL_STATE" = ABSENT ]; then
+  kv NGINX_LOG_FILES "ABSENT $NGINX_LOG_DIR"
+else
+  req_fail NGINX_LOG_DIR_UNREADABLE "$NGINX_LOG_DIR ${NL_STATE:-sudo failed}"; kv NGINX_LOG_FILES UNREADABLE
+fi
+setting PG_LOG_STATEMENT log_statement "SHOW log_statement"
+setting PG_LOG_MIN_ERROR_STATEMENT log_min_error_statement "SHOW log_min_error_statement"
+setting PG_LOG_MIN_DURATION_STATEMENT log_min_duration_statement "SHOW log_min_duration_statement"
+setting PG_LOGGING_COLLECTOR logging_collector "SHOW logging_collector"
+
+sec "5. Kafka STT topics and Redis persistence"
+APPENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>/dev/null)
+topic_of() { local v; v=$(printf '%s\n' "$APPENV" | sed -n "s/^$1=//p" | tail -1); echo "${v:-$2}"; }
+if TOPICS=$(docker exec "$KAFKA" /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$KAFKA_BOOTSTRAP" --list 2>>"$ERRLOG"); then
+  for t in "$(topic_of STT_KAFKA_REQUEST_TOPIC field-visit.stt.request.v1)" "$(topic_of STT_KAFKA_RESULT_TOPIC field-visit.stt.result.v1)" \
+           "$(topic_of STT_KAFKA_DLQ_TOPIC field-visit.stt.request.dlq.v1)" "$(topic_of STT_KAFKA_RESULT_DLT_TOPIC field-visit.stt.result.dlt.v1)"; do
+    if ! [[ $t =~ ^[A-Za-z0-9._-]{1,200}$ ]]; then req_fail KAFKA_TOPIC_NAME_INVALID; kv KAFKA_TOPIC "INVALID_NAME(len=${#t})"; continue; fi
+    if ! printf '%s\n' "$TOPICS" | grep -F -x -q "$t"; then kv "KAFKA_TOPIC $t" "ABSENT (created on first use with broker defaults)"; continue; fi
+    r=$(docker exec "$KAFKA" /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$KAFKA_BOOTSTRAP" --entity-type topics \
+          --entity-name "$t" --describe --all 2>>"$ERRLOG" | grep -o -E '(^|[[:space:]])retention\.ms=-?[0-9]+' | head -1 | sed 's/.*=//')
+    case "$r" in
+      -1) kv "KAFKA_TOPIC $t" "retention.ms=-1 (unlimited)" ;;
+      ''|*[!0-9]*) req_fail KAFKA_TOPIC_CONFIG "$t"; kv "KAFKA_TOPIC $t" UNREADABLE ;;
+      *) kv "KAFKA_TOPIC $t" "retention.ms=$r (days=$((r / 86400000)))" ;;
+    esac
+  done
+else
+  req_fail KAFKA_TOPIC_LIST "$KAFKA"; kv KAFKA_TOPICS UNREADABLE
+fi
+# appendonly comes from the container command (the password next to it is never read or printed).
+if RCMD=$(docker inspect -f '{{json .Config.Cmd}}' "$REDIS" 2>>"$ERRLOG") && [ -n "$RCMD" ]; then
+  AOF=$(printf '%s' "$RCMD" | python3 -c '
+import json, sys
+a = json.load(sys.stdin) or []
+v = a[a.index("--appendonly") + 1] if "--appendonly" in a[:-1] else "ABSENT"
+print(v if v in ("yes", "no", "ABSENT") else "OTHER")' 2>>"$ERRLOG")
+  if [ -n "$AOF" ]; then kv REDIS_APPENDONLY "$AOF (container command; ABSENT = redis default no)"; else req_fail REDIS_COMMAND_UNPARSED "$REDIS"; kv REDIS_APPENDONLY UNREADABLE; fi
+else
+  req_fail REDIS_INSPECT "$REDIS"; kv REDIS_APPENDONLY UNREADABLE
+fi
+finish_step

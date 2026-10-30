@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.apartmentreview.repository.ApartmentReviewReposi
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingService;
@@ -41,6 +42,7 @@ public class ApartmentReviewService {
     private final CommunityTextModerationService textModerationService;
     private final ApartmentReviewPendingService pendingService;
     private final Clock clock;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     /** 작성·수정. 같은 요청을 다시 보내도 리뷰는 하나다. 제출하면 215 작성 대기를 완료한다. */
     @Transactional
@@ -48,6 +50,7 @@ public class ApartmentReviewService {
         requireApartment(apartmentId);
         BigDecimal rating = requireHalfStep(request.rating());
         String content = normalize(request.content());
+        ugcRulesAgreementService.requireAgreed(memberId);
         TextModerationResult moderation = textModerationService.inspect(content);
         textModerationService.rejectIfBlocked(moderation);
 

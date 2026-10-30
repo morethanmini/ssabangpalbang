@@ -2,7 +2,6 @@ import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
-import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -28,12 +27,12 @@ import {
   listFieldRecords,
   type FieldRecord,
 } from '@/features/checklist/api/fieldRecords';
+import { uploadFieldPhoto } from '@/features/checklist/fieldPhotoUpload';
 import { useChecklistItemStt } from '@/features/checklist/useChecklistItemStt';
 import {
   type DistributionItemOption,
   VoiceDistributionReviewView,
 } from '@/features/checklist/VoiceDistributionReviewView';
-import { uploadMedia } from '@/features/media/api/mediaUpload';
 import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
 import { useAuthStore } from '@/store/authStore';
 
@@ -203,29 +202,7 @@ export function RecordComposerView({
       setIsSaving(true);
       setErrorMessage(null);
       try {
-        const shouldResize = typeof asset.width === 'number' && asset.width > 1600;
-        const processed = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          shouldResize ? [{ resize: { width: 1600 } }] : [],
-          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG },
-        );
-        const contentType = 'image/jpeg';
-        // 발급 요청의 크기와 실제 S3 업로드 크기가 같아야 하므로 변환 결과를 기준으로
-        // 계산합니다. asset.fileSize를 쓰면 변환 전 원본 크기라 완료 검증에 실패합니다.
-        const sizeBytes = (await (await fetch(processed.uri)).blob()).size;
-
-        const uploaded = await uploadMedia(
-          accessToken,
-          {
-            fileUsage: 'FIELD_PHOTO',
-            contentType,
-            sizeBytes,
-            studyId,
-            localUri: processed.uri,
-            originalName: asset.fileName ?? undefined,
-          },
-          sessionVersion,
-        );
+        const uploaded = await uploadFieldPhoto(asset, { accessToken, sessionVersion, studyId });
         const record = await createPhotoRecord(
           studyId,
           checklistItemId,

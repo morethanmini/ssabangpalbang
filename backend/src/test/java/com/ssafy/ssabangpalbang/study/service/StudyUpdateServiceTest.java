@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
@@ -45,6 +46,7 @@ class StudyUpdateServiceTest {
     @Mock StudyDetailQueryRepository studyDetailQueryRepository;
     @Mock StudyNotificationPort studyNotificationPort;
     @Mock Clock clock;
+    @Mock UgcRulesAgreementService ugcRulesAgreementService;
 
     @InjectMocks StudyService service;
 

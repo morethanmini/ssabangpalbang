@@ -11,6 +11,8 @@ import com.ssafy.ssabangpalbang.media.domain.FileMeta;
 import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +38,8 @@ public class ChatMessageService {
     private final ChatImageValidator chatImageValidator;
     private final MemberRepository memberRepository;
     private final MediaPresignedUrlProvider mediaPresignedUrlProvider;
+    private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     /**
      * study 권한(멤버·SEND 가능 여부)은 ChatChannelInterceptor가 이미 검증했으므로
@@ -55,10 +59,12 @@ public class ChatMessageService {
         Member sender = memberRepository.findById(senderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         ChatSenderResponse senderResponse = ChatSenderResponse.from(sender);
+        requireRulesAgreed(senderId, clientMessageId);
 
         try {
             if (messageType == MessageType.TEXT) {
                 String content = requireContent(request.content());
+                rejectIfBlocked(content, clientMessageId);
                 chatMessageWriter.saveText(studyId, senderId, content, clientMessageId, senderResponse);
             } else {
                 FileMeta fileMeta = chatImageValidator.validate(studyId, senderId, request.imageFileId());
@@ -126,6 +132,24 @@ public class ChatMessageService {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
         return clientMessageId;
+    }
+
+    /** FE-012: 이용 규칙에 동의하지 않은 전송도 저장하지 않는다. 앱은 동의 뒤 같은 clientMessageId로 다시 보낸다. */
+    private void requireRulesAgreed(Long senderId, String clientMessageId) {
+        try {
+            ugcRulesAgreementService.requireAgreed(senderId);
+        } catch (BusinessException exception) {
+            throw new ChatSendRejectedException(exception, clientMessageId);
+        }
+    }
+
+    /** BE-028: 막힌 메시지는 저장하지 않으므로 같은 clientMessageId로 고쳐 다시 보낼 수 있다. */
+    private void rejectIfBlocked(String content, String clientMessageId) {
+        try {
+            textModerationService.rejectIfBlockedInStudyChat(content);
+        } catch (BusinessException exception) {
+            throw new ChatSendRejectedException(exception, clientMessageId);
+        }
     }
 
     private String requireContent(String content) {

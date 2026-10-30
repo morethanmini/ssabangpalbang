@@ -42,6 +42,7 @@ public class ChatbotAnswerWriter {
     private final ChatbotMessageRepository messageRepository;
     private final ChatbotConversationRepository conversationRepository;
     private final ObjectMapper objectMapper;
+    private final ChatbotPublicPhotoService publicPhotoService;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -120,6 +121,10 @@ public class ChatbotAnswerWriter {
                 serializeSources(response),
                 completedAt
         );
+        message.attachPhotoRefs(publicPhotoService.selectRefsJson(
+                event.apartmentId(),
+                event.question()
+        ));
         touchConversation(event.conversationId(), completedAt);
     }
 

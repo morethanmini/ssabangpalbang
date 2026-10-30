@@ -71,6 +71,20 @@ class ChatbotAnswerRequest(BaseModel):
         return value
 
 
+class TransactionFilter(BaseModel):
+    """Detail-screen filter of a 실거래 source (AI-001 상세 이동).
+
+    Same meaning as ``GET /apartments/{id}/transactions`` query parameters:
+    ``exclusiveArea`` (㎡, ±0.05 window, null = every area) and ``fromDate``
+    (yyyy-MM-dd, inclusive; the server fills toDate with today).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    exclusiveArea: float | None = None
+    fromDate: str
+
+
 class ChatbotAnswerSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -83,6 +97,7 @@ class ChatbotAnswerSource(BaseModel):
     sectionLabel: str | None = None
     url: str | None = None
     sourceAt: str | None = None
+    transactionFilter: TransactionFilter | None = None
 
 
 class ChatbotAnswerResponse(BaseModel):
@@ -151,7 +166,9 @@ class SearchQueryPayload(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1)
+    # The prompt asks for 3-8 keywords. A longer one is not a keyword query
+    # (e.g. an injected question echoing text back), so fall back instead.
+    query: str = Field(min_length=1, max_length=100)
 
     @field_validator("query")
     @classmethod

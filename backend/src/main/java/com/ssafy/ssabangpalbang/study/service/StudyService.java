@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.global.response.PageResponse;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplication;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
@@ -66,6 +67,7 @@ public class StudyService {
     private final StudyDetailQueryRepository studyDetailQueryRepository;
     private final StudyNotificationPort studyNotificationPort;
     private final Clock clock;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional
     public StudyCreateResponse create(Long memberId, StudyCreateRequest request) {
@@ -78,6 +80,7 @@ public class StudyService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         Apartment apartment = apartmentRepository.findById(request.apartmentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_NOT_FOUND));
+        ugcRulesAgreementService.requireAgreed(memberId);
 
         Study study = studyRepository.save(Study.create(
                 apartment.getId(),
@@ -125,6 +128,7 @@ public class StudyService {
         }
         validateUpdateDetails(request);
 
+        ugcRulesAgreementService.requireAgreed(memberId);
         study.updateDetails(request.title(), request.intro(), request.goal());
         return StudyUpdateResponse.from(study);
     }

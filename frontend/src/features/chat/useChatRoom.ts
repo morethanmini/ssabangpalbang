@@ -14,13 +14,25 @@ import { ChatApiError, type ChatMessage } from '@/features/chat/types';
 interface ChatFatalError {
   code: string;
   message: string;
+  /** 특정 전송이 거절됐을 때만 온다(BE-028). */
+  clientMessageId?: string;
 }
+
+/** 거절 응답과 맞춰 볼 최근 TEXT 전송 수. 더 오래된 전송은 막혀도 안내만 하고 글은 되돌리지 않는다. */
+const RECENT_TEXT_SEND_LIMIT = 20;
 
 export type ChatConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
   | 'disconnected';
+
+/** BE-028: 서버 점검에 막혀 저장되지 않은 메시지. 화면이 안내하고 입력칸에 되돌려 줍니다. */
+export interface ChatBlockedSend {
+  message: string;
+  /** 막힌 글(전송 ID로 찾음). 못 찾으면 null 이라 안내만 합니다. */
+  text: string | null;
+}
 
 export interface UseChatRoomOptions {
   /** 스터디 상세 화면에서 이미 알고 있으면 미리 넘겨줍니다. 모르면 서버가 SEND 시점에 알려줍니다. */
@@ -90,6 +102,9 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
   );
   const [isStudyCompleted, setIsStudyCompleted] = useState(initialStudyCompleted);
   const [fatalError, setFatalError] = useState<ChatFatalError | null>(null);
+  const [blockedSend, setBlockedSend] = useState<ChatBlockedSend | null>(null);
+  /** clientMessageId → 보낸 글. 거절 응답이 오면 이 ID로 막힌 글을 찾습니다. */
+  const recentTextSendsRef = useRef(new Map<string, string>());
   const [activeStudyId, setActiveStudyId] = useState(studyId);
 
   const clientRef = useRef<Client | null>(null);
@@ -106,6 +121,7 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
     setInitialHistoryReady(false);
     setIsLoadingInitial(true);
     setFatalError(null);
+    setBlockedSend(null);
     setIsStudyCompleted(initialStudyCompleted);
     setConnectionState(accessToken ? 'connecting' : 'disconnected');
   }
@@ -235,6 +251,11 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
         const payload = parseErrorPayload(frame.body);
         if (payload?.code === 'CHAT_STUDY_COMPLETED') {
           setIsStudyCompleted(true);
+        } else if (payload?.code === 'CONTENT_MODERATION_BLOCKED') {
+          const id = payload.clientMessageId;
+          const text = id === undefined ? null : (recentTextSendsRef.current.get(id) ?? null);
+          if (id !== undefined) recentTextSendsRef.current.delete(id);
+          setBlockedSend({ message: payload.message, text });
         }
       });
 
@@ -298,34 +319,46 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
       messageType: 'TEXT' | 'IMAGE';
       content: string | null;
       imageFileId: number | null;
-    }): boolean => {
+    }): string | null => {
       const client = clientRef.current;
       if (!client?.connected) {
-        return false;
+        return null;
       }
+      const clientMessageId = Crypto.randomUUID();
       try {
         client.publish({
           destination: `/pub/studies/${studyId}/chat/messages`,
-          body: JSON.stringify({ ...body, clientMessageId: Crypto.randomUUID() }),
+          body: JSON.stringify({ ...body, clientMessageId }),
         });
-        return true;
+        return clientMessageId;
       } catch {
         console.warn('[Chat] Failed to publish STOMP message.');
-        return false;
+        return null;
       }
     },
     [studyId],
   );
 
   const sendText = useCallback(
-    (text: string): boolean =>
-      publish({ messageType: 'TEXT', content: text, imageFileId: null }),
+    (text: string): boolean => {
+      const clientMessageId = publish({ messageType: 'TEXT', content: text, imageFileId: null });
+      if (clientMessageId === null) return false;
+      const recent = recentTextSendsRef.current;
+      recent.set(clientMessageId, text);
+      if (recent.size > RECENT_TEXT_SEND_LIMIT) {
+        const oldest = recent.keys().next().value;
+        if (oldest !== undefined) recent.delete(oldest);
+      }
+      return true;
+    },
     [publish],
   );
 
+  const clearBlockedSend = useCallback(() => setBlockedSend(null), []);
+
   const sendImage = useCallback(
     (imageFileId: number): boolean =>
-      publish({ messageType: 'IMAGE', content: null, imageFileId }),
+      publish({ messageType: 'IMAGE', content: null, imageFileId }) !== null,
     [publish],
   );
 
@@ -377,6 +410,8 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
     isConnected: connectionState === 'connected',
     isStudyCompleted,
     fatalError,
+    blockedSend,
+    clearBlockedSend,
     sendText,
     sendImage,
     deleteMessage,
