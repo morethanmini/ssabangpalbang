@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.moderation.dto.response;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportStatus;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -102,7 +104,13 @@ public final class AdminModerationResponses {
             String targetPart,
             ContentReportStatus status,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            JsonNode generation
     ) {
+        public Report(Long reportId, String source, Member reporter, ContentReportReason reason,
+                      String description, String snapshot, String targetPart, ContentReportStatus status,
+                      Instant createdAt, Instant updatedAt) {
+            this(reportId, source, reporter, reason, description, snapshot, targetPart, status, createdAt, updatedAt, null);
+        }
     }
 }

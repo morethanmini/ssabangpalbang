@@ -160,21 +160,25 @@ public class ContentReportTargetReader {
     /** 내 대화방의 AI 답변만 신고할 수 있다. 답변 작성자는 사람이 아니라 피신고자가 없다. */
     private Optional<Target> readChatbotAnswer(Long messageId, Long reporterId) {
         return jdbc.sql("""
-                        SELECT m.content
+                        SELECT m.content, m.generation_json::text AS generation_json
                         FROM chatbot_message m
                         JOIN chatbot_conversation c ON c.id = m.conversation_id
                         WHERE m.id = :id
                           AND m.role = 'ASSISTANT'
+                          AND m.status = 'COMPLETED'
                           AND c.member_id = :memberId
                         """)
                 .param("id", messageId)
                 .param("memberId", reporterId)
-                .query((rs, row) -> new Target(null, rs.getString("content")))
+                .query((rs, row) -> new Target(null, rs.getString("content"), rs.getString("generation_json")))
                 .optional();
     }
 
     /** ownerId는 피신고자 회원 ID(없으면 null), snapshot은 신고 당시 내용(없으면 null). */
-    public record Target(Long ownerId, String snapshot) {
+    public record Target(Long ownerId, String snapshot, String generationSnapshotJson) {
+        public Target(Long ownerId, String snapshot) {
+            this(ownerId, snapshot, null);
+        }
     }
 
     private record ChatRow(Long studyId, Long senderId, String content) {

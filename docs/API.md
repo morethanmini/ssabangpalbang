@@ -24349,6 +24349,23 @@ basisType = NONE
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 
 - 백엔드는 `POST /internal/v1/chatbot/answers`(FastAPI)를 HTTP로 호출한다.
+- FE-014/AI-017 생성 추적: 응답의 선택 필드 `generation`을 답변과 함께 저장한다. 계약과 배포 순서는 [FE-014 모델 추적](requirements/FE-014-MODEL-TRACE.md)을 따른다.
+
+  ```json
+  {
+    "generation": {
+      "mode": "LLM",
+      "provider": "gms-gemini",
+      "modelName": "요청한 모델명 또는 별칭",
+      "modelVersion": "제공사 응답에 포함된 모델 버전 또는 null",
+      "promptVersion": "sha256-프롬프트 모듈 소스 해시"
+    }
+  }
+  ```
+
+  `mode`는 `LLM`, 실거래 SQL 답변 `TRANSACTION`, 근거 부족 고정 안내 `STATIC`이다. 모델을 쓰지 않은 답변의 모델·프롬프트 정보는 null이다. 구버전 AI 응답과 과거 메시지는 `generation=null`을 허용하며 현재 설정으로 채우지 않는다.
+  앱의 신고 요청은 기존 `targetType=CHATBOT_ANSWER`, `targetId=messageId`, 사유·설명 그대로다. 서버가 본인 대화의 완료된 답변에서 생성 정보를 읽어 `content_report.generation_snapshot_json`에 최초 접수 시 복사한다. 재신고는 사유·설명만 갱신하며 생성 사본은 바꾸지 않는다.
+  기존 AI_OPS 권한·관리자 세션·열람 감사 기록이 적용되는 `GET /api/v1/admin/ai-ops/reports/targets/CHATBOT_ANSWER/{messageId}`의 `data.reports[].generation`으로 신고 당시 생성 정보를 읽는다. 원본이 삭제돼도 사본은 유지되고, 회원용 신고 응답에는 생성 정보를 추가하지 않는다.
 - 근거 검색용 임베딩 모델을 **SSAFY GPU에서 EC2 CPU로 옮겼다.**
 
 ```

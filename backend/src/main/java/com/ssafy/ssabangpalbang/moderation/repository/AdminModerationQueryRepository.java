@@ -1,5 +1,8 @@
 package com.ssafy.ssabangpalbang.moderation.repository;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportStatus;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -37,6 +40,8 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AdminModerationQueryRepository {
+
+    private static final ObjectMapper GENERATION_JSON = new ObjectMapper();
 
     private static final String OPEN = "status IN ('RECEIVED', 'IN_REVIEW')";
 
@@ -97,7 +102,7 @@ public class AdminModerationQueryRepository {
         return jdbc.sql("""
                         SELECT r.id, r.source, r.reporter_id, rm.nickname AS reporter_nickname,
                                r.reason, r.description, r.snapshot, r.target_part, r.status,
-                               r.created_at, r.updated_at,
+                               r.created_at, r.updated_at, r.generation_snapshot_json::text AS generation_json,
                                r.target_owner_id, om.nickname AS owner_nickname
                         FROM content_report r
                         LEFT JOIN member rm ON rm.id = r.reporter_id
@@ -118,11 +123,21 @@ public class AdminModerationQueryRepository {
                                 emptyToNull(rs.getString("target_part")),
                                 ContentReportStatus.valueOf(rs.getString("status")),
                                 instant(rs, "created_at"),
-                                instant(rs, "updated_at")
+                                instant(rs, "updated_at"),
+                                generation(rs.getString("generation_json"))
                         ),
                         member(rs, "target_owner_id", "owner_nickname")
                 ))
                 .list();
+    }
+
+    private static JsonNode generation(String json) {
+        if (json == null) return null;
+        try {
+            return GENERATION_JSON.readTree(json);
+        } catch (Exception exception) {
+            throw new IllegalStateException("신고 당시 생성 정보를 읽지 못했습니다.", exception);
+        }
     }
 
     /** 신고 이력 요약. 신고자·설명·스냅샷은 빼고 상태만 담는다. */
