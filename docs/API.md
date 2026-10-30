@@ -40126,3 +40126,9 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 ## BE-041 사업자 성과 API (2026-10-30)
 
 [집계·품질·조회 권한 계약](requirements/BE-041.md). 앱 JWT `POST /api/v1/metrics/ad-events`, 명시적 조회 grant가 있는 앱 회원 `GET /api/v1/business/performance`; 관리자 BM 세션 `GET /api/v1/admin/bm/performance`, `PUT/DELETE /api/v1/admin/bm/businesses/{businessId}/metric-viewers/{memberId}`. 소유권 자동 부여 없음, no-store. 관찰·유효·문의 사실·미구현 매출 소스 구분, 운영 수집 기본 차단.
+
+## 앱·관리자 실제 연결 (FE-046 / ADMIN-FE-004)
+
+앱 JWT `GET /api/v1/metrics/consent`는 승인된 수집 가능 여부·현재/저장 동의·버전·서버 문구·기간·광고 계측 가능 여부만 no-store로 반환한다. 승인 문구가 없으면 PUT도 503이며 DELETE 철회는 계속 허용한다. [앱 연결](requirements/FE-046.md) 참조.
+
+관리자 `/admin/bm/inquiries`와 `/admin/bm/performance`는 기존 BE-040/041 API를 사용한다. 연락처 명시 조회와 수동 사실 기록·기간별 성과만 제공하며 외부 발송/과금 API를 추가하지 않는다. [관리자 화면 계약](requirements/ADMIN-FE-004.md), [통합 검증](review/BM_CONNECTIONS_VERIFICATION.md) 참조.
