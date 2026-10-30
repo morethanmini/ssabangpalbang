@@ -20,24 +20,36 @@ import java.util.stream.Collectors;
 public class ListingPublicationReader {
     private final PropertyListingRepository listings;
     private final ApartmentRepository apartments;
+    private final ListingPublicPhotos photos;
     private final Clock clock;
-    public ListingPublicationReader(PropertyListingRepository listings,ApartmentRepository apartments,Clock clock){this.listings=listings;this.apartments=apartments;this.clock=clock;}
+    public ListingPublicationReader(PropertyListingRepository listings,ApartmentRepository apartments,ListingPublicPhotos photos,Clock clock){this.listings=listings;this.apartments=apartments;this.photos=photos;this.clock=clock;}
+    private record Candidate(ListingRow row,ListingPublicPhotos.Manifest manifest){}
+    public record PhotoTicket(long listingId,long version,long businessVersion,long officeVersion,long detailsRevision,
+                              long photoRevision,ListingPublicPhotos.Asset asset){}
 
     public ListingFeedResponse feed(ListingFeedQuery query,ListingFeedContext context){
         requireApartment(context.apartmentId());Instant now=now();int size=query.size()==null?20:query.size();
         var scanned=listings.publicIds(context.apartmentId(),query.beforeId(),PageRequest.of(0,size+1));
         boolean more=scanned.size()>size;var page=more?scanned.subList(0,size):scanned;
         Map<Long,ListingRow> rows=page.isEmpty()?Map.of():listings.rows(page).stream().collect(Collectors.toMap(ListingRow::getId,Function.identity()));
-        var items=page.stream().map(rows::get).filter(Objects::nonNull).filter(r->ready(r,now)&&matches(r,context.filters())).map(this::item).toList();
+        var items=page.stream().map(rows::get).filter(Objects::nonNull).filter(r->matchesSafe(r,context.filters()))
+                .map(r->candidate(r,now)).filter(Objects::nonNull).map(c->item(c.row())).toList();
         return new ListingFeedResponse("LIVE",true,now,context,items,more?page.get(page.size()-1):null,more,new ListingFeedResponse.Policy(null,null));
     }
     public PublicListingDetail detail(long id){
-        var r=required(id,now());return new PublicListingDetail(now(),item(r),0,null,List.of());
+        Instant now=now();var c=required(id,now);var m=c.manifest();
+        return new PublicListingDetail(now,item(c.row()),m.revision(),m.cover(),m.assets().stream().map(a->a.publicView(id)).toList());
     }
-    private ListingRow required(long id,Instant now){
+    public PhotoTicket photo(long id,UUID assetId){
+        var c=required(id,now());var r=c.row();var m=c.manifest();
+        var asset=m.assets().stream().filter(a->a.id().equals(assetId)).findFirst().orElseThrow(()->new BusinessException(ErrorCode.LISTING_NOT_FOUND));
+        return new PhotoTicket(id,r.getVersion(),r.getBusinessVersion(),r.getOfficeVersion(),r.getDetailsRevision(),m.revision(),asset);
+    }
+    private Candidate required(long id,Instant now){
         var r=listings.row(id).orElseThrow(()->new BusinessException(ErrorCode.LISTING_NOT_FOUND));
-        if(!ready(r,now))throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);return r;
+        var c=candidate(r,now);if(c==null)throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);return c;
     }
+    private Candidate candidate(ListingRow r,Instant now){if(!ready(r,now))return null;var m=photos.read(r.getId());return m==null?null:new Candidate(r,m);}
     private boolean ready(ListingRow r,Instant now){
         if(!ListingReadinessService.evaluate(r,now).candidateEligible()||r.getApartmentName()==null||r.getApartmentName().isBlank()
                 ||r.getOfficeDetails()==null||r.getOfficeDetails().officeName()==null||r.getOfficeDetails().officeName().isBlank())return false;
@@ -50,7 +62,8 @@ public class ListingPublicationReader {
                 new PublicListingItem.Price(number(p.saleWon()),number(p.depositWon()),number(p.monthlyRentWon())),number(c.exclusiveArea()),c.floorDescription(),c.moveInDescription(),
                 c.confirmedOn(),r.getDetailsRevision(),"APPROVED",true,r.getOfficeVerification().validUntil());
     }
-    private static boolean matches(ListingRow r,ListingFeedContext.Filters f){
+    private static boolean matchesSafe(ListingRow r,ListingFeedContext.Filters f){
+        if(r.getContent()==null||r.getContent().tradeType()==null||r.getContent().price()==null)return false;
         var c=r.getContent();var p=c.price();return(f.tradeType()==null||c.tradeType().name().equals(f.tradeType()))
                 &&range(p.saleWon(),f.minSaleWon(),f.maxSaleWon())&&range(p.depositWon(),f.minDepositWon(),f.maxDepositWon())
                 &&range(p.monthlyRentWon(),f.minMonthlyRentWon(),f.maxMonthlyRentWon())&&range(c.exclusiveArea(),f.minAreaM2(),f.maxAreaM2());

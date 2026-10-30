@@ -69,6 +69,9 @@ class BmListingLiveHttpTest extends ListingAdminHttpContract {
     @Test void publicDetailNeverAcceptsAdminCookieOrQueryActivation()throws Exception{
         var c=loginBm();var r=request(c);long id=approve(c,r);
         mvc.perform(get(APP+"/"+id).secure(true).cookie(c.session())).andExpect(status().isUnauthorized());
+        String photo=APP+"/"+id+"/photos/"+java.util.UUID.randomUUID()+"/content";
+        mvc.perform(get(photo)).andExpect(status().isUnauthorized());
+        mvc.perform(get(photo).secure(true).cookie(c.session())).andExpect(status().isUnauthorized());
         appUser();mvc.perform(get(APP+"/"+id+"?enabled=true").header("Authorization","Bearer listing-user"))
                 .andExpect(status().isBadRequest());
     }
