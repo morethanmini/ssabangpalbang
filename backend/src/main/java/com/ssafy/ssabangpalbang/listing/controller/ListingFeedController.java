@@ -1,7 +1,7 @@
 package com.ssafy.ssabangpalbang.listing.controller;
 
 import com.ssafy.ssabangpalbang.listing.dto.*;
-import com.ssafy.ssabangpalbang.listing.service.ListingFeedService;
+import com.ssafy.ssabangpalbang.listing.service.ListingAppService;
 import com.ssafy.ssabangpalbang.listing.response.ListingResponseCode;
 import com.ssafy.ssabangpalbang.global.error.*;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
@@ -15,25 +15,25 @@ import java.util.Set;
 @RestController @RequiredArgsConstructor
 @RequestMapping("/api/v1/advertising/listings")
 public class ListingFeedController {
-    private final ListingFeedService service;
+    private final ListingAppService service;
     private static final Set<String> KEYS=Set.of("placement","apartmentId","west","south","east","north","tradeType",
             "minSaleWon","maxSaleWon","minDepositWon","maxDepositWon","minMonthlyRentWon","maxMonthlyRentWon",
             "minAreaM2","maxAreaM2","beforeId","size");
 
     @GetMapping
-    @Operation(summary="앱 매물 조회 계약",description="앱 JWT 필수. 현재 DISABLED/빈 목록만 제공하며 개인화·GPS·활성화 입력을 받지 않습니다.")
+    @Operation(summary="앱 단지 상세 매물 조회",description="앱 JWT 필수. 서버 gate 기본false, DETAIL 외는 비노출. 개인화·GPS·활성화 입력을 받지 않습니다.")
     public ResponseEntity<ApiResponse<ListingFeedResponse>> get(@ModelAttribute ListingFeedQuery query,
             @RequestParam MultiValueMap<String,String> parameters) {
         validateKeys(parameters,KEYS);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(ApiResponse.success(ListingResponseCode.LISTING_FEED_SUCCESS,service.disabled(query)));
+                .body(ApiResponse.success(ListingResponseCode.LISTING_FEED_SUCCESS,service.feed(query)));
     }
     @GetMapping("/{listingId}")
-    @Operation(summary="미공개 앱 매물 상세",description="공개 승인 전에는 모든 양의 ID에 동일한 404를 제공합니다. 관리자 API를 우회하지 않습니다.")
-    public ResponseEntity<Void> detail(@PathVariable Long listingId,@RequestParam MultiValueMap<String,String> parameters) {
+    @Operation(summary="앱 공개 매물 상세",description="서버 gate 기본false. 미승인·변경·중지·만료 자료는 동일404. 관리자 API를 우회하지 않습니다.")
+    public ResponseEntity<ApiResponse<PublicListingDetail>> detail(@PathVariable Long listingId,@RequestParam MultiValueMap<String,String> parameters) {
         validateKeys(parameters,Set.of());
         if(listingId==null||listingId<=0)throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
-        throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(ListingResponseCode.LISTING_DETAIL_SUCCESS,service.detail(listingId)));
     }
     private static void validateKeys(MultiValueMap<String,String> parameters,Set<String> allowed) {
         if(parameters.entrySet().stream().anyMatch(e->!allowed.contains(e.getKey())||e.getValue().size()!=1))
