@@ -31,7 +31,8 @@ public class ContentReportService {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS);
         }
 
-        Target target = targetReader.read(request.targetType(), request.targetId(), reporterId)
+        String targetPart = request.normalizedTargetPart();
+        Target target = targetReader.read(request.targetType(), request.targetId(), targetPart, reporterId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND
                 ));
@@ -39,7 +40,6 @@ public class ContentReportService {
             throw new BusinessException(ErrorCode.CONTENT_REPORT_SELF_TARGET);
         }
 
-        String targetPart = request.normalizedTargetPart();
         String description = request.normalizedDescription();
         return contentReportRepository.insertIfAbsent(new NewReport(
                         reporterId,
@@ -49,7 +49,8 @@ public class ContentReportService {
                         target.ownerId(),
                         request.reason(),
                         description,
-                        target.snapshot()
+                        target.snapshot(),
+                        target.generationSnapshotJson()
                 ))
                 .flatMap(contentReportRepository::findById)
                 .map(created -> ContentReportResponse.of(created, false))

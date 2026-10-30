@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.moderation.repository;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.chat.port.StudyMembershipPort;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import lombok.RequiredArgsConstructor;
@@ -18,12 +20,17 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ContentReportTargetReader {
 
+    private static final ObjectMapper RESULT_JSON = new ObjectMapper();
+    private static final String CATEGORY_PART = "CATEGORY:";
+
     private final JdbcClient jdbc;
     private final StudyMembershipPort studyMembershipPort;
 
+    /** targetPart는 AI 리포트의 문구 위치다(없으면 빈 문자열). */
     public Optional<Target> read(
             ContentReportTargetType type,
             Long targetId,
+            String targetPart,
             Long reporterId
     ) {
         return switch (type) {
@@ -31,10 +38,30 @@ public class ContentReportTargetReader {
             case COMMENT -> readComment(targetId);
             case CHAT_MESSAGE -> readChatMessage(targetId, reporterId);
             case MEMBER_REVIEW -> readMemberReview(targetId);
-            case AI_REPORT -> readAiReport(targetId, reporterId);
+            case AI_REPORT -> readAiReport(targetId, targetPart, reporterId);
             case CHATBOT_ANSWER -> readChatbotAnswer(targetId, reporterId);
             case APARTMENT_REVIEW -> readApartmentReview(targetId);
+            case MESSAGE -> readMessage(targetId, reporterId);
         };
+    }
+
+    /** 받은 사람만 쪽지를 신고할 수 있다. 남의 쪽지·쪽지가 아닌 알림은 없는 것과 같게 비어 있다. */
+    private Optional<Target> readMessage(Long notificationId, Long reporterId) {
+        return jdbc.sql("""
+                        SELECT actor_id, body
+                        FROM notification
+                        WHERE id = :id
+                          AND type = 'MESSAGE'
+                          AND recipient_id = :reporterId
+                          AND actor_id IS NOT NULL
+                        """)
+                .param("id", notificationId)
+                .param("reporterId", reporterId)
+                .query((rs, row) -> new Target(
+                        rs.getLong("actor_id"),
+                        rs.getString("body")
+                ))
+                .optional();
     }
 
     /** 공개 리뷰만 신고할 수 있다(ApartmentReviewRepository 공개 목록과 같은 조건). */
@@ -124,11 +151,12 @@ public class ContentReportTargetReader {
 
     /**
      * ReportStatusService의 열람 규칙과 같다: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버만.
-     * 리포트 본문은 크고 공용 산출물이라 스냅샷 없이 ID만 남긴다.
+     * 리포트가 다시 생성돼도 신고 내용을 알 수 있게 신고한 위치의 문구와 생성 정보를 함께 남긴다.
      */
-    private Optional<Target> readAiReport(Long reportId, Long reporterId) {
+    private Optional<Target> readAiReport(Long reportId, String targetPart, Long reporterId) {
         return jdbc.sql("""
-                        SELECT 1
+                        SELECT r.result_json::text AS result_json,
+                               r.generation_json::text AS generation_json
                         FROM report r
                         WHERE r.id = :id
                           AND (
@@ -153,28 +181,70 @@ public class ContentReportTargetReader {
                         """)
                 .param("id", reportId)
                 .param("memberId", reporterId)
-                .query((rs, row) -> new Target(null, null))
+                .query((rs, row) -> new Target(
+                        null,
+                        aiReportPart(rs.getString("result_json"), targetPart),
+                        rs.getString("generation_json")
+                ))
                 .optional();
+    }
+
+    /**
+     * 전체(빈 위치)는 제목과 요약, SUMMARY는 요약, CATEGORY:분야는 그 분야 요약과 참여자 의견이다.
+     * 결과가 없거나 위치를 찾지 못하면 null이다.
+     */
+    private static String aiReportPart(String resultJson, String targetPart) {
+        if (resultJson == null) return null;
+        JsonNode result;
+        try {
+            result = RESULT_JSON.readTree(resultJson);
+        } catch (Exception exception) {
+            throw new IllegalStateException("리포트 결과를 읽지 못했습니다.", exception);
+        }
+        if (targetPart.isEmpty()) {
+            return result.path("title").asText() + "\n\n" + result.path("summary").asText();
+        }
+        if (targetPart.equals("SUMMARY")) {
+            return result.path("summary").asText();
+        }
+        if (!targetPart.startsWith(CATEGORY_PART)) return null;
+        String name = targetPart.substring(CATEGORY_PART.length());
+        for (JsonNode category : result.path("categories")) {
+            if (!name.equals(category.path("category").asText())) continue;
+            StringBuilder text = new StringBuilder(category.path("summary").asText());
+            for (JsonNode opinion : category.path("participantOpinions")) {
+                text.append(text.isEmpty() ? "" : "\n")
+                        .append(opinion.path("participantLabel").asText())
+                        .append(": ")
+                        .append(opinion.path("summary").asText());
+            }
+            return text.toString();
+        }
+        return null;
     }
 
     /** 내 대화방의 AI 답변만 신고할 수 있다. 답변 작성자는 사람이 아니라 피신고자가 없다. */
     private Optional<Target> readChatbotAnswer(Long messageId, Long reporterId) {
         return jdbc.sql("""
-                        SELECT m.content
+                        SELECT m.content, m.generation_json::text AS generation_json
                         FROM chatbot_message m
                         JOIN chatbot_conversation c ON c.id = m.conversation_id
                         WHERE m.id = :id
                           AND m.role = 'ASSISTANT'
+                          AND m.status = 'COMPLETED'
                           AND c.member_id = :memberId
                         """)
                 .param("id", messageId)
                 .param("memberId", reporterId)
-                .query((rs, row) -> new Target(null, rs.getString("content")))
+                .query((rs, row) -> new Target(null, rs.getString("content"), rs.getString("generation_json")))
                 .optional();
     }
 
     /** ownerId는 피신고자 회원 ID(없으면 null), snapshot은 신고 당시 내용(없으면 null). */
-    public record Target(Long ownerId, String snapshot) {
+    public record Target(Long ownerId, String snapshot, String generationSnapshotJson) {
+        public Target(Long ownerId, String snapshot) {
+            this(ownerId, snapshot, null);
+        }
     }
 
     private record ChatRow(Long studyId, Long senderId, String content) {

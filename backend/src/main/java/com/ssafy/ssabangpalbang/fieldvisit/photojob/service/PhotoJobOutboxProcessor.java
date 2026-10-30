@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.PhotoJobDispatchPort;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobOutboxRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftAnalysisService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -35,6 +36,7 @@ public class PhotoJobOutboxProcessor {
     private final PhotoJobRepository photoJobRepository;
     private final PhotoJobDispatchPort dispatchPort;
     private final PhotoJobProperties properties;
+    private final PhotoDraftAnalysisService draftAnalysisService;
     private final Clock clock;
 
     @Transactional
@@ -69,6 +71,9 @@ public class PhotoJobOutboxProcessor {
             );
             if (exhausted) {
                 job.fail(FAILURE_CODE, FAILURE_REASON, true, now);
+                if (job.isDraftJob()) {
+                    draftAnalysisService.onJobFailed(job);
+                }
             }
             return;
         }

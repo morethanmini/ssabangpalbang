@@ -2,12 +2,12 @@ package com.ssafy.ssabangpalbang.fieldvisit.photojob.service;
 
 import java.time.Duration;
 
-final class PhotoJobPropertiesFixture {
+public final class PhotoJobPropertiesFixture {
 
     private PhotoJobPropertiesFixture() {
     }
 
-    static PhotoJobProperties enabled(int dispatchMaxAttempts) {
+    public static PhotoJobProperties enabled(int dispatchMaxAttempts) {
         return properties(true, dispatchMaxAttempts, 3);
     }
 

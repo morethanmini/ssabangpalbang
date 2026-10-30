@@ -45,7 +45,7 @@ class ContentReportServiceTest {
     @Test
     void 처음_신고하면_피신고자와_스냅샷을_저장하고_빈_설명은_null로_둔다() {
         when(rateLimiter.tryAcquire(REPORTER)).thenReturn(true);
-        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, REPORTER))
+        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, "", REPORTER))
                 .thenReturn(Optional.of(new Target(9L, "댓글 내용")));
         when(repository.insertIfAbsent(any())).thenReturn(Optional.of(100L));
         when(repository.findById(100L)).thenReturn(Optional.of(row()));
@@ -64,7 +64,7 @@ class ContentReportServiceTest {
     @Test
     void 이미_신고한_대상이면_기존_신고를_갱신해_중복으로_돌려준다() {
         when(rateLimiter.tryAcquire(REPORTER)).thenReturn(true);
-        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, REPORTER))
+        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, "", REPORTER))
                 .thenReturn(Optional.of(new Target(9L, "댓글 내용")));
         when(repository.insertIfAbsent(any())).thenReturn(Optional.empty());
         when(repository.refreshIfReceived(REPORTER, ContentReportTargetType.COMMENT, 30L, "",
@@ -81,13 +81,13 @@ class ContentReportServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
-        verify(targetReader, never()).read(any(), any(), any());
+        verify(targetReader, never()).read(any(), any(), any(), any());
     }
 
     @Test
     void 볼_수_없는_대상과_본인_콘텐츠는_저장하지_않는다() {
         when(rateLimiter.tryAcquire(REPORTER)).thenReturn(true);
-        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, REPORTER))
+        when(targetReader.read(ContentReportTargetType.COMMENT, 30L, "", REPORTER))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(new Target(REPORTER, "내 댓글")));
 

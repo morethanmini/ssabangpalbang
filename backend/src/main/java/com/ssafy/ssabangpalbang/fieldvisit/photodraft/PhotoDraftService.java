@@ -17,6 +17,8 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,13 +38,15 @@ import java.util.stream.Collectors;
 /**
  * BE-076(S15P31F104-236) 사진 초안 접수·조회·취소. 적용은 {@link PhotoDraftApplyService}.
  *
- * <p>AI 항목 추천(AI-005)은 아직 연결 전이라 초안은 바로 READY이고 추천은 빈 목록이다. 사용자는 직접 항목을 골라 적용할 수 있다.</p>
+ * <p>AI 분석(관찰 → 항목 추천)을 켜 두었으면 접수 때 분석 작업을 넣고 ANALYZING으로 돌려준다({@link PhotoDraftAnalysisService}).
+ * 꺼져 있으면 바로 READY이고 추천은 빈 목록이다. 사용자는 언제든 직접 항목을 골라 적용할 수 있다.</p>
  */
 @Service
 @RequiredArgsConstructor
 public class PhotoDraftService {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final Logger log = LoggerFactory.getLogger(PhotoDraftService.class);
 
     private final FieldVisitAccessService fieldVisitAccessService;
     private final FieldPhotoValidator fieldPhotoValidator;
@@ -50,6 +54,7 @@ public class PhotoDraftService {
     private final FieldPhotoDraftSuggestionRepository suggestionRepository;
     private final FieldRecordRepository fieldRecordRepository;
     private final ChecklistAnswerRepository checklistAnswerRepository;
+    private final PhotoDraftAnalysisService draftAnalysisService;
 
     public record CreateResult(boolean created, PhotoDraftResponse body) {
     }
@@ -81,7 +86,7 @@ public class PhotoDraftService {
             FieldPhotoDraft saved = draftRepository.saveAndFlush(
                     FieldPhotoDraft.create(sessionId, memberId, photo.getId(), clientRequestId, Instant.now())
             );
-            return new CreateResult(true, toResponse(saved));
+            return new CreateResult(true, toResponse(startAnalysis(saved)));
         } catch (DataIntegrityViolationException exception) {
             var sameKey = draftRepository.findByClientRequestId(clientRequestId);
             if (sameKey.isPresent()) {
@@ -91,6 +96,19 @@ public class PhotoDraftService {
                     .orElseThrow(() -> exception);
             return new CreateResult(false, toResponse(raced));
         }
+    }
+
+    /** 분석을 켜 두었으면 분석을 시작한다. 실패해도 초안은 READY로 남아 직접 고를 수 있으므로 접수는 성공시킨다. */
+    private FieldPhotoDraft startAnalysis(FieldPhotoDraft saved) {
+        if (!draftAnalysisService.isEnabled()) {
+            return saved;
+        }
+        try {
+            draftAnalysisService.start(saved.getId());
+        } catch (RuntimeException exception) {
+            log.warn("사진 초안 분석을 시작하지 못했습니다. draftId={}", saved.getId(), exception);
+        }
+        return draftRepository.findById(saved.getId()).orElse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -122,6 +140,7 @@ public class PhotoDraftService {
             throw new BusinessException(ErrorCode.FIELD_PHOTO_DRAFT_ALREADY_APPLIED);
         }
         draft.cancel(Instant.now());
+        draftAnalysisService.onDraftClosed(draft.getId());
         return toResponse(draft);
     }
 

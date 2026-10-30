@@ -10,13 +10,22 @@
 /** true 면 모든 화면에 신고 버튼이 나타난다. false 로 돌리면 전부 숨는다. */
 export const CONTENT_REPORT_ENABLED = true;
 
-/** 신고 대상. 서버 ContentReportTargetType 중 앱에 진입점이 있는 것. */
+/**
+ * 신고 대상. 서버 ContentReportTargetType 중 앱에서 보내는 것.
+ * MESSAGE(받은 1:1 쪽지, BE-034 S15P31F104-147)는 알림함 신고 진입점을 101(FE)에서 붙인다.
+ */
 export type ContentReportTargetType =
-  'POST' | 'COMMENT' | 'CHAT_MESSAGE' | 'AI_REPORT' | 'CHATBOT_ANSWER' | 'APARTMENT_REVIEW';
+  | 'POST'
+  | 'COMMENT'
+  | 'CHAT_MESSAGE'
+  | 'AI_REPORT'
+  | 'CHATBOT_ANSWER'
+  | 'APARTMENT_REVIEW'
+  | 'MESSAGE';
 
 export interface ContentReportTarget {
   targetType: ContentReportTargetType;
-  /** postId·commentId·messageId·reportId·아파트 리뷰 reviewId. */
+  /** postId·commentId·messageId·reportId·아파트 리뷰 reviewId·받은 쪽지의 notificationId. */
   targetId: number;
   /** 리포트 안의 문구 위치(예: SUMMARY, CATEGORY:교통). 서버는 AI_REPORT 에만 받는다. 그 밖에는 null. */
   targetPart: string | null;

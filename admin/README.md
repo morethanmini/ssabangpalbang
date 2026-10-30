@@ -381,18 +381,9 @@ K-apt 수집 실패 단지와 같음(224 중복 확인 `KAPT_LOAD_FAILED`) · �
 - 새로고침·직접 주소 입력이 동작하려면 `/admin/` 아래 없는 파일 요청을 `index.html` 로 돌려야 합니다.
 - 끝 슬래시 없는 `/admin` 도 `/admin/` 으로 넘겨야 합니다. 라우터가 홈 주소를 `/admin` 으로 만들어서, 빠지면 홈에서 새로고침·뒤로가기를 할 때 화면이 안 뜹니다(개발 서버는 `vite.config.ts` 가 같은 처리를 합니다).
 
-nginx 예:
-
-```nginx
-location = /admin {
-    return 301 /admin/;
-}
-
-location /admin/ {
-    alias /var/www/ssabangpalbang-admin/;
-    try_files $uri $uri/ /admin/index.html;
-}
-```
+운영 nginx 설정·릴리즈 설치·롤백·산출물 점검·smoke는 [docs/ops/ADMIN_WEB_RELEASE.md](../docs/ops/ADMIN_WEB_RELEASE.md)가 기준입니다
+(스니펫 `infra/nginx/snippets/ssabangpalbang-admin-web.conf`, 설치 `infra/nginx/install-admin-web.sh`). 빌드 env는 `VITE_KAKAO_MAP_APP_KEY`,
+`VITE_FIELD_VISIT_OVERVIEW`만 허용하고, 빌드 뒤 `sh ../infra/nginx/install-admin-web.sh check --dist dist` 로 점검합니다.
 
 - 검색 노출 방지: `index.html` 에 `noindex` 를 넣어 두었습니다.
 - 등록 화면 카카오 지도: 운영 빌드(`npm run build`) 때 `VITE_KAKAO_MAP_APP_KEY` 를 env 로 주입해야 번들에 들어갑니다(없으면 기존 등록 화면).

@@ -502,7 +502,7 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
-| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 1단계 | 박진우 |
+| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 2단계(AI 분석 연결, 기본 꺼짐) | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports/cumulative` | 같은 단지 누적 리포트 조회 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
@@ -613,6 +613,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/admin/auth/login` | 관리자 로그인 | 진행 중 | 이상민 |
 | `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-evidence-files/{fileId}/view-url` | 관리자 거주 증빙 열람 URL 발급(기본 비활성) | 진행 중 | 최태선 |
 
 ## 상세 API 명세
 
@@ -3649,6 +3650,7 @@ GET /api/v1/members/12?section=STUDIES&studyStatus=ACTIVE&page=0&size=20
 - `isBlocked`는 로그인 회원이 대상 회원을 차단했는지 나타낸다(BE-023). 본인이면 `false`다.
 - 대상이 로그인 회원을 차단한 경우에도 `canFollow`·`canSendMessage`는 `false`지만, 그 사실은 응답에 드러내지 않는다(`isBlocked`는 `false`).
 - 팔로잉 탭에서는 로그인 회원이 차단한 회원을 뺀다. 헤더의 `followingCount`는 차단과 무관한 전체 수다.
+- 팔로잉 탭 항목의 `canFollow`·`canSendMessage`도 같은 규칙이다. 항목 회원이 로그인 회원을 차단했으면 둘 다 `false`다(BE-034). 이 항목은 목록에서 빼지 않고 차단 여부 필드도 내보내지 않는다(빼면 차단 사실이 드러난다).
 
 #### 탭별 목록
 
@@ -3937,6 +3939,7 @@ following_id = 15
 - 신규 팔로우 관계가 생성되면 대상 회원의 알림함에 `MEMBER_FOLLOWED` 알림을 저장한다.
 - 이미 팔로우 중인 관계의 멱등 응답과 팔로우 해제에는 알림을 추가하지 않는다.
 - 대상 회원이 서비스 알림에 동의하고 등록된 FCM 토큰이 있으면 모든 기기로 Push를 전송한다.
+- Push는 팔로우 저장이 커밋된 뒤 보낸다. 보내기 직전에 두 회원 사이 차단(어느 쪽이든)을 다시 확인하고, 차단이면 Push를 보내지 않는다(FCM 0회, `MEMBER_FOLLOWED` 알림 행은 남는다). 차단 확인이 실패해도 요청 결과는 바뀌지 않는다(BE-034).
 
 ### Response
 
@@ -6744,7 +6747,7 @@ Authorization: Bearer {accessToken}
 
 #### 알림 배지
 
-- `unreadNotificationCount`는 로그인 회원의 `notification.is_read=false` 건수다.
+- `unreadNotificationCount`는 로그인 회원의 `notification.is_read=false` 건수다. 단 내가 차단한 회원이 보낸 `MESSAGE`·`MEMBER_FOLLOWED`는 세지 않는다(BE-034, 알림 목록 조회의 "차단 숨김"과 같은 기준).
 - 값이 `1` 이상이면 프론트는 상단 알림 아이콘에 읽지 않음 표시를 노출한다.
 - 알림 목록 자체는 `GET /api/v1/notifications`에서 조회한다.
 
@@ -7192,7 +7195,8 @@ read_at = 현재 시각
 - 읽음 처리만 수행하며 알림 데이터를 삭제하지 않는다.
 - 읽음 처리는 FCM Push 수신 여부나 회원의 알림 수신 설정을 변경하지 않는다.
 - 알림의 이동 대상이 삭제됐거나 접근 불가능해도 알림 자체는 읽음 처리할 수 있다.
-- 읽음 처리 후 로그인한 회원의 현재 읽지 않은 전체 알림 수를 다시 계산하여 반환한다.
+- 읽음 처리 후 로그인한 회원의 현재 읽지 않은 전체 알림 수를 다시 계산하여 반환한다. 이 수는 알림 목록 조회의 "차단 숨김" 기준을 따른다(BE-034).
+- 목록에서 숨긴 알림(내가 차단한 회원의 쪽지·팔로우 알림)도 ID로 직접 요청하면 본인 알림이므로 읽음 처리한다.
 - 처리 과정은 하나의 트랜잭션에서 수행한다.
 
 #### 알림 소유권 확인 예시
@@ -13971,7 +13975,7 @@ Authorization: Bearer {accessToken}
 - 각 그룹은 `sent_at DESC, id DESC`로 정렬한다.
 - `cursor`에는 스냅샷 최대 ID·시각·필터·현재 그룹·마지막 정렬 키가 서명되어 있으며 서버만 해석한다.
 - `unreadOnly=true`이면 `is_read=false`인 알림만 반환한다.
-- 전체 미읽음 알림 수를 `unreadCount`로 반환한다.
+- 전체 미읽음 알림 수를 `unreadCount`로 반환한다(아래 "차단 숨김" 기준).
 - `actor_id`가 있으면 발신자 공개 프로필 요약을 반환한다.
 - MVP 메시지는 `category=MESSAGE`, `type=MESSAGE`이며 정식 쪽지방으로 이동하지 않는다.
 - `targetId`는 주 대상 ID, `targetSubId`는 일정·댓글 등 보조 대상 ID다.
@@ -13979,6 +13983,14 @@ Authorization: Bearer {accessToken}
 - 동일 이벤트는 `idempotencyKey`로 중복 생성하지 않는다.
 - Push 실패 여부와 관계없이 서버에 저장된 알림은 조회할 수 있다.
 - 기존 `DIRECT_MESSAGE_RECEIVED`, `DIRECT_MESSAGE_ROOM`, 쪽지방 이동 정책은 삭제한다.
+
+#### 차단 숨김 (BE-034)
+
+- 로그인 회원이 **차단한** 회원이 `actor_id`인 `MESSAGE`·`MEMBER_FOLLOWED` 알림은 `content`와 `unreadCount`에서 뺀다.
+- 조회 시점 필터다. 알림 행은 바꾸지 않으므로 차단을 풀면 다시 보이고, 읽음 상태도 그대로다.
+- 나를 차단한 회원이 보낸 알림, `actor_id`가 없는 알림, 그 밖의 종류(스터디·임장·리포트·시스템)는 숨기지 않는다.
+- 같은 기준을 `PATCH /api/v1/notifications/{notificationId}/read`·`PATCH /api/v1/notifications/read-all` 응답의 `unreadCount`와 홈(`GET /api/v1/home`)의 `unreadNotificationCount`에 쓴다. 응답 필드는 바뀌지 않는다.
+- 앱은 차단·해제가 성공하면 알림 목록과 홈 요약을 다시 받아야 숨김이 바로 반영된다.
 
 #### 이 문서에서 추가한 서비스 알림 계약
 
@@ -14364,8 +14376,8 @@ read_at = 현재 시각
 - 만료된 알림이 목록에서 제외되는 정책이라면 만료 알림은 수정 대상에 포함하지 않는다.
 - 삭제된 알림은 수정 대상에 포함하지 않는다.
 - 알림 이동 대상의 현재 접근 가능 여부와 관계없이 알림 자체는 읽음 처리할 수 있다.
-- 처리된 알림 수를 `updatedCount`로 반환한다.
-- 처리 후 로그인한 회원의 읽지 않은 알림 수는 항상 `0`이어야 한다.
+- 처리된 알림 수를 `updatedCount`로 반환한다. 목록에서 숨긴 알림(BE-034 차단 숨김)도 함께 읽음 처리하고 이 수에 센다.
+- 처리 후 로그인한 회원의 읽지 않은 알림 수는 항상 `0`이어야 한다. 응답 `unreadCount`는 알림 목록 조회의 "차단 숨김" 기준으로 센다.
 - 여러 알림에 대한 수정은 하나의 트랜잭션에서 처리한다.
 - 일괄 수정 도중 오류가 발생하면 전체 작업을 롤백한다.
 
@@ -18353,14 +18365,18 @@ Content-Type: application/json
 ## 사진 초안 접수·조회·일괄 적용·취소
 
 Method: POST / GET / POST / DELETE
-Progress: 1단계 완료(AI 항목 추천 연결 전)
+Progress: 2단계 백엔드 완료(AI 분석 연결, 설정 기본 꺼짐)
 URI: /api/v1/studies/{studyId}/field-visit/photo-drafts
 담당자: 박진우
 연동여부: Yes(FE-006 체크리스트 "사진 한 장으로 여러 항목 기록")
 
 BE-076(S15P31F104-236). 사진 1장을 항목을 고르기 전에 초안으로 받고, 사용자가 고른 항목마다 사진 연결·관찰문·완료를 한 번에 적용한다. 설계: `docs/contracts/be-076-photo-draft-apply-DRAFT.md`.
 
-- 지금은 AI 항목 추천(AI-005)이 연결 전이라 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다. 사용자가 직접 항목을 골라 적용한다.
+- AI 분석 설정(`PHOTO_DRAFT_ANALYSIS_ENABLED`, 기본 꺼짐)이 꺼져 있으면 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다.
+- 켜져 있으면 접수 응답이 `status=ANALYZING`, `analysis.state=RUNNING`이다. 사진 작업 큐에서 AI-004 관찰 → AI-005 항목 추천을 거쳐 `READY`가 되며, 앱은 `ANALYZING`인 동안 조회를 반복한다(2초 간격, 최대 약 2분).
+  - 결과: `SUCCEEDED`(맞는 항목이 없으면 빈 목록), `FALLBACK`(대체 방식), `FAILED` + `failCode`(시간 초과 포함). 실패해도 기본 항목을 채우지 않는다.
+  - 분석 중에도 직접 골라 적용할 수 있다. 적용·취소하면 남은 분석은 멈추고 늦게 온 결과는 반영하지 않는다.
+  - AI는 제안만 한다. 사용자가 적용한 항목만 기록된다. Kafka 계약·배포 순서는 설계 문서 4장.
 - 초안은 리포트 근거가 아니다. 적용해서 만든 `field_record`만 리포트에 들어간다.
 - 권한: 활성 회원, 이 스터디 임장의 진행 중 참여자(접수·적용·취소). 조회는 본인 초안만(남의 초안은 404).
 
@@ -24354,6 +24370,23 @@ basisType = NONE
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 
 - 백엔드는 `POST /internal/v1/chatbot/answers`(FastAPI)를 HTTP로 호출한다.
+- FE-014/AI-017 생성 추적: 응답의 선택 필드 `generation`을 답변과 함께 저장한다. 계약과 배포 순서는 [FE-014 모델 추적](requirements/FE-014-MODEL-TRACE.md)을 따른다.
+
+  ```json
+  {
+    "generation": {
+      "mode": "LLM",
+      "provider": "gms-gemini",
+      "modelName": "요청한 모델명 또는 별칭",
+      "modelVersion": "제공사 응답에 포함된 모델 버전 또는 null",
+      "promptVersion": "sha256-프롬프트 모듈 소스 해시"
+    }
+  }
+  ```
+
+  `mode`는 `LLM`, 실거래 SQL 답변 `TRANSACTION`, 근거 부족 고정 안내 `STATIC`이다. 모델을 쓰지 않은 답변의 모델·프롬프트 정보는 null이다. 구버전 AI 응답과 과거 메시지는 `generation=null`을 허용하며 현재 설정으로 채우지 않는다.
+  앱의 신고 요청은 기존 `targetType=CHATBOT_ANSWER`, `targetId=messageId`, 사유·설명 그대로다. 서버가 본인 대화의 완료된 답변에서 생성 정보를 읽어 `content_report.generation_snapshot_json`에 최초 접수 시 복사한다. 재신고는 사유·설명만 갱신하며 생성 사본은 바꾸지 않는다.
+  기존 AI_OPS 권한·관리자 세션·열람 감사 기록이 적용되는 `GET /api/v1/admin/ai-ops/reports/targets/CHATBOT_ANSWER/{messageId}`의 `data.reports[].generation`으로 신고 당시 생성 정보를 읽는다. 원본이 삭제돼도 사본은 유지되고, 회원용 신고 응답에는 생성 정보를 추가하지 않는다.
 - 근거 검색용 임베딩 모델을 **SSAFY GPU에서 EC2 CPU로 옮겼다.**
 
 ```
@@ -29244,7 +29277,7 @@ URI: /api/v1/members/{memberId}/messages
 
 로그인한 회원이 현재 팔로잉 중인 사용자에게 최대 500자의 텍스트 메시지를 일회성으로 전송한다.
 
-메시지는 정식 대화방에 저장하지 않고 수신자의 알림함에 `MESSAGE` 알림 한 건으로 생성한다. 현재 MVP에서는 대화방, 메시지 이력, 별도 읽음 상태, 차단과 신고 기능을 제공하지 않는다.
+메시지는 정식 대화방에 저장하지 않고 수신자의 알림함에 `MESSAGE` 알림 한 건으로 생성한다. 현재 MVP에서는 대화방, 메시지 이력, 별도 읽음 상태를 제공하지 않는다. 사용자 차단(BE-023·BE-024)과 쪽지 신고(BE-034)는 아래 처리 기준 8을 따른다.
 
 ---
 
@@ -29329,6 +29362,7 @@ member-message:{senderId}:{clientMessageId}
 ```
 
 - 동일한 발신자가 같은 `clientMessageId`로 재요청하면 새로운 알림을 만들지 않고 기존 전송 결과를 반환한다.
+- 멱등 키에는 수신자가 없다. 같은 발신자가 **다른 수신자**에게 이미 쓴 `clientMessageId`를 다시 쓰면 `400 COMMON_INVALID_REQUEST`(`data.field = "clientMessageId"`)로 거절한다(BE-034). 새 쪽지마다 새 UUID를 만든다.
 - 같은 `clientMessageId`라도 발신자가 다르면 별도의 요청으로 처리할 수 있다.
 - 네트워크 재시도로 중복 FCM Push가 발송되지 않도록 알림 생성과 발송 이벤트를 멱등하게 처리한다.
 
@@ -29355,6 +29389,7 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
 #### 6. FCM Push
 
 - 수신자가 서비스 알림 수신에 동의하고 유효한 FCM 토큰이 있으면 Push를 발송한다.
+- Push는 쪽지 저장이 커밋된 뒤 보낸다. 보내기 직전에 두 회원 사이 차단(어느 쪽이든)을 다시 확인하고, 차단이면 Push를 보내지 않는다(FCM 0회, 쪽지 행은 남는다). 차단 확인이 실패해도 요청 결과는 바뀌지 않는다.
 - Push 발송 실패가 `notification` 저장 자체를 롤백하지 않는다.
 - 발송 결과는 `send_status`와 `fail_reason`에 기록할 수 있다.
 - Push가 실패해도 수신자는 앱의 알림 목록에서 메시지를 확인할 수 있다.
@@ -29365,8 +29400,17 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
 - 메시지 대화 이력
 - 메시지별 별도 읽음 상태
 - 답장 스레드
-- 사용자 차단과 신고
 - 이미지·파일 메시지
+- 운영자 7일 소통 제한(BE-025) 검사. BE-025가 멱등 기존 결과 확인과 팔로우 확인 뒤, 규칙 동의 확인 앞에 붙인다.
+
+#### 8. 차단과 신고 (BE-034)
+
+- 검사 순서: 입력 오류(400) → 발신자 탈퇴 → 본인 → 멱등 기존 결과(200 `MEMBER_MESSAGE_ALREADY_SENT`, 다른 수신자면 400) → 수신자 없음(404) → 팔로우 없음(403 `MEMBER_MESSAGE_FOLLOW_REQUIRED`) → 규칙 미동의(403 `UGC_RULES_AGREEMENT_REQUIRED`) → 저장.
+- 차단하면 양방향 팔로우가 끊기므로(BE-024) 차단 뒤 새 쪽지는 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`다. 차단한 쪽·당한 쪽 모두 같다.
+- 저장 직전 재확인: 저장 트랜잭션 안에서 팔로우 행을 공유 잠금(`FOR SHARE`)으로 다시 읽는다. 그 사이 차단이 커밋돼 팔로우가 없으면 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`, 팔로우는 남았는데 차단이 있으면(팔로우·차단 동시 요청 경합) `403 MEMBER_BLOCKED_RELATION`이다. 둘 다 아무것도 저장하지 않는다. 쪽지가 먼저 잠금을 잡았으면 쪽지가 커밋된 뒤 차단이 진행되고, 쪽지는 차단 전 발송으로 남는다.
+- 이미 저장된 쪽지의 같은 `clientMessageId` 재전송은 차단 뒤에도 `200 MEMBER_MESSAGE_ALREADY_SENT`로 기존 결과를 돌려준다. 새 알림·새 Push는 생기지 않는다. 거부된 요청은 저장되지 않았으므로 다시 보내면 다시 검사를 받는다.
+- 받은 사람이 차단한 발신자의 쪽지는 알림 목록과 안 읽은 수에서 숨긴다(알림 목록 조회 "차단 숨김" 참고).
+- 받은 사람은 쪽지를 신고할 수 있다: `POST /api/v1/content-reports`, `targetType = MESSAGE`, `targetId = notificationId`.
 
 ---
 
@@ -29495,6 +29539,23 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
 }
 ```
 
+#### 400 Bad Request — 다른 수신자에게 이미 쓴 clientMessageId (BE-034)
+
+```
+{
+  "success": false,
+  "code": "COMMON_INVALID_REQUEST",
+  "message": "입력값을 확인해 주세요.",
+  "data": {
+    "field": "clientMessageId",
+    "reason": "다른 회원에게 이미 사용한 clientMessageId입니다."
+  },
+  "timestamp": "2026-07-25T11:00:00+09:00"
+}
+```
+
+새 알림을 만들지 않는다. 앱은 새 UUID로 다시 보낸다.
+
 #### 401 Unauthorized
 
 ```
@@ -29518,6 +29579,26 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
   "timestamp": "2026-07-25T11:00:00+09:00"
 }
 ```
+
+차단 뒤 전송(차단으로 팔로우가 끊김)과 저장 직전 재확인에서 팔로우가 사라진 경우도 이 응답이다.
+
+#### 403 Forbidden — 차단 관계 (BE-034)
+
+```
+{
+  "success": false,
+  "code": "MEMBER_BLOCKED_RELATION",
+  "message": "이 회원과는 팔로우하거나 쪽지를 주고받을 수 없습니다.",
+  "data": null,
+  "timestamp": "2026-07-25T11:00:00+09:00"
+}
+```
+
+저장 직전 재확인에서 팔로우는 남아 있는데 두 회원 사이에 차단이 있을 때만 나온다(팔로우·차단 동시 요청 경합). 아무것도 저장하지 않는다.
+
+#### 403 Forbidden — 규칙 미동의
+
+`UGC_RULES_AGREEMENT_REQUIRED`. 형식은 "커뮤니티 이용 규칙 동의 (FE-012 서버)" 절을 따른다.
 
 #### 404 Not Found — 회원 없음
 
@@ -29567,6 +29648,13 @@ MEMBER_MESSAGE_FOLLOW_REQUIRED
 → canSendMessage = false로 변경
 → 쪽지 버튼 숨김 또는 비활성화
 → "팔로잉 중인 사용자에게만 보낼 수 있습니다." 안내
+
+MEMBER_BLOCKED_RELATION
+→ 전송 불가로 처리(canSendMessage = false와 같게)
+→ "이 회원에게는 쪽지를 보낼 수 없어요." 안내
+
+COMMON_INVALID_REQUEST + data.field = clientMessageId
+→ 새 clientMessageId(UUID)를 만들어 다시 보낸다
 
 전송 실패
 → 입력 내용 유지
@@ -36179,6 +36267,65 @@ URI: /api/v1/admin/auth/logout
 
 ---
 
+## 관리자 거주 증빙 열람 URL 발급 (INF-007 / S15P31F104-221)
+
+Method: POST
+URI: /api/v1/admin/review/residence-evidence-files/{fileId}/view-url
+담당자: 최태선
+
+지정된 심사 관리자에게 거주 증빙 원본의 서명 GET URL(5분 이하, PM-010:39)을 준다. **기능 스위치 `ssabangpalbang.residence-evidence.enabled`의 기본값은 `false`이고 운영에서는 켜지 않는다.** 꺼져 있으면 항상 `503`이다. 증빙 제출·심사(218)와 열람 화면(FE-039)은 이 API를 쓰는 후속 작업이다. 회원이 증빙을 다시 내려받는 API는 없다(PM-010:28). `FileUsage`·`/api/v1/media/**`는 증빙 용도를 받지 않는다(`fileUsage: "RESIDENCE_EVIDENCE"`는 `400`).
+
+- 인증: `SSBP_ADMIN_SESSION` 쿠키 + `X-XSRF-TOKEN` 헤더(변경 요청). 앱 JWT는 쓸 수 없다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+- 권한: 경로 규칙상 `REVIEW` 권한이 필요하고, 서비스가 지정 관리자 목록(`ssabangpalbang.residence-evidence.reviewer-admin-ids`, 쉼표 구분 `admin_account.id`)을 다시 검사한다. 목록이 비어 있으면 아무도 열람할 수 없다.
+- 경로 변수 `fileId`: `residence_evidence_file.id`, 1 이상 정수. 요청 본문 없음.
+- 처리 순서: 기능 스위치 → 지정 관리자(아니면 거부 기록 후 `403`) → 증빙 상태 → 저장소 게이트웨이 → 응답 검증 → 열람 기록 저장 → 응답. 열람 기록 저장이 실패하면 URL을 돌려주지 않는다(`500`).
+
+### Response
+
+`Cache-Control: no-store`
+
+```json
+{
+  "success": true,
+  "code": "RESIDENCE_EVIDENCE_VIEW_URL_ISSUED",
+  "message": "증빙 열람 주소를 발급했습니다.",
+  "data": {
+    "fileId": 12,
+    "viewUrl": "https://<허용 저장소 호스트>/<서명 경로>",
+    "expiresAt": "2026-11-03T05:10:00Z"
+  },
+  "timestamp": "2026-11-03T14:05:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `fileId` | Long | 요청한 증빙 ID |
+| `viewUrl` | String | HTTPS 서명 GET URL. 허용 저장소 호스트(`ssabangpalbang.residence-evidence.storage-hosts`)만. 저장·로그·공유하지 않는다 |
+| `expiresAt` | String(ISO-8601 instant) | 만료 시각. 발급 시각 기준 `now < expiresAt <= now + 5분`. 만료 뒤 URL은 저장소가 거부한다 |
+
+### 처리 기준
+
+- 열람할 수 있는 증빙은 업로드 확인이 끝났고(`STORED`) 파기 시각(`destroy_after`)이 없거나 아직 오지 않은 것뿐이다. 업로드 미확인·파기됨·파기 시각이 지난 증빙(아직 저장소에서 지우지 않았어도)은 `404`이고 게이트웨이를 부르지 않는다.
+- 게이트웨이 응답이 계약과 다르면(purpose가 `RESIDENCE_EVIDENCE`가 아님, 객체 키 불일치, `http://`, 허용 호스트 밖, 이미 만료, 만료가 5분 초과) 대체 동작 없이 `503`이다.
+- 열람 기록은 `residence_evidence_access_log`(V88)에 관리자 ID·아이디·`fileId`·IP·시각으로 남는다. 발급은 `EVIDENCE_VIEWED`, 지정 관리자가 아닌 `REVIEW` 관리자의 요청은 `EVIDENCE_VIEW_DENIED`이고, 거부 기록은 `403` 응답이어도 별도 트랜잭션으로 커밋된다. 서명 URL·객체 키는 기록하지 않는다. `admin_audit_log`에는 남기지 않는다.
+- `REVIEW` 권한이 없거나 세션·CSRF가 없어 필터에서 막힌 요청(`401`·`403 COMMON_FORBIDDEN`)은 기록되지 않는다.
+- 증빙 원본은 승인·반려 확정 30일 뒤, 신청 취소, 업로드 미확인(업로드 만료 +24시간), 탈퇴 파기 시 저장소에서 지운다. 서버 로그에는 `fileId`·상태·오류 코드·예외 클래스명만 남는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `fileId`가 1 미만이거나 숫자가 아님 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료·로그아웃·정지된 계정, 앱 JWT 사용 |
+| `403` | `COMMON_FORBIDDEN` | `REVIEW` 권한 없음, XSRF 토큰 없음·불일치 (기록 없음) |
+| `403` | `RESIDENCE_EVIDENCE_REVIEWER_REQUIRED` | `REVIEW` 권한은 있으나 지정 관리자가 아님 (`EVIDENCE_VIEW_DENIED` 기록) |
+| `404` | `RESIDENCE_EVIDENCE_NOT_FOUND` | 증빙 없음·업로드 미확인·파기됨·파기 시각 지남 |
+| `500` | `COMMON_INTERNAL_SERVER_ERROR` | 열람 기록 저장 실패(URL 미반환) |
+| `503` | `RESIDENCE_EVIDENCE_UNAVAILABLE` | 기능 꺼짐, 저장소 게이트웨이 장애·계약 위반 |
+
+---
+
 ## 관리자 AI 실행 조회 (ADMIN-002 B1)
 
 Base URI: `/api/v1/admin/ai-ops/executions`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + `AI_OPS` 권한 필요. 읽기 전용이라 XSRF 헤더는 필요 없다. 앱 JWT는 사용할 수 없다. 담당: 윤다인(2026-10-26).
@@ -36633,7 +36780,7 @@ Method: POST
 URI: /api/v1/content-reports
 담당자: 이상민
 
-게시글·댓글·채팅 메시지·스터디원 평가·AI 리포트·챗봇 답변을 신고한다. 운영 기준은 [PM-010](requirements/PM-010.md).
+게시글·댓글·채팅 메시지·스터디원 평가·AI 리포트·챗봇 답변·아파트 리뷰·받은 1:1 쪽지를 신고한다. 운영 기준은 [PM-010](requirements/PM-010.md).
 코드의 `report`는 AI 임장 리포트라 신고는 `content-report`로 구분한다.
 
 ### Request
@@ -36650,8 +36797,8 @@ URI: /api/v1/content-reports
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW` |
-| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW`, `MESSAGE` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID, `MESSAGE`는 받은 쪽지의 `notificationId`(알림 목록 `content[].notificationId`, 쪽지 전송 응답 `notificationId`와 같은 값) |
 | `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
 | `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
 | `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
@@ -36688,8 +36835,9 @@ URI: /api/v1/content-reports
   - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
   - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
   - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
-  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 스냅샷 없이 ID만 남긴다
+  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 최초 접수 때 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: 없음)와 리포트 생성 정보(`report.generation_json`)를 함께 남긴다. 관리자 AI_OPS 신고 상세의 `reports[].generation`으로 읽는다(FE-013)
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
+  - `MESSAGE`(BE-034): 신고자가 받은 1:1 쪽지만(`notification.type='MESSAGE'`, `recipient_id = 신고자`, `actor_id` 있음). 남이 받은 쪽지, 쪽지가 아닌 알림, 발신자 파기로 지워진 쪽지는 `404`다. 피신고자는 보낸 사람(`actor_id`), 스냅샷은 신고 당시 본문이다. 스냅샷은 신고자 응답에 넣지 않고 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다
 - 본인이 쓴 콘텐츠는 신고할 수 없다.
 - 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
 - 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
@@ -36732,7 +36880,7 @@ URI: /api/v1/content-reports/{reportId}
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/admin/community/reports` | `COMMUNITY` | 게시글·댓글·채팅·멤버 평가 신고함 |
+| GET | `/api/v1/admin/community/reports` | `COMMUNITY` | 게시글·댓글·채팅·멤버 평가·1:1 쪽지 신고함 |
 | GET | `/api/v1/admin/review/reports` | `REVIEW` | 아파트 리뷰 신고함 |
 | GET | `/api/v1/admin/ai-ops/reports` | `AI_OPS` | AI 리포트·챗봇 답변 신고함 |
 | GET | `/api/v1/admin/{community\|review\|ai-ops}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
@@ -36740,7 +36888,7 @@ URI: /api/v1/content-reports/{reportId}
 | GET | `/api/v1/admin/community/comments`, `/api/v1/admin/community/comments/{commentId}` | `COMMUNITY` | 댓글 검색·상세 |
 | GET | `/api/v1/admin/review/apartment-reviews`, `/api/v1/admin/review/apartment-reviews/{reviewId}` | `REVIEW` | 아파트 리뷰 검색·상세 |
 
-권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`.
+권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`·`MESSAGE`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`.
 권한은 요청마다 DB에서 다시 읽는다. 권한을 회수하면 다음 요청부터 `403`이다.
 
 ### 신고함
@@ -36846,6 +36994,7 @@ URI: /api/v1/content-reports/{reportId}
 | `APARTMENT_REVIEW` | 단지 ID | 경험 유형(`VISITED`·`RESIDENT`) | 별점 | `ACTIVE`(공개)·`HIDDEN`·`DELETED` |
 | `AI_REPORT` | 스터디 ID | 리포트 생성 상태 | 없음 | `ACTIVE`. 본문은 넣지 않는다 |
 | `CHATBOT_ANSWER` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자 없음 |
+| `MESSAGE` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자는 보낸 사람, `createdAt`은 보낸 시각. 받은 사람은 넣지 않는다(신고자로 이미 보인다). 발신자 파기로 행이 지워지면 `content`가 `null`이고 스냅샷만 남는다 |
 
 신고자가 탈퇴해 연결이 끊긴 신고와 자동 점검 신고는 `reporter`가 `null`이다.
 
@@ -37153,6 +37302,13 @@ URI: /api/v1/members/me/ugc-rules-agreement
 - 막지 않는 것: 열람, 이용 규칙 확인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 스터디 참여 신청, 일정 삭제, 임장 기록, 챗봇, 닉네임 변경.
 - 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
 - 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
+
+### 앱 동의 흐름·공개 페이지
+
+- 앱의 규칙 본문 버전은 숫자 `1`이다. 동의 버튼을 누르면 GET으로 현재 버전을 확인한 뒤, 화면에 보여 준 버전과 같을 때만 POST한다. 버전이 다르면 업데이트를 안내하며 서버 버전으로 자동 동의하지 않는다.
+- 동의 성공 뒤 REST 작성 요청은 한 번 재전송한다. STOMP 채팅은 원래 `clientMessageId`와 글·사진 payload로 현재 소켓에서 다시 보낸다. 토큰 갱신으로 새 연결이 아직 준비되지 않았거나 동의를 취소하면 글과 업로드 완료 사진을 입력칸에 복구한다. 로그인 세션·채팅방이 바뀌었거나 화면이 종료됐으면 이전 전송은 폐기한다.
+- `GET /community-rules`: 인증 없이 현재 규칙을 HTML로 제공한다. 서버의 `UgcRulesAgreementService.CURRENT_VERSION`에 해당하는 `community-rules/{version}.txt`를 읽는다. 앱 본문·버전과의 일치를 자동 검사한다.
+- 보안 설정과 nginx에 `/community-rules` 공개 경로를 추가한다. nginx 설정은 운영 서버에 별도 반영하고 공개 주소를 확인해야 한다.
 
 ### Exception
 
