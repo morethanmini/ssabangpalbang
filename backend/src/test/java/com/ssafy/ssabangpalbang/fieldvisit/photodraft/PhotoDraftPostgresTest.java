@@ -601,6 +601,7 @@ class PhotoDraftPostgresTest {
 
     private void cleanup() {
         for (String table : List.of("photo_job_outbox", "photo_job", "field_record", "field_photo_draft_suggestion",
+                "field_photo_draft_observation",
                 "field_photo_draft", "checklist_answer", "checklist_item", "checklist", "field_participant",
                 "field_session", "report", "file_meta", "study_member")) {
             jdbcTemplate.update("DELETE FROM " + table);

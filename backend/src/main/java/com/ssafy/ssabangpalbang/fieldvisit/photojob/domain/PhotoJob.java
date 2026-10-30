@@ -19,7 +19,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * PHOTO 현장 기록 1건의 처리 단계 작업이다(BE-015).
+ * PHOTO 현장 기록 1건(BE-015) 또는 사진 초안 1건(BE-076 분석 단계)의 처리 단계 작업이다.
+ * 둘 중 하나에만 연결한다.
  *
  * <p>재시도·사진 교체마다 {@code attemptNo}가 올라가며, 워커 결과는 현재
  * attemptNo와 같을 때만 반영한다.</p>
@@ -42,6 +43,7 @@ public class PhotoJob {
     public static final int MAX_FAIL_CODE_LENGTH = 100;
     public static final int MAX_FAIL_REASON_LENGTH = 500;
     public static final int MAX_QUALITY_ISSUES_LENGTH = 200;
+    public static final int MAX_META_LENGTH = 100;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -50,8 +52,11 @@ public class PhotoJob {
     @Column(name = "job_id", nullable = false, length = 50)
     private String jobId;
 
-    @Column(name = "field_record_id", nullable = false)
+    @Column(name = "field_record_id")
     private Long fieldRecordId;
+
+    @Column(name = "draft_id")
+    private Long draftId;
 
     @Column(name = "member_id", nullable = false)
     private Long memberId;
@@ -86,6 +91,12 @@ public class PhotoJob {
 
     @Column(name = "criteria_version", length = 50)
     private String criteriaVersion;
+
+    @Column(name = "model_version", length = MAX_META_LENGTH)
+    private String modelVersion;
+
+    @Column(name = "prompt_version", length = MAX_META_LENGTH)
+    private String promptVersion;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "user_decision", length = 20)
@@ -158,6 +169,38 @@ public class PhotoJob {
         return job;
     }
 
+    /** BE-076: 사진 초안 분석 단계 작업. 같은 초안·단계에는 작업 하나만 두고, 다음 attempt로 다시 돌린다. */
+    public static PhotoJob createForDraft(
+            String jobId,
+            Long draftId,
+            Long memberId,
+            Long studyId,
+            Long photoFileId,
+            PhotoJobStage stage,
+            OffsetDateTime requestedAt
+    ) {
+        if (!stage.isDraftAnalysis()) {
+            throw new IllegalArgumentException("not a draft analysis stage: " + stage);
+        }
+        PhotoJob job = new PhotoJob();
+        job.jobId = Objects.requireNonNull(jobId);
+        job.draftId = Objects.requireNonNull(draftId);
+        job.memberId = Objects.requireNonNull(memberId);
+        job.studyId = Objects.requireNonNull(studyId);
+        job.photoFileId = Objects.requireNonNull(photoFileId);
+        job.stage = stage;
+        job.status = PhotoJobStatus.PENDING;
+        job.attemptNo = 1;
+        job.requestedAt = Objects.requireNonNull(requestedAt);
+        job.createdAt = requestedAt;
+        job.updatedAt = requestedAt;
+        return job;
+    }
+
+    public boolean isDraftJob() {
+        return draftId != null;
+    }
+
     /** 워커 결과(처리 시작·완료·실패)를 받을 수 있는 상태인지. */
     public boolean acceptsWorkerResult() {
         return status == PhotoJobStatus.PENDING
@@ -217,6 +260,36 @@ public class PhotoJob {
         this.retryable = false;
         this.completedAt = Objects.requireNonNull(completedAt);
         touch(observedAt);
+    }
+
+    /** 분석 단계 결과를 반영한다. 결과 내용은 초안 쪽 표에 저장하고, 작업에는 추적용 메타데이터만 남긴다. */
+    public void completeDraftAnalysis(
+            String modelVersion,
+            String promptVersion,
+            OffsetDateTime completedAt,
+            OffsetDateTime observedAt
+    ) {
+        if (!isDraftJob()) {
+            throw new IllegalStateException("not a draft analysis job: " + jobId);
+        }
+        requireWorkerResultAccepted();
+        this.modelVersion = truncate(modelVersion, MAX_META_LENGTH);
+        this.promptVersion = truncate(promptVersion, MAX_META_LENGTH);
+        this.status = PhotoJobStatus.COMPLETED;
+        this.failCode = null;
+        this.failReason = null;
+        this.retryable = false;
+        this.completedAt = Objects.requireNonNull(completedAt);
+        touch(observedAt);
+    }
+
+    /** 분석 단계를 처음부터 다시 돌린다(같은 초안에 관찰문이 새로 나와 항목 추천을 다시 하는 경우). */
+    public void restartDraftAnalysis(OffsetDateTime requestedAt) {
+        if (!isDraftJob()) {
+            throw new IllegalStateException("not a draft analysis job: " + jobId);
+        }
+        retryCount = 0;
+        resetForNextAttempt(requestedAt);
     }
 
     public void fail(
@@ -293,6 +366,8 @@ public class PhotoJob {
         qualityIssues = null;
         captionPolicy = null;
         criteriaVersion = null;
+        modelVersion = null;
+        promptVersion = null;
         userDecision = null;
         decidedAt = null;
         failCode = null;

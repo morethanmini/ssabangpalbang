@@ -162,3 +162,11 @@ export function analysisNotice(state: string, suggestionCount: number): string {
         : '이 사진에 맞는 추천 항목이 없어요. 직접 고르거나 적용하지 않고 닫아 주세요.';
   }
 }
+
+/** 분석 중(ANALYZING)인 초안을 다시 조회하는 간격과 최대 횟수(약 2분). 그 뒤에도 직접 고를 수 있습니다. */
+export const ANALYSIS_POLL_INTERVAL_MS = 2000;
+export const ANALYSIS_POLL_MAX = 60;
+
+export function shouldPollDraft(status: string, pollCount: number): boolean {
+  return status === 'ANALYZING' && pollCount < ANALYSIS_POLL_MAX;
+}
