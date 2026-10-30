@@ -56,7 +56,7 @@ public class AccountDeletionPageController {
               <li>신고 기록은 처리 후 1년 동안 보관하고, 신고한 사람과의 연결은 끊어요.</li>
               <li>스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
                   스터디원에게 알림이 가요.</li>
-              <li>서비스 백업에 남아 있던 정보는 백업 보존 기간이 지나면 함께 사라져요.</li>
+              <li>지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.</li>
             </ul>
             """;
     private static final String DELETE_CONTENTS_CHECKBOX = """

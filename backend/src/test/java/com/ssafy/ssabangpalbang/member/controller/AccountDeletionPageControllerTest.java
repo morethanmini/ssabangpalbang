@@ -90,7 +90,7 @@ class AccountDeletionPageControllerTest {
                     .contains("작성자가 \"탈퇴한 회원\"으로")
                     .contains("선택하면 제목·본문까지 지워요")
                     .contains("제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남아요")
-                    .contains("백업 보존 기간이 지나면 함께 사라져요")
+                    .contains("운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요")
                     .contains("아파트 리뷰와 보낸 쪽지도 함께 삭제")
                     .doesNotContain("모든 백업에서 즉시");
         }
