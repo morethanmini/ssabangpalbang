@@ -20,6 +20,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
@@ -50,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -76,6 +78,8 @@ class ChatRestServiceTest {
     private MediaPresignedUrlProvider mediaPresignedUrlProvider;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     private ChatRestService chatRestService;
 
@@ -88,7 +92,8 @@ class ChatRestServiceTest {
                 new CommunityTextModerationService(
                         new CommunityTextModerator(new PublicTextPrivacyInspector()),
                         mock(AutoModerationReportRepository.class)
-                )
+                ),
+                ugcRulesAgreementService
         );
         lenient().when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(activeMember()));
         lenient().when(studyRepository.findByIdAndDeletedAtIsNull(STUDY_ID))
@@ -465,6 +470,26 @@ class ChatRestServiceTest {
         assertThat(captor.getValue().payload().deleted()).isFalse();
         assertThat(captor.getValue().payload().content()).isEqualTo("고친 내용");
         assertThat(captor.getValue().payload().editedAt()).isNotNull();
+    }
+
+    @Test
+    void 이용_규칙에_동의하지_않으면_수정을_거절하고_원문을_유지한다() {
+        ChatMessage message = ChatMessage.createText(STUDY_ID, MEMBER_ID, "원래 내용", null);
+        when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
+                .thenReturn(Optional.of(message));
+        doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
+                .when(ugcRulesAgreementService).requireAgreed(MEMBER_ID);
+
+        assertThatThrownBy(() -> chatRestService.editMessage(
+                STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("고친 내용")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode()
+                ).isEqualTo(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED));
+        assertThat(message.getContent()).isEqualTo("원래 내용");
+        assertThat(message.getEditedAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test

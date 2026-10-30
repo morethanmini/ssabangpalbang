@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.review.domain.MemberReview;
 import com.ssafy.ssabangpalbang.review.domain.MemberReviewTag;
 import com.ssafy.ssabangpalbang.review.domain.ReviewTag;
@@ -37,6 +38,7 @@ public class MemberReviewService {
     private final StudyMemberRepository studyMemberRepository;
     private final MemberReviewRepository memberReviewRepository;
     private final MemberReviewTagRepository memberReviewTagRepository;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional
     public MemberReviewCreateResponse createReview(
@@ -88,6 +90,7 @@ public class MemberReviewService {
             );
         }
 
+        ugcRulesAgreementService.requireAgreed(reviewerId);
         MemberReview saved;
         try {
             saved = memberReviewRepository.saveAndFlush(

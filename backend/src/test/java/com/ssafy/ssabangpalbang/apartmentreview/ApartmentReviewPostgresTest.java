@@ -14,6 +14,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.repository.ContentReportTargetReader;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -92,7 +93,8 @@ class ApartmentReviewPostgresTest {
                 new ApartmentReviewRepository(jdbcClient),
                 moderation,
                 new ApartmentReviewPendingService(jdbcClient),
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                mock(UgcRulesAgreementService.class)
         );
     }
 
