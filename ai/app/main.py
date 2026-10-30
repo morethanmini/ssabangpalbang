@@ -5,9 +5,10 @@ import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 
 from app.api.chatbot import router as chatbot_router
+from app.api.internal_auth import internal_token, require_internal_token
 from app.api.checklist import router as checklist_router
 from app.api.photo_quality import router as photo_quality_router
 from app.api.rag_index import router as rag_index_router
@@ -44,10 +45,16 @@ def configure_logging() -> None:
 
 load_ai_env()
 configure_logging()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if not internal_token():
+        logger.warning(
+            "REPORT_INTERNAL_TOKEN is empty: /internal/v1 routes accept "
+            "requests without a token"
+        )
     if is_report_database_enabled():
         ReportDatabaseSettings.from_env()
     if is_rag_enabled():
@@ -94,11 +101,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(checklist_router)
-app.include_router(chatbot_router)
-app.include_router(rag_index_router)
-app.include_router(photo_quality_router)
-app.include_router(voice_distribution_router)
+for internal_router in (
+    checklist_router,
+    chatbot_router,
+    rag_index_router,
+    photo_quality_router,
+    voice_distribution_router,
+):
+    app.include_router(
+        internal_router, dependencies=[Depends(require_internal_token)]
+    )
 
 
 @app.get("/health")

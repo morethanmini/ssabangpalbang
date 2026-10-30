@@ -24364,6 +24364,7 @@ basisType = NONE
 
 - `sources`의 제목·ID·URL은 실제 답변 생성에 사용한 자료와 일치해야 한다.
 - 리포트 기반 답변에 웹 출처를 함께 넣어 근거 모드를 혼합하지 않는다.
+- 웹 출처 `url`은 `http`·`https`만 쓴다. 검색 결과 중 `javascript:`·`data:` 같은 다른 스킴은 근거에서 뺀다(BE-017).
 - 웹 기반 답변에 존재하지 않는 URL이나 임의 제목을 생성하지 않는다.
 - 참여자 원문 근거는 리포트 원문 접근 권한을 우회해 노출하지 않는다.
 
@@ -24697,6 +24698,18 @@ basisType = WEB
 basisType = NONE
 → 신뢰할 수 있는 근거를 찾지 못했다는 안내 표시
 ```
+
+---
+
+## FastAPI 내부 API 인증 (BE-017, 2026-10-30)
+
+백엔드가 부르는 FastAPI `/internal/v1/*`(체크리스트 생성·선택, 챗봇 답변, RAG 색인, 사진 품질, 음성 분배)는
+아래 Report Worker API와 같은 `REPORT_INTERNAL_TOKEN`을 반대 방향에도 쓴다.
+
+- 백엔드는 `Authorization: Bearer {REPORT_INTERNAL_TOKEN}`을 보낸다(`ssabangpalbang.report.internal.token`).
+- FastAPI는 토큰이 다르거나 없으면 401 `detail.code = INTERNAL_UNAUTHORIZED`를 돌려준다. `/health`는 검사하지 않는다.
+- 토큰 환경변수가 비어 있으면(로컬) 검사하지 않고 AI 서버 시작 때 경고 로그만 남긴다. 운영은 app·ai 두 컨테이너에
+  같은 값이 들어가야 한다.
 
 ---
 
@@ -28899,7 +28912,7 @@ TEXT / IMAGE / SYSTEM
 
 | 오류 코드 | 전달 경로 | 발생 시점 |
 | --- | --- | --- |
-| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아님 |
+| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아니거나 탈퇴(`deleted_at`) 상태임. BE-017: 연결 뒤 탈퇴한 회원의 SUBSCRIBE(`/user/*` 제외)·SEND도 스터디 멤버십 검사 전에 이 코드로 막음(이미 받은 구독은 연결이 끊길 때까지 유지) |
 | `CHAT_FORBIDDEN` | STOMP ERROR 프레임 | SUBSCRIBE·SEND 시 해당 스터디의 `ACTIVE` 멤버가 아님 |
 | `CHAT_STUDY_COMPLETED` | STOMP ERROR 프레임 | SEND 시 스터디가 `COMPLETED` 상태임(SUBSCRIBE는 허용) |
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
