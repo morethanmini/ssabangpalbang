@@ -43,6 +43,7 @@ public class NotificationService {
     private final MemberRepository memberRepository;
     private final LoginMemberResolver loginMemberResolver;
     private final NotificationCursorCodec notificationCursorCodec;
+    private final NotificationVisibility notificationVisibility;
 
     public NotificationListResponse getNotifications(
             boolean unreadOnly,
@@ -64,6 +65,8 @@ public class NotificationService {
                         unreadOnly
                 );
         boolean firstPage = cursor == null;
+        // 목록과 unreadCount가 같은 차단 목록을 쓰도록 한 번만 읽는다.
+        List<Long> hiddenActorIds = notificationVisibility.hiddenActorIds(loginMember.memberId());
 
         List<Notification> notifications = notificationRepository.findSnapshotPage(
                 loginMember.memberId(),
@@ -73,6 +76,7 @@ public class NotificationService {
                 firstPage ? null : snapshotCursor.unreadGroup(),
                 firstPage ? null : snapshotCursor.sentAt(),
                 firstPage ? null : snapshotCursor.notificationId(),
+                hiddenActorIds,
                 PageRequest.of(0, size + 1)
         );
         boolean hasNext = notifications.size() > size;
@@ -96,7 +100,7 @@ public class NotificationService {
 
         return new NotificationListResponse(
                 content,
-                notificationRepository.countByRecipientIdAndIsReadFalse(loginMember.memberId()),
+                notificationVisibility.countVisibleUnread(loginMember.memberId(), hiddenActorIds),
                 nextCursor,
                 hasNext
         );
@@ -168,7 +172,7 @@ public class NotificationService {
                 notification.getId(),
                 notification.isRead(),
                 notification.getReadAt(),
-                notificationRepository.countByRecipientIdAndIsReadFalse(
+                notificationVisibility.countVisibleUnread(
                         loginMember.memberId()
                 )
         );
@@ -191,7 +195,8 @@ public class NotificationService {
                 loginMember.memberId(),
                 now
         );
-        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(
+        // 숨긴 행도 읽음 처리한다(updatedCount에 포함). 남은 수만 숨김 기준이다.
+        long unreadCount = notificationVisibility.countVisibleUnread(
                 loginMember.memberId()
         );
         NotificationReadAllResponse response = new NotificationReadAllResponse(

@@ -530,6 +530,51 @@ class MemberControllerTest {
     }
 
     @Test
+    void 다른_수신자에_쓴_clientMessageId면_검증_오류_형식의_400을_반환한다()
+            throws Exception {
+        authenticate("access-token", 1L);
+        when(memberMessageService.send(
+                eq(1L),
+                eq(12L),
+                any(MemberMessageSendRequest.class)
+        )).thenThrow(new BusinessException(
+                ErrorCode.INVALID_INPUT_VALUE,
+                Map.of(
+                        "field", "clientMessageId",
+                        "reason", "다른 회원에게 이미 사용한 clientMessageId입니다."
+                )
+        ));
+
+        mockMvc.perform(post("/api/v1/members/12/messages")
+                        .header("Authorization", "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(messageSendRequest()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("clientMessageId"))
+                .andExpect(jsonPath("$.data.reason")
+                        .value("다른 회원에게 이미 사용한 clientMessageId입니다."));
+    }
+
+    @Test
+    void 저장_직전_차단이_확인되면_MEMBER_BLOCKED_RELATION_403을_반환한다()
+            throws Exception {
+        authenticate("access-token", 1L);
+        when(memberMessageService.send(
+                eq(1L),
+                eq(12L),
+                any(MemberMessageSendRequest.class)
+        )).thenThrow(new BusinessException(ErrorCode.MEMBER_BLOCKED_RELATION));
+
+        mockMvc.perform(post("/api/v1/members/12/messages")
+                        .header("Authorization", "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(messageSendRequest()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MEMBER_BLOCKED_RELATION"));
+    }
+
+    @Test
     void 팔로잉_관계가_없으면_명세의_403을_반환한다()
             throws Exception {
         authenticate("access-token", 1L);

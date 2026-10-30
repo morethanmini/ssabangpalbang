@@ -48,7 +48,7 @@ public class AdminModerationQueryService {
 
     private static AdminPermission permissionOf(ContentReportTargetType type) {
         return switch (type) {
-            case POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW -> AdminPermission.COMMUNITY;
+            case POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, MESSAGE -> AdminPermission.COMMUNITY;
             case APARTMENT_REVIEW -> AdminPermission.REVIEW;
             case AI_REPORT, CHATBOT_ANSWER -> AdminPermission.AI_OPS;
         };

@@ -178,6 +178,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                            CASE WHEN vf.id IS NULL
                                THEN FALSE ELSE TRUE
                            END AS isFollowing,
+                           EXISTS (
+                               SELECT 1
+                               FROM member_block mb2
+                               WHERE mb2.blocker_id = m.id
+                                 AND mb2.blocked_id = :viewerId
+                           ) AS blockedViewer,
                            f.created_at AS followedAt
                     FROM follow f
                     JOIN member m ON m.id = f.following_id

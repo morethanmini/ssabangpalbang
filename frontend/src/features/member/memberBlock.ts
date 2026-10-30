@@ -12,6 +12,21 @@ export const MEMBER_BLOCK_ENABLED = true;
 /** 내 차단 목록 쿼리 키. 차단·해제 후 이 키로 무효화한다. */
 export const MY_BLOCKS_QUERY_KEY = ['member', 'me', 'blocks'] as const;
 
+/**
+ * 차단·해제 성공 뒤 앞부분이 같은 쿼리를 모두 무효화할 키 목록(BE-034 S15P31F104-147).
+ * - ['member', 'me']: 내 정보·팔로잉·차단 목록(MY_BLOCKS_QUERY_KEY 포함). 차단하면 서로의 팔로우가 끊긴다.
+ * - ['member', 'public-profile']: 프로필의 canFollow·canSendMessage.
+ * - ['notifications']: 서버가 내가 차단한 회원의 쪽지·팔로우 알림을 목록과 안 읽은 수에서 빼고,
+ *   해제하면 다시 넣는다. 알림 쿼리는 refetchOnMount 가 꺼져 있어 직접 무효화해야 바로 바뀐다.
+ * - ['home', 'summary']: 홈 unreadNotificationCount 가 같은 숨김 기준을 쓴다.
+ */
+export const MEMBER_BLOCK_INVALIDATE_KEYS: readonly (readonly string[])[] = [
+  ['member', 'me'],
+  ['member', 'public-profile'],
+  ['notifications'],
+  ['home', 'summary'],
+];
+
 export type MemberBlockAction = 'block' | 'unblock';
 
 /** 서버 오류 코드를 앱 문구로 바꾼다. 서버 문구는 그대로 보여 주지 않는다. */

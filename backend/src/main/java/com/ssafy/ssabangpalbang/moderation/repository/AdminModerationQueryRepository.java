@@ -321,6 +321,15 @@ public class AdminModerationQueryRepository {
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM chatbot_message t
                     """;
+            // findContent가 뒤에 WHERE t.id를 붙이므로 쪽지 종류 조건은 파생 테이블에 둔다. 수신자는 노출하지 않는다.
+            case MESSAGE -> """
+                    SELECT t.id, t.actor_id AS author_id, m.nickname AS author_nickname, NULL::TEXT AS title,
+                           t.body AS body, NULL::BIGINT AS parent_id, NULL::TEXT AS category,
+                           NULL::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           NULL::TIMESTAMPTZ AS deleted_at, t.sent_at AS created_at
+                    FROM (SELECT * FROM notification WHERE type = 'MESSAGE') t
+                    LEFT JOIN member m ON m.id = t.actor_id
+                    """;
         };
     }
 

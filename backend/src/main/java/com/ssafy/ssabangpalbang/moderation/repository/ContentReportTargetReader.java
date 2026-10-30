@@ -41,7 +41,27 @@ public class ContentReportTargetReader {
             case AI_REPORT -> readAiReport(targetId, targetPart, reporterId);
             case CHATBOT_ANSWER -> readChatbotAnswer(targetId, reporterId);
             case APARTMENT_REVIEW -> readApartmentReview(targetId);
+            case MESSAGE -> readMessage(targetId, reporterId);
         };
+    }
+
+    /** 받은 사람만 쪽지를 신고할 수 있다. 남의 쪽지·쪽지가 아닌 알림은 없는 것과 같게 비어 있다. */
+    private Optional<Target> readMessage(Long notificationId, Long reporterId) {
+        return jdbc.sql("""
+                        SELECT actor_id, body
+                        FROM notification
+                        WHERE id = :id
+                          AND type = 'MESSAGE'
+                          AND recipient_id = :reporterId
+                          AND actor_id IS NOT NULL
+                        """)
+                .param("id", notificationId)
+                .param("reporterId", reporterId)
+                .query((rs, row) -> new Target(
+                        rs.getLong("actor_id"),
+                        rs.getString("body")
+                ))
+                .optional();
     }
 
     /** 공개 리뷰만 신고할 수 있다(ApartmentReviewRepository 공개 목록과 같은 조건). */

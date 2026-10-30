@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.member.event;
 
 import com.ssafy.ssabangpalbang.member.entity.FcmToken;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.fcm.FcmPushGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +19,9 @@ public class MemberFollowPushListener {
 
     private final FcmTokenRepository fcmTokenRepository;
     private final FcmPushGateway fcmPushGateway;
+    private final MemberBlockRepository memberBlockRepository;
 
+    /** BE-034: 팔로우 커밋 뒤 푸시 전에 어느 쪽이든 차단했으면 FCM을 보내지 않는다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void sendAfterCommit(MemberFollowPushRequestedEvent event) {
         if (!event.serviceNotificationAgreed() || !fcmPushGateway.isReady()) {
@@ -26,6 +29,13 @@ public class MemberFollowPushListener {
         }
 
         try {
+            if (memberBlockRepository.existsEither(event.recipientId(), event.followerId())) {
+                log.info(
+                        "차단 관계라 팔로우 FCM을 건너뜁니다. notificationId={}, reason=blocked_relation",
+                        event.notificationId()
+                );
+                return;
+            }
             Map<String, String> data = Map.of(
                     "notificationType", "MEMBER_FOLLOWED",
                     "targetScreen", "MEMBER_PROFILE",

@@ -230,7 +230,10 @@ class Be033ErdV7ConstraintPostgresTest {
             // V80 report_publication 철회(36)
             "report_publication(withdrawn_by)->member(id)",
             // V86 ugc_rules_agreement(115)
-            "ugc_rules_agreement(member_id)->member(id)"
+            "ugc_rules_agreement(member_id)->member(id)",
+            // V88 residence_evidence(221). access_log.evidence_file_id는 FK 없음(거부 기록은 없는 ID일 수 있다)
+            "residence_evidence_file(member_id)->member(id)",
+            "residence_evidence_access_log(admin_account_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -337,7 +340,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "bm_photo_operation(collection_id,actor_admin_id,kind,client_request_id)",
             "bm_photo_cleanup_intent(upload_key)",
             // V79 report_publication(34)
-            "report_publication(report_id,version)"
+            "report_publication(report_id,version)",
+            // V88 residence_evidence(221)
+            "residence_evidence_file(upload_key)",
+            "residence_evidence_file(object_key)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -489,7 +495,14 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication.ck_report_publication_version",
             "report_publication.ck_report_publication_status",
             // V80 report_publication 철회(36)
-            "report_publication.ck_report_publication_withdrawal"
+            "report_publication.ck_report_publication_withdrawal",
+            // V88 residence_evidence(221)
+            "residence_evidence_file.ck_residence_evidence_file_status",
+            "residence_evidence_file.ck_residence_evidence_file_size",
+            "residence_evidence_file.ck_residence_evidence_file_stored_key",
+            "residence_evidence_file.ck_residence_evidence_file_destroyed",
+            "residence_evidence_file.ck_residence_evidence_file_reason",
+            "residence_evidence_access_log.ck_residence_evidence_access_log_action"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -566,7 +579,13 @@ class Be033ErdV7ConstraintPostgresTest {
             "uq_apartment_review_member_apartment_live",
             "idx_apartment_review_apartment_published",
             // V79 report_publication(34)
-            "uq_report_publication_report_live"
+            "uq_report_publication_report_live",
+            // V88 residence_evidence(221)
+            "idx_residence_evidence_file_destroy_due",
+            "idx_residence_evidence_file_member",
+            "idx_residence_evidence_access_log_file",
+            "idx_residence_evidence_access_log_admin",
+            "idx_residence_evidence_access_log_created"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -701,7 +720,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
             Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout", "report_target_viewed")),
             // V57 content_report(102)
-            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review")),
+            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review", "'message'")), // 'message'는 V92(147)
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
             Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
             Map.entry("content_report.ck_content_report_source", List.of("source", "member", "auto_moderation", "reporter_id")),
@@ -718,7 +737,16 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("report_publication.ck_report_publication_status", List.of("status", "published", "withdrawn")),
             // V80 report_publication 철회(36)
             Map.entry("report_publication.ck_report_publication_withdrawal",
-                    List.of("withdrawn_at is not null", "withdrawn_by is not null", "leader", "consent_revoked", "photo_revoked"))
+                    List.of("withdrawn_at is not null", "withdrawn_by is not null", "leader", "consent_revoked", "photo_revoked")),
+            // V88 residence_evidence(221)
+            Map.entry("residence_evidence_file.ck_residence_evidence_file_status", List.of("status", "pending", "stored", "destroyed")),
+            Map.entry("residence_evidence_file.ck_residence_evidence_file_size", List.of("size_bytes > 0")),
+            Map.entry("residence_evidence_file.ck_residence_evidence_file_stored_key", List.of("status", "<>", "stored", "object_key is not null")),
+            Map.entry("residence_evidence_file.ck_residence_evidence_file_destroyed", List.of("status", "destroyed", "destroyed_at is not null")),
+            Map.entry("residence_evidence_file.ck_residence_evidence_file_reason",
+                    List.of("destroy_reason is null", "upload_abandoned", "retention_expired", "canceled", "member_purged")),
+            Map.entry("residence_evidence_access_log.ck_residence_evidence_access_log_action",
+                    List.of("action", "evidence_viewed", "evidence_view_denied"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
@@ -928,7 +956,13 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("uq_apartment_review_member_apartment_live", index("apartment_review", true, "btree", List.of("member_id", "apartment_id"), List.of("status", "deleted"))),
             Map.entry("idx_apartment_review_apartment_published", index("apartment_review", false, "btree", List.of("apartment_id", "id desc"), List.of("status", "published"))),
             // V79 report_publication(34)
-            Map.entry("uq_report_publication_report_live", index("report_publication", true, "btree", List.of("report_id"), List.of("status", "published")))
+            Map.entry("uq_report_publication_report_live", index("report_publication", true, "btree", List.of("report_id"), List.of("status", "published"))),
+            // V88 residence_evidence(221)
+            Map.entry("idx_residence_evidence_file_destroy_due", index("residence_evidence_file", false, "btree", List.of("destroy_after"), List.of("destroyed_at is null"))),
+            Map.entry("idx_residence_evidence_file_member", index("residence_evidence_file", false, "btree", List.of("member_id"), List.of())),
+            Map.entry("idx_residence_evidence_access_log_file", index("residence_evidence_access_log", false, "btree", List.of("evidence_file_id", "created_at"), List.of())),
+            Map.entry("idx_residence_evidence_access_log_admin", index("residence_evidence_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
