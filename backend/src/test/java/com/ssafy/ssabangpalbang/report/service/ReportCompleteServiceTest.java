@@ -446,6 +446,7 @@ class ReportCompleteServiceTest {
     private void completeReport(ReportCompleteRequest request) {
         report.complete(
                 objectMapper.valueToTree(request.generationResult()),
+                null,
                 payloadHasher.hash(request),
                 NOW.minusSeconds(1)
         );

@@ -16,8 +16,12 @@ import jsonschema
 from pydantic import ValidationError
 
 from app.exceptions.report_generation import ReportGenerationError
-from app.prompts.report_generation import SYSTEM_PROMPT, build_user_prompt
-from app.providers.llm_provider import LlmProvider, LlmProviderError
+from app.prompts.report_generation import (
+    REPORT_PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    build_user_prompt,
+)
+from app.providers.llm_provider import LlmJsonResult, LlmProvider, LlmProviderError
 from app.schemas.report_generation import (
     CommonOpinion,
     ConflictingOpinion,
@@ -27,6 +31,7 @@ from app.schemas.report_generation import (
     ParticipantOpinion,
     ReportCategory,
     ReportFeature,
+    ReportGeneration,
     ReportGenerationResult,
     ReportMetrics,
     llm_report_draft_json_schema,
@@ -121,13 +126,15 @@ class ReportGenerationService:
                 "report generation insufficient data reportId=%s usableSources=0",
                 normalized_input.reportId,
             )
-            return build_insufficient_result(
+            result = build_insufficient_result(
                 metrics=metrics,
                 categories=categories,
             )
+            result._generation = ReportGeneration(mode="STATIC")
+            return result
 
         self._guard_input_size(usable)
-        draft = await self._call_llm(
+        draft, generation = await self._call_llm(
             normalized_input=normalized_input,
             usable=usable,
             categories=categories,
@@ -139,7 +146,7 @@ class ReportGenerationService:
             usable=usable,
             report_id=normalized_input.reportId,
         )
-        return assemble_result(
+        result = assemble_result(
             draft=draft,
             metrics=metrics,
             categories=categories,
@@ -148,6 +155,8 @@ class ReportGenerationService:
                 item.participantRef for item in normalized_input.participants
             ],
         )
+        result._generation = generation
+        return result
 
     def _guard_input_size(self, usable: list[_UsableSource]) -> None:
         if len(usable) > MAX_USABLE_SOURCES:
@@ -169,7 +178,7 @@ class ReportGenerationService:
         usable: list[_UsableSource],
         categories: list[str],
         participant_labels: dict[str, str],
-    ) -> LlmReportDraft:
+    ) -> tuple[LlmReportDraft, ReportGeneration]:
         usable_payload = [
             {
                 "sourceIndex": item.index,
@@ -203,7 +212,15 @@ class ReportGenerationService:
                 retryable=True,
             ) from None
 
-        return self._validate_draft_payload(raw)
+        meta = raw if isinstance(raw, LlmJsonResult) else None
+        generation = ReportGeneration(
+            mode="LLM",
+            provider=meta.provider if meta else None,
+            modelName=meta.model_name if meta else None,
+            modelVersion=meta.model_version if meta else None,
+            promptVersion=REPORT_PROMPT_VERSION,
+        )
+        return self._validate_draft_payload(raw), generation
 
     def _validate_draft_payload(self, raw: dict[str, Any]) -> LlmReportDraft:
         schema = llm_report_draft_json_schema()
