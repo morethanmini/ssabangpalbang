@@ -20,6 +20,7 @@ class InquiryWorkflowPostgresTest {
     @Container static final PostgreSQLContainer<?> PG=Be033PostgresContainerFactory.create();
     JdbcTemplate jdbc; InquiryWorkflowService service; TransactionTemplate tx; long member,business;
     com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService access;
+    InquiryMetricRecorder recorder;
     final Instant now=Instant.parse("2026-10-30T05:00:00Z");
     @BeforeEach void setup() {
         var ds=new DriverManagerDataSource(PG.getJdbcUrl(),PG.getUsername(),PG.getPassword());
@@ -32,9 +33,37 @@ class InquiryWorkflowPostgresTest {
         long admin=jdbc.queryForObject("INSERT INTO admin_account(login_id,password_hash,name,status,created_at,updated_at) VALUES (?,'unused','synthetic','ACTIVE',now(),now()) RETURNING id",Long.class,UUID.randomUUID().toString());
         access=org.mockito.Mockito.mock(com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService.class);
         org.mockito.Mockito.when(access.requireActiveBmAdmin()).thenReturn(admin);
-        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),policy,new InquiryCipher(policy),(kind,resource,recipient)->{},access);
+        var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
+        recorder=new InquiryMetricRecorder(jdbc,metrics);
+        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),policy,new InquiryCipher(policy),(kind,resource,recipient)->{},access,recorder);
     }
     InquiryCreateRequest request(UUID id,boolean agreed){return new InquiryCreateRequest(id,InquiryKind.MOVING,1L,business,"test-v1",agreed,true,"synthetic","01012345678","11680",null);}
+    @Test void consentedRealInquiryTransitionsReachCommonMetricsExactlyOnce() {
+        jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(now.minusSeconds(1)));
+        var request=request(UUID.randomUUID(),true);
+        var id=tx.execute(s->service.create(member,request)).id();
+        tx.executeWithoutResult(s->service.create(member,request));
+        tx.executeWithoutResult(s->service.adminAction(id,new InquiryAction(UUID.randomUUID(),0,"CONTACT_REACHABLE",business,true)));
+        var deliver=new InquiryAction(UUID.randomUUID(),1,"DELIVER",business,true);
+        tx.executeWithoutResult(s->service.adminAction(id,deliver));
+        tx.executeWithoutResult(s->service.adminAction(id,deliver));
+        var complete=new InquiryAction(UUID.randomUUID(),2,"PURPOSE_COMPLETED",business,true);
+        tx.executeWithoutResult(s->service.adminAction(id,complete));
+        tx.executeWithoutResult(s->service.adminAction(id,complete));
+        assertThat(jdbc.queryForList("SELECT event_type FROM service_metric_event WHERE member_id=? ORDER BY event_type",String.class,member))
+            .containsExactly("INQUIRY_COMPLETED","INQUIRY_DELIVERED","INQUIRY_RECEIVED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=? AND business_id=? AND origin='SERVER'",Long.class,member,business)).isEqualTo(3);
+    }
+    @Test void rolledBackOrUnconsentedInquiryDoesNotCreateMetrics() {
+        var request=request(UUID.randomUUID(),true);
+        tx.executeWithoutResult(s->service.create(member,request));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
+        jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(now.minusSeconds(1)));
+        UUID rollbackRequest=UUID.randomUUID();
+        tx.executeWithoutResult(s->{service.create(member,request(rollbackRequest,true));s.setRollbackOnly();});
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_inquiry WHERE request_id=?",Long.class,rollbackRequest)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
+    }
     @Test void noConsentNoReceiptAndRetriesAreOneEncryptedReceipt() {
         assertThatThrownBy(()->tx.execute(s->service.create(member,request(UUID.randomUUID(),false)))).isInstanceOf(BusinessException.class);
         var r=request(UUID.randomUUID(),true);var first=tx.execute(s->service.create(member,r));
@@ -100,7 +129,7 @@ class InquiryWorkflowPostgresTest {
         var r=new InquiryCreateRequest(original.requestId(),original.kind(),original.resourceId(),business,"test-v1",true,true,"synthetic","01012345678","11680",LocalDate.parse("2026-10-30"));
         var id=tx.execute(s->service.create(member,r)).id();
         var nextPolicy=new InquiryPolicy(true,30,"test-v2","synthetic next notice",Base64.getEncoder().encodeToString(new byte[32]),true);
-        var next=new InquiryWorkflowService(jdbc,Clock.fixed(now.plus(Duration.ofDays(1)),ZoneOffset.UTC),nextPolicy,new InquiryCipher(nextPolicy),(k,s,b)->{},access);
+        var next=new InquiryWorkflowService(jdbc,Clock.fixed(now.plus(Duration.ofDays(1)),ZoneOffset.UTC),nextPolicy,new InquiryCipher(nextPolicy),(k,s,b)->{},access,recorder);
         assertThat(tx.execute(s->next.create(member,r)).id()).isEqualTo(id);
     }
     @Test void validOtherMemberAndChangedPayloadCannotReuseInquiry() {

@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.inquiry.enabled=true","app.inquiry.cleanup-enabled=true","app.inquiry.evidence-retention-days=30",
     "app.inquiry.consent-version=synthetic-v1","app.inquiry.consent-notice=synthetic notice",
     "app.inquiry.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
-@Import({InquiryWorkflowService.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
+@Import({InquiryWorkflowService.class,InquiryMetricRecorder.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
     InquiryWorkflowController.class,AdminInquiryWorkflowController.class,InquiryPolicy.Registration.class,
     com.ssafy.ssabangpalbang.metrics.AdminServiceMetricsController.class,
     com.ssafy.ssabangpalbang.metrics.ServiceMetricsService.class,
