@@ -453,6 +453,14 @@ erDiagram
     }
 ```
 
+### V91 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
+
+- `V91__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
+- 번호: 스펙은 V89였지만 `origin/develop`에 `V89__add_photo_draft_analysis.sql`(S15P31F104-236)이 있고, V88 중복 해소(!163)로 챗봇 생성 추적(S15P31F104-120)이 V90을 쓰게 돼 V91로 정했다. 병합 직전 최고 번호를 다시 확인한다.
+- CD 게이트: `flyway_history_gate.classify`가 `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류한다(V78·V82와 같다).
+- 차단 숨김(BE-034)은 조회 조건이라 스키마 변경이 없다. 내가 차단한 회원(`member_block.blocker_id = 나`)이 `actor_id`인 `MESSAGE`·`MEMBER_FOLLOWED` 알림을 목록·미읽음 수에서 뺀다.
+- 롤백: 새 버전으로 CHECK를 V78 목록으로 되돌린다(적용된 V91은 고치지 않는다). `target_type='MESSAGE'` 신고 행이 있으면 먼저 처리해야 한다.
+
 ### V87 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
 
 - `V87__add_member_purge_actor_index.sql`: `CREATE INDEX idx_notification_actor_id ON notification (actor_id) WHERE actor_id IS NOT NULL`. 탈퇴 파기가 탈퇴자가 actor인 알림(`MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`, `deleteContents=true`일 때 보낸 쪽지 `MESSAGE`)을 회원 1명당 트랜잭션 안에서 지울 때 `notification` 전체를 훑지 않게 한다. 시스템 알림은 `actor_id`가 NULL이라 인덱스에서 뺀다. 테이블·열·데이터 변경 없음.
@@ -1108,7 +1116,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
-| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용. AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
+| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용(쪽지 `MESSAGE`는 쪽지 본문). AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
 
 ### 제약 조건과 인덱스
 
@@ -1116,7 +1124,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW)` — 아파트 리뷰는 V78에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V91에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
