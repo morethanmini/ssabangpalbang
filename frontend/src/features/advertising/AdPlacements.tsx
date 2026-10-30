@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useRouter } from 'expo-router';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import {
   Modal,
@@ -31,7 +32,8 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { filterPartnerCards } from './partnerCards';
 import { PartnerServiceSection } from './PartnerServiceSection';
 import { ListingSection } from './ListingSection';
-import { listingModelsFromSponsored } from './listingModel';
+import { listingModelsFromSponsored, listingNavigationTargets } from './listingModel';
+import type { ListingLivePresentation } from './useListingFeedStatus';
 
 export interface AdvertisingSource {
   candidates: readonly SponsoredContent[];
@@ -87,11 +89,14 @@ export function ContextualDetailAds({
   apartmentId,
   districtCode,
   reserveChatbotSpace = false,
+  liveListings,
 }: {
   apartmentId: number;
   districtCode: string | null;
   reserveChatbotSpace?: boolean;
+  liveListings?: ListingLivePresentation;
 }) {
+  const router = useRouter();
   const { ads, source } = useSponsoredAds({ placement: 'detail', apartmentId, districtCode });
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
@@ -100,9 +105,11 @@ export function ContextualDetailAds({
   const compactEntry = height - insets.top - insets.bottom < 800 || fontScale > 1.2;
   const partnerAds = filterPartnerCards(ads, 'ALL');
   const otherAds = ads.filter((ad) => ad.category !== 'SERVICE' && ad.category !== 'LISTING');
-  const listingModels = listingModelsFromSponsored(ads);
-  if (!source || otherAds.length + partnerAds.length + listingModels.length === 0) return null;
-  const hasListings = listingModels.length > 0;
+  const listingModels = liveListings ? liveListings.items : listingModelsFromSponsored(ads);
+  const hasListings =
+    listingModels.length > 0 || (liveListings?.mode === 'READY' && liveListings.hasMore);
+  if (isCoreTrack || (!hasListings && (!source || otherAds.length + partnerAds.length === 0)))
+    return null;
   const hasServices = partnerAds.length > 0;
   return (
     <>
@@ -176,31 +183,59 @@ export function ContextualDetailAds({
                   items={listingModels}
                   sponsoredAds={ads}
                   context={{ placement: 'DETAIL', apartmentId }}
-                  hiddenIds={source.hiddenIds}
-                  onHide={source.hide}
-                  onReport={source.report}
+                  hiddenIds={liveListings?.hiddenIds ?? source?.hiddenIds ?? []}
+                  mode={liveListings?.mode ?? 'READY'}
+                  onHide={liveListings?.hide ?? source?.hide}
+                  onReport={source?.report}
                   onOpenListing={(item) => {
+                    if (liveListings) {
+                      const target = listingNavigationTargets(item);
+                      if (
+                        target &&
+                        liveListings.items.some((row) => row.listingId === item.listingId)
+                      ) {
+                        setOpen(false);
+                        router.push(target.listing);
+                      }
+                      return;
+                    }
                     const ad = ads.find((value) => value.id === 'listing-' + item.listingId);
-                    if (ad) source.open(ad);
+                    if (ad) source?.open(ad);
                   }}
                 />
+              ) : null}
+              {liveListings?.hasMore ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="중개 매물 더 보기"
+                  disabled={liveListings.loadingMore}
+                  onPress={liveListings.loadMore}
+                  style={styles.loadMore}
+                >
+                  <Text style={styles.note}>
+                    {liveListings.loadingMore ? '매물을 확인하고 있어요' : '매물 더 보기'}
+                  </Text>
+                </Pressable>
               ) : null}
               {otherAds.map((ad) => (
                 <SponsoredCard
                   key={ad.id}
                   ad={ad}
-                  onHide={() => source.hide(ad.id)}
-                  onReport={source.report}
-                  onOpen={() => source.open(ad)}
+                  onHide={async () => {
+                    if (!source) throw new Error('광고를 확인하지 못했습니다.');
+                    await source.hide(ad.id);
+                  }}
+                  onReport={source!.report}
+                  onOpen={() => source?.open(ad)}
                 />
               ))}
               {hasServices && (
                 <PartnerServiceSection
                   key={apartmentId}
                   ads={partnerAds}
-                  onHide={source.hide}
-                  onReport={source.report}
-                  onOpen={source.open}
+                  onHide={source!.hide}
+                  onReport={source!.report}
+                  onOpen={source!.open}
                 />
               )}
             </ScrollView>
@@ -211,6 +246,14 @@ export function ContextualDetailAds({
   );
 }
 const styles = StyleSheet.create({
+  loadMore: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: BORDER_COLOR,
+    borderRadius: 14,
+  },
   entry: {
     position: 'absolute',
     left: 14,

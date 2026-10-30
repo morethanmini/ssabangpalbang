@@ -170,9 +170,7 @@ export default function ApartmentDetailScreen() {
   const cumulativeQuery = useQuery({
     queryKey: ['apartment', apartmentId, 'reports', 'cumulative'] as const,
     enabled:
-      isValidId &&
-      activePanel === 'reports' &&
-      (detailQuery.data?.completedReportCount ?? 0) >= 2,
+      isValidId && activePanel === 'reports' && (detailQuery.data?.completedReportCount ?? 0) >= 2,
     queryFn: () => getApartmentCumulativeReport(apartmentId),
   });
 
@@ -184,7 +182,7 @@ export default function ApartmentDetailScreen() {
   });
 
   const detail = detailQuery.data;
-  useListingFeedStatus(
+  const listingFeed = useListingFeedStatus(
     { placement: 'DETAIL', apartmentId },
     {},
     isValidId &&
@@ -288,6 +286,7 @@ export default function ApartmentDetailScreen() {
     content = (
       <>
         <ApartmentDetailScene
+          listingFeed={listingFeed}
           detail={detail}
           favoritePending={favoriteMutation.isPending}
           onBack={() => router.back()}

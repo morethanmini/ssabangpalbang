@@ -1,5 +1,8 @@
-import { normalizeListingCard, type ListingCardModel } from './listingModel';
-import type { ListingDetailMedia } from './listingModel';
+import {
+  normalizeListingCard,
+  type ListingCardModel,
+  type ListingDetailMedia,
+} from './listingModel';
 import type { ListingFeed, ListingFeedTransport } from './listingFeed';
 
 export type PublicListing = ListingCardModel & {

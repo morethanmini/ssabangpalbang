@@ -47,6 +47,7 @@ import { apartmentImageSource } from '@/lib/apartmentImage';
 import { REVIEW_STAR_COLOR } from '@/features/apartmentReview/ReviewStars';
 import { ChatbotFab } from '@/features/chatbot/ChatbotFab';
 import { ContextualDetailAds } from '@/features/advertising/AdPlacements';
+import type { ListingLivePresentation } from '@/features/advertising/useListingFeedStatus';
 
 const KNOWN_RAEMIAN_LAYOUT = require('../../../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
 
@@ -68,6 +69,7 @@ const SCENE_COLORS = {
 } as const;
 
 type ApartmentDetailSceneProps = {
+  listingFeed?: ListingLivePresentation;
   detail: ApartmentDetail;
   favoritePending: boolean;
   onBack: () => void;
@@ -177,6 +179,7 @@ function TopControl({
 }
 
 export function ApartmentDetailScene({
+  listingFeed,
   detail,
   favoritePending,
   onBack,
@@ -396,6 +399,8 @@ export function ApartmentDetailScene({
 
       <ApartmentFactBubbles detail={detail} transactions={transactions} />
       <ContextualDetailAds
+        key={listingFeed?.scopeKey ?? detail.apartmentId}
+        liveListings={listingFeed}
         apartmentId={detail.apartmentId}
         districtCode={detail.districtCode}
         reserveChatbotSpace={onOpenChatbot !== undefined}

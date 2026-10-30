@@ -1,4 +1,47 @@
-# FE-026 제한 구현 검증 (2026-10-26)
+# FE-026 검증 기록
+
+## 2026-10-30 공개 LIVE 연결 (이하 과거 제한 구현보다 우선)
+
+- Jira188/박재명/기존5SP/활성S03/In Progress. FE046(274)은 중복 분리 철회·0SP·ToDo·백로그, Blocks 연결 해제. 새 기능/추가SP로 산정하지 않는다.
+- develop caa4148(BE079 !144 병합) 기준 `codex/S15P31F104-188-listing-live`. 이전274의 빈 착수8146c02는 이 브랜치에 포함하지 않고 이미 In Progress인188의 재개 브랜치만 원격 등록했다. Task1 로컬84e92e7 이후 화면 연결은 작업 중이며 완료 코드 push/MR/병합은 별도 요청 전 수행하지 않는다.
+- 공개 LIVE/기존 DISABLED, 금액 정밀도, 현재 단지·승인/만료·private fields, 다음 페이지/cursor, exact404/오류, 안전 사진 path·현재 인증, 요청 시작 기준 신선도와 세션/활성 회차별 캐시를 구현했다. source 후보가 없어도 LIVE 목록→ID 상세로 연결하고 예시/관리자 DTO로 폴백하지 않는다.
+- 기존 스타일을 재사용했다. 지도/찜·core 비노출, 제거된 확인일/필터/단지 정보 버튼 유지. 사진 swipe·우하단 작은 장수·탭 전체화면 contain, 같은 revision 유지/새 revision 초기화. 실제 클라이언트 숨김은 현재 화면/세션 메모리만 사용한다.
+
+### TDD·자동 검증
+
+- 기존 광고 기준선151/151 통과. 첫 비승격 sandbox 실행은 로컬 HTTP fetch/query timeout으로 중단했고 정상 로컬 네트워크 권한으로 재실행했다. 이를 제품 회귀 성공/실패와 혼동하지 않는다.
+- 최초 LIVE/커서2건 RED → 기존 차단 포함9/9 GREEN.
+- 상세/검수 사진/신선도3건 미구현 RED →7/7 GREEN, 실제 QueryObserver/InfiniteQueryObserver3건 RED →10/10 GREEN.
+- 실제 컴포넌트의 JSX 연결 식/콜백과 LIVE route 분기를 실행하는4건 RED →14/14 GREEN. 프레임워크 자체 동작이나 소스 문자열 존재 여부만 검사하지 않는다.
+- Task1 기본 전체 프론트319/319·typecheck 통과. 화면 연결 뒤 기본 전체323/323·typecheck 통과. 최종 React 활성 회차 수정 이후 전체/타입 결과는 아래 최종 게이트에 기록한다.
+- 변경 파일 ESLint의 refs-during-render4오류·중복 import/의존성4경고를 발견해 ref 렌더 변경을 조건부 state 조정으로 바꾸고 안정적인 타이머 의존성으로 정리했다. 규칙 비활성화 없이 최종 ESLint exit0/경고0 확인.
+
+### 로컬 UI·번들 증거
+
+Windows/Node22.23.1/Expo57·ReactNative0.86.2. 새 의존성/lock/EAS/native 설정 변경 없음. GPS Android/Hermes export 성공(7.2MB HBC·metadata 생성), 최종 수정 번들은 아래 게이트에서 재확인한다. 이는 APK 빌드/설치·기기 실행·실서버 인수가 아니다.
+
+별도 localhost4342의 현재 실제 ContextualDetailAds/ListingSection/ListingScreen/ListingDetailScene/AdPhotoGallery/Query hook을390×844에서 조작했다. 로컬 API·Zustand 인증 fixture·native Image URI/AppState 전송 shim을 쓰며 운영 데이터·본인 계정·실제 네이티브 수송이 아니다.
+
+1. 실제 Query LIVE1건 → 더보기 → 2건, 추가 페이지 버튼 제거.
+2. 첫 카드 → `?screen=listing&id=411`, 올바른 가격/면적/층/입주/중개업소·광고/호가 표시.
+3. 사진 탭 → 전체화면1/2 → 가로 스크롤2/2 → 닫기. 인라인 cover/전체화면 contain.
+4. fixture background 이벤트 → 상세/사진 제거, active 복귀 → 새 조회·사진1/2, 로그아웃/세션 증가 → 로그인 안내만 표시.
+
+자료 workspace `tmp/fe026-live-{list,detail,fullscreen}-390.png`, 로컬 harness `tmp/fe026-live-preview`. 실제 단지 배경/네이티브 인증·Android 손가락 제스처·기기 브라우저 링크 인수로 재분류하지 않는다.
+
+### 최종 게이트
+
+최종 전체 프론트323/323·실패/skip0, typecheck exit0, 변경13파일 ESLint exit0/경고0, diff-check 통과. 최종 GPS Android/Hermes export exit0: `entry-72907493f31bc04b1ff09227d60804b7.hbc`(7.2MB)·metadata.json 생성 확인. 독립 리뷰는 진행 전이며 완료로 표시하지 않는다. 아래 과거 수치는 해당 시점 이력이며 이번 성공 증거로 합산하지 않는다. 서버/AI/Flyway/ERD·운영 광고 활성화·실데이터·배포·실청구 변경 없음. FE026 전체 Done은 원래 개발 완료 기준과 실제 검증 증거를 확인한 후 MR 병합 단계에서 판단한다. 운영 광고 활성화·배포는 별도 승인 사항으로 관리하고, 이를 이유로 또 새 연결 Task를 만들지 않는다.
+
+### 구현 판단과 비용
+
+1. 원래 잔여 연결을188에 통합하고 중복274를0SP로 보관 — 불필요한 분리/중복SP 제거 — 진짜 새 기능과의 경계는 계속 확인해야 한다.
+2. 기존 ReactNative/Query·공개 파서를 재사용, 전역 분양/제휴 source와 분리 — 승인/정책 혼합 방지 — 별도 어댑터 유지 비용.
+3. 새 Query 모듈 대신 기존 listingFeedQuery에 factory 추가 — 기존 전송/테스트 경계 재사용 — 커지면 추후 파일 분리 필요.
+
+---
+
+## 과거 제한 구현 이력 (현재 사양과 충돌하면 위 개정 우선)
 
 ## 최신 통합 근거 (2026-10-27)
 
