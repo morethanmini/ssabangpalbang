@@ -53,10 +53,10 @@
 | 관심 단지·관심 리포트 | `apartment_favorite` V1:151, `report_favorite` V1:353 | core / gps | on | 회원이 해제하거나 탈퇴 파기까지 | 해제, 탈퇴 파기 | 회원 / 파기 스케줄러 | 삭제 `deletePersonalData` |
 | 팔로우·차단 | `follow` V1:83, `member_block` V59 | 후속 | on | 해제하거나 탈퇴 파기까지 | 해제, 탈퇴 파기 | 회원 / 파기 스케줄러 | 양방향 삭제 `deletePersonalData` |
 | 알림(받은 것) | `notification` V1:92(`recipient_id`) | gps / 후속 | on | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData`:59 |
-| 알림(탈퇴자가 actor). 팔로우·스터디 신청 알림 본문에 탈퇴자 닉네임이 들어감 | `notification.actor_id`, 본문 생성 `MemberFollowService.java:206`, `StudyNotificationPortImpl.java:38` | 후속 | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | `type IN ('MEMBER_FOLLOWED','STUDY_APPLICATION_SUBMITTED')` 행 삭제 `deletePersonalData`:63~70 (BE-016 이번 MR). 조회용 부분 인덱스 `notification(actor_id)`는 `V85__add_member_purge_actor_index.sql` (BE-016 이번 MR) |
+| 알림(탈퇴자가 actor). 팔로우·스터디 신청 알림 본문에 탈퇴자 닉네임이 들어감 | `notification.actor_id`, 본문 생성 `MemberFollowService.java:206`, `StudyNotificationPortImpl.java:38` | 후속 | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | `type IN ('MEMBER_FOLLOWED','STUDY_APPLICATION_SUBMITTED')` 행 삭제 `deletePersonalData`:63~70 (BE-016 이번 MR). 조회용 부분 인덱스 `notification(actor_id)`는 `V87__add_member_purge_actor_index.sql` (BE-016 이번 MR) |
 | 쪽지(보낸 것) = `notification.type='MESSAGE'`, body=본문 | `MemberMessageWriter.java:31`, `Notification.java:23` | 후속 | on | `deleteContents=true`: 탈퇴 파기까지. false: 받은 회원의 알림으로 남음(상한 `미정(Q4)`) | 탈퇴 파기 | 파기 스케줄러 | `deleteContents=true`면 삭제 `softDeleteContents`:182 (BE-016 이번 MR, Q3a). false면 남고, 발신자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같음, 유예 중에는 원래 닉네임) |
 | FCM 토큰·deviceId | `fcm_token` V1:74 | gps(core는 등록 안 함) | 확인 필요(`FCM_ENABLED`: compose 기본 false, example true) | 기기 등록 동안. 무효 토큰 정리 없음(Deferred) | 로그아웃(`DELETE /{deviceId}/fcm-token`), 탈퇴 접수 | 회원 / 백엔드 | 탈퇴 접수 즉시 삭제 `MemberWithdrawalService.requestWithdrawal` + 파기 때 다시 `deletePersonalData` |
-| 탈퇴 원장 | `member_withdrawal` V41 | core | on | `미정(Q10)` | — | — | 유지(`COMPLETED` 기록). 원장 없는 `WITHDRAWN` 회원(운영 3명, 2026-10-27)은 스케줄러가 처리하지 않는다. BE-016 배포 뒤 백업을 확보하고 운영에서 **사람이 backfill SQL을 1회 실행**해 `PENDING` 원장을 만든다(Q5, [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1). V85은 인덱스만 담는다(CD 게이트가 데이터 변경 SQL을 막음). 기존 원장 행은 바꾸지 않음 |
+| 탈퇴 원장 | `member_withdrawal` V41 | core | on | `미정(Q10)` | — | — | 유지(`COMPLETED` 기록). 원장 없는 `WITHDRAWN` 회원(운영 3명, 2026-10-27)은 스케줄러가 처리하지 않는다. BE-016 배포 뒤 백업을 확보하고 운영에서 **사람이 backfill SQL을 1회 실행**해 `PENDING` 원장을 만든다(Q5, [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1). V87은 인덱스만 담는다(CD 게이트가 데이터 변경 SQL을 막음). 기존 원장 행은 바꾸지 않음 |
 | 신고(신고자·대상·사유·설명·스냅샷) | `content_report` V57·V67 | 후속 | on | 처리 후 1년, 스냅샷은 이의제기 기간 종료 시 파기(PM-010 #1·#2) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 신고자 연결만 끊음 `deletePersonalData` |
 | 챗봇 대화·메시지(질문 원문) | `chatbot_conversation`·`chatbot_message` V1:479·487 | 후속(AI) | 확인 필요(AI `RAG_ENABLED`: example false, 운영 활성화 진행 중) | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
 | 챗봇 "내 위치" 좌표 | 요청 DTO `ChatbotMessageCreateRequest.java:31`(저장·전달 코드 없음) | gps | on(수신만) | 저장하지 않음 | — | — | 해당 없음 |
@@ -277,7 +277,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | Q2 | 서버 로그 보존 기간 | **잠정 목표** | 30일. 현재 크기 기준 회전(10MB×5)이라 기간 보장 아님 | 일반 로그 적용 법령 **Dani 확인 필요**. 회전 설정 변경은 후속 |
 | Q3 | 탈퇴 파기 범위 추가 | **확정** | (a) 보낸 쪽지: `deleteContents=true`일 때 삭제, false면 남고 발신자는 익명화된 닉네임(`탈퇴회원#…`, 라운드1 결정3) (b) 게시글·댓글·아파트 리뷰 본문 비움(true일 때, 이미 삭제된 행 포함), 게시글 제목도 고정 문구(라운드1 결정2) (c) 스터디장 본문 남김+고지 (d) 신청 소개글 항상 NULL | 제품 결정 |
 | Q4 | 활성 회원 자료 상한(챗봇 대화·알림·시작 위치 해시) | 미정 | 챗봇: 탈퇴 시까지 / 마지막 대화 후 1년. 알림 90일. 시작 위치 해시: 세션 종료 후 30일 | 제품 결정. 위치 해시는 127과 함께 |
-| Q5 | 원장 없는 탈퇴 회원 | **확정(라운드1 변경)** | 운영에서 사람이 backfill SQL 1회 실행(BE-016 배포 뒤, 백업 뒤). 기존 원장 불변. V85은 인덱스만 | 처음 결정한 V85 backfill은 CD 마이그레이션 게이트가 INSERT를 막아 불가(`flyway_history_gate.py`). 절차는 F104_CD_RECOVERY_STATUS.md 8-1-1 |
+| Q5 | 원장 없는 탈퇴 회원 | **확정(라운드1 변경)** | 운영에서 사람이 backfill SQL 1회 실행(BE-016 배포 뒤, 백업 뒤). 기존 원장 불변. V87은 인덱스만 | 처음 결정한 V87 backfill은 CD 마이그레이션 게이트가 INSERT를 막아 불가(`flyway_history_gate.py`). 절차는 F104_CD_RECOVERY_STATUS.md 8-1-1 |
 | Q6 | 파기 플래그 활성 시점·승인자 | **확정(절차)** | T3·T4 배포 → 테스트 계정 E2E → 2026-11-10 14:06 KST 전 Dani 승인 → 백업 → backfill SQL 1회 → `retentioncheck`(`WITHDRAWN_MEMBERS_WITHOUT_LEDGER=0`) → 사람이 켬 | [F104_CD_RECOVERY_STATUS.md 8-1](../ops/F104_CD_RECOVERY_STATUS.md) |
 | Q7 | 사업자 담당자 연락처 | 미정 | 업체 삭제 시 즉시 비움 / 거래 발생 시 5년 | 전자상거래법 계약 기록 5년은 실제 거래(과금) 시에만 해당 가능. **근거 확인 필요**(Dani·172). 현재 과금 미구현 |
 | Q8 | 172 문의 동의·전달 증빙 | 미정 | 1년 / 3년 | 동의 증빙 법정 기준 **근거 확인 필요**(Dani·172) |
@@ -296,7 +296,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | `MemberDataPurgeService.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberDataPurgeService.java` |
 | `MemberDataPurgeScheduler.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/service/MemberDataPurgeScheduler.java` |
 | `MemberWithdrawal.java` | `backend/src/main/java/com/ssafy/ssabangpalbang/member/domain/MemberWithdrawal.java` |
-| `V85` (BE-016 이번 MR) | `backend/src/main/resources/db/migration/V85__add_member_purge_actor_index.sql` |
+| `V87` (BE-016 이번 MR) | `backend/src/main/resources/db/migration/V87__add_member_purge_actor_index.sql` |
 | `SttAudioExpiryScheduler.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/service/SttAudioExpiryScheduler.java` |
 | `SttAudioExpiryQueryRepository.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/fieldvisit/stt/repository/SttAudioExpiryQueryRepository.java` |
 | `DatabaseFailureLogging.java` (BE-016 이번 MR) | `backend/src/main/java/com/ssafy/ssabangpalbang/global/error/DatabaseFailureLogging.java` |
@@ -386,3 +386,4 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | 2026-10-29 | 수정 라운드1: Q5를 운영 수동 SQL로 변경(V83은 인덱스만), 쪽지·채팅 발신자 표시를 실제 동작(`탈퇴회원#…`)으로, 덤프·로그 기간 표현을 실제 동작에 맞춤, 게시글 제목 덮어쓰기·이미 삭제된 행 처리, DB 예외 로그 마스킹 범위, 근거 표기를 메서드 이름으로 | 계약 리뷰 B1·M1·M2·m1·m2·m4, 사용자 결정 1~4 |
 | 2026-10-30 | 덤프 보존 Q1 7일 → 30일(develop S15P31F104-230 `f104-backup-retention`·BE-031.md에 맞춤), BE-016 덤프 정리 스크립트 철회, BE-031.md를 탈퇴 데이터 기준 문서로 연결, 운영 파기 플래그가 2026-10-28 켜졌다는 BE-031 기록 반영 | 사용자 결정(라운드2) |
 | 2026-10-30 | develop이 V83·V84(사진 초안·챗봇 사진 참조)를 먼저 써서 알림 actor 인덱스 마이그레이션을 V85로 변경 | S15P31F104-55 |
+| 2026-10-30 | develop에 V86(`add_ugc_rules_agreement`, S15P31F104-115)이 먼저 들어와 알림 actor 인덱스 마이그레이션을 V87로 변경 | S15P31F104-55 |

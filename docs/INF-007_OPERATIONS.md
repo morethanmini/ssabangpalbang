@@ -412,7 +412,7 @@ protection").
 5. Content a user deleted after the dump time (posts, comments, files) also comes back. Storage
    originals deleted after the dump time are already gone; mark those `file_meta` rows deleted
    again in the same reviewed script.
-6. V85 only adds an index; it does not create ledgers. If the restored database has `WITHDRAWN`
+6. V87 only adds an index; it does not create ledgers. If the restored database has `WITHDRAWN`
    members without a ledger (`retentioncheck` `WITHDRAWN_MEMBERS_WITHOUT_LEDGER` > 0, e.g. a dump
    taken before the one-time backfill), run the same one-time backfill SQL again as in
    [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) 8-1-1 step 5 (person, approval,

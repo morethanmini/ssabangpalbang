@@ -163,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 
 위 표는 develop `0a52dce` 기준 판단 기록이다. BE-016이 판단 칸의 ①~③을 다음처럼 처리했고, ④와 켜는 단계는 아래 절차로 진행한다. 보존 범위 정본은 [DATA_RETENTION_INVENTORY.md](../privacy/DATA_RETENTION_INVENTORY.md) 2-3절이다.
 
-- ① 파기 범위: 탈퇴자가 actor인 팔로우·신청 알림 삭제, 신청 소개글 NULL, `deleteContents=true`면 보낸 쪽지 삭제와 게시글·댓글·아파트 리뷰 본문 비움(게시글 제목도 고정 문구, 이미 삭제된 행 포함), 실패·미요청 STT 음성 24시간 만료 정리. 스터디장이 쓴 스터디 본문은 공동 기록이라 남기고 고지한다. 원장 없는 탈퇴 회원은 V85이 아니라 아래 5단계의 수동 SQL로 처리한다(V85은 인덱스만, CD 마이그레이션 게이트가 INSERT를 막음).
+- ① 파기 범위: 탈퇴자가 actor인 팔로우·신청 알림 삭제, 신청 소개글 NULL, `deleteContents=true`면 보낸 쪽지 삭제와 게시글·댓글·아파트 리뷰 본문 비움(게시글 제목도 고정 문구, 이미 삭제된 행 포함), 실패·미요청 STT 음성 24시간 만료 정리. 스터디장이 쓴 스터디 본문은 공동 기록이라 남기고 고지한다. 원장 없는 탈퇴 회원은 V87이 아니라 아래 5단계의 수동 SQL로 처리한다(V87은 인덱스만, CD 마이그레이션 게이트가 INSERT를 막음).
 - ② 고지: API.md와 웹 `/account/delete`는 같은 MR에서 맞춘다. 앱 `settings.tsx` 문구는 Deferred(frontend).
 - ③ 이미 `COMPLETED`인 회원: `retentioncheck`의 `COMPLETED_REPURGE_DECISION`이 `NOT_NEEDED`일 때만 진행한다. `NEEDED`면 멈추고 재파기 방식을 정한다(스케줄러는 `COMPLETED` 원장을 다시 고르지 않는다).
 
@@ -171,7 +171,7 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-F104Ops.ps1 -Step watch -Watch
 
 | # | 단계 | 확인 방법 | 기록 |
 |---|---|---|---|
-| 1 | BE-016 MR(T3 파기 확장, T4 V85 인덱스, T5 STT 만료 정리, 파기 스케줄러 로그 마스킹)이 develop에 병합되고 CD로 운영에 배포됨 | `-Step watch` 또는 `snapshot`: 운영 이미지 revision이 병합 SHA 이후, Flyway top ≥ 83 | SHA·Flyway |
+| 1 | BE-016 MR(T3 파기 확장, T4 V87 인덱스, T5 STT 만료 정리, 파기 스케줄러 로그 마스킹)이 develop에 병합되고 CD로 운영에 배포됨 | `-Step watch` 또는 `snapshot`: 운영 이미지 revision이 병합 SHA 이후, Flyway top ≥ 83 | SHA·Flyway |
 | 2 | 계정 삭제 E2E(테스트 계정) | 로컬: 테스트 계정으로 팔로우·신청·쪽지·챗봇·임장 기록 생성 → 탈퇴 → `purge_scheduled_at`을 과거로 당긴 DB에서 플래그 on 1회 실행 → 인벤토리 "삭제" 행 0행, 게이트웨이 원본 404. 운영: 테스트 계정 탈퇴 접수가 `PENDING` 원장을 만드는지만 확인(운영 DB 시각은 바꾸지 않음) | `docs/review/BE-016_VERIFICATION.md` |
 | 3 | 승인 | 1~2 결과와 사전 `-Step retentioncheck` 건수를 Dani에게 전달하고 승인을 받음. 플래그가 이미 켜져 있으므로(위 갱신) 승인 대상은 5단계 backfill이다. 가장 이른 파기 기한(2026-11-10 14:06 KST) 전에 BE-016이 배포돼 있어야 그 회원들이 확장 범위로 파기된다 | 승인 시각·승인자 |
 | 4 | backfill 직전 백업 | `-Step rehearsal`로 당일 덤프 생성(또는 승인된 백업), `retentioncheck`의 `DUMP_NEWEST_AGE_DAYS=0` | 덤프 경로·sha256 |

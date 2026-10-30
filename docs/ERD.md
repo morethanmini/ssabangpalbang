@@ -411,11 +411,11 @@ erDiagram
     }
 ```
 
-### V85 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
+### V87 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
 
-- `V85__add_member_purge_actor_index.sql`: `CREATE INDEX idx_notification_actor_id ON notification (actor_id) WHERE actor_id IS NOT NULL`. 탈퇴 파기가 탈퇴자가 actor인 알림(`MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`, `deleteContents=true`일 때 보낸 쪽지 `MESSAGE`)을 회원 1명당 트랜잭션 안에서 지울 때 `notification` 전체를 훑지 않게 한다. 시스템 알림은 `actor_id`가 NULL이라 인덱스에서 뺀다. 테이블·열·데이터 변경 없음.
-- 원장 없는 탈퇴 회원 backfill은 V85에 없다(CD 마이그레이션 게이트가 데이터 변경 SQL을 막는다). 운영에서 사람이 SQL 1회로 처리한다([F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) 8-1-1).
-- 롤백: 새 버전으로 인덱스를 지운다(적용된 V85은 고치지 않는다).
+- `V87__add_member_purge_actor_index.sql`: `CREATE INDEX idx_notification_actor_id ON notification (actor_id) WHERE actor_id IS NOT NULL`. 탈퇴 파기가 탈퇴자가 actor인 알림(`MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`, `deleteContents=true`일 때 보낸 쪽지 `MESSAGE`)을 회원 1명당 트랜잭션 안에서 지울 때 `notification` 전체를 훑지 않게 한다. 시스템 알림은 `actor_id`가 NULL이라 인덱스에서 뺀다. 테이블·열·데이터 변경 없음.
+- 원장 없는 탈퇴 회원 backfill은 V87에 없다(CD 마이그레이션 게이트가 데이터 변경 SQL을 막는다). 운영에서 사람이 SQL 1회로 처리한다([F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) 8-1-1).
+- 롤백: 새 버전으로 인덱스를 지운다(적용된 V87은 고치지 않는다).
 
 ### V82 관리자 감사 기록 대상 (BE-021, S15P31F104-104)
 
