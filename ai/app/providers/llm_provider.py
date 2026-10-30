@@ -38,6 +38,22 @@ class LlmProviderError(Exception):
         self.status_code = status_code
 
 
+class LlmJsonResult(dict[str, Any]):
+    """JSON payload plus per-call provider metadata, never model-authored fields.
+
+    Behaves as the existing dict contract. Metadata stays off the payload keys
+    and on this result rather than a shared provider's mutable last-response state.
+    """
+
+    def __init__(self, payload: dict[str, Any], *, provider: str, model: str, version: Any):
+        super().__init__(payload)
+        self.provider = provider
+        self.model_name = model
+        self.model_version = (
+            version.strip() if isinstance(version, str) and 0 < len(version.strip()) <= 200 else None
+        )
+
+
 class LlmProvider(ABC):
     @abstractmethod
     async def complete_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
@@ -388,7 +404,10 @@ class OpenAiCompatibleProvider(LlmProvider):
                     LlmProviderError("LLM returned empty content")
                 )
             try:
-                return _extract_json_object(str(content))
+                return LlmJsonResult(
+                    _extract_json_object(str(content)), provider="openai-compatible",
+                    model=self.model, version=payload.get("model"),
+                )
             except LlmProviderError as exc:
                 raise _RetryableOpenAiError(
                     LlmProviderError("LLM returned invalid JSON")
@@ -621,7 +640,10 @@ class GmsGeminiProvider(LlmProvider):
 
         try:
             parsed, _ = _parse_with_brace_repair(answer_text)
-            return parsed
+            return LlmJsonResult(
+                parsed, provider="gms-gemini", model=self.model,
+                version=payload.get("modelVersion"),
+            )
         except LlmProviderError as exc:
             decode_error = _decode_error_from(exc)
             raise _RetryableJsonError(
@@ -768,7 +790,10 @@ class AnthropicMessagesProvider(LlmProvider):
         if not answer_text.strip():
             raise LlmProviderError("GMS Anthropic returned empty content")
         try:
-            return _extract_json_object(answer_text)
+            return LlmJsonResult(
+                _extract_json_object(answer_text), provider="anthropic-messages",
+                model=self.model, version=payload.get("model"),
+            )
         except LlmProviderError as exc:
             raise LlmProviderError(
                 "GMS Anthropic returned invalid JSON"

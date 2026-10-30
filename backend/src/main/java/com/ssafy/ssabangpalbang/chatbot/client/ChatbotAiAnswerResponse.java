@@ -15,8 +15,20 @@ public record ChatbotAiAnswerResponse(
         String answer,
         List<Source> sources,
         Double topSimilarity,
-        Boolean fallbackToWeb
+        Boolean fallbackToWeb,
+        Generation generation
 ) {
+
+    /** 기존 AI 응답·테스트 및 순차 배포와 호환한다. 정보 없음은 추정하지 않고 null이다. */
+    public ChatbotAiAnswerResponse(String basisType, String basisLabel, String answer,
+                                   List<Source> sources, Double topSimilarity, Boolean fallbackToWeb) {
+        this(basisType, basisLabel, answer, sources, topSimilarity, fallbackToWeb, null);
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Generation(String mode, String provider, String modelName,
+                             String modelVersion, String promptVersion) {
+    }
 
     public List<Source> sourcesOrEmpty() {
         return sources == null ? List.of() : sources;

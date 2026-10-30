@@ -2,6 +2,11 @@ package com.ssafy.ssabangpalbang.moderation;
 
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiAnswerResponse;
+import com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiClient;
+import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
+import com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriter;
+import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -91,6 +96,9 @@ class ContentReportPostgresTest {
     @Autowired ContentReportService contentReportService;
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
     @MockitoBean ContentReportRateLimiter rateLimiter;
+    @MockitoBean ChatbotAiClient aiClient;
+    @Autowired ChatbotAnswerWriter answerWriter;
+    @Autowired AdminModerationQueryRepository adminReports;
 
     private Long reporterId;
     private Long authorId;
@@ -286,6 +294,58 @@ class ContentReportPostgresTest {
 
     private Integer countReports() {
         return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM content_report", Integer.class);
+    }
+
+    @Test
+    void 답변_생성부터_신고와_관리자_조회까지_당시_버전이_유지된다() {
+        Long conversation = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id) VALUES (?, ?) RETURNING id
+                """, Long.class, reporterId, apartmentId);
+        Long message = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status)
+                VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
+                """, Long.class, conversation);
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "WEB", "웹 기반", "테스트 답변", List.of(), null, false,
+                new ChatbotAiAnswerResponse.Generation("LLM", "gms-gemini", "requested-alias",
+                        "resolved-version-original", "chatbot-answer-dates-v1")));
+        answerWriter.generate(new ChatbotAnswerRequestedEvent(conversation, message, apartmentId, "테스트", "질문"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT generation_json->>'modelVersion' FROM chatbot_message WHERE id=?", String.class, message
+        )).isEqualTo("resolved-version-original");
+
+        ContentReportResponse first = report(ContentReportTargetType.CHATBOT_ANSWER, message,
+                ContentReportReason.MISINFORMATION, "근거 확인");
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation().get("modelVersion").asText()).isEqualTo("resolved-version-original");
+        jdbcTemplate.update("UPDATE chatbot_message SET generation_json = '{\"mode\":\"LLM\",\"modelVersion\":\"new-version\"}'::jsonb WHERE id=?", message);
+        ContentReportResponse duplicate = report(ContentReportTargetType.CHATBOT_ANSWER, message,
+                ContentReportReason.OTHER, "재신고");
+        assertThat(duplicate.reportId()).isEqualTo(first.reportId());
+        assertThat(duplicate.duplicate()).isTrue();
+        jdbcTemplate.update("DELETE FROM chatbot_message WHERE id=?", message);
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation().get("modelVersion").asText()).isEqualTo("resolved-version-original");
+        assertThat(adminReports.findContent(ContentReportTargetType.CHATBOT_ANSWER, message)).isEmpty();
+    }
+
+    @Test
+    void 예전_답변의_모델을_추정하지_않고_미완료_답변은_신고하지_못한다() {
+        Long conversation = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id) VALUES (?, ?) RETURNING id
+                """, Long.class, reporterId, apartmentId);
+        Long message = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status, content, completed_at)
+                VALUES (?, 'ASSISTANT', 'COMPLETED', '과거 답변', now()) RETURNING id
+                """, Long.class, conversation);
+        report(ContentReportTargetType.CHATBOT_ANSWER, message, ContentReportReason.OTHER, null);
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation()).isNull();
+        Long pending = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status)
+                VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
+                """, Long.class, conversation);
+        assertTargetNotFound(ContentReportTargetType.CHATBOT_ANSWER, pending);
     }
 
     private Long insertMember(String email, String nickname) {
