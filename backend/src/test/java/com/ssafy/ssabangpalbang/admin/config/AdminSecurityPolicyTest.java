@@ -146,6 +146,33 @@ class AdminSecurityPolicyTest {
                         .noneMatch(header -> header.startsWith("XSRF-TOKEN=")));
     }
 
+    /**
+     * INF-007(221) 같은 출처 계약 — 관리자 웹 정적 페이지는 /admin/ 아래에서 서빙되므로 XSRF-TOKEN이
+     * Path=/ 이어야 페이지 JS가 읽을 수 있다. 세션 쿠키(Path=/api/v1/admin)와 다르다.
+     */
+    @Test
+    void XSRF_쿠키는_관리자_웹_경로에서_읽히도록_Path가_루트이고_Secure_Strict다() throws Exception {
+        loggedIn(admin(AdminAccountStatus.ACTIVE, AdminPermission.BM));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/admin/auth/me").cookie(sessionCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(setCookie(result, "XSRF-TOKEN"))
+                .containsPattern("; Path=/(;|$)")
+                .contains("Secure")
+                .doesNotContain("HttpOnly")
+                .doesNotContain("Domain=");
+        // CookieCsrfTokenRepository는 SameSite를 Cookie 속성으로 싣는다. MockMvc의 Set-Cookie 문자열은 이 속성을
+        // 그리지 않으므로(Tomcat은 그린다) 쿠키 객체에서 확인한다.
+        Cookie xsrf = result.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(xsrf).isNotNull();
+        assertThat(xsrf.getPath()).isEqualTo("/");
+        assertThat(xsrf.getSecure()).isTrue();
+        assertThat(xsrf.isHttpOnly()).isFalse();
+        assertThat(xsrf.getAttribute("SameSite")).isEqualTo("Strict");
+    }
+
     @Test
     void 로그인은_세션_없이_CSRF_없이_호출되고_HttpOnly_Secure_Strict_세션_쿠키를_준다() throws Exception {
         when(adminAuthService.login(eq("admin"), eq("password"), any()))
