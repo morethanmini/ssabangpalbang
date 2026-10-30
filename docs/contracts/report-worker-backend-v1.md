@@ -171,6 +171,11 @@ AI-004 `ReportNormalizationSource` 전체. TEXT/STT 원문 **로그 금지**.
 ### PUT `/internal/v1/reports/{reportId}/complete`
 
 - `generationResult` / `evidenceResult` 전체 전달 (축약 금지)
+- 선택 필드 `generation`(FE-013): 결과 문구의 생성 정보. `generationResult` 안이 아니라 옆에 둔다(공개 `result_json`에 모델 정보를 넣지 않으려고).
+  `{"mode": "LLM", "provider": "gms-gemini", "modelName": "요청 모델명", "modelVersion": "응답 모델 버전 또는 null", "promptVersion": "sha256-프롬프트 모듈 해시"}`.
+  의견 부족 고정 문구는 `{"mode": "STATIC"}`이며 모델·프롬프트 값을 가질 수 없다. 문자열은 200자 이하, 모르는 필드는 `400`.
+  Backend는 `report.generation_json`에 저장하고 멱등 판정(payload hash)에는 넣지 않는다. 구버전 Worker의 `null`·누락을 허용한다.
+  배포 순서: Backend가 모르는 필드를 거부하므로 Backend를 먼저(또는 함께) 배포한다.
 - 결과와 근거 저장, `status=DONE`, `progressStage=COMPLETED`, 완료 시각을
   한 트랜잭션에서 원자적으로 반영한다.
 - 응답: body 없는 정확한 `204`
