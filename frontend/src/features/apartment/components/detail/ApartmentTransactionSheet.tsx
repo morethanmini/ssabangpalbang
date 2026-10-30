@@ -31,6 +31,7 @@ import {
 import { formatDealDate, formatFloor, formatPriceDetail } from '@/features/apartment/format';
 import {
   buildAreaChips,
+  formatChatbotConditionLabel,
   formatExactArea,
   periodToParams,
   resolveTransactionListState,
@@ -51,6 +52,11 @@ type ApartmentTransactionSheetProps = {
   apartmentName: string;
   /** 상세의 최신 거래 면적. 처음 열 때 이 면적으로 거릅니다. */
   latestArea: number | null;
+  /**
+   * 챗봇 실거래 답변에서 열 때의 조건(AI-001). 있으면 이 면적·시작일로 거르고 끝은 서버 기본값(오늘)입니다.
+   * 다른 칩을 누르면 평소 조건으로 돌아갑니다.
+   */
+  initialFilter?: { exclusiveArea: number | null; fromDate: string } | null;
   onClose: () => void;
   visible: boolean;
 };
@@ -108,6 +114,7 @@ export function ApartmentTransactionSheet({
   apartmentId,
   apartmentName,
   latestArea,
+  initialFilter = null,
   onClose,
   visible,
 }: ApartmentTransactionSheetProps) {
@@ -116,8 +123,36 @@ export function ApartmentTransactionSheet({
   const [selectedArea, setSelectedArea] = useState<number | null | undefined>(undefined);
   const [period, setPeriod] = useState<TransactionPeriodPreset>('THREE_YEARS');
   const [sort, setSort] = useState<TransactionListSort>('DEAL_DATE_DESC');
+  // 챗봇 조건의 시작일. 값이 있는 동안은 기간 프리셋 대신 이 날짜부터 조회합니다.
+  const [chatbotFromDate, setChatbotFromDate] = useState<string | null>(null);
   const area = selectedArea === undefined ? latestArea : selectedArea;
-  const periodParams = useMemo(() => periodToParams(period, new Date()), [period]);
+  const periodParams = useMemo(
+    () =>
+      chatbotFromDate !== null
+        ? { fromDate: chatbotFromDate }
+        : periodToParams(period, new Date()),
+    [chatbotFromDate, period],
+  );
+
+  // 열릴 때 받은 조건이 바뀌면 상태를 맞춥니다(렌더 중 이전 값 비교, effect 없이).
+  // 챗봇에서 열면 그 조건, 평소처럼 열면 남아 있던 챗봇 조건을 지웁니다.
+  const [appliedFilter, setAppliedFilter] = useState(initialFilter);
+  if (visible && initialFilter !== appliedFilter) {
+    setAppliedFilter(initialFilter);
+    if (initialFilter) {
+      setSelectedArea(initialFilter.exclusiveArea);
+      setChatbotFromDate(initialFilter.fromDate);
+      setSort('DEAL_DATE_DESC');
+    } else if (chatbotFromDate !== null) {
+      setSelectedArea(undefined);
+      setChatbotFromDate(null);
+    }
+  }
+
+  const selectArea = (next: number | null) => {
+    setChatbotFromDate(null);
+    setSelectedArea(next);
+  };
 
   const transactionsQuery = useQuery({
     queryKey: [
@@ -210,18 +245,29 @@ export function ApartmentTransactionSheet({
               horizontal
               showsHorizontalScrollIndicator={false}
             >
+              {chatbotFromDate !== null && (
+                <Chip
+                  accessibilityLabel="챗봇 답변과 같은 조건"
+                  label={formatChatbotConditionLabel({
+                    exclusiveArea: area,
+                    fromDate: chatbotFromDate,
+                  })}
+                  onPress={() => undefined}
+                  selected
+                />
+              )}
               <Chip
                 label="전체 면적"
-                onPress={() => setSelectedArea(null)}
-                selected={area === null}
+                onPress={() => selectArea(null)}
+                selected={chatbotFromDate === null && area === null}
               />
               {areaChips.map((chipArea) => (
                 <Chip
                   key={chipArea}
                   accessibilityLabel={`전용면적 ${chipArea}제곱미터`}
                   label={formatExactArea(chipArea)}
-                  onPress={() => setSelectedArea(chipArea)}
-                  selected={area === chipArea}
+                  onPress={() => selectArea(chipArea)}
+                  selected={chatbotFromDate === null && area === chipArea}
                 />
               ))}
             </ScrollView>
@@ -230,8 +276,11 @@ export function ApartmentTransactionSheet({
                 <Chip
                   key={preset.value}
                   label={preset.label}
-                  onPress={() => setPeriod(preset.value)}
-                  selected={period === preset.value}
+                  onPress={() => {
+                    setChatbotFromDate(null);
+                    setPeriod(preset.value);
+                  }}
+                  selected={chatbotFromDate === null && period === preset.value}
                 />
               ))}
               <View style={styles.chipDivider} />

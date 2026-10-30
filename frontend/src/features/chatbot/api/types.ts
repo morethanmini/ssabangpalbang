@@ -59,6 +59,8 @@ export interface ChatbotSource {
   sectionLabel?: string | null;
   observedAt?: string | null;
   url: string | null;
+  /** 실거래 출처(REAL_ESTATE_TRANSACTION)에만 있다. 상세 실거래 목록을 같은 조건으로 연다. */
+  transactionFilter?: { exclusiveArea: number | null; fromDate: string } | null;
 }
 
 /** 답변에 붙는 승인된 비식별 임장 사진(BE-012 공개본 사본). 철회된 사진은 서버가 빼서 준다. */

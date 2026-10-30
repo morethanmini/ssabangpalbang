@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '@/components/AppDialog';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { ChatbotModal } from '@/features/chatbot/ChatbotModal';
+import type { TransactionLinkFilter } from '@/features/chatbot/chatbotTransactionLink';
 
 import {
   DARK_GREEN_COLOR,
@@ -116,6 +117,9 @@ export default function ApartmentDetailScreen() {
   const [activePanel, setActivePanel] = useState<ApartmentDetailPanel | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
+  // 챗봇 실거래 답변의 '실거래 보기'로 열 때만 값이 있다(AI-001).
+  const [transactionLinkFilter, setTransactionLinkFilter] =
+    useState<TransactionLinkFilter | null>(null);
   const [isReviewSheetOpen, setIsReviewSheetOpen] = useState(false);
   const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
   const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
@@ -295,7 +299,10 @@ export default function ApartmentDetailScreen() {
           onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
           onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
           onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
-          onOpenTransactions={() => setIsTransactionSheetOpen(true)}
+          onOpenTransactions={() => {
+            setTransactionLinkFilter(null);
+            setIsTransactionSheetOpen(true);
+          }}
           onOpenReviews={isCoreTrack ? undefined : () => setIsReviewSheetOpen(true)}
           reviewSummary={reviewSummaryQuery.data ?? null}
           onRetryTransactions={() => void transactionsQuery.refetch()}
@@ -308,6 +315,7 @@ export default function ApartmentDetailScreen() {
         <ApartmentTransactionSheet
           apartmentId={apartmentId}
           apartmentName={detail.name}
+          initialFilter={transactionLinkFilter}
           latestArea={transactionArea ?? null}
           onClose={() => setIsTransactionSheetOpen(false)}
           visible={isTransactionSheetOpen}
@@ -360,6 +368,11 @@ export default function ApartmentDetailScreen() {
           apartmentId={apartmentId}
           apartmentName={detail?.name}
           onClose={() => setIsChatOpen(false)}
+          onOpenTransactions={(filter) => {
+            setIsChatOpen(false);
+            setTransactionLinkFilter(filter);
+            setIsTransactionSheetOpen(true);
+          }}
           open={isChatOpen}
         />
       )}
