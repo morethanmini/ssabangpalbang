@@ -93,14 +93,14 @@ export interface CreateAttempt {
 
 /**
  * 등록 재시도 키. 응답을 못 받은 같은 내용의 재시도는 같은 키를 써서 중복 등록을 막고,
- * 내용을 고쳤으면 새 키를 씁니다(같은 키에 다른 내용은 서버가 409).
+ * 내용을 고쳤으면 새 키를 씁니다(같은 키에 다른 내용은 서버가 409). 광고 등록도 같이 씁니다.
  */
 export function nextCreateAttempt(
   previous: CreateAttempt | null,
-  details: BusinessDetails,
+  payload: unknown,
   newId: () => string,
 ): CreateAttempt {
-  const body = JSON.stringify(details);
+  const body = JSON.stringify(payload);
   if (previous && previous.body === body) return previous;
   return { requestId: newId(), body };
 }
