@@ -83,6 +83,38 @@ def test_non_https_signed_url_is_refused() -> None:
     assert [request.url.path for request in requests] == ["/media/download-url"]
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://169.254.169.254/latest/meta-data",
+        "https://127.0.0.1/photo",
+        "https://10.0.0.5/photo",
+        "https://[::1]/photo",
+        "https://localhost/photo",
+        "https://minio/photo",
+        "https://media.internal/photo",
+    ],
+)
+def test_internal_signed_url_is_refused(url: str) -> None:
+    store, requests = _gateway(httpx.Response(200, content=b"jpeg-bytes"), url=url)
+
+    with pytest.raises(PhotoDownloadError):
+        store.download(KEY)
+    assert [request.url.path for request in requests] == ["/media/download-url"]
+
+
+def test_signed_url_redirect_is_not_followed() -> None:
+    store, requests = _gateway(
+        httpx.Response(
+            302, headers={"Location": "https://169.254.169.254/latest/meta-data"}
+        )
+    )
+
+    with pytest.raises(PhotoDownloadError):
+        store.download(KEY)
+    assert [request.url.path for request in requests] == ["/media/download-url", "/photo"]
+
+
 def test_gateway_requires_configuration() -> None:
     with pytest.raises(ValueError):
         MediaGatewayPhotoStore(base_url="", internal_token="token")

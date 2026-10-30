@@ -166,7 +166,9 @@ class SearchQueryPayload(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1)
+    # The prompt asks for 3-8 keywords. A longer one is not a keyword query
+    # (e.g. an injected question echoing text back), so fall back instead.
+    query: str = Field(min_length=1, max_length=100)
 
     @field_validator("query")
     @classmethod
