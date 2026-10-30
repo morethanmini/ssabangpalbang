@@ -66,7 +66,7 @@ class InquiryCapabilitiesHttpTest {
                 .andExpect(jsonPath("$.data.contactCheckMode").value("ADMIN_REACHABILITY_CHECK"))
                 .andExpect(jsonPath("$.data.unprocessedMaxDays").value(30))
                 .andExpect(jsonPath("$.data.blockedReasons").value(contains(
-                        "DATA_LIFECYCLE_CONTRACT_PENDING", "INTAKE_NOT_IMPLEMENTED")))
+                        "DATA_LIFECYCLE_CONTRACT_PENDING", "OPERATOR_RELEASE_REQUIRED")))
                 .andReturn().getResponse().getContentAsString();
         assertThat(mapper.readTree(body).path("data").size()).isEqualTo(8);
     }
@@ -101,7 +101,9 @@ class InquiryCapabilitiesHttpTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class})
-    @ComponentScan(basePackages = "com.ssafy.ssabangpalbang.inquiry")
+    @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class,
+            com.ssafy.ssabangpalbang.inquiry.controller.InquiryCapabilitiesController.class,
+            com.ssafy.ssabangpalbang.inquiry.service.InquiryCapabilitiesService.class,
+            com.ssafy.ssabangpalbang.inquiry.workflow.InquiryPolicy.Registration.class})
     static class TestApplication {}
 }

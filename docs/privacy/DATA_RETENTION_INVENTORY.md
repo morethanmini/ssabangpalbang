@@ -81,7 +81,8 @@
 | 관리자 계정·접근 기록(login_id·IP·행위·대상) | `admin_account`·`admin_audit_log` V48, V82 | 후속(운영) | on | 접근 기록 1년(PM-010 #6) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 회원과 무관 |
 | 사업자 계정(상호·사업자번호·담당자 이름·전화·이메일) | `business_account` V49·V50(담당자 열), soft delete V51 | 후속(BM, 관리자 입력) | on | `미정(Q7)` | 업체 삭제 | 관리자 | 회원과 무관 |
 | BM 광고 사진·분양·중개·파트너·매물 | V54~V60, V76·V77, `BmPhotoCleanupScheduler.java:15` | 후속(BM) | on(관리자) | 광고 운영 기간 | 사진 정리 의도 기록 | 백엔드(10분 주기) | 개인 회원 자료 아님 |
-| BM 문의 | 테이블 없음(순수 모델, [ERD.md](../ERD.md) BM 문의 절) | 후속(172) | off(capabilities DISABLED) | 5-3절 | 5-3절 | 172 구현 | 172가 테이블을 만들 때 6절 체크리스트 적용 |
+| BM 문의 | `bm_inquiry`·`bm_inquiry_action` V89 ([BE-040](../requirements/BE-040.md)) | 후속(172) | 기본 off(정책·정리·키·운영 승인 설정 필요) | 미처리 30일, 증빙 Q8 미정 | 종료/탈퇴 원본 파기, 미전달 만료 | `InquiryExpiryScheduler` (cleanup-enabled 기본 false) | `MemberDataPurgeRepository` 연락처 NULL·종료·업체 삭제 후속. 증빙은 승인 스냅샷 기간, 미확인 업체 삭제는 최소 상태 보류 |
+| 서비스·BM 지표 | `service_metric_consent`·`service_metric_event` V88 ([BE-018](../requirements/BE-018.md)) | 후속(64) | 기본 off(동의/보존 기간/수집·정리 승인 필요) | 승인 설정 전 미정, 기간 후 삭제 | 동의 철회·탈퇴·만료 | 철회 API·회원 파기·`MetricsExpiryScheduler`(cleanup-enabled 기본 false) | 원문/자유 속성 없음. 동의·이벤트 삭제, 집계에 재반영 |
 
 ### 2-2. 저장소·캐시·메시지
 
@@ -238,6 +239,10 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 
 ### 5-3. 172 BM 문의 (BE-040)
 
+- V89 구현: `bm_inquiry`(암호화 연락처), `bm_inquiry_action`(원문 없는 감사). [BE-040](../requirements/BE-040.md) 정본. 종전 '테이블 없음/off' 표시는 구현 전 기록이며 운영 허용 기본 off는 유지.
+- 원본은 취소·철회·목적 달성·탈퇴 시 NULL, 미전달 30일 경과 시 10분 주기 파기. 전달만으로 목적 달성하지 않음.
+- Q8 승인 기간은 행별 스냅샷으로 종료 시점부터 적용, 미확정이면 접수 차단. 업체 사본 미확인은 원본 없는 최소 후속 상태를 남기며 기간 상한은 팀 합의 필요. 백업 Q1 유지.
+
 - 문의 원본(연락처·문의 내용): **미처리 30일**, 목적 달성·취소·철회 시 삭제. 전달 완료만으로 목적 달성을 판정하지 않는다
   ([BM-INQUIRY-FOUNDATION.md](../requirements/BM-INQUIRY-FOUNDATION.md)).
 - 동의·전달 증빙: `미정(Q8)`. 후보 1년 / 3년, 근거 확인 필요(Dani·172).
@@ -245,6 +250,10 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
   구분해 기록한다.
 - 백업: DB 덤프 보존 기간(Q1, 30일)이 지나 덤프가 정리될 때 소멸(복원 검증된 최신 덤프 1개 예외, 4-2절).
 - 172는 새 테이블을 만들 때 같은 MR에 인벤토리 행 추가, 파기 경로, `retentioncheck` 건수를 넣는다(6절 체크리스트).
+
+### 5-3-1. 서비스·BM 지표 (BE-018)
+
+지표 보존 계약은 [BE-018](../requirements/BE-018.md)을 따른다. V88 회원 ID 연결 자료는 익명으로 보지 않으며, 원문/자유 속성은 없다. 동의 버전·기간·수집/정리 승인 전 기본 차단(테스트 7일은 정책 아님). 철회·탈퇴 시 두 테이블 즉시 DELETE, 만료 이벤트는 명시적으로 켠 정리 작업에서 매시간 삭제. 원장 집계에 철회/만료 재반영, 백업 Q1 유지.
 
 ### 5-4. 221 증빙 (INF-007)
 
