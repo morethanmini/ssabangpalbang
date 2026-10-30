@@ -40118,3 +40118,7 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 ## BE-040 상담 문의 (2026-10-30)
 
 [현재 API·동의·전달·파기 계약](requirements/BE-040.md). 앱 JWT `/api/v1/advertising/inquiries` 접수/조회/종료와 관리자 BM 세션 `/api/v1/admin/bm/inquiries` 수동 처리. 기본 비활성, 과금 항상 차단. 기존 BE-077의 순수 상태 기반은 유지하되 실제 구현 현황은 BE-040 계약을 따른다.
+
+## BE-041 사업자 성과 API (2026-10-30)
+
+[집계·품질·조회 권한 계약](requirements/BE-041.md). 앱 JWT `POST /api/v1/metrics/ad-events`, 명시적 조회 grant가 있는 앱 회원 `GET /api/v1/business/performance`; 관리자 BM 세션 `GET /api/v1/admin/bm/performance`, `PUT/DELETE /api/v1/admin/bm/businesses/{businessId}/metric-viewers/{memberId}`. 소유권 자동 부여 없음, no-store. 관찰·유효·문의 사실·미구현 매출 소스 구분, 운영 수집 기본 차단.

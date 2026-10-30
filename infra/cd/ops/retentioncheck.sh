@@ -87,6 +87,15 @@ else
 fi
 
 sec "2. withdrawal ledger and purge targets (counts only)"
+if ! PERFORMANCE_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.business_performance_event') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail PERFORMANCE_SCHEMA_UNREADABLE
+elif [ "$PERFORMANCE_SCHEMA" = 1 ]; then
+  count PERFORMANCE_EXPIRED performance_expired "SELECT count(*) FROM business_performance_event WHERE expires_at<=now()"
+  count PERFORMANCE_WITHDRAWN performance_withdrawn "SELECT count(*) FROM business_performance_event e JOIN member m ON m.id=e.member_id WHERE m.status='WITHDRAWN'"
+  count PERFORMANCE_GRANTS_WITHDRAWN performance_grants "SELECT count(*) FROM business_metric_viewer v JOIN member m ON m.id=v.member_id WHERE m.status='WITHDRAWN'"
+else
+  kv PERFORMANCE_SCHEMA "ABSENT (before V90)"
+fi
 if ! INQUIRY_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.bm_inquiry') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
   req_fail INQUIRY_SCHEMA_UNREADABLE
 elif [ "$INQUIRY_SCHEMA" = 1 ]; then

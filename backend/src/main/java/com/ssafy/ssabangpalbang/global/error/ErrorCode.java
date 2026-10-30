@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
     INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),
     INQUIRY_NOT_FOUND(HttpStatus.NOT_FOUND,"INQUIRY_NOT_FOUND","문의 내역을 찾을 수 없습니다."),

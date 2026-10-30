@@ -30,6 +30,9 @@ public class MemberDataPurgeRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public void deletePersonalData(Long memberId, Instant purgedAt) {
+        jdbcTemplate.update("DELETE FROM business_performance_event WHERE member_id = ?", memberId);
+        jdbcTemplate.update("DELETE FROM business_metric_viewer WHERE member_id = ?", memberId);
+        jdbcTemplate.update("UPDATE business_metric_grant_audit SET member_id = NULL WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM service_metric_event WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM service_metric_consent WHERE member_id = ?", memberId);
         // BE-040: contact originals are erased; minimal consent/delivery evidence follows its approved snapshot period.

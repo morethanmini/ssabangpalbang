@@ -29,6 +29,7 @@ public class ServiceMetricsService {
     }
     public void revoke(long member) {
         lockMember(member);
+        jdbc.update("DELETE FROM business_performance_event WHERE member_id=?",member);
         jdbc.update("DELETE FROM service_metric_event WHERE member_id=?",member);
         jdbc.update("DELETE FROM service_metric_consent WHERE member_id=?",member);
     }

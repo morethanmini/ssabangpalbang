@@ -22,12 +22,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true",
     "app.inquiry.enabled=true","app.inquiry.cleanup-enabled=true","app.inquiry.evidence-retention-days=30",
     "app.inquiry.consent-version=synthetic-v1","app.inquiry.consent-notice=synthetic notice",
-    "app.inquiry.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
+    "app.inquiry.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "app.metrics.enabled=true","app.metrics.cleanup-enabled=true","app.metrics.retention-days=7","app.metrics.consent-version=synthetic-v1",
+    "app.business-metrics.enabled=true","app.business-metrics.minimum-visible-millis=1000","app.business-metrics.minimum-visible-percent=50",
+    "app.business-metrics.attribution-seconds=3600","app.business-metrics.dedup-seconds=600"})
 @Import({InquiryWorkflowService.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
     InquiryWorkflowController.class,AdminInquiryWorkflowController.class,InquiryPolicy.Registration.class,
     com.ssafy.ssabangpalbang.metrics.AdminServiceMetricsController.class,
     com.ssafy.ssabangpalbang.metrics.ServiceMetricsService.class,
-    com.ssafy.ssabangpalbang.metrics.MetricsPolicy.Registration.class})
+    com.ssafy.ssabangpalbang.metrics.MetricsPolicy.Registration.class,
+    com.ssafy.ssabangpalbang.metrics.ServiceMetricsController.class,
+    com.ssafy.ssabangpalbang.businessmetrics.BusinessPerformanceService.class,
+    com.ssafy.ssabangpalbang.businessmetrics.BusinessPerformanceController.class,
+    com.ssafy.ssabangpalbang.businessmetrics.AdminBusinessPerformanceController.class,
+    com.ssafy.ssabangpalbang.businessmetrics.CurrentPerformanceTargetResolver.class,
+    com.ssafy.ssabangpalbang.businessmetrics.PerformancePolicy.Registration.class})
 class InquiryRecipientHttpPostgresTest extends BmAdminIntegrationTestSupport {
     @Container static final PostgreSQLContainer<?> PG=Be033PostgresContainerFactory.create();
     @DynamicPropertySource static void database(DynamicPropertyRegistry p){
@@ -81,5 +90,23 @@ class InquiryRecipientHttpPostgresTest extends BmAdminIntegrationTestSupport {
         mvc.perform(post(APP).header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(body(f).toString())).andExpect(status().isConflict());
         var presale=body(f).put("kind","PRESALE");presale.remove("desiredDistrict");
         mvc.perform(post(APP).header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(presale.toString())).andExpect(status().isNotFound());
+    }
+    @Test void actualAdSourceConsentAndExplicitBusinessViewerGrantControlPerformance()throws Exception{
+        var f=fixture();
+        mvc.perform(put("/api/v1/metrics/consent").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content("{\"version\":\"synthetic-v1\"}")).andExpect(status().isOk());
+        var event=mapper.createObjectNode().put("eventId",UUID.randomUUID().toString()).put("type","AD_IMPRESSION")
+            .put("kind","MOVING").put("resourceId",f.profile()).put("placement","DETAIL").put("occurredAt",clock.instant().toString()).put("visibleMillis",1000).put("visiblePercent",50);
+        mvc.perform(post("/api/v1/metrics/ad-events").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(event.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.data.quality").value("QUALIFIED"));
+        String report="/api/v1/business/performance?businessId="+f.business()+"&from=2026-10-23&to=2026-10-24";
+        mvc.perform(get(report).header("Authorization","Bearer synthetic-inquiry-user")).andExpect(status().isForbidden());
+        String grant="/api/v1/admin/bm/businesses/"+f.business()+"/metric-viewers/"+f.member();
+        mvc.perform(write(put(grant),f.cookies())).andExpect(status().isOk());
+        mvc.perform(get(report).header("Authorization","Bearer synthetic-inquiry-user")).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.data.ads[0].qualifiedImpressions").value(1));
+        event.put("eventId",UUID.randomUUID().toString()).put("type","AD_CLICK");
+        mvc.perform(post("/api/v1/metrics/ad-events").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(event.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.data.exclusionReason").value("SELF"));
+        mvc.perform(write(delete(grant),f.cookies())).andExpect(status().isOk());
+        mvc.perform(get(report).header("Authorization","Bearer synthetic-inquiry-user")).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/metrics/consent").header("Authorization","Bearer synthetic-inquiry-user")).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM business_performance_event WHERE member_id=?",Long.class,f.member())).isZero();
     }
 }

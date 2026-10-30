@@ -83,6 +83,7 @@
 | BM 광고 사진·분양·중개·파트너·매물 | V54~V60, V76·V77, `BmPhotoCleanupScheduler.java:15` | 후속(BM) | on(관리자) | 광고 운영 기간 | 사진 정리 의도 기록 | 백엔드(10분 주기) | 개인 회원 자료 아님 |
 | BM 문의 | `bm_inquiry`·`bm_inquiry_action` V89 ([BE-040](../requirements/BE-040.md)) | 후속(172) | 기본 off(정책·정리·키·운영 승인 설정 필요) | 미처리 30일, 증빙 Q8 미정 | 종료/탈퇴 원본 파기, 미전달 만료 | `InquiryExpiryScheduler` (cleanup-enabled 기본 false) | `MemberDataPurgeRepository` 연락처 NULL·종료·업체 삭제 후속. 증빙은 승인 스냅샷 기간, 미확인 업체 삭제는 최소 상태 보류 |
 | 서비스·BM 지표 | `service_metric_consent`·`service_metric_event` V88 ([BE-018](../requirements/BE-018.md)) | 후속(64) | 기본 off(동의/보존 기간/수집·정리 승인 필요) | 승인 설정 전 미정, 기간 후 삭제 | 동의 철회·탈퇴·만료 | 철회 API·회원 파기·`MetricsExpiryScheduler`(cleanup-enabled 기본 false) | 원문/자유 속성 없음. 동의·이벤트 삭제, 집계에 재반영 |
+| 사업자 성과·조회 권한 | `business_performance_event`·`business_metric_viewer`·`business_metric_grant_audit` V90 ([BE-041](../requirements/BE-041.md)) | 후속(173) | 수집/정리 기본 off, grant 기본 없음 | 성과는 승인 지표 기간, 관리자 권한 변경 감사 1년 | 지표 동의 철회·탈퇴·만료 | 철회 API·회원 파기·`PerformanceExpiryScheduler` | 성과/조회 grant DELETE, 감사의 대상 회원 연결 NULL, 원장에서 재집계 |
 
 ### 2-2. 저장소·캐시·메시지
 
@@ -252,6 +253,8 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 - 172는 새 테이블을 만들 때 같은 MR에 인벤토리 행 추가, 파기 경로, `retentioncheck` 건수를 넣는다(6절 체크리스트).
 
 ### 5-3-1. 서비스·BM 지표 (BE-018)
+
+- V90 확장(BE-041): `business_performance_event` 동일 승인 지표 기간·동의 철회/탈퇴 DELETE, `business_metric_viewer` 탈퇴 DELETE, `business_metric_grant_audit` 회원 연결 NULL·관리자 권한 변경 감사 1년 정리. 원문 없으며 수집·정리 기본 off. 운영 고지/세부 기준 승인 전 비활성 유지. [BE-041](../requirements/BE-041.md).
 
 지표 보존 계약은 [BE-018](../requirements/BE-018.md)을 따른다. V88 회원 ID 연결 자료는 익명으로 보지 않으며, 원문/자유 속성은 없다. 동의 버전·기간·수집/정리 승인 전 기본 차단(테스트 7일은 정책 아님). 철회·탈퇴 시 두 테이블 즉시 DELETE, 만료 이벤트는 명시적으로 켠 정리 작업에서 매시간 삭제. 원장 집계에 철회/만료 재반영, 백업 Q1 유지.
 
