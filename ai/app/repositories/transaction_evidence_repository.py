@@ -2,6 +2,11 @@
 
 Only ``apartment_transaction`` rows that are not canceled are summarized.
 Prices are stored in 만 원.
+
+The filter mirrors ``GET /apartments/{id}/transactions`` (the detail screen):
+``is_canceled = FALSE``, ``deal_date >= fromDate`` and, for one area type,
+``exclusive_area`` within ±0.05㎡. The detail screen opened with the same
+``exclusiveArea``·``fromDate`` therefore lists exactly the counted rows.
 """
 
 from __future__ import annotations
@@ -23,15 +28,29 @@ SELECT COUNT(*) AS cnt,
 FROM apartment_transaction
 WHERE apartment_id = %(apartment_id)s
   AND is_canceled = FALSE
-  AND canceled_date IS NULL
-  AND price IS NOT NULL
   AND deal_date >= %(since)s
   AND (%(area_min)s::numeric IS NULL OR exclusive_area >= %(area_min)s::numeric)
   AND (%(area_max)s::numeric IS NULL OR exclusive_area <= %(area_max)s::numeric)
 """
 
+# The asked area (84㎡, 34평) picks the one stored area type nearest to it, so
+# the answer and the detail screen's area chip describe the same rows.
+RESOLVE_EXCLUSIVE_AREA = """
+SELECT exclusive_area
+FROM apartment_transaction
+WHERE apartment_id = %(apartment_id)s
+  AND is_canceled = FALSE
+  AND deal_date >= %(since)s
+  AND exclusive_area BETWEEN %(area_min)s::numeric AND %(area_max)s::numeric
+GROUP BY exclusive_area
+ORDER BY ABS(exclusive_area - %(center)s::numeric), COUNT(*) DESC, exclusive_area
+LIMIT 1
+"""
+
 PYEONG_TO_SQM = 3.3058
 AREA_TOLERANCE_SQM = 1.5
+DETAIL_AREA_TOLERANCE_SQM = Decimal("0.05")
+"""Same window as the detail API (``ApartmentTransactionSearchCondition``)."""
 DEFAULT_PERIOD_MONTHS = 12
 MAX_PERIOD_MONTHS = 60
 
@@ -51,6 +70,15 @@ class TransactionQuery:
     area_max: float | None
     period_months: int
     area_label: str | None
+    area_center: float | None = None
+
+
+@dataclass(frozen=True)
+class TransactionCondition:
+    """The exact filter that was summarized; the detail screen reuses it."""
+
+    from_date: date
+    exclusive_area: Decimal | None
 
 
 @dataclass(frozen=True)
@@ -90,15 +118,43 @@ def parse_transaction_query(question: str) -> TransactionQuery:
     elif (y := _PERIOD_YEAR.search(question)):
         months = int(y.group(1)) * 12
     months = max(1, min(months, MAX_PERIOD_MONTHS))
-    return TransactionQuery(area_min, area_max, months, area_label)
+    return TransactionQuery(area_min, area_max, months, area_label, center)
+
+
+def resolve_exclusive_area(
+    connection: Any,
+    apartment_id: int,
+    since: date,
+    query: TransactionQuery,
+) -> Decimal | None:
+    """Nearest stored area type within the asked range, or None if none."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            RESOLVE_EXCLUSIVE_AREA,
+            {
+                "apartment_id": apartment_id,
+                "since": since,
+                "area_min": query.area_min,
+                "area_max": query.area_max,
+                "center": query.area_center,
+            },
+        )
+        row = cursor.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return Decimal(str(row[0]))
+
+
+def detail_area_window(area: Decimal) -> tuple[Decimal, Decimal]:
+    return area - DETAIL_AREA_TOLERANCE_SQM, area + DETAIL_AREA_TOLERANCE_SQM
 
 
 def summarize_transactions(
     connection: Any,
     apartment_id: int,
     since: date,
-    area_min: float | None,
-    area_max: float | None,
+    area_min: Decimal | None,
+    area_max: Decimal | None,
 ) -> TransactionSummary:
     with connection.cursor() as cursor:
         cursor.execute(

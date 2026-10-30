@@ -1,6 +1,7 @@
 """실거래 근거 챗봇 답변(AI-001) 테스트."""
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -17,6 +18,7 @@ from app.services.chatbot_answer_service import (
 )
 
 PROFILE_ROW = ("래미안 옥수 리버젠", "서울 성동구", "성동구", "옥수동", 1976, "2012-12", 2500)
+SUMMARY_SQL = "MAX(collected_at) AS collected_at"
 NOW = datetime.now(timezone.utc)
 FRESH = NOW - timedelta(days=1)
 
@@ -30,9 +32,10 @@ class NoLlm:
 
 
 class Cursor:
-    def __init__(self, summary_row, fail):
+    def __init__(self, summary_row, fail, area_row):
         self.summary_row = summary_row
         self.fail = fail
+        self.area_row = area_row
         self.sql = ""
         self.params = {}
 
@@ -49,20 +52,23 @@ class Cursor:
             raise RuntimeError("db down")
 
     def fetchone(self):
+        if "GROUP BY exclusive_area" in self.sql:
+            return self.area_row
         if "apartment_transaction" in self.sql:
             return self.summary_row
         return PROFILE_ROW
 
 
 class Connection:
-    def __init__(self, summary_row, fail, log):
+    def __init__(self, summary_row, fail, log, area_row):
         self.summary_row = summary_row
         self.fail = fail
         self.log = log
+        self.area_row = area_row
         self.closed = False
 
     def cursor(self):
-        cursor = Cursor(self.summary_row, self.fail)
+        cursor = Cursor(self.summary_row, self.fail, self.area_row)
         self.log.append(cursor)
         return cursor
 
@@ -75,12 +81,12 @@ class Embedder:
         raise AssertionError("report search must not run for 실거래 answers")
 
 
-def _service(summary_row, fail=False):
+def _service(summary_row, fail=False, area_row=(Decimal("84.97"),)):
     log = []
     service = ChatbotAnswerService(
         provider=NoLlm(),
         embedder=Embedder(),
-        connection_factory=lambda: Connection(summary_row, fail, log),
+        connection_factory=lambda: Connection(summary_row, fail, log, area_row),
         settings=ChatbotSettings(),
         web_search_provider=NullWebSearchProvider(),
         web_settings=WebSearchSettings(),
@@ -119,14 +125,88 @@ async def test_price_question_returns_public_data_from_rows_only() -> None:
     assert "12억원" in response.answer
     assert "13억 5,000만원" in response.answer
     assert "호가" in response.answer
+    assert "전용 84.97㎡" in response.answer
+    assert "보유 데이터 중 가장 최근 거래일은 2026-10-01" in response.answer
     source = response.sources[0]
     assert source.sourceType == "REAL_ESTATE_TRANSACTION"
     assert source.sourceAt == "2026-10-01"
-    query = next(c for c in log if "apartment_transaction" in c.sql)
-    assert query.params["apartment_id"] == 15
-    assert query.params["area_min"] == 82.5
-    assert "is_canceled = FALSE" in query.sql
+    resolve = next(c for c in log if "GROUP BY exclusive_area" in c.sql)
+    assert resolve.params["area_min"] == 82.5
+    assert resolve.params["area_max"] == 85.5
+    assert resolve.params["center"] == 84.0
+    summary = next(c for c in log if SUMMARY_SQL in c.sql)
+    assert summary.params["apartment_id"] == 15
+    # Same ±0.05 window as GET /apartments/{id}/transactions?exclusiveArea=84.97
+    assert summary.params["area_min"] == Decimal("84.92")
+    assert summary.params["area_max"] == Decimal("85.02")
+    assert summary.params["since"] == resolve.params["since"]
+    assert "is_canceled = FALSE" in summary.sql
+    assert "canceled_date" not in summary.sql
+    assert "price IS NOT NULL" not in summary.sql
+    assert source.transactionFilter is not None
+    assert source.transactionFilter.exclusiveArea == 84.97
+    assert source.transactionFilter.fromDate == summary.params["since"].isoformat()
     assert NoLlm.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_without_area_the_detail_filter_has_only_the_period() -> None:
+    row = (5, date(2026, 10, 1), 90000, 150000, 120000, FRESH)
+    service, log = _service(row)
+
+    response = await service.answer(_request("최근 3개월 실거래가 알려줘"))
+
+    assert not any("GROUP BY exclusive_area" in c.sql for c in log)
+    summary = next(c for c in log if SUMMARY_SQL in c.sql)
+    assert summary.params["area_min"] is None
+    kst_today = datetime.now(timezone(timedelta(hours=9))).date()
+    assert summary.params["since"] <= kst_today
+    assert (kst_today - summary.params["since"]).days in range(89, 93)
+    transaction_filter = response.sources[0].transactionFilter
+    assert transaction_filter.exclusiveArea is None
+    assert transaction_filter.fromDate == summary.params["since"].isoformat()
+    assert f"({transaction_filter.fromDate} 이후)" in response.answer
+
+
+@pytest.mark.asyncio
+async def test_asked_area_without_any_stored_type_is_no_evidence() -> None:
+    service, log = _service((9, date(2026, 10, 1), 1, 2, 1, FRESH), area_row=None)
+
+    response = await service.answer(_request("59㎡ 실거래가 알려줘"))
+
+    assert response.basisType == "NONE"
+    assert response.sources == []
+    assert "전용 59㎡ 안팎" in response.answer
+    assert not any(SUMMARY_SQL in c.sql for c in log)
+
+
+@pytest.mark.asyncio
+async def test_rows_without_price_are_counted_but_no_price_is_shown() -> None:
+    service, _ = _service((2, date(2026, 9, 1), None, None, None, FRESH))
+
+    response = await service.answer(_request("실거래가 알려줘"))
+
+    assert response.basisType == "PUBLIC_DATA"
+    assert "2건" in response.answer
+    assert "신고 금액이 있는 거래는 없습니다" in response.answer
+    assert "최저" not in response.answer
+
+
+def test_transaction_filter_serializes_for_spring() -> None:
+    from app.schemas.chatbot import ChatbotAnswerSource, TransactionFilter
+
+    source = ChatbotAnswerSource(
+        sourceType="REAL_ESTATE_TRANSACTION",
+        title="t",
+        transactionFilter=TransactionFilter(exclusiveArea=84.97, fromDate="2026-04-30"),
+    )
+    dumped = source.model_dump()
+    assert dumped["transactionFilter"] == {
+        "exclusiveArea": 84.97,
+        "fromDate": "2026-04-30",
+    }
+    with pytest.raises(ValueError):
+        TransactionFilter(fromDate="2026-04-30", toDate="2026-10-30")
 
 
 @pytest.mark.asyncio

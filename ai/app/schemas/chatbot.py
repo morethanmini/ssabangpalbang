@@ -71,6 +71,20 @@ class ChatbotAnswerRequest(BaseModel):
         return value
 
 
+class TransactionFilter(BaseModel):
+    """Detail-screen filter of a 실거래 source (AI-001 상세 이동).
+
+    Same meaning as ``GET /apartments/{id}/transactions`` query parameters:
+    ``exclusiveArea`` (㎡, ±0.05 window, null = every area) and ``fromDate``
+    (yyyy-MM-dd, inclusive; the server fills toDate with today).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    exclusiveArea: float | None = None
+    fromDate: str
+
+
 class ChatbotAnswerSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -83,6 +97,7 @@ class ChatbotAnswerSource(BaseModel):
     sectionLabel: str | None = None
     url: str | None = None
     sourceAt: str | None = None
+    transactionFilter: TransactionFilter | None = None
 
 
 class ChatbotAnswerResponse(BaseModel):
