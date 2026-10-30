@@ -607,6 +607,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/admin/auth/login` | 관리자 로그인 | 진행 중 | 이상민 |
 | `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-evidence-files/{fileId}/view-url` | 관리자 거주 증빙 열람 URL 발급(기본 비활성) | 진행 중 | 최태선 |
 
 ## 상세 API 명세
 
@@ -36170,6 +36171,65 @@ URI: /api/v1/admin/auth/logout
 | --- | --- | --- |
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료 |
 | `403` | `COMMON_FORBIDDEN` | XSRF 토큰 없음·불일치 |
+
+---
+
+## 관리자 거주 증빙 열람 URL 발급 (INF-007 / S15P31F104-221)
+
+Method: POST
+URI: /api/v1/admin/review/residence-evidence-files/{fileId}/view-url
+담당자: 최태선
+
+지정된 심사 관리자에게 거주 증빙 원본의 서명 GET URL(5분 이하, PM-010:39)을 준다. **기능 스위치 `ssabangpalbang.residence-evidence.enabled`의 기본값은 `false`이고 운영에서는 켜지 않는다.** 꺼져 있으면 항상 `503`이다. 증빙 제출·심사(218)와 열람 화면(FE-039)은 이 API를 쓰는 후속 작업이다. 회원이 증빙을 다시 내려받는 API는 없다(PM-010:28). `FileUsage`·`/api/v1/media/**`는 증빙 용도를 받지 않는다(`fileUsage: "RESIDENCE_EVIDENCE"`는 `400`).
+
+- 인증: `SSBP_ADMIN_SESSION` 쿠키 + `X-XSRF-TOKEN` 헤더(변경 요청). 앱 JWT는 쓸 수 없다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+- 권한: 경로 규칙상 `REVIEW` 권한이 필요하고, 서비스가 지정 관리자 목록(`ssabangpalbang.residence-evidence.reviewer-admin-ids`, 쉼표 구분 `admin_account.id`)을 다시 검사한다. 목록이 비어 있으면 아무도 열람할 수 없다.
+- 경로 변수 `fileId`: `residence_evidence_file.id`, 1 이상 정수. 요청 본문 없음.
+- 처리 순서: 기능 스위치 → 지정 관리자(아니면 거부 기록 후 `403`) → 증빙 상태 → 저장소 게이트웨이 → 응답 검증 → 열람 기록 저장 → 응답. 열람 기록 저장이 실패하면 URL을 돌려주지 않는다(`500`).
+
+### Response
+
+`Cache-Control: no-store`
+
+```json
+{
+  "success": true,
+  "code": "RESIDENCE_EVIDENCE_VIEW_URL_ISSUED",
+  "message": "증빙 열람 주소를 발급했습니다.",
+  "data": {
+    "fileId": 12,
+    "viewUrl": "https://<허용 저장소 호스트>/<서명 경로>",
+    "expiresAt": "2026-11-03T05:10:00Z"
+  },
+  "timestamp": "2026-11-03T14:05:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `fileId` | Long | 요청한 증빙 ID |
+| `viewUrl` | String | HTTPS 서명 GET URL. 허용 저장소 호스트(`ssabangpalbang.residence-evidence.storage-hosts`)만. 저장·로그·공유하지 않는다 |
+| `expiresAt` | String(ISO-8601 instant) | 만료 시각. 발급 시각 기준 `now < expiresAt <= now + 5분`. 만료 뒤 URL은 저장소가 거부한다 |
+
+### 처리 기준
+
+- 열람할 수 있는 증빙은 업로드 확인이 끝났고(`STORED`) 파기 시각(`destroy_after`)이 없거나 아직 오지 않은 것뿐이다. 업로드 미확인·파기됨·파기 시각이 지난 증빙(아직 저장소에서 지우지 않았어도)은 `404`이고 게이트웨이를 부르지 않는다.
+- 게이트웨이 응답이 계약과 다르면(purpose가 `RESIDENCE_EVIDENCE`가 아님, 객체 키 불일치, `http://`, 허용 호스트 밖, 이미 만료, 만료가 5분 초과) 대체 동작 없이 `503`이다.
+- 열람 기록은 `residence_evidence_access_log`(V88)에 관리자 ID·아이디·`fileId`·IP·시각으로 남는다. 발급은 `EVIDENCE_VIEWED`, 지정 관리자가 아닌 `REVIEW` 관리자의 요청은 `EVIDENCE_VIEW_DENIED`이고, 거부 기록은 `403` 응답이어도 별도 트랜잭션으로 커밋된다. 서명 URL·객체 키는 기록하지 않는다. `admin_audit_log`에는 남기지 않는다.
+- `REVIEW` 권한이 없거나 세션·CSRF가 없어 필터에서 막힌 요청(`401`·`403 COMMON_FORBIDDEN`)은 기록되지 않는다.
+- 증빙 원본은 승인·반려 확정 30일 뒤, 신청 취소, 업로드 미확인(업로드 만료 +24시간), 탈퇴 파기 시 저장소에서 지운다. 서버 로그에는 `fileId`·상태·오류 코드·예외 클래스명만 남는다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `fileId`가 1 미만이거나 숫자가 아님 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 세션 없음·만료·로그아웃·정지된 계정, 앱 JWT 사용 |
+| `403` | `COMMON_FORBIDDEN` | `REVIEW` 권한 없음, XSRF 토큰 없음·불일치 (기록 없음) |
+| `403` | `RESIDENCE_EVIDENCE_REVIEWER_REQUIRED` | `REVIEW` 권한은 있으나 지정 관리자가 아님 (`EVIDENCE_VIEW_DENIED` 기록) |
+| `404` | `RESIDENCE_EVIDENCE_NOT_FOUND` | 증빙 없음·업로드 미확인·파기됨·파기 시각 지남 |
+| `500` | `COMMON_INTERNAL_SERVER_ERROR` | 열람 기록 저장 실패(URL 미반환) |
+| `503` | `RESIDENCE_EVIDENCE_UNAVAILABLE` | 기능 꺼짐, 저장소 게이트웨이 장애·계약 위반 |
 
 ---
 

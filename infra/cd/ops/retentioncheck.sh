@@ -5,6 +5,10 @@
 #   2. withdrawal ledger by status, withdrawn members without a ledger, rows the BE-016 purge
 #      extension targets (actor notifications and application intros per ledger state, sent messages
 #      of deleteContents withdrawals), expired STT audio still in storage
+#   2-1. residence evidence (S15P31F104-221, V88): the two feature flags of the running app (true/false/
+#      ABSENT/OTHER only), stored and not yet destroyed originals, originals past destroy_after, admin
+#      views and denials of the last 31 days (monthly access check, PM-010 #6). Before V88 is applied
+#      the counts print TABLE_ABSENT (to_regclass guard).
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged
 #   4. log settings: Docker LogConfig per container, nginx logrotate, PostgreSQL log settings
@@ -51,6 +55,29 @@ setting() {
     req_fail RETENTION_SETTING "$2"; kv "$1" QUERY_FAILED; return
   fi
   if [[ $v =~ ^-?[A-Za-z0-9_]{1,40}$ ]]; then kv "$1" "$v"; else req_fail RETENTION_SETTING_UNEXPECTED "$2"; kv "$1" UNEXPECTED; fi
+}
+
+# table_count NAME LABEL TABLE SQL: like count, for a table a later migration creates. TABLE_ABSENT
+# when the table does not exist (yet); the count query is never sent then.
+table_count() {
+  local present
+  if ! present=$(pg_ro "SELECT to_regclass('public.$3') IS NOT NULL" 2>>"$ERRLOG"); then
+    req_fail RETENTION_QUERY "$2"; kv "$1" QUERY_FAILED; return
+  fi
+  case "$present" in
+    t) count "$1" "$2" "$4" ;;
+    f) kv "$1" TABLE_ABSENT ;;
+    *) req_fail RETENTION_QUERY_UNEXPECTED "$2"; kv "$1" UNEXPECTED ;;
+  esac
+}
+
+# app_flag VALUE_OR_<absent>: a feature flag of the app container shown as true/false/ABSENT/OTHER only.
+app_flag() {
+  case "$1" in
+    '<absent>') echo 'ABSENT (code default false)' ;;
+    true|false) echo "$1" ;;
+    *) echo OTHER ;;
+  esac
 }
 
 age_days() { echo $(( (NOW - ${1%.*}) / 86400 )); }
@@ -127,6 +154,34 @@ if [ -n "$COMPLETED_N" ] && [ "$RESIDUE" -gt 0 ]; then
 elif [ -n "$COMPLETED_N" ]; then
   kv COMPLETED_REPURGE_DECISION "NOT_NEEDED (COMPLETED=$COMPLETED_N, BE-016 targets still present=0)"
 fi
+
+sec "2-1. residence evidence (S15P31F104-221, counts only; flags are true/false/ABSENT/OTHER)"
+# Production keeps both flags off (code default false, not in Compose). Keys, URLs and admin IDs are never read.
+if EVENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>>"$ERRLOG"); then
+  for ev_pair in RESIDENCE_EVIDENCE_ENABLED:SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED \
+              RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED:SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED; do
+    ev_name=${ev_pair%%:*}; ev_key=${ev_pair#*:}
+    if printf '%s\n' "$EVENV" | grep -q "^$ev_key="; then
+      kv "$ev_name" "$(app_flag "$(printf '%s\n' "$EVENV" | sed -n "s/^$ev_key=//p" | tail -1)")"
+    else
+      kv "$ev_name" "$(app_flag '<absent>')"
+    fi
+  done
+else
+  req_fail APP_ENV_UNREADABLE "$APP"; kv RESIDENCE_EVIDENCE_ENABLED UNREADABLE
+fi
+table_count RESIDENCE_EVIDENCE_STORED evidence_stored residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE status = 'STORED'"
+# Originals not destroyed yet (PENDING or STORED, any deadline): needed before turning the feature off.
+table_count RESIDENCE_EVIDENCE_NOT_DESTROYED evidence_not_destroyed residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE destroyed_at IS NULL"
+# Due for destruction but still in storage: 0 after one destruction run (10 min) when the job is on.
+table_count RESIDENCE_EVIDENCE_DESTROY_OVERDUE evidence_overdue residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE destroy_after <= now() AND destroyed_at IS NULL"
+table_count EVIDENCE_VIEWS_LAST_31D evidence_views residence_evidence_access_log \
+  "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEWED' AND created_at >= now() - interval '31 days'"
+table_count EVIDENCE_VIEW_DENIALS_LAST_31D evidence_denials residence_evidence_access_log \
+  "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
 
 sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
 # Same three dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228 rehearsal.

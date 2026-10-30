@@ -1606,7 +1606,34 @@ public enum ErrorCode implements ResponseCode {
     BM_PHOTO_CONFLICT(HttpStatus.CONFLICT,"BM_PHOTO_CONFLICT","광고 또는 사진이 변경되었습니다. 다시 확인해 주세요."),
     BM_PHOTO_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE,"BM_PHOTO_TOO_LARGE","사진 용량 또는 해상도 제한을 초과했습니다."),
     BM_PHOTO_UNSUPPORTED(HttpStatus.UNSUPPORTED_MEDIA_TYPE,"BM_PHOTO_UNSUPPORTED","JPG 또는 PNG 사진만 등록할 수 있습니다."),
-    BM_PHOTO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"BM_PHOTO_UNAVAILABLE","사진 저장소가 준비되지 않았거나 일시적으로 사용할 수 없습니다.");
+    BM_PHOTO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"BM_PHOTO_UNAVAILABLE","사진 저장소가 준비되지 않았거나 일시적으로 사용할 수 없습니다."),
+
+    // INF-007(221) 거주 증빙 저장·열람. 메시지에 키·URL·토큰 값을 넣지 않는다.
+    RESIDENCE_EVIDENCE_FILE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "RESIDENCE_EVIDENCE_FILE_INVALID",
+            "증빙 파일 형식 또는 크기를 확인해 주세요."
+    ),
+    RESIDENCE_EVIDENCE_REVIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "RESIDENCE_EVIDENCE_REVIEWER_REQUIRED",
+            "지정된 심사 관리자만 증빙을 열람할 수 있습니다."
+    ),
+    RESIDENCE_EVIDENCE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "RESIDENCE_EVIDENCE_NOT_FOUND",
+            "열람할 수 있는 증빙을 찾을 수 없습니다."
+    ),
+    RESIDENCE_EVIDENCE_UPLOAD_EXPIRED(
+            HttpStatus.CONFLICT,
+            "RESIDENCE_EVIDENCE_UPLOAD_EXPIRED",
+            "증빙 업로드 기한이 지났습니다. 다시 업로드해 주세요."
+    ),
+    RESIDENCE_EVIDENCE_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "RESIDENCE_EVIDENCE_UNAVAILABLE",
+            "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    );
 
     private final HttpStatus status;
     private final String code;
