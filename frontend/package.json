@@ -26,7 +26,7 @@
     "test:support": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/support.test.mjs",
     "test:chatbot-location": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/chatbot/chatbotLocation.test.mjs src/features/chatbot/chatbotPhotos.test.mjs src/features/chatbot/chatbotTransactionLink.test.mjs",
     "test:content-report": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/contentReport/contentReport.test.mjs",
-    "test:member-block": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/member/memberBlock.test.mjs",
+    "test:member-block": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/member/memberBlock.test.mjs src/features/member/memberMessageErrors.test.mjs",
     "test:transaction": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/apartment/transactionQuery.test.mjs src/features/apartment/cumulativeReport.test.mjs",
     "test:map-sheet": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/map/mapSheetControls.test.mjs",
     "typecheck": "tsc --noEmit",

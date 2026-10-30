@@ -54,7 +54,11 @@ import {
   type ReviewTagSummary,
 } from '@/features/member/api/myPage';
 import { getDevelopmentPublicProfile } from '@/features/member/developmentMyPageData';
-import { MEMBER_BLOCK_ENABLED, memberBlockErrorMessage } from '@/features/member/memberBlock';
+import {
+  MEMBER_BLOCK_ENABLED,
+  MEMBER_BLOCK_INVALIDATE_KEYS,
+  memberBlockErrorMessage,
+} from '@/features/member/memberBlock';
 import { useAuthStore } from '@/store/authStore';
 
 type ProfileTabKey = 'studies' | 'reports' | 'following';
@@ -401,11 +405,11 @@ export default function PublicProfileScreen() {
     mutationFn: (target: { memberId: number; nickname: string; block: boolean }) =>
       target.block ? blockMember(target.memberId) : unblockMember(target.memberId),
     onSuccess: async (_result, target) => {
-      // 차단하면 서로의 팔로우가 끊기므로 내 정보·프로필·차단 목록을 함께 다시 받는다.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['member', 'me'] }),
-        queryClient.invalidateQueries({ queryKey: ['member', 'public-profile'] }),
-      ]);
+      // 차단하면 서로의 팔로우가 끊기고 서버가 그 회원의 쪽지·팔로우 알림을 숨기므로
+      // 내 정보·프로필·차단 목록·알림·홈 요약을 함께 다시 받는다.
+      await Promise.all(
+        MEMBER_BLOCK_INVALIDATE_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
       if (target.block) {
         appAlert(
           `${target.nickname}님을 차단했어요`,
