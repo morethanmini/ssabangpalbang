@@ -287,7 +287,7 @@ export async function renderSponsoredMarker() {
   const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SponsoredMarker');
   assert.ok(fn);
   const { outputText } = ts.transpileModule(
-    `export function render(React, ad, onPress) {
+    `export function render(React, ad, onPress, useAdMetrics = () => ({ref:null,click(){}})) {
     const Pressable='button', Text='text', View='view', styles={};
     ${fn.getText(file).replace(/^export /, '')}
     return SponsoredMarker({ad,onPress,selected:true});

@@ -87,6 +87,33 @@ else
 fi
 
 sec "2. withdrawal ledger and purge targets (counts only)"
+if ! PERFORMANCE_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.business_performance_event') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail PERFORMANCE_SCHEMA_UNREADABLE
+elif [ "$PERFORMANCE_SCHEMA" = 1 ]; then
+  count PERFORMANCE_EXPIRED performance_expired "SELECT count(*) FROM business_performance_event WHERE expires_at<=now()"
+  count PERFORMANCE_WITHDRAWN performance_withdrawn "SELECT count(*) FROM business_performance_event e JOIN member m ON m.id=e.member_id WHERE m.status='WITHDRAWN'"
+  count PERFORMANCE_GRANTS_WITHDRAWN performance_grants "SELECT count(*) FROM business_metric_viewer v JOIN member m ON m.id=v.member_id WHERE m.status='WITHDRAWN'"
+else
+  kv PERFORMANCE_SCHEMA "ABSENT (before V90)"
+fi
+if ! INQUIRY_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.bm_inquiry') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail INQUIRY_SCHEMA_UNREADABLE
+elif [ "$INQUIRY_SCHEMA" = 1 ]; then
+  count INQUIRY_UNPROCESSED_EXPIRED inquiry_expired "SELECT count(*) FROM bm_inquiry WHERE lifecycle='ACTIVE' AND delivery_status='NOT_DELIVERED' AND received_at<=now()-interval '30 days'"
+  count INQUIRY_WITHDRAWN_CONTACTS inquiry_withdrawn "SELECT count(*) FROM bm_inquiry i JOIN member m ON m.id=i.member_id WHERE m.status='WITHDRAWN' AND i.contact_ciphertext IS NOT NULL"
+  count INQUIRY_DELETION_UNCONFIRMED inquiry_followup "SELECT count(*) FROM bm_inquiry WHERE deletion_follow_up IN ('REQUIRED','REQUESTED')"
+else
+  kv INQUIRY_SCHEMA "ABSENT (before V89)"
+fi
+if ! METRIC_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.service_metric_event') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail METRIC_SCHEMA_UNREADABLE
+elif [ "$METRIC_SCHEMA" = 1 ]; then
+  count METRIC_EVENTS metric_events "SELECT count(*) FROM service_metric_event"
+  count METRIC_EXPIRED metric_expired "SELECT count(*) FROM service_metric_event WHERE expires_at <= now()"
+  count METRIC_WITHDRAWN_RESIDUE metric_withdrawn "SELECT count(*) FROM service_metric_event e JOIN member m ON m.id=e.member_id WHERE m.status='WITHDRAWN'"
+else
+  kv METRIC_SCHEMA "ABSENT (before V88)"
+fi
 count WITHDRAWAL_PENDING pending "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING'"
 count WITHDRAWAL_PENDING_DUE_NOW due "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING' AND purge_scheduled_at <= now()"
 count WITHDRAWAL_CANCELLED cancelled "SELECT count(*) FROM member_withdrawal WHERE status = 'CANCELLED'"

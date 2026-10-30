@@ -4,6 +4,16 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
+    INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),
+    INQUIRY_NOT_FOUND(HttpStatus.NOT_FOUND,"INQUIRY_NOT_FOUND","문의 내역을 찾을 수 없습니다."),
+    INQUIRY_REQUEST_CONFLICT(HttpStatus.CONFLICT,"INQUIRY_REQUEST_CONFLICT","같은 요청을 다른 내용으로 재사용할 수 없습니다."),
+    INQUIRY_VERSION_CONFLICT(HttpStatus.CONFLICT,"INQUIRY_VERSION_CONFLICT","문의가 변경되었습니다. 다시 확인해 주세요."),
+    INQUIRY_STATE_INVALID(HttpStatus.CONFLICT,"INQUIRY_STATE_INVALID","현재 문의 상태에서는 처리할 수 없습니다."),
+    METRICS_DISABLED(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_DISABLED","지표 수집이 아직 활성화되지 않았습니다."),
+    METRICS_CONSENT_REQUIRED(HttpStatus.FORBIDDEN,"METRICS_CONSENT_REQUIRED","지표 수집 동의가 필요합니다."),
+    METRICS_REQUEST_CONFLICT(HttpStatus.CONFLICT,"METRICS_REQUEST_CONFLICT","같은 이벤트 요청을 다른 내용으로 재사용할 수 없습니다."),
     PARTNER_NOT_FOUND(HttpStatus.NOT_FOUND,"PARTNER_NOT_FOUND","제휴 프로필을 찾을 수 없습니다."),
     PARTNER_VERSION_CONFLICT(HttpStatus.CONFLICT,"PARTNER_VERSION_CONFLICT","정보가 변경되었습니다. 다시 조회해 주세요."),
     PARTNER_STATUS_INVALID(HttpStatus.CONFLICT,"PARTNER_STATUS_INVALID","허용되지 않는 제휴 상태 변경입니다."),

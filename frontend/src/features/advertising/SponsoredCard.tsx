@@ -28,6 +28,7 @@ import {
 } from '@/constants/colors';
 import type { AdCategory, AdReportReason, SponsoredContent } from './adModel';
 import { useAdPhotos } from './useAdPhotos';
+import { useAdMetrics } from '@/features/metrics/useAdMetrics';
 
 const CATEGORIES: Record<AdCategory, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
   PRESALE: { label: '분양 안내', icon: 'business-outline' },
@@ -59,12 +60,14 @@ export function SponsoredMarker({
   selected?: boolean;
   onPress: () => void;
 }) {
+  const measurement=useAdMetrics(ad,'MAP');
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`광고, ${ad.title}, ${ad.advertiserName}`}
       accessibilityState={{ selected }}
-      onPress={onPress}
+      ref={measurement.ref}
+      onPress={()=>{measurement.click();onPress();}}
       style={[styles.marker, selected && styles.markerSelected]}
     >
       <View style={[styles.markerBadge, selected && styles.markerBadgeSelected]}>
@@ -92,9 +95,13 @@ export interface SponsoredCardProps {
     | 'imageSource'
     | 'photos'
     | 'representativePhotoId'
+    | 'serviceType'
+    | 'measurementSource'
   >;
   /** Structured asking-price cards must not truncate significant money digits. */
   titleLines?: number;
+  metricPlacement?: 'MAP' | 'LIST' | 'DETAIL';
+  measurementLive?: boolean;
   descriptionLines?: number;
   compact?: boolean;
   /** 선택 카드만 닫는다. 광고 숨김 설정과는 별개의 지도 탐색 동작. */
@@ -110,6 +117,8 @@ export function SponsoredCard({
   titleLines = 2,
   descriptionLines,
   compact = false,
+  metricPlacement = 'DETAIL',
+  measurementLive = false,
   onDismiss,
   onOpen,
   onHide,
@@ -117,6 +126,7 @@ export function SponsoredCard({
 }: SponsoredCardProps) {
   const insets = useSafeAreaInsets();
   const [sheet, setSheet] = useState<'options' | 'report' | null>(null);
+  const measurement=useAdMetrics({...ad,...(measurementLive?{measurementSource:'LIVE' as const}:{})},metricPlacement,sheet!==null);
   const [reason, setReason] = useState<AdReportReason | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +176,7 @@ export function SponsoredCard({
   };
 
   return (
-    <View style={[styles.card, compact && styles.cardCompact]}>
+    <View ref={measurement.ref} style={[styles.card, compact && styles.cardCompact]}>
       <View style={styles.header}>
         <AdDisclosure category={ad.category} />
         <Text numberOfLines={1} style={styles.advertiser}>
@@ -198,7 +208,7 @@ export function SponsoredCard({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${category.label}, ${ad.title}, ${ad.actionLabel}`}
-        onPress={onOpen}
+        onPress={()=>{measurement.click();onOpen();}}
         style={({ pressed }) => [
           styles.body,
           compact && styles.bodyCompact,
