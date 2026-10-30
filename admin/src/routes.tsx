@@ -16,6 +16,7 @@ import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
 import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
 import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
+import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
 import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
@@ -91,7 +92,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '분양 광고',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('분양 광고', '박진우', 'FE-036'),
+    element: <CampaignListPage />,
   },
   {
     path: '/bm/partners',
