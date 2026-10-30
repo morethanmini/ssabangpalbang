@@ -10,7 +10,7 @@
 
 - Java17 `gradlew clean test postgresTest --tests '*BusinessPerformancePostgresTest' --tests '*ServiceMetricsPostgresTest' --tests '*InquiryWorkflowPostgresTest' --tests '*InquiryRecipientHttpPostgresTest'`: **BUILD SUCCESSFUL, 15m11s**. 일반 3,720건 중 3,683 통과/37 조건부 skip, 실패·오류 0. 실제 PostgreSQL/Testcontainers 통합 34건 통과/skip 0.
 - FE 전체 `npm test`: **345건 통과**, 실패/skip 0. `typecheck`·변경 파일 eslint 통과. localhost HTTP 테스트는 제한 환경 네트워크 실패 후 같은 테스트를 정상 네트워크 권한으로 재실행해 통과했으며 검증 로직을 완화하지 않았다.
-- 관리자 전체 Vitest **43파일·519건 통과**. TypeScript 두 프로젝트 검사와 Vite 프로덕션 빌드 통과(최종 19.94s). 약 1.89MB 단일 JS chunk 크기 경고는 남음.
+- 관리자 전체 Vitest **43파일·519건 통과**. TypeScript 두 프로젝트 검사와 Vite 프로덕션 빌드 통과(리뷰 수정 후 19.94s, 최종 코드 커밋 31a2bce 재실행 20.58s). 약 1.89MB 단일 JS chunk 크기 경고는 남음.
 - 실제 Vite 관리자(4344) + localhost 합성 HTTP API(9436): 연락처 비노출 기본값·명시 조회·닫기/재진입 폐기, 확인 없는 처리 차단, 연락 가능→수동 전달→목적 달성 후 연락처 차단/삭제 후속 표시, 성과 합계·CTR·정책/소스 미구현 구분 확인.
 - 브라우저에서 발견한 React StrictMode 재설정 시 연락처 세션이 비활성으로 남는 문제와 409 지연 응답이 다른 상세를 덮을 가능성은 각각 RED→GREEN 회귀로 수정했다.
 - 독립 최종 리뷰의 동일 조건 재조회 문제와 실제 API/합성 fixture의 미산출 단계 키 불일치는 각각 HTTP 요청 1건(기대 2)·영문 내부 키 노출 RED를 확인하고 수정했다. 최종 API 경계4건/전체519건 GREEN. 단계 키 문제는 단순 번역 polish가 아니라 실제 연결 인수 검증 결함으로 재분류해 함께 수정했다. 재리뷰/추가 리뷰어는 사용하지 않았다.
