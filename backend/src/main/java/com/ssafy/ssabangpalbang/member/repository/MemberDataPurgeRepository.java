@@ -30,6 +30,8 @@ public class MemberDataPurgeRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public void deletePersonalData(Long memberId, Instant purgedAt) {
+        jdbcTemplate.update("DELETE FROM service_metric_event WHERE member_id = ?", memberId);
+        jdbcTemplate.update("DELETE FROM service_metric_consent WHERE member_id = ?", memberId);
         jdbcTemplate.update(
                 "DELETE FROM social_account WHERE member_id = ?",
                 memberId

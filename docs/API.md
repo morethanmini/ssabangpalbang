@@ -40108,3 +40108,7 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 - 관련 스키마: `report.public_id`, `report.visibility`는 Flyway `V3`에서 제거되었다.
 - 대체 방식: 로그인 후 숫자형 `reportId`를 사용하는 리포트 목록·상세 API를 호출한다.
 - 클라이언트 처리: 외부 공유 URL을 생성하거나 이 URI를 호출하지 않는다.
+
+## BE-018 서비스 지표 API (2026-10-30)
+
+상세 계약: [BE-018](requirements/BE-018.md). `/api/v1/metrics/consent` PUT/DELETE, `/api/v1/metrics/events` POST는 앱 JWT, `/api/v1/admin/bm/metrics` GET은 관리자 BM 세션. 모두 no-store. 미확정 보존·동의 설정 전 수집 503, 서버 사실 위조 400, 미동의 403, 요청 UUID 재사용 충돌 409. 운영 활성화 아님.

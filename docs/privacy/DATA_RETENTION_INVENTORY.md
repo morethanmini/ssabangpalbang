@@ -238,6 +238,13 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 
 ### 5-3. 172 BM 문의 (BE-040)
 
+#### BE-018 서비스 지표 (64)
+
+- `service_metric_consent`, `service_metric_event`(V88): 회원 ID 연결 자료이며 익명이라고 보지 않는다. 개인정보 원문·자유 속성 없음.
+- 명시적 동의 버전과 승인 보존 기간 설정 전 수집 기본 차단. 기간은 팀 합의 필요; 테스트 7일은 정책 아님.
+- 철회 시 두 테이블 즉시 DELETE, 탈퇴 파기 시 `MemberDataPurgeRepository`에서 DELETE. 만료 이벤트는 매시간 삭제.
+- 백업 소멸은 기존 Q1(30일·최신 검증본 예외)을 따름. 집계는 원장에서 계산해 철회·만료가 재반영됨.
+
 - 문의 원본(연락처·문의 내용): **미처리 30일**, 목적 달성·취소·철회 시 삭제. 전달 완료만으로 목적 달성을 판정하지 않는다
   ([BM-INQUIRY-FOUNDATION.md](../requirements/BM-INQUIRY-FOUNDATION.md)).
 - 동의·전달 증빙: `미정(Q8)`. 후보 1년 / 3년, 근거 확인 필요(Dani·172).
