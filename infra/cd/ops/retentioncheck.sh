@@ -87,6 +87,15 @@ else
 fi
 
 sec "2. withdrawal ledger and purge targets (counts only)"
+if ! METRIC_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.service_metric_event') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail METRIC_SCHEMA_UNREADABLE
+elif [ "$METRIC_SCHEMA" = 1 ]; then
+  count METRIC_EVENTS metric_events "SELECT count(*) FROM service_metric_event"
+  count METRIC_EXPIRED metric_expired "SELECT count(*) FROM service_metric_event WHERE expires_at <= now()"
+  count METRIC_WITHDRAWN_RESIDUE metric_withdrawn "SELECT count(*) FROM service_metric_event e JOIN member m ON m.id=e.member_id WHERE m.status='WITHDRAWN'"
+else
+  kv METRIC_SCHEMA "ABSENT (before V88)"
+fi
 count WITHDRAWAL_PENDING pending "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING'"
 count WITHDRAWAL_PENDING_DUE_NOW due "SELECT count(*) FROM member_withdrawal WHERE status = 'PENDING' AND purge_scheduled_at <= now()"
 count WITHDRAWAL_CANCELLED cancelled "SELECT count(*) FROM member_withdrawal WHERE status = 'CANCELLED'"
