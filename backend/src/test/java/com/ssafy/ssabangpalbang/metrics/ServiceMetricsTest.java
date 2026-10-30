@@ -11,8 +11,9 @@ class ServiceMetricsTest {
         assertThat(MetricType.INQUIRY_DELIVERED.clientAllowed()).isFalse();
     }
     @Test void unapprovedRetentionNeverEnablesCollection() {
-        assertThat(new MetricsPolicy(false, 0, "").ready()).isFalse();
-        assertThat(new MetricsPolicy(true, 0, "v1").ready()).isFalse();
-        assertThat(new MetricsPolicy(true, 7, "synthetic-v1").ready()).isTrue();
+        assertThat(new MetricsPolicy(true,7,"synthetic-v1",false).ready()).isFalse();
+        assertThat(new MetricsPolicy(false,0,"",true).ready()).isFalse();
+        assertThat(new MetricsPolicy(true,0,"v1",true).ready()).isFalse();
+        assertThat(new MetricsPolicy(true,7,"synthetic-v1",true).ready()).isTrue();
     }
 }

@@ -79,6 +79,7 @@ public class ServiceMetricsService {
                 boundary(from),boundary(to),Timestamp.from(clock.instant()));
     }
     public int expire() {
+        if(!policy.cleanupEnabled())return 0;
         var now=Timestamp.from(clock.instant());
         return jdbc.update("""
             WITH locked_members AS (

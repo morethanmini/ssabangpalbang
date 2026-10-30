@@ -25,7 +25,7 @@ class ServiceMetricsPostgresTest {
         jdbc.update("DELETE FROM service_metric_event");jdbc.update("DELETE FROM service_metric_consent");
         tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
         member=jdbc.queryForObject("INSERT INTO member(email,nickname) VALUES (?,?) RETURNING id",Long.class,UUID.randomUUID()+"@test.invalid",UUID.randomUUID().toString());
-        service=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(true,7,"test-consent"));
+        service=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(true,7,"test-consent",true));
     }
     @Test void consentDedupConflictAndWithdrawal() {
         var request=new MetricRequest(UUID.randomUUID(),MetricType.APP_RETURN,"GENERAL",null,"APP");
@@ -41,7 +41,7 @@ class ServiceMetricsPostgresTest {
     @Test void serverFactsCannotBeForgedAndDisabledPolicyCannotCollect() {
         tx.executeWithoutResult(s->service.consent(member,"test-consent"));
         assertThatThrownBy(()->tx.execute(s->service.recordClient(member,new MetricRequest(UUID.randomUUID(),MetricType.PAYMENT_RECEIVED,"GENERAL",null,"APP")))).isInstanceOf(BusinessException.class);
-        var disabled=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,0,""));
+        var disabled=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,0,"",true));
         assertThat((Boolean)tx.execute(s->disabled.recordServer(member,MetricType.CONTRACT_SIGNED,7L))).isFalse();
     }
     @Test void sourceFactsAreCapturedOnceAndExpiredDataIsRemoved() {
@@ -56,7 +56,7 @@ class ServiceMetricsPostgresTest {
     @Test void reconcilesRealOnboardingFactOnlyAfterConsentAndWithoutProfileContent() {
         tx.executeWithoutResult(s->service.consent(member,"test-consent"));
         jdbc.update("INSERT INTO member_preference(member_id,purpose,created_at,updated_at,onboarding_completed_at) VALUES (?,'RESIDENCE',?,?,?)",member,java.sql.Timestamp.from(now),java.sql.Timestamp.from(now),java.sql.Timestamp.from(now));
-        var reconciler=new ServiceMetricsReconciler(jdbc,service,new MetricsPolicy(true,7,"test-consent"));
+        var reconciler=new ServiceMetricsReconciler(jdbc,service,new MetricsPolicy(true,7,"test-consent",true));
         reconciler.refresh();reconciler.refresh();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=? AND event_type='ONBOARDING_COMPLETED'",Long.class,member)).isEqualTo(1);
     }
@@ -73,7 +73,7 @@ class ServiceMetricsPostgresTest {
     @Test void editingAnOldProfileAfterConsentIsNotANewOnboarding() {
         tx.executeWithoutResult(s->service.consent(member,"test-consent"));
         jdbc.update("INSERT INTO member_preference(member_id,purpose,created_at,updated_at) VALUES (?,'RESIDENCE',?,?)",member,java.sql.Timestamp.from(now.minusSeconds(86400)),java.sql.Timestamp.from(now));
-        new ServiceMetricsReconciler(jdbc,service,new MetricsPolicy(true,7,"test-consent")).refresh();
+        new ServiceMetricsReconciler(jdbc,service,new MetricsPolicy(true,7,"test-consent",true)).refresh();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
     }
     @Test void expirySkipsMemberBeingUpdatedInsteadOfDeletingReplayRow() {
