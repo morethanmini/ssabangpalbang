@@ -1098,3 +1098,24 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `member_block` | UNIQUE | `uk_member_block_blocker_blocked` | `(blocker_id, blocked_id)` |
 | `member_block` | CHECK | `ck_member_block_not_self` | `blocker_id <> blocked_id` |
 | `member_block` | INDEX | `idx_member_block_blocked_id` | `(blocked_id)` (V74) |
+
+## 커뮤니티 이용 규칙 동의 (FE-012 서버)
+
+`V85__add_ugc_rules_agreement.sql`(S15P31F104-115). 회원이 동의한 이용 규칙 버전과 서버 기준 동의 시각을 남긴다. 현재 버전은 코드 상수(`UgcRulesAgreementService.CURRENT_VERSION`)다.
+
+- 같은 버전에 다시 동의해도 새 행을 만들지 않는다(PK, `INSERT … ON CONFLICT DO NOTHING`). 동의 시각은 처음 값으로 남는다.
+- 규칙이 개정되면 새 버전 행이 추가되고 이전 버전 행은 이력으로 남는다. 작성 검사는 현재 버전 행이 있는지만 본다.
+- 기존 약관 동의 저장은 없다(가입 API는 동의 값을 받지 않고, `member_preference`는 알림·광고·연령대 공개 설정뿐). 그래서 새 테이블로 둔다.
+- 탈퇴 파기 때 그 회원의 행을 지운다(`MemberDataPurgeRepository`).
+- 작성 검사의 회원별 조회는 PK 앞 열(`member_id`)이 받으므로 따로 인덱스를 두지 않는다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `ugc_rules_agreement` | `member_id`, `rules_version`, `agreed_at` | 회원이 동의한 이용 규칙 버전 |
+
+### 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `ugc_rules_agreement` | PK | (자동 이름) | `(member_id, rules_version)` |
+| `ugc_rules_agreement` | FK | (자동 이름) | `member_id -> member.id` |
