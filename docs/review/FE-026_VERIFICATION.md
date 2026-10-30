@@ -1,5 +1,11 @@
 # FE-026 검증 기록
 
+## 2026-10-30 MR 제출 전 최신 develop 통합
+
+작업 중 추가된 develop35커밋(77f740e)을 FE-026 브랜치에 충돌 없이 병합했다(7ed5939). 대상 develop 대비 변경은 FE-026 프론트/문서24파일이며 backend/AI/admin/infra/Flyway 수정은 없다. `git merge-base --is-ancestor 77f740e HEAD` exit0, diff-check0.
+
+통합 후 전체 frontend332/332·실패/skip0, typecheck0, MR 변경 프론트16파일 ESLint0/경고0 재확인. GPS 개발 Android/Hermes export0: `entry-3b75cb1cc50ff3f3c6d7b8b50213d485.hbc`(7.2MB)·metadata 생성. 본문 아래328건은 통합 전 단독 FE-026 회귀 이력이다. 운영 배포·실광고·네이티브 인수로 확대하지 않는다. MR 생성 후에도 병합 전에는 Jira In Progress를 유지하며 develop 병합 시 FE-026 개발 완료 대상으로 연결한다.
+
 ## 2026-10-30 재시도 UI 정리 (현재)
 
 사용자가 회색 HTML 검증 버튼/빈 단지 흉내 화면을 실제 앱으로 오해한 점과 재시도 시각 품질을 지적했다. 해당 껍데기는 로컬 harness였으며 앱 코드에 포함되지 않았다. 기본 미리보기에서 도구를 제거하고 실제 ListingSection/ListingScreen·갤러리만 예시 데이터로 보여준다. 단지 전체 화면을 재현한 것처럼 표현하지 않는다.
