@@ -42,8 +42,8 @@
 
 | 명령 | 결과 |
 | --- | --- |
-| `PYTHON=python bash infra/cd/ops/tests/stub_test.sh` | PASS: 73개(라운드1에 sudo 거부·실제 부재 3개 추가) |
-| `python -m unittest test_backup_restore_guards`(`infra/scripts/tests`) | PASS: 32개(prune 8개 포함). pytest는 로컬에 없어 미실행 |
+| `PYTHON=python bash infra/cd/ops/tests/stub_test.sh` | PASS: 75개(라운드1 sudo 거부·실제 부재 3개, 라운드2 덤프 30일·`f104-backup-retention` cron·로그 2개 추가) |
+| `python -m unittest test_backup_restore_guards`(`infra/scripts/tests`) | PASS: develop 원본 그대로(BE-016 변경 없음, 덤프 정리는 S15P31F104-230 `f104-backup-retention`). pytest는 로컬에 없어 미실행 |
 
 ## 2. 로그 노출 지점 판정 (스펙 Design Notes C표)
 
@@ -72,7 +72,9 @@
 | `retentioncheck` 사전 실행 | `Invoke-F104Ops -Step retentioncheck` | NOT_VERIFIED |
 | ai 서명 URL 로그 0건 | 새 ai 이미지 배포 뒤 `LOG_LEVEL=DEBUG`에서 STT 1건 → `docker logs <ai> \| grep -c X-Amz-Signature` = 0 | NOT_VERIFIED |
 | 원장 없는 탈퇴 회원 backfill | F104_CD_RECOVERY_STATUS.md 8-1-1 5단계, 대상 수·INSERT 행 수 | NOT_VERIFIED(승인 전) |
-| 파기 플래그 활성 뒤 첫 실행 | 8-1-1 "켜는 단계"의 확인 값 | NOT_VERIFIED(승인 전) |
+| 파기 플래그 상태 | `retentioncheck`의 `CONTAINER SSABANGPALBANG_MEMBER_PURGE_ENABLED`. BE-031.md 기록상 2026-10-28 `true` | NOT_VERIFIED(BE-016에서 운영 재확인 안 함) |
+| BE-016 배포 뒤 첫 파기 실행 | 8-1-1 "켜는 단계"의 확인 값(`ACTOR_NOTIFICATIONS_COMPLETED=0` 등) | NOT_VERIFIED |
+| 덤프 30일 정리 | `retentioncheck`의 `RETENTION_CRON`·`RETENTION_LAST_RUN`·`DUMPS_OLDER_THAN_30D`(운영 적용 기록은 BE-031.md 백업 절) | NOT_VERIFIED(BE-016에서 실행 안 함) |
 | FCM 실패 로그 실제 메시지(L5) | 운영 app 로그에서 실패 줄의 예외 메시지 확인 | NOT_VERIFIED |
 
 ## 4. 로컬 E2E (스펙 Manual checks)

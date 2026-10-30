@@ -44,11 +44,6 @@ require_mode_600() {
   fi
 }
 
-# prune-db-dumps.sh sources this file for is_forbidden_path only: stop before any backup work.
-if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
-  return 0
-fi
-
 require_env BACKUP_DIR
 require_env POSTGRES_HOST
 require_env POSTGRES_PORT

@@ -5,7 +5,8 @@
 #   2. withdrawal ledger by status, withdrawn members without a ledger, rows the BE-016 purge
 #      extension targets (actor notifications and application intros per ledger state, sent messages
 #      of deleteContents withdrawals), expired STT audio still in storage
-#   3. database dumps on the host and their age in days (retention 7 days, Q1)
+#   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
+#      whether infra/backup/f104-backup-retention is installed and what its last run logged
 #   4. log settings: Docker LogConfig per container, nginx logrotate, PostgreSQL log settings
 #   5. Kafka STT topic retention.ms, Redis appendonly (from the container command, no AUTH)
 # Changes nothing. Prints counts and settings only: never e-mail, nickname, coordinates, tokens or
@@ -17,7 +18,9 @@ KAFKA=${F104_KAFKA_CONTAINER:-ssabangpalbang-prod-kafka-1}
 KAFKA_BOOTSTRAP=${F104_KAFKA_BOOTSTRAP:-kafka:19092}
 NGINX_LOGROTATE=${F104_NGINX_LOGROTATE:-/etc/logrotate.d/nginx}
 NGINX_LOG_DIR=${F104_NGINX_LOG_DIR:-/var/log/nginx}
-DUMP_RETENTION_DAYS=7
+DUMP_RETENTION_DAYS=30  # BE-031 / infra/backup/f104-backup-retention (S15P31F104-230)
+RETENTION_CRON=${F104_RETENTION_CRON:-/etc/cron.daily/f104-backup-retention}
+RETENTION_LOG=${F104_RETENTION_LOG:-/var/log/f104-backup-retention.log}
 PURGE_KEY=SSABANGPALBANG_MEMBER_PURGE_ENABLED
 NOW=$(date +%s)
 
@@ -125,9 +128,11 @@ elif [ -n "$COMPLETED_N" ]; then
   kv COMPLETED_REPURGE_DECISION "NOT_NEEDED (COMPLETED=$COMPLETED_N, BE-016 targets still present=0)"
 fi
 
-sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, Q1; contain member data)"
+sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
+# Same three dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228 rehearsal.
 if DUMPS=$(sudo -n find "$CFG/cd" -maxdepth 3 -type f \( -path "$CFG/cd/db-auto-bootstrap-*/pre-migration.dump" \
-             -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \) -printf '%T@ %p\n' 2>>"$ERRLOG"); then
+             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \) \
+             -printf '%T@ %p\n' 2>>"$ERRLOG"); then
   total=0; over=0; newest=
   while read -r mtime path; do
     [ -n "$path" ] || continue
@@ -137,10 +142,28 @@ if DUMPS=$(sudo -n find "$CFG/cd" -maxdepth 3 -type f \( -path "$CFG/cd/db-auto-
     kv DUMP "age_days=$d path=$path" | mask
   done < <(printf '%s\n' "$DUMPS" | sort -rn)
   kv DUMPS_TOTAL "$total"
-  kv "DUMPS_OLDER_THAN_${DUMP_RETENTION_DAYS}D" "$over (infra/scripts/prune-db-dumps.sh lists them; --apply deletes them, the newest dump is always kept)"
+  kv "DUMPS_OLDER_THAN_${DUMP_RETENTION_DAYS}D" "$over (f104-backup-retention deletes their folders daily, except the newest restore-verified dump)"
   kv DUMP_NEWEST_AGE_DAYS "${newest:-none}"
 else
   req_fail DUMP_LIST "$CFG/cd"; kv DUMPS UNREADABLE
+fi
+CRON_STATE=$(host_path -f "$RETENTION_CRON")
+case "$CRON_STATE" in
+  PRESENT|ABSENT) kv RETENTION_CRON "$CRON_STATE $RETENTION_CRON" ;;
+  *) req_fail RETENTION_CRON_UNREADABLE "$RETENTION_CRON ${CRON_STATE:-sudo failed}"; kv RETENTION_CRON UNREADABLE ;;
+esac
+LOG_STATE=$(host_path -f "$RETENTION_LOG")
+if [ "$LOG_STATE" = PRESENT ]; then
+  # Only the fixed summary line of the newest run (time, mode, counts); folder paths are not printed.
+  if LAST=$(sudo -n tail -n 500 "$RETENTION_LOG" 2>>"$ERRLOG"); then
+    kv RETENTION_LAST_RUN "$(printf '%s\n' "$LAST" | sed -n -E 's/^([0-9T:-]+Z) (DELETE|DRY_RUN) (DONE retention_days=[0-9]+ candidates=[0-9]+ failed=[0-9]+|SKIP no verified backup found).*/\1 \2 \3/p' | tail -1)"
+  else
+    req_fail RETENTION_LOG_UNREADABLE "$RETENTION_LOG"; kv RETENTION_LAST_RUN UNREADABLE
+  fi
+elif [ "$LOG_STATE" = ABSENT ]; then
+  kv RETENTION_LAST_RUN "none ($RETENTION_LOG absent)"
+else
+  req_fail RETENTION_LOG_UNREADABLE "$RETENTION_LOG ${LOG_STATE:-sudo failed}"; kv RETENTION_LAST_RUN UNREADABLE
 fi
 
 sec "4. log settings"

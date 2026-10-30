@@ -625,16 +625,20 @@ F104_PUBLIC_BASE_URL=https://ssabangpalbang.kr F104_OAUTH_CALLBACKS_CONFIRMED=ye
 grep -q 'SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: https://ssabangpalbang.kr' "$T/oauth.override.yml" && echo LITERAL_NOW_NEW >> "$T/out"
 check "envapply: literal base URL in an override is replaced on its own line" 'LITERAL_REPLACED_IN .*oauth.override.yml' 'LITERAL_NOW_NEW' '^F104_OPS_RESULT=PASS$'
 
-# retentioncheck: host dumps (one past 7 days), nginx logrotate, the CD config dir under $T
+# retentioncheck: host dumps (one past 30 days), f104-backup-retention cron and log, nginx logrotate, the CD config dir under $T
 retention_env() {
   new_env
   mkdir -p "$T/cfg/cd/db-auto-bootstrap-20261019T000000Z" "$T/cfg/cd/ops-228/rehearsal-20261028T000000Z" "$T/nginxlog"
-  touch -d '10 days ago' "$T/cfg/cd/db-auto-bootstrap-20261019T000000Z/pre-migration.dump"
+  touch -d '40 days ago' "$T/cfg/cd/db-auto-bootstrap-20261019T000000Z/pre-migration.dump"
+  mkdir -p "$T/cfg/cd/db-rehearsal-20261020T000000Z"; touch -d '10 days ago' "$T/cfg/cd/db-rehearsal-20261020T000000Z/production.dump"
   touch -d '1 day ago' "$T/cfg/cd/ops-228/rehearsal-20261028T000000Z/prod-20261028T000000Z.dump"
+  printf '#!/bin/sh\n' > "$T/cron-retention"
+  printf '2026-10-29T06:25:01Z DELETE KEEP latest verified /x/cd/db-auto-bootstrap-1\n2026-10-29T06:25:02Z DELETE DONE retention_days=30 candidates=0 failed=0\n' > "$T/retention.log"
   printf '/var/log/nginx/*.log {\n  daily\n  rotate 14\n  compress\n}\n' > "$T/logrotate-nginx"
   touch -d '3 days ago' "$T/nginxlog/access.log.1.gz"; touch "$T/nginxlog/access.log"
 }
-retention_run() { F104_CONFIG_DIR=$T/cfg F104_NGINX_LOGROTATE=$T/logrotate-nginx F104_NGINX_LOG_DIR=$T/nginxlog run_step retentioncheck; }
+retention_run() { F104_CONFIG_DIR=$T/cfg F104_NGINX_LOGROTATE=$T/logrotate-nginx F104_NGINX_LOG_DIR=$T/nginxlog \
+  F104_RETENTION_CRON=$T/cron-retention F104_RETENTION_LOG=$T/retention.log run_step retentioncheck; }
 
 # 66. read-only report: flag, ledger and BE-016 target counts, dump ages, log/Kafka/Redis settings
 retention_env; retention_run
@@ -642,7 +646,8 @@ check "retentioncheck: counts and settings only, every lookup answered" \
   '^COMPOSE_RENDERS SSABANGPALBANG_MEMBER_PURGE_ENABLED=ABSENT' '^CONTAINER SSABANGPALBANG_MEMBER_PURGE_ENABLED=false$' \
   '^WITHDRAWAL_COMPLETED=0$' '^WITHDRAWN_MEMBERS_WITHOUT_LEDGER=0$' '^ACTOR_NOTIFICATIONS_PENDING=0$' '^SENT_MESSAGES_COMPLETED_DELETE_CONTENTS=0$' \
   '^APPLICATION_INTROS_NO_LEDGER=0$' '^STT_AUDIO_EXPIRED_IN_STORAGE=0$' '^COMPLETED_REPURGE_DECISION=NOT_NEEDED' \
-  '^DUMP=age_days=10 path=.*/pre-migration\.dump$' '^DUMPS_TOTAL=2$' '^DUMPS_OLDER_THAN_7D=1 ' '^DUMP_NEWEST_AGE_DAYS=1$' \
+  '^DUMP=age_days=40 path=.*/pre-migration\.dump$' '^DUMP=age_days=10 path=.*/production\.dump$' '^DUMPS_TOTAL=3$' '^DUMPS_OLDER_THAN_30D=1 ' '^DUMP_NEWEST_AGE_DAYS=1$' \
+  '^RETENTION_CRON=PRESENT ' '^RETENTION_LAST_RUN=2026-10-29T06:25:02Z DELETE DONE retention_days=30 candidates=0 failed=0$' '!db-auto-bootstrap-1' \
   '^LOG_CONFIG ssabangpalbang-prod-postgres-1=json-file ' '^NGINX_LOGROTATE_FREQUENCY=daily$' '^NGINX_LOGROTATE_ROTATE=14$' \
   '^NGINX_LOG_FILES=count=2 oldest_age_days=3$' '^PG_LOG_STATEMENT=none$' \
   '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
@@ -681,6 +686,14 @@ check "retentioncheck: a sudo refusal on the nginx log directory fails the step"
 retention_env; rm -f "$T/logrotate-nginx"; rm -rf "$T/nginxlog"; retention_run
 check "retentioncheck: absent logrotate file and log directory are reported as ABSENT" '^NGINX_LOGROTATE=ABSENT ' \
   '^NGINX_LOG_FILES=ABSENT ' '^F104_OPS_RESULT=PASS$'
+
+# 74. f104-backup-retention not installed yet: reported, not a failure
+retention_env; rm -f "$T/cron-retention" "$T/retention.log"; retention_run
+check "retentioncheck: missing retention cron and log are reported as ABSENT" '^RETENTION_CRON=ABSENT ' '^RETENTION_LAST_RUN=none ' '^F104_OPS_RESULT=PASS$'
+
+# 75. sudo refuses the retention log: failure, not "none"
+retention_env; echo retention.log > "$S/sudo_deny"; retention_run
+check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQUIRED_FAIL=RETENTION_LOG_UNREADABLE' '!^RETENTION_LAST_RUN=none' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

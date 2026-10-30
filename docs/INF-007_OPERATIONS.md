@@ -351,7 +351,7 @@ Script: `infra/scripts/backup-postgres.sh`
 - owner-only file permissions (`umask 077` / `chmod 600`)
 - validates `POSTGRES_DB` identifier format
 - rejects empty/forbidden backup directories and PostgreSQL data paths
-- recommended policy: daily, retain 7 days (decided in BE-016 Q1, see the next section)
+- recommended policy: daily; keep dumps 30 days like the CD dumps (BE-016 Q1 = S15P31F104-230, see the next section)
 - scheduler and auto-deletion are out of this phase
 
 **Gate 3 did not execute this script against any real database.**
@@ -359,42 +359,38 @@ Any real run requires separate explicit approval.
 
 ## Backup retention·복원 후 재파기
 
-BE-016 (S15P31F104-55) decision Q1, 2026-10-29: **database dumps are kept 7 days**, except that the
-newest dump is kept as the restore point until a newer dump exists. Dumps contain member data, so a
-member purged by the withdrawal scheduler stays in older dumps until those dumps are pruned. Pruning
-is not scheduled yet (see below), so the 7 days is a retention rule applied by a person, not an
-automatic bound. Never describe purged data as already gone
-from backups; use the wording in [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md)
-5-1. Storage originals (photos, audio, evidence) are not in database dumps; dumps hold `file_meta`
-metadata only (PM-010 #10).
+BE-016 (S15P31F104-55) decision Q1, changed 2026-10-30 to match develop S15P31F104-230:
+**database dumps are kept 30 days.** The newest restore-verified dump is kept regardless of age until
+a newer backup exists, and nothing is deleted if no verified dump is found. The rule, the operational
+install and its first run are recorded in [BE-031.md](requirements/BE-031.md) "백업". 30 days is an
+operational choice (time to notice and roll back a migration problem), not a legal period.
 
-### Pruning dumps
+Dumps contain member data, so a member purged by the withdrawal scheduler stays in older dumps until
+those dumps are deleted. Never describe purged data as already gone from backups; the user-facing
+wording is the one in BE-031 ("최대 30일, 복구용 최신 백업 1개는 다음 백업이 생길 때까지"). Storage originals
+(photos, audio, evidence) are not in database dumps; dumps hold `file_meta` metadata only
+(PM-010 #10).
 
-Script: `infra/scripts/prune-db-dumps.sh` (run on the host by a person, never by CD)
+### Deleting expired dumps
 
-- targets only `$CFG/cd/db-auto-bootstrap-*/pre-migration.dump` and
-  `$CFG/cd/ops-228/rehearsal-*/prod-*.dump`, plus the `<dump>.sha256` next to each
-- default is a dry run (`WOULD_DELETE` lines, nothing deleted); `--apply` deletes
-- deletes dumps strictly older than `RETENTION_DAYS` (default 7)
-- the newest dump is always kept, whatever its age
-- refuses forbidden roots with exit 1, using `is_forbidden_path` from `backup-postgres.sh`
-- does not follow symlinks and never removes directories or other files
+Tool: `infra/backup/f104-backup-retention` (S15P31F104-230), installed on the host as
+`/etc/cron.daily/f104-backup-retention` and run daily. It deletes dump folders
+(`db-auto-bootstrap-*`, `db-rehearsal-*`, `ops-228/rehearsal-*`) older than 30 days, protects the
+newest restore-verified one, supports `DRY_RUN=1`, and logs to `/var/log/f104-backup-retention.log`
+and syslog. Its behaviour test is `infra/backup/f104-backup-retention.test.sh`.
 
-```
-sudo bash infra/scripts/prune-db-dumps.sh           # review the list
-sudo bash infra/scripts/prune-db-dumps.sh --apply   # delete what the list showed
-```
-
-`retentioncheck` reports the dumps, their age and `DUMPS_OLDER_THAN_7D`. Regular execution of the
-prune is not set up yet (follow-up, e.g. a systemd timer; to be settled before the privacy policy
-(124) publishes a backup period). Until then expired dumps stay until a person runs it. Dumps written by `backup-postgres.sh` into `BACKUP_DIR` follow the same 7 days and
-are deleted by hand until that tool gets a scheduler.
+`Invoke-F104Ops -Step retentioncheck` (read-only) reports the dumps and their age,
+`DUMPS_OLDER_THAN_30D`, whether the cron file is installed (`RETENTION_CRON`) and the summary line of
+the last run (`RETENTION_LAST_RUN`). Dumps written by `backup-postgres.sh` into `BACKUP_DIR` are not
+covered by the cron job; keep them 30 days as well and delete them by hand.
 
 ### After restoring a database dump
 
 A restore brings back the database as it was at dump time. The withdrawal ledger
-(`member_withdrawal`) lives only in that database, so do the following before reopening the app to
-users. Any restore into production needs separate approval (see "Absolute production PostgreSQL
+(`member_withdrawal`) lives only in that database. The main procedure is
+[BE-031.md](requirements/BE-031.md) "복원 뒤 다시 파기" (export the ledger before restoring, then set
+the exported members back to `WITHDRAWN`/`PENDING`). The steps below add the checks BE-016 needs;
+do them before reopening the app to users. Any restore into production needs separate approval (see "Absolute production PostgreSQL
 protection").
 
 1. Record the dump time (UTC) of the restored file.
