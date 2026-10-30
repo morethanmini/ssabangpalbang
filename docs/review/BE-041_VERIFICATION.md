@@ -6,5 +6,5 @@
 - 실제 Spring 관리자 쿠키/CSRF·grant 부여/회수·앱 JWT 소유 범위·현재 승인 소스·자가 클릭·동의 철회 파기까지 실제 PostgreSQL 통합. 원문/운영 계정/외부 사업자 제공은 사용하지 않음.
 - 테스트/알려진 자동화·낮은 가시성·중복 UUID/내용 충돌·자가 클릭·KST 자정·노출당 클릭 unique·CTR 50%/100%·노출 만료 연쇄 클릭 파기를 검증.
 - 독립 리뷰 Important: 늦은 새 노출이 비운 옛 노출까지 재귀속 연쇄를 보완. 같은 4개 이벤트의 정상/지연 순서가 모두 2노출·2귀속클릭·100%가 되는 PG 회귀 GREEN. 현재 귀속 기간·비율≤256 보호 하에서 처리, 조용한 부분 성공 대신 이상 상태 503 롤백.
-- `git diff --check`, `bash -n infra/cd/ops/retentioncheck.sh` 성공. 전체 test는 최종 4건(mock 포함) 통합 회귀에서 실행 예정.
+- `git diff --check`, `bash -n infra/cd/ops/retentioncheck.sh` 성공. 최신 develop `8871820` + 최종 통합 `ccf3023`에서 clean 전체 test와 네 PG 클래스 성공(14m58s): 일반 3,681 통과·조건부 local 인프라 37 skip, PostgreSQL 32 통과, 실패 0. 자세한 명령/경계는 [최종 통합 기록](BE-4_INTEGRATION_2026-10-30.md).
 - 주의: 앱 보고 측정이며 완전한 부정 트래픽/실사용자 보증이 아님. 수집/기간/동의/측정 기준 미승인 기본 off. 금전 정산 원장·운영 grant·실광고 활성·배포 아님.

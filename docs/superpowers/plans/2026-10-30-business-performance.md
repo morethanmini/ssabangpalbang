@@ -31,7 +31,7 @@
 
 **Interfaces:** record(member,AdPerformanceRequest), reportForAdmin(business?,from,to), reportForBusiness(member,business,from,to), grant/revokeViewer, expire().
 
-- [ ] RED: 현재 품질 기준 미설정 차단, 2노출/1귀속클릭=50%, 재시도/변경 UUID·자가 클릭·교차 업체 권한·KST 경계 테스트.
-- [ ] 승인 소스 해석·정리/철회·원장·권한 API 구현.
-- [ ] 대상 단위/HTTP/PG + 원래 수신자 실제 통합 테스트 GREEN.
-- [ ] 문서·독립 리뷰 후 로컬 커밋, 전체 test는 최종 통합 실행.
+- [x] RED: 현재 품질 기준 미설정 차단, 2노출/1귀속클릭=50%, 재시도/변경 UUID·자가 클릭·교차 업체 권한·KST 경계 테스트.
+- [x] 승인 소스 해석·정리/철회·원장·권한 API 구현.
+- [x] 대상 단위/HTTP/PG + 원래 수신자 실제 통합 테스트 GREEN.
+- [x] 문서·독립 리뷰 후 로컬 커밋, 전체 test는 최종 통합 실행.
