@@ -76,13 +76,35 @@ test('목록 상태는 로딩 → 오류 → 빈 결과 → 목록 순으로 정
   );
 });
 
-test('0.1㎡ 안쪽으로 붙은 면적은 칩 하나로 합치고 최신 거래 면적을 대표로 쓴다', () => {
+test('조회 범위(±0.05㎡) 안의 면적은 칩 하나로 합치고 최신 거래 면적을 대표로 쓴다', () => {
   assert.deepEqual(buildAreaChips(84.8, [84.79, 84.8, 84.85]), [84.8]);
   assert.deepEqual(buildAreaChips(null, [84.79, 84.8]), [84.79]);
 });
 
 test('0.1㎡ 이상 떨어진 면적은 별도 칩으로 둔다', () => {
   assert.deepEqual(buildAreaChips(null, [84.6, 84.9, 84.4]), [84.4, 84.6, 84.9]);
+});
+
+test('칩 조회 범위(±0.05㎡) 밖의 면적은 0.1㎡ 안쪽이어도 합치지 않는다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.9, 84.98]), [84.9, 84.98]);
+  assert.deepEqual(buildAreaChips(null, [84.9, 84.95, 85]), [84.9, 85]);
+});
+
+test('모든 면적은 자기가 합쳐진 칩의 조회 범위 안에 있다', () => {
+  const areas = [59.97, 84.86, 84.9, 84.92, 84.95, 84.97, 85, 85.02, 85.08, 114.5];
+  const chips = buildAreaChips(84.97, areas);
+  for (const area of areas) {
+    assert.ok(
+      chips.some((chip) => Math.abs(Math.round(chip * 100) - Math.round(area * 100)) <= 5),
+      `${area}㎡가 어느 칩 조회에도 포함되지 않음: ${chips.join(', ')}`,
+    );
+  }
+});
+
+test('지금 적용된 면적(챗봇 조건 등)이 있으면 그 값을 칩 대표로 쓴다', () => {
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97]), [59.97, 84.92]);
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97], 84.97), [59.97, 84.97]);
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97], null), [59.97, 84.92]);
 });
 
 test('면적 표기는 소수 둘째 자리까지 보이고 끝의 0은 뗀다', () => {
