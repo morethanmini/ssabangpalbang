@@ -29,4 +29,4 @@
 - [x] RED: 지연 연락처 폐기·중복 action/재시도·폐기 상태 금지·CTR 가중/0·기간 검증 실패 테스트.
 - [x] API·행동 모델·기존 테마 화면/라우트 구현.
 - [x] 전체 admin test/typecheck/build, 실제 Vite 화면과 합성 HTTP fixture로 목록/연락처/처리/성과 확인.
-- [ ] 마지막 독립 리뷰·중요 지적 RED→GREEN·전체 검증 기록 후 로컬 커밋. 원격 완료 코드 push/MR/배포 없음.
+- [x] 마지막 독립 리뷰·중요 지적 RED→GREEN·전체 검증 기록 후 로컬 커밋. 원격 완료 코드 push/MR/배포 없음.

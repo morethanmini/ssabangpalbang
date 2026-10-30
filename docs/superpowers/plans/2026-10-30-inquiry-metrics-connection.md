@@ -25,8 +25,8 @@
 **Files:** metrics/ServiceMetricsService.java, inquiry/workflow/InquiryMetricRecorder.java·InquiryWorkflowService.java, InquiryWorkflowPostgresTest.java·관련 생성자/Import 테스트, API/요구사항.
 **Interfaces:** `InquiryMetricRecorder.record(UUID inquiryId, MetricType type): void`; `ServiceMetricsService.recordInquiryAt(long member, MetricType type, UUID source, long business, Instant at): boolean`.
 
-- [ ] PG 실패 테스트: 처리 3단계 이후 재시도에도 타입별 1건, 미동의 0건, 취소/롤백 후 허위 지표 0건.
-- [ ] `gradlew postgresTest --tests '*InquiryWorkflowPostgresTest'` RED 확인.
-- [ ] 실제 저장 행 읽기/동의 시간/멱등 포트와 문의 상태 전이 연결.
-- [ ] 대상 일반/HTTP/PG GREEN, 최종 전체 test.
-- [ ] 문서·결정·잔여 정책 기록 및 로컬 커밋. 완료 코드 push/MR 없음.
+- [x] PG 실패 테스트: 처리 3단계 이후 재시도에도 타입별 1건, 미동의 0건, 취소/롤백 후 허위 지표 0건.
+- [x] `gradlew postgresTest --tests '*InquiryWorkflowPostgresTest'` RED 확인.
+- [x] 실제 저장 행 읽기/동의 시간/멱등 포트와 문의 상태 전이 연결.
+- [x] 대상 일반/HTTP/PG GREEN, 최종 전체 test.
+- [x] 문서·결정·잔여 정책 기록 및 로컬 커밋. 완료 코드 push/MR 없음.

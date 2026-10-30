@@ -24,6 +24,8 @@ import {
   KIND_LABELS,
   performanceTotals,
   validatePeriod,
+  applyPerformancePeriod,
+  unavailableStageLabel,
 } from '@/features/bm/operations/operationModel';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
@@ -95,7 +97,14 @@ export function PerformancePage() {
               type="primary"
               disabled={!valid || query.isFetching}
               loading={query.isFetching}
-              onClick={() => setParams({ from, to, businessId: business })}
+              onClick={() =>
+                void applyPerformancePeriod(
+                  params,
+                  { from, to, businessId: business },
+                  setParams,
+                  () => query.refetch(),
+                )
+              }
             >
               조회
             </Button>
@@ -196,16 +205,8 @@ export function PerformancePage() {
               <Space orientation="vertical">
                 {Object.entries(query.data?.unavailableStages ?? {}).map(([stage, status]) => (
                   <Typography.Text key={stage}>
-                    {(
-                      {
-                        INQUIRY_ACCEPTED: '업체 수락',
-                        INQUIRY_VALID: '유효 상담',
-                        CONTRACT_SIGNED: '계약',
-                        INVOICE_ISSUED: '청구',
-                        PAYMENT_RECEIVED: '입금',
-                      } as Record<string, string>
-                    )[stage] ?? stage}{' '}
-                    · {status === 'POLICY_PENDING' ? '정책 합의 필요' : '데이터 연결 전'}
+                    {unavailableStageLabel(stage)} ·{' '}
+                    {status === 'POLICY_PENDING' ? '정책 합의 필요' : '데이터 연결 전'}
                   </Typography.Text>
                 ))}
               </Space>

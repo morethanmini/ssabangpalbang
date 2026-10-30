@@ -141,3 +141,29 @@ export function performanceTotals(report: PerformanceReport) {
     ctr: impressions === 0 ? null : Math.round((clicks / impressions) * 10000) / 100,
   };
 }
+type PerformancePeriod = { from: string; to: string; businessId: number | undefined };
+export async function applyPerformancePeriod<T>(
+  current: PerformancePeriod,
+  next: PerformancePeriod,
+  apply: (value: PerformancePeriod) => void,
+  refresh: () => Promise<T>,
+): Promise<T | undefined> {
+  if (
+    current.from === next.from &&
+    current.to === next.to &&
+    current.businessId === next.businessId
+  )
+    return refresh();
+  apply(next);
+}
+export function unavailableStageLabel(stage: string) {
+  return (
+    (
+      {
+        recipientAcceptance: '업체 수락',
+        validInquiry: '유효 상담',
+        contractInvoicePayment: '계약·청구·입금',
+      } as Record<string, string>
+    )[stage] ?? stage
+  );
+}

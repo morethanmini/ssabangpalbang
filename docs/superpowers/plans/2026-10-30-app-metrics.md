@@ -26,7 +26,7 @@
 **Files:** metrics/MetricsConsentQuery.java·ServiceMetricsController.java, metrics HTTP/PG tests; frontend/src/features/metrics/{telemetry.ts,telemetry.test.mjs,TelemetryObserver.tsx,MetricsConsentSetting.tsx,useAdMetrics.ts}; app/_layout.tsx·settings.tsx·실제 report/광고 화면과 LIVE parser·package.json.
 **Interfaces:** GET metrics/consent → available,consented,hasStoredConsent,version,notice,retentionDays,advertisingEnabled. `createTelemetrySession({request,id,isCurrent,now})` → refresh,setConsent,setForeground,general,ad,dispose,subscribe,getSnapshot. `useAdMetrics`는 ref·click을 제공. preview 출처는 제외.
 
-- [ ] RED: 미동의/비활성 호출0, stale refresh 무효, 철회 중지, 재전송 같은UUID, payload 최소화, 소스/가시성 분류 테스트.
-- [ ] 상태 조회/현재 회원·동의 검증 및 계측기·기존 화면/설정 연결.
-- [ ] Node/타입/eslint·FE 전체 테스트, backend 대상/PG 및 최종 전체 회귀.
-- [ ] 문서·잔여 조건·실제 UI 확인 후 로컬 커밋. 원격 완료 코드 push/MR 없음.
+- [x] RED: 미동의/비활성 호출0, stale refresh 무효, 철회 중지, 재전송 같은UUID, payload 최소화, 소스/가시성 분류 테스트.
+- [x] 상태 조회/현재 회원·동의 검증 및 계측기·기존 화면/설정 연결.
+- [x] Node/타입/eslint·FE 전체 테스트, backend 대상/PG 및 최종 전체 회귀.
+- [x] 문서·잔여 조건·실제 UI 확인 후 로컬 커밋. 원격 완료 코드 push/MR 없음.

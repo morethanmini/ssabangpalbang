@@ -1,5 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { getInquiries, actInquiry, readInquiryContact } from '@/api/bmOperations';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { getInquiries, actInquiry, readInquiryContact, getPerformance } from '@/api/bmOperations';
+import { applyPerformancePeriod, unavailableStageLabel } from './operationModel';
 const row = {
   id: '00000000-0000-4000-8000-000000000001',
   businessId: 7,
@@ -16,6 +18,68 @@ const row = {
 };
 afterEach(() => vi.unstubAllGlobals());
 describe('real admin client boundary', () => {
+  it('same-condition performance lookup sends a second HTTP request and translates actual API stages', async () => {
+    const paths: string[] = [];
+    vi.stubGlobal('window', { location: { origin: 'http://localhost' } });
+    const actualStages = {
+      recipientAcceptance: 'POLICY_PENDING',
+      validInquiry: 'POLICY_PENDING',
+      contractInvoicePayment: 'NO_IMPLEMENTED_SOURCE',
+    };
+    vi.stubGlobal('fetch', async (url: string) => {
+      paths.push(url);
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            asOf: '2026-10-30T03:00:00Z',
+            measurement: 'APP_REPORTED_VALIDATED',
+            retentionLimited: true,
+            ads: [],
+            inquiries: [],
+            unavailableStages: actualStages,
+          },
+        }),
+      );
+    });
+    const params = { from: '2026-10-30', to: '2026-10-31', businessId: undefined };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const observer = new QueryObserver(client, {
+      queryKey: ['bm-performance', 7, params],
+      enabled: false,
+      queryFn: () => getPerformance(params.from, params.to, params.businessId),
+    });
+    const applied: unknown[] = [];
+    try {
+      await observer.refetch();
+      await applyPerformancePeriod(
+        params,
+        { ...params },
+        (p) => applied.push(p),
+        () => observer.refetch(),
+      );
+      expect(paths).toHaveLength(2);
+      expect(paths[1]).toBe(paths[0]);
+      expect(applied).toEqual([]);
+      const next = { ...params, from: '2026-10-29' };
+      await applyPerformancePeriod(
+        params,
+        next,
+        (p) => applied.push(p),
+        () => observer.refetch(),
+      );
+      expect(applied).toEqual([next]);
+      expect(paths).toHaveLength(2);
+    } finally {
+      observer.destroy();
+      client.clear();
+    }
+  });
+  it('uses the real backend unavailable-stage keys, not invented event names', () => {
+    expect(
+      ['recipientAcceptance', 'validInquiry', 'contractInvoicePayment'].map(unavailableStageLabel),
+    ).toEqual(['업체 수락', '유효 상담', '계약·청구·입금']);
+  });
   it('list drops contact properties; only explicit contact GET returns them', async () => {
     const paths: string[] = [];
     vi.stubGlobal('window', { location: { origin: 'http://localhost' } });

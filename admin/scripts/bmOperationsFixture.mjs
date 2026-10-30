@@ -92,11 +92,9 @@ createServer(async (req, res) => {
         { date: '2026-10-30', businessId: 7, kind: 'MOVING', stage: 'INQUIRY_RECEIVED', count: 1 },
       ],
       unavailableStages: {
-        INQUIRY_ACCEPTED: 'POLICY_PENDING',
-        INQUIRY_VALID: 'POLICY_PENDING',
-        CONTRACT_SIGNED: 'NO_IMPLEMENTED_SOURCE',
-        INVOICE_ISSUED: 'NO_IMPLEMENTED_SOURCE',
-        PAYMENT_RECEIVED: 'NO_IMPLEMENTED_SOURCE',
+        recipientAcceptance: 'POLICY_PENDING',
+        validInquiry: 'POLICY_PENDING',
+        contractInvoicePayment: 'NO_IMPLEMENTED_SOURCE',
       },
     });
   json(res, null, 404);
