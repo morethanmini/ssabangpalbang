@@ -40095,13 +40095,21 @@ gate=false/추측 ID/부적격/삭제/중지/만료/변경은 동일404/LISTING_
 
 앱 JWT 필수. 현재 상세에 속한 UUID만 요청한다. 성공은 검증된 image/jpeg 또는 image/png bytes, `Cache-Control:no-store`, `X-Content-Type-Options:nosniff`, `Content-Disposition:inline`. 원본·스토리지 key·외부 URL/서명 URL을 반환하지 않는다.
 
-스토리지 I/O는 DB transaction 밖에서 실행한다. I/O 전후 독립 스냅샷의 매물/업체/사무소·소재·사진 버전/asset signature를 비교한다. 중지·만료·삭제·revision 변경은404, 안전 사본 읽기 실패/길이·SHA-256 불일치는503/BM_PHOTO_UNAVAILABLE. 공개 경로의 BusinessException 응답도 no-store이며 내부 오류 데이터는 제외한다. 이 API는 업로드·삭제·관리자 상태 변경을 수행하지 않는다.
+스토리지 I/O는 DB transaction 밖에서 실행한다. I/O 전후 독립 스냅샷의 매물/업체/사무소·소재·사진 버전/asset signature를 비교한다. 중지·만료·삭제·revision 변경 및 저장 객체 자체 누락은404/LISTING_NOT_FOUND, 그 외 안전 사본 읽기 실패/길이·SHA-256 불일치는503/BM_PHOTO_UNAVAILABLE. 공개 경로의 BusinessException 응답도 no-store이며 내부 오류 데이터는 제외한다. 이 API는 업로드·삭제·관리자 상태 변경을 수행하지 않는다.
+
+### FE-026 앱 소비 연결 (2026-10-30)
+
+기존 FE-026에서 공개 LIVE/상세·검수 사진 연결을 이어간다. DTO는 strict allow-list로 읽고 금액·면적은 문자열을 유지한다. 앱은 DETAIL/현재 단지만 조회하며 관리자·원본/증빙/연락처를 저장하지 않는다. nextCursor는 마지막 스캔 ID이므로 빈 items와 hasMore=true가 함께 올 수 있고, 앱의 더보기는 그 cursor로 계속 조회한다. 중복·역행·타 단지 응답은 실패로 처리한다.
+
+세션·선택 단지·화면 활성 회차별 메모리 Query를 사용하고 DISABLED/정확한404/인증·서버/형식 오류를 구분한다. LIVE는20초 재조회하고 요청 시작30초를 넘긴 자료를 표시하지 않는다. 사진 contentPath는 같은 origin·매물ID·UUID의 정확한 경로에만 인증을 전달하며 DTO/Query key/지속 저장에는 토큰을 넣지 않는다. 사진 revision 변경 시 갤러리를 재생성하고 기존 swipe/전체화면 contain을 사용한다. 운영 gate·EAS 설정·API 스키마·Flyway는 이 앱 연결로 바꾸지 않는다.
+
+최초/후속 목록 실패는 DISABLED로 숨기지 않고 같은 화면에서 오류 안내·명시적 재시도를 제공한다. 비활성/요청 중에는 중복 재시도를 하지 않는다. 사진 전송의 전체/일부 실패도 현재 인증 source로 명시적으로 재시도할 수 있다. 정상 동일 revision 재조회에서는 갤러리 선택을 보존하고 토큰을 key/DTO에 넣지 않는다. API 경로·응답/서버 권한 계약은 변경하지 않는다.
 
 DB schema/Flyway/ERD·새 의존성 변경 없음. 운영 공개/문의·전화/청구/개인정보·법정 표시 최종 승인과 FE-026 앱 연결은 별도 업무다. 회귀 증거와 완료 경계는 `docs/requirements/BE-079.md`, `docs/review/BE-079_VERIFICATION.md` 참조.
 
 ## FE-040 / FE-026 앱 아파트 매물 조회 — 기존 기본 비노출 계약
 
-아래는 gate=false일 때 유지되는 호환 계약/과거 구현 이력이다. 서버 gate=true의 DETAIL 공개 읽기 계약은 위 BE-079를 우선하며 현재 프론트는 여전히 비노출 응답만 소비한다.
+아래는 gate=false일 때 유지되는 호환 계약/과거 구현 이력이다. 서버 gate=true의 DETAIL 공개 읽기 계약은 위 BE-079와 FE-026 앱 소비 연결을 우선한다. 프론트는 기본 DISABLED 비노출을 보존하면서 공개 LIVE도 처리한다.
 
 2026-10-27 전달 단위: S15P31F104-241(FE-040). 제한 조회·UI 통합만 해당하며 FE-026/FE-036의 전체 공개 인수 완료가 아니다. 정책 정본은 `docs/requirements/FE-026.md`, 이번 통합 근거는 `docs/review/FE-040_VERIFICATION.md`를 참조한다.
 

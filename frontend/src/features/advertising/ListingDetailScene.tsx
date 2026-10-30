@@ -17,14 +17,18 @@ import {
   type ListingCardModel,
   type ListingDetailMedia,
 } from './listingModel';
-import { AdPhotoGallery } from './AdPhotoGallery';
+import { AdPhotoGallery, type AdImageSource } from './AdPhotoGallery';
 export function ListingDetailScene({
   item,
   media,
+  imageSource,
+  photoRevision,
   onBack,
 }: {
   item: ListingCardModel;
   media?: ListingDetailMedia;
+  imageSource?: AdImageSource;
+  photoRevision?: number;
   onBack: () => void;
 }) {
   const insets = useSafeAreaInsets(),
@@ -48,8 +52,9 @@ export function ListingDetailScene({
         </View>
       </View>
       <ListingDetailPhotos
-        key={JSON.stringify([row.listingId, media])}
+        key={JSON.stringify([row.listingId, photoRevision, media])}
         media={media}
+        imageSource={imageSource}
         name={row.apartmentName}
       />
       <View style={styles.summary}>
@@ -86,10 +91,20 @@ export function ListingDetailScene({
     </ScrollView>
   );
 }
-function ListingDetailPhotos({ media, name }: { media?: ListingDetailMedia; name: string }) {
+function ListingDetailPhotos({
+  media,
+  name,
+  imageSource,
+}: {
+  media?: ListingDetailMedia;
+  name: string;
+  imageSource?: AdImageSource;
+}) {
   if (media?.photos != null && (!Array.isArray(media.photos) || media.photos.length > 0))
     return (
       <AdPhotoGallery
+        swipe
+        imageSource={imageSource}
         photos={media.photos}
         representativeId={media.representativePhotoId}
         accessibilityLabel={`${name} 매물`}

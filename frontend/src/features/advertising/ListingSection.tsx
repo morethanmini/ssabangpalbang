@@ -4,6 +4,7 @@ import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SOFT_GREEN_COLOR } from '@/constants/colors';
 import type { AdReportReason, SponsoredContent } from './adModel';
 import { SponsoredCard } from './SponsoredCard';
+import { AdRetryState } from './AdRetryState';
 import { listingSectionState, type ListingSectionMode } from './listingAccess';
 import {
   filterListingModels,
@@ -20,6 +21,8 @@ export function ListingSection({
   onReport,
   sponsoredAds = [],
   mode = 'READY',
+  onRetry,
+  retrying = false,
 }: {
   items: readonly ListingCardModel[];
   context: ListingContext;
@@ -29,6 +32,8 @@ export function ListingSection({
   onReport?: (input: { contentId: string; reason: AdReportReason }) => Promise<void>;
   sponsoredAds?: readonly SponsoredContent[];
   mode?: ListingSectionMode;
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const visible = filterListingModels(items, context, {}, hiddenIds),
     state = listingSectionState(mode, visible.length, context.placement);
@@ -53,11 +58,12 @@ export function ListingSection({
         </View>
       ) : null}
       {state === 'ERROR' ? (
-        <View style={styles.empty}>
-          <Text accessibilityRole="alert" style={styles.note}>
-            매물을 불러오지 못했어요. 잠시 후 다시 확인해 주세요.
-          </Text>
-        </View>
+        <AdRetryState
+          title="매물을 불러오지 못했어요"
+          accessibilityLabel="중개 매물 다시 확인"
+          onRetry={onRetry}
+          retrying={retrying}
+        />
       ) : null}
       {state === 'EMPTY' ? (
         <View style={styles.empty}>
