@@ -14871,6 +14871,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
 | `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
+| `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
+| `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
+| `transactionFilter.fromDate` | String | 조회 시작일(`yyyy-MM-dd`, 포함, 서울 날짜 기준). 실거래 목록 API의 `fromDate`로 보낸다. `toDate`는 보내지 않는다(서버가 오늘로 채움) |
 
 `observedAt`·`retrievedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다. 메시지 항목에는 `contractVersion`(assistant 메시지 `"2"`, user 메시지 null)이 추가됐다. 필드가 없으면 기존(v1) 형식으로 해석한다.
 
@@ -14884,7 +14887,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `basisType` | `PUBLIC_DATA`(공공데이터 기반 — 실거래 질문에만 사용, 2026-10-24 S15P31F104-23) | **구현**. 라벨은 `공공데이터 기반`. 가격·거래 질문은 LLM 없이 `apartment_transaction` 조회 결과만으로 답한다(해제 거래 제외, 최근 N개월·전용면적 조건은 질문에서 추출, 기본 12개월). 거래가 없으면 `NONE`과 면적·기간 재선택 안내, DB 조회 실패는 답변 실패(재시도)로 구분한다 |
 | `basisType` | `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
-| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다 |
+| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
@@ -14923,13 +14926,32 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
       "title": "실거래가 공개 시스템",
       "sectionLabel": null,
       "url": "https://example.com/rt",
-      "observedAt": "2026-10-03"
+      "observedAt": "2026-10-03",
+      "transactionFilter": null
     }
   ],
   "failReason": null,
   "retryable": false,
   "createdAt": "2026-10-23T10:00:00+09:00",
   "completedAt": "2026-10-23T10:00:05+09:00"
+}
+```
+
+실거래 답변 출처 예시(`PUBLIC_DATA`). 앱은 `transactionFilter`로 상세 화면 실거래 목록을 `exclusiveArea=84.97&fromDate=2026-04-30`으로 연다:
+
+```json
+{
+  "sourceType": "REAL_ESTATE_TRANSACTION",
+  "sourceId": null,
+  "reportId": null,
+  "title": "래미안 옥수 리버젠 실거래가 (최근 6개월(2026-04-30 이후) · 전용 84.97㎡, 3건)",
+  "sectionLabel": "최근 6개월(2026-04-30 이후) · 전용 84.97㎡",
+  "url": null,
+  "observedAt": "2026-10-01",
+  "retrievedAt": null,
+  "apartmentId": 15,
+  "referenceId": null,
+  "transactionFilter": { "exclusiveArea": 84.97, "fromDate": "2026-04-30" }
 }
 ```
 
