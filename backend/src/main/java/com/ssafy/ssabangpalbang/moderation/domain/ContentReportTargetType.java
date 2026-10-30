@@ -8,5 +8,7 @@ public enum ContentReportTargetType {
     MEMBER_REVIEW,
     AI_REPORT,
     CHATBOT_ANSWER,
-    APARTMENT_REVIEW
+    APARTMENT_REVIEW,
+    /** 알림함에 저장된 1:1 쪽지(notification.type='MESSAGE'). targetId는 notificationId다. */
+    MESSAGE
 }

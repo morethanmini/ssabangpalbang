@@ -7,7 +7,7 @@ import com.ssafy.ssabangpalbang.home.repository.HomeQueryRepository;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
-import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
+import com.ssafy.ssabangpalbang.notification.service.NotificationVisibility;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
 
@@ -41,18 +41,19 @@ class HomeCoreServiceTest {
     private final HomeQueryRepository homeQueryRepository = mock(
             HomeQueryRepository.class
     );
-    private final NotificationRepository notificationRepository = mock(
-            NotificationRepository.class
+    private final NotificationVisibility notificationVisibility = mock(
+            NotificationVisibility.class
     );
     private final HomeCoreService service = new HomeCoreService(
             memberRepository,
             homeQueryRepository,
-            notificationRepository,
+            notificationVisibility,
             Clock.fixed(NOW, ZoneOffset.UTC)
     );
 
     @Test
     void 홈_핵심_데이터를_정렬된_집계_결과로_변환한다() {
+        // 홈 미읽음 알림 수는 알림함과 같은 숨김 기준(BE-034)을 쓴다.
         mockActiveMember();
 
         HomeNextVisitRow nextVisit = nextVisit();
@@ -61,7 +62,7 @@ class HomeCoreServiceTest {
                 eq(START_OF_TODAY),
                 any(Pageable.class)
         )).thenReturn(List.of(nextVisit));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(1L))
+        when(notificationVisibility.countVisibleUnread(1L))
                 .thenReturn(2L);
 
         HomeCoreData result = service.load(1L);

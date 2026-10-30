@@ -101,7 +101,7 @@ class ContentReportPostgresTest {
     void setUp() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         for (String table : List.of(
-                "content_report", "chatbot_message", "chatbot_conversation",
+                "content_report", "notification", "chatbot_message", "chatbot_conversation",
                 "chat_message", "post_comment", "post", "report", "field_session",
                 "study_member", "study", "apartment", "member"
         )) {
@@ -241,6 +241,37 @@ class ContentReportPostgresTest {
     }
 
     @Test
+    void 받은_쪽지를_신고하면_발신자와_본문_스냅샷이_남는다() {
+        Long messageId = insertNotification(reporterId, authorId, "MESSAGE", "원문");
+
+        ContentReportResponse created = report(ContentReportTargetType.MESSAGE, messageId,
+                ContentReportReason.ABUSE, null);
+
+        assertThat(created.duplicate()).isFalse();
+        assertThat(created.targetType()).isEqualTo(ContentReportTargetType.MESSAGE);
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT target_type, target_id, target_owner_id, snapshot FROM content_report"
+        )).containsEntry("target_type", "MESSAGE")
+                .containsEntry("target_id", messageId)
+                .containsEntry("target_owner_id", authorId)
+                .containsEntry("snapshot", "원문");
+    }
+
+    @Test
+    void 남이_받은_쪽지나_쪽지가_아닌_알림은_404다() {
+        Long thirdId = insertMember("third@example.com", "제삼자");
+        Long othersMessageId = insertNotification(thirdId, authorId, "MESSAGE", "남의 쪽지");
+        Long followNotificationId = insertNotification(reporterId, authorId, "MEMBER_FOLLOWED", "팔로우 알림");
+        Long systemMessageId = insertNotification(reporterId, null, "MESSAGE", "발신자 없는 행");
+
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, othersMessageId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, followNotificationId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, systemMessageId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, othersMessageId + 1000);
+        assertThat(countReports()).isZero();
+    }
+
+    @Test
     void 다른_회원의_신고는_조회할_수_없다() {
         ContentReportResponse created = report(ContentReportTargetType.POST, postId,
                 ContentReportReason.SPAM, null);
@@ -294,6 +325,14 @@ class ContentReportPostgresTest {
                 VALUES (?, 'hash', ?)
                 RETURNING id
                 """, Long.class, email, nickname);
+    }
+
+    private Long insertNotification(Long recipientId, Long actorId, String type, String body) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO notification (recipient_id, actor_id, category, type, title, body, idempotency_key)
+                VALUES (?, ?, 'MESSAGE', ?, '새로운 메시지가 도착했어요', ?, gen_random_uuid()::text)
+                RETURNING id
+                """, Long.class, recipientId, actorId, type, body);
     }
 
     private Long insertReport(Long studyId, String status) {

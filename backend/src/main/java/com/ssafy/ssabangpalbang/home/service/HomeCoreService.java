@@ -9,7 +9,7 @@ import com.ssafy.ssabangpalbang.home.weather.HomeWeatherLocation;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
-import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
+import com.ssafy.ssabangpalbang.notification.service.NotificationVisibility;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -30,7 +30,7 @@ class HomeCoreService {
 
     private final MemberRepository memberRepository;
     private final HomeQueryRepository homeQueryRepository;
-    private final NotificationRepository notificationRepository;
+    private final NotificationVisibility notificationVisibility;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -60,8 +60,7 @@ class HomeCoreService {
 
         return new HomeCoreData(
                 today,
-                notificationRepository
-                        .countByRecipientIdAndIsReadFalse(memberId),
+                notificationVisibility.countVisibleUnread(memberId),
                 toNextVisit(nextVisitRow, today),
                 toWeatherLocation(nextVisitRow)
         );
