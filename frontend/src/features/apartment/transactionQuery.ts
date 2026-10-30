@@ -115,6 +115,18 @@ export function formatExactArea(area: number): string {
   return `${Number(area.toFixed(2))}㎡`;
 }
 
+/**
+ * 챗봇 실거래 답변에서 열었을 때 보이는 조건 칩 문구(AI-001). 답변과 같은 면적·시작일이며 끝은 오늘입니다.
+ * 예: '챗봇 조건 · 84.97㎡ · 2026-04-30~', 면적이 없으면 '챗봇 조건 · 전체 면적 · 2026-04-30~'
+ */
+export function formatChatbotConditionLabel(filter: {
+  exclusiveArea: number | null;
+  fromDate: string;
+}): string {
+  const area = filter.exclusiveArea === null ? '전체 면적' : formatExactArea(filter.exclusiveArea);
+  return `챗봇 조건 · ${area} · ${filter.fromDate}~`;
+}
+
 /** 목록 영역에 무엇을 그릴지 정합니다. 이전 데이터가 있어도 오류면 오류를 우선합니다. */
 export function resolveTransactionListState({
   isError,
