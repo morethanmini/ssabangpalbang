@@ -1111,7 +1111,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - `chatbot_message.generation_json`(JSONB, nullable): AI 서버가 반환한 최종 답변의 생성 방식·제공사·요청 모델명·응답 모델 버전·프롬프트 소스 해시를 답변과 같은 트랜잭션으로 저장한다.
 - `content_report.generation_snapshot_json`(JSONB, nullable): 챗봇 답변 신고 최초 접수 시 서버에서 복사한다. 재신고나 원본 삭제가 이 사본을 변경하지 않는다. 관리자 AI_OPS 신고 상세의 `reports[].generation`에만 반환한다.
 - 기존 행은 NULL을 유지한다. 오늘의 모델 설정을 과거 답변에 소급하지 않는다. 모델 미사용(`TRANSACTION`/`STATIC`)은 모델 정보가 없는 명시적 생성 방식으로 구분한다.
-- `V88__add_chatbot_generation_trace.sql`은 두 nullable 열만 추가한다. 기존 마이그레이션·기존 행은 수정하지 않는다.
+- `V90__add_chatbot_generation_trace.sql`은 두 nullable 열만 추가한다. 기존 마이그레이션·기존 행은 수정하지 않는다. (2026-10-30 develop에서 거주 증빙 V88과 번호가 겹쳐 V90으로 옮김. 운영에는 아직 적용되지 않은 상태에서 옮겼다)
 
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
