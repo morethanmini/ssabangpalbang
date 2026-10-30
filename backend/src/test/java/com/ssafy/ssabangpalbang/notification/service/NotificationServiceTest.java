@@ -34,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -60,6 +61,9 @@ class NotificationServiceTest {
     @Mock
     private NotificationCursorCodec notificationCursorCodec;
 
+    @Mock
+    private NotificationVisibility notificationVisibility;
+
     @InjectMocks
     private NotificationService notificationService;
 
@@ -70,9 +74,10 @@ class NotificationServiceTest {
         Notification second = notification(80L, null, false, NotificationCategory.STUDY);
         Notification extra = notification(76L, null, true, NotificationCategory.SYSTEM);
         stubInitialPage(List.of(newest, second, extra));
+        when(notificationVisibility.hiddenActorIds(RECIPIENT_ID)).thenReturn(List.of(7L));
         when(notificationCursorCodec.encode(any(NotificationCursor.class)))
                 .thenReturn("next-opaque-cursor");
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID, List.of(7L)))
                 .thenReturn(2L);
 
         NotificationListResponse result = notificationService.getNotifications(false, null, 2);
@@ -105,6 +110,7 @@ class NotificationServiceTest {
                 isNull(),
                 isNull(),
                 isNull(),
+                eq(List.of(7L)),
                 pageableCaptor.capture()
         );
         assertThat(pageableCaptor.getValue().getPageNumber()).isZero();
@@ -128,10 +134,10 @@ class NotificationServiceTest {
         when(notificationCursorCodec.decode("opaque-cursor", RECIPIENT_ID, true))
                 .thenReturn(decodedCursor);
         when(notificationRepository.findSnapshotPage(
-                anyLong(), anyLong(), any(), anyBoolean(), anyBoolean(), any(), anyLong(), any()
+                anyLong(), anyLong(), any(), anyBoolean(), anyBoolean(), any(), anyLong(), any(), any()
         ))
                 .thenReturn(List.of(notification(80L, null, false, NotificationCategory.STUDY)));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(eq(RECIPIENT_ID), anyList()))
                 .thenReturn(4L);
 
         NotificationListResponse result = notificationService.getNotifications(
@@ -148,6 +154,7 @@ class NotificationServiceTest {
                 eq(true),
                 eq(lastSentAt),
                 eq(81L),
+                any(),
                 any(Pageable.class)
         );
         assertThat(result.content()).hasSize(1);
@@ -163,7 +170,7 @@ class NotificationServiceTest {
         Notification second = notification(80L, 12L, true, NotificationCategory.STUDY);
         Member actor = member(12L, "옥수탐방러", "JIPKONG");
         stubInitialPage(List.of(first, second));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(eq(RECIPIENT_ID), anyList()))
                 .thenReturn(1L);
         when(memberRepository.findAllById(any())).thenReturn(List.of(actor));
 
@@ -189,7 +196,7 @@ class NotificationServiceTest {
                 false,
                 NotificationCategory.REPORT
         )));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(eq(RECIPIENT_ID), anyList()))
                 .thenReturn(1L);
 
         NotificationListResponse result = notificationService.getNotifications(false, null, 20);
@@ -239,7 +246,7 @@ class NotificationServiceTest {
     void 알림이_없으면_빈_목록과_미읽음_수_0을_반환한다() {
         activeMember();
         stubInitialPage(List.of());
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(eq(RECIPIENT_ID), anyList()))
                 .thenReturn(0L);
 
         NotificationListResponse result = notificationService.getNotifications(false, null, 20);
@@ -262,7 +269,7 @@ class NotificationServiceTest {
         );
         when(notificationRepository.findByIdAndRecipientId(81L, RECIPIENT_ID))
                 .thenReturn(Optional.of(notification));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(2L);
 
         NotificationService.ReadResult result = notificationService.readNotification("81");
@@ -277,7 +284,7 @@ class NotificationServiceTest {
         assertThat(result.response().readAt()).isEqualTo(notification.getReadAt());
         assertThat(result.response().unreadCount()).isEqualTo(2L);
         verify(notificationRepository).findByIdAndRecipientId(81L, RECIPIENT_ID);
-        verify(notificationRepository).countByRecipientIdAndIsReadFalse(RECIPIENT_ID);
+        verify(notificationVisibility).countVisibleUnread(RECIPIENT_ID);
         verify(notificationRepository, never()).save(any(Notification.class));
         verifyNoInteractions(memberRepository);
     }
@@ -304,7 +311,7 @@ class NotificationServiceTest {
         ReflectionTestUtils.setField(notification, "readAt", firstReadAt);
         when(notificationRepository.findByIdAndRecipientId(81L, RECIPIENT_ID))
                 .thenReturn(Optional.of(notification));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(2L);
 
         NotificationService.ReadResult result = notificationService.readNotification("81");
@@ -329,7 +336,7 @@ class NotificationServiceTest {
         );
         when(notificationRepository.findByIdAndRecipientId(81L, RECIPIENT_ID))
                 .thenReturn(Optional.of(notification));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(2L);
 
         NotificationService.ReadResult first = notificationService.readNotification("81");
@@ -342,8 +349,8 @@ class NotificationServiceTest {
         assertThat(second.response().readAt()).isEqualTo(first.response().readAt());
         verify(notificationRepository, times(2))
                 .findByIdAndRecipientId(81L, RECIPIENT_ID);
-        verify(notificationRepository, times(2))
-                .countByRecipientIdAndIsReadFalse(RECIPIENT_ID);
+        verify(notificationVisibility, times(2))
+                .countVisibleUnread(RECIPIENT_ID);
         verify(notificationRepository, never()).save(any(Notification.class));
         verifyNoInteractions(memberRepository);
     }
@@ -360,8 +367,8 @@ class NotificationServiceTest {
                 .isEqualTo(ErrorCode.NOTIFICATION_NOT_FOUND);
 
         verify(notificationRepository).findByIdAndRecipientId(81L, RECIPIENT_ID);
-        verify(notificationRepository, never())
-                .countByRecipientIdAndIsReadFalse(anyLong());
+        verify(notificationVisibility, never())
+                .countVisibleUnread(anyLong());
         verifyNoInteractions(memberRepository);
     }
 
@@ -411,7 +418,7 @@ class NotificationServiceTest {
                 eq(RECIPIENT_ID),
                 any(OffsetDateTime.class)
         )).thenReturn(5);
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(0L);
 
         NotificationService.ReadAllResult result = notificationService.readAllNotifications();
@@ -430,7 +437,7 @@ class NotificationServiceTest {
                 readAtCaptor.capture()
         );
         assertThat(response.readAt()).isEqualTo(readAtCaptor.getValue());
-        verify(notificationRepository).countByRecipientIdAndIsReadFalse(RECIPIENT_ID);
+        verify(notificationVisibility).countVisibleUnread(RECIPIENT_ID);
         verifyNoInteractions(memberRepository);
     }
 
@@ -441,7 +448,7 @@ class NotificationServiceTest {
                 eq(RECIPIENT_ID),
                 any(OffsetDateTime.class)
         )).thenReturn(0);
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(0L);
 
         NotificationService.ReadAllResult result = notificationService.readAllNotifications();
@@ -456,7 +463,7 @@ class NotificationServiceTest {
                 eq(RECIPIENT_ID),
                 any(OffsetDateTime.class)
         );
-        verify(notificationRepository).countByRecipientIdAndIsReadFalse(RECIPIENT_ID);
+        verify(notificationVisibility).countVisibleUnread(RECIPIENT_ID);
         verifyNoInteractions(memberRepository);
     }
 
@@ -467,7 +474,7 @@ class NotificationServiceTest {
                 eq(RECIPIENT_ID),
                 any(OffsetDateTime.class)
         )).thenReturn(5, 0);
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
                 .thenReturn(0L);
 
         NotificationService.ReadAllResult first = notificationService.readAllNotifications();
@@ -482,9 +489,62 @@ class NotificationServiceTest {
                 eq(RECIPIENT_ID),
                 any(OffsetDateTime.class)
         );
-        verify(notificationRepository, times(2))
-                .countByRecipientIdAndIsReadFalse(RECIPIENT_ID);
+        verify(notificationVisibility, times(2))
+                .countVisibleUnread(RECIPIENT_ID);
         verifyNoInteractions(memberRepository);
+    }
+
+    @Test
+    void 목록_읽음_전체읽음_응답의_unreadCount는_숨김_기준이다() {
+        activeMember();
+        Notification unread = notification(81L, 9L, false, NotificationCategory.MESSAGE);
+        stubInitialPage(List.of(unread));
+        when(notificationRepository.findByIdAndRecipientId(81L, RECIPIENT_ID))
+                .thenReturn(Optional.of(unread));
+        when(notificationRepository.markAllAsReadByRecipientId(
+                eq(RECIPIENT_ID),
+                any(OffsetDateTime.class)
+        )).thenReturn(4);
+        when(notificationVisibility.hiddenActorIds(RECIPIENT_ID)).thenReturn(List.of(9L));
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID, List.of(9L))).thenReturn(3L);
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID))
+                .thenReturn(2L, 1L);
+
+        NotificationListResponse list = notificationService.getNotifications(false, null, 20);
+        NotificationService.ReadResult read = notificationService.readNotification("81");
+        NotificationService.ReadAllResult readAll = notificationService.readAllNotifications();
+
+        assertThat(list.unreadCount()).isEqualTo(3L);
+        assertThat(read.response().unreadCount()).isEqualTo(2L);
+        assertThat(readAll.response().unreadCount()).isEqualTo(1L);
+        // 전체 읽음은 숨긴 행도 읽음 처리하므로 updatedCount는 저장소 값 그대로다.
+        assertThat(readAll.response().updatedCount()).isEqualTo(4);
+        verify(notificationRepository, never()).countByRecipientIdAndIsReadFalse(anyLong());
+    }
+
+    @Test
+    void 목록_조회는_차단_목록을_한번만_읽어_목록과_unreadCount에_같이_쓴다() {
+        activeMember();
+        stubInitialPage(List.of(notification(81L, null, false, NotificationCategory.REPORT)));
+        when(notificationVisibility.hiddenActorIds(RECIPIENT_ID)).thenReturn(List.of(7L, 8L));
+        when(notificationVisibility.countVisibleUnread(RECIPIENT_ID, List.of(7L, 8L))).thenReturn(1L);
+
+        NotificationListResponse result = notificationService.getNotifications(false, null, 20);
+
+        assertThat(result.unreadCount()).isEqualTo(1L);
+        verify(notificationVisibility, times(1)).hiddenActorIds(RECIPIENT_ID);
+        verify(notificationVisibility, never()).countVisibleUnread(anyLong());
+        verify(notificationRepository).findSnapshotPage(
+                eq(RECIPIENT_ID),
+                eq(81L),
+                any(OffsetDateTime.class),
+                eq(false),
+                isNull(),
+                isNull(),
+                isNull(),
+                eq(List.of(7L, 8L)),
+                any(Pageable.class)
+        );
     }
 
     @Test
@@ -517,6 +577,7 @@ class NotificationServiceTest {
                 isNull(),
                 isNull(),
                 isNull(),
+                any(),
                 any(Pageable.class)
         )).thenReturn(notifications);
     }

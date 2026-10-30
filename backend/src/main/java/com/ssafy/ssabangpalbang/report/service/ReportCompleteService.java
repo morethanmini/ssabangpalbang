@@ -78,7 +78,10 @@ public class ReportCompleteService {
         );
 
         evidenceWriteRepository.insertAll(reportId, evidenceRows);
-        report.complete(generationResult, payloadHash, now);
+        JsonNode generation = request.generation() == null
+                ? null
+                : objectMapper.valueToTree(request.generation());
+        report.complete(generationResult, generation, payloadHash, now);
         int sufficient = (int) request.generationResult().categories().stream()
                 .filter(category -> Boolean.TRUE.equals(category.dataSufficient())).count();
         executionRecorder.reportCompleted(reportId, request.processingAttempt(),

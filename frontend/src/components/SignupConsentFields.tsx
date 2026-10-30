@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as WebBrowser from 'expo-web-browser';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -67,6 +68,12 @@ export function SignupConsentFields({ consents, onChange }: SignupConsentFieldsP
 
   return (
     <View style={styles.container}>
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => router.push('/community-rules' as import('expo-router').Href)}
+      >
+        <Text style={styles.linkText}>커뮤니티 이용 규칙 보기</Text>
+      </Pressable>
       <ConsentCheckbox
         accessibilityLabel="약관 전체 동의"
         checked={isAllChecked}

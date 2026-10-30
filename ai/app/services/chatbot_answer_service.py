@@ -14,6 +14,7 @@ import jsonschema
 from pydantic import ValidationError
 
 from app.prompts.chatbot_prompt import (
+    ANSWER_PROMPT_VERSION,
     ANSWER_SYSTEM_PROMPT,
     SEARCH_QUERY_SYSTEM_PROMPT,
     build_answer_prompt,
@@ -21,7 +22,7 @@ from app.prompts.chatbot_prompt import (
     build_search_query_prompt,
     current_kst_date,
 )
-from app.providers.llm_provider import LlmProvider, LlmProviderError
+from app.providers.llm_provider import LlmJsonResult, LlmProvider, LlmProviderError
 from app.providers.web_search_provider import (
     WebSearchProvider,
     WebSearchResult,
@@ -60,6 +61,7 @@ from app.schemas.chatbot import (
     ChatbotAnswerRequest,
     ChatbotAnswerResponse,
     ChatbotAnswerSource,
+    ChatbotGeneration,
     LlmAnswerPayload,
     SearchQueryPayload,
     TransactionFilter,
@@ -456,7 +458,15 @@ class ChatbotAnswerService:
             )
         except LlmProviderError as exc:
             raise ChatbotAnswerError("PROVIDER_FAILED", str(exc)) from exc
-        return self._validate_payload(raw)
+        payload = self._validate_payload(raw)
+        payload._generation = ChatbotGeneration(
+            mode="LLM",
+            provider=raw.provider if isinstance(raw, LlmJsonResult) else None,
+            modelName=raw.model_name if isinstance(raw, LlmJsonResult) else None,
+            modelVersion=raw.model_version if isinstance(raw, LlmJsonResult) else None,
+            promptVersion=ANSWER_PROMPT_VERSION,
+        )
+        return payload
 
     def _validate_payload(self, raw: dict[str, Any]) -> LlmAnswerPayload:
         try:
@@ -510,6 +520,7 @@ class ChatbotAnswerService:
                 basisType=REPORT_BASIS_TYPE,
                 basisLabel=REPORT_BASIS_LABEL,
                 answer=payload.answer,
+                generation=payload._generation,
                 sources=_to_sources(report_hits, title),
                 topSimilarity=top_similarity,
                 fallbackToWeb=False,
@@ -520,6 +531,7 @@ class ChatbotAnswerService:
                 basisType=WEB_BASIS_TYPE,
                 basisLabel=WEB_BASIS_LABEL,
                 answer=payload.answer,
+                generation=payload._generation,
                 sources=[_to_web_source(result) for result in web_sources],
                 topSimilarity=top_similarity,
                 fallbackToWeb=False,
@@ -529,6 +541,7 @@ class ChatbotAnswerService:
             basisType=NONE_BASIS_TYPE,
             basisLabel=None,
             answer=payload.answer,
+            generation=payload._generation,
             sources=[],
             topSimilarity=top_similarity,
             fallbackToWeb=False,
@@ -549,6 +562,7 @@ class ChatbotAnswerService:
             basisType=NONE_BASIS_TYPE,
             basisLabel=None,
             answer=INSUFFICIENT_EVIDENCE_ANSWER,
+            generation=ChatbotGeneration(mode="STATIC"),
             sources=[],
             topSimilarity=top_similarity,
             fallbackToWeb=False,
@@ -735,6 +749,7 @@ def build_transaction_response(
                 "면적이나 기간을 바꿔 다시 질문해 주세요."
             ),
             sources=[],
+            generation=ChatbotGeneration(mode="TRANSACTION"),
             topSimilarity=None,
             fallbackToWeb=False,
         )
@@ -770,6 +785,7 @@ def build_transaction_response(
         basisType=PUBLIC_DATA_BASIS_TYPE,
         basisLabel=PUBLIC_DATA_BASIS_LABEL,
         answer=" ".join(lines),
+        generation=ChatbotGeneration(mode="TRANSACTION"),
         sources=[
             ChatbotAnswerSource(
                 sourceType=TRANSACTION_SOURCE_TYPE,

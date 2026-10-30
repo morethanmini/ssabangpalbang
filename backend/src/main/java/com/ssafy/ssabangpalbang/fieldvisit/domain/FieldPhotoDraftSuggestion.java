@@ -10,6 +10,8 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.Objects;
+
 /**
  * BE-076/AI-005 사진 초안의 항목 추천 한 건. 서버가 준 후보 항목만 저장하며, 확정은 사용자가 일괄 적용으로 한다.
  */
@@ -43,4 +45,24 @@ public class FieldPhotoDraftSuggestion {
 
     @Column(name = "display_order", nullable = false, updatable = false)
     private int displayOrder;
+
+    public static FieldPhotoDraftSuggestion of(
+            Long draftId,
+            String observationId,
+            Long checklistItemId,
+            String observationText,
+            String reason,
+            String uncertainty,
+            int displayOrder
+    ) {
+        FieldPhotoDraftSuggestion suggestion = new FieldPhotoDraftSuggestion();
+        suggestion.draftId = Objects.requireNonNull(draftId);
+        suggestion.observationId = Objects.requireNonNull(observationId);
+        suggestion.checklistItemId = Objects.requireNonNull(checklistItemId);
+        suggestion.observationText = Objects.requireNonNull(observationText);
+        suggestion.reason = reason;
+        suggestion.uncertainty = Objects.requireNonNull(uncertainty);
+        suggestion.displayOrder = displayOrder;
+        return suggestion;
+    }
 }

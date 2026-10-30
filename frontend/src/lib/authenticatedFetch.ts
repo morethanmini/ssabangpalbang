@@ -1,4 +1,6 @@
 import { env } from '@/lib/env';
+import { promptRulesConsent } from '@/features/communityRules/consentPrompt';
+import { RULES_AGREEMENT_REQUIRED } from '@/features/communityRules/agreement';
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
   fetchWithTimeout,
@@ -223,6 +225,16 @@ export async function authenticatedFetch(
     return response;
   };
 
+  // 이용 규칙 동의가 필요하다는 거절(FE-012)이면 규칙을 보여 주고, 동의하면 같은 요청을 한 번 더 보낸다.
+  const handleConsent = async (response: Response, token: string): Promise<Response> => {
+    if (response.status !== 403) return response;
+    const payload = await readEnvelope<unknown>(response.clone());
+    if (payload?.code !== RULES_AGREEMENT_REQUIRED) return response;
+    if (!(await promptRulesConsent(expectedSessionVersion))) return response;
+    assertCurrentSession(expectedSessionVersion);
+    return send(useAuthStore.getState().accessToken ?? token);
+  };
+
   const firstResponse = await send(accessToken);
   const authenticationFailure = await readAuthenticationFailure(firstResponse);
   assertCurrentSession(expectedSessionVersion);
@@ -233,7 +245,7 @@ export async function authenticatedFetch(
     return expireSession(expectedSessionVersion, authenticationFailure.message);
   }
   if (authenticationFailure?.code !== 'AUTH_ACCESS_TOKEN_EXPIRED') {
-    return firstResponse;
+    return handleConsent(firstResponse, accessToken);
   }
 
   const latestAccessToken = useAuthStore.getState().accessToken;
@@ -260,5 +272,5 @@ export async function authenticatedFetch(
       retryAuthenticationFailure.message,
     );
   }
-  return retryResponse;
+  return handleConsent(retryResponse, retryAccessToken);
 }

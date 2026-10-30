@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import {
   MEMBER_BLOCK_ENABLED,
+  MEMBER_BLOCK_INVALIDATE_KEYS,
+  MY_BLOCKS_QUERY_KEY,
   countBlockedMembers,
   hideBlockedSenders,
   memberBlockErrorMessage,
@@ -47,4 +49,28 @@ test('실시간 채팅에서 차단한 회원 메시지만 빼고 시스템 메�
 test('채팅방 멤버 중 차단한 사람 수를 센다', () => {
   assert.equal(countBlockedMembers([10, 20, 30], new Set([20, 99])), 1);
   assert.equal(countBlockedMembers([10], new Set()), 0);
+});
+
+const startsWith = (queryKey, prefix) => prefix.every((part, index) => queryKey[index] === part);
+
+test('차단_변경_뒤_알림과_홈_요약도_다시_받는다', () => {
+  assert.deepEqual(MEMBER_BLOCK_INVALIDATE_KEYS, [
+    ['member', 'me'],
+    ['member', 'public-profile'],
+    ['notifications'],
+    ['home', 'summary'],
+  ]);
+  // 실제 쿼리 키(세션 버전·위치가 뒤에 붙는다)가 앞부분 일치로 무효화되는지 본다.
+  const actualKeys = [
+    ['notifications', 3],
+    ['home', 'summary', 3, 'no-location'],
+    [...MY_BLOCKS_QUERY_KEY, 3, { size: 20 }],
+    ['member', 'public-profile', 7, 'FOLLOWINGS'],
+  ];
+  for (const queryKey of actualKeys) {
+    assert.ok(
+      MEMBER_BLOCK_INVALIDATE_KEYS.some((prefix) => startsWith(queryKey, prefix)),
+      JSON.stringify(queryKey),
+    );
+  }
 });

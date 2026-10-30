@@ -180,6 +180,7 @@ class ReportFailServiceTest {
         Report report = activeReport();
         report.complete(
                 JsonNodeFactory.instance.objectNode().put("title", "완료"),
+                null,
                 "a".repeat(64),
                 NOW.minusSeconds(1)
         );

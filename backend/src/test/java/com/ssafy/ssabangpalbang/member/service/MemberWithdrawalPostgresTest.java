@@ -33,6 +33,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,6 +113,7 @@ class MemberWithdrawalPostgresTest {
         }) {
             jdbcTemplate.update("DELETE FROM " + table);
         }
+        jdbcTemplate.update("DELETE FROM residence_evidence_file");
         jdbcTemplate.update("DELETE FROM member_withdrawal");
         jdbcTemplate.update("DELETE FROM field_session");
         jdbcTemplate.update("DELETE FROM study_application");
@@ -575,6 +577,38 @@ class MemberWithdrawalPostgresTest {
     }
 
     @Test
+    void 탈퇴_파기는_거주_증빙_파기를_예약한다() {
+        Long memberId = insertWithdrawnMember("t221@example.test", "증빙탈퇴");
+        Long otherId = insertMember("t221-o@example.test", "증빙남는회원", "ACTIVE");
+        // 저장 완료(예약 없음), 업로드 방치 예약(미래), 이미 앞선 취소 예약(과거), 이미 파기된 행, 다른 회원 행
+        Long stored = insertEvidence(memberId, "STORED", null, null, false);
+        Long pending = insertEvidence(memberId, "PENDING", Duration.ofDays(1), "UPLOAD_ABANDONED", false);
+        Long canceled = insertEvidence(memberId, "STORED", Duration.ofDays(-1), "CANCELED", false);
+        Long destroyed = insertEvidence(memberId, "DESTROYED", Duration.ofDays(-2), "RETENTION_EXPIRED", true);
+        Long others = insertEvidence(otherId, "STORED", null, null, false);
+        Map<String, Object> destroyedBefore = evidence(destroyed);
+        Map<String, Object> canceledBefore = evidence(canceled);
+        Long withdrawalId = insertWithdrawal(memberId, false, Duration.ofDays(15));
+
+        assertThat(memberDataPurgeService.purge(withdrawalId)).isTrue();
+
+        for (Long id : List.of(stored, pending)) {
+            assertThat(evidence(id))
+                    .containsEntry("destroy_reason", "MEMBER_PURGED")
+                    .containsEntry("destroyed_at", null);
+            assertThat(((Timestamp) evidence(id).get("destroy_after")).toInstant()).isBeforeOrEqualTo(Instant.now());
+        }
+        // 더 이른 예약은 시각·사유를 그대로 둔다.
+        assertThat(evidence(canceled))
+                .containsEntry("destroy_after", canceledBefore.get("destroy_after"))
+                .containsEntry("destroy_reason", "CANCELED");
+        assertThat(evidence(destroyed)).isEqualTo(destroyedBefore);
+        assertThat(evidence(others))
+                .containsEntry("destroy_after", null)
+                .containsEntry("destroy_reason", null);
+    }
+
+    @Test
     void purgeClearsStudyApplicationIntroButKeepsStatus() {
         Long memberId = insertWithdrawnMember("t3b@example.test", "떠나는신청자");
         Long otherId = insertMember("t3b-o@example.test", "남는신청자", "ACTIVE");
@@ -740,6 +774,36 @@ class MemberWithdrawalPostgresTest {
                 ) VALUES (?, ?, 4.5, ?, 'VISITED', ?, ?)
                 RETURNING id
                 """, Long.class, apartmentId, memberId, content, status, deletedReason);
+    }
+
+    private Long insertEvidence(
+            Long memberId,
+            String status,
+            Duration destroyAfterOffset,
+            String reason,
+            boolean destroyed
+    ) {
+        String key = "residence-evidence/test/" + UUID.randomUUID();
+        Timestamp destroyAfter = destroyAfterOffset == null
+                ? null
+                : Timestamp.from(Instant.now().plus(destroyAfterOffset));
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO residence_evidence_file (
+                    member_id, status, upload_key, object_key, content_type, size_bytes,
+                    upload_expires_at, destroy_after, destroy_reason, destroyed_at
+                ) VALUES (?, ?, ?, ?, 'image/png', 100, now() + interval '15 minutes', ?, ?,
+                    CASE WHEN ? THEN now() END)
+                RETURNING id
+                """, Long.class, memberId, status, key + "/upload",
+                "PENDING".equals(status) ? null : key + "/final",
+                destroyAfter, reason, destroyed);
+    }
+
+    private Map<String, Object> evidence(Long id) {
+        return jdbcTemplate.queryForMap(
+                "SELECT status, destroy_after, destroy_reason, destroyed_at, updated_at FROM residence_evidence_file WHERE id = ?",
+                id
+        );
     }
 
     private Long insertWithdrawnMember(String email, String nickname) {

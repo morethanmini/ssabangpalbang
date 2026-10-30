@@ -58,6 +58,23 @@ public interface PhotoJobRepository extends JpaRepository<PhotoJob, Long> {
             @Param("stage") PhotoJobStage stage
     );
 
+    /** BE-076: 사진 초안 분석 단계 작업(초안·단계마다 하나). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select job
+            from PhotoJob job
+            where job.draftId = :draftId
+              and job.stage = :stage
+            """)
+    Optional<PhotoJob> findByDraftIdAndStageForUpdate(
+            @Param("draftId") Long draftId,
+            @Param("stage") PhotoJobStage stage
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select job from PhotoJob job where job.draftId = :draftId order by job.id")
+    List<PhotoJob> findByDraftIdForUpdate(@Param("draftId") Long draftId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select job from PhotoJob job where job.jobId = :jobId")
     Optional<PhotoJob> findByJobIdForUpdate(@Param("jobId") String jobId);

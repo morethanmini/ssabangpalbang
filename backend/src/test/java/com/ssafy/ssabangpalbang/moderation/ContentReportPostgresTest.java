@@ -2,6 +2,11 @@ package com.ssafy.ssabangpalbang.moderation;
 
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiAnswerResponse;
+import com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiClient;
+import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
+import com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriter;
+import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -28,7 +33,9 @@ import org.testcontainers.utility.DockerImageName;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -91,6 +98,9 @@ class ContentReportPostgresTest {
     @Autowired ContentReportService contentReportService;
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
     @MockitoBean ContentReportRateLimiter rateLimiter;
+    @MockitoBean ChatbotAiClient aiClient;
+    @Autowired ChatbotAnswerWriter answerWriter;
+    @Autowired AdminModerationQueryRepository adminReports;
 
     private Long reporterId;
     private Long authorId;
@@ -101,7 +111,7 @@ class ContentReportPostgresTest {
     void setUp() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         for (String table : List.of(
-                "content_report", "chatbot_message", "chatbot_conversation",
+                "content_report", "notification", "chatbot_message", "chatbot_conversation",
                 "chat_message", "post_comment", "post", "report", "field_session",
                 "study_member", "study", "apartment", "member"
         )) {
@@ -241,6 +251,37 @@ class ContentReportPostgresTest {
     }
 
     @Test
+    void 받은_쪽지를_신고하면_발신자와_본문_스냅샷이_남는다() {
+        Long messageId = insertNotification(reporterId, authorId, "MESSAGE", "원문");
+
+        ContentReportResponse created = report(ContentReportTargetType.MESSAGE, messageId,
+                ContentReportReason.ABUSE, null);
+
+        assertThat(created.duplicate()).isFalse();
+        assertThat(created.targetType()).isEqualTo(ContentReportTargetType.MESSAGE);
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT target_type, target_id, target_owner_id, snapshot FROM content_report"
+        )).containsEntry("target_type", "MESSAGE")
+                .containsEntry("target_id", messageId)
+                .containsEntry("target_owner_id", authorId)
+                .containsEntry("snapshot", "원문");
+    }
+
+    @Test
+    void 남이_받은_쪽지나_쪽지가_아닌_알림은_404다() {
+        Long thirdId = insertMember("third@example.com", "제삼자");
+        Long othersMessageId = insertNotification(thirdId, authorId, "MESSAGE", "남의 쪽지");
+        Long followNotificationId = insertNotification(reporterId, authorId, "MEMBER_FOLLOWED", "팔로우 알림");
+        Long systemMessageId = insertNotification(reporterId, null, "MESSAGE", "발신자 없는 행");
+
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, othersMessageId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, followNotificationId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, systemMessageId);
+        assertTargetNotFound(ContentReportTargetType.MESSAGE, othersMessageId + 1000);
+        assertThat(countReports()).isZero();
+    }
+
+    @Test
     void 다른_회원의_신고는_조회할_수_없다() {
         ContentReportResponse created = report(ContentReportTargetType.POST, postId,
                 ContentReportReason.SPAM, null);
@@ -288,12 +329,116 @@ class ContentReportPostgresTest {
         return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM content_report", Integer.class);
     }
 
+    @Test
+    void 답변_생성부터_신고와_관리자_조회까지_당시_버전이_유지된다() {
+        Long conversation = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id) VALUES (?, ?) RETURNING id
+                """, Long.class, reporterId, apartmentId);
+        Long message = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status)
+                VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
+                """, Long.class, conversation);
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "WEB", "웹 기반", "테스트 답변", List.of(), null, false,
+                new ChatbotAiAnswerResponse.Generation("LLM", "gms-gemini", "requested-alias",
+                        "resolved-version-original", "chatbot-answer-dates-v1")));
+        answerWriter.generate(new ChatbotAnswerRequestedEvent(conversation, message, apartmentId, "테스트", "질문"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT generation_json->>'modelVersion' FROM chatbot_message WHERE id=?", String.class, message
+        )).isEqualTo("resolved-version-original");
+
+        ContentReportResponse first = report(ContentReportTargetType.CHATBOT_ANSWER, message,
+                ContentReportReason.MISINFORMATION, "근거 확인");
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation().get("modelVersion").asText()).isEqualTo("resolved-version-original");
+        jdbcTemplate.update("UPDATE chatbot_message SET generation_json = '{\"mode\":\"LLM\",\"modelVersion\":\"new-version\"}'::jsonb WHERE id=?", message);
+        ContentReportResponse duplicate = report(ContentReportTargetType.CHATBOT_ANSWER, message,
+                ContentReportReason.OTHER, "재신고");
+        assertThat(duplicate.reportId()).isEqualTo(first.reportId());
+        assertThat(duplicate.duplicate()).isTrue();
+        jdbcTemplate.update("DELETE FROM chatbot_message WHERE id=?", message);
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation().get("modelVersion").asText()).isEqualTo("resolved-version-original");
+        assertThat(adminReports.findContent(ContentReportTargetType.CHATBOT_ANSWER, message)).isEmpty();
+    }
+
+    @Test
+    void 예전_답변의_모델을_추정하지_않고_미완료_답변은_신고하지_못한다() {
+        Long conversation = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_conversation (member_id, apartment_id) VALUES (?, ?) RETURNING id
+                """, Long.class, reporterId, apartmentId);
+        Long message = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status, content, completed_at)
+                VALUES (?, 'ASSISTANT', 'COMPLETED', '과거 답변', now()) RETURNING id
+                """, Long.class, conversation);
+        report(ContentReportTargetType.CHATBOT_ANSWER, message, ContentReportReason.OTHER, null);
+        assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
+                .get(0).report().generation()).isNull();
+        Long pending = jdbcTemplate.queryForObject("""
+                INSERT INTO chatbot_message (conversation_id, role, status)
+                VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
+                """, Long.class, conversation);
+        assertTargetNotFound(ContentReportTargetType.CHATBOT_ANSWER, pending);
+    }
+
+    @Test
+    void AI_리포트_신고는_신고한_위치의_문구와_생성_버전을_당시대로_남긴다() {
+        Long reportId = insertReport(insertStudy(authorId), "DONE");
+        jdbcTemplate.update("""
+                UPDATE report SET result_json = ?::jsonb, generation_json = ?::jsonb WHERE id = ?
+                """, """
+                {"title": "리포트 제목", "summary": "전체 요약", "categories": [{"category": "교통",
+                  "summary": "교통 요약", "participantOpinions": [
+                    {"participantLabel": "참여자 1", "summary": "역이 가깝다"},
+                    {"participantLabel": "참여자 2", "summary": "버스가 적다"}]}]}
+                """, """
+                {"mode": "LLM", "provider": "gms-gemini", "modelName": "alias",
+                 "modelVersion": "version-original", "promptVersion": "sha256-original"}
+                """, reportId);
+
+        report(ContentReportTargetType.AI_REPORT, reportId, ContentReportReason.MISINFORMATION, null);
+        for (String part : List.of("SUMMARY", "CATEGORY:교통", "CATEGORY:없는분야")) {
+            contentReportService.create(reporterId, new ContentReportCreateRequest(
+                    ContentReportTargetType.AI_REPORT, reportId, part, ContentReportReason.MISINFORMATION, null));
+        }
+        jdbcTemplate.update("""
+                UPDATE report SET result_json = '{"title": "새 제목", "summary": "새 요약"}'::jsonb,
+                    generation_json = '{"mode": "LLM", "modelVersion": "version-new"}'::jsonb
+                WHERE id = ?
+                """, reportId);
+        assertThat(contentReportService.create(reporterId, new ContentReportCreateRequest(
+                ContentReportTargetType.AI_REPORT, reportId, "SUMMARY", ContentReportReason.OTHER, "재신고"))
+                .duplicate()).isTrue();
+
+        Map<String, String> snapshots = new HashMap<>();
+        jdbcTemplate.query("SELECT target_part, snapshot FROM content_report WHERE target_id = ?",
+                rs -> { snapshots.put(rs.getString("target_part"), rs.getString("snapshot")); }, reportId);
+        assertThat(snapshots)
+                .hasSize(4)
+                .containsEntry("", "리포트 제목\n\n전체 요약")
+                .containsEntry("SUMMARY", "전체 요약")
+                .containsEntry("CATEGORY:교통", "교통 요약\n참여자 1: 역이 가깝다\n참여자 2: 버스가 적다")
+                .containsEntry("CATEGORY:없는분야", null);
+        assertThat(adminReports.findReports(ContentReportTargetType.AI_REPORT, reportId))
+                .hasSize(4)
+                .allSatisfy(item -> assertThat(item.report().generation().get("modelVersion").asText())
+                        .isEqualTo("version-original"));
+    }
+
     private Long insertMember(String email, String nickname) {
         return jdbcTemplate.queryForObject("""
                 INSERT INTO member (email, password_hash, nickname)
                 VALUES (?, 'hash', ?)
                 RETURNING id
                 """, Long.class, email, nickname);
+    }
+
+    private Long insertNotification(Long recipientId, Long actorId, String type, String body) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO notification (recipient_id, actor_id, category, type, title, body, idempotency_key)
+                VALUES (?, ?, 'MESSAGE', ?, '새로운 메시지가 도착했어요', ?, gen_random_uuid()::text)
+                RETURNING id
+                """, Long.class, recipientId, actorId, type, body);
     }
 
     private Long insertReport(Long studyId, String status) {

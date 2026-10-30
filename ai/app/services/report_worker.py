@@ -636,6 +636,7 @@ class ReportWorker:
                         processing_attempt=processing_attempt,
                         generation_result=generation_result,
                         evidence_result=evidence_result,
+                        generation=generation_result._generation,
                     )
                 )
             except ReportBackendError as error:

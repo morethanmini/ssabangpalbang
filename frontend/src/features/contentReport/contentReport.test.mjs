@@ -27,7 +27,7 @@ test('AI 내용은 서버 사유 중 5개, 사람이 쓴 내용은 7개 전부�
     );
     assert.equal(contentReportTitle(targetType), 'AI 내용 신고');
   }
-  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE', 'APARTMENT_REVIEW']) {
+  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE', 'APARTMENT_REVIEW', 'MESSAGE']) {
     const values = contentReportReasons(targetType).map((reason) => reason.value);
     assert.deepEqual(values, [
       'ABUSE',
@@ -130,4 +130,20 @@ test('신고 버튼은 내용이 있는 완료된 AI 답변에만 붙는다', ()
   for (const content of [null, '', '   ']) {
     assert.equal(isReportableChatbotAnswer({ ...answer, content }), false);
   }
+});
+
+test('쪽지는_사람이_쓴_글_사유_7종을_쓴다', () => {
+  assert.equal(contentReportReasons('MESSAGE').length, 7);
+  assert.equal(contentReportTitle('MESSAGE'), '신고하기');
+});
+
+test('받은 쪽지 신고는 notificationId 를 대상 id 로, 문구 위치 없이 보낸다', () => {
+  assert.deepEqual(
+    buildContentReportRequest(
+      { targetType: 'MESSAGE', targetId: 81, targetPart: null },
+      'ABUSE',
+      '',
+    ),
+    { targetType: 'MESSAGE', targetId: 81, reason: 'ABUSE', description: null },
+  );
 });

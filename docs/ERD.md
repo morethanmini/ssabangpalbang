@@ -10,6 +10,48 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
 
+## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
+
+`V88__create_residence_evidence_file.sql`. 218(거주 인증 제출·심사)이 올라탈 증빙 원본의 저장소 메타데이터와 관리자 열람 기록이다.
+`CREATE TABLE`·`CREATE INDEX`·`COMMENT`만 있고 기존 테이블·데이터는 바꾸지 않는다(CD 마이그레이션 게이트 ADDITIVE).
+열람 기록은 `admin_audit_log`의 CHECK를 바꾸지 않으려고 별도 테이블에 둔다(221 Q6 확정).
+
+`member 1 ─ N residence_evidence_file`, `admin_account 1 ─ N residence_evidence_access_log`.
+`residence_evidence_access_log.evidence_file_id`는 FK가 없다(거부 기록은 행 존재 확인 전에 남기므로 없는 ID일 수 있다).
+
+- 원본 바이트는 저장소(게이트웨이 purpose `RESIDENCE_EVIDENCE`, prefix `residence-evidence/`)에만 있고 DB와 DB 백업에는 키·메타데이터만 남는다(PM-010 #10). 회원 미디어(`file_meta`·`FileUsage`)와 분리해 회원이 증빙을 다시 내려받는 경로가 없다. 계약: [residence-evidence-storage-v1.md](../contracts/residence-evidence-storage-v1.md).
+- 기능 스위치 `SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED`는 기본 false이고 운영에서 켜지 않았다. 운영 DB에는 V88이 적용돼도 행이 없다.
+- 218이 제출·심사 테이블을 만들 때 `residence_evidence_file(id)`를 참조한다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `residence_evidence_file` | `member_id`(FK `member`), `status`(PENDING/STORED/DESTROYED, 기본 PENDING), `upload_key` VARCHAR(500) UNIQUE, `object_key` VARCHAR(500) UNIQUE NULL, `content_type`, `size_bytes`, `content_etag` NULL, `upload_expires_at`, `destroy_after` NULL, `destroy_reason` NULL, `destroyed_at` NULL, `created_at`, `updated_at` | 업로드 예약(PENDING, `destroy_after = upload_expires_at + 24h`, `UPLOAD_ABANDONED`) → 확인(STORED, 게이트웨이 verify가 준 불변 최종 키 `object_key`, `destroy_after` NULL) → 심사 확정 +30일·취소·탈퇴로 `destroy_after` 예약 → 파기 작업이 업로드 키·최종 키를 지우고 DESTROYED. `destroy_after <= now`면 아직 지우기 전이라도 열람 불가 |
+| `residence_evidence_access_log` | `admin_account_id`(FK `admin_account`, NOT NULL), `login_id` VARCHAR(50), `action`(EVIDENCE_VIEWED/EVIDENCE_VIEW_DENIED), `evidence_file_id` BIGINT, `ip_address` VARCHAR(45) NULL, `created_at` | 지정 관리자의 열람 URL 발급(`EVIDENCE_VIEWED`)과 REVIEW 보유·미지정 관리자의 거부(`EVIDENCE_VIEW_DENIED`). 서명 URL·객체 키는 저장하지 않는다. 보존 1년(PM-010 #6), 정리 작업은 Deferred(2027-10 전) |
+
+### V88 제약 조건과 인덱스
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `residence_evidence_file` | FK | (자동 이름) | `member_id -> member.id` |
+| `residence_evidence_file` | UNIQUE | `uq_residence_evidence_file_upload_key` | `(upload_key)` |
+| `residence_evidence_file` | UNIQUE | `uq_residence_evidence_file_object_key` | `(object_key)` (NULL 여러 개 허용) |
+| `residence_evidence_file` | CHECK | `ck_residence_evidence_file_status` | `status IN (PENDING, STORED, DESTROYED)` |
+| `residence_evidence_file` | CHECK | `ck_residence_evidence_file_size` | `size_bytes > 0` |
+| `residence_evidence_file` | CHECK | `ck_residence_evidence_file_stored_key` | `status <> 'STORED' OR object_key IS NOT NULL` |
+| `residence_evidence_file` | CHECK | `ck_residence_evidence_file_destroyed` | `(status = 'DESTROYED') = (destroyed_at IS NOT NULL)` |
+| `residence_evidence_file` | CHECK | `ck_residence_evidence_file_reason` | `destroy_reason IS NULL OR destroy_reason IN (UPLOAD_ABANDONED, RETENTION_EXPIRED, CANCELED, MEMBER_PURGED)` |
+| `residence_evidence_file` | INDEX | `idx_residence_evidence_file_destroy_due` | `(destroy_after) WHERE destroyed_at IS NULL` — 파기 작업 대상 조회(`FOR UPDATE SKIP LOCKED`) |
+| `residence_evidence_file` | INDEX | `idx_residence_evidence_file_member` | `(member_id)` — 탈퇴 파기 예약 |
+| `residence_evidence_access_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `residence_evidence_access_log` | CHECK | `ck_residence_evidence_access_log_action` | `action IN (EVIDENCE_VIEWED, EVIDENCE_VIEW_DENIED)` |
+| `residence_evidence_access_log` | INDEX | `idx_residence_evidence_access_log_file` | `(evidence_file_id, created_at)` |
+| `residence_evidence_access_log` | INDEX | `idx_residence_evidence_access_log_admin` | `(admin_account_id, created_at)` — 관리자별 월 점검 |
+| `residence_evidence_access_log` | INDEX | `idx_residence_evidence_access_log_created` | `(created_at)` — 1년 정리·최근 31일 건수 |
+
+- 기존 행 처리: 새 테이블 두 개라 기존 행이 없다. `admin_audit_log`와 그 CHECK는 그대로다.
+- 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5-4절. 운영 건수는 `retentioncheck` 2-1절(테이블이 없으면 `TABLE_ABSENT`).
+- 롤백: 새 버전으로 두 테이블을 지운다(적용된 V88은 고치지 않는다). 운영에서 기능을 켠 뒤라면 저장소 원본을 먼저 파기해야 한다.
+
 ## BM 문의 공통 기반 (BE-077, DB 변경 없음)
 
 S15P31F104-267은 BE-040 전체 기능의 독립 선행 구현이다. 문의 종류·선택 업체·동의 버전/시각과 수동 중계 상태 규칙은 **순수 Java 모델**이며 JPA entity·repository·문의/동의 테이블·마이그레이션을 추가하지 않는다.
@@ -410,6 +452,14 @@ erDiagram
         TIMESTAMPTZ created_at
     }
 ```
+
+### V92 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
+
+- `V92__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
+- 번호: 스펙은 V89였지만 `origin/develop`에 `V89__add_photo_draft_analysis.sql`(S15P31F104-236)이 있고, V88 중복 해소(!163)로 챗봇 생성 추적(S15P31F104-120)이 V90을 쓰게 돼 V91로 정했다. 병합 직전 최고 번호를 다시 확인한다. 이어서 `V91__add_report_generation_trace.sql`(S15P31F104-119)이 develop에 먼저 들어와 V92가 됐다.
+- CD 게이트: `flyway_history_gate.classify`가 `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류한다(V78·V82와 같다).
+- 차단 숨김(BE-034)은 조회 조건이라 스키마 변경이 없다. 내가 차단한 회원(`member_block.blocker_id = 나`)이 `actor_id`인 `MESSAGE`·`MEMBER_FOLLOWED` 알림을 목록·미읽음 수에서 뺀다.
+- 롤백: 새 버전으로 CHECK를 V78 목록으로 되돌린다(적용된 V92은 고치지 않는다). `target_type='MESSAGE'` 신고 행이 있으면 먼저 처리해야 한다.
 
 ### V87 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
 
@@ -1040,7 +1090,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- |
 | `admin_account` | `login_id` UNIQUE, `password_hash`(BCrypt), `name`, `status`(ACTIVE/DISABLED) | 첫 관리자는 서버 기동 시 환경변수로 만든다 |
 | `admin_account_permission` | PK `(admin_account_id, permission)`, `permission`(COMMUNITY/BM/APARTMENT/REVIEW/AI_OPS) | 관리자 웹 메뉴 묶음 권한. 계정을 지우면 함께 지워진다(CASCADE) |
-| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `target_type`·`target_id`(NULL 가능, V82), `created_at` | 로그인 성공·실패·잠금·로그아웃, 신고 대상 상세 열람(BE-021, 대상 유형·ID 기록). 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL. 로그인 기록은 대상 칸이 NULL |
+| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `target_type`·`target_id`(NULL 가능, V82), `created_at` | 로그인 성공·실패·잠금·로그아웃, 신고 대상 상세 열람(BE-021, 대상 유형·ID 기록). 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL. 로그인 기록은 대상 칸이 NULL. 거주 증빙 열람은 여기가 아니라 `residence_evidence_access_log`(V88)에 남긴다 |
 
 ### 제약 조건과 인덱스
 
@@ -1064,9 +1114,22 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - 신고자 탈퇴 파기 때 `reporter_id`만 NULL로 끊고 기록은 남긴다(`MemberDataPurgeRepository`).
 - 처리자·처리 시각, 보존 기간 경과 파기는 BE-022에서 추가한다.
 
+### FE-014/AI-017 답변 생성 추적 (V90)
+
+- `chatbot_message.generation_json`(JSONB, nullable): AI 서버가 반환한 최종 답변의 생성 방식·제공사·요청 모델명·응답 모델 버전·프롬프트 소스 해시를 답변과 같은 트랜잭션으로 저장한다.
+- `content_report.generation_snapshot_json`(JSONB, nullable): 챗봇 답변 신고 최초 접수 시 서버에서 복사한다. 재신고나 원본 삭제가 이 사본을 변경하지 않는다. 관리자 AI_OPS 신고 상세의 `reports[].generation`에만 반환한다.
+- 기존 행은 NULL을 유지한다. 오늘의 모델 설정을 과거 답변에 소급하지 않는다. 모델 미사용(`TRANSACTION`/`STATIC`)은 모델 정보가 없는 명시적 생성 방식으로 구분한다.
+- `V90__add_chatbot_generation_trace.sql`은 두 nullable 열만 추가한다. 기존 마이그레이션·기존 행은 수정하지 않는다.
+
+### FE-013 AI 리포트 생성 추적 (V91)
+
+- `report.generation_json`(JSONB, nullable): AI Report Worker가 완료 요청의 `generation`으로 보낸 생성 방식(`LLM`/`STATIC`)·제공사·요청 모델명·응답 모델 버전·프롬프트 소스 해시를 `result_json`과 같은 트랜잭션으로 저장한다. 재시도 준비(`prepareRetry`) 때 `result_json`과 함께 비운다.
+- AI 리포트 신고 최초 접수 시 `content_report.snapshot`에 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: NULL)를, `generation_snapshot_json`에 `report.generation_json`을 복사한다. 재신고·리포트 재생성이 이 사본을 바꾸지 않는다.
+- 기존 리포트는 NULL을 유지한다. `V91__add_report_generation_trace.sql`은 nullable 열 하나만 추가한다.
+
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
-| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용. AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
+| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용(쪽지 `MESSAGE`는 쪽지 본문). AI 리포트는 신고한 위치의 문구(FE-013). 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
 
 ### 제약 조건과 인덱스
 
@@ -1074,7 +1137,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW)` — 아파트 리뷰는 V78에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
@@ -1127,14 +1190,14 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `ugc_rules_agreement` | PK | (자동 이름) | `(member_id, rules_version)` |
 | `ugc_rules_agreement` | FK | (자동 이름) | `member_id -> member.id` |
 
-## BE-018 지표 추가 (V88)
+## BE-018 지표 추가 (V93)
 
 `member(1) → service_metric_consent(0..1)`, `member(1) → service_metric_event(N)`. 이벤트는 (member_id,origin,event_id) UNIQUE, resource_kind/resource_id/placement/type만 허용, 기간·업체·만료 인덱스. business_id는 선택 FK. 회원 동의 철회/탈퇴 시 삭제하며 기간 집계는 원장을 직접 읽는다. 자유 JSON·전화·GPS·내용 저장 열 없음. [계약](requirements/BE-018.md).
 
-## BE-040 문의 (V89)
+## BE-040 문의 (V94)
 
-`member`, `business_account` → `bm_inquiry(UUID)` → `bm_inquiry_action`. 요청 UUID·행동 UUID 고유, 연락처는 AAD 결합 AES-GCM 암호문. 상태·접수/전달/종료 시각·증빙 기간 스냅샷·업체 삭제 요청/확인을 따로 보관. 회원/업체/미처리·증빙 만료 인덱스. [계약](requirements/BE-040.md). 기존 '테이블 없음' 표시는 BE-077 시점 기록이며 V89부터 본 절을 따른다.
+`member`, `business_account` → `bm_inquiry(UUID)` → `bm_inquiry_action`. 요청 UUID·행동 UUID 고유, 연락처는 AAD 결합 AES-GCM 암호문. 상태·접수/전달/종료 시각·증빙 기간 스냅샷·업체 삭제 요청/확인을 따로 보관. 회원/업체/미처리·증빙 만료 인덱스. [계약](requirements/BE-040.md). 기존 '테이블 없음' 표시는 BE-077 시점 기록이며 V94부터 본 절을 따른다.
 
-## BE-041 성과 원장·조회 grant (V90)
+## BE-041 성과 원장·조회 grant (V95)
 
 `business_account`·`member` → `business_performance_event` (회원/UUID unique, 수신/발생/만료 시각, 판정/제외 사유), 유효 클릭은 `impression_id`로 유효 노출 최대 1건에 귀속(부분 unique, 부모 파기 시 cascade). `business_metric_viewer` PK(업체,회원)은 명시적 조회 권한, `business_metric_grant_audit`는 관리자 변경 행위. 회원 동의 철회/탈퇴에 성과 파기, 탈퇴 시 grant 삭제/감사 회원 연결 해제. [현재 계약](requirements/BE-041.md).

@@ -65,8 +65,10 @@ case "$cmd" in
             *"max(version"*) cat "$S/top" ;;
             *"NOT success"*) echo 0 ;;
             *"SHOW "*) cat "$S/pg_show" 2>/dev/null || echo none ;;
+            # retentioncheck table guard (S15P31F104-221): t unless a test says the table is absent (f)
+            *to_regclass*) cat "$S/pg_regclass" 2>/dev/null || echo t ;;
             # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
-            *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
+            *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*|*residence_evidence*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
       kafka) case "$*" in
                *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
@@ -651,7 +653,9 @@ check "retentioncheck: counts and settings only, every lookup answered" \
   '^LOG_CONFIG ssabangpalbang-prod-postgres-1=json-file ' '^NGINX_LOGROTATE_FREQUENCY=daily$' '^NGINX_LOGROTATE_ROTATE=14$' \
   '^NGINX_LOG_FILES=count=2 oldest_age_days=3$' '^PG_LOG_STATEMENT=none$' \
   '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
-  '^REDIS_APPENDONLY=yes ' '^F104_OPS_RESULT=PASS$' '!hidden'
+  '^REDIS_APPENDONLY=yes ' '^RESIDENCE_EVIDENCE_ENABLED=ABSENT' '^RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=ABSENT' \
+  '^RESIDENCE_EVIDENCE_STORED=0$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=0$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=0$' \
+  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden'
 
 # 67. ledgers purged before BE-016 still have actor notifications / intros / sent messages: re-purge decision
 retention_env; echo 3 > "$S/pg_count"; retention_run
@@ -694,6 +698,26 @@ check "retentioncheck: missing retention cron and log are reported as ABSENT" '^
 # 75. sudo refuses the retention log: failure, not "none"
 retention_env; echo retention.log > "$S/sudo_deny"; retention_run
 check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQUIRED_FAIL=RETENTION_LOG_UNREADABLE' '!^RETENTION_LAST_RUN=none' '!F104_OPS_RESULT=PASS'
+
+# 76. residence evidence (S15P31F104-221): before V88 the tables do not exist -> TABLE_ABSENT, no count query, PASS
+retention_env; echo f > "$S/pg_regclass"; retention_run
+check "retentioncheck: residence evidence tables absent (before V88) are TABLE_ABSENT" \
+  '^RESIDENCE_EVIDENCE_STORED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=TABLE_ABSENT$' \
+  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$'
+
+# 77. tables present with rows, flags set in the app container: counts and true/false/OTHER only (no value)
+retention_env; echo 4 > "$S/pg_count"
+printf '%s\n' SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED=true SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=yes-please \
+  RESIDENCE_EVIDENCE_GATEWAY_TOKEN=evidence-secret >> "$S/app.env"
+retention_run
+check "retentioncheck: residence evidence counts and flags (values never printed)" '^RESIDENCE_EVIDENCE_ENABLED=true$' \
+  '^RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=OTHER$' '^RESIDENCE_EVIDENCE_STORED=4$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=4$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=4$' \
+  '^EVIDENCE_VIEWS_LAST_31D=4$' '^F104_OPS_RESULT=PASS$' '!yes-please' '!evidence-secret'
+
+# 78. the table guard answers something other than t/f: required failure, never PASS
+retention_env; cp "$HERE/mask_samples.txt" "$S/pg_regclass"; retention_run
+check "retentioncheck: an unexpected table guard answer fails the step" 'REQUIRED_FAIL=RETENTION_QUERY_UNEXPECTED' \
+  '^RESIDENCE_EVIDENCE_STORED=UNEXPECTED$' '!s3cr3t' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

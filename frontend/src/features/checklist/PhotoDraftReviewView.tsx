@@ -24,6 +24,7 @@ import {
   type PhotoDraft,
 } from '@/features/checklist/api/photoDrafts';
 import {
+  ANALYSIS_POLL_INTERVAL_MS,
   addManualCard,
   analysisNotice,
   applyKeyFor,
@@ -31,6 +32,7 @@ import {
   cardsFromSuggestions,
   mergeCards,
   removeCard,
+  shouldPollDraft,
   updateCard,
   type PhotoDraftCard,
 } from '@/features/checklist/photoDraftModel';
@@ -125,6 +127,23 @@ export function PhotoDraftReviewView({
     });
     return () => controller.abort();
   }, [load]);
+
+  // 분석 중이면 추천이 올 때까지 잠깐씩 다시 불러옵니다(기다리지 않고 직접 골라도 됩니다).
+  const [pollCount, setPollCount] = useState(0);
+  const shouldPoll =
+    loadState.kind === 'ready' && !isApplying && shouldPollDraft(loadState.draft.status, pollCount);
+  useEffect(() => {
+    if (!shouldPoll) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setPollCount((count) => count + 1);
+      void load(controller.signal);
+    }, ANALYSIS_POLL_INTERVAL_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [shouldPoll, loadState, load]);
 
   const plan = useMemo(() => buildPhotoDraftApply(cards), [cards]);
   const invalidIds = useMemo(() => new Set(plan.invalidItemIds), [plan.invalidItemIds]);

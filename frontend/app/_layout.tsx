@@ -13,6 +13,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 
+import { CommunityRulesConsentModal } from '@/features/communityRules/CommunityRules';
 import { AppDialogProvider } from '@/components/AppDialog';
 import { PermissionNoticeModal } from '@/components/PermissionNoticeModal';
 import { NotificationResponseHandler } from '@/features/notification/NotificationResponseHandler';
@@ -94,6 +95,7 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <AppDialogProvider>
             <TelemetryObserver />
+            <CommunityRulesConsentModal />
             {isPermissionNoticeChecked && isPermissionNoticeVisible ? (
               <PermissionNoticeModal onConfirm={handlePermissionNoticeConfirm} visible />
             ) : null}

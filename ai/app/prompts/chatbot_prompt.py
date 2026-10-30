@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+from pathlib import Path
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 
@@ -41,6 +43,8 @@ SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하�
 
 # 운영 답변 생성 프롬프트. SYSTEM_PROMPT에서 시점 규칙만 바꿨다(AI-017).
 # 바꾼 이유와 근거 자료는 docs/CHATBOT_PROMPT_CHANGELOG.md에 기록한다.
+# 프롬프트·렌더링 규칙 변경 시 자동으로 달라지는 배포 소스 식별값이다. 질문·근거 원문은 저장하지 않는다.
+ANSWER_PROMPT_VERSION = "sha256-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 ANSWER_SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하는 도우미입니다.
 
 규칙:

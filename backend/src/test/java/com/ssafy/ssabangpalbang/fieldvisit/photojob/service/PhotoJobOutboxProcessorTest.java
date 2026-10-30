@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.photojob.service;
 
+import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftAnalysisService;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobDispatchCommand;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobOutbox;
@@ -48,6 +49,7 @@ class PhotoJobOutboxProcessorTest {
                 jobRepository,
                 dispatchPort,
                 PhotoJobPropertiesFixture.enabled(2),
+                mock(PhotoDraftAnalysisService.class),
                 Clock.fixed(NOW.toInstant(), ZoneOffset.UTC)
         );
         job = PhotoJob.create("pjob-1", 900L, 42L, 7L, 300L, PhotoJobStage.QUALITY_CHECK, NOW);

@@ -494,6 +494,54 @@ class MemberServiceTest {
     }
 
     @Test
+    void 나를_차단한_회원은_팔로잉_목록에서_팔로우와_쪽지가_불가로_보인다() {
+        Member viewer = activeMember(1L);
+        Member target = activeMember(2L);
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(target));
+        when(memberPreferenceRepository.findByMemberId(2L))
+                .thenReturn(Optional.empty());
+
+        PublicProfileFollowingRow blockedMe = mock(PublicProfileFollowingRow.class);
+        when(blockedMe.getMemberId()).thenReturn(3L);
+        when(blockedMe.getIsFollowing()).thenReturn(false);
+        when(blockedMe.getBlockedViewer()).thenReturn(true);
+        when(blockedMe.getParticipatingStudyCount()).thenReturn(0L);
+        PublicProfileFollowingRow normal = mock(PublicProfileFollowingRow.class);
+        when(normal.getMemberId()).thenReturn(4L);
+        when(normal.getIsFollowing()).thenReturn(false);
+        when(normal.getBlockedViewer()).thenReturn(false);
+        when(normal.getParticipatingStudyCount()).thenReturn(0L);
+        when(memberRepository.findPublicProfileFollowings(
+                1L,
+                2L,
+                PageRequest.of(0, 20)
+        )).thenReturn(new PageImpl<>(
+                List.of(blockedMe, normal),
+                PageRequest.of(0, 20),
+                2
+        ));
+
+        MemberPublicProfileResponse response = memberService
+                .getPublicProfile(
+                        1L,
+                        2L,
+                        MemberPublicProfileSection.FOLLOWINGS,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                );
+
+        // 목록에서 빼지 않는다(빼면 나를 차단한 사실이 드러난다). 버튼만 막는다.
+        assertThat(response.followings().content()).hasSize(2);
+        assertThat(response.followings().content().get(0).isFollowing()).isFalse();
+        assertThat(response.followings().content().get(0).canFollow()).isFalse();
+        assertThat(response.followings().content().get(0).canSendMessage()).isFalse();
+        assertThat(response.followings().content().get(1).canFollow()).isTrue();
+        assertThat(response.followings().content().get(1).canSendMessage()).isFalse();
+    }
+
+    @Test
     void 공개_동의가_없으면_연령대와_관심지역을_숨긴다() {
         Member viewer = activeMember(1L);
         Member target = activeMember(2L);

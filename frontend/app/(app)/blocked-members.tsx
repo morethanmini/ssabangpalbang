@@ -23,7 +23,11 @@ import {
   unblockMember,
   type BlockedMember,
 } from '@/features/member/api/myPage';
-import { MY_BLOCKS_QUERY_KEY, memberBlockErrorMessage } from '@/features/member/memberBlock';
+import {
+  MEMBER_BLOCK_INVALIDATE_KEYS,
+  MY_BLOCKS_QUERY_KEY,
+  memberBlockErrorMessage,
+} from '@/features/member/memberBlock';
 import { useAuthStore } from '@/store/authStore';
 
 const PAGE_SIZE = 20;
@@ -58,10 +62,11 @@ export default function BlockedMembersScreen() {
   const unblockMutation = useMutation({
     mutationFn: (member: BlockedMember) => unblockMember(member.memberId),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: MY_BLOCKS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: ['member', 'public-profile'] }),
-      ]);
+      // 해제하면 서버가 숨겼던 그 회원의 쪽지·팔로우 알림이 다시 보이므로 알림·홈 요약도 다시 받는다.
+      // MY_BLOCKS_QUERY_KEY 는 ['member', 'me'] 무효화에 포함된다.
+      await Promise.all(
+        MEMBER_BLOCK_INVALIDATE_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
     },
     onError: (error) => {
       appAlert(

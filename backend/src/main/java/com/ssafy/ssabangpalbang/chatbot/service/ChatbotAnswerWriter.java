@@ -125,6 +125,7 @@ public class ChatbotAnswerWriter {
                 event.apartmentId(),
                 event.question()
         ));
+        message.attachGeneration(serializeGeneration(response));
         touchConversation(event.conversationId(), completedAt);
     }
 
@@ -179,6 +180,15 @@ public class ChatbotAnswerWriter {
         } catch (Exception exception) {
             log.warn("출처 직렬화에 실패했습니다.", exception);
             return null;
+        }
+    }
+
+    private String serializeGeneration(ChatbotAiAnswerResponse response) {
+        if (response.generation() == null) return null;
+        try {
+            return objectMapper.writeValueAsString(response.generation());
+        } catch (Exception exception) {
+            throw new IllegalStateException("답변 생성 정보 직렬화에 실패했습니다.", exception);
         }
     }
 }
