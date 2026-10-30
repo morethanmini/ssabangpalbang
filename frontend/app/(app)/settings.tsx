@@ -835,6 +835,8 @@ export default function SettingsScreen() {
                       <Text style={styles.warningText}>
                         탈퇴 후 14일 동안은 다시 로그인하면 복구할 수 있고, 그 뒤에는 개인정보를
                         파기해요.
+                          상담 문의의 연락처 열람·추가 전달도 중지하며, 원본 연락처는 14일 뒤 파기해요.
+                          이미 전달한 업체 사본의 삭제 필요·요청·확인과 고지된 기간의 동의 증빙은 별도로 관리해요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
