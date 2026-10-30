@@ -18,6 +18,7 @@ import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage'
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
 import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
 import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
+import { PartnerListPage } from '@/pages/bm/partners/PartnerListPage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
@@ -99,7 +100,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '이사·인테리어 제휴',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('이사·인테리어 제휴', '박진우', 'FE-036'),
+    element: <PartnerListPage />,
   },
   {
     path: '/bm/listings',
