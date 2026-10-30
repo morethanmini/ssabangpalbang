@@ -7,6 +7,7 @@ import calendar
 import logging
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 import jsonschema
@@ -37,10 +38,13 @@ from app.rag.search import (
 )
 from app.rag.settings_chatbot import ChatbotSettings, WebSearchSettings
 from app.repositories.transaction_evidence_repository import (
+    TransactionCondition,
     TransactionQuery,
     TransactionSummary,
+    detail_area_window,
     is_transaction_question,
     parse_transaction_query,
+    resolve_exclusive_area,
     summarize_transactions,
 )
 from app.schemas.chatbot import (
@@ -58,6 +62,7 @@ from app.schemas.chatbot import (
     ChatbotAnswerSource,
     LlmAnswerPayload,
     SearchQueryPayload,
+    TransactionFilter,
     llm_answer_json_schema,
 )
 
@@ -124,28 +129,45 @@ class ChatbotAnswerService:
         """
         query = parse_transaction_query(request.question)
         now = datetime.now(timezone.utc)
-        summary = await asyncio.to_thread(
+        condition, summary = await asyncio.to_thread(
             self._summarize_transactions, request, query, now
         )
         name = profile.name if profile is not None else request.apartmentName
-        return build_transaction_response(name, query, summary, now)
+        return build_transaction_response(
+            name, query, condition, summary, now
+        )
 
     def _summarize_transactions(
         self,
         request: ChatbotAnswerRequest,
         query: TransactionQuery,
         now: datetime,
-    ) -> TransactionSummary:
+    ) -> tuple[TransactionCondition, TransactionSummary]:
+        # The detail API counts days in Asia/Seoul and ends at today by
+        # default (no toDate), so the period does the same.
+        today = now.astimezone(_KST).date()
+        since = _months_ago(today, query.period_months)
         connection = None
         try:
             connection = self.connection_factory()
-            return summarize_transactions(
-                connection,
-                request.apartmentId,
-                _months_ago(now.date(), query.period_months),
-                query.area_min,
-                query.area_max,
+            area = None
+            if query.area_center is not None:
+                area = resolve_exclusive_area(
+                    connection, request.apartmentId, since, today, query
+                )
+                if area is None:
+                    return (
+                        TransactionCondition(since, None),
+                        TransactionSummary(0, None, None, None, None, None),
+                    )
+            area_min, area_max = (
+                (None, None) if area is None else detail_area_window(area)
             )
+            summary = summarize_transactions(
+                connection, request.apartmentId, since, today,
+                area_min, area_max,
+            )
+            return TransactionCondition(since, area), summary
         except Exception as exc:
             raise ChatbotAnswerError("RAG_DB_FAILED", str(exc)) from exc
         finally:
@@ -659,6 +681,7 @@ def _filter_web_results_by_age(
     return filtered
 
 
+_KST = timezone(timedelta(hours=9))
 _TRANSACTION_STALE_DAYS = 7
 _TRANSACTION_DISCLAIMER = (
     "실거래가는 신고된 과거 거래 금액이며 현재 호가·시세나 담보 평가액이 아닙니다."
@@ -682,14 +705,25 @@ def _won(price_man: int) -> str:
     return f"{man:,}만원"
 
 
+def _area_text(area: Decimal) -> str:
+    """84.9700 → 84.97, 85.00 → 85 (detail screen chip format)."""
+    return format(area.normalize(), "f")
+
+
 def build_transaction_response(
     apartment_name: str | None,
     query: TransactionQuery,
+    filter_: TransactionCondition,
     summary: TransactionSummary,
     now: datetime,
 ) -> ChatbotAnswerResponse:
-    condition = f"최근 {query.period_months}개월"
-    if query.area_label:
+    condition = (
+        f"최근 {query.period_months}개월"
+        f"({filter_.from_date.isoformat()} 이후)"
+    )
+    if filter_.exclusive_area is not None:
+        condition += f" · 전용 {_area_text(filter_.exclusive_area)}㎡"
+    elif query.area_label:
         condition += f" · {query.area_label}"
     if summary.count == 0:
         return ChatbotAnswerResponse(
@@ -704,11 +738,22 @@ def build_transaction_response(
             fallbackToWeb=False,
         )
     label = apartment_name or "이 단지"
+    latest = (
+        f"보유 데이터 중 가장 최근 거래일은 "
+        f"{summary.latest_deal_date.isoformat()}"
+    )
+    if summary.min_price is None:
+        # Rows without a reported price still count; no price is made up.
+        price_line = f"{latest}이고, 신고 금액이 있는 거래는 없습니다."
+    else:
+        price_line = (
+            f"{latest}이고, 거래가는 최저 {_won(summary.min_price)}, "
+            f"최고 {_won(summary.max_price)}, "
+            f"평균 {_won(summary.avg_price)}입니다."
+        )
     lines = [
         f"{label}의 {condition} 실거래는 {summary.count}건입니다.",
-        f"최근 거래일은 {summary.latest_deal_date.isoformat()}이고, "
-        f"거래가는 최저 {_won(summary.min_price)}, "
-        f"최고 {_won(summary.max_price)}, 평균 {_won(summary.avg_price)}입니다.",
+        price_line,
     ]
     collected = summary.collected_at
     if collected is not None:
@@ -733,6 +778,14 @@ def build_transaction_response(
                 sectionLabel=condition,
                 url=None,
                 sourceAt=summary.latest_deal_date.isoformat(),
+                transactionFilter=TransactionFilter(
+                    exclusiveArea=(
+                        None
+                        if filter_.exclusive_area is None
+                        else float(filter_.exclusive_area)
+                    ),
+                    fromDate=filter_.from_date.isoformat(),
+                ),
             )
         ],
         topSimilarity=None,

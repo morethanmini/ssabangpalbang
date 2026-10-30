@@ -41,4 +41,7 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
         and (:apartment is null or p.apartmentId=:apartment) and (:type is null or p.tradeType=:type) and (:status is null or p.status=:status)
         """)
     Page<Long> pageIds(@Param("office") Long office,@Param("apartment") Long apartment,@Param("type") TradeType type,@Param("status") ListingStatus status,Pageable page);
+
+    @Query("select p.id from PropertyListing p where p.deletedAt is null and p.status=com.ssafy.ssabangpalbang.listing.domain.ListingStatus.ACTIVE and p.apartmentId=:apartment and (:before is null or p.id<:before) order by p.id desc")
+    List<Long> publicIds(@Param("apartment") Long apartment,@Param("before") Long before,Pageable page);
 }

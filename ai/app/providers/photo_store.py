@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from urllib.parse import urlparse
-
 import httpx
 
+from app.providers.safe_url import is_public_https_url
 from app.services.photo_quality import MAX_IMAGE_BYTES
 
 
@@ -77,6 +76,8 @@ class MediaGatewayPhotoStore(PhotoStore):
                 "GET",
                 download_url,
                 timeout=self._download_timeout_seconds,
+                # A redirect would skip the URL check below.
+                follow_redirects=False,
             ) as response:
                 if response.status_code == 404:
                     raise PhotoNotFoundError("Photo object was not found")
@@ -144,8 +145,7 @@ class MediaGatewayPhotoStore(PhotoStore):
             download_url = payload.get("downloadUrl")
             if not isinstance(download_url, str) or not download_url:
                 raise PhotoDownloadError("Media gateway returned no download URL")
-            parsed = urlparse(download_url)
-            if parsed.scheme != "https" or not parsed.hostname:
+            if not is_public_https_url(download_url):
                 raise PhotoDownloadError(
                     "Media gateway returned an unsafe download URL"
                 )

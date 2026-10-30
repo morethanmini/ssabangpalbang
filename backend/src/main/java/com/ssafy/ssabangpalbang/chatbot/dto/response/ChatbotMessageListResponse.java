@@ -172,6 +172,7 @@ public record ChatbotMessageListResponse(
      * 그대로 돌려준다(날짜만 오는 값이 있어 일시로 변환하지 않는다).
      * {@code retrievedAt}은 근거를 <b>조회한 시점</b>이며 {@code sources_json}에 같은 키가 있을 때만 채워진다
      * (없으면 {@code null}, 값은 변환하지 않는다).
+     * {@code transactionFilter}는 실거래 출처에만 있으며, 상세 화면 실거래 목록을 같은 조건으로 여는 데 쓴다.
      */
     public record SourceBody(
             String sourceType,
@@ -183,7 +184,8 @@ public record ChatbotMessageListResponse(
             @JsonAlias("sourceAt") String observedAt,
             String retrievedAt,
             Long apartmentId,
-            String referenceId
+            String referenceId,
+            TransactionFilterBody transactionFilter
     ) {
         /** 대화의 아파트와 출처 식별자(sourceId·reportId 중 있는 값, 문자열)를 채운다. v1 필드는 그대로다. */
         SourceBody withContext(Long conversationApartmentId) {
@@ -191,8 +193,16 @@ public record ChatbotMessageListResponse(
             return new SourceBody(
                     sourceType, sourceId, reportId, title, sectionLabel, url,
                     observedAt, retrievedAt, conversationApartmentId,
-                    id == null ? null : String.valueOf(id)
+                    id == null ? null : String.valueOf(id),
+                    transactionFilter
             );
         }
+    }
+
+    /**
+     * 실거래 근거가 요약한 조건. {@code GET /apartments/{apartmentId}/transactions}의
+     * {@code exclusiveArea}(㎡, ±0.05, null이면 전체 면적)·{@code fromDate}(yyyy-MM-dd, 포함)와 같은 뜻이다.
+     */
+    public record TransactionFilterBody(Double exclusiveArea, String fromDate) {
     }
 }

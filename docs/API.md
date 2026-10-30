@@ -14871,6 +14871,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
 | `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
+| `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
+| `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
+| `transactionFilter.fromDate` | String | 조회 시작일(`yyyy-MM-dd`, 포함, 서울 날짜 기준). 실거래 목록 API의 `fromDate`로 보낸다. `toDate`는 보내지 않는다(서버가 오늘로 채움) |
 
 `observedAt`·`retrievedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다. 메시지 항목에는 `contractVersion`(assistant 메시지 `"2"`, user 메시지 null)이 추가됐다. 필드가 없으면 기존(v1) 형식으로 해석한다.
 
@@ -14884,7 +14887,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `basisType` | `PUBLIC_DATA`(공공데이터 기반 — 실거래 질문에만 사용, 2026-10-24 S15P31F104-23) | **구현**. 라벨은 `공공데이터 기반`. 가격·거래 질문은 LLM 없이 `apartment_transaction` 조회 결과만으로 답한다(해제 거래 제외, 최근 N개월·전용면적 조건은 질문에서 추출, 기본 12개월). 거래가 없으면 `NONE`과 면적·기간 재선택 안내, DB 조회 실패는 답변 실패(재시도)로 구분한다 |
 | `basisType` | `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
-| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다 |
+| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
@@ -14923,13 +14926,32 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
       "title": "실거래가 공개 시스템",
       "sectionLabel": null,
       "url": "https://example.com/rt",
-      "observedAt": "2026-10-03"
+      "observedAt": "2026-10-03",
+      "transactionFilter": null
     }
   ],
   "failReason": null,
   "retryable": false,
   "createdAt": "2026-10-23T10:00:00+09:00",
   "completedAt": "2026-10-23T10:00:05+09:00"
+}
+```
+
+실거래 답변 출처 예시(`PUBLIC_DATA`). 앱은 `transactionFilter`로 상세 화면 실거래 목록을 `exclusiveArea=84.97&fromDate=2026-04-30`으로 연다:
+
+```json
+{
+  "sourceType": "REAL_ESTATE_TRANSACTION",
+  "sourceId": null,
+  "reportId": null,
+  "title": "래미안 옥수 리버젠 실거래가 (최근 6개월(2026-04-30 이후) · 전용 84.97㎡, 3건)",
+  "sectionLabel": "최근 6개월(2026-04-30 이후) · 전용 84.97㎡",
+  "url": null,
+  "observedAt": "2026-10-01",
+  "retrievedAt": null,
+  "apartmentId": 15,
+  "referenceId": null,
+  "transactionFilter": { "exclusiveArea": 84.97, "fromDate": "2026-04-30" }
 }
 ```
 
@@ -24336,6 +24358,7 @@ basisType = NONE
 
 - `sources`의 제목·ID·URL은 실제 답변 생성에 사용한 자료와 일치해야 한다.
 - 리포트 기반 답변에 웹 출처를 함께 넣어 근거 모드를 혼합하지 않는다.
+- 웹 출처 `url`은 `http`·`https`만 쓴다. 검색 결과 중 `javascript:`·`data:` 같은 다른 스킴은 근거에서 뺀다(BE-017).
 - 웹 기반 답변에 존재하지 않는 URL이나 임의 제목을 생성하지 않는다.
 - 참여자 원문 근거는 리포트 원문 접근 권한을 우회해 노출하지 않는다.
 
@@ -24669,6 +24692,18 @@ basisType = WEB
 basisType = NONE
 → 신뢰할 수 있는 근거를 찾지 못했다는 안내 표시
 ```
+
+---
+
+## FastAPI 내부 API 인증 (BE-017, 2026-10-30)
+
+백엔드가 부르는 FastAPI `/internal/v1/*`(체크리스트 생성·선택, 챗봇 답변, RAG 색인, 사진 품질, 음성 분배)는
+아래 Report Worker API와 같은 `REPORT_INTERNAL_TOKEN`을 반대 방향에도 쓴다.
+
+- 백엔드는 `Authorization: Bearer {REPORT_INTERNAL_TOKEN}`을 보낸다(`ssabangpalbang.report.internal.token`).
+- FastAPI는 토큰이 다르거나 없으면 401 `detail.code = INTERNAL_UNAUTHORIZED`를 돌려준다. `/health`는 검사하지 않는다.
+- 토큰 환경변수가 비어 있으면(로컬) 검사하지 않고 AI 서버 시작 때 경고 로그만 남긴다. 운영은 app·ai 두 컨테이너에
+  같은 값이 들어가야 한다.
 
 ---
 
@@ -28871,7 +28906,7 @@ TEXT / IMAGE / SYSTEM
 
 | 오류 코드 | 전달 경로 | 발생 시점 |
 | --- | --- | --- |
-| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아님 |
+| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아니거나 탈퇴(`deleted_at`) 상태임. BE-017: 연결 뒤 탈퇴한 회원의 SUBSCRIBE(`/user/*` 제외)·SEND도 스터디 멤버십 검사 전에 이 코드로 막음(이미 받은 구독은 연결이 끊길 때까지 유지) |
 | `CHAT_FORBIDDEN` | STOMP ERROR 프레임 | SUBSCRIBE·SEND 시 해당 스터디의 `ACTIVE` 멤버가 아님 |
 | `CHAT_STUDY_COMPLETED` | STOMP ERROR 프레임 | SEND 시 스터디가 `COMPLETED` 상태임(SUBSCRIBE는 허용) |
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
@@ -39957,7 +39992,50 @@ JSON 액션은 최초/재시도 모두 200 공통 envelope, `Cache-Control:no-st
 
 ---
 
-## FE-040 / FE-026 앱 아파트 매물 조회 — 비노출 계약
+## BE-079 앱 단지 상세 공개 매물·검수 사진 조회 (2026-10-30)
+
+Jira S15P31F104-273. 기존 앱 JWT 경계·FE-040 query 검증·BE-050 관리/검수를 재사용한다. 서버 전용 `ssabangpalbang.advertising.listing.delivery-enabled`의 **기본값은 false**이며 이번 구현에서 운영 환경변수/데이터를 바꾸지 않는다. FE-026 앱 LIVE 응답 연결이 끝나기 전에 gate를 켜지 않는다.
+
+### `GET /api/v1/advertising/listings` — LIVE 분기
+
+gate=false이거나 placement가 DETAIL이 아니면 아래 FE-040 DISABLED 호환 응답을 유지한다. gate=true이고 `placement=DETAIL&apartmentId={서울 단지 ID}`일 때만 현재 자격을 재검증한 공개 매물 목록을 반환한다. 요청으로 gate를 바꿀 수 없다. 미존재 단지404/APARTMENT_NOT_FOUND, 비서울·중복/알 수 없는 query400/INVALID_INPUT_VALUE, JWT 없음·관리자 쿠키만 사용401.
+
+응답 code `LISTING_FEED_SUCCESS`, no-store. `mode=LIVE`, `displayEnabled=true`, `asOf`, 요청의 `context`, `items: PublicListingItem[]`, `nextCursor`, `hasMore`, `policy:{maxCount:null,minRepeatMs:null}`. null policy는 광고 노출 수/빈도 미정 보존이며 클라이언트 노출 정책 승인이나 운영 활성화를 뜻하지 않는다.
+
+```json
+{
+  "listingId":12,"apartmentId":34,"apartmentName":"예시 단지","title":"예시 매물",
+  "officeName":"예시 중개사무소","priceType":"ASKING","tradeType":"SALE",
+  "price":{"saleWon":"9007199254740993","depositWon":null,"monthlyRentWon":null},
+  "exclusiveArea":"84.95","floorDescription":"중층","moveInDescription":"협의",
+  "confirmedOn":"2026-10-26","revision":1,"status":"APPROVED","businessActive":true,
+  "validUntil":"2026-11-01T00:00:00Z"
+}
+```
+
+위 JSON은 `items[]`의 공개 필드 예시다. confirmedOn은 API 내부 기준일로 보존하며 제거한 날짜 UI를 복원하지 않는다. 원화·면적은 정밀 문자열이다. 문의처/대표·담당자명·사업자/사무소 ID·소유자·계약/검수/사용권 근거·사진 원본/저장키·감사 데이터는 없다. validUntil은 기존 중개사 검증 종료 시각이며 기존 검증 값이 없으면 null이다. 새로운 매물 유효기간/확인일 최대 기간을 임의 도입하지 않는다.
+
+기존 숨겨진 가격/면적 필터 계약과 `size=1..100`(기술 기본20), 양의 beforeId를 유지한다. ACTIVE/미삭제·같은 단지 후보 ID를 내림차순으로 스캔한 후 현재 자격/내용·필터·managed 사진 manifest를 확인한다. nextCursor는 **마지막 반환 항목이 아닌 마지막 스캔 ID**다. items가 비어도 hasMore=true이면 커서로 계속 조회할 수 있으며, 필터링된 후보 수가 전체 조건 충족 수를 보장하지 않는다. MAP/LIST/FAVORITES에는 매물 검색/노출을 추가하지 않는다.
+
+현재 ACTIVE 사업자·VERIFIED/미삭제/유효 중개사·사업자/사무소 승인 버전·지역·서울 단지 지문·ACTIVE 매물/현재 소재 승인·완전한 매물 정보를 매 요청 새 DB 스냅샷에서 확인한다. 중지/만료/재매칭/내용 변경/승인 철회는 목록 제외·상세404로 처리한다.
+
+### `GET /api/v1/advertising/listings/{listingId}` — 공개 상세
+
+성공 code `LISTING_DETAIL_SUCCESS`, no-store. `data={asOf,item:PublicListingItem,photoRevision,representativePhotoId,photos:[{id,contentPath,contentType,width,height}]}`. 사진은 managed 현재 revision의 검수 표시 사본만 제공한다. 관리 사진이 손상됐거나 권리 근거/대표/순서·안전 메타데이터가 유효하지 않으면 매물 전체404. legacy materialReference는 URL로 변환하지 않고 photoRevision=0/대표null/빈 photos로 제공한다.
+
+gate=false/추측 ID/부적격/삭제/중지/만료/변경은 동일404/LISTING_NOT_FOUND. 추가 query·양의 정수 외 ID는400. 관리자 DTO로 폴백하지 않는다.
+
+### `GET /api/v1/advertising/listings/{listingId}/photos/{assetId}/content`
+
+앱 JWT 필수. 현재 상세에 속한 UUID만 요청한다. 성공은 검증된 image/jpeg 또는 image/png bytes, `Cache-Control:no-store`, `X-Content-Type-Options:nosniff`, `Content-Disposition:inline`. 원본·스토리지 key·외부 URL/서명 URL을 반환하지 않는다.
+
+스토리지 I/O는 DB transaction 밖에서 실행한다. I/O 전후 독립 스냅샷의 매물/업체/사무소·소재·사진 버전/asset signature를 비교한다. 중지·만료·삭제·revision 변경은404, 안전 사본 읽기 실패/길이·SHA-256 불일치는503/BM_PHOTO_UNAVAILABLE. 공개 경로의 BusinessException 응답도 no-store이며 내부 오류 데이터는 제외한다. 이 API는 업로드·삭제·관리자 상태 변경을 수행하지 않는다.
+
+DB schema/Flyway/ERD·새 의존성 변경 없음. 운영 공개/문의·전화/청구/개인정보·법정 표시 최종 승인과 FE-026 앱 연결은 별도 업무다. 회귀 증거와 완료 경계는 `docs/requirements/BE-079.md`, `docs/review/BE-079_VERIFICATION.md` 참조.
+
+## FE-040 / FE-026 앱 아파트 매물 조회 — 기존 기본 비노출 계약
+
+아래는 gate=false일 때 유지되는 호환 계약/과거 구현 이력이다. 서버 gate=true의 DETAIL 공개 읽기 계약은 위 BE-079를 우선하며 현재 프론트는 여전히 비노출 응답만 소비한다.
 
 2026-10-27 전달 단위: S15P31F104-241(FE-040). 제한 조회·UI 통합만 해당하며 FE-026/FE-036의 전체 공개 인수 완료가 아니다. 정책 정본은 `docs/requirements/FE-026.md`, 이번 통합 근거는 `docs/review/FE-040_VERIFICATION.md`를 참조한다.
 

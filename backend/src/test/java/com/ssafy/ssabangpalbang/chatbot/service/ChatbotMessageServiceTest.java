@@ -350,6 +350,30 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void 실거래_출처는_상세_화면_조건_transactionFilter를_그대로_준다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "PUBLIC_DATA"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":null,"reportId":null,
+                  "title":"실거래가","sectionLabel":"최근 6개월","url":null,
+                  "sourceAt":"2026-10-01",
+                  "transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"임장 리포트"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources.get(0).transactionFilter())
+                .isEqualTo(new ChatbotMessageListResponse.TransactionFilterBody(84.97, "2026-04-30"));
+        assertThat(sources.get(0).referenceId()).isNull();
+        assertThat(sources.get(1).transactionFilter()).isNull();
+    }
+
+    @Test
     void sourceAt이_없거나_이전에_저장된_행은_observedAt이_null이다() {
         ChatbotMessage message = message(
                 1L, ChatbotMessageRole.ASSISTANT,
