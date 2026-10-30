@@ -30,6 +30,19 @@ public class MemberDataPurgeRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public void deletePersonalData(Long memberId, Instant purgedAt) {
+        jdbcTemplate.update("DELETE FROM business_performance_event WHERE member_id = ?", memberId);
+        jdbcTemplate.update("DELETE FROM business_metric_viewer WHERE member_id = ?", memberId);
+        jdbcTemplate.update("UPDATE business_metric_grant_audit SET member_id = NULL WHERE member_id = ?", memberId);
+        jdbcTemplate.update("DELETE FROM service_metric_event WHERE member_id = ?", memberId);
+        jdbcTemplate.update("DELETE FROM service_metric_consent WHERE member_id = ?", memberId);
+        // BE-040: contact originals are erased; minimal consent/delivery evidence follows its approved snapshot period.
+        jdbcTemplate.update("""
+            UPDATE bm_inquiry SET contact_ciphertext=NULL,
+              lifecycle=CASE WHEN lifecycle='ACTIVE' THEN 'WITHDRAWN' ELSE lifecycle END,
+              deletion_follow_up=CASE WHEN delivery_status='DELIVERED' AND deletion_follow_up='NONE' THEN 'REQUIRED' ELSE deletion_follow_up END,
+              finalized_at=COALESCE(finalized_at,?),evidence_expires_at=COALESCE(evidence_expires_at,CAST(? AS TIMESTAMPTZ)+evidence_retention_days*INTERVAL '1 day'),
+              row_version=row_version+1,updated_at=? WHERE member_id=?
+            """,java.sql.Timestamp.from(purgedAt),java.sql.Timestamp.from(purgedAt),java.sql.Timestamp.from(purgedAt),memberId);
         jdbcTemplate.update(
                 "DELETE FROM social_account WHERE member_id = ?",
                 memberId

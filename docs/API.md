@@ -38,10 +38,12 @@ S15P31F104-269는 BE-074/217의 **독립 준비 Task**다. 실제 본인확인 �
 
 ### BE-077 문의 capability 차단 조회 (2026-10-28)
 
+> 아래는 BE-077 기반 단계 기록이다. **현재 V89 접수/수동 전달/파기·capabilities 계약은 [BE-040](requirements/BE-040.md)** 을 따른다. 기본 비활성 유지, 승인 설정 완료 시에만 AVAILABLE. 아래 과거 차단 사유 `INTAKE_NOT_IMPLEMENTED`는 현재 `OPERATOR_RELEASE_REQUIRED`로 바뀌었다.
+
 BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **문의 접수 API가 아니다.**
 
 - `GET /api/v1/advertising/inquiries/capabilities`: 기존 앱 Bearer JWT 필수. 관리자 쿠키만 있거나 미인증/유효하지 않은 토큰은 401.
-- 인증된 정상 GET은 `200`, `Cache-Control: no-store`, `success:true`, `code:INQUIRY_CAPABILITIES_SUCCESS`, message `현재 상담 문의 접수는 비활성 상태입니다.`.
+- 인증된 정상 GET은 `200`, `Cache-Control: no-store`, `success:true`, `code:INQUIRY_CAPABILITIES_SUCCESS`, message `상담 문의 사용 가능 여부를 조회했습니다.`.
 - `data`는 아래 고정 값만 반환한다. 조회 성공을 문의 생성·동의 증빙·전달·청구 성공으로 해석하지 않는다.
 
 ```json
@@ -40108,3 +40110,15 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 - 관련 스키마: `report.public_id`, `report.visibility`는 Flyway `V3`에서 제거되었다.
 - 대체 방식: 로그인 후 숫자형 `reportId`를 사용하는 리포트 목록·상세 API를 호출한다.
 - 클라이언트 처리: 외부 공유 URL을 생성하거나 이 URI를 호출하지 않는다.
+
+## BE-018 서비스 지표 API (2026-10-30)
+
+상세 계약: [BE-018](requirements/BE-018.md). `/api/v1/metrics/consent` PUT/DELETE, `/api/v1/metrics/events` POST는 앱 JWT, `/api/v1/admin/bm/metrics` GET은 관리자 BM 세션. 모두 no-store. 미확정 보존·동의 설정 전 수집 503, 서버 사실 위조 400, 미동의 403, 요청 UUID 재사용 충돌 409. 운영 활성화 아님.
+
+## BE-040 상담 문의 (2026-10-30)
+
+[현재 API·동의·전달·파기 계약](requirements/BE-040.md). 앱 JWT `/api/v1/advertising/inquiries` 접수/조회/종료와 관리자 BM 세션 `/api/v1/admin/bm/inquiries` 수동 처리. 기본 비활성, 과금 항상 차단. 기존 BE-077의 순수 상태 기반은 유지하되 실제 구현 현황은 BE-040 계약을 따른다.
+
+## BE-041 사업자 성과 API (2026-10-30)
+
+[집계·품질·조회 권한 계약](requirements/BE-041.md). 앱 JWT `POST /api/v1/metrics/ad-events`, 명시적 조회 grant가 있는 앱 회원 `GET /api/v1/business/performance`; 관리자 BM 세션 `GET /api/v1/admin/bm/performance`, `PUT/DELETE /api/v1/admin/bm/businesses/{businessId}/metric-viewers/{memberId}`. 소유권 자동 부여 없음, no-store. 관찰·유효·문의 사실·미구현 매출 소스 구분, 운영 수집 기본 차단.
