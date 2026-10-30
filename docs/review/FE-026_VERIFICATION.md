@@ -10,9 +10,12 @@
 - GPS 개발 Android/Hermes export0: `entry-5cb4ad956f78e9be53223ca1f43a333b.hbc`(7.2MB), metadata 생성. APK/실기기 인수 아님.
 - localhost 실제 컴포넌트에서 목록 오류→재시도→정상 카드→더보기2건, 사진 오류→재시도→사진1/2, 상세 조회 오류→재시도→정상 매물·사진을 조작했다. 테스트 도구 버튼 없이 복구한다.390px 기본·360px 루트/글꼴1.35배의 로컬 시뮬레이션에서 가로 넘침 없이 재시도 버튼47px 확인. 실제 OS 글꼴·네이티브 접근성 인수로 단정하지 않는다.
 - 캡처: 자료 workspace `tmp/fe026-retry-ui-{photo-error,list-error,360-large}.png`. 로컬 API/인증/Image/Text 전송 fixture이며 운영/실기기 인수와 구분한다.
-- 기존188/담당·5SP·S03/In Progress 유지. API/Query/서버/AI/DB/Flyway/ERD/패키지/native config·실광고/운영 변경 없음. 완료 코드 push/MR은 요청 전 하지 않는다. 이번 시각 변경의 독립 리뷰는 아직 진행 전이다.
+- 기존188/담당·5SP·S03/In Progress 유지. API/Query/서버/AI/DB/Flyway/ERD/패키지/native config·실광고/운영 변경 없음. 완료 코드 push/MR은 요청 전 하지 않는다.
+- fresh gpt-6-astra/xhigh가 e3cd1da..6c621b9를 읽기 전용 최종 검토: Critical0/Important0/신규Minor0. 실제 wiring 테스트8/8·diff-check0을 독립 실행했고 전체328/타입/lint/번들은 main 증거와 구분했다. 추가 수정 요구 없음. 이후 로컬 갤러리 탭→전체화면1/2→가로 넘김2/2→닫기도 다시 확인했다. 최종 사용자 화면 캡처 `tmp/fe026-retry-ui-final-photo.png`.
 
 구현 판단: 기존 토큰을 재사용한 광고 내부 컴포넌트로 통일(공용 광고 갤러리 사용 화면의 오류 스타일도 같이 바뀜). 미리보기는 실제 컴포넌트 영역으로만 제시(전체 앱/네이티브 실행 증거가 아님). 이전 LIVE 검토의 legacy media P3 보류는 이번 시각 정리로 수정/재검증한 것으로 간주하지 않는다.
+
+최종 검토 경계와 비용: (1) 실제 Android 글꼴 확대/TalkBack/이미지 전송은 로컬 shim으로 판정하지 않음 → 플랫폼별 차이 가능성. (2) 실제 단지 전체 모달의 네이티브 터치/스크롤 인수는 소스 연결 확인과 분리 → 통합 화면 차이 가능성. (3) 운영 API/실광고/배포는 변경·판정하지 않음 → 운영 검증 별도. (4) 기존 legacy media P3는 이번 UI 범위 밖으로 보존 → 향후 운영 LISTING source 추가 전에 공개 사진 경계 분리 필요. 이번 변경 자체의 신규 보류 Minor는 없다.
 
 ## 2026-10-30 공개 LIVE 연결 (이하 과거 제한 구현보다 우선)
 
