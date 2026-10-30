@@ -18,6 +18,7 @@ import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage'
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
 import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
 import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
+import { ListingAdminPage } from '@/pages/bm/listings/ListingAdminPage';
 import { PartnerListPage } from '@/pages/bm/partners/PartnerListPage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
@@ -107,7 +108,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '중개사·매물',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('중개사·매물', '박진우', 'FE-036'),
+    element: <ListingAdminPage />,
   },
 
   // 임장 현황(MENTOR-12): 서버 admin.field-visit-overview.enabled 가 꺼져 있으면 404 라서
