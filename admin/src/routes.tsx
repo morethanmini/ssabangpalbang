@@ -20,6 +20,8 @@ import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
 import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
 import { ListingAdminPage } from '@/pages/bm/listings/ListingAdminPage';
 import { PartnerListPage } from '@/pages/bm/partners/PartnerListPage';
+import { InquiryOperationsPage } from '@/pages/bm/InquiryOperationsPage';
+import { PerformancePage } from '@/pages/bm/PerformancePage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
@@ -82,6 +84,20 @@ export const ADMIN_ROUTES: AdminRoute[] = [
   },
 
   // 수익 모델
+  {
+    path: '/bm/inquiries',
+    title: '상담 문의',
+    access: 'BM',
+    menu: 'bm',
+    element: <InquiryOperationsPage />,
+  },
+  {
+    path: '/bm/performance',
+    title: '광고·제휴 성과',
+    access: 'BM',
+    menu: 'bm',
+    element: <PerformancePage />,
+  },
   {
     path: '/bm/businesses',
     title: '사업자 관리',
