@@ -20,6 +20,7 @@ public class InquiryWorkflowService {
     private final InquiryCipher cipher;
     private final InquiryRecipientAccess recipients;
     private final AdminBmAccessService access;
+    private final InquiryMetricRecorder metricRecorder;
 
     public Map<String,Object> terms(InquiryKind kind,long resource,long business) {
         ready();if(kind==null||resource<=0||business<=0)invalid();lockBusiness(business);
@@ -48,6 +49,7 @@ public class InquiryWorkflowService {
                 consented_at,received_at,updated_at,contact_ciphertext,fingerprint,evidence_retention_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,id,member,r.requestId(),r.recipientBusinessId(),r.kind().name(),r.resourceId(),r.consentVersion(),
                 ts(now),ts(now),ts(now),encrypted,fingerprint,policy.evidenceRetentionDays());
+        metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_RECEIVED);
         return required(id).view();
     }
     public InquiryView get(long member,UUID id) {
@@ -96,6 +98,7 @@ public class InquiryWorkflowService {
             case "PURPOSE_COMPLETED" -> {
                 if(!"ACTIVE".equals(r.view().lifecycle()))state();
                 finish(r,"COMPLETED");
+                metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_COMPLETED);
             }
             default -> {
                 ready();
@@ -106,6 +109,7 @@ public class InquiryWorkflowService {
                 if("DELIVER".equals(a.action())){
                     if(!"REACHABLE".equals(r.view().contactStatus()))state();
                     jdbc.update("UPDATE bm_inquiry SET delivery_status='DELIVERED',delivered_at=?,row_version=row_version+1,updated_at=? WHERE id=?",ts(now),ts(now),id);
+                    metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_DELIVERED);
                 } else update(id,"contact_status='"+("CONTACT_REACHABLE".equals(a.action())?"REACHABLE":"UNREACHABLE")+"'",now);
             }
         }

@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.metrics.enabled=true","app.metrics.cleanup-enabled=true","app.metrics.retention-days=7","app.metrics.consent-version=synthetic-v1",
     "app.business-metrics.enabled=true","app.business-metrics.minimum-visible-millis=1000","app.business-metrics.minimum-visible-percent=50",
     "app.business-metrics.attribution-seconds=3600","app.business-metrics.dedup-seconds=600"})
-@Import({InquiryWorkflowService.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
+@Import({InquiryWorkflowService.class,InquiryMetricRecorder.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
     InquiryWorkflowController.class,AdminInquiryWorkflowController.class,InquiryPolicy.Registration.class,
     com.ssafy.ssabangpalbang.metrics.AdminServiceMetricsController.class,
     com.ssafy.ssabangpalbang.metrics.ServiceMetricsService.class,

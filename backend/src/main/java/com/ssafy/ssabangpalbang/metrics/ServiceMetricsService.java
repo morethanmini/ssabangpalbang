@@ -54,6 +54,17 @@ public class ServiceMetricsService {
         return insert(member,new MetricRequest(id,type,"GENERAL",sourceId,"APP"),"SERVER",null,occurredAt);
     }
     Instant cutoff(){return clock.instant().minus(Duration.ofDays(Math.max(0,policy.retentionDays())));}
+    /** UUID inquiry source is never truncated into the numeric resource ID namespace. */
+    public boolean recordInquiryAt(long member,MetricType type,UUID source,long business,Instant at) {
+        if(!policy.ready())return false;
+        if(source==null||business<=0||!Set.of(MetricType.INQUIRY_RECEIVED,MetricType.INQUIRY_DELIVERED,MetricType.INQUIRY_COMPLETED).contains(type))invalid();
+        lockMember(member);
+        if(!hasConsent(member))return false;
+        Instant agreed=jdbc.queryForObject("SELECT agreed_at FROM service_metric_consent WHERE member_id=?",(rs,n)->rs.getTimestamp(1).toInstant(),member);
+        if(at==null||at.isBefore(agreed)||at.isAfter(clock.instant())||!at.isAfter(cutoff()))return false;
+        UUID event=UUID.nameUUIDFromBytes(("INQUIRY:"+type+":"+source).getBytes(StandardCharsets.UTF_8));
+        return insert(member,new MetricRequest(event,type,"GENERAL",null,"APP"),"SERVER",business,at);
+    }
     private boolean insert(long member,MetricRequest r,String origin,Long business,Instant now) {
         String fingerprint=hash(r.type()+"|"+r.resourceKind()+"|"+r.resourceId()+"|"+r.placement()+"|"+origin);
         int count=jdbc.update("""

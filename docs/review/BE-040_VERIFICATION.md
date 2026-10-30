@@ -1,5 +1,7 @@
 # BE-040 검증 기록
 
+- 후속 문의 지표 연결: 실제 업무 3단계/멱등·미동의/롤백 PG 회귀 2건 추가. RED 14건 중1 실패(원장0건) 재현 → 실제 행/안정 UUID 포트 연결 → 일반 Inquiry/ServiceMetrics 및 PG 3클래스 BUILD SUCCESSFUL(2m14s). 전체 test는 앱/관리자 연결 후 새 최종 통합으로 재실행한다. 운영 설정 변경·자동 외부 발송·신규 migration 없음.
+
 - 기준: develop ba9d76b, BE-018 선행 로컬 통합 3815b34. 2026-10-30.
 - RED: workflow 미구현, PG 시각/interval 추론 오류, 취소 확인/수신자·다음 날/새 동의 버전 재시도·존재하지 않는 구·탈퇴 즉시 차단·삭제 필요와 실제 요청 혼동을 실패 테스트로 재현.
 - GREEN: `gradlew test --tests '*Inquiry*' --tests '*ServiceMetrics*' postgresTest --tests '*InquiryWorkflowPostgresTest' --tests '*ServiceMetricsPostgresTest' --tests '*InquiryRecipientHttpPostgresTest'` 성공(2m15s), 일반 52 + PG 23 = 75건, 실패 0.
