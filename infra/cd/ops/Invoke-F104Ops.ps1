@@ -13,6 +13,10 @@
     domaincheck read-only review of the INF-003 admin script (owner, sha256, full text, risky commands),
                nginx global-name conflicts, certificates, DNS, what the new domain answers
     review     envcheck -> domaincheck
+    retentioncheck read-only (S15P31F104-55): member purge flag (true/false only), withdrawal ledger by status,
+               withdrawn members without a ledger, BE-016 purge targets and expired STT audio (counts only),
+               DB dumps and their age, Docker LogConfig, nginx logrotate, PostgreSQL log settings, Kafka STT
+               retention.ms, Redis appendonly. Run before turning the purge flag on and after a DB restore
     chatbotcheck read-only (S15P31F104-23): why chatbot answers end FAILED - AI RAG flag/settings source,
                credentials as presence + sha12 only, runtime RAG check (synthetic request only while RAG is
                disabled), stdout/stderr log counts, chatbot answer status/latency counts, RAG DB readiness
@@ -44,7 +48,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'chatbotcheck', 'ragenable', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'retentioncheck', 'chatbotcheck', 'ragenable', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',

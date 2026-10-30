@@ -21,13 +21,17 @@ import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.repository.StudyApplicationRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MemberWithdrawalService {
@@ -113,11 +117,41 @@ public class MemberWithdrawalService {
         fcmTokenRepository.deleteAllByMemberId(memberId);
         memberRepository.flush();
         refreshTokenStore.revokeAll(memberId);
+        logAcceptedAfterCommit(memberId, withdrawal.getId(), channel);
 
         return MemberWithdrawalResponse.of(
                 memberId,
                 withdrawnAt,
                 withdrawal.getPurgeScheduledAt()
+        );
+    }
+
+    /**
+     * 백업 복원 뒤 백업 시점 이후에 접수된 탈퇴를 다시 적용하려고 남긴다(BE-016 Q1). 원장이 DB 안에만 있어서
+     * 복원하면 함께 사라지기 때문이다. 이메일·닉네임은 남기지 않는다. 롤백된 접수가 남지 않게 커밋 뒤에 쓴다.
+     */
+    private void logAcceptedAfterCommit(
+            Long memberId,
+            Long withdrawalId,
+            MemberWithdrawalChannel channel
+    ) {
+        Runnable writeLog = () -> log.info(
+                "[member-withdrawal] 탈퇴를 접수했습니다. memberId={} withdrawalId={} channel={}",
+                memberId,
+                withdrawalId,
+                channel
+        );
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            writeLog.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        writeLog.run();
+                    }
+                }
         );
     }
 

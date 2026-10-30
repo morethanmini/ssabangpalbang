@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.member.service;
 
+import com.ssafy.ssabangpalbang.global.error.DatabaseFailureLogging;
 import com.ssafy.ssabangpalbang.media.service.MediaService;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository.FileToErase;
 import lombok.RequiredArgsConstructor;
@@ -53,9 +54,9 @@ public class MemberDataPurgeScheduler {
                 mediaService.delete(file.ownerId(), file.fileId());
             } catch (RuntimeException exception) {
                 log.warn(
-                        "탈퇴 회원 파일 삭제에 실패했습니다. fileId={}",
+                        "탈퇴 회원 파일 삭제에 실패했습니다. fileId={} type={}",
                         file.fileId(),
-                        exception
+                        exception.getClass().getName()
                 );
             }
         }
@@ -65,11 +66,18 @@ public class MemberDataPurgeScheduler {
         try {
             return memberDataPurgeService.purge(withdrawalId);
         } catch (RuntimeException exception) {
-            log.error(
-                    "탈퇴 회원 개인정보 파기에 실패했습니다. withdrawalId={}",
-                    withdrawalId,
+            // 파기 SQL의 제약 위반 메시지에는 행 값(닉네임·본문)이 들어가므로 DB 예외는 클래스·SQLState만 남긴다.
+            if (!DatabaseFailureLogging.logIfDatabaseFailure(
+                    log,
+                    "탈퇴 회원 개인정보 파기에 실패했습니다. withdrawalId=" + withdrawalId,
                     exception
-            );
+            )) {
+                log.error(
+                        "탈퇴 회원 개인정보 파기에 실패했습니다. withdrawalId={}",
+                        withdrawalId,
+                        exception
+                );
+            }
             return false;
         }
     }
