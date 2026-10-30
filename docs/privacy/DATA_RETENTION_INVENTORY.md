@@ -78,7 +78,9 @@
 | 리포트·근거·공개본·동의 | `report` V1:327, `report_evidence` V1:344, `report_publication` V79·V80 | 후속(AI) | 생성 확인 필요(`REPORT_KAFKA_ENABLED` 기본 false) | 스터디 공동 결과물로 유지 | — | — | 남김(고지됨) |
 | RAG 문서(리포트 청크·임베딩) | `apartment_rag_document` V1:514·V35, AI `db.py:105` `_DELETE_INELIGIBLE_REPORT_DOCUMENTS` | 후속(AI) | 확인 필요 | 리포트와 같음 | 리포트 비공개 전환 | AI 색인 CLI | 남김. 색인 전 개인정보 가림 `report_documents.py:273` |
 | AI 실행 이력(코드·건수) | `ai_execution_run/attempt/event` V47, `AiExecutionWriter.java:252` | 후속 | on | 유지(개인 내용 없음) | — | — | 남김(`member_id`는 익명화된 회원) |
-| 관리자 계정·접근 기록(login_id·IP·행위·대상) | `admin_account`·`admin_audit_log` V48, V82 | 후속(운영) | on | 접근 기록 1년(PM-010 #6) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 회원과 무관 |
+| 관리자 계정·접근 기록(login_id·IP·행위·대상: 로그인·신고 대상 열람. 증빙 열람은 아래 `residence_evidence_access_log`) | `admin_account`·`admin_audit_log` V48, V82 | 후속(운영) | on | 접근 기록 1년(PM-010 #6) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 회원과 무관 |
+| 거주 증빙 원본 메타(회원 ID·업로드 키·최종 키·형식·크기·파기 예약·사유) (S15P31F104-221) | `residence_evidence_file` V88:6, 218 호출 API `ResidenceEvidenceFileService`(`reserveUpload`·`confirmUpload`·`scheduleRetention`·`destroySoon`) | 후속(221·218) | **off**(`SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED` 코드 기본 false, 운영 Compose에 키 없음. 운영에 행 없음) | 원본: 승인·반려 확정 후 30일(PM-010 #3, 설정 `retention-after-decision: 30d`). 확인 안 된 업로드는 예약 만료 +24시간(`abandoned-upload-grace`). 파기 뒤 메타 행 보존 `미정(Q13)` | 4종: 확정 +30일(`scheduleRetention`, `RETENTION_EXPIRED`), 신청 취소(`destroySoon`, `CANCELED`), 탈퇴 파기(`MemberDataPurgeRepository.markResidenceEvidenceForDestruction`, `MEMBER_PURGED`), 업로드 미확인(`UPLOAD_ABANDONED`) | `ResidenceEvidenceDestructionScheduler`(10분 주기, 100행, `FOR UPDATE SKIP LOCKED`, 플래그 `SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED` 기본 false) → 게이트웨이 delete(업로드 키, 최종 키). 실패 행은 다음 주기 재시도 | `deletePersonalData`가 예약: 탈퇴 파기 시 `destroy_after = LEAST(COALESCE(destroy_after, now), now)`. 기존 예약이 없거나 now보다 늦으면 파기 시각을 now로 당기고 사유를 `MEMBER_PURGED`로 바꾼다. 기존 예약이 더 이르면 시각·사유를 그대로 둔다. 원본 삭제는 위 파기 작업(꺼져 있으면 예약만). 행은 `DESTROYED`로 남음 |
+| 증빙 열람 기록(admin_account_id·login_id·행위 `EVIDENCE_VIEWED`/`EVIDENCE_VIEW_DENIED`·증빙 ID·IP) (S15P31F104-221) | `residence_evidence_access_log` V88:45, `ResidenceEvidenceAuditRecorder`. 서명 URL·객체 키는 저장하지 않음 | 후속(운영) | off(기능이 꺼져 있으면 기록 없음) | 1년(PM-010 #6, 관리자 접근 기록), 월 1회 점검 | 기간 도래 | **정리 작업 없음**(Deferred, 2027-10 전 구현. 221 Q6) | 회원과 무관 |
 | 사업자 계정(상호·사업자번호·담당자 이름·전화·이메일) | `business_account` V49·V50(담당자 열), soft delete V51 | 후속(BM, 관리자 입력) | on | `미정(Q7)` | 업체 삭제 | 관리자 | 회원과 무관 |
 | BM 광고 사진·분양·중개·파트너·매물 | V54~V60, V76·V77, `BmPhotoCleanupScheduler.java:15` | 후속(BM) | on(관리자) | 광고 운영 기간 | 사진 정리 의도 기록 | 백엔드(10분 주기) | 개인 회원 자료 아님 |
 | BM 문의 | 테이블 없음(순수 모델, [ERD.md](../ERD.md) BM 문의 절) | 후속(172) | off(capabilities DISABLED) | 5-3절 | 5-3절 | 172 구현 | 172가 테이블을 만들 때 6절 체크리스트 적용 |
@@ -89,6 +91,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 사진·음성·채팅 이미지·게시 첨부 원본 | S3(미디어 게이트웨이 Lambda, 저장소 밖), `MediaGatewayClient.java` | gps / 후속 | on | 사용자 삭제 또는 `file_meta.expires_at`까지 | 사용자 삭제, 탈퇴 파기(`MemberDataPurgeScheduler.eraseFiles`:51, 100건/시, 실패 시 다음 시각 재시도), STT 성공 후 정리(`SttResultHandler.java:94`) | 백엔드 → 게이트웨이 |
 | STT 음성 원본(실패·미요청) | 같음, `file_usage='STT_AUDIO'` | gps | on | 업로드 +24h | `expires_at` 경과 + 진행 중(`PENDING`·`PROCESSING`) STT 작업 없음 | `SttAudioExpiryScheduler` (BE-016 이번 MR, Q11, 기본 10분 주기, 게이트웨이 실패 시 다음 주기 재시도). 그 전에는 만료 후에도 남았음(G7) |
+| 거주 증빙 원본(S15P31F104-221) | S3 `residence-evidence/` prefix, 게이트웨이 purpose `RESIDENCE_EVIDENCE` + 전용 토큰 `RESIDENCE_EVIDENCE_GATEWAY_TOKEN`([계약](../../contracts/residence-evidence-storage-v1.md)). 회원 미디어(`file_meta`·`/api/v1/media`)와 분리 | 후속(221·218) | **off** | 2-1절 `residence_evidence_file` 행과 같음 | 같음 | 파기 작업 → 게이트웨이. SSE-KMS·버전 만료·복제는 게이트웨이 담당 확인 필요(계약 요청 항목 4·7) |
 | S3 버전 관리·수명주기 규칙 | 게이트웨이 계정 설정(저장소 밖) | gps / 후속 | 확인 필요 | 확인 필요 | — | 게이트웨이 담당(Deferred) |
 | Refresh Token | Redis `auth:refresh:{memberId}` `RefreshTokenStore.java:19` | core | on | 30일(`application.yaml:114`) | 로그아웃, 탈퇴 접수·파기(`revokeAll`, `MemberWithdrawalService.requestWithdrawal`) | 백엔드 |
 | 비밀번호 재설정 코드·쿨다운·시도 | Redis `auth:password-reset:*` `PasswordResetCodeStore.java:21~24` | core | on | TTL(코드 10분) | TTL | Redis. 키에 이메일 원문(Deferred: 해시 키) |
@@ -110,7 +113,7 @@
 | 구분 | 항목 |
 | --- | --- |
 | 탈퇴 접수 즉시 | Refresh Token 전체 폐기, FCM 토큰 삭제, 대기 신청 `REJECTED`, 일반 멤버 `REMOVED` |
-| 14일 뒤 파기(항상) | 계정 익명화, 소셜 계정·선호·관심·팔로우·차단·받은 알림·FCM 토큰 삭제, **탈퇴자가 actor인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED` 알림 삭제**(BE-016 이번 MR), 챗봇 대화, 임장 시작 위치 해시, 받은 스터디원 평가, 전사 구간 삭제, 현장 기록 본문 비움, **스터디 신청 소개글 NULL**(BE-016 이번 MR), 파일명 비움, 사진·음성 원본 삭제, 신고자 연결 끊기, 스터디장인 진행 중 스터디 취소 |
+| 14일 뒤 파기(항상) | 거주 증빙 원본 파기 예약(S15P31F104-221, 기능 운영 비활성이라 현재 대상 없음), 계정 익명화, 소셜 계정·선호·관심·팔로우·차단·받은 알림·FCM 토큰 삭제, **탈퇴자가 actor인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED` 알림 삭제**(BE-016 이번 MR), 챗봇 대화, 임장 시작 위치 해시, 받은 스터디원 평가, 전사 구간 삭제, 현장 기록 본문 비움, **스터디 신청 소개글 NULL**(BE-016 이번 MR), 파일명 비움, 사진·음성 원본 삭제, 신고자 연결 끊기, 스터디장인 진행 중 스터디 취소 |
 | 14일 뒤 파기(`deleteContents=true`일 때만) | **보낸 쪽지 삭제**(BE-016 이번 MR), 게시글(자동 리포트 제외)·댓글·아파트 리뷰 삭제 처리와 **본문 비움, 게시글 제목 고정 문구로 덮어쓰기**(BE-016 이번 MR, 이미 소프트 삭제된 글·댓글·리뷰 포함, 삭제된 리뷰의 기존 `deleted_reason` 유지), 채팅 본문 비움, 쓴 스터디원 평가 삭제, 채팅 이미지·게시 첨부 원본 삭제 |
 | 남는 것 | `deleteContents=false`인 게시글·댓글·아파트 리뷰(작성자 "탈퇴한 회원"), 채팅·보낸 쪽지(작성자는 파기 뒤 익명화된 닉네임 `탈퇴회원#…`, 유예 14일 동안은 기존 닉네임), 쓴 스터디원 평가(작성자 비노출), 스터디장이 쓴 스터디 제목·소개·공지·모임 장소(공동 기록), 임장 리포트·공개본, 임장 경로, STT·사진 작업 행, AI 실행 이력, 신고 기록(신고자 연결 없음, 처리 후 1년), 탈퇴 원장 |
 | 파기 후에도 일정 기간 남는 사본 | DB 덤프(최대 30일, 복원 검증된 최신 덤프 1개는 다음 백업이 생길 때까지 유지, 4-2절), AI STT 결과 캐시(최대 7일), Kafka STT 토픽(브로커 보존 기간), app·ai 로그(내부 ID만), nginx 로그(IP·UA). 로그 30일은 잠정 목표로 기간 보장 아님(4-1절) |
@@ -126,6 +129,7 @@
 | Kakao·Naver OAuth | 인가 코드 → 소셜 ID·이메일 수신 | core | on | 제3자 제공 아님(이용자가 직접 인증). 처리방침 수집 경로에 기재 |
 | SMTP(`MAIL_HOST`) | 이메일 주소, 비밀번호 재설정 코드 | core | on | 수탁자명·국외 여부 확인 필요 |
 | AWS(S3·Lambda, ap-northeast-2) | 사진·음성·채팅 이미지·게시 첨부 원본 | gps / 후속 | on | 수탁. 버전 관리·복제 확인 필요(2-2절) |
+| AWS(같은 게이트웨이, `residence-evidence/` prefix) | 거주 증빙 원본(S15P31F104-221·218) | 후속 | **off**(운영 비활성) | 수탁. 전용 토큰·SSE-KMS·버전 만료 확인 필요([계약](../../contracts/residence-evidence-storage-v1.md)) |
 | OpenAI Whisper(`STT_PROVIDER=openai`, `.env.prod.example:176~178`) | 음성 원본 | gps | on | 국외 이전(미국) 여부·수탁자 보존 기간 확인 필요 |
 | SSAFY GMS → Google Gemini(`GMS_GEMINI_ENDPOINT_URL`, `.env.prod.example:45`) | 체크리스트 개인화 입력, 챗봇 질문, 리포트 입력(현장 기록 텍스트) | 후속(AI) | 일부 on | 국외 이전·수탁 관계(SSAFY 경유) 확인 필요 |
 | Firebase FCM | 알림 제목·본문(채팅 미리보기 포함 `ChatMessagePushListener.java:112~120`), 토큰 | gps | 확인 필요 | 국외 이전 확인 필요 |
@@ -139,7 +143,7 @@
 
 보존 기간: **30일은 잠정 목표(Q2)이며 기간 보장이 아니다.** 현재 회전은 크기 기준(app·ai·redis·kafka 10MB×5)이라 로그 양에 따라
 30일보다 짧거나 길게 남을 수 있고, PostgreSQL·nginx는 회전 설정을 아직 확인하지 못했다. 일반 로그에 적용할 법령은 Dani 확인 필요.
-개인정보취급자 접속기록 1년은 `admin_audit_log`에 적용한다(PM-010 #6). 이번 작업에서 로그 회전 설정은 바꾸지 않았고,
+개인정보취급자 접속기록 1년은 `admin_audit_log`(로그인·신고 대상 열람)와 `residence_evidence_access_log`(증빙 열람·거부, S15P31F104-221 Q6에서 별도 테이블로 결정) 두 곳에 적용한다(PM-010 #6). 점검·정리 대상도 두 테이블이다. 이번 작업에서 로그 회전 설정은 바꾸지 않았고,
 `retentioncheck`가 현재 설정을 출력한다.
 
 | 로그 | 위치(근거) | 담기는 값 | 현재 회전 |
@@ -150,11 +154,12 @@
 | PostgreSQL 서버 로그 | 컨테이너 stdout. Compose에 `logging` 지정 없음(`docker-compose.prod.yml:4~32`) | 오류 시 DETAIL에 값이 들어갈 수 있음 | Docker 데몬 기본값 **확인 필요**(`retentioncheck`가 LogConfig·`log_statement` 출력) |
 | nginx access/error | `ssabangpalbang.conf:6~9`(`ssabang_safe`: `$uri`만, 쿼리 제외), `:22~23` | IP·경로·UA | 호스트 logrotate **확인 필요**(`retentioncheck`가 `/etc/logrotate.d/nginx` 출력) |
 | 관리자 접근 기록 | `admin_audit_log` | login_id·IP·행위·대상 | 1년(PM-010 #6), 정리 작업 없음 |
+| 증빙 열람 기록(S15P31F104-221) | `residence_evidence_access_log` | admin ID·login_id·행위·증빙 ID·IP | 1년(PM-010 #6), 정리 작업 없음(Deferred). 월 1회 건수는 `retentioncheck` `EVIDENCE_VIEWS_LAST_31D`·`EVIDENCE_VIEW_DENIALS_LAST_31D` |
 | CD·ops 출력 | `infra/cd/ops/lib.sh` `mask` | 마스킹된 값, 건수 | 운영자 PC·호스트 파일 |
 | 앱 SDK | Mapbox(`package.json:41` `@rnmapbox/maps` 10.3.5), expo-notifications(core 끔). 크래시·분석 SDK 없음 | Mapbox 텔레메트리 | `미정(Q12)` |
 
 app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId, sttId 등), 상태·에러 코드, 예외 클래스명, 건수·길이뿐이다.
-이메일·전화·정확 좌표·질문/전사 원문·토큰·서명 URL·재설정 코드는 남기지 않는다. nginx 접근 로그는 이 규칙의 예외로 IP·UA·경로를
+이메일·전화·정확 좌표·질문/전사 원문·토큰·서명 URL·재설정 코드는 남기지 않는다. 거주 증빙(221) 로그는 fileId·상태·오류 코드·게이트웨이 위반 규칙 이름·HTTP 상태·예외 클래스명·건수만 남기고, 서명 URL·업로드 URL·요청 헤더 값·객체 키·토큰은 남기지 않는다. nginx 접근 로그는 이 규칙의 예외로 IP·UA·경로를
 담는다(쿼리 제외). PostgreSQL 서버 로그는 오류 DETAIL에 행 값이 들어갈 수 있다.
 
 ### 4-2. 백업
@@ -163,6 +168,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | --- | --- | --- | --- | --- |
 | 배포 전 DB 덤프 | `$CFG/cd/db-auto-bootstrap-*/pre-migration.dump`, `$CFG/cd/db-rehearsal-*/production.dump`, `$CFG/cd/ops-228/rehearsal-*/prod-*.dump`(+`.sha256`). 목록은 `envcheck.sh:91`, `retentioncheck` | **30일(Q1, S15P31F104-230 develop 기준).** 단 복원 검증된 가장 최신 덤프 1개는 나이와 관계없이 다음 백업이 생길 때까지 보호. 검증된 덤프가 하나도 없으면 아무것도 지우지 않음 | `infra/backup/f104-backup-retention`: 운영 `/etc/cron.daily/f104-backup-retention`로 매일 실행, 30일 지난 덤프 폴더 삭제. 운영 설치·적용 결과는 [BE-031.md](../requirements/BE-031.md) 백업 절(2026-10-29 적용 기록) 근거 | cron(root), 담당 이상민(S15P31F104-230) |
 | 수동 백업 도구 덤프 | `backup-postgres.sh`가 만든 `BACKUP_DIR` 파일 | 30일(Q1과 같은 원칙) | `f104-backup-retention` 대상이 아님. 실제 실행 기록 없음(INF-007), 만들면 손으로 정리 | 운영자 |
+| 거주 증빙 원본(S15P31F104-221) | 저장소 `residence-evidence/`. **DB 덤프에는 `residence_evidence_file` 메타데이터만**(PM-010 #10) | 원본은 2-1절 기한(확정 +30일 등). 덤프의 메타 행은 덤프 30일(Q1) | 파기 작업이 저장소 원본 삭제. 덤프 복원 뒤 재파기는 [INF-007_OPERATIONS.md](../INF-007_OPERATIONS.md#after-restoring-a-database-dump) 8단계 | 백엔드 파기 작업, 게이트웨이 담당 |
 | S3 버전·복제 | 게이트웨이 계정(저장소 밖) | 확인 필요 | — | 게이트웨이 담당 |
 
 - DB 덤프에는 회원 자료가 들어 있다. 탈퇴 파기된 자료는 그 시점 이전 덤프에 남고, 덤프가 정리될 때 함께 사라진다.
@@ -170,7 +176,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 - 덤프는 최대 30일 남는다. 예외로 복원 검증된 가장 최신 덤프 1개는 30일이 지나도 다음 백업이 생길 때까지 남는다(복구 지점 보호).
   정리는 `f104-backup-retention`이 매일 하고(BE-031 백업 절), `retentioncheck`가 `DUMPS_OLDER_THAN_30D`, cron 설치 여부, 마지막
   실행 요약을 보여 준다.
-- 저장소 원본(사진·음성·증빙)은 DB 덤프에 들어가지 않는다. 덤프에는 `file_meta` 메타데이터만 있다(PM-010 #10).
+- 저장소 원본(사진·음성·증빙)은 DB 덤프에 들어가지 않는다. 덤프에는 `file_meta`·`residence_evidence_file` 메타데이터만 있다(PM-010 #10).
 - 복원 후 재파기 절차: [INF-007_OPERATIONS.md "Backup retention·복원 후 재파기"](../INF-007_OPERATIONS.md#backup-retention복원-후-재파기).
 
 ### 4-3. 파기 후에도 남을 수 있는 사본 (124 고지 입력)
@@ -204,8 +210,10 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | 스터디장이 쓴 스터디 제목·소개·공지·모임 장소 | gps | 스터디 존속 동안(공동 기록) | — | 남김 | — | — | API.md·웹에 "공동 기록이라 남는다" |
 | 임장 리포트·공개본 | 후속 | 스터디 공동 결과물로 유지 | — | 남김 | — | — | API.md, 웹, 앱 |
 | 신고 기록 | 후속 | 처리 후 1년. 스냅샷은 이의제기 기간 종료 시 | 기간 도래, 탈퇴 시 신고자 연결 끊기 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 30일 | 웹("처리 후 1년"), 처리방침 |
-| 관리자 접근 기록 | 후속(운영) | 1년 | 기간 도래 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 30일 | 처리방침(개인정보취급자) |
-| 거주 증빙 원본·실명 결과 | 후속(221) | 승인·반려 확정 후 30일 | 확정 +30일, 탈퇴 | 저장소 원본 삭제, 이름 파기 | 221 구현 | DB 덤프엔 메타데이터만, 원본은 저장소 수명주기 | 처리방침, 증빙 동의 화면 |
+| 관리자 접근 기록(`admin_audit_log`. 증빙 열람은 아래 "증빙 열람 기록" 행) | 후속(운영) | 1년 | 기간 도래 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 30일 | 처리방침(개인정보취급자) |
+| 거주 증빙 원본 | 후속(221 기반, 218 제출) | 승인·반려 확정 후 30일 | 확정 +30일, 신청 취소, 탈퇴 파기, 업로드 미확인(+24시간) | 저장소 원본 삭제(업로드 키·최종 키), 행은 `DESTROYED` | `ResidenceEvidenceDestructionScheduler`(플래그 `SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED`), 218이 `scheduleRetention`·`destroySoon` 호출. **운영 비활성**(`SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED=false`) | DB 덤프엔 메타데이터만(`residence_evidence_file`), 원본은 저장소 수명주기. 복원 뒤 재파기(INF-007) | 처리방침, 증빙 동의 화면(219·220) |
+| 실명 결과 | 후속(218·BE-075) | 심사 중에만 암호화 보관, 원본과 같이 파기(PM-010 #4) | 원본과 같음 | 미구현(218 범위) | 218 구현 | 덤프 30일 | 처리방침 |
+| 증빙 열람 기록 | 후속(운영, 221) | 1년(PM-010 #6), 월 1회 점검 | 기간 도래 | 정리 작업 미구현(Deferred, 2027-10 전) | 백엔드(예정) | 덤프 30일 | 처리방침(개인정보취급자) |
 | 사업자 담당자 연락처 | 후속(BM) | `미정(Q7)` | 업체 삭제 | 미정 | 관리자 | 덤프 30일 | 처리방침(해당 시) |
 | BM 문의 원본 | 후속(172) | 미처리 30일, 목적 달성·취소·철회 시 삭제 | 5-3절 | 172 구현 | 172 구현 | 덤프 30일 | 문의 동의 화면, 처리방침 |
 | BM 문의 동의·전달 증빙 | 후속(172) | `미정(Q8)` | 미정 | 미정 | 172 구현 | 덤프 30일 | 같음 |
@@ -248,10 +256,39 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 
 ### 5-4. 221 증빙 (INF-007)
 
-- 거주 증빙 원본: 승인·반려 확정 후 30일(PM-010 #3). 실명 결과는 심사 중에만 암호화 보관하고 원본과 같이 파기(PM-010 #4).
+- 거주 증빙 원본: 승인·반려 확정 후 30일(PM-010 #3). 실명 결과는 심사 중에만 암호화 보관하고 원본과 같이 파기(PM-010 #4, 218 범위).
 - 관리자 접근 기록: 1년, 월 1회 점검(PM-010 #6).
 - 백업: DB 백업엔 메타데이터만 두고, 원본은 저장소 수명주기로 파기(PM-010 #10). DB 덤프 보존 30일(Q1).
 - 탈퇴 회원 원본은 탈퇴 파기 뒤 저장소에 없어야 한다(PM-010 인수 조건). 221이 테이블을 만들 때 6절 체크리스트를 적용한다.
+
+**구현(S15P31F104-221 B, 운영 비활성).** 저장소·파기 기반만 만들었고 218의 제출·심사 상태기계는 없다.
+
+| 계약 | 실제 경로·플래그 |
+| --- | --- |
+| 저장 위치 | 테이블 `residence_evidence_file`(V88:6), 원본은 게이트웨이 purpose `RESIDENCE_EVIDENCE`, prefix `residence-evidence/`, 전용 토큰([계약](../../contracts/residence-evidence-storage-v1.md)). `FileUsage`·`/api/v1/media`와 분리(회원 재열람 경로 없음) |
+| 기능 스위치 | `ssabangpalbang.residence-evidence.enabled` ← `SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED`, 코드 기본 false. 운영 Compose에 키를 넣지 않음 |
+| 파기 작업 | `ResidenceEvidenceDestructionScheduler` ← `SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED`(기본 false, `enabled=true`이면 함께 켜야 기동). 10분 주기, 100행, 업로드 키·최종 키 delete(404는 없음), 실패 행 재시도 |
+| 30일 | `scheduleRetention(fileId, decidedAt)`: **업로드 확인(`STORED`) 뒤에만** 부른다(`PENDING`이면 `IllegalStateException`으로 롤백, 218 호출 순서 규칙. `DESTROYED`는 변화 없음, 없는 ID는 404 `RESIDENCE_EVIDENCE_NOT_FOUND`). `destroy_after = min(기존, decidedAt + retention-after-decision)`이고, 시각이 더 이르게 바뀔 때만 사유를 `RETENTION_EXPIRED`로 바꾼다 |
+| 취소 | `destroySoon(fileId, CANCELED)` → `destroy_after = min(기존, now)`, 시각이 더 이르게 바뀔 때만 사유를 `CANCELED`로 바꾼다 |
+| 탈퇴 | `MemberDataPurgeRepository.deletePersonalData` → `markResidenceEvidenceForDestruction`(그 회원의 미파기 행. 탈퇴 파기 시 `destroy_after = LEAST(COALESCE(destroy_after, now), now)`. 기존 예약이 없거나 now보다 늦으면 파기 시각을 now로 당기고 사유를 `MEMBER_PURGED`로 바꾼다. 기존 예약이 더 이르면 시각·사유를 그대로 둔다) |
+| 열람 | `POST /api/v1/admin/review/residence-evidence-files/{fileId}/view-url`, `REVIEW` 권한 + 지정 관리자 allowlist(`SSABANGPALBANG_RESIDENCE_EVIDENCE_REVIEWER_ADMIN_IDS`, 비면 아무도 못 봄), 서명 URL 5분 이하. 열람·거부를 `residence_evidence_access_log`(V88:45)에 기록 |
+| 점검 | `Invoke-F104Ops -Step retentioncheck` 2-1절: `RESIDENCE_EVIDENCE_ENABLED`·`RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED`(true/false/ABSENT/OTHER), `RESIDENCE_EVIDENCE_STORED`, `RESIDENCE_EVIDENCE_NOT_DESTROYED`, `RESIDENCE_EVIDENCE_DESTROY_OVERDUE`, `EVIDENCE_VIEWS_LAST_31D`, `EVIDENCE_VIEW_DENIALS_LAST_31D`(테이블이 없으면 `TABLE_ABSENT`) |
+| 복원 | [INF-007_OPERATIONS.md](../INF-007_OPERATIONS.md#after-restoring-a-database-dump) 8단계 |
+| 끄기·알려진 제약 | 기능을 끄면 파기 작업도 멈춘다(스케줄러는 두 플래그가 모두 true일 때만 생김). 끄는 절차와 verify 뒤 앱 중단 시 고아 객체: [INF-007_OPERATIONS.md](../INF-007_OPERATIONS.md) "Residence evidence" 절 |
+
+6절 체크리스트 처리(221 B):
+
+| 항목 | 처리 |
+| --- | --- |
+| 2절 행 | 2-1 `residence_evidence_file`·`residence_evidence_access_log`, 2-2 원본, 3절 수신자, 4-1·4-2 |
+| 탈퇴 파기 경로 | `deletePersonalData`에 예약 UPDATE, `MemberWithdrawalPostgresTest` 케이스(backend) |
+| 저장소 원본 | `markFilesForErasure` 대신 별도 파기 작업(`ResidenceEvidenceDestructionScheduler`). 사본 없음 |
+| 스케줄러·끄는 플래그 | 위 파기 작업, 기본 false |
+| `retentioncheck` 건수 | 위 "점검" 행 |
+| 고지 | API.md 관리자 API 절(backend). 앱·웹 탈퇴 안내와 처리방침(124)은 218 공개 때 맞춘다(지금은 수집 없음) |
+| 로그 | fileId·상태·코드·위반 규칙 이름·예외 클래스·건수만(4-1절) |
+| 외부 전송 | 3절 AWS 행 |
+| 5절 계약 행 | 거주 증빙 원본·실명 결과·증빙 열람 기록 |
 
 ## 6. 후속 기능 추가 체크리스트
 
@@ -285,6 +322,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | Q10 | 탈퇴 원장 보존 | 미정 | 파기 완료 후 1년 / 영구(개인정보 없음) | 파기 이행 증빙 목적 |
 | Q11 | 실패·미요청 STT 음성 24시간 정리 | **확정** | 만료 즉시 정리(`SttAudioExpiryScheduler`, BE-016 이번 MR) | 만료 후 재시도는 이미 거부(`SttRetryTransaction.java:149~150`) |
 | Q12 | core 지도 Mapbox 텔레메트리 | Deferred | 끄기(`setTelemetryEnabled(false)`) / 데이터 보안 선언 | FE·124 확인 |
+| Q13 | 파기된 증빙의 메타 행(`residence_evidence_file`, `DESTROYED`) 보존 | 미정 | 심사 결과와 같이 / 파기 즉시 키·크기 비움 | 원본은 지워지고 회원 ID·키·시각만 남는다. 218 심사 결과 테이블과 함께 정한다(S15P31F104-221) |
 
 ## 8. 근거 파일 색인
 
@@ -361,6 +399,9 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | `envcheck.sh` | `infra/cd/ops/envcheck.sh` |
 | `retentioncheck.sh` (BE-016 이번 MR) | `infra/cd/ops/retentioncheck.sh` |
 | `f104-backup-retention` | `infra/backup/f104-backup-retention` |
+| `V88` (S15P31F104-221) | `backend/src/main/resources/db/migration/V88__create_residence_evidence_file.sql` |
+| `ResidenceEvidence*` (S15P31F104-221) | `backend/src/main/java/com/ssafy/ssabangpalbang/residenceevidence/` (`service/ResidenceEvidenceFileService.java`, `service/ResidenceEvidenceDestructionScheduler.java`, `service/ResidenceEvidenceAuditRecorder.java`, `gateway/GatewayResidenceEvidenceStorage.java`) |
+| 증빙 저장소 계약 | `contracts/residence-evidence-storage-v1.md` |
 | `backup-postgres.sh` | `infra/scripts/backup-postgres.sh` |
 | `settings.tsx` | `frontend/app/(app)/settings.tsx` |
 | `package.json` | `frontend/package.json` |
@@ -387,3 +428,5 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | 2026-10-30 | 덤프 보존 Q1 7일 → 30일(develop S15P31F104-230 `f104-backup-retention`·BE-031.md에 맞춤), BE-016 덤프 정리 스크립트 철회, BE-031.md를 탈퇴 데이터 기준 문서로 연결, 운영 파기 플래그가 2026-10-28 켜졌다는 BE-031 기록 반영 | 사용자 결정(라운드2) |
 | 2026-10-30 | develop이 V83·V84(사진 초안·챗봇 사진 참조)를 먼저 써서 알림 actor 인덱스 마이그레이션을 V85로 변경 | S15P31F104-55 |
 | 2026-10-30 | develop에 V86(`add_ugc_rules_agreement`, S15P31F104-115)이 먼저 들어와 알림 actor 인덱스 마이그레이션을 V87로 변경 | S15P31F104-55 |
+| 2026-10-30 | S15P31F104-221 B: 거주 증빙 저장·열람 기록 행(V88), 원본 저장소·외부 전송·백업 행, 5절 계약 행을 실제 경로·플래그로, 5-4 구현 표와 6절 체크리스트 처리, Q13(파기된 증빙 메타 행 보존) 추가. 기능은 운영 비활성 | S15P31F104-221 |
+| 2026-10-30 | S15P31F104-221 수정 라운드1: 증빙 파기 사유 규칙을 실제 동작으로(탈퇴는 `LEAST(COALESCE(destroy_after, now), now)`, 기존 예약이 없거나 늦을 때만 `MEMBER_PURGED`), `scheduleRetention`은 `STORED` 뒤에만(리뷰 m1·m3) | S15P31F104-221 |
