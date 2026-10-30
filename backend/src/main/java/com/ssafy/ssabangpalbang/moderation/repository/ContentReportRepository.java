@@ -38,11 +38,11 @@ public class ContentReportRepository {
         return jdbc.sql("""
                         INSERT INTO content_report (
                             reporter_id, target_type, target_id, target_part, target_owner_id,
-                            reason, description, snapshot
+                            reason, description, snapshot, generation_snapshot_json
                         )
                         VALUES (
                             :reporterId, :targetType, :targetId, :targetPart, :ownerId,
-                            :reason, :description, :snapshot
+                            :reason, :description, :snapshot, CAST(:generation AS jsonb)
                         )
                         ON CONFLICT (reporter_id, target_type, target_id, target_part) DO NOTHING
                         RETURNING id
@@ -55,6 +55,7 @@ public class ContentReportRepository {
                 .param("reason", report.reason().name())
                 .param("description", report.description())
                 .param("snapshot", report.snapshot())
+                .param("generation", report.generationSnapshotJson())
                 .query(Long.class)
                 .optional();
     }
@@ -128,8 +129,14 @@ public class ContentReportRepository {
             Long ownerId,
             ContentReportReason reason,
             String description,
-            String snapshot
+            String snapshot,
+            String generationSnapshotJson
     ) {
+        public NewReport(Long reporterId, ContentReportTargetType targetType, Long targetId,
+                         String targetPart, Long ownerId, ContentReportReason reason,
+                         String description, String snapshot) {
+            this(reporterId, targetType, targetId, targetPart, ownerId, reason, description, snapshot, null);
+        }
     }
 
     public record Row(

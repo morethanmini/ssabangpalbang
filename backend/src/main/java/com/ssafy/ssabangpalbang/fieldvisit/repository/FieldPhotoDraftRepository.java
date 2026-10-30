@@ -46,4 +46,9 @@ public interface FieldPhotoDraftRepository extends JpaRepository<FieldPhotoDraft
             @Param("sessionId") Long sessionId,
             @Param("memberId") Long memberId
     );
+
+    /** BE-076: AI 분석 결과를 반영할 때 적용·취소와 겹치지 않게 잠근다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM FieldPhotoDraft d WHERE d.id = :id")
+    Optional<FieldPhotoDraft> findByIdForUpdate(@Param("id") Long id);
 }

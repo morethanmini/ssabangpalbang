@@ -2,8 +2,8 @@
 
 - Jira: S15P31F104-236 [BE-076] (담당 박진우)
 - 함께 쓰는 이슈: S15P31F104-40 [FE-006] 화면(박진우), S15P31F104-41 [AI-005] 항목 추천(박효정), S15P31F104-39 [AI-004] 사진 관찰(박진우), S15P31F104-42 [AI-006] 리포트 반영(박효정), S15P31F104-237 [QA-014]
-- 상태: **1단계 구현됨(2026-10-29)**. 초안 접수·조회·일괄 적용·취소와 V83 스키마는 구현했습니다. 아래 "합의할 것" 1~3(AI 작업 연결, 품질 점검 중복, 보관 기간)은 합의 뒤 2단계로 합니다. 지금 초안은 바로 `READY`이고 추천은 빈 목록입니다.
-- 마이그레이션: **V83** `V83__create_field_photo_draft.sql`(2026-10-29 기준 develop·원격 브랜치 최고 V82). 윤다인(Dani) 님 확인 필요. `photo_job.draft_id`는 합의 뒤 별도 마이그레이션으로 추가합니다.
+- 상태: **1단계 구현됨(2026-10-29)**, **2단계(AI 분석 연결) 백엔드 구현(2026-10-30)**. AI 연결 방식은 2026-10-30 박효정 님과 합의했습니다(4장). 새 분석 단계는 설정 `PHOTO_DRAFT_ANALYSIS_ENABLED`(기본 꺼짐)로 켜며, 꺼져 있으면 지금처럼 초안이 바로 `READY`이고 추천은 빈 목록입니다.
+- 마이그레이션: **V83** `V83__create_field_photo_draft.sql`(1단계), **V89** `V89__add_photo_draft_analysis.sql`(2단계: `photo_job.draft_id`, 관찰문 표). 윤다인(Dani) 님 확인 필요.
 
 ## 1. 흐름
 
@@ -142,39 +142,88 @@ ALTER TABLE field_record
 - 되돌리기: 새 표 두 개와 새 열 두 개만 추가하므로, 롤백은 열·표 삭제로 끝납니다. 기존 행은 바꾸지 않습니다.
 - `field_record.source_type`은 `TEXT`/`PHOTO` 그대로입니다(계약 보존).
 
-## 4. AI-005 계약(박효정 님과 합의할 부분)
+## 4. AI 분석 연결 (2026-10-30 박효정 님과 합의)
 
-BE → AI 요청(관찰문은 AI-004 결과):
+### 흐름
 
-```json
-{
-  "draftId": 31,
-  "photoVersion": "file sha256",
-  "observations": [{ "observationId": "obs-1", "text": "주차장 입구 바닥에 물이 고여 있음" }],
-  "candidates": [{ "checklistItemId": 501, "code": "PRK-012", "category": "주차·차량", "question": "비 온 뒤 배수 상태" }]
-}
+```
+[1] 초안 접수 (분석 켜짐이면 status=ANALYZING, analysis.state=RUNNING)
+  → photo_job(draft_id, stage=OBSERVATION) 발행            ── AI-004: 사진을 보고 관찰문 작성
+  → 결과 COMPLETED: 관찰문을 field_photo_draft_observation에 저장
+  → photo_job(draft_id, stage=ITEM_SUGGESTION) 발행        ── AI-005: 관찰문을 후보 항목에 연결만
+  → 결과 COMPLETED: 제안을 field_photo_draft_suggestion에 저장, suggestionVersion 계산
+  → 초안 READY. 사용자가 확인하고 [3] 일괄 적용
 ```
 
-AI → BE 응답:
+- 기존 사진 작업 큐(BE-015)에 단계 두 개를 추가합니다. 접수 때는 작업만 등록하고 결과는 [2] 초안 조회로 받습니다. 앱은 `status=ANALYZING`인 동안 다시 조회합니다.
+- `photo_job`은 기록(`field_record_id`)이나 초안(`draft_id`) 중 **하나에만** 연결합니다. 분석 단계(OBSERVATION·ITEM_SUGGESTION)는 초안에, 품질 점검(QUALITY_CHECK)은 기록에 연결합니다. 임시 현장 기록은 만들지 않습니다.
+- **AI-004 관찰문 저장 위치:** 백엔드 DB `field_photo_draft_observation`(초안·관찰 ID별 관찰문). AI-005 요청은 이 표에서 만들어 보내므로, AI-005는 사진을 다시 받지 않습니다.
+- 관찰문이 하나도 없으면 AI-005를 부르지 않고 `READY` + `SUCCEEDED` + 빈 제안입니다.
+- AI는 제안만 하고 자동 선택하지 않습니다. 사용자가 적용한 것만 기록됩니다.
+
+### Kafka 메시지 (schemaVersion 2)
+
+토픽은 기존 `field-visit.photo-job.request.v1` / `result.v1`을 그대로 씁니다. **분석 단계만 `schemaVersion: 2`**이고, 품질 점검은 지금처럼 1입니다. 모르는 필드는 양쪽 모두 거부합니다.
+
+요청 OBSERVATION (AI-004):
 
 ```json
-{
-  "state": "SUCCEEDED | FAILED | FALLBACK",
-  "suggestions": [{ "observationId": "obs-1", "checklistItemId": 501, "observationText": "...", "reason": "...", "uncertainty": "LOW" }]
-}
+{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"OBSERVATION",
+ "photoFileId":901,"objectKey":"field-photo/…","contentType":"image/jpeg",
+ "draftId":31,"photoVersion":"<file_meta.content_etag 또는 file-901>"}
 ```
 
-- BE 검증: `checklistItemId`는 요청 `candidates` 안에만, `observationId`는 요청 `observations` 안에만 있어야 합니다. 벗어나면 그 제안만 버리고 로그에는 ID·개수만 남깁니다.
-- 같은 항목 중복 제안은 첫 번째만 씁니다. 후보 없음은 빈 목록(`SUCCEEDED`)입니다.
+요청 ITEM_SUGGESTION (AI-005, 사진 정보 없음):
+
+```json
+{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION",
+ "draftId":31,"photoVersion":"…",
+ "observations":[{"observationId":"obs-1","text":"주차장 입구 바닥에 물이 고여 있음"}],
+ "candidates":[{"checklistItemId":501,"category":"주차·차량","question":"비 온 뒤 배수 상태"}]}
+```
+
+- `candidates`는 이 참여자의 이 임장 체크리스트 항목 전체(최대 200개)입니다. `question`은 항목 제목입니다.
+
+결과(공통 필드 `schemaVersion`·`jobId`·`attemptNo`·`stage`·`status`, PROCESSING·FAILED는 품질 점검과 같음):
+
+```json
+{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"OBSERVATION","status":"COMPLETED","completedAt":"…",
+ "observation":{"state":"SUCCEEDED","observations":[{"observationId":"obs-1","text":"…"}],
+                "meta":{"model":"qwen3-vl-8b","promptVersion":"obs-v1"}}}
+
+{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION","status":"COMPLETED","completedAt":"…",
+ "suggestion":{"state":"SUCCEEDED","suggestions":[{"observationId":"obs-1","checklistItemId":501,
+               "observationText":"…","reason":"…","uncertainty":"LOW"}],
+               "meta":{"model":"…","promptVersion":"sug-v1"}}}
+```
+
+- `state`: `SUCCEEDED`(맞는 항목이 없으면 빈 목록) 또는 `FALLBACK`(대체 방식으로 만든 결과). 실패는 `status: FAILED` + `failCode`.
+- `uncertainty`: `LOW | MEDIUM | HIGH`만 씁니다(숫자 신뢰도 없음).
+- 추적은 `jobId`·`attemptNo`로 합니다. `meta.model`·`meta.promptVersion`(각 100자 이내)은 단계별로 `photo_job`에 저장하며, `suggestionVersion`과는 별개입니다.
+- 크기 제한: 관찰문 최대 20개·각 1000자, 제안 최대 50개, `reason` 500자, `observationText` 2000자, 관찰 ID 50자.
+
+### 백엔드 검증과 처리
+
+- 제안의 `checklistItemId`는 요청 `candidates` 안에만, `observationId`는 저장한 관찰문 안에만 있어야 합니다. 벗어나면 그 제안만 버리고 로그에는 ID·개수만 남깁니다. 같은 항목 중복 제안은 첫 번째만 씁니다.
 - `suggestionVersion` = 저장한 제안 목록의 SHA-256(관찰 ID·항목 ID·관찰문 순서대로).
+- 어느 단계든 `FAILED`(시간 초과·발행 실패 포함)면 초안은 `READY` + `analysis.state=FAILED` + `failCode`입니다. 기본 항목을 채우지 않고 직접 선택은 그대로 둡니다.
+- 적용·취소된 초안에는 늦게 온 결과를 반영하지 않습니다. 적용·취소 때 남은 분석 작업은 취소합니다.
+- 결과는 지금처럼 현재 `attemptNo`일 때만 반영합니다.
+
+### 배포 순서
+
+1. **AI 서버 먼저:** `schemaVersion: 2`와 두 단계를 받을 수 있게 배포합니다. 품질 점검(v1)은 그대로입니다.
+2. **백엔드:** 이 변경을 배포합니다(분석 설정 꺼짐이라 동작은 그대로).
+3. **분석 켜기:** 백엔드 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`(사진 작업 큐 `PHOTO_JOB_ENABLED=true` 필요).
+4. 되돌리기: 설정을 끄면 새 초안은 바로 `READY`입니다. 이미 분석 중인 초안은 결과가 오면 반영되고, 안 오면 시간 초과로 `FAILED`가 됩니다.
 
 ## 5. 합의할 것
 
-1. **AI 작업 연결 방식(박효정 님):** 기존 사진 작업 큐(BE-015 `photo_job`)에 `ITEM_SUGGESTION` 단계를 추가하는 안을 제안합니다. 지금 `photo_job.field_record_id`가 필수라서, 초안에 쓰려면 `draft_id`를 추가하고 둘 중 하나만 있게 바꿔야 합니다(이것도 V83). 동기 HTTP 호출로 할지도 정해야 합니다.
-2. **품질 점검(AI-003)·비식별화(AI-002) 중복:** (품질 점검은 2026-10-30 구현: 같은 초안·같은 사진의 PHOTO 기록은 작업 하나를 함께 쓰고, 작업을 가진 기록이 지워지거나 사진이 바뀌면 다른 기록이 이어받음. 스키마 변경 없음. 비식별화 단계는 AI-002 연결 때 같은 방식으로.) 지금은 PHOTO 기록마다 품질 점검 작업이 생깁니다. 한 사진을 항목 3개에 적용하면 같은 파일을 3번 점검합니다. 안: 초안 접수 때 한 번만 하고, 적용으로 만든 PHOTO 기록은 같은 파일의 기존 결과를 이어받게(`photo_file_id`로 재사용).
-3. **취소·방치 초안과 임시 파일 보관 기간:** 안: 적용·취소되지 않은 초안은 임장 종료 뒤 7일에 `CANCELED`로 바꾸고, 어디에도 연결되지 않은 파일은 기존 미디어 정리 규칙을 따릅니다.
-4. **제안 없이 적용:** AI-005 전이나 실패 때도 사용자가 직접 항목을 골라 적용할 수 있게 하는 안입니다(위 [3]이 이미 허용).
-5. **화면(FE-006):** 지금의 사진 캡션 목업(`USE_PHOTO_CAPTION_MOCK`)을 이 초안 조회·적용으로 바꿉니다.
+1. ~~AI 작업 연결 방식~~: 4장으로 합의(2026-10-30).
+2. **품질 점검(AI-003)·비식별화(AI-002) 중복:** 품질 점검은 2026-10-30 구현(같은 초안·같은 사진의 PHOTO 기록은 작업 하나를 함께 씀). 비식별화 단계는 AI-002 연결 때 같은 방식으로.
+3. **취소·방치 초안과 임시 파일 보관 기간:** 아직 미정. 안: 적용·취소되지 않은 초안은 임장 종료 뒤 7일에 `CANCELED`로 바꾸고, 어디에도 연결되지 않은 파일은 기존 미디어 정리 규칙을 따릅니다.
+4. **제안 없이 적용:** AI 전이나 실패 때도 사용자가 직접 항목을 골라 적용할 수 있습니다([3]이 이미 허용).
+5. **화면(FE-006):** `ANALYZING`인 동안 초안을 다시 조회해 제안이 오면 보여 줍니다.
 
 ## 6. 테스트 계획
 

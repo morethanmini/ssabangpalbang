@@ -496,7 +496,7 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
-| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 1단계 | 박진우 |
+| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 2단계(AI 분석 연결, 기본 꺼짐) | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports/cumulative` | 같은 단지 누적 리포트 조회 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
@@ -18359,14 +18359,18 @@ Content-Type: application/json
 ## 사진 초안 접수·조회·일괄 적용·취소
 
 Method: POST / GET / POST / DELETE
-Progress: 1단계 완료(AI 항목 추천 연결 전)
+Progress: 2단계 백엔드 완료(AI 분석 연결, 설정 기본 꺼짐)
 URI: /api/v1/studies/{studyId}/field-visit/photo-drafts
 담당자: 박진우
 연동여부: Yes(FE-006 체크리스트 "사진 한 장으로 여러 항목 기록")
 
 BE-076(S15P31F104-236). 사진 1장을 항목을 고르기 전에 초안으로 받고, 사용자가 고른 항목마다 사진 연결·관찰문·완료를 한 번에 적용한다. 설계: `docs/contracts/be-076-photo-draft-apply-DRAFT.md`.
 
-- 지금은 AI 항목 추천(AI-005)이 연결 전이라 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다. 사용자가 직접 항목을 골라 적용한다.
+- AI 분석 설정(`PHOTO_DRAFT_ANALYSIS_ENABLED`, 기본 꺼짐)이 꺼져 있으면 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다.
+- 켜져 있으면 접수 응답이 `status=ANALYZING`, `analysis.state=RUNNING`이다. 사진 작업 큐에서 AI-004 관찰 → AI-005 항목 추천을 거쳐 `READY`가 되며, 앱은 `ANALYZING`인 동안 조회를 반복한다(2초 간격, 최대 약 2분).
+  - 결과: `SUCCEEDED`(맞는 항목이 없으면 빈 목록), `FALLBACK`(대체 방식), `FAILED` + `failCode`(시간 초과 포함). 실패해도 기본 항목을 채우지 않는다.
+  - 분석 중에도 직접 골라 적용할 수 있다. 적용·취소하면 남은 분석은 멈추고 늦게 온 결과는 반영하지 않는다.
+  - AI는 제안만 한다. 사용자가 적용한 항목만 기록된다. Kafka 계약·배포 순서는 설계 문서 4장.
 - 초안은 리포트 근거가 아니다. 적용해서 만든 `field_record`만 리포트에 들어간다.
 - 권한: 활성 회원, 이 스터디 임장의 진행 중 참여자(접수·적용·취소). 조회는 본인 초안만(남의 초안은 404).
 
@@ -24360,6 +24364,23 @@ basisType = NONE
 #### 8-1. AI 서비스 구성 (2026-08-01 변경)
 
 - 백엔드는 `POST /internal/v1/chatbot/answers`(FastAPI)를 HTTP로 호출한다.
+- FE-014/AI-017 생성 추적: 응답의 선택 필드 `generation`을 답변과 함께 저장한다. 계약과 배포 순서는 [FE-014 모델 추적](requirements/FE-014-MODEL-TRACE.md)을 따른다.
+
+  ```json
+  {
+    "generation": {
+      "mode": "LLM",
+      "provider": "gms-gemini",
+      "modelName": "요청한 모델명 또는 별칭",
+      "modelVersion": "제공사 응답에 포함된 모델 버전 또는 null",
+      "promptVersion": "sha256-프롬프트 모듈 소스 해시"
+    }
+  }
+  ```
+
+  `mode`는 `LLM`, 실거래 SQL 답변 `TRANSACTION`, 근거 부족 고정 안내 `STATIC`이다. 모델을 쓰지 않은 답변의 모델·프롬프트 정보는 null이다. 구버전 AI 응답과 과거 메시지는 `generation=null`을 허용하며 현재 설정으로 채우지 않는다.
+  앱의 신고 요청은 기존 `targetType=CHATBOT_ANSWER`, `targetId=messageId`, 사유·설명 그대로다. 서버가 본인 대화의 완료된 답변에서 생성 정보를 읽어 `content_report.generation_snapshot_json`에 최초 접수 시 복사한다. 재신고는 사유·설명만 갱신하며 생성 사본은 바꾸지 않는다.
+  기존 AI_OPS 권한·관리자 세션·열람 감사 기록이 적용되는 `GET /api/v1/admin/ai-ops/reports/targets/CHATBOT_ANSWER/{messageId}`의 `data.reports[].generation`으로 신고 당시 생성 정보를 읽는다. 원본이 삭제돼도 사본은 유지되고, 회원용 신고 응답에는 생성 정보를 추가하지 않는다.
 - 근거 검색용 임베딩 모델을 **SSAFY GPU에서 EC2 CPU로 옮겼다.**
 
 ```

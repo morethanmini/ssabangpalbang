@@ -23,6 +23,7 @@ FIXTURE_NAMES = (
     "chatbot_answer_response_none.json",
     "chatbot_answer_response_report.json",
     "chatbot_answer_response_web.json",
+    "chatbot_answer_response_generation.json",
 )
 
 
@@ -84,6 +85,13 @@ def test_f3_fallback_fixture_parses_with_fallback_flag() -> None:
     assert response.fallbackToWeb is True
     assert response.answer == ""
     assert response.sources == []
+
+
+def test_generation_fixture_preserves_requested_and_resolved_versions() -> None:
+    response = ChatbotAnswerResponse.model_validate(_load("chatbot_answer_response_generation.json"))
+    assert response.generation.modelName == "requested-alias"
+    assert response.generation.modelVersion == "resolved-model-snapshot"
+    assert response.generation.promptVersion == "sha256-" + "0" * 64
 
 
 def test_f4_undefined_request_field_is_rejected() -> None:

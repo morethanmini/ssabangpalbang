@@ -49,7 +49,8 @@ public class ContentReportService {
                         target.ownerId(),
                         request.reason(),
                         description,
-                        target.snapshot()
+                        target.snapshot(),
+                        target.generationSnapshotJson()
                 ))
                 .flatMap(contentReportRepository::findById)
                 .map(created -> ContentReportResponse.of(created, false))
