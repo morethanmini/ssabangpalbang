@@ -87,6 +87,15 @@ else
 fi
 
 sec "2. withdrawal ledger and purge targets (counts only)"
+if ! INQUIRY_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.bm_inquiry') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
+  req_fail INQUIRY_SCHEMA_UNREADABLE
+elif [ "$INQUIRY_SCHEMA" = 1 ]; then
+  count INQUIRY_UNPROCESSED_EXPIRED inquiry_expired "SELECT count(*) FROM bm_inquiry WHERE lifecycle='ACTIVE' AND delivery_status='NOT_DELIVERED' AND received_at<=now()-interval '30 days'"
+  count INQUIRY_WITHDRAWN_CONTACTS inquiry_withdrawn "SELECT count(*) FROM bm_inquiry i JOIN member m ON m.id=i.member_id WHERE m.status='WITHDRAWN' AND i.contact_ciphertext IS NOT NULL"
+  count INQUIRY_DELETION_UNCONFIRMED inquiry_followup "SELECT count(*) FROM bm_inquiry WHERE deletion_follow_up IN ('REQUIRED','REQUESTED')"
+else
+  kv INQUIRY_SCHEMA "ABSENT (before V89)"
+fi
 if ! METRIC_SCHEMA=$(pg_ro "SELECT CASE WHEN to_regclass('public.service_metric_event') IS NULL THEN 0 ELSE 1 END" 2>>"$ERRLOG"); then
   req_fail METRIC_SCHEMA_UNREADABLE
 elif [ "$METRIC_SCHEMA" = 1 ]; then

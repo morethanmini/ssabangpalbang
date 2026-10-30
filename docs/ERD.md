@@ -1130,3 +1130,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 ## BE-018 지표 추가 (V88)
 
 `member(1) → service_metric_consent(0..1)`, `member(1) → service_metric_event(N)`. 이벤트는 (member_id,origin,event_id) UNIQUE, resource_kind/resource_id/placement/type만 허용, 기간·업체·만료 인덱스. business_id는 선택 FK. 회원 동의 철회/탈퇴 시 삭제하며 기간 집계는 원장을 직접 읽는다. 자유 JSON·전화·GPS·내용 저장 열 없음. [계약](requirements/BE-018.md).
+
+## BE-040 문의 (V89)
+
+`member`, `business_account` → `bm_inquiry(UUID)` → `bm_inquiry_action`. 요청 UUID·행동 UUID 고유, 연락처는 AAD 결합 AES-GCM 암호문. 상태·접수/전달/종료 시각·증빙 기간 스냅샷·업체 삭제 요청/확인을 따로 보관. 회원/업체/미처리·증빙 만료 인덱스. [계약](requirements/BE-040.md). 기존 '테이블 없음' 표시는 BE-077 시점 기록이며 V89부터 본 절을 따른다.
