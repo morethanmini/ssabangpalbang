@@ -255,6 +255,7 @@ function readLiveFeed(
       revision: a.revision,
       id: a.id as string,
       category: 'PRESALE',
+      measurementSource: 'LIVE',
       campaignType: a.campaignType,
       advertiserName: a.advertiserName,
       title: a.title,

@@ -184,6 +184,7 @@ export function ContextualDetailAds({
             <ScrollView style={styles.scroll} contentContainerStyle={styles.cards}>
               {hasListings ? (
                 <ListingSection
+                  measurementLive={liveListings?.mode==='READY'}
                   items={listingModels}
                   sponsoredAds={ads}
                   context={{ placement: 'DETAIL', apartmentId }}
