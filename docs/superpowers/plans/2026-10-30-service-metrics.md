@@ -30,8 +30,8 @@
 
 **Interfaces:** recordClient(memberId, MetricRequest), recordServer(memberId, type, requestId), consent(memberId, version), revoke(memberId), summary(from,to).
 
-- [ ] 실패 테스트: 미동의 거부, 재시도 1건, UUID 충돌, 서버 이벤트 위조 거부, 철회 삭제, 기간 집계.
-- [ ] RED 확인: gradlew test --tests '*ServiceMetrics*'.
-- [ ] 최소 구현과 기존 업무 서비스 연결, 관리자 권한·no-store.
-- [ ] GREEN: 대상 테스트·PostgreSQL 동시성·전체 test.
-- [ ] 문서와 검증 증거를 기록하고 커밋.
+- [x] 실패 테스트: 미동의 거부, 재시도 1건, UUID 충돌, 서버 이벤트 위조 거부, 철회 삭제, 기간 집계.
+- [x] RED 확인: gradlew test --tests '*ServiceMetrics*'.
+- [x] 최소 구현과 기존 업무 서비스 연결, 관리자 권한·no-store.
+- [x] GREEN: 대상 테스트·PostgreSQL 동시성·전체 test(최종 통합 스택).
+- [x] 문서와 검증 증거를 기록하고 커밋.
