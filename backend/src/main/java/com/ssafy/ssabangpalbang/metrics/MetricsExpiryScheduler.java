@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 @Component @RequiredArgsConstructor
 public class MetricsExpiryScheduler {
     private final ServiceMetricsService service;
+    private final MetricsPolicy policy;
     @Scheduled(fixedDelayString="${app.metrics.expiry-delay-ms:3600000}")
-    public void expire(){service.expire();}
+    public void expire(){if(policy.cleanupEnabled())service.expire();}
 }
