@@ -16,6 +16,7 @@ import { ApartmentMergePage } from '@/pages/apartments/ApartmentMergePage';
 import { ApartmentRegisterPage } from '@/pages/apartments/ApartmentRegisterPage';
 import { ApartmentTransferPage } from '@/pages/apartments/ApartmentTransferPage';
 import { KaptDuplicateListPage } from '@/pages/apartments/KaptDuplicateListPage';
+import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
@@ -83,7 +84,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '사업자 관리',
     access: 'BM',
     menu: 'bm',
-    element: placeholder('사업자 관리', '박진우', 'FE-036'),
+    element: <BusinessListPage />,
   },
   {
     path: '/bm/ads',
