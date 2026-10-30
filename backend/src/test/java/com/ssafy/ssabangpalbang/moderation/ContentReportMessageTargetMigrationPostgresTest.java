@@ -21,14 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * BE-034 V91(신고 대상 CHECK에 MESSAGE 추가)이 바로 앞 버전까지 적용된 DB에 올라가고 기존 신고 행을 바꾸지 않는지 확인한다.
- * 앞 버전은 파일 목록에서 V91 아래 최고 번호로 고른다(이 브랜치는 V88, develop 병합 뒤에는 V90).
+ * BE-034 V92(신고 대상 CHECK에 MESSAGE 추가)이 바로 앞 버전까지 적용된 DB에 올라가고 기존 신고 행을 바꾸지 않는지 확인한다.
+ * 앞 버전은 파일 목록에서 V92 아래 최고 번호로 고른다(develop 병합 뒤에는 V91).
  */
 @Tag("postgres")
 @Testcontainers
 class ContentReportMessageTargetMigrationPostgresTest {
 
-    private static final MigrationVersion V91 = MigrationVersion.fromVersion("91");
+    private static final MigrationVersion V92 = MigrationVersion.fromVersion("92");
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = Be033PostgresContainerFactory.create();
@@ -39,7 +39,7 @@ class ContentReportMessageTargetMigrationPostgresTest {
         String previous = previousVersion(url);
         migrate(url, previous);
         JdbcTemplate db = jdbc(url);
-        assertThat(applied(db, "91")).isZero();
+        assertThat(applied(db, "92")).isZero();
         Long authorId = insertMember(db, "author@example.test", "작성자");
         Long reporterId = insertMember(db, "reporter@example.test", "신고자");
         Long postId = db.queryForObject("""
@@ -58,7 +58,7 @@ class ContentReportMessageTargetMigrationPostgresTest {
 
         migrate(url, null);
 
-        assertThat(applied(db, "91")).isOne();
+        assertThat(applied(db, "92")).isOne();
         assertThat(db.queryForList("SELECT * FROM content_report ORDER BY id")).isEqualTo(before);
         insertMessageReport(db, reporterId, authorId, 81L);
         assertThat(db.queryForObject(
@@ -86,12 +86,12 @@ class ContentReportMessageTargetMigrationPostgresTest {
                 """, Long.class, email, nickname);
     }
 
-    /** V91 바로 아래 버전. Flyway 무료판은 없는 target을 허용하지 않아 실제 파일에서 고른다. */
+    /** V92 바로 아래 버전. Flyway 무료판은 없는 target을 허용하지 않아 실제 파일에서 고른다. */
     private static String previousVersion(String url) {
         MigrationInfo[] all = flyway(url, null).info().all();
         return Arrays.stream(all)
                 .map(MigrationInfo::getVersion)
-                .filter(version -> version != null && version.compareTo(V91) < 0)
+                .filter(version -> version != null && version.compareTo(V92) < 0)
                 .max(MigrationVersion::compareTo)
                 .orElseThrow()
                 .getVersion();

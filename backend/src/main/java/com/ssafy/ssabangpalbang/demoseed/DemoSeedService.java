@@ -385,6 +385,7 @@ public class DemoSeedService {
             );
             report.complete(
                     resultJson,
+                    null,
                     sha256(resultJson.toString()),
                     visitedAt.plus(Duration.ofHours(2))
             );

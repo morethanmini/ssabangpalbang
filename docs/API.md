@@ -36829,7 +36829,7 @@ URI: /api/v1/content-reports
   - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
   - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
   - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
-  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 스냅샷 없이 ID만 남긴다
+  - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 최초 접수 때 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: 없음)와 리포트 생성 정보(`report.generation_json`)를 함께 남긴다. 관리자 AI_OPS 신고 상세의 `reports[].generation`으로 읽는다(FE-013)
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
   - `MESSAGE`(BE-034): 신고자가 받은 1:1 쪽지만(`notification.type='MESSAGE'`, `recipient_id = 신고자`, `actor_id` 있음). 남이 받은 쪽지, 쪽지가 아닌 알림, 발신자 파기로 지워진 쪽지는 `404`다. 피신고자는 보낸 사람(`actor_id`), 스냅샷은 신고 당시 본문이다. 스냅샷은 신고자 응답에 넣지 않고 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다
 - 본인이 쓴 콘텐츠는 신고할 수 없다.

@@ -57,7 +57,7 @@
 | 쪽지(보낸 것) = `notification.type='MESSAGE'`, body=본문 | `MemberMessageWriter.java:49`, `Notification.java:23` | 후속 | on | `deleteContents=true`: 탈퇴 파기까지. false: 받은 회원의 알림으로 남음(상한 `미정(Q4)`) | 탈퇴 파기 | 파기 스케줄러 | `deleteContents=true`면 삭제 `softDeleteContents`:182 (BE-016 이번 MR, Q3a). false면 남고, 발신자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같음, 유예 중에는 원래 닉네임) |
 | FCM 토큰·deviceId | `fcm_token` V1:74 | gps(core는 등록 안 함) | 확인 필요(`FCM_ENABLED`: compose 기본 false, example true) | 기기 등록 동안. 무효 토큰 정리 없음(Deferred) | 로그아웃(`DELETE /{deviceId}/fcm-token`), 탈퇴 접수 | 회원 / 백엔드 | 탈퇴 접수 즉시 삭제 `MemberWithdrawalService.requestWithdrawal` + 파기 때 다시 `deletePersonalData` |
 | 탈퇴 원장 | `member_withdrawal` V41 | core | on | `미정(Q10)` | — | — | 유지(`COMPLETED` 기록). 원장 없는 `WITHDRAWN` 회원(운영 3명, 2026-10-27)은 스케줄러가 처리하지 않는다. BE-016 배포 뒤 백업을 확보하고 운영에서 **사람이 backfill SQL을 1회 실행**해 `PENDING` 원장을 만든다(Q5, [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1). V87은 인덱스만 담는다(CD 게이트가 데이터 변경 SQL을 막음). 기존 원장 행은 바꾸지 않음 |
-| 신고(신고자·대상·사유·설명·스냅샷). 스냅샷에는 받은 1:1 쪽지 본문(`target_type='MESSAGE'`, 보낸 사람이 피신고자)도 들어간다(S15P31F104-147, V91). 쪽지 원본이 탈퇴 파기로 지워져도 스냅샷은 남고, 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다 | `content_report` V57·V67·V91 | 후속 | on | 처리 후 1년, 스냅샷은 이의제기 기간 종료 시 파기(PM-010 #1·#2) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 신고자 연결만 끊음 `deletePersonalData` |
+| 신고(신고자·대상·사유·설명·스냅샷). 스냅샷에는 받은 1:1 쪽지 본문(`target_type='MESSAGE'`, 보낸 사람이 피신고자)도 들어간다(S15P31F104-147, V92). 쪽지 원본이 탈퇴 파기로 지워져도 스냅샷은 남고, 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다 | `content_report` V57·V67·V92 | 후속 | on | 처리 후 1년, 스냅샷은 이의제기 기간 종료 시 파기(PM-010 #1·#2) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 신고자 연결만 끊음 `deletePersonalData` |
 | 챗봇 대화·메시지(질문 원문) | `chatbot_conversation`·`chatbot_message` V1:479·487 | 후속(AI) | 확인 필요(AI `RAG_ENABLED`: example false, 운영 활성화 진행 중) | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
 | 챗봇 "내 위치" 좌표 | 요청 DTO `ChatbotMessageCreateRequest.java:31`(저장·전달 코드 없음) | gps | on(수신만) | 저장하지 않음 | — | — | 해당 없음 |
 | 임장 시작 위치 해시 | `field_visit_start_request.request_fingerprint` V11, 생성 `FieldVisitStartFingerprint.java:19`(좌표 소수 7자리 문자열의 SHA-256, 솔트 없음 → 위치 파생값으로 취급) | gps | on | `미정(Q4·Q9)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
@@ -400,7 +400,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | `retentioncheck.sh` (BE-016 이번 MR) | `infra/cd/ops/retentioncheck.sh` |
 | `f104-backup-retention` | `infra/backup/f104-backup-retention` |
 | `V88` (S15P31F104-221) | `backend/src/main/resources/db/migration/V88__create_residence_evidence_file.sql` |
-| `V91` (S15P31F104-147) | `backend/src/main/resources/db/migration/V91__add_content_report_message_target.sql` |
+| `V92` (S15P31F104-147) | `backend/src/main/resources/db/migration/V92__add_content_report_message_target.sql` |
 | `ResidenceEvidence*` (S15P31F104-221) | `backend/src/main/java/com/ssafy/ssabangpalbang/residenceevidence/` (`service/ResidenceEvidenceFileService.java`, `service/ResidenceEvidenceDestructionScheduler.java`, `service/ResidenceEvidenceAuditRecorder.java`, `gateway/GatewayResidenceEvidenceStorage.java`) |
 | 증빙 저장소 계약 | `contracts/residence-evidence-storage-v1.md` |
 | `backup-postgres.sh` | `infra/scripts/backup-postgres.sh` |

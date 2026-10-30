@@ -151,14 +151,28 @@ class ReportCompletePostgresTest {
                         RECORDED_AT
                 )
         );
-        ReportCompleteRequest request = request(
+        ReportCompleteRequest base = request(
                 acquired.processingToken(),
                 acquired.processingAttempt(),
                 "교통 접근성이 좋습니다."
         );
+        ReportCompleteRequest request = new ReportCompleteRequest(
+                base.processingToken(),
+                base.processingAttempt(),
+                base.generationResult(),
+                base.evidenceResult(),
+                new ReportCompleteRequest.Generation(
+                        "LLM", "gms-gemini", "alias", "version-1", "sha256-prompt"
+                )
+        );
 
         reportCompleteService.complete(acquired.reportId(), request);
         reportCompleteService.complete(acquired.reportId(), request);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT generation_json->>'modelVersion' FROM report WHERE id = ?",
+                String.class,
+                acquired.reportId()
+        )).isEqualTo("version-1");
 
         Integer v17Applied = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)

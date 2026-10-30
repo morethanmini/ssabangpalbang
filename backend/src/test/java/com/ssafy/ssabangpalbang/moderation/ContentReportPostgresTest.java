@@ -33,7 +33,9 @@ import org.testcontainers.utility.DockerImageName;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -377,6 +379,50 @@ class ContentReportPostgresTest {
                 VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
                 """, Long.class, conversation);
         assertTargetNotFound(ContentReportTargetType.CHATBOT_ANSWER, pending);
+    }
+
+    @Test
+    void AI_리포트_신고는_신고한_위치의_문구와_생성_버전을_당시대로_남긴다() {
+        Long reportId = insertReport(insertStudy(authorId), "DONE");
+        jdbcTemplate.update("""
+                UPDATE report SET result_json = ?::jsonb, generation_json = ?::jsonb WHERE id = ?
+                """, """
+                {"title": "리포트 제목", "summary": "전체 요약", "categories": [{"category": "교통",
+                  "summary": "교통 요약", "participantOpinions": [
+                    {"participantLabel": "참여자 1", "summary": "역이 가깝다"},
+                    {"participantLabel": "참여자 2", "summary": "버스가 적다"}]}]}
+                """, """
+                {"mode": "LLM", "provider": "gms-gemini", "modelName": "alias",
+                 "modelVersion": "version-original", "promptVersion": "sha256-original"}
+                """, reportId);
+
+        report(ContentReportTargetType.AI_REPORT, reportId, ContentReportReason.MISINFORMATION, null);
+        for (String part : List.of("SUMMARY", "CATEGORY:교통", "CATEGORY:없는분야")) {
+            contentReportService.create(reporterId, new ContentReportCreateRequest(
+                    ContentReportTargetType.AI_REPORT, reportId, part, ContentReportReason.MISINFORMATION, null));
+        }
+        jdbcTemplate.update("""
+                UPDATE report SET result_json = '{"title": "새 제목", "summary": "새 요약"}'::jsonb,
+                    generation_json = '{"mode": "LLM", "modelVersion": "version-new"}'::jsonb
+                WHERE id = ?
+                """, reportId);
+        assertThat(contentReportService.create(reporterId, new ContentReportCreateRequest(
+                ContentReportTargetType.AI_REPORT, reportId, "SUMMARY", ContentReportReason.OTHER, "재신고"))
+                .duplicate()).isTrue();
+
+        Map<String, String> snapshots = new HashMap<>();
+        jdbcTemplate.query("SELECT target_part, snapshot FROM content_report WHERE target_id = ?",
+                rs -> { snapshots.put(rs.getString("target_part"), rs.getString("snapshot")); }, reportId);
+        assertThat(snapshots)
+                .hasSize(4)
+                .containsEntry("", "리포트 제목\n\n전체 요약")
+                .containsEntry("SUMMARY", "전체 요약")
+                .containsEntry("CATEGORY:교통", "교통 요약\n참여자 1: 역이 가깝다\n참여자 2: 버스가 적다")
+                .containsEntry("CATEGORY:없는분야", null);
+        assertThat(adminReports.findReports(ContentReportTargetType.AI_REPORT, reportId))
+                .hasSize(4)
+                .allSatisfy(item -> assertThat(item.report().generation().get("modelVersion").asText())
+                        .isEqualTo("version-original"));
     }
 
     private Long insertMember(String email, String nickname) {

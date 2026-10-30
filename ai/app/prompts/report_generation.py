@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 from app.schemas.report_input import NormalizedReportInput
 
+
+# 프롬프트·렌더링 규칙이 바뀌면 자동으로 달라지는 배포 소스 식별값이다(FE-013). 기록 원문은 저장하지 않는다.
+REPORT_PROMPT_VERSION = "sha256-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 SYSTEM_PROMPT = """당신은 한국 아파트 임장(현장 방문) 스터디의 통합 리포트 분석가입니다.
 제공된 TEXT·STT 현장 기록만으로 스토리형 리포트 초안 JSON을 생성하세요.

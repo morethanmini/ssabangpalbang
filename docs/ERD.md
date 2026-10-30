@@ -453,13 +453,13 @@ erDiagram
     }
 ```
 
-### V91 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
+### V92 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
 
-- `V91__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
-- 번호: 스펙은 V89였지만 `origin/develop`에 `V89__add_photo_draft_analysis.sql`(S15P31F104-236)이 있고, V88 중복 해소(!163)로 챗봇 생성 추적(S15P31F104-120)이 V90을 쓰게 돼 V91로 정했다. 병합 직전 최고 번호를 다시 확인한다.
+- `V92__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
+- 번호: 스펙은 V89였지만 `origin/develop`에 `V89__add_photo_draft_analysis.sql`(S15P31F104-236)이 있고, V88 중복 해소(!163)로 챗봇 생성 추적(S15P31F104-120)이 V90을 쓰게 돼 V91로 정했다. 병합 직전 최고 번호를 다시 확인한다. 이어서 `V91__add_report_generation_trace.sql`(S15P31F104-119)이 develop에 먼저 들어와 V92가 됐다.
 - CD 게이트: `flyway_history_gate.classify`가 `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류한다(V78·V82와 같다).
 - 차단 숨김(BE-034)은 조회 조건이라 스키마 변경이 없다. 내가 차단한 회원(`member_block.blocker_id = 나`)이 `actor_id`인 `MESSAGE`·`MEMBER_FOLLOWED` 알림을 목록·미읽음 수에서 뺀다.
-- 롤백: 새 버전으로 CHECK를 V78 목록으로 되돌린다(적용된 V91은 고치지 않는다). `target_type='MESSAGE'` 신고 행이 있으면 먼저 처리해야 한다.
+- 롤백: 새 버전으로 CHECK를 V78 목록으로 되돌린다(적용된 V92은 고치지 않는다). `target_type='MESSAGE'` 신고 행이 있으면 먼저 처리해야 한다.
 
 ### V87 탈퇴 파기용 알림 actor 인덱스 (BE-016, S15P31F104-55)
 
@@ -1121,9 +1121,15 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - 기존 행은 NULL을 유지한다. 오늘의 모델 설정을 과거 답변에 소급하지 않는다. 모델 미사용(`TRANSACTION`/`STATIC`)은 모델 정보가 없는 명시적 생성 방식으로 구분한다.
 - `V90__add_chatbot_generation_trace.sql`은 두 nullable 열만 추가한다. 기존 마이그레이션·기존 행은 수정하지 않는다.
 
+### FE-013 AI 리포트 생성 추적 (V91)
+
+- `report.generation_json`(JSONB, nullable): AI Report Worker가 완료 요청의 `generation`으로 보낸 생성 방식(`LLM`/`STATIC`)·제공사·요청 모델명·응답 모델 버전·프롬프트 소스 해시를 `result_json`과 같은 트랜잭션으로 저장한다. 재시도 준비(`prepareRetry`) 때 `result_json`과 함께 비운다.
+- AI 리포트 신고 최초 접수 시 `content_report.snapshot`에 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: NULL)를, `generation_snapshot_json`에 `report.generation_json`을 복사한다. 재신고·리포트 재생성이 이 사본을 바꾸지 않는다.
+- 기존 리포트는 NULL을 유지한다. `V91__add_report_generation_trace.sql`은 nullable 열 하나만 추가한다.
+
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
-| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용(쪽지 `MESSAGE`는 쪽지 본문). AI 리포트는 NULL. 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
+| `content_report` | `reporter_id`(NULL 가능), `target_type`, `target_id`, `target_part`(기본 `''`), `target_owner_id`(NULL 가능), `reason`, `description`(500), `snapshot`, `status`, `created_at`, `updated_at` | 스냅샷은 신고 당시 내용(쪽지 `MESSAGE`는 쪽지 본문). AI 리포트는 신고한 위치의 문구(FE-013). 챗봇 답변·AI 리포트는 피신고자가 없어 `target_owner_id` NULL |
 
 ### 제약 조건과 인덱스
 
@@ -1131,7 +1137,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V91에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
