@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.media.domain.FileUsage;
 import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
@@ -132,6 +133,9 @@ class PostUpdateTransactionTest {
 
     @MockitoBean
     private Clock clock;
+
+    @MockitoBean
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     @Test
     void rollsBackPostFieldsWhenAttachmentFlushFails() {

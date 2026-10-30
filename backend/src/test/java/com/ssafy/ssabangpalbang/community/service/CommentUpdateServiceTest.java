@@ -18,6 +18,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +75,9 @@ class CommentUpdateServiceTest {
 
     @Mock
     private CommunityTextModerationService textModerationService;
+
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     @InjectMocks
     private CommentCommandService commentCommandService;

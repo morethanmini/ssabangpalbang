@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -121,7 +122,8 @@ class ReportPublicationPostgresTest {
                 Validation.buildDefaultValidatorFactory().getValidator(),
                 new PublicTextPrivacyInspector(),
                 new PublicTextResidualRiskDetector(),
-                urls
+                urls,
+                mock(UgcRulesAgreementService.class)
         );
         seed("임장 리포트", "단지 동선이 편합니다");
     }

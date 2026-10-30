@@ -23,6 +23,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
@@ -59,6 +60,7 @@ public class ChatRestService {
     private final MediaPresignedUrlProvider mediaPresignedUrlProvider;
     private final ApplicationEventPublisher eventPublisher;
     private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional(readOnly = true)
     public ChatMessageListResponse getHistory(
@@ -245,6 +247,7 @@ public class ChatRestService {
             throw new BusinessException(ErrorCode.CHAT_MESSAGE_TYPE_INVALID);
         }
 
+        ugcRulesAgreementService.requireAgreed(memberId);
         String content = request.content().strip();
         textModerationService.rejectIfBlockedInStudyChat(content);
         message.editContent(content, Instant.now());

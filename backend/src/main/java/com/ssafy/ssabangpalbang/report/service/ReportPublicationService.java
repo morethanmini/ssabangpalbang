@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
@@ -62,6 +63,7 @@ public class ReportPublicationService {
     private final PublicTextPrivacyInspector inspector;
     private final PublicTextResidualRiskDetector residualRiskDetector;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     /** 기록 작성자 본인의 공개 동의. 기록이 없는 참여자는 동의 대상이 아니라 403이다. 다시 보내도 같다. */
     @Transactional
@@ -173,6 +175,7 @@ public class ReportPublicationService {
             return find(live.get());
         }
 
+        ugcRulesAgreementService.requireAgreed(memberId);
         Assessment assessment = assess(source);
         if (assessment.blockers().contains(Blocker.REPORT_NOT_READY)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);

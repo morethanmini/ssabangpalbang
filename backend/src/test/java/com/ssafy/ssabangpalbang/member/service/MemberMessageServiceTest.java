@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.member.dto.response.MemberMessageSendResult;
 import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.response.MemberResponseCode;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +66,9 @@ class MemberMessageServiceTest {
     @Mock
     private MemberMessageWriter memberMessageWriter;
 
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
     private MemberMessageService memberMessageService;
     private Member sender;
     private Member recipient;
@@ -75,7 +79,8 @@ class MemberMessageServiceTest {
                 memberRepository,
                 followRepository,
                 notificationRepository,
-                memberMessageWriter
+                memberMessageWriter,
+                ugcRulesAgreementService
         );
         sender = member(SENDER_ID, "sender@example.com", "보내는사람");
         recipient = member(

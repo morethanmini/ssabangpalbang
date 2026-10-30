@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.review.domain.MemberReview;
 import com.ssafy.ssabangpalbang.review.domain.MemberReviewTag;
 import com.ssafy.ssabangpalbang.review.dto.request.MemberReviewCreateRequest;
@@ -41,6 +42,7 @@ class MemberReviewServiceTest {
     @Mock StudyMemberRepository studyMemberRepository;
     @Mock MemberReviewRepository memberReviewRepository;
     @Mock MemberReviewTagRepository memberReviewTagRepository;
+    @Mock UgcRulesAgreementService ugcRulesAgreementService;
 
     private MemberReviewService service;
 
@@ -52,7 +54,8 @@ class MemberReviewServiceTest {
                 studyRepository,
                 studyMemberRepository,
                 memberReviewRepository,
-                memberReviewTagRepository
+                memberReviewTagRepository,
+                ugcRulesAgreementService
         );
         when(memberRepository.findById(7L))
                 .thenReturn(Optional.of(member(7L, MemberStatus.ACTIVE, null)));

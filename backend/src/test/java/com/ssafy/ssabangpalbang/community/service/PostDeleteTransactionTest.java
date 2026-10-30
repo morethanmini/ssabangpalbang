@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostRepository;
 import com.ssafy.ssabangpalbang.community.support.PostResponseAssembler;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -118,6 +119,9 @@ class PostDeleteTransactionTest {
 
     @MockitoBean
     private Clock clock;
+
+    @MockitoBean
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     @Test
     void commitsOnlyPostTimestampsAndPreservesAttachment() {
