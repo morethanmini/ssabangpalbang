@@ -259,6 +259,10 @@ ssabangpalbang:
       pending-timeout: ${PHOTO_JOB_PENDING_TIMEOUT:5m}
       processing-timeout: ${PHOTO_JOB_PROCESSING_TIMEOUT:5m}
       max-user-retries: ${PHOTO_JOB_MAX_USER_RETRIES:3}
+    # BE-076 사진 초안 AI 분석(AI-004 관찰 → AI-005 항목 추천). AI 서버가 schemaVersion 2를 받게 배포된 뒤에 켠다.
+    photo-draft-analysis:
+      enabled: ${PHOTO_DRAFT_ANALYSIS_ENABLED:false}
+      max-candidates: ${PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES:200}
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com

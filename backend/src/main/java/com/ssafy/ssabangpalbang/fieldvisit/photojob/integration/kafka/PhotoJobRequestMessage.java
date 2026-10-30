@@ -4,7 +4,8 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobDispatchComma
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 
 /**
- * field-visit.photo-job.request.v1 메시지. Kafka key는 jobId다.
+ * field-visit.photo-job.request.v1 품질 점검 메시지(schemaVersion 1). Kafka key는 jobId다.
+ * 분석 단계(schemaVersion 2)는 {@link KafkaPhotoJobDispatchAdapter}가 따로 만든다.
  */
 public record PhotoJobRequestMessage(
         int schemaVersion,
@@ -17,6 +18,9 @@ public record PhotoJobRequestMessage(
 ) {
 
     public static final int CURRENT_SCHEMA_VERSION = 1;
+
+    /** BE-076 분석 단계(OBSERVATION·ITEM_SUGGESTION) 요청·결과 버전. 품질 점검은 1 그대로다. */
+    public static final int DRAFT_ANALYSIS_SCHEMA_VERSION = 2;
 
     public static PhotoJobRequestMessage from(PhotoJobDispatchCommand command) {
         return new PhotoJobRequestMessage(

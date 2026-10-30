@@ -60,6 +60,10 @@ public class PhotoJobOutbox {
     @Column(name = "content_type", nullable = false, length = 100)
     private String contentType;
 
+    /** 분석 단계 요청의 추가 필드 JSON. 품질 점검은 null. */
+    @Column(name = "request_payload", columnDefinition = "TEXT")
+    private String requestPayload;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private PhotoJobOutboxStatus status;
@@ -96,6 +100,7 @@ public class PhotoJobOutbox {
         outbox.photoFileId = Objects.requireNonNull(command.photoFileId());
         outbox.objectKey = Objects.requireNonNull(command.objectKey());
         outbox.contentType = Objects.requireNonNull(command.contentType());
+        outbox.requestPayload = command.draftPayload();
         outbox.status = PhotoJobOutboxStatus.PENDING;
         outbox.attemptCount = 0;
         outbox.nextAttemptAt = Objects.requireNonNull(createdAt);
@@ -111,7 +116,8 @@ public class PhotoJobOutbox {
                 stage,
                 photoFileId,
                 objectKey,
-                contentType
+                contentType,
+                requestPayload
         );
     }
 
