@@ -3314,7 +3314,7 @@ URI: /api/v1/members/me
 
 탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰는 기본으로 보존하며, 화면에는 작성자를 `탈퇴한 회원`으로 표시한다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제한다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가는 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트는 스터디 공동 결과물이라 남긴다.
+회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 기본으로 보존한다. 게시글·댓글·아파트 리뷰는 작성자를 `탈퇴한 회원`으로 표시하고, 채팅·보낸 쪽지의 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 표시한다(파기 전 유예 기간에는 원래 닉네임). 스터디원 평가는 원래 작성자를 보여 주지 않는다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제하고 게시글은 제목·본문, 댓글·아파트 리뷰는 본문까지 DB에서 비운다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가·내가 보낸 팔로우·스터디 신청 알림·스터디 신청 소개글은 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남긴다. 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워진다.
 
 ### Request
 
@@ -3337,7 +3337,7 @@ URI: /api/v1/members/me
 | --- | --- | --- | --- |
 | `refreshToken` | String | Y | 폐기할 현재 Refresh Token |
 | `confirmationText` | String | Y | 탈퇴 확인 문구 `회원탈퇴` |
-| `deleteContents` | Boolean | N | 작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제할지 여부. 생략하면 `false` |
+| `deleteContents` | Boolean | N | 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지도 함께 삭제할지 여부. 생략하면 `false` |
 
 #### Request Header
 
@@ -3354,20 +3354,23 @@ Authorization: Bearer {accessToken}
   - 유예 기간에는 승인할 사람이 없으므로 그 스터디는 모집 목록·모집 스터디 수(`recruitingStudyCount`)에서 빠지고, 새 신청은 `409 STUDY_APPLICATION_NOT_ALLOWED`다. 복구하면 다시 보인다.
 - `PENDING` 신청은 `REJECTED`로 변경하고 `decidedAt`을 현재 시각으로 저장한다. 이는 회원 탈퇴 후 처리되지 않은 신청이 남지 않도록 하는 최종 정책이다.
 - 일반 멤버 관계는 `study_member.status=REMOVED`, `leftAt=현재 시각`으로 변경한다.
-- 작성 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰는 보존하되 공개 화면에서 회원 정보를 비식별화한다. 현장 기록은 파기 때 내용을 지운다(아래 파기 항목).
+- 작성 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 보존하되 공개 화면에서 회원 정보를 비식별화한다. 현장 기록은 파기 때 내용을 지운다(아래 파기 항목).
 - `member_withdrawal`에 탈퇴 요청을 `PENDING`으로 기록하고 파기 예정 시각(`purgeScheduledAt` = 요청 시각 + 14일)을 저장한다.
 - 파기 예정 시각 전에 로그인해서 복구하면 회원은 `ACTIVE`, 원장은 `CANCELLED`가 된다. 이미 거절·제외된 스터디 신청·멤버 관계는 되돌리지 않는다.
 - 파기 예정 시각이 지나면 파기 스케줄러가 다음을 처리하고 원장을 `COMPLETED`로 바꾼다.
     - 이메일·닉네임을 임의 값으로 바꾸고 비밀번호 해시·연령대·알림 동의를 지운다(`status`는 `WITHDRAWN` 유지).
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
-    - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 보낸 사람의 당시 닉네임이 들어 있어 익명화 뒤에도 남기 때문이다.
+    - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 탈퇴 회원 닉네임이 들어 있기 때문이다.
+    - 탈퇴 회원의 `study_application.intro`(신청 소개글)를 `NULL`로 비운다. 신청 행과 `status`·`decidedAt`은 스터디 이력이라 남긴다.
     - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
-    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)·댓글을 소프트 삭제하고, 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 보낸 쪽지(받은 회원의 `notification`, `type = 'MESSAGE'`)와 작성 `member_review`를 삭제한다.
+    - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)을 소프트 삭제하고 `title`을 고정 문구 `삭제된 글`, `content`를 고정 문구 `탈퇴한 회원이 삭제한 글입니다.`로 바꾸고(`ck_post_title_not_blank`·`ck_post_content_length`가 빈 값을 막는다), 작성 댓글을 소프트 삭제하고 `content`를 빈 문자열로 비운다(이미 소프트 삭제된 글·댓글도 제목·본문을 비운다). 작성 `apartment_review`는 `status=DELETED`(`deleted_reason=WITHDRAWAL`, 이미 삭제된 리뷰는 기존 사유 유지)로 바꾸고 `content`를 `NULL`로 비운다. 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`와 보낸 쪽지(`notification.type=MESSAGE`, `actor_id`=탈퇴 회원)를 삭제한다. 신고 대응에 필요한 내용은 `content_report.snapshot`이 따로 보관한다.
+    - `deleteContents = false`면 보낸 쪽지는 받은 회원의 알림 목록에 남는다. 발신자(`actor`)는 파기로 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같은 규칙, `탈퇴한 회원` 문구로 바꾸지 않는다).
     - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
 - 임장 경로(`field_visit_route`)는 아파트 좌표에서 계산한 스터디 공용 경로라 개인 위치가 아니어서 남긴다. STT·사진 작업 행(`stt_job`, `photo_job`)은 개인 내용 없이 파일·기록을 가리키기만 해서 남긴다.
-- 운영 백업에는 파기한 정보가 최대 30일 남는다. 데이터별 보존 근거, 외부 업체 전달 자료, 백업 복원 뒤 다시 파기하는 절차는 `docs/requirements/BE-031.md`를 따른다.
+- 스터디장으로 만든 스터디의 제목·소개·목표(`study`), 공지(`study_notice`), 일정과 모임 장소(`schedule`)는 스터디원과 함께 쓴 공동 기록이라 남긴다. 계정 삭제 안내에 이 사실을 고지한다.
+- 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남는다. 백업에서 복원하면 기한이 지난 `PENDING` 원장은 다음 파기 실행에서 다시 처리된다. 데이터별 보존 근거·외부 업체 전달 자료·복원 뒤 재파기 절차는 `docs/requirements/BE-031.md`, 저장 자료 전체의 보존·파기 기준은 `docs/privacy/DATA_RETENTION_INVENTORY.md`를 따른다.
 - 최종 ERD에 없는 탈퇴 사유 `reason`, 신청 상태 `CANCELED`, 멤버 상태 `LEFT`는 사용하지 않는다.
 
 ### Response
@@ -3531,7 +3534,7 @@ Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 �
 | `email` | Y | 가입한 이메일 |
 | `password` | Y | 계정 비밀번호 |
 | `confirmationText` | Y | 확인 문구 `회원탈퇴` |
-| `deleteContents` | N | `true`면 작성 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 파기 시점에 삭제 |
+| `deleteContents` | N | `true`면 작성 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지도 파기 시점에 삭제 |
 
 ### 처리 기준
 
@@ -3546,6 +3549,7 @@ Google Play Console에 등록하는 계정 삭제 요청 페이지다. 앱을 �
 - 소셜 콜백 주소는 앱 로그인용(`/oauth/{provider}/callback`)과 다른 웹 전용 주소라 각 제공자 콘솔에 따로 등록한다. 주소의 앞부분은 `ssabangpalbang.account-deletion.public-base-url`(기본 `http://127.0.0.1:8080`)이다.
 - 입력값은 응답 HTML에 다시 넣지 않는다. CSP `form-action 'self'; frame-ancestors 'none'`, `Cache-Control: no-store`.
 - 문의처는 `ssabangpalbang.account-deletion.contact-email`이 설정돼 있을 때만 표시한다.
+- 안내 목록은 폼 화면과 소셜 확인 화면이 같은 문구를 쓰며, 위 "회원 탈퇴" 처리 기준의 파기 항목·남는 자료(공동 기록, 임장 리포트, 신고 기록)·백업 처리(보존 기간 경과 시 소멸)와 같은 항목을 말한다.
 
 ### Response
 
@@ -16581,6 +16585,8 @@ POST /api/v1/studies/7/field-visit/stt
 - `file_meta.upload_status = DELETED`, `deletedAt = 삭제 시각`으로 전환하거나 동등한 접근 불가 상태를 보장한다.
 - 성공 후 파일 메타·접근 URL 조회 API에서 음성 URL을 반환하지 않는다.
 - 실패 원본은 `expiresAt`까지 재처리를 위해 임시 보관하고, 보존 기간이 지나면 삭제한다.
+    - 만료 정리 작업(기본 10분 주기, STT 신뢰성·미디어 게이트웨이가 켜졌을 때)이 `expiresAt`이 지난 `STT_AUDIO`(`COMPLETED`, 미삭제)를 미디어 게이트웨이로 지우고 `deletedAt`을 기록한다. STT를 요청하지 않은 음성도 포함한다.
+    - `PENDING`·`PROCESSING` 작업이 가리키는 음성은 건너뛴다. 게이트웨이 삭제가 실패하면 파일이 남고 다음 주기에 다시 시도한다.
 
 #### 7. 중복 요청
 
@@ -24358,6 +24364,7 @@ basisType = NONE
 
 - `sources`의 제목·ID·URL은 실제 답변 생성에 사용한 자료와 일치해야 한다.
 - 리포트 기반 답변에 웹 출처를 함께 넣어 근거 모드를 혼합하지 않는다.
+- 웹 출처 `url`은 `http`·`https`만 쓴다. 검색 결과 중 `javascript:`·`data:` 같은 다른 스킴은 근거에서 뺀다(BE-017).
 - 웹 기반 답변에 존재하지 않는 URL이나 임의 제목을 생성하지 않는다.
 - 참여자 원문 근거는 리포트 원문 접근 권한을 우회해 노출하지 않는다.
 
@@ -24691,6 +24698,18 @@ basisType = WEB
 basisType = NONE
 → 신뢰할 수 있는 근거를 찾지 못했다는 안내 표시
 ```
+
+---
+
+## FastAPI 내부 API 인증 (BE-017, 2026-10-30)
+
+백엔드가 부르는 FastAPI `/internal/v1/*`(체크리스트 생성·선택, 챗봇 답변, RAG 색인, 사진 품질, 음성 분배)는
+아래 Report Worker API와 같은 `REPORT_INTERNAL_TOKEN`을 반대 방향에도 쓴다.
+
+- 백엔드는 `Authorization: Bearer {REPORT_INTERNAL_TOKEN}`을 보낸다(`ssabangpalbang.report.internal.token`).
+- FastAPI는 토큰이 다르거나 없으면 401 `detail.code = INTERNAL_UNAUTHORIZED`를 돌려준다. `/health`는 검사하지 않는다.
+- 토큰 환경변수가 비어 있으면(로컬) 검사하지 않고 AI 서버 시작 때 경고 로그만 남긴다. 운영은 app·ai 두 컨테이너에
+  같은 값이 들어가야 한다.
 
 ---
 
@@ -28893,7 +28912,7 @@ TEXT / IMAGE / SYSTEM
 
 | 오류 코드 | 전달 경로 | 발생 시점 |
 | --- | --- | --- |
-| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아님 |
+| `CHAT_CONNECTION_UNAUTHORIZED` | STOMP ERROR 프레임 | CONNECT 시 Access Token이 없거나 유효하지 않음, 회원이 `ACTIVE`가 아니거나 탈퇴(`deleted_at`) 상태임. BE-017: 연결 뒤 탈퇴한 회원의 SUBSCRIBE(`/user/*` 제외)·SEND도 스터디 멤버십 검사 전에 이 코드로 막음(이미 받은 구독은 연결이 끊길 때까지 유지) |
 | `CHAT_FORBIDDEN` | STOMP ERROR 프레임 | SUBSCRIBE·SEND 시 해당 스터디의 `ACTIVE` 멤버가 아님 |
 | `CHAT_STUDY_COMPLETED` | STOMP ERROR 프레임 | SEND 시 스터디가 `COMPLETED` 상태임(SUBSCRIBE는 허용) |
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
@@ -37067,6 +37086,76 @@ URI: /api/v1/members/me/blocks
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `cursor`가 1 미만이거나 `size`가 1~100 밖 |
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+
+---
+
+## 커뮤니티 이용 규칙 동의 (FE-012 서버)
+
+Method: GET / POST
+URI: /api/v1/members/me/ugc-rules-agreement
+담당자: 이상민
+
+다른 회원이 보는 글을 쓰기 전에 커뮤니티 이용 규칙에 동의했는지 서버 DB로 확인한다. 앱의 동의 팝업만으로는 API를 직접 호출하는 요청을 막지 못하기 때문이다.
+가입은 막지 않는다. 신규·기존 회원 모두 처음 글을 쓰려고 할 때 동의받는다(앱 실행만으로 강제하지 않는다).
+규칙 문구가 바뀌면 서버의 현재 버전을 올리고, 이전 버전에만 동의한 회원은 다음 작성 전에 다시 동의해야 한다.
+
+### GET 내 동의 상태
+
+```json
+{
+  "success": true,
+  "code": "UGC_RULES_AGREEMENT_SUCCESS",
+  "message": "이용 규칙 동의 상태 조회에 성공했습니다.",
+  "data": {
+    "currentVersion": 1,
+    "agreed": false
+  },
+  "timestamp": "2026-10-30T12:00:00+09:00"
+}
+```
+
+- `agreed`는 `currentVersion`에 동의했는지다. 이전 버전에만 동의했으면 `false`다.
+
+### POST 동의
+
+```json
+{ "version": 1 }
+```
+
+- `version`은 앱이 사용자에게 보여 준 규칙 버전이다. 현재 버전과 같으면 저장하고 `UGC_RULES_AGREED`, `data`는 `{ "currentVersion": 1, "agreed": true }`다.
+- 같은 버전에 여러 번 보내도 `200`이고 결과가 같다. 동의 시각은 처음 동의한 서버 시각으로 남는다.
+- 현재 버전과 다르면 저장하지 않고 `409 UGC_RULES_VERSION_MISMATCH`, `data.currentVersion`에 현재 버전을 준다. 앱은 최신 규칙을 다시 보여 주고 그 버전으로 동의받는다.
+
+### 작성 검사
+
+아래 쓰기는 저장 전에 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
+
+| 쓰기 | API |
+| --- | --- |
+| 게시글 작성·수정 | `POST /api/v1/posts`, `PATCH /api/v1/posts/{postId}` |
+| 댓글 작성·수정 | `POST /api/v1/posts/{postId}/comments`, `PATCH /api/v1/comments/{commentId}` |
+| 스터디 채팅 전송(텍스트·사진)·수정 | STOMP `SEND /pub/studies/{studyId}/chat/messages`, `PATCH /api/v1/studies/{studyId}/chat/messages/{messageId}` |
+| 1:1 쪽지 | `POST /api/v1/members/{memberId}/messages` |
+| 스터디원 평가 | `POST /api/v1/studies/{studyId}/members/{memberId}/reviews` |
+| 아파트 리뷰 작성·수정 | `PUT /api/v1/apartments/{apartmentId}/reviews/me` |
+| 스터디 만들기·소개 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
+| 스터디 공지 작성·수정 | `POST /api/v1/studies/{studyId}/notices`, `PATCH /api/v1/studies/{studyId}/notices/{noticeId}` |
+| 임장 일정 등록·수정(모임 장소) | `POST /api/v1/studies/{studyId}/schedule`, `PATCH /api/v1/studies/{studyId}/schedule` |
+| 리포트 공개 | `POST /api/v1/reports/{reportId}/publication` |
+
+- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). 이 경로에는 `data`가 없으므로 앱은 GET으로 현재 버전을 조회한다. 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
+- 막지 않는 것: 열람, 이용 규칙 확인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 스터디 참여 신청, 일정 삭제, 임장 기록, 챗봇, 닉네임 변경.
+- 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
+- 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | POST `version`이 없거나 1 미만 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `403` | `UGC_RULES_AGREEMENT_REQUIRED` | 위 쓰기 API에서 현재 버전에 동의하지 않음 |
+| `409` | `UGC_RULES_VERSION_MISMATCH` | POST `version`이 현재 버전과 다름 |
 
 ---
 

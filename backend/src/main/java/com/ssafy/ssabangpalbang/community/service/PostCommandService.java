@@ -33,6 +33,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +71,7 @@ public class PostCommandService {
     private final PostResponseAssembler postResponseAssembler;
     private final Clock clock;
     private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional
     public PostCreateResponse create(
@@ -96,6 +98,7 @@ public class PostCommandService {
                 lockAndValidateFiles(memberId, fileIds);
         validateFilesAreUnused(fileIds);
 
+        ugcRulesAgreementService.requireAgreed(memberId);
         Post post = postRepository.save(Post.createMemberPost(
                 member.getId(),
                 boardType,
@@ -160,6 +163,7 @@ public class PostCommandService {
             );
         }
 
+        ugcRulesAgreementService.requireAgreed(memberId);
         // 고친 뒤의 제목·본문 전체를 점검한다. 거부되면 엔티티를 바꾸기 전에 끝낸다.
         String nextTitle = patch.titlePresent() ? patch.title() : post.getTitle();
         String nextContent = patch.contentPresent() ? patch.content() : post.getContent();

@@ -5,9 +5,10 @@ import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 
 from app.api.chatbot import router as chatbot_router
+from app.api.internal_auth import internal_token, require_internal_token
 from app.api.checklist import router as checklist_router
 from app.api.photo_quality import router as photo_quality_router
 from app.api.rag_index import router as rag_index_router
@@ -28,15 +29,32 @@ from app.messaging.report_runtime import ReportRuntime, create_report_runtime
 from app.messaging.stt_runtime import SttRuntime, create_stt_runtime
 from app.rag.config import RagSettings, is_rag_enabled
 
+# httpx는 INFO에서 요청 URL 전체를 찍는다(S3 서명 다운로드 URL, Kakao 검색 ?query=).
+# httpcore는 DEBUG에서 같은 요청을 찍는다. LOG_LEVEL=DEBUG여도 낮아지지 않게 고정한다.
+_URL_LOGGING_LIBRARIES = ("httpx", "httpcore")
+
+
+def configure_logging() -> None:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    for name in _URL_LOGGING_LIBRARIES:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 load_ai_env()
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-)
+configure_logging()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if not internal_token():
+        logger.warning(
+            "REPORT_INTERNAL_TOKEN is empty: /internal/v1 routes accept "
+            "requests without a token"
+        )
     if is_report_database_enabled():
         ReportDatabaseSettings.from_env()
     if is_rag_enabled():
@@ -83,11 +101,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(checklist_router)
-app.include_router(chatbot_router)
-app.include_router(rag_index_router)
-app.include_router(photo_quality_router)
-app.include_router(voice_distribution_router)
+for internal_router in (
+    checklist_router,
+    chatbot_router,
+    rag_index_router,
+    photo_quality_router,
+    voice_distribution_router,
+):
+    app.include_router(
+        internal_router, dependencies=[Depends(require_internal_token)]
+    )
 
 
 @app.get("/health")

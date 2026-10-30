@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 
@@ -163,7 +164,8 @@ def build_answer_prompt(
     for index, hit in enumerate(report_hits, start=1):
         evidence.append(
             f"[근거 {index}] (임장 리포트) "
-            f"작성일 {format_evidence_date(hit.source_at)}\n{hit.content}"
+            f"작성일 {format_evidence_date(hit.source_at)}\n"
+            f"{neutralize_prompt_tags(hit.content)}"
         )
 
     offset = len(report_hits)
@@ -180,8 +182,22 @@ def build_answer_prompt(
         sections.append(profile_block)
     evidence_block = "\n\n".join(evidence)
     sections.append(f"<근거>\n{evidence_block}\n</근거>")
-    sections.append(f"<질문>\n{question.strip()}\n</질문>")
+    sections.append(f"<질문>\n{neutralize_prompt_tags(question.strip())}\n</질문>")
     return "\n\n".join(sections)
+
+
+_PROMPT_TAG = re.compile(r"<(\s*/?\s*(?:근거|질문)\s*)>")
+
+
+def neutralize_prompt_tags(text: str) -> str:
+    """Stop report or question text from closing or opening a prompt block (BE-017).
+
+    A report chunk carrying ``</근거>`` could otherwise end the evidence block and
+    pose as instructions outside it. Web text needs no call: strip_html already
+    drops every tag. Only these tags change, so ordinary text and the v4 prompt
+    hashes stay the same.
+    """
+    return _PROMPT_TAG.sub(r"＜\1＞", text)
 
 
 def build_search_query_prompt(

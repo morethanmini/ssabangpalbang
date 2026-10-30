@@ -228,7 +228,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication_photo_approval(field_record_id)->field_record(id)",
             "report_publication_photo_approval(derivative_id)->file_derivative(id)",
             // V80 report_publication 철회(36)
-            "report_publication(withdrawn_by)->member(id)"
+            "report_publication(withdrawn_by)->member(id)",
+            // V86 ugc_rules_agreement(115)
+            "ugc_rules_agreement(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(

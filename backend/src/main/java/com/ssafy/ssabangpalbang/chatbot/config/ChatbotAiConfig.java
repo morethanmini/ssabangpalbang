@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.chatbot.config;
 
 import com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiClient;
 import com.ssafy.ssabangpalbang.chatbot.client.RestChatbotAiClient;
+import com.ssafy.ssabangpalbang.report.config.AiInternalAuthHeader;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -17,14 +19,15 @@ public class ChatbotAiConfig {
     @ConditionalOnMissingBean(ChatbotAiClient.class)
     ChatbotAiClient chatbotAiClient(
             ChatbotAiProperties properties,
-            RestClient.Builder restClientBuilder
+            RestClient.Builder restClientBuilder,
+            @Value(AiInternalAuthHeader.TOKEN_PROPERTY) String internalToken
     ) {
         SimpleClientHttpRequestFactory requestFactory =
                 new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(properties.connectTimeout());
         requestFactory.setReadTimeout(properties.readTimeout());
 
-        RestClient restClient = restClientBuilder
+        RestClient restClient = AiInternalAuthHeader.apply(restClientBuilder, internalToken)
                 .requestFactory(requestFactory)
                 .baseUrl(properties.baseUrl())
                 .build();

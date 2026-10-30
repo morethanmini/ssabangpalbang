@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.chat.controller;
 import com.ssafy.ssabangpalbang.chat.dto.ChatErrorPayload;
 import com.ssafy.ssabangpalbang.chat.service.ChatSendRejectedException;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.DatabaseFailureLogging;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,7 +45,13 @@ public class ChatMessageExceptionHandler {
     @MessageExceptionHandler(Exception.class)
     @SendToUser(value = "/queue/errors", broadcast = false)
     public ChatErrorPayload handleUnexpected(Exception exception) {
-        log.error("채팅 메시지 처리 중 처리되지 않은 오류가 발생했습니다.", exception);
+        if (!DatabaseFailureLogging.logIfDatabaseFailure(
+                log,
+                "채팅 메시지 처리 중 처리되지 않은 DB 오류가 발생했습니다.",
+                exception
+        )) {
+            log.error("채팅 메시지 처리 중 처리되지 않은 오류가 발생했습니다.", exception);
+        }
         ErrorCode errorCode = ErrorCode.INTERNAL_SERVER_ERROR;
         return new ChatErrorPayload(errorCode.getCode(), errorCode.getMessage());
     }

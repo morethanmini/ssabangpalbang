@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyNotice;
@@ -35,6 +36,7 @@ public class StudyNoticeService {
     private final StudyMemberRepository studyMemberRepository;
     private final StudyNoticeRepository studyNoticeRepository;
     private final StudyNoticeNotificationWriter notificationWriter;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional
     public StudyNoticeResponse createNotice(
@@ -45,6 +47,7 @@ public class StudyNoticeService {
         requireLeader(study, memberId, ErrorCode.STUDY_NOTICE_CREATE_FORBIDDEN);
         requireWritable(study, ErrorCode.STUDY_NOTICE_CREATE_NOT_ALLOWED);
         String content = normalizeContent(request.content());
+        ugcRulesAgreementService.requireAgreed(memberId);
         StudyNotice notice = studyNoticeRepository.save(StudyNotice.create(studyId, content));
         notificationWriter.notifyCreated(study, notice, memberId);
         return StudyNoticeResponse.from(notice);
@@ -95,6 +98,7 @@ public class StudyNoticeService {
         if (request.content() == null) {
             throw new BusinessException(ErrorCode.STUDY_NOTICE_UPDATE_EMPTY);
         }
+        ugcRulesAgreementService.requireAgreed(memberId);
         notice.updateContent(normalizeContent(request.content()));
         studyNoticeRepository.flush();
         return StudyNoticeResponse.from(notice);
