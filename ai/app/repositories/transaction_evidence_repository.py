@@ -4,7 +4,8 @@ Only ``apartment_transaction`` rows that are not canceled are summarized.
 Prices are stored in 만 원.
 
 The filter mirrors ``GET /apartments/{id}/transactions`` (the detail screen):
-``is_canceled = FALSE``, ``deal_date >= fromDate`` and, for one area type,
+``is_canceled = FALSE``, ``fromDate <= deal_date <= today`` (Asia/Seoul,
+the server's default toDate) and, for one area type,
 ``exclusive_area`` within ±0.05㎡. The detail screen opened with the same
 ``exclusiveArea``·``fromDate`` therefore lists exactly the counted rows.
 """
@@ -28,7 +29,7 @@ SELECT COUNT(*) AS cnt,
 FROM apartment_transaction
 WHERE apartment_id = %(apartment_id)s
   AND is_canceled = FALSE
-  AND deal_date >= %(since)s
+  AND deal_date BETWEEN %(since)s AND %(until)s
   AND (%(area_min)s::numeric IS NULL OR exclusive_area >= %(area_min)s::numeric)
   AND (%(area_max)s::numeric IS NULL OR exclusive_area <= %(area_max)s::numeric)
 """
@@ -40,7 +41,7 @@ SELECT exclusive_area
 FROM apartment_transaction
 WHERE apartment_id = %(apartment_id)s
   AND is_canceled = FALSE
-  AND deal_date >= %(since)s
+  AND deal_date BETWEEN %(since)s AND %(until)s
   AND exclusive_area BETWEEN %(area_min)s::numeric AND %(area_max)s::numeric
 GROUP BY exclusive_area
 ORDER BY ABS(exclusive_area - %(center)s::numeric), COUNT(*) DESC, exclusive_area
@@ -125,6 +126,7 @@ def resolve_exclusive_area(
     connection: Any,
     apartment_id: int,
     since: date,
+    until: date,
     query: TransactionQuery,
 ) -> Decimal | None:
     """Nearest stored area type within the asked range, or None if none."""
@@ -134,6 +136,7 @@ def resolve_exclusive_area(
             {
                 "apartment_id": apartment_id,
                 "since": since,
+                "until": until,
                 "area_min": query.area_min,
                 "area_max": query.area_max,
                 "center": query.area_center,
@@ -153,6 +156,7 @@ def summarize_transactions(
     connection: Any,
     apartment_id: int,
     since: date,
+    until: date,
     area_min: Decimal | None,
     area_max: Decimal | None,
 ) -> TransactionSummary:
@@ -162,6 +166,7 @@ def summarize_transactions(
             {
                 "apartment_id": apartment_id,
                 "since": since,
+                "until": until,
                 "area_min": area_min,
                 "area_max": area_max,
             },

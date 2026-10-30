@@ -60,9 +60,9 @@ from app.schemas.chatbot import (
     ChatbotAnswerRequest,
     ChatbotAnswerResponse,
     ChatbotAnswerSource,
-    TransactionFilter,
     LlmAnswerPayload,
     SearchQueryPayload,
+    TransactionFilter,
     llm_answer_json_schema,
 )
 
@@ -143,15 +143,17 @@ class ChatbotAnswerService:
         query: TransactionQuery,
         now: datetime,
     ) -> tuple[TransactionCondition, TransactionSummary]:
-        # The detail API counts days in Asia/Seoul, so the period does too.
-        since = _months_ago(now.astimezone(_KST).date(), query.period_months)
+        # The detail API counts days in Asia/Seoul and ends at today by
+        # default (no toDate), so the period does the same.
+        today = now.astimezone(_KST).date()
+        since = _months_ago(today, query.period_months)
         connection = None
         try:
             connection = self.connection_factory()
             area = None
             if query.area_center is not None:
                 area = resolve_exclusive_area(
-                    connection, request.apartmentId, since, query
+                    connection, request.apartmentId, since, today, query
                 )
                 if area is None:
                     return (
@@ -162,7 +164,8 @@ class ChatbotAnswerService:
                 (None, None) if area is None else detail_area_window(area)
             )
             summary = summarize_transactions(
-                connection, request.apartmentId, since, area_min, area_max
+                connection, request.apartmentId, since, today,
+                area_min, area_max,
             )
             return TransactionCondition(since, area), summary
         except Exception as exc:

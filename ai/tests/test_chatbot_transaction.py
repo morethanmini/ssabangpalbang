@@ -140,6 +140,10 @@ async def test_price_question_returns_public_data_from_rows_only() -> None:
     assert summary.params["area_min"] == Decimal("84.92")
     assert summary.params["area_max"] == Decimal("85.02")
     assert summary.params["since"] == resolve.params["since"]
+    # Detail API default toDate is today in Asia/Seoul; same upper bound here.
+    kst_today = datetime.now(timezone(timedelta(hours=9))).date()
+    assert summary.params["until"] == resolve.params["until"] == kst_today
+    assert "BETWEEN %(since)s AND %(until)s" in summary.sql
     assert "is_canceled = FALSE" in summary.sql
     assert "canceled_date" not in summary.sql
     assert "price IS NOT NULL" not in summary.sql
