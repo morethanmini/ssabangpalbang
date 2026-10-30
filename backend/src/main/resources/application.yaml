@@ -263,6 +263,27 @@ ssabangpalbang:
     photo-draft-analysis:
       enabled: ${PHOTO_DRAFT_ANALYSIS_ENABLED:false}
       max-candidates: ${PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES:200}
+  # INF-007(221) 거주 증빙 저장·열람·파기. 기본 꺼짐이며 운영 Compose에는 키를 두지 않는다(코드 기본값으로 꺼 둔다).
+  # 토큰은 MEDIA_GATEWAY_INTERNAL_TOKEN과 달라야 기동된다. 정책값 근거: PM-010:39(5분), #3(30일).
+  residence-evidence:
+    enabled: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED:false}
+    gateway:
+      base-url: ${RESIDENCE_EVIDENCE_GATEWAY_BASE_URL:}
+      token: ${RESIDENCE_EVIDENCE_GATEWAY_TOKEN:}
+      connect-timeout: 3s
+      read-timeout: 10s
+    storage-hosts: ${RESIDENCE_EVIDENCE_STORAGE_HOSTS:}
+    reviewer-admin-ids: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_REVIEWER_ADMIN_IDS:}
+    view-url-max-ttl: 5m
+    upload-url-max-ttl: 15m
+    abandoned-upload-grace: 24h
+    retention-after-decision: 30d
+    allowed-content-types: image/jpeg,image/png
+    max-size-bytes: 10485760
+    destruction:
+      enabled: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED:false}
+      poll-interval: 10m
+      batch-size: 100
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com

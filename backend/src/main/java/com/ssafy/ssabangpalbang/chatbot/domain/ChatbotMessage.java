@@ -60,6 +60,11 @@ public class ChatbotMessage {
     @Column(name = "photo_refs_json", columnDefinition = "jsonb")
     private String photoRefsJson;
 
+    /** 답변 생성 당시 모델·프롬프트 정보. 과거 답변을 현재 설정으로 추정하지 않는다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "generation_json", columnDefinition = "jsonb")
+    private String generationJson;
+
     @Column(name = "fail_reason", length = 500)
     private String failReason;
 
@@ -133,6 +138,7 @@ public class ChatbotMessage {
         this.basisLabel = null;
         this.sourcesJson = null;
         this.photoRefsJson = null;
+        this.generationJson = null;
         this.failReason = null;
         this.completedAt = null;
     }
@@ -152,6 +158,7 @@ public class ChatbotMessage {
         this.basisType = basisType;
         this.basisLabel = basisLabel;
         this.sourcesJson = sourcesJson;
+        this.generationJson = null;
         this.failReason = null;
         this.completedAt = completedAt;
     }
@@ -159,6 +166,10 @@ public class ChatbotMessage {
     /** 완료된 답변에 공개 사진 참조를 붙인다. 참조가 없으면(null) 사진 없는 답변이다. */
     public void attachPhotoRefs(String photoRefsJson) {
         this.photoRefsJson = photoRefsJson;
+    }
+
+    public void attachGeneration(String generationJson) {
+        this.generationJson = generationJson;
     }
 
     /** V1 CHECK 제약: FAILED면 failReason이 반드시 있어야 한다. */

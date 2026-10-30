@@ -391,7 +391,7 @@ export default function ChatRoomScreen() {
   // BE-028: 주민등록번호·불법 홍보처럼 막힌 메시지는 저장되지 않으므로 알리고, 입력칸이 비었으면 글을 되돌린다.
   useEffect(() => {
     if (!blockedSend) return;
-    const { message, text } = blockedSend;
+    const { message, text, image } = blockedSend;
     // cancel 스타일이라 뒤로가기·배경 탭으로 닫아도 같은 동작을 한다.
     appAlert('보내지 못했어요', message, [
       {
@@ -399,6 +399,7 @@ export default function ChatRoomScreen() {
         style: 'cancel',
         onPress: () => {
           if (text) setInputText((current) => (current.length === 0 ? text : current));
+          if (image) setPendingImage((current) => current ?? image);
           clearBlockedSend();
         },
       },
@@ -452,7 +453,7 @@ export default function ChatRoomScreen() {
     // 첨부 사진이 업로드 완료(ready)됐으면 먼저 이미지 메시지로 전송한다.
     // 이미지·텍스트 결과는 독립적으로 처리해 한쪽 실패가 다른 쪽을 지우지 않습니다.
     if (pendingImage?.status === 'ready' && pendingImage.fileId !== undefined) {
-      if (sendImage(pendingImage.fileId)) {
+      if (sendImage(pendingImage.fileId, pendingImage.uri)) {
         setPendingImage(null);
       }
     }

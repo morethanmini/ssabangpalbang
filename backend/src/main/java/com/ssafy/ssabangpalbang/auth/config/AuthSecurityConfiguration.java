@@ -102,6 +102,7 @@ public class AuthSecurityConfiguration {
                                 "/oauth/kakao/callback",
                                 "/oauth/naver/callback",
                                 "/report/*",
+                                "/community-rules",
                                 "/ws",
                                 "/actuator/health"
                         ).permitAll()
