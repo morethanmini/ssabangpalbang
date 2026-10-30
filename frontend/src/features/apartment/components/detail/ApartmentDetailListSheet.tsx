@@ -25,12 +25,15 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import type { ApartmentReport, ApartmentStudy } from '@/features/apartment/api/apartmentDetail';
+import type { CumulativeHighlights } from '@/features/apartment/cumulativeReport';
 import { formatDate, formatDDay, formatDateTime, formatPurpose } from '@/features/apartment/format';
 
 export type ApartmentDetailPanel = 'studies' | 'reports';
 
 type ApartmentDetailListSheetProps = {
   apartmentName: string;
+  /** 리포트 패널에서만 쓰는 같은 단지 누적 요약(AI-011). 없으면 카드를 그리지 않는다. */
+  cumulative?: CumulativeHighlights | null;
   isError: boolean;
   isPending: boolean;
   items: ApartmentStudy[] | ApartmentReport[];
@@ -143,8 +146,61 @@ function ReportCard({ onPress, report }: { onPress: () => void; report: Apartmen
   );
 }
 
+function CumulativeCard({
+  cumulative,
+  onReportPress,
+}: {
+  cumulative: CumulativeHighlights;
+  onReportPress: (reportId: number) => void;
+}) {
+  return (
+    <View style={[styles.card, styles.cumulativeCard]}>
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardTitle}>{cumulative.title}</Text>
+        <Text style={styles.cardMeta}>{cumulative.periodLabel}</Text>
+      </View>
+      <Text style={styles.cardMeta}>여러 스터디의 방문 리포트를 방문일별로 모았어요.</Text>
+      {cumulative.refreshingNotice !== null ? (
+        <Text style={styles.cardMeta}>{cumulative.refreshingNotice}</Text>
+      ) : null}
+      {cumulative.items.map((item) => (
+        <View key={item.category} style={styles.cumulativeItem}>
+          <View style={styles.badgeRow}>
+            <Text style={styles.cumulativeCategory}>{item.category}</Text>
+            {item.badge !== null ? (
+              <View style={[styles.badge, styles.greenBadge]}>
+                <Text style={[styles.badgeText, styles.greenBadgeText]}>{item.badge}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.cardBody}>{item.note}</Text>
+          {item.entries.map((entry) => (
+            <Pressable
+              accessibilityLabel={`${item.category} ${entry.dateLabel} 방문, ${entry.countLabel}. 리포트 보기`}
+              accessibilityRole="button"
+              key={entry.key}
+              onPress={() => onReportPress(entry.reportId)}
+              style={({ pressed }) => [styles.cumulativeEntry, pressed && styles.cardPressed]}
+            >
+              <Text style={styles.cumulativeEntryMeta}>
+                {`${entry.dateLabel} · ${entry.countLabel}`}
+              </Text>
+              {entry.summary !== null && entry.summary.length > 0 ? (
+                <Text numberOfLines={1} style={styles.cumulativeEntrySummary}>
+                  {entry.summary}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function ApartmentDetailListSheet({
   apartmentName,
+  cumulative = null,
   isError,
   isPending,
   items,
@@ -229,6 +285,9 @@ export function ApartmentDetailListSheet({
               showsVerticalScrollIndicator={false}
               style={styles.list}
             >
+              {!isStudies && cumulative !== null ? (
+                <CumulativeCard cumulative={cumulative} onReportPress={onReportPress} />
+              ) : null}
               {isStudies
                 ? (items as ApartmentStudy[]).map((study) => (
                     <StudyCard
@@ -429,4 +488,15 @@ const styles = StyleSheet.create({
   },
   cardMeta: { flexShrink: 1, fontSize: 11, lineHeight: 15, color: MUTED_TEXT_COLOR },
   dDay: { fontSize: 11, fontWeight: '800', color: PRIMARY_COLOR },
+  cumulativeCard: { backgroundColor: SOFT_BACKGROUND_COLOR },
+  cumulativeItem: {
+    gap: 5,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: BORDER_COLOR,
+  },
+  cumulativeCategory: { fontSize: 14, lineHeight: 20, fontWeight: '800', color: DARK_GREEN_COLOR },
+  cumulativeEntry: { minHeight: 44, justifyContent: 'center', gap: 1 },
+  cumulativeEntryMeta: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: PRIMARY_COLOR },
+  cumulativeEntrySummary: { fontSize: 12, lineHeight: 17, color: LABEL_COLOR },
 });

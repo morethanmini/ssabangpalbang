@@ -2,9 +2,10 @@ import {
   fetchPresaleFeed,
   type PresaleFeedRequest,
   type PresaleFeedTransport,
+  type PresaleFeed,
 } from './presaleFeed';
 
-/** 비활성 상태 조회의 통신 정책. 광고 노출 수/빈도 정책을 정하는 값이 아니다. */
+/** LIVE만 재검증한다. request=null인 비활성/백그라운드 화면은 요청하지 않는다. */
 export function presaleFeedQueryOptions(
   request: PresaleFeedRequest | null,
   transport: PresaleFeedTransport,
@@ -20,6 +21,9 @@ export function presaleFeedQueryOptions(
     staleTime: 30_000,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchInterval: (query: { state: { data?: PresaleFeed } }) =>
+      request !== null && query.state.data?.mode === 'LIVE' ? 20_000 : false,
+    refetchIntervalInBackground: false,
     throwOnError: false as const,
   };
 }

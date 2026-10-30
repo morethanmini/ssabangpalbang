@@ -40,6 +40,8 @@ class ChatbotAnswerWriterTest {
     private ChatbotMessageRepository messageRepository;
     @Mock
     private ChatbotConversationRepository conversationRepository;
+    @Mock
+    private ChatbotPublicPhotoService publicPhotoService;
 
     private ChatbotAnswerWriter writer;
     private ChatbotMessage message;
@@ -51,7 +53,8 @@ class ChatbotAnswerWriterTest {
                 aiClient,
                 messageRepository,
                 conversationRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                publicPhotoService
         );
         message = ChatbotMessage.assistantPlaceholder(CONVERSATION_ID);
         ReflectionTestUtils.setField(message, "id", MESSAGE_ID);
@@ -88,7 +91,7 @@ class ChatbotAnswerWriterTest {
     private ChatbotAiAnswerResponse.Source reportSource() {
         return new ChatbotAiAnswerResponse.Source(
                 "REPORT", 48L, 48L, "래미안 옥수 리버젠 임장 리포트",
-                null, null, "2026-07-25T16:00:00+09:00"
+                null, null, "2026-07-25T16:00:00+09:00", null
         );
     }
 
@@ -300,7 +303,7 @@ class ChatbotAnswerWriterTest {
     void b10_출처_배열을_가공하지_않고_그대로_저장한다() {
         ChatbotAiAnswerResponse.Source web = new ChatbotAiAnswerResponse.Source(
                 "WEB", null, null, "래미안 옥수 리버젠 단지 정보",
-                null, "https://example.com/a", "2026-07-31T12:00:00+00:00"
+                null, "https://example.com/a", "2026-07-31T12:00:00+00:00", null
         );
         when(aiClient.generateAnswer(any())).thenReturn(
                 aiResponse("WEB", "웹 기반", ANSWER, List.of(reportSource(), web))
@@ -312,6 +315,23 @@ class ChatbotAnswerWriterTest {
                 .contains("\"sourceType\":\"REPORT\"")
                 .contains("\"sourceType\":\"WEB\"")
                 .contains("https://example.com/a");
+    }
+
+    @Test
+    void b11_실거래_출처의_상세_화면_조건을_그대로_저장한다() {
+        ChatbotAiAnswerResponse.Source transaction = new ChatbotAiAnswerResponse.Source(
+                "REAL_ESTATE_TRANSACTION", null, null, "래미안 옥수 리버젠 실거래가",
+                "최근 6개월", null, "2026-10-01",
+                new ChatbotAiAnswerResponse.TransactionFilter(84.97, "2026-04-30")
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("PUBLIC_DATA", "공공데이터 기반", ANSWER, List.of(transaction))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getSourcesJson())
+                .contains("\"transactionFilter\":{\"exclusiveArea\":84.97,\"fromDate\":\"2026-04-30\"}");
     }
 
     @Test

@@ -128,7 +128,7 @@ class ChatbotAnswerWriterPostgresTest {
                         "REPORT", "리포트 기반", "옥수역까지 도보 8분입니다.",
                         List.of(new ChatbotAiAnswerResponse.Source(
                                 "REPORT", 48L, 48L, "테스트 아파트 임장 리포트",
-                                null, null, "2026-07-25T16:00:00+09:00"
+                                null, null, "2026-07-25T16:00:00+09:00", null
                         )),
                         0.72, false
                 )

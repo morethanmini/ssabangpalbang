@@ -8,13 +8,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * BE-028 커뮤니티 글 저장 전 점검과 운영자 검토 접수.
+ * BE-028 커뮤니티 글·단지 리뷰·스터디 채팅 저장 전 점검과 운영자 검토 접수. 채팅은 더 좁은 기준을 쓴다.
  *
  * <p>호출 순서: 저장 전 {@link #rejectIfBlocked}, 저장 뒤(같은 트랜잭션) {@link #reportIfNeeded}.
  * 로그에는 사유 코드만 남기고 원문은 남기지 않는다.</p>
@@ -23,6 +24,13 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class CommunityTextModerationService {
+
+    /**
+     * 스터디 채팅에서 막는 사유. 참여자끼리 약속을 잡는 대화라 휴대전화 번호·메신저 링크는 막지 않고,
+     * 개인 대화를 운영자 신고 큐에 올리지도 않는다.
+     */
+    static final Set<TextModerationReason> STUDY_CHAT_BLOCKING =
+            EnumSet.of(TextModerationReason.RESIDENT_NUMBER, TextModerationReason.ILLEGAL);
 
     private final CommunityTextModerator moderator;
     private final AutoModerationReportRepository autoReportRepository;
@@ -36,7 +44,23 @@ public class CommunityTextModerationService {
         if (!result.blocked()) {
             return;
         }
-        List<TextModerationReason> reasons = sorted(result.blockingReasons());
+        throwBlocked(result.blockingReasons());
+    }
+
+    /** 스터디 채팅 저장 전 점검. {@link #STUDY_CHAT_BLOCKING} 사유만 400으로 거부하고 나머지는 그대로 둔다. */
+    public void rejectIfBlockedInStudyChat(String content) {
+        // 커뮤니티의 blocking 표시와 상관없이 채팅 목록만 본다. 커뮤니티 정책을 바꿔도 채팅 차단이 따라 바뀌지 않게.
+        EnumSet<TextModerationReason> reasons = EnumSet.noneOf(TextModerationReason.class);
+        moderator.inspect(content).reasons().stream()
+                .filter(STUDY_CHAT_BLOCKING::contains)
+                .forEach(reasons::add);
+        if (!reasons.isEmpty()) {
+            throwBlocked(reasons);
+        }
+    }
+
+    private static void throwBlocked(Set<TextModerationReason> blockingReasons) {
+        List<TextModerationReason> reasons = sorted(blockingReasons);
         log.info("[moderation] 저장 거부 · reasons={}", reasons);
         String labels = reasons.stream().map(TextModerationReason::label).collect(Collectors.joining(", "));
         throw new BusinessException(

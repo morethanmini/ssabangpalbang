@@ -38,6 +38,13 @@ export interface AdvertisingSource {
   ready: boolean;
   hiddenIds: readonly string[];
   policy: AdExposurePolicy | null;
+  /** LIVE 지도/목록은 서로 다른 서버 정책과 후보를 소비한다. */
+  placements?: Partial<
+    Record<
+      AdScreenContext['placement'],
+      { candidates: readonly SponsoredContent[]; policy: AdExposurePolicy }
+    >
+  >;
   listGap: number | null;
   shownAt: Readonly<Record<string, number>>;
   /** 조회·기간 경계·재노출 시 갱신하는 시각. 서버 어댑터가 만료 시 재발행해야 한다. */
@@ -57,17 +64,22 @@ export function AdvertisingProvider({
 }) {
   return <SourceContext.Provider value={source}>{children}</SourceContext.Provider>;
 }
-export function useSponsoredAds(context: AdScreenContext) {
-  const source = useContext(SourceContext);
+export function useAdvertisingSource() {
+  return useContext(SourceContext);
+}
+export function useSponsoredAds(context: AdScreenContext, override?: AdvertisingSource | null) {
+  const inherited = useContext(SourceContext);
+  const source = override === undefined ? inherited : override;
+  const placement = source?.placements?.[context.placement];
   const ads =
     isCoreTrack || !source?.ready
       ? []
-      : selectSponsoredContent(source.candidates, {
+      : selectSponsoredContent(placement?.candidates ?? source.candidates, {
           ...context,
           hiddenIds: source.hiddenIds,
           shownAt: source.shownAt,
           now: source.now,
-          policy: source.policy,
+          policy: placement?.policy ?? source.policy,
         });
   return { ads, source: isCoreTrack ? null : source };
 }

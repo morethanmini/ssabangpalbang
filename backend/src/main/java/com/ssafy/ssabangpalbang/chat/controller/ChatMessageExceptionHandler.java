@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.chat.controller;
 
 import com.ssafy.ssabangpalbang.chat.dto.ChatErrorPayload;
+import com.ssafy.ssabangpalbang.chat.service.ChatSendRejectedException;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.DatabaseFailureLogging;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -22,6 +23,17 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 public class ChatMessageExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ChatMessageExceptionHandler.class);
+
+    /** 막힌 전송은 사유 문구와 전송 ID를 함께 준다. 원문은 담지 않는다. */
+    @MessageExceptionHandler(ChatSendRejectedException.class)
+    @SendToUser(value = "/queue/errors", broadcast = false)
+    public ChatErrorPayload handleSendRejected(ChatSendRejectedException exception) {
+        return new ChatErrorPayload(
+                exception.getErrorCode().getCode(),
+                exception.getMessage(),
+                exception.getClientMessageId()
+        );
+    }
 
     @MessageExceptionHandler(BusinessException.class)
     @SendToUser(value = "/queue/errors", broadcast = false)

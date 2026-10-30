@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-28
+> 최종 갱신: 2026-10-29
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -68,15 +68,19 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 
 ### FE-020 광고 UI 연동 (2026-10-23)
 
-광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. 분양 광고 조회 계약은 아래 절을 따른다. FE-021에서 앱의 비활성 조회 어댑터를 연결했다. 일반 앱은 여전히 빈 응답이며, 활성 후보의 UI source 주입·신고 접수·운영 배포는 후속 작업이다.
+광고 카드·마커·숨김/신고의 프론트 계약은 [ADVERTISING_UI_CONTRACT.md](contracts/ADVERTISING_UI_CONTRACT.md)를 따른다. 개인화·사용자 지역 설정은 제외하고 서울의 현재 지도 영역·단지 문맥만 사용한다. FE-021은 아래 LIVE 안전 어댑터를 연결하되 운영 기본 gate=false를 유지한다. 신고 접수·운영 공개는 후속이다.
 
-### FE-021 앱 조회 어댑터 (2026-10-24)
+### FE-021 앱 LIVE 지도 어댑터 (2026-10-29)
 
 - GPS 인증 세션의 포커스/foreground 지도·일반 단지 영역에서만 MAP/LIST 요청. 검색 입력/결과·자치구·상세·core에서는 요청하지 않는다.
 - 화면 bounds와 size=20만 전달한다. 앱 공통 JWT/재발급·세션 경계 처리를 재사용하고, 관리자 쿠키는 보내지 않는다(`credentials: omit`, `cache: no-store`).
-- 성공 code와 DISABLED/빈 items/null 정책을 엄격히 검사한다. 관리자 preview·활성/불완전 응답은 수용하지 않고 앱 AdvertisingSource는 null 유지한다. 예시 광고를 운영값으로 전환하지 않는다.
-- 조회 키는 세션 버전·placement·bounds로 분리한다. QueryObserver 이탈 시 signal 취소, 재시도/폴링 없음. 광고 조회 실패로 일반 단지 조회/지도 오류 상태를 덮어쓰지 않는다.
-- 상세/신고/숨김/성과·이미지 계약이나 서버 schema/ERD 변경 없음. 전체 FE-021 인수 완료는 Android 지도 연동과 공개 조건 확인을 별도로 통과해야 한다.
+- 성공 code·DISABLED 빈 배열/null 정책 또는 LIVE의 승인·기간·실제 서울 코드·viewport·placement·공개 필드만 수용한다. 관리자 preview·원본 URL·비공개 필드는 캐시에 보관하지 않는다.
+- LIVE 정책은 MAP maxCount=3 / LIST maxCount=2, minRepeatMs=600000, listGap=6이다. 선택 카드1개도 목록 총2개에 포함한다. 분양/미분양만 지도에 표시하며 일반 단지 순서를 바꾸지 않는다.
+- 조회 키는 세션 버전·placement·bounds로 분리한다. 최대5페이지(페이지당20스캔)까지 감소 keyset을 따라 빈 페이지도 이어 읽는다. 반복/역행/중복/후속 오류 시 부분 성공을 반환하지 않는다.
+- LIVE는 활성 지도에서20초 주기로 재검증하고 응답 신선도는 요청 시작 기준30초로 제한한다. DISABLED는 polling하지 않는다. 새 응답 전달 전에 표시 시계를 갱신하며 진행 중인 정상 재검증의 일시 비노출을 화면 이탈/재노출로 집계하지 않는다. 오류·세션/실제 화면 이탈 후보는 제거한다. QueryObserver 이탈 시 signal 취소, 자동 재시도 없음. 중지 반영은 push가 아닌 재검증 상한이며 일반 단지 상태와 분리한다.
+- 기존 인증 /members/me의 memberId로 기기 SecureStore 키만 분리한다. 광고 요청에는 프로필·회원 ID를 추가하지 않는다. 저장 값은 광고 숨김 ID·최근 표시 시각뿐이다. 숨김 저장 성공 후 모든 배치에 적용하며 저장 실패 시 광고만 비노출한다. 현재 화면에서 유지된 광고는 재노출이 아니며 이탈·복귀/앱 재시작에는10분 제한을 적용한다.
+- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 미연결 신고를 성공으로 표시하지 않는다.
+- 서버 schema/ERD/Flyway·운영 설정 변경 없음. 전체 FE-021 인수 완료는 Android Mapbox/실서버 검증을 별도로 통과해야 한다.
 
 ### BE-044 앱 게시 조회 완료 계약 (2026-10-29)
 
@@ -93,7 +97,7 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 - 모두 기존 앱 Bearer JWT 필수이며 관리자 쿠키만으로는 401. 모든 성공/차단 응답은 no-store. 사진은 inline/nosniff.
 - 상세/사진은 query parameter를 허용하지 않는다. campaignId는 양수 Long, assetId는 UUID. 형식 오류는 400.
 - 목록 query·제한 스캔·커서는 아래 10/24 계약과 동일하다. size는 DB 스캔 크기이며 광고 빈도 정책이 아니다.
-- LIVE도 policy.maxCount/minRepeatMs/listGap은 null. 정책 확정 없이 프론트에서 임의 빈도·간격을 만들지 않는다.
+- FE-021 사용자 승인(10/29): LIVE policy는 MAP `{maxCount:3,minRepeatMs:600000,listGap:6}`, LIST `{maxCount:2,minRepeatMs:600000,listGap:6}`. DISABLED와 관리자 preview의 null 정책은 그대로다. 운영 gate 활성화 승인은 이 수치 확정과 별개다.
 - 캠페인 미삭제/APPROVED/현재=승인 revision, 광고주 미삭제/ACTIVE/DEVELOPER_ADVERTISER, 필수 자료·출처·사용권·계약·서울 코드·`[startsAt,endsAt)`를 매번 재확인한다. 목록은 viewport/placement도 확인한다.
 - 기본 검수용 관리자 응답의 externalDisplayEnabled/displayEligible=false는 변경하지 않는다. 관리자 미리보기와 별개의 앱용 공개 allow-list를 사용한다.
 
@@ -492,7 +496,9 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records` | 현장 기록 목록 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution` | 음성 기록 체크리스트 분배 제안 | 완료 | 박진우 |
 | `POST` | `/api/v1/studies/{studyId}/field-visit/records/{recordId}/distribution/apply` | 음성 분배 일괄 반영 | 완료 | 박진우 |
+| `POST`·`GET`·`DELETE` | `/api/v1/studies/{studyId}/field-visit/photo-drafts[/{draftId}[/apply]]` | 사진 초안 접수·조회·일괄 적용·취소 | 1단계 | 박진우 |
 | `GET` | `/api/v1/apartments/{apartmentId}/reports` | 아파트별 완료 리포트 목록 조회 | 완료 | 최태선 |
+| `GET` | `/api/v1/apartments/{apartmentId}/reports/cumulative` | 같은 단지 누적 리포트 조회 | 완료 | 박진우 |
 | `GET` | `/api/v1/apartments` | 아파트 키워드·현재 위치 주변 검색 | 완료 | 최태선 |
 | `GET` | `/api/v1/regions/districts/{districtCode}/dongs` | 선택한 구의 동 목록 조회 | 완료 | 박재명 |
 | `GET` | `/api/v1/apartments/{apartmentId}/studies` | 아파트별 모집 스터디 목록 조회 | 완료 | 최태선 |
@@ -14759,6 +14765,31 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 }
 ```
 
+#### 임장 공개 사진 (`photos`, S15P31F104-51 · AI-012)
+
+사진을 묻는 질문("주차장 사진 보여줘")의 완료된 AI 답변 메시지에는 `photos` 배열이 붙는다. 다른 메시지·사진이 없는 답변은 항상 빈 배열이다. 기존 필드는 그대로이며 클라이언트는 `photos`를 무시해도 텍스트 답변이 동작한다.
+
+```
+"photos": [
+  {
+    "photoId": 311,
+    "url": "https://media.example/derivatives/311?sig=…",
+    "urlExpiresAt": "2026-10-30T10:00:00Z",
+    "category": "주차",
+    "reportId": 48,
+    "apartmentId": 15,
+    "visitedOn": "2026-10-20",
+    "caption": "주차 임장 사진 · 2026-10-20"
+  }
+]
+```
+
+- 사진은 그 단지 리포트의 **살아 있는(PUBLISHED) 공개본**에 들어 있고 작성자가 승인한 **비식별 사본**(`READY`)만 담는다. 원본·EXIF·개인 동선·원본 서명 URL은 응답에 없다.
+- 답변을 저장할 때 질문 범주에 맞는 사본 ID만 `chatbot_message.photo_refs_json`에 남기고, **조회할 때마다** 공개본이 철회·삭제됐는지, 사본이 재처리·실패·삭제됐는지 다시 확인한다. 철회된 사진은 이전 대화에서도 다시 보이지 않는다(`photos`에서 빠진다).
+- 범주는 임장 체크리스트 범주 문자열이 질문에 들어 있거나 동의어(주차장→주차, 놀이터→놀이 등)로 이어질 때만 맞다고 본다. 물은 범주의 사진이 없으면 다른 범주·다른 단지 사진으로 대체하지 않고 `photos`를 비운다. 범주를 특정하지 않은 사진 질문은 최근 사진을 보여 준다.
+- 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
+- `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
+
 #### 답변 생성 실패 메시지 예시
 
 ```
@@ -14844,6 +14875,9 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
 | `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
+| `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
+| `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
+| `transactionFilter.fromDate` | String | 조회 시작일(`yyyy-MM-dd`, 포함, 서울 날짜 기준). 실거래 목록 API의 `fromDate`로 보낸다. `toDate`는 보내지 않는다(서버가 오늘로 채움) |
 
 `observedAt`·`retrievedAt`은 2026-10-23(S15P31F104-17)에 추가된 **추가형 필드**이며 기존 필드는 바뀌지 않는다. 메시지 항목에는 `contractVersion`(assistant 메시지 `"2"`, user 메시지 null)이 추가됐다. 필드가 없으면 기존(v1) 형식으로 해석한다.
 
@@ -14857,7 +14891,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `basisType` | `PUBLIC_DATA`(공공데이터 기반 — 실거래 질문에만 사용, 2026-10-24 S15P31F104-23) | **구현**. 라벨은 `공공데이터 기반`. 가격·거래 질문은 LLM 없이 `apartment_transaction` 조회 결과만으로 답한다(해제 거래 제외, 최근 N개월·전용면적 조건은 질문에서 추출, 기본 12개월). 거래가 없으면 `NONE`과 면적·기간 재선택 안내, DB 조회 실패는 답변 실패(재시도)로 구분한다 |
 | `basisType` | `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
-| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다 |
+| `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
@@ -14896,13 +14930,32 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
       "title": "실거래가 공개 시스템",
       "sectionLabel": null,
       "url": "https://example.com/rt",
-      "observedAt": "2026-10-03"
+      "observedAt": "2026-10-03",
+      "transactionFilter": null
     }
   ],
   "failReason": null,
   "retryable": false,
   "createdAt": "2026-10-23T10:00:00+09:00",
   "completedAt": "2026-10-23T10:00:05+09:00"
+}
+```
+
+실거래 답변 출처 예시(`PUBLIC_DATA`). 앱은 `transactionFilter`로 상세 화면 실거래 목록을 `exclusiveArea=84.97&fromDate=2026-04-30`으로 연다:
+
+```json
+{
+  "sourceType": "REAL_ESTATE_TRANSACTION",
+  "sourceId": null,
+  "reportId": null,
+  "title": "래미안 옥수 리버젠 실거래가 (최근 6개월(2026-04-30 이후) · 전용 84.97㎡, 3건)",
+  "sectionLabel": "최근 6개월(2026-04-30 이후) · 전용 84.97㎡",
+  "url": null,
+  "observedAt": "2026-10-01",
+  "retrievedAt": null,
+  "apartmentId": 15,
+  "referenceId": null,
+  "transactionFilter": { "exclusiveArea": 84.97, "fromDate": "2026-04-30" }
 }
 ```
 
@@ -18291,6 +18344,84 @@ Content-Type: application/json
 
 ---
 
+## 사진 초안 접수·조회·일괄 적용·취소
+
+Method: POST / GET / POST / DELETE
+Progress: 1단계 완료(AI 항목 추천 연결 전)
+URI: /api/v1/studies/{studyId}/field-visit/photo-drafts
+담당자: 박진우
+연동여부: Yes(FE-006 체크리스트 "사진 한 장으로 여러 항목 기록")
+
+BE-076(S15P31F104-236). 사진 1장을 항목을 고르기 전에 초안으로 받고, 사용자가 고른 항목마다 사진 연결·관찰문·완료를 한 번에 적용한다. 설계: `docs/contracts/be-076-photo-draft-apply-DRAFT.md`.
+
+- 지금은 AI 항목 추천(AI-005)이 연결 전이라 초안은 바로 `READY`, `analysis.state=NOT_RUN`, 추천은 빈 목록이다. 사용자가 직접 항목을 골라 적용한다.
+- 초안은 리포트 근거가 아니다. 적용해서 만든 `field_record`만 리포트에 들어간다.
+- 권한: 활성 회원, 이 스터디 임장의 진행 중 참여자(접수·적용·취소). 조회는 본인 초안만(남의 초안은 404).
+
+| 동작 | 경로 | 성공 |
+| --- | --- | --- |
+| 접수 | `POST /photo-drafts` `{clientRequestId, photoFileId}` | 201 `FIELD_PHOTO_DRAFT_CREATE_SUCCESS`, 같은 키·같은 사진 재전송 200 `FIELD_PHOTO_DRAFT_ALREADY_CREATED` |
+| 조회 | `GET /photo-drafts/{draftId}` | 200 `FIELD_PHOTO_DRAFT_DETAIL_SUCCESS` |
+| 적용 | `POST /photo-drafts/{draftId}/apply` | 201 `FIELD_PHOTO_DRAFT_APPLY_SUCCESS`, 같은 키·같은 내용 재전송 200 `FIELD_PHOTO_DRAFT_APPLY_REPLAYED` |
+| 취소 | `DELETE /photo-drafts/{draftId}` | 200 `FIELD_PHOTO_DRAFT_CANCEL_SUCCESS`(이미 취소면 그대로) |
+
+### 적용 요청
+
+```json
+{
+  "applyRequestId": "2f1c8f8e-8a0e-4b8f-9a55-3a8f8f1d2c11",
+  "suggestionVersion": null,
+  "entries": [
+    { "checklistItemId": 501, "observationText": "주차장 입구에 물이 고여 있음", "observationId": null, "complete": true },
+    { "checklistItemId": 517, "observationText": "외벽에 금이 보임", "observationId": null, "complete": false }
+  ]
+}
+```
+
+- 항목마다 같은 사진으로 `PHOTO` 기록 1건, 관찰문으로 `TEXT` 기록 1건을 새로 만든다(`source_photo_draft_id`로 출처를 남김). 기존 메모는 덮어쓰지 않는다.
+- `complete=true`면 완료로 바꾸고, 이미 완료된 항목은 처음 완료 시각을 유지한다. `false`면 완료 상태를 건드리지 않는다.
+- 항목은 1~50개, 관찰문은 공백이 아닌 2000자 이하, 같은 항목 중복 불가.
+- 추천을 고쳐 쓴 항목(`observationId`)이 있으면 `suggestionVersion`이 지금 값과 같아야 한다.
+
+### 응답
+
+```json
+{
+  "draftId": 31,
+  "status": "APPLIED",
+  "records": [
+    { "checklistItemId": 501, "photoRecordId": 1201, "textRecordId": 1202, "completed": true },
+    { "checklistItemId": 517, "photoRecordId": 1203, "textRecordId": 1204, "completed": false }
+  ]
+}
+```
+
+### Error
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT_VALUE` 등 요청값 검증 | 항목 0개·50개 초과, 관찰문 공백·2000자 초과, 키 형식 오류 |
+| 400 | `FIELD_RECORD_PAYLOAD_INVALID` | 서비스에서 다시 확인한 빈 관찰문·형식 오류 |
+| 400 | `CHECKLIST_ITEM_DUPLICATED` | 같은 항목을 두 번 보냄 |
+| 400 | `FIELD_RECORD_PHOTO_INVALID` | 본인 사진이 아니거나, 업로드 전이거나, 삭제됨 |
+| 400 | `FIELD_RECORD_IDEMPOTENCY_KEY_REUSED` | 접수 키를 다른 사진에 다시 씀 |
+| 403 | `CHECKLIST_ITEM_ACCESS_DENIED` | 본인 체크리스트 항목이 아님 |
+| 403 | `FIELD_RECORD_CREATE_FORBIDDEN` | 이 임장의 참여자가 아님 |
+| 404 | `FIELD_PHOTO_DRAFT_NOT_FOUND` | 초안이 없거나 본인 초안이 아님 |
+| 404 | `CHECKLIST_NOT_FOUND` | 본인 체크리스트가 아직 없음 |
+| 404 | `MEDIA_FILE_NOT_FOUND` | 사진 파일이 없음 |
+| 409 | `FIELD_PHOTO_DRAFT_ALREADY_APPLIED` | 이미 적용한 초안에 새 키로 적용, 적용한 초안 취소 |
+| 409 | `FIELD_PHOTO_DRAFT_APPLY_CONFLICT` | 같은 적용 키에 다른 내용, 다른 초안에 쓴 키 재사용(동시 요청 포함) |
+| 409 | `FIELD_PHOTO_DRAFT_CANCELED` | 취소한 초안 적용 |
+| 409 | `FIELD_PHOTO_DRAFT_STALE` | 추천 버전이 바뀜 |
+| 409 | `FIELD_PARTICIPANT_ALREADY_ENDED`, `FIELD_VISIT_REPORT_LOCKED` 등 | 임장 종료·리포트 생성 후(기존 기록 쓰기 정책과 같음) |
+
+- 하나라도 거절되면 아무것도 바꾸지 않는다. 같은 초안의 적용이 동시에 와도 하나만 통과한다.
+- 같은 사진을 키를 바꿔 다시 접수하면 취소하지 않은 기존 초안을 200으로 돌려준다(사진마다 활성 초안 하나).
+- 재요청(200) 응답은 지금 상태를 보여 준다. 그 사이 지운 기록은 빠지고, 완료를 풀었으면 `completed=false`다.
+- 임장이 끝난 뒤에는 재요청도 기존 쓰기 정책대로 거절된다. 결과는 초안 조회로 확인한다.
+- 같은 사진을 여러 항목에 적용해도 품질 점검(AI-003) 작업은 하나다. 각 PHOTO 기록의 `GET .../records/{recordId}/photo-job`은 같은 작업을 보여 주고, 재시도·취소·결정도 그 작업 하나에 적용된다. 작업을 가진 기록을 지우거나 사진을 바꾸면 같은 사진을 쓰는 다른 기록이 작업을 이어받는다. 응답의 `recordId`는 조회한 기록이다. 한 기록에서 취소하거나 품질 결정을 하면 그 사진을 쓰는 모든 항목에 함께 적용된다.
+
 ## 현장 기록 목록 조회
 
 Method: GET
@@ -19047,6 +19178,106 @@ content가 빈 배열
 ```
 
 ---
+
+## 같은 단지 누적 리포트 조회
+
+Method: GET
+Progress: 완료
+URI: /api/v1/apartments/{apartmentId}/reports/cumulative
+담당자: 박진우
+연동여부: Yes
+
+AI-011(S15P31F104-49). 같은 단지를 여러 스터디가 서로 다른 날 방문한 리포트를 방문일별로 모아, 분야별 반복 의견·상충 의견·최근 변화·새 관찰을 보여 준다.
+
+- **원본을 바꾸지 않는다.** 저장하지 않고 조회할 때마다 다시 만든다. 원본 리포트가 삭제·취소되면 다음 조회부터 빠진다.
+- **원본 선택:** 리포트 상세와 같은 열람 기준(생성 완료 `DONE`, 스터디 삭제·취소 아님, 스터디·단지·임장 세션 일치, 진행 단계 `COMPLETED`). 방문일(임장 시작) 기준 최근 10개까지. 다른 단지 리포트는 섞지 않는다.
+- **쓰는 정보:** 리포트에 이미 있는 제목·요약·분야별 요약과 의견 수만 쓴다. 참여자 의견 문장, 근거 원문(사진·메모·음성 변환문)은 읽지 않는다. 외부 모델을 쓰지 않는다(규칙 기반).
+- 예전 리포트의 분야 이름(`주차환경` 등)은 지금 체크리스트 분야 이름으로 맞춘다. `현장 총평`은 분야 목록에서 뺀다.
+- 읽을 수 없는 리포트 JSON은 그 리포트만 빼고, 숫자가 아닌 의견 수는 0으로 본다.
+
+### 출처 버전·갱신 (BE-014, S15P31F104-50)
+
+- 누적본은 **저장하지 않는 파생본**이다. 조회할 때마다 그 시점에 열람 가능한 원본으로 다시 만들므로 오래된 누적본을 최신처럼 주지 않는다.
+  - 원본 스터디 삭제·취소, 리포트 재생성 요청(`PENDING`) → 다음 조회부터 바로 빠진다.
+  - 리포트가 다시 생성 완료되면 새 `completedAt`으로 다시 들어오고 `sourceVersion`이 바뀐다.
+- 저장된 파생본이 없으므로 파생본 ID, 무효화 잡, 중복 생성 요청이 없다. 다른 사용자의 개인 파생본 ID를 조회하는 경로도 없다.
+- 갱신 중 표시: 같은 단지 리포트 중 다시 만들거나 처음 만드는 중(`PENDING`·`IN_PROGRESS`)이라 아직 들어가지 않은 수를 `refreshingSourceCount`로 준다. 앱은 1 이상이면 "만들고 있는 리포트 N개는 완료되면 반영돼요."를 보여 준다.
+- 응답에 출처를 함께 준다.
+  - `visits[].reportId`·`visits[].completedAt`: 입력 리포트 ID와 버전(리포트 결과는 생성 완료 때만 바뀌고 그때마다 완료 시각이 새로 찍힌다)
+  - `generatedAt`: 만든 시각
+  - `sourceVersion`: 누적 규칙 버전과 입력 리포트 ID·방문일·완료 시각으로 만든 SHA-256 앞 16자리. 출처가 빠지거나 더해지거나 다시 생성되거나 규칙이 바뀌면 바뀐다. 읽을 수 없어 뺀 리포트는 결과에도 없으므로 버전에도 넣지 않는다(원문은 넣지 않음)
+  - `accessScope`: 적용한 열람 범위. 지금은 `ACTIVE_MEMBER`(활성 회원이 리포트 상세로 볼 수 있는 완료 리포트, PM-001)
+- 공개용(비회원·공유 링크) 누적본은 없다. 만들게 되면 공개본(`report_publication`)만 입력으로 쓰는 별도 범위(`PUBLIC`)를 추가한다.
+- 누적본은 사진·사진 관찰 결과를 직접 읽지 않는다. 리포트 글에 사진 관찰이 반영되는 AI-006 이후에는 사진 동의 취소 때 리포트 재생성 여부를 그쪽에서 정하고, 재생성되면 위 규칙대로 누적본에도 반영된다. 같은 단지 비교(FE-008)는 아직 없어 비교본은 해당 없음.
+
+### 규칙
+
+| 값 | 뜻 |
+| --- | --- |
+| `REPEATED_CAUTION` | 그 분야에 주의 의견이 있었던 방문이 2번 이상 |
+| `REPEATED_POSITIVE` | 그 분야에 좋다는 의견이 있었던 방문이 2번 이상 |
+| `CONFLICTING` | 그 분야에 좋다는 의견과 주의 의견이 모두 있었음(한 방문 안이든 여러 방문에 걸쳐서든) |
+| `NEW_IN_LATEST` | 방문일이 2개 이상인데 그 분야 의견이 최근 방문일에만 있음 |
+| `recentChange: IMPROVED` | 의견이 있던 직전 방문일엔 주의가 있었는데 최근 방문일엔 주의가 없음 |
+| `recentChange: WORSENED` | 의견이 있던 직전 방문일엔 주의가 없었는데 최근 방문일엔 주의가 있음 |
+
+같은 날 여러 스터디가 방문했으면 그날을 한 방문일로 묶어 비교한다(같은 날 안의 차이는 `CONFLICTING`으로만 표시). `note`의 "방문 N번"은 그 분야 의견이 있었던 방문 수다.
+
+`categories`는 반복 주의·상충·최근 변화가 있는 분야가 먼저 오고, 그다음 방문 수가 많은 순, 이름순이다.
+
+### Request
+
+- HTTP Method: `GET`
+- URI: `/api/v1/apartments/{apartmentId}/reports/cumulative`
+- 인증 필요: 필요(활성 회원)
+
+### Response
+
+```json
+{
+  "success": true,
+  "code": "REPORT_CUMULATIVE_SUCCESS",
+  "message": "단지 누적 리포트 조회에 성공했습니다.",
+  "data": {
+    "apartmentId": 1,
+    "visitCount": 2,
+    "generatedAt": "2026-10-29T10:00:00+09:00",
+    "sourceVersion": "3f9a1c0d7b2e4a65",
+    "accessScope": "ACTIVE_MEMBER",
+    "refreshingSourceCount": 0,
+    "firstVisitedOn": "2026-09-01",
+    "lastVisitedOn": "2026-10-20",
+    "visits": [
+      { "reportId": 52, "visitedOn": "2026-10-20", "title": "주말 오후 임장", "summary": "역이 가깝고 주차는 나아졌어요.", "completedAt": "2026-10-20T18:05:00+09:00" },
+      { "reportId": 48, "visitedOn": "2026-09-01", "title": "평일 저녁 임장", "summary": "주차 공간이 부족했어요.", "completedAt": "2026-09-01T19:10:00+09:00" }
+    ],
+    "categories": [
+      {
+        "category": "주차·차량",
+        "signals": ["CONFLICTING"],
+        "recentChange": "IMPROVED",
+        "note": "좋다는 의견과 주의 의견이 함께 있어요. 직전 방문과 달리 최근 방문(2026년 10월 20일)에서는 주의 의견이 없었어요.",
+        "entries": [
+          { "reportId": 52, "visitedOn": "2026-10-20", "summary": "지하 주차장 자리가 남았어요.", "positiveOpinionCount": 1, "cautionOpinionCount": 0 },
+          { "reportId": 48, "visitedOn": "2026-09-01", "summary": "저녁에 이중 주차가 많았어요.", "positiveOpinionCount": 0, "cautionOpinionCount": 2 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- 리포트가 없으면 `visitCount: 0`, 빈 목록을 200으로 준다. 앱은 방문이 2번 이상이고 `note`가 있는 분야가 있을 때만 리포트 목록 위에 누적 요약 카드를 보여 준다.
+- `note`는 규칙으로 만든 문장이며 안내할 내용이 없으면 `null`이다.
+
+### Error
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT_VALUE` 등 | 아파트 ID가 숫자가 아님 |
+| 401 | `UNAUTHORIZED` | 인증 없음 |
+| 404 | `MEMBER_NOT_FOUND` | 활성 회원이 아님 |
+| 404 | `APARTMENT_NOT_FOUND` | 아파트가 없음 |
 
 ## 아파트 키워드·현재 위치 주변 검색
 
@@ -28535,6 +28766,7 @@ Content-Type: application/json
 | --- | --- | --- |
 | 400 | `COMMON_INVALID_REQUEST` | content가 비어 있음 |
 | 400 | `CHAT_MESSAGE_TYPE_INVALID` | TEXT 메시지가 아님(IMAGE·SYSTEM) |
+| 400 | `CONTENT_MODERATION_BLOCKED` | BE-028: 새 본문에 주민등록번호 형식이나 불법 홍보 표현이 있음. 원문은 바뀌지 않음 |
 | 401 | `UNAUTHORIZED` | Access Token 없음/무효 |
 | 403 | `CHAT_FORBIDDEN` | 해당 스터디의 ACTIVE 멤버가 아님 |
 | 403 | `CHAT_MESSAGE_EDIT_FORBIDDEN` | 본인이 보낸 메시지가 아님 |
@@ -28672,6 +28904,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_STUDY_COMPLETED` | STOMP ERROR 프레임 | SEND 시 스터디가 `COMPLETED` 상태임(SUBSCRIBE는 허용) |
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
+| `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
 | `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
@@ -28685,6 +28918,7 @@ TEXT / IMAGE / SYSTEM
 - 완료된 스터디는 기존 채팅 구독·이력 조회는 허용하되 신규 TEXT·IMAGE 발행은 차단한다.
 - 연결 해제 후 재접속하면 REST 채팅 이력 API로 누락 메시지를 복원한다.
 - 사진 메시지는 먼저 `CHAT_IMAGE` 용도의 파일 업로드를 완료한 뒤 `imageFileId`를 발행한다.
+- BE-028 채팅 글 점검(전송·수정): 스터디원끼리 약속을 잡는 대화라 커뮤니티 글보다 좁게 막는다. 주민등록번호 형식과 불법 도박·조건만남 홍보만 막고, 휴대전화 번호·오픈채팅 링크·욕설은 막지 않는다. 개인 대화라 운영자 신고 큐(자동 신고)에도 올리지 않는다. 로그에는 사유 코드만 남긴다.
 
 ### BE-013 채팅 IMAGE 메시지 처리 범위 완료
 
@@ -39722,6 +39956,14 @@ context는 요청 화면/필터만 정규화하며 MAP/LIST bounds는 west/south
 core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gate와 표시 모델·섹션은 DETAIL만 허용한다. 응답은 비활성 계약만 엄격히 받아들이고 ACTIVE/ADMIN_PREVIEW/items 비어 있지 않음/다른 문맥 응답을 거부한다. 세션·선택 단지·필터별 캐시 분리·취소를 적용한다. 찜 변경은 광고 조회·광고 캐시 무효화를 유발하지 않는다. 정상 앱에는 광고 진입점/샘플을 표시하지 않으며 개발 미리보기만 기존 UI를 사용한다. 노출 수·간격·빈도·기간·가격·중복/이의제기·공개 검수/개인정보 정책은 팀 합의 필요다. Flyway/ERD/영속 모델 변경 없음.
 
 ---
+
+## FE-022 앱 분양 상세 연결 (2026-10-29)
+
+기존 공개 GET `/api/v1/advertising/presale-campaigns/{campaignId}`의 CAMPAIGN_DETAIL_SUCCESS를 앱 ID route가 소비한다. `advertisement`/`presale`의 요청 ID 일치·서울·현재 승인/기간, photoRevision·대표 UUID·정확한 photo contentPath 메타데이터만 검증·선별하고 관리 엔티티 원문을 보관하지 않는다. 정확한 CAMPAIGN_NOT_FOUND/404만 이용 불가, 인증/서버/오염 오류는 오류다.
+
+사진 GET `/api/v1/advertising/presale-campaigns/{campaignId}/photos/{assetId}/content`는 현재 앱 인증 필수·no-store인 기존 서버 계약을 사용한다. 클라이언트는 검증된 앱 API origin의 정확한 같은 캠페인 경로에만 메모리 인증을 전달하고, 외부 이미지/관리자/서명 URL을 사용하지 않는다. 단순 ID route 진입도 같은 서버 조회를 거치며 로그인 후 허용된 같은 캠페인으로 복귀한다.
+
+상세 LIVE20초 재조회/요청 시작 기준30초 신선도 및 화면·계정·ID 격리. 공식 안내 확인 때 상세를 다시 조회해 현재 승인·기간·같은 URL/캠페인·세션/화면을 재확인한다. 운영 gate/스키마/Flyway/연락처 전달/청구/배포 변경은 없다. `docs/requirements/FE-022.md`와 검증 기록 참조.
 
 ## 폐기된 API
 

@@ -80,6 +80,14 @@ public class FieldRecord {
     @Column(name = "source_spans", updatable = false, columnDefinition = "jsonb")
     private List<VoiceSourceSpan> sourceSpans;
 
+    /** BE-076: 사진 초안 일괄 적용으로 만든 기록의 출처 초안. 직접 쓴 기록은 null. */
+    @Column(name = "source_photo_draft_id", updatable = false)
+    private Long sourcePhotoDraftId;
+
+    /** BE-076: 적용할 때 쓴 추천 관찰 ID. 사용자가 직접 고른 항목이면 null. */
+    @Column(name = "source_observation_id", updatable = false, length = 50)
+    private String sourceObservationId;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -164,6 +172,16 @@ public class FieldRecord {
         );
         record.photoFileId = Objects.requireNonNull(photoFileId);
         return record;
+    }
+
+    /** BE-076: 저장 전 새 TEXT·PHOTO 기록에 사진 초안 출처를 붙인다. */
+    public FieldRecord withPhotoDraftSource(Long photoDraftId, String observationId) {
+        if (id != null || (sourceType != FieldRecordSourceType.TEXT && sourceType != FieldRecordSourceType.PHOTO)) {
+            throw new IllegalStateException("photo draft source is only for new TEXT/PHOTO records");
+        }
+        this.sourcePhotoDraftId = Objects.requireNonNull(photoDraftId);
+        this.sourceObservationId = observationId;
+        return this;
     }
 
     /**

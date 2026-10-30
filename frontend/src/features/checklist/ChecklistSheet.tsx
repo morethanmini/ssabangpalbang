@@ -1,6 +1,7 @@
 import BottomSheet, { BottomSheetScrollView, useBottomSheetInternal } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
+import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -24,6 +25,9 @@ import {
 import { ChecklistListView } from '@/features/checklist/ChecklistListView';
 import { finishFieldVisit, FieldVisitApiError } from '@/features/checklist/api/fieldVisit';
 import { RecordComposerView } from '@/features/checklist/RecordComposerView';
+import { PhotoDraftReviewView } from '@/features/checklist/PhotoDraftReviewView';
+import { createPhotoDraft, PhotoDraftApiError } from '@/features/checklist/api/photoDrafts';
+import { uploadFieldPhoto } from '@/features/checklist/fieldPhotoUpload';
 import { createTextRecord, FieldRecordApiError } from '@/features/checklist/api/fieldRecords';
 import { savePendingTextDrafts } from '@/features/checklist/savePendingTextDrafts';
 import { useChecklist } from '@/features/checklist/useChecklist';
@@ -32,6 +36,8 @@ import { useFieldVisitWaitingReport } from '@/features/checklist/useFieldVisitWa
 import type { FieldVisitRoute } from '@/features/checklist/api/fieldVisitRoute';
 import { stopAndFinishFieldTrack } from '@/features/field/fieldTrackRunner';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
+import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
+import { useAuthStore } from '@/store/authStore';
 
 /**
  * 시트가 멈추는 지점(창 높이 기준). 지도 탭(map.tsx)과 같은 3단계 구성입니다.
@@ -266,6 +272,133 @@ export function ChecklistSheet({
     [refreshItemRecordCount],
   );
 
+  const photoDraftItems = useMemo(
+    () =>
+      categories
+        .flatMap((category) => category.items)
+        .map((item) => ({
+          checklistItemId: item.checklistItemId,
+          title: item.title,
+          isCompleted: item.isCompleted,
+        })),
+    [categories],
+  );
+
+  // FE-006: 사진 한 장 여러 항목 기록. 사진을 올리고 초안을 만든 뒤 검토 화면으로 갑니다.
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const sessionVersion = useAuthStore((s) => s.sessionVersion);
+  const [photoDraft, setPhotoDraft] = useState<{ draftId: number; photoUri: string } | null>(null);
+  const [isPreparingPhotoDraft, setIsPreparingPhotoDraft] = useState(false);
+  const preparingPhotoDraftRef = useRef(false);
+
+  /**
+   * 올린 사진으로 초안을 만듭니다. 실패하면 사진을 다시 올리지 않고 같은 요청 키로 다시 시도할 수 있게 합니다
+   * (응답만 끊긴 경우 서버가 같은 초안을 돌려줌).
+   */
+  const createDraftFor = useCallback(
+    async (uploaded: { fileId: number; localUri: string }, clientRequestId: string): Promise<void> => {
+      const attempt = async (): Promise<void> => {
+        preparingPhotoDraftRef.current = true;
+        setIsPreparingPhotoDraft(true);
+        try {
+          const draft = await createPhotoDraft(studyId, uploaded.fileId, clientRequestId);
+          setOpenItemId(null);
+          setPhotoDraft({ draftId: draft.draftId, photoUri: uploaded.localUri });
+          sheetRef.current?.snapToIndex(SHEET_EXPANDED_INDEX);
+        } catch (error) {
+          if (error instanceof PhotoDraftApiError && error.code !== 'NETWORK_ERROR') {
+            appAlert('사진을 기록할 수 없어요', error.message);
+            return;
+          }
+          appAlert(
+            '사진을 준비하지 못했어요',
+            '네트워크를 확인한 뒤 다시 시도해 주세요. 사진은 다시 올리지 않아요.',
+            [
+              { text: '다시 시도', onPress: () => void attempt() },
+              { text: '닫기', style: 'cancel' },
+            ],
+          );
+        } finally {
+          preparingPhotoDraftRef.current = false;
+          setIsPreparingPhotoDraft(false);
+        }
+      };
+      await attempt();
+    },
+    [studyId],
+  );
+
+  const startPhotoDraftFrom = useCallback(
+    async (source: 'camera' | 'library') => {
+      if (preparingPhotoDraftRef.current || readOnly) return;
+      if (!accessToken) {
+        appAlert('오류', '로그인 상태를 확인해 주세요.');
+        return;
+      }
+      // 권한·카메라 단계부터 막아 두 번 들어오지 않게 합니다.
+      preparingPhotoDraftRef.current = true;
+      Keyboard.dismiss();
+      setIsInputFocused(false);
+      let uploaded: { fileId: number; localUri: string } | null = null;
+      try {
+        if (source === 'camera') {
+          let permission = await ImagePicker.getCameraPermissionsAsync();
+          if (!permission.granted) {
+            if (!(await explainBeforeRequest('camera'))) return;
+            permission = await ImagePicker.requestCameraPermissionsAsync();
+          }
+          if (!permission.granted) {
+            if (permission.canAskAgain) {
+              appAlert('카메라 권한 필요', '사진을 찍으려면 카메라 권한을 허용해 주세요.');
+            } else {
+              showPermanentlyDeniedAlert('camera');
+            }
+            return;
+          }
+        }
+        const result = source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+        const asset = result.canceled ? undefined : result.assets[0];
+        if (!asset) return;
+
+        setIsPreparingPhotoDraft(true);
+        uploaded = await uploadFieldPhoto(asset, { accessToken, sessionVersion, studyId });
+      } catch (error) {
+        console.warn('사진을 올리지 못했습니다.', error);
+        appAlert('사진을 올리지 못했어요', '네트워크를 확인한 뒤 다시 시도해 주세요.');
+        return;
+      } finally {
+        preparingPhotoDraftRef.current = false;
+        setIsPreparingPhotoDraft(false);
+      }
+      if (uploaded) await createDraftFor(uploaded, Crypto.randomUUID());
+    },
+    [accessToken, createDraftFor, readOnly, sessionVersion, studyId],
+  );
+
+  const handleStartPhotoDraft = useCallback(() => {
+    appAlert('사진 한 장으로 여러 항목 기록', '사진을 어떻게 가져올까요?', [
+      { text: '카메라로 찍기', onPress: () => void startPhotoDraftFrom('camera') },
+      { text: '앨범에서 고르기', onPress: () => void startPhotoDraftFrom('library') },
+      { text: '취소', style: 'cancel' },
+    ]);
+  }, [startPhotoDraftFrom]);
+
+  const handlePhotoDraftApplied = useCallback(
+    (checklistItemIds: number[]) => {
+      // 기록 수 배지는 서버 값을 다시 읽고, 완료 상태는 목록을 새로 불러와 맞춥니다.
+      setRecordCountOverrides((current) => {
+        const next = { ...current };
+        for (const id of checklistItemIds) delete next[id];
+        return next;
+      });
+      void reload();
+      onItemCompletionChange();
+    },
+    [onItemCompletionChange, reload],
+  );
+
   const saveDraftsBeforeFinish = useCallback(async () => {
     await savePendingTextDrafts({
       recordDrafts,
@@ -495,6 +628,19 @@ export function ChecklistSheet({
                   </Pressable>
                 ) : null}
               </View>
+            ) : photoDraft ? (
+              <PhotoDraftReviewView
+                draftId={photoDraft.draftId}
+                items={photoDraftItems}
+                onApplied={handlePhotoDraftApplied}
+                onClose={() => {
+                  setIsInputFocused(false);
+                  setPhotoDraft(null);
+                }}
+                onInputFocusChange={setIsInputFocused}
+                photoUri={photoDraft.photoUri}
+                studyId={studyId}
+              />
             ) : openItem ? (
               <RecordComposerView
                 checklistItemId={openItem.checklistItemId}
@@ -526,6 +672,8 @@ export function ChecklistSheet({
                 onFinishVisit={handleFinishVisit}
                 onGenerateRoute={onGenerateRoute}
                 onOpenRecord={handleOpenRecord}
+                onStartPhotoDraft={handleStartPhotoDraft}
+                isPreparingPhotoDraft={isPreparingPhotoDraft}
                 onToggleItem={handleToggleItem}
                 pendingItemIds={pendingItemIds}
                 readOnly={readOnly}
