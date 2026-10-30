@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
@@ -97,7 +98,8 @@ class ChatNewStudyFlowRegressionTest {
                 new CommunityTextModerationService(
                         new CommunityTextModerator(new PublicTextPrivacyInspector()),
                         mock(AutoModerationReportRepository.class)
-                )
+                ),
+                mock(UgcRulesAgreementService.class)
         );
     }
 

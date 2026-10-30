@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.CommentQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentPostMetricsRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentSnapshot;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -114,6 +115,9 @@ class CommentDeleteTransactionTest {
 
     @MockitoBean
     private Clock clock;
+
+    @MockitoBean
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     @Test
     void updatesOnlyDeleteTimestampsAndPreservesCommentData() {

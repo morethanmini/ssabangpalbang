@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
@@ -31,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -61,6 +63,9 @@ class ChatMessageServiceTest {
     @Mock
     private MediaPresignedUrlProvider mediaPresignedUrlProvider;
 
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
     private ChatMessageService chatMessageService;
 
     @BeforeEach
@@ -74,7 +79,8 @@ class ChatMessageServiceTest {
                 new CommunityTextModerationService(
                         new CommunityTextModerator(new PublicTextPrivacyInspector()),
                         mock(AutoModerationReportRepository.class)
-                )
+                ),
+                ugcRulesAgreementService
         );
         lenient().when(chatMessageRepository.findBySenderIdAndClientMessageId(SENDER_ID, CLIENT_MESSAGE_ID))
                 .thenReturn(Optional.empty());
@@ -111,6 +117,26 @@ class ChatMessageServiceTest {
                     });
         }
         verify(chatMessageWriter, never()).saveText(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 이용_규칙에_동의하지_않은_회원의_TEXT와_IMAGE_전송은_저장하지_않고_전송_ID와_함께_거절한다() {
+        doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
+                .when(ugcRulesAgreementService).requireAgreed(SENDER_ID);
+
+        for (ChatMessageSendRequest request : new ChatMessageSendRequest[]{
+                new ChatMessageSendRequest("TEXT", "다들 몇 시에 모일까요?", null, CLIENT_MESSAGE_ID),
+                new ChatMessageSendRequest("IMAGE", null, 55L, CLIENT_MESSAGE_ID)
+        }) {
+            assertThatThrownBy(() -> chatMessageService.handleSend(STUDY_ID, SENDER_ID, request))
+                    .isInstanceOf(ChatSendRejectedException.class)
+                    .satisfies(exception -> {
+                        ChatSendRejectedException rejected = (ChatSendRejectedException) exception;
+                        assertThat(rejected.getErrorCode()).isEqualTo(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED);
+                        assertThat(rejected.getClientMessageId()).isEqualTo(CLIENT_MESSAGE_ID);
+                    });
+        }
+        verifyNoInteractions(chatMessageWriter, chatImageValidator);
     }
 
     @Test

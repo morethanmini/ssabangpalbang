@@ -57,6 +57,10 @@ public class MemberDataPurgeRepository {
                 memberId
         );
         jdbcTemplate.update(
+                "DELETE FROM ugc_rules_agreement WHERE member_id = ?",
+                memberId
+        );
+        jdbcTemplate.update(
                 "DELETE FROM notification WHERE recipient_id = ?",
                 memberId
         );

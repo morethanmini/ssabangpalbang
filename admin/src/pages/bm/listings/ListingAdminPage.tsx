@@ -5,8 +5,12 @@ import { SOFT_SHADOW } from '@/brand';
 import { PageHeader } from '@/components/PageHeader';
 
 import { BrokerOfficeTab } from './BrokerOfficeTab';
+import { ListingTab } from './ListingTab';
 
-const TABS = [{ key: 'offices', label: '중개사무소', children: <BrokerOfficeTab /> }];
+const TABS = [
+  { key: 'offices', label: '중개사무소', children: <BrokerOfficeTab /> },
+  { key: 'listings', label: '매물', children: <ListingTab /> },
+];
 
 /** 중개사·매물(FE-036). 탭 이름은 주소(?tab=)에 남겨 새로고침해도 유지합니다. */
 export function ListingAdminPage() {

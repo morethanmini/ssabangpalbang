@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.member.dto.response.MemberMessageSendResult;
 import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.response.MemberResponseCode;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,7 @@ public class MemberMessageService {
     private final FollowRepository followRepository;
     private final NotificationRepository notificationRepository;
     private final MemberMessageWriter memberMessageWriter;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     public MemberMessageSendResult send(
             Long senderId,
@@ -76,6 +78,7 @@ public class MemberMessageService {
             );
         }
 
+        ugcRulesAgreementService.requireAgreed(senderId);
         try {
             Notification saved = memberMessageWriter.save(
                     senderId,

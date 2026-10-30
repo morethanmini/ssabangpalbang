@@ -37089,6 +37089,76 @@ URI: /api/v1/members/me/blocks
 
 ---
 
+## 커뮤니티 이용 규칙 동의 (FE-012 서버)
+
+Method: GET / POST
+URI: /api/v1/members/me/ugc-rules-agreement
+담당자: 이상민
+
+다른 회원이 보는 글을 쓰기 전에 커뮤니티 이용 규칙에 동의했는지 서버 DB로 확인한다. 앱의 동의 팝업만으로는 API를 직접 호출하는 요청을 막지 못하기 때문이다.
+가입은 막지 않는다. 신규·기존 회원 모두 처음 글을 쓰려고 할 때 동의받는다(앱 실행만으로 강제하지 않는다).
+규칙 문구가 바뀌면 서버의 현재 버전을 올리고, 이전 버전에만 동의한 회원은 다음 작성 전에 다시 동의해야 한다.
+
+### GET 내 동의 상태
+
+```json
+{
+  "success": true,
+  "code": "UGC_RULES_AGREEMENT_SUCCESS",
+  "message": "이용 규칙 동의 상태 조회에 성공했습니다.",
+  "data": {
+    "currentVersion": 1,
+    "agreed": false
+  },
+  "timestamp": "2026-10-30T12:00:00+09:00"
+}
+```
+
+- `agreed`는 `currentVersion`에 동의했는지다. 이전 버전에만 동의했으면 `false`다.
+
+### POST 동의
+
+```json
+{ "version": 1 }
+```
+
+- `version`은 앱이 사용자에게 보여 준 규칙 버전이다. 현재 버전과 같으면 저장하고 `UGC_RULES_AGREED`, `data`는 `{ "currentVersion": 1, "agreed": true }`다.
+- 같은 버전에 여러 번 보내도 `200`이고 결과가 같다. 동의 시각은 처음 동의한 서버 시각으로 남는다.
+- 현재 버전과 다르면 저장하지 않고 `409 UGC_RULES_VERSION_MISMATCH`, `data.currentVersion`에 현재 버전을 준다. 앱은 최신 규칙을 다시 보여 주고 그 버전으로 동의받는다.
+
+### 작성 검사
+
+아래 쓰기는 저장 전에 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
+
+| 쓰기 | API |
+| --- | --- |
+| 게시글 작성·수정 | `POST /api/v1/posts`, `PATCH /api/v1/posts/{postId}` |
+| 댓글 작성·수정 | `POST /api/v1/posts/{postId}/comments`, `PATCH /api/v1/comments/{commentId}` |
+| 스터디 채팅 전송(텍스트·사진)·수정 | STOMP `SEND /pub/studies/{studyId}/chat/messages`, `PATCH /api/v1/studies/{studyId}/chat/messages/{messageId}` |
+| 1:1 쪽지 | `POST /api/v1/members/{memberId}/messages` |
+| 스터디원 평가 | `POST /api/v1/studies/{studyId}/members/{memberId}/reviews` |
+| 아파트 리뷰 작성·수정 | `PUT /api/v1/apartments/{apartmentId}/reviews/me` |
+| 스터디 만들기·소개 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
+| 스터디 공지 작성·수정 | `POST /api/v1/studies/{studyId}/notices`, `PATCH /api/v1/studies/{studyId}/notices/{noticeId}` |
+| 임장 일정 등록·수정(모임 장소) | `POST /api/v1/studies/{studyId}/schedule`, `PATCH /api/v1/studies/{studyId}/schedule` |
+| 리포트 공개 | `POST /api/v1/reports/{reportId}/publication` |
+
+- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). 이 경로에는 `data`가 없으므로 앱은 GET으로 현재 버전을 조회한다. 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
+- 막지 않는 것: 열람, 이용 규칙 확인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 스터디 참여 신청, 일정 삭제, 임장 기록, 챗봇, 닉네임 변경.
+- 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
+- 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | POST `version`이 없거나 1 미만 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `403` | `UGC_RULES_AGREEMENT_REQUIRED` | 위 쓰기 API에서 현재 버전에 동의하지 않음 |
+| `409` | `UGC_RULES_VERSION_MISMATCH` | POST `version`이 현재 버전과 다름 |
+
+---
+
 ## 단지 문맥의 제휴 업체 조회 (FE-024 제한 구현)
 
 기존 BE-046 관리 API와 분리한다. 앱은 실제 제휴 광고를 노출하지 않으며, 내부 미리보기는 공개 승인 또는 상담 전송 허가가 아니다.
