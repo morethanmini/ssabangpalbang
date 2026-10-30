@@ -9,6 +9,8 @@ import {
   hookState,
   hostReact,
   treeNodes,
+  componentReact,
+  retryComponents,
 } from './testUtils/listingWiring.mjs';
 import { loadModule } from './testUtils/loadModule.mjs';
 import { listing } from './testUtils/listingFixtures.mjs';
@@ -99,13 +101,88 @@ test('실제 단지 광고는 최초 오류에 재시도를 제공하고 재시�
     .find((n) => n.props?.accessibilityLabel === '이 단지의 중개 매물·제휴 광고 보기')
     .props.onPress();
   const open = draw(),
-    button = treeNodes(open).find((n) => n.props?.accessibilityLabel === '중개 매물 다시 확인');
-  assert.equal(button?.props.onPress, retry);
-  assert.equal(treeNodes(open).find((n) => n.type === 'list').props.mode, 'ERROR');
+    section = treeNodes(open).find((n) => n.type === 'list');
+  assert.equal(section.props.onRetry, retry, 'retry is placed inside its own error state');
+  assert.equal(section.props.retrying, false);
+  assert.equal(section.props.mode, 'ERROR');
   props.liveListings = { ...props.liveListings, mode: 'LOADING', retrying: true };
   assert.equal(treeNodes(draw()).find((n) => n.type === 'modal').props.visible, true);
   props.liveListings = { ...props.liveListings, mode: 'DISABLED', retrying: false };
   assert.equal(draw(), null, 'server gate=false must still remove the entry');
+});
+
+test('실제 광고 액션은 조회 중 중복 탭을 막고 접근성 busy와 로딩 상태를 제공한다', async () => {
+  const { AdActionButton } = await retryComponents();
+  let calls = 0;
+  const props = {
+    label: '다시 불러오기',
+    accessibilityLabel: '목록 다시 불러오기',
+    onPress: () => calls++,
+  };
+  const ready = AdActionButton(props);
+  ready.props.onPress();
+  assert.equal(calls, 1);
+  const busy = AdActionButton({ ...props, loading: true });
+  assert.equal(busy.props.disabled, true);
+  assert.deepEqual(busy.props.accessibilityState, { disabled: true, busy: true });
+  assert.equal(busy.props.onPress, undefined);
+  assert.equal(treeNodes(busy).filter((n) => n.type === 'progress').length, 1);
+  assert.equal(treeNodes(busy).filter((n) => n.type === 'icon').length, 0);
+});
+
+test('실제 목록 오류 영역 안에서 재시도하고 DISABLED에서는 오류 UI를 표시하지 않는다', async () => {
+  const retryUI = await retryComponents();
+  const create = await listingComponent('../ListingSection.tsx', 'ListingSection', [
+    'React',
+    'View',
+    'Text',
+    'ActivityIndicator',
+    'Ionicons',
+    'styles',
+    'DARK_GREEN_COLOR',
+    'LABEL_COLOR',
+    'filterListingModels',
+    'listingSectionState',
+    'listingSponsoredCard',
+    'SponsoredCard',
+    'AdRetryState',
+  ]);
+  const render = create({
+    React: componentReact,
+    View: 'view',
+    Text: 'text',
+    ActivityIndicator: 'progress',
+    Ionicons: 'icon',
+    styles: {},
+    DARK_GREEN_COLOR: '#10271E',
+    LABEL_COLOR: '#374151',
+    ...model,
+    ...(await loadModule('listingAccess')),
+    ...retryUI,
+    SponsoredCard: 'card',
+  });
+  let calls = 0;
+  const props = {
+    items: [],
+    context: { placement: 'DETAIL', apartmentId: 101 },
+    hiddenIds: [],
+    mode: 'ERROR',
+    onOpenListing: () => {},
+    onRetry: () => calls++,
+    retrying: false,
+  };
+  const error = render(props);
+  const retry = treeNodes(error).find((n) => n.props?.accessibilityLabel === '중개 매물 다시 확인');
+  assert.ok(retry);
+  retry.props.onPress();
+  assert.equal(calls, 1);
+  const loading = render({ ...props, retrying: true });
+  assert.equal(
+    treeNodes(loading).find((n) => n.props?.accessibilityLabel === '중개 매물 다시 확인').props
+      .disabled,
+    true,
+  );
+  assert.equal(render({ ...props, mode: 'DISABLED' }), null);
 });
 
 // Break caught: a native image failure must not suppress approved photos forever after token refresh.
@@ -126,10 +203,12 @@ test('실제 swipe 갤러리는 같은 revision의 사진 오류를 현재 인�
     'FullscreenGallery',
     'styles',
     'LABEL_COLOR',
+    'AdRetryState',
+    'AdActionButton',
   ]);
   const hooks = hookState(),
     render = create({
-      React: hostReact,
+      React: componentReact,
       ...hooks,
       ...photoModel,
       View: 'view',
@@ -140,6 +219,7 @@ test('실제 swipe 갤러리는 같은 revision의 사진 오류를 현재 인�
       FullscreenGallery: 'fullscreen',
       styles: {},
       LABEL_COLOR: '#000',
+      ...(await retryComponents()),
     });
   let token = 'old';
   const photos = [

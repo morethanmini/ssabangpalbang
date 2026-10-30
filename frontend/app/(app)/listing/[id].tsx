@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
 import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
@@ -16,6 +16,7 @@ import {
   listingPhotoSource,
 } from '@/features/advertising/listingLive';
 import { ListingDetailScene } from '@/features/advertising/ListingDetailScene';
+import { AdRetryState } from '@/features/advertising/AdRetryState';
 import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -183,22 +184,28 @@ function ListingState({
         <Text style={styles.heading}>매물 정보</Text>
       </View>
       <View style={styles.state}>
-        {loading ? (
-          <ActivityIndicator size="large" color={DARK_GREEN_COLOR} />
+        {error ? (
+          <AdRetryState
+            title="매물 정보를 불러오지 못했어요"
+            accessibilityLabel="매물 정보 다시 확인"
+            onRetry={retry}
+            retrying={loading}
+          />
         ) : (
-          <Ionicons name="home-outline" size={36} color={LABEL_COLOR} />
+          <>
+            {loading ? (
+              <ActivityIndicator size="large" color={DARK_GREEN_COLOR} />
+            ) : (
+              <Ionicons name="home-outline" size={36} color={LABEL_COLOR} />
+            )}
+            <Text accessibilityRole={error ? 'alert' : 'text'} style={styles.message}>
+              {message}
+            </Text>
+            {!loading ? (
+              <Text style={styles.note}>등록 상태와 공개 여부에 따라 표시되지 않을 수 있어요.</Text>
+            ) : null}
+          </>
         )}
-        <Text accessibilityRole={error ? 'alert' : 'text'} style={styles.message}>
-          {message}
-        </Text>
-        {!loading ? (
-          <Text style={styles.note}>등록 상태와 공개 여부에 따라 표시되지 않을 수 있어요.</Text>
-        ) : null}
-        {error && retry ? (
-          <Pressable accessibilityRole="button" onPress={retry} style={styles.button}>
-            <Text style={styles.buttonText}>다시 확인</Text>
-          </Pressable>
-        ) : null}
       </View>
     </View>
   );
@@ -216,12 +223,4 @@ const styles = StyleSheet.create({
     fontFamily: TAB_LABEL_FONT_BOLD,
   },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center', color: LABEL_COLOR },
-  button: {
-    backgroundColor: DARK_GREEN_COLOR,
-    borderRadius: 18,
-    paddingHorizontal: 26,
-    paddingVertical: 15,
-    minHeight: 48,
-  },
-  buttonText: { color: SURFACE_COLOR, fontSize: 14, fontFamily: TAB_LABEL_FONT_BOLD },
 });

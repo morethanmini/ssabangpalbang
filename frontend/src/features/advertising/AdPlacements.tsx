@@ -32,6 +32,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { filterPartnerCards } from './partnerCards';
 import { PartnerServiceSection } from './PartnerServiceSection';
 import { ListingSection } from './ListingSection';
+import { AdActionButton } from './AdRetryState';
 import { listingModelsFromSponsored, listingNavigationTargets } from './listingModel';
 import type { ListingLivePresentation } from './useListingFeedStatus';
 
@@ -190,6 +191,8 @@ export function ContextualDetailAds({
                   mode={liveListings?.mode ?? 'READY'}
                   onHide={liveListings?.hide ?? source?.hide}
                   onReport={source?.report}
+                  onRetry={liveListings?.retry}
+                  retrying={liveListings?.retrying}
                   onOpenListing={(item) => {
                     if (liveListings) {
                       const target = listingNavigationTargets(item);
@@ -207,31 +210,14 @@ export function ContextualDetailAds({
                   }}
                 />
               ) : null}
-              {liveListings?.mode === 'ERROR' ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="중개 매물 다시 확인"
-                  disabled={liveListings.retrying}
-                  onPress={liveListings.retry}
-                  style={styles.loadMore}
-                >
-                  <Text style={styles.note}>
-                    {liveListings.retrying ? '매물을 확인하고 있어요' : '다시 확인'}
-                  </Text>
-                </Pressable>
-              ) : null}
               {liveListings?.hasMore ? (
-                <Pressable
-                  accessibilityRole="button"
+                <AdActionButton
+                  label="매물 더 보기"
                   accessibilityLabel="중개 매물 더 보기"
-                  disabled={liveListings.loadingMore}
+                  loading={liveListings.loadingMore}
                   onPress={liveListings.loadMore}
-                  style={styles.loadMore}
-                >
-                  <Text style={styles.note}>
-                    {liveListings.loadingMore ? '매물을 확인하고 있어요' : '매물 더 보기'}
-                  </Text>
-                </Pressable>
+                  icon="chevron-down"
+                />
               ) : null}
               {otherAds.map((ad) => (
                 <SponsoredCard
@@ -262,14 +248,6 @@ export function ContextualDetailAds({
   );
 }
 const styles = StyleSheet.create({
-  loadMore: {
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: BORDER_COLOR,
-    borderRadius: 14,
-  },
   entry: {
     position: 'absolute',
     left: 14,

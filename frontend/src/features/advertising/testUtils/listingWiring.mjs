@@ -121,6 +121,47 @@ export const hostReact = {
     return { type, props: { ...props, children } };
   },
 };
+export const componentReact = {
+  ...hostReact,
+  createElement(type, props, ...children) {
+    const values = { ...props, children };
+    return typeof type === 'function'
+      ? type(values)
+      : hostReact.createElement(type, props, ...children);
+  },
+};
+export async function retryComponents() {
+  const f = await source('../AdRetryState.tsx');
+  const code = f.statements
+    .filter((n) => !ts.isImportDeclaration(n))
+    .map((n) => n.getText(f).replace(/^export /, ''))
+    .join('\n');
+  const create = (
+    await compile(`export function create(env) {
+    const {React,Pressable,Text,View,ActivityIndicator,Ionicons,StyleSheet,
+      DARK_GREEN_COLOR,LABEL_COLOR,BORDER_COLOR,SOFT_BACKGROUND_COLOR,
+      BUTTON_BACKGROUND_COLOR,TAB_LABEL_FONT_BOLD,TAB_LABEL_FONT_SEMIBOLD} = env;
+    ${code}
+    return {AdActionButton,AdRetryState};
+  }`)
+  ).create;
+  return create({
+    React: componentReact,
+    Pressable: 'button',
+    Text: 'text',
+    View: 'view',
+    ActivityIndicator: 'progress',
+    Ionicons: 'icon',
+    StyleSheet: { create: (styles) => styles },
+    DARK_GREEN_COLOR: '#10271E',
+    LABEL_COLOR: '#374151',
+    BORDER_COLOR: '#E5E9E6',
+    SOFT_BACKGROUND_COLOR: '#F3F5F4',
+    BUTTON_BACKGROUND_COLOR: '#DDF6E9',
+    TAB_LABEL_FONT_BOLD: 'bold',
+    TAB_LABEL_FONT_SEMIBOLD: 'semibold',
+  });
+}
 export function treeNodes(tree) {
   if (!tree || typeof tree !== 'object') return [];
   if (Array.isArray(tree)) return tree.flatMap(treeNodes);

@@ -23,6 +23,7 @@ import {
 } from '@/constants/colors';
 import { galleryIndexForOffset, galleryStep, galleryView, type AdPhoto } from './adPhotos';
 import { useAdPhotos } from './useAdPhotos';
+import { AdActionButton, AdRetryState } from './AdRetryState';
 
 export type AdImageSource = (photo: AdPhoto) => ImageURISource | null;
 
@@ -113,22 +114,20 @@ function SwipeGallery({
   // Retry only on an explicit action, with the current imageSource. Keep selection/revision stable.
   const retryControl =
     failed.length > 0 ? (
-      <Pressable
-        accessibilityRole="button"
+      <AdActionButton
+        label="사진 다시 불러오기"
         accessibilityLabel="광고 사진 다시 불러오기"
         onPress={() => setFailed([])}
-        style={styles.retry}
-      >
-        <Text style={styles.label}>사진 다시 불러오기</Text>
-      </Pressable>
+      />
     ) : null;
   if (!view.photo)
     return (
-      <View style={styles.fallback}>
-        <Ionicons name="image-outline" size={20} color={LABEL_COLOR} />
-        <Text style={styles.label}>사진을 불러올 수 없어요</Text>
-        {retryControl}
-      </View>
+      <AdRetryState
+        photo
+        title="사진을 불러오지 못했어요"
+        accessibilityLabel="광고 사진 다시 불러오기"
+        onRetry={() => setFailed([])}
+      />
     );
   return (
     <View style={styles.root}>
@@ -185,7 +184,7 @@ function SwipeGallery({
           </Text>
         </View>
       </View>
-      {retryControl}
+      {retryControl ? <View style={styles.partialRetry}>{retryControl}</View> : null}
       {fullscreen ? (
         <FullscreenGallery
           visible={fullscreen}
@@ -464,7 +463,7 @@ function Gallery({
   );
 }
 const styles = StyleSheet.create({
-  retry: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 },
+  partialRetry: { paddingVertical: 8, paddingHorizontal: 12 },
   fullscreen: { flex: 1, backgroundColor: '#000' },
   fullscreenHeader: {
     flexDirection: 'row',
