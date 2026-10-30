@@ -5,6 +5,10 @@ import {
   listingOpenWiring,
   listingGalleryWiring,
   listingLiveRender,
+  listingComponent,
+  hookState,
+  hostReact,
+  treeNodes,
 } from './testUtils/listingWiring.mjs';
 import { loadModule } from './testUtils/loadModule.mjs';
 import { listing } from './testUtils/listingFixtures.mjs';
@@ -18,6 +22,165 @@ test('실제 단지 광고 컴포넌트는 LIVE 카드로 연결하고 DISABLED�
   const preview = { id: 'listing-411', category: 'LISTING', apartmentIds: [101], listing: row };
   assert.deepEqual(read([preview], { items: [] }, model.listingModelsFromSponsored), []);
   assert.deepEqual(read([preview], undefined, model.listingModelsFromSponsored), [row]);
+});
+
+// Break caught: ERROR/empty must not be rendered as DISABLED, and retry must remain reachable.
+test('실제 단지 광고는 최초 오류에 재시도를 제공하고 재시도 중에는 목록을 닫지 않는다', async () => {
+  const create = await listingComponent('../AdPlacements.tsx', 'ContextualDetailAds', [
+    'React',
+    'useRouter',
+    'useSponsoredAds',
+    'useState',
+    'useSafeAreaInsets',
+    'useWindowDimensions',
+    'filterPartnerCards',
+    'listingModelsFromSponsored',
+    'listingNavigationTargets',
+    'isCoreTrack',
+    'Pressable',
+    'Text',
+    'View',
+    'Modal',
+    'ScrollView',
+    'GlassSurface',
+    'Ionicons',
+    'AdDisclosure',
+    'ListingSection',
+    'SponsoredCard',
+    'PartnerServiceSection',
+    'styles',
+    'DARK_GREEN_COLOR',
+  ]);
+  const hooks = hookState(),
+    retry = () => {},
+    render = create({
+      React: hostReact,
+      useRouter: () => ({}),
+      useSponsoredAds: () => ({ ads: [], source: null }),
+      ...hooks,
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+      useWindowDimensions: () => ({ height: 844, fontScale: 1 }),
+      filterPartnerCards: () => [],
+      ...model,
+      isCoreTrack: false,
+      Pressable: 'button',
+      Text: 'text',
+      View: 'view',
+      Modal: 'modal',
+      ScrollView: 'scroll',
+      GlassSurface: 'glass',
+      Ionicons: 'icon',
+      AdDisclosure: 'disclosure',
+      ListingSection: 'list',
+      SponsoredCard: 'card',
+      PartnerServiceSection: 'partners',
+      styles: {},
+      DARK_GREEN_COLOR: '#000',
+    });
+  const props = {
+    apartmentId: 101,
+    districtCode: null,
+    liveListings: {
+      items: [],
+      mode: 'ERROR',
+      hasMore: false,
+      hiddenIds: [],
+      retry,
+      retrying: false,
+    },
+  };
+  const draw = () => {
+    hooks.begin();
+    return render(props);
+  };
+  const first = draw();
+  assert.notEqual(first, null, 'a first-page failure must expose an entry');
+  treeNodes(first)
+    .find((n) => n.props?.accessibilityLabel === '이 단지의 중개 매물·제휴 광고 보기')
+    .props.onPress();
+  const open = draw(),
+    button = treeNodes(open).find((n) => n.props?.accessibilityLabel === '중개 매물 다시 확인');
+  assert.equal(button?.props.onPress, retry);
+  assert.equal(treeNodes(open).find((n) => n.type === 'list').props.mode, 'ERROR');
+  props.liveListings = { ...props.liveListings, mode: 'LOADING', retrying: true };
+  assert.equal(treeNodes(draw()).find((n) => n.type === 'modal').props.visible, true);
+  props.liveListings = { ...props.liveListings, mode: 'DISABLED', retrying: false };
+  assert.equal(draw(), null, 'server gate=false must still remove the entry');
+});
+
+// Break caught: a native image failure must not suppress approved photos forever after token refresh.
+test('실제 swipe 갤러리는 같은 revision의 사진 오류를 현재 인증으로 재시도한다', async () => {
+  const photoModel = await loadModule('adPhotos');
+  const create = await listingComponent('../AdPhotoGallery.tsx', 'SwipeGallery', [
+    'React',
+    'useState',
+    'useRef',
+    'galleryView',
+    'galleryStep',
+    'galleryIndexForOffset',
+    'View',
+    'Text',
+    'Pressable',
+    'Ionicons',
+    'PhotoPager',
+    'FullscreenGallery',
+    'styles',
+    'LABEL_COLOR',
+  ]);
+  const hooks = hookState(),
+    render = create({
+      React: hostReact,
+      ...hooks,
+      ...photoModel,
+      View: 'view',
+      Text: 'text',
+      Pressable: 'button',
+      Ionicons: 'icon',
+      PhotoPager: 'pager',
+      FullscreenGallery: 'fullscreen',
+      styles: {},
+      LABEL_COLOR: '#000',
+    });
+  let token = 'old';
+  const photos = [
+      { id: 'a', url: 'https://api.example.test/a' },
+      { id: 'b', url: 'https://api.example.test/b' },
+    ],
+    props = {
+      photos,
+      accessibilityLabel: '매물 사진',
+      imageSource: (photo) => ({ uri: photo.url, headers: { Authorization: token } }),
+    };
+  const draw = () => {
+    hooks.begin();
+    return render(props);
+  };
+  treeNodes(draw())
+    .find((n) => n.props?.onLayout)
+    .props.onLayout({ nativeEvent: { layout: { width: 390 } } });
+  let pager = treeNodes(draw()).find((n) => n.type === 'pager');
+  pager.props.onError(photos[0].url);
+  pager.props.onError(photos[1].url);
+  token = 'new';
+  const failed = draw();
+  assert.equal(
+    treeNodes(failed).some((n) => n.type === 'pager'),
+    false,
+  );
+  const retry = treeNodes(failed).find(
+    (n) => n.props?.accessibilityLabel === '광고 사진 다시 불러오기',
+  );
+  assert.ok(retry, 'all failed photos must have an explicit retry');
+  retry.props.onPress();
+  pager = treeNodes(draw()).find((n) => n.type === 'pager');
+  assert.deepEqual(pager.props.photos, photos);
+  assert.equal(pager.props.imageSource(photos[0]).headers.Authorization, 'new');
+  pager.props.onError(photos[0].url);
+  const partial = draw();
+  assert.ok(
+    treeNodes(partial).find((n) => n.props?.accessibilityLabel === '광고 사진 다시 불러오기'),
+    'partial failures also stay recoverable',
+  );
 });
 test('실제 LIVE 카드 선택 callback은 source 후보 없이도 정확한 매물 ID로 이동한다', async () => {
   const create = await listingOpenWiring(),

@@ -78,3 +78,51 @@ export async function listingLiveRender() {
     )
   ).render;
 }
+
+// Execute the production function; only React hooks/native host elements are supplied by the test.
+export async function listingComponent(path, name, bindings) {
+  const f = await source(path);
+  const fn = find(f, (n) => ts.isFunctionDeclaration(n) && n.name?.text === name);
+  assert.ok(fn, `actual ${name} function`);
+  return (
+    await compile(`export function create(env) {
+    const {${bindings.join(',')}} = env;
+    ${fn.getText(f).replace(/^export /, '')}
+    return ${name};
+  }`)
+  ).create;
+}
+export function hookState() {
+  const slots = [];
+  let cursor = 0;
+  return {
+    begin() {
+      cursor = 0;
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+      return [
+        slots[index],
+        (next) => {
+          slots[index] = typeof next === 'function' ? next(slots[index]) : next;
+        },
+      ];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      return (slots[index] ??= { current: initial });
+    },
+  };
+}
+export const hostReact = {
+  Fragment: 'fragment',
+  createElement(type, props, ...children) {
+    return { type, props: { ...props, children } };
+  },
+};
+export function treeNodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  if (Array.isArray(tree)) return tree.flatMap(treeNodes);
+  return [tree, ...treeNodes(tree.props?.children)];
+}

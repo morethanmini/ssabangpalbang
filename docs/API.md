@@ -39954,6 +39954,8 @@ gate=false/추측 ID/부적격/삭제/중지/만료/변경은 동일404/LISTING_
 
 세션·선택 단지·화면 활성 회차별 메모리 Query를 사용하고 DISABLED/정확한404/인증·서버/형식 오류를 구분한다. LIVE는20초 재조회하고 요청 시작30초를 넘긴 자료를 표시하지 않는다. 사진 contentPath는 같은 origin·매물ID·UUID의 정확한 경로에만 인증을 전달하며 DTO/Query key/지속 저장에는 토큰을 넣지 않는다. 사진 revision 변경 시 갤러리를 재생성하고 기존 swipe/전체화면 contain을 사용한다. 운영 gate·EAS 설정·API 스키마·Flyway는 이 앱 연결로 바꾸지 않는다.
 
+최초/후속 목록 실패는 DISABLED로 숨기지 않고 같은 화면에서 오류 안내·명시적 재시도를 제공한다. 비활성/요청 중에는 중복 재시도를 하지 않는다. 사진 전송의 전체/일부 실패도 현재 인증 source로 명시적으로 재시도할 수 있다. 정상 동일 revision 재조회에서는 갤러리 선택을 보존하고 토큰을 key/DTO에 넣지 않는다. API 경로·응답/서버 권한 계약은 변경하지 않는다.
+
 DB schema/Flyway/ERD·새 의존성 변경 없음. 운영 공개/문의·전화/청구/개인정보·법정 표시 최종 승인과 FE-026 앱 연결은 별도 업무다. 회귀 증거와 완료 경계는 `docs/requirements/BE-079.md`, `docs/review/BE-079_VERIFICATION.md` 참조.
 
 ## FE-040 / FE-026 앱 아파트 매물 조회 — 기존 기본 비노출 계약

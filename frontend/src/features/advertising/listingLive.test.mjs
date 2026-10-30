@@ -5,6 +5,7 @@ import { server, json, client, waitFor, tick } from './testUtils/listingHttp.mjs
 import { InfiniteQueryObserver, QueryObserver } from '@tanstack/react-query';
 import { detailContext } from './testUtils/listingFixtures.mjs';
 import { liveFeed, publicItem, detailBody, photoId } from './testUtils/listingLiveFixtures.mjs';
+import { listingComponent, hookState } from './testUtils/listingWiring.mjs';
 const { buildListingFeedRequest, fetchListingFeed } = await loadModule('listingFeed');
 
 // Break caught: treating a legitimate current public LIVE response as the old DISABLED-only contract.
@@ -179,6 +180,72 @@ function watch(t, c, options, Detail = false) {
   t.after(stop);
   return observer;
 }
+test('실제 목록 hook의 재시도는 최초503 이후 같은 화면에서 LIVE를 복구하며 비활성에서는 요청하지 않는다', async (t) => {
+  const create = await listingComponent('../useListingFeedStatus.ts', 'useListingFeedStatus', [
+    'useAuthStore',
+    'canRequestListingFeed',
+    'isCoreTrack',
+    'buildListingFeedRequest',
+    'useId',
+    'useState',
+    'useCallback',
+    'useEffect',
+    'useInfiniteQuery',
+    'listingLiveQueryOptions',
+    'authenticatedFetch',
+    'currentListingFeed',
+    'listingCardForDisplay',
+  ]);
+  let fail = true,
+    requests = 0;
+  const origin = await server(t, (_req, res) => {
+    requests++;
+    if (fail) json(res, { success: false, code: 'SYSTEM_ERROR', data: null }, 503);
+    else json(res, liveFeed());
+  });
+  const hooks = hookState(),
+    c = client(t);
+  let observer;
+  const hook = create({
+    ...(await loadModule('listingFeed')),
+    ...(await loadModule('listingFeedQuery')),
+    ...(await loadModule('listingLive')),
+    ...hooks,
+    isCoreTrack: false,
+    useAuthStore: (select) =>
+      select({ status: 'authenticated', accessToken: 'fixture', sessionVersion: 7 }),
+    useId: () => 'retry-epoch',
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+    authenticatedFetch: (p, i) => fetch(origin + p, i),
+    useInfiniteQuery: (options) => {
+      if (!observer) {
+        observer = watch(t, c, options);
+      } else observer.setOptions(options);
+      return observer.getCurrentResult();
+    },
+  });
+  const draw = (active = true) => {
+    hooks.begin();
+    return hook(detailContext, {}, active);
+  };
+  draw();
+  await waitFor(observer, (r) => r.isError);
+  let result = draw();
+  assert.equal(result.mode, 'ERROR');
+  assert.equal(typeof result.retry, 'function');
+  fail = false;
+  result.retry();
+  await waitFor(observer, (r) => r.isSuccess);
+  result = draw();
+  assert.equal(result.mode, 'READY');
+  assert.equal(result.items[0].listingId, 411);
+  assert.equal(requests, 2);
+  result = draw(false);
+  result.retry();
+  await tick();
+  assert.equal(requests, 2);
+});
 test('실제 무한 Query는 빈 페이지 다음 cursor를 조회하고 매물을 순서대로 연결한다', async (t) => {
   const { listingLiveQueryOptions } = await loadModule('listingFeedQuery');
   assert.equal(typeof listingLiveQueryOptions, 'function');

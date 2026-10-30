@@ -107,7 +107,10 @@ export function ContextualDetailAds({
   const otherAds = ads.filter((ad) => ad.category !== 'SERVICE' && ad.category !== 'LISTING');
   const listingModels = liveListings ? liveListings.items : listingModelsFromSponsored(ads);
   const hasListings =
-    listingModels.length > 0 || (liveListings?.mode === 'READY' && liveListings.hasMore);
+    listingModels.length > 0 ||
+    liveListings?.mode === 'ERROR' ||
+    (open && liveListings?.mode === 'LOADING') ||
+    (liveListings?.mode === 'READY' && liveListings.hasMore);
   if (isCoreTrack || (!hasListings && (!source || otherAds.length + partnerAds.length === 0)))
     return null;
   const hasServices = partnerAds.length > 0;
@@ -203,6 +206,19 @@ export function ContextualDetailAds({
                     if (ad) source?.open(ad);
                   }}
                 />
+              ) : null}
+              {liveListings?.mode === 'ERROR' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="중개 매물 다시 확인"
+                  disabled={liveListings.retrying}
+                  onPress={liveListings.retry}
+                  style={styles.loadMore}
+                >
+                  <Text style={styles.note}>
+                    {liveListings.retrying ? '매물을 확인하고 있어요' : '다시 확인'}
+                  </Text>
+                </Pressable>
               ) : null}
               {liveListings?.hasMore ? (
                 <Pressable

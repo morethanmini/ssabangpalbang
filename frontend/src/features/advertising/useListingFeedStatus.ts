@@ -18,6 +18,8 @@ export interface ListingLivePresentation {
   hiddenIds: readonly string[];
   hasMore: boolean;
   loadingMore: boolean;
+  retrying: boolean;
+  retry: () => void;
   loadMore: () => void;
   hide: (id: string) => Promise<void>;
 }
@@ -116,6 +118,10 @@ export function useListingFeedStatus(
     hiddenIds,
     hasMore: live !== null && query.hasNextPage,
     loadingMore: query.isFetchingNextPage,
+    retrying: query.isFetching,
+    retry: () => {
+      if (request && !query.isFetching) void query.refetch();
+    },
     loadMore: () => {
       if (live && query.hasNextPage && !query.isFetching) void query.fetchNextPage();
     },
