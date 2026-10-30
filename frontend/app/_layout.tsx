@@ -21,6 +21,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { queryClient } from '@/lib/queryClient';
 import { configureNotificationPresentation } from '@/features/notification/notificationPresentation';
 import { useAuthStore } from '@/store/authStore';
+import { TelemetryObserver } from '@/features/metrics/TelemetryObserver';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -92,6 +93,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <AppDialogProvider>
+            <TelemetryObserver />
             {isPermissionNoticeChecked && isPermissionNoticeVisible ? (
               <PermissionNoticeModal onConfirm={handlePermissionNoticeConfirm} visible />
             ) : null}

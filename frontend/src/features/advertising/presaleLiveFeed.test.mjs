@@ -54,7 +54,7 @@ test('LIVE 공개 필드만 정규화하고 계약·원본·관리자 필드는 
   assert.equal(result.mode, 'LIVE');
   assert.equal(result.displayEnabled, true);
   assert.deepEqual(result.policy, { maxCount: 3, minRepeatMs: 600000, listGap: 6 });
-  assert.deepEqual(result.items, [ad()]);
+  assert.deepEqual(result.items, [{...ad(),measurementSource:'LIVE'}]);
   assert.equal(JSON.stringify(result).includes('private'), false);
   assert.equal(JSON.stringify(result).includes('createdByAdminId'), false);
   assert.equal(Number.isFinite(result.requestStartedAt), true);
@@ -123,7 +123,7 @@ test('빈 필터 페이지의 감소하는 keyset을 이어 읽고 모든 페이
   );
   assert.equal(calls.length, 2);
   assert.equal(calls[1][0], request().path + '&beforeId=90');
-  assert.deepEqual(result.items, [ad()]);
+  assert.deepEqual(result.items, [{...ad(),measurementSource:'LIVE'}]);
   assert.equal(result.hasMore, false);
   assert.equal(result.nextCursor, null);
   for (const call of calls) {

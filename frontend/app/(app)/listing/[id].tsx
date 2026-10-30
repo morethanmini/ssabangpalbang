@@ -23,6 +23,7 @@ import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { env } from '@/lib/env';
 import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
+import { useDetailMetric } from '@/features/metrics/useAdMetrics';
 
 /** Public app detail never imports fixture data or calls an administrator endpoint. */
 export default function ListingScreen() {
@@ -121,6 +122,7 @@ function ActiveListingDetail({
     useAuthStore.getState().sessionVersion === sessionVersion &&
     useAuthStore.getState().accessToken !== null;
   const live = currentListingDetail(query.data, renderActive, query.isError, now);
+  useDetailMetric(live?{kind:'BROKER_LISTING',resourceId:listingId}:null,!!live&&renderActive);
   const imageSource = (photo: AdPhoto) =>
     live
       ? listingPhotoSource(

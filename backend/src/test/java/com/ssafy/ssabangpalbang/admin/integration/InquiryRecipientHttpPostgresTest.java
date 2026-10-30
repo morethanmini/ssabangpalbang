@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.inquiry.consent-version=synthetic-v1","app.inquiry.consent-notice=synthetic notice",
     "app.inquiry.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     "app.metrics.enabled=true","app.metrics.cleanup-enabled=true","app.metrics.retention-days=7","app.metrics.consent-version=synthetic-v1",
+    "app.metrics.consent-notice=synthetic approved metrics notice",
     "app.business-metrics.enabled=true","app.business-metrics.minimum-visible-millis=1000","app.business-metrics.minimum-visible-percent=50",
     "app.business-metrics.attribution-seconds=3600","app.business-metrics.dedup-seconds=600"})
 @Import({InquiryWorkflowService.class,InquiryMetricRecorder.class,InquiryCipher.class,CurrentInquiryRecipientAccess.class,
@@ -94,6 +95,9 @@ class InquiryRecipientHttpPostgresTest extends BmAdminIntegrationTestSupport {
     @Test void actualAdSourceConsentAndExplicitBusinessViewerGrantControlPerformance()throws Exception{
         var f=fixture();
         mvc.perform(put("/api/v1/metrics/consent").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content("{\"version\":\"synthetic-v1\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/metrics/consent").header("Authorization","Bearer synthetic-inquiry-user"))
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+            .andExpect(jsonPath("$.data.consented").value(true)).andExpect(jsonPath("$.data.advertisingEnabled").value(true));
         var event=mapper.createObjectNode().put("eventId",UUID.randomUUID().toString()).put("type","AD_IMPRESSION")
             .put("kind","MOVING").put("resourceId",f.profile()).put("placement","DETAIL").put("occurredAt",clock.instant().toString()).put("visibleMillis",1000).put("visiblePercent",50);
         mvc.perform(post("/api/v1/metrics/ad-events").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(event.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.data.quality").value("QUALIFIED"));

@@ -7,6 +7,10 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### FE-046 선택 통계 동의 상태 (2026-10-30)
+
+`GET /api/v1/metrics/consent`: 앱 JWT, no-store. data는 `available`, `consented`(현재 승인 버전), `hasStoredConsent`(철회 가능한 과거 동의 포함), `version`, `notice`, `retentionDays`, `advertisingEnabled`. 설정 미승인 시 available/consented/advertisingEnabled=false, version/notice/retentionDays=null. 승인 문구 app.metrics.consent-notice 미지정 시 PUT도 503, DELETE는 계속 허용. [앱 연결/가시성/비출시 경계](requirements/FE-046.md).
+
 ### BE-078 본인확인 capability 차단 조회 (2026-10-28)
 
 S15P31F104-269는 BE-074/217의 **독립 준비 Task**다. 실제 본인확인 시작·완료 API나 거주 인증 출시가 아니다. PM-025 #1·#2를 유지한다.

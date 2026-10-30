@@ -16,6 +16,13 @@ public class ServiceMetricsService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final MetricsPolicy policy;
+    @Transactional(readOnly=true)
+    public String storedConsentVersion(long member) {
+        if(member<=0||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM member WHERE id=? AND status='ACTIVE' AND deleted_at IS NULL)",Boolean.class,member)))
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        var rows=jdbc.queryForList("SELECT version FROM service_metric_consent WHERE member_id=?",String.class,member);
+        return rows.isEmpty()?null:rows.get(0);
+    }
 
     public void consent(long member, String version) {
         requireReady(); lockMember(member);

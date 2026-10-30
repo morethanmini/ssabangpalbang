@@ -23,6 +23,7 @@ export function ListingSection({
   mode = 'READY',
   onRetry,
   retrying = false,
+  measurementLive = false,
 }: {
   items: readonly ListingCardModel[];
   context: ListingContext;
@@ -34,6 +35,7 @@ export function ListingSection({
   mode?: ListingSectionMode;
   onRetry?: () => void;
   retrying?: boolean;
+  measurementLive?: boolean;
 }) {
   const visible = filterListingModels(items, context, {}, hiddenIds),
     state = listingSectionState(mode, visible.length, context.placement);
@@ -76,6 +78,7 @@ export function ListingSection({
         ? visible.map((item) => (
             <View key={item.listingId} style={styles.item}>
               <SponsoredCard
+                measurementLive={measurementLive}
                 compact
                 titleLines={0}
                 descriptionLines={0}

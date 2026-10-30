@@ -33,6 +33,7 @@ import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { env } from '@/lib/env';
+import { useDetailMetric } from '@/features/metrics/useAdMetrics';
 
 /** Public app contract only. No preview fixtures or administrator response fallback. */
 export default function PresaleScreen() {
@@ -132,6 +133,7 @@ function ActivePresaleDetail({
     useAuthStore.getState().sessionVersion === sessionVersion &&
     useAuthStore.getState().accessToken !== null;
   const live = currentPresaleDetail(query.data, renderActive, query.isError, now);
+  useDetailMetric(live?{kind:'PRESALE',resourceId:campaignId}:null,!!live&&renderActive);
   const imageSource = (photo: AdPhoto) =>
     live ? presalePhotoSource(photo.url, live, env.apiBaseUrl, accessToken, renderActive) : null;
   const followOfficial = (ticket: OfficialLinkTicket) =>

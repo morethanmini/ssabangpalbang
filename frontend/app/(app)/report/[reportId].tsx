@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useReportMetric } from '@/features/metrics/useAdMetrics';
 import { useQuery } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -507,6 +508,7 @@ export default function ReportDetailScreen() {
         : failureCount < 3,
   });
   const report = reportQuery.data;
+  useReportMetric(!!report&&!reportQuery.isError);
   const participantLabels = useMemo(() => {
     const labels = new Set<string>();
     report?.categories.forEach((category) =>

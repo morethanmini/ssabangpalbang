@@ -1373,6 +1373,7 @@ export default function MapScreen() {
         advertisingSource ? (
           <SponsoredCard
             key={item.id}
+            metricPlacement="LIST"
             ad={item}
             compact
             onOpen={() => advertisingSource.open(item)}
@@ -1974,6 +1975,7 @@ export default function MapScreen() {
               selectedAd && advertisingSource ? (
                 <SponsoredCard
                   key={selectedAd.id}
+                  metricPlacement="MAP"
                   ad={selectedAd}
                   compact
                   onDismiss={() => setSelectedAdId(null)}

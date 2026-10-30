@@ -67,6 +67,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { ACCOUNT_DELETION_URL } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
+import { MetricsConsentSetting } from '@/features/metrics/MetricsConsentSetting';
 
 // 문의 메일과 화면 하단 앱 정보에 쓰는 버전(app.config.ts version)
 const appVersion = Constants.expoConfig?.version ?? '';
@@ -683,6 +684,7 @@ export default function SettingsScreen() {
           </>
         )}
 
+        <MetricsConsentSetting />
         {__DEV__ && !isCoreTrack && (
           <Pressable
             accessibilityRole="button"
