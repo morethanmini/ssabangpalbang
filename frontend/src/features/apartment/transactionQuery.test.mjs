@@ -11,7 +11,13 @@ const { outputText } = ts.transpileModule(source, {
     target: ts.ScriptTarget.ES2022,
   },
 });
-const { buildAreaChips, formatExactArea, periodToParams, resolveTransactionListState } =
+const {
+  buildAreaChips,
+  formatChatbotConditionLabel,
+  formatExactArea,
+  periodToParams,
+  resolveTransactionListState,
+} =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
 test('전체 기간은 날짜 파라미터를 보내지 않는다', () => {
@@ -84,4 +90,15 @@ test('면적 표기는 소수 둘째 자리까지 보이고 끝의 0은 뗀다',
   assert.equal(formatExactArea(59.97), '59.97㎡');
   assert.equal(formatExactArea(85), '85㎡');
   assert.equal(formatExactArea(114.5), '114.5㎡');
+});
+
+test('챗봇 조건 칩은 답변과 같은 면적·시작일을 보여 준다', () => {
+  assert.equal(
+    formatChatbotConditionLabel({ exclusiveArea: 84.97, fromDate: '2026-04-30' }),
+    '챗봇 조건 · 84.97㎡ · 2026-04-30~',
+  );
+  assert.equal(
+    formatChatbotConditionLabel({ exclusiveArea: null, fromDate: '2025-10-30' }),
+    '챗봇 조건 · 전체 면적 · 2025-10-30~',
+  );
 });

@@ -40,6 +40,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { SpriteSheetView } from './SpriteSheetView';
 import { locationBasisLabel } from './chatbotLocation';
 import { selectDisplayPhotos } from './chatbotPhotos';
+import { findTransactionLink, type TransactionLinkFilter } from './chatbotTransactionLink';
 import { useChatbotConversation } from './useChatbotConversation';
 import { type ChatbotLocationStatus, useChatbotLocation } from './useChatbotLocation';
 import type { ChatbotMessage } from './api/types';
@@ -67,6 +68,8 @@ interface ChatbotModalProps {
   apartmentId: number;
   /** 인사말에 넣을 아파트 이름. 없으면 이름 없이 안내한다. */
   apartmentName?: string;
+  /** 넘기면 실거래 답변에 '실거래 보기'를 보인다(AI-001). 상세 화면만 넘긴다. */
+  onOpenTransactions?: (filter: TransactionLinkFilter) => void;
 }
 
 export function ChatbotModal({
@@ -74,6 +77,7 @@ export function ChatbotModal({
   onClose,
   apartmentId,
   apartmentName,
+  onOpenTransactions,
 }: ChatbotModalProps) {
   const insets = useSafeAreaInsets();
   const { messages, isSending, isResponding, error, send, locationBasisByMessageId, dismissError } =
@@ -277,6 +281,7 @@ export function ChatbotModal({
                       }
                     : undefined
                 }
+                onOpenTransactions={onOpenTransactions}
                 reported={reportedMessageIds.has(message.messageId)}
               />
             ))}
@@ -546,18 +551,22 @@ function MessageBubble({
   message,
   locationBasis,
   onReport,
+  onOpenTransactions,
   reported = false,
 }: {
   message: ChatbotMessage;
   locationBasis?: 'apartment' | 'current';
   /** 신고할 수 있는 답변일 때만 넘긴다(FE-014). */
   onReport?: () => void;
+  onOpenTransactions?: (filter: TransactionLinkFilter) => void;
   reported?: boolean;
 }) {
   const isUser = message.role === 'USER';
   const isPending =
     message.status === 'PENDING' || message.status === 'PROCESSING';
   const isFailed = message.status === 'FAILED';
+  const transactionLink =
+    !isFailed && onOpenTransactions ? findTransactionLink(message.sources) : null;
 
   if (isUser) {
     return (
@@ -591,6 +600,18 @@ function MessageBubble({
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
               </View>
+            )}
+            {transactionLink !== null && onOpenTransactions && (
+              <Pressable
+                accessibilityLabel="이 조건의 실거래 목록 보기"
+                accessibilityRole="button"
+                hitSlop={6}
+                onPress={() => onOpenTransactions(transactionLink)}
+                style={({ pressed }) => [styles.transactionLink, pressed && styles.pressed]}
+              >
+                <Feather color={DARK_GREEN_COLOR} name="list" size={13} />
+                <Text style={styles.transactionLinkText}>실거래 보기</Text>
+              </Pressable>
             )}
             {reported ? (
               <Text style={styles.reportDoneText}>신고했어요</Text>
@@ -783,6 +804,24 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_400Regular',
   },
   // 답변 신고(FE-014). 근거 배지 아래 작은 회색 글자로 두어 답변 읽기를 방해하지 않는다.
+  transactionLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: BADGE_BG,
+    backgroundColor: '#FFFFFF',
+  },
+  transactionLinkText: {
+    color: DARK_GREEN_COLOR,
+    fontSize: 12,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
   reportButton: {
     flexDirection: 'row',
     alignItems: 'center',
