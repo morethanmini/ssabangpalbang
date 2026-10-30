@@ -99,7 +99,7 @@ count WITHDRAWN_MEMBERS_WITHOUT_LEDGER legacy "SELECT count(*) FROM member m WHE
 #   completed = left by a purge that ran before the extension (re-purge decision needed if > 0)
 #   no_ledger = withdrawn members without a ledger: the one-time backfill SQL run by a person right
 #               before the purge flag is turned on (F104_CD_RECOVERY_STATUS.md 8-1-1) makes this 0.
-#               V83 only adds an index and creates no ledger.
+#               V85 only adds an index and creates no ledger.
 for state in pending completed no_ledger; do
   case "$state" in
     pending)   who="EXISTS (SELECT 1 FROM member_withdrawal w WHERE w.member_id = @ID@ AND w.status = 'PENDING')" ;;

@@ -61,7 +61,7 @@ public class MemberDataPurgeRepository {
                 memberId
         );
         // 다른 회원이 받은 팔로우·스터디 신청 알림은 본문에 보낸 사람의 당시 닉네임이 들어 있다.
-        // actor_id 조회는 idx_notification_actor_id(V83)를 탄다.
+        // actor_id 조회는 idx_notification_actor_id(V85)를 탄다.
         jdbcTemplate.update(
                 """
                         DELETE FROM notification

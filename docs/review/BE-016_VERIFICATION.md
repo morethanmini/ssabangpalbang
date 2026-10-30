@@ -12,11 +12,11 @@
 | 범위 | 명령(`cd backend`) | 결과 | 출처 |
 | --- | --- | --- | --- |
 | 전체 단위 테스트(라운드0) | `./gradlew test` | PASS: 3631개, 실패 0, 건너뜀 37 | qa-runner |
-| 전체 Postgres 테스트(라운드0) | `./gradlew postgresTest` | 789개 중 8개 실패. 8개 모두 `CommentCreate/Delete/UpdatePostgresIntegrationTest`(`CommunityTextModerationService` 빈 없음). base `5423209`에서도 같은 8개가 실패 → **기존 결함, BE-016 무관**. V83·`MemberWithdrawalPostgresTest` 실패 없음 | qa-runner |
+| 전체 Postgres 테스트(라운드0) | `./gradlew postgresTest` | 789개 중 8개 실패. 8개 모두 `CommentCreate/Delete/UpdatePostgresIntegrationTest`(`CommunityTextModerationService` 빈 없음). base `5423209`에서도 같은 8개가 실패 → **기존 결함, BE-016 무관**. V85·`MemberWithdrawalPostgresTest` 실패 없음 | qa-runner |
 | 라운드1 관련 단위 테스트 | `./gradlew test --tests 'com.ssafy.ssabangpalbang.member.*' --tests 'com.ssafy.ssabangpalbang.auth.*' --tests '*ExceptionHandlerLogTest' --tests '*SttAudioExpirySchedulerTest'` | PASS: 63 클래스 491개, 실패 0, 건너뜀 14 | backend-dev 라운드1 |
 | 라운드1 Postgres | `./gradlew postgresTest --tests '*MemberWithdrawalPostgresTest' --tests '*MemberPurgeActorIndexMigrationPostgresTest' --tests '*ApartmentReviewPostgresTest'` | PASS: 28개(14 + 2 + 12) | backend-dev 라운드1 |
 | 라운드1 이후 전체 `test`·`postgresTest` | — | 미실행(라운드1은 member 패키지와 docs만 바뀜) | — |
-| V83 CD 게이트 분류 | `flyway_history_gate.py` 로컬 TSV | PASS: `FLYWAY_GATE=PASS`, V83=ADDITIVE | qa-runner, backend-dev |
+| V85 CD 게이트 분류 | `flyway_history_gate.py` 로컬 TSV | PASS: `FLYWAY_GATE=PASS`, V85=ADDITIVE | qa-runner, backend-dev |
 | `infra/cd/sim/test_migration_review.py` | `python -m pytest` | 미실행(로컬 pytest 없음, 서버 원본이 없으면 skip되는 구조) | backend-dev |
 
 주요 테스트 이름(스펙 T3~T6 대응):
@@ -24,7 +24,7 @@
 | Task | 테스트 | 결과 |
 | --- | --- | --- |
 | T3 | `MemberWithdrawalPostgresTest.purgeDeletesNotificationsWhoseBodyCarriesWithdrawnActorNickname`, `purgeClearsStudyApplicationIntroButKeepsStatus`, `purgeDeletesSentMessagesOnlyWhenDeleteContents`, `purgeClearsPostCommentAndReviewBodiesOnlyWhenDeleteContents`(제목 `PURGED_POST_TITLE` 포함) | PASS |
-| T4 | `MemberPurgeActorIndexMigrationPostgresTest`(빈 DB, V82 상태 DB 모두 행 불변·인덱스 정의) | PASS |
+| T4 | `MemberPurgeActorIndexMigrationPostgresTest`(빈 DB, V84 상태 DB 모두 행 불변·인덱스 정의) | PASS |
 | T5 | `SttAudioExpirySchedulerTest.deletesExpiredAudioOfFailedJob`, `skipsAudioOfActiveJob`, `retriesOnNextRunWhenGatewayFails` | PASS |
 | T6 | `GlobalExceptionHandlerLogTest.unexpectedDataAccessExceptionLogsTypeAndSqlStateOnly` 외 2, `ChatMessageExceptionHandlerLogTest` 1 | PASS |
 | 결정4 | `MemberDataPurgeSchedulerTest.파기와_파일_삭제가_실패해도_ID와_예외_클래스만_로그에_남긴다` | PASS |
