@@ -1,4 +1,92 @@
-# FE-026 제한 구현 검증 (2026-10-26)
+# FE-026 검증 기록
+
+## 2026-10-30 MR 제출 전 최신 develop 통합
+
+작업 중 추가된 develop35커밋(77f740e)을 FE-026 브랜치에 충돌 없이 병합했다(7ed5939). 대상 develop 대비 변경은 FE-026 프론트/문서24파일이며 backend/AI/admin/infra/Flyway 수정은 없다. `git merge-base --is-ancestor 77f740e HEAD` exit0, diff-check0.
+
+통합 후 전체 frontend332/332·실패/skip0, typecheck0, MR 변경 프론트16파일 ESLint0/경고0 재확인. GPS 개발 Android/Hermes export0: `entry-3b75cb1cc50ff3f3c6d7b8b50213d485.hbc`(7.2MB)·metadata 생성. 본문 아래328건은 통합 전 단독 FE-026 회귀 이력이다. 운영 배포·실광고·네이티브 인수로 확대하지 않는다. MR 생성 후에도 병합 전에는 Jira In Progress를 유지하며 develop 병합 시 FE-026 개발 완료 대상으로 연결한다.
+
+## 2026-10-30 재시도 UI 정리 (현재)
+
+사용자가 회색 HTML 검증 버튼/빈 단지 흉내 화면을 실제 앱으로 오해한 점과 재시도 시각 품질을 지적했다. 해당 껍데기는 로컬 harness였으며 앱 코드에 포함되지 않았다. 기본 미리보기에서 도구를 제거하고 실제 ListingSection/ListingScreen·갤러리만 예시 데이터로 보여준다. 단지 전체 화면을 재현한 것처럼 표현하지 않는다.
+
+- 기존 ApartmentDetailListSheet의 둥근 민트 버튼·공통 색상/IBM Plex Sans KR 글꼴을 광고 내부 AdActionButton/AdRetryState에 적용했다. reload/chevron 아이콘·pressed 피드백·최소44px·loading spinner와 busy/disabled·중복 콜백 차단.
+- 목록 ERROR 안에 안내/재시도를 묶고, 사진 전체 실패는 최소190px 사진 자리의 아이콘/짧은 안내/재시도로 표시한다. 일부 실패의 작은 재시도·매물 상세 조회 오류도 같은 스타일이다. 기존 swipe/contain/회차·인증·공개 계약은 유지한다.
+- 기준 e3cd1da의 focused17/17 → 수정 계약4건 RED(누락 컴포넌트3/목록 callback1) →19/19 GREEN. 전체 frontend328/328, 실패/skip0. typecheck0, 변경7파일 ESLint0/경고0, diff-check0.
+- GPS 개발 Android/Hermes export0: `entry-5cb4ad956f78e9be53223ca1f43a333b.hbc`(7.2MB), metadata 생성. APK/실기기 인수 아님.
+- localhost 실제 컴포넌트에서 목록 오류→재시도→정상 카드→더보기2건, 사진 오류→재시도→사진1/2, 상세 조회 오류→재시도→정상 매물·사진을 조작했다. 테스트 도구 버튼 없이 복구한다.390px 기본·360px 루트/글꼴1.35배의 로컬 시뮬레이션에서 가로 넘침 없이 재시도 버튼47px 확인. 실제 OS 글꼴·네이티브 접근성 인수로 단정하지 않는다.
+- 캡처: 자료 workspace `tmp/fe026-retry-ui-{photo-error,list-error,360-large}.png`. 로컬 API/인증/Image/Text 전송 fixture이며 운영/실기기 인수와 구분한다.
+- 기존188/담당·5SP·S03/In Progress 유지. API/Query/서버/AI/DB/Flyway/ERD/패키지/native config·실광고/운영 변경 없음. 완료 코드 push/MR은 요청 전 하지 않는다.
+- fresh gpt-6-astra/xhigh가 e3cd1da..6c621b9를 읽기 전용 최종 검토: Critical0/Important0/신규Minor0. 실제 wiring 테스트8/8·diff-check0을 독립 실행했고 전체328/타입/lint/번들은 main 증거와 구분했다. 추가 수정 요구 없음. 이후 로컬 갤러리 탭→전체화면1/2→가로 넘김2/2→닫기도 다시 확인했다. 최종 사용자 화면 캡처 `tmp/fe026-retry-ui-final-photo.png`.
+
+구현 판단: 기존 토큰을 재사용한 광고 내부 컴포넌트로 통일(공용 광고 갤러리 사용 화면의 오류 스타일도 같이 바뀜). 미리보기는 실제 컴포넌트 영역으로만 제시(전체 앱/네이티브 실행 증거가 아님). 이전 LIVE 검토의 legacy media P3 보류는 이번 시각 정리로 수정/재검증한 것으로 간주하지 않는다.
+
+최종 검토 경계와 비용: (1) 실제 Android 글꼴 확대/TalkBack/이미지 전송은 로컬 shim으로 판정하지 않음 → 플랫폼별 차이 가능성. (2) 실제 단지 전체 모달의 네이티브 터치/스크롤 인수는 소스 연결 확인과 분리 → 통합 화면 차이 가능성. (3) 운영 API/실광고/배포는 변경·판정하지 않음 → 운영 검증 별도. (4) 기존 legacy media P3는 이번 UI 범위 밖으로 보존 → 향후 운영 LISTING source 추가 전에 공개 사진 경계 분리 필요. 이번 변경 자체의 신규 보류 Minor는 없다.
+
+## 2026-10-30 공개 LIVE 연결 (이하 과거 제한 구현보다 우선)
+
+- Jira188/박재명/기존5SP/활성S03/In Progress. FE046(274)은 중복 분리 철회·0SP·ToDo·백로그, Blocks 연결 해제. 새 기능/추가SP로 산정하지 않는다.
+- develop caa4148(BE079 !144 병합) 기준 `codex/S15P31F104-188-listing-live`. 이전274의 빈 착수8146c02는 이 브랜치에 포함하지 않고 이미 In Progress인188의 재개 브랜치만 원격 등록했다. Task1 로컬84e92e7, 화면 연결5e001af 이후 최종 리뷰 보완까지 로컬 구현했다. 완료 코드 push/MR/병합은 별도 요청 전 수행하지 않는다.
+- 공개 LIVE/기존 DISABLED, 금액 정밀도, 현재 단지·승인/만료·private fields, 다음 페이지/cursor, exact404/오류, 안전 사진 path·현재 인증, 요청 시작 기준 신선도와 세션/활성 회차별 캐시를 구현했다. source 후보가 없어도 LIVE 목록→ID 상세로 연결하고 예시/관리자 DTO로 폴백하지 않는다.
+- 기존 스타일을 재사용했다. 지도/찜·core 비노출, 제거된 확인일/필터/단지 정보 버튼 유지. 사진 swipe·우하단 작은 장수·탭 전체화면 contain, 같은 revision 유지/새 revision 초기화. 실제 클라이언트 숨김은 현재 화면/세션 메모리만 사용한다.
+
+### TDD·자동 검증
+
+- 기존 광고 기준선151/151 통과. 첫 비승격 sandbox 실행은 로컬 HTTP fetch/query timeout으로 중단했고 정상 로컬 네트워크 권한으로 재실행했다. 이를 제품 회귀 성공/실패와 혼동하지 않는다.
+- 최초 LIVE/커서2건 RED → 기존 차단 포함9/9 GREEN.
+- 상세/검수 사진/신선도3건 미구현 RED →7/7 GREEN, 실제 QueryObserver/InfiniteQueryObserver3건 RED →10/10 GREEN.
+- 실제 컴포넌트의 JSX 연결 식/콜백과 LIVE route 분기를 실행하는4건 RED →14/14 GREEN. 프레임워크 자체 동작이나 소스 문자열 존재 여부만 검사하지 않는다.
+- Task1 기본 전체 프론트319/319·typecheck 통과. 화면 연결 뒤 기본 전체323/323·typecheck 통과. 최종 React 활성 회차 수정 이후 전체/타입 결과는 아래 최종 게이트에 기록한다.
+- 변경 파일 ESLint의 refs-during-render4오류·중복 import/의존성4경고를 발견해 ref 렌더 변경을 조건부 state 조정으로 바꾸고 안정적인 타이머 의존성으로 정리했다. 규칙 비활성화 없이 최종 ESLint exit0/경고0 확인.
+
+### 로컬 UI·번들 증거
+
+Windows/Node22.23.1/Expo57·ReactNative0.86.2. 새 의존성/lock/EAS/native 설정 변경 없음. GPS Android/Hermes export 성공(7.2MB HBC·metadata 생성), 최종 수정 번들은 아래 게이트에서 재확인한다. 이는 APK 빌드/설치·기기 실행·실서버 인수가 아니다.
+
+별도 localhost4342의 현재 실제 ContextualDetailAds/ListingSection/ListingScreen/ListingDetailScene/AdPhotoGallery/Query hook을390×844에서 조작했다. 로컬 API·Zustand 인증 fixture·native Image URI/AppState 전송 shim을 쓰며 운영 데이터·본인 계정·실제 네이티브 수송이 아니다.
+
+1. 실제 Query LIVE1건 → 더보기 → 2건, 추가 페이지 버튼 제거.
+2. 첫 카드 → `?screen=listing&id=411`, 올바른 가격/면적/층/입주/중개업소·광고/호가 표시.
+3. 사진 탭 → 전체화면1/2 → 가로 스크롤2/2 → 닫기. 인라인 cover/전체화면 contain.
+4. fixture background 이벤트 → 상세/사진 제거, active 복귀 → 새 조회·사진1/2, 로그아웃/세션 증가 → 로그인 안내만 표시.
+
+자료 workspace `tmp/fe026-live-{list,detail,fullscreen}-390.png`, 로컬 harness `tmp/fe026-live-preview`. 실제 단지 배경/네이티브 인증·Android 손가락 제스처·기기 브라우저 링크 인수로 재분류하지 않는다.
+
+### 최종 게이트
+
+최종 전체 프론트326/326·실패/skip0, typecheck exit0, 변경14파일 ESLint exit0/경고0, diff-check 통과. 최종 GPS Android/Hermes export exit0: `entry-6347a8d85aec862921402bac202355e6.hbc`(7.2MB)·metadata.json 생성 확인. 아래 과거 수치는 해당 시점 이력이며 이번 성공 증거로 합산하지 않는다. 서버/AI/Flyway/ERD·운영 광고 활성화·실데이터·배포·실청구 변경 없음. FE026 전체 Done은 MR 병합 단계에서 원래 개발 완료 기준과 검증 증거로 판단한다. 운영 광고 활성화·배포는 별도 승인 사항이며 이를 이유로 또 새 연결 Task를 만들지 않는다.
+
+### 독립 리뷰와 한 번의 수정 패스
+
+fresh-context gpt-6-astra/xhigh가 caa4148..5e001af를 읽기 전용 검토했다. Critical0/Important2/Minor1. 리뷰어는 기존 집중14/14를 loopback EACCES 뒤 권한 재실행하여 통과했다. 이후 main은 아래3건을 먼저 실패 확인하고(14pass/3fail) 최소 수정 후17/17 및 전체326/326을 통과했다. 재리뷰를 반복하지 않았다.
+
+1. 최초/후속 목록 오류가 진입점과 함께 사라지는 문제: 실제 ContextualDetailAds의 ERROR 진입/재시도/LOADING 열린 모달 유지, 실제 hook+InfiniteQueryObserver+HTTP503→LIVE 복구와 비활성 요청0건을 RED→GREEN 검증. gate=false는 계속 숨긴다.
+2. 동일 사진 revision에서 실패 URL이 영구 제외되는 문제: 실제 SwipeGallery의 전체 실패·현재 인증 변경·명시적 재시도·일부 실패 재시도를 RED→GREEN 검증. 토큰 key 없이 정상 polling 선택을 유지한다.
+
+390×844 localhost4342 UI도 재빌드 후 확인했다. ERROR 안내→전송 복구→다시 확인→매물 카드, 사진 전송 실패→사진 다시 불러오기→1/2 사진 복구를 조작했다. `tmp/fe026-photo-{error,recovered}-390.png`. 로컬 fixture이며 실제 Android 사진 헤더/리다이렉트/캐시·운영 인수로 주장하지 않는다.
+
+#### Deferred minors
+
+- LIVE 목록에 legacy sponsoredAds media를 전달할 수 있는 조건부 연결(P3). 현재 운영 LISTING source 공급자는 없고 개발 preview에서만 재현되므로 비차단으로 보류한다. 앞으로 운영 LISTING source를 추가한다면 공개 manifest와 무관한 사진이 섞이지 않도록 먼저 분리해야 한다. 이번 수정 패스에서 새 범위/공통 사진 리팩터링을 추가하지 않는다.
+
+### 구현 판단과 비용
+
+1. 원래 잔여 연결을188에 통합하고 중복274를0SP로 보관 — 불필요한 분리/중복SP 제거 — 진짜 새 기능과의 경계는 계속 확인해야 한다.
+2. 기존 ReactNative/Query·공개 파서를 재사용, 전역 분양/제휴 source와 분리 — 승인/정책 혼합 방지 — 별도 어댑터 유지 비용.
+3. 새 Query 모듈 대신 기존 listingFeedQuery에 factory 추가 — 기존 전송/테스트 경계 재사용 — 커지면 추후 파일 분리 필요.
+4. 운영 gate/배포/실광고/실데이터/청구는 실행하지 않음 — 이번 승인 범위의 앱 연결만 수행 — 운영 공개는 별도 검증이 남는다.
+5. 문의/전화/신규 신고 연결·법정 표시 최종 승인은 포함하지 않음 — 공개 읽기 연결 범위이며 미연동을 성공처럼 표시하지 않음 — 상용 전환 흐름은 추가 구현/승인 필요.
+6. Jira는188 In Progress·담당/5SP/S03 유지, 중복 신규 Task 없음 — 사용자 최신 지시와 병합 전 완료 경계 — 실제 병합·자동 완료는 별도 확인 필요.
+7. BE079 내부 DB/스토리지/Flyway 전체 회귀는 다시 실행하지 않음 — 이 브랜치는 프론트만 변경하고 공개 DTO/컨트롤러 계약을 대조 — 선행 구현의 미발견 결함은 남을 수 있음.
+8. 네이티브 Image 헤더/리다이렉트/캐시는 통과로 단정하지 않음 — 검증 경계는 Node 계약·Hermes 번들·로컬 UI — 플랫폼 고유 전송 문제 가능성.
+9. 실제 Android 전환 프레임/손가락 제스처/접근성·실기기 배치는 인수로 단정하지 않음 — localhost shim은 네이티브가 아님 — 기기 고유 UI 차이 가능성.
+10. 대규모 페이지 지연/메모리 한계는 부하 검증으로 판단하지 않음 — 기능/경계 회귀를 집중 실행 — 대량 데이터 성능 한계 가능성.
+11. HTTP/localhost 사진 origin을 제품에서 허용하지 않음 — 승인 HTTPS 콘텐츠 경계 유지, 검증용 shim만 별도 — 개발 HTTP 이미지 연결은 지원하지 않음.
+12. 화면/세션 밖 숨김 보존·개인화 정책은 미정 유지 — 임의 정책 확정 없음 — 재진입 후 숨김이 유지되지 않음.
+
+---
+
+## 과거 제한 구현 이력 (현재 사양과 충돌하면 위 개정 우선)
 
 ## 최신 통합 근거 (2026-10-27)
 

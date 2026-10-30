@@ -1,23 +1,33 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
-import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SURFACE_COLOR } from '@/constants/colors';
 import { listingRouteDescriptor } from '@/features/advertising/listingAccess';
-import { fetchListingDetailStatus } from '@/features/advertising/listingFeed';
+import { listingDetailQueryOptions } from '@/features/advertising/listingFeedQuery';
+import {
+  currentListingDetail,
+  listingCardForDisplay,
+  listingDetailMedia,
+  listingPhotoSource,
+} from '@/features/advertising/listingLive';
+import { ListingDetailScene } from '@/features/advertising/ListingDetailScene';
+import { AdRetryState } from '@/features/advertising/AdRetryState';
+import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
+import { env } from '@/lib/env';
 import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 
 /** Public app detail never imports fixture data or calls an administrator endpoint. */
 export default function ListingScreen() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>(),
-    router = useRouter(),
-    insets = useSafeAreaInsets();
+    router = useRouter();
   const status = useAuthStore((s) => s.status),
     token = useAuthStore((s) => s.accessToken),
     sessionVersion = useAuthStore((s) => s.sessionVersion);
@@ -29,34 +39,141 @@ export default function ListingScreen() {
     enabled,
     sessionVersion,
   });
-  const query = useQuery({
-    queryKey:
-      route.kind === 'REQUEST'
-        ? route.queryKey
-        : ['advertising', 'listing-detail', 'blocked', sessionVersion],
-    enabled: route.kind === 'REQUEST',
-    queryFn: ({ signal }) => {
-      if (route.kind !== 'REQUEST') throw new Error('매물 조회 문맥이 없습니다.');
-      return fetchListingDetailStatus(route.listingId, authenticatedFetch, sessionVersion, signal);
-    },
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-    placeholderData: undefined,
-    throwOnError: false,
-  });
   if (route.kind === 'CORE_BLOCKED') return <Redirect href={APP_HOME_ROUTE} />;
   if (route.kind === 'AUTH_REQUIRED') return <Redirect href="/(auth)/login" />;
-  const loading = route.kind === 'REQUEST' && query.isPending;
-  const message =
-    route.kind === 'INVALID'
-      ? '매물 번호를 확인해 주세요.'
-      : query.isError
-        ? '매물 정보를 불러오지 못했어요.'
-        : loading
-          ? '매물 정보를 확인하고 있어요.'
-          : '현재 볼 수 없는 매물이에요';
   const back = () => (router.canGoBack() ? router.back() : router.replace(APP_HOME_ROUTE));
+  return (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      {route.kind === 'REQUEST' ? (
+        <ActiveListingDetail
+          key={`${sessionVersion}:${route.listingId}`}
+          listingId={route.listingId}
+          sessionVersion={sessionVersion}
+          back={back}
+        />
+      ) : (
+        <ListingState
+          back={back}
+          message={
+            route.kind === 'INVALID' ? '매물 번호를 확인해 주세요.' : '현재 볼 수 없는 매물이에요'
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function ActiveListingDetail({
+  listingId,
+  sessionVersion,
+  back,
+}: {
+  listingId: number;
+  sessionVersion: number;
+  back: () => void;
+}) {
+  const activationId = useId(),
+    mounted = useRef(true),
+    screenLive = useRef(true);
+  const [now, setNow] = useState(Date.now);
+  const refresh = useCallback(() => setNow(Date.now()), []);
+  useFocusEffect(
+    useCallback(() => {
+      screenLive.current = true;
+      return () => {
+        screenLive.current = false;
+      };
+    }, []),
+  );
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const query = useQuery(
+    listingDetailQueryOptions(
+      {
+        listingId,
+        sessionVersion,
+        queryKey: ['advertising', 'listing-detail', sessionVersion, listingId, activationId],
+      },
+      authenticatedFetch,
+      refresh,
+    ),
+  );
+  const authStatus = useAuthStore((s) => s.status),
+    accessToken = useAuthStore((s) => s.accessToken),
+    authVersion = useAuthStore((s) => s.sessionVersion);
+  const renderActive =
+    authStatus === 'authenticated' && accessToken !== null && authVersion === sessionVersion;
+  useEffect(() => {
+    if (query.data?.mode !== 'LIVE') return;
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [query.data?.mode, refresh]);
+  const isCurrent = () =>
+    mounted.current &&
+    screenLive.current &&
+    AppState.currentState === 'active' &&
+    useAuthStore.getState().status === 'authenticated' &&
+    useAuthStore.getState().sessionVersion === sessionVersion &&
+    useAuthStore.getState().accessToken !== null;
+  const live = currentListingDetail(query.data, renderActive, query.isError, now);
+  const imageSource = (photo: AdPhoto) =>
+    live
+      ? listingPhotoSource(
+          photo.url,
+          live,
+          env.apiBaseUrl,
+          useAuthStore.getState().accessToken,
+          isCurrent(),
+        )
+      : null;
+  if (live)
+    return (
+      <ListingDetailScene
+        item={listingCardForDisplay(live.item)}
+        media={listingDetailMedia(live, env.apiBaseUrl)}
+        photoRevision={live.photoRevision}
+        imageSource={imageSource}
+        onBack={back}
+      />
+    );
+  const loading = query.isPending || query.isFetching;
+  return (
+    <ListingState
+      back={back}
+      loading={loading}
+      error={query.isError}
+      message={
+        query.isError
+          ? '매물 정보를 불러오지 못했어요.'
+          : loading
+            ? '매물 정보를 확인하고 있어요.'
+            : '현재 볼 수 없는 매물이에요'
+      }
+      retry={() => {
+        void query.refetch();
+      }}
+    />
+  );
+}
+function ListingState({
+  back,
+  message,
+  loading = false,
+  error = false,
+  retry,
+}: {
+  back: () => void;
+  message: string;
+  loading?: boolean;
+  error?: boolean;
+  retry?: () => void;
+}) {
+  const insets = useSafeAreaInsets();
   return (
     <View style={[styles.root, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 20 }]}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -67,28 +184,28 @@ export default function ListingScreen() {
         <Text style={styles.heading}>매물 정보</Text>
       </View>
       <View style={styles.state}>
-        {loading ? (
-          <ActivityIndicator size="large" color={DARK_GREEN_COLOR} />
+        {error ? (
+          <AdRetryState
+            title="매물 정보를 불러오지 못했어요"
+            accessibilityLabel="매물 정보 다시 확인"
+            onRetry={retry}
+            retrying={loading}
+          />
         ) : (
-          <Ionicons name="home-outline" size={36} color={LABEL_COLOR} />
+          <>
+            {loading ? (
+              <ActivityIndicator size="large" color={DARK_GREEN_COLOR} />
+            ) : (
+              <Ionicons name="home-outline" size={36} color={LABEL_COLOR} />
+            )}
+            <Text accessibilityRole={error ? 'alert' : 'text'} style={styles.message}>
+              {message}
+            </Text>
+            {!loading ? (
+              <Text style={styles.note}>등록 상태와 공개 여부에 따라 표시되지 않을 수 있어요.</Text>
+            ) : null}
+          </>
         )}
-        <Text accessibilityRole={query.isError ? 'alert' : 'text'} style={styles.message}>
-          {message}
-        </Text>
-        {!loading ? (
-          <Text style={styles.note}>등록 상태와 공개 여부에 따라 표시되지 않을 수 있어요.</Text>
-        ) : null}
-        {query.isError && route.kind === 'REQUEST' ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              void query.refetch();
-            }}
-            style={styles.button}
-          >
-            <Text style={styles.buttonText}>다시 확인</Text>
-          </Pressable>
-        ) : null}
       </View>
     </View>
   );
@@ -106,12 +223,4 @@ const styles = StyleSheet.create({
     fontFamily: TAB_LABEL_FONT_BOLD,
   },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center', color: LABEL_COLOR },
-  button: {
-    backgroundColor: DARK_GREEN_COLOR,
-    borderRadius: 18,
-    paddingHorizontal: 26,
-    paddingVertical: 15,
-    minHeight: 48,
-  },
-  buttonText: { color: SURFACE_COLOR, fontSize: 14, fontFamily: TAB_LABEL_FONT_BOLD },
 });

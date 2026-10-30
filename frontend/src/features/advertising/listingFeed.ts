@@ -5,6 +5,7 @@ import {
   type ListingContext,
   type ListingFilterValues,
 } from './listingModel';
+import { listingInstant, readPublicListing, type PublicListing } from './listingLive';
 
 export interface ListingFeedRequest {
   path: string;
@@ -12,6 +13,7 @@ export interface ListingFeedRequest {
   filters: ListingFilterValues;
   sessionVersion: number;
   queryKey: readonly unknown[];
+  beforeId?: number;
 }
 export interface ListingWireContext {
   placement: ListingContext['placement'];
@@ -29,6 +31,18 @@ export interface DisabledListingFeed {
   hasMore: false;
   policy: { maxCount: null; minRepeatMs: null };
 }
+export interface LiveListingFeed {
+  mode: 'LIVE';
+  displayEnabled: true;
+  asOf: string;
+  requestStartedAt: number;
+  context: ListingWireContext;
+  items: readonly PublicListing[];
+  nextCursor: number | null;
+  hasMore: boolean;
+  policy: { maxCount: null; minRepeatMs: null };
+}
+export type ListingFeed = DisabledListingFeed | LiveListingFeed;
 export type ListingFeedTransport = (
   path: string,
   init: RequestInit,
@@ -77,21 +91,31 @@ export function buildListingFeedRequest(
   context: ListingContext,
   filters: ListingFilterValues,
   sessionVersion: number,
+  beforeId?: number,
 ): ListingFeedRequest | null {
   const c = normalizeListingContext(context),
     f = normalizeListingFilters(filters);
-  if (!c || !f || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) return null;
+  if (
+    !c ||
+    !f ||
+    !Number.isSafeInteger(sessionVersion) ||
+    sessionVersion < 0 ||
+    (beforeId !== undefined && (!Number.isSafeInteger(beforeId) || beforeId < 1))
+  )
+    return null;
   const w = wire(c, f),
     params = new URLSearchParams({ placement: c.placement });
   if (w.apartmentId !== null) params.set('apartmentId', String(w.apartmentId));
   if (w.bounds) for (const [key, value] of Object.entries(w.bounds)) params.set(key, String(value));
   for (const key of LISTING_FILTER_KEYS) if (f[key] !== undefined) params.set(key, f[key]);
   params.set('size', '20');
+  if (beforeId !== undefined) params.set('beforeId', String(beforeId));
   return {
     path: '/api/v1/advertising/listings?' + params.toString(),
     context: c,
     filters: f,
     sessionVersion,
+    ...(beforeId === undefined ? {} : { beforeId }),
     queryKey: [
       'advertising',
       'listings',
@@ -103,7 +127,7 @@ export function buildListingFeedRequest(
       w.bounds?.east ?? null,
       w.bounds?.north ?? null,
       ...LISTING_FILTER_KEYS.map((key) => f[key] ?? null),
-      null,
+      beforeId ?? null,
     ],
   };
 }
@@ -137,7 +161,8 @@ export async function fetchListingFeed(
   request: ListingFeedRequest,
   transport: ListingFeedTransport,
   signal?: AbortSignal,
-): Promise<DisabledListingFeed> {
+): Promise<ListingFeed> {
+  const started = Date.now();
   assertNotAborted(signal);
   const response = await transport(
     request.path,
@@ -157,6 +182,65 @@ export async function fetchListingFeed(
     policy = object(d?.policy),
     context = readContext(d?.context);
   const asOf = d?.asOf;
+  if (
+    response.ok &&
+    envelope?.success === true &&
+    envelope.code === 'LISTING_FEED_SUCCESS' &&
+    d?.mode === 'LIVE' &&
+    d.displayEnabled === true &&
+    keys(d, [
+      'mode',
+      'displayEnabled',
+      'asOf',
+      'context',
+      'items',
+      'nextCursor',
+      'hasMore',
+      'policy',
+    ]) &&
+    request.context.placement === 'DETAIL' &&
+    context?.placement === 'DETAIL' &&
+    JSON.stringify(context) === JSON.stringify(wire(request.context, request.filters)) &&
+    listingInstant(asOf) &&
+    Array.isArray(d.items) &&
+    d.items.length <= 20 &&
+    typeof d.hasMore === 'boolean' &&
+    (d.hasMore
+      ? Number.isSafeInteger(d.nextCursor) && (d.nextCursor as number) > 0
+      : d.nextCursor === null) &&
+    (request.beforeId === undefined ||
+      d.nextCursor === null ||
+      (d.nextCursor as number) < request.beforeId) &&
+    policy &&
+    keys(policy, ['maxCount', 'minRepeatMs']) &&
+    policy.maxCount === null &&
+    policy.minRepeatMs === null
+  ) {
+    const items: PublicListing[] = [];
+    let last = request.beforeId ?? Infinity;
+    for (const raw of d.items) {
+      const item = readPublicListing(raw, asOf, request.context.apartmentId);
+      if (
+        !item ||
+        item.listingId >= last ||
+        (d.nextCursor !== null && item.listingId < (d.nextCursor as number))
+      )
+        throw new Error('매물 조회 응답을 확인하지 못했습니다.');
+      last = item.listingId;
+      items.push(item);
+    }
+    return {
+      mode: 'LIVE',
+      displayEnabled: true,
+      asOf,
+      requestStartedAt: started,
+      context,
+      items,
+      nextCursor: d.nextCursor as number | null,
+      hasMore: d.hasMore,
+      policy: { maxCount: null, minRepeatMs: null },
+    };
+  }
   if (
     !response.ok ||
     envelope?.success !== true ||
