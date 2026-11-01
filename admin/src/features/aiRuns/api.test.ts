@@ -35,6 +35,10 @@ describe('parse', () => {
     expect(parseRun({ ...RUN, durationMs: null }).durationMs).toBeNull();
   });
 
+  it('시각이 뒤집혀 음수가 된 소요 시간은 목록을 깨지 않고 미측정으로 둔다', () => {
+    expect(parseRun({ ...RUN, durationMs: -5 }).durationMs).toBeNull();
+  });
+
   it('허용되지 않은 recordState·음수 건수는 거부한다', () => {
     expect(() => parseRun({ ...RUN, recordState: 'DONE' })).toThrow(ApiError);
     expect(() => parseSummary({ ...SUMMARY, totalRuns: -1 })).toThrow(ApiError);

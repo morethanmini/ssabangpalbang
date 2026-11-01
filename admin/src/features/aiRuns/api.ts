@@ -51,6 +51,11 @@ function nullableNumber(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw invalid();
   return value;
 }
+/** 소요 시간은 서버가 종료-시작으로 계산한다. 시각이 뒤집힌 행 하나로 목록 전체를 실패시키지 않고 미측정으로 둔다. */
+function duration(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value < 0) return null;
+  return nullableNumber(value);
+}
 function nullableId(value: unknown): number | null {
   return value == null ? null : id(value);
 }
@@ -81,7 +86,7 @@ export function parseRun(value: unknown): RunItem {
     requestedAt: nullableText(o.requestedAt),
     startedAt: nullableText(o.startedAt),
     finishedAt: nullableText(o.finishedAt),
-    durationMs: nullableNumber(o.durationMs),
+    durationMs: duration(o.durationMs),
   };
 }
 
