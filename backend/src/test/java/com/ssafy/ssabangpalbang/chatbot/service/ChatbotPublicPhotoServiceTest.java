@@ -93,6 +93,114 @@ class ChatbotPublicPhotoServiceTest {
                 .doesNotContain("\"derivativeId\":3");
     }
 
+    private static ServablePhoto photo(long derivativeId, String category, long reportId) {
+        return new ServablePhoto(
+                derivativeId, derivativeId + 1000, reportId, category, LocalDate.of(2026, 10, 20)
+        );
+    }
+
+    @Test
+    void 놀이터_사진은_범주에_놀이가_없으면_체크리스트_분류_단지환경_사진을_고른다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차"), photo(2, "단지환경"), photo(3, "소음")
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "놀이터 사진 보여줘");
+
+        assertThat(json).contains("\"derivativeId\":2")
+                .doesNotContain("\"derivativeId\":1").doesNotContain("\"derivativeId\":3");
+    }
+
+    @Test
+    void 범주에_시설_이름이_직접_있으면_넓은_분류보다_먼저_고른다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "단지환경"), photo(2, "놀이터")
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "놀이터 사진");
+
+        assertThat(json).contains("\"derivativeId\":2").doesNotContain("\"derivativeId\":1");
+    }
+
+    @Test
+    void 예전_분류_이름도_같은_주제로_찾는다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차환경"), photo(2, "소음환경"), photo(3, "교육환경")
+        ));
+
+        assertThat(service.selectRefsJson(APARTMENT_ID, "지하주차장 사진")).contains("\"derivativeId\":1")
+                .doesNotContain("\"derivativeId\":2");
+        assertThat(service.selectRefsJson(APARTMENT_ID, "층간소음 어떤지 사진으로 보여줘"))
+                .contains("\"derivativeId\":2").doesNotContain("\"derivativeId\":1");
+        assertThat(service.selectRefsJson(APARTMENT_ID, "학교 가는 길 사진")).contains("\"derivativeId\":3")
+                .doesNotContain("\"derivativeId\":1");
+    }
+
+    @Test
+    void 지하철_버스_질문은_교통_사진을_고른다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차"), photo(2, "교통")
+        ));
+
+        assertThat(service.selectRefsJson(APARTMENT_ID, "지하철역 가는 길 사진"))
+                .contains("\"derivativeId\":2").doesNotContain("\"derivativeId\":1");
+    }
+
+    @Test
+    void 넓은_분류에도_맞는_사진이_없으면_다른_범주로_대체하지_않는다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차"), photo(2, "교통")
+        ));
+
+        assertThat(service.selectRefsJson(APARTMENT_ID, "놀이터 사진 있어?")).isNull();
+    }
+
+    @Test
+    void 리뷰라는_말은_조망_질문으로_보지_않는다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차"), photo(2, "교통")
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "리뷰 사진 보여줘");
+
+        assertThat(json).contains("\"derivativeId\":1").contains("\"derivativeId\":2");
+    }
+
+    @Test
+    void 답변이_인용한_리포트의_사진을_먼저_고르고_그_안에서는_최근_순을_지킨다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차", 10L), photo(2, "주차", 20L), photo(3, "주차", 20L), photo(4, "주차", 30L)
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "주차장 사진", List.of(20L));
+
+        assertThat(json).isEqualTo(
+                "[{\"derivativeId\":2,\"category\":\"주차\"},{\"derivativeId\":3,\"category\":\"주차\"}]");
+    }
+
+    @Test
+    void 인용_리포트에_맞는_범주_사진이_없으면_다른_리포트의_맞는_사진을_고른다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "주차", 10L), photo(2, "소음", 20L)
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "주차장 사진", List.of(20L));
+
+        assertThat(json).contains("\"derivativeId\":1").doesNotContain("\"derivativeId\":2");
+    }
+
+    @Test
+    void 범주를_특정하지_않은_질문도_인용_리포트_사진을_먼저_고른다() {
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                photo(1, "소음", 10L), photo(2, "주차", 10L), photo(3, "조경", 20L)
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "사진 보여줘", List.of(20L));
+
+        assertThat(json).isEqualTo(
+                "[{\"derivativeId\":3,\"category\":\"조경\"},{\"derivativeId\":1,\"category\":\"소음\"}]");
+    }
+
     @Test
     void 사진_조회가_실패해도_텍스트_답변을_막지_않는다() {
         when(repository.findServableByApartment(APARTMENT_ID)).thenThrow(new IllegalStateException("db"));

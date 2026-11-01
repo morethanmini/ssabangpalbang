@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -121,9 +122,14 @@ public class ChatbotAnswerWriter {
                 serializeSources(response),
                 completedAt
         );
+        // 답변이 근거로 인용한 리포트의 사진을 먼저 고른다(AI-012).
         message.attachPhotoRefs(publicPhotoService.selectRefsJson(
                 event.apartmentId(),
-                event.question()
+                event.question(),
+                response.sourcesOrEmpty().stream()
+                        .map(ChatbotAiAnswerResponse.Source::reportId)
+                        .filter(Objects::nonNull)
+                        .toList()
         ));
         message.attachGeneration(serializeGeneration(response));
         touchConversation(event.conversationId(), completedAt);
