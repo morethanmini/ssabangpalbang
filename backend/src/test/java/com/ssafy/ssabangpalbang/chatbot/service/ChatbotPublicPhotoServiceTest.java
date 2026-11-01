@@ -202,6 +202,19 @@ class ChatbotPublicPhotoServiceTest {
     }
 
     @Test
+    void 리포트_ID가_없는_사진이_섞여_있어도_선택이_실패하지_않는다() {
+        ServablePhoto noReport = new ServablePhoto(1L, 1001L, null, "주차", LocalDate.of(2026, 10, 20));
+        when(repository.findServableByApartment(APARTMENT_ID)).thenReturn(List.of(
+                noReport, photo(2, "주차", 20L)
+        ));
+
+        String json = service.selectRefsJson(APARTMENT_ID, "주차장 사진", List.of(20L));
+
+        assertThat(json).isEqualTo(
+                "[{\"derivativeId\":2,\"category\":\"주차\"},{\"derivativeId\":1,\"category\":\"주차\"}]");
+    }
+
+    @Test
     void 사진_조회가_실패해도_텍스트_답변을_막지_않는다() {
         when(repository.findServableByApartment(APARTMENT_ID)).thenThrow(new IllegalStateException("db"));
 

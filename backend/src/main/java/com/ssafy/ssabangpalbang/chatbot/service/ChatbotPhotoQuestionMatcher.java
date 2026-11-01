@@ -108,8 +108,10 @@ final class ChatbotPhotoQuestionMatcher {
         Set<Long> cited = citedReportIds == null ? Set.of() : Set.copyOf(citedReportIds.stream()
                 .filter(Objects::nonNull)
                 .toList());
+        // Set.copyOf의 contains(null)은 예외를 던지므로 reportId가 없는 사진은 인용되지 않은 것으로 본다.
         return chosen.stream()
-                .sorted(Comparator.comparing(photo -> !cited.contains(photo.reportId())))
+                .sorted(Comparator.comparing(photo ->
+                        photo.reportId() == null || !cited.contains(photo.reportId())))
                 .limit(maxCount)
                 .toList();
     }

@@ -127,6 +127,7 @@ public class ChatbotAnswerWriter {
                 event.apartmentId(),
                 event.question(),
                 response.sourcesOrEmpty().stream()
+                        .filter(Objects::nonNull)
                         .map(ChatbotAiAnswerResponse.Source::reportId)
                         .filter(Objects::nonNull)
                         .toList()
