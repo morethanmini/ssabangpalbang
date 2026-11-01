@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,11 @@ public class ChatbotPublicPhotoService {
      * 사진 선택이 실패해도 텍스트 답변은 그대로 나가야 하므로 예외를 던지지 않는다.
      */
     public String selectRefsJson(Long apartmentId, String question) {
+        return selectRefsJson(apartmentId, question, List.of());
+    }
+
+    /** citedReportIds: 답변이 근거로 인용한 리포트. 그 리포트의 사진을 먼저 고른다. */
+    public String selectRefsJson(Long apartmentId, String question, Collection<Long> citedReportIds) {
         if (!ChatbotPhotoQuestionMatcher.isPhotoQuestion(question)) {
             return null;
         }
@@ -61,7 +67,8 @@ public class ChatbotPublicPhotoService {
             List<ServablePhoto> selected = ChatbotPhotoQuestionMatcher.select(
                     question,
                     repository.findServableByApartment(apartmentId),
-                    properties.maxCount()
+                    properties.maxCount(),
+                    citedReportIds
             );
             if (selected.isEmpty()) {
                 return null;

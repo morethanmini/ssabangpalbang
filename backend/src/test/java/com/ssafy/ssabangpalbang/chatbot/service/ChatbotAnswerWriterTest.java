@@ -19,11 +19,13 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -109,6 +111,33 @@ class ChatbotAnswerWriterTest {
 
         assertThat(message.getStatus())
                 .isEqualTo(ChatbotMessageStatus.COMPLETED);
+    }
+
+    @Test
+    void 답변이_인용한_리포트_ID를_사진_선택에_넘긴다() {
+        ChatbotAiAnswerResponse.Source web = new ChatbotAiAnswerResponse.Source(
+                "WEB", null, null, "웹 문서", null, "https://example.com", null, null
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("MIXED", "혼합", ANSWER, List.of(reportSource(), web))
+        );
+
+        writer.generate(event());
+
+        verify(publicPhotoService).selectRefsJson(15L, "교통 어때요?", List.of(48L));
+    }
+
+    @Test
+    void 출처_목록에_null이_있어도_답변을_저장한다() {
+        List<ChatbotAiAnswerResponse.Source> sources = new ArrayList<>();
+        sources.add(reportSource());
+        sources.add(null);
+        when(aiClient.generateAnswer(any())).thenReturn(aiResponse("REPORT", "리포트 기반", ANSWER, sources));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        verify(publicPhotoService).selectRefsJson(15L, "교통 어때요?", List.of(48L));
     }
 
     @Test
