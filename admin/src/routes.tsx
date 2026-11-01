@@ -9,6 +9,7 @@ import {
 import { lazy, Suspense, type ReactNode } from 'react';
 
 import type { AdminPermission, RouteAccess } from '@/auth/types';
+import { AiRunsPage } from '@/pages/ai/AiRunsPage';
 import { ApartmentDetailPage } from '@/pages/apartments/ApartmentDetailPage';
 import { ApartmentEditPage } from '@/pages/apartments/ApartmentEditPage';
 import { ApartmentListPage } from '@/pages/apartments/ApartmentListPage';
@@ -266,7 +267,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: 'AI 실행 모니터링',
     access: 'AI_OPS',
     menu: 'ai',
-    element: placeholder('AI 실행·폴백 모니터링', '윤다인', 'ADMIN-002'),
+    element: <AiRunsPage />,
   },
 ];
 
