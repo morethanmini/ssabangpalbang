@@ -1,0 +1,171 @@
+// S15P31F104-278: verify one open develop MR before it is merged and record the result as a GitLab commit status.
+//
+// Install as a separate Pipeline job "F104-mr-verify" whose script comes from SCM, branch */develop, path
+// infra/ci/mr-verify/Jenkinsfile. The definition and the scripts therefore always come from develop: an MR cannot
+// change how it is verified. MR code is checked out into .mr-verify/src as data and only runs inside the
+// throwaway containers of run_checks.sh. Nothing here writes f104-cd/requests or archives .f104-ci-sha, so the
+// CD controller (which reads only jobs/F104-backend-ci) never sees these builds. See docs/ops/F104_MR_VERIFY.md.
+pipeline {
+    agent any
+
+    triggers {
+        // Jenkins is reachable only through an SSH tunnel, so GitLab cannot call it: poll instead.
+        cron('H/5 * * * *')
+    }
+
+    parameters {
+        // Re-verify one develop MR whatever its status (e.g. after a flaky failure). Empty on scheduled runs.
+        string(name: 'FORCE_MR_IID', defaultValue: '', description: 'MR 번호(숫자)를 넣으면 그 MR을 다시 검증')
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 60, unit: 'MINUTES')
+        // A polling build runs every 5 minutes, so keep by age: run logs (HEALTH_* lines) stay 14 days.
+        buildDiscarder(logRotator(daysToKeepStr: '14', numToKeepStr: '5000'))
+    }
+
+    environment {
+        MR_VERIFY = 'infra/ci/mr-verify'
+        MR_SRC = '.mr-verify/src'
+        STATUS_TOKEN_ID = 'f104-gitlab-status-token'
+    }
+
+    stages {
+        stage('Select') {
+            steps {
+                script {
+                    sh "bash ${MR_VERIFY}/run_checks.sh cleanup"
+                    String force = params.FORCE_MR_IID?.trim() ?: ''
+                    if (force && !(force ==~ /\d+/)) {
+                        error('FORCE_MR_IID must be a number')
+                    }
+                    // Read the git remote before any status is posted, so a sandbox rejection here cannot use up
+                    // an MR's retry attempts.
+                    def remote = scm.userRemoteConfigs[0]
+                    env.MR_GIT_URL = remote.url
+                    env.MR_GIT_CREDENTIALS = remote.credentialsId ?: ''
+                    int gate = sh(script: "bash ${MR_VERIFY}/run_checks.sh gate", returnStatus: true)
+                    if (gate == 3) {
+                        env.MR_IID = ''
+                        currentBuild.result = 'NOT_BUILT'
+                        currentBuild.description = 'busy: skipped this cycle'
+                        return
+                    }
+                    if (gate != 0) {
+                        error('resource gate failed')
+                    }
+                    withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
+                        // MRs into other branches get "not verified here" so "Pipelines must succeed" never blocks them.
+                        sh(script: "bash ${MR_VERIFY}/run_checks.sh gitlab mark-others", returnStatus: true)
+                        String selectArgs = force ? "select --force ${force}" : 'select'
+                        def pick = sh(script: "bash ${MR_VERIFY}/run_checks.sh gitlab ${selectArgs}", returnStdout: true).trim()
+                        if (!pick) {
+                            env.MR_IID = ''
+                            currentBuild.result = 'NOT_BUILT'
+                            currentBuild.description = 'no MR to verify'
+                            return
+                        }
+                        def parts = pick.split(' ')
+                        env.MR_IID = parts[0]
+                        env.MR_SHA = parts[1]
+                        env.MR_REF = parts[2]
+                        currentBuild.description = "!${env.MR_IID} ${env.MR_SHA.substring(0, 12)} (${parts[3]})"
+                        if (parts[3] == 'STALE') {  // close the stuck running status first
+                            sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" canceled "stale run reset"'
+                        }
+                        sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" running "verifying merge into develop"'
+                        env.MR_STATUS_STARTED = 'true'
+                    }
+                }
+            }
+        }
+
+        stage('Fetch MR') {
+            when { expression { env.MR_IID } }
+            steps {
+                script {
+                    checkout([$class: 'GitSCM',
+                        branches: [[name: env.MR_SHA]],
+                        userRemoteConfigs: [[url: env.MR_GIT_URL, credentialsId: env.MR_GIT_CREDENTIALS ?: null,
+                            refspec: "+refs/heads/develop:refs/remotes/origin/develop +refs/merge-requests/${env.MR_IID}/head:refs/remotes/origin/mr-${env.MR_IID}"]],
+                        extensions: [[$class: 'RelativeTargetDirectory', relativeTargetDir: env.MR_SRC],
+                                     [$class: 'CleanBeforeCheckout']]])
+                }
+            }
+        }
+
+        stage('Merge into develop') {
+            when { expression { env.MR_IID } }
+            steps {
+                script {
+                    int rc = sh(script: 'bash "$MR_VERIFY/run_checks.sh" prepare "$MR_SRC" "$MR_IID" "$MR_SHA"', returnStatus: true)
+                    if (rc == 10) {
+                        env.MR_FAIL = 'develop과 병합 충돌'
+                        env.MR_RESULT = 'FAIL'
+                        error('merge conflict with develop')
+                    }
+                    if (rc == 11) {
+                        env.MR_FAIL = 'MR이 검증 중 갱신됨, 새 커밋을 다음 주기에 검증'
+                        error('MR head moved')
+                    }
+                    if (rc != 0) {
+                        error('prepare failed')
+                    }
+                }
+            }
+        }
+
+        stage('Checks') {
+            when { expression { env.MR_IID } }
+            steps {
+                script {
+                    int rc = sh(script: 'bash "$MR_VERIFY/run_checks.sh" check "$MR_SRC"', returnStatus: true)
+                    if (rc != 0) {
+                        env.MR_FAIL = rc == 1 ? 'backend/frontend 검사 실패(Jenkins 로그 참고)' : '검증 인프라 오류·자원 보호 중단, 재시도 예정'
+                        env.MR_RESULT = rc == 1 ? 'FAIL' : ''
+                        error('checks failed')
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                if (env.MR_STATUS_STARTED == 'true') {
+                    withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
+                        sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" success "develop 병합 결과 검사 통과"'
+                    }
+                }
+            }
+        }
+        failure {
+            script {
+                if (env.MR_STATUS_STARTED == 'true') {
+                    // Only a real check failure or merge conflict is final ("failed"); infrastructure errors are
+                    // "canceled" so mr_verify.py select retries them (up to MR_VERIFY_MAX_ATTEMPTS).
+                    String state = env.MR_RESULT == 'FAIL' ? 'failed' : 'canceled'
+                    withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
+                        withEnv(["MR_STATE=${state}", "MR_DESC=${env.MR_FAIL ?: '검증 인프라 오류, 재시도 예정'}"]) {
+                            sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" "$MR_STATE" "$MR_DESC"'
+                        }
+                    }
+                }
+            }
+        }
+        aborted {
+            script {
+                if (env.MR_STATUS_STARTED == 'true') {
+                    withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
+                        sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" canceled "검증 중단(시간 초과 등)"'
+                    }
+                }
+            }
+        }
+        always {
+            sh "bash ${MR_VERIFY}/run_checks.sh cleanup"
+        }
+    }
+}
