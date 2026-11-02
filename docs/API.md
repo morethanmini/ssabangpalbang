@@ -9721,7 +9721,7 @@ reportId != null
 #### 6. 좋아요·댓글 정보
 
 - `likeCount`는 현재 게시글의 좋아요 관계 수다.
-- `commentCount`는 삭제되지 않은 댓글 수다.
+- `commentCount`는 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수다. 댓글 목록 `totalCount`와 같은 기준이다.
 - 현재 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 댓글 본문은 별도 댓글 목록 API에서 조회한다.
 
@@ -9875,7 +9875,7 @@ reportId != null
 | `attachments` | Array | 첨부 파일 목록 |
 | `viewCount` | Long | 이번 조회 반영 후 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | HOT 여부 |
@@ -10857,7 +10857,7 @@ updatedAt = 서버 시각
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likeCount` | Long | 현재 좋아요 수 |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 작성 후 HOT 여부 |
@@ -11350,7 +11350,7 @@ WHERE id = :commentId
 
 #### 5. 댓글 수와 HOT 점수
 
-- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다.
+- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다. 삭제한 회원이 차단한 작성자의 댓글은 뺀다.
 - `commentCount`가 1 감소한다.
 - HOT 점수에는 댓글 수 × 3이 반영되므로 `isHot`, `hotScore`, `hotRank`가 변경될 수 있다.
 - 댓글 수는 0 미만이 될 수 없다.
@@ -11657,7 +11657,7 @@ VALUES (:postId, :memberId, NOW());
 | `postId` | Long | 좋아요 대상 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `true` |
 | `likeCount` | Long | 등록 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 등록 후 HOT 여부 |
 | `hotScore` | Decimal | null | 등록 후 HOT 점수 |
@@ -11902,7 +11902,7 @@ WHERE post_id = :postId
 | `postId` | Long | 좋아요를 해제한 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `false` |
 | `likeCount` | Long | 해제 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 해제 후 HOT 여부 |
 | `hotScore` | Decimal | null | 해제 후 HOT 점수 |
@@ -21740,7 +21740,7 @@ createdAt DESC
 #### 8. 반응·조회 정보
 
 - `likeCount`는 현재 `post_like` 수를 반환한다.
-- `commentCount`는 `deletedAt IS NULL`인 댓글 수를 반환한다.
+- `commentCount`는 `deletedAt IS NULL`인 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수를 반환한다. 댓글 목록 `totalCount`와 같은 기준이다. HOT 점수의 댓글 수는 차단과 관계없이 전체 수다.
 - `viewCount`는 게시글 상세 조회 과정에서 증가한 누적 조회 수다.
 - 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 로그인 회원이 작성자인지 `isMine`으로 반환한다.
@@ -21954,7 +21954,7 @@ createdAt DESC
 | `report` | Object | null | 연결 리포트 요약 |
 | `viewCount` | Long | 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | 확정 HOT 기준 충족 여부 |
@@ -23611,7 +23611,7 @@ createdAt ASC
 
 #### 7. 댓글 수
 
-- `totalCount`는 현재 삭제되지 않은 댓글 전체 수다.
+- `totalCount`는 현재 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 전체 수다.
 - 게시글 목록·상세의 `commentCount`와 같은 기준을 사용한다.
 - 댓글 목록 페이지 크기와 관계없이 전체 개수를 반환한다.
 
@@ -23696,7 +23696,7 @@ createdAt ASC
 | --- | --- | --- |
 | `postId` | Long | 댓글이 속한 게시글 ID |
 | `content` | Array | 평면 댓글 목록 |
-| `totalCount` | Long | 삭제되지 않은 전체 댓글 수 |
+| `totalCount` | Long | 삭제되지 않은 전체 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `nextCursor` | Long | null | 다음 조회에 사용할 댓글 ID |
 | `hasNext` | Boolean | 다음 댓글 존재 여부 |
 
