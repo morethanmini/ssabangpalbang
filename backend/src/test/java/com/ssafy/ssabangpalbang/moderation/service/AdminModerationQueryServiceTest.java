@@ -83,6 +83,24 @@ class AdminModerationQueryServiceTest {
     }
 
     @Test
+    void BM_신고함은_광고_제휴_매물_신고만_보고_다른_경로에서는_400이다() {
+        when(repository.findInbox(any(), anyInt(), anyInt())).thenReturn(List.of());
+        when(repository.countInbox(any())).thenReturn(0L);
+
+        service.inbox(AdminPermission.BM, new InboxFilter(null, null, null, null, null, null, null), 0, 20);
+
+        ArgumentCaptor<InboxQuery> query = ArgumentCaptor.forClass(InboxQuery.class);
+        verify(repository).countInbox(query.capture());
+        assertThat(query.getValue().targetTypes()).containsExactly(
+                ContentReportTargetType.PRESALE_CAMPAIGN, ContentReportTargetType.PARTNER_PROFILE,
+                ContentReportTargetType.PROPERTY_LISTING);
+        assertInvalid(() -> service.inbox(AdminPermission.COMMUNITY,
+                new InboxFilter(null, ContentReportTargetType.PROPERTY_LISTING, null, null, null, null, null), 0, 20));
+        assertInvalid(() -> service.targetDetail(ADMIN, "ip", AdminPermission.BM,
+                ContentReportTargetType.POST, 1L));
+    }
+
+    @Test
     void 쪽지_신고는_커뮤니티_신고함에만_보이고_다른_경로에서는_400이다() {
         when(repository.findInbox(any(), anyInt(), anyInt())).thenReturn(List.of());
         when(repository.countInbox(any())).thenReturn(1L);

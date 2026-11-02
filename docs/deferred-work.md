@@ -79,10 +79,6 @@
   evidence: `member_review.status`를 바꾸는 코드가 없고, post·apartment_review의 HIDDEN도 같은 상태다. 113 대상 목록에 스터디원 평가가 없다.
 
 - source_spec: `docs/review/spec-s15p31f104-149.md`
-  summary: 101(FE-009)에서 스터디원 평가 개별 목록 화면과 `MEMBER_REVIEW` 신고 진입점을 만든다. targetId에는 reviewId만 넣고 작성자 정보 표시·차단 버튼은 두지 않는다.
-  evidence: 앱에는 평가 `content[]`를 그리는 화면이 없다(`my.tsx`, `member/[memberId].tsx`는 size=1 요약만 사용). 149는 타입 union만 추가했다.
-
-- source_spec: `docs/review/spec-s15p31f104-149.md`
   summary: 스터디원 평가 본문(`content`)도 저장 전 자동 점검(BE-028 `CommunityTextModerationService`)을 거치게 할지 정한다.
   evidence: `MemberReviewService.createReview`에 텍스트 점검 호출이 없다. 게시글·댓글·채팅·아파트 리뷰 서비스만 호출한다.
 
