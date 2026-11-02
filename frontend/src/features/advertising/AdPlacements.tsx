@@ -86,15 +86,19 @@ export function useSponsoredAds(context: AdScreenContext, override?: Advertising
         });
   return { ads, source: isCoreTrack ? null : source };
 }
+// 단지 상세의 실거래·리뷰 진입 줄(높이 36 + 간격 8)과 같은 높이에 겹치지 않도록 그만큼 올린다.
+const DETAIL_ENTRY_ROW_SPACE = 44;
 export function ContextualDetailAds({
   apartmentId,
   districtCode,
   reserveChatbotSpace = false,
+  reserveEntryRowSpace = false,
   liveListings,
 }: {
   apartmentId: number;
   districtCode: string | null;
   reserveChatbotSpace?: boolean;
+  reserveEntryRowSpace?: boolean;
   liveListings?: ListingLivePresentation;
 }) {
   const router = useRouter();
@@ -103,7 +107,10 @@ export function ContextualDetailAds({
   const insets = useSafeAreaInsets();
   const { height, fontScale } = useWindowDimensions();
   // 짧은 화면에서는 기존 정보 말풍선과 하단 핵심 동작 위에 광고를 겹치지 않는다.
-  const compactEntry = height - insets.top - insets.bottom < 800 || fontScale > 1.2;
+  // 진입 줄만큼 올릴 때는 그만큼 위 공간도 더 있어야 한다.
+  const compactEntry =
+    height - insets.top - insets.bottom <
+      800 + (reserveEntryRowSpace ? DETAIL_ENTRY_ROW_SPACE : 0) || fontScale > 1.2;
   const partnerAds = filterPartnerCards(ads, 'ALL');
   const otherAds = ads.filter((ad) => ad.category !== 'SERVICE' && ad.category !== 'LISTING');
   const listingModels = liveListings ? liveListings.items : listingModelsFromSponsored(ads);
@@ -125,7 +132,12 @@ export function ContextualDetailAds({
           styles.entry,
           compactEntry
             ? [styles.entryCompact, { top: insets.top + 8 }]
-            : { bottom: Math.max(174, insets.bottom + 164), right: reserveChatbotSpace ? 110 : 14 },
+            : {
+                bottom:
+                  Math.max(174, insets.bottom + 164) +
+                  (reserveEntryRowSpace ? DETAIL_ENTRY_ROW_SPACE : 0),
+                right: reserveChatbotSpace ? 110 : 14,
+              },
         ]}
       >
         <GlassSurface tint="#FFFFFF" tintOpacity={0.76} radius={compactEntry ? 24 : 16} />
