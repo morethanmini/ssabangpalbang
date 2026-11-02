@@ -103,9 +103,9 @@ class AutoReportPostVisibilityPostgresTest {
         assertThat(commentQueryRepository.findVisiblePostContext(canceled)).isEmpty();
         assertThat(postQueryRepository.isVisible(valid)).isTrue();
         assertThat(postQueryRepository.isVisible(canceled)).isFalse();
-        assertThat(commentQueryRepository.findPostMetrics(valid)).hasValueSatisfying(metrics ->
+        assertThat(commentQueryRepository.findPostMetrics(valid, leader)).hasValueSatisfying(metrics ->
                 assertThat(metrics.postAvailable()).isTrue());
-        assertThat(commentQueryRepository.findPostMetrics(deleted)).hasValueSatisfying(metrics ->
+        assertThat(commentQueryRepository.findPostMetrics(deleted, leader)).hasValueSatisfying(metrics ->
                 assertThat(metrics.postAvailable()).isFalse());
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM post WHERE status = 'ACTIVE' AND deleted_at IS NULL", Long.class))

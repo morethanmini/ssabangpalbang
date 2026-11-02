@@ -183,7 +183,7 @@ public class CommentCommandService {
         }
 
         CommentPostMetricsRow metricRow = commentQueryRepository
-                .findPostMetrics(snapshot.postId())
+                .findPostMetrics(snapshot.postId(), memberId)
                 .orElseThrow(() -> new IllegalStateException(
                         "댓글 원문 게시글 지표를 조회할 수 없습니다."
                 ));

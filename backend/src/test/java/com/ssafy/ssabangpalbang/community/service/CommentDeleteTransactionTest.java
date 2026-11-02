@@ -140,7 +140,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenReturn(Optional.of(new CommentPostMetricsRow(
                         true,
                         0L,
@@ -183,7 +183,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenThrow(new IllegalStateException(
                         "metrics query failed"
                 ));
