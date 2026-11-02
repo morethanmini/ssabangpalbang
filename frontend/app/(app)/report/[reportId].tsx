@@ -782,7 +782,20 @@ export default function ReportDetailScreen() {
             />
           </Pressable>
           {totalChecklistNote !== null ? (
-            <Text style={styles.checkNote}>{totalChecklistNote}</Text>
+            <View style={styles.checkNoteBox}>
+              {totalChecklistNote.map((line, lineIndex) => (
+                <Text key={lineIndex} style={styles.checkNote}>
+                  {line.map((segment, segmentIndex) => (
+                    <Text
+                      key={segmentIndex}
+                      style={segment.emphasis ? styles.checkNoteEmphasis : undefined}
+                    >
+                      {segment.text}
+                    </Text>
+                  ))}
+                </Text>
+              ))}
+            </View>
           ) : null}
           {checklistOpen ? (
             report.categories.length > 0 ? (
@@ -1149,13 +1162,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  checkNoteBox: { marginTop: 8, gap: 2 },
   checkNote: {
-    marginTop: 6,
     color: MUTED,
     fontFamily: 'IBMPlexSansKR_600SemiBold',
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 22,
   },
+  checkNoteEmphasis: { color: DEEP_MINT, fontFamily: 'IBMPlexSansKR_700Bold' },
   checkChipNote: {
     width: '100%',
     color: MUTED,
