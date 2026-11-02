@@ -3,7 +3,7 @@
 개발용 Claude 에이전트 하네스의 효과를 **같은 과제·같은 모델·같은 채점 기준**으로 재기 위한 로컬 실험 도구다.
 서비스 AI 운영 모니터링(ADMIN-002, S15P31F104-208)과는 데이터·화면·지표를 공유하지 않는다.
 
-- 운영 서버·운영 DB·GitLab·Jira에 접근하지 않는다. 실행 모드의 작업 폴더는 저장소 밖(`../f104-poc-runs/`)에 `base_commit` 스냅샷(`git archive`)으로 새로 만든 저장소다. remote·팀 이력·정답 커밋이 없어 push할 곳도, 정답을 엿볼 곳도 없다.
+- 운영 서버·운영 DB·GitLab·Jira에 접근하지 않는다. 실행 모드의 작업 폴더는 저장소 밖(기본 `C:/SSAFY/f104-poc-runs/`)에 `base_commit` 스냅샷(`git archive`)으로 새로 만든 저장소다. remote·팀 이력·정답 커밋이 없어 push할 곳도, 정답을 엿볼 곳도 없다.
 - 에이전트·명령·git 하위 프로세스는 허용 목록 환경변수만 받는다(Jira·GitLab·DB 토큰 미전달). 하네스 쪽 git은 훅·fsmonitor를 끄고 실행한다. 에이전트 프롬프트는 stdin으로 넘겨 cmd.exe 해석을 피하고, `arms.json`에서 MCP 서버를 비우고 push·원격·웹 도구를 금지한다.
 - 채점 직전에 숨긴 테스트(정답 커밋)와 빌드·테스트 설정(`protected_paths`, 시작 커밋)을 **원본 저장소에서** 복원한다. 에이전트가 바꾼 설정 파일 수는 `protected_files_restored`로 기록한다.
 - `.claude/` 하네스 설정은 읽지도 바꾸지도 않는다(역할 프롬프트는 `experiment/prompts/`에 따로 둔다).
@@ -62,15 +62,16 @@ POST는 페이지에 심긴 프로세스별 토큰(`X-AgentPoc-Token`)이 필요
 | GET | `/api/runs` | 실행 목록(id·과제·조건·모드·상태·시간·trace_id·가드 거부 수) | — |
 | GET | `/api/runs/{runId}` | 실행 상세(단계별 시도, 토큰·비용·테스트·원인 코드) | 404 `RUN_NOT_FOUND` |
 | POST | `/api/runs` | `{task_id, arm: before\|after, mode: verify\|execute}`. 검증 모드는 201과 결과, 실행 모드는 202 | 400 `INVALID_TASK_OR_ARM`, 403 `MODE_NOT_ALLOWED`, 409 `RUN_IN_PROGRESS` |
-| POST | `/api/runs/{runId}/resume` | 실행 모드에서 실패·차단 단계부터 새 복제본으로 재개(단계당 최대 3회 시도) | 403 `MODE_NOT_ALLOWED`, 409 `RETRY_LIMIT`·`NOTHING_TO_RESUME`·`RESUME_ONLY_EXECUTE_MODE` |
-| POST | `/api/runs/{runId}/evaluation` | 사람 블라인드 채점 `{human_minutes, ac_met, ac_total, regressions}`(숫자만) | 400 `INVALID_*`·`AC_MET_GT_TOTAL` |
+| POST | `/api/runs/{runId}/resume` | 실행 모드에서 실패·차단 단계부터 새 복제본으로 재개(단계당 최대 3회 시도) | 404 `RUN_NOT_FOUND`, 403 `MODE_NOT_ALLOWED`, 409 `RUN_IN_PROGRESS`·`RETRY_LIMIT`·`NOTHING_TO_RESUME`·`RESUME_ONLY_EXECUTE_MODE` |
+| POST | `/api/runs/{runId}/evaluation` | 사람 블라인드 채점 `{human_minutes, ac_met, ac_total, regressions}`. 각 값은 생략하거나 0~100000의 유한한 숫자(불리언 불가). 기록에는 실행의 실험 ID·조건이 함께 남는다 | 404 `RUN_NOT_FOUND`, 400 `INVALID_HUMAN_MINUTES`·`INVALID_AC_MET`·`INVALID_AC_TOTAL`·`INVALID_REGRESSIONS`·`AC_MET_GT_TOTAL` |
 | GET | `/api/compare` | Before/After 표(JSON + markdown) | — |
 
-공통: 토큰 누락·불일치 403 `TOKEN_REQUIRED`, 루프백이 아닌 Host 403 `HOST_NOT_ALLOWED`, 본문 10KB 초과·JSON 오류 400 `INVALID_BODY`, 텍스트로 보이는 값 400 `UNSAFE_VALUE`.
+공통: 토큰 누락·불일치 403 `TOKEN_REQUIRED`, 루프백이 아닌 Host 403 `HOST_NOT_ALLOWED`, `Content-Length`가 음수이거나 10KB 초과·JSON 오류·객체가 아닌 본문 400 `INVALID_BODY`, 텍스트로 보이는 값 400 `UNSAFE_VALUE`, 형식이 다른 `runId`(예: `a1102115652-6672ea`가 아닌 값) 404 `RUN_NOT_FOUND`, 정의되지 않은 경로 404 `NOT_FOUND`. GET 응답의 실행 상세에는 작업 폴더의 로컬 절대 경로(`workspace`)가 들어 있으므로 이 패널을 외부에 노출하지 않는다.
 
 ## 한계(현재)
 
-- 실험 과제 6건은 `DRAFT_SPEC_PENDING`이다. Jira 인수 조건을 정리한 `spec_text`를 고정하기 전에는 실행 모드에서 막힌다.
-- `arms.json`의 `claude_args`(`--setting-sources` 등) 실제 동작, 복제본마다 `npm ci`·AI 가상환경 준비 시간 분리, Docker Desktop에서의 스택 기동은 **NOT_VERIFIED**다.
+- 실험 과제 6건 중 T1만 명세가 고정됐다(`SPEC_FROZEN_V1`). 나머지는 `DRAFT_SPEC_PENDING`이며 `spec_text`를 고정하기 전에는 실행 모드에서 막힌다.
+- Claude Code 2.1.283 도움말로 `--strict-mcp-config`·`--mcp-config`·`--allowedTools`·`--disallowedTools`·`--max-budget-usd`·`--permission-mode`가 있는 것은 확인했다(`--setting-sources`·`--max-turns`는 없어 쓰지 않음). 실제 실행에서 이 제한이 지켜지는지, 복제본마다 `npm ci`·AI 가상환경 준비 시간 분리는 **NOT_VERIFIED**다.
+- 단계 명령의 출력은 실행 폴더 `logs/<단계>-<시도>.log`에만 남는다(저장 기록·지표·trace에는 종료 코드와 건수만).
 - 하네스 운영 이력의 `checkout_branch_key`는 세션이 시작된 폴더의 브랜치다. 예약 회차가 메인 폴더에서 돌기 때문에 실제 작업 이슈와 다를 수 있다.
 - 남은 위험(2026-11-02 보안 리뷰 반영 후): 테스트 건수는 도구가 출력한 요약 줄을 믿는다(숨긴 테스트·설정 파일은 복원하지만 다른 소스는 에이전트 소유). `HOME`·`USERPROFILE`·`APPDATA`는 Gradle·npm·Claude 인증에 필요해 넘기므로, 에이전트가 고친 빌드 스크립트가 사용자 홈의 파일을 읽을 수 있다. 실험 PC의 홈에 팀 자격증명을 두지 않거나 별도 Windows 계정에서 실행하는 것을 권장한다. 원문 차단은 휴리스틱(160자 이하 한 줄은 키·연락처 형식이 아니면 허용)이다.
