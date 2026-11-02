@@ -973,7 +973,7 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 - 코드·숫자만 저장한다. 프롬프트·생성 본문·처리 토큰과 그 해시·예외 메시지·이메일/닉네임은 저장하지 않는다.
 - 도메인 테이블(report, checklist, member 등)에 FK를 두지 않는다. 이력이 업무 데이터의 삭제·파기를 막지 않게 하기 위해서다.
   `member_id`는 회원 ID 숫자만 담는다. 탈퇴 파기 후에는 익명화된 회원 행을 가리킨다.
-- 보존기간은 정해지지 않았다(Jira 미정 정책).
+- 보존기간은 1년이다(2026-11-02 결정, S15P31F104-208). 기간이 지난 행을 지우는 정리 작업은 아직 없다(Deferred). 정본은 [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md).
 - 체크리스트의 `client_attempt_id`와 `run_key`에는 클라이언트가 보낸 생성 시도 ID(`X-Checklist-Generation-Attempt-Id`, 최대 64자)가
   그대로 들어간다. `checklist_generation_progress.attempt_id`와 같은 값이다. 관리자 API로 내보낼 때는 `run_key`를 응답에서 뺀다.
 

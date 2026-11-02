@@ -1,6 +1,10 @@
 package com.ssafy.ssabangpalbang.aiexecution;
 
+import com.ssafy.ssabangpalbang.fieldvisit.dto.ChecklistResponseCode;
 import com.ssafy.ssabangpalbang.fieldvisit.integration.ReportRequestPort;
+import com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistAiOrchestrator;
+import com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistPersonalizationReader;
+import com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistService;
 import com.ssafy.ssabangpalbang.fieldvisit.integration.ReportRequestedEvent;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
@@ -50,6 +54,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Report records in the real report services and the real JpaTransactionManager: they commit
@@ -102,6 +107,7 @@ class AiExecutionReportFlowPostgresTest {
     @Autowired ReportCompleteService completeService;
     @Autowired ReportFailService failService;
     @Autowired ReportRetryService retryService;
+    @Autowired ChecklistService checklistService;
     @Autowired ApplicationEventPublisher eventPublisher;
     @Autowired TransactionTemplate transactionTemplate;
     @Autowired JdbcTemplate jdbc;
@@ -110,6 +116,8 @@ class AiExecutionReportFlowPostgresTest {
     @MockitoBean SttDispatchPort sttDispatchPort;
     @MockitoBean SttAudioDeletionPort sttAudioDeletionPort;
     @MockitoBean GatewayMediaAccessUrlProvider mediaAccessUrlProvider;
+    @MockitoBean ChecklistAiOrchestrator checklistAiOrchestrator;
+    @MockitoBean ChecklistPersonalizationReader checklistPersonalizationReader;
 
     private Long apartmentId;
     private Long memberId;
@@ -279,6 +287,102 @@ class AiExecutionReportFlowPostgresTest {
         assertThat(acquired.reportId()).isEqualTo(reportId);
         assertThat(runState(onlyRunId(reportId))).isEqualTo("UNKNOWN/IN_PROGRESS/1");
         assertThat(AiExecutionConsistencyChecker.run(jdbc)).isEmpty();
+    }
+
+    // ADMIN-002 편집 보호(2026-11-02 결정 A+C): AI 재실행은 AI 소유 결과만 갱신하고
+    // 사용자가 만든 체크리스트·체크 답변·현장 기록은 바꾸지 않는다.
+
+    @Test
+    void 리포트_실패_재요청_재선점_완료_재전송은_사용자_체크_답변과_현장_기록을_바꾸지_않는다() {
+        seed("COMPLETED");
+        List<String> before = userDataSnapshot();
+        assertThat(before).hasSize(4);
+
+        ReportAcquireResponse first = acquire();
+        failService.fail(first.reportId(), failRequest(first));
+        retryService.retry(memberId, first.reportId());
+        ReportAcquireResponse second = acquire();
+        jdbc.update("""
+                UPDATE report SET processing_lease_expires_at = now() - INTERVAL '1 minute'
+                WHERE id = ?
+                """, second.reportId());
+        ReportAcquireResponse reclaimed = acquire();
+        ReportCompleteRequest request = completeRequest(reclaimed);
+        completeService.complete(reclaimed.reportId(), request);
+        completeService.complete(reclaimed.reportId(), request);
+
+        assertThat(reportStatus(reclaimed.reportId())).isEqualTo("DONE");
+        assertThat(userDataSnapshot()).isEqualTo(before);
+        // 요청(Run)과 시도(Attempt)를 구분해 기록한다: 첫 요청 1건 + 사용자 재요청 1건,
+        // 재요청 Run 안에서 리스 재선점은 새 시도로 남는다.
+        List<Long> runs = runIds(reclaimed.reportId());
+        assertThat(runs).hasSize(2);
+        assertThat(runState(runs.get(0))).isEqualTo("UNKNOWN/FAILED/1");
+        assertThat(runState(runs.get(1))).isEqualTo("USER_RETRY/SUCCEEDED/2");
+        assertThat(attemptStates(runs.get(1)))
+                .containsExactly("1/FIRST/FAILED", "2/LEASE_RECLAIM/SUCCEEDED");
+        assertThat(AiExecutionConsistencyChecker.run(jdbc)).isEmpty();
+    }
+
+    @Test
+    void 체크리스트_재요청은_기존_결과를_돌려주고_사용자_답변과_기록을_바꾸지_않으며_AI를_부르지_않는다() {
+        seed("IN_PROGRESS");
+        reopenFieldVisit();
+        List<String> before = userDataSnapshot();
+
+        String clientAttemptId = "retry-" + UUID.randomUUID();
+        ChecklistService.GenerateResult first = checklistService.generate(studyId, memberId, null);
+        ChecklistService.GenerateResult retried = checklistService.generate(
+                studyId, memberId, clientAttemptId);
+        ChecklistService.GenerateResult resent = checklistService.generate(
+                studyId, memberId, clientAttemptId);
+
+        assertThat(List.of(first, retried, resent)).extracting(ChecklistService.GenerateResult::responseCode)
+                .containsOnly(ChecklistResponseCode.CHECKLIST_ALREADY_EXISTS);
+        assertThat(userDataSnapshot()).isEqualTo(before);
+        verifyNoInteractions(checklistAiOrchestrator, checklistPersonalizationReader);
+        // 요청과 시도를 구분해 기록한다: 다른 시도 ID의 요청 2건은 Run 2건, 같은 시도 ID 재전송은
+        // 같은 Run에 합쳐진다. 기존 결과 재사용이라 AI 시도는 0회다.
+        assertThat(jdbc.queryForList("""
+                SELECT trigger_type || '/' || COALESCE(reuse_type, '-') || '/'
+                    || COALESCE(ai_called::text, 'null') || '/' || status || '/' || attempt_count
+                FROM ai_execution_run WHERE feature_type = 'CHECKLIST' ORDER BY id
+                """, String.class))
+                .containsExactly("USER_REQUEST/EXISTING_RESULT/null/SUCCEEDED/0",
+                        "USER_REQUEST/EXISTING_RESULT/null/SUCCEEDED/0");
+        assertThat(count("SELECT count(*) FROM ai_execution_attempt a JOIN ai_execution_run r "
+                + "ON r.id = a.run_id WHERE r.feature_type = 'CHECKLIST'")).isZero();
+    }
+
+    /** 사용자가 만든 행 전체(모든 열). AI 재실행 전후로 같아야 한다. */
+    private List<String> userDataSnapshot() {
+        return jdbc.queryForList("""
+                SELECT 'checklist:' || row_to_json(c)::text FROM checklist c WHERE c.session_id = ?
+                UNION ALL
+                SELECT 'item:' || row_to_json(i)::text FROM checklist_item i
+                    JOIN checklist c ON c.id = i.checklist_id WHERE c.session_id = ?
+                UNION ALL
+                SELECT 'answer:' || row_to_json(a)::text FROM checklist_answer a
+                    JOIN checklist_item i ON i.id = a.checklist_item_id
+                    JOIN checklist c ON c.id = i.checklist_id WHERE c.session_id = ?
+                UNION ALL
+                SELECT 'record:' || row_to_json(r)::text FROM field_record r WHERE r.session_id = ?
+                ORDER BY 1
+                """, String.class, sessionId, sessionId, sessionId, sessionId);
+    }
+
+    /** seed()는 종료된 임장을 만든다. 체크리스트 생성 요청은 진행 중인 임장에서만 받는다. */
+    private void reopenFieldVisit() {
+        jdbc.update("""
+                UPDATE field_session
+                SET status = 'IN_PROGRESS', ended_at = NULL, ended_by_id = NULL, end_reason = NULL
+                WHERE id = ?
+                """, sessionId);
+        jdbc.update("""
+                UPDATE field_participant
+                SET status = 'IN_PROGRESS', ended_at = NULL, end_reason = NULL
+                WHERE session_id = ?
+                """, sessionId);
     }
 
     private ReportAcquireResponse acquire() {
@@ -475,6 +579,7 @@ class AiExecutionReportFlowPostgresTest {
         jdbc.update("DELETE FROM report_evidence");
         jdbc.update("DELETE FROM report");
         jdbc.update("DELETE FROM field_record");
+        jdbc.update("DELETE FROM checklist_generation_progress");
         jdbc.update("DELETE FROM checklist_answer");
         jdbc.update("DELETE FROM checklist_item");
         jdbc.update("DELETE FROM checklist");
