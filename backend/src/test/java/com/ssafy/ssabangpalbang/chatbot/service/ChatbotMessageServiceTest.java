@@ -158,6 +158,28 @@ class ChatbotMessageServiceTest {
                 .containsExactly(6L, 7L, 8L);
     }
 
+    /** S15P31F104-51: 사진 참조가 있는 답변만 확인을 요청하고, 확인된 사진은 그 답변에만 붙는다. */
+    @Test
+    void 사진_참조가_있는_답변에만_조회_시점에_확인된_사진을_붙인다() {
+        ChatbotMessage question = message(1L, ChatbotMessageRole.USER, ChatbotMessageStatus.COMPLETED, "주차장 사진", null);
+        ChatbotMessage withPhoto = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답변", null);
+        ChatbotMessage revoked = message(3L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답변", null);
+        withPhoto.attachPhotoRefs("[{\"derivativeId\":31,\"category\":\"주차\"}]");
+        revoked.attachPhotoRefs("[{\"derivativeId\":32,\"category\":\"주차\"}]");
+        givenPage(List.of(question, withPhoto, revoked), false, null);
+        ChatbotMessageListResponse.PhotoBody body = new ChatbotMessageListResponse.PhotoBody(
+                31L, "https://media.test/copy/9", NOW, "주차", 5L, APARTMENT_ID, null, "주차 임장 사진");
+        when(publicPhotoService.resolveAll(APARTMENT_ID, java.util.Map.of(
+                2L, "[{\"derivativeId\":31,\"category\":\"주차\"}]",
+                3L, "[{\"derivativeId\":32,\"category\":\"주차\"}]"
+        ))).thenReturn(java.util.Map.of(2L, List.of(body), 3L, List.of()));
+
+        ChatbotMessageListResponse response = getMessages(null, 20);
+
+        assertThat(response.content()).extracting(ChatbotMessageListResponse.MessageBody::photos)
+                .containsExactly(List.of(), List.of(body), List.of());
+    }
+
     @Test
     void 이력이_없으면_빈_배열을_반환한다() {
         givenPage(List.of(), false, null);
