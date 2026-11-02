@@ -9,8 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import compare, history, metrics, otlp, panel
-from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, RunConfig, Runner
+from . import blind, compare, history, metrics, otlp, panel
+from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, SETUP, RunConfig, Runner
 from .store import Store
 
 POC_ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +45,7 @@ def load_tasks() -> list[dict]:
 
 def roles() -> dict[str, bool]:
     seen = {}
-    for phase in AFTER_PHASES + BEFORE_PHASES + [EVALUATION]:
+    for phase in [SETUP] + AFTER_PHASES + BEFORE_PHASES + [EVALUATION]:
         seen[phase.key] = phase.implemented
     return seen
 
@@ -99,8 +99,26 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("compare", help="print the Before/After table")
 
+    bpk = sub.add_parser("blind-pack", help="code-named diff + rubric per experiment run for blind grading")
+    bpk.add_argument("--experiment", required=True)
+    bsc = sub.add_parser("blind-score", help="record a blind grade by code")
+    bsc.add_argument("code")
+    bsc.add_argument("--ac-met", type=float)
+    bsc.add_argument("--ac-total", type=float)
+    bsc.add_argument("--regressions", type=float)
+    bsc.add_argument("--human-minutes", type=float)
+
     args = parser.parse_args(argv)
     store = Store(args.data)
+
+    if args.command == "blind-pack":
+        print(json.dumps(blind.pack(store, Path(args.data) / "blind", POC_ROOT, args.experiment)))
+        return 0
+    if args.command == "blind-score":
+        print(json.dumps(blind.score(store, Path(args.data) / "blind", args.code, {
+            "ac_met": args.ac_met, "ac_total": args.ac_total,
+            "regressions": args.regressions, "human_minutes": args.human_minutes})))
+        return 0
 
     if args.command == "import-history":
         sessions = history.import_sessions(Path(args.project_dir))

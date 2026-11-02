@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from . import compare
-from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, RunConfig, Runner
+from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, SETUP, RunConfig, Runner
 from .redact import UnsafeTelemetry
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
@@ -54,8 +54,8 @@ class PanelContext:
         return {
             "modes": ["verify"] + (["execute"] if self.allow_execute else []),
             "allow_llm": self.allow_llm,
-            "roles": {"after": roles(AFTER_PHASES + [EVALUATION]),
-                      "before": roles(BEFORE_PHASES + [EVALUATION])},
+            "roles": {"after": roles([SETUP] + AFTER_PHASES + [EVALUATION]),
+                      "before": roles([SETUP] + BEFORE_PHASES + [EVALUATION])},
             "grafana": {
                 "overview": f"{self.grafana_url}/d/agentpoc-overview",
                 "compare": f"{self.grafana_url}/d/agentpoc-compare",

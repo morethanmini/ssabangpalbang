@@ -52,8 +52,8 @@ def _work_ms(run: dict):
     """Arm working time: run wall clock minus the shared evaluation phase."""
     if run.get("duration_ms") is None:
         return None
-    evaluation = next((p for p in run["phases"] if p["key"] == "evaluation"), None)
-    spent = sum(a["duration_ms"] for a in (evaluation or {}).get("attempts", []))
+    spent = sum(a["duration_ms"] for p in run["phases"] if p["key"] in ("setup", "evaluation")
+                for a in p["attempts"])
     return run["duration_ms"] - spent
 
 

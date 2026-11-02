@@ -59,6 +59,8 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(parse_test_counts(" Tests  1 failed | 37 passed (38)"),
                          {"passed": 37, "failed": 1, "skipped": 0})
         self.assertIsNone(parse_test_counts("no summary here"))
+        coloured = "\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m19 passed\x1b[39m\x1b[22m\x1b[90m (19)\x1b[39m"
+        self.assertEqual(parse_test_counts(coloured), {"passed": 19, "failed": 0, "skipped": 0})
 
     def test_claude_json_usage_measured_or_null(self):
         measured = parse_claude_json('{"usage":{"input_tokens":5,"output_tokens":7},'

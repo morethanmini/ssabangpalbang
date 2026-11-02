@@ -26,7 +26,9 @@ import re
 import shutil
 import subprocess
 import tarfile
+import time
 import uuid
+from xml.etree import ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -67,6 +69,10 @@ BEFORE_PHASES = [
 ]
 EVALUATION = Phase("evaluation", "Evaluation(숨긴 채점 테스트)", "command",
                    note="두 조건 공통 채점. 조건의 작업 시간에 넣지 않음")
+SETUP = Phase("setup", "Setup(의존성 설치)", "command",
+              note="과제의 setup_commands(npm ci 등). 두 조건 공통, 작업 시간에 넣지 않음")
+# Phases whose time belongs to the experiment harness, not to the arm being measured.
+SHARED_PHASES = ("setup", "evaluation")
 
 DENY_PATTERNS = [
     re.compile(p) for p in (
@@ -161,9 +167,32 @@ class PhaseResult:
     turns: int | None = None
 
 
+def junit_counts(cwd: Path, since: float) -> dict | None:
+    """Test counts from JUnit XML written by this command (Gradle writes them on success too,
+    where the console prints no summary). Reports older than the command start are ignored."""
+    totals = {"passed": 0, "failed": 0, "skipped": 0}
+    found = False
+    for report in Path(cwd).glob("build/test-results/*/TEST-*.xml"):
+        try:
+            if report.stat().st_mtime + 1 < since:
+                continue
+            root = ElementTree.parse(report).getroot()
+        except (OSError, ElementTree.ParseError):
+            continue
+        tests = int(root.get("tests", 0))
+        failed = int(root.get("failures", 0)) + int(root.get("errors", 0))
+        skipped = int(root.get("skipped", 0))
+        totals["passed"] += tests - failed - skipped
+        totals["failed"] += failed
+        totals["skipped"] += skipped
+        found = True
+    return totals if found else None
+
+
 def run_command(argv: list[str], cwd: Path, timeout: int, log_path: Path | None = None) -> PhaseResult:
     """Run one allowlisted command. Its output goes only to a local log file beside the
     workspace (execution evidence); records keep just the exit code and test counts."""
+    started = time.time()
     try:
         completed = subprocess.run(argv, cwd=cwd, env=safe_env(), capture_output=True,
                                    text=True, encoding="utf-8", errors="replace", timeout=timeout,
@@ -177,12 +206,13 @@ def run_command(argv: list[str], cwd: Path, timeout: int, log_path: Path | None 
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(f"$ {' '.join(argv)}\n(exit {completed.returncode})\n"
                          f"{completed.stdout}\n{completed.stderr}\n")
-    tests = parse_test_counts(completed.stdout + "\n" + completed.stderr)
+    tests = junit_counts(cwd, started) or parse_test_counts(completed.stdout + "\n" + completed.stderr)
     if completed.returncode != 0:
         return PhaseResult(FAILED, f"EXIT_{completed.returncode}", tests=tests)
     return PhaseResult(SUCCEEDED, tests=tests)
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _GRADLE = re.compile(r"(\d+) tests completed, (\d+) failed(?:, (\d+) skipped)?")
 _VITEST = re.compile(r"Tests\s+(?:(\d+) failed \| )?(\d+) passed")
 _PYTEST = re.compile(r"Ran (\d+) tests?")
@@ -190,6 +220,7 @@ _PYTEST = re.compile(r"Ran (\d+) tests?")
 
 def parse_test_counts(output: str) -> dict | None:
     """Counts from the tool's own summary line. No summary -> None (unmeasured), not zero."""
+    output = _ANSI.sub("", output)  # vitest colours its summary even when piped
     if match := _GRADLE.search(output):
         total, failed = int(match.group(1)), int(match.group(2))
         return {"passed": total - failed, "failed": failed, "skipped": int(match.group(3) or 0)}
@@ -273,7 +304,8 @@ class Runner:
             raise ValueError("purpose must be experiment or scoring-check")
         if not 1 <= config.max_attempts <= MAX_ATTEMPTS:
             raise ValueError("max_attempts must be 1..3")
-        self.phases = (AFTER_PHASES if config.arm == "after" else BEFORE_PHASES) + [EVALUATION]
+        self.phases = ([SETUP] + (AFTER_PHASES if config.arm == "after" else BEFORE_PHASES)
+                       + [EVALUATION])
         root = config.runs_root.resolve()
         repo = config.repo.resolve()
         if root == repo or repo in root.parents:
@@ -337,6 +369,8 @@ class Runner:
             if result.status == SUCCEEDED and workspace is not None:
                 run["checkpoints"][phase["key"]] = self._checkpoint(workspace, phase["key"])
             i += 1
+            if self.c.mode == "execute" and phase_def.key == "setup" and result.status in (FAILED, BLOCKED):
+                break  # no working environment: neither arm work nor scoring is meaningful
             if self.c.mode == "verify" or phase_def.key == "evaluation":
                 continue  # verify mode checks every phase so one dry run lists every gap
             if self._needs_fix(phase_def, result) and self._can_retry(run, "implement"):
@@ -436,11 +470,15 @@ class Runner:
             run["guard_violations"] += 1
             return PhaseResult(BLOCKED, str(violation))
         if self.c.mode == "verify":
+            if phase.key == "setup" and not commands:
+                return PhaseResult(SKIPPED, "NO_SETUP")
             if phase.kind == "command" and not commands:
                 return PhaseResult(BLOCKED, "NO_COMMAND_DEFINED")
             if phase.kind == "agent" and not self.c.task.get("spec_text"):
                 return PhaseResult(BLOCKED, "SPEC_NOT_FROZEN")
             return PhaseResult(PLANNED)
+        if phase.key == "setup" and not commands:
+            return PhaseResult(SKIPPED, "NO_SETUP")
         if phase.kind == "runner":
             return PhaseResult(SUCCEEDED)
         if phase.kind == "gate":
@@ -483,7 +521,9 @@ class Runner:
 
     def _commands_for(self, phase: Phase) -> list[tuple[str, list[str]]]:
         """Commands as (sub directory, argv). Entries are {"cwd": "backend", "argv": [...]}."""
-        if phase.key == "lint_tests":
+        if phase.key == "setup":
+            entries = self.c.task.get("setup_commands", [])
+        elif phase.key == "lint_tests":
             entries = self.c.task.get("check_commands", [])
         elif phase.key == "evaluation":
             entries = (self.c.task.get("hidden_tests") or {}).get("commands", [])
