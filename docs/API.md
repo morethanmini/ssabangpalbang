@@ -2850,7 +2850,7 @@ Authorization: Bearer {accessToken}
 - `studyCount`는 로그인 회원이 스터디장이거나 현재 `ACTIVE` 멤버인 삭제되지 않은 스터디 수다.
 - `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다.
 - `followingCount`는 로그인 회원이 팔로우한 회원 수다.
-- `reviewSummary`는 로그인 회원이 받은 전체 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다.
+- `reviewSummary`는 로그인 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
 - 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
 
@@ -3639,7 +3639,7 @@ GET /api/v1/members/12?section=STUDIES&studyStatus=ACTIVE&page=0&size=20
 - 실제 임장 세션 참여 여부와 관계없이 스터디 참여 이력이 있으면 완료 리포트 목록에 포함한다.
 - `followingCount`는 대상 회원이 팔로우 중인 `ACTIVE` 회원 수다.
 - `fieldVisitCompletedCount`는 대상 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
-- `reviewSummary`는 대상 회원이 받은 전체 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다.
+- `reviewSummary`는 대상 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다. 차단 여부는 반영하지 않는다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
 - 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
 
@@ -35700,11 +35700,15 @@ category 코드: `PERSON`(사람·협업), `VISIT`(임장·활동).
 - `tags`에 유효하지 않은 코드나 중복 코드가 있으면 `400`이다.
 - 동일한 `studyId + reviewerId + revieweeId` 조합은 한 번만 저장한다.
 - 중복 여부는 서비스 검증과 DB unique constraint를 함께 사용하여 동시 요청에도 보장한다.
+- 운영자가 숨긴(`status=HIDDEN`) 평가도 중복으로 본다. 숨긴 뒤 같은 스터디에서 같은 대상에게 다시 쓰면 `409 MEMBER_REVIEW_ALREADY_EXISTS`다(BE-036). 스터디 멤버 목록 `reviewedByMe`와 내 스터디 `pendingReviewCount`도 숨긴 평가를 쓴 대상을 평가한 것으로 센다.
+- 새 평가는 `status=PUBLISHED`로 저장한다.
 - 태그는 리뷰 저장과 같은 트랜잭션에서 `member_review_tag`에 저장한다.
+- 검사 순서: 작성자 활성 → 스터디 존재 → 작성자 활성 멤버 → 취소 스터디 → 본인 → 대상 활성 멤버 → 대상 활성 → 태그·신호·본문 → 중복(409) → UGC 운영정책 동의 → 저장. 7일 소통 제한(BE-025)은 이 API를 막는 쓰기에 포함되며(PM-009), 구현되면 중복 검사 뒤·UGC 동의 앞에서 확인한다. 아직 구현되지 않았다.
+- 개인 차단(BE-023)은 평가 작성에 영향을 주지 않는다. 차단 여부로 거절하면 차단 사실이 드러나기 때문이다.
 - 프론트는 스터디 멤버 목록의 `reviewedByMe=true` 대상을 선택할 수 없게 표시한다.
 - 등록 성공 후 멤버 목록과 내 스터디 목록의 남은 평가 인원을 다시 조회한다.
 - 작성자 ID는 관리자 감사와 중복 검증을 위해 DB에 보존하지만 일반 API 응답에는 노출하지 않는다.
-- 이 API는 등록만 담당한다. 조회·수정·삭제·관리자 감사 API는 별도 범위다.
+- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구 조치 API는 BE-022·BE-027 범위이며 아직 없다.
 
 ### Response
 
@@ -35781,11 +35785,13 @@ Authorization: Bearer {accessToken}
 
 - 로그인 회원과 조회 대상 회원은 모두 `ACTIVE` 상태여야 한다.
 - 대상 회원이 없거나 탈퇴 또는 Soft Delete된 경우 `MEMBER_NOT_FOUND`를 반환한다.
-- `reviewCount`, `likeReceivedCount`, `topTags`는 대상 회원이 받은 전체 `member_review`를 DB에서 집계한다.
-- `likeReceivedCount`는 `liked=true`인 평가 수다.
-- `topTags`는 받은 전체 태그를 `tag_code`별로 집계해 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬한다. `label`/`emoji`/`category`는 서버가 `ReviewTag`로 보강한다.
-- 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
-- 목록은 `createdAt DESC, reviewId DESC`로 정렬한다.
+- 목록(`content`)과 요약(`reviewCount`, `likeReceivedCount`, `topTags`)은 공개 상태(`status=PUBLISHED`) 평가만 다룬다. 운영자가 숨긴(`HIDDEN`) 평가는 피평가자 본인을 포함해 누구에게나 똑같이 빠진다(BE-036).
+- `reviewCount`, `likeReceivedCount`, `topTags`는 대상 회원이 받은 공개 `member_review`를 요청마다 DB에서 집계한다. 요약을 저장하지 않으므로 숨김·복구는 다음 조회부터 바로 반영되고 별도 재계산 작업이 없다.
+- `likeReceivedCount`는 `liked=true`인 공개 평가 수다.
+- `topTags`는 공개 평가의 태그를 `tag_code`별로 집계해 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬한다. `label`/`emoji`/`category`는 서버가 `ReviewTag`로 보강한다.
+- 받은 공개 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
+- 목록은 `createdAt DESC, reviewId DESC`로 정렬한다. 커서 조회 중에 다음 페이지의 평가가 숨겨지면 그 평가는 다음 페이지에서 빠진다(커서 형식은 같다).
+- 개인 차단(BE-023)은 이 목록과 요약에 반영하지 않는다. 차단 전후 목록·`reviewCount`를 비교해 작성자를 좁힐 수 있기 때문이다.
 - 각 항목의 `tags`는 현재 페이지 리뷰들의 태그를 일괄 조회해 매핑한다(N+1 회피).
 - 커서는 조회 대상 회원, 마지막 `createdAt`, 마지막 `reviewId`를 포함한 서명된 불투명 문자열이다.
 - 목록과 응답에는 `reviewerId`, 작성자 닉네임·프로필 이미지, `studyId`를 포함하지 않는다.
@@ -36909,7 +36915,7 @@ URI: /api/v1/content-reports
 - 신고할 수 있는 대상은 신고자가 볼 수 있는 것만이다. 볼 수 없으면 없는 대상과 같은 `404`다.
   - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
   - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
-  - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
+  - `MEMBER_REVIEW`: 회원 누구나. 평가 목록 공개 범위와 같아서 공개(`member_review.status='PUBLISHED'`) 평가이고 피평가자가 `ACTIVE`이면서 `deleted_at`이 없어야 한다. 숨긴 평가, 탈퇴(대기) 회원이 받은 평가는 `404`다(BE-036). 피신고자는 작성자(`reviewer_id`)이며 관리자 `COMMUNITY` 경로에서만 보인다. 스냅샷은 `태그: {라벨1}, {라벨2}` 줄(태그가 없으면 생략, 태그 순서는 저장 순서, 라벨은 `ReviewTag` 라벨이고 모르는 코드는 코드 그대로) + `좋아요: 예|아니오` 줄 + 본문이 있으면 빈 줄 하나 뒤 본문이다. 예: `태그: 시간 약속을 잘 지켜요\n좋아요: 아니오`. 스냅샷에 작성자 정보는 넣지 않는다. 작성자가 자기 평가를 신고하면 `400 CONTENT_REPORT_SELF_TARGET`이다(작성자 본인만 받는 응답이라 작성자를 새로 드러내지 않는다). 신고 뒤 평가가 숨겨져도 신고·스냅샷은 그대로 남는다
   - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 최초 접수 때 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: 없음)와 리포트 생성 정보(`report.generation_json`)를 함께 남긴다. 관리자 AI_OPS 신고 상세의 `reports[].generation`으로 읽는다(FE-013)
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
   - `MESSAGE`(BE-034): 신고자가 받은 1:1 쪽지만(`notification.type='MESSAGE'`, `recipient_id = 신고자`, `actor_id` 있음). 남이 받은 쪽지, 쪽지가 아닌 알림, 발신자 파기로 지워진 쪽지는 `404`다. 피신고자는 보낸 사람(`actor_id`), 스냅샷은 신고 당시 본문이다. 스냅샷은 신고자 응답에 넣지 않고 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다
@@ -37065,7 +37071,7 @@ URI: /api/v1/content-reports/{reportId}
 | `POST` | 없음 | 게시판(`INFORMATION`·`FREE`) | 없음 | `ACTIVE`·`HIDDEN`·`DELETED` |
 | `COMMENT` | 게시글 ID | 없음 | 없음 | `ACTIVE`·`DELETED` |
 | `CHAT_MESSAGE` | 스터디 ID | 메시지 종류 | 없음 | `ACTIVE`·`DELETED` |
-| `MEMBER_REVIEW` | 스터디 ID | 없음 | 별점 | `ACTIVE` |
+| `MEMBER_REVIEW` | 스터디 ID | 없음 | 별점. BE-028 이전 평가에만 값이 있고 새 평가는 `null`(태그·좋아요는 신고 스냅샷으로 본다) | `ACTIVE`(공개)·`HIDDEN`(BE-036). 숨긴 평가도 원문과 작성자를 읽는다 |
 | `APARTMENT_REVIEW` | 단지 ID | 경험 유형(`VISITED`·`RESIDENT`) | 별점 | `ACTIVE`(공개)·`HIDDEN`·`DELETED` |
 | `AI_REPORT` | 스터디 ID | 리포트 생성 상태 | 없음 | `ACTIVE`. 본문은 넣지 않는다 |
 | `CHATBOT_ANSWER` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자 없음 |
@@ -37235,6 +37241,7 @@ URI: /api/v1/members/{memberId}/block
   - 콘텐츠는 차단한 회원에게서만 숨긴다. 게시글 목록·검색에서 차단한 작성자의 글을 빼고, 그 글의 상세·댓글 목록은 `404 POST_NOT_FOUND`(조회수도 오르지 않는다). 다른 글의 댓글 목록에서도 차단한 작성자의 댓글을 빼고 `totalCount`도 같은 기준으로 센다. 작성자가 없는 자동 리포트 글은 숨기지 않는다.
   - 차단당한 회원에게는 차단 사실을 알리지 않고, 그 회원이 보는 화면은 바뀌지 않는다. 공개 프로필 조회도 막지 않는다.
   - 스터디 채팅(BE-035)·알림함과 쪽지함(BE-034)의 차단 반영은 각 일감에서 한다. 실시간 채팅은 방 전체에 한 번에 전달되므로 앱이 차단 목록으로 `senderId`를 걸러 숨긴다.
+  - 예외: 스터디원 익명 평가(BE-036)에는 차단을 반영하지 않는다. 평가 목록·요약(`reviewSummary` 포함)은 차단과 관계없이 같고, 평가 작성도 차단 여부로 거절하지 않는다. 차단한 작성자의 평가를 빼면 차단 전후 목록·`reviewCount`를 비교해 익명 작성자를 좁힐 수 있고, 작성을 거절하면 차단 사실이 드러나기 때문이다. 평가 화면에는 작성자 차단 동작을 두지 않는다(클라이언트는 작성자를 모른다). 원치 않는 평가는 신고(`targetType=MEMBER_REVIEW`) 뒤 운영자 숨김으로 처리한다.
 - 차단 여부는 공개 프로필 조회(`GET /api/v1/members/{memberId}`)의 `isBlocked`로 확인한다.
 - 탈퇴 회원 데이터 파기 때 그 회원이 차단한 관계와 차단당한 관계를 모두 지운다.
 

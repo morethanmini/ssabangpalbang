@@ -71,7 +71,7 @@
 | 비식별 사본 메타 | `file_derivative` V43 | 후속 | off(`DEIDENTIFICATION_ENABLED` 미전달) | 원본과 같이 | 원본 삭제 | 파기 스케줄러 | 사본을 원본보다 먼저 지움(`findFilesToErase` 정렬) |
 | 채팅 | `chat_message` V1:235, `chat_read_status` V1:245 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 본문 NULL(`softDeleteContents`:187), 첨부 원본 삭제(`markFilesForErasure`). false면 남고 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 보인다. 읽음 상태는 남음 |
 | 게시글·댓글·좋아요·첨부 | `post`·`post_comment`·`post_like`·`post_attachment` V1:365~404 | 후속 | on | `deleteContents=false`: 작성자 "탈퇴한 회원"으로 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 soft delete와 **본문을 DB에서도 비움**(BE-016 이번 MR, Q3b). 게시글은 빈 값을 막는 DB 제약(V6 `ck_post_title_not_blank`·`ck_post_content_length`) 때문에 **제목을 "삭제된 글", 본문을 "탈퇴한 회원이 삭제한 글입니다."로 덮어쓰고**(`PURGED_POST_TITLE`·`PURGED_POST_CONTENT` :26~27, `softDeleteContents`:149, 결정2), 댓글 본문은 빈 문자열(:169). **이미 소프트 삭제된 글·댓글도 본문을 비운다**(삭제 시각은 유지). 자동 리포트 게시글은 남김. 신고 대응은 `content_report.snapshot`이 따로 보관 |
-| 스터디원 평가 | `member_review`·`member_review_tag` V28·V32 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기 | 파기 스케줄러 | 받은 것 삭제(`deletePersonalData`), 쓴 것은 `deleteContents=true`일 때 삭제(`softDeleteContents`). `deleteContents=false`로 남은 평가는 응답에 작성자가 없다(`MemberReviewItemResponse`) |
+| 스터디원 평가 | `member_review`·`member_review_tag` V28·V32·V98 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기 | 파기 스케줄러 | 받은 것 삭제(`deletePersonalData`), 쓴 것은 `deleteContents=true`일 때 삭제(`softDeleteContents`). `deleteContents=false`로 남은 평가는 응답에 작성자가 없다(`MemberReviewItemResponse`). 공개 상태 `status`(PUBLISHED/HIDDEN, V98, S15P31F104-149): 운영자가 숨긴 평가는 목록·요약·새 신고에서 빠지지만 행·원문·작성자 연결은 신고 증거로 그대로 보존한다(물리 삭제는 위 탈퇴 파기만). 신고 스냅샷(`content_report.snapshot`)에는 태그 라벨·좋아요·본문이 남고 작성자는 `target_owner_id`로만 연결된다(관리자 `COMMUNITY` 상세에서만 보임) |
 | 아파트 리뷰·작성 대기 | `apartment_review` V78, `apartment_review_pending` V68(본문 없음) | 후속 | on | `deleteContents=false`: 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 `status='DELETED'`와 **본문 NULL**(`softDeleteContents`:201, BE-016 이번 MR, Q3b). **이미 삭제된 리뷰도 본문을 비우고, 기존 `deleted_reason`(AUTHOR·MERGE 등)은 그대로 둔다**(새로 지우는 리뷰만 `WITHDRAWAL`). 작성 대기 행은 남음 |
 | 스터디 신청 소개글 | `study_application.intro` V1:184 | gps | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | **항상 NULL** `deletePersonalData`:73, 신청 행·상태는 유지 (BE-016 이번 MR, Q3d) |
 | 스터디장이 쓴 스터디 제목·소개·목표·공지·일정(모임 장소)·멤버 | `study`·`study_notice`·`schedule`·`study_member` V1:159~207 | gps | on | 스터디 존속 동안 | — | — | **남김(공동 기록, Q3c).** API.md·웹 안내에 고지. 진행 중 스터디는 취소(`MemberDataPurgeService.java:75`) |
@@ -414,6 +414,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | `f104-backup-retention` | `infra/backup/f104-backup-retention` |
 | `V88` (S15P31F104-221) | `backend/src/main/resources/db/migration/V88__create_residence_evidence_file.sql` |
 | `V92` (S15P31F104-147) | `backend/src/main/resources/db/migration/V92__add_content_report_message_target.sql` |
+| `V98` (S15P31F104-149) | `backend/src/main/resources/db/migration/V98__add_member_review_status.sql` |
 | `ResidenceEvidence*` (S15P31F104-221) | `backend/src/main/java/com/ssafy/ssabangpalbang/residenceevidence/` (`service/ResidenceEvidenceFileService.java`, `service/ResidenceEvidenceDestructionScheduler.java`, `service/ResidenceEvidenceAuditRecorder.java`, `gateway/GatewayResidenceEvidenceStorage.java`) |
 | 증빙 저장소 계약 | `contracts/residence-evidence-storage-v1.md` |
 | `backup-postgres.sh` | `infra/scripts/backup-postgres.sh` |
@@ -449,6 +450,8 @@ V96은 기존 문의 원장에 업체 수락/거절·유효/무효/분쟁 상태
 | 2026-10-30 | S15P31F104-221 B: 거주 증빙 저장·열람 기록 행(V88), 원본 저장소·외부 전송·백업 행, 5절 계약 행을 실제 경로·플래그로, 5-4 구현 표와 6절 체크리스트 처리, Q13(파기된 증빙 메타 행 보존) 추가. 기능은 운영 비활성 | S15P31F104-221 |
 | 2026-10-30 | S15P31F104-221 수정 라운드1: 증빙 파기 사유 규칙을 실제 동작으로(탈퇴는 `LEAST(COALESCE(destroy_after, now), now)`, 기존 예약이 없거나 늦을 때만 `MEMBER_PURGED`), `scheduleRetention`은 `STORED` 뒤에만(리뷰 m1·m3) | S15P31F104-221 |
 | 2026-10-30 | S15P31F104-147: 신고 스냅샷 대상에 받은 1:1 쪽지 본문 추가(`content_report.target_type='MESSAGE'`, V91). origin/develop에 V89(S15P31F104-236)가 있고 V88 중복 해소(!163)로 챗봇 생성 추적이 V90을 써서 V91로 정함 | S15P31F104-147 |
+| 2026-11-02 | S15P31F104-149: 스터디원 평가 공개 상태(`member_review.status`, V98) 추가. 숨긴 평가는 노출·집계에서만 빠지고 원문은 보존. `MEMBER_REVIEW` 신고 스냅샷에 태그 라벨·좋아요를 함께 남겨 본문 없는 평가도 스냅샷이 남게 함. 보존 기간·파기 경로 변경 없음 | S15P31F104-149 |
+
 ## BE-042 테스트 계약·청구 원장 (2026-11-02)
 
 `bm_billing_contract/invoice/source/adjustment/payment/operation`은 기본 비활성·TEST_ONLY, 로컬/격리 DB의 합성 데이터만 사용. 실제 고객 계약·은행 증빙·입금 기록 적재 및 실청구 금지. 운영 보존·폐기·법정 증빙 범위는 팀 합의/검토 필요이며 자동 보존기간을 임의 확정하지 않는다.
