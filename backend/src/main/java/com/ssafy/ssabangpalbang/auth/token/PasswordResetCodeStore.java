@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.auth.token;
 
+import com.ssafy.ssabangpalbang.global.redis.ExpiringCounter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -88,14 +89,7 @@ public class PasswordResetCodeStore {
             );
         }
 
-        Long attempts = redisTemplate.opsForValue().increment(
-                attemptKey(email)
-        );
-        long value = attempts == null ? 0L : attempts;
-        if (value == 1L) {
-            redisTemplate.expire(attemptKey(email), ttl);
-        }
-        return value;
+        return ExpiringCounter.increment(redisTemplate, attemptKey(email), ttl);
     }
 
     public void clearAttempts(String email) {
