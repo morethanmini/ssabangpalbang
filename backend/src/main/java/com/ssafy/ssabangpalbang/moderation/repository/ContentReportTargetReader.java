@@ -2,16 +2,26 @@ package com.ssafy.ssabangpalbang.moderation.repository;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.advertising.dto.response.CampaignFeedItem;
+import com.ssafy.ssabangpalbang.advertising.service.CampaignAppService;
 import com.ssafy.ssabangpalbang.chat.port.StudyMembershipPort;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.listing.dto.PublicListingItem;
+import com.ssafy.ssabangpalbang.listing.service.ListingAppService;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.partner.repository.PartnerProfileRepository;
+import com.ssafy.ssabangpalbang.partner.service.PartnerReadinessService;
 import com.ssafy.ssabangpalbang.review.domain.ReviewTag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 신고 대상이 신고자에게 보이는지 확인하고, 피신고자와 신고 당시 내용을 읽는다.
@@ -28,6 +38,10 @@ public class ContentReportTargetReader {
 
     private final JdbcClient jdbc;
     private final StudyMembershipPort studyMembershipPort;
+    private final CampaignAppService campaigns;
+    private final ListingAppService listings;
+    private final PartnerReadinessService partners;
+    private final PartnerProfileRepository partnerProfiles;
 
     /** targetPart는 AI 리포트의 문구 위치다(없으면 빈 문자열). */
     public Optional<Target> read(
@@ -45,7 +59,57 @@ public class ContentReportTargetReader {
             case CHATBOT_ANSWER -> readChatbotAnswer(targetId, reporterId);
             case APARTMENT_REVIEW -> readApartmentReview(targetId);
             case MESSAGE -> readMessage(targetId, reporterId);
+            case PRESALE_CAMPAIGN -> readPresaleCampaign(targetId);
+            case PARTNER_PROFILE -> readPartnerProfile(targetId);
+            case PROPERTY_LISTING -> readPropertyListing(targetId);
         };
+    }
+
+    /**
+     * BM 광고는 앱 공개 조회(노출 플래그·승인·사업자 상태)를 그대로 거친다. 사업자는 회원이 아니라 피신고자가 없다.
+     * 광고주가 나중에 소재를 고쳐도 알 수 있게 신고 당시 소재 버전을 남긴다.
+     */
+    private Optional<Target> readPresaleCampaign(Long campaignId) {
+        return visible(() -> campaigns.detail(campaignId)).map(detail -> {
+            CampaignFeedItem ad = detail.advertisement();
+            return new Target(null, bmSnapshot(ad.advertiserName(), ad.title(), "소재 " + ad.revision(), ad.description()));
+        });
+    }
+
+    private Optional<Target> readPropertyListing(Long listingId) {
+        return visible(() -> listings.detail(listingId)).map(detail -> {
+            PublicListingItem item = detail.item();
+            return new Target(null, bmSnapshot(item.officeName(), item.title(), "매물 " + item.revision(), item.apartmentName()));
+        });
+    }
+
+    /** 문의 접수와 같은 적격 판정(CurrentInquiryRecipientAccess)을 쓴다. 앱 제휴 목록은 아직 꺼져 있다. */
+    private Optional<Target> readPartnerProfile(Long profileId) {
+        if (!partners.assess(profileId).candidateEligible()) {
+            return Optional.empty();
+        }
+        return partnerProfiles.findReadiness(profileId).map(row -> new Target(null, bmSnapshot(
+                row.getBusinessName(),
+                row.getContent().displayName(),
+                null,
+                row.getContent().introduction()
+        )));
+    }
+
+    /** 앱 공개 조회가 404면 신고자에게도 없는 것과 같다. */
+    private static <T> Optional<T> visible(Supplier<T> publicRead) {
+        try {
+            return Optional.of(publicRead.get());
+        } catch (BusinessException notVisible) {
+            return Optional.empty();
+        }
+    }
+
+    /** "사업자 · 제목 (버전)" 다음 줄에 본문. 빈 값은 뺀다. */
+    private static String bmSnapshot(String business, String title, String version, String body) {
+        String head = Stream.of(business, title).filter(Objects::nonNull).collect(Collectors.joining(" · "))
+                + (version == null ? "" : " (" + version + ")");
+        return body == null || body.isBlank() ? head : head + "\n\n" + body;
     }
 
     /** 받은 사람만 쪽지를 신고할 수 있다. 남의 쪽지·쪽지가 아닌 알림은 없는 것과 같게 비어 있다. */

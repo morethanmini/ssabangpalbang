@@ -455,6 +455,12 @@ erDiagram
     }
 ```
 
+### V99 신고 대상에 BM 광고 3종 추가 (BE-043, S15P31F104-175)
+
+- `V99__add_bm_content_report_targets.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `PRESALE_CAMPAIGN`·`PARTNER_PROFILE`·`PROPERTY_LISTING`을 더한다(V92와 같은 방식). `target_id`는 각각 `presale_campaign.id`·`partner_profile.id`·`property_listing.id`, `target_owner_id`는 회원이 아니라 `NULL`, `snapshot`은 신고 당시 `사업자 · 제목 (소재 N|매물 N)`과 설명이다. 테이블·열·데이터 변경 없음.
+- CD 게이트: `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류된다(V78·V82·V92와 같다). 운영 배포 검토 담당에게 병합 전에 공유한다.
+- 롤백: 새 버전으로 CHECK를 V92 목록으로 되돌린다(적용된 V99는 고치지 않는다). 세 유형의 신고 행이 있으면 먼저 처리해야 한다.
+
 ### V92 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
 
 - `V92__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
@@ -1139,7 +1145,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE, PRESALE_CAMPAIGN, PARTNER_PROFILE, PROPERTY_LISTING)`: 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92, BM 광고 3종은 V99에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |

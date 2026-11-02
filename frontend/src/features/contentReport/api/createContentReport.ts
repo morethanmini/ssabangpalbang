@@ -1,7 +1,9 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 import { useAuthStore } from '@/store/authStore';
 
-import type { ContentReportRequest } from '../contentReport';
+import type { AdReportReason } from '@/features/advertising/adModel';
+
+import { sponsoredContentReportRequest, type ContentReportRequest } from '../contentReport';
 
 /** 서버 ContentReportResponse 중 화면에서 쓰는 값. 처음 신고는 201, 같은 대상 재신고는 200 + duplicate:true. */
 export interface ContentReportResult {
@@ -65,4 +67,14 @@ export async function createContentReport(
     );
   }
   return body.data;
+}
+
+/** 광고 카드 신고(BE-043). 서버가 접수했을 때만 resolve 한다. */
+export async function reportSponsoredContent(request: {
+  contentId: string;
+  reason: AdReportReason;
+}): Promise<void> {
+  const body = sponsoredContentReportRequest(request.contentId, request.reason);
+  if (!body) throw new ContentReportError('CONTENT_REPORT_TARGET_NOT_FOUND', '신고할 광고를 찾지 못했어요.');
+  await createContentReport(body);
 }
