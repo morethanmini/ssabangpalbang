@@ -4,6 +4,13 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BILLING_DISABLED(HttpStatus.SERVICE_UNAVAILABLE,"BILLING_DISABLED","청구 테스트 원장이 비활성 상태입니다."),
+    BILLING_TEST_ONLY(HttpStatus.CONFLICT,"BILLING_TEST_ONLY","실제 청구는 지원하지 않습니다. 테스트 전용 요청만 가능합니다."),
+    BILLING_POLICY_PENDING(HttpStatus.CONFLICT,"BILLING_POLICY_PENDING","계약과 정책의 미정 항목을 확인해 주세요."),
+    BILLING_NOT_FOUND(HttpStatus.NOT_FOUND,"BILLING_NOT_FOUND","이 사업자의 계약 또는 청구 내역을 찾을 수 없습니다."),
+    BILLING_CONFLICT(HttpStatus.CONFLICT,"BILLING_CONFLICT","중복 청구, 요청 재사용 또는 변경된 버전을 확인해 주세요."),
+    BILLING_STATE_INVALID(HttpStatus.CONFLICT,"BILLING_STATE_INVALID","현재 청구 상태에서는 처리할 수 없습니다."),
+    BILLING_SOURCE_CHANGED(HttpStatus.CONFLICT,"BILLING_SOURCE_CHANGED","계약 대상 또는 실적 근거가 변경되었습니다. 청구를 보류하고 확인해 주세요."),
     METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
     INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),
