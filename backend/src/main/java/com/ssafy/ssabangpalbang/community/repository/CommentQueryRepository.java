@@ -220,7 +220,11 @@ public class CommentQueryRepository {
         ).stream().findFirst();
     }
 
-    public Optional<CommentPostMetricsRow> findPostMetrics(Long postId) {
+    /** 댓글 수는 {@link #countActiveComments}와 같이 조회자가 차단한 작성자의 댓글을 뺀다. */
+    public Optional<CommentPostMetricsRow> findPostMetrics(
+            Long postId,
+            Long viewerId
+    ) {
         return jdbcTemplate.query(
                 """
                         SELECT
@@ -234,6 +238,12 @@ public class CommentQueryRepository {
                                 FROM post_comment comment_count
                                 WHERE comment_count.post_id = post.id
                                   AND comment_count.deleted_at IS NULL
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM member_block mb
+                                      WHERE mb.blocker_id = ?
+                                        AND mb.blocked_id = comment_count.author_id
+                                  )
                             ) AS comment_count,
                             (
                                 SELECT COUNT(*)
@@ -260,6 +270,7 @@ public class CommentQueryRepository {
                                 ),
                                 resultSet.getBigDecimal("hot_score")
                         ),
+                viewerId,
                 postId
         ).stream().findFirst();
     }
