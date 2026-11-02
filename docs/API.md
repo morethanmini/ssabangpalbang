@@ -38178,6 +38178,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
       "apartment_match_rule": 0,
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
+      "apartment_review": 0,
       "apartment_review_pending": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
@@ -38201,7 +38202,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
 | `relinks[].ruleId` | Long, nullable | 바꿀 규칙 또는 재사용할 규칙 id. 새로 만들면 null |
 | `relinks[].targetTransactions` | Integer | 재연결 범위 안 저장 거래 수(수동 단지 외 아파트 거래 포함) |
 | `relinks[].changes[]` | Array | 아파트가 바뀔 거래 수 `{ fromApartmentId, toApartmentId, count }` |
-| `moves` | Object | 테이블 → 대상으로 옮길 행 수(병합과 같은 11개 키). `apartment_transaction`은 재연결 뒤 남아 바로 옮길 거래 수, `apartment_match_rule`은 옮길 살아 있는 규칙 수(지운 규칙 제외) |
+| `moves` | Object | 테이블 → 대상으로 옮길 행 수(병합과 같은 14개 키). `apartment_transaction`은 재연결 뒤 남아 바로 옮길 거래 수, `apartment_match_rule`은 옮길 살아 있는 규칙 수(지운 규칙 제외) |
 | `deletions` | Object | `apartment_favorite`·`apartment_image` → 충돌로 지울 행 수, `apartment_match_rule` → 대상으로 옮기지 않고 지울 지운 규칙 수(이번 `RULE_UPDATE`로 지워질 옛 규칙 포함) |
 | `warnings[]` | Array | 이관을 막지 않는 안내 `{ code, message }` |
 | `ingestRunning` | Boolean | 적재가 실행 중이라 지금 실행하면 `409`(잠금 없이 본 값, 안내용) |
@@ -38337,6 +38338,9 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
     `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
   - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)도 그대로 이전한다.
+  - `apartment_review`(V78, 회원당 지우지 않은 리뷰 1개): 대표·흡수 아파트에 같은 회원의 지우지 않은 리뷰가 겹치면 가장 최근에 고친
+    것(`updated_at`, 같으면 `id`가 큰 것)만 남기고 나머지는 `status=DELETED`(`deleted_reason=MERGE`)로 바꾼 뒤(대표 쪽 리뷰도
+    대상, PM-025 #9), 지운 리뷰까지 모두 이전한다. `moves.apartment_review`는 옮긴 행 수(지운 리뷰 포함)이고 `deletions`에는 세지 않는다.
   - `apartment_favorite`: 같은 회원이 대표도 찜했으면(또는 다른 흡수 아파트를 먼저 찜했으면) 흡수 쪽 행을 지우고, 아니면 이전한다.
   - `apartment_image`: 대표에 이미지가 있으면 흡수 쪽 행을 지우고(객체 파일은 지우지 않음), 없으면 흡수 아파트 중 id가 가장 작은
     아파트의 이미지를 이전한다.
@@ -38417,6 +38421,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "apartment_match_rule": 0,
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
+      "apartment_review": 0,
       "apartment_review_pending": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
@@ -38436,7 +38441,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `moves` | Object | 테이블 → 대표로 옮길 행 수. 키 11개 고정 순서(0 포함). `apartment_kapt_alias`는 흡수 아파트가 이전 병합의 대표였을 때 옮길 기존 별칭 수(이번에 새로 만드는 별칭은 세지 않음) |
+| `moves` | Object | 테이블 → 대표로 옮길 행 수. 키 14개 고정 순서(0 포함). `apartment_kapt_alias`는 흡수 아파트가 이전 병합의 대표였을 때 옮길 기존 별칭 수(이번에 새로 만드는 별칭은 세지 않음) |
 | `deletions` | Object | `apartment_favorite`·`apartment_image` → 충돌로 지울 행 수 |
 | `mergedHouseholdCount` | Integer, nullable | 병합 후 대표 세대수(별칭 합계). 모든 값이 없으면 null. 별칭이 없으면 대표 현재 값 |
 | `mergedParkingSpaceCount` | Integer, nullable | 병합 후 대표 주차 대수. 규칙은 세대수와 같다 |
@@ -38499,6 +38504,7 @@ URI: /api/v1/admin/apartment/apartments/merge
       "apartment_match_rule": 0,
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
+      "apartment_review": 0,
       "apartment_review_pending": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
@@ -38576,7 +38582,7 @@ URI: /api/v1/admin/apartment/apartments/{apartmentId}/merge-history
 }
 ```
 
-`moves`는 예시에서 일부 키만 보였다. 실제로는 실행 응답의 `moves`와 같은 11개 키다. `mergedBy`는 병합한 관리자 계정(`admin_account`) id다.
+`moves`는 예시에서 일부 키만 보였다. 실제로는 실행 응답의 `moves`와 같은 14개 키다. `mergedBy`는 병합한 관리자 계정(`admin_account`) id다.
 
 #### Exception
 
