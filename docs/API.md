@@ -40411,3 +40411,15 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 정상 예시(테스트 전용): 단가 10,000 KRW × 유효 문의 1건, vatBps=1000, DOWN이면 net=10,000/tax=1,000/total=11,000. 이는 운영 단가·세율 확정이 아니다. 금액·주기·정책 문서가 없으면 계약 저장만 허용. 중개사 문의당 과금은 없음.
 
 오류: 400 잘못된 날짜/금액/증빙, 401 관리자 세션 없음, 403 BM/CSRF 없음, 404 업체 범위 밖 ID, 409 BILLING_TEST_ONLY/POLICY_PENDING/PERIOD_OPEN/CONFLICT/STATE_INVALID/SOURCE_CHANGED, 503 BILLING_DISABLED. 같은 업체+requestId의 동일 본문은 재사용 가능하지만 변경 본문/다른 API 재사용은 409. row version은 각 변경 후 증가한다. 제휴 청구 생성은 KST to가 도래한 닫힌 집계 기간만 허용하며, 열린 기간은 estimate만 가능하다. 회원 잠금과 사업자 잠금 사이에 대상 집합이 늘면 SOURCE_CHANGED로 재조회한다. 단가·세율·금액·버전은 JSON 정수만 허용하며 소수/숫자 문자열을 묵시적으로 정수 변환하지 않는다.
+
+## BE-018 금융 전환 집계 API (2026-11-02)
+
+`GET /api/v1/admin/bm/metrics/financial?from=2026-11-01&to=2026-11-04&mode=TEST_ONLY&businessId=1`
+
+관리자 BM 세션 쿠키 전용, no-store. 날짜 KST `[from,to)` 최대 93일, businessId 선택 양수 실재 업체(삭제 이력 가능). mode는 PRODUCTION(기본)/TEST_ONLY. 앱 JWT·사업자 성과 grant로 접근할 수 없다. 기존 `/admin/bm/metrics` 응답은 변경 없음.
+
+`data`는 asOf, mode, available, unavailableReason, source=BILLING_OPERATION_LEDGER, timeBasis=SERVER_RECORDED_AT, currency=KRW, businessId?, rows, cash. rows는 date/kind/eventType/events/netKrw/taxKrw/totalKrw/cashKrw. 금액은 정수 문자열이며 해당 없는 금액은 null. cash는 grossReceivedKrw/reversedKrw/netReceivedKrw. 계약/청구/조정/입금/취소의 별도 정의와 예시는 [BE-018](requirements/BE-018.md)을 따른다. 이는 매출 인식 보고가 아닌 서버 처리 사실 집계다.
+
+PRODUCTION은 실청구 미지원으로 `available:false,unavailableReason:LIVE_BILLING_NOT_SUPPORTED,rows:[],cash:null`. 명시적 TEST_ONLY도 app.billing.enabled=false이면 BILLING_LEDGER_DISABLED. 금융 원장 소유권/숫자 증빙 불완전은 SOURCE_EVIDENCE_INVALID. 사용 불가를 금액 0으로 대체하지 않는다. 정상 테스트 소스의 0건만 available=true/금액 "0". asOf 이후 사실은 제외하고 같은 계약 참조의 새 버전은 새 계약으로 세지 않는다.
+
+오류: 400 누락/역전/93일 초과 날짜·잘못된 mode·0 이하 사업자 ID, 401 관리자 미인증, 403 BM 권한 없음/회수, 404 BILLING_NOT_FOUND. unavailable는 HTTP 200의 명시적 capability 상태다. 연락처·회원/관리자 ID·증빙 참조·원장 JSON을 노출하지 않는다. 신규 테이블·마이그레이션·운영 활성화 설정 없음.
