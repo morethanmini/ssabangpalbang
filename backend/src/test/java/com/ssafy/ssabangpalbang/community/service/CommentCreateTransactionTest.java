@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.CommentQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
@@ -113,6 +114,9 @@ class CommentCreateTransactionTest {
 
     @MockitoBean
     private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @MockitoBean
+    private MemberBlockRepository memberBlockRepository;
 
     @Test
     void rollsBackInsertedCommentWhenMetricsQueryFails() {
