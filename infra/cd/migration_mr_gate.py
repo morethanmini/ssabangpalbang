@@ -236,7 +236,7 @@ def evaluate_mr(client: GitLabClient, repo: Path, iid: int, review_source: Calla
     sha, branch = validate_mr(initial, iid)
     target = client.target()
     pipeline = _pipeline_id(initial, sha)
-    codes, reviews = [], None
+    codes, reviews, inspected = [], None, False
     try:
         reviews = review_source()
         if not DIGEST.fullmatch(reviews.digest):
@@ -254,21 +254,25 @@ def evaluate_mr(client: GitLabClient, repo: Path, iid: int, review_source: Calla
             if not base:
                 raise GuardError("EMPTY_BASELINE")
             codes = sorted({f.code for f in check_snapshots(base, head, set(reviews.hashes))})
+            inspected = True
             codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
     except GuardError as exc:
         codes.append(str(exc))
     if publish:
         # Always inspect blobs first: public status metadata is never verification authority.
-        if not codes and pipeline is not None:
+        if inspected and pipeline is not None:
             try:
                 author = client.user_id()
                 previous = client.statuses(sha, branch, pipeline)
+                verdict = "failed" if codes else "success"
+                description = fingerprint + " " + (codes[0] if codes else "PASS")
                 if previous and previous[0].get("author", {}).get("id") == author \
-                        and previous[0].get("status") == "success" \
-                        and previous[0].get("description") == fingerprint + " PASS":
-                    codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
-                    if not codes:
-                        return GateResult(iid, sha, target, "success", [])
+                        and previous[0].get("status") == verdict \
+                        and previous[0].get("description") == description:
+                    changed = _freshness(client, iid, sha, target, review_source, reviews, pipeline)
+                    if not changed:
+                        return GateResult(iid, sha, target, verdict, sorted(set(codes)))
+                    codes.extend(changed)
             except GuardError as exc:
                 codes.append(str(exc))
         client.status(sha, branch, "pending", "Checking immutable migration history and protected review hashes", pipeline)

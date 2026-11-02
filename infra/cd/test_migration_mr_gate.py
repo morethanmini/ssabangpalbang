@@ -157,6 +157,75 @@ def test_unchanged_verified_inputs_do_not_create_new_status_jobs_every_poll(cont
     assert result.status == "success" and len(protocol.posts) == count
 
 
+@pytest.fixture()
+def failed_context(context):
+    path, protocol = context
+    (path / MIGRATIONS / "V1__a.sql").write_bytes(b"CREATE TABLE a(id BIGINT PRIMARY KEY); -- changed\n")
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "immutable history changed")
+    protocol.mr["sha"] = git(path, "rev-parse", "HEAD")
+    protocol.mr["head_pipeline"]["sha"] = protocol.mr["sha"]
+    return context
+
+
+def remember_failed_status(protocol, *, author=321, pipeline=10):
+    protocol.statuses = [{**protocol.posts[-1][1], "status": "failed", "pipeline_id": pipeline, "author": {"id": author}}]
+
+
+def test_identical_failed_verdict_is_reinspected_without_reposting(failed_context, monkeypatch):
+    m = gate()
+    actual_load = m.load_git_snapshot
+    snapshots = []
+    def observed_load(*args):
+        snapshots.append(args[1])
+        return actual_load(*args)
+    monkeypatch.setattr(m, "load_git_snapshot", observed_load)
+    first, protocol = run(failed_context)
+    assert first.codes == ["IMMUTABLE_MIGRATION_CHANGED"]
+    remember_failed_status(protocol)
+    count, reads = len(protocol.posts), len(snapshots)
+    second, protocol = run(failed_context)
+    assert second.status == "failed" and second.codes == first.codes
+    assert len(snapshots) == reads + 2
+    assert len(protocol.posts) == count
+
+
+@pytest.mark.parametrize("author,pipeline", [(999, 10), (321, 9)])
+def test_failed_verdict_from_other_author_or_pipeline_is_not_reused(failed_context, author, pipeline):
+    _, protocol = run(failed_context)
+    remember_failed_status(protocol, author=author, pipeline=pipeline)
+    count = len(protocol.posts)
+    result, protocol = run(failed_context)
+    assert result.status == "failed" and len(protocol.posts) == count + 2
+
+
+def test_changed_failed_reason_is_published_again(failed_context):
+    _, protocol = run(failed_context)
+    remember_failed_status(protocol)
+    protocol.statuses[0]["description"] = protocol.statuses[0]["description"].replace("IMMUTABLE_MIGRATION_CHANGED", "REVIEW_REQUIRED")
+    count = len(protocol.posts)
+    result, protocol = run(failed_context)
+    assert result.codes == ["IMMUTABLE_MIGRATION_CHANGED"] and len(protocol.posts) == count + 2
+
+
+def test_failed_verdict_with_new_review_digest_is_published_again(failed_context):
+    _, protocol = run(failed_context)
+    remember_failed_status(protocol)
+    count = len(protocol.posts)
+    m = gate()
+    result, protocol = run(failed_context, source=lambda: m.ReviewSnapshot(frozenset(), "d" * 64))
+    assert result.status == "failed" and len(protocol.posts) == count + 2
+
+
+def test_target_change_prevents_failed_status_reuse(failed_context):
+    _, protocol = run(failed_context)
+    remember_failed_status(protocol)
+    protocol.target_reads, protocol.new_target = 0, "b" * 40
+    count = len(protocol.posts)
+    result, protocol = run(failed_context)
+    assert "STALE_TARGET" in result.codes and len(protocol.posts) == count + 2
+
+
 def test_forged_status_never_skips_blob_validation(context):
     path, protocol = context
     (path / MIGRATIONS / "V2__b.sql").write_bytes(b"DROP TABLE a;")
