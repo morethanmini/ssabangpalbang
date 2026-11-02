@@ -39,6 +39,8 @@ from .store import Store
 
 PLANNED, RUNNING, SUCCEEDED, FAILED = "PLANNED", "RUNNING", "SUCCEEDED", "FAILED"
 BLOCKED, NOT_IMPLEMENTED, SKIPPED = "BLOCKED", "NOT_IMPLEMENTED", "SKIPPED"
+# A run stopped by a missing or broken login: an environment problem, never a Before/After sample.
+ENV_ERROR = "ENV_ERROR"
 MAX_ATTEMPTS = 3  # first attempt + limited retry 2
 
 
@@ -101,9 +103,37 @@ class GuardViolation(Exception):
     pass
 
 
-def subscription_auth_block(binary: str, env: dict) -> str | None:
+def _config_dir(env: dict) -> Path:
+    return Path(env.get("CLAUDE_CONFIG_DIR") or Path(env.get("USERPROFILE") or Path.home()) / ".claude")
+
+
+def login_state_block(env: dict, min_valid_seconds: int = 0) -> str | None:
+    """Passive check of the stored claude.ai login: reads field presence and expiry only, never
+    prints or keeps token values, and runs no CLI (a CLI call may refresh or clear the login).
+    `claude auth status` reports loggedIn=true for a stored login whose refresh token has expired,
+    so this check is what tells a usable login apart."""
+    try:
+        data = json.loads((_config_dir(env) / ".credentials.json").read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return "AUTH_LOGIN_MISSING"
+    except (OSError, ValueError):
+        return "AUTH_SETTINGS_UNREADABLE"
+    oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
+    if not isinstance(oauth, dict) or not oauth.get("accessToken") or not oauth.get("refreshToken"):
+        return "AUTH_LOGIN_MISSING"
+    refresh_expires = oauth.get("refreshTokenExpiresAt")
+    if isinstance(refresh_expires, (int, float)) and not isinstance(refresh_expires, bool):
+        if refresh_expires / 1000 < time.time() + min_valid_seconds:
+            return "AUTH_LOGIN_EXPIRED"
+    return None
+
+
+def subscription_auth_block(binary: str, env: dict, min_valid_seconds: int = 0) -> str | None:
     """None only when the agent CLI would use the claude.ai subscription login (no API billing)."""
-    config_dir = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env.get("USERPROFILE") or Path.home()) / ".claude")
+    login = login_state_block(env, min_valid_seconds)
+    if login:
+        return login
+    config_dir = _config_dir(env)
     managed = Path(env.get("PROGRAMDATA") or "C:/ProgramData") / "ClaudeCode" / "managed-settings.json"
     for settings in (config_dir / "settings.json", config_dir / "settings.local.json", managed):
         try:
@@ -265,14 +295,24 @@ def parse_test_counts(output: str) -> dict | None:
     return None
 
 
-def parse_claude_json(stdout: str) -> PhaseResult:
-    """`claude -p --output-format json` result. Usage present -> measured; else null."""
+# CLI messages for a missing, expired or rejected credential. Matched only to classify the
+# error; the text itself is never stored.
+_AUTH_ERROR = re.compile(r"(?i)/login|log ?in again|not logged in|authenticat|oauth|invalid api key|"
+                         r"unauthori[sz]ed|\b401\b|\b403\b|token (?:has )?expired|login expired")
+
+
+def parse_claude_json(stdout: str, stderr: str = "") -> PhaseResult:
+    """`claude -p --output-format json` result. Usage present -> measured; else null.
+
+    On an error result, zero or missing usage is recorded as unmeasured, not as 0: the CLI
+    reports zeros when it never reached the model, and that is not a measured spend."""
     try:
         data = json.loads(stdout.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
-        return PhaseResult(FAILED, "AGENT_OUTPUT_UNPARSABLE")
+        data = None
     if not isinstance(data, dict):
-        return PhaseResult(FAILED, "AGENT_OUTPUT_UNPARSABLE")
+        auth = _AUTH_ERROR.search(stderr or "") or _AUTH_ERROR.search(stdout or "")
+        return PhaseResult(FAILED, "AGENT_AUTH_ERROR" if auth else "AGENT_OUTPUT_UNPARSABLE")
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
 
     def count(key):  # only non-negative ints count as measured; anything else is unmeasured
@@ -283,15 +323,26 @@ def parse_claude_json(stdout: str) -> PhaseResult:
         "cache_read": count("cache_read_input_tokens"),
         "cache_creation": count("cache_creation_input_tokens"),
     }
-    measured = any(v is not None for v in tokens.values())
     cost = data.get("total_cost_usd")
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost != cost or cost < 0:
         cost = None
     status = FAILED if data.get("is_error") else SUCCEEDED
+    error_class = None
+    if status == FAILED:
+        error_class = "AGENT_ERROR"
+        if not any(tokens.values()):  # nothing reached the model: zeros are not a measurement
+            tokens = {k: None for k in tokens}
+            if not cost:
+                cost = None
+        api_status = data.get("api_error_status")
+        if api_status in (401, 403) or (all(v is None for v in tokens.values()) and (
+                _AUTH_ERROR.search(str(data.get("result") or "")) or _AUTH_ERROR.search(stderr or ""))):
+            error_class = "AGENT_AUTH_ERROR"
+    measured = any(v is not None for v in tokens.values())
     # Reviewer prompts end with "BLOCKING=<n>"; only that integer is kept, never the text.
     blocking = re.search(r"BLOCKING=(\d+)", str(data.get("result") or ""))
     return PhaseResult(
-        status, None if status == SUCCEEDED else "AGENT_ERROR", tokens=tokens,
+        status, error_class, tokens=tokens,
         review_blocking=int(blocking.group(1)) if blocking else None,
         token_source="provider_usage" if measured else None,
         cost_usd_estimate=cost if isinstance(cost, (int, float)) else None,
@@ -373,6 +424,8 @@ class Runner:
             raise KeyError(run_id)
         if run["mode"] != "execute":
             raise ValueError("RESUME_ONLY_EXECUTE_MODE")
+        if run.get("status") in (ENV_ERROR, "ABORTED"):
+            raise ValueError("ENV_ERROR_START_NEW_RUN")  # a fixed environment needs a new approved run
         index = next((i for i, p in enumerate(run["phases"])
                       if p["implemented"] and p["attempts"]
                       and p["attempts"][-1]["status"] in (FAILED, BLOCKED)), None)
@@ -407,14 +460,20 @@ class Runner:
                 i = keys.index("implement")  # limited automatic retry (After arm)
             elif result.status == BLOCKED:
                 break  # nothing was produced; scoring the untouched base would mislead
+            elif result.status == FAILED and phase_def.kind == "agent":
+                break  # agent error: stop at once, scoring a broken call would not be a sample
             elif result.status == FAILED:
-                i = keys.index("evaluation")  # stop the arm, still score what it produced
+                i = keys.index("evaluation")  # gate failure: stop the arm, still score what it produced
         arm_final = [p["attempts"][-1]["status"] for p in run["phases"]
                      if p["attempts"] and p["key"] != "evaluation" and p["implemented"]]
         if self.c.mode == "verify":
             all_final = arm_final + [p["attempts"][-1]["status"] for p in run["phases"]
                                      if p["key"] == "evaluation" and p["attempts"]]
             run["status"] = BLOCKED if BLOCKED in all_final else "VERIFIED"
+        elif any((p["attempts"][-1]["error_class"] or "").startswith(("AUTH_", "AGENT_AUTH_"))
+                 for p in run["phases"] if p["attempts"]):
+            run["status"] = ENV_ERROR  # environment/auth problem, not an experiment result
+            run["failure_category"] = "ENVIRONMENT_AUTH"
         elif FAILED in arm_final:
             run["status"] = FAILED
         elif BLOCKED in arm_final:
@@ -610,17 +669,20 @@ class Runner:
         if any(_SHELL_META.search(a) for a in args):
             return PhaseResult(BLOCKED, "SHELL_METACHARACTER")
         env = safe_env({k: os.environ[k] for k in AGENT_AUTH_ENV if k in os.environ})
-        auth_block = subscription_auth_block(binary, env)
+        timeout = self.c.task.get("agent_timeout_seconds", 3600)
+        auth_block = subscription_auth_block(binary, env, min_valid_seconds=timeout + 600)
         if auth_block:
             return PhaseResult(BLOCKED, auth_block)
         try:
             completed = subprocess.run([binary, *args], cwd=workspace, input=prompt,
                                        capture_output=True, text=True, encoding="utf-8",
-                                       errors="replace", env=env,
-                                       timeout=self.c.task.get("agent_timeout_seconds", 3600))
+                                       errors="replace", env=env, timeout=timeout)
         except subprocess.TimeoutExpired:
             return PhaseResult(FAILED, "TIMEOUT")
-        return parse_claude_json(completed.stdout)
+        result = parse_claude_json(completed.stdout, completed.stderr)
+        if result.status == FAILED and result.error_class != "AGENT_AUTH_ERROR" and login_state_block(env):
+            result.error_class = "AGENT_AUTH_ERROR"  # the login broke during the call
+        return result
 
     def _record(self, run: dict, phase: dict, result: PhaseResult, started: str) -> dict:
         attempt_no = len(phase["attempts"]) + 1
