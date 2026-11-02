@@ -36388,16 +36388,25 @@ URI: /api/v1/admin/review/residence-evidence-files/{fileId}/view-url
 ## 관리자 AI 실행 조회 (ADMIN-002 B1)
 
 Base URI: `/api/v1/admin/ai-ops/executions`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + `AI_OPS` 권한 필요. 읽기 전용이라 XSRF 헤더는 필요 없다. 앱 JWT는 사용할 수 없다. 담당: 윤다인(2026-10-26).
-AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간도 미정이며, 비교 기간·도입 전 기준선은 제공하지 않는다.
+AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간도 미정이며, 비교 기간·도입 전 기준선은 제공하지 않는다. 관리자 웹 `/ai/runs`의 "직전 같은 기간 비교"는 화면이 `/summary`를 직전 기간 `from`·`to`로 한 번 더 호출해 계산한다.
 
-| Method | URI (base 기준) | 설명 |
-| --- | --- | --- |
-| GET | `/` | 실행 목록. 최신순(run ID 내림차순) 커서 페이지 |
-| GET | `/summary` | 필터 범위의 요약 집계 |
-| GET | `/{runId}` | 실행 상세 타임라인(실행·시도·이벤트). 없으면 404 `COMMON_RESOURCE_NOT_FOUND` |
+| Method | URI (base 기준) | 성공 `code` | 설명 |
+| --- | --- | --- | --- |
+| GET | `/` | `AI_EXECUTION_LIST_SUCCESS` | 실행 목록. 최신순(run ID 내림차순) 커서 페이지 |
+| GET | `/summary` | `AI_EXECUTION_SUMMARY_SUCCESS` | 필터 범위의 요약 집계 |
+| GET | `/{runId}` | `AI_EXECUTION_GET_SUCCESS` | 실행 상세 타임라인(실행·시도·이벤트) |
 
-공통 필터(`/`, `/summary`, 모두 선택): `featureType`(`REPORT`·`CHECKLIST`), `status`(`PENDING`·`IN_PROGRESS`·`SUCCEEDED`·`FAILED`), `recordState`(`COMPLETE`·`IN_PROGRESS`·`INCOMPLETE`), `fallbackTier`(`NONE`·`CATALOG`·`HARDCODED`·`DETERMINISTIC`), `from`·`to`(요청 시각 `requestedAt`, ISO-8601 오프셋 일시, 양끝 포함). 허용 값 밖이거나 `from > to`이면 `400 COMMON_INVALID_REQUEST`.
+공통 필터(`/`, `/summary`, 모두 선택): `featureType`(`REPORT`·`CHECKLIST`), `status`(`PENDING`·`IN_PROGRESS`·`SUCCEEDED`·`FAILED`), `recordState`(`COMPLETE`·`IN_PROGRESS`·`INCOMPLETE`), `fallbackTier`(`NONE`·`CATALOG`·`HARDCODED`·`DETERMINISTIC`), `from`·`to`(요청 시각 `requestedAt`, ISO-8601 오프셋 일시, 양끝 포함). 모델·프롬프트 버전·원인 코드 필터는 없다(모델별 시도 수와 상위 원인 코드는 `/summary`로 본다).
 목록 전용: `cursor`(이전 응답의 `nextCursor`, 1 이상), `size`(1~100, 기본 20).
+
+오류 응답
+
+| 상태 | `code` | 조건 |
+| --- | --- | --- |
+| 400 | `COMMON_INVALID_REQUEST` | 필터 값이 허용 목록 밖, `from > to`, `size`가 1~100 밖, `cursor < 1`, `from`·`to` 날짜 형식 오류, `runId`가 양수가 아님 |
+| 401 | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·로그아웃, 앱 JWT로 호출(「관리자 웹 인증 정책」) |
+| 403 | `COMMON_FORBIDDEN` | `AI_OPS` 권한이 없는 관리자 |
+| 404 | `COMMON_RESOURCE_NOT_FOUND` | `/{runId}`의 실행이 없음 |
 
 `recordState`: `COMPLETE`는 `SUCCEEDED`·`FAILED`로 끝난 실행, `IN_PROGRESS`는 열려 있지만 최근에 갱신된 실행, `INCOMPLETE`는 갱신 없이 오래 열려 있어(리포트 1시간, 체크리스트 5분 기본) **결과를 알 수 없는** 실행이다. `INCOMPLETE`를 성공·실패로 표시하지 않는다.
 
@@ -36422,9 +36431,14 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 `durationMs`는 시작·종료가 모두 있을 때만 값이 있고 없으면 null(0으로 채우지 않는다). `aiCalled`·`resultAdopted`·`fallbackTier`도 기록되지 않았으면 null이다.
 
-요약 응답 `data`: `totalRuns`, `byFeature`·`byStatus`·`byRecordState`·`byFallbackTier`(키→건수, `fallbackTier`가 없으면 `UNKNOWN`), `aiCalledRuns`, `resultAdoptedRuns`, `retriedRuns`(시도 2회 이상), `latency{measuredRuns, avgMs, p95Ms}`(종료된 실행의 시작→종료 시간, 측정 건이 없으면 값은 null), `topReasonCodes[{reasonCode, count}]`(최종 원인 코드 상위 10), `attemptsByModel[{modelName, attempts}]`(모델 미기록은 `unknown`), `usage{tokenMeasuredAttempts, inputTokens, outputTokens, costMeasuredAttempts, costAmount}`. **토큰·비용은 측정된 시도에 대해서만 합산하며 측정 건수를 함께 준다. 측정된 값이 없으면 합계는 null이다.**
+요약 응답 `data`: `from`·`to`(요청한 필터 시각을 UTC로 되돌려 줌, 지정하지 않으면 null), `totalRuns`, `byFeature`·`byStatus`·`byRecordState`·`byFallbackTier`(키→건수, `fallbackTier`가 없으면 `UNKNOWN`), `aiCalledRuns`, `resultAdoptedRuns`, `retriedRuns`(시도 2회 이상), `latency{measuredRuns, avgMs, p95Ms}`(종료된 실행의 시작→종료 시간, 측정 건이 없으면 값은 null), `topReasonCodes[{reasonCode, count}]`(최종 원인 코드 상위 10), `attemptsByModel[{modelName, attempts}]`(시도 수 상위 20, 모델 미기록은 `unknown`), `usage{tokenMeasuredAttempts, inputTokens, outputTokens, costMeasuredAttempts, costAmount}`. **토큰·비용은 측정된 시도에 대해서만 합산하며 측정 건수를 함께 준다. 측정된 값이 없으면 합계는 null이다.** `latency`는 `COMPLETE` 실행만 대상이며 `INCOMPLETE`·진행 중 실행은 넣지 않는다.
 
-상세 응답 `data`: `run`(목록 항목과 같은 필드), `attempts[]`(시도 번호·종류·상태·실패 단계·오류 코드·재시도 가능 여부·모델·프롬프트/배포 버전·토큰·비용), `events[]`(이벤트 종류·단계·원인 코드·폴백 단계·AI 호출 여부·`detailJson`·발생 시각). 프롬프트 본문·응답 본문·예외 메시지·개인 식별 정보는 저장하지 않는다.
+상세 응답 `data`: `run`(목록 항목과 같은 필드), `attempts[]`, `events[]`. 프롬프트 본문·응답 본문·예외 메시지·개인 식별 정보는 저장하지 않는다.
+
+- `attempts[]`(시도 번호순): `attemptNo`, `attemptKind`, `status`, `startedAt`, `finishedAt`(null 가능), `failedStage`, `errorCode`, `retryable`, `modelName`, `promptVersion`, `deployVersion`, `inputTokens`, `outputTokens`, `costAmount`, `priceVersion`(비용 계산에 쓴 단가표 버전). 기록되지 않은 값은 모두 null이다.
+- `events[]`(발생 시각순): `attemptNo`(실행 단위 이벤트는 null), `eventType`, `stage`, `reasonCode`, `fallbackTier`, `aiCalled`, `detailJson`(코드·숫자만 담은 JSON 문자열), `occurredAt`.
+
+> **현재 기록 범위(2026-11-02, develop 기준)**: 기록 경로(`AiExecutionWriter`)는 `inputTokens`·`outputTokens`·`costAmount`·`priceVersion`을 쓰지 않는다. 따라서 지금은 모든 시도가 토큰·비용 미측정이며, `/summary`는 `tokenMeasuredAttempts=0`, `costMeasuredAttempts=0`과 합계 null을 돌려준다. 이것은 오류가 아니라 미측정이며, 0 토큰·0원으로 해석하지 않는다.
 
 ## 아파트 리뷰 작성 대기 조회 (BE-073 1단계, **초안**)
 
