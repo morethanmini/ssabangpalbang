@@ -64,7 +64,8 @@ public class InquiryWorkflowService {
     }
     public InquiryView end(long member,UUID id,InquiryAction a) {
         lockMember(member);var r=required(id);if(r.member()!=member)notFound();
-        if(a==null||!Set.of("CANCEL","WITHDRAW").contains(a.action())||!a.confirmed()||a.recipientBusinessId()!=r.view().businessId())invalid();
+        if(a==null||a.action()==null||!Set.of("CANCEL","WITHDRAW").contains(a.action())||!a.confirmed()||a.recipientBusinessId()!=r.view().businessId())invalid();
+        validateReviewFields(a);
         if(replayed(r,a,member,null))return r.view();
         version(r,a);
         if(!"ACTIVE".equals(r.view().lifecycle()))state();
@@ -174,7 +175,9 @@ public class InquiryWorkflowService {
             if(!ownerActive||!"ACCEPTED".equals(v.acceptanceStatus())||!"DELIVERED".equals(v.deliveryStatus())||!"REACHABLE".equals(v.contactStatus()))state();
             jdbc.update("UPDATE bm_inquiry SET validity_status='VALID',validity_reason=NULL,qualification_policy_version=?,reviewed_at=?,qualified_at=?,row_version=row_version+1,updated_at=? WHERE id=?",
                 a.policyVersion(),ts(now),ts(now),ts(now),v.id());
-            metricRecorder.record(v.id(),com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_VALID);
+            // Only the first persisted qualification is a new milestone. Never backfill after
+            // later consent, revocation, or retention cleanup; re-review only changes current state.
+            if(v.qualifiedAt()==null)metricRecorder.record(v.id(),com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_VALID);
         } else {
             boolean dispute="DISPUTE".equals(a.action());
             if(dispute&&!"VALID".equals(v.validityStatus()))state();
