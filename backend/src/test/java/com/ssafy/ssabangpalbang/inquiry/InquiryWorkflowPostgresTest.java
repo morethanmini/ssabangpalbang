@@ -67,6 +67,9 @@ class InquiryWorkflowPostgresTest {
         return tx.execute(s->service.adminAction(id,new InquiryAction(UUID.randomUUID(),version,action,business,true)));
     }
     private InquiryWorkflowService qualificationService(String version) {
+        return qualificationService(version,now);
+    }
+    private InquiryWorkflowService qualificationService(String version,Instant at) {
         var values=new HashMap<String,Object>();
         values.put("app.inquiry.enabled",true);values.put("app.inquiry.cleanup-enabled",true);
         values.put("app.inquiry.evidence-retention-days",30);values.put("app.inquiry.consent-version","test-v1");
@@ -76,7 +79,9 @@ class InquiryWorkflowPostgresTest {
         var p=new org.springframework.boot.context.properties.bind.Binder(
             new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(values))
             .bind("app.inquiry",org.springframework.boot.context.properties.bind.Bindable.of(InquiryPolicy.class)).get();
-        return new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,recorder);
+        var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(at,ZoneOffset.UTC),
+            new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
+        return new InquiryWorkflowService(jdbc,Clock.fixed(at,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,new InquiryMetricRecorder(jdbc,metrics));
     }
     private InquiryAction review(long version,String action,String reason,String policyVersion,boolean duplicateChecked,boolean exclusionsChecked) {
         var mapper=new com.fasterxml.jackson.databind.ObjectMapper().configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,false);
@@ -146,6 +151,49 @@ class InquiryWorkflowPostgresTest {
             if("ACTIVE".equals(r.lifecycle()))tx.executeWithoutResult(s->q.end(member,id,new InquiryAction(UUID.randomUUID(),r.version(),"WITHDRAW",business,true)));
             assertThat(tx.execute(s->q.adminGet(id)).billingCandidate()).isFalse();
         } finally {pool.shutdownNow();}
+    }
+    @Test void memberEndsRejectAllAdminReviewFieldsIncludingChangedBodyReplay() {
+        var id=tx.execute(s->service.create(member,request(UUID.randomUUID(),true))).id();
+        for(var bad:List.of(
+            new InquiryAction(UUID.randomUUID(),0,"CANCEL",business,true,"arbitrary-user-text",null,false,false),
+            new InquiryAction(UUID.randomUUID(),0,"CANCEL",business,true,null,"arbitrary-user-text",false,false),
+            new InquiryAction(UUID.randomUUID(),0,"WITHDRAW",business,true,null,null,true,false),
+            new InquiryAction(UUID.randomUUID(),0,"WITHDRAW",business,true,null,null,false,true))) {
+            assertThatThrownBy(()->tx.execute(s->service.end(member,id,bad))).isInstanceOf(BusinessException.class);
+        }
+        assertThat(tx.execute(s->service.get(member,id)).lifecycle()).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_inquiry_action WHERE inquiry_id=?",Long.class,id)).isZero();
+        var cancel=new InquiryAction(UUID.randomUUID(),0,"CANCEL",business,true);
+        tx.executeWithoutResult(s->service.end(member,id,cancel));tx.executeWithoutResult(s->service.end(member,id,cancel));
+        var changed=new InquiryAction(cancel.requestId(),0,"CANCEL",business,true,"arbitrary-user-text",null,false,false);
+        assertThatThrownBy(()->tx.execute(s->service.end(member,id,changed))).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_inquiry_action WHERE inquiry_id=?",Long.class,id)).isEqualTo(1);
+    }
+    @Test void firstValidMetricIsNotBackfilledAfterLaterConsent() {
+        var id=accepted();var q=qualificationService("synthetic-q1");
+        tx.executeWithoutResult(s->q.adminAction(id,review(3,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        Instant later=now.plusSeconds(1);
+        jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(later));
+        tx.executeWithoutResult(s->qualificationService("synthetic-q1",later).adminAction(id,review(4,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
+    }
+    @Test void firstValidMetricIsNotRecreatedAfterRevocationAndReconsent() {
+        jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(now.minusSeconds(1)));
+        var id=accepted();tx.executeWithoutResult(s->qualificationService("synthetic-q1").adminAction(id,review(3,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        Instant later=now.plusSeconds(1);
+        var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
+        tx.executeWithoutResult(s->metrics.revoke(member));tx.executeWithoutResult(s->metrics.consent(member,"test-metrics"));
+        tx.executeWithoutResult(s->qualificationService("synthetic-q1",later).adminAction(id,review(4,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
+    }
+    @Test void firstValidMetricIsNotRecreatedAfterRetentionCleanup() {
+        jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(now.minusSeconds(1)));
+        var id=accepted();tx.executeWithoutResult(s->qualificationService("synthetic-q1").adminAction(id,review(3,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        Instant later=now.plus(Duration.ofDays(8));
+        var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
+        int expired=tx.execute(s->metrics.expire());assertThat(expired).isEqualTo(4);
+        tx.executeWithoutResult(s->qualificationService("synthetic-q1",later).adminAction(id,review(4,"REVIEW_VALID",null,"synthetic-q1",true,true)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
     }
     @Test void consentedRealInquiryTransitionsReachCommonMetricsExactlyOnce() {
         jdbc.update("INSERT INTO service_metric_consent(member_id,version,agreed_at) VALUES (?,'test-metrics',?)",member,java.sql.Timestamp.from(now.minusSeconds(1)));
