@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.moderation.service;
 
+import com.ssafy.ssabangpalbang.global.redis.ExpiringCounter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -33,11 +34,7 @@ public class ContentReportRateLimiter {
     public boolean tryAcquire(Long memberId) {
         String key = KEY_PREFIX + memberId;
         try {
-            Long count = redisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1) {
-                redisTemplate.expire(key, WINDOW);
-            }
-            return count == null || count <= maxPerWindow;
+            return ExpiringCounter.increment(redisTemplate, key, WINDOW) <= maxPerWindow;
         } catch (RuntimeException exception) {
             log.warn("신고 횟수 제한 확인에 실패해 통과시킵니다. memberId={}", memberId);
             return true;

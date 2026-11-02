@@ -1216,6 +1216,10 @@ bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected
 - 트리거가 계약 조건/청구 원금의 변경·삭제 및 source/adjustment/payment/operation의 수정·삭제를 차단한다. admin/member ID 혼용 없음. 실제 연락처·이름·member_id는 금융 테이블에 복제하지 않는다.
 - FK 조회/기간/청구 자식/감사 주체 인덱스 포함. 기존 V1~V96 변경 없음. 보존·폐기는 팀 합의 전 자동 실행하지 않으며 운영 적재 불가.
 
+### BE-018 금융 지표 조회 (2026-11-02)
+
+추가 테이블/뷰/마이그레이션 없음. `bm_billing_operation` → 같은 사업자의 실제 contract/invoice를 단일 statement로 검증·집계한다. 원장 발생 시각 기준 최초 서명/발행, 발행 후 조정과 입금·취소를 분리하며 복제 이벤트를 만들지 않는다. 기존 member → service_metric_event에는 금융 사실을 적재하지 않고 과거 금융 유형도 이용 집계에서 제외한다. TEST_ONLY와 실제 매출은 엄격히 분리한다. [API·집계 정의](requirements/BE-018.md).
+
 ## 스터디원 익명 평가 공개 상태 (BE-036, S15P31F104-149, V98)
 
 `V98__add_member_review_status.sql`. 운영자가 위반 평가를 숨기면 목록·요약에서 뺄 수 있게 공개 상태를 둔다. 값 이름은 아파트 리뷰(V78)와 같다.
