@@ -43,12 +43,20 @@ const BASE = '/bm/businesses';
 export const businessKeys = {
   all: ['businesses'] as const,
   lists: () => [...businessKeys.all, 'list'] as const,
-  list: (page: number, size: number) => [...businessKeys.lists(), page, size] as const,
+  list: (page: number, size: number, types: readonly BusinessType[] = []) =>
+    [...businessKeys.lists(), page, size, types] as const,
   detail: (id: number) => [...businessKeys.all, 'detail', id] as const,
 };
 
-export function getBusinesses(page: number, size: number): Promise<BusinessList> {
-  return request(BASE, { query: { page, size } });
+/** types 를 주면 그 유형만 돌려줍니다(화면에서 업체를 고를 때 최근 100개 제한에 다른 유형이 끼지 않게). */
+export function getBusinesses(
+  page: number,
+  size: number,
+  types: readonly BusinessType[] = [],
+): Promise<BusinessList> {
+  const query = new URLSearchParams({ page: String(page), size: String(size) });
+  types.forEach((type) => query.append('type', type));
+  return request(`${BASE}?${query}`);
 }
 
 export function getBusiness(id: number): Promise<Business> {

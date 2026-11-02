@@ -14,12 +14,15 @@ import {
   Typography,
 } from 'antd';
 
-import { businessKeys, getBusinesses } from '@/api/businesses';
+import { businessKeys, getBusinesses, type BusinessType } from '@/api/businesses';
 import type { PriceMode } from '@/api/partners';
 import { REGION_OPTIONS } from '@/pages/bm/ads/campaignModel';
 import { BUSINESS_STATUS_LABELS, BUSINESS_TYPE_LABELS } from '@/pages/bm/businesses/businessModel';
 
 import { PHONE_PATTERN } from './partnerModel';
+
+// shortcut: 이 유형의 최근 100개까지만 고를 수 있다. 업체가 더 늘면 서버 검색을 붙인다.
+const PICKER_TYPES: BusinessType[] = ['MOVING_PARTNER', 'INTERIOR_PARTNER'];
 
 const wonFormatter = (value: number | string | undefined) =>
   value === undefined || value === '' ? '' : `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -30,14 +33,10 @@ const required = (message: string) => [{ required: true, whitespace: true, messa
 function PartnerBusinessSelect({ disabled }: { disabled: boolean }) {
   const form = Form.useFormInstance();
   const query = useQuery({
-    queryKey: businessKeys.list(0, 100),
-    queryFn: () => getBusinesses(0, 100),
+    queryKey: businessKeys.list(0, 100, PICKER_TYPES),
+    queryFn: () => getBusinesses(0, 100, PICKER_TYPES),
   });
-  const items = (query.data?.items ?? []).filter(
-    (item) =>
-      item.details.businessType === 'MOVING_PARTNER' ||
-      item.details.businessType === 'INTERIOR_PARTNER',
-  );
+  const items = query.data?.items ?? [];
   return (
     <Form.Item
       name="businessId"

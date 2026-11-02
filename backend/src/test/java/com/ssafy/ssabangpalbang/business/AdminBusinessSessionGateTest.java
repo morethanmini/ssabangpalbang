@@ -74,7 +74,7 @@ class AdminBusinessSessionGateTest {
         var profile = new BusinessDetails(BusinessType.MOVING_PARTNER, "업체", null, "담당자", "01012345678", null);
         org.assertj.core.api.ThrowableAssert.ThrowingCallable[] operations = {
                 () -> service.create(new BusinessCreateRequest(UUID.randomUUID(), profile)),
-                () -> service.list(0, 20),
+                () -> service.list(null, 0, 20),
                 () -> service.get(id),
                 () -> service.update(id, new BusinessUpdateRequest(0L, profile)),
                 () -> service.changeStatus(id, new BusinessStatusChangeRequest(0L, BusinessStatus.PENDING_REVIEW, "검토")),

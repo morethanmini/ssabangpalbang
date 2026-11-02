@@ -22,6 +22,8 @@ public interface BusinessPartnerRepository extends JpaRepository<BusinessPartner
     Optional<BusinessPartner> findByCreatedByAdminIdAndClientRequestId(Long createdByMemberId, UUID clientRequestId);
     Optional<BusinessPartner> findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(Long id);
     Page<BusinessPartner> findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(Pageable pageable);
+    Page<BusinessPartner> findByProfileBusinessTypeInAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(
+            java.util.Collection<com.ssafy.ssabangpalbang.business.domain.BusinessType> types, Pageable pageable);
     boolean existsByIdAndProfileBusinessNameIsNotNullAndStatusAndDeletedAtIsNull(Long id, BusinessStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

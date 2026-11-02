@@ -25,6 +25,11 @@ public class AdminPropertyListingController {
         return ResponseEntity.status(result.alreadyCreated()?HttpStatus.OK:HttpStatus.CREATED).body(ApiResponse.success(
                 result.alreadyCreated()?ListingResponseCode.LISTING_ALREADY_CREATED:ListingResponseCode.LISTING_CREATED,result.response()));
     }
+    @GetMapping("/apartments") @Operation(summary="매물 연결용 서울 단지 검색",description="BM 권한으로 단지명·주소를 검색합니다. 최대 20건, 고르는 데 필요한 값만 반환합니다.")
+    public ApiResponse<java.util.List<com.ssafy.ssabangpalbang.listing.repository.PropertyListingRepository.ApartmentOption>> searchApartments(
+            @RequestParam(required=false) @jakarta.validation.constraints.Size(max=100) String keyword) {
+        return ApiResponse.success(ListingResponseCode.LISTING_APARTMENT_SEARCH_SUCCESS,service.searchApartments(keyword));
+    }
     @GetMapping @Operation(summary="관리 매물 목록",description="논리 삭제 제외, 사무소·아파트·거래유형·상태 필터. id DESC, 제한된 페이지.")
     public ApiResponse<ListingResponse.Page<ListingResponse>> list(@RequestParam(required=false) @Positive Long officeId,
             @RequestParam(required=false) @Positive Long apartmentId,@RequestParam(required=false) ListingContent.TradeType tradeType,

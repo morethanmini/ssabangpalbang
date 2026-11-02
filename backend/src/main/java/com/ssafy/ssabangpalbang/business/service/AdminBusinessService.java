@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.business.service;
 import com.ssafy.ssabangpalbang.admin.service.AdminBmAccessService;
 import com.ssafy.ssabangpalbang.business.domain.BusinessAuditLog;
 import com.ssafy.ssabangpalbang.business.domain.BusinessPartner;
+import com.ssafy.ssabangpalbang.business.domain.BusinessType;
 import com.ssafy.ssabangpalbang.business.dto.BusinessDetails;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest;
@@ -24,6 +25,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -63,12 +65,16 @@ public class AdminBusinessService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_NOT_FOUND)));
     }
 
-    public BusinessListResponse list(int page, int size) {
+    /** {@code types}가 비어 있으면 모든 유형을 돌려준다. */
+    public BusinessListResponse list(List<BusinessType> types, int page, int size) {
         access.requireActiveBmAdmin();
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        var result = businesses.findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(PageRequest.of(page, size, Sort.by("id").descending()));
+        var pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        var result = types == null || types.isEmpty()
+                ? businesses.findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(pageable)
+                : businesses.findByProfileBusinessTypeInAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(types, pageable);
         return new BusinessListResponse(result.getContent().stream().map(this::toResponse).toList(),
                 page, size, result.getTotalElements(), result.hasNext());
     }

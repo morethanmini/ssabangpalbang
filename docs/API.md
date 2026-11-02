@@ -706,7 +706,7 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
 
 ### 목록·상세 조회
 
-- `GET /api/v1/admin/bm/businesses?page=0&size=20`: 최신 ID 순 목록.
+- `GET /api/v1/admin/bm/businesses?page=0&size=20`: 최신 ID 순 목록. `type`을 하나 이상 주면 그 유형만 돌려준다(예: `type=MOVING_PARTNER&type=INTERIOR_PARTNER`).
   page는 0 이상, size는 1~100이며 page × size는 2,147,483,647 이하여야 한다.
   응답 data는 `items`, `page`, `size`, `totalElements`, `hasNext`.
 - `GET /api/v1/admin/bm/businesses/{businessId}`: 등록 응답과 같은 업체 상세 data.
@@ -40163,6 +40163,14 @@ JSON 액션은 최초/재시도 모두 200 공통 envelope, `Cache-Control:no-st
 - 외부 PUT에 관리자 쿠키/CSRF/Bearer 금지. 웹에서는 동일 출처 signed PUT도 거부한다. URL 만료는 준비 후 24시간 기한을 넘기지 못한다. 24시간 미사용 임시 파일 정리만 허용하고 과거 적용 파일은 보존한다.
 
 전체 폼/실저장소/공개 피드 완료와 구분한다. [요구사항](requirements/BM-PHOTOS.md), [검증 기록](review/BM-PHOTOS_VERIFICATION.md).
+
+---
+
+## 매물 연결용 서울 단지 검색 (FE-036)
+
+`GET /api/v1/admin/bm/listings/apartments?keyword=래미안`
+
+BM 권한만 있는 관리자가 매물 등록 때 단지를 고르는 API다. 단지명·주소 부분 일치, 서울 단지만, 최대 20건, 이름순이다. 응답 `LISTING_APARTMENT_SEARCH_SUCCESS`의 data는 `[{id, name, address, districtName}]`이며 그 밖의 기준정보·실거래 값은 주지 않는다. keyword는 100자 이하, 비우면 이름순 앞 20건이다.
 
 ---
 

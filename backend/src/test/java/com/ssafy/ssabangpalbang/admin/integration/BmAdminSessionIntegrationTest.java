@@ -16,6 +16,38 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:bm_admin_session;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})
 class BmAdminSessionIntegrationTest extends BmAdminIntegrationTestSupport {
+    @Test void businessListFiltersByTypeAndApartmentSearchNeedsOnlyBmPermission() throws Exception {
+        var cookies=loginBm();
+        mvc.perform(write(post(BUSINESSES),cookies).content(businessRequest().toString())).andExpect(status().isCreated());
+        var broker=businessRequest();((com.fasterxml.jackson.databind.node.ObjectNode)broker.get("details")).put("businessType","REAL_ESTATE_BROKER");
+        mvc.perform(write(post(BUSINESSES),cookies).content(broker.toString())).andExpect(status().isCreated());
+        mvc.perform(get(BUSINESSES).param("type","REAL_ESTATE_BROKER").secure(true).cookie(cookies.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[?(@.details.businessType != 'REAL_ESTATE_BROKER')]").isEmpty())
+                .andExpect(jsonPath("$.data.items[?(@.details.businessType == 'REAL_ESTATE_BROKER')]").isNotEmpty());
+        mvc.perform(get(BUSINESSES).param("type","MOVING_PARTNER").param("type","REAL_ESTATE_BROKER").secure(true).cookie(cookies.session()))
+                .andExpect(jsonPath("$.data.items[?(@.details.businessType == 'MOVING_PARTNER')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.items[?(@.details.businessType == 'REAL_ESTATE_BROKER')]").isNotEmpty());
+        mvc.perform(get(BUSINESSES).param("type","UNKNOWN").secure(true).cookie(cookies.session())).andExpect(status().isBadRequest());
+
+        jdbc.update("INSERT INTO apartment(complex_code,name,address,district_code,district_name,longitude,latitude,created_at,updated_at) VALUES (?,?,?,?,?,127,37.5,now(),now())",
+                "BM-S1","가상래미안 100%","서울 강남구 1","11680","강남구");
+        jdbc.update("INSERT INTO apartment(complex_code,name,address,district_code,district_name,longitude,latitude,created_at,updated_at) VALUES (?,?,?,?,?,127,37.5,now(),now())",
+                "BM-O1","가상래미안 경기","경기 성남시 1","41135","분당구");
+        var apartments="/api/v1/admin/bm/listings/apartments";
+        mvc.perform(get(apartments).param("keyword","가상래미안").secure(true).cookie(cookies.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("가상래미안 100%"))
+                .andExpect(jsonPath("$.data[0].complexCode").doesNotExist());
+        // 검색어의 %는 글자 그대로 찾는다.
+        mvc.perform(get(apartments).param("keyword","%").secure(true).cookie(cookies.session()))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mvc.perform(get(apartments).param("keyword","없%단지").secure(true).cookie(cookies.session()))
+                .andExpect(jsonPath("$.data.length()").value(0));
+        var community=login(newAccount(AdminPermission.COMMUNITY).getLoginId(),PASSWORD);
+        mvc.perform(get(apartments).secure(true).cookie(community.session())).andExpect(status().isForbidden());
+    }
+
     @Test void realLoginCookieAndCsrfCanManageBusinessWithoutAnyAppMember() throws Exception {
         long membersBefore=count("member");
         var cookies=loginBm();

@@ -12,7 +12,7 @@ import {
   Typography,
 } from 'antd';
 
-import { businessKeys, getBusinesses } from '@/api/businesses';
+import { businessKeys, getBusinesses, type BusinessType } from '@/api/businesses';
 import { BUSINESS_STATUS_LABELS } from '@/pages/bm/businesses/businessModel';
 
 import {
@@ -21,6 +21,9 @@ import {
   PLACEMENT_LABELS,
   REGION_OPTIONS,
 } from './campaignModel';
+
+// shortcut: 이 유형의 최근 100개까지만 고를 수 있다. 업체가 더 늘면 서버 검색을 붙인다.
+const PICKER_TYPES: BusinessType[] = ['DEVELOPER_ADVERTISER'];
 
 const PLACEMENT_OPTIONS = Object.entries(PLACEMENT_LABELS).map(([value, label]) => ({
   value,
@@ -38,18 +41,16 @@ function optionalPattern(test: (value: string) => boolean, message: string) {
   };
 }
 
-/** 분양 광고주 업체 고르기. 업체 목록 API 가 유형 필터가 없어 최근 100개 안에서 고릅니다. */
+/** 분양 광고주 업체 고르기 */
 function AdvertiserSelect({ disabled }: { disabled: boolean }) {
   const query = useQuery({
-    queryKey: businessKeys.list(0, 100),
-    queryFn: () => getBusinesses(0, 100),
+    queryKey: businessKeys.list(0, 100, PICKER_TYPES),
+    queryFn: () => getBusinesses(0, 100, PICKER_TYPES),
   });
-  const options = (query.data?.items ?? [])
-    .filter((item) => item.details.businessType === 'DEVELOPER_ADVERTISER')
-    .map((item) => ({
-      value: item.businessId,
-      label: `${item.details.businessName} (${BUSINESS_STATUS_LABELS[item.status]})`,
-    }));
+  const options = (query.data?.items ?? []).map((item) => ({
+    value: item.businessId,
+    label: `${item.details.businessName} (${BUSINESS_STATUS_LABELS[item.status]})`,
+  }));
   return (
     <Form.Item
       name="businessId"

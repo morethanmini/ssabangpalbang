@@ -109,6 +109,7 @@ export const listingKeys = {
     [...listingKeys.lists(), filter, page, size] as const,
   detail: (id: number) => [...listingKeys.all, 'detail', id] as const,
   audits: (id: number) => [...listingKeys.all, 'audits', id] as const,
+  apartments: (keyword: string) => [...listingKeys.all, 'apartments', keyword] as const,
 };
 
 export function getListings(
@@ -117,6 +118,18 @@ export function getListings(
   size: number,
 ): Promise<PageOf<Listing>> {
   return request(BASE, { query: { ...filter, page, size } });
+}
+
+export interface ListingApartmentOption {
+  id: number;
+  name: string;
+  address: string | null;
+  districtName: string | null;
+}
+
+/** 매물 연결용 서울 단지 검색(BM 권한, 최대 20건) */
+export function searchListingApartments(keyword: string): Promise<ListingApartmentOption[]> {
+  return request(`${BASE}/apartments`, { query: { keyword } });
 }
 
 export function getListing(id: number): Promise<Listing> {

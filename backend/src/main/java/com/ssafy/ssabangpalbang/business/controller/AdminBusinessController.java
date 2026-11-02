@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.business.controller;
 
+import com.ssafy.ssabangpalbang.business.domain.BusinessType;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessStatusChangeRequest;
@@ -21,6 +22,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequiredArgsConstructor
 @Validated
@@ -40,11 +43,12 @@ public class AdminBusinessController {
     }
 
     @GetMapping
-    @Operation(summary = "관리자 업체 목록", description = "등록 관리자와 무관하게 모든 관리자가 조회합니다. 과거 신청 초안은 제외합니다.")
+    @Operation(summary = "관리자 업체 목록", description = "등록 관리자와 무관하게 모든 관리자가 조회합니다. 과거 신청 초안은 제외합니다. type을 여러 번 주면 그 유형만 돌려줍니다.")
     public ApiResponse<BusinessListResponse> list(
+            @RequestParam(name = "type", required = false) List<BusinessType> types,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success(BusinessResponseCode.BUSINESS_LIST_SUCCESS, service.list(page, size));
+        return ApiResponse.success(BusinessResponseCode.BUSINESS_LIST_SUCCESS, service.list(types, page, size));
     }
 
     @GetMapping("/{businessId}")
