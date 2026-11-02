@@ -3,6 +3,8 @@
 GPU 서버는 EC2로 들어오는 연결을 받을 수 없어, GPU 쪽 워커가 주기적으로 백엔드에 작업을 물어보고(폴링) 가져간다.
 백엔드는 `/internal/v1/deidentification/tasks` 창구만 연다. 가린 사본은 BE-009 공개 사본(`file_derivative`, PUBLIC_REDACTED)으로 원본과 별도 저장되고, READY 사본만 공개 경로에서 쓸 수 있다.
 
+같은 GPU 워커가 쓰는 사진 관찰(AI-004) 창구 `/internal/v1/deidentification/observation-tasks`는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장을 본다. 토큰과 켜고 끄는 설정이 같다.
+
 ## 동작 요약
 
 - **작업 생성**: 공개 사본이 아직 없는 PHOTO 현장 기록 원본을 claim 시점에 찾아 작업을 만든다(최근 기록 우선). 기록 생성 흐름은 바꾸지 않는다.

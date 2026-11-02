@@ -22,6 +22,7 @@ public class BusinessPerformanceService {
     private final PerformancePolicy policy;
     private final PerformanceTargetResolver targets;
     private final AdminBmAccessService access;
+    private final com.ssafy.ssabangpalbang.inquiry.workflow.InquiryPolicy inquiryPolicy;
 
     public PerformanceResult record(long member,AdPerformanceRequest r) {
         if(!metrics.ready()||!policy.ready())throw new BusinessException(ErrorCode.METRICS_DISABLED);
@@ -161,13 +162,24 @@ public class BusinessPerformanceService {
               SELECT recipient_business_id,kind,received_at AS at,'INQUIRY_RECEIVED' AS stage FROM bm_inquiry
               UNION ALL SELECT recipient_business_id,kind,delivered_at,'INQUIRY_DELIVERED' FROM bm_inquiry WHERE delivered_at IS NOT NULL
               UNION ALL SELECT recipient_business_id,kind,finalized_at,'INQUIRY_COMPLETED' FROM bm_inquiry WHERE lifecycle='COMPLETED'
+              UNION ALL SELECT recipient_business_id,kind,accepted_at,'INQUIRY_ACCEPTED' FROM bm_inquiry WHERE accepted_at IS NOT NULL
+              UNION ALL SELECT recipient_business_id,kind,rejected_at,'INQUIRY_REJECTED' FROM bm_inquiry WHERE rejected_at IS NOT NULL
+              UNION ALL SELECT i.recipient_business_id,i.kind,i.qualified_at,'INQUIRY_VALID' FROM bm_inquiry i
+                JOIN member m ON m.id=i.member_id WHERE i.validity_status='VALID' AND i.acceptance_status='ACCEPTED'
+                AND i.delivery_status='DELIVERED' AND i.contact_status='REACHABLE' AND i.lifecycle IN ('ACTIVE','COMPLETED')
+                AND m.status='ACTIVE' AND m.deleted_at IS NULL AND i.qualification_policy_version=? AND ?
+              UNION ALL SELECT recipient_business_id,kind,reviewed_at,'INQUIRY_INVALID' FROM bm_inquiry WHERE validity_status='INVALID'
+              UNION ALL SELECT recipient_business_id,kind,reviewed_at,'INQUIRY_DISPUTED' FROM bm_inquiry WHERE validity_status='DISPUTED'
             ) f WHERE f.at>=? AND f.at<?
             """;
-        var inquiryArgs=new ArrayList<Object>(List.of(start,end));if(business!=null){inquiriesSql+=" AND f.recipient_business_id=?";inquiryArgs.add(business);}
+        var inquiryArgs=new ArrayList<Object>(Arrays.asList(inquiryPolicy.qualificationPolicyVersion(),inquiryPolicy.qualificationReady(),start,end));
+        if(business!=null){inquiriesSql+=" AND f.recipient_business_id=?";inquiryArgs.add(business);}
         var inquiries=jdbc.query(inquiriesSql+" GROUP BY day,f.recipient_business_id,f.kind,f.stage ORDER BY day,f.recipient_business_id,f.kind,f.stage",
             (rs,n)->new BusinessPerformanceReport.InquiryRow(rs.getDate("day").toLocalDate(),rs.getLong("recipient_business_id"),rs.getString("kind"),rs.getString("stage"),rs.getLong("count")),inquiryArgs.toArray());
-        return new BusinessPerformanceReport(clock.instant(),"APP_REPORTED_VALIDATED",true,ads,inquiries,
-            Map.of("recipientAcceptance","POLICY_PENDING","validInquiry","POLICY_PENDING","contractInvoicePayment","NO_IMPLEMENTED_SOURCE"));
+        var unavailable=new LinkedHashMap<String,String>();
+        if(!inquiryPolicy.qualificationReady())unavailable.put("validInquiry","POLICY_PENDING");
+        unavailable.put("contractInvoicePayment","NO_IMPLEMENTED_SOURCE");
+        return new BusinessPerformanceReport(clock.instant(),"APP_REPORTED_VALIDATED",true,ads,inquiries,unavailable);
     }
     public int expire() {
         if(!metrics.cleanupEnabled())return 0;

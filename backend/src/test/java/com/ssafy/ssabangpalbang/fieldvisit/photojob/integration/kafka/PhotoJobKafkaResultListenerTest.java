@@ -160,21 +160,6 @@ class PhotoJobKafkaResultListenerTest {
     }
 
     @Test
-    void 초안_관찰_결과는_schemaVersion_2로_받아_넘긴다() {
-        receive("""
-                {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
-                 "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
-                 "observation":{"state":"SUCCEEDED",
-                                "observations":[{"observationId":"obs-1","text":"바닥에 물이 고여 있음"}],
-                                "meta":{"model":"qwen3-vl-8b","promptVersion":"obs-v1"}}}
-                """);
-
-        verify(handler).handleObservationCompleted(
-                eq("pjob-1"), eq(1), any(PhotoJobResultMessage.Observation.class), any(OffsetDateTime.class)
-        );
-    }
-
-    @Test
     void 항목_추천_결과는_빈_목록도_받는다() {
         receive("""
                 {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"ITEM_SUGGESTION",
@@ -190,6 +175,12 @@ class PhotoJobKafkaResultListenerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            // 관찰은 Kafka로 받지 않는다(GPU 워커 내부 API)
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+             "observation":{"state":"SUCCEEDED","observations":[],"meta":{"model":"m","promptVersion":"p"}}}
+            """,
             // 분석 단계인데 schemaVersion 1
             """
             {"schemaVersion":1,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",

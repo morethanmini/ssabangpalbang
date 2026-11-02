@@ -1201,3 +1201,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 ## BE-041 성과 원장·조회 grant (V95)
 
 `business_account`·`member` → `business_performance_event` (회원/UUID unique, 수신/발생/만료 시각, 판정/제외 사유), 유효 클릭은 `impression_id`로 유효 노출 최대 1건에 귀속(부분 unique, 부모 파기 시 cascade). `business_metric_viewer` PK(업체,회원)은 명시적 조회 권한, `business_metric_grant_audit`는 관리자 변경 행위. 회원 동의 철회/탈퇴에 성과 파기, 탈퇴 시 grant 삭제/감사 회원 연결 해제. [현재 계약](requirements/BE-041.md).
+
+## BE-040 문의 응답·심사 (신규 V96)
+
+bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected_at, validity_status(PENDING/VALID/INVALID/DISPUTED), validity_reason(정형 코드), qualification_policy_version, reviewed_at, qualified_at 추가. bm_inquiry_action에 reason_code/policy_version/duplicate_checked/exclusions_checked 추가. 기존 UUID·행동별 고유 제약/파기 CASCADE 유지. 응답·심사 상태 조합은 CHECK로 제한. 사용자 원문·자유 JSON·가격/결제 열 추가 없음. 기존 V1~V95 불변, 새 행은 PENDING 기본값이며 과거 수락/유효 이력을 생성하지 않는다.

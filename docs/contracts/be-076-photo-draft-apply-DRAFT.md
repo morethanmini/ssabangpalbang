@@ -155,6 +155,7 @@ ALTER TABLE field_record
   → 초안 READY. 사용자가 확인하고 [3] 일괄 적용
 ```
 
+- **GPU 연결(2026-11-02 변경):** GPU 서버는 EC2에서 들어오는 연결과 운영 Kafka를 쓸 수 없어, 관찰(OBSERVATION)은 Kafka가 아니라 **GPU 워커 폴링**입니다. 아래 "관찰 폴링 API"를 봅니다. 항목 추천(ITEM_SUGGESTION)은 EC2 AI 서버가 Kafka로 처리합니다(박효정 님 확인 필요).
 - 기존 사진 작업 큐(BE-015)에 단계 두 개를 추가합니다. 접수 때는 작업만 등록하고 결과는 [2] 초안 조회로 받습니다. 앱은 `status=ANALYZING`인 동안 다시 조회합니다.
 - `photo_job`은 기록(`field_record_id`)이나 초안(`draft_id`) 중 **하나에만** 연결합니다. 분석 단계(OBSERVATION·ITEM_SUGGESTION)는 초안에, 품질 점검(QUALITY_CHECK)은 기록에 연결합니다. 임시 현장 기록은 만들지 않습니다.
 - **AI-004 관찰문 저장 위치:** 백엔드 DB `field_photo_draft_observation`(초안·관찰 ID별 관찰문). AI-005 요청은 이 표에서 만들어 보내므로, AI-005는 사진을 다시 받지 않습니다.
@@ -164,14 +165,6 @@ ALTER TABLE field_record
 ### Kafka 메시지 (schemaVersion 2)
 
 토픽은 기존 `field-visit.photo-job.request.v1` / `result.v1`을 그대로 씁니다. **분석 단계만 `schemaVersion: 2`**이고, 품질 점검은 지금처럼 1입니다. 모르는 필드는 양쪽 모두 거부합니다.
-
-요청 OBSERVATION (AI-004):
-
-```json
-{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"OBSERVATION",
- "photoFileId":901,"objectKey":"field-photo/…","contentType":"image/jpeg",
- "draftId":31,"photoVersion":"<file_meta.content_etag 또는 file-901>"}
-```
 
 요청 ITEM_SUGGESTION (AI-005, 사진 정보 없음):
 
@@ -187,10 +180,6 @@ ALTER TABLE field_record
 결과(공통 필드 `schemaVersion`·`jobId`·`attemptNo`·`stage`·`status`, PROCESSING·FAILED는 품질 점검과 같음):
 
 ```json
-{"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"OBSERVATION","status":"COMPLETED","completedAt":"…",
- "observation":{"state":"SUCCEEDED","observations":[{"observationId":"obs-1","text":"…"}],
-                "meta":{"model":"qwen3-vl-8b","promptVersion":"obs-v1"}}}
-
 {"schemaVersion":2,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION","status":"COMPLETED","completedAt":"…",
  "suggestion":{"state":"SUCCEEDED","suggestions":[{"observationId":"obs-1","checklistItemId":501,
                "observationText":"…","reason":"…","uncertainty":"LOW"}],
@@ -202,6 +191,21 @@ ALTER TABLE field_record
 - 추적은 `jobId`·`attemptNo`로 합니다. `meta.model`·`meta.promptVersion`(각 100자 이내)은 단계별로 `photo_job`에 저장하며, `suggestionVersion`과는 별개입니다.
 - 크기 제한: 관찰문 최대 20개·각 1000자, 제안 최대 50개, `reason` 500자, `observationText` 2000자, 관찰 ID 50자.
 
+### 관찰 폴링 API (GPU 워커)
+
+경로 `/internal/v1/deidentification/observation-tasks`. 가리기 창구와 같은 `Authorization: Bearer <DEID_TOKEN>`, 같은 `DEIDENTIFICATION_ENABLED`, 같은 공통 응답을 씁니다.
+
+| 동작 | 요청 | 응답 `data` |
+| --- | --- | --- |
+| `POST /claim` | `{"workerId":"gpu-jupyter06-1"}` | 200 `{jobId, attemptNo, draftId, photoVersion, contentType, sizeBytes, downloadUrl, downloadUrlExpiresAt}`, 할 일이 없으면 204 |
+| `POST /{jobId}/complete` | `{attemptNo, state, observations:[{observationId, text}], model, promptVersion}` | null |
+| `POST /{jobId}/fail` | `{attemptNo, failCode, failReason, retryable}` | null |
+
+- `downloadUrl`은 **원본 사진**입니다. 워커는 메모리에서 가린 뒤 VLM에 넣고, 원본·가린 사본을 디스크와 로그에 남기지 않습니다.
+- 맡은 작업은 `PROCESSING`이 되어 다른 워커가 맡지 않습니다. 시간 안에 안 끝나면 워치독이 FAILED로 끝냅니다(기본 5분). 맡은 워커가 없을 때도 5분 뒤 FAILED입니다.
+- 지난 attempt의 결과는 409 `DEID_LEASE_INVALID`, 없는 작업은 404 `DEID_TASK_NOT_FOUND`입니다. 같은 결과 재전송과 취소된 작업은 200이며 반영하지 않습니다.
+- `retryable`은 기록만 합니다. 관찰이 실패하면 초안은 바로 READY + FAILED이고 자동 재시도는 없습니다.
+
 ### 백엔드 검증과 처리
 
 - 제안의 `checklistItemId`는 요청 `candidates` 안에만, `observationId`는 저장한 관찰문 안에만 있어야 합니다. 벗어나면 그 제안만 버리고 로그에는 ID·개수만 남깁니다. 같은 항목 중복 제안은 첫 번째만 씁니다.
@@ -212,7 +216,7 @@ ALTER TABLE field_record
 
 ### 배포 순서
 
-1. **AI 서버 먼저:** `schemaVersion: 2`와 두 단계를 받을 수 있게 배포합니다. 품질 점검(v1)은 그대로입니다.
+1. **AI 쪽 먼저:** EC2 AI 서버는 항목 추천 `schemaVersion: 2`를 받게, GPU 워커는 관찰 폴링을 돌게 배포합니다. 품질 점검(v1)은 그대로입니다.
 2. **백엔드:** 이 변경을 배포합니다(분석 설정 꺼짐이라 동작은 그대로).
 3. **분석 켜기:** 백엔드 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`(사진 작업 큐 `PHOTO_JOB_ENABLED=true` 필요).
 4. 되돌리기: 설정을 끄면 새 초안은 바로 `READY`입니다. 이미 분석 중인 초안은 결과가 오면 반영되고, 안 오면 시간 초과로 `FAILED`가 됩니다.

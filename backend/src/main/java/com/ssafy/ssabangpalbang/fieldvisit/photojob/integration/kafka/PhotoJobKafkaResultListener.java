@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityVerdict;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobResultHandler;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -39,10 +40,8 @@ public class PhotoJobKafkaResultListener {
     private static final int MAX_CRITERIA_VERSION_LENGTH = 50;
     private static final int MAX_ISSUES = 8;
     private static final Pattern ISSUE_CODE = Pattern.compile("[A-Z][A-Z_]{0,39}");
-    private static final int MAX_OBSERVATIONS = 20;
     private static final int MAX_SUGGESTIONS = 50;
     private static final int MAX_OBSERVATION_ID_LENGTH = 50;
-    private static final int MAX_OBSERVATION_LENGTH = 1000;
     private static final int MAX_SUGGESTION_TEXT_LENGTH = 2000;
     private static final int MAX_REASON_LENGTH = 500;
     private static final Set<String> UNCERTAINTIES = Set.of("LOW", "MEDIUM", "HIGH");
@@ -108,28 +107,9 @@ public class PhotoJobKafkaResultListener {
         requireNoFailure(message);
         return switch (message.stage()) {
             case QUALITY_CHECK -> handleQualityCompleted(message);
-            case OBSERVATION -> handleObservationCompleted(message);
+            case OBSERVATION -> throw new IllegalArgumentException("stage");
             case ITEM_SUGGESTION -> handleSuggestionCompleted(message);
         };
-    }
-
-    private PhotoJobResultHandler.Outcome handleObservationCompleted(PhotoJobResultMessage message) {
-        require(message.quality() == null, "quality");
-        require(message.suggestion() == null, "suggestion");
-        PhotoJobResultMessage.Observation observation = message.observation();
-        require(observation != null, "observation");
-        require(observation.state() != null, "observation.state");
-        requireMeta(observation.meta(), "observation.meta");
-        require(observation.observations() != null
-                && observation.observations().size() <= MAX_OBSERVATIONS, "observation.observations");
-        for (PhotoJobResultMessage.ObservationItem item : observation.observations()) {
-            require(item != null, "observation.observations");
-            requireText(item.observationId(), "observation.observationId", MAX_OBSERVATION_ID_LENGTH);
-            requireText(item.text(), "observation.text", MAX_OBSERVATION_LENGTH);
-        }
-        return resultHandler.handleObservationCompleted(
-                message.jobId(), message.attemptNo(), observation, message.completedAt()
-        );
     }
 
     private PhotoJobResultHandler.Outcome handleSuggestionCompleted(PhotoJobResultMessage message) {
@@ -236,6 +216,8 @@ public class PhotoJobKafkaResultListener {
         requireText(message.jobId(), "jobId", MAX_JOB_ID_LENGTH);
         require(message.attemptNo() != null && message.attemptNo() >= 1, "attemptNo");
         require(message.stage() != null, "stage");
+        // 관찰(AI-004)은 GPU 워커가 내부 API로 돌려준다.
+        require(message.stage() != PhotoJobStage.OBSERVATION, "stage");
         // 품질 점검은 schemaVersion 1, BE-076 분석 단계는 2다.
         int expectedVersion = message.stage().isDraftAnalysis()
                 ? PhotoJobRequestMessage.DRAFT_ANALYSIS_SCHEMA_VERSION

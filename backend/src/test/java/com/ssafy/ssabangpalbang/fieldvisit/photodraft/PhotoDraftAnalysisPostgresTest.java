@@ -8,17 +8,22 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.kafka.PhotoJobRe
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobResultHandler;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.service.GatewayMediaAccessUrlProvider;
+import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.junit.jupiter.Container;
@@ -26,11 +31,18 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * BE-076(S15P31F104-236) 2단계: 사진 초안 AI 분석(관찰 → 항목 추천)을 실제 PostgreSQL(Flyway 전체, V89 포함)에서 검증한다.
@@ -47,11 +59,16 @@ import static org.assertj.core.api.Assertions.assertThat;
         "ssabangpalbang.fieldvisit.photo-job.consumer-group=photo-analysis-test",
         "ssabangpalbang.fieldvisit.photo-job.outbox-poll-interval=1h",
         "ssabangpalbang.fieldvisit.photo-job.watchdog-interval=1h",
-        "ssabangpalbang.fieldvisit.photo-draft-analysis.enabled=true"
+        "ssabangpalbang.fieldvisit.photo-draft-analysis.enabled=true",
+        "ssabangpalbang.deidentification.enabled=true",
+        "ssabangpalbang.deidentification.token=" + PhotoDraftAnalysisPostgresTest.WORKER_TOKEN
 })
 @ActiveProfiles("test")
+@AutoConfigureMockMvc
 @Testcontainers
 class PhotoDraftAnalysisPostgresTest {
+
+    static final String WORKER_TOKEN = "test-worker-token-0123456789abcdef";
 
     private static final OffsetDateTime DONE = OffsetDateTime.parse("2026-10-30T20:00:05+09:00");
     private static final PhotoJobResultMessage.Meta META = new PhotoJobResultMessage.Meta("test-model", "v1");
@@ -108,6 +125,12 @@ class PhotoDraftAnalysisPostgresTest {
     private PhotoJobResultHandler resultHandler;
 
     @Autowired
+    private PhotoObservationTaskService observationTasks;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -125,19 +148,87 @@ class PhotoDraftAnalysisPostgresTest {
     void setUp() {
         cleanup();
         seed();
+        when(mediaAccessUrlProvider.issue(anyLong()))
+                .thenReturn(new MediaAccessUrl("https://storage.test/signed", Instant.parse("2026-10-30T12:00:00Z")));
     }
 
     @Test
-    void 접수하면_분석_중이고_관찰_작업이_초안에_연결돼_발행_대기열에_들어간다() throws Exception {
+    void 접수하면_분석_중이고_관찰_작업은_Kafka로_보내지_않고_GPU_워커가_맡을_때까지_기다린다() {
         PhotoDraftResponse created = create();
 
         assertThat(created.status()).isEqualTo("ANALYZING");
         assertThat(created.analysis().state()).isEqualTo("RUNNING");
         assertThat(count("SELECT count(*) FROM photo_job WHERE draft_id = ? AND stage = 'OBSERVATION' "
-                + "AND field_record_id IS NULL AND status = 'PENDING'", created.draftId())).isEqualTo(1);
-        JsonNode payload = latestPayload(created.draftId(), "OBSERVATION");
-        assertThat(payload.get("draftId").asLong()).isEqualTo(created.draftId());
-        assertThat(payload.get("photoVersion").asText()).isEqualTo("file-" + photoFileId);
+                + "AND field_record_id IS NULL AND status = 'PENDING' AND last_dispatched_at IS NOT NULL",
+                created.draftId())).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM photo_job_outbox")).isZero();
+    }
+
+    @Test
+    void 워커는_토큰이_있어야_관찰_작업을_맡고_맡은_작업은_다른_워커에게_가지_않는다() throws Exception {
+        Long draftId = create().draftId();
+        String body = "{\"workerId\":\"gpu-1\"}";
+
+        mockMvc.perform(post("/internal/v1/deidentification/observation-tasks/claim")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/internal/v1/deidentification/observation-tasks/claim")
+                        .header("Authorization", "Bearer " + WORKER_TOKEN)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.draftId").value(draftId))
+                .andExpect(jsonPath("$.data.attemptNo").value(1))
+                .andExpect(jsonPath("$.data.photoVersion").value("file-" + photoFileId))
+                .andExpect(jsonPath("$.data.downloadUrl").value("https://storage.test/signed"));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM photo_job WHERE draft_id = ?",
+                String.class, draftId)).isEqualTo("PROCESSING");
+        mockMvc.perform(post("/internal/v1/deidentification/observation-tasks/claim")
+                        .header("Authorization", "Bearer " + WORKER_TOKEN)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void 워커가_돌려준_관찰문으로_항목_추천을_넣고_지난_attempt는_거부한다() {
+        Long draftId = create().draftId();
+        String jobId = observationTasks.claim().orElseThrow().jobId();
+        var result = new PhotoJobResultMessage.Observation(PhotoJobResultMessage.AnalysisState.SUCCEEDED,
+                List.of(new PhotoJobResultMessage.ObservationItem("obs-1", "물 고임")), META);
+
+        assertThatThrownBy(() -> observationTasks.complete(jobId, 9, result))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.DEID_LEASE_INVALID);
+        observationTasks.complete(jobId, 1, result);
+        observationTasks.complete(jobId, 1, result);
+
+        assertThat(count("SELECT count(*) FROM field_photo_draft_observation WHERE draft_id = ?", draftId))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM photo_job_outbox o JOIN photo_job j ON j.id = o.photo_job_id "
+                + "WHERE j.draft_id = ? AND j.stage = 'ITEM_SUGGESTION'", draftId)).isEqualTo(1);
+    }
+
+    @Test
+    void 워커_실패와_받을_수_없는_사진은_초안을_READY_FAILED로_끝낸다() {
+        Long reported = create().draftId();
+        String jobId = observationTasks.claim().orElseThrow().jobId();
+        observationTasks.fail(jobId, 1, "VLM_TIMEOUT", "timeout", true);
+        assertThat(get(reported).analysis().failCode()).isEqualTo("VLM_TIMEOUT");
+
+        Long other = jdbcTemplate.queryForObject("""
+                INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,
+                                       size_bytes, upload_status)
+                VALUES (?, ?, 'FIELD_PHOTO', 'p.jpg', ?, 'image/jpeg', 10, 'COMPLETED')
+                RETURNING id
+                """, Long.class, memberId, studyId, "field/" + UUID.randomUUID() + ".jpg");
+        Long unavailable = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), other)).body().draftId();
+        jdbcTemplate.update("UPDATE file_meta SET deleted_at = now() WHERE id = ?", other);
+
+        assertThat(observationTasks.claim()).isEmpty();
+        assertThat(get(unavailable).status()).isEqualTo("READY");
+        assertThat(get(unavailable).analysis().failCode()).isEqualTo("PHOTO_NOT_FOUND");
     }
 
     @Test
