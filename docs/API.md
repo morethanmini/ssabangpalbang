@@ -40385,3 +40385,27 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 ## BE-041 문의 집계 연결 (2026-11-02)
 
 기존 performance 응답의 inquiries에 INQUIRY_ACCEPTED/REJECTED/VALID/INVALID/DISPUTED 단계를 추가한다. 수락/거절은 발생 이력, 유효/무효/분쟁은 현재 상태 기준이다. 뒤늦은 분쟁·철회·정책 교체로 과거 날짜의 현재 유효 건수가 감소할 수 있다. 수락/거절/유효를 단순 합산하지 않는다. 승인 유효 정책이 없으면 unavailableStages.validInquiry=POLICY_PENDING, 금융 원장 소스는 contractInvoicePayment=NO_IMPLEMENTED_SOURCE 유지. KST [from,to), 업체 조회 grant/관리자 BM 권한·no-store는 동일하다. [집계 계약](requirements/BE-041.md) 참조.
+## BE-042 관리자 계약·테스트 청구 원장 (2026-11-02)
+
+상세 정책: [BE-042](requirements/BE-042.md). 모든 경로는 `/api/v1/admin/bm/businesses/{businessId}/billing` 기준이며 관리자 BM 세션 쿠키와 쓰기 CSRF가 필요하다. 응답은 no-store. 앱 JWT, 기존 사업자 성과 조회 grant는 접근 권한이 아니다. `app.billing.enabled` 기본 false; LIVE/실청구 경로 없음. 요청의 `testOnly:true` 필수.
+
+| 메서드·상대 경로 | 입력 | 결과 |
+|---|---|---|
+| GET `/capability` | 없음 | enabled, liveBillingEnabled=false, mode=TEST_ONLY |
+| POST `/contracts` | requestId(UUID), testOnly, terms | 201 계약 초안 |
+| GET `/contracts` / `/contracts/{id}` | 없음 | 계약 버전 목록/상세 |
+| POST `/contracts/{id}/sign` | requestId, testOnly, evidenceReference | 서명 확인; 미완성 정책 409 |
+| GET `/contracts/{id}/estimate` | from, to(ISO date) | quantity, amounts(net/tax/total), sources |
+| POST `/invoices` | requestId, testOnly, contractId, from, to | 201 청구 원본/문의 스냅샷 |
+| GET `/invoices` / `/invoices.csv` | from, to(청구 시작일 기준, 최대 366일) | 최대 200건, TEST_ONLY CSV |
+| GET `/invoices/{id}` | 없음 | 원금/조정 후 금액/입금/잔액/상태/버전/근거/보류 사유 |
+| GET `/contracts/{id}/history` / `/invoices/{id}/history` | after(마지막 operation id, 기본 0), size(1~100, 기본 50) | 관리자·증빙·수정 전후 감사 이력, cursor 순서 |
+| POST `/invoices/{id}/actions` | requestId, version, testOnly, action, evidenceReference | ISSUE/HOLD/RELEASE/VOID |
+| POST `/invoices/{id}/adjustments` | requestId, version, testOnly, netDelta(KRW), reason, evidenceReference | 별도 증감액·계약 세액 계산 |
+| POST `/invoices/{id}/payments` | requestId, version, testOnly, amount(양수 KRW), receivedAt, evidenceReference, reversalOf?(원래 입금 UUID) | 수기 테스트 입금·전액 취소 |
+
+`terms`: kind(PRESALE/MOVING/INTERIOR/BROKER), resourceId(캠페인/제휴 프로필/중개사 사무소), reference, version, startsOn, endsOn, unitPriceKrw?, vatBps?, taxRounding?(DOWN/HALF_UP), scopeReference?, billingCycleReference?, duplicatePolicyReference?, objectionPolicyReference?, adjustmentPolicyReference?, qualificationPolicyVersion?(제휴 필수), evidenceReference?. null은 미정이며 0으로 대체하지 않는다. ref는 `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}` 내부 증빙 ID만 허용. 임의 문구·URL·연락처를 넣지 않는다.
+
+정상 예시(테스트 전용): 단가 10,000 KRW × 유효 문의 1건, vatBps=1000, DOWN이면 net=10,000/tax=1,000/total=11,000. 이는 운영 단가·세율 확정이 아니다. 금액·주기·정책 문서가 없으면 계약 저장만 허용. 중개사 문의당 과금은 없음.
+
+오류: 400 잘못된 날짜/금액/증빙, 401 관리자 세션 없음, 403 BM/CSRF 없음, 404 업체 범위 밖 ID, 409 BILLING_TEST_ONLY/POLICY_PENDING/PERIOD_OPEN/CONFLICT/STATE_INVALID/SOURCE_CHANGED, 503 BILLING_DISABLED. 같은 업체+requestId의 동일 본문은 재사용 가능하지만 변경 본문/다른 API 재사용은 409. row version은 각 변경 후 증가한다. 제휴 청구 생성은 KST to가 도래한 닫힌 집계 기간만 허용하며, 열린 기간은 estimate만 가능하다. 회원 잠금과 사업자 잠금 사이에 대상 집합이 늘면 SOURCE_CHANGED로 재조회한다. 단가·세율·금액·버전은 JSON 정수만 허용하며 소수/숫자 문자열을 묵시적으로 정수 변환하지 않는다.
