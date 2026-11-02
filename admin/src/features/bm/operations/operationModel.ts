@@ -167,3 +167,17 @@ export function unavailableStageLabel(stage: string) {
     )[stage] ?? stage
   );
 }
+export function inquiryStageLabel(stage: string) {
+  return (
+    ({
+      INQUIRY_RECEIVED: '접수',
+      INQUIRY_DELIVERED: '수동 전달 기록',
+      INQUIRY_COMPLETED: '상담 목적 달성',
+      INQUIRY_ACCEPTED: '업체 수락',
+      INQUIRY_REJECTED: '업체 거절',
+      INQUIRY_VALID: '현재 유효 상담',
+      INQUIRY_INVALID: '무효 상담',
+      INQUIRY_DISPUTED: '이의제기 보류',
+    } as Record<string, string>)[stage] ?? stage
+  );
+}

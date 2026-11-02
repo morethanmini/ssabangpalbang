@@ -27,11 +27,11 @@
 
 **Interfaces:** consumes `adminAction(UUID, InquiryAction) -> InquiryView`; produces acceptanceStatus/acceptedAt/rejectedAt/validityStatus/validityReason/qualificationPolicyVersion/reviewedAt/qualifiedAt plus billingCandidate. Extended InquiryAction retains its five-argument constructor; adds reasonCode/policyVersion/duplicateChecked/exclusionsChecked.
 
-- [ ] Write PG tests for accepted-only-after-delivery, valid-before-policy denied, approved valid, duplicate/fraud/internal exclusions, dispute/cancel invalidation, retry/hash conflict, concurrent cancellation, policy rotation and metrics exactly-once. Expected statuses include PENDING/ACCEPTED/REJECTED, PENDING/VALID/INVALID/DISPUTED.
-- [ ] Run `gradlew.bat postgresTest --tests '*InquiryWorkflowPostgresTest'`; verify new behaviors fail because missing actions.
-- [ ] Add migration and minimal transactional implementation; new policy defaults off; record only stored-state metrics.
-- [ ] Add real BM cookie/CSRF HTTP qualification test and run inquiry PG/HTTP suites; expect zero failures.
-- [ ] Update BE-040, API, ERD and privacy docs, run normal backend test + selected PG; commit with key172.
+- [x] Write PG tests for accepted-only-after-delivery, valid-before-policy denied, approved valid, duplicate/fraud/internal exclusions, dispute/cancel invalidation, retry/hash conflict, concurrent cancellation, policy rotation and metrics exactly-once. Expected statuses include PENDING/ACCEPTED/REJECTED, PENDING/VALID/INVALID/DISPUTED.
+- [x] Run `gradlew.bat postgresTest --tests '*InquiryWorkflowPostgresTest'`; verify new behaviors fail because missing actions (Docker outage used real JDBC RED first; full PG followed).
+- [x] Add migration and minimal transactional implementation; new policy defaults off; record only stored-state metrics.
+- [x] Add real BM cookie/CSRF HTTP qualification test and run inquiry PG/HTTP suites; expect zero failures.
+- [x] Update BE-040, API, ERD and privacy docs, run normal backend test + selected PG; commit with key172.
 
 ### Task 2: BE-041 집계 연결
 
@@ -39,8 +39,8 @@
 
 **Interfaces:** consumes Task1 bm_inquiry state/timestamps and InquiryPolicy; produces InquiryRow stages INQUIRY_ACCEPTED/REJECTED/VALID/INVALID/DISPUTED and removes implemented unavailable-stage placeholders.
 
-- [ ] Start key173 branch at Task1 head and push existing-started branch; confirm Jira In Progress.
-- [ ] Add failing PG tests for actual workflow facts, KST boundary, dispute/withdraw/current-policy exclusion, cross-business scope; run to see missing rows.
-- [ ] Implement source query and stage labels, test pending policy remains unavailable and no finance facts invented.
-- [ ] Run full backend normal tests + selected PG and full admin tests/build; expect zero failures.
-- [ ] Update documents/evidence; commit with key173; perform one fresh whole-branch review and fix important findings with RED→GREEN.
+- [x] Start key173 branch at latest develop and register it before locally integrating Task1; confirm Jira In Progress.
+- [x] Add failing PG tests for actual workflow facts, KST boundary, dispute/withdraw/current-policy exclusion, cross-business scope; run to see missing rows.
+- [x] Implement source query and stage labels, test pending policy remains unavailable and no finance facts invented.
+- [x] Run full backend normal tests + selected PG and full admin tests/build; expect zero failures.
+- [x] Update documents/evidence; commit with key173; perform one fresh whole-branch review and fix important findings with RED→GREEN.
