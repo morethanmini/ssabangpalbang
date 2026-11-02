@@ -57,6 +57,11 @@ public class PropertyListingService {
     public ListingResponse get(Long id) {
         access.requireActiveBmAdmin();var r=row(id);if(r.getDeletedAt()!=null)throw error(ErrorCode.LISTING_NOT_FOUND);return response(r);
     }
+    public java.util.List<com.ssafy.ssabangpalbang.listing.repository.PropertyListingRepository.ApartmentOption> searchApartments(String keyword) {
+        access.requireActiveBmAdmin();
+        String escaped=keyword==null?"":keyword.strip().replace("!","!!").replace("%","!%").replace("_","!_");
+        return listings.searchApartmentOptions("%"+escaped+"%",org.springframework.data.domain.PageRequest.of(0,20));
+    }
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public ListingResponse.Page<ListingResponse> list(Long officeId,Long apartmentId,ListingContent.TradeType type,ListingStatus status,int page,int size) {
         access.requireActiveBmAdmin();

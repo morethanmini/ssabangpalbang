@@ -9,6 +9,7 @@ public enum ListingResponseCode implements ResponseCode {
     LISTING_ALREADY_CREATED("LISTING_ALREADY_CREATED","현재 관리 매물을 반환합니다."),
     LISTING_GET_SUCCESS("LISTING_GET_SUCCESS","관리 매물을 조회했습니다."),
     LISTING_LIST_SUCCESS("LISTING_LIST_SUCCESS","관리 매물 목록을 조회했습니다."),
+    LISTING_APARTMENT_SEARCH_SUCCESS("LISTING_APARTMENT_SEARCH_SUCCESS","매물에 연결할 단지를 검색했습니다."),
     LISTING_UPDATED("LISTING_UPDATED","매물 내용을 수정했습니다. 재검수가 필요합니다."),
     LISTING_STATUS_CHANGED("LISTING_STATUS_CHANGED","매물 운영 상태를 변경했습니다."),
     LISTING_REVIEWED("LISTING_REVIEWED","매물 검수 결과를 기록했습니다."),

@@ -1,10 +1,10 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Button, Card, Empty, Table, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Flex, Select, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { businessKeys, getBusinesses, type Business } from '@/api/businesses';
+import { businessKeys, getBusinesses, type Business, type BusinessType } from '@/api/businesses';
 import { BRAND, SOFT_SHADOW } from '@/brand';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
@@ -25,12 +25,15 @@ export function BusinessListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const pageParam = Number(searchParams.get('page'));
   const page = Number.isInteger(pageParam) && pageParam >= 1 ? pageParam : 1;
+  const typeParam = searchParams.get('type') as BusinessType | null;
+  const type = typeParam && typeParam in BUSINESS_TYPE_LABELS ? typeParam : undefined;
+  const types = type ? [type] : [];
   const [creating, setCreating] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const query = useQuery({
-    queryKey: businessKeys.list(page - 1, PAGE_SIZE),
-    queryFn: () => getBusinesses(page - 1, PAGE_SIZE),
+    queryKey: businessKeys.list(page - 1, PAGE_SIZE, types),
+    queryFn: () => getBusinesses(page - 1, PAGE_SIZE, types),
     placeholderData: keepPreviousData,
   });
 
@@ -47,72 +50,89 @@ export function BusinessListPage() {
       />
 
       <Card variant="borderless" style={{ borderRadius: 20, boxShadow: SOFT_SHADOW }}>
-        {query.isError && !query.data ? (
-          <QueryErrorResult error={query.error} onRetry={() => void query.refetch()} />
-        ) : (
-          <Table<Business>
-            rowKey="businessId"
-            loading={query.isFetching}
-            dataSource={query.data?.items}
-            onRow={(item) => ({
-              onClick: () => setSelectedId(item.businessId),
-              style: { cursor: 'pointer' },
-            })}
-            locale={{
-              emptyText: query.isLoading ? ' ' : <Empty description="등록된 업체가 없어요." />,
-            }}
-            columns={[
-              {
-                title: '상호',
-                render: (_, item) => (
-                  <Typography.Link onClick={() => setSelectedId(item.businessId)}>
-                    {item.details.businessName}
-                  </Typography.Link>
-                ),
-              },
-              {
-                title: '유형',
-                width: 120,
-                render: (_, item) => BUSINESS_TYPE_LABELS[item.details.businessType],
-              },
-              {
-                title: '상태',
-                width: 100,
-                render: (_, item) => (
-                  <Tag color={BUSINESS_STATUS_COLORS[item.status]}>
-                    {BUSINESS_STATUS_LABELS[item.status]}
-                  </Tag>
-                ),
-              },
-              {
-                title: '노출',
-                width: 90,
-                render: (_, item) =>
-                  item.displayEligible ? (
-                    <Tag color="green">가능</Tag>
-                  ) : (
-                    <Typography.Text style={{ color: BRAND.muted }}>안 됨</Typography.Text>
-                  ),
-              },
-              { title: '담당자', width: 120, render: (_, item) => item.details.contactName },
-              { title: '연락처', width: 150, render: (_, item) => item.details.contactPhone },
-              {
-                title: '수정 시각',
-                dataIndex: 'updatedAt',
-                width: 150,
-                render: (value: string) => formatDateTime(value),
-              },
-            ]}
-            pagination={{
-              current: page,
-              pageSize: PAGE_SIZE,
-              total: query.data?.totalElements ?? 0,
-              showSizeChanger: false,
-              showTotal: (total) => `총 ${formatNumber(total)}건`,
-              onChange: (next) => setSearchParams(next > 1 ? { page: String(next) } : {}),
-            }}
+        <Flex vertical gap={16}>
+          <Select
+            style={{ width: 160 }}
+            value={type}
+            placeholder="유형 전체"
+            allowClear
+            options={Object.entries(BUSINESS_TYPE_LABELS).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+            onChange={(value?: BusinessType) => setSearchParams(value ? { type: value } : {})}
           />
-        )}
+          {query.isError && !query.data ? (
+            <QueryErrorResult error={query.error} onRetry={() => void query.refetch()} />
+          ) : (
+            <Table<Business>
+              rowKey="businessId"
+              loading={query.isFetching}
+              dataSource={query.data?.items}
+              onRow={(item) => ({
+                onClick: () => setSelectedId(item.businessId),
+                style: { cursor: 'pointer' },
+              })}
+              locale={{
+                emptyText: query.isLoading ? ' ' : <Empty description="등록된 업체가 없어요." />,
+              }}
+              columns={[
+                {
+                  title: '상호',
+                  render: (_, item) => (
+                    <Typography.Link onClick={() => setSelectedId(item.businessId)}>
+                      {item.details.businessName}
+                    </Typography.Link>
+                  ),
+                },
+                {
+                  title: '유형',
+                  width: 120,
+                  render: (_, item) => BUSINESS_TYPE_LABELS[item.details.businessType],
+                },
+                {
+                  title: '상태',
+                  width: 100,
+                  render: (_, item) => (
+                    <Tag color={BUSINESS_STATUS_COLORS[item.status]}>
+                      {BUSINESS_STATUS_LABELS[item.status]}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: '노출',
+                  width: 90,
+                  render: (_, item) =>
+                    item.displayEligible ? (
+                      <Tag color="green">가능</Tag>
+                    ) : (
+                      <Typography.Text style={{ color: BRAND.muted }}>안 됨</Typography.Text>
+                    ),
+                },
+                { title: '담당자', width: 120, render: (_, item) => item.details.contactName },
+                { title: '연락처', width: 150, render: (_, item) => item.details.contactPhone },
+                {
+                  title: '수정 시각',
+                  dataIndex: 'updatedAt',
+                  width: 150,
+                  render: (value: string) => formatDateTime(value),
+                },
+              ]}
+              pagination={{
+                current: page,
+                pageSize: PAGE_SIZE,
+                total: query.data?.totalElements ?? 0,
+                showSizeChanger: false,
+                showTotal: (total) => `총 ${formatNumber(total)}건`,
+                onChange: (next) =>
+                  setSearchParams({
+                    ...(type ? { type } : {}),
+                    ...(next > 1 ? { page: String(next) } : {}),
+                  }),
+              }}
+            />
+          )}
+        </Flex>
       </Card>
 
       <BusinessCreateModal

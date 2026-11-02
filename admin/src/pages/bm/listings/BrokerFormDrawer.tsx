@@ -10,7 +10,7 @@ import {
   type BrokerDetails,
   type BrokerOffice,
 } from '@/api/brokerOffices';
-import { businessKeys, getBusinesses } from '@/api/businesses';
+import { businessKeys, getBusinesses, type BusinessType } from '@/api/businesses';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { REGION_OPTIONS } from '@/pages/bm/ads/campaignModel';
 import {
@@ -26,6 +26,9 @@ import {
   toBrokerFormValues,
   type BrokerFormValues,
 } from './brokerModel';
+
+// shortcut: 이 유형의 최근 100개까지만 고를 수 있다. 업체가 더 늘면 서버 검색을 붙인다.
+const PICKER_TYPES: BusinessType[] = ['REAL_ESTATE_BROKER'];
 
 const STALE_CODES = ['BROKER_VERSION_CONFLICT', 'BROKER_NOT_FOUND'];
 const required = (message: string) => [{ required: true, whitespace: true, message }];
@@ -80,12 +83,10 @@ function BrokerForm({
   const attempt = useRef<CreateAttempt | null>(null);
   const editing = office !== null;
   const businesses = useQuery({
-    queryKey: businessKeys.list(0, 100),
-    queryFn: () => getBusinesses(0, 100),
+    queryKey: businessKeys.list(0, 100, PICKER_TYPES),
+    queryFn: () => getBusinesses(0, 100, PICKER_TYPES),
   });
-  const brokerBusinesses = (businesses.data?.items ?? []).filter(
-    (item) => item.details.businessType === 'REAL_ESTATE_BROKER',
-  );
+  const brokerBusinesses = businesses.data?.items ?? [];
 
   const mutation = useMutation({
     mutationFn: async ({

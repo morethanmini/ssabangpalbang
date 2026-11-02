@@ -44,4 +44,19 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
 
     @Query("select p.id from PropertyListing p where p.deletedAt is null and p.status=com.ssafy.ssabangpalbang.listing.domain.ListingStatus.ACTIVE and p.apartmentId=:apartment and (:before is null or p.id<:before) order by p.id desc")
     List<Long> publicIds(@Param("apartment") Long apartment,@Param("before") Long before,Pageable page);
+
+    /** 매물 등록용 서울 단지 검색. APARTMENT 권한 없이 BM 관리자가 쓰므로 고르는 데 필요한 값만 준다. */
+    interface ApartmentOption { Long getId(); String getName(); String getAddress(); String getDistrictName(); }
+
+    @org.springframework.data.jpa.repository.Query("""
+            SELECT a.id AS id, a.name AS name, a.address AS address, a.districtName AS districtName
+            FROM Apartment a
+            WHERE a.districtCode LIKE '11%'
+              AND (a.name LIKE :pattern ESCAPE '!' OR a.address LIKE :pattern ESCAPE '!')
+            ORDER BY a.name, a.id
+            """)
+    java.util.List<ApartmentOption> searchApartmentOptions(
+            @org.springframework.data.repository.query.Param("pattern") String pattern,
+            org.springframework.data.domain.Pageable pageable
+    );
 }
