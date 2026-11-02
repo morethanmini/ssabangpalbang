@@ -22,7 +22,7 @@ Jira: [S15P31F104-280](https://ssafy.atlassian.net/browse/S15P31F104-280), 실�
 ## 남은 인계·경계
 
 - 기존 MR !200/!193/!183은 최신 develop의 migration이 소스에 없어서 실패 중. 작성자가 최신 develop을 반영하고 재검사해야 함. 이를 실제 migration 삭제라고 단정하지 않음.
-- 완료 코드와 문서는 로컬 커밋 상태이며 별도 푸시/MR 요청을 기다림. Jira는 In Progress 유지. 운영 앱/DB 배포나 MR 병합을 한 것으로 간주하지 않음.
+- 최초 적용 검증 시 코드와 문서는 로컬 커밋 상태였으며, 이후 사용자 승인에 따라 작업 브랜치를 푸시하고 develop 대상 MR로 공유한다. Jira 완료 여부는 실제 MR 병합과 완료 기준 확인에 따른다. 가드 설치를 운영 앱/DB 배포나 MR 병합으로 간주하지 않음.
 - 로컬 CLI와 선택형 pre-push hook을 제공. 다른 브랜치에 아직 코드가 없으므로 기존 hook/global hooksPath는 덮어쓰지 않음. 팀 hook 연결은 코드 MR 반영 후 안내 절차 사용.
 - polling 사이 target 변경·승인 철회 경합, 관리자 우회, 외부 서비스 장애를 원자적으로 제거했다고 주장하지 않음. 기존 CD 검토·백업·격리 복원·Flyway 검증 유지.
 
