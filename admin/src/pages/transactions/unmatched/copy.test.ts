@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import * as copy from './copy';
-import { groupFindings, groupStateTags } from './groupSummary';
+import { groupStateTags } from './groupSummary';
 import * as labels from './labels';
 import { makeGroup } from './testFixtures';
 
@@ -21,16 +21,8 @@ describe('미매칭 화면 문구', () => {
     activeRules: [{ ruleId: 17, aptDong: '103', apartmentId: 3382, apartmentName: null }],
     storedTransactionCount: 2,
   });
-  const notFound = makeGroup({
-    candidateApartmentIds: [],
-    candidateWarnings: [],
-    countsByReason: { APARTMENT_NOT_FOUND: 12 },
-  });
   const generated = [
-    copy.summarySourceText(12),
     copy.nameWithMore(['역삼미등록빌', '역삼 미등록빌']),
-    copy.sourceMissingTitle(5, 100, 340),
-    copy.sourceMissingTitle(5, 12, 12),
     copy.kaptLoadFailedInline(),
     copy.COMPARE_COPY.registeredMissing(4001),
     copy.COMPARE_COPY.candidateGone(3383),
@@ -68,7 +60,6 @@ describe('미매칭 화면 문구', () => {
     }),
     copy.SOURCE_COPY.stored(901, 2107),
     copy.SOURCE_COPY.kept(2),
-    copy.recollectStartedCopy('20261023_004'),
     copy.filterUnsupportedDetail('11500-2222', '11680-9999'),
     copy.detachedAfterDeleteCopy(17, 3),
     copy.releaseTitle(3, { status: 'COMPLETED', stillFailed: 0, failedWithError: 0 }),
@@ -78,20 +69,6 @@ describe('미매칭 화면 문구', () => {
     copy.scopeText(''),
     copy.scopeText('101'),
     ...collectStrings(groupStateTags(group)),
-    ...collectStrings(
-      groupFindings(group, { sourceMissing: { missing: 5, sampled: 100, total: 340 } }),
-    ),
-    ...collectStrings(
-      groupFindings(notFound, {
-        duplicate: { verdict: 'NO_CANDIDATE', candidates: [], kaptLoadFailures: [] },
-      }),
-    ),
-    ...collectStrings(
-      groupFindings(notFound, {
-        duplicate: { verdict: 'KAPT_LOAD_FAILED', candidates: [], kaptLoadFailures: [] },
-      }),
-    ),
-    ...collectStrings(groupFindings(notFound, { duplicate: 'UNCHECKABLE' })),
   ];
   const all = [...collectStrings(rest), ...collectStrings(labels), ...generated];
 
@@ -119,8 +96,8 @@ describe('미매칭 화면 문구', () => {
   });
 
   it('"미등재 의심"이 들어간 문구에는 항상 "확정할 수 없"이 함께 있다', () => {
+    // 판정 카드를 지워 지금은 이 문구가 없지만, 다시 쓰면 같은 규칙을 지킵니다
     const suspect = all.filter((text) => text.includes('미등재 의심'));
-    expect(suspect.length).toBeGreaterThan(0);
     for (const text of suspect) expect(text).toContain('확정할 수 없');
   });
 

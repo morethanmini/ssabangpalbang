@@ -4,27 +4,16 @@ import { Link } from 'react-router-dom';
 
 import type { TransactionGapGroup } from '@/api/transactionGaps';
 import { BRAND } from '@/brand';
-import { findSeoulDistrictName } from '@/constants/seoulDistricts';
-import { WarningTags } from '@/pages/transactions/matches/LinkTags';
-import { EMPTY_LABEL, formatDateTime, formatNumber } from '@/utils/format';
+import { formatNumber } from '@/utils/format';
 
 import { nameWithMore } from './copy';
-import { dongText, groupStateTags, periodText, reasonCounts } from './groupSummary';
-import { ReasonTags, StateTags } from './parts';
-import { groupRank, workspaceUrl, type UnmatchedListState } from './unmatchedFilters';
-
-function SubText({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: 12, color: BRAND.muted }}>{children}</div>;
-}
-
-/** 후보 경고 코드(중복 제거, 서버 순서). 합계를 내지 않습니다 */
-function warningCodes(group: TransactionGapGroup): string[] {
-  return [...new Set(group.candidateWarnings.flatMap((candidate) => candidate.warnings))];
-}
+import { StateTags } from './parts';
+import { reasonTags } from './reasonTags';
+import { workspaceUrl, type UnmatchedListState } from './unmatchedFilters';
 
 /**
  * 묶음 표. 서버 순서(미매칭 건수↓, aptSeq↑) 그대로 보여 주고 화면이 다시 정렬하지 않습니다(열 정렬 없음).
- * 순위는 페이지를 이어서 매깁니다.
+ * 아파트명·고유번호(aptSeq)·미매칭 건수·사유·후보 수만 보여 줍니다.
  */
 export function GroupTable({
   items,
@@ -53,86 +42,50 @@ export function GroupTable({
       loading={loading}
       dataSource={items}
       locale={{ emptyText }}
-      scroll={{ x: 1500 }}
+      // 다섯 열을 같은 너비로 둬 간격을 고르게 맞춥니다(아파트명만 왼쪽, 나머지는 가운데 정렬)
+      tableLayout="fixed"
+      // 좁은 화면에서는 열을 짓누르지 않고 가로 스크롤
+      scroll={{ x: 760 }}
       columns={[
         {
-          title: '순위',
-          width: 64,
-          render: (_, __, index) => `#${groupRank(page, pageSize, index)}`,
-        },
-        {
-          title: 'aptSeq / 단지명 표기',
-          width: 200,
+          title: '아파트명 / 고유번호',
+          width: '20%',
           render: (_, group) => (
-            <>
-              <Typography.Text copyable={{ text: group.aptSeq }}>{group.aptSeq}</Typography.Text>
-              <div>{nameWithMore(group.aptNames)}</div>
-            </>
-          ),
-        },
-        {
-          title: '시군구·법정동 / 도로명',
-          width: 200,
-          render: (_, group) => (
-            <>
-              <div>
-                {[
-                  findSeoulDistrictName(group.sigunguCodes[0]) ?? group.sigunguCodes[0],
-                  group.legalDongs[0]?.name,
-                ]
-                  .filter(Boolean)
-                  .join(' ') || EMPTY_LABEL}
-              </div>
-              <SubText>{nameWithMore(group.roadAddresses)}</SubText>
-            </>
+            <Flex vertical gap={2}>
+              <Typography.Text strong>{nameWithMore(group.aptNames)}</Typography.Text>
+              <Typography.Text
+                copyable={{ text: group.aptSeq }}
+                style={{ fontSize: 12, color: BRAND.muted }}
+              >
+                {group.aptSeq}
+              </Typography.Text>
+            </Flex>
           ),
         },
         {
           title: '미매칭',
-          width: 120,
+          width: '20%',
+          align: 'center',
           render: (_, group) => (
             <Typography.Text strong>{formatNumber(group.pendingGapCount)}건</Typography.Text>
           ),
         },
         {
-          title: '동',
-          width: 170,
-          render: (_, group) => dongText(group.countsByDong, 4),
-        },
-        {
-          title: '기간',
-          width: 150,
-          render: (_, group) => periodText(group.countsByMonth),
-        },
-        {
           title: '사유',
-          width: 200,
-          render: (_, group) => <ReasonTags reasons={reasonCounts(group.countsByReason)} />,
+          width: '20%',
+          align: 'center',
+          render: (_, group) => <StateTags tags={reasonTags(group)} vertical />,
         },
         {
-          title: '후보 · 확인 필요',
-          width: 170,
-          render: (_, group) => (
-            <Flex vertical gap={4}>
-              <SubText>후보 {formatNumber(group.candidateApartmentIds.length)}개</SubText>
-              <WarningTags warnings={warningCodes(group)} />
-            </Flex>
-          ),
-        },
-        {
-          title: '상태',
-          width: 220,
-          render: (_, group) => <StateTags tags={groupStateTags(group)} />,
-        },
-        {
-          title: '최근 관측',
-          width: 140,
-          render: (_, group) => formatDateTime(group.lastSeenAt),
+          title: '후보',
+          width: '20%',
+          align: 'center',
+          render: (_, group) => `${formatNumber(group.candidateApartmentIds.length)}개`,
         },
         {
           title: '',
-          width: 90,
-          fixed: 'right',
+          width: '20%',
+          align: 'center',
           render: (_, group) => <Link to={workspaceUrl(list, group.aptSeq)}>처리하기</Link>,
         },
       ]}

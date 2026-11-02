@@ -1,23 +1,21 @@
 import { ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Flex, Typography } from 'antd';
+import { Alert, Button, Card, Flex } from 'antd';
 import type { ReactNode } from 'react';
 
 import { describeQueryError, isForbiddenError } from '@/api/apiErrors';
 import { SOFT_SHADOW } from '@/brand';
 import { ToneTag } from '@/pages/transactions/matches/LinkTags';
-import { formatNumber } from '@/utils/format';
 
 import type { StateTag } from './groupSummary';
-import { GAP_REASON_LABELS, labelOf } from './labels';
 
-/** 미매칭 화면 공용 조각(카드·조회 실패·태그). 색은 227 ToneTag(BRAND)만 씁니다. */
+/** 미매칭 화면 공용 조각(카드·조회 실패·태그). 색은 227 ToneTag(BRAND)만 씁니다. 사유 태그는 reasonTags.ts */
 export function SectionCard({
   title,
   extra,
   children,
   id,
 }: {
-  title: ReactNode;
+  title?: ReactNode;
   extra?: ReactNode;
   children: ReactNode;
   id?: string;
@@ -63,35 +61,13 @@ export function LoadFailedAlert({
   );
 }
 
-export function StateTags({ tags }: { tags: readonly StateTag[] }) {
+/** vertical 이면 태그를 한 줄에 하나씩 가운데로 쌓습니다(묶음 표 사유 칸) */
+export function StateTags({ tags, vertical }: { tags: readonly StateTag[]; vertical?: boolean }) {
   return (
-    <Flex gap={4} wrap>
+    <Flex gap={4} wrap={!vertical} vertical={vertical} align={vertical ? 'center' : undefined}>
       {tags.map((tag) => (
         <ToneTag key={tag.key} tone={tag.tone}>
           {tag.label}
-        </ToneTag>
-      ))}
-    </Flex>
-  );
-}
-
-const REASON_TONES: Record<string, 'warning' | 'info' | 'neutral' | 'error'> = {
-  REVIEW_REQUIRED: 'warning',
-  AMBIGUOUS_MATCH: 'info',
-  APARTMENT_NOT_FOUND: 'neutral',
-  INVALID_FIELD: 'error',
-  PARSE_ERROR: 'error',
-};
-
-/** 사유 태그(건수 포함) */
-export function ReasonTags({ reasons }: { reasons: readonly { code: string; count?: number }[] }) {
-  if (reasons.length === 0) return <Typography.Text>—</Typography.Text>;
-  return (
-    <Flex gap={4} wrap>
-      {reasons.map((reason) => (
-        <ToneTag key={reason.code} tone={REASON_TONES[reason.code] ?? 'neutral'}>
-          {labelOf(GAP_REASON_LABELS, reason.code)}
-          {reason.count !== undefined ? ` ${formatNumber(reason.count)}` : ''}
         </ToneTag>
       ))}
     </Flex>

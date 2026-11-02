@@ -1,24 +1,18 @@
-import {
-  GAP_REASON_CODES,
-  type GapReasonCode,
-  type TransactionGapGroupFilter,
-} from '@/api/transactionGaps';
+import type { TransactionGapGroupFilter } from '@/api/transactionGaps';
 import { isSeoulDistrictCode } from '@/constants/seoulDistricts';
 import { LINK_APARTMENT_ID_PARAM, sanitizeReturnTo } from '@/pages/apartments/registerLink';
 import type { RelinkScopeChoice } from '@/pages/transactions/matches/relinkLink';
 
 /**
  * 미매칭 화면 주소 ↔ 상태.
- * - 목록: `/transactions/unmatched?districtCode=&reasonCode=&page=&reviewPage=` (화면 페이지 1부터, API 0부터)
+ * - 목록: `/transactions/unmatched?districtCode=&page=` (화면 페이지 1부터, API 0부터). 사유 필터는 없습니다(옛 reasonCode 쿼리는 무시).
  * - 작업 화면: 같은 경로 + `aptSeq`(1~20자). 목록 조건은 "목록으로"용으로 함께 둡니다. 범위 복원 `scope=COMPLEX|DONG`·`aptDong`.
  * - 제외 목록: `/transactions/unmatched/exclusions?aptSeq=&includeDeleted=true`
- * 허용 밖 값(reasonCode=FOO, districtCode=abc·서울 25구 밖)은 무시하고 요청에 넣지 않습니다.
+ * 허용 밖 값(districtCode=abc·서울 25구 밖)은 무시하고 요청에 넣지 않습니다.
  */
 export const UNMATCHED_PATH = '/transactions/unmatched';
 export const EXCLUSIONS_PATH = '/transactions/unmatched/exclusions';
 export const GROUP_PAGE_SIZE = 20;
-export const REVIEW_PAGE_SIZE = 10;
-export const REVIEW_REASON: GapReasonCode = 'REVIEW_REQUIRED';
 
 const APT_SEQ_MAX = 20;
 const APT_DONG_MAX = 30;
@@ -28,11 +22,8 @@ export type LinkScope = RelinkScopeChoice;
 
 export interface UnmatchedListState {
   districtCode?: string;
-  reasonCode?: GapReasonCode;
   /** 화면 페이지(1부터) */
   page: number;
-  /** 부분일치 확인 필요 구역 페이지(1부터) */
-  reviewPage: number;
 }
 
 export interface UnmatchedParams {
@@ -46,10 +37,6 @@ export interface UnmatchedParams {
 
 function readPage(value: string | null): number {
   return value !== null && PAGE_PATTERN.test(value) ? Number(value) : 1;
-}
-
-export function isGapReasonCode(value: string | null | undefined): value is GapReasonCode {
-  return typeof value === 'string' && (GAP_REASON_CODES as readonly string[]).includes(value);
 }
 
 export function parseScope(params: URLSearchParams): LinkScope | null {
@@ -66,12 +53,9 @@ export function parseUnmatchedParams(search: string): UnmatchedParams {
   const params = new URLSearchParams(search);
   const list: UnmatchedListState = {
     page: readPage(params.get('page')),
-    reviewPage: readPage(params.get('reviewPage')),
   };
   const districtCode = params.get('districtCode');
   if (isSeoulDistrictCode(districtCode)) list.districtCode = districtCode;
-  const reasonCode = params.get('reasonCode');
-  if (isGapReasonCode(reasonCode)) list.reasonCode = reasonCode;
 
   const rawAptSeq = params.get('aptSeq');
   const aptSeq = rawAptSeq?.trim() ?? null;
@@ -93,9 +77,7 @@ export function toUnmatchedSearch(state: {
   const params = new URLSearchParams();
   const { list } = state;
   if (list.districtCode) params.set('districtCode', list.districtCode);
-  if (list.reasonCode) params.set('reasonCode', list.reasonCode);
   if (list.page && list.page > 1) params.set('page', String(list.page));
-  if (list.reviewPage && list.reviewPage > 1) params.set('reviewPage', String(list.reviewPage));
   const aptSeq = state.aptSeq?.trim();
   if (aptSeq) params.set('aptSeq', aptSeq);
   if (aptSeq && state.scope?.kind === 'COMPLEX') params.set('scope', 'COMPLEX');
@@ -127,52 +109,22 @@ export function workspaceUrl(
 export function toGroupRequest(list: UnmatchedListState): TransactionGapGroupFilter {
   const request: TransactionGapGroupFilter = { page: list.page - 1, size: GROUP_PAGE_SIZE };
   if (list.districtCode) request.districtCode = list.districtCode;
-  if (list.reasonCode) request.reasonCode = list.reasonCode;
   return request;
 }
 
-/**
- * "부분일치 확인 필요" 구역 요청: 같은 시군구 + reasonCode=REVIEW_REQUIRED, 자체 페이지.
- * 사유 필터를 고르면 구역을 숨깁니다(null).
- */
-export function toReviewRequest(list: UnmatchedListState): TransactionGapGroupFilter | null {
-  if (list.reasonCode) return null;
-  const request: TransactionGapGroupFilter = {
-    reasonCode: REVIEW_REASON,
-    page: list.reviewPage - 1,
-    size: REVIEW_PAGE_SIZE,
-  };
-  if (list.districtCode) request.districtCode = list.districtCode;
-  return request;
-}
-
-/** 필터 하나를 바꾸면 두 구역 모두 1페이지로 */
+/** 필터 하나를 바꾸면 1페이지로 */
 export function updateListState(
   list: UnmatchedListState,
-  patch: Partial<Pick<UnmatchedListState, 'districtCode' | 'reasonCode'>>,
+  patch: Partial<Pick<UnmatchedListState, 'districtCode'>>,
 ): UnmatchedListState {
-  const next: UnmatchedListState = { ...list, ...patch, page: 1, reviewPage: 1 };
+  const next: UnmatchedListState = { ...list, ...patch, page: 1 };
   if (!next.districtCode) delete next.districtCode;
-  if (!next.reasonCode) delete next.reasonCode;
   return next;
 }
 
 export function hasListFilter(list: UnmatchedListState): boolean {
-  return Boolean(list.districtCode || list.reasonCode);
+  return Boolean(list.districtCode);
 }
-
-export interface UnmatchedQuickView {
-  key: string;
-  label: string;
-  reasonCode: GapReasonCode;
-}
-
-/** 빠른 보기: 사유 필터 1개(다른 조건 유지, 페이지 처음으로) */
-export const UNMATCHED_QUICK_VIEWS: readonly UnmatchedQuickView[] = [
-  { key: 'ambiguous', label: '후보 여러 개', reasonCode: 'AMBIGUOUS_MATCH' },
-  { key: 'notFound', label: '기존 단지를 찾지 못함', reasonCode: 'APARTMENT_NOT_FOUND' },
-  { key: 'invalid', label: '원문 값 오류', reasonCode: 'INVALID_FIELD' },
-];
 
 /** 서버 순서 그대로의 순위(#1부터, 페이지 이어서). page 는 화면 페이지(1부터) */
 export function groupRank(page: number, size: number, index: number): number {

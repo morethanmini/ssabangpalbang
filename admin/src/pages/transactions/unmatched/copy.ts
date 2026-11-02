@@ -23,53 +23,26 @@ export const NOT_CONFIRMABLE = 'K-apt 등록 여부는 확정할 수 없어요';
 
 export const LIST_COPY = {
   title: '미매칭 실거래',
-  description:
-    '단지에 연결하지 못한 실거래(결손)를 aptSeq 단위로 모았어요. 원문과 후보 단지를 비교한 뒤 범위를 골라 연결 규칙을 적용하거나 제외해요.',
-  reviewTitle: '부분일치 확인 필요',
-  reviewDescription:
-    '단지명이 일부만 같은 후보가 있어 자동 연결하지 않은 묶음이에요. 후보가 이미 있어 확인만 하면 처리돼요. 이 구역의 건수·동·기간은 부분일치 결손만 센 값이고, 아래 전체 목록에도 다시 나와요.',
-  reviewEmpty: '확인 필요 묶음 없음',
-  fullListTitle: '전체 묶음',
-  sortNote: '서버 우선순위 순서예요: 미매칭 건수가 많은 순, 같으면 aptSeq 순.',
-  reasonFilterNote: '사유 필터 적용 중: 건수·동·기간은 이 사유 결손만 센 값이에요',
-  noSearchNote: '정렬 바꾸기·계약 기간·단지명 검색은 아직 없어요(시군구·사유로만 걸러요).',
   emptyAll: '미매칭(결손) 실거래 묶음이 없어요. aptSeq가 없는 결손은 묶음에 나오지 않아요.',
   emptyFiltered: '조건에 맞는 묶음이 없어요',
   exclusionsButton: '제외 목록',
-  reviewButton: '매칭 검수',
 } as const;
 
 export const WORKSPACE_COPY = {
   backToList: '목록으로',
   linkReview: '검수 화면에서 저장 거래 보기',
-  recollect: '원문 재수집',
-  excludeComplex: '단지·동 제외',
   noGaps: '이 aptSeq에 남은 미매칭 거래가 없어요(연결·제외로 처리됐을 수 있어요)',
   invalidAptSeq: 'aptSeq 형식이 맞지 않아요(1~20자)',
   filterUnsupported: '서버가 aptSeq 필터를 지원하지 않아요',
   retry: '다시 불러오기',
-  summaryTitle: '묶음 요약',
-  findingsTitle: '판정',
-  noFindings: '따로 표시할 판정이 없어요. 원문과 후보를 비교해 주세요.',
   rulesTitle: '이 aptSeq의 연결 규칙',
   rulesEmpty: '살아 있는 연결 규칙이 없어요',
   rulesError: '규칙을 불러오지 못해 연결 패널을 쓸 수 없어요.',
-  exclusionsTitle: '이 aptSeq의 제외 규칙',
-  exclusionsEmpty: '살아 있는 제외 규칙이 없어요',
-  exclusionsNote:
-    '거래 키가 aptSeq로 시작하지 않는 거래 제외(RAW:)는 여기 나오지 않아요. 제외 목록 화면에서 확인해 주세요.',
-  gapsTitle: '결손 목록',
-  noDongFilterNote:
-    '"동 없음" 결손만 거르는 필터는 아직 없어요(동 필터를 비우면 모든 동이 나와요).',
 } as const;
 
 /** 응답 묶음 aptSeq 가 화면 aptSeq 와 다를 때(서버가 필터를 무시) 설명 */
 export function filterUnsupportedDetail(aptSeq: string, received: string): string {
   return `${aptSeq}를 요청했는데 ${received} 묶음이 왔어요. 다른 단지 요약으로 연결·제외하지 않도록 이 화면을 열지 않았어요. 백엔드를 aptSeq 필터가 있는 버전으로 올린 뒤 다시 불러와 주세요.`;
-}
-
-export function summarySourceText(total: number): string {
-  return `서버 집계 기준 미매칭 ${formatNumber(total)}건`;
 }
 
 export function nameWithMore(names: readonly string[]): string {
@@ -96,94 +69,28 @@ export function noDongTag(count: number): string {
 export const STATE_TAG_COPY = {
   untouched: '미처리',
   splitSuspect: '분할 의심',
-  noJibunYear: '지번·건축연도 없음',
+  noJibunYear: '지번·준공연도 없음',
 } as const;
 
 /** 판정(서로 다른 제목·색·설명) */
-export const FINDING_COPY = {
-  reviewRequired: {
-    title: '부분일치 확인 필요',
-    description:
-      '단지명이 일부만 같은 후보가 있어 자동 연결하지 않았어요. 원문과 후보를 비교해 주세요.',
-  },
-  ambiguous: {
-    title: '후보 여러 개',
-    description: '하나로 정하지 못했어요. 후보마다 원문과 비교해 대상을 골라 주세요.',
-  },
-  notFound: {
-    title: '기존 단지를 찾지 못함',
-    description:
-      '매처가 도로명·단지명으로 기존 단지를 찾지 못했어요. 표기 차이일 수 있어 주소·이름으로 한 번 더 확인해요.',
-  },
-  invalid: {
-    title: '원문 값 오류',
-    description:
-      '필수 항목이 비었거나 형식이 달라 연결 규칙으로도 다시 처리되지 않아요. 제외하거나 원문을 재수집해 주세요.',
-  },
-  kaptLoadFailed: {
-    title: 'K-apt 수집 실패 단지와 같아요',
-    description:
-      'K-apt 단지목록에는 있지만 기본정보·좌표 수집에 실패했어요. 수동 등록 대신 아파트 동기화 재실행이 필요해요.',
-  },
-  notListedSuspect: {
-    title: `미등재 의심 — ${NOT_CONFIRMABLE}`,
-    description: `같은 시군구에서 주소·이름으로도 기존 단지를 찾지 못했어요. ${NOT_CONFIRMABLE}(표기 차이일 수 있어요).`,
-  },
-  duplicateSuspected: {
-    title: '표기가 다른 기존 단지 후보가 있어요',
-    description:
-      '주소·이름으로 찾은 기존 단지예요. 아래 비교 카드에서 원문과 비교해 같은 단지면 대상으로 고르세요.',
-  },
-  duplicateUncheckable: {
-    title: '원문 주소가 없어 기존 단지 확인을 못 했어요',
-    description:
-      '대표 법정동코드나 도로명·지번이 없어 주소·이름 중복 확인을 하지 않았어요. 검색으로 기존 단지를 찾아 주세요.',
-  },
-  duplicateFailed: {
-    title: '기존 단지 확인에 실패했어요',
-    description: '다른 영역은 그대로 쓸 수 있어요. 다시 시도해 주세요.',
-  },
-  sourceMissing: {
-    title: '원문 미보관',
-    description:
-      '원문 보관 배포 전 결손이라 지번·건축연도가 없어 연도 차이 경고를 계산하지 못할 수 있어요. 원문을 재수집하면 채워질 수 있어요.',
-  },
-  noDong: {
-    title: '동 정보 없는 결손',
-    description: '특정 동 규칙으로는 연결되지 않고 단지 전체 규칙으로만 연결돼요.',
-  },
-} as const;
-
-export function reasonCountTitle(title: string, count: number): string {
-  return `${title} ${formatNumber(count)}건`;
-}
-
-/** 원문 미보관 판정 제목. 표본이 전체보다 적으면 표본 기준임을 밝힙니다 */
-export function sourceMissingTitle(missing: number, sampled: number, total: number): string {
-  const head = `보관된 원문이 없는 결손 ${formatNumber(missing)}건`;
-  return total > sampled ? `최근 결손 ${formatNumber(sampled)}건 중 ${head}` : head;
-}
 
 export function kaptLoadFailedInline(): string {
   return '이 묶음은 K-apt 수집 실패 단지와 같아요. 새 단지 등록 대신 아파트 동기화 재실행을 요청해 주세요.';
 }
 
 export const COMPARE_COPY = {
-  title: '원문 ↔ 후보 비교',
-  sourceTitle: '원문 요약',
-  noCandidates:
-    '비교할 후보가 없어요. 아래 "다른 단지 찾기"로 기존 단지를 찾거나, 없으면 새 단지를 등록해 주세요.',
-  candidateNote:
-    '배경 강조는 서버가 매처 후보에 준 건축연도 경고 행에만 해요. 그 밖의 후보는 값만 나란히 보여 줘요.',
+  title: '연결할 단지 찾기',
+  currentTitle: '현재 아파트',
+  candidatesTitle: '추천 아파트',
+  currentTag: '현재',
+  sourceTag: '국토부',
+  noCandidates: '추천할 아파트가 없어요. 아래에서 다른 단지를 찾거나 새로 등록해 주세요.',
   searchTitle: '다른 단지 찾기',
-  otherDistricts: '다른 시군구도 검색',
   registerNew: '새 단지 등록',
-  chooseTarget: '이 단지를 대상으로',
+  chooseTarget: '이 단지로',
   chosenTarget: '연결 대상',
-  moreCandidates: '나머지 후보(상세는 링크에서 확인)',
   registeredMissing: (id: number) => `등록한 단지 #${id}를 찾을 수 없어요`,
   candidateGone: (id: number) => `#${id} 없음(병합·이관으로 사라졌을 수 있어요)`,
-  warningCheck: '확인 필요',
 } as const;
 
 export const LINK_COPY = {
@@ -198,7 +105,7 @@ export const LINK_COPY = {
   dongTooLong: '동은 30자 이하로 입력해 주세요',
   dongPlaceholder: '동 고르기 또는 입력(예: 101)',
   targetLabel: '대상 아파트',
-  targetRequired: '대상 아파트를 골라 주세요(비교 카드·검색·새 단지 등록)',
+  targetRequired: '대상 아파트를 골라 주세요(추천 아파트 표·검색·새 단지 등록)',
   preview: '영향 미리보기',
   rePreview: '다시 미리보기',
   previewStale: '미리보기 뒤 범위나 대상이 바뀌었어요. 다시 미리보기 해 주세요.',
@@ -400,27 +307,6 @@ export const SOURCE_COPY = {
   kept: (count: number) => `보관됨 ${count}`,
   notKept: '미보관',
 } as const;
-
-export const RECOLLECT_COPY = {
-  title: '원문 재수집',
-  description:
-    '공공데이터를 다시 받아 적재 Job을 실행해요(구×월 수만큼 호출). 끝나면 결손 재처리까지 자동으로 해요.',
-  districtLabel: '시군구',
-  fromLabel: '시작 계약월',
-  toLabel: '끝 계약월',
-  confirm: '재수집 시작',
-  acknowledge: '공공데이터 호출과 적재 Job 실행을 확인했어요',
-  districtRequired: '시군구를 골라 주세요',
-  ymFormat: 'YYYYMM 형식으로 입력해 주세요',
-  ymTooEarly: '200601 이후로 입력해 주세요',
-  ymFuture: '이번 달까지만 고를 수 있어요',
-  ymOrder: '시작 계약월이 끝 계약월보다 늦어요',
-  serverError: '서버 설정 문제로 재수집을 시작하지 못했어요. 적재 담당자에게 알려 주세요.',
-} as const;
-
-export function recollectStartedCopy(runKey: string): string {
-  return `재수집을 시작했어요(runKey ${runKey}). 끝나면 결손 재처리까지 자동으로 해요. 몇 분 뒤 새로고침해 주세요.`;
-}
 
 export function scopeText(aptDong: string): string {
   return scopeLabel(aptDong);
