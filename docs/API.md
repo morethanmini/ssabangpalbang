@@ -6809,6 +6809,8 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
 - (S15P31F104-259) 본인이 이미 참여를 마친 임장(본인 종료 또는 세션 종료)은 다음 임장에서 제외한다. 그 뒤 일정이 있으면 그 일정을 반환한다.
 - (S15P31F104-259) `nextVisit.visitStatus`: 해당 스터디의 임장 세션이 없으면 `SCHEDULED`, 진행 중이면 `IN_PROGRESS`. `exists=false`면 `null`. 이전 앱은 이 필드를 무시해도 된다.
 - (S15P31F104-259) `todayEndedVisit`: 오늘(`Asia/Seoul` 0시 이후) 본인이 참여해 마친 임장 중 가장 최근 1건. 본인이 먼저 종료했거나 세션 전체가 종료된 경우 모두 포함하며, 본인이 참여하지 않은 세션은 포함하지 않는다. 없으면 `null`.
+- (S15P31F104-259) `nextVisit`과 `todayEndedVisit`은 함께 올 수 있다(예: 오늘 임장을 마쳤고 다음 일정도 있음). 앱은 다음 임장(`exists=true`)을 먼저 보여 주고, 다음 임장이 없을 때만 오늘 마친 임장 안내를 보여 준다. 진행 중(`IN_PROGRESS`)인 임장은 `nextVisit`으로만 온다.
+- (S15P31F104-259) 하위 호환: 두 필드는 추가만 했고 기존 필드의 이름·의미는 바뀌지 않는다. 값이 없어도 키는 `null`로 내려간다. 이 필드를 모르는 앱은 무시하면 된다.
 - `dDay`는 `Asia/Seoul` 날짜를 기준으로 계산한다.
 - 일정이 오늘이면 `dDay = 0`을 반환한다.
 - 위치 정보가 전달된 경우 해당 좌표를 기준으로 날씨와 대기질 정보를 조회한다.
@@ -6918,7 +6920,8 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
       ],
       "source": "KMA",
       "freshness": "FRESH"
-    }
+    },
+    "todayEndedVisit": null
   },
   "timestamp": "2026-07-24T14:05:00+09:00"
 }
@@ -6936,7 +6939,51 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
     "meetingPlace": null,
     "startAt": null,
     "currentMemberCount": null,
-    "capacity": null
+    "capacity": null,
+    "visitStatus": null
+  },
+  "todayEndedVisit": null
+}
+```
+
+#### 임장 진행 중 (S15P31F104-259)
+
+```json
+{
+  "nextVisit": {
+    "exists": true,
+    "dDay": 0,
+    "studyId": 10,
+    "apartmentName": "래미안 옥수 리버젠",
+    "meetingPlace": "옥수역 3번 출구",
+    "startAt": "2026-07-24T10:00:00+09:00",
+    "currentMemberCount": 5,
+    "capacity": 6,
+    "visitStatus": "IN_PROGRESS"
+  },
+  "todayEndedVisit": null
+}
+```
+
+#### 오늘 임장을 마쳤고 다음 일정 없음 (S15P31F104-259)
+
+```json
+{
+  "nextVisit": {
+    "exists": false,
+    "dDay": null,
+    "studyId": null,
+    "apartmentName": null,
+    "meetingPlace": null,
+    "startAt": null,
+    "currentMemberCount": null,
+    "capacity": null,
+    "visitStatus": null
+  },
+  "todayEndedVisit": {
+    "studyId": 10,
+    "apartmentName": "래미안 옥수 리버젠",
+    "endedAt": "2026-07-24T12:10:00+09:00"
   }
 }
 ```
