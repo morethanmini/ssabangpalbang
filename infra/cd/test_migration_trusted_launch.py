@@ -34,7 +34,7 @@ def protected_release(tmp_path):
         (release / name).chmod(0o644)
     (release / "migration_guard.py").write_text("VALUE = 'protected-module'\n", encoding="utf-8")
     (release / "migration_mr_gate.py").write_text(
-        "import sys, migration_guard\n"
+        "import sys, json, migration_guard\n"
         "print('ADAPTER_EXECUTED', sys.flags.isolated, migration_guard.VALUE)\n"
         "print(repr(sys.argv[1:]))\n", encoding="utf-8")
     # Test source is the trusted Jenkins inline payload actually used at launch.
@@ -152,3 +152,31 @@ def test_preexisting_bytecode_cache_is_not_a_trusted_source(protected_release):
     cache = protected_release[0] / "__pycache__"
     cache.mkdir(mode=0o777)
     assert_blocked(launch(protected_release))
+
+
+def test_same_name_package_cannot_replace_the_checked_module_file(protected_release):
+    package = protected_release[0] / "migration_guard"
+    package.mkdir()
+    (package / "__init__.py").write_text("raise RuntimeError('UNCHECKED_PACKAGE')\n", encoding="utf-8")
+    result = launch(protected_release)
+    assert result.returncode == 0, result.stderr
+    assert "ADAPTER_EXECUTED 1 protected-module" in result.stdout
+    assert "UNCHECKED_PACKAGE" not in result.stderr
+
+
+def test_unchecked_release_file_cannot_shadow_standard_library(protected_release):
+    (protected_release[0] / "json.py").write_text("raise RuntimeError('UNCHECKED_STDLIB')\n", encoding="utf-8")
+    result = launch(protected_release)
+    assert result.returncode == 0, result.stderr
+    assert "ADAPTER_EXECUTED 1 protected-module" in result.stdout
+    assert "UNCHECKED_STDLIB" not in result.stderr
+
+
+def test_real_guard_dependency_graph_loads_without_release_on_sys_path(protected_release):
+    for name in MODULES:
+        shutil.copyfile(Path(__file__).with_name(name), protected_release[0] / name)
+    # Stop before any API call. No token or operational endpoint is needed.
+    result = launch(protected_release, F104_GITLAB_STATUS_TOKEN="")
+    assert result.returncode == 2
+    assert result.stdout.strip() == '{"error": "GITLAB_AUTH_REQUIRED"}'
+    assert result.stderr == ""

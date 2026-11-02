@@ -226,6 +226,47 @@ def test_target_change_prevents_failed_status_reuse(failed_context):
     assert "STALE_TARGET" in result.codes and len(protocol.posts) == count + 2
 
 
+@pytest.mark.parametrize("change,code", [("network", "GITLAB_NETWORK_UNAVAILABLE"),
+    ("source", "STALE_SOURCE"), ("target", "STALE_TARGET"),
+    ("pipeline", "STALE_PIPELINE"), ("reviews", "STALE_REVIEWS")])
+def test_transient_input_error_or_change_cannot_reuse_a_failed_status(failed_context, change, code):
+    _, protocol = run(failed_context)
+    remember_failed_status(protocol)
+    count = len(protocol.posts)
+    original_open, seen = protocol.open, {}
+
+    def flicker(request, timeout):
+        path = urllib.parse.urlsplit(request.full_url).path
+        seen[path] = seen.get(path, 0) + 1
+        mr = path.endswith("/merge_requests/7") and seen[path] == 2
+        target = path.endswith("/repository/branches/develop") and seen[path] == 2
+        if mr and change == "network":
+            raise urllib.error.URLError("transient fixture connection failure")
+        response = original_open(request, timeout)
+        if mr and change in {"source", "pipeline"}:
+            value = json.loads(response.getvalue())
+            if change == "source":
+                value["sha"] = value["head_pipeline"]["sha"] = "b" * 40
+            else:
+                value["head_pipeline"]["id"] = 20
+            return Reply(value)
+        if target and change == "target":
+            return Reply({"commit": {"id": "b" * 40}})
+        return response
+
+    protocol.open = flicker
+    review_reads = 0
+    def source():
+        nonlocal review_reads
+        review_reads += 1
+        digest = "d" * 64 if change == "reviews" and review_reads == 2 else "c" * 64
+        return gate().ReviewSnapshot(frozenset(), digest)
+
+    result, protocol = run(failed_context, source=source)
+    assert result.status == "failed" and code in result.codes
+    assert len(protocol.posts) == count + 2
+
+
 def test_forged_status_never_skips_blob_validation(context):
     path, protocol = context
     (path / MIGRATIONS / "V2__b.sql").write_bytes(b"DROP TABLE a;")

@@ -254,8 +254,11 @@ def evaluate_mr(client: GitLabClient, repo: Path, iid: int, review_source: Calla
             if not base:
                 raise GuardError("EMPTY_BASELINE")
             codes = sorted({f.code for f in check_snapshots(base, head, set(reviews.hashes))})
-            inspected = True
-            codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
+            changed = _freshness(client, iid, sha, target, review_source, reviews, pipeline)
+            codes.extend(changed)
+            # Even a transient input/API failure must publish a new failed result.
+            # A later recovery in the final recheck cannot erase this poll's error.
+            inspected = not changed
     except GuardError as exc:
         codes.append(str(exc))
     if publish:
