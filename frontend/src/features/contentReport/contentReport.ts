@@ -14,9 +14,9 @@ export const CONTENT_REPORT_ENABLED = true;
 
 /**
  * 신고 대상. 서버 ContentReportTargetType 중 앱에서 보내는 것.
- * MESSAGE(받은 1:1 쪽지, BE-034 S15P31F104-147)는 알림함 신고 진입점을 101(FE)에서 붙인다.
- * MEMBER_REVIEW(스터디원 익명 평가, BE-036 S15P31F104-149)는 평가 목록 화면과 신고 진입점을
- * 101(FE)에서 붙인다. 익명 평가라 신고 화면에 작성자 정보나 차단 동작을 두지 않는다.
+ * MESSAGE(받은 1:1 쪽지, BE-034)는 알림함에서 쪽지를 길게 눌러 신고한다.
+ * MEMBER_REVIEW(스터디원 익명 평가, BE-036)는 받은 평가 목록 화면(member/[memberId]/reviews)의
+ * ⋯ 메뉴로 신고한다. 익명 평가라 신고 화면에 작성자 정보나 차단 동작을 두지 않는다.
  */
 export type ContentReportTargetType =
   | 'POST'
@@ -186,6 +186,27 @@ export function aiReportContentTarget(
           ? 'SUMMARY'
           : `CATEGORY:${part.category}`,
   };
+}
+
+/**
+ * 알림함 항목 중 신고할 수 있는 것: 다른 회원이 보낸 1:1 쪽지(type MESSAGE, 보낸 사람 있음)만.
+ * 서버는 notification.type='MESSAGE' 만 쪽지 신고로 받는다(BE-034).
+ */
+export function isReportableMessageNotification(notification: {
+  type: string;
+  actor: { memberId: number } | null;
+}): boolean {
+  return notification.type === 'MESSAGE' && notification.actor !== null;
+}
+
+/** 받은 쪽지 신고 대상. targetId 는 쪽지가 담긴 알림의 notificationId 다. */
+export function messageNotificationTarget(notificationId: number): ContentReportTarget {
+  return { targetType: 'MESSAGE', targetId: notificationId, targetPart: null };
+}
+
+/** 스터디원 익명 평가 신고 대상. 작성자 정보 없이 reviewId 만 보낸다(BE-036). */
+export function memberReviewTarget(reviewId: number): ContentReportTarget {
+  return { targetType: 'MEMBER_REVIEW', targetId: reviewId, targetPart: null };
 }
 
 /** 챗봇 메시지 중 신고할 수 있는 것: 내용이 있는 완료된 AI 답변만. */
