@@ -29,16 +29,18 @@ class Protocol:
         self.mr, self.target = mr, target
         self.posts, self.calls = [], []
         self.mr_reads, self.target_reads = 0, 0
-        self.new_source = self.new_target = None
+        self.new_source = self.new_target = self.new_pipeline = None
         self.statuses = []
 
     def open(self, request, timeout):
         url = urllib.parse.urlsplit(request.full_url)
         assert url.scheme == "https" and url.netloc == "lab.ssafy.com"
-        assert url.path.startswith("/api/v4/projects/1456075/")
+        assert url.path.startswith("/api/v4/projects/1456075/") or url.path == "/api/v4/user"
         assert timeout <= 30
         method = request.get_method()
         self.calls.append((method, url.path))
+        if url.path == "/api/v4/user":
+            return Reply({"id": 321})
         if method == "POST" and "/statuses/" in url.path:
             body = json.loads(request.data)
             self.posts.append((url.path.rsplit("/", 1)[1], body))
@@ -48,12 +50,15 @@ class Protocol:
             value = copy.deepcopy(self.mr)
             if self.new_source and self.mr_reads > 1:
                 value["sha"] = self.new_source
+            if self.new_pipeline and self.mr_reads > 1:
+                value["head_pipeline"] = {"id": self.new_pipeline, "sha": value["sha"]}
             return Reply(value)
         if url.path.endswith("/repository/branches/develop"):
             self.target_reads += 1
             return Reply({"commit": {"id": self.new_target if self.new_target and self.target_reads > 1 else self.target}})
         if url.path.endswith("/statuses"):
-            return Reply(self.statuses)
+            wanted = urllib.parse.parse_qs(url.query).get("pipeline_id", [None])[0]
+            return Reply([s for s in self.statuses if wanted is None or str(s.get("pipeline_id")) == wanted])
         raise AssertionError("unexpected API route: " + url.path)
 
 
@@ -66,7 +71,8 @@ def context(repo):
     git(repo, "commit", "-qm", "new migration")
     head = git(repo, "rev-parse", "HEAD")
     mr = {"iid": 7, "state": "opened", "sha": head, "source_project_id": 1456075,
-          "target_project_id": 1456075, "target_branch": "develop", "source_branch": "feature/fixture"}
+          "target_project_id": 1456075, "target_branch": "develop", "source_branch": "feature/fixture",
+          "head_pipeline": {"id": 10, "sha": head}}
     return repo, Protocol(mr, base)
 
 
@@ -122,8 +128,10 @@ def test_target_change_during_check_is_not_a_pass(context):
 
 
 def test_review_input_change_during_check_is_not_a_pass(context):
+    import itertools
     m = gate()
-    snapshots = iter([m.ReviewSnapshot(frozenset(), "c" * 64), m.ReviewSnapshot(frozenset(), "d" * 64)])
+    snapshots = itertools.chain([m.ReviewSnapshot(frozenset(), "c" * 64)],
+        itertools.repeat(m.ReviewSnapshot(frozenset(), "d" * 64)))
     result, _ = run(context, source=lambda: next(snapshots))
     assert result.status == "failed" and "STALE_REVIEWS" in result.codes
 
@@ -143,10 +151,62 @@ def test_read_only_evaluation_never_posts_statuses(context):
 
 def test_unchanged_verified_inputs_do_not_create_new_status_jobs_every_poll(context):
     _, protocol = run(context)
-    protocol.statuses = [{**protocol.posts[-1][1], "status": "success"}]
+    protocol.statuses = [{**protocol.posts[-1][1], "status": "success", "pipeline_id": 10, "author": {"id": 321}}]
     count = len(protocol.posts)
     result, protocol = run(context)
     assert result.status == "success" and len(protocol.posts) == count
+
+
+def test_forged_status_never_skips_blob_validation(context):
+    path, protocol = context
+    (path / MIGRATIONS / "V2__b.sql").write_bytes(b"DROP TABLE a;")
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "unsafe source")
+    protocol.mr["sha"] = git(path, "rev-parse", "HEAD")
+    protocol.mr["head_pipeline"]["sha"] = protocol.mr["sha"]
+    m = gate()
+    protocol.statuses = [{"status": "success", "name": m.CONTEXT, "ref": protocol.mr["source_branch"],
+        "description": "base=" + protocol.target + " reviews=" + "c" * 64 + " guard=" + m._guard_digest() + " PASS",
+        "pipeline_id": 10, "author": {"id": 999}}]
+    result, protocol = run(context)
+    assert result.status == "failed" and "UNSUPPORTED_SQL" in result.codes
+    assert protocol.posts[-1][1]["state"] == "failed"
+
+
+@pytest.mark.parametrize("author,pipeline", [(999, 10), (321, 9)])
+def test_other_author_or_old_pipeline_status_is_not_reused(context, author, pipeline):
+    _, protocol = run(context)
+    protocol.statuses = [{**protocol.posts[-1][1], "status": "success", "pipeline_id": pipeline, "author": {"id": author}}]
+    count = len(protocol.posts)
+    result, protocol = run(context)
+    assert result.status == "success" and len(protocol.posts) > count
+    assert protocol.posts[-1][1]["pipeline_id"] == 10
+
+
+def test_pipeline_replacement_during_check_is_not_a_pass(context):
+    context[1].new_pipeline = 20
+    result, protocol = run(context)
+    assert result.status == "failed" and "STALE_PIPELINE" in result.codes
+    assert protocol.posts[-1][1]["state"] == "failed"
+
+
+@pytest.mark.parametrize("first_error", ["INELIGIBLE_F104_MR", "GITLAB_HTTP_404"])
+def test_one_bad_mr_does_not_prevent_following_mr_evaluation(monkeypatch, capsys, first_error):
+    m = gate()
+    class Client:
+        def __init__(self, token): pass
+        def open_mrs(self): return [{"iid": 1}, {"iid": 2}]
+    seen = []
+    def evaluate(client, repo, iid, source, **kwargs):
+        seen.append(iid)
+        if iid == 1:
+            raise m.GuardError(first_error)
+        return m.GateResult(iid, "a" * 40, "b" * 40, "success", [])
+    monkeypatch.setattr(m, "GitLabClient", Client)
+    monkeypatch.setattr(m, "evaluate_mr", evaluate)
+    assert m.main(["--repo", ".", "--no-fetch"]) != 0
+    assert seen == [1, 2]
+    assert first_error in capsys.readouterr().out
 
 
 def test_network_error_text_never_exposes_authentication():

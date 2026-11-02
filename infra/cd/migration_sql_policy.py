@@ -40,8 +40,8 @@ def _statements(sql: str) -> list[str]:
     result, current, i, depth = [], [], 0, 0
     while i < len(sql):
         if sql.startswith("--", i):
-            end = sql.find("\n", i)
-            i = len(sql) if end < 0 else end
+            end = re.search(r"[\r\n]", sql[i:])
+            i = len(sql) if end is None else i + end.start()
             current.append(" ")
         elif sql.startswith("/*", i):
             nested, i = 1, i + 2
@@ -106,11 +106,33 @@ def inspect_sql(sql: str, reviewed: bool) -> list[str]:
         return ["REVIEW_REQUIRED"]
     # CD invokes its trigger reducer only if a dollar body is present in the file.
     has_trigger_body = any(FUNCTION.fullmatch(s) for s in statements)
+    ordinary = 0
     for statement in statements:
         if reviewed and FUNCTION.fullmatch(statement):
             continue
         if reviewed and has_trigger_body and TRIGGER.fullmatch(statement):
             continue
-        if BODY in statement or classify(statement):
+        if BODY in statement or classify(statement) or not _cd_additive_shape(statement):
             return ["UNSUPPORTED_SQL"]
+        ordinary += 1
+    if not ordinary:
+        return ["UNSUPPORTED_SQL"]
     return []
+
+
+def _cd_additive_shape(statement: str) -> bool:
+    """Intersection with the reviewed release-4 controller, never a broader allowlist."""
+    if re.match(r'^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w".]+\s*\(', statement, re.I):
+        return not re.search(r'\bAS\s+SELECT\b', statement, re.I)
+    if re.match(r'^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w"]+\s+ON\s+', statement, re.I):
+        return not re.search(r'\bCONCURRENTLY\b', statement, re.I)
+    if re.match(r'^COMMENT\s+ON\s+(?:COLUMN|TABLE|INDEX)\s+', statement, re.I):
+        return True
+    match = re.match(r'^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?[\w".]+\s+(.+)$', statement, re.I)
+    if not match:
+        return False
+    from flyway_history_gate import split_top_level
+    return all(re.match(r'^ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w"]+\s+\S', action, re.I)
+               or re.match(r'^ADD\s+CONSTRAINT\s+[\w"]+\s+', action, re.I)
+               or re.fullmatch(r'ALTER\s+COLUMN\s+[\w"]+\s+DROP\s+NOT\s+NULL', action, re.I)
+               for action in split_top_level(match.group(1)))

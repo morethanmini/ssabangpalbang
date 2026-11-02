@@ -15,6 +15,8 @@ python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
 
 검사는 작업 폴더가 아닌 커밋의 바이트를 본다. 미커밋 변경은 검사 대상이 아니다. 이미 develop에 있는 SQL의 수정·삭제·이름/권한 변경, 중복/동등 버전(V1/V01/V1.0 등), 낮은 번호, 콜백·중첩·심볼릭 링크는 차단한다. 새 파일에 대해서만 SQL 정책을 적용한다. 단순 `ADD NOT NULL`처럼 이전 앱 INSERT를 깨는 변경도 기본값 없이는 차단한다.
 
+최신 develop의 마이그레이션이 소스 브랜치에 빠져 있어도 차단하므로, 오래된 브랜치는 최신 develop을 반영한 후 다시 검사한다. 운영 CD가 허용하지 않는 SEQUENCE·EXTENSION·CONCURRENTLY 인덱스·일부 COMMENT/ALTER 형식은 일반 additive 분류에 해당해도 사전 차단한다.
+
 `--reviews <public-copy>`는 로컬 참고용일 뿐 운영 승인 증거가 아니다. 서버 CI는 MR 외부의 보호된 검토 기록만 사용한다. 편의용 `infra/cd/hooks/pre-push`는 기존 hook과 충돌 여부를 확인한 뒤 명시적으로 연결한다. MR 병합 전에는 다른 작업 브랜치가 아직 가드를 포함하지 않을 수 있으므로 전역 hooksPath를 바꾸지 않는다.
 
 종료 코드: `0 PASS`, `1 BLOCKED`, `2 ERROR`. 파일명은 JSON escape되며 SQL 원문/리터럴/API 오류 본문/토큰은 로그로 출력하지 않는다.
@@ -52,7 +54,8 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 - 호스트 root의 별도 `f104-migration-review-export.timer`가 30초마다 실제 승인 파일을 소유자·권한·심볼릭 링크까지 확인하고 **공개 해시 기록만** Jenkins의 root-owned `/opt/f104-migration-guard/review-snapshot.json`으로 원자적으로 전달한다. SQL·키·DB·운영 환경변수는 전달하지 않으며 `/etc`나 운영 볼륨을 Jenkins에 mount하지 않는다.
 - 스냅샷은 90초가 지나거나 5초 넘게 미래 시간이면 거부한다. 호스트 승인 파일 읽기가 실패하면 오류 스냅샷을 게시한다. exporter 중단·복사 실패도 TTL 이후 차단된다. 생성 시각만 바뀐 export는 새 승인으로 보지 않는다.
 - 잡은 동시 1개, 4분 제한, 1분 간격이다. root exporter는 96MiB/CPU25%/15초 제한이다. 새 토큰은 승인된 F104 프로젝트 한정 Developer `api`, 30일 만료, Jenkins ID `f104-gitlab-migration-status`. 이는 상태 기록만의 세분화된 권한이 아니라 해당 프로젝트 API 권한이므로 다른 용도로 재사용하지 않는다.
-- GitLab 상태 이름은 `flyway-guard`. 소스 SHA·최신 develop SHA·승인 기록 digest·가드 버전이 같고 재확인된 성공은 재사용해 매분 중복 상태를 만들지 않는다. 바뀌면 다시 검사한다.
+- GitLab 상태 이름은 `flyway-guard`. 매번 Git blob을 실제 검사하며, 공개 상태 문자열을 검증 근거로 신뢰하지 않는다. 현재 인증된 봇이 현재 MR pipeline에 기록한 동일 소스·develop·승인 digest·가드 버전의 성공일 때만 중복 상태 쓰기를 생략한다. 입력 또는 pipeline이 검사 중 바뀌면 성공을 기록하지 않는다. 봇 자신의 식별은 고정된 GitLab `/api/v4/user` 읽기만 추가 사용한다.
+- fork/닫힌 MR/개별 API 오류가 한 건 있어도 나머지 MR 검사를 계속하고 전체 잡은 비정상 결과를 표시한다.
 - 실제 PASS/FAIL과 병합 차단을 확인한 다음 F104의 Pipelines must succeed를 적용한다. 누락/실패 검사를 성공으로 인정하지 않으며 다른 프로젝트에는 적용하지 않는다. 기존 설정을 읽고 바꾼 항목만 기록한다.
 
 ### 롤아웃 순서

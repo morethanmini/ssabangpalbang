@@ -52,7 +52,8 @@ class GitLabClient:
         if not path.startswith("/") or "\r" in path or "\n" in path or path.startswith("//"):
             raise ApiError("INVALID_API_PATH")
         payload = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(API + path, data=payload, method=method,
+        url = "https://lab.ssafy.com/api/v4/user" if method == "GET" and path == "/user" else API + path
+        request = urllib.request.Request(url, data=payload, method=method,
             headers={"PRIVATE-TOKEN": self._token, "Content-Type": "application/json", "Accept": "application/json"})
         for attempt in range(3):
             try:
@@ -107,10 +108,18 @@ class GitLabClient:
             page += 1
         raise ApiError("GITLAB_PAGINATION_LIMIT")
 
-    def statuses(self, sha: str, branch: str) -> list[dict]:
-        if not SHA.fullmatch(sha):
+    def user_id(self) -> int:
+        value, _ = self._request("GET", "/user")
+        ident = value.get("id") if isinstance(value, dict) else None
+        if type(ident) is not int or ident <= 0:
+            raise ApiError("GITLAB_INVALID_IDENTITY")
+        return ident
+
+    def statuses(self, sha: str, branch: str, pipeline: int) -> list[dict]:
+        if not SHA.fullmatch(sha) or type(pipeline) is not int or pipeline <= 0:
             raise GuardError("INVALID_SOURCE_SHA")
-        query = urllib.parse.urlencode({"name": CONTEXT, "ref": branch, "per_page": 100})
+        query = urllib.parse.urlencode({"name": CONTEXT, "ref": branch, "pipeline_id": pipeline,
+                                        "sort": "desc", "order_by": "id", "per_page": 100})
         values, _ = self._request("GET", "/repository/commits/" + sha + "/statuses?" + query)
         if not isinstance(values, list):
             raise ApiError("GITLAB_INVALID_STATUS_LIST")
@@ -205,11 +214,14 @@ def exported_review_source(path: Path) -> ReviewSnapshot:
     return parse_review_export(read_protected_bytes(path, strict=True, limit=MAX_RESPONSE))
 
 
-def _freshness(client, iid, sha, target, review_source, reviews) -> list[str]:
-    fresh_sha, _ = validate_mr(client.mr(iid), iid)
+def _freshness(client, iid, sha, target, review_source, reviews, pipeline=None) -> list[str]:
+    fresh = client.mr(iid)
+    fresh_sha, _ = validate_mr(fresh, iid)
     codes = []
     if fresh_sha != sha:
         codes.append("STALE_SOURCE")
+    if pipeline is not None and _pipeline_id(fresh, sha) != pipeline:
+        codes.append("STALE_PIPELINE")
     if client.target() != target:
         codes.append("STALE_TARGET")
     if review_source().digest != reviews.digest:
@@ -232,17 +244,6 @@ def evaluate_mr(client: GitLabClient, repo: Path, iid: int, review_source: Calla
     except GuardError as exc:
         codes.append(str(exc))
     fingerprint = "base=" + target + " reviews=" + (reviews.digest if reviews else "unavailable") + " guard=" + _guard_digest()
-    if publish and not codes:
-        try:
-            previous = client.statuses(sha, branch)
-            if previous and previous[0].get("status") == "success" and previous[0].get("description") == fingerprint + " PASS":
-                codes.extend(_freshness(client, iid, sha, target, review_source, reviews))
-                if not codes:
-                    return GateResult(iid, sha, target, "success", [])
-        except GuardError as exc:
-            codes.append(str(exc))
-    if publish:
-        client.status(sha, branch, "pending", "Checking immutable migration history and protected review hashes", pipeline)
     try:
         if fetch and not codes:
             _git(repo, "fetch", "--no-tags", "origin", "refs/heads/develop:refs/remotes/origin/develop",
@@ -253,12 +254,40 @@ def evaluate_mr(client: GitLabClient, repo: Path, iid: int, review_source: Calla
             if not base:
                 raise GuardError("EMPTY_BASELINE")
             codes = sorted({f.code for f in check_snapshots(base, head, set(reviews.hashes))})
-            codes.extend(_freshness(client, iid, sha, target, review_source, reviews))
+            codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
     except GuardError as exc:
         codes.append(str(exc))
-    status = "failed" if codes else "success"
     if publish:
+        # Always inspect blobs first: public status metadata is never verification authority.
+        if not codes and pipeline is not None:
+            try:
+                author = client.user_id()
+                previous = client.statuses(sha, branch, pipeline)
+                if previous and previous[0].get("author", {}).get("id") == author \
+                        and previous[0].get("status") == "success" \
+                        and previous[0].get("description") == fingerprint + " PASS":
+                    codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
+                    if not codes:
+                        return GateResult(iid, sha, target, "success", [])
+            except GuardError as exc:
+                codes.append(str(exc))
+        client.status(sha, branch, "pending", "Checking immutable migration history and protected review hashes", pipeline)
+        try:
+            if pipeline is None:
+                # The first pending POST can create the external pipeline. Pin that new ID.
+                current = client.mr(iid)
+                current_sha, _ = validate_mr(current, iid)
+                if current_sha != sha:
+                    codes.append("STALE_SOURCE")
+                else:
+                    pipeline = _pipeline_id(current, sha)
+            if reviews is not None:
+                codes.extend(_freshness(client, iid, sha, target, review_source, reviews, pipeline))
+        except GuardError as exc:
+            codes.append(str(exc))
+        status = "failed" if codes else "success"
         client.status(sha, branch, status, fingerprint + " " + ("PASS" if not codes else codes[0]), pipeline)
+    status = "failed" if codes else "success"
     return GateResult(iid, sha, target, status, sorted(set(codes)))
 
 
@@ -277,13 +306,18 @@ def main(argv=None) -> int:
         failed = False
         for item in candidates:
             iid = item.get("iid")
-            if type(iid) is not int or iid <= 0:
-                raise GuardError("INVALID_MR_ID")
-            source = (lambda: exported_review_source(args.review_export)) if args.review_export else (lambda: file_review_source(args.reviews))
-            result = evaluate_mr(client, args.repo, iid, source,
-                publish=not args.read_only, fetch=not args.no_fetch)
-            print(json.dumps(asdict(result), sort_keys=True))
-            failed = failed or result.status != "success"
+            try:
+                if type(iid) is not int or iid <= 0:
+                    raise GuardError("INVALID_MR_ID")
+                source = (lambda: exported_review_source(args.review_export)) if args.review_export else (lambda: file_review_source(args.reviews))
+                result = evaluate_mr(client, args.repo, iid, source,
+                    publish=not args.read_only, fetch=not args.no_fetch)
+                print(json.dumps(asdict(result), sort_keys=True))
+                failed = failed or result.status != "success"
+            except (GuardError, OSError) as exc:
+                print(json.dumps({"iid": iid if type(iid) is int else None,
+                    "error": str(exc) if isinstance(exc, GuardError) else "LOCAL_READ_UNAVAILABLE"}))
+                failed = True
         return 1 if failed else 0
     except (GuardError, OSError) as exc:
         # OSError messages/paths and external error bodies are never copied to logs.

@@ -61,6 +61,58 @@ def test_reviewed_body_only_trigger_is_cd_compatible():
     assert policy().inspect_sql(TRIGGER, reviewed=True) == []
 
 
+@pytest.mark.parametrize("ending", ["\r", "\n", "\r\n"])
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_postgres_line_endings_cannot_hide_dml_or_ddl(ending, reviewed):
+    assert policy().inspect_sql("CREATE TABLE x(id INT); -- comment" + ending + "DROP TABLE x;", reviewed)
+
+
+@pytest.mark.parametrize("sql", [
+    "CREATE SEQUENCE seq1;",
+    "CREATE EXTENSION IF NOT EXISTS vector;",
+    "CREATE INDEX CONCURRENTLY ix ON x(id);",
+    "COMMENT ON SEQUENCE seq1 IS 'test';",
+    "ALTER TABLE x ADD note TEXT;",
+    "CREATE TABLE x(id INT) AS SELECT 1;",
+    "-- empty migration\n",
+])
+def test_broader_history_classifier_cannot_bypass_current_cd(sql):
+    assert policy().inspect_sql(sql, reviewed=False)
+
+
+@pytest.mark.parametrize("sql", [
+    "CREATE SEQUENCE seq1;", "CREATE INDEX CONCURRENTLY ix ON x(id);",
+    "COMMENT ON SEQUENCE seq1 IS 'test';", "CREATE EXTENSION IF NOT EXISTS vector;",
+    "ALTER TABLE x ADD note TEXT;", "CREATE TABLE x(id INT);",
+    "ALTER TABLE x ADD COLUMN note TEXT;", "COMMENT ON TABLE x IS 'test';",
+])
+def test_premerge_contract_against_exact_reviewed_cd_controller(sql, tmp_path):
+    import ast
+    import hashlib
+    import os
+    from pathlib import Path
+    import re
+    import patch_controller as pc
+    sources = os.environ.get("F104_REVIEWED_SOURCES")
+    if not sources:
+        pytest.skip("exact reviewed production controller fixture not supplied")
+    original = (Path(sources) / "f104-auto-deploy").read_bytes()
+    assert hashlib.sha256(original).hexdigest() == pc.TARGETS[pc.AUTO_DEPLOY]["original"]
+    tree = ast.parse(pc.apply(original.decode(), pc.TARGETS[pc.AUTO_DEPLOY]["edits"]))
+    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "validate_sql")
+    def fail(code): raise SystemExit(code)
+    scope = {"re": re, "say": lambda *_: None, "fail": fail, "reviewed_migration_hashes": lambda: set()}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "<reviewed-controller-policy>", "exec"), scope)
+    path = tmp_path / "V100__contract.sql"
+    path.write_text(sql, encoding="utf-8")
+    try:
+        scope["validate_sql"]([(100, path)], 99)
+        cd_pass = True
+    except SystemExit:
+        cd_pass = False
+    assert policy().inspect_sql(sql, reviewed=False) or cd_pass
+
+
 @pytest.mark.parametrize("sql", [
     "COMMENT ON TABLE x IS 'unterminated;",
     'CREATE TABLE "unterminated (id INT);',
