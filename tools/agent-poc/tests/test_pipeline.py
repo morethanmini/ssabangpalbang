@@ -174,6 +174,17 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(run["status"], FAILED)
         self.assertEqual(last(run, "evaluation")["status"], SUCCEEDED)
 
+    def test_worst_case_agent_calls_are_bounded(self):
+        """Cost cap basis: After <= 1 impact + 3 implement + 3 review = 7 calls, Before = 1."""
+        after = FakeAgent(blocking=(1,))  # reviewer never satisfied -> every retry is used
+        Runner(self.fx.config(executor=after)).start()
+        self.assertEqual(len(after.calls), 7)
+        self.assertEqual(after.calls.count("implement"), MAX_ATTEMPTS)
+        self.assertEqual(after.calls.count("code_checker"), MAX_ATTEMPTS)
+        before = FakeAgent(implement_ok=False)
+        Runner(self.fx.config(arm="before", executor=before)).start()
+        self.assertEqual(before.calls, ["single_agent"])
+
     def test_wrong_implementation_fails_hidden_tests(self):
         agent = FakeAgent(implement_ok=False)
         run = Runner(self.fx.config(arm="before", executor=agent)).start()
