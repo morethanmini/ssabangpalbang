@@ -7,6 +7,8 @@
  * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
  */
 
+import type { AdReportReason } from '../advertising/adModel';
+
 /** true 면 모든 화면에 신고 버튼이 나타난다. false 로 돌리면 전부 숨는다. */
 export const CONTENT_REPORT_ENABLED = true;
 
@@ -24,7 +26,10 @@ export type ContentReportTargetType =
   | 'CHATBOT_ANSWER'
   | 'APARTMENT_REVIEW'
   | 'MESSAGE'
-  | 'MEMBER_REVIEW';
+  | 'MEMBER_REVIEW'
+  | 'PRESALE_CAMPAIGN'
+  | 'PARTNER_PROFILE'
+  | 'PROPERTY_LISTING';
 
 export interface ContentReportTarget {
   targetType: ContentReportTargetType;
@@ -106,6 +111,33 @@ export function buildContentReportRequest(
     reason,
     description: trimmed.length > 0 ? trimmed : null,
   };
+}
+
+/** 광고 카드 id 접두사(presale-·partner-·listing-)별 서버 신고 대상(BE-043). */
+const SPONSORED_TARGET_TYPES: Record<string, ContentReportTargetType> = {
+  presale: 'PRESALE_CAMPAIGN',
+  partner: 'PARTNER_PROFILE',
+  listing: 'PROPERTY_LISTING',
+};
+
+/** 광고 카드 신고 사유를 서버 사유로 바꾼다. 지역 불일치는 허위 정보로 보내되 설명으로 구분한다. */
+const SPONSORED_REASONS: Record<AdReportReason, { reason: ContentReportReason; description: string | null }> = {
+  MISLEADING: { reason: 'MISINFORMATION', description: null },
+  INAPPROPRIATE: { reason: 'ABUSE', description: null },
+  WRONG_REGION: { reason: 'MISINFORMATION', description: '지역이나 단지 정보가 달라요' },
+  OTHER: { reason: 'OTHER', description: null },
+};
+
+/** 광고 카드 신고 요청 본문. 모르는 id 형식이면 null(성공처럼 보이지 않게 호출 쪽이 실패로 처리한다). */
+export function sponsoredContentReportRequest(
+  contentId: string,
+  adReason: AdReportReason,
+): ContentReportRequest | null {
+  const match = /^(presale|partner|listing)-([1-9]\d*)$/.exec(contentId);
+  const targetType = match ? SPONSORED_TARGET_TYPES[match[1] ?? ''] : undefined;
+  if (!match || !targetType) return null;
+  const { reason, description } = SPONSORED_REASONS[adReason];
+  return { targetType, targetId: Number(match[2]), reason, description };
 }
 
 const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';

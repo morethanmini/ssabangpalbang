@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SOFT_GREEN_COLOR } from '@/constants/colors';
+import { reportSponsoredContent } from '@/features/contentReport/api/createContentReport';
 import type { AdReportReason, SponsoredContent } from './adModel';
 import { SponsoredCard } from './SponsoredCard';
 import { AdRetryState } from './AdRetryState';
@@ -85,7 +86,7 @@ export function ListingSection({
                 ad={listingSponsoredCard(item, sponsoredAds)}
                 onOpen={() => onOpenListing(item)}
                 onHide={() => (onHide ? onHide('listing-' + item.listingId) : notConnected())}
-                onReport={onReport ?? notConnected}
+                onReport={onReport ?? reportSponsoredContent}
               />
             </View>
           ))
