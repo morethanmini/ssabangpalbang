@@ -24,6 +24,15 @@ public class InquiryWorkflowService {
     private final AdminBmAccessService access;
     private final InquiryMetricRecorder metricRecorder;
 
+    /** Resolve the recipient from the campaign, never a guessed/client-provided business ID. */
+    public Map<String,Object> presaleTerms(long campaignId) {
+        ready();if(campaignId<=0)invalid();
+        var owners=jdbc.query("SELECT business_id FROM presale_campaign WHERE id=? AND deleted_at IS NULL",(rs,n)->rs.getLong(1),campaignId);
+        if(owners.isEmpty())throw new BusinessException(ErrorCode.CAMPAIGN_NOT_FOUND);
+        var result=new LinkedHashMap<>(terms(InquiryKind.PRESALE,campaignId,owners.get(0)));
+        result.put("kind","PRESALE");result.put("resourceId",campaignId);return Map.copyOf(result);
+    }
+
     public Map<String,Object> terms(InquiryKind kind,long resource,long business) {
         ready();if(kind==null||resource<=0||business<=0)invalid();lockBusiness(business);
         recipients.requireEligible(kind,resource,business);
