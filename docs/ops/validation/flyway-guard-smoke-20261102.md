@@ -1,1 +1,1 @@
-Temporary validation-only MR. No app, database, CI configuration, or production changes. Do not merge.
+Temporary validation-only MR. Source SHA changed to verify freshness. No app or DB changes. Do not merge.
