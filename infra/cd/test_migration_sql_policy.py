@@ -27,7 +27,7 @@ def policy():
     "ALTER TABLE x ADD COLUMN n INT NOT NULL DEFAULT 0;",
     "CREATE UNIQUE INDEX ix ON x(id);",
     "COMMENT ON TABLE x IS 'DROP TABLE x; $$ this is a literal';",
-    'CREATE TABLE "DROP; DELETE" (id INT);',
+    'CREATE TABLE "normal_name" (id INT);',
     "/* outer /* DROP TABLE x */ still comment */ CREATE TABLE x (id INT);",
     "COMMENT ON TABLE x IS E'quoted\\\' ; DROP TABLE x';",
     "-- $$ DELETE FROM x;\nCREATE TABLE x (id INT);",
@@ -85,6 +85,7 @@ def test_broader_history_classifier_cannot_bypass_current_cd(sql):
     "COMMENT ON SEQUENCE seq1 IS 'test';", "CREATE EXTENSION IF NOT EXISTS vector;",
     "ALTER TABLE x ADD note TEXT;", "CREATE TABLE x(id INT);",
     "ALTER TABLE x ADD COLUMN note TEXT;", "COMMENT ON TABLE x IS 'test';",
+    'CREATE TABLE "DROP; DELETE" (id INT);', 'CREATE TABLE "UPDATE" (id INT);',
 ])
 def test_premerge_contract_against_exact_reviewed_cd_controller(sql, tmp_path):
     import ast

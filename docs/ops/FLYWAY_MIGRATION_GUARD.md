@@ -16,6 +16,7 @@ python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
 검사는 작업 폴더가 아닌 커밋의 바이트를 본다. 미커밋 변경은 검사 대상이 아니다. 이미 develop에 있는 SQL의 수정·삭제·이름/권한 변경, 중복/동등 버전(V1/V01/V1.0 등), 낮은 번호, 콜백·중첩·심볼릭 링크는 차단한다. 새 파일에 대해서만 SQL 정책을 적용한다. 단순 `ADD NOT NULL`처럼 이전 앱 INSERT를 깨는 변경도 기본값 없이는 차단한다.
 
 최신 develop의 마이그레이션이 소스 브랜치에 빠져 있어도 차단하므로, 오래된 브랜치는 최신 develop을 반영한 후 다시 검사한다. 운영 CD가 허용하지 않는 SEQUENCE·EXTENSION·CONCURRENTLY 인덱스·일부 COMMENT/ALTER 형식은 일반 additive 분류에 해당해도 사전 차단한다.
+현행 CD가 해석하지 못하는 복잡한 따옴표 식별자(공백·구분자·이스케이프 또는 금지 키워드 포함)도 보수적으로 거부한다. 일반적인 단순 식별자와 문자열 리터럴은 별도로 처리한다.
 
 `--reviews <public-copy>`는 로컬 참고용일 뿐 운영 승인 증거가 아니다. 서버 CI는 MR 외부의 보호된 검토 기록만 사용한다. 편의용 `infra/cd/hooks/pre-push`는 기존 hook과 충돌 여부를 확인한 뒤 명시적으로 연결한다. MR 병합 전에는 다른 작업 브랜치가 아직 가드를 포함하지 않을 수 있으므로 전역 hooksPath를 바꾸지 않는다.
 

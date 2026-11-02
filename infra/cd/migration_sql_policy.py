@@ -60,7 +60,12 @@ def _statements(sql: str) -> list[str]:
             current.append("''")
         elif sql[i] in "'\"":
             quote = sql[i]
+            start = i
             i = _quoted_end(sql, i + 1, quote)
+            if quote == '"' and (not re.fullmatch(r'"\w+"', sql[start:i]) or re.search(
+                    r'\b(?:UPDATE|TRUNCATE|GRANT|REVOKE|COPY|EXECUTE|DO|CALL|CASCADE)\b', sql[start:i], re.I)):
+                # The current CD does not mask quoted identifiers. Keep its narrower boundary.
+                raise ValueError("quoted identifier unsupported by current CD")
             current.append("''" if quote == "'" else '"q"')
         elif sql[i] == "$":
             tag = re.match(r'\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$', sql[i:])
