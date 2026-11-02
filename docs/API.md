@@ -40288,3 +40288,9 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 앱 JWT `GET /api/v1/metrics/consent`는 승인된 수집 가능 여부·현재/저장 동의·버전·서버 문구·기간·광고 계측 가능 여부만 no-store로 반환한다. 승인 문구가 없으면 PUT도 503이며 DELETE 철회는 계속 허용한다. [앱 연결](requirements/FE-046.md) 참조.
 
 관리자 `/admin/bm/inquiries`와 `/admin/bm/performance`는 기존 BE-040/041 API를 사용한다. 연락처 명시 조회와 수동 사실 기록·기간별 성과만 제공하며 외부 발송/과금 API를 추가하지 않는다. [관리자 화면 계약](requirements/ADMIN-FE-004.md), [통합 검증](review/BM_CONNECTIONS_VERIFICATION.md) 참조.
+
+## BE-040 업체 응답·유효 심사 API 확장 (2026-11-02)
+
+기존 관리자 `POST /api/v1/admin/bm/inquiries/{id}/actions`에 RECIPIENT_ACCEPT/RECIPIENT_REJECT/REVIEW_VALID/REVIEW_INVALID/DISPUTE를 추가한다. 기본 필드 requestId(UUID), version, action, recipientBusinessId, confirmed=true는 동일하다. REVIEW_VALID만 policyVersion·duplicateChecked=true·exclusionsChecked=true를 요구하며 승인 설정과 버전 일치 시에만 허용한다. REVIEW_INVALID만 정형 reasonCode를 받는다. 다른 행동에 심사 필드를 섞으면 400. [상태·사유·비활성 정책 계약](requirements/BE-040.md) 참조.
+
+응답은 연락처 없이 acceptanceStatus/acceptedAt/rejectedAt/validityStatus/validityReason/qualificationPolicyVersion/reviewedAt/qualifiedAt을 추가한다. billingCandidate는 승인 정책 하의 이사/인테리어 유효 문의 적격 여부이지 실제 청구가 아니다. capabilities.billingEnabled=false 유지. 관리자 쿠키 BM·CSRF/no-store·UUID 멱등·version 충돌 규칙은 그대로다. 업체가 직접 호출하는 수락 API·외부 발송·과금 API는 만들지 않는다.
