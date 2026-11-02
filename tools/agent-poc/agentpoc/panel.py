@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import math
 import secrets
 import threading
 from pathlib import Path
@@ -91,9 +92,13 @@ def make_handler(ctx: PanelContext):
 
         def _body(self) -> dict:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 10_000:
-                raise ValueError("BODY_TOO_LARGE")
+            if length < 0 or length > 10_000:
+                raise ValueError("BODY_LENGTH")
             return json.loads(self.rfile.read(length) or b"{}")
+
+        def _token_ok(self) -> bool:
+            sent = (self.headers.get("X-AgentPoc-Token") or "").encode("utf-8", "replace")
+            return secrets.compare_digest(sent, ctx.token.encode("ascii"))
 
         def do_GET(self):  # noqa: N802
             if not self._host_ok():
@@ -129,7 +134,7 @@ def make_handler(ctx: PanelContext):
                 body = None
             if not self._host_ok():
                 return self._send(403, {"error": "HOST_NOT_ALLOWED"})
-            if not secrets.compare_digest(self.headers.get("X-AgentPoc-Token") or "", ctx.token):
+            if not self._token_ok():
                 return self._send(403, {"error": "TOKEN_REQUIRED"})
             if not isinstance(body, dict):
                 return self._send(400, {"error": "INVALID_BODY"})
@@ -189,7 +194,8 @@ def make_handler(ctx: PanelContext):
                    "task_id": run["task_id"], "blind": True}
             for key in ("human_minutes", "ac_met", "ac_total", "regressions"):
                 value = body.get(key)
-                if value is not None and (not isinstance(value, (int, float)) or value < 0):
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                          or not math.isfinite(value) or value < 0 or value > 100_000):
                     return self._send(400, {"error": f"INVALID_{key.upper()}"})
                 row[key] = value
             if row["ac_met"] is not None and row["ac_total"] is not None and row["ac_met"] > row["ac_total"]:

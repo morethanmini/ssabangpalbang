@@ -90,8 +90,10 @@ class OtlpTest(unittest.TestCase):
         self.assertEqual(child["status"]["code"], 2)
 
     def test_non_loopback_endpoint_rejected(self):
-        with self.assertRaises(ValueError):
-            otlp.check_endpoint("http://10.0.0.5:4318/v1/traces")
+        for bad in ("http://10.0.0.5:4318/v1/traces", "https://127.0.0.1:4318/v1/traces",
+                    "file://127.0.0.1/etc/passwd"):
+            with self.assertRaises(ValueError):
+                otlp.check_endpoint(bad)
         otlp.check_endpoint("http://127.0.0.1:4318/v1/traces")
 
 
@@ -162,10 +164,27 @@ class PanelTest(unittest.TestCase):
                                    {"ac_met": 5, "ac_total": 3})[0], 400)
         self.assertEqual(self.call("POST", f"/api/runs/{run_id}/evaluation",
                                    {"human_minutes": -1})[0], 400)
+        self.assertEqual(self.call("POST", f"/api/runs/{run_id}/evaluation", {"human_minutes": True})[0], 400)
+        self.assertEqual(self.call("POST", f"/api/runs/{run_id}/evaluation",
+                                   {"human_minutes": float("nan")})[0], 400)
         status, row = self.call("POST", f"/api/runs/{run_id}/evaluation",
                                 {"human_minutes": 12, "ac_met": 3, "ac_total": 3, "regressions": 0})
         self.assertEqual(status, 201)
         self.assertTrue(json.loads(row)["blind"])
+
+    def test_bad_length_token_and_run_id_are_refused(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.putrequest("POST", "/api/runs")
+        conn.putheader("Host", f"127.0.0.1:{self.port}")
+        conn.putheader("Content-Length", "-1")
+        conn.putheader("X-AgentPoc-Token", self.ctx.token)
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+        status, _ = self.call("POST", "/api/runs", {"task_id": "T0", "arm": "after"}, token=False)
+        self.assertEqual(status, 403)
+        for run_id in ("NUL", "CON", "..%2F..%2Fx", "a1102115652-6672ea.json"):
+            self.assertEqual(self.call("GET", f"/api/runs/{run_id}")[0], 404)
 
     def test_no_dangerous_endpoints(self):
         for path in ("/api/push", "/api/merge", "/api/deploy", "/api/reset", "/api/runs/x/delete"):

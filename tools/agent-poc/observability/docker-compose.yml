@@ -24,8 +24,9 @@ services:
     image: python:3.13-slim
     working_dir: /app
     command: ["python", "-m", "agentpoc", "--data", "/data", "serve-metrics", "--bind", "0.0.0.0"]
+    # 0.0.0.0 is the compose network only; this service publishes no host port
     volumes:
-      - ..:/app:ro
+      - ../agentpoc:/app/agentpoc:ro   # code only; observability/.env is not mounted
       - ../data:/data:ro
     environment:
       PYTHONPATH: /app

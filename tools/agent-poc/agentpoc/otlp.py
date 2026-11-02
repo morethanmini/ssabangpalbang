@@ -95,9 +95,13 @@ def build_trace(run: dict) -> dict:
 
 
 def check_endpoint(endpoint: str) -> None:
-    host = urllib.parse.urlparse(endpoint).hostname
-    if host not in _LOOPBACK:
-        raise ValueError("OTLP endpoint must be loopback (127.0.0.1)")
+    parsed = urllib.parse.urlparse(endpoint)
+    if parsed.scheme != "http" or parsed.hostname not in _LOOPBACK:
+        raise ValueError("OTLP endpoint must be http://127.0.0.1")
+
+
+# No proxy handler: HTTP(S)_PROXY variables must not route loopback telemetry elsewhere.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def send(run: dict, endpoint: str = DEFAULT_ENDPOINT, timeout: float = 3.0) -> int:
@@ -105,5 +109,5 @@ def send(run: dict, endpoint: str = DEFAULT_ENDPOINT, timeout: float = 3.0) -> i
     body = json.dumps(build_trace(run)).encode("utf-8")
     request = urllib.request.Request(endpoint, data=body, method="POST",
                                      headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - loopback only
+    with _OPENER.open(request, timeout=timeout) as response:
         return response.status

@@ -23,6 +23,11 @@ DEFAULT_PROJECT = Path.home() / ".claude" / "projects" / "C--SSAFY-S15P31F104"
 def load_arms() -> dict:
     arms = json.loads((POC_ROOT / "experiment" / "arms.json").read_text(encoding="utf-8"))
     arms["prompt_dir"] = str(POC_ROOT / arms["prompt_dir"])
+    for arm in arms["arms"].values():  # the agent runs inside the workspace: make config paths absolute
+        args = arm.get("claude_args", [])
+        for i, value in enumerate(args[:-1]):
+            if value == "--mcp-config":
+                args[i + 1] = str(POC_ROOT / args[i + 1])
     if not arms.get("harness_version"):
         result = subprocess.run(["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%h", "--", ".claude"],
                                 capture_output=True, text=True)
@@ -124,6 +129,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"sent": sent}))
         return 0
     if args.command == "serve-metrics":
+        if args.bind != "127.0.0.1" and not Path("/.dockerenv").exists():
+            print("--bind other than 127.0.0.1 is only allowed inside the compose container", file=sys.stderr)
+            return 2
         server = metrics.serve(store, roles(), args.port, args.bind)
         print(f"metrics on http://{args.bind}:{args.port}/metrics", flush=True)
         _wait(server)

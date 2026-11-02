@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 
 from agentpoc.pipeline import (BLOCKED, FAILED, MAX_ATTEMPTS, NOT_IMPLEMENTED, PLANNED, SUCCEEDED,
-                               GuardViolation, RunConfig, Runner, check_command, parse_claude_json,
-                               parse_test_counts)
+                               GuardViolation, RunConfig, Runner, check_command, check_commit,
+                               check_subdir, parse_claude_json, parse_test_counts)
 from tests.support import ARMS, FakeAgent, Fixture
 
 
@@ -32,6 +32,23 @@ class GuardTest(unittest.TestCase):
             check_command(["python", "evil.py"], self.ALLOW)
         check_command(["python", "-m", "unittest", "discover"], self.ALLOW)
 
+    def test_shell_metacharacters_refused_even_after_allowed_prefix(self):
+        for extra in ("&", "calc|more", "%USERPROFILE%", "a>b", 'x"y'):
+            with self.subTest(extra=extra):
+                with self.assertRaises(GuardViolation):
+                    check_command(["python", "-m", "unittest", extra], self.ALLOW)
+
+    def test_subdir_and_commit_validation(self):
+        for bad in ("/Windows", "\\\\server\\share", "C:\\Windows", "../x", "a/../../b"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(GuardViolation):
+                    check_subdir(bad)
+        check_subdir("backend")
+        for bad in ("--upload-pack=x", "HEAD", "", None):
+            with self.assertRaises(GuardViolation):
+                check_commit(bad)
+        self.assertEqual(check_commit("ea3c1bf7c23e"), "ea3c1bf7c23e")
+
 
 class ParseTest(unittest.TestCase):
     def test_test_counts_from_tool_summaries(self):
@@ -48,6 +65,12 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(measured.token_source, "provider_usage")
         self.assertEqual(measured.cost_source, "claude_code_cli_estimate")
         self.assertEqual(measured.review_blocking, 2)
+        forged = parse_claude_json('{"usage":{"input_tokens":"<img src=x onerror=alert(1)>",'
+                                   '"output_tokens":true},"total_cost_usd":"NaN"}')
+        self.assertIsNone(forged.tokens["input"])
+        self.assertIsNone(forged.tokens["output"])
+        self.assertIsNone(forged.cost_usd_estimate)
+        self.assertIsNone(forged.token_source)
         missing = parse_claude_json('{"result":"ok"}')
         self.assertIsNone(missing.tokens["input"])
         self.assertIsNone(missing.token_source)
@@ -108,6 +131,33 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(remotes.stdout.strip(), "", "workspace must have no remote to push to")
         self.assertTrue((workspace / "test_hidden.py").exists())
         self.assertIn(str(self.fx.runs), str(workspace))
+
+    def test_workspace_has_no_team_history_or_solution_objects(self):
+        seen = {}
+
+        def peek(phase, run, workspace):
+            if phase.key == "single_agent":
+                seen["solution"] = subprocess.run(
+                    ["git", "-C", str(workspace), "cat-file", "-e", self.fx.solution + "^{commit}"],
+                    capture_output=True).returncode
+                seen["log"] = subprocess.run(["git", "-C", str(workspace), "log", "--all", "--format=%s"],
+                                             capture_output=True, text=True).stdout.split("\n")
+                seen["hidden_file"] = (workspace / "test_hidden.py").exists()
+            return FakeAgent()(phase, run, workspace)
+        Runner(self.fx.config(arm="before", executor=peek)).start()
+        self.assertNotEqual(seen["solution"], 0, "solution commit must not be readable by the agent")
+        self.assertFalse(seen["hidden_file"])
+        self.assertTrue(all(s.startswith("agentpoc") for s in seen["log"] if s))
+
+    def test_tampered_build_config_is_restored_before_scoring(self):
+        run = Runner(self.fx.config(arm="before", executor=FakeAgent(tamper=True),
+                                    protected_paths=["build.cfg"])).start()
+        self.assertEqual(run["protected_files_restored"], 1)
+        self.assertEqual((Path(run["workspace"]) / "build.cfg").read_text(), "strict = true\n")
+
+    def test_invalid_commit_id_blocks_evaluation(self):
+        run = Runner(self.fx.config(mode="verify", base_commit="--upload-pack=calc")).start()
+        self.assertEqual(last(run, "evaluation")["error_class"], "INVALID_COMMIT_ID")
 
     def test_review_blocking_triggers_limited_retry(self):
         agent = FakeAgent(blocking=(1, 0))

@@ -1,73 +1,205 @@
 {
-  "_comment": "실험 과제 후보. 모두 이미 develop에 병합된 MR이며 base_commit=병합 전 develop, hidden_tests=그 MR이 추가·수정한 테스트(에이전트에게 보이지 않음). spec_text는 Jira 인수 조건을 정리해 고정한 뒤 채운다(그 전에는 실행 모드에서 SPEC_NOT_FROZEN으로 막힘).",
+  "_comment": "실험 과제 후보. 모두 이미 develop에 병합된 MR이며 base_commit=병합 전 develop, hidden_tests=그 MR이 추가·수정한 테스트(에이전트에게 보이지 않음). spec_text는 Jira 인수 조건을 정리해 고정한 뒤 채운다(그 전에는 실행 모드에서 SPEC_NOT_FROZEN으로 막힘). protected_paths=채점 직전 base_commit 내용으로 되돌리는 빌드·테스트 설정(에이전트가 고쳐 통과를 꾸미지 못하게).",
   "tasks": [
     {
       "task_id": "T1-be-nearby-broker",
       "title": "주변 중개사무소 검색 서비스",
-      "area": "backend", "difficulty": "S", "status": "DRAFT_SPEC_PENDING",
-      "spec_ref": "S15P31F104-251", "source_mr": "merge b1908800",
-      "base_commit": "ea3c1bf7c23e", "spec_text": "",
+      "area": "backend",
+      "difficulty": "S",
+      "status": "DRAFT_SPEC_PENDING",
+      "spec_ref": "S15P31F104-251",
+      "source_mr": "merge b1908800",
+      "base_commit": "ea3c1bf7c23e",
+      "spec_text": "",
       "check_commands": [
-        {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.broker.*", "--console=plain"]}
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.broker.*",
+            "--console=plain"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "b1908800647b",
-        "paths": ["backend/src/test/java/com/ssafy/ssabangpalbang/broker/NearbyBrokerOfficeServiceTest.java"],
+        "paths": [
+          "backend/src/test/java/com/ssafy/ssabangpalbang/broker/NearbyBrokerOfficeServiceTest.java"
+        ],
         "commands": [
-          {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.broker.NearbyBrokerOfficeServiceTest", "--console=plain"]}
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.broker.NearbyBrokerOfficeServiceTest",
+              "--console=plain"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 1800
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties"
+      ]
     },
     {
       "task_id": "T2-admin-ai-runs",
       "title": "관리자 웹 AI 실행 모니터링 화면",
-      "area": "admin", "difficulty": "M", "status": "DRAFT_SPEC_PENDING",
-      "spec_ref": "S15P31F104-208", "source_mr": "merge 738e6aad (!170)",
-      "base_commit": "9cb2dbe426a7", "spec_text": "",
+      "area": "admin",
+      "difficulty": "M",
+      "status": "DRAFT_SPEC_PENDING",
+      "spec_ref": "S15P31F104-208",
+      "source_mr": "merge 738e6aad (!170)",
+      "base_commit": "9cb2dbe426a7",
+      "spec_text": "",
       "notes": "복제본마다 admin npm ci 필요. 설치 시간은 조건 작업 시간과 분리해 기록해야 함(미구현)",
       "check_commands": [
-        {"cwd": "admin", "argv": ["cmd", "/c", "npm", "run", "typecheck"]},
-        {"cwd": "admin", "argv": ["cmd", "/c", "npx", "vitest", "run", "src/features/aiRuns"]}
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "run",
+            "typecheck"
+          ]
+        },
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npx",
+            "vitest",
+            "run",
+            "src/features/aiRuns"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "738e6aad2ed1",
-        "paths": ["admin/src/features/aiRuns/aiRunsModel.test.ts", "admin/src/features/aiRuns/api.test.ts"],
+        "paths": [
+          "admin/src/features/aiRuns/aiRunsModel.test.ts",
+          "admin/src/features/aiRuns/api.test.ts"
+        ],
         "commands": [
-          {"cwd": "admin", "argv": ["cmd", "/c", "npx", "vitest", "run", "src/features/aiRuns"]}
+          {
+            "cwd": "admin",
+            "argv": [
+              "cmd",
+              "/c",
+              "npx",
+              "vitest",
+              "run",
+              "src/features/aiRuns"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 1800
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "admin/package.json",
+        "admin/package-lock.json",
+        "admin/vite.config.ts",
+        "admin/tsconfig.json"
+      ]
     },
     {
       "task_id": "T3-admin-listing-tab",
       "title": "관리자 웹 매물 탭",
-      "area": "admin", "difficulty": "M", "status": "DRAFT_SPEC_PENDING",
-      "spec_ref": "S15P31F104-213", "source_mr": "merge 10a5a317",
-      "base_commit": "b78ab882edd3", "spec_text": "",
+      "area": "admin",
+      "difficulty": "M",
+      "status": "DRAFT_SPEC_PENDING",
+      "spec_ref": "S15P31F104-213",
+      "source_mr": "merge 10a5a317",
+      "base_commit": "b78ab882edd3",
+      "spec_text": "",
       "notes": "복제본마다 admin npm ci 필요",
       "check_commands": [
-        {"cwd": "admin", "argv": ["cmd", "/c", "npm", "run", "typecheck"]},
-        {"cwd": "admin", "argv": ["cmd", "/c", "npx", "vitest", "run", "src/pages/bm/listings"]}
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "run",
+            "typecheck"
+          ]
+        },
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npx",
+            "vitest",
+            "run",
+            "src/pages/bm/listings"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "10a5a317dc98",
-        "paths": ["admin/src/pages/bm/listings/listingModel.test.ts"],
+        "paths": [
+          "admin/src/pages/bm/listings/listingModel.test.ts"
+        ],
         "commands": [
-          {"cwd": "admin", "argv": ["cmd", "/c", "npx", "vitest", "run", "src/pages/bm/listings"]}
+          {
+            "cwd": "admin",
+            "argv": [
+              "cmd",
+              "/c",
+              "npx",
+              "vitest",
+              "run",
+              "src/pages/bm/listings"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 1800
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "admin/package.json",
+        "admin/package-lock.json",
+        "admin/vite.config.ts",
+        "admin/tsconfig.json"
+      ]
     },
     {
       "task_id": "T4-mixed-chatbot-error-code",
       "title": "챗봇 AI 오류 코드 구분(백엔드+AI)",
-      "area": "backend+ai", "difficulty": "M", "status": "DRAFT_SPEC_PENDING",
-      "spec_ref": "S15P31F104-23", "source_mr": "merge 95db2555",
-      "base_commit": "5c11c2bea367", "spec_text": "",
+      "area": "backend+ai",
+      "difficulty": "M",
+      "status": "DRAFT_SPEC_PENDING",
+      "spec_ref": "S15P31F104-23",
+      "source_mr": "merge 95db2555",
+      "base_commit": "5c11c2bea367",
+      "spec_text": "",
       "notes": "ai 테스트는 ai 가상환경 의존성 필요(복제본 공유 방식 미정)",
       "check_commands": [
-        {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.chatbot.*", "--console=plain"]}
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.chatbot.*",
+            "--console=plain"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "95db255579fb",
@@ -77,21 +209,65 @@
           "ai/tests/test_chatbot_route_failures.py"
         ],
         "commands": [
-          {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.chatbot.client.RestChatbotAiClientTest", "--tests", "com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriterTest", "--console=plain"]},
-          {"cwd": "ai", "argv": ["python", "-m", "pytest", "tests/test_chatbot_route_failures.py", "-q"]}
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.chatbot.client.RestChatbotAiClientTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriterTest",
+              "--console=plain"
+            ]
+          },
+          {
+            "cwd": "ai",
+            "argv": [
+              "python",
+              "-m",
+              "pytest",
+              "tests/test_chatbot_route_failures.py",
+              "-q"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 2400
+      "timeout_seconds": 2400,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties",
+        "ai/requirements.txt"
+      ]
     },
     {
       "task_id": "T5-be-past-report-caution",
       "title": "체크리스트 선별에 과거 리포트 주의 항목 반영",
-      "area": "backend", "difficulty": "M", "status": "DRAFT_SPEC_PENDING",
-      "spec_ref": "S15P31F104-47", "source_mr": "merge 0d507513",
-      "base_commit": "c9b549eee3dc", "spec_text": "",
+      "area": "backend",
+      "difficulty": "M",
+      "status": "DRAFT_SPEC_PENDING",
+      "spec_ref": "S15P31F104-47",
+      "source_mr": "merge 0d507513",
+      "base_commit": "c9b549eee3dc",
+      "spec_text": "",
       "notes": "PostgreSQL 테스트 포함: 실행 전 lock.py pgtests로 다른 실행 확인",
       "check_commands": [
-        {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.fieldvisit.*", "--console=plain"]}
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.fieldvisit.*",
+            "--console=plain"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "0d5075133c69",
@@ -101,30 +277,89 @@
           "backend/src/test/java/com/ssafy/ssabangpalbang/fieldvisit/repository/JdbcPastReportCautionReaderPostgresTest.java"
         ],
         "commands": [
-          {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "test", "--tests", "com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogSelectionUnitTest", "--tests", "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderTest", "--console=plain"]},
-          {"cwd": "backend", "argv": ["cmd", "/c", "gradlew.bat", "postgresTest", "--tests", "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderPostgresTest", "--console=plain"]}
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogSelectionUnitTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderTest",
+              "--console=plain"
+            ]
+          },
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "postgresTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderPostgresTest",
+              "--console=plain"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 2400
+      "timeout_seconds": 2400,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties"
+      ]
     },
     {
       "task_id": "T6-ai-photo-item-suggestion",
       "title": "사진 기반 체크 항목 제안(AI)",
-      "area": "ai", "difficulty": "M", "status": "RESERVE",
-      "spec_ref": "S15P31F104-41", "source_mr": "merge ae64542a",
-      "base_commit": "3848d85095fc", "spec_text": "",
+      "area": "ai",
+      "difficulty": "M",
+      "status": "RESERVE",
+      "spec_ref": "S15P31F104-41",
+      "source_mr": "merge ae64542a",
+      "base_commit": "3848d85095fc",
+      "spec_text": "",
       "notes": "예비 과제. ai 가상환경 의존성 필요",
       "check_commands": [
-        {"cwd": "ai", "argv": ["python", "-m", "pytest", "tests", "-q", "-k", "photo"]}
+        {
+          "cwd": "ai",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q",
+            "-k",
+            "photo"
+          ]
+        }
       ],
       "hidden_tests": {
         "solution_commit": "ae64542a5653",
-        "paths": ["ai/tests/test_photo_item_suggestion.py"],
+        "paths": [
+          "ai/tests/test_photo_item_suggestion.py"
+        ],
         "commands": [
-          {"cwd": "ai", "argv": ["python", "-m", "pytest", "tests/test_photo_item_suggestion.py", "-q"]}
+          {
+            "cwd": "ai",
+            "argv": [
+              "python",
+              "-m",
+              "pytest",
+              "tests/test_photo_item_suggestion.py",
+              "-q"
+            ]
+          }
         ]
       },
-      "timeout_seconds": 1800
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "ai/requirements.txt"
+      ]
     }
   ]
 }

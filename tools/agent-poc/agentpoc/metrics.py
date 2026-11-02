@@ -136,8 +136,9 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
         for key, metric in (("human_minutes", "agentpoc_human_minutes_total"),
                             ("ac_met", "agentpoc_ac_met_total"), ("ac_total", "agentpoc_ac_total"),
                             ("regressions", "agentpoc_regressions_total")):
-            if isinstance(row.get(key), (int, float)):
-                reg.add(metric, "counter", f"Human evaluation: {key}", {"arm": arm}, row[key])
+            value = row.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value:
+                reg.add(metric, "counter", f"Human evaluation: {key}", {"arm": arm}, value)
 
     for row in store.read("history.jsonl"):
         if row["schema"] == "agentpoc.history.session.v1":

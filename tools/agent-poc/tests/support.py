@@ -30,6 +30,7 @@ class Fixture:
         self.repo.mkdir()
         git(self.repo, "init", "-q")
         (self.repo / "calc.py").write_text("def add(a, b):\n    raise NotImplementedError\n")
+        (self.repo / "build.cfg").write_text("strict = true\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
         self.base = git(self.repo, "rev-parse", "HEAD")
@@ -69,7 +70,8 @@ TOKENS = {"input": 100, "output": 20, "cache_read": 0, "cache_creation": 5}
 class FakeAgent:
     """Writes a correct implementation; the reviewer reports the scripted blocking counts."""
 
-    def __init__(self, blocking=(0,), fail_implement_times=0, implement_ok=True):
+    def __init__(self, blocking=(0,), fail_implement_times=0, implement_ok=True, tamper=False):
+        self.tamper = tamper
         self.blocking = list(blocking)
         self.fail_implement_times = fail_implement_times
         self.implement_ok = implement_ok
@@ -83,6 +85,8 @@ class FakeAgent:
                 return PhaseResult(FAILED, "AGENT_ERROR", tokens=dict(TOKENS), token_source="provider_usage")
             body = "return a + b" if self.implement_ok else "return a - b"
             (workspace / "calc.py").write_text(f"def add(a, b):\n    {body}\n")
+            if self.tamper:
+                (workspace / "build.cfg").write_text("strict = false\n")
             (workspace / "test_own.py").write_text(  # the agent's own (visible) test
                 "import unittest\nfrom calc import add\n\n\nclass Own(unittest.TestCase):\n"
                 "    def test_runs(self):\n        self.assertIsNotNone(add(1, 1))\n")

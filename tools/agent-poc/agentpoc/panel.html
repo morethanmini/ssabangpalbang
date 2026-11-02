@@ -64,8 +64,10 @@ th{color:var(--muted);font-weight:500}tr.sel{background:var(--bg)}tbody tr{curso
 <script>
 const TOKEN="__TOKEN__";let CFG=null,SEL=null;
 const $=s=>document.querySelector(s);
-const fmt=v=>v==null?'미측정':v;
-const sec=ms=>ms==null?'미측정':(ms/1000).toFixed(1)+'s';
+const fmt=v=>v==null?'미측정':esc(v);
+const sec=ms=>typeof ms!=='number'?'미측정':(ms/1000).toFixed(1)+'s';
+const STATES=['SUCCEEDED','FAILED','BLOCKED','PLANNED','NOT_IMPLEMENTED','RUNNING','VERIFIED'];
+const cls=s=>STATES.includes(s)?s:'';
 async function api(p,o={}){const r=await fetch(p,{...o,headers:{'Content-Type':'application/json','X-AgentPoc-Token':TOKEN}});return [r.status,await r.json()];}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function init(){
@@ -84,22 +86,23 @@ function drawFlow(run){
   const phases=run?run.phases:roles.map(r=>({...r,attempts:[]}));
   $('#flow').innerHTML=phases.map(p=>{const a=p.attempts[p.attempts.length-1];const st=p.implemented?(a?a.status:'대기'):'NOT_IMPLEMENTED';
     const t=a&&a.tokens||{};const tests=a&&a.tests;
-    return `<div class="phase ${st}"><h3>${esc(p.label)}</h3><div class="st">${st==='NOT_IMPLEMENTED'?'미구현':esc(st)}</div>
+    return `<div class="phase ${cls(st)}"><h3>${esc(p.label)}</h3><div class="st">${st==='NOT_IMPLEMENTED'?'미구현':esc(st)}</div>
     ${a?`<div class="kv">시간 ${sec(a.duration_ms)} · 시도 ${p.attempts.length}</div><div class="kv">토큰 in ${fmt(t.input)} / out ${fmt(t.output)}</div>
-    ${a.cost_usd_estimate!=null?`<div class="kv">비용 $${a.cost_usd_estimate.toFixed(4)}(추정)</div>`:''}
+    ${typeof a.cost_usd_estimate==='number'?`<div class="kv">비용 $${a.cost_usd_estimate.toFixed(4)}(추정)</div>`:''}
     ${tests?`<div class="kv">테스트 ${fmt(tests.passed)}/${fmt(tests.failed)} 실패</div>`:''}
     ${a.error_class?`<div class="kv">원인 ${esc(a.error_class)}</div>`:''}`:`<div class="kv">${esc(p.note||'')}</div>`}</div>`}).join('');
   if(!run){$('#summary').innerHTML='';$('#actions').innerHTML='';return}
-  const tok=run.phases.flatMap(p=>p.attempts).map(a=>a.tokens&&a.tokens.input).filter(v=>v!=null);
+  const tok=run.phases.flatMap(p=>p.attempts).map(a=>a.tokens&&a.tokens.input).filter(v=>typeof v==='number');
   $('#summary').innerHTML=`<div class="stat"><b>${esc(run.status)}</b><span>${esc(run.run_id)}</span></div>
   <div class="stat"><b>${sec(run.duration_ms)}</b><span>전체 시간</span></div>
   <div class="stat"><b>${tok.length?tok.reduce((a,b)=>a+b,0):'미측정'}</b><span>입력 토큰(측정분)</span></div>
   <div class="stat"><b>${run.phases.reduce((n,p)=>n+Math.max(0,p.attempts.length-1),0)}</b><span>재시도</span></div>
-  <div class="stat"><b>${run.guard_violations}</b><span>가드 거부</span></div>`;
+  <div class="stat"><b>${fmt(run.guard_violations)}</b><span>가드 거부</span></div>`;
   const failed=run.mode==='execute'&&['FAILED','BLOCKED'].includes(run.status)&&CFG.modes.includes('execute');
-  $('#actions').innerHTML=`<a href="${CFG.grafana.trace.replace('TRACE_ID',run.trace_id)}" target="_blank" rel="noopener">trace 보기</a>`+
+  const tid=/^[0-9a-f]{32}$/.test(run.trace_id)?run.trace_id:'';
+  $('#actions').innerHTML=(tid?`<a href="${esc(CFG.grafana.trace.replace('TRACE_ID',tid))}" target="_blank" rel="noopener">trace 보기</a>`:'')+
    (failed?` · <button id="resume">실패 단계부터 재개</button>`:'')+(run.mode==='execute'?` · 작업 폴더는 러너 실행 폴더 아래에 남습니다(삭제는 직접).`:'');
-  if(failed)$('#resume').onclick=async()=>{const [s,b]=await api(`/api/runs/${run.run_id}/resume`,{method:'POST',body:'{}'});if(s!==200)alert(b.error);refresh()};
+  if(failed)$('#resume').onclick=async()=>{const [s,b]=await api(`/api/runs/${encodeURIComponent(run.run_id)}/resume`,{method:'POST',body:'{}'});if(s!==200)alert(b.error);refresh()};
 }
 let LAST='';
 async function refresh(){
@@ -109,7 +112,7 @@ async function refresh(){
   document.querySelectorAll('#runs tr').forEach(tr=>tr.onclick=()=>{SEL=tr.dataset.id;show()});
   if(SEL)show();
 }
-async function show(){const [s,run]=await api('/api/runs/'+SEL);if(s===200)drawFlow(run)}
+async function show(){const [s,run]=await api('/api/runs/'+encodeURIComponent(SEL));if(s===200)drawFlow(run)}
 $('#arm').onchange=()=>{SEL=null;drawFlow(null)};
 $('#run').onclick=async()=>{
   const mode=document.querySelector('input[name=mode]:checked').value;$('#run').disabled=true;

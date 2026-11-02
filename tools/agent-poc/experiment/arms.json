@@ -1,27 +1,108 @@
 {
-  "_comment": "두 조건이 공유하는 고정값. model_id를 바꾸면 이전 실행과 비교하지 않는다. claude_args 플래그 동작은 시범 실행 전 NOT_VERIFIED.",
+  "_comment": "두 조건이 공유하는 고정값. model_id를 바꾸면 이전 실행과 비교하지 않는다. claude_args 플래그 동작은 시범 실행 전 NOT_VERIFIED. 인자에 셸 메타문자(& | < > ^ % ! \" `)는 쓸 수 없다.",
   "model_id": "claude-sonnet-5-5",
   "harness_version": null,
   "claude_bin": "claude",
   "prompt_dir": "experiment/prompts",
   "allow_commands": [
-    ["cmd", "/c", "gradlew.bat", "test"],
-    ["cmd", "/c", "gradlew.bat", "postgresTest"],
-    ["cmd", "/c", "npm", "ci"],
-    ["cmd", "/c", "npm", "run", "test"],
-    ["cmd", "/c", "npm", "run", "typecheck"],
-    ["cmd", "/c", "npx", "vitest", "run"],
-    ["python", "-m", "pytest"],
-    ["python", "-m", "unittest"]
+    [
+      "cmd",
+      "/c",
+      "gradlew.bat",
+      "test"
+    ],
+    [
+      "cmd",
+      "/c",
+      "gradlew.bat",
+      "postgresTest"
+    ],
+    [
+      "cmd",
+      "/c",
+      "npm",
+      "ci"
+    ],
+    [
+      "cmd",
+      "/c",
+      "npm",
+      "run",
+      "test"
+    ],
+    [
+      "cmd",
+      "/c",
+      "npm",
+      "run",
+      "typecheck"
+    ],
+    [
+      "cmd",
+      "/c",
+      "npx",
+      "vitest",
+      "run"
+    ],
+    [
+      "python",
+      "-m",
+      "pytest"
+    ],
+    [
+      "python",
+      "-m",
+      "unittest"
+    ]
   ],
   "arms": {
     "before": {
       "description": "현재 재현한 비교군: 단일 에이전트, 프로젝트 설정·훅·스킬·서브에이전트를 읽지 않음, 테스트 실행은 에이전트 재량",
-      "claude_args": ["--setting-sources", "user", "--permission-mode", "acceptEdits", "--max-turns", "60"]
+      "claude_args": [
+        "--setting-sources",
+        "user",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "experiment/empty-mcp.json",
+        "--disallowedTools",
+        "WebFetch",
+        "WebSearch",
+        "Bash(git push:*)",
+        "Bash(git remote:*)",
+        "Bash(glab:*)",
+        "Bash(ssh:*)",
+        "Bash(scp:*)",
+        "Bash(curl:*)",
+        "Bash(psql:*)",
+        "--max-turns",
+        "60"
+      ]
     },
     "after": {
       "description": "하네스: 역할 분리(영향 조사·구현·리뷰), 결정적 테스트 게이트, 재시도 상한 2. Jira·GitLab 쓰기 없음(격리 복제본)",
-      "claude_args": ["--setting-sources", "user", "--permission-mode", "acceptEdits", "--max-turns", "40"]
+      "claude_args": [
+        "--setting-sources",
+        "user",
+        "--permission-mode",
+        "acceptEdits",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "experiment/empty-mcp.json",
+        "--disallowedTools",
+        "WebFetch",
+        "WebSearch",
+        "Bash(git push:*)",
+        "Bash(git remote:*)",
+        "Bash(glab:*)",
+        "Bash(ssh:*)",
+        "Bash(scp:*)",
+        "Bash(curl:*)",
+        "Bash(psql:*)",
+        "--max-turns",
+        "40"
+      ]
     }
   }
 }

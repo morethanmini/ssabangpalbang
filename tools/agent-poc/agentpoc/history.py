@@ -197,6 +197,15 @@ def _read_text(path: Path) -> str:
 _FAIL_N = re.compile(r"실패\s*([1-9]\d*)")
 
 
+def _iso_or_none(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return _parse_ts(value).isoformat() if value.endswith("Z") else dt.datetime.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
 def summarize_gate(path: Path) -> dict | None:
     try:
         data = json.loads(_read_text(path))
@@ -211,7 +220,7 @@ def summarize_gate(path: Path) -> dict | None:
         "schema": "agentpoc.history.gate.v1",
         "issue_key": jira_key(path.parent.name),
         "mr": data.get("mr") if isinstance(data.get("mr"), int) else None,
-        "created_at": data.get("created_at") if isinstance(data.get("created_at"), str) else None,
+        "created_at": _iso_or_none(data.get("created_at")),
         "test_entries": len(tests),
         "test_not_verified": "NOT_VERIFIED" in text,
         "test_failure_reported": bool(_FAIL_N.search(text)),

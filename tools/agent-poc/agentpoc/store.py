@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
 from .redact import assert_safe
 
 _LOCK = threading.Lock()
+RUN_ID = re.compile(r"[ab]\d{10}-[0-9a-f]{6}")
 
 
 class Store:
@@ -60,8 +62,8 @@ class Store:
             temporary.replace(path)
 
     def load_run(self, run_id: str) -> dict | None:
-        if not run_id.replace("-", "").isalnum():
-            return None
+        if not RUN_ID.fullmatch(run_id or ""):
+            return None  # ASCII-only format, so no Windows device names (NUL, CON) or paths
         path = self.root / "runs" / f"{run_id}.json"
         if not path.exists():
             return None

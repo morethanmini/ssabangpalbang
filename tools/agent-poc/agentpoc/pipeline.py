@@ -7,21 +7,25 @@ Modes
   allow_llm=True (paid Claude calls); otherwise they are BLOCKED with LLM_NOT_APPROVED.
 
 Safety
-- Workspaces are `git clone --local` copies under the runs root with the origin remote
-  removed, so nothing can be pushed and the team checkout/worktrees are never touched.
+- Workspaces are fresh repositories under the runs root holding only a snapshot of the base
+  commit: no remote, no team history, no solution objects. The team checkout is never touched.
 - Resume never resets a tree: it clones the last checkpoint commit into a new attempt
   workspace and runs the failed phase again, up to the phase's attempt limit.
-- Commands must match the arm's allowlist and must not match the deny list.
+- Commands must match the arm's allowlist, contain no shell metacharacters and not match the
+  deny list. Child processes get an allowlisted environment; harness git runs with hooks off.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
+import tarfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,10 +81,18 @@ SAFE_ENV_KEYS = {
     "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "JAVA_HOME", "GRADLE_USER_HOME",
     "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "PROGRAMFILES", "PROGRAMDATA",
 }
+# Only the agent CLI receives its own auth variable (if the account uses one). Repository,
+# Jira, GitLab or DB tokens in the parent environment are never passed on.
+AGENT_AUTH_ENV = ("ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR")
 
 
 class GuardViolation(Exception):
     pass
+
+
+# cmd.exe re-parses its arguments, so shell metacharacters are refused outright.
+_SHELL_META = re.compile(r"[&|<>^%!\"`\r\n]")
+_COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 def check_command(argv: list[str], allow_prefixes: list[list[str]]) -> None:
@@ -88,14 +100,41 @@ def check_command(argv: list[str], allow_prefixes: list[list[str]]) -> None:
     for pattern in DENY_PATTERNS:
         if pattern.search(joined):
             raise GuardViolation(f"DENIED_PATTERN:{pattern.pattern[:40]}")
+    if any(_SHELL_META.search(arg) for arg in argv):
+        raise GuardViolation("SHELL_METACHARACTER")
     if not any(argv[: len(prefix)] == prefix for prefix in allow_prefixes):
         raise GuardViolation("NOT_IN_ALLOWLIST")
 
 
+def check_subdir(subdir: str) -> None:
+    """Lexical check; the resolved path is checked again against the workspace before use."""
+    if (Path(subdir).is_absolute() or subdir.startswith(("/", "\\")) or ":" in subdir
+            or ".." in Path(subdir).parts):
+        raise GuardViolation("CWD_OUTSIDE_WORKSPACE")
+
+
+def check_commit(value: str | None) -> str:
+    if not value or not _COMMIT.match(value):
+        raise GuardViolation("INVALID_COMMIT_ID")
+    return value
+
+
 def safe_env(extra: dict | None = None) -> dict:
+    """Allowlisted variables only: no tokens, no GIT_* redirection, no proxies."""
     env = {k: v for k, v in os.environ.items() if k.upper() in SAFE_ENV_KEYS}
     env.update(extra or {})
     return env
+
+
+def _git_env() -> dict:
+    return safe_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
+
+
+def git(*args: str, cwd: Path | None = None, check: bool = True, text: bool = False):
+    """Harness-side git: scrubbed env, hooks and fsmonitor disabled (the agent can write .git)."""
+    hooks_off = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
+    command = ["git", *hooks_off, *(["-C", str(cwd)] if cwd else []), *args]
+    return subprocess.run(command, env=_git_env(), check=check, capture_output=True, text=text)
 
 
 def now() -> str:
@@ -164,14 +203,22 @@ def parse_claude_json(stdout: str) -> PhaseResult:
         data = json.loads(stdout.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
         return PhaseResult(FAILED, "AGENT_OUTPUT_UNPARSABLE")
-    usage = data.get("usage") or {}
+    if not isinstance(data, dict):
+        return PhaseResult(FAILED, "AGENT_OUTPUT_UNPARSABLE")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+
+    def count(key):  # only non-negative ints count as measured; anything else is unmeasured
+        value = usage.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
     tokens = {
-        "input": usage.get("input_tokens"), "output": usage.get("output_tokens"),
-        "cache_read": usage.get("cache_read_input_tokens"),
-        "cache_creation": usage.get("cache_creation_input_tokens"),
+        "input": count("input_tokens"), "output": count("output_tokens"),
+        "cache_read": count("cache_read_input_tokens"),
+        "cache_creation": count("cache_creation_input_tokens"),
     }
-    measured = any(isinstance(v, int) for v in tokens.values())
+    measured = any(v is not None for v in tokens.values())
     cost = data.get("total_cost_usd")
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost != cost or cost < 0:
+        cost = None
     status = FAILED if data.get("is_error") else SUCCEEDED
     # Reviewer prompts end with "BLOCKING=<n>"; only that integer is kept, never the text.
     blocking = re.search(r"BLOCKING=(\d+)", str(data.get("result") or ""))
@@ -324,8 +371,10 @@ class Runner:
         try:
             for subdir, argv in commands:
                 check_command(argv, self.c.arms["allow_commands"])
-                if Path(subdir).is_absolute() or ".." in Path(subdir).parts:
-                    raise GuardViolation("CWD_OUTSIDE_WORKSPACE")
+                check_subdir(subdir)
+            if phase.key == "evaluation" and commands:
+                check_commit(self.c.task.get("base_commit"))
+                check_commit((self.c.task.get("hidden_tests") or {}).get("solution_commit"))
         except GuardViolation as violation:
             run["guard_violations"] += 1
             return PhaseResult(BLOCKED, str(violation))
@@ -347,12 +396,20 @@ class Runner:
             executor = self.c.agent_executor or self._claude
             return executor(phase, run, workspace)
         if phase.key == "evaluation":
-            self._materialize_hidden_tests(workspace)
+            try:
+                run["protected_files_restored"] = self._materialize_hidden_tests(workspace)
+            except GuardViolation as violation:
+                run["guard_violations"] += 1
+                return PhaseResult(BLOCKED, str(violation))
         result = PhaseResult(SUCCEEDED)
         total = {"passed": 0, "failed": 0, "skipped": 0}
         measured = False
         for subdir, argv in commands:
-            result = run_command(argv, workspace / subdir, self.c.task.get("timeout_seconds", 1800))
+            cwd = (workspace / subdir).resolve()
+            if cwd != workspace.resolve() and workspace.resolve() not in cwd.parents:
+                run["guard_violations"] += 1  # e.g. a junction the agent created
+                return PhaseResult(BLOCKED, "CWD_OUTSIDE_WORKSPACE")
+            result = run_command(argv, cwd, self.c.task.get("timeout_seconds", 1800))
             if result.tests:
                 measured = True
                 for key in total:
@@ -372,18 +429,30 @@ class Runner:
             return []
         return [(entry.get("cwd", "."), list(entry["argv"])) for entry in entries]
 
-    def _materialize_hidden_tests(self, workspace: Path) -> None:
-        """Copy the original MR's tests from the solution commit (the agent never saw them)."""
+    def _materialize_hidden_tests(self, workspace: Path) -> int:
+        """Restore the scoring inputs from the *source* repo, never from the agent's workspace.
+
+        - hidden test files from the solution commit (the workspace has no history, so the
+          agent could not read them),
+        - build/test configuration (`protected_paths`) from the base commit, so an edited
+          gradlew.bat / package.json / vitest config cannot fake a pass.
+        Returns how many protected files the agent had changed (recorded on the run).
+        """
         hidden = self.c.task.get("hidden_tests") or {}
-        for rel in hidden.get("paths", []):
+        root = workspace.resolve()
+        restores = [(hidden["solution_commit"], rel) for rel in hidden.get("paths", [])]
+        restores += [(self.c.task["base_commit"], rel) for rel in self.c.task.get("protected_paths", [])]
+        changed = 0
+        for commit, rel in restores:
             target = (workspace / rel).resolve()
-            if workspace.resolve() not in target.parents:
+            if root not in target.parents:
                 raise GuardViolation("HIDDEN_TEST_OUTSIDE_WORKSPACE")
-            blob = subprocess.run(["git", "-C", str(workspace), "show",
-                                   f"{hidden['solution_commit']}:{rel}"],
-                                  check=True, capture_output=True).stdout
+            blob = git("show", f"{check_commit(commit)}:{rel}", cwd=self.c.repo).stdout
+            if commit == self.c.task["base_commit"] and (not target.exists() or target.read_bytes() != blob):
+                changed += 1
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(blob)
+        return changed
 
     def _gate(self, run: dict) -> PhaseResult:
         def last(key):
@@ -399,11 +468,20 @@ class Runner:
         prompt_file = Path(self.c.arms["prompt_dir"]) / f"{phase.role}.md"
         prompt = prompt_file.read_text(encoding="utf-8").replace(
             "{{SPEC}}", self.c.task.get("spec_text", ""))
-        argv = [self.c.arms["claude_bin"], "-p", prompt, "--output-format", "json",
-                "--model", self.c.arms["model_id"], *arm.get("claude_args", [])]
+        binary = shutil.which(self.c.arms["claude_bin"])
+        if binary is None:
+            return PhaseResult(BLOCKED, "AGENT_CLI_NOT_FOUND")
+        # The prompt goes through stdin, never argv: a claude.cmd shim would let cmd.exe
+        # expand %VAR% or run "&" sequences that appear in the spec text.
+        args = ["-p", "--output-format", "json", "--model", self.c.arms["model_id"],
+                *arm.get("claude_args", [])]
+        if any(_SHELL_META.search(a) for a in args):
+            return PhaseResult(BLOCKED, "SHELL_METACHARACTER")
+        env = safe_env({k: os.environ[k] for k in AGENT_AUTH_ENV if k in os.environ})
         try:
-            completed = subprocess.run(argv, cwd=workspace, capture_output=True, text=True,
-                                       encoding="utf-8", errors="replace",
+            completed = subprocess.run([binary, *args], cwd=workspace, input=prompt,
+                                       capture_output=True, text=True, encoding="utf-8",
+                                       errors="replace", env=env,
                                        timeout=self.c.task.get("agent_timeout_seconds", 3600))
         except subprocess.TimeoutExpired:
             return PhaseResult(FAILED, "TIMEOUT")
@@ -436,32 +514,42 @@ class Runner:
         return attempt
 
     def _prepare_workspace(self, run: dict, index: int) -> Path:
-        """New isolated clone per (re)start. Resume clones the previous checkpoint."""
+        """New isolated workspace per (re)start.
+
+        First start: a snapshot of `base_commit` (git archive) committed into a fresh repository,
+        so the workspace has no team history, no remote and no solution objects to peek at.
+        Resume: a clone of the previous workspace at its last checkpoint (it only ever holds
+        the snapshot and checkpoints).
+        """
         attempt_dir = self.c.runs_root / run["run_id"] / f"ws{index:02d}-{uuid.uuid4().hex[:8]}"
         attempt_dir.parent.mkdir(parents=True, exist_ok=True)
         previous = run.get("workspace")
-        source = Path(previous) if previous and Path(previous).exists() else self.c.repo
-        commit = self.c.task["base_commit"]
-        if previous and run["checkpoints"]:
-            commit = list(run["checkpoints"].values())[-1]
-        subprocess.run(["git", "clone", "--quiet", "--no-checkout", "--local", str(source),
-                        str(attempt_dir)], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(attempt_dir), "remote", "remove", "origin"],
-                       check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(attempt_dir), "checkout", "--quiet", "--detach", commit],
-                       check=True, capture_output=True)
+        if previous and Path(previous).exists() and run["checkpoints"]:
+            checkpoint = check_commit(list(run["checkpoints"].values())[-1])
+            git("clone", "--quiet", "--no-hardlinks", "--no-checkout", str(previous), str(attempt_dir))
+            git("remote", "remove", "origin", cwd=attempt_dir)
+            git("checkout", "--quiet", "--detach", checkpoint, cwd=attempt_dir)
+        else:
+            base = check_commit(self.c.task["base_commit"])
+            archive = git("archive", "--format=tar", base, cwd=self.c.repo).stdout
+            attempt_dir.mkdir()
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                tar.extractall(attempt_dir, filter="data")
+            git("init", "--quiet", cwd=attempt_dir)
+            self._commit(attempt_dir, f"agentpoc base {base[:12]}")
         run["workspace"] = str(attempt_dir)
         return attempt_dir
 
     @staticmethod
-    def _checkpoint(workspace: Path, key: str) -> str:
-        identity = ["-c", "user.name=agentpoc", "-c", "user.email=agentpoc@localhost.invalid"]
-        subprocess.run(["git", "-C", str(workspace), "add", "-A"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(workspace), *identity, "commit", "--quiet", "--allow-empty",
-                        "--no-verify", "-m", f"agentpoc checkpoint {key}"],
-                       check=True, capture_output=True)
-        return subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"], check=True,
-                              capture_output=True, text=True).stdout.strip()
+    def _commit(workspace: Path, message: str) -> str:
+        identity = ["-c", "user.name=agentpoc", "-c", "user.email=agentpoc@localhost.invalid",
+                    "-c", "commit.gpgsign=false"]
+        git("add", "-A", cwd=workspace)
+        git(*identity, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", message, cwd=workspace)
+        return git("rev-parse", "HEAD", cwd=workspace, text=True).stdout.strip()
+
+    def _checkpoint(self, workspace: Path, key: str) -> str:
+        return self._commit(workspace, f"agentpoc checkpoint {key}")
 
 
 def workspace_hint(runs_root: Path, run_id: str) -> str:
