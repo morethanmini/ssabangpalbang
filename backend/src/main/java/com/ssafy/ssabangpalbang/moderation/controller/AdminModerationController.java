@@ -44,7 +44,8 @@ import java.util.List;
  * 관리자 신고함·콘텐츠 조회(BE-021). 모두 읽기 전용이다. 판정·조치와 아파트 리뷰 점수·본문 수정 입력은 없다.
  *
  * <p>신고함은 권한 경로마다 하나다: {@code /community/reports}(COMMUNITY), {@code /review/reports}(REVIEW),
- * {@code /ai-ops/reports}(AI_OPS). 권한은 AdminSecurityConfiguration의 경로 규칙이 검사한다.
+ * {@code /ai-ops/reports}(AI_OPS), {@code /bm/reports}(BM, BE-043). 권한은 AdminSecurityConfiguration의 경로 규칙이 검사한다.
+ * BM 광고 중지·복구는 각 BM 관리 API의 상태 변경으로 한다.
  */
 @RestController
 @RequiredArgsConstructor
@@ -53,7 +54,7 @@ import java.util.List;
 @Tag(name = "관리자 신고함·콘텐츠 조회", description = "BE-021. 관리자 세션 전용 읽기 API입니다.")
 public class AdminModerationController {
 
-    private static final String SCOPE = "/{scope:community|review|ai-ops}";
+    private static final String SCOPE = "/{scope:community|review|ai-ops|bm}";
 
     private final AdminModerationQueryService service;
 
@@ -187,11 +188,12 @@ public class AdminModerationController {
         );
     }
 
-    /** 경로 정규식이 세 값만 받는다. */
+    /** 경로 정규식이 네 값만 받는다. */
     private static AdminPermission scopeOf(String scope) {
         return switch (scope) {
             case "community" -> AdminPermission.COMMUNITY;
             case "review" -> AdminPermission.REVIEW;
+            case "bm" -> AdminPermission.BM;
             default -> AdminPermission.AI_OPS;
         };
     }

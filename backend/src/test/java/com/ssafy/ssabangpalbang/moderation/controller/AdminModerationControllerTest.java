@@ -137,6 +137,22 @@ class AdminModerationControllerTest {
     }
 
     @Test
+    void BM_관리자만_BM_신고함을_보고_앱_토큰은_401이다() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/bm/reports")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer app-access-token"))
+                .andExpect(status().isUnauthorized());
+        admin(AdminPermission.COMMUNITY);
+        emptyInbox();
+        mockMvc.perform(get("/api/v1/admin/bm/reports").cookie(cookie())).andExpect(status().isForbidden());
+
+        admin(AdminPermission.BM);
+        mockMvc.perform(get("/api/v1/admin/bm/reports").cookie(cookie())).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/community/reports").cookie(cookie())).andExpect(status().isForbidden());
+
+        verify(service).inbox(eq(AdminPermission.BM), any(), eq(0), eq(20));
+    }
+
+    @Test
     void 권한을_회수하면_다음_요청부터_403이다() throws Exception {
         admin(AdminPermission.AI_OPS);
         emptyInbox();
