@@ -64,7 +64,7 @@ public class ServiceMetricsService {
     /** UUID inquiry source is never truncated into the numeric resource ID namespace. */
     public boolean recordInquiryAt(long member,MetricType type,UUID source,long business,Instant at) {
         if(!policy.ready())return false;
-        if(source==null||business<=0||!Set.of(MetricType.INQUIRY_RECEIVED,MetricType.INQUIRY_DELIVERED,MetricType.INQUIRY_COMPLETED).contains(type))invalid();
+        if(source==null||business<=0||!Set.of(MetricType.INQUIRY_RECEIVED,MetricType.INQUIRY_DELIVERED,MetricType.INQUIRY_COMPLETED,MetricType.INQUIRY_ACCEPTED,MetricType.INQUIRY_VALID).contains(type))invalid();
         lockMember(member);
         if(!hasConsent(member))return false;
         Instant agreed=jdbc.queryForObject("SELECT agreed_at FROM service_metric_consent WHERE member_id=?",(rs,n)->rs.getTimestamp(1).toInstant(),member);

@@ -23,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.inquiry.enabled=true","app.inquiry.cleanup-enabled=true","app.inquiry.evidence-retention-days=30",
     "app.inquiry.consent-version=synthetic-v1","app.inquiry.consent-notice=synthetic notice",
     "app.inquiry.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "app.inquiry.qualification-enabled=true","app.inquiry.qualification-policy-version=synthetic-q1",
     "app.metrics.enabled=true","app.metrics.cleanup-enabled=true","app.metrics.retention-days=7","app.metrics.consent-version=synthetic-v1",
     "app.metrics.consent-notice=synthetic approved metrics notice",
     "app.business-metrics.enabled=true","app.business-metrics.minimum-visible-millis=1000","app.business-metrics.minimum-visible-percent=50",
@@ -66,6 +67,30 @@ class InquiryRecipientHttpPostgresTest extends BmAdminIntegrationTestSupport {
         .put("resourceId",f.profile()).put("recipientBusinessId",f.business()).put("consentVersion","synthetic-v1").put("agreed",true)
         .put("contactConfirmed",true).put("displayName","synthetic").put("phone","01000000000").put("desiredDistrict","11680");}
     String create(Fixture f)throws Exception{return data(mvc.perform(post(APP).header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(body(f).toString())).andExpect(status().isOk()).andReturn()).path("id").asText();}
+    @Test void qualificationUsesRealBmSessionCsrfAndStoredRecipientThenDisputeHoldsCandidate()throws Exception {
+        var f=fixture();String id=create(f);
+        var a=mapper.createObjectNode().put("requestId",UUID.randomUUID().toString()).put("version",0)
+            .put("action","CONTACT_REACHABLE").put("recipientBusinessId",f.business()).put("confirmed",true);
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString())).andExpect(status().isOk());
+        a.put("requestId",UUID.randomUUID().toString()).put("version",1).put("action","DELIVER");
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString())).andExpect(status().isOk());
+        a.put("requestId",UUID.randomUUID().toString()).put("version",2).put("action","RECIPIENT_ACCEPT");
+        mvc.perform(post(ADMIN+"/"+id+"/actions").secure(true).cookie(f.cookies().session()).contentType("application/json").content(a.toString())).andExpect(status().isForbidden());
+        mvc.perform(post(ADMIN+"/"+id+"/actions").header("Authorization","Bearer synthetic-inquiry-user").contentType("application/json").content(a.toString())).andExpect(status().isForbidden());
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString()))
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+            .andExpect(jsonPath("$.data.acceptanceStatus").value("ACCEPTED")).andExpect(jsonPath("$.data.billingCandidate").value(false));
+        a.put("requestId",UUID.randomUUID().toString()).put("version",3).put("action","REVIEW_VALID")
+            .put("policyVersion","synthetic-q1").put("duplicateChecked",true).put("exclusionsChecked",true);
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.validityStatus").value("VALID")).andExpect(jsonPath("$.data.billingCandidate").value(true));
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString())).andExpect(status().isOk());
+        a.remove(java.util.List.of("policyVersion","duplicateChecked","exclusionsChecked"));
+        a.put("requestId",UUID.randomUUID().toString()).put("version",4).put("action","DISPUTE");
+        mvc.perform(write(post(ADMIN+"/"+id+"/actions"),f.cookies()).content(a.toString()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.validityStatus").value("DISPUTED")).andExpect(jsonPath("$.data.billingCandidate").value(false));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_inquiry_action WHERE inquiry_id=CAST(? AS UUID) AND action='REVIEW_VALID'",Long.class,id)).isEqualTo(1);
+    }
     @Test void realBmCookieCsrfAndRevocationProtectOriginalContact()throws Exception{
         var f=fixture();String id=create(f);
         mvc.perform(get("/api/v1/admin/bm/metrics?from=2026-10-23&to=2026-10-24").secure(true).cookie(f.cookies().session())).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"));
