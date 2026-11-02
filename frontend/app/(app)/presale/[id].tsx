@@ -27,6 +27,7 @@ import {
   presalePhotoSource,
 } from '@/features/advertising/presaleDetailMedia';
 import { PresaleDetailScene } from '@/features/advertising/PresaleDetailScene';
+import { PresaleInquirySheet } from '@/features/advertising/PresaleInquirySheet';
 import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -34,6 +35,7 @@ import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { env } from '@/lib/env';
 import { useDetailMetric } from '@/features/metrics/useAdMetrics';
+import { telemetry } from '@/features/metrics/telemetry';
 
 /** Public app contract only. No preview fixtures or administrator response fallback. */
 export default function PresaleScreen() {
@@ -87,11 +89,14 @@ function ActivePresaleDetail({
   const activationId = useId(),
     mounted = useRef(true),
     screenLive = useRef(true);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const closeInquiry = useCallback(() => setInquiryOpen(false), []);
   useFocusEffect(
     useCallback(() => {
       screenLive.current = true;
       return () => {
         screenLive.current = false;
+        setInquiryOpen(false);
       };
     }, []),
   );
@@ -125,15 +130,24 @@ function ActivePresaleDetail({
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, [query.data?.mode, refresh]);
-  const isCurrent = () =>
-    mounted.current &&
-    screenLive.current &&
-    AppState.currentState === 'active' &&
-    useAuthStore.getState().status === 'authenticated' &&
-    useAuthStore.getState().sessionVersion === sessionVersion &&
-    useAuthStore.getState().accessToken !== null;
+  const isCurrent = useCallback(
+    () =>
+      mounted.current &&
+      screenLive.current &&
+      AppState.currentState === 'active' &&
+      useAuthStore.getState().status === 'authenticated' &&
+      useAuthStore.getState().sessionVersion === sessionVersion &&
+      useAuthStore.getState().accessToken !== null,
+    [sessionVersion],
+  );
+  const openInquiry = useCallback(() => {
+    if (isCurrent()) setInquiryOpen(true);
+  }, [isCurrent]);
   const live = currentPresaleDetail(query.data, renderActive, query.isError, now);
-  useDetailMetric(live?{kind:'PRESALE',resourceId:campaignId}:null,!!live&&renderActive);
+  useDetailMetric(
+    live ? { kind: 'PRESALE', resourceId: campaignId } : null,
+    !!live && renderActive,
+  );
   const imageSource = (photo: AdPhoto) =>
     live ? presalePhotoSource(photo.url, live, env.apiBaseUrl, accessToken, renderActive) : null;
   const followOfficial = (ticket: OfficialLinkTicket) =>
@@ -146,7 +160,10 @@ function ActivePresaleDetail({
         return result.data;
       },
       isCurrent,
-      (url) => Linking.openURL(url),
+      (url) => {
+        telemetry.current()?.ad({ kind: 'PRESALE', resourceId: campaignId }, 'AD_CLICK', 'DETAIL');
+        return Linking.openURL(url);
+      },
     );
   if (live)
     return (
@@ -156,6 +173,19 @@ function ActivePresaleDetail({
         imageSource={imageSource}
         onFollowOfficial={followOfficial}
         onBack={back}
+        onRequestInquiry={openInquiry}
+        inquiry={
+          inquiryOpen ? (
+            <PresaleInquirySheet
+              campaignId={campaignId}
+              sessionVersion={sessionVersion}
+              siteName={live.item.siteName}
+              transport={authenticatedFetch}
+              isCurrent={isCurrent}
+              onClose={closeInquiry}
+            />
+          ) : null
+        }
       />
     );
   const loading = query.isPending || query.isFetching;

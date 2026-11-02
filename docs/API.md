@@ -40368,6 +40368,12 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 
 [현재 API·동의·전달·파기 계약](requirements/BE-040.md). 앱 JWT `/api/v1/advertising/inquiries` 접수/조회/종료와 관리자 BM 세션 `/api/v1/admin/bm/inquiries` 수동 처리. 기본 비활성, 과금 항상 차단. 기존 BE-077의 순수 상태 기반은 유지하되 실제 구현 현황은 BE-040 계약을 따른다.
 
+### FE-023 분양 상담 신청 연결 (2026-11-02)
+
+앱 JWT `GET /api/v1/advertising/inquiries/presale/{campaignId}/terms`를 추가한다. 현재 캠페인 PK의 실제 사업자를 서버가 해석한 뒤 기존 terms의 정책·사업자·공개 자격 검증을 그대로 사용한다. 응답은 기존 `INQUIRY_SUCCESS`/no-store terms + `kind:PRESALE`, `resourceId:campaignId`. 고객 입력으로 수신자를 추정/변경하지 않는다. 기존 generic terms·공개 상세 DTO·접수 POST는 변경하지 않는다. 정책 미준비 503, 미인증 401, 존재하지 않거나 현재 부적격한 광고 404. 상세 [FE-023 계약](requirements/FE-023.md).
+
+앱은 실제 수신자·동의 내용을 여는 순간과 제출 직전 확인하고 기본 미체크 두 동의를 요구한다. 동일 UUID·동일 본문으로만 불확실 접수를 재확인하며 전화/외부 링크 클릭을 문의 전환으로 기록하지 않는다. 운영 접수·전달·광고·과금은 활성화하지 않는다.
+
 ## BE-041 사업자 성과 API (2026-10-30)
 
 [집계·품질·조회 권한 계약](requirements/BE-041.md). 앱 JWT `POST /api/v1/metrics/ad-events`, 명시적 조회 grant가 있는 앱 회원 `GET /api/v1/business/performance`; 관리자 BM 세션 `GET /api/v1/admin/bm/performance`, `PUT/DELETE /api/v1/admin/bm/businesses/{businessId}/metric-viewers/{memberId}`. 소유권 자동 부여 없음, no-store. 관찰·유효·문의 사실·미구현 매출 소스 구분, 운영 수집 기본 차단.
