@@ -17,6 +17,7 @@ python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
 
 최신 develop의 마이그레이션이 소스 브랜치에 빠져 있어도 차단하므로, 오래된 브랜치는 최신 develop을 반영한 후 다시 검사한다. 운영 CD가 허용하지 않는 SEQUENCE·EXTENSION·CONCURRENTLY 인덱스·일부 COMMENT/ALTER 형식은 일반 additive 분류에 해당해도 사전 차단한다.
 현행 CD가 해석하지 못하는 복잡한 따옴표 식별자(공백·구분자·이스케이프 또는 금지 키워드 포함)도 보수적으로 거부한다. 일반적인 단순 식별자와 문자열 리터럴은 별도로 처리한다.
+`$` 포함 식별자·`${...}`/`$1` placeholder, 파일명 설명의 `-`/`.` 및 `R__` repeatable migration도 현재 허용하지 않는다. PostgreSQL 자체의 지원 여부가 아니라 **현행 F104 CD와의 교집합**을 검사하는 정책이다. 검사를 끄거나 해시 승인으로 우회하지 않고 운영 담당자와 별도 변경 설계를 검토한다.
 
 `--reviews <public-copy>`는 로컬 참고용일 뿐 운영 승인 증거가 아니다. 서버 CI는 MR 외부의 보호된 검토 기록만 사용한다. 편의용 `infra/cd/hooks/pre-push`는 기존 hook과 충돌 여부를 확인한 뒤 명시적으로 연결한다. MR 병합 전에는 다른 작업 브랜치가 아직 가드를 포함하지 않을 수 있으므로 전역 hooksPath를 바꾸지 않는다.
 
@@ -51,13 +52,14 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 
 - 전용 `F104-flyway-guard` 잡은 전체 앱 빌드 담당 OPS-CICD-003/278과 별개다. `F104-backend-ci`, ready 파일, 기존 배포 컨트롤러를 변경하지 않는다.
 - Python 실행 코드/의존 모듈은 root가 `/opt/f104-migration-guard/releases/<검토한 Git SHA>/`에 설치한다. Jenkinsfile은 그 절대 경로를 고정한다. MR의 스크립트나 Jenkinsfile은 실행하지 않는다.
+- 신뢰된 잡 정의 안의 bootstrap이 **release 코드를 import하기 전** `/`부터 release까지 디렉터리와 실행 파일·의존 모듈 4개를 `lstat`으로 검사한다. 경로는 소문자 40자리 SHA의 직접 자식만 허용하며 root 소유·group/world 쓰기 금지·심볼릭 링크 금지를 확인한다. 별도 bytecode cache는 거부하고 `python -I`로 환경·작업 폴더의 Python 주입을 차단한다. 설치 시 source 파일만 복사하며 `__pycache__`를 포함하지 않는다.
 - SCM은 F104 develop 및 MR 객체만 읽는다. MR 소스는 checkout/실행하지 않는다. 같은 프로젝트(1456075)에서 develop을 대상으로 한 MR만 검증한다.
 - 호스트 root의 별도 `f104-migration-review-export.timer`가 30초마다 실제 승인 파일을 소유자·권한·심볼릭 링크까지 확인하고 **공개 해시 기록만** Jenkins의 root-owned `/opt/f104-migration-guard/review-snapshot.json`으로 원자적으로 전달한다. SQL·키·DB·운영 환경변수는 전달하지 않으며 `/etc`나 운영 볼륨을 Jenkins에 mount하지 않는다.
 - 스냅샷은 90초가 지나거나 5초 넘게 미래 시간이면 거부한다. 호스트 승인 파일 읽기가 실패하면 오류 스냅샷을 게시한다. exporter 중단·복사 실패도 TTL 이후 차단된다. 생성 시각만 바뀐 export는 새 승인으로 보지 않는다.
 - 잡은 동시 1개, 4분 제한, 1분 간격이다. root exporter는 96MiB/CPU25%/15초 제한이다. 새 토큰은 승인된 F104 프로젝트 한정 Developer `api`, 30일 만료, Jenkins ID `f104-gitlab-migration-status`. 이는 상태 기록만의 세분화된 권한이 아니라 해당 프로젝트 API 권한이므로 다른 용도로 재사용하지 않는다.
-- GitLab 상태 이름은 `flyway-guard`. 매번 Git blob을 실제 검사하며, 공개 상태 문자열을 검증 근거로 신뢰하지 않는다. 현재 인증된 봇이 현재 MR pipeline에 기록한 동일 소스·develop·승인 digest·가드 버전의 성공일 때만 중복 상태 쓰기를 생략한다. 입력 또는 pipeline이 검사 중 바뀌면 성공을 기록하지 않는다. 봇 자신의 식별은 고정된 GitLab `/api/v4/user` 읽기만 추가 사용한다.
+- GitLab 상태 이름은 `flyway-guard`. 매번 Git blob을 실제 검사하며, 공개 상태 문자열을 검증 근거로 신뢰하지 않는다. 현재 인증된 봇이 현재 MR pipeline에 기록한 동일 소스·develop·승인 digest·가드 버전·동일 판정(성공 또는 같은 실패 코드)일 때만 중복 상태 쓰기를 생략한다. 이 경우에도 입력 신선도를 다시 확인한다. 입력 또는 pipeline이 검사 중 바뀌면 성공을 기록하지 않는다. 봇 자신의 식별은 고정된 GitLab `/api/v4/user` 읽기만 추가 사용한다. API/입력 오류로 실제 검사를 마치지 못한 경우 중복 실패 캐시를 재사용하지 않는다.
 - fork/닫힌 MR/개별 API 오류가 한 건 있어도 나머지 MR 검사를 계속하고 전체 잡은 비정상 결과를 표시한다.
-- 실제 PASS/FAIL과 병합 차단을 확인한 다음 F104의 Pipelines must succeed를 적용한다. 누락/실패 검사를 성공으로 인정하지 않으며 다른 프로젝트에는 적용하지 않는다. 기존 설정을 읽고 바꾼 항목만 기록한다.
+- F104의 `Pipelines must succeed`는 활성화되어 있으나 **특정 외부 status 이름의 필수 실행을 보장하는 기능은 아니다**. 전체 CI만 있는 성공 pipeline이 생길 수 있어 278과의 H1 연동 검증 전에는 완전한 병합 차단을 주장하지 않는다. 다른 프로젝트 설정은 바꾸지 않는다.
 
 ### 롤아웃 순서
 
@@ -70,6 +72,10 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 ### 한계
 
 이 검사는 SQL의 실행 성공·대용량 DDL 부하·모든 보안 취약점을 보장하지 않는다. 실제 DB의 Flyway 검증/백업/격리 복원이 계속 필요하다. GitLab tier/설정에 따라 새 target 병합/승인 취소와 polling 사이의 짧은 경합이 있을 수 있다. 보호된 develop 최신 반영 후 재검증을 원칙으로 하고, merged-results/merge-trains를 이용하지 않는 환경에서 완전한 원자적 병합 보장을 주장하지 않는다. 관리자 우회나 만료된 봇 토큰도 자동으로 복구했다고 가정하지 않는다.
+
+특히 exporter의 90초 TTL은 **다음 worker 실행 시** 검증된다. worker가 멈추면 이미 기록된 GitLab PASS가 자동 만료되지 않는다. status 생성 시각도 중복 쓰기 생략 때문에 heartbeat가 아니다. 별도 신선도 연계 없이 과거 PASS만 확인하는 방식은 fail-closed라고 부르지 않는다.
+
+운영 감시·장애 대응·권한/278 연동 인계는 [2026-11-02 검토 대응 기록](FLYWAY_GUARD_REVIEW_20261102.md)을 따른다. 이 문서 추가가 실제 모니터·우회·노드·권한 변경을 실행했다는 뜻은 아니다.
 
 ## 검증
 

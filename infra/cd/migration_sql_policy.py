@@ -121,6 +121,8 @@ def inspect_sql(sql: str, reviewed: bool) -> list[str]:
             return ["UNSUPPORTED_SQL"]
         ordinary += 1
     if not ordinary:
+        # Reviewed CD also rejects an empty body after removing reviewed function/
+        # trigger statements (EMPTY_MIGRATION). Approval is not a broader SQL bypass.
         return ["UNSUPPORTED_SQL"]
     return []
 

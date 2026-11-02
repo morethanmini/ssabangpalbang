@@ -114,6 +114,36 @@ def test_premerge_contract_against_exact_reviewed_cd_controller(sql, tmp_path):
     assert policy().inspect_sql(sql, reviewed=False) or cd_pass
 
 
+def test_reviewed_function_and_trigger_only_is_also_rejected_by_exact_cd(tmp_path):
+    """Do not broaden pre-merge approval beyond the actual reviewed CD reducer."""
+    import ast
+    import hashlib
+    import os
+    from pathlib import Path
+    import re
+    import patch_controller as pc
+    sources = os.environ.get("F104_REVIEWED_SOURCES")
+    if not sources:
+        pytest.skip("exact reviewed production controller fixture not supplied")
+    original = (Path(sources) / "f104-auto-deploy").read_bytes()
+    assert hashlib.sha256(original).hexdigest() == pc.TARGETS[pc.AUTO_DEPLOY]["original"]
+    tree = ast.parse(pc.apply(original.decode(), pc.TARGETS[pc.AUTO_DEPLOY]["edits"]))
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+                 and n.name in {"validate_sql", "drop_reviewed_triggers"}]
+    assert len(functions) == 2
+    sql = TRIGGER.split("\n", 1)[1]
+    path = tmp_path / "V100__trigger_only.sql"
+    path.write_text(sql, encoding="utf-8")
+    def fail(code):
+        raise SystemExit(code)
+    scope = {"re": re, "hashlib": hashlib, "say": lambda *_: None, "fail": fail,
+             "reviewed_migration_hashes": lambda: {hashlib.sha256(path.read_bytes()).hexdigest()}}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "<reviewed-controller-policy>", "exec"), scope)
+    with pytest.raises(SystemExit, match="EMPTY_MIGRATION_V100__trigger_only.sql"):
+        scope["validate_sql"]([(100, path)], 99)
+    assert policy().inspect_sql(sql, reviewed=True) == ["UNSUPPORTED_SQL"]
+
+
 @pytest.mark.parametrize("sql", [
     "COMMENT ON TABLE x IS 'unterminated;",
     'CREATE TABLE "unterminated (id INT);',

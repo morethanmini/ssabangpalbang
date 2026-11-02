@@ -82,6 +82,9 @@
 - 신규 migration 파일명 / SHA-256:
 - 트리거·함수 등 검토 필요 SQL의 운영 담당자 검토 기록(해당 시):
 - MR `flyway-guard` 검사 결과 / 검사한 소스·develop SHA:
+- 현재 MR source SHA·ref·head pipeline의 guard 봇 결과와 전체 CI 연동 확인(옛 PASS·전체 pipeline 성공만으로 대체하지 않음):
+- exporter·worker의 최근 실제 검사 완료 증거(상태 생성 시각은 heartbeat가 아님):
+- `UNSUPPORTED_SQL`·repeatable/placeholder·trigger-only 등 현행 CD 범위 밖 변경의 별도 운영 설계(해당 시):
 - 운영 적용 여부와 백업·격리 복원 증빙은 MR 코드 검증과 별도로 기록합니다.
 
 
