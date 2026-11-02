@@ -34,7 +34,7 @@ python -X utf8 -m agentpoc compare
 ```
 
 - `import-history`는 `~/.claude/projects/C--SSAFY-S15P31F104`와 `privateDocs/dev-loop/*/merge-gate.json`을 읽기만 한다. 결과는 `data/`(git 제외)에 쓴다.
-- 실행 모드(`--mode execute`)는 복제본을 만들고 명령을 실제로 돌린다. 에이전트 단계는 `--allow-llm`이 없으면 `BLOCKED(LLM_NOT_APPROVED)`로 남는다. **`--allow-llm`은 유료 호출이므로 사용자 승인 뒤에만 쓴다.**
+- 실행 모드(`--mode execute`)는 복제본을 만들고 명령을 실제로 돌린다. 에이전트 단계는 `--allow-llm`이 없으면 `BLOCKED(LLM_NOT_APPROVED)`로 남는다. **`--allow-llm`은 실제 LLM 호출(구독 사용량 소모)이므로 사용자 승인 뒤에만 쓴다.** 러너는 호출 전 `claude auth status`로 claude.ai 구독 로그인(`authMethod=claude.ai`, `apiProvider=firstParty`)인지 확인하고, API 키·apiKeyHelper·게이트웨이·클라우드 제공자 설정이 있으면 `BLOCKED(AUTH_*)`로 멈춘다. `ANTHROPIC_API_KEY`는 에이전트 프로세스에 넘기지 않는다.
 - 비용 안전장치(`run`):
   - `--budget-per-call <USD>`: 호출당 Claude Code `--max-budget-usd`를 덮어쓴다.
   - `--run-budget-usd <USD>`: 에이전트 호출 **전에** "누적 추정 비용 + 호출당 상한"이 넘으면 호출하지 않는다(`RUN_BUDGET_REACHED`). 비용 값이 빠진 호출이 있으면 멈추고(`BUDGET_UNKNOWN_COST`), 호출당 상한이 없으면 시작하지 않는다(`NO_PER_CALL_CAP`).

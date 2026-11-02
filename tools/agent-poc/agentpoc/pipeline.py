@@ -87,13 +87,43 @@ SAFE_ENV_KEYS = {
     "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "JAVA_HOME", "GRADLE_USER_HOME",
     "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "PROGRAMFILES", "PROGRAMDATA",
 }
-# Only the agent CLI receives its own auth variable (if the account uses one). Repository,
-# Jira, GitLab or DB tokens in the parent environment are never passed on.
-AGENT_AUTH_ENV = ("ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR")
+# Only the agent CLI receives its config dir. API keys are never passed on: in -p mode
+# ANTHROPIC_API_KEY always wins over the subscription login and would bill the key owner.
+# Repository, Jira, GitLab or DB tokens in the parent environment are never passed on either.
+AGENT_AUTH_ENV = ("CLAUDE_CONFIG_DIR",)
+# Variables that make the CLI bill an API key, a gateway or a cloud provider instead.
+API_BILLING_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+                   "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL",
+                   "ANTHROPIC_PROFILE")
 
 
 class GuardViolation(Exception):
     pass
+
+
+def subscription_auth_block(binary: str, env: dict) -> str | None:
+    """None only when the agent CLI would use the claude.ai subscription login (no API billing)."""
+    config_dir = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env.get("USERPROFILE") or Path.home()) / ".claude")
+    managed = Path(env.get("PROGRAMDATA") or "C:/ProgramData") / "ClaudeCode" / "managed-settings.json"
+    for settings in (config_dir / "settings.json", config_dir / "settings.local.json", managed):
+        try:
+            data = json.loads(settings.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return "AUTH_SETTINGS_UNREADABLE"
+        if "apiKeyHelper" in data or any(k in (data.get("env") or {}) for k in API_BILLING_ENV):
+            return "AUTH_API_KEY_CONFIGURED"
+    try:
+        completed = subprocess.run([binary, "auth", "status", "--json"], env=env, capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=60)
+        status = json.loads(completed.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "AUTH_STATUS_UNKNOWN"
+    if not (isinstance(status, dict) and status.get("loggedIn") is True
+            and status.get("authMethod") == "claude.ai" and status.get("apiProvider") == "firstParty"):
+        return "AUTH_NOT_SUBSCRIPTION"
+    return None
 
 
 # cmd.exe re-parses its arguments, so shell metacharacters are refused outright.
@@ -580,6 +610,9 @@ class Runner:
         if any(_SHELL_META.search(a) for a in args):
             return PhaseResult(BLOCKED, "SHELL_METACHARACTER")
         env = safe_env({k: os.environ[k] for k in AGENT_AUTH_ENV if k in os.environ})
+        auth_block = subscription_auth_block(binary, env)
+        if auth_block:
+            return PhaseResult(BLOCKED, auth_block)
         try:
             completed = subprocess.run([binary, *args], cwd=workspace, input=prompt,
                                        capture_output=True, text=True, encoding="utf-8",
