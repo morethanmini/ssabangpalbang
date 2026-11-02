@@ -57,6 +57,12 @@ class InquiryWorkflowPostgresTest {
         assertThat(tx.execute(s->service.get(member,id)).billingCandidate()).isFalse();
         assertThatThrownBy(()->act(id,3,"RECIPIENT_ACCEPT")).isInstanceOf(BusinessException.class);
     }
+    @Test void databaseRejectsInvalidOrDisputedStatusWithoutAReason() {
+        var id=tx.execute(s->service.create(member,request(UUID.randomUUID(),true))).id();
+        for(String status:List.of("INVALID","DISPUTED"))assertThatThrownBy(()->tx.executeWithoutResult(s->
+            jdbc.update("UPDATE bm_inquiry SET validity_status=?,validity_reason=NULL,reviewed_at=? WHERE id=?",status,java.sql.Timestamp.from(now),id)))
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
     private InquiryView act(UUID id,long version,String action) {
         return tx.execute(s->service.adminAction(id,new InquiryAction(UUID.randomUUID(),version,action,business,true)));
     }

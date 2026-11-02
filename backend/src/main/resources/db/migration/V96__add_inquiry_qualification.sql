@@ -17,9 +17,9 @@ ALTER TABLE bm_inquiry
   (validity_status='VALID' AND validity_reason IS NULL AND acceptance_status='ACCEPTED'
    AND contact_status='REACHABLE' AND qualified_at IS NOT NULL AND reviewed_at IS NOT NULL
    AND qualification_policy_version IS NOT NULL AND length(trim(qualification_policy_version))>0) OR
-  (validity_status='INVALID' AND reviewed_at IS NOT NULL AND validity_reason IN
+  (validity_status='INVALID' AND reviewed_at IS NOT NULL AND validity_reason IS NOT NULL AND validity_reason IN
    ('DUPLICATE','FRAUDULENT','INTERNAL_TEST','REGION_OR_KIND_MISMATCH','CONTACT_UNREACHABLE','RECIPIENT_REJECTED')) OR
-  (validity_status='DISPUTED' AND reviewed_at IS NOT NULL AND validity_reason='DISPUTED'));
+  (validity_status='DISPUTED' AND reviewed_at IS NOT NULL AND validity_reason IS NOT NULL AND validity_reason='DISPUTED'));
 
 ALTER TABLE bm_inquiry_action
  ADD COLUMN reason_code VARCHAR(40),
