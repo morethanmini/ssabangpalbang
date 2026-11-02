@@ -1,6 +1,6 @@
 # FE-023 검증 기록 — 2026-11-02
 
-기준 develop a24b1af / 착수 883f324 / 기반 구현 5de96e5. 최종 전체 회귀 및 독립 리뷰 결과는 아래에 추가한다. 운영 검증으로 과장하지 않는다.
+기준 develop a24b1af / 착수 883f324 / 기반 구현 5de96e5 / UI cc61f92 / 리뷰 보강 2fc728c·7715b6d. 아래는 최종 전체 회귀 및 독립 리뷰 결과다. 운영 검증으로 과장하지 않는다.
 
 ## 확인한 증거
 
@@ -31,3 +31,14 @@
 2. RN-web을 네이티브 증거로 대체하지 않음: Android/iOS 전용 UI 결함 가능성은 남음.
 3. 명시 닫기/실제 이탈 후 영구 중복 방지는 추가하지 않음: 연락처를 지우는 정책상 이후 새 신청이 중복될 수 있음. 닫기 경고/실제 광고 종료 경고로 구분.
 4. 기존 명확한 401 갱신 재전송은 동일 본문·UUID로 유지: 서버가 접수 후 잘못 401을 내는 경우에도 서버 멱등성이 최종 안전장치.
+
+## 최종 gate — 코드 7715b6d
+
+- `backend/gradlew -p backend test postgresTest --tests '*PresaleInquiryHttpPostgresTest' --tests '*InquiryRecipientHttpPostgresTest' --tests '*InquiryWorkflowPostgresTest' --tests '*BmCampaignPublicationPostgresTest' --console=plain`: BUILD SUCCESSFUL. 일반 테스트 501 suite, 3,819건 = 3,782 통과 + 조건부 LocalInfra 37 skip, 실패/오류 0. 전체 fresh 실행 8m26s 후 동일 코드/명령의 Gradle UP-TO-DATE 재검증. PG 4 suite 59/59, 실패/오류/skip 0.
+- 프론트 `npm test`: 19그룹 397/397, 실패/오류/skip 0. 새 모델10 + UI/실제 route9 포함.
+- `npm run typecheck`, 변경 TS/TSX `eslint`, 변경 파일 `prettier --check` 모두 exit0. 경고/규칙 예외 추가 없음.
+- 독립 리뷰의 Important 1건은 RED→GREEN 수정 및 전체 suite 통과로 닫음. 추가 reviewer 재호출 없이 검증 완료, Critical/미해결 Important/Minor 없음.
+- 신규 migration 없음, 적용된 V51 등 원본 수정 없음. 롤백은 앱/API 연결 코드 되돌림이며 운영 원장/데이터 삭제를 요구하지 않음.
+- 로컬 브랜치 `codex/S15P31F104-179-presale-inquiry` 보관. 구현 코드 push/MR/병합/배포는 하지 않음. Jira In Progress·기존5SP·현재S03 유지. MR/네이티브 증거가 없는 상태에서 Jira Done으로 올리지 않음.
+
+재현 스크립트·로그·리뷰 패키지·판단 ledger는 자료 폴더 `tmp/fe023-inquiry-evidence-20261102-7715b6d`에 보관한다. 로컬 미리보기는 실제 컴포넌트 + 합성 HTTP 데이터이며 운영 접수나 네이티브 APK가 아니다.
