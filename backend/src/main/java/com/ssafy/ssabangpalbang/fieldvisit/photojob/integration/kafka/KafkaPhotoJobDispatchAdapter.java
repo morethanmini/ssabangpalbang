@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobDispatchCommand;
-import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.PhotoJobDispatchPort;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobProperties;
 import lombok.RequiredArgsConstructor;
@@ -57,7 +56,7 @@ public class KafkaPhotoJobDispatchAdapter implements PhotoJobDispatchPort {
 
     /**
      * BE-076 분석 단계 요청(schemaVersion 2). 공통 필드 뒤에 저장해 둔 추가 필드(draftId·photoVersion·관찰문·후보 항목)를 붙인다.
-     * 항목 추천(ITEM_SUGGESTION)은 사진을 다시 해석하지 않으므로 사진 필드를 보내지 않는다.
+     * Kafka로 가는 분석 단계는 항목 추천뿐이고, 사진을 다시 해석하지 않으므로 사진 필드를 보내지 않는다.
      */
     private String serializeDraftAnalysis(PhotoJobDispatchCommand command) {
         try {
@@ -66,11 +65,6 @@ public class KafkaPhotoJobDispatchAdapter implements PhotoJobDispatchPort {
             message.put("jobId", command.jobId());
             message.put("attemptNo", command.attemptNo());
             message.put("stage", command.stage().name());
-            if (command.stage() == PhotoJobStage.OBSERVATION) {
-                message.put("photoFileId", command.photoFileId());
-                message.put("objectKey", command.objectKey());
-                message.put("contentType", command.contentType());
-            }
             message.setAll((ObjectNode) objectMapper.readTree(command.draftPayload()));
             return objectMapper.writeValueAsString(message);
         } catch (JsonProcessingException | ClassCastException exception) {

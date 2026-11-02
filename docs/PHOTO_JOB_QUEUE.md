@@ -5,7 +5,7 @@
 | 단계 | 연결 대상 | 메시지 | 처리 |
 |---|---|---|---|
 | `QUALITY_CHECK` | 현장 기록(`field_record_id`) | schemaVersion 1 | AI-003 품질 점검 |
-| `OBSERVATION` | 사진 초안(`draft_id`) | schemaVersion 2 | AI-004 사진 관찰문 (BE-076) |
+| `OBSERVATION` | 사진 초안(`draft_id`) | Kafka 없음, GPU 워커 폴링 | AI-004 사진 관찰문 (BE-076) |
 | `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 | AI-005 관찰문 → 후보 항목 연결 (BE-076) |
 
 작업은 기록·초안 중 하나에만 연결한다(`ck_photo_job_target`). 분석 단계 계약·배포 순서는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장을 따른다.

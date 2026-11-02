@@ -75,6 +75,17 @@ public interface PhotoJobRepository extends JpaRepository<PhotoJob, Long> {
     @Query("select job from PhotoJob job where job.draftId = :draftId order by job.id")
     List<PhotoJob> findByDraftIdForUpdate(@Param("draftId") Long draftId);
 
+    /** BE-076: GPU 워커가 맡을 다음 관찰 작업. 워커 여러 대가 같은 작업을 맡지 않게 잠긴 행은 건너뛴다. */
+    @Query(value = """
+            SELECT *
+            FROM photo_job
+            WHERE stage = 'OBSERVATION' AND status = 'PENDING'
+            ORDER BY id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<PhotoJob> findNextPendingObservationForUpdate();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select job from PhotoJob job where job.jobId = :jobId")
     Optional<PhotoJob> findByJobIdForUpdate(@Param("jobId") String jobId);
