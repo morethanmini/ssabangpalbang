@@ -55,6 +55,15 @@ def test_cd_controller_selects_only_the_develop_job():
     assert 'F104-mr-verify' in (HERE / 'Jenkinsfile').read_text(encoding='utf-8')
 
 
+def test_automatic_verification_is_off_until_jenkins_turns_it_on():
+    jf = code_only(HERE / 'Jenkinsfile')
+    switch = jf.index("boolean auto = env.MR_VERIFY_AUTO == 'true'")
+    stop = jf.index('if (!auto && !force) {')
+    first_gitlab_call = jf.index('run_checks.sh gitlab')
+    assert switch < stop < first_gitlab_call
+    assert re.search(r'if \(auto\) \{\s*sh\(script: "bash \$\{MR_VERIFY\}/run_checks\.sh gitlab mark-others"', jf)
+
+
 def test_check_containers_use_their_own_network():
     code = code_only(HERE / 'run_checks.sh')
     assert 'docker create --name "f104-mr-verify-$part-$$" --label "$LABEL=$part" --network "$NETWORK"' in code

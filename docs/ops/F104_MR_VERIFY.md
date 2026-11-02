@@ -10,7 +10,7 @@ develop 대상 MR마다 **develop에 병합한 결과**를 Jenkins에서 검사�
 | `infra/ci/mr-verify/mr_verify.py` | GitLab API: 다음 검증 MR 선택, 커밋 상태 기록(표준 라이브러리만, 토큰은 헤더로만) |
 | `infra/ci/mr-verify/run_checks.sh` | 자원 관문, develop 병합, 바뀐 경로별 검사, 격리 컨테이너 실행, 운영 health 기록 |
 | `infra/ci/mr-verify/gradle-memory.init.gradle` | 컨테이너 안 test 메모리(develop CI init script와 같은 값) |
-| `infra/ci/mr-verify/tests/` | 49개 테스트(선택·상태·토큰 비노출·관문·병합·격리·중단·CD 경로) |
+| `infra/ci/mr-verify/tests/` | 50개 테스트(선택·상태·토큰 비노출·관문·병합·격리·중단·CD 경로) |
 
 **흐름**: 관문(develop CI 실행 중이거나 `MemAvailable` < 4096MiB면 이번 주기 건너뜀) → develop 외 대상 MR에 "검증 대상 아님" `success` 표시 → 선택(target develop·같은 프로젝트·draft 아님, 그 브랜치 상태가 없는 SHA 중 가장 오래 기다린 1건) → `running` → MR head를 develop에 `--no-ff` 병합 → `backend/` 변경이면 `./gradlew test`, `frontend/` 변경이면 `npm ci && npm run typecheck && npm test` → `success`/`failed`.
 
@@ -45,15 +45,18 @@ GitLab 프로젝트 → Settings → Access tokens: 이름 `f104-mr-verify-statu
 New Item → Pipeline `F104-mr-verify` → Pipeline script from SCM: 저장소 URL·읽기 자격증명은 `F104-backend-ci`와 같게, Branch `*/develop`, Script Path `infra/ci/mr-verify/Jenkinsfile`. 처음 실행에서 "Scripts not permitted"가 나오면 표시된 서명(`scm.userRemoteConfigs` 등)만 승인한다.
 선택 환경변수(Manage Jenkins → System → Environment variables): `MR_VERIFY_HEALTH_CONTAINERS`(운영 app·ai 컨테이너 이름, 공백 구분), `MR_VERIFY_MIN_AVAILABLE_MIB`, `MR_VERIFY_MEMORY`, `MR_VERIFY_CPUS`.
 
+**시범 운영 스위치(기본 꺼짐)**: `MR_VERIFY_AUTO`가 `true`가 아니면 5분 정기 실행은 아무 상태도 남기지 않고 끝난다(빌드 설명 `trial mode`). 이때는 Build with Parameters의 `FORCE_MR_IID`로 지정한 MR 하나만 검증한다. GitLab "Pipelines must succeed"가 켜져 있어 `true`로 바꾸는 순간 모든 develop MR의 병합 조건이 되므로, 시험이 끝난 뒤에만 켠다.
+
 ### 3-4. 실측(AC1·3·4·5)
-1. 시험 MR 2건: 정상 변경 1건, 일부러 실패하는 단위 테스트 1건 → MR 화면에 `f104-mr-verify` PASS/FAIL 확인(AC1·2).
-2. Settings → Merge requests → Merge checks → **Pipelines must succeed** 켜기 → 실패 MR 병합 시도가 거부되는지 확인(AC3). develop 외 대상 MR(예: master)이 "검증 대상 아님" `success`로 막히지 않는지도 확인한다. 시험 MR은 병합하지 않고 닫는다.
-3. 검증 성공 뒤 기존 `snapshot`으로 CD 큐에 MR SHA의 `.ready`가 없고 컨트롤러가 대상을 바꾸지 않았는지 확인(AC4).
-4. 검증 빌드 로그의 `HEALTH_BEFORE`·`HEALTH_SAMPLE`·`HEALTH_AFTER`(app·ai health, `AVAILABLE_MIB`, 검증 컨테이너 메모리)로 실행 중 운영 health 유지 확인(AC5).
+1. 시범 모드(`MR_VERIFY_AUTO` 없음)에서 시험 MR 2건: 정상 변경 1건, 일부러 실패하는 단위 테스트 1건을 각각 `FORCE_MR_IID`로 실행 → MR 화면에 `f104-mr-verify` PASS/FAIL 확인(AC1·2). 다른 MR에는 상태가 생기지 않는지도 확인한다.
+2. "Pipelines must succeed"(2026-11-02 이미 켜짐, `flyway-guard`와 함께 적용) 상태에서 실패 시험 MR의 병합 시도가 거부되는지 확인(AC3). 시험 MR은 병합하지 않고 닫는다.
+3. 팀 공지(MR당 검증 약 15~20분 동안 병합 불가, 실패 시 수정 push 또는 `FORCE_MR_IID` 재검증) 뒤 `MR_VERIFY_AUTO=true` → 열린 develop MR이 순서대로 검증되고, develop 외 대상 MR은 "검증 대상 아님" `success`로 막히지 않는지 확인한다.
+4. 검증 성공 뒤 기존 `snapshot`으로 CD 큐에 MR SHA의 `.ready`가 없고 컨트롤러가 대상을 바꾸지 않았는지 확인(AC4).
+5. 검증 빌드 로그의 `HEALTH_BEFORE`·`HEALTH_SAMPLE`·`HEALTH_AFTER`(app·ai health, `AVAILABLE_MIB`, 검증 컨테이너 메모리)로 실행 중 운영 health 유지 확인(AC5).
 
 ## 4. 멈추기·되돌리기
 
-- 검증 잡이 멈추면 "Pipelines must succeed"가 모든 MR 병합을 막는다 → 먼저 그 설정을 끄고, 잡을 Disable한다.
+- 검증 잡이 멈추거나 오판하면 먼저 `MR_VERIFY_AUTO`를 지워 시범 모드로 되돌린다(새 상태가 더 생기지 않음). 이미 `running`·`failed`로 막힌 MR은 `FORCE_MR_IID` 재검증으로 푼다. "Pipelines must succeed"를 끄면 `flyway-guard` 차단도 함께 풀리므로 마지막 수단이다.
 - 운영 health가 떨어지면 잡 Disable이 우선이다. 남은 컨테이너는 `run_checks.sh cleanup`(라벨 `com.ssabangpalbang.mr-verify`만 지움).
 - 토큰은 GitLab에서 Revoke, Jenkins 자격증명 삭제.
 

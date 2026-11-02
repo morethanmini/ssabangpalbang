@@ -40,6 +40,16 @@ pipeline {
                     if (force && !(force ==~ /\d+/)) {
                         error('FORCE_MR_IID must be a number')
                     }
+                    // Trial switch, off by default: until Jenkins sets MR_VERIFY_AUTO=true (Manage Jenkins → System →
+                    // Environment variables), scheduled runs post no status at all and only a manual run with
+                    // FORCE_MR_IID verifies that one MR. "Pipelines must succeed" is on, so going live gates every MR.
+                    boolean auto = env.MR_VERIFY_AUTO == 'true'
+                    if (!auto && !force) {
+                        env.MR_IID = ''
+                        currentBuild.result = 'NOT_BUILT'
+                        currentBuild.description = 'trial mode: automatic verification off'
+                        return
+                    }
                     // Read the git remote before any status is posted, so a sandbox rejection here cannot use up
                     // an MR's retry attempts.
                     def remote = scm.userRemoteConfigs[0]
@@ -57,7 +67,9 @@ pipeline {
                     }
                     withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
                         // MRs into other branches get "not verified here" so "Pipelines must succeed" never blocks them.
-                        sh(script: "bash ${MR_VERIFY}/run_checks.sh gitlab mark-others", returnStatus: true)
+                        if (auto) {
+                            sh(script: "bash ${MR_VERIFY}/run_checks.sh gitlab mark-others", returnStatus: true)
+                        }
                         String selectArgs = force ? "select --force ${force}" : 'select'
                         def pick = sh(script: "bash ${MR_VERIFY}/run_checks.sh gitlab ${selectArgs}", returnStdout: true).trim()
                         if (!pick) {
