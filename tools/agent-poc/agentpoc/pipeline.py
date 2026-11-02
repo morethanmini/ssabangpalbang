@@ -255,6 +255,11 @@ class RunConfig:
     environment: str = "local-dev"
     agent_executor: Callable | None = None   # injectable for tests
     exporter: Callable | None = None         # OTLP export hook (best effort)
+    # experiment: counts as a Before/After sample. scoring-check: free check of the scoring
+    # path (no LLM). Only "experiment" runs enter the comparison table.
+    purpose: str = "experiment"
+    max_attempts: int = MAX_ATTEMPTS         # per phase; the pilot uses 1 (no automatic retry)
+    run_budget_usd: float | None = None      # stop before an agent call that could exceed it
 
 
 class Runner:
@@ -264,6 +269,10 @@ class Runner:
             raise ValueError("mode must be verify or execute")
         if config.arm not in ("before", "after"):
             raise ValueError("arm must be before or after")
+        if config.purpose not in ("experiment", "scoring-check"):
+            raise ValueError("purpose must be experiment or scoring-check")
+        if not 1 <= config.max_attempts <= MAX_ATTEMPTS:
+            raise ValueError("max_attempts must be 1..3")
         self.phases = (AFTER_PHASES if config.arm == "after" else BEFORE_PHASES) + [EVALUATION]
         root = config.runs_root.resolve()
         repo = config.repo.resolve()
@@ -284,6 +293,9 @@ class Runner:
             "model_id": self.c.arms.get("model_id"),
             "repo_commit": self.c.task.get("base_commit"),
             "spec": fingerprint(spec),
+            "purpose": self.c.purpose, "max_attempts": self.c.max_attempts,
+            "run_budget_usd": self.c.run_budget_usd,
+            "per_call_budget_usd": self._per_call_cap(),
             "status": RUNNING, "started_at": now(), "ended_at": None, "duration_ms": None,
             "phases": [{"key": p.key, "label": p.label, "kind": p.kind,
                         "implemented": p.implemented, "note": p.note, "attempts": []}
@@ -304,7 +316,7 @@ class Runner:
                       and p["attempts"][-1]["status"] in (FAILED, BLOCKED)), None)
         if index is None:
             raise ValueError("NOTHING_TO_RESUME")
-        if len(run["phases"][index]["attempts"]) >= MAX_ATTEMPTS:
+        if len(run["phases"][index]["attempts"]) >= self.c.max_attempts:
             raise ValueError("RETRY_LIMIT")
         run["status"] = RUNNING
         run["allow_llm"] = self.c.allow_llm
@@ -366,10 +378,48 @@ class Runner:
             return result.status == SUCCEEDED and (result.review_blocking or 0) > 0
         return False
 
-    @staticmethod
-    def _can_retry(run: dict, key: str) -> bool:
+    def _can_retry(self, run: dict, key: str) -> bool:
         phase = next(p for p in run["phases"] if p["key"] == key)
-        return len(phase["attempts"]) < MAX_ATTEMPTS
+        return len(phase["attempts"]) < self.c.max_attempts
+
+    def _per_call_cap(self) -> float | None:
+        args = self.c.arms["arms"][self.c.arm].get("claude_args", [])
+        for i, value in enumerate(args[:-1]):
+            if value == "--max-budget-usd":
+                try:
+                    return float(args[i + 1])
+                except ValueError:
+                    return None
+        return None
+
+    def _budget_block(self, run: dict) -> str | None:
+        """Run-level spend guard, checked before every agent call.
+
+        Spent = sum of the CLI cost estimates of agent attempts so far. An attempt without a
+        cost value makes the spend unknown, so the run stops instead of guessing. The next call
+        is allowed only if spent + per-call cap stays within the run budget, so a run can pass
+        its budget by at most what a single call overshoots its own cap.
+        """
+        if self.c.run_budget_usd is None:
+            return None
+        cap = self._per_call_cap()
+        if cap is None:
+            return "NO_PER_CALL_CAP"
+        spent = 0.0
+        for phase in run["phases"]:
+            if phase["kind"] != "agent":
+                continue
+            for attempt in phase["attempts"]:
+                if attempt["status"] not in (SUCCEEDED, FAILED):
+                    continue
+                cost = attempt.get("cost_usd_estimate")
+                if not isinstance(cost, (int, float)):
+                    return "BUDGET_UNKNOWN_COST"
+                spent += cost
+        run["spent_usd_estimate"] = round(spent, 4)
+        if spent + cap > self.c.run_budget_usd + 1e-9:
+            return "RUN_BUDGET_REACHED"
+        return None
 
     def _run_phase(self, phase: Phase, run: dict, workspace: Path | None) -> PhaseResult:
         if not phase.implemented:
@@ -400,6 +450,9 @@ class Runner:
                 return PhaseResult(BLOCKED, "LLM_NOT_APPROVED")
             if not self.c.task.get("spec_text"):
                 return PhaseResult(BLOCKED, "SPEC_NOT_FROZEN")
+            blocked = self._budget_block(run)
+            if blocked:
+                return PhaseResult(BLOCKED, blocked)
             executor = self.c.agent_executor or self._claude
             return executor(phase, run, workspace)
         if phase.key == "evaluation":

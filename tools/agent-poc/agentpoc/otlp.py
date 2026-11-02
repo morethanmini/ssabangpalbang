@@ -53,6 +53,7 @@ def build_trace(run: dict) -> dict:
             "agentpoc.run_id": run["run_id"], "agentpoc.experiment_id": run["experiment_id"],
             "agentpoc.task_id": run["task_id"], "agentpoc.arm": run["arm"],
             "agentpoc.mode": run["mode"], "agentpoc.status": run["status"],
+            "agentpoc.purpose": run.get("purpose", "experiment"),
             "agentpoc.model_id": run.get("model_id"),
             "agentpoc.harness_version": run.get("harness_version"),
             "agentpoc.repo_commit": run.get("repo_commit"),

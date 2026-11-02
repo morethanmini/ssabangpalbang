@@ -79,8 +79,11 @@ async function init(){
   $('#task').innerHTML=tasks.map(t=>`<option value="${esc(t.task_id)}">${esc(t.task_id)} · ${esc(t.title)}</option>`).join('');
   const info=()=>{const t=tasks.find(x=>x.task_id===$('#task').value);$('#taskInfo').textContent=t?`${t.area} · 난이도 ${t.difficulty} · 상태 ${t.status} · 원본 ${t.source_mr||'-'}`:''};
   $('#task').onchange=info;info();
+  // Deep link from Grafana: the root span carries agentpoc.run_id -> /#run=<run_id>
+  const h=location.hash.match(/^#run=([ab]\d{10}-[0-9a-f]{6})$/);if(h)SEL=h[1];
   drawFlow(null);refresh();setInterval(refresh,4000);
 }
+const PURPOSE={experiment:'실험 실행',['scoring-check']:'채점 경로 검증(LLM 없음, 실험 표본 아님)'};
 function drawFlow(run){
   const arm=run?run.arm:$('#arm').value;const roles=CFG.roles[arm];
   const phases=run?run.phases:roles.map(r=>({...r,attempts:[]}));
@@ -97,7 +100,9 @@ function drawFlow(run){
   <div class="stat"><b>${sec(run.duration_ms)}</b><span>전체 시간</span></div>
   <div class="stat"><b>${tok.length?tok.reduce((a,b)=>a+b,0):'미측정'}</b><span>입력 토큰(측정분)</span></div>
   <div class="stat"><b>${run.phases.reduce((n,p)=>n+Math.max(0,p.attempts.length-1),0)}</b><span>재시도</span></div>
-  <div class="stat"><b>${fmt(run.guard_violations)}</b><span>가드 거부</span></div>`;
+  <div class="stat"><b>${fmt(run.guard_violations)}</b><span>가드 거부</span></div>
+  <div class="stat"><b>${esc(run.mode==='verify'?'정의 점검(실행 없음)':(PURPOSE[run.purpose||'experiment']||'-'))}</b><span>실행 목적 · ${esc(run.experiment_id||'-')}</span></div>
+  <div class="stat"><b style="font-size:12px">${esc(run.trace_id||'-')}</b><span>trace_id(Tempo·Grafana와 같은 값)</span></div>`;
   const failed=run.mode==='execute'&&['FAILED','BLOCKED'].includes(run.status)&&CFG.modes.includes('execute');
   const tid=/^[0-9a-f]{32}$/.test(run.trace_id)?run.trace_id:'';
   $('#actions').innerHTML=(tid?`<a href="${esc(CFG.grafana.trace.replace('TRACE_ID',tid))}" target="_blank" rel="noopener">trace 보기</a>`:'')+
@@ -109,7 +114,7 @@ async function refresh(){
   const [,runs]=await api('/api/runs');
   const sig=JSON.stringify(runs)+SEL;if(sig===LAST)return;LAST=sig;  // redraw only on change
   $('#runs').innerHTML=runs.map(r=>`<tr data-id="${esc(r.run_id)}" class="${SEL===r.run_id?'sel':''}"><td>${esc(r.run_id)}</td><td>${esc(r.task_id)}</td><td>${esc(r.arm)}</td><td>${r.mode==='verify'?'검증':'실행'}</td><td>${esc(r.status)}</td><td>${sec(r.duration_ms)}</td></tr>`).join('');
-  document.querySelectorAll('#runs tr').forEach(tr=>tr.onclick=()=>{SEL=tr.dataset.id;show()});
+  document.querySelectorAll('#runs tr').forEach(tr=>tr.onclick=()=>{SEL=tr.dataset.id;history.replaceState(null,'','#run='+SEL);show()});
   if(SEL)show();
 }
 async function show(){const [s,run]=await api('/api/runs/'+encodeURIComponent(SEL));if(s===200)drawFlow(run)}

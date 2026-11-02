@@ -1,3 +1,5 @@
+import copy
+import dataclasses
 import subprocess
 import unittest
 from pathlib import Path
@@ -184,6 +186,57 @@ class RunnerTest(unittest.TestCase):
         before = FakeAgent(implement_ok=False)
         Runner(self.fx.config(arm="before", executor=before)).start()
         self.assertEqual(before.calls, ["single_agent"])
+
+    def _budget_config(self, per_call, run_budget, **kwargs):
+        arms = copy.deepcopy(ARMS)
+        for arm in arms["arms"].values():
+            arm["claude_args"] = ["--max-budget-usd", str(per_call)] if per_call is not None else []
+        return dataclasses.replace(self.fx.config(**kwargs), arms=arms, run_budget_usd=run_budget)
+
+    def test_run_budget_stops_before_a_call_that_could_exceed_it(self):
+        # each fake call costs 0.01; cap 1.00 per call; budget 1.02 -> 3 calls fit, the 4th does not
+        agent = FakeAgent(blocking=(1,))
+        run = Runner(self._budget_config(1.0, 1.02, executor=agent)).start()
+        self.assertEqual(len(agent.calls), 3)
+        blocked = [a for p in run["phases"] for a in p["attempts"] if a["error_class"] == "RUN_BUDGET_REACHED"]
+        self.assertEqual(len(blocked), 1)
+        self.assertEqual(run["status"], BLOCKED)
+        self.assertEqual(run["per_call_budget_usd"], 1.0)
+
+    def test_unknown_cost_stops_further_paid_calls(self):
+        agent = FakeAgent()
+        original = agent.__call__
+
+        def no_cost(phase, run, ws):
+            result = original(phase, run, ws)
+            result.cost_usd_estimate = None
+            return result
+        run = Runner(self._budget_config(1.0, 10.0, executor=no_cost)).start()
+        self.assertEqual(agent.calls, ["impact"])
+        self.assertEqual(last(run, "implement")["error_class"], "BUDGET_UNKNOWN_COST")
+
+    def test_run_budget_requires_a_per_call_cap(self):
+        agent = FakeAgent()
+        run = Runner(self._budget_config(None, 5.0, executor=agent)).start()
+        self.assertEqual(agent.calls, [])
+        self.assertEqual(last(run, "impact")["error_class"], "NO_PER_CALL_CAP")
+
+    def test_single_attempt_pilot_makes_at_most_three_after_calls(self):
+        agent = FakeAgent(blocking=(1,))
+        config = dataclasses.replace(self.fx.config(executor=agent), max_attempts=1)
+        run = Runner(config).start()
+        self.assertEqual(agent.calls, ["impact", "implement", "code_checker"])
+        self.assertEqual(last(run, "gate")["status"], FAILED)
+        self.assertEqual(run["max_attempts"], 1)
+
+    def test_scoring_check_runs_are_never_comparison_samples(self):
+        from agentpoc import compare
+        for arm in ("before", "after"):
+            for _ in range(2):
+                config = dataclasses.replace(self.fx.config(arm=arm, executor=FakeAgent()),
+                                             purpose="scoring-check")
+                Runner(config).start()
+        self.assertEqual(compare.build(self.fx.store)["samples"], 0)
 
     def test_wrong_implementation_fails_hidden_tests(self):
         agent = FakeAgent(implement_ok=False)

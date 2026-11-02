@@ -69,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mode", choices=["verify", "execute"], default="verify")
     run.add_argument("--allow-llm", action="store_true", help="paid Claude calls (needs approval)")
     run.add_argument("--experiment", default="exp-001", help="pilot runs use a separate id, e.g. pilot-001")
+    run.add_argument("--max-attempts", type=int, default=3, help="per phase, 1 = no automatic retry")
+    run.add_argument("--run-budget-usd", type=float, default=None,
+                     help="stop before an agent call that could pass this CLI-estimated spend")
+    run.add_argument("--budget-per-call", type=float, default=None,
+                     help="override --max-budget-usd in arms.json for this run")
     run.add_argument("--runs-root", default=str(DEFAULT_RUNS))
     run.add_argument("--otlp", default=None, help="loopback OTLP endpoint, e.g. http://127.0.0.1:4318/v1/traces")
 
@@ -115,8 +120,19 @@ def main(argv: list[str] | None = None) -> int:
                 print("RUN_NOT_FOUND", file=sys.stderr)
                 return 2
             task, arm, mode = tasks[previous["task_id"]], previous["arm"], "execute"
+        arms = load_arms()
+        per_call = getattr(args, "budget_per_call", None)
+        if per_call is not None:
+            for arm_conf in arms["arms"].values():
+                claude_args = arm_conf.get("claude_args", [])
+                if "--max-budget-usd" in claude_args:
+                    claude_args[claude_args.index("--max-budget-usd") + 1] = f"{per_call:g}"
         config = RunConfig(repo=REPO_ROOT, runs_root=Path(args.runs_root), store=store,
-                           arms=load_arms(), task=task, arm=arm, mode=mode,
+                           arms=arms, task=task, arm=arm, mode=mode,
+                           max_attempts=(getattr(args, "max_attempts", None)
+                                         or (previous or {}).get("max_attempts", 3)),
+                           run_budget_usd=(getattr(args, "run_budget_usd", None) if args.command == "run"
+                                           else (previous or {}).get("run_budget_usd")),
                            allow_llm=args.allow_llm,
                            experiment_id=getattr(args, "experiment", None) or (previous or {}).get("experiment_id", "exp-001"),
                            exporter=exporter(args.otlp) if getattr(args, "otlp", None) else None)

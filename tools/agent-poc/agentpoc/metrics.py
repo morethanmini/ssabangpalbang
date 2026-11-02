@@ -82,7 +82,8 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
         arm, task = run["arm"], run["task_id"]
         exp = run.get("experiment_id") or "unknown"
         reg.add("agentpoc_runs_total", "counter", "Runs by final status",
-                {"experiment": exp, "arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"]})
+                {"experiment": exp, "arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"],
+                 "purpose": run.get("purpose", "experiment")})
         reg.add("agentpoc_guard_violations_total", "counter", "Commands refused by the guard",
                 {"experiment": exp, "arm": arm}, run.get("guard_violations", 0))
         if run["mode"] == "execute" and run.get("duration_ms") is not None:

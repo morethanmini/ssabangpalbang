@@ -58,8 +58,8 @@ def _work_ms(run: dict):
 
 
 def sample(run: dict, evaluation: dict | None) -> dict | None:
-    if run["mode"] != "execute":
-        return None
+    if run["mode"] != "execute" or run.get("purpose", "experiment") != "experiment":
+        return None  # verify runs and free scoring checks are never Before/After samples
     phase = next((p for p in run["phases"] if p["key"] == "evaluation"), None)
     if not phase or not phase["attempts"]:
         return None

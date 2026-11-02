@@ -35,7 +35,14 @@ python -X utf8 -m agentpoc compare
 
 - `import-history`는 `~/.claude/projects/C--SSAFY-S15P31F104`와 `privateDocs/dev-loop/*/merge-gate.json`을 읽기만 한다. 결과는 `data/`(git 제외)에 쓴다.
 - 실행 모드(`--mode execute`)는 복제본을 만들고 명령을 실제로 돌린다. 에이전트 단계는 `--allow-llm`이 없으면 `BLOCKED(LLM_NOT_APPROVED)`로 남는다. **`--allow-llm`은 유료 호출이므로 사용자 승인 뒤에만 쓴다.**
-- 관측 스택: `observability/.env.example`을 `.env`로 복사해 로컬 전용 비밀번호를 넣고 `docker compose -f observability/docker-compose.yml --env-file observability/.env up -d`. **이미지 다운로드(약 405MB 압축) 승인 전에는 실행하지 않는다.** 대시보드 JSON은 `python observability/build_dashboards.py`로 다시 만든다.
+- 비용 안전장치(`run`):
+  - `--budget-per-call <USD>`: 호출당 Claude Code `--max-budget-usd`를 덮어쓴다.
+  - `--run-budget-usd <USD>`: 에이전트 호출 **전에** "누적 추정 비용 + 호출당 상한"이 넘으면 호출하지 않는다(`RUN_BUDGET_REACHED`). 비용 값이 빠진 호출이 있으면 멈추고(`BUDGET_UNKNOWN_COST`), 호출당 상한이 없으면 시작하지 않는다(`NO_PER_CALL_CAP`).
+  - `--max-attempts 1`: 자동 재시도를 끈다.
+  - `--experiment pilot-001`: 시범을 본 실험과 섞이지 않게 실험 ID를 따로 둔다.
+- 실행 목적(`purpose`): `experiment`만 Before/After 표본이다. `scoring-check`는 LLM 없이 채점 경로만 확인한 실행이며, 에이전트 단계가 `SKIPPED`로 남고 비교표에서 빠진다. 검증 모드(`mode=verify`)는 명령을 실행하지 않는 정의 점검이다.
+- 패널 ↔ Grafana: 실행마다 `trace_id = sha256(run_id)` 앞 32자다. 패널 상세의 "trace 보기"가 같은 trace를 Grafana(Tempo)에서 연다. Grafana의 루트 span 속성 `agentpoc.run_id`로 `http://127.0.0.1:8765/#run=<run_id>`를 열면 같은 실행이 선택된다.
+- 관측 스택: `observability/.env.example`을 `.env`로 복사해 로컬 전용 비밀번호를 넣고 `docker compose -f observability/docker-compose.yml --env-file observability/.env up -d`. 이미지는 2026-11-02 승인 뒤 이 PC에 받아 두었으므로 다시 띄울 때는 `--pull never`로 추가 다운로드를 막는다. 대시보드 JSON은 `python observability/build_dashboards.py`로 다시 만든다.
 
 ## 역할 표시
 

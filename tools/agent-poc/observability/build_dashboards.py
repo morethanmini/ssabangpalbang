@@ -110,8 +110,15 @@ b.panel("bargauge", "입력·출력 토큰(측정분, 단계별)", [q(
 b.panel("stat", "추정 비용 USD(CLI 단가표)", [q("sum(agentpoc_cost_usd_estimate_total)")], w=6, unit="currencyUSD",
         desc="Claude Code가 계산한 추정치. 실제 청구액 아님")
 b.panel("stat", "테스트 실패 수(도구 출력 기준)", [q('sum(agentpoc_tests_total{result="failed"})')], w=6)
-b.panel("table", "최근 실행 trace(Tempo)", [{"queryType": "traceql", "query": '{resource.service.name="agentpoc"}',
-                                            "limit": 20}], w=24, h=9, ds=TEMPO)
+b.panel("table", "최근 실행 trace(Tempo) — run_id·목적", [{
+    "queryType": "traceql",
+    "query": '{resource.service.name="agentpoc" && span.agentpoc.run_id != ""} '
+             '| select(span.agentpoc.run_id, span.agentpoc.purpose, span.agentpoc.experiment_id)',
+    "limit": 20}], w=24, h=9, ds=TEMPO,
+    desc="trace를 열면 같은 실행의 단계 span이 보인다. agentpoc.run_id로 패널 http://127.0.0.1:8765/#run=<run_id>를 연다")
+b.text("**패널 ↔ Grafana 연결**: 패널의 실행 상세에 같은 `trace_id`가 표시되고 'trace 보기'가 이 Tempo trace를 연다. "
+       "Grafana에서 trace의 루트 span 속성 `agentpoc.run_id`를 패널 주소 `http://127.0.0.1:8765/#run=<run_id>`에 넣으면 같은 실행 타임라인이 열린다. "
+       "목적(purpose)이 `scoring-check`인 실행은 LLM을 부르지 않은 채점 경로 검증이며 Before/After 표본이 아니다.", h=3)
 b.dump()
 
 # 2) before / after -------------------------------------------------------------------
