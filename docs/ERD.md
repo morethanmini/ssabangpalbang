@@ -1205,3 +1205,13 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 ## BE-040 문의 응답·심사 (신규 V96)
 
 bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected_at, validity_status(PENDING/VALID/INVALID/DISPUTED), validity_reason(정형 코드), qualification_policy_version, reviewed_at, qualified_at 추가. bm_inquiry_action에 reason_code/policy_version/duplicate_checked/exclusions_checked 추가. 기존 UUID·행동별 고유 제약/파기 CASCADE 유지. 응답·심사 상태 조합은 CHECK로 제한. 사용자 원문·자유 JSON·가격/결제 열 추가 없음. 기존 V1~V95 불변, 새 행은 PENDING 기본값이며 과거 수락/유효 이력을 생성하지 않는다.
+## BE-042 테스트 금융 원장 — V97 (2026-11-02)
+
+- `business_account` 1:N `bm_billing_contract`: UUID, 종류/리소스/계약 참조·버전, 불변 terms JSONB, test_only=true, 서명 시각/증빙, 실제 admin 생성자. `(business_id,reference,contract_version)` unique.
+- `bm_billing_contract` 1:N `bm_billing_invoice`: 동일 사업자 복합 FK, `[period_from,period_to)`, 수량·원금·세액 불변, DRAFT/ISSUED/HELD/VOID, row_version, issued_at. 같은 사업자/종류/대상의 기간 겹침은 사업자 row lock 안에서 검사.
+- invoice 1:N `bm_billing_source`: 문의 UUID unique, 원본 row_version·qualified_at·정책 버전만 보존. 원본 문의 FK/cascade 없음(원본 정리 후에도 금융 증빙은 유지, 원본 소실은 hold reason).
+- invoice 1:N `bm_billing_adjustment`: net/tax 증감액·사유·증빙, admin 생성자, append-only.
+- invoice 1:N `bm_billing_payment`: 양수 입금, 원본 입금 reversal_of unique(self FK), 증빙·확인 시각·admin. 취소 행은 합계에서 빼며 원본은 그대로 유지.
+- `bm_billing_operation`: business/request UUID unique, SHA256, action/entity/admin, 전후 JSONB, 증빙. append-only 감사/멱등성 원장.
+- 트리거가 계약 조건/청구 원금의 변경·삭제 및 source/adjustment/payment/operation의 수정·삭제를 차단한다. admin/member ID 혼용 없음. 실제 연락처·이름·member_id는 금융 테이블에 복제하지 않는다.
+- FK 조회/기간/청구 자식/감사 주체 인덱스 포함. 기존 V1~V96 변경 없음. 보존·폐기는 팀 합의 전 자동 실행하지 않으며 운영 적재 불가.
