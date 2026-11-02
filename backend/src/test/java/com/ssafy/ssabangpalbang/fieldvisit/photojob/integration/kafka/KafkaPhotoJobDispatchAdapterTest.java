@@ -45,21 +45,6 @@ class KafkaPhotoJobDispatchAdapterTest {
     }
 
     @Test
-    void 관찰_요청은_schemaVersion_2에_사진과_초안_정보를_싣는다() throws Exception {
-        JsonNode sent = dispatch(new PhotoJobDispatchCommand(
-                "pjob-1", 2, PhotoJobStage.OBSERVATION, 300L, "field-photo/a.jpg", "image/jpeg",
-                "{\"draftId\":31,\"photoVersion\":\"etag-1\"}"
-        ));
-
-        assertThat(sent.get("schemaVersion").asInt()).isEqualTo(2);
-        assertThat(sent.get("stage").asText()).isEqualTo("OBSERVATION");
-        assertThat(sent.get("attemptNo").asInt()).isEqualTo(2);
-        assertThat(sent.get("objectKey").asText()).isEqualTo("field-photo/a.jpg");
-        assertThat(sent.get("draftId").asLong()).isEqualTo(31L);
-        assertThat(sent.get("photoVersion").asText()).isEqualTo("etag-1");
-    }
-
-    @Test
     void 항목_추천_요청은_사진_정보_없이_관찰문과_후보만_보낸다() throws Exception {
         JsonNode sent = dispatch(new PhotoJobDispatchCommand(
                 "pjob-1", 1, PhotoJobStage.ITEM_SUGGESTION, 300L, "field-photo/a.jpg", "image/jpeg",
@@ -80,7 +65,7 @@ class KafkaPhotoJobDispatchAdapterTest {
     @Test
     void 분석_단계인데_추가_정보가_없으면_보내지_않는다() {
         assertThatThrownBy(() -> adapter.dispatch(new PhotoJobDispatchCommand(
-                "pjob-1", 1, PhotoJobStage.OBSERVATION, 300L, "field-photo/a.jpg", "image/jpeg"
+                "pjob-1", 1, PhotoJobStage.ITEM_SUGGESTION, 300L, "field-photo/a.jpg", "image/jpeg"
         ))).isInstanceOf(IllegalArgumentException.class);
     }
 

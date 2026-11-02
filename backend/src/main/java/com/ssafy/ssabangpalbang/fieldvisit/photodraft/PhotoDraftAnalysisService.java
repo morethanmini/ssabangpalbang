@@ -106,10 +106,8 @@ public class PhotoDraftAnalysisService {
                 PhotoJobStage.OBSERVATION,
                 now
         ));
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("draftId", draft.getId());
-        payload.put("photoVersion", photoVersion(photo));
-        enqueue(job, photo, payload, now);
+        // GPU 워커가 폴링으로 맡아 간다(Kafka 없음). 대기 시간 제한은 이 시각부터 재므로 워커가 없어도 초안이 멈추지 않는다.
+        job.recordDispatched(now);
     }
 
     /** 관찰 결과: 관찰문을 저장하고 항목 추천(AI-005) 작업을 넣는다. 관찰문이 없으면 추천 없이 끝낸다. */
