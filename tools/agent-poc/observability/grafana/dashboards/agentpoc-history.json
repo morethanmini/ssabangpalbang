@@ -46,13 +46,18 @@
    },
    "fieldConfig": {
     "defaults": {
-     "noValue": "미측정 / 데이터 없음"
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
     },
     "overrides": []
    },
    "options": {
     "orientation": "horizontal",
-    "showValue": "always"
+    "showValue": "always",
+    "displayMode": "basic"
    },
    "targets": [
     {
@@ -85,13 +90,18 @@
    },
    "fieldConfig": {
     "defaults": {
-     "noValue": "미측정 / 데이터 없음"
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
     },
     "overrides": []
    },
    "options": {
     "orientation": "horizontal",
-    "showValue": "always"
+    "showValue": "always",
+    "displayMode": "basic"
    },
    "targets": [
     {
@@ -124,13 +134,18 @@
    },
    "fieldConfig": {
     "defaults": {
-     "noValue": "미측정 / 데이터 없음"
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
     },
     "overrides": []
    },
    "options": {
     "orientation": "horizontal",
-    "showValue": "always"
+    "showValue": "always",
+    "displayMode": "basic"
    },
    "targets": [
     {
@@ -164,13 +179,18 @@
    "fieldConfig": {
     "defaults": {
      "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
      "unit": "currencyUSD"
     },
     "overrides": []
    },
    "options": {
     "orientation": "horizontal",
-    "showValue": "always"
+    "showValue": "always",
+    "displayMode": "basic"
    },
    "targets": [
     {
@@ -203,13 +223,18 @@
    },
    "fieldConfig": {
     "defaults": {
-     "noValue": "미측정 / 데이터 없음"
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
     },
     "overrides": []
    },
    "options": {
     "orientation": "horizontal",
-    "showValue": "always"
+    "showValue": "always",
+    "displayMode": "basic"
    },
    "targets": [
     {
@@ -242,7 +267,11 @@
    },
    "fieldConfig": {
     "defaults": {
-     "noValue": "미측정 / 데이터 없음"
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
     },
     "overrides": []
    },
@@ -262,5 +291,31 @@
    ],
    "id": 7
   }
- ]
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "experiment",
+    "label": "실험",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "definition": "label_values(agentpoc_runs_total, experiment)",
+    "query": {
+     "query": "label_values(agentpoc_runs_total, experiment)",
+     "refId": "v"
+    },
+    "includeAll": true,
+    "multi": true,
+    "allValue": ".*",
+    "refresh": 2,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   }
+  ]
+ }
 }

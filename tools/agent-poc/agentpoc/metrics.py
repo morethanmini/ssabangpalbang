@@ -80,65 +80,67 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
 
     for run in store.list_runs():
         arm, task = run["arm"], run["task_id"]
+        exp = run.get("experiment_id") or "unknown"
         reg.add("agentpoc_runs_total", "counter", "Runs by final status",
-                {"arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"]})
+                {"experiment": exp, "arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"]})
         reg.add("agentpoc_guard_violations_total", "counter", "Commands refused by the guard",
-                {"arm": arm}, run.get("guard_violations", 0))
+                {"experiment": exp, "arm": arm}, run.get("guard_violations", 0))
         if run["mode"] == "execute" and run.get("duration_ms") is not None:
             reg.observe("agentpoc_run_duration_seconds", "Wall-clock run duration (execute mode)",
-                        {"arm": arm, "task_id": task}, run["duration_ms"] / 1000)
+                        {"experiment": exp, "arm": arm, "task_id": task}, run["duration_ms"] / 1000)
         for phase in run["phases"]:
             for attempt in phase["attempts"]:
-                labels = {"arm": arm, "phase": phase["key"], "status": attempt["status"]}
+                labels = {"experiment": exp, "arm": arm, "phase": phase["key"], "status": attempt["status"]}
                 reg.add("agentpoc_phase_attempts_total", "counter", "Phase attempts by status", labels)
                 if attempt["attempt_no"] > 1:
                     reg.add("agentpoc_retries_total", "counter", "Phase attempts after the first",
-                            {"arm": arm, "phase": phase["key"]})
+                            {"experiment": exp, "arm": arm, "phase": phase["key"]})
                 if attempt["status"] not in EXECUTED:
                     continue
                 reg.observe("agentpoc_phase_duration_seconds", "Executed phase attempt duration",
-                            {"arm": arm, "phase": phase["key"]}, attempt["duration_ms"] / 1000)
+                            {"experiment": exp, "arm": arm, "phase": phase["key"]}, attempt["duration_ms"] / 1000)
                 if phase["kind"] == "agent":
                     tokens = attempt.get("tokens") or {}
                     measured = attempt.get("token_source") == "provider_usage"
                     reg.add("agentpoc_token_measurement_total", "counter",
                             "Agent attempts with/without provider token usage",
-                            {"arm": arm, "phase": phase["key"], "measured": str(measured).lower()})
+                            {"experiment": exp, "arm": arm, "phase": phase["key"], "measured": str(measured).lower()})
                     for kind, value in tokens.items():
                         if isinstance(value, int):
                             reg.add("agentpoc_tokens_total", "counter",
                                     "Provider-reported tokens (measured only)",
-                                    {"arm": arm, "phase": phase["key"],
+                                    {"experiment": exp, "arm": arm, "phase": phase["key"],
                                      "model": run.get("model_id") or "unknown", "kind": kind}, value)
                     cost = attempt.get("cost_usd_estimate")
                     if isinstance(cost, (int, float)):
                         reg.add("agentpoc_cost_usd_estimate_total", "counter",
                                 "Claude Code CLI price-table estimate in USD (not a bill)",
-                                {"arm": arm, "model": run.get("model_id") or "unknown",
+                                {"experiment": exp, "arm": arm, "model": run.get("model_id") or "unknown",
                                  "source": attempt.get("cost_source") or "unknown"}, cost)
                 tests = attempt.get("tests")
                 if tests:
                     for result in ("passed", "failed"):
                         if isinstance(tests.get(result), int):
                             reg.add("agentpoc_tests_total", "counter", "Test counts from tool output",
-                                    {"arm": arm, "phase": phase["key"], "result": result},
+                                    {"experiment": exp, "arm": arm, "phase": phase["key"], "result": result},
                                     tests[result])
                 if phase["key"] == "gate":
                     reg.add("agentpoc_gate_total", "counter", "Gate decisions",
-                            {"arm": arm, "result": attempt["status"]})
+                            {"experiment": exp, "arm": arm, "result": attempt["status"]})
                 if phase["key"] == "evaluation":
                     reg.add("agentpoc_eval_total", "counter", "Hidden-test evaluation per run",
-                            {"arm": arm, "task_id": task, "result": attempt["status"]})
+                            {"experiment": exp, "arm": arm, "task_id": task, "result": attempt["status"]})
 
     for row in store.read("evaluations.jsonl"):
         arm = row["arm"]
-        reg.add("agentpoc_human_evaluated_runs_total", "counter", "Runs scored by a person", {"arm": arm})
+        exp = row.get("experiment_id") or "unknown"
+        reg.add("agentpoc_human_evaluated_runs_total", "counter", "Runs scored by a person", {"experiment": exp, "arm": arm})
         for key, metric in (("human_minutes", "agentpoc_human_minutes_total"),
                             ("ac_met", "agentpoc_ac_met_total"), ("ac_total", "agentpoc_ac_total"),
                             ("regressions", "agentpoc_regressions_total")):
             value = row.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value:
-                reg.add(metric, "counter", f"Human evaluation: {key}", {"arm": arm}, value)
+                reg.add(metric, "counter", f"Human evaluation: {key}", {"experiment": exp, "arm": arm}, value)
 
     for row in store.read("history.jsonl"):
         if row["schema"] == "agentpoc.history.session.v1":

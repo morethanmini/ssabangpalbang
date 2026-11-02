@@ -191,6 +191,7 @@ def make_handler(ctx: PanelContext):
             if run is None:
                 return self._send(404, {"error": "RUN_NOT_FOUND"})
             row = {"schema": "agentpoc.evaluation.v1", "run_id": run_id, "arm": run["arm"],
+                   "experiment_id": run.get("experiment_id"),
                    "task_id": run["task_id"], "blind": True}
             for key in ("human_minutes", "ac_met", "ac_total", "regressions"):
                 value = body.get(key)

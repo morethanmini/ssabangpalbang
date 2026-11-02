@@ -1,0 +1,67 @@
+{
+ "agent_version": "0.1.0",
+ "allow_llm": true,
+ "arm": "before",
+ "checkpoints": {},
+ "duration_ms": null,
+ "ended_at": null,
+ "environment": "local-dev",
+ "experiment_id": "oracle-check",
+ "guard_violations": 0,
+ "harness_version": "563891d",
+ "mode": "execute",
+ "model_id": "claude-sonnet-5-5",
+ "phases": [
+  {
+   "attempts": [
+    {
+     "attempt_id": "b1102122456-2faba6:single_agent:1",
+     "attempt_no": 1,
+     "cost_source": null,
+     "cost_usd_estimate": null,
+     "duration_ms": 0,
+     "ended_at": "2026-11-02T03:26:31.990+00:00",
+     "error_class": null,
+     "review_blocking": null,
+     "span_id": "41c9e766e92fae29",
+     "started_at": "2026-11-02T03:26:31.990+00:00",
+     "status": "SUCCEEDED",
+     "tests": null,
+     "token_source": null,
+     "tokens": {
+      "cache_creation": null,
+      "cache_read": null,
+      "input": null,
+      "output": null
+     },
+     "turns": null
+    }
+   ],
+   "implemented": true,
+   "key": "single_agent",
+   "kind": "agent",
+   "label": "Single Agent",
+   "note": ""
+  },
+  {
+   "attempts": [],
+   "implemented": true,
+   "key": "evaluation",
+   "kind": "command",
+   "label": "Evaluation(숨긴 채점 테스트)",
+   "note": "두 조건 공통 채점. 조건의 작업 시간에 넣지 않음"
+  }
+ ],
+ "repo_commit": "ea3c1bf7c23e",
+ "run_id": "b1102122456-2faba6",
+ "schema": "agentpoc.run.v1",
+ "spec": {
+  "chars": 14,
+  "sha256_12": "e18ef993b55f"
+ },
+ "started_at": "2026-11-02T03:24:56.773+00:00",
+ "status": "RUNNING",
+ "task_id": "T1-be-nearby-broker",
+ "trace_id": "bc3cdc767dd15c38ba3b0ef6dce2033c",
+ "workspace": "C:\\SSAFY\\S15P31F104-worktrees\\f104-poc-runs\\b1102122456-2faba6\\ws00-e4981654"
+}

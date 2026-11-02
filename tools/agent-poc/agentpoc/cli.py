@@ -14,7 +14,9 @@ from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, RunConfig, Runner
 from .store import Store
 
 POC_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = POC_ROOT.parents[1]
+# tools/agent-poc -> repository root. Inside the exporter container the code sits at /app,
+# which has no repository above it; only serve-metrics runs there.
+REPO_ROOT = POC_ROOT.parents[1] if len(POC_ROOT.parents) > 1 else POC_ROOT
 DEFAULT_DATA = POC_ROOT / "data"
 DEFAULT_RUNS = REPO_ROOT.parent / "f104-poc-runs"
 DEFAULT_PROJECT = Path.home() / ".claude" / "projects" / "C--SSAFY-S15P31F104"
@@ -64,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--arm", choices=["before", "after"], required=True)
     run.add_argument("--mode", choices=["verify", "execute"], default="verify")
     run.add_argument("--allow-llm", action="store_true", help="paid Claude calls (needs approval)")
+    run.add_argument("--experiment", default="exp-001", help="pilot runs use a separate id, e.g. pilot-001")
     run.add_argument("--runs-root", default=str(DEFAULT_RUNS))
     run.add_argument("--otlp", default=None, help="loopback OTLP endpoint, e.g. http://127.0.0.1:4318/v1/traces")
 
@@ -100,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command in ("run", "resume"):
         tasks = {t["task_id"]: t for t in load_tasks()}
+        previous = None
         if args.command == "run":
             task = tasks[args.task_id]
             arm, mode = args.arm, args.mode
@@ -112,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         config = RunConfig(repo=REPO_ROOT, runs_root=Path(args.runs_root), store=store,
                            arms=load_arms(), task=task, arm=arm, mode=mode,
                            allow_llm=args.allow_llm,
+                           experiment_id=getattr(args, "experiment", None) or (previous or {}).get("experiment_id", "exp-001"),
                            exporter=exporter(args.otlp) if getattr(args, "otlp", None) else None)
         runner = Runner(config)
         result = runner.start() if args.command == "run" else runner.resume(args.run_id)

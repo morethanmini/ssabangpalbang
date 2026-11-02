@@ -1,0 +1,93 @@
+{
+ "agent_version": "0.1.0",
+ "allow_llm": true,
+ "arm": "before",
+ "checkpoints": {
+  "single_agent": "c17e49844ef866bafc504ecc843517e40a9b25a9"
+ },
+ "duration_ms": 207409,
+ "ended_at": "2026-11-02T03:24:56.684+00:00",
+ "environment": "local-dev",
+ "experiment_id": "oracle-check",
+ "guard_violations": 0,
+ "harness_version": "563891d",
+ "mode": "execute",
+ "model_id": "claude-sonnet-5-5",
+ "phases": [
+  {
+   "attempts": [
+    {
+     "attempt_id": "b1102122129-975049:single_agent:1",
+     "attempt_no": 1,
+     "cost_source": null,
+     "cost_usd_estimate": null,
+     "duration_ms": 0,
+     "ended_at": "2026-11-02T03:22:33.295+00:00",
+     "error_class": null,
+     "review_blocking": null,
+     "span_id": "918ec1d7786bdc61",
+     "started_at": "2026-11-02T03:22:33.295+00:00",
+     "status": "SUCCEEDED",
+     "tests": null,
+     "token_source": null,
+     "tokens": {
+      "cache_creation": null,
+      "cache_read": null,
+      "input": null,
+      "output": null
+     },
+     "turns": null
+    }
+   ],
+   "implemented": true,
+   "key": "single_agent",
+   "kind": "agent",
+   "label": "Single Agent",
+   "note": ""
+  },
+  {
+   "attempts": [
+    {
+     "attempt_id": "b1102122129-975049:evaluation:1",
+     "attempt_no": 1,
+     "cost_source": null,
+     "cost_usd_estimate": null,
+     "duration_ms": 142990,
+     "ended_at": "2026-11-02T03:24:56.680+00:00",
+     "error_class": "EXIT_1",
+     "review_blocking": null,
+     "span_id": "678bfe794c82f933",
+     "started_at": "2026-11-02T03:22:33.690+00:00",
+     "status": "FAILED",
+     "tests": null,
+     "token_source": null,
+     "tokens": {
+      "cache_creation": null,
+      "cache_read": null,
+      "input": null,
+      "output": null
+     },
+     "turns": null
+    }
+   ],
+   "implemented": true,
+   "key": "evaluation",
+   "kind": "command",
+   "label": "Evaluation(숨긴 채점 테스트)",
+   "note": "두 조건 공통 채점. 조건의 작업 시간에 넣지 않음"
+  }
+ ],
+ "protected_files_restored": 1,
+ "repo_commit": "b1908800647b",
+ "run_id": "b1102122129-975049",
+ "schema": "agentpoc.run.v1",
+ "spec": {
+  "chars": 14,
+  "sha256_12": "e18ef993b55f"
+ },
+ "started_at": "2026-11-02T03:21:29.275+00:00",
+ "status": "SUCCEEDED",
+ "task_id": "T1-be-nearby-broker",
+ "trace_id": "05f53256e524d1b598192a265d62dafe",
+ "workspace": "C:\\SSAFY\\S15P31F104-worktrees\\f104-poc-runs\\b1102122129-975049\\ws00-f4866e10"
+}

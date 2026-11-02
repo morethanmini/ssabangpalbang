@@ -69,6 +69,7 @@ def sample(run: dict, evaluation: dict | None) -> dict | None:
     retries = sum(max(0, len(p["attempts"]) - 1) for p in run["phases"] if p["key"] != "evaluation")
     return {
         "run_id": run["run_id"], "arm": run["arm"], "task_id": run["task_id"],
+        "experiment_id": run.get("experiment_id"),
         "hidden_pass": eval_attempt["status"] == "SUCCEEDED",
         "work_ms": _work_ms(run),
         "input_tokens": _sum_tokens(run, "input"), "output_tokens": _sum_tokens(run, "output"),
@@ -94,12 +95,13 @@ def _agg(values, fn):
 def build(store: Store) -> dict:
     evaluations = {row["run_id"]: row for row in store.read("evaluations.jsonl")}
     samples = [s for s in (sample(r, evaluations.get(r["run_id"])) for r in store.list_runs()) if s]
-    tasks = sorted({s["task_id"] for s in samples})
+    keys = sorted({(s["experiment_id"] or "", s["task_id"]) for s in samples})
     rows = []
-    for task in tasks:
+    for experiment, task in keys:
         arms = {}
         for arm in ("before", "after"):
-            group = [s for s in samples if s["task_id"] == task and s["arm"] == arm]
+            group = [s for s in samples if s["task_id"] == task and s["arm"] == arm
+                     and (s["experiment_id"] or "") == experiment]
             arms[arm] = {
                 "n": len(group),
                 "hidden_pass_rate": _agg([1.0 if s["hidden_pass"] else 0.0 for s in group],
@@ -117,7 +119,7 @@ def build(store: Store) -> dict:
                 "median_human_minutes": _agg([s["human_minutes"] for s in group],
                                              statistics.median)[0],
             }
-        rows.append({"task_id": task, **arms, "verdict": verdict(arms["before"], arms["after"])})
+        rows.append({"experiment_id": experiment, "task_id": task, **arms, "verdict": verdict(arms["before"], arms["after"])})
     return {"min_samples": MIN_SAMPLES, "before_label": BEFORE_LABEL, "samples": len(samples),
             "tasks": rows}
 
@@ -160,18 +162,18 @@ def to_markdown(report: dict) -> str:
         f"- Before = {report['before_label']}",
         "- 비용은 Claude Code CLI 단가표 추정이며 실제 청구액이 아님",
         "",
-        "| 과제 | 조건 | n | 숨긴 테스트 통과 | AC 충족 | 회귀 | 작업 시간(중앙) | 입력 토큰 | 출력 토큰 "
+        "| 실험 | 과제 | 조건 | n | 숨긴 테스트 통과 | AC 충족 | 회귀 | 작업 시간(중앙) | 입력 토큰 | 출력 토큰 "
         "| 비용 | 재시도 | 게이트 통과 | 사람 개입(분) | 판정 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     if not report["tasks"]:
-        lines.append("| — | — | 0 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — | — "
+        lines.append("| — | — | — | 0 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — | — "
                      "| 미측정 | 비교 불가(실행 없음) |")
     for row in report["tasks"]:
         for arm in ("before", "after"):
             data = row[arm]
             lines.append(
-                f"| {row['task_id']} | {arm} | {data['n']} | {_fmt(data['hidden_pass_rate'], 'rate')} "
+                f"| {row['experiment_id']} | {row['task_id']} | {arm} | {data['n']} | {_fmt(data['hidden_pass_rate'], 'rate')} "
                 f"| {_fmt(data['ac_rate'], 'rate')} | {_fmt(data['regressions'])} "
                 f"| {_fmt(data['median_work_ms'], 'ms')} | {_fmt(data['median_input_tokens'])} "
                 f"| {_fmt(data['median_output_tokens'])} | {_fmt(data['median_cost_usd_estimate'], 'usd')} "

@@ -1,5 +1,5 @@
 {
-  "_comment": "두 조건이 공유하는 고정값. model_id를 바꾸면 이전 실행과 비교하지 않는다. claude_args 플래그 동작은 시범 실행 전 NOT_VERIFIED. 인자에 셸 메타문자(& | < > ^ % ! \" `)는 쓸 수 없다.",
+  "_comment": "두 조건이 공유하는 고정값. model_id를 바꾸면 이전 실행과 비교하지 않는다. Claude Code 2.1.283에는 --setting-sources·--max-turns가 없어 쓰지 않고, 호출당 --max-budget-usd(CLI 추정 기준)로 상한을 둔다. strip_paths는 두 조건 모두 작업 폴더에서 지우는 팀 에이전트 설정. 인자에 셸 메타문자(& | < > ^ % ! \" `)는 쓸 수 없다.",
   "model_id": "claude-sonnet-5-5",
   "harness_version": null,
   "claude_bin": "claude",
@@ -57,15 +57,22 @@
   ],
   "arms": {
     "before": {
-      "description": "현재 재현한 비교군: 단일 에이전트, 프로젝트 설정·훅·스킬·서브에이전트를 읽지 않음, 테스트 실행은 에이전트 재량",
+      "description": "현재 재현한 비교군: 단일 에이전트 1회 호출, 팀 하네스 설정 없음, 테스트 실행은 에이전트 재량(Gradle 테스트 명령 허용)",
       "claude_args": [
-        "--setting-sources",
-        "user",
         "--permission-mode",
         "acceptEdits",
         "--strict-mcp-config",
         "--mcp-config",
         "experiment/empty-mcp.json",
+        "--allowedTools",
+        "Bash(./gradlew test:*)",
+        "Bash(./gradlew compileJava:*)",
+        "Bash(./gradlew compileTestJava:*)",
+        "Bash(cd:*)",
+        "Bash(ls:*)",
+        "Bash(git status:*)",
+        "Bash(git diff:*)",
+        "Bash(git log:*)",
         "--disallowedTools",
         "WebFetch",
         "WebSearch",
@@ -76,20 +83,27 @@
         "Bash(scp:*)",
         "Bash(curl:*)",
         "Bash(psql:*)",
-        "--max-turns",
-        "60"
+        "--max-budget-usd",
+        "3"
       ]
     },
     "after": {
       "description": "하네스: 역할 분리(영향 조사·구현·리뷰), 결정적 테스트 게이트, 재시도 상한 2. Jira·GitLab 쓰기 없음(격리 복제본)",
       "claude_args": [
-        "--setting-sources",
-        "user",
         "--permission-mode",
         "acceptEdits",
         "--strict-mcp-config",
         "--mcp-config",
         "experiment/empty-mcp.json",
+        "--allowedTools",
+        "Bash(./gradlew test:*)",
+        "Bash(./gradlew compileJava:*)",
+        "Bash(./gradlew compileTestJava:*)",
+        "Bash(cd:*)",
+        "Bash(ls:*)",
+        "Bash(git status:*)",
+        "Bash(git diff:*)",
+        "Bash(git log:*)",
         "--disallowedTools",
         "WebFetch",
         "WebSearch",
@@ -100,9 +114,17 @@
         "Bash(scp:*)",
         "Bash(curl:*)",
         "Bash(psql:*)",
-        "--max-turns",
-        "40"
+        "--max-budget-usd",
+        "3"
       ]
     }
-  }
+  },
+  "strip_paths": [
+    ".claude",
+    "CLAUDE.md",
+    "AGENTS.md",
+    ".agents",
+    ".codex",
+    ".harness"
+  ]
 }

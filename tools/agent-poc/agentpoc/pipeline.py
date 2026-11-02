@@ -535,6 +535,16 @@ class Runner:
             attempt_dir.mkdir()
             with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 tar.extractall(attempt_dir, filter="data")
+            # The team's agent configuration (.claude hooks, CLAUDE.md, ...) is removed in both
+            # arms: its approval guards would block any write, and it is not what is compared.
+            for rel in self.c.arms.get("strip_paths", []):
+                target = (attempt_dir / rel).resolve()
+                if attempt_dir.resolve() not in target.parents:
+                    raise GuardViolation("STRIP_PATH_OUTSIDE_WORKSPACE")
+                if target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists():
+                    target.unlink()
             git("init", "--quiet", cwd=attempt_dir)
             self._commit(attempt_dir, f"agentpoc base {base[:12]}")
         run["workspace"] = str(attempt_dir)

@@ -7,6 +7,7 @@ Division panels return no data (shown as "No data") instead of 0 when the denomi
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 OUT = Path(__file__).parent / "grafana" / "dashboards"
@@ -33,7 +34,9 @@ class Board:
                             "options": {"mode": "markdown", "content": content}})
 
     def panel(self, kind, title, targets, w=8, h=8, unit=None, desc="", options=None, ds=PROM):
-        field = {"defaults": {"noValue": "미측정 / 데이터 없음"}, "overrides": []}
+        # Neutral single colour: a red/green gradient would read "more tokens" as "bad".
+        field = {"defaults": {"noValue": "미측정 / 데이터 없음",
+                              "color": {"mode": "fixed", "fixedColor": "#5B8DEF"}}, "overrides": []}
         if unit:
             field["defaults"]["unit"] = unit
         self.panels.append({
@@ -47,17 +50,34 @@ class Board:
             p["id"] = i
         board = {"uid": self.uid, "title": self.title, "description": self.description,
                  "schemaVersion": 39, "version": 1, "editable": False, "tags": ["agentpoc", "S15P31F104-277"],
-                 "time": {"from": "now-30d", "to": "now"}, "refresh": "30s", "panels": self.panels}
+                 "time": {"from": "now-30d", "to": "now"}, "refresh": "30s", "panels": self.panels,
+                 "templating": {"list": [{
+                     "name": "experiment", "label": "실험", "type": "query", "datasource": PROM,
+                     "definition": "label_values(agentpoc_runs_total, experiment)",
+                     "query": {"query": "label_values(agentpoc_runs_total, experiment)", "refId": "v"},
+                     "includeAll": True, "multi": True, "allValue": ".*", "refresh": 2,
+                     "current": {"text": "All", "value": "$__all"}}]}}
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / f"{self.uid}.json").write_text(json.dumps(board, ensure_ascii=False, indent=1) + "\n",
                                               encoding="utf-8")
 
 
+_SCOPED = re.compile(r"(agentpoc_(?!history_|role_)[a-z_]+)(\{([^}]*)\})?")
+
+
+def scoped(expr):
+    """Add the $experiment matcher to run-derived series (pilot and main runs stay apart)."""
+    def add(m):
+        inner = m.group(3)
+        return m.group(1) + '{experiment=~"$experiment"' + ("," + inner if inner else "") + "}"
+    return _SCOPED.sub(add, expr)
+
+
 def q(expr, legend="", instant=True):
-    return {"expr": expr, "legendFormat": legend, "instant": instant, "range": not instant}
+    return {"expr": scoped(expr), "legendFormat": legend, "instant": instant, "range": not instant}
 
 
-BAR = {"orientation": "horizontal", "showValue": "always"}
+BAR = {"orientation": "horizontal", "showValue": "always", "displayMode": "basic"}
 
 # 1) overview -------------------------------------------------------------------------
 b = Board("agentpoc-overview", "Agent Harness POC · 실행 개요",

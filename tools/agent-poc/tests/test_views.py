@@ -31,14 +31,14 @@ class MetricsTest(unittest.TestCase):
         text = metrics.render(self.fx.store, ROLES)
         self.assertNotIn("agentpoc_tokens_total{", text)
         self.assertNotIn("agentpoc_cost_usd_estimate_total{", text)
-        self.assertIn('agentpoc_token_measurement_total{arm="before",measured="false",phase="single_agent"} 1', text)
+        self.assertIn('agentpoc_token_measurement_total{arm="before",experiment="exp-001",measured="false",phase="single_agent"} 1', text)
 
     def test_measured_series_and_bounded_labels(self):
         run = Runner(self.fx.config(executor=FakeAgent())).start()
         text = metrics.render(self.fx.store, ROLES)
-        self.assertIn('kind="input",model="test-model",phase="implement"} 100', text)
+        self.assertIn('experiment="exp-001",kind="input",model="test-model",phase="implement"} 100', text)
         self.assertIn('agentpoc_role_implemented{phase="be_agent"} 0', text)
-        self.assertIn('agentpoc_gate_total{arm="after",result="SUCCEEDED"} 1', text)
+        self.assertIn('agentpoc_gate_total{arm="after",experiment="exp-001",result="SUCCEEDED"} 1', text)
         self.assertNotIn(run["run_id"], text, "run_id must not become a label")
 
 
