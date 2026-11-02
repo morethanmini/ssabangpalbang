@@ -33,6 +33,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
@@ -72,6 +73,7 @@ public class PostCommandService {
     private final Clock clock;
     private final CommunityTextModerationService textModerationService;
     private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional
     public PostCreateResponse create(
@@ -213,6 +215,11 @@ public class PostCommandService {
                 // BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 목록·상세처럼 없는 글로 본다.
                 .filter(candidate -> !candidate.isAutoReport()
                         || postQueryRepository.isVisible(candidate.getId()))
+                // BE-024: 내가 차단한 작성자의 글은 상세처럼 없는 글로 본다.
+                .filter(candidate -> !memberBlockRepository.exists(
+                        memberId,
+                        candidate.getAuthorId()
+                ))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));

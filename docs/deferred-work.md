@@ -69,3 +69,27 @@
 - source_spec: `docs/review/spec-batch-ingest-verification.md`
   summary: 실측 리허설 전에 로컬 DB 복제본의 flyway_schema_history에서 다른 브랜치가 쓴 V38~V40을 확인하고 정렬 방법을 사용자와 정한다(Ask First).
   evidence: 로컬 DB에 같은 번호의 다른 마이그레이션이 있으면 Flyway validate가 실패하거나 같은 이름 테이블 생성이 실패한다. 164 AC4(실측 리허설)는 157~163 머지와 이 정렬 후 진행한다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: 스터디원 평가 등록 API의 7일 소통 제한 검사는 110(BE-025)에서 `MemberReviewService`의 `// BE-025(110)` 주석 위치(중복 검사 뒤, UGC 동의 앞)에 붙인다.
+  evidence: 회원 제재 테이블·서비스·ErrorCode가 코드에 없다(PM-009:89 오류 코드 이름은 BE-025가 정한다). Jira 149 인수 조건 "7일 제재 중 후기 작성 거부"는 110 머지 후 확인한다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: 스터디원 평가 숨김·복구 관리자 조치 API와 감사 action, 작성자 통지는 105/113에서 `UPDATE member_review SET status`로 붙인다(재계산 작업 불필요). 신고자·피평가자 처리 통지에는 작성자를 넣지 않는다.
+  evidence: `member_review.status`를 바꾸는 코드가 없고, post·apartment_review의 HIDDEN도 같은 상태다. 113 대상 목록에 스터디원 평가가 없다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: 스터디원 평가 본문(`content`)도 저장 전 자동 점검(BE-028 `CommunityTextModerationService`)을 거치게 할지 정한다.
+  evidence: `MemberReviewService.createReview`에 텍스트 점검 호출이 없다. 게시글·댓글·채팅·아파트 리뷰 서비스만 호출한다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: 관리자 신고 상세 `content`에 스터디원 평가의 현재 태그·좋아요를 보여 준다.
+  evidence: `AdminModerationQueryRepository.contentSelect`의 `MEMBER_REVIEW`가 `content`·`rating`만 읽는다. 신고 당시 값은 스냅샷으로 보완된다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: 2인 스터디처럼 구조상 피평가자가 작성자를 추론할 수 있는 경우의 익명성 한계를 안내하거나 막을지 정한다.
+  evidence: 평가 자격이 "같은 스터디 활성 멤버"뿐이라 멤버가 2명이면 작성자가 하나로 정해진다.
+
+- source_spec: `docs/review/spec-s15p31f104-149.md`
+  summary: `Be033ErdV7ConstraintPostgresTest` 매니페스트에 V89·V93~V97 테이블 제약을 등록한다(149 범위 밖).
+  evidence: 매니페스트 일치 테스트가 503b19b 기준선부터 실패한다(미등록 제약 67개, 12개 테이블: bm_inquiry*, business_*, service_metric_*, field_photo_draft*, photo_job 등. billing V97로 더 늘어남). 149의 `ck_member_review_status`는 등록돼 일치한다.

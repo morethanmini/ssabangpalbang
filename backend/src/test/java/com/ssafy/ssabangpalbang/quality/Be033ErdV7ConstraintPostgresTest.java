@@ -394,6 +394,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_image.chk_apartment_image_match_confidence",
             "member_review.ck_member_review_rating",
             "member_review.ck_member_review_not_self",
+            "member_review.ck_member_review_status",
             "checklist_generation_progress.checklist_generation_progress_status_check",
             "checklist_generation_progress.checklist_generation_progress_progress_rate_check",
             "apartment_transaction.ck_apartment_transaction_match_method",
@@ -636,6 +637,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("apartment_image.chk_apartment_image_match_confidence", List.of("match_confidence", "high", "medium", "low")),
             Map.entry("member_review.ck_member_review_rating", List.of("rating", "1", "5")),
             Map.entry("member_review.ck_member_review_not_self", List.of("reviewer_id", "reviewee_id", "<>")),
+            Map.entry("member_review.ck_member_review_status", List.of("status", "published", "hidden")),
             Map.entry("checklist_generation_progress.checklist_generation_progress_status_check", List.of("status", "in_progress", "done", "failed")),
             Map.entry("checklist_generation_progress.checklist_generation_progress_progress_rate_check", List.of("progress_rate", "0", "100")),
             Map.entry("apartment_transaction.ck_apartment_transaction_match_method", List.of("match_method is null", "manual_rule", "road_address", "name", "name_partial")),
@@ -720,7 +722,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
             Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout", "report_target_viewed")),
             // V57 content_report(102)
-            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review", "'message'")), // 'message'는 V92(147)
+            Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review", "'message'", "presale_campaign", "partner_profile", "property_listing")), // 'message'는 V92(147), BM 3종은 V99(175)
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
             Map.entry("content_report.ck_content_report_status", List.of("status", "received", "in_review", "actioned", "dismissed")),
             Map.entry("content_report.ck_content_report_source", List.of("source", "member", "auto_moderation", "reporter_id")),

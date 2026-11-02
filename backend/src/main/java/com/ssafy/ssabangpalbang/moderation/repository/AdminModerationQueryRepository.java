@@ -295,7 +295,7 @@ public class AdminModerationQueryRepository {
             case MEMBER_REVIEW -> """
                     SELECT t.id, t.reviewer_id AS author_id, m.nickname AS author_nickname, NULL::TEXT AS title,
                            t.content AS body, t.study_id AS parent_id, NULL::TEXT AS category,
-                           t.rating::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           t.rating::NUMERIC AS rating, t.status AS raw_state,
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM member_review t
                     LEFT JOIN member m ON m.id = t.reviewer_id
@@ -329,6 +329,32 @@ public class AdminModerationQueryRepository {
                            NULL::TIMESTAMPTZ AS deleted_at, t.sent_at AS created_at
                     FROM (SELECT * FROM notification WHERE type = 'MESSAGE') t
                     LEFT JOIN member m ON m.id = t.actor_id
+                    """;
+            // BM 광고(BE-043): 작성자는 회원이 아니라 비우고 parent_id에 사업자 ID를 둔다(사업자째 중지할지 판단용).
+            // category는 지금 상태 값 그대로, state는 자기 상태가 운영 중(APPROVED·ACTIVE)일 때만 ACTIVE이고 나머지는 HIDDEN이다.
+            // 사업자·중개사무소가 중지돼 앱에서 빠졌는지는 BM 관리 API(parent_id 사업자)에서 본다.
+            case PRESALE_CAMPAIGN -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, r.details->>'title' AS title,
+                           r.details->>'description' AS body, t.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'APPROVED' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM presale_campaign t
+                    JOIN presale_campaign_revision r ON r.campaign_id = t.id AND r.revision = t.current_revision
+                    """;
+            case PARTNER_PROFILE -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, t.content->>'displayName' AS title,
+                           t.content->>'introduction' AS body, t.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM partner_profile t
+                    """;
+            case PROPERTY_LISTING -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, t.content->>'title' AS title,
+                           NULL::TEXT AS body, o.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM property_listing t
+                    JOIN broker_office o ON o.id = t.office_id
                     """;
         };
     }

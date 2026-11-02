@@ -73,6 +73,7 @@ function renderAppStack() {
         <Stack.Screen name="blocked-members" options={{ headerShown: false }} />
         <Stack.Screen name="ads-preview" options={{ headerShown: false }} />
         <Stack.Screen name="member/[memberId]" options={{ headerShown: false }} />
+        <Stack.Screen name="member/[memberId]/reviews" options={{ headerShown: false }} />
         <Stack.Screen name="message/[memberId]" options={{ headerShown: false }} />
         <Stack.Screen name="apartment/[id]" options={{ title: '단지 상세' }} />
         <Stack.Screen name="field/[sessionId]" options={{ headerShown: false }} />

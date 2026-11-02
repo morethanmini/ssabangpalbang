@@ -22,6 +22,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
 
 import java.time.OffsetDateTime;
 
@@ -99,6 +100,38 @@ class ContentReportControllerTest {
         mockMvc.perform(get(URI + "/100"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("CONTENT_REPORT_NOT_FOUND"));
+    }
+
+    @Test
+    void 스터디원_평가_신고_응답과_내_신고_조회에_피신고자와_스냅샷이_없다() throws Exception {
+        ContentReportResponse memberReview = new ContentReportResponse(
+                101L,
+                ContentReportTargetType.MEMBER_REVIEW,
+                120L,
+                null,
+                ContentReportReason.ABUSE,
+                ContentReportStatus.RECEIVED,
+                OffsetDateTime.parse("2026-11-02T12:00:00+09:00"),
+                false
+        );
+        when(contentReportService.create(eq(7L), any(ContentReportCreateRequest.class)))
+                .thenReturn(memberReview);
+        when(contentReportService.get(7L, 101L)).thenReturn(memberReview);
+
+        for (RequestBuilder request : new RequestBuilder[]{
+                post(URI).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetType\":\"MEMBER_REVIEW\",\"targetId\":120,\"reason\":\"ABUSE\"}"),
+                get(URI + "/101")
+        }) {
+            mockMvc.perform(request)
+                    .andExpect(jsonPath("$.data.targetType").value("MEMBER_REVIEW"))
+                    .andExpect(jsonPath("$.data.targetId").value(120))
+                    .andExpect(jsonPath("$.data.targetOwnerId").doesNotExist())
+                    .andExpect(jsonPath("$.data.ownerId").doesNotExist())
+                    .andExpect(jsonPath("$.data.owner").doesNotExist())
+                    .andExpect(jsonPath("$.data.snapshot").doesNotExist())
+                    .andExpect(jsonPath("$.data.reviewerId").doesNotExist());
+        }
     }
 
     private ContentReportResponse response(boolean duplicate) {

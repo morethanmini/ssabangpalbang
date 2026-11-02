@@ -13,6 +13,7 @@ import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses
 import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.ContentItem;
 import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.ContentState;
 import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.InboxItem;
+import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.Report;
 import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.TargetDetail;
 import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository.ContentQuery;
@@ -305,6 +306,7 @@ class AdminModerationPostgresTest {
         Content memberReview = content(ContentReportTargetType.MEMBER_REVIEW, memberReviewId);
         assertThat(memberReview.author().memberId()).isEqualTo(authorId);
         assertThat(memberReview.rating()).isEqualByComparingTo(BigDecimal.valueOf(2));
+        assertThat(memberReview.state()).isEqualTo(ContentState.ACTIVE);
         assertThat(content(ContentReportTargetType.APARTMENT_REVIEW, apartmentReviewId))
                 .extracting(Content::parentId, Content::state, Content::category)
                 .containsExactly(apartmentId, ContentState.HIDDEN, "RESIDENT");
@@ -315,6 +317,45 @@ class AdminModerationPostgresTest {
                 .extracting(Content::body, Content::author)
                 .containsExactly("챗봇 답변", null);
         assertThat(repository.findContent(ContentReportTargetType.POST, postId + 1000)).isEmpty();
+    }
+
+    @Test
+    void 숨긴_스터디원_평가는_상세에서_HIDDEN이고_작성자가_보인다() {
+        Long memberReviewId = jdbcTemplate.queryForObject("""
+                INSERT INTO member_review (study_id, reviewer_id, reviewee_id, liked, content)
+                VALUES (?, ?, ?, TRUE, '숨길 평가')
+                RETURNING id
+                """, Long.class, studyId, authorId, reporterId);
+        insertReport(otherReporterId, "MEMBER_REVIEW", memberReviewId, "ABUSE", "RECEIVED", "-1 hour");
+        jdbcTemplate.update("UPDATE member_review SET status = 'HIDDEN' WHERE id = ?", memberReviewId);
+
+        PageResponse<InboxItem> inbox = service.inbox(AdminPermission.COMMUNITY, new InboxFilter(
+                List.of(), ContentReportTargetType.MEMBER_REVIEW, null, null, null, null, null), 0, 20);
+        TargetDetail detail = service.targetDetail(
+                admin, "10.0.0.1", AdminPermission.COMMUNITY, ContentReportTargetType.MEMBER_REVIEW,
+                memberReviewId);
+
+        assertThat(inbox.content()).singleElement().satisfies(item -> {
+            assertThat(item.targetId()).isEqualTo(memberReviewId);
+            assertThat(item.owner().memberId()).isEqualTo(authorId);
+        });
+        assertThat(detail.owner().memberId()).isEqualTo(authorId);
+        assertThat(detail.content().state()).isEqualTo(ContentState.HIDDEN);
+        assertThat(detail.content().author().memberId()).isEqualTo(authorId);
+        assertThat(detail.content().author().nickname()).isEqualTo("작성자");
+        assertThat(detail.content().body()).isEqualTo("숨길 평가");
+        assertThat(detail.reports()).singleElement()
+                .satisfies(report -> assertThat(report.snapshot()).isEqualTo("스냅샷"));
+        assertThat(jdbcTemplate.queryForMap("SELECT action, target_type, target_id FROM admin_audit_log"))
+                .containsEntry("action", "REPORT_TARGET_VIEWED")
+                .containsEntry("target_type", "MEMBER_REVIEW")
+                .containsEntry("target_id", memberReviewId);
+        assertThatThrownBy(() -> service.targetDetail(
+                admin, "10.0.0.1", AdminPermission.REVIEW, ContentReportTargetType.MEMBER_REVIEW,
+                memberReviewId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
     }
 
     @Test
@@ -423,6 +464,30 @@ class AdminModerationPostgresTest {
                 VALUES (?, ?, 4.5, ?, 'RESIDENT', ?)
                 RETURNING id
                 """, Long.class, apartmentId, authorId, content, status);
+    }
+
+    @Test
+    void BM_광고_신고는_BM_신고함에만_보이고_광고가_없어도_상세를_연다() {
+        for (String type : List.of("PRESALE_CAMPAIGN", "PARTNER_PROFILE", "PROPERTY_LISTING")) {
+            jdbcTemplate.update("""
+                    INSERT INTO content_report (reporter_id, target_type, target_id, reason, snapshot, status)
+                    VALUES (?, ?, 9001, 'MISINFORMATION', '광고 스냅샷', 'RECEIVED')
+                    """, reporterId, type);
+        }
+        InboxFilter all = new InboxFilter(null, null, null, null, null, null, null);
+
+        assertThat(service.inbox(AdminPermission.BM, all, 0, 20).content())
+                .extracting(InboxItem::targetType)
+                .containsExactlyInAnyOrder(ContentReportTargetType.PRESALE_CAMPAIGN,
+                        ContentReportTargetType.PARTNER_PROFILE, ContentReportTargetType.PROPERTY_LISTING);
+        assertThat(service.inbox(AdminPermission.COMMUNITY, all, 0, 20).content()).isEmpty();
+        for (ContentReportTargetType type : List.of(ContentReportTargetType.PRESALE_CAMPAIGN,
+                ContentReportTargetType.PARTNER_PROFILE, ContentReportTargetType.PROPERTY_LISTING)) {
+            TargetDetail detail = service.targetDetail(admin, "127.0.0.1", AdminPermission.BM, type, 9001L);
+            assertThat(detail.owner()).isNull();
+            assertThat(detail.content()).isNull();
+            assertThat(detail.reports()).singleElement().extracting(Report::snapshot).isEqualTo("광고 스냅샷");
+        }
     }
 
     private void insertReport(

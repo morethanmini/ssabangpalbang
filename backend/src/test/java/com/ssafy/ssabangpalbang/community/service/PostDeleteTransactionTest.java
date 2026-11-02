@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostRepository;
 import com.ssafy.ssabangpalbang.community.support.PostResponseAssembler;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
@@ -122,6 +123,9 @@ class PostDeleteTransactionTest {
 
     @MockitoBean
     private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @MockitoBean
+    private MemberBlockRepository memberBlockRepository;
 
     @Test
     void commitsOnlyPostTimestampsAndPreservesAttachment() {

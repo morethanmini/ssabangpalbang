@@ -190,6 +190,8 @@ services:
       MEDIA_GATEWAY_CONNECT_TIMEOUT: ${MEDIA_GATEWAY_CONNECT_TIMEOUT:-3s}
       MEDIA_GATEWAY_READ_TIMEOUT: ${MEDIA_GATEWAY_READ_TIMEOUT:-10s}
       MEDIA_STT_RETENTION: ${MEDIA_STT_RETENTION:-24h}
+      SSABANGPALBANG_BM_PHOTOS_ENABLED: ${SSABANGPALBANG_BM_PHOTOS_ENABLED:-false}
+      SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS: ${SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS:-}
       CHATBOT_AI_BASE_URL: ${CHATBOT_AI_BASE_URL:-http://ai:8000}
       CHATBOT_AI_READ_TIMEOUT: ${CHATBOT_AI_READ_TIMEOUT:-60s}
 
@@ -313,6 +315,11 @@ services:
       CHATBOT_AI_API_BASE_URL: ${CHATBOT_AI_API_BASE_URL:-}
       CHATBOT_AI_API_KEY: ${CHATBOT_AI_API_KEY:-}
       CHATBOT_AI_MODEL: ${CHATBOT_AI_MODEL:-}
+      # AI-005 사진 항목 추천 전용. 키는 기존 GMS_KEY를 그대로 넘긴다.
+      PHOTO_SUGGESTION_AI_PROVIDER: ${PHOTO_SUGGESTION_AI_PROVIDER:-gms-gemini}
+      PHOTO_SUGGESTION_AI_API_BASE_URL: ${PHOTO_SUGGESTION_AI_API_BASE_URL:-https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
+      PHOTO_SUGGESTION_AI_API_KEY: ${GMS_KEY:-}
+      PHOTO_SUGGESTION_AI_MODEL: ${PHOTO_SUGGESTION_AI_MODEL:-gemini-3.5-flash}
       AI_TEMPERATURE: ${AI_TEMPERATURE:-}
       AI_JSON_RETRY_COUNT: ${AI_JSON_RETRY_COUNT:-2}
       AI_STRUCTURED_OUTPUT: ${AI_STRUCTURED_OUTPUT:-true}
@@ -437,6 +444,30 @@ services:
 
     # Must be >= ReportKafkaWorker shutdown_grace_seconds (default 30s).
     stop_grace_period: 40s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - ssabang-prod-network
+
+  # INF-008(239) Media Gateway. 자동 배포 대상(app, ai)이 아니라 `--profile media`로 따로 올린다.
+  media-gateway:
+    build:
+      context: ../media-gateway
+      dockerfile: Dockerfile
+    image: ${MEDIA_GATEWAY_IMAGE:-ssabangpalbang-media-gateway:prod}
+    profiles: ["media"]
+    restart: unless-stopped
+
+    environment:
+      MEDIA_GATEWAY_INTERNAL_TOKEN: ${MEDIA_GATEWAY_INTERNAL_TOKEN:-}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
+      AWS_REGION: ${MEDIA_AWS_REGION:-ap-northeast-2}
+      AWS_ACCESS_KEY_ID: ${MEDIA_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${MEDIA_AWS_SECRET_ACCESS_KEY:-}
 
     logging:
       driver: json-file

@@ -60,6 +60,8 @@ S15P31F104-267은 BE-040 전체 기능의 독립 선행 구현이다. 문의 종
 후속 BE-040/BE-016에서만 원본 연락처·문의 내용과 동의/전달 증빙의 분리 저장, 소유권·관리자 권한·현재 업체 적격성, 영속 멱등성, 취소/전달 경쟁, 목적 달성/미처리 30일 파기, 계정 삭제·백업 복원 후 재삭제를 설계·검증한다.
 이는 **아직 구현된 테이블이나 삭제 작업이 아니다**. 증빙의 별도 보존 항목/기간과 가격·중복·이의제기 기간은 미정이며 이번 ERD에 임의 컬럼/관계를 추가하지 않는다.
 상세: [BM-INQUIRY-FOUNDATION.md](requirements/BM-INQUIRY-FOUNDATION.md).
+
+FE-023(2026-11-02)은 캠페인 전용 동의 조회에서 기존 `presale_campaign.business_id`를 읽어 BE-040의 수신자 검증·문의 원장을 재사용한다. 새 테이블/컬럼/관계/마이그레이션 없음. 앱 입력은 화면 로컬 메모리이며 공개 상세 DTO나 DB에 별도 임시 저장하지 않는다. [앱/API 계약](requirements/FE-023.md).
 테이블별 보존 기간·파기 시점의 정본은 [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md)다(BE-016). 새 테이블은 그 문서 6절 체크리스트를 따른다.
 
 ## 관리자 BM 공통 사진 (FE-036 공통 모듈, V76·V77)
@@ -452,6 +454,12 @@ erDiagram
         TIMESTAMPTZ created_at
     }
 ```
+
+### V99 신고 대상에 BM 광고 3종 추가 (BE-043, S15P31F104-175)
+
+- `V99__add_bm_content_report_targets.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `PRESALE_CAMPAIGN`·`PARTNER_PROFILE`·`PROPERTY_LISTING`을 더한다(V92와 같은 방식). `target_id`는 각각 `presale_campaign.id`·`partner_profile.id`·`property_listing.id`, `target_owner_id`는 회원이 아니라 `NULL`, `snapshot`은 신고 당시 `사업자 · 제목 (소재 N|매물 N)`과 설명이다. 테이블·열·데이터 변경 없음.
+- CD 게이트: `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류된다(V78·V82·V92와 같다). 운영 배포 검토 담당에게 병합 전에 공유한다.
+- 롤백: 새 버전으로 CHECK를 V92 목록으로 되돌린다(적용된 V99는 고치지 않는다). 세 유형의 신고 행이 있으면 먼저 처리해야 한다.
 
 ### V92 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
 
@@ -1137,7 +1145,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE, PRESALE_CAMPAIGN, PARTNER_PROFILE, PROPERTY_LISTING)`: 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92, BM 광고 3종은 V99에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
@@ -1219,3 +1227,20 @@ bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected
 ### BE-018 금융 지표 조회 (2026-11-02)
 
 추가 테이블/뷰/마이그레이션 없음. `bm_billing_operation` → 같은 사업자의 실제 contract/invoice를 단일 statement로 검증·집계한다. 원장 발생 시각 기준 최초 서명/발행, 발행 후 조정과 입금·취소를 분리하며 복제 이벤트를 만들지 않는다. 기존 member → service_metric_event에는 금융 사실을 적재하지 않고 과거 금융 유형도 이용 집계에서 제외한다. TEST_ONLY와 실제 매출은 엄격히 분리한다. [API·집계 정의](requirements/BE-018.md).
+
+## 스터디원 익명 평가 공개 상태 (BE-036, S15P31F104-149, V98)
+
+`V98__add_member_review_status.sql`. 운영자가 위반 평가를 숨기면 목록·요약에서 뺄 수 있게 공개 상태를 둔다. 값 이름은 아파트 리뷰(V78)와 같다.
+
+- `member_review.status VARCHAR(20) NOT NULL DEFAULT 'PUBLISHED'`, `ck_member_review_status`: `status IN ('PUBLISHED', 'HIDDEN')`. `DELETED`는 만들지 않는다(작성자 삭제 기능이 없고 원문은 신고 증거로 보존한다. 물리 삭제는 탈퇴 파기만).
+- 기존 행: 컬럼 기본값으로 모두 `PUBLISHED`가 된다. 데이터 변경 SQL(UPDATE·INSERT·DELETE)은 없다.
+- 노출 규칙(조회 조건): 평가 목록 `content`, 요약 `reviewCount`·`likeReceivedCount`·`topTags`, 회원 프로필 `reviewSummary`, 새 신고 대상 확인은 `PUBLISHED`만 본다. 요약은 저장하지 않고 요청마다 세므로 숨김·복구가 바로 반영된다(캐시 컬럼 없음).
+- 숨긴 평가도 남는 곳: `uq_member_review_study_reviewer_reviewee` 중복 검사, 스터디 멤버 목록 `reviewedByMe`, 내 스터디 `pendingReviewCount`. 숨긴 뒤 같은 대상에게 다시 쓰지 못한다. 이미 접수된 신고·스냅샷과 관리자 신고 상세 원문(`content.state=HIDDEN`)도 그대로다.
+- 상태를 바꾸는 코드는 아직 없다. 숨김·복구 조치와 누가 언제 바꿨는지(판정·감사 기록)는 BE-022·BE-027이 붙인다. 그래서 `hidden_at`·`hidden_by`는 두지 않는다(아파트 리뷰와 같다).
+- 인덱스 추가 없음. 기존 `idx_member_review_reviewee_created`가 피평가자 범위를 좁히고 상태는 그 안에서 거른다.
+- CD 게이트: `flyway_history_gate.classify` 결과 `[]`(ADD COLUMN NOT NULL DEFAULT, ADD CONSTRAINT 모두 가산).
+- 롤백: 이전 앱은 `status`를 모르고 INSERT해도 기본값이 들어간다. 다만 이전 앱은 숨긴 평가도 보여 준다. 컬럼 제거는 새 버전 마이그레이션으로 한다(적용된 V98은 고치지 않는다).
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `member_review` | CHECK | `ck_member_review_status` | `status IN (PUBLISHED, HIDDEN)` |

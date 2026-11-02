@@ -7,12 +7,16 @@
  * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
  */
 
+import type { AdReportReason } from '../advertising/adModel';
+
 /** true 면 모든 화면에 신고 버튼이 나타난다. false 로 돌리면 전부 숨는다. */
 export const CONTENT_REPORT_ENABLED = true;
 
 /**
  * 신고 대상. 서버 ContentReportTargetType 중 앱에서 보내는 것.
- * MESSAGE(받은 1:1 쪽지, BE-034 S15P31F104-147)는 알림함 신고 진입점을 101(FE)에서 붙인다.
+ * MESSAGE(받은 1:1 쪽지, BE-034)는 알림함에서 쪽지를 길게 눌러 신고한다.
+ * MEMBER_REVIEW(스터디원 익명 평가, BE-036)는 받은 평가 목록 화면(member/[memberId]/reviews)의
+ * ⋯ 메뉴로 신고한다. 익명 평가라 신고 화면에 작성자 정보나 차단 동작을 두지 않는다.
  */
 export type ContentReportTargetType =
   | 'POST'
@@ -21,11 +25,18 @@ export type ContentReportTargetType =
   | 'AI_REPORT'
   | 'CHATBOT_ANSWER'
   | 'APARTMENT_REVIEW'
-  | 'MESSAGE';
+  | 'MESSAGE'
+  | 'MEMBER_REVIEW'
+  | 'PRESALE_CAMPAIGN'
+  | 'PARTNER_PROFILE'
+  | 'PROPERTY_LISTING';
 
 export interface ContentReportTarget {
   targetType: ContentReportTargetType;
-  /** postId·commentId·messageId·reportId·아파트 리뷰 reviewId·받은 쪽지의 notificationId. */
+  /**
+   * postId·commentId·messageId·reportId·아파트 리뷰 reviewId·받은 쪽지의 notificationId·
+   * 스터디원 평가 reviewId(작성자 정보 없이).
+   */
   targetId: number;
   /** 리포트 안의 문구 위치(예: SUMMARY, CATEGORY:교통). 서버는 AI_REPORT 에만 받는다. 그 밖에는 null. */
   targetPart: string | null;
@@ -102,6 +113,33 @@ export function buildContentReportRequest(
   };
 }
 
+/** 광고 카드 id 접두사(presale-·partner-·listing-)별 서버 신고 대상(BE-043). */
+const SPONSORED_TARGET_TYPES: Record<string, ContentReportTargetType> = {
+  presale: 'PRESALE_CAMPAIGN',
+  partner: 'PARTNER_PROFILE',
+  listing: 'PROPERTY_LISTING',
+};
+
+/** 광고 카드 신고 사유를 서버 사유로 바꾼다. 지역 불일치는 허위 정보로 보내되 설명으로 구분한다. */
+const SPONSORED_REASONS: Record<AdReportReason, { reason: ContentReportReason; description: string | null }> = {
+  MISLEADING: { reason: 'MISINFORMATION', description: null },
+  INAPPROPRIATE: { reason: 'ABUSE', description: null },
+  WRONG_REGION: { reason: 'MISINFORMATION', description: '지역이나 단지 정보가 달라요' },
+  OTHER: { reason: 'OTHER', description: null },
+};
+
+/** 광고 카드 신고 요청 본문. 모르는 id 형식이면 null(성공처럼 보이지 않게 호출 쪽이 실패로 처리한다). */
+export function sponsoredContentReportRequest(
+  contentId: string,
+  adReason: AdReportReason,
+): ContentReportRequest | null {
+  const match = /^(presale|partner|listing)-([1-9]\d*)$/.exec(contentId);
+  const targetType = match ? SPONSORED_TARGET_TYPES[match[1] ?? ''] : undefined;
+  if (!match || !targetType) return null;
+  const { reason, description } = SPONSORED_REASONS[adReason];
+  return { targetType, targetId: Number(match[2]), reason, description };
+}
+
 const REPORT_FAILED_MESSAGE = '신고를 보내지 못했어요. 다시 시도해 주세요.';
 
 /** 서버 오류 코드를 앱 문구로 바꾼다. 서버 문구(예: "요청한 리소스를 찾을 수 없습니다.")는 그대로 보여 주지 않는다. */
@@ -148,6 +186,27 @@ export function aiReportContentTarget(
           ? 'SUMMARY'
           : `CATEGORY:${part.category}`,
   };
+}
+
+/**
+ * 알림함 항목 중 신고할 수 있는 것: 다른 회원이 보낸 1:1 쪽지(type MESSAGE, 보낸 사람 있음)만.
+ * 서버는 notification.type='MESSAGE' 만 쪽지 신고로 받는다(BE-034).
+ */
+export function isReportableMessageNotification(notification: {
+  type: string;
+  actor: { memberId: number } | null;
+}): boolean {
+  return notification.type === 'MESSAGE' && notification.actor !== null;
+}
+
+/** 받은 쪽지 신고 대상. targetId 는 쪽지가 담긴 알림의 notificationId 다. */
+export function messageNotificationTarget(notificationId: number): ContentReportTarget {
+  return { targetType: 'MESSAGE', targetId: notificationId, targetPart: null };
+}
+
+/** 스터디원 익명 평가 신고 대상. 작성자 정보 없이 reviewId 만 보낸다(BE-036). */
+export function memberReviewTarget(reviewId: number): ContentReportTarget {
+  return { targetType: 'MEMBER_REVIEW', targetId: reviewId, targetPart: null };
 }
 
 /** 챗봇 메시지 중 신고할 수 있는 것: 내용이 있는 완료된 AI 답변만. */
