@@ -23,13 +23,13 @@
 ### Task 1: Financial source adapter, API and member boundary
 **Files:** Create `metrics/FinancialMetricMode.java`, `FinancialMetricReport.java`, `FinancialMetricsQuery.java`, `FinancialMetricsService.java`, `AdminFinancialMetricsController.java`; modify ServiceMetricsService and docs API/requirements/privacy/ERD. Tests: `metrics/FinancialMetricsPostgresTest.java`, `admin/integration/FinancialMetricsHttpPostgresTest.java`, ServiceMetricsPostgresTest.
 **Interfaces:** `FinancialMetricsService.summary(LocalDate from,LocalDate to,Long businessId,FinancialMetricMode mode)` returns FinancialMetricReport; SQL query produces daily kind/stage counts and nullable exact amounts, invalid-source sentinel; GET financial endpoint defaults PRODUCTION.
-- [ ] Write PG source tests using real BillingService, not mocked financial outputs: version/retry, issuance snapshot, draft/later adjustments, reversal, empty vs unavailable, KST, large totals, tenant filter, invalid evidence and member purge. Add member-port finance rejection tests.
-- [ ] Run new PG tests before implementation, confirm RED for missing source classes and/or behavior.
-- [ ] Implement adapter/DTO and member-log exclusion, prove PG GREEN.
-- [ ] Write actual-cookie HTTP boundary tests, watch missing-controller RED, implement new controller; prove both new and existing metrics/inquiry/billing tests GREEN.
-- [ ] Update event definition/API/ERD/privacy docs; commit verified implementation locally.
-- [ ] One fresh whole-branch reviewer, fix important findings RED→GREEN, then run complete backend test and all relevant PG suites. No second review; no final completion claim until whole suite green.
-- [ ] Record final evidence, commit docs, preserve branch; completed-code push/MR only on separate request.
+- [x] Write PG source tests using real BillingService, not mocked financial outputs: version/retry, issuance snapshot, draft/later adjustments, reversal, empty vs unavailable, KST, large totals, tenant filter, invalid evidence and member purge. Add member-port finance rejection tests.
+- [x] Run new PG tests before implementation, confirm RED for missing source classes and/or behavior.
+- [x] Implement adapter/DTO and member-log exclusion, prove PG GREEN.
+- [x] Write actual-cookie HTTP boundary tests, watch missing-controller RED, implement new controller; prove both new and existing metrics/inquiry/billing tests GREEN.
+- [x] Update event definition/API/ERD/privacy docs; commit verified implementation locally.
+- [x] One fresh whole-branch reviewer (no findings), then complete backend 3,782 pass / 37 conditional skip and relevant PG 99/99 pass. No second review.
+- [x] Record final evidence, commit docs, preserve branch; completed-code push/MR only on separate request.
 
 Run focused: `gradlew.bat test --tests '*ServiceMetrics*Test' postgresTest --tests '*FinancialMetrics*Test' --tests '*ServiceMetricsPostgresTest' --tests '*BillingPostgresTest' --tests '*BillingHttpPostgresTest' --console=plain`.
 Expected: zero failures; no skips in selected PG suites. Final: unfiltered `test` plus relevant financial/billing/inquiry/performance PG suites. Perform static review before the long final full suite to avoid rerunning it for known review fixes.
