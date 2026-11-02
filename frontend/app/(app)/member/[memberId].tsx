@@ -117,7 +117,14 @@ function completedDate(completedAt: string | null): string {
   ).padStart(2, '0')} 완료`;
 }
 
-function ProfileRating({ topTags }: { topTags: ReviewTagSummary[] }) {
+function ProfileRating({
+  topTags,
+  onOpenReviews,
+}: {
+  topTags: ReviewTagSummary[];
+  /** 있으면 배지를 눌러 받은 평가 목록(신고 진입점, FE-009)으로 간다. */
+  onOpenReviews?: () => void;
+}) {
   // 상위 1~2개 태그만 배지로 노출한다(마이페이지 ProfileReputation과 동일 톤).
   // 좋아요 수는 프로필 메타(임장 횟수) 옆으로 옮겼고, 리뷰 개수 표시는 제거했다.
   const badges = topTags.slice(0, 2);
@@ -130,19 +137,34 @@ function ProfileRating({ topTags }: { topTags: ReviewTagSummary[] }) {
     );
   }
 
+  const accessibilityLabel = `대표 태그 ${badges.map((tag) => tag.label).join(', ')}`;
+  const tags = badges.map((tag) => (
+    <View key={tag.code} style={styles.profileTag}>
+      <Text style={styles.profileTagEmoji}>{tag.emoji}</Text>
+      <Text numberOfLines={1} style={styles.profileTagLabel}>
+        {tag.label}
+      </Text>
+    </View>
+  ));
+
+  if (onOpenReviews) {
+    return (
+      <Pressable
+        accessibilityHint="받은 평가 목록을 열어요"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        onPress={onOpenReviews}
+        style={({ pressed }) => [styles.profileRating, pressed && styles.pressed]}
+      >
+        {tags}
+        <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={14} />
+      </Pressable>
+    );
+  }
+
   return (
-    <View
-      accessibilityLabel={`대표 태그 ${badges.map((tag) => tag.label).join(', ')}`}
-      style={styles.profileRating}
-    >
-      {badges.map((tag) => (
-        <View key={tag.code} style={styles.profileTag}>
-          <Text style={styles.profileTagEmoji}>{tag.emoji}</Text>
-          <Text numberOfLines={1} style={styles.profileTagLabel}>
-            {tag.label}
-          </Text>
-        </View>
-      ))}
+    <View accessibilityLabel={accessibilityLabel} style={styles.profileRating}>
+      {tags}
     </View>
   );
 }
@@ -627,7 +649,14 @@ export default function PublicProfileScreen() {
                 </View>
               ) : null}
             </View>
-            <ProfileRating topTags={reviewSummary.topTags} />
+            <ProfileRating
+              onOpenReviews={
+                reviewSummary.reviewCount > 0
+                  ? () => router.push(`/(app)/member/${memberId}/reviews`)
+                  : undefined
+              }
+              topTags={reviewSummary.topTags}
+            />
 
             {profile.isMe ? (
               <Pressable

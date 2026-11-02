@@ -11,6 +11,9 @@ import {
   contentReportReceivedAlert,
   contentReportTitle,
   isReportableChatbotAnswer,
+  isReportableMessageNotification,
+  memberReviewTarget,
+  messageNotificationTarget,
   sponsoredContentReportRequest,
 } from './contentReport.ts';
 
@@ -154,6 +157,30 @@ test('받은 쪽지 신고는 notificationId 를 대상 id 로, 문구 위치 �
     ),
     { targetType: 'MESSAGE', targetId: 81, reason: 'ABUSE', description: null },
   );
+});
+
+test('알림함에서는 다른 회원이 보낸 쪽지만 신고할 수 있다', () => {
+  const actor = { memberId: 7 };
+  assert.equal(isReportableMessageNotification({ type: 'MESSAGE', actor }), true);
+  assert.equal(isReportableMessageNotification({ type: 'MESSAGE', actor: null }), false);
+  assert.equal(isReportableMessageNotification({ type: 'FOLLOW', actor }), false);
+  assert.equal(isReportableMessageNotification({ type: 'STUDY_JOINED', actor }), false);
+});
+
+test('받은 쪽지 신고 대상은 알림 id 를 문구 위치 없이 쓴다', () => {
+  assert.deepEqual(messageNotificationTarget(81), {
+    targetType: 'MESSAGE',
+    targetId: 81,
+    targetPart: null,
+  });
+});
+
+test('스터디원 평가 신고 대상은 reviewId 만 쓴다', () => {
+  assert.deepEqual(memberReviewTarget(120), {
+    targetType: 'MEMBER_REVIEW',
+    targetId: 120,
+    targetPart: null,
+  });
 });
 
 test('스터디원 평가는 사람이 쓴 글 사유 7종을 쓴다', () => {

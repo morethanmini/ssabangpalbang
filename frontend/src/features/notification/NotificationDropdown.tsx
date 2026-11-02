@@ -30,6 +30,9 @@ interface NotificationDropdownProps {
   maxHeight: number;
   processingNotificationId: number | null;
   onNotificationPress: (notification: NotificationItem) => void;
+  /** 길게 누르면 메뉴를 여는 항목(받은 쪽지 신고). 없으면 길게 누르기 동작이 없다. */
+  onNotificationLongPress?: (notification: NotificationItem) => void;
+  isLongPressable?: (notification: NotificationItem) => boolean;
   onLoadMore: () => Promise<void>;
   onRetry: () => void;
   onRetryLoadMore: () => void;
@@ -49,20 +52,32 @@ function NotificationRow({
   isDisabled,
   isProcessing,
   onPress,
+  onLongPress,
 }: {
   item: NotificationItem;
   isDisabled: boolean;
   isProcessing: boolean;
   onPress: (notification: NotificationItem) => void;
+  onLongPress?: (notification: NotificationItem) => void;
 }) {
   const displayedBody = formatNotificationBody(item.body, item.type);
 
   return (
     <Pressable
+      accessibilityActions={onLongPress ? [{ name: 'longpress', label: '신고하기' }] : undefined}
+      accessibilityHint={onLongPress ? '길게 누르면 신고할 수 있어요' : undefined}
       accessibilityLabel={`${item.isRead ? '읽은 알림' : '읽지 않은 알림'}, ${item.title}, ${displayedBody}`}
       accessibilityRole="button"
       accessibilityState={{ busy: isProcessing, disabled: isDisabled }}
       disabled={isDisabled}
+      onAccessibilityAction={
+        onLongPress
+          ? (event) => {
+              if (event.nativeEvent.actionName === 'longpress') onLongPress(item);
+            }
+          : undefined
+      }
+      onLongPress={onLongPress ? () => onLongPress(item) : undefined}
       onPress={() => onPress(item)}
       style={({ pressed }) => [
         styles.row,
@@ -117,6 +132,8 @@ export function NotificationDropdown({
   maxHeight,
   processingNotificationId,
   onNotificationPress,
+  onNotificationLongPress,
+  isLongPressable,
   onLoadMore,
   onRetry,
   onRetryLoadMore,
@@ -213,6 +230,11 @@ export function NotificationDropdown({
               isDisabled={processingNotificationId !== null}
               isProcessing={processingNotificationId === item.notificationId}
               item={item}
+              onLongPress={
+                onNotificationLongPress && isLongPressable?.(item)
+                  ? onNotificationLongPress
+                  : undefined
+              }
               onPress={onNotificationPress}
             />
           )}
