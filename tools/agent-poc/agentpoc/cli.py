@@ -18,7 +18,9 @@ POC_ROOT = Path(__file__).resolve().parents[1]
 # which has no repository above it; only serve-metrics runs there.
 REPO_ROOT = POC_ROOT.parents[1] if len(POC_ROOT.parents) > 1 else POC_ROOT
 DEFAULT_DATA = POC_ROOT / "data"
-DEFAULT_RUNS = REPO_ROOT.parent / "f104-poc-runs"
+# Outside the repository and outside the guarded worktree folder: C:/SSAFY/f104-poc-runs
+_ROOT_PARENT = REPO_ROOT.parent.parent if REPO_ROOT.parent.name.endswith("-worktrees") else REPO_ROOT.parent
+DEFAULT_RUNS = _ROOT_PARENT / "f104-poc-runs"
 DEFAULT_PROJECT = Path.home() / ".claude" / "projects" / "C--SSAFY-S15P31F104"
 
 

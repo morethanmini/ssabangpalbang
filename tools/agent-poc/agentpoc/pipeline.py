@@ -161,7 +161,9 @@ class PhaseResult:
     turns: int | None = None
 
 
-def run_command(argv: list[str], cwd: Path, timeout: int) -> PhaseResult:
+def run_command(argv: list[str], cwd: Path, timeout: int, log_path: Path | None = None) -> PhaseResult:
+    """Run one allowlisted command. Its output goes only to a local log file beside the
+    workspace (execution evidence); records keep just the exit code and test counts."""
     try:
         completed = subprocess.run(argv, cwd=cwd, env=safe_env(), capture_output=True,
                                    text=True, encoding="utf-8", errors="replace", timeout=timeout,
@@ -170,6 +172,11 @@ def run_command(argv: list[str], cwd: Path, timeout: int) -> PhaseResult:
         return PhaseResult(FAILED, "TIMEOUT")
     except OSError:
         return PhaseResult(FAILED, "COMMAND_NOT_FOUND")
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(f"$ {' '.join(argv)}\n(exit {completed.returncode})\n"
+                         f"{completed.stdout}\n{completed.stderr}\n")
     tests = parse_test_counts(completed.stdout + "\n" + completed.stderr)
     if completed.returncode != 0:
         return PhaseResult(FAILED, f"EXIT_{completed.returncode}", tests=tests)
@@ -409,7 +416,9 @@ class Runner:
             if cwd != workspace.resolve() and workspace.resolve() not in cwd.parents:
                 run["guard_violations"] += 1  # e.g. a junction the agent created
                 return PhaseResult(BLOCKED, "CWD_OUTSIDE_WORKSPACE")
-            result = run_command(argv, cwd, self.c.task.get("timeout_seconds", 1800))
+            attempt_no = len(next(p for p in run["phases"] if p["key"] == phase.key)["attempts"]) + 1
+            log = self.c.runs_root / run["run_id"] / "logs" / f"{phase.key}-{attempt_no}.log"
+            result = run_command(argv, cwd, self.c.task.get("timeout_seconds", 1800), log)
             if result.tests:
                 measured = True
                 for key in total:
