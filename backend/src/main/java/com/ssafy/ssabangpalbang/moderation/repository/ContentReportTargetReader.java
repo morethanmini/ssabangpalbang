@@ -4,11 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.chat.port.StudyMembershipPort;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.review.domain.ReviewTag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.util.Arrays;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * 신고 대상이 신고자에게 보이는지 확인하고, 피신고자와 신고 당시 내용을 읽는다.
@@ -134,19 +137,56 @@ public class ContentReportTargetReader {
                 .map(chat -> new Target(chat.senderId(), chat.content()));
     }
 
-    /** 평가 목록은 회원 누구나 볼 수 있다(MemberReviewQueryService). */
+    /**
+     * 평가 목록 공개 범위(공개 상태·피평가자 활성, MemberReviewQueryService)와 같다. 피신고자는 작성자다.
+     * 태그·좋아요만 있는 평가도 판정 근거가 남도록 스냅샷에 태그 라벨·좋아요·본문을 함께 남긴다.
+     */
     private Optional<Target> readMemberReview(Long reviewId) {
         return jdbc.sql("""
-                        SELECT reviewer_id, content
-                        FROM member_review
-                        WHERE id = :id
+                        SELECT r.reviewer_id,
+                               r.liked,
+                               r.content,
+                               (
+                                   SELECT string_agg(t.tag_code, ',' ORDER BY t.id)
+                                   FROM member_review_tag t
+                                   WHERE t.review_id = r.id
+                               ) AS tag_codes
+                        FROM member_review r
+                        JOIN member m ON m.id = r.reviewee_id
+                        WHERE r.id = :id
+                          AND r.status = 'PUBLISHED'
+                          AND m.status = 'ACTIVE'
+                          AND m.deleted_at IS NULL
                         """)
                 .param("id", reviewId)
                 .query((rs, row) -> new Target(
                         rs.getLong("reviewer_id"),
-                        rs.getString("content")
+                        memberReviewSnapshot(
+                                rs.getString("tag_codes"),
+                                rs.getBoolean("liked"),
+                                rs.getString("content")
+                        )
                 ))
                 .optional();
+    }
+
+    /** "태그: 라벨1, 라벨2"(태그 없으면 생략) + "좋아요: 예|아니오" + 본문이 있으면 빈 줄 뒤 본문. */
+    static String memberReviewSnapshot(String tagCodes, boolean liked, String content) {
+        StringBuilder text = new StringBuilder();
+        if (tagCodes != null && !tagCodes.isEmpty()) {
+            text.append("태그: ")
+                    .append(Arrays.stream(tagCodes.split(","))
+                            .map(code -> ReviewTag.findByCode(code)
+                                    .map(ReviewTag::getLabel)
+                                    .orElse(code))
+                            .collect(Collectors.joining(", ")))
+                    .append('\n');
+        }
+        text.append("좋아요: ").append(liked ? "예" : "아니오");
+        if (content != null && !content.isEmpty()) {
+            text.append("\n\n").append(content);
+        }
+        return text.toString();
     }
 
     /**

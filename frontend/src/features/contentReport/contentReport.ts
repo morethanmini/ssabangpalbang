@@ -13,6 +13,8 @@ export const CONTENT_REPORT_ENABLED = true;
 /**
  * 신고 대상. 서버 ContentReportTargetType 중 앱에서 보내는 것.
  * MESSAGE(받은 1:1 쪽지, BE-034 S15P31F104-147)는 알림함 신고 진입점을 101(FE)에서 붙인다.
+ * MEMBER_REVIEW(스터디원 익명 평가, BE-036 S15P31F104-149)는 평가 목록 화면과 신고 진입점을
+ * 101(FE)에서 붙인다. 익명 평가라 신고 화면에 작성자 정보나 차단 동작을 두지 않는다.
  */
 export type ContentReportTargetType =
   | 'POST'
@@ -21,11 +23,15 @@ export type ContentReportTargetType =
   | 'AI_REPORT'
   | 'CHATBOT_ANSWER'
   | 'APARTMENT_REVIEW'
-  | 'MESSAGE';
+  | 'MESSAGE'
+  | 'MEMBER_REVIEW';
 
 export interface ContentReportTarget {
   targetType: ContentReportTargetType;
-  /** postId·commentId·messageId·reportId·아파트 리뷰 reviewId·받은 쪽지의 notificationId. */
+  /**
+   * postId·commentId·messageId·reportId·아파트 리뷰 reviewId·받은 쪽지의 notificationId·
+   * 스터디원 평가 reviewId(작성자 정보 없이).
+   */
   targetId: number;
   /** 리포트 안의 문구 위치(예: SUMMARY, CATEGORY:교통). 서버는 AI_REPORT 에만 받는다. 그 밖에는 null. */
   targetPart: string | null;
