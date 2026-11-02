@@ -1,0 +1,266 @@
+{
+ "uid": "agentpoc-history",
+ "title": "Agent Harness POC · 하네스 운영 이력",
+ "description": "2026-10-21 이후 Claude 세션 기록과 merge-gate 파일의 기술 통계. 도입 전 기준선이 없어 비교용이 아님",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": false,
+ "tags": [
+  "agentpoc",
+  "S15P31F104-277"
+ ],
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "refresh": "30s",
+ "panels": [
+  {
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 4
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**하네스 운영 이력(기술 통계)** · 2026-10-21 이전 기록이 없어 **도입 전후 비교에 쓰지 않는다**. 토큰은 세션 기록의 공급자 usage(응답당 1회), 비용은 세션 `cost-state`의 CLI 추정."
+   },
+   "id": 1
+  },
+  {
+   "type": "bargauge",
+   "title": "일별 세션 수",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (day) (agentpoc_history_sessions_total)",
+     "legendFormat": "{{day}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 2
+  },
+  {
+   "type": "bargauge",
+   "title": "일별 출력 토큰(측정)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (day) (agentpoc_history_tokens_total{kind=\"output\"})",
+     "legendFormat": "{{day}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 3
+  },
+  {
+   "type": "bargauge",
+   "title": "모델·종류별 토큰(측정)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (model, kind) (agentpoc_history_tokens_total)",
+     "legendFormat": "{{model}} {{kind}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 4
+  },
+  {
+   "type": "bargauge",
+   "title": "일별 추정 비용 USD(CLI)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "currencyUSD"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (day) (agentpoc_history_cli_cost_usd_total)",
+     "legendFormat": "{{day}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 5
+  },
+  {
+   "type": "bargauge",
+   "title": "일별 리뷰어 서브에이전트 호출",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (day) (agentpoc_history_reviewer_calls_total)",
+     "legendFormat": "{{day}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 6
+  },
+  {
+   "type": "table",
+   "title": "merge-gate 기록(테스트 미검증 표시·셀프 리뷰 기록)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (test_not_verified, self_review) (agentpoc_history_gates_total)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 7
+  }
+ ]
+}

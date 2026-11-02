@@ -1,0 +1,156 @@
+"""Command line entry: python -m agentpoc <command> (run from tools/agent-poc)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import compare, history, metrics, otlp, panel
+from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, RunConfig, Runner
+from .store import Store
+
+POC_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = POC_ROOT.parents[1]
+DEFAULT_DATA = POC_ROOT / "data"
+DEFAULT_RUNS = REPO_ROOT.parent / "f104-poc-runs"
+DEFAULT_PROJECT = Path.home() / ".claude" / "projects" / "C--SSAFY-S15P31F104"
+
+
+def load_arms() -> dict:
+    arms = json.loads((POC_ROOT / "experiment" / "arms.json").read_text(encoding="utf-8"))
+    arms["prompt_dir"] = str(POC_ROOT / arms["prompt_dir"])
+    if not arms.get("harness_version"):
+        result = subprocess.run(["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%h", "--", ".claude"],
+                                capture_output=True, text=True)
+        arms["harness_version"] = result.stdout.strip() or None
+    return arms
+
+
+def load_tasks() -> list[dict]:
+    return json.loads((POC_ROOT / "experiment" / "tasks.json").read_text(encoding="utf-8"))["tasks"]
+
+
+def roles() -> dict[str, bool]:
+    seen = {}
+    for phase in AFTER_PHASES + BEFORE_PHASES + [EVALUATION]:
+        seen[phase.key] = phase.implemented
+    return seen
+
+
+def exporter(endpoint: str):
+    return lambda run: otlp.send(run, endpoint)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="agentpoc")
+    parser.add_argument("--data", default=str(DEFAULT_DATA))
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    imp = sub.add_parser("import-history", help="harness-era Claude sessions + merge-gate files")
+    imp.add_argument("--project-dir", default=str(DEFAULT_PROJECT))
+    imp.add_argument("--dev-loop-dir", default=str(REPO_ROOT / "privateDocs" / "dev-loop"))
+
+    run = sub.add_parser("run", help="start a run (verify mode by default)")
+    run.add_argument("task_id")
+    run.add_argument("--arm", choices=["before", "after"], required=True)
+    run.add_argument("--mode", choices=["verify", "execute"], default="verify")
+    run.add_argument("--allow-llm", action="store_true", help="paid Claude calls (needs approval)")
+    run.add_argument("--runs-root", default=str(DEFAULT_RUNS))
+    run.add_argument("--otlp", default=None, help="loopback OTLP endpoint, e.g. http://127.0.0.1:4318/v1/traces")
+
+    res = sub.add_parser("resume", help="resume the failed phase of an execute run")
+    res.add_argument("run_id")
+    res.add_argument("--allow-llm", action="store_true")
+    res.add_argument("--runs-root", default=str(DEFAULT_RUNS))
+
+    exp = sub.add_parser("export-traces", help="send stored runs to the OTLP collector")
+    exp.add_argument("--otlp", default=otlp.DEFAULT_ENDPOINT)
+
+    met = sub.add_parser("serve-metrics", help="Prometheus /metrics from the store")
+    met.add_argument("--port", type=int, default=9464)
+    met.add_argument("--bind", default="127.0.0.1", help="0.0.0.0 only inside the compose network")
+
+    pan = sub.add_parser("serve-panel", help="developer control panel on 127.0.0.1")
+    pan.add_argument("--port", type=int, default=8765)
+    pan.add_argument("--allow-execute", action="store_true")
+    pan.add_argument("--allow-llm", action="store_true")
+    pan.add_argument("--runs-root", default=str(DEFAULT_RUNS))
+    pan.add_argument("--grafana", default="http://127.0.0.1:3000")
+    pan.add_argument("--otlp", default=None)
+
+    sub.add_parser("compare", help="print the Before/After table")
+
+    args = parser.parse_args(argv)
+    store = Store(args.data)
+
+    if args.command == "import-history":
+        sessions = history.import_sessions(Path(args.project_dir))
+        gates = history.import_gates(Path(args.dev_loop_dir))
+        store.replace_all("history.jsonl", sessions + gates)
+        print(json.dumps({"sessions": len(sessions), "gates": len(gates)}))
+        return 0
+    if args.command in ("run", "resume"):
+        tasks = {t["task_id"]: t for t in load_tasks()}
+        if args.command == "run":
+            task = tasks[args.task_id]
+            arm, mode = args.arm, args.mode
+        else:
+            previous = store.load_run(args.run_id)
+            if previous is None:
+                print("RUN_NOT_FOUND", file=sys.stderr)
+                return 2
+            task, arm, mode = tasks[previous["task_id"]], previous["arm"], "execute"
+        config = RunConfig(repo=REPO_ROOT, runs_root=Path(args.runs_root), store=store,
+                           arms=load_arms(), task=task, arm=arm, mode=mode,
+                           allow_llm=args.allow_llm,
+                           exporter=exporter(args.otlp) if getattr(args, "otlp", None) else None)
+        runner = Runner(config)
+        result = runner.start() if args.command == "run" else runner.resume(args.run_id)
+        print(json.dumps({"run_id": result["run_id"], "status": result["status"],
+                          "phases": {p["key"]: (p["attempts"][-1]["status"] + (
+                              ":" + p["attempts"][-1]["error_class"] if p["attempts"][-1]["error_class"] else ""))
+                                     for p in result["phases"] if p["attempts"]}},
+                         ensure_ascii=False))
+        return 0
+    if args.command == "export-traces":
+        sent = 0
+        for run_record in store.list_runs():
+            otlp.send(run_record, args.otlp)
+            sent += 1
+        print(json.dumps({"sent": sent}))
+        return 0
+    if args.command == "serve-metrics":
+        server = metrics.serve(store, roles(), args.port, args.bind)
+        print(f"metrics on http://{args.bind}:{args.port}/metrics", flush=True)
+        _wait(server)
+        return 0
+    if args.command == "serve-panel":
+        ctx = panel.PanelContext(store=store, repo=REPO_ROOT, runs_root=Path(args.runs_root),
+                                 arms=load_arms(), tasks=load_tasks(),
+                                 allow_execute=args.allow_execute, allow_llm=args.allow_llm,
+                                 grafana_url=args.grafana,
+                                 exporter=exporter(args.otlp) if args.otlp else None)
+        server = panel.serve(ctx, args.port)
+        print(f"panel on http://127.0.0.1:{args.port}/", flush=True)
+        _wait(server)
+        return 0
+    if args.command == "compare":
+        print(compare.to_markdown(compare.build(store)))
+        return 0
+    return 1
+
+
+def _wait(server) -> None:
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

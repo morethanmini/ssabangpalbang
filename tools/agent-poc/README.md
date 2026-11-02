@@ -1,0 +1,73 @@
+# Agent Harness POC (S15P31F104-277)
+
+개발용 Claude 에이전트 하네스의 효과를 **같은 과제·같은 모델·같은 채점 기준**으로 재기 위한 로컬 실험 도구다.
+서비스 AI 운영 모니터링(ADMIN-002, S15P31F104-208)과는 데이터·화면·지표를 공유하지 않는다.
+
+- 운영 서버·운영 DB·GitLab·Jira에 접근하지 않는다. 실행 모드의 작업 폴더는 저장소 밖(`../f104-poc-runs/`)의 `git clone --local` 복제본이며 origin을 지워 push할 수 없다.
+- `.claude/` 하네스 설정은 읽지도 바꾸지도 않는다(역할 프롬프트는 `experiment/prompts/`에 따로 둔다).
+- 수집하는 값: 단계·시도 상태, 시작·종료 시각, 종료 코드, 테스트 건수, 공급자가 돌려준 토큰, Claude Code CLI 추정 비용. **프롬프트·응답·코드·환경변수·비밀값·개인정보는 저장하지 않는다**(`agentpoc/redact.py`가 저장 전에 거부).
+- 측정하지 못한 값은 `null`이며 0으로 바꾸지 않는다. 비용은 항상 "추정"(CLI 단가표)이고 실제 청구액이 아니다.
+
+## 구성
+
+| 경로 | 역할 |
+|---|---|
+| `agentpoc/pipeline.py` | 단계 러너(검증·실행 모드, 명령 허용 목록·거부 목록, 자동 재시도 상한 2, 실패 단계 재개, 숨긴 채점 테스트) |
+| `agentpoc/history.py` | 기존 하네스 기록 수집: Claude 세션 기록(토큰 실측, 응답당 1회), `cost-state`(CLI 추정 비용), merge-gate 파일(플래그만) |
+| `agentpoc/metrics.py` | 저장소 → Prometheus `/metrics`(라벨은 arm·phase·status·task_id·model·kind·day만) |
+| `agentpoc/otlp.py` | 실행 1건 = trace 1개, 단계 시도 = span(OTLP/HTTP JSON, 127.0.0.1만) |
+| `agentpoc/compare.py` | Before/After 표(품질 우선 판정, 표본 부족 시 "비교 불가") |
+| `agentpoc/panel.py`·`panel.html` | 개발팀 전용 컨트롤 패널(127.0.0.1) |
+| `experiment/` | 과제 카탈로그·조건 설정·역할 프롬프트·실험 규약 |
+| `observability/` | OTel Collector·Prometheus·Tempo·Grafana compose(포트는 모두 127.0.0.1), 대시보드 3종 |
+
+## 실행 (Windows, `tools/agent-poc`에서)
+
+```bash
+python -X utf8 -m unittest discover -s tests -t .
+python -X utf8 -m agentpoc import-history
+python -X utf8 -m agentpoc run T1-be-nearby-broker --arm after --mode verify
+python -X utf8 -m agentpoc serve-panel
+python -X utf8 -m agentpoc compare
+```
+
+- `import-history`는 `~/.claude/projects/C--SSAFY-S15P31F104`와 `privateDocs/dev-loop/*/merge-gate.json`을 읽기만 한다. 결과는 `data/`(git 제외)에 쓴다.
+- 실행 모드(`--mode execute`)는 복제본을 만들고 명령을 실제로 돌린다. 에이전트 단계는 `--allow-llm`이 없으면 `BLOCKED(LLM_NOT_APPROVED)`로 남는다. **`--allow-llm`은 유료 호출이므로 사용자 승인 뒤에만 쓴다.**
+- 관측 스택: `observability/.env.example`을 `.env`로 복사해 로컬 전용 비밀번호를 넣고 `docker compose -f observability/docker-compose.yml --env-file observability/.env up -d`. **이미지 다운로드(약 405MB 압축) 승인 전에는 실행하지 않는다.** 대시보드 JSON은 `python observability/build_dashboards.py`로 다시 만든다.
+
+## 역할 표시
+
+| 단계 | 구현 | 비고 |
+|---|---|---|
+| Orchestrator | 있음 | POC 러너가 단계 순서·재시도 상한을 결정(결정적) |
+| Impact | 있음 | 영향 조사 역할 프롬프트(`f104-impact-investigator`와 같은 책임) |
+| BE Agent / FE Agent | **미구현** | `.claude/agents`에 독립 BE·FE 에이전트가 없다. 성공으로 세지 않는다 |
+| Implement | 있음 | 주 세션 1개가 BE·FE를 모두 구현 |
+| Lint/Tests | 있음 | 과제별 허용 명령(Gradle·vitest·pytest) |
+| CodeChecker | 있음 | 리뷰 역할 프롬프트, 마지막 줄 `BLOCKING=<n>`만 기록 |
+| Gate | 있음 | 테스트 통과 + 차단 지적 0 + 가드 거부 0 |
+| Evaluation | 있음 | 원래 MR의 테스트를 실행 직전에 복원해 채점(두 조건 공통, 작업 시간에서 제외) |
+
+## 내부 API (개발팀 전용, 127.0.0.1)
+
+공개 서비스 API(`docs/API.md`)와 무관한 로컬 도구 API다. 서버는 127.0.0.1에만 바인딩하고 `Host`가 루프백이 아니면 403이다.
+POST는 페이지에 심긴 프로세스별 토큰(`X-AgentPoc-Token`)이 필요하다. push·병합·배포·DB·reset·작업 폴더 삭제 엔드포인트는 없다.
+
+| Method | Path | 설명 | 실패 |
+|---|---|---|---|
+| GET | `/api/config` | 모드(검증·실행 허용 여부), LLM 허용 여부, 조건별 역할(구현 여부), Grafana 링크 | — |
+| GET | `/api/tasks` | 과제 id·제목·영역·난이도·상태·원본 MR | — |
+| GET | `/api/runs` | 실행 목록(id·과제·조건·모드·상태·시간·trace_id·가드 거부 수) | — |
+| GET | `/api/runs/{runId}` | 실행 상세(단계별 시도, 토큰·비용·테스트·원인 코드) | 404 `RUN_NOT_FOUND` |
+| POST | `/api/runs` | `{task_id, arm: before\|after, mode: verify\|execute}`. 검증 모드는 201과 결과, 실행 모드는 202 | 400 `INVALID_TASK_OR_ARM`, 403 `MODE_NOT_ALLOWED`, 409 `RUN_IN_PROGRESS` |
+| POST | `/api/runs/{runId}/resume` | 실행 모드에서 실패·차단 단계부터 새 복제본으로 재개(단계당 최대 3회 시도) | 403 `MODE_NOT_ALLOWED`, 409 `RETRY_LIMIT`·`NOTHING_TO_RESUME`·`RESUME_ONLY_EXECUTE_MODE` |
+| POST | `/api/runs/{runId}/evaluation` | 사람 블라인드 채점 `{human_minutes, ac_met, ac_total, regressions}`(숫자만) | 400 `INVALID_*`·`AC_MET_GT_TOTAL` |
+| GET | `/api/compare` | Before/After 표(JSON + markdown) | — |
+
+공통: 토큰 누락·불일치 403 `TOKEN_REQUIRED`, 루프백이 아닌 Host 403 `HOST_NOT_ALLOWED`, 본문 10KB 초과·JSON 오류 400 `INVALID_BODY`, 텍스트로 보이는 값 400 `UNSAFE_VALUE`.
+
+## 한계(현재)
+
+- 실험 과제 6건은 `DRAFT_SPEC_PENDING`이다. Jira 인수 조건을 정리한 `spec_text`를 고정하기 전에는 실행 모드에서 막힌다.
+- `arms.json`의 `claude_args`(`--setting-sources` 등) 실제 동작, 복제본마다 `npm ci`·AI 가상환경 준비 시간 분리, Docker Desktop에서의 스택 기동은 **NOT_VERIFIED**다.
+- 하네스 운영 이력의 `checkout_branch_key`는 세션이 시작된 폴더의 브랜치다. 예약 회차가 메인 폴더에서 돌기 때문에 실제 작업 이슈와 다를 수 있다.

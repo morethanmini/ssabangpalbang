@@ -1,0 +1,522 @@
+{
+ "uid": "agentpoc-overview",
+ "title": "Agent Harness POC · 실행 개요",
+ "description": "POC 러너 실행(실행 모드)의 단계별 상태·시간·토큰·재시도. 서비스 AI(ADMIN-002)와 합산하지 않음",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": false,
+ "tags": [
+  "agentpoc",
+  "S15P31F104-277"
+ ],
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "refresh": "30s",
+ "panels": [
+  {
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 4
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**개발용 에이전트 하네스 실험(S15P31F104-277)** · 데이터 출처: POC 러너 기록(측정값). 토큰은 공급자 usage 실측, 비용은 Claude Code CLI 단가표 **추정**. 미측정은 0이 아니라 '미측정'."
+   },
+   "id": 1
+  },
+  {
+   "type": "stat",
+   "title": "정상 종료율(실행 모드)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_runs_total{mode=\"execute\",status=\"SUCCEEDED\"}) / (sum(agentpoc_runs_total{mode=\"execute\"}) > 0)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 2
+  },
+  {
+   "type": "stat",
+   "title": "게이트 통과율(After)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_gate_total{result=\"SUCCEEDED\"}) / (sum(agentpoc_gate_total) > 0)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 3
+  },
+  {
+   "type": "stat",
+   "title": "토큰 미측정 비율",
+   "description": "에이전트 시도 중 공급자 usage가 없던 비율",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_token_measurement_total{measured=\"false\"}) / (sum(agentpoc_token_measurement_total) > 0)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 4
+  },
+  {
+   "type": "stat",
+   "title": "가드 거부",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_guard_violations_total)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 5
+  },
+  {
+   "type": "bargauge",
+   "title": "단계별 p50 시간",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket))",
+     "legendFormat": "{{phase}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 6
+  },
+  {
+   "type": "bargauge",
+   "title": "단계별 p95 시간",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket))",
+     "legendFormat": "{{phase}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 7
+  },
+  {
+   "type": "bargauge",
+   "title": "실패·차단 위치(단계·상태)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 17,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (phase, status) (agentpoc_phase_attempts_total{status=~\"FAILED|BLOCKED\"})",
+     "legendFormat": "{{phase}} {{status}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 8
+  },
+  {
+   "type": "bargauge",
+   "title": "재시도(단계별)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 17,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (phase) (agentpoc_retries_total)",
+     "legendFormat": "{{phase}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 9
+  },
+  {
+   "type": "table",
+   "title": "역할 구현 여부",
+   "description": "0 = 미구현(BE·FE 독립 에이전트 등). 미구현 역할은 성공으로 세지 않음",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 17,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "agentpoc_role_implemented",
+     "legendFormat": "{{phase}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 10
+  },
+  {
+   "type": "bargauge",
+   "title": "입력·출력 토큰(측정분, 단계별)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (phase, kind) (agentpoc_tokens_total{kind=~\"input|output\"})",
+     "legendFormat": "{{phase}} {{kind}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 11
+  },
+  {
+   "type": "stat",
+   "title": "추정 비용 USD(CLI 단가표)",
+   "description": "Claude Code가 계산한 추정치. 실제 청구액 아님",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 25,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "currencyUSD"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_cost_usd_estimate_total)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 12
+  },
+  {
+   "type": "stat",
+   "title": "테스트 실패 수(도구 출력 기준)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 25,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(agentpoc_tests_total{result=\"failed\"})",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 13
+  },
+  {
+   "type": "table",
+   "title": "최근 실행 trace(Tempo)",
+   "description": "",
+   "datasource": {
+    "type": "tempo",
+    "uid": "tempo"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 33,
+    "w": 24,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "tempo",
+      "uid": "tempo"
+     },
+     "queryType": "traceql",
+     "query": "{resource.service.name=\"agentpoc\"}",
+     "limit": 20
+    }
+   ],
+   "id": 14
+  }
+ ]
+}

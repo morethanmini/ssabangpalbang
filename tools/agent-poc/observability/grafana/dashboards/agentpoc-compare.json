@@ -1,0 +1,386 @@
+{
+ "uid": "agentpoc-compare",
+ "title": "Agent Harness POC · Before/After",
+ "description": "같은 과제·모델·조건에서 단일 에이전트(Before)와 하네스(After) 비교. 품질 우선 판정",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": false,
+ "tags": [
+  "agentpoc",
+  "S15P31F104-277"
+ ],
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "refresh": "30s",
+ "panels": [
+  {
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 4
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**Before = 지금 재현한 비교군(하네스 도입 전 과거 기록 아님)** · 품질(숨긴 테스트·AC·회귀)을 먼저 보고, 품질이 같거나 나을 때만 시간·토큰·비용을 해석한다. 표본 수(n)가 과제·조건별 2 미만이면 비교 불가."
+   },
+   "id": 1
+  },
+  {
+   "type": "table",
+   "title": "표본 수 n(채점 완료 실행)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm, task_id) (agentpoc_eval_total)",
+     "legendFormat": "{{arm}} {{task_id}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 2
+  },
+  {
+   "type": "bargauge",
+   "title": "숨긴 채점 테스트 통과율",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_eval_total{result=\"SUCCEEDED\"}) / (sum by (arm) (agentpoc_eval_total) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 3
+  },
+  {
+   "type": "bargauge",
+   "title": "인수 조건 충족률(사람 블라인드 채점)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_ac_met_total) / (sum by (arm) (agentpoc_ac_total) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 4
+  },
+  {
+   "type": "bargauge",
+   "title": "회귀 건수",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_regressions_total)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 5
+  },
+  {
+   "type": "bargauge",
+   "title": "작업 시간 p50(실행 단위)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le, arm) (agentpoc_run_duration_seconds_bucket))",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 6
+  },
+  {
+   "type": "bargauge",
+   "title": "사람 개입 시간 평균(분)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_human_minutes_total) / (sum by (arm) (agentpoc_human_evaluated_runs_total) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 7
+  },
+  {
+   "type": "bargauge",
+   "title": "재시도 합계",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_retries_total)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 8
+  },
+  {
+   "type": "bargauge",
+   "title": "입력·출력 토큰 합계(측정분)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm, kind) (agentpoc_tokens_total{kind=~\"input|output\"})",
+     "legendFormat": "{{arm}} {{kind}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 9
+  },
+  {
+   "type": "bargauge",
+   "title": "추정 비용 USD(CLI)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "unit": "currencyUSD"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_cost_usd_estimate_total)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 10
+  }
+ ]
+}
