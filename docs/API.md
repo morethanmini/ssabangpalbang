@@ -204,6 +204,7 @@ Jira [S15P31F104-176](https://ssafy.atlassian.net/browse/S15P31F104-176), 요구
 | POST | C | `{clientRequestId,businessId,details}` / 최초 201 CAMPAIGN_CREATED, 재시도 200 CAMPAIGN_ALREADY_CREATED |
 | GET | C?page=0&size=20 | 삭제 제외, id 내림차순 / 200 CAMPAIGN_LIST_SUCCESS |
 | GET | C/{campaignId} | 상세 / 200 CAMPAIGN_GET_SUCCESS |
+| GET | C/{campaignId}/audits | page/size, 최신순. 삭제 후에도 조회 / 200 CAMPAIGN_AUDIT_SUCCESS |
 | PUT | C/{campaignId} | `{version,details,reason}` 전체 소재 교체 / 200 CAMPAIGN_UPDATED |
 | PATCH | C/{campaignId}/status | `{version,status,reason}` / 200 CAMPAIGN_STATUS_CHANGED |
 | POST | C/{campaignId}/reviews | 아래 검수 본문 / 200 CAMPAIGN_REVIEWED |
@@ -706,6 +707,8 @@ Jira: S15P31F104-170. 요구사항: [BE-039](requirements/BE-039.md).
 
 ### 목록·상세 조회
 
+- `GET /api/v1/admin/bm/businesses/{businessId}/audits?page=0&size=20`: 변경 이력 최신순. 삭제된 업체도 조회. `BUSINESS_AUDIT_SUCCESS`.
+- `GET /api/v1/admin/bm/businesses/{businessId}/links`: 삭제되지 않은 연결 콘텐츠 수 `{campaigns,partnerProfiles,brokerOffices,listings}`. 삭제된 업체는 404. `BUSINESS_LINKS_SUCCESS`.
 - `GET /api/v1/admin/bm/businesses?page=0&size=20`: 최신 ID 순 목록. `type`을 하나 이상 주면 그 유형만 돌려준다(예: `type=MOVING_PARTNER&type=INTERIOR_PARTNER`).
   page는 0 이상, size는 1~100이며 page × size는 2,147,483,647 이하여야 한다.
   응답 data는 `items`, `page`, `size`, `totalElements`, `hasNext`.

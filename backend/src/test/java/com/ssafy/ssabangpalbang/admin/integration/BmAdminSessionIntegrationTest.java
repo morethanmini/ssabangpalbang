@@ -66,8 +66,18 @@ class BmAdminSessionIntegrationTest extends BmAdminIntegrationTestSupport {
         mvc.perform(write(put(BUSINESSES+"/"+id),cookies).content(update.toString())).andExpect(status().isConflict());
         businessState(cookies,id,1,"PENDING_REVIEW");businessState(cookies,id,2,"ACTIVE");
         businessState(cookies,id,3,"SUSPENDED");
+        mvc.perform(get(BUSINESSES+"/"+id+"/links").secure(true).cookie(cookies.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.campaigns").value(0)).andExpect(jsonPath("$.data.listings").value(0));
         mvc.perform(write(delete(BUSINESSES+"/"+id),cookies).content("{\"version\":4,\"reason\":\"테스트 종료\"}"))
                 .andExpect(status().isOk());
+        mvc.perform(get(BUSINESSES+"/"+id+"/audits").secure(true).cookie(cookies.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(6))
+                .andExpect(jsonPath("$.data.items[0].action").value("DELETE_BUSINESS"))
+                .andExpect(jsonPath("$.data.items[0].reason").value("테스트 종료"))
+                .andExpect(jsonPath("$.data.items[0].actorAdminId").value(adminId))
+                .andExpect(jsonPath("$.data.items[0].actorMemberId").doesNotExist());
+        mvc.perform(get(BUSINESSES+"/"+id+"/links").secure(true).cookie(cookies.session())).andExpect(status().isNotFound());
+        mvc.perform(get(BUSINESSES+"/999999/audits").secure(true).cookie(cookies.session())).andExpect(status().isNotFound());
         mvc.perform(get(BUSINESSES+"/"+id).secure(true).cookie(cookies.session())).andExpect(status().isNotFound());
         assertThat(count("member")).isEqualTo(membersBefore);
         assertThat(jdbc.queryForObject("SELECT created_by_admin_id FROM business_account WHERE id=?",Long.class,id)).isEqualTo(adminId);
@@ -93,7 +103,16 @@ class BmAdminSessionIntegrationTest extends BmAdminIntegrationTestSupport {
         var update=mapper.createObjectNode().put("version",2).put("reason","소재 수정");update.set("details",request.get("details"));
         mvc.perform(write(put(CAMPAIGNS+"/"+cid),cookies).content(update.toString())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("DRAFT")).andExpect(jsonPath("$.data.revision").value(2));
+        mvc.perform(get(BUSINESSES+"/"+bid+"/links").secure(true).cookie(cookies.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.campaigns").value(1));
         mvc.perform(write(delete(CAMPAIGNS+"/"+cid),cookies).content("{\"version\":3,\"reason\":\"정리\"}")).andExpect(status().isOk());
+        mvc.perform(get(CAMPAIGNS+"/"+cid+"/audits").secure(true).cookie(cookies.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5))
+                .andExpect(jsonPath("$.data.items[0].action").value("DELETE_CAMPAIGN"))
+                .andExpect(jsonPath("$.data.items[2].decision").value("APPROVE"))
+                .andExpect(jsonPath("$.data.items[2].revision").value(1));
+        mvc.perform(get(BUSINESSES+"/"+bid+"/links").secure(true).cookie(cookies.session()))
+                .andExpect(jsonPath("$.data.campaigns").value(0));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM presale_campaign_audit WHERE campaign_id=? AND actor_admin_id=? AND actor_member_id IS NULL",Long.class,cid,adminId)).isEqualTo(5);
     }
 

@@ -61,6 +61,19 @@ export function blockerLabel(code: string): string {
 }
 
 /** 서버 CampaignStatus.canTransitionTo 와 같은 표. 승인은 상태 변경이 아니라 검수로만 합니다. */
+export const CAMPAIGN_AUDIT_ACTION_LABELS: Record<string, string> = {
+  CREATE_CAMPAIGN: '등록',
+  UPDATE_CAMPAIGN: '소재 수정',
+  CHANGE_STATUS: '상태 변경',
+  REVIEW_CAMPAIGN: '검수',
+  DELETE_CAMPAIGN: '삭제',
+};
+
+export const CAMPAIGN_DECISION_LABELS: Record<'APPROVE' | 'REQUEST_CHANGES', string> = {
+  APPROVE: '승인',
+  REQUEST_CHANGES: '보완 요청',
+};
+
 export const NEXT_STATUSES: Record<CampaignStatus, CampaignStatus[]> = {
   DRAFT: ['PENDING_REVIEW'],
   PENDING_REVIEW: ['DRAFT'],
