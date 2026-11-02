@@ -62,7 +62,7 @@ describe('검수·재연결 화면 문구', () => {
 
   it('경고 라벨은 "확인 필요"로 끝나고 합계 표현이 없다', () => {
     expect(labels.WARNING_LABELS.ADDRESS_MISMATCH).toBe('주소 차이 확인 필요');
-    expect(labels.WARNING_LABELS.BUILD_YEAR_GAP).toBe('건축연도 차이 확인 필요');
+    expect(labels.WARNING_LABELS.BUILD_YEAR_GAP).toBe('준공연도 차이 확인 필요');
     for (const label of Object.values(labels.WARNING_LABELS)) expect(label).toMatch(/확인 필요$/);
     for (const text of all) expect(text).not.toMatch(/경고 \d+건/);
   });
