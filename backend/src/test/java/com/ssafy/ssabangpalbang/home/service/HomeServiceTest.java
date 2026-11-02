@@ -118,6 +118,27 @@ class HomeServiceTest {
     }
 
     @Test
+    void 오늘_마친_임장을_그대로_응답에_담는다() {
+        HomeResponse.EndedVisit ended = new HomeResponse.EndedVisit(
+                10L,
+                "옥수 아파트",
+                java.time.OffsetDateTime.parse("2026-07-29T12:00+09:00")
+        );
+        when(homeCoreService.load(1L)).thenReturn(new HomeCoreData(
+                LocalDate.of(2026, 7, 29),
+                0,
+                HomeResponse.NextVisit.empty(),
+                null,
+                ended
+        ));
+
+        HomeResponse response = homeService.getHome(1L, null, null);
+
+        assertThat(response.todayEndedVisit()).isEqualTo(ended);
+        assertThat(response.nextVisit().exists()).isFalse();
+    }
+
+    @Test
     void 위도와_경도_중_하나만_전달하면_거부한다() {
         assertThatThrownBy(() -> homeService.getHome(1L, "37.5", null))
                 .isInstanceOf(BusinessException.class)
@@ -150,7 +171,8 @@ class HomeServiceTest {
                 LocalDate.of(2026, 7, 29),
                 0,
                 HomeResponse.NextVisit.empty(),
-                nextVisitLocation
+                nextVisitLocation,
+                null
         );
     }
 

@@ -38,7 +38,8 @@ public class HomeService {
                 core.unreadNotificationCount(),
                 core.nextVisit(),
                 homeWeatherService.getWeather(weatherLocation),
-                homeWeatherAlertService.getAlerts(weatherLocation)
+                homeWeatherAlertService.getAlerts(weatherLocation),
+                core.todayEndedVisit()
         );
     }
 

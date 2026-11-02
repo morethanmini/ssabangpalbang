@@ -130,7 +130,47 @@ class HomeControllerTest {
                         "서울특별시 중구",
                         "DEFAULT_LOCATION"
                 ),
-                HomeResponse.WeatherAlerts.unavailable()
+                HomeResponse.WeatherAlerts.unavailable(),
+                null
         );
+    }
+
+    @Test
+    void 진행_중_상태와_오늘_마친_임장을_명세_이름으로_응답한다() throws Exception {
+        authenticate("access-token", 1L);
+        when(homeService.getHome(1L, null, null)).thenReturn(new HomeResponse(
+                LocalDate.of(2026, 7, 29),
+                0,
+                new HomeResponse.NextVisit(
+                        true,
+                        0L,
+                        10L,
+                        "옥수 아파트",
+                        "옥수역 3번 출구",
+                        java.time.OffsetDateTime.parse("2026-07-29T10:00+09:00"),
+                        3L,
+                        4,
+                        HomeResponse.NextVisit.IN_PROGRESS
+                ),
+                HomeResponse.Weather.unavailable("서울특별시 중구", "DEFAULT_LOCATION"),
+                HomeResponse.WeatherAlerts.unavailable(),
+                new HomeResponse.EndedVisit(
+                        11L,
+                        "금호 아파트",
+                        java.time.OffsetDateTime.parse("2026-07-29T09:30+09:00")
+                )
+        ));
+
+        mockMvc.perform(get("/api/v1/home")
+                        .header("Authorization", "Bearer access-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nextVisit.visitStatus")
+                        .value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.data.todayEndedVisit.studyId")
+                        .value(11))
+                .andExpect(jsonPath("$.data.todayEndedVisit.apartmentName")
+                        .value("금호 아파트"))
+                .andExpect(jsonPath("$.data.todayEndedVisit.endedAt")
+                        .value("2026-07-29T09:30:00+09:00"));
     }
 }

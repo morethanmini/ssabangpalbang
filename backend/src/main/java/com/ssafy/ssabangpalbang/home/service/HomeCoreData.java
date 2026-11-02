@@ -9,6 +9,7 @@ record HomeCoreData(
         LocalDate today,
         long unreadNotificationCount,
         HomeResponse.NextVisit nextVisit,
-        HomeWeatherLocation nextVisitWeatherLocation
+        HomeWeatherLocation nextVisitWeatherLocation,
+        HomeResponse.EndedVisit todayEndedVisit
 ) {
 }

@@ -6803,6 +6803,9 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
 - 신청이 거절된 스터디 일정은 반환하지 않는다.
 - 임장 시작 전에 탈퇴하거나 강퇴된 스터디 일정은 반환하지 않는다.
 - 다음 일정이 없으면 `nextVisit` 객체는 유지하고 `exists=false`, 나머지 필드는 `null`로 반환한다.
+- (S15P31F104-259) 본인이 이미 참여를 마친 임장(본인 종료 또는 세션 종료)은 다음 임장에서 제외한다. 그 뒤 일정이 있으면 그 일정을 반환한다.
+- (S15P31F104-259) `nextVisit.visitStatus`: 해당 스터디의 임장 세션이 없으면 `SCHEDULED`, 진행 중이면 `IN_PROGRESS`. `exists=false`면 `null`. 이전 앱은 이 필드를 무시해도 된다.
+- (S15P31F104-259) `todayEndedVisit`: 오늘(`Asia/Seoul` 0시 이후) 본인이 참여해 마친 임장 중 가장 최근 1건. 본인이 먼저 종료했거나 세션 전체가 종료된 경우 모두 포함하며, 본인이 참여하지 않은 세션은 포함하지 않는다. 없으면 `null`.
 - `dDay`는 `Asia/Seoul` 날짜를 기준으로 계산한다.
 - 일정이 오늘이면 `dDay = 0`을 반환한다.
 - 위치 정보가 전달된 경우 해당 좌표를 기준으로 날씨와 대기질 정보를 조회한다.
@@ -6831,6 +6834,11 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
 | `nextVisit.startAt` | String(date-time)? | 임장 시작 시각 (`Asia/Seoul` 오프셋 포함) |
 | `nextVisit.currentMemberCount` | Long? | 현재 승인 인원 |
 | `nextVisit.capacity` | Integer? | 최대 모집 인원 |
+| `nextVisit.visitStatus` | String? | `SCHEDULED / IN_PROGRESS`. `exists=false`면 `null` (S15P31F104-259) |
+| `todayEndedVisit` | Object? | 오늘 본인이 마친 임장. 없으면 `null` (S15P31F104-259) |
+| `todayEndedVisit.studyId` | Long | 스터디 ID |
+| `todayEndedVisit.apartmentName` | String? | 아파트명 |
+| `todayEndedVisit.endedAt` | String(date-time) | 본인 종료 시각(없으면 세션 종료 시각), `Asia/Seoul` 오프셋 포함 |
 | `weather.available` | Boolean | 날씨 카드 사용 가능 여부 |
 | `weather.temperatureCelsius` | Double? | 현재 기온(℃) |
 | `weather.conditionCode` | String? | 프론트 아이콘 매핑용 날씨 코드 |
@@ -6874,7 +6882,8 @@ CURRENT_LOCATION / NEXT_VISIT_APARTMENT / DEFAULT_LOCATION
       "meetingPlace": "옥수역 3번 출구",
       "startAt": "2026-07-27T15:00:00+09:00",
       "currentMemberCount": 5,
-      "capacity": 6
+      "capacity": 6,
+      "visitStatus": "SCHEDULED"
     },
     "weather": {
       "available": true,
