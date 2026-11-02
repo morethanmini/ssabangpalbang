@@ -24,6 +24,13 @@ export const BUSINESS_STATUS_COLORS: Record<BusinessStatus, string> = {
 };
 
 /** 서버 BusinessStatus.canTransitionTo 와 같은 표. 중지·만료 뒤 활성은 재검토를 거칩니다. */
+export const BUSINESS_AUDIT_ACTION_LABELS: Record<string, string> = {
+  CREATE_BUSINESS: '등록',
+  UPDATE_BUSINESS: '정보 수정',
+  CHANGE_BUSINESS_STATUS: '상태 변경',
+  DELETE_BUSINESS: '삭제',
+};
+
 export const NEXT_STATUSES: Record<BusinessStatus, BusinessStatus[]> = {
   DRAFT: ['PENDING_REVIEW'],
   PENDING_REVIEW: ['ACTIVE', 'DRAFT'],
