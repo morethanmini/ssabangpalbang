@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.home.service;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.home.dto.response.HomeResponse;
+import com.ssafy.ssabangpalbang.home.repository.HomeEndedVisitRow;
 import com.ssafy.ssabangpalbang.home.repository.HomeNextVisitRow;
 import com.ssafy.ssabangpalbang.home.repository.HomeQueryRepository;
 import com.ssafy.ssabangpalbang.home.weather.HomeWeatherLocation;
@@ -57,12 +58,29 @@ class HomeCoreService {
         HomeNextVisitRow nextVisitRow = nextVisitRows.isEmpty()
                 ? null
                 : nextVisitRows.get(0);
+        List<HomeEndedVisitRow> endedVisitRows = homeQueryRepository
+                .findTodayEndedVisit(
+                        memberId,
+                        startOfToday,
+                        PageRequest.of(0, 1)
+                );
 
         return new HomeCoreData(
                 today,
                 notificationVisibility.countVisibleUnread(memberId),
                 toNextVisit(nextVisitRow, today),
-                toWeatherLocation(nextVisitRow)
+                toWeatherLocation(nextVisitRow),
+                endedVisitRows.isEmpty()
+                        ? null
+                        : toEndedVisit(endedVisitRows.get(0))
+        );
+    }
+
+    private HomeResponse.EndedVisit toEndedVisit(HomeEndedVisitRow row) {
+        return new HomeResponse.EndedVisit(
+                row.getStudyId(),
+                row.getApartmentName(),
+                row.getEndedAt().atZone(SEOUL_ZONE_ID).toOffsetDateTime()
         );
     }
 
@@ -85,7 +103,11 @@ class HomeCoreService {
                 row.getMeetingPlace(),
                 row.getStartAt().atZone(SEOUL_ZONE_ID).toOffsetDateTime(),
                 row.getCurrentMemberCount(),
-                row.getCapacity()
+                row.getCapacity(),
+                // 세션은 스터디당 하나이고 종료된 세션은 조회에서 빠지므로 null(시작 전) 아니면 진행 중이다.
+                row.getFieldSessionStatus() == null
+                        ? HomeResponse.NextVisit.SCHEDULED
+                        : HomeResponse.NextVisit.IN_PROGRESS
         );
     }
 

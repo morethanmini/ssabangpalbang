@@ -8,6 +8,8 @@ export interface HomeSummary {
   nextVisit: NextVisit;
   weather: HomeWeather;
   weatherAlerts: HomeWeatherAlerts;
+  /** 이전 서버는 보내지 않는다. */
+  todayEndedVisit?: EndedVisit | null;
 }
 
 export interface NextVisit {
@@ -22,6 +24,16 @@ export interface NextVisit {
   startAt: string | null;
   currentMemberCount: number | null;
   capacity: number | null;
+  /** 세션 시작 전이면 SCHEDULED, 진행 중이면 IN_PROGRESS. exists=false거나 이전 서버면 없음. */
+  visitStatus?: 'SCHEDULED' | 'IN_PROGRESS' | null;
+}
+
+/** 오늘 본인이 마친 임장(본인 종료 또는 세션 종료). */
+export interface EndedVisit {
+  studyId: number;
+  apartmentName: string | null;
+  /** Asia/Seoul 오프셋 포함 ISO datetime. */
+  endedAt: string;
 }
 
 export type FineDustGrade = 'GOOD' | 'NORMAL' | 'BAD' | 'VERY_BAD';
