@@ -185,3 +185,125 @@ test('실제 공식 링크 action은 최신 검증 후 연결 시도만 AD_CLICK
   assert.equal(await follow(ticket), 'UNAVAILABLE');
   assert.equal(events.length, 1);
 });
+
+function elements(tree, type, path = 'root') {
+  if (!tree || typeof tree !== 'object') return [];
+  if (Array.isArray(tree)) return tree.flatMap((n, i) => elements(n, type, `${path}.${i}`));
+  return [
+    ...(tree.type === type ? [{ node: tree, path }] : []),
+    ...elements(tree.children, type, `${path}.children`),
+    ...elements(tree.props?.inquiry, type, `${path}.inquiry`),
+  ];
+}
+for (const phase of ['UNCERTAIN', 'SUBMITTING'])
+  test(`${phase} 중 상세 error/stale/recovery가 실제 route 신청 sheet의 위치·세션을 바꾸지 않음`, async (t) => {
+    const model = await loadModule('presaleDetail'),
+      media = await loadModule('presaleDetailMedia');
+    const body = detailBody();
+    body.data.asOf = new Date().toISOString();
+    body.data.advertisement.endsAt = '2027-01-01T00:00:00Z';
+    const data = await model.fetchPresaleDetail(
+      12,
+      async () => new Response(JSON.stringify(body)),
+      7,
+    );
+    const query = {
+      data,
+      isError: false,
+      isPending: false,
+      isFetching: false,
+      refetch: async () => ({ data }),
+    };
+    const auth = { status: 'authenticated', sessionVersion: 7, accessToken: 'synthetic' };
+    const posts = [];
+    let finish;
+    const transport = async (_path, init) => {
+      if (init.method === 'GET') return response({ ...terms, resourceId: 12 });
+      posts.push(JSON.parse(init.body));
+      if (phase === 'SUBMITTING')
+        return new Promise((resolve) => {
+          finish = () => resolve(response({ ...receipt, resourceId: 12 }));
+        });
+      return new Response('{}', { status: 503 });
+    };
+    const store = (selector) => selector(auth);
+    store.getState = () => auth;
+    const route = await mount(
+      'ActivePresaleDetail',
+      { campaignId: 12, sessionVersion: 7, back() {} },
+      {
+        useQuery: () => query,
+        presaleDetailQueryOptions: () => ({}),
+        authenticatedFetch: transport,
+        useAuthStore: store,
+        useDetailMetric() {},
+        PresaleDetailScene: 'scene',
+        PresaleInquirySheet: 'inquiry',
+        env: { apiBaseUrl: 'https://api.example.test' },
+        ...media,
+      },
+      '../../../../app/(app)/presale/[id].tsx',
+    );
+    t.after(() => route.unmount());
+    elements(route.tree, 'scene')[0].node.props.onRequestInquiry();
+    await route.settle();
+    const initial = elements(route.tree, 'inquiry');
+    assert.equal(initial.length, 1);
+    const opened = await mount('PresaleInquirySheet', initial[0].node.props);
+    t.after(() => {
+      opened.unmount();
+      finish?.();
+    });
+    await opened.settle();
+    await fill(opened);
+    control(opened, '상담 신청 접수').props.onPress();
+    await opened.settle();
+    assert.equal(posts.length, 1);
+    if (phase === 'SUBMITTING')
+      assert.equal(control(opened, '상담 신청 접수').props.accessibilityState.busy, true);
+    else assert.ok(control(opened, '접수 결과 확인'));
+    for (const mode of ['error', 'stale', 'recovery']) {
+      query.isError = mode === 'error';
+      query.data = mode === 'stale' ? { ...data, requestStartedAt: Date.now() - 31_000 } : data;
+      route.render();
+      const next = elements(route.tree, 'inquiry');
+      assert.equal(next.length, 1, `${phase}/${mode} must keep existing inquiry`);
+      assert.equal(next[0].path, initial[0].path, `${phase}/${mode} must not remount`);
+      assert.equal(next[0].node.props.isCurrent, initial[0].node.props.isCurrent);
+      assert.equal(next[0].node.props.onClose, initial[0].node.props.onClose);
+      assert.equal(next[0].node.props.campaignUnavailable, false);
+      // React keeps this exact element position and effect dependencies, so no cleanup/recreation occurs.
+      Object.assign(opened.props, next[0].node.props);
+      opened.render();
+      await opened.settle();
+      assert.equal(control(opened, '휴대전화 번호').props.value, '010-0000-0000');
+      assert.equal(posts.length, 1);
+    }
+    query.data = { mode: 'UNAVAILABLE' };
+    route.render();
+    assert.equal(elements(route.tree, 'inquiry')[0].node.props.campaignUnavailable, true);
+    Object.assign(opened.props, elements(route.tree, 'inquiry')[0].node.props);
+    opened.render();
+    await opened.settle();
+    assert.equal(control(opened, '휴대전화 번호'), undefined);
+    assert.match(words(opened), /이미 접수/);
+    finish?.();
+    await opened.settle();
+    assert.ok(!words(opened).includes('상담 신청을 접수했어요'));
+  });
+
+test('실제 광고 종료는 연락처를 지우고 불확실 접수 경고만 남기며 회복 후 자동 새 신청을 막음', async (t) => {
+  const { view } = await sheet(t, true);
+  await fill(view);
+  control(view, '상담 신청 접수').props.onPress();
+  await view.settle();
+  view.props.campaignUnavailable = true;
+  view.render();
+  await view.settle();
+  assert.equal(control(view, '휴대전화 번호'), undefined);
+  assert.match(words(view), /이미 접수/);
+  view.props.campaignUnavailable = false;
+  view.render();
+  await view.settle();
+  assert.equal(control(view, '상담 신청 접수'), undefined);
+});

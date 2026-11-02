@@ -39,6 +39,7 @@ export function PresaleInquirySheet({
   transport,
   isCurrent,
   onClose,
+  campaignUnavailable = false,
 }: {
   campaignId: number;
   sessionVersion: number;
@@ -46,9 +47,13 @@ export function PresaleInquirySheet({
   transport: PresaleFeedTransport;
   isCurrent: () => boolean;
   onClose: () => void;
+  campaignUnavailable?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const session = useRef<PresaleInquirySession | null>(null);
+  const invalidated = useRef(false);
+  const campaignState = useRef(campaignUnavailable);
+  campaignState.current = campaignUnavailable;
   const [state, setState] = useState<InquirySnapshot>({
     phase: 'LOADING',
     terms: null,
@@ -70,7 +75,7 @@ export function PresaleInquirySheet({
     });
     session.current = current;
     const unsubscribe = current.subscribe(() => setState(current.getSnapshot()));
-    void current.load();
+    if (!campaignState.current && !invalidated.current) void current.load();
     const activity = AppState.addEventListener('change', (next) => {
       if (next !== 'active') {
         current.dispose();
@@ -84,6 +89,21 @@ export function PresaleInquirySheet({
       session.current = null;
     };
   }, [campaignId, sessionVersion, transport, isCurrent, onClose]);
+  useEffect(() => {
+    if (!campaignUnavailable || invalidated.current) return;
+    invalidated.current = true;
+    const current = session.current;
+    if (!current || current.getSnapshot().phase === 'RECEIVED') return;
+    const unknown = ['SUBMITTING', 'UNCERTAIN'].includes(current.getSnapshot().phase);
+    current.dispose();
+    setState({
+      ...current.getSnapshot(),
+      phase: 'UNAVAILABLE',
+      message: unknown
+        ? '광고 안내가 종료되어 신청 정보를 지웠어요. 이미 접수되었을 수 있으니 기존 신청을 확인한 뒤 다시 신청해 주세요.'
+        : '현재 상담 신청을 받을 수 없는 광고예요. 입력 정보를 지웠어요.',
+    });
+  }, [campaignUnavailable]);
   const close = () => {
     if (['SUBMITTING', 'UNCERTAIN'].includes(state.phase)) {
       Alert.alert(
@@ -252,7 +272,7 @@ export function PresaleInquirySheet({
                 {state.message}
               </Text>
             ) : null}
-            {['ERROR', 'UNAVAILABLE'].includes(state.phase) ? (
+            {['ERROR', 'UNAVAILABLE'].includes(state.phase) && !invalidated.current ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {

@@ -3,13 +3,14 @@ import * as ts from 'typescript';
 import { loadModule } from './loadModule.mjs';
 
 // Execute production TSX and event handlers. Only native rendering/hooks are substituted.
-export async function mount(name, props, extra = {}) {
-  const input = await readFile(new URL(`../${name}.tsx`, import.meta.url), 'utf8');
+export async function mount(name, props, extra = {}, relative) {
+  const input = await readFile(new URL(relative ?? `../${name}.tsx`, import.meta.url), 'utf8');
   const file = ts.createSourceFile(name, input, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const code = file.statements
-    .filter((s) => !ts.isImportDeclaration(s))
-    .map((s) => s.getText(file))
-    .join('\n');
+  const code =
+    file.statements
+      .filter((s) => !ts.isImportDeclaration(s))
+      .map((s) => s.getText(file))
+      .join('\n') + (relative ? `\nexport { ${name} };` : '');
   const { outputText } = ts.transpileModule(code, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -65,6 +66,8 @@ export async function mount(name, props, extra = {}) {
     useEffect,
     useLayoutEffect: useEffect,
     useCallback,
+    useId: () => 'synthetic-activation',
+    useFocusEffect: (fn) => useEffect(fn, [fn]),
     StyleSheet: { create: (x) => x },
     View: 'View',
     Text: 'Text',
@@ -109,6 +112,7 @@ export async function mount(name, props, extra = {}) {
   }
   render();
   return {
+    props,
     get tree() {
       return tree;
     },
