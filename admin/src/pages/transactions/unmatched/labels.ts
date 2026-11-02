@@ -31,13 +31,6 @@ export const EXCLUSION_SCOPE_LABELS: Readonly<Record<string, string>> = {
   COMPLEX: '단지·동',
 };
 
-/** 409 ADMIN_TRANSACTION_RECOLLECT_REJECTED 의 data.cause */
-export const RECOLLECT_REJECTED_CAUSE_LABELS: Readonly<Record<string, string>> = {
-  RUN_KEY_EXHAUSTED: '오늘 실행 키를 다 썼어요. 내일 다시 시도해 주세요.',
-  LAUNCH_REJECTED:
-    '적재 Job 등록이 거절됐어요. 잠시 뒤 다시 시도하거나 적재 담당자에게 알려 주세요.',
-};
-
 /** 비교 카드의 후보 출처. SAME_KEY = 매칭 기준 값(도로명 주소 또는 법정동·단지명)이 원문과 같은 아파트 */
 export type CandidateOrigin =
   'MATCHER' | 'SAME_KEY' | 'STORED' | 'DUPLICATE' | 'SEARCH' | 'REGISTERED';

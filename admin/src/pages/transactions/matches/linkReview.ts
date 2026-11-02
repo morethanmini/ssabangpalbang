@@ -5,8 +5,10 @@ import type {
   TransactionLinkItem,
 } from '@/api/transactionLinks';
 import {
+  COMPLETION_YEAR_LABEL,
   compareKey,
   compareKeys,
+  completionYear,
   keyRow,
   type CompareRowData,
   type KeyTone,
@@ -17,7 +19,7 @@ import { REVIEW_COPY, SOURCE_COPY } from './copy';
 
 /**
  * 연결 상세·검수 판단 로직(순수 함수).
- * 비교 행의 배경 강조(differs)는 서버 경고 BUILD_YEAR_GAP 의 건축연도 행에만 둡니다. 화면이 경고 규칙을 다시 계산하지 않습니다.
+ * 비교 행의 배경 강조(differs)는 서버 경고 BUILD_YEAR_GAP 의 준공연도 행에만 둡니다. 화면이 경고 규칙을 다시 계산하지 않습니다.
  * 키 3행 색은 서버 정제 값(matchKeys) 문자열 비교만(matchKeyCompare.ts).
  */
 export const LINK_DETAIL_PATH = '/transactions/matches/links';
@@ -194,7 +196,7 @@ function sourceMissingText(link: Pick<TransactionLinkItem, 'sourceSample' | 'sou
  * 원문 표본 ↔ 현재 연결 아파트.
  * 키 3행(단지명·도로명 주소·법정동)은 서버 정제 값(matchKeys)이 있으면 그 값과 글자색(keyTone)·툴팁으로 보여 주고
  * 배경 강조를 하지 않습니다. 없으면(옛 응답·현재 아파트 상세 실패) 지금처럼 원래 값만.
- * 배경 강조는 건축연도/준공연월 행(서버 경고 BUILD_YEAR_GAP)만. 지번은 아파트 쪽 값이 없어 비교하지 않음.
+ * 배경 강조는 준공연도 행(서버 경고 BUILD_YEAR_GAP)만. 지번은 아파트 쪽 값이 없어 비교하지 않음.
  */
 export function compareRowsForCurrent(
   link: TransactionLinkItem,
@@ -220,9 +222,9 @@ export function compareRowsForCurrent(
       right: text(apt.legalDongCode),
     }),
     {
-      label: '건축연도/준공연월',
+      label: COMPLETION_YEAR_LABEL,
       left: missing ?? text(sample?.buildYear),
-      right: text(apt.completionYearMonth),
+      right: text(completionYear(apt.completionYearMonth)),
       differs: year,
     },
   ];
@@ -254,9 +256,9 @@ export function compareRowsForCandidate(
       right: dongText(detail.dongName, detail.legalDongCode),
     }),
     {
-      label: '건축연도/준공연월',
+      label: COMPLETION_YEAR_LABEL,
       left: missing ?? text(sample?.buildYear),
-      right: text(detail.completionYearMonth),
+      right: text(completionYear(detail.completionYearMonth)),
       differs: false,
     },
     {
