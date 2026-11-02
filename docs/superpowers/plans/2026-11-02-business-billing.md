@@ -41,5 +41,5 @@
 **Interfaces:** Admin-only business-scoped JSON APIs and no-store CSV; no app financial routes.
 - [x] Write cookie/CSRF/JWT/grant revocation/cross-business HTTP tests, watch RED.
 - [x] Implement routes, document exact bodies/statuses/unknown policy and migration rollback boundary.
-- [ ] Run HTTP PG tests then backend `test` and relevant `postgresTest` suites, require zero failures.
-- [ ] Commit, independent final review; fix important findings RED→GREEN with green suite. Leave completed code local until separate push/MR request.
+- [x] Run HTTP PG tests then backend `test` and relevant `postgresTest` suites, require zero failures.
+- [x] Commit, independent final review; fix important findings RED→GREEN with green suite. Leave completed code local until separate push/MR request.

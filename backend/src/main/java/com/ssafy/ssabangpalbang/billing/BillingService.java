@@ -82,7 +82,7 @@ public class BillingService {
         catch(IllegalArgumentException e){invalid();return null;}
     }
     public BillingViews.Invoice createInvoice(long business,BillingRequests.Invoice r) {
-        long admin=guard(business);if(r==null||r.contractId()==null)invalid();test(r.testOnly());
+        if(r==null||r.contractId()==null)invalid();long admin=collectionGuard(business,null,r);test(r.testOnly());
         String hash=hash("INVOICE",r);var replay=replay(business,r.requestId(),hash);if(replay!=null)return invoiceRow(business,replay);
         active(business);var c=contractRow(business,r.contractId());period(c.terms(),r.from(),r.to());
         // The business row serializes creation even across different signed contract versions.
@@ -107,7 +107,7 @@ public class BillingService {
         if(ids.size()>200)invalid();return ids.stream().map(id->invoiceRow(business,id)).toList();
     }
     public BillingViews.Invoice act(long business,UUID id,BillingRequests.Action r) {
-        long admin=guard(business);if(r==null||r.action()==null)invalid();test(r.testOnly());reference(r.evidenceReference());
+        long admin=collectionGuard(business,id,null);if(r==null||r.action()==null)invalid();test(r.testOnly());reference(r.evidenceReference());
         if(!Set.of("ISSUE","HOLD","RELEASE","VOID").contains(r.action()))invalid();
         String hash=hash("ACTION:"+id,r);var replay=replay(business,r.requestId(),hash);if(replay!=null)return invoiceRow(business,replay);
         var before=invoiceRow(business,id);version(before,r.version());String target;
@@ -144,7 +144,7 @@ public class BillingService {
         bump(id);var result=invoiceRow(business,id);audit(business,r.requestId(),hash,"ADJUST",id,admin,before,result,r.evidenceReference());return result;
     }
     public BillingViews.Invoice payment(long business,UUID id,BillingRequests.Payment r) {
-        long admin=guard(business);if(r==null||r.receivedAt()==null||r.amount()<=0||r.amount()>1_000_000_000_000_000L||r.receivedAt().isAfter(clock.instant()))invalid();
+        long admin=collectionGuard(business,id,null);if(r==null||r.receivedAt()==null||r.amount()<=0||r.amount()>1_000_000_000_000_000L||r.receivedAt().isAfter(clock.instant()))invalid();
         test(r.testOnly());reference(r.evidenceReference());String hash=hash("PAYMENT:"+id,r);
         var replay=replay(business,r.requestId(),hash);if(replay!=null)return invoiceRow(business,replay);
         var before=invoiceRow(business,id);version(before,r.version());
@@ -188,8 +188,57 @@ public class BillingService {
         return new BillingViews.Invoice(id,contract.id(),business,true,row.from(),row.to(),row.quantity(),row.net(),row.tax(),net,tax,total,paid,total-paid,row.state(),row.version(),row.issuedAt(),row.createdAt(),sourceRows,adjustments,payments,reasons);
     }
     private long guard(long business) {
+        long admin=gate(business);lockBusiness(business);return admin;
+    }
+    private long gate(long business) {
         long admin=access.requireActiveBmAdmin();if(!policy.enabled())throw new BusinessException(ErrorCode.BILLING_DISABLED);
-        if(business<=0)invalid();if(jdbc.query("SELECT id FROM business_account WHERE id=? FOR UPDATE",(rs,n)->rs.getLong(1),business).isEmpty())notFound();return admin;
+        if(business<=0)invalid();return admin;
+    }
+    private void lockBusiness(long business) {
+        if(jdbc.query("SELECT id FROM business_account WHERE id=? FOR UPDATE",(rs,n)->rs.getLong(1),business).isEmpty())notFound();
+    }
+    /** Collection order: admin -> source members (ascending) -> business -> invoice/contract -> inquiry.
+     * Never move the member lock into BillingSourceService after the business lock: inquiry admin
+     * transitions already acquire member before business, and withdrawal updates that same member row.
+     */
+    private long collectionGuard(long business,UUID invoice,BillingRequests.Invoice draft) {
+        long admin=gate(business);String sql;Object[] args;
+        if(draft!=null) {
+            var terms=jdbc.query("SELECT terms FROM bm_billing_contract WHERE business_id=? AND id=?",
+                (rs,n)->parseTerms(rs.getString(1)),business,draft.contractId());
+            if(terms.isEmpty())notFound();var t=terms.get(0);period(t,draft.from(),draft.to());
+            // Inquiry qualification timestamps are server-assigned. A closed KST interval cannot
+            // acquire later-qualified leads, so its immutable reservation cannot lose future work.
+            if(t.perLead()&&draft.to().isAfter(LocalDate.ofInstant(clock.instant(),ZoneId.of("Asia/Seoul"))))
+                throw new BusinessException(ErrorCode.BILLING_PERIOD_OPEN);
+            sql="""
+                SELECT m.id FROM member m WHERE EXISTS(
+                  SELECT 1 FROM bm_inquiry i JOIN bm_billing_contract c
+                    ON c.business_id=i.recipient_business_id AND c.kind=i.kind AND c.resource_id=i.resource_id
+                  WHERE c.business_id=? AND c.id=? AND c.kind IN ('MOVING','INTERIOR')
+                    AND i.member_id=m.id AND i.qualified_at>=? AND i.qualified_at<?)
+                ORDER BY m.id
+                """;
+            args=new Object[]{business,draft.contractId(),dateStart(draft.from()),dateStart(draft.to())};
+        } else {
+            if(invoice==null)invalid();
+            sql="""
+                SELECT m.id FROM member m WHERE EXISTS(
+                  SELECT 1 FROM bm_inquiry i JOIN bm_billing_source s ON s.source_id=i.id
+                    JOIN bm_billing_invoice v ON v.id=s.invoice_id
+                  WHERE v.business_id=? AND v.id=? AND i.recipient_business_id=v.business_id AND i.member_id=m.id)
+                ORDER BY m.id
+                """;
+            args=new Object[]{business,invoice};
+        }
+        var locked=new HashSet<>(jdbc.query(sql+" FOR UPDATE OF m",(rs,n)->rs.getLong(1),args));
+        lockBusiness(business);
+        // A source inserted between the initial owner scan and business lock must not sneak in
+        // without its owner lock. No new inquiry can be inserted through the app while we hold
+        // the business row. Abort/retry rather than reverse the lock order or silently omit it.
+        if(!locked.containsAll(jdbc.query(sql,(rs,n)->rs.getLong(1),args)))
+            throw new BusinessException(ErrorCode.BILLING_SOURCE_CHANGED);
+        return admin;
     }
     private boolean isActive(long business) {return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM business_account WHERE id=? AND status='ACTIVE' AND deleted_at IS NULL)",Boolean.class,business));}
     private void active(long business) {if(!isActive(business))throw new BusinessException(ErrorCode.BILLING_SOURCE_CHANGED);}
@@ -220,6 +269,7 @@ public class BillingService {
     private static void reference(String value) {if(!BillingTerms.token(value))invalid();}
     private static void test(boolean value) {if(!value)throw new BusinessException(ErrorCode.BILLING_TEST_ONLY);}
     private static Timestamp ts(Instant at) {return Timestamp.from(at);}
+    private static Timestamp dateStart(LocalDate date) {return ts(date.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant());}
     private static Instant instant(ResultSet rs,String name)throws SQLException {var value=rs.getTimestamp(name);return value==null?null:value.toInstant();}
     private static void invalid() {throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);}
     private static void notFound() {throw new BusinessException(ErrorCode.BILLING_NOT_FOUND);}

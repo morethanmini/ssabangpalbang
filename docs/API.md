@@ -40335,4 +40335,4 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 
 정상 예시(테스트 전용): 단가 10,000 KRW × 유효 문의 1건, vatBps=1000, DOWN이면 net=10,000/tax=1,000/total=11,000. 이는 운영 단가·세율 확정이 아니다. 금액·주기·정책 문서가 없으면 계약 저장만 허용. 중개사 문의당 과금은 없음.
 
-오류: 400 잘못된 날짜/금액/증빙, 401 관리자 세션 없음, 403 BM/CSRF 없음, 404 업체 범위 밖 ID, 409 BILLING_TEST_ONLY/POLICY_PENDING/CONFLICT/STATE_INVALID/SOURCE_CHANGED, 503 BILLING_DISABLED. 같은 업체+requestId의 동일 본문은 재사용 가능하지만 변경 본문/다른 API 재사용은 409. row version은 각 변경 후 증가한다.
+오류: 400 잘못된 날짜/금액/증빙, 401 관리자 세션 없음, 403 BM/CSRF 없음, 404 업체 범위 밖 ID, 409 BILLING_TEST_ONLY/POLICY_PENDING/PERIOD_OPEN/CONFLICT/STATE_INVALID/SOURCE_CHANGED, 503 BILLING_DISABLED. 같은 업체+requestId의 동일 본문은 재사용 가능하지만 변경 본문/다른 API 재사용은 409. row version은 각 변경 후 증가한다. 제휴 청구 생성은 KST to가 도래한 닫힌 집계 기간만 허용하며, 열린 기간은 estimate만 가능하다. 회원 잠금과 사업자 잠금 사이에 대상 집합이 늘면 SOURCE_CHANGED로 재조회한다. 단가·세율·금액·버전은 JSON 정수만 허용하며 소수/숫자 문자열을 묵시적으로 정수 변환하지 않는다.

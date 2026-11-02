@@ -11,6 +11,7 @@ public enum ErrorCode implements ResponseCode {
     BILLING_CONFLICT(HttpStatus.CONFLICT,"BILLING_CONFLICT","중복 청구, 요청 재사용 또는 변경된 버전을 확인해 주세요."),
     BILLING_STATE_INVALID(HttpStatus.CONFLICT,"BILLING_STATE_INVALID","현재 청구 상태에서는 처리할 수 없습니다."),
     BILLING_SOURCE_CHANGED(HttpStatus.CONFLICT,"BILLING_SOURCE_CHANGED","계약 대상 또는 실적 근거가 변경되었습니다. 청구를 보류하고 확인해 주세요."),
+    BILLING_PERIOD_OPEN(HttpStatus.CONFLICT,"BILLING_PERIOD_OPEN","유효 문의 집계 기간이 종료된 후 청구서를 만들 수 있습니다."),
     METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
     INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),

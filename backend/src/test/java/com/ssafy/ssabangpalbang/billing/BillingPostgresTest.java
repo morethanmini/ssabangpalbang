@@ -19,6 +19,7 @@ import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -27,6 +28,7 @@ class BillingPostgresTest {
     @Container static final PostgreSQLContainer<?> PG=Be033PostgresContainerFactory.create();
     JdbcTemplate jdbc; TransactionTemplate tx; BillingService service; InquiryWorkflowService workflow;
     long member,business,admin,profile; final Instant now=Instant.parse("2026-11-02T04:00:00Z");
+    final Instant billingNow=Instant.parse("2026-12-01T04:00:00Z"); // Historical source, closed November aggregation.
     final LocalDate from=LocalDate.parse("2026-11-01"),to=LocalDate.parse("2026-12-01");
     AdminBmAccessService access;
     @BeforeEach void setup() {
@@ -39,7 +41,7 @@ class BillingPostgresTest {
         jdbc.update("INSERT INTO partner_profile_region(partner_id,region_code) VALUES (?,'11680')",profile);
         access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(admin);
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
-        service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,
+        service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,
             new BillingPolicy(true),new BillingSourceService(jdbc,p));
         workflow=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
@@ -64,7 +66,7 @@ class BillingPostgresTest {
     BillingViews.Invoice invoice(UUID contract) {return tx.execute(s->service.createInvoice(business,new BillingRequests.Invoice(UUID.randomUUID(),true,contract,from,to)));}
     BillingViews.Invoice act(BillingViews.Invoice i,String action) {return tx.execute(s->service.act(business,i.id(),new BillingRequests.Action(UUID.randomUUID(),i.version(),true,action,"synthetic-evidence")));}
     BillingViews.Invoice pay(BillingViews.Invoice i,long amount,UUID reversal) {
-        return tx.execute(s->service.payment(business,i.id(),new BillingRequests.Payment(UUID.randomUUID(),i.version(),true,amount,now,"synthetic-bank-ref",reversal)));
+        return tx.execute(s->service.payment(business,i.id(),new BillingRequests.Payment(UUID.randomUUID(),i.version(),true,amount,billingNow,"synthetic-bank-ref",reversal)));
     }
     @Test void incompleteTermsStayDraftAndProductionRequestsAreAlwaysBlocked() {
         var t=new BillingTerms("MOVING",profile,"synthetic","v1",from,to,null,null,null,null,null,null,null,null,null,null);
@@ -151,7 +153,7 @@ class BillingPostgresTest {
     }
     @Test void changedQualificationPolicyBlocksAnExistingDraft() {
         inquiry();var i=invoice(contract().id());
-        service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),
+        service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),
             new BillingSourceService(jdbc,new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q2")));
         assertThatThrownBy(()->act(i,"ISSUE")).isInstanceOf(BusinessException.class);
     }
@@ -199,7 +201,7 @@ class BillingPostgresTest {
     }
     @Test void resolvedDisputeCanBeReleasedWithoutRewritingTheOriginalQualificationSnapshot() {
         UUID source=inquiry();var i=act(invoice(contract().id()),"ISSUE");action(source,4,"DISPUTE");i=act(i,"HOLD");
-        Instant later=now.plusSeconds(60);
+        Instant later=billingNow.plusSeconds(60);
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
         workflow=new InquiryWorkflowService(jdbc,Clock.fixed(later,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
@@ -207,5 +209,37 @@ class BillingPostgresTest {
         service=new BillingService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,p));
         i=act(i,"RELEASE");assertThat(i.state()).isEqualTo("ISSUED");
         assertThat(i.sources()).singleElement().satisfies(x->{assertThat(x.version()).isEqualTo(4);assertThat(x.qualifiedAt()).isEqualTo(now);});
+    }
+    @Test void anOpenLeadPeriodMayBeEstimatedButMustNotReserveAnInvoiceInterval() {
+        inquiry();var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
+        service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,p));
+        var c=contract();assertThat(tx.execute(s->service.estimate(business,c.id(),from,to)).quantity()).isEqualTo(1);
+        assertThatThrownBy(()->invoice(c.id())).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_invoice WHERE business_id=?",Long.class,business)).isZero();
+    }
+    @Test void withdrawalCannotCommitInTheGapBetweenEligibilityReadAndCollection() throws Exception {
+        inquiry();var i=act(invoice(contract().id()),"ISSUE");
+        var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
+        var checked=new CountDownLatch(1);var proceed=new CountDownLatch(1);var calls=new AtomicInteger();
+        var source=spy(new BillingSourceService(jdbc,p));
+        doAnswer(a->{boolean result=(boolean)a.callRealMethod();if(calls.getAndIncrement()==0){checked.countDown();if(!proceed.await(30,TimeUnit.SECONDS))throw new IllegalStateException("test gate timed out");}return result;})
+            .when(source).unchanged(anyLong(),any(BillingTerms.class),anyList());
+        service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),source);
+        var pool=Executors.newSingleThreadExecutor();var paid=pool.submit(()->pay(i,5000,null));boolean blocked=false;
+        try {
+            assertThat(checked.await(30,TimeUnit.SECONDS)).isTrue();
+            try {
+                tx.executeWithoutResult(s->{jdbc.execute("SET LOCAL lock_timeout='250ms'");
+                    // Same member row and status transition as MemberWithdrawalService.requestWithdrawal.
+                    jdbc.update("UPDATE member SET status='WITHDRAWN',deleted_at=? WHERE id=?",Timestamp.from(now),member);});
+            } catch(org.springframework.dao.DataAccessException e) {
+                assertThat(e.getMostSpecificCause()).isInstanceOf(java.sql.SQLException.class);
+                assertThat(((java.sql.SQLException)e.getMostSpecificCause()).getSQLState()).isEqualTo("55P03");blocked=true;
+            } finally {proceed.countDown();}
+            var result=paid.get(30,TimeUnit.SECONDS);assertThat(blocked).as("withdrawal must wait for the collecting transaction's member lock").isTrue();
+            assertThat(result.paid()).isEqualTo(5000);
+            tx.executeWithoutResult(s->jdbc.update("UPDATE member SET status='WITHDRAWN',deleted_at=? WHERE id=?",Timestamp.from(now),member));
+            assertThatThrownBy(()->pay(result,6000,null)).isInstanceOf(BusinessException.class);
+        } finally {proceed.countDown();pool.shutdownNow();}
     }
 }
