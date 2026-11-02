@@ -12,8 +12,11 @@ from app.messaging.kafka_photo_job import (
     create_photo_job_kafka_clients,
 )
 from app.messaging.result_lease_store import RedisResultLeaseStore
+from app.prompts.photo_item_suggestion import RESPONSE_SCHEMA as SUGGESTION_SCHEMA
+from app.providers.llm_provider import create_llm_provider
 from app.providers.photo_store import MediaGatewayPhotoStore
 from app.schemas.photo_job import PHOTO_JOB_FINAL_RESULT_ADAPTER
+from app.services.photo_item_suggestion import PhotoItemSuggestionService
 from app.services.photo_job_service import PhotoJobService
 
 logger = logging.getLogger(__name__)
@@ -68,6 +71,10 @@ def create_photo_job_runtime(settings: PhotoJobSettings) -> PhotoJobRuntime:
         ),
         timeout_seconds=settings.timeout_seconds,
         max_concurrency=settings.max_concurrency,
+        # PHOTO_SUGGESTION_AI_* overrides the shared AI_* provider settings.
+        suggestion=PhotoItemSuggestionService(
+            create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION")
+        ),
     )
     leases = RedisResultLeaseStore(
         adapter=PHOTO_JOB_FINAL_RESULT_ADAPTER,
