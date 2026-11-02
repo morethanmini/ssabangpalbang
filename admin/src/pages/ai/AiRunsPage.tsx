@@ -133,7 +133,9 @@ function SummaryCard({
             : current.topReasonCodes.map((r) => `${r.reasonCode} ${r.count}`).join(', ')}
         </Descriptions.Item>
         <Descriptions.Item label="도입 전 기준선">없음(기록 도입 전 데이터 없음)</Descriptions.Item>
-        <Descriptions.Item label="이력 보존기간·재시도 한도">팀 합의 전</Descriptions.Item>
+        <Descriptions.Item label="이력 보존기간·재시도 한도">
+          보존 1년(자동 정리 미구현) · AI 제공자 호출 최대 3회, 처리권 재선점·재요청은 상한 없이 모두 기록
+        </Descriptions.Item>
       </Descriptions>
     </Card>
   );

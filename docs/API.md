@@ -36388,7 +36388,7 @@ URI: /api/v1/admin/review/residence-evidence-files/{fileId}/view-url
 ## 관리자 AI 실행 조회 (ADMIN-002 B1)
 
 Base URI: `/api/v1/admin/ai-ops/executions`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + `AI_OPS` 권한 필요. 읽기 전용이라 XSRF 헤더는 필요 없다. 앱 JWT는 사용할 수 없다. 담당: 윤다인(2026-10-26).
-AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간도 미정이며, 비교 기간·도입 전 기준선은 제공하지 않는다. 관리자 웹 `/ai/runs`의 "직전 같은 기간 비교"는 화면이 `/summary`를 직전 기간 `from`·`to`로 한 번 더 호출해 계산한다.
+AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간은 1년이다(2026-11-02 결정, 기간이 지난 행의 자동 정리는 아직 없음). 비교 기간·도입 전 기준선은 제공하지 않는다. 관리자 웹 `/ai/runs`의 "직전 같은 기간 비교"는 화면이 `/summary`를 직전 기간 `from`·`to`로 한 번 더 호출해 계산한다.
 
 | Method | URI (base 기준) | 성공 `code` | 설명 |
 | --- | --- | --- | --- |
@@ -36398,6 +36398,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 공통 필터(`/`, `/summary`, 모두 선택): `featureType`(`REPORT`·`CHECKLIST`), `status`(`PENDING`·`IN_PROGRESS`·`SUCCEEDED`·`FAILED`), `recordState`(`COMPLETE`·`IN_PROGRESS`·`INCOMPLETE`), `fallbackTier`(`NONE`·`CATALOG`·`HARDCODED`·`DETERMINISTIC`), `from`·`to`(요청 시각 `requestedAt`, ISO-8601 오프셋 일시, 양끝 포함). 모델·프롬프트 버전·원인 코드 필터는 없다(모델별 시도 수와 상위 원인 코드는 `/summary`로 본다).
 목록 전용: `cursor`(이전 응답의 `nextCursor`, 1 이상), `size`(1~100, 기본 20).
+
+요청과 시도(2026-11-02 재시도 정책 결정): `totalRuns`·목록 한 줄은 업무 요청(Run) 단위이고, `attemptCount`·상세 `attempts[]`는 실제 처리 시도 단위다. 기존 결과를 재사용한 요청은 시도 0회다. 같은 체크리스트 생성 시도 ID로 다시 보낸 요청은 같은 Run에 합쳐진다. 리포트 처리권 재선점은 같은 Run의 새 시도(`LEASE_RECLAIM`)이고, 사용자 재요청은 새 Run(`USER_RETRY`)이다. AI 서비스의 제공자 호출은 호출당 최대 3회이며, 처리권 재선점·사용자 재요청에는 횟수 상한이 없다(모두 기록).
 
 오류 응답
 
