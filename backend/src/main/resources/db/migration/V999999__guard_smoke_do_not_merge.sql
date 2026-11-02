@@ -1,0 +1,1 @@
+DO $guard$ BEGIN RAISE NOTICE 'Flyway guard validation only; do not merge'; END; $guard$;
