@@ -53,8 +53,10 @@ export function PresaleInquirySheet({
   const session = useRef<PresaleInquirySession | null>(null);
   const invalidated = useRef(false);
   const campaignState = useRef(campaignUnavailable);
-  campaignState.current = campaignUnavailable;
-  const [state, setState] = useState<InquirySnapshot>({
+  useEffect(() => {
+    campaignState.current = campaignUnavailable;
+  }, [campaignUnavailable]);
+  const [state, setState] = useState<InquirySnapshot & { campaignInvalidated?: boolean }>({
     phase: 'LOADING',
     terms: null,
     displayName: '',
@@ -99,6 +101,7 @@ export function PresaleInquirySheet({
     setState({
       ...current.getSnapshot(),
       phase: 'UNAVAILABLE',
+      campaignInvalidated: true,
       message: unknown
         ? '광고 안내가 종료되어 신청 정보를 지웠어요. 이미 접수되었을 수 있으니 기존 신청을 확인한 뒤 다시 신청해 주세요.'
         : '현재 상담 신청을 받을 수 없는 광고예요. 입력 정보를 지웠어요.',
@@ -272,7 +275,7 @@ export function PresaleInquirySheet({
                 {state.message}
               </Text>
             ) : null}
-            {['ERROR', 'UNAVAILABLE'].includes(state.phase) && !invalidated.current ? (
+            {['ERROR', 'UNAVAILABLE'].includes(state.phase) && !state.campaignInvalidated ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {

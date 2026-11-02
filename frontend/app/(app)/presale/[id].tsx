@@ -91,7 +91,7 @@ function ActivePresaleDetail({
     mounted = useRef(true),
     screenLive = useRef(true);
   const [inquiryOpen, setInquiryOpen] = useState(false);
-  const inquirySite = useRef(''); // Non-PII context captured on explicit opening, not on polling.
+  const [inquirySite, setInquirySite] = useState(''); // Non-PII display context, not contact data.
   const closeInquiry = useCallback(() => setInquiryOpen(false), []);
   useFocusEffect(
     useCallback(() => {
@@ -145,7 +145,7 @@ function ActivePresaleDetail({
   const live = currentPresaleDetail(query.data, renderActive, query.isError, now);
   const openInquiry = () => {
     if (live && isCurrent()) {
-      inquirySite.current = live.item.siteName;
+      setInquirySite(live.item.siteName);
       setInquiryOpen(true);
     }
   };
@@ -215,7 +215,7 @@ function ActivePresaleDetail({
         <PresaleInquirySheet
           campaignId={campaignId}
           sessionVersion={sessionVersion}
-          siteName={inquirySite.current}
+          siteName={inquirySite}
           transport={authenticatedFetch}
           isCurrent={isCurrent}
           onClose={closeInquiry}
