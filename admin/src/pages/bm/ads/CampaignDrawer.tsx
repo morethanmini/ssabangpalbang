@@ -12,6 +12,7 @@ import {
   Modal,
   Segmented,
   Skeleton,
+  Table,
   Tag,
   Typography,
 } from 'antd';
@@ -24,8 +25,10 @@ import {
   changeCampaignStatus,
   deleteCampaign,
   getCampaign,
+  getCampaignAudits,
   reviewCampaign,
   type Campaign,
+  type CampaignAudit,
   type CampaignReview,
   type CampaignStatus,
 } from '@/api/campaigns';
@@ -37,6 +40,8 @@ import { formatAdminId, formatDateTime, formatNumber } from '@/utils/format';
 
 import {
   blockerLabel,
+  CAMPAIGN_AUDIT_ACTION_LABELS,
+  CAMPAIGN_DECISION_LABELS,
   CAMPAIGN_ERROR_COPY,
   CAMPAIGN_STATUS_COLORS,
   CAMPAIGN_STATUS_LABELS,
@@ -95,6 +100,10 @@ function CampaignDetail({
     queryKey: businessKeys.detail(businessId ?? 0),
     queryFn: () => getBusiness(businessId as number),
     enabled: businessId !== undefined,
+  });
+  const audits = useQuery({
+    queryKey: campaignKeys.audits(id),
+    queryFn: () => getCampaignAudits(id),
   });
   const [action, setAction] = useState<Action | null>(null);
 
@@ -214,6 +223,13 @@ function CampaignDetail({
         onApplied={refreshAfterChange}
       />
 
+      <Divider titlePlacement="start">변경·검수 이력</Divider>
+      {audits.isError ? (
+        <Alert type="warning" showIcon title="변경 이력을 불러오지 못했어요." />
+      ) : (
+        <AuditTable audits={audits.data?.items} loading={audits.isLoading} />
+      )}
+
       <ReasonModal
         campaign={campaign}
         action={action?.kind === 'review' ? null : action}
@@ -247,6 +263,35 @@ function setText(setter: (value: string) => void) {
 }
 
 /** 상태 변경·삭제. 검수 요청은 빠진 자료가 있으면 먼저 보여 주고 막습니다. */
+function AuditTable({ audits, loading }: { audits?: CampaignAudit[]; loading: boolean }) {
+  return (
+    <Table<CampaignAudit>
+      size="small"
+      rowKey="auditId"
+      loading={loading}
+      dataSource={audits}
+      pagination={false}
+      columns={[
+        { title: '시각', width: 140, render: (_, a) => formatDateTime(a.createdAt) },
+        {
+          title: '내용',
+          render: (_, a) => {
+            const action = CAMPAIGN_AUDIT_ACTION_LABELS[a.action] ?? a.action;
+            const decision = a.decision ? ` · ${CAMPAIGN_DECISION_LABELS[a.decision]}` : '';
+            const status =
+              a.fromStatus && a.fromStatus !== a.toStatus
+                ? ` · ${CAMPAIGN_STATUS_LABELS[a.fromStatus]} → ${CAMPAIGN_STATUS_LABELS[a.toStatus]}`
+                : '';
+            return `${action}${decision}${status}`;
+          },
+        },
+        { title: '사유', render: (_, a) => a.reason },
+        { title: '관리자', width: 90, render: (_, a) => formatAdminId(a.actorAdminId) },
+      ]}
+    />
+  );
+}
+
 function ReasonModal({
   campaign,
   action,

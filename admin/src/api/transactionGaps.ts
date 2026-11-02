@@ -168,20 +168,6 @@ export interface ReprocessSummary {
   excluded: number;
 }
 
-export interface RecollectRequest {
-  lawdCodes: string[];
-  fromYm: string;
-  toYm: string;
-}
-
-export interface RecollectResult {
-  runKey: string;
-  jobExecutionId: number;
-  lawdCodes: string[];
-  fromYm: string;
-  toYm: string;
-}
-
 const GAPS = '/apartment/transaction-gaps';
 
 export const getTransactionGapGroups = (filter: TransactionGapGroupFilter = {}) =>
@@ -214,10 +200,6 @@ export const getTransactionSources = (key: { gapKey: string } | { dedupKey: stri
   request<TransactionSourceResponse>('/apartment/transaction-sources', {
     query: 'gapKey' in key ? { gapKey: key.gapKey } : { dedupKey: key.dedupKey },
   });
-
-/** 202. 비동기 적재 Job 실행(공공데이터 호출) */
-export const recollectTransactions = (body: RecollectRequest) =>
-  request<RecollectResult>('/apartment/transactions/recollect', { method: 'POST', body });
 
 export const transactionGapKeys = {
   all: ['admin', 'apartment', 'transaction-gaps'] as const,

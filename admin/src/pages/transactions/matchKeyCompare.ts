@@ -24,6 +24,17 @@ export const KEY_FIELD_LABELS: Readonly<Record<KeyField, string>> = {
   legalDong: '법정동',
 };
 
+/**
+ * 연도 비교 행 이름. 원문 buildYear(연도)와 아파트 completionYearMonth(YYYY-MM)를 같은 "준공연도"로 보여 줍니다.
+ */
+export const COMPLETION_YEAR_LABEL = '준공연도';
+
+/** "1977-06" → "1977". 4자리 연도로 시작하지 않으면 그대로 */
+export function completionYear(yearMonth: string | null | undefined): string | null {
+  if (!yearMonth) return null;
+  return /^[0-9]{4}/.test(yearMonth) ? yearMonth.slice(0, 4) : yearMonth;
+}
+
 export const MATCH_KEY_COPY = {
   rawPrefix: '원래 값: ',
   noRaw: '원래 값 없음',
@@ -308,7 +319,7 @@ export interface CompareRowData {
   label: string;
   left: string;
   right: string;
-  /** 배경 강조. 건축연도 행(BUILD_YEAR_GAP)에만 씀. 키 3행은 글자색으로만 */
+  /** 배경 강조. 준공연도 행(BUILD_YEAR_GAP)에만 씀. 키 3행은 글자색으로만 */
   differs: boolean;
   keyTone?: KeyTone;
   leftTooltip?: string;

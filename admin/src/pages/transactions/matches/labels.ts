@@ -28,7 +28,7 @@ export const REVIEW_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 export const WARNING_LABELS: Readonly<Record<string, string>> = {
   ADDRESS_MISMATCH: '주소 차이 확인 필요',
-  BUILD_YEAR_GAP: '건축연도 차이 확인 필요',
+  BUILD_YEAR_GAP: '준공연도 차이 확인 필요',
   MULTIPLE_ROAD_CANDIDATES: '같은 주소 후보 여러 개 확인 필요',
 };
 
@@ -43,9 +43,9 @@ export const WARNING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   ADDRESS_MISMATCH:
     '원문 도로명·법정동이 연결된 아파트 주소와 달라요. 표기 차이일 수도 있으니 원문과 아파트 정보를 함께 확인해 주세요.',
   BUILD_YEAR_GAP:
-    '원문 건축연도와 아파트 준공연월이 3년 이상 차이 나요. 재건축·표기 차이일 수도 있으니 확인해 주세요.',
+    '원문과 아파트의 준공연도가 3년 이상 차이 나요. 재건축·표기 차이일 수도 있으니 확인해 주세요.',
   MULTIPLE_ROAD_CANDIDATES:
-    '같은 도로명 주소를 쓰는 단지가 2개 이상이에요. 아래 후보와 이름·단지코드·준공연월·세대수·위치를 비교해 주세요.',
+    '같은 도로명 주소를 쓰는 단지가 2개 이상이에요. 아래 후보와 이름·단지코드·준공연도·세대수·위치를 비교해 주세요.',
 };
 
 export const RELINK_OPERATION_LABELS: Readonly<Record<string, string>> = {

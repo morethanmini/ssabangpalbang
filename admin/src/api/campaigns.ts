@@ -85,6 +85,23 @@ export interface CampaignReview {
   reason: string;
 }
 
+export interface CampaignAudit {
+  auditId: number;
+  actorAdminId: number | null;
+  action: string;
+  fromStatus: CampaignStatus | null;
+  toStatus: CampaignStatus;
+  revision: number;
+  campaignVersion: number;
+  decision: 'APPROVE' | 'REQUEST_CHANGES' | null;
+  reason: string;
+  createdAt: string;
+}
+
+export interface CampaignAuditList extends Omit<CampaignList, 'items'> {
+  items: CampaignAudit[];
+}
+
 const BASE = '/bm/presale-campaigns';
 
 export const campaignKeys = {
@@ -92,6 +109,7 @@ export const campaignKeys = {
   lists: () => [...campaignKeys.all, 'list'] as const,
   list: (page: number, size: number) => [...campaignKeys.lists(), page, size] as const,
   detail: (id: number) => [...campaignKeys.all, 'detail', id] as const,
+  audits: (id: number) => [...campaignKeys.all, 'audits', id] as const,
 };
 
 export function getCampaigns(page: number, size: number): Promise<CampaignList> {
@@ -100,6 +118,10 @@ export function getCampaigns(page: number, size: number): Promise<CampaignList> 
 
 export function getCampaign(id: number): Promise<Campaign> {
   return request(`${BASE}/${id}`);
+}
+
+export function getCampaignAudits(id: number): Promise<CampaignAuditList> {
+  return request(`${BASE}/${id}/audits`, { query: { page: 0, size: 50 } });
 }
 
 export function createCampaign(

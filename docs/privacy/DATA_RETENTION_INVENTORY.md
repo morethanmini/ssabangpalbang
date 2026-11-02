@@ -77,7 +77,7 @@
 | 스터디장이 쓴 스터디 제목·소개·목표·공지·일정(모임 장소)·멤버 | `study`·`study_notice`·`schedule`·`study_member` V1:159~207 | gps | on | 스터디 존속 동안 | — | — | **남김(공동 기록, Q3c).** API.md·웹 안내에 고지. 진행 중 스터디는 취소(`MemberDataPurgeService.java:75`) |
 | 리포트·근거·공개본·동의 | `report` V1:327, `report_evidence` V1:344, `report_publication` V79·V80 | 후속(AI) | 생성 확인 필요(`REPORT_KAFKA_ENABLED` 기본 false) | 스터디 공동 결과물로 유지 | — | — | 남김(고지됨) |
 | RAG 문서(리포트 청크·임베딩) | `apartment_rag_document` V1:514·V35, AI `db.py:105` `_DELETE_INELIGIBLE_REPORT_DOCUMENTS` | 후속(AI) | 확인 필요 | 리포트와 같음 | 리포트 비공개 전환 | AI 색인 CLI | 남김. 색인 전 개인정보 가림 `report_documents.py:273` |
-| AI 실행 이력(코드·건수) | `ai_execution_run/attempt/event` V47, `AiExecutionWriter.java:252` | 후속 | on | 유지(개인 내용 없음) | — | — | 남김(`member_id`는 익명화된 회원) |
+| AI 실행 이력(코드·건수) | `ai_execution_run/attempt/event` V47, `AiExecutionWriter.java:252` | 후속 | on | 1년(2026-11-02 결정, S15P31F104-208). 개인 내용 없음 | 기간 도래 | 정리 작업 미구현(Deferred) | 남김(`member_id`는 익명화된 회원) |
 | 관리자 계정·접근 기록(login_id·IP·행위·대상: 로그인·신고 대상 열람. 증빙 열람은 아래 `residence_evidence_access_log`) | `admin_account`·`admin_audit_log` V48, V82 | 후속(운영) | on | 접근 기록 1년(PM-010 #6) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 회원과 무관 |
 | 거주 증빙 원본 메타(회원 ID·업로드 키·최종 키·형식·크기·파기 예약·사유) (S15P31F104-221) | `residence_evidence_file` V88:6, 218 호출 API `ResidenceEvidenceFileService`(`reserveUpload`·`confirmUpload`·`scheduleRetention`·`destroySoon`) | 후속(221·218) | **off**(`SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED` 코드 기본 false, 운영 Compose에 키 없음. 운영에 행 없음) | 원본: 승인·반려 확정 후 30일(PM-010 #3, 설정 `retention-after-decision: 30d`). 확인 안 된 업로드는 예약 만료 +24시간(`abandoned-upload-grace`). 파기 뒤 메타 행 보존 `미정(Q13)` | 4종: 확정 +30일(`scheduleRetention`, `RETENTION_EXPIRED`), 신청 취소(`destroySoon`, `CANCELED`), 탈퇴 파기(`MemberDataPurgeRepository.markResidenceEvidenceForDestruction`, `MEMBER_PURGED`), 업로드 미확인(`UPLOAD_ABANDONED`) | `ResidenceEvidenceDestructionScheduler`(10분 주기, 100행, `FOR UPDATE SKIP LOCKED`, 플래그 `SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED` 기본 false) → 게이트웨이 delete(업로드 키, 최종 키). 실패 행은 다음 주기 재시도 | `deletePersonalData`가 예약: 탈퇴 파기 시 `destroy_after = LEAST(COALESCE(destroy_after, now), now)`. 기존 예약이 없거나 now보다 늦으면 파기 시각을 now로 당기고 사유를 `MEMBER_PURGED`로 바꾼다. 기존 예약이 더 이르면 시각·사유를 그대로 둔다. 원본 삭제는 위 파기 작업(꺼져 있으면 예약만). 행은 `DESTROYED`로 남음 |
 | 증빙 열람 기록(admin_account_id·login_id·행위 `EVIDENCE_VIEWED`/`EVIDENCE_VIEW_DENIED`·증빙 ID·IP) (S15P31F104-221) | `residence_evidence_access_log` V88:45, `ResidenceEvidenceAuditRecorder`. 서명 URL·객체 키는 저장하지 않음 | 후속(운영) | off(기능이 꺼져 있으면 기록 없음) | 1년(PM-010 #6, 관리자 접근 기록), 월 1회 점검 | 기간 도래 | **정리 작업 없음**(Deferred, 2027-10 전 구현. 221 Q6) | 회원과 무관 |
@@ -213,6 +213,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | 임장 리포트·공개본 | 후속 | 스터디 공동 결과물로 유지 | — | 남김 | — | — | API.md, 웹, 앱 |
 | 신고 기록 | 후속 | 처리 후 1년. 스냅샷은 이의제기 기간 종료 시 | 기간 도래, 탈퇴 시 신고자 연결 끊기 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 30일 | 웹("처리 후 1년"), 처리방침 |
 | 관리자 접근 기록(`admin_audit_log`. 증빙 열람은 아래 "증빙 열람 기록" 행) | 후속(운영) | 1년 | 기간 도래 | 정리 작업 미구현(Deferred) | 백엔드(예정) | 덤프 30일 | 처리방침(개인정보취급자) |
+| AI 실행 이력(`ai_execution_run/attempt/event`, S15P31F104-208) | 후속 | 1년(2026-11-02 결정) | 기간 도래 | 정리 작업 미구현(Deferred). 탈퇴 시 `member_id`는 익명화된 회원 행을 가리킴 | 백엔드(예정) | 덤프 30일 | 확인 필요(124 처리방침에 AI 운영 기록 항목 포함 여부) |
 | 거주 증빙 원본 | 후속(221 기반, 218 제출) | 승인·반려 확정 후 30일 | 확정 +30일, 신청 취소, 탈퇴 파기, 업로드 미확인(+24시간) | 저장소 원본 삭제(업로드 키·최종 키), 행은 `DESTROYED` | `ResidenceEvidenceDestructionScheduler`(플래그 `SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED`), 218이 `scheduleRetention`·`destroySoon` 호출. **운영 비활성**(`SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED=false`) | DB 덤프엔 메타데이터만(`residence_evidence_file`), 원본은 저장소 수명주기. 복원 뒤 재파기(INF-007) | 처리방침, 증빙 동의 화면(219·220) |
 | 실명 결과 | 후속(218·BE-075) | 심사 중에만 암호화 보관, 원본과 같이 파기(PM-010 #4) | 원본과 같음 | 미구현(218 범위) | 218 구현 | 덤프 30일 | 처리방침 |
 | 증빙 열람 기록 | 후속(운영, 221) | 1년(PM-010 #6), 월 1회 점검 | 기간 도래 | 정리 작업 미구현(Deferred, 2027-10 전) | 백엔드(예정) | 덤프 30일 | 처리방침(개인정보취급자) |
@@ -448,3 +449,8 @@ V96은 기존 문의 원장에 업체 수락/거절·유효/무효/분쟁 상태
 | 2026-10-30 | S15P31F104-221 B: 거주 증빙 저장·열람 기록 행(V88), 원본 저장소·외부 전송·백업 행, 5절 계약 행을 실제 경로·플래그로, 5-4 구현 표와 6절 체크리스트 처리, Q13(파기된 증빙 메타 행 보존) 추가. 기능은 운영 비활성 | S15P31F104-221 |
 | 2026-10-30 | S15P31F104-221 수정 라운드1: 증빙 파기 사유 규칙을 실제 동작으로(탈퇴는 `LEAST(COALESCE(destroy_after, now), now)`, 기존 예약이 없거나 늦을 때만 `MEMBER_PURGED`), `scheduleRetention`은 `STORED` 뒤에만(리뷰 m1·m3) | S15P31F104-221 |
 | 2026-10-30 | S15P31F104-147: 신고 스냅샷 대상에 받은 1:1 쪽지 본문 추가(`content_report.target_type='MESSAGE'`, V91). origin/develop에 V89(S15P31F104-236)가 있고 V88 중복 해소(!163)로 챗봇 생성 추적이 V90을 써서 V91로 정함 | S15P31F104-147 |
+## BE-042 테스트 계약·청구 원장 (2026-11-02)
+
+`bm_billing_contract/invoice/source/adjustment/payment/operation`은 기본 비활성·TEST_ONLY, 로컬/격리 DB의 합성 데이터만 사용. 실제 고객 계약·은행 증빙·입금 기록 적재 및 실청구 금지. 운영 보존·폐기·법정 증빙 범위는 팀 합의/검토 필요이며 자동 보존기간을 임의 확정하지 않는다.
+
+문의 UUID와 당시 판정 버전/시각은 정산 근거로 별도 보존하되 연락처·이름·member_id·주소는 복제하지 않는다. 원본 문의 정리/회원 삭제가 금융 원본을 연쇄 삭제하지 않는다. 원본 소실 시 재검증 불가로 발행/양수 입금은 차단한다. 증빙 참조는 내부 불투명 ID만 허용하며 원본 문서/토큰/URL/자유 입력 개인정보는 API·로그·CSV에 넣지 않는다. 관리자 ID와 전후 감사 상태는 관리 권한으로만 조회한다. 테스트 데이터 정리는 해당 격리 DB의 명시적 수명주기로 수행하고 운영 원장을 임의 DELETE/DROP하지 않는다.

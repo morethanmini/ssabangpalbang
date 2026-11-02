@@ -61,6 +61,17 @@ public class PresaleCampaignService {
         var result=campaigns.findByDeletedAtIsNull(PageRequest.of(page,size,Sort.by("id").descending()));
         return new CampaignListResponse(result.stream().map(this::response).toList(),page,size,result.getTotalElements(),result.hasNext());
     }
+    /** 삭제된 캠페인의 이력도 관리자에게 돌려준다. */
+    public CampaignAuditListResponse audits(Long id,int page,int size) {
+        access.requireActiveBmAdmin();
+        if(page<0 || size<1 || size>100 || (long)page*size>Integer.MAX_VALUE) invalid();
+        if(!campaigns.existsById(id)) throw new BusinessException(ErrorCode.CAMPAIGN_NOT_FOUND);
+        var result=audits.findByCampaignId(id,PageRequest.of(page,size,Sort.by("id").descending()));
+        return new CampaignAuditListResponse(result.stream().map(a->new CampaignAuditResponse(a.getId(),a.getActorAdminId(),a.getAction(),
+                a.getFromStatus(),a.getToStatus(),a.getRevision(),a.getCampaignVersion(),
+                a.getReviewDetails()==null?null:a.getReviewDetails().decision(),a.getReason(),
+                a.getCreatedAt().atZone(SEOUL).toOffsetDateTime())).toList(),page,size,result.getTotalElements(),result.hasNext());
+    }
     public CampaignResponse update(Long id,CampaignUpdateRequest request) {
         Long actor=access.requireActiveBmAdmin();
         if(request==null) invalid();

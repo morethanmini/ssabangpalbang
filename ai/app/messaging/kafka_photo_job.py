@@ -19,14 +19,14 @@ from pydantic import ValidationError
 from app.config import PhotoJobSettings
 from app.messaging.result_lease_store import ResultLeaseStore
 from app.schemas.photo_job import (
+    PHOTO_JOB_REQUEST_ADAPTER,
     PhotoJobCompletedResult,
     PhotoJobFailedResult,
     PhotoJobProcessingResult,
-    PhotoJobRequest,
     PhotoJobRequestDlq,
     utc_now,
 )
-from app.services.photo_job_service import PhotoJobService
+from app.services.photo_job_service import AnyRequest, PhotoJobService
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +156,7 @@ class PhotoJobKafkaWorker:
                 self._topics.result,
                 request.jobId,
                 PhotoJobProcessingResult(
+                    schemaVersion=request.schemaVersion,
                     jobId=request.jobId,
                     attemptNo=request.attemptNo,
                     stage=request.stage,
@@ -184,9 +185,10 @@ class PhotoJobKafkaWorker:
             await self._leases.release(key, token)
 
     async def _give_up(
-        self, record: Any, request: PhotoJobRequest, key: str, token: str
+        self, record: Any, request: AnyRequest, key: str, token: str
     ) -> None:
         final = PhotoJobFailedResult(
+            schemaVersion=request.schemaVersion,
             jobId=request.jobId,
             attemptNo=request.attemptNo,
             stage=request.stage,
@@ -207,10 +209,10 @@ class PhotoJobKafkaWorker:
             request.attemptNo,
         )
 
-    async def _parse_or_dlq(self, record: Any) -> PhotoJobRequest | None:
+    async def _parse_or_dlq(self, record: Any) -> AnyRequest | None:
         try:
             key = "" if record.key is None else record.key.decode("utf-8")
-            request = PhotoJobRequest.model_validate_json(record.value)
+            request = PHOTO_JOB_REQUEST_ADAPTER.validate_json(record.value)
             if key != request.jobId:
                 raise ValueError("Kafka key must equal jobId")
         except (ValidationError, ValueError, TypeError, UnicodeDecodeError):

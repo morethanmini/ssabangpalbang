@@ -9,6 +9,9 @@ import com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessStatusChangeRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessDeleteRequest;
+import com.ssafy.ssabangpalbang.business.dto.response.BusinessAuditListResponse;
+import com.ssafy.ssabangpalbang.business.dto.response.BusinessAuditResponse;
+import com.ssafy.ssabangpalbang.business.dto.response.BusinessLinksResponse;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessListResponse;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessResponse;
 import com.ssafy.ssabangpalbang.business.repository.BusinessAuditLogRepository;
@@ -79,6 +82,29 @@ public class AdminBusinessService {
                 page, size, result.getTotalElements(), result.hasNext());
     }
 
+    /** 삭제된 업체의 이력도 관리자에게 돌려준다. */
+    public BusinessAuditListResponse audits(Long id, int page, int size) {
+        access.requireActiveBmAdmin();
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        if (!businesses.existsByIdAndProfileBusinessNameIsNotNull(id)) {
+            throw new BusinessException(ErrorCode.BUSINESS_NOT_FOUND);
+        }
+        var result = audits.findByBusinessId(id, PageRequest.of(page, size, Sort.by("id").descending()));
+        return new BusinessAuditListResponse(result.getContent().stream().map(this::toAuditResponse).toList(),
+                page, size, result.getTotalElements(), result.hasNext());
+    }
+
+    public BusinessLinksResponse links(Long id) {
+        access.requireActiveBmAdmin();
+        if (businesses.findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(id).isEmpty()) {
+            throw new BusinessException(ErrorCode.BUSINESS_NOT_FOUND);
+        }
+        return new BusinessLinksResponse(businesses.countCampaigns(id), businesses.countPartnerProfiles(id),
+                businesses.countBrokerOffices(id), businesses.countListings(id));
+    }
+
     public BusinessResponse update(Long id, BusinessUpdateRequest request) {
         Long actorId = access.requireActiveBmAdmin();
         BusinessPartner business = lockVersion(id, request.version());
@@ -138,6 +164,12 @@ public class AdminBusinessService {
                 business.getCreatedByAdminId(), business.getUpdatedByAdminId(), business.hasLegacyActorHistory(),
                 business.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
                 business.getUpdatedAt().atZone(SEOUL).toOffsetDateTime());
+    }
+
+    private BusinessAuditResponse toAuditResponse(BusinessAuditLog log) {
+        return new BusinessAuditResponse(log.getId(), log.getActorAdminId(), log.getAction(), log.getFromStatus(),
+                log.getToStatus(), log.getBusinessVersion(), log.getReason(),
+                log.getCreatedAt().atZone(SEOUL).toOffsetDateTime());
     }
 
     public record CreateResult(BusinessResponse response, boolean alreadyCreated) {}

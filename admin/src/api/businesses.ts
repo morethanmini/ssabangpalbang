@@ -38,6 +38,29 @@ export interface BusinessList {
   hasNext: boolean;
 }
 
+export interface BusinessAudit {
+  auditId: number;
+  actorAdminId: number | null;
+  action: string;
+  fromStatus: BusinessStatus | null;
+  toStatus: BusinessStatus | null;
+  businessVersion: number | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface BusinessAuditList extends Omit<BusinessList, 'items'> {
+  items: BusinessAudit[];
+}
+
+/** 삭제되지 않은 연결 콘텐츠 수 */
+export interface BusinessLinks {
+  campaigns: number;
+  partnerProfiles: number;
+  brokerOffices: number;
+  listings: number;
+}
+
 const BASE = '/bm/businesses';
 
 export const businessKeys = {
@@ -46,6 +69,8 @@ export const businessKeys = {
   list: (page: number, size: number, types: readonly BusinessType[] = []) =>
     [...businessKeys.lists(), page, size, types] as const,
   detail: (id: number) => [...businessKeys.all, 'detail', id] as const,
+  audits: (id: number) => [...businessKeys.all, 'audits', id] as const,
+  links: (id: number) => [...businessKeys.all, 'links', id] as const,
 };
 
 /** types 를 주면 그 유형만 돌려줍니다(화면에서 업체를 고를 때 최근 100개 제한에 다른 유형이 끼지 않게). */
@@ -61,6 +86,14 @@ export function getBusinesses(
 
 export function getBusiness(id: number): Promise<Business> {
   return request(`${BASE}/${id}`);
+}
+
+export function getBusinessAudits(id: number): Promise<BusinessAuditList> {
+  return request(`${BASE}/${id}/audits`, { query: { page: 0, size: 50 } });
+}
+
+export function getBusinessLinks(id: number): Promise<BusinessLinks> {
+  return request(`${BASE}/${id}/links`);
 }
 
 /** 같은 등록의 재시도에는 같은 clientRequestId 를 보냅니다(서버가 200 으로 처음 결과를 돌려줌). */
