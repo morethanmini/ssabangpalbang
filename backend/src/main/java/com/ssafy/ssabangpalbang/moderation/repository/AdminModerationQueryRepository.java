@@ -295,7 +295,7 @@ public class AdminModerationQueryRepository {
             case MEMBER_REVIEW -> """
                     SELECT t.id, t.reviewer_id AS author_id, m.nickname AS author_nickname, NULL::TEXT AS title,
                            t.content AS body, t.study_id AS parent_id, NULL::TEXT AS category,
-                           t.rating::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           t.rating::NUMERIC AS rating, t.status AS raw_state,
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM member_review t
                     LEFT JOIN member m ON m.id = t.reviewer_id

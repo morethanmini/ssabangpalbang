@@ -27,7 +27,14 @@ test('AI 내용은 서버 사유 중 5개, 사람이 쓴 내용은 7개 전부�
     );
     assert.equal(contentReportTitle(targetType), 'AI 내용 신고');
   }
-  for (const targetType of ['POST', 'COMMENT', 'CHAT_MESSAGE', 'APARTMENT_REVIEW', 'MESSAGE']) {
+  for (const targetType of [
+    'POST',
+    'COMMENT',
+    'CHAT_MESSAGE',
+    'APARTMENT_REVIEW',
+    'MESSAGE',
+    'MEMBER_REVIEW',
+  ]) {
     const values = contentReportReasons(targetType).map((reason) => reason.value);
     assert.deepEqual(values, [
       'ABUSE',
@@ -146,4 +153,23 @@ test('받은 쪽지 신고는 notificationId 를 대상 id 로, 문구 위치 �
     ),
     { targetType: 'MESSAGE', targetId: 81, reason: 'ABUSE', description: null },
   );
+});
+
+test('스터디원 평가는 사람이 쓴 글 사유 7종을 쓴다', () => {
+  assert.equal(contentReportReasons('MEMBER_REVIEW').length, 7);
+  assert.equal(contentReportTitle('MEMBER_REVIEW'), '신고하기');
+});
+
+test('스터디원 평가 신고는 reviewId 만 대상 id 로, 문구 위치·작성자 정보 없이 보낸다', () => {
+  const request = buildContentReportRequest(
+    { targetType: 'MEMBER_REVIEW', targetId: 120, targetPart: null },
+    'ABUSE',
+    '',
+  );
+  assert.deepEqual(request, {
+    targetType: 'MEMBER_REVIEW',
+    targetId: 120,
+    reason: 'ABUSE',
+    description: null,
+  });
 });
