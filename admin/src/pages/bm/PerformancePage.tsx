@@ -26,6 +26,7 @@ import {
   validatePeriod,
   applyPerformancePeriod,
   unavailableStageLabel,
+  inquiryStageLabel,
 } from '@/features/bm/operations/operationModel';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
@@ -188,14 +189,7 @@ export function PerformancePage() {
                   {
                     title: '단계',
                     dataIndex: 'stage',
-                    render: (v) =>
-                      (
-                        ({
-                          INQUIRY_RECEIVED: '접수',
-                          INQUIRY_DELIVERED: '수동 전달 기록',
-                          INQUIRY_COMPLETED: '상담 목적 달성',
-                        }) as Record<string, string>
-                      )[v] ?? v,
+                    render: inquiryStageLabel,
                   },
                   { title: '건수', dataIndex: 'count' },
                 ]}
