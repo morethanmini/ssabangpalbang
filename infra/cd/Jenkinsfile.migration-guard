@@ -1,0 +1,53 @@
+// OPS-FLYWAY-001. Install as a separate job, NOT F104-backend-ci.
+// Provisioning replaces only __GUARD_RELEASE__ with a reviewed full Git SHA.
+// Never load this pipeline or executable code from an MR/source branch.
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+        timeout(time: 4, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '40'))
+    }
+    triggers { cron('* * * * *') }
+    environment {
+        TRUSTED_GUARD = '/opt/f104-migration-guard/releases/__GUARD_RELEASE__'
+        REVIEW_EXPORT = '/opt/f104-migration-guard/review-snapshot.json'
+        PYTHONUNBUFFERED = '1'
+        GIT_TERMINAL_PROMPT = '0'
+        GIT_TRACE = '0'
+        GIT_TRACE_CURL = '0'
+        GIT_CURL_VERBOSE = '0'
+    }
+    stages {
+        stage('Read F104 Git objects only') {
+            steps {
+                checkout([$class: 'GitSCM', branches: [[name: '*/develop']],
+                    doGenerateSubmoduleConfigurations: false,
+                    extensions: [[$class: 'CloneOption', shallow: false, noTags: true, honorRefspec: true]],
+                    userRemoteConfigs: [[url: 'https://lab.ssafy.com/s15-final/S15P31F104.git',
+                        credentialsId: 'f104-gitlab-readonly',
+                        refspec: '+refs/heads/develop:refs/remotes/origin/develop +refs/merge-requests/*/head:refs/remotes/origin/mr/*']]])
+            }
+        }
+        stage('Trusted Flyway MR gate') {
+            steps {
+                withCredentials([string(credentialsId: 'f104-gitlab-migration-status', variable: 'F104_GITLAB_STATUS_TOKEN')]) {
+                    sh '''#!/bin/sh
+set +x
+set -eu
+# A root-installed release is authoritative. Never execute workspace/infra/cd.
+test "$(stat -c %u "$TRUSTED_GUARD/migration_mr_gate.py")" = 0
+test "$(stat -c %u "$TRUSTED_GUARD")" = 0
+python3 "$TRUSTED_GUARD/migration_mr_gate.py" \
+    --repo "$WORKSPACE" --no-fetch --review-export "$REVIEW_EXPORT"
+'''
+                }
+            }
+        }
+    }
+    post {
+        success { echo 'Migration checks completed; no production CD request was created.' }
+        failure { echo 'Migration guard blocked, or verification unavailable. Review sanitized reason codes; never bypass the CD review gate.' }
+    }
+}

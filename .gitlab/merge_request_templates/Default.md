@@ -75,6 +75,15 @@
 
 <!-- 리뷰어가 중점적으로 확인해야 하는 부분을 작성해주세요. -->
 
+### Flyway 변경이 있는 경우
+
+- 기존 develop migration 파일의 내용·이름·번호·권한은 변경하지 않았습니다.
+- 최신 develop 기준 `python infra/cd/migration_guard.py --base origin/develop --head HEAD` 결과:
+- 신규 migration 파일명 / SHA-256:
+- 트리거·함수 등 검토 필요 SQL의 운영 담당자 검토 기록(해당 시):
+- MR `flyway-guard` 검사 결과 / 검사한 소스·develop SHA:
+- 운영 적용 여부와 백업·격리 복원 증빙은 MR 코드 검증과 별도로 기록합니다.
+
 
 ## ☑️ 최종 체크리스트
 

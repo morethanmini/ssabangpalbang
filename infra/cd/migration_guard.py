@@ -148,22 +148,32 @@ def load_git_snapshot(repo: Path, ref: str) -> tuple[str, dict[str, bytes]]:
     return sha, files
 
 
-def load_reviews(path: Path, strict: bool = False) -> set[str]:
+def read_protected_bytes(path: Path, strict: bool = False, limit: int = 1024 * 1024) -> bytes:
     if strict and os.name != "posix":
         raise GuardError("REVIEW_TRUST_REQUIRES_POSIX")
     try:
         if path.is_symlink():
             raise GuardError("UNTRUSTED_REVIEW_FILE")
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
                 raise GuardError("UNTRUSTED_REVIEW_FILE")
             if strict and (info.st_uid != 0 or info.st_mode & 0o022):
                 raise GuardError("UNTRUSTED_REVIEW_FILE")
-            text = stream.read(1024 * 1024 + 1).decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+            data = stream.read(limit + 1)
+            if len(data) > limit:
+                raise GuardError("UNTRUSTED_REVIEW_FILE")
+            return data
+    except OSError as exc:
         raise GuardError("REVIEW_FILE_UNAVAILABLE") from exc
+
+
+def parse_review_data(data: bytes) -> set[str]:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise GuardError("INVALID_REVIEW_RECORD") from exc
     reviews = set()
     for raw in text.splitlines():
         line = raw.strip()
@@ -174,6 +184,10 @@ def load_reviews(path: Path, strict: bool = False) -> set[str]:
             raise GuardError("INVALID_REVIEW_RECORD")
         reviews.add(parts[0])
     return reviews
+
+
+def load_reviews(path: Path, strict: bool = False) -> set[str]:
+    return parse_review_data(read_protected_bytes(path, strict))
 
 
 def render_findings(findings: list[Finding]) -> str:

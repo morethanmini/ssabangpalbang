@@ -51,18 +51,20 @@
 
 **Files:**
 - Create: `infra/cd/migration_mr_gate.py`
+- Create: `infra/cd/export_migration_reviews.py`, `infra/cd/f104-migration-review-export.service`, `infra/cd/f104-migration-review-export.timer`
 - Create: `infra/cd/ops/migration_review.py`
 - Create: `infra/cd/Jenkinsfile.migration-guard`
 - Create: `infra/cd/hooks/pre-push`
 - Create: `docs/ops/FLYWAY_MIGRATION_GUARD.md`
 - Modify: `.gitlab/merge_request_templates/Default.md` (append Flyway-specific evidence, preserve existing sections).
-- Test: `infra/cd/test_migration_mr_gate.py`, `infra/cd/test_migration_review.py`
+- Test: `infra/cd/test_migration_mr_gate.py`, `infra/cd/test_migration_operator_review.py`, `infra/cd/test_migration_review_snapshot.py`
 
 **Interfaces:**
 - Adapter consumes Task 1 APIs and exact source/target Git SHAs; no checkout/execution of MR scripts.
 - `GitLabClient` uses the fixed HTTPS F104 API, environment credential, bounded pagination, no redirects and sanitized errors. Status context is `flyway-guard`; review/target/guard digests are part of freshness evidence.
 - Operator CLI registers only an explicitly reviewed regular MR blob matching an expected SHA-256 in the root-owned list, after context/hash/policy validation; CI never calls the mutating registration path.
 - Jenkins definition uses a protected installation, serial execution and timeout; no ready markers, production mounts, arbitrary branches, or whole-app builds. A protected public-hash input may be read without exposing credentials.
+- Host root exports only its checked public review records every 30 seconds; a single root-owned JSON artifact expires after 90 seconds. This preserves host symlink/ownership checks without mounting `/etc` or giving Jenkins an SSH key. Missing/failed/stale exports block CI. The source-record digest, not the export timestamp, determines status freshness.
 
 - [ ] Write failure-first tests for stale/ref mismatch/API errors/redirects/untrusted review input; assert real HTTP protocol and state behavior using local fixtures, not source-text checks.
 - [ ] Implement the adapter, operator-only registration and optional local hook. Reuse existing credentials only if they satisfy required scopes; never silently mint or persist an account-wide token.

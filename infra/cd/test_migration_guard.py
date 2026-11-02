@@ -82,7 +82,7 @@ def test_hash_does_not_approve_dml_and_invalid_utf8_is_blocked():
 
 def git(repo, *args):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
-    p = subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], capture_output=True, env=env)
+    p = subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], input=b"", capture_output=True, env=env, timeout=20)
     assert p.returncode == 0, p.stderr.decode(errors="replace")
     return p.stdout.decode().strip()
 

@@ -1,0 +1,79 @@
+# Flyway 변경 사전 가드 (OPS-FLYWAY-001 / S15P31F104-280)
+
+## 왜 필요한가
+
+V51→V53 같은 적용 이력 변경과 V97 트리거 검토 누락을 운영 CD에서 처음 발견하지 않도록 한다. 가드는 SQL을 실행하지 않고 Git blob과 보호된 검토 해시만 읽는다. 기존 root CD 승인·백업·격리 복원·Flyway 검증은 제거하거나 자동 통과시키지 않는다.
+
+## 개발자 로컬 검사
+
+Python 3.10+ 표준 라이브러리만 필요하다. 임의로 전역 패키지/Git hook 설정을 바꾸지 않는다.
+
+```sh
+git fetch --no-tags origin refs/heads/develop:refs/remotes/origin/develop
+python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
+```
+
+검사는 작업 폴더가 아닌 커밋의 바이트를 본다. 미커밋 변경은 검사 대상이 아니다. 이미 develop에 있는 SQL의 수정·삭제·이름/권한 변경, 중복/동등 버전(V1/V01/V1.0 등), 낮은 번호, 콜백·중첩·심볼릭 링크는 차단한다. 새 파일에 대해서만 SQL 정책을 적용한다. 단순 `ADD NOT NULL`처럼 이전 앱 INSERT를 깨는 변경도 기본값 없이는 차단한다.
+
+`--reviews <public-copy>`는 로컬 참고용일 뿐 운영 승인 증거가 아니다. 서버 CI는 MR 외부의 보호된 검토 기록만 사용한다. 편의용 `infra/cd/hooks/pre-push`는 기존 hook과 충돌 여부를 확인한 뒤 명시적으로 연결한다. MR 병합 전에는 다른 작업 브랜치가 아직 가드를 포함하지 않을 수 있으므로 전역 hooksPath를 바꾸지 않는다.
+
+종료 코드: `0 PASS`, `1 BLOCKED`, `2 ERROR`. 파일명은 JSON escape되며 SQL 원문/리터럴/API 오류 본문/토큰은 로그로 출력하지 않는다.
+
+## 차단 시 조치
+
+- `IMMUTABLE_MIGRATION_CHANGED`: 기존 파일은 원래대로 복구하고 새 버전으로 별도 변경 작성. 이미 적용된 파일 번호를 옮기거나 Flyway repair로 숨기지 않는다.
+- `DUPLICATE_VERSION` / `OUT_OF_ORDER_VERSION`: 최신 develop을 반영하고 사용하지 않은 높은 번호 선택. 동시 MR은 병합 전에 재검증한다.
+- `REVIEW_REQUIRED`: MR 링크·소스 커밋·파일명·SHA-256을 운영 담당자에게 전달해 정확한 바이트를 검토받는다.
+- `UNSUPPORTED_SQL`: 해시 승인만으로는 통과하지 않는다. 임의 함수·DO·DML·DROP 등은 현행 CD 허용 범위 밖이므로 별도 안전한 변경 설계가 필요하다.
+- `STALE_SOURCE` / `STALE_TARGET` / `STALE_REVIEWS`: 입력이 검사 중 바뀌었으므로 새 입력으로 다시 검사한다. 이전 커밋 결과를 새 커밋 성공으로 돌리지 않는다.
+- 검토 export/API/인증 오류: 새 성공으로 처리하지 않는다. 설정·운영 가용성을 복구한 뒤 재실행한다.
+
+## 운영 담당자: 병합 전 트리거 검토 등록
+
+현행 `ops/migreview.sh`는 성공한 develop CI의 파일만 읽으므로 병합 전 승인이 필요한 경우 아래 경로를 사용한다. 반드시 사람의 SQL 본문 검토가 먼저다. CI는 이 명령을 호출하지 않으며 `--confirm-reviewed`를 자동으로 붙이지 않는다.
+
+```sh
+# F104의 신뢰 가능한 서버 checkout에서, 실제 MR 번호로 변경
+git fetch --no-tags origin refs/heads/develop:refs/remotes/origin/develop refs/merge-requests/NNN/head:refs/remotes/origin/mr/NNN
+# 원격 F104, 최신 MR 소스 SHA, 새 파일의 정확한 SHA-256을 직접 대조/검토
+sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py \
+  --repo /path/to/trusted/f104/checkout --mr NNN --source-sha FULL_40_HEX_SHA \
+  --filename V100__example.sql --sha256 FULL_64_HEX_SHA256 \
+  --reviewed-by ACTUAL_OPERATOR --confirm-reviewed
+```
+
+`/etc/f104-reviewed-migrations.sha256`(기존 root 소유, group/world 쓰기 금지, 심볼릭 링크 금지)에 append만 한다. 원본 migration·기존 이력·CD 컨트롤러는 바꾸지 않는다. 파일이 한 바이트라도 달라지면 이전 승인으로 통과하지 않는다. 승인해도 CD가 허용하는 body-only PL/pgSQL trigger 함수와 단순 trigger 외 SQL은 통과하지 않는다.
+
+## CI 신뢰 경계·구성
+
+- 전용 `F104-flyway-guard` 잡은 전체 앱 빌드 담당 OPS-CICD-003/278과 별개다. `F104-backend-ci`, ready 파일, 기존 배포 컨트롤러를 변경하지 않는다.
+- Python 실행 코드/의존 모듈은 root가 `/opt/f104-migration-guard/releases/<검토한 Git SHA>/`에 설치한다. Jenkinsfile은 그 절대 경로를 고정한다. MR의 스크립트나 Jenkinsfile은 실행하지 않는다.
+- SCM은 F104 develop 및 MR 객체만 읽는다. MR 소스는 checkout/실행하지 않는다. 같은 프로젝트(1456075)에서 develop을 대상으로 한 MR만 검증한다.
+- 호스트 root의 별도 `f104-migration-review-export.timer`가 30초마다 실제 승인 파일을 소유자·권한·심볼릭 링크까지 확인하고 **공개 해시 기록만** Jenkins의 root-owned `/opt/f104-migration-guard/review-snapshot.json`으로 원자적으로 전달한다. SQL·키·DB·운영 환경변수는 전달하지 않으며 `/etc`나 운영 볼륨을 Jenkins에 mount하지 않는다.
+- 스냅샷은 90초가 지나거나 5초 넘게 미래 시간이면 거부한다. 호스트 승인 파일 읽기가 실패하면 오류 스냅샷을 게시한다. exporter 중단·복사 실패도 TTL 이후 차단된다. 생성 시각만 바뀐 export는 새 승인으로 보지 않는다.
+- 잡은 동시 1개, 4분 제한, 1분 간격이다. root exporter는 96MiB/CPU25%/15초 제한이다. 새 토큰은 승인된 F104 프로젝트 한정 Developer `api`, 30일 만료, Jenkins ID `f104-gitlab-migration-status`. 이는 상태 기록만의 세분화된 권한이 아니라 해당 프로젝트 API 권한이므로 다른 용도로 재사용하지 않는다.
+- GitLab 상태 이름은 `flyway-guard`. 소스 SHA·최신 develop SHA·승인 기록 digest·가드 버전이 같고 재확인된 성공은 재사용해 매분 중복 상태를 만들지 않는다. 바뀌면 다시 검사한다.
+- 실제 PASS/FAIL과 병합 차단을 확인한 다음 F104의 Pipelines must succeed를 적용한다. 누락/실패 검사를 성공으로 인정하지 않으며 다른 프로젝트에는 적용하지 않는다. 기존 설정을 읽고 바꾼 항목만 기록한다.
+
+### 롤아웃 순서
+
+1. 가드 코드 테스트·독립 리뷰·커밋 → 공개 코드만 host와 Jenkins의 root-owned release 디렉터리에 설치. 토큰 원문을 archive·스크립트·로그에 넣지 않는다.
+2. root exporter unit/timer 설치 후 root-owned/신선도/실제 승인 digest 일치 확인. 기존 CD timer/service는 변경하지 않는다.
+3. `Jenkinsfile.migration-guard`의 `__GUARD_RELEASE__`만 검토한 SHA로 치환한 별도 잡과 승인된 secret binding 구성. 처음에는 자동 실행을 보류하고 수동 검증한다.
+4. F104 테스트용 MR에서 정상 PASS, 의도된 미지원 SQL FAIL, source/target 변경 재검증을 확인한다. 실제 업무 이슈/운영 데이터는 사용하지 않는다. 실패 MR의 `ci_must_pass`/비활성 병합 버튼을 확인하며, 승인 없는 MR 병합 API 호출은 하지 않는다.
+5. 기존 열린 MR을 검사한 뒤 1분 polling과 F104 병합 필수 검사를 활성화한다. 소스·설정·상태 기록의 SHA와 증거를 Jira 280에 기록한다. 미구성 항목이 있으면 Done으로 숨기지 않는다.
+
+### 한계
+
+이 검사는 SQL의 실행 성공·대용량 DDL 부하·모든 보안 취약점을 보장하지 않는다. 실제 DB의 Flyway 검증/백업/격리 복원이 계속 필요하다. GitLab tier/설정에 따라 새 target 병합/승인 취소와 polling 사이의 짧은 경합이 있을 수 있다. 보호된 develop 최신 반영 후 재검증을 원칙으로 하고, merged-results/merge-trains를 이용하지 않는 환경에서 완전한 원자적 병합 보장을 주장하지 않는다. 관리자 우회나 만료된 봇 토큰도 자동으로 복구했다고 가정하지 않는다.
+
+## 검증
+
+```sh
+python -m pytest infra/cd -q
+python -m unittest discover -s infra/scripts/tests -p test_backup_restore_guards.py
+```
+
+테스트용 Linux root 환경에서만 실행하는 승인 파일 append/권한 테스트는 별도로 확인한다. Windows skip은 해당 검증 완료를 의미하지 않는다.
+
+공식 API 근거: [GitLab external commit statuses](https://docs.gitlab.com/ci/ci_cd_for_external_repos/external_commit_statuses/), [Commits API](https://docs.gitlab.com/api/commits/#set-commit-pipeline-status). 외부 상태는 기존 pipeline에 붙거나 external pipeline을 만들 수 있으므로 중복 pipeline과 source ref를 주의한다.
