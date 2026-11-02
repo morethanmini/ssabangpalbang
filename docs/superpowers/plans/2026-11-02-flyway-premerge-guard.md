@@ -1,6 +1,6 @@
 # Flyway Pre-merge Guard Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Catch unsafe Flyway changes locally and in an independently trusted F104 MR gate before they can block CD.
 
@@ -41,11 +41,11 @@
 - CLI: `python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD [--reviews PATH]` exits 0=PASS, 1=BLOCKED, 2=ERROR. Local supplied review records are explicitly advisory; strict CI validates protected ownership/path.
 - `inspect_sql(sql: str, reviewed: bool) -> list[str]` conservatively enforces the CD-compatible trigger exception.
 
-- [ ] Write fixtures/tests first: unchanged/additive pass; modified/deleted/renamed/mode/symlink/alias/old versions/unsupported files fail; nonexistent base errors; literal/comment keywords do not become statements; malformed tokens fail; V97-like exact review passes and changed bytes/DO/DML still fail.
-- [ ] Run new tests and observe intended missing-implementation failures; retain output in this plan's workspace.
-- [ ] Implement minimal snapshot/lexer/policy/checker APIs and actionable non-secret CLI reporting.
-- [ ] Run new tests plus existing `test_flyway_history_gate.py` and `test_patch_controller.py`; all must pass.
-- [ ] Commit this task with the new Jira key; record RED/GREEN and interfaces in the ledger.
+- [x] Write fixtures/tests first: unchanged/additive pass; modified/deleted/renamed/mode/symlink/alias/old versions/unsupported files fail; nonexistent base errors; literal/comment keywords do not become statements; malformed tokens fail; V97-like exact review passes and changed bytes/DO/DML still fail.
+- [x] Run new tests and observe intended missing-implementation failures; retain output in this plan's workspace.
+- [x] Implement minimal snapshot/lexer/policy/checker APIs and actionable non-secret CLI reporting.
+- [x] Run new tests plus existing `test_flyway_history_gate.py` and `test_patch_controller.py`; all must pass.
+- [x] Commit this task with the new Jira key; record RED/GREEN and interfaces in the ledger.
 
 ### Task 2: Operator review, local entrypoint and trusted MR/CI connection
 
@@ -66,14 +66,14 @@
 - Jenkins definition uses a protected installation, serial execution and timeout; no ready markers, production mounts, arbitrary branches, or whole-app builds. A protected public-hash input may be read without exposing credentials.
 - Host root exports only its checked public review records every 30 seconds; a single root-owned JSON artifact expires after 90 seconds. This preserves host symlink/ownership checks without mounting `/etc` or giving Jenkins an SSH key. Missing/failed/stale exports block CI. The source-record digest, not the export timestamp, determines status freshness.
 
-- [ ] Write failure-first tests for stale/ref mismatch/API errors/redirects/untrusted review input; assert real HTTP protocol and state behavior using local fixtures, not source-text checks.
-- [ ] Implement the adapter, operator-only registration and optional local hook. Reuse existing credentials only if they satisfy required scopes; never silently mint or persist an account-wide token.
-- [ ] Run Task 1 + Task 2 tests, full `pytest infra/cd -q` and legacy backup/restore tests. Document any environment-dependent skips by name.
-- [ ] Exercise read-only F104 evaluation before live rollout. Install/activate only after protecting trusted code and satisfying credential boundaries; real PASS/FAIL + failed-MR rejection are required to claim enforcement. Otherwise record precisely what is still blocked, without setting Done.
-- [ ] Commit implementation/docs/tests; add evidence to S15P31F104-280. Keep completion code local until user requests push/MR, except the already-authorized kickoff push.
+- [x] Write failure-first tests for stale/ref mismatch/API errors/redirects/untrusted review input; assert real HTTP protocol and state behavior using local fixtures, not source-text checks.
+- [x] Implement the adapter, operator-only registration and optional local hook. Reuse existing credentials only if they satisfy required scopes; never silently mint or persist an account-wide token.
+- [x] Run Task 1 + Task 2 tests, full `pytest infra/cd -q` and legacy backup/restore tests. Document any environment-dependent skips by name.
+- [x] Exercise read-only F104 evaluation before live rollout. Install/activate only after protecting trusted code and satisfying credential boundaries; real PASS/FAIL + failed-MR rejection are required to claim enforcement. Otherwise record precisely what is still blocked, without setting Done.
+- [x] Commit implementation/docs/tests; add evidence to S15P31F104-280. Keep completion code local until user requests push/MR, except the already-authorized kickoff push.
 
 ## Final gate
 
-- [ ] Independently review the whole branch against the spec and Review Focus; fix important findings with RED→GREEN evidence and rerun the entire scoped suite.
-- [ ] Confirm no `backend/src/main/resources/db/migration` file changed, no secrets were recorded, no unrelated Jira assignments/SP/sprints changed, and no production/CD controls were weakened.
-- [ ] Report executable verification separately from live enforcement; do not infer Done from a commit or MR alone.
+- [x] Independently review the whole branch against the spec and Review Focus; fix important findings with RED→GREEN evidence and rerun the entire scoped suite.
+- [x] Confirm no `backend/src/main/resources/db/migration` file changed, no secrets were recorded, no unrelated Jira assignments/SP/sprints changed, and no production/CD controls were weakened.
+- [x] Report executable verification separately from live enforcement; do not infer Done from a commit or MR alone.
