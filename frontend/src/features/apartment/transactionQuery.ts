@@ -66,48 +66,48 @@ function roundArea(area: number): number {
   return Math.round(area * 100) / 100;
 }
 
-/** 서로 이 값(㎡)보다 가까운 면적은 같은 타입으로 보고 칩 하나로 합칩니다. 서버 조회 범위가 ±0.05㎡라 결과가 거의 같습니다. */
-const AREA_MERGE_GAP = 0.1;
+/** 서버 상세 조회의 면적 범위(±0.05㎡, 양 끝 포함)를 0.01㎡ 단위 정수로 나타낸 값입니다. */
+const AREA_WINDOW_CENTI = 5;
+
+function isValidArea(area: number | null | undefined): area is number {
+  return typeof area === 'number' && Number.isFinite(area) && area > 0;
+}
 
 /**
  * 면적 칩 목록. 상세의 최신 거래 면적과 조회 결과 면적을 합쳐 오름차순으로 돌려줍니다.
- * 0.1㎡ 안쪽으로 붙어 있는 면적은 하나로 합치고(최신 거래 면적이 있으면 그 값을 대표로),
+ * 칩 하나는 그 칩 면적으로 조회했을 때 서버가 함께 돌려주는 면적(±0.05㎡)만 합칩니다.
+ * 그래서 칩에 합쳐진 면적의 거래가 그 칩 조회에서 빠지지 않습니다.
+ * 대표 값은 지금 적용된 면적(selectedArea) → 최신 거래 면적 → 남은 면적 중 가장 작은 값 순으로 정합니다.
  * null·0 이하·숫자가 아닌 값은 버립니다.
  */
 export function buildAreaChips(
   latestArea: number | null | undefined,
   transactionAreas: readonly (number | null)[],
+  selectedArea?: number | null,
 ): number[] {
-  const areas = new Set<number>();
+  const toCenti = (area: number) => Math.round(roundArea(area) * 100);
+  const remaining = new Set<number>();
 
-  for (const area of [latestArea, ...transactionAreas]) {
-    if (typeof area === 'number' && Number.isFinite(area) && area > 0) {
-      areas.add(roundArea(area));
-    }
+  for (const area of [selectedArea, latestArea, ...transactionAreas]) {
+    if (isValidArea(area)) remaining.add(toCenti(area));
   }
 
-  const sorted = [...areas].sort((left, right) => left - right);
-  const preferred =
-    typeof latestArea === 'number' && Number.isFinite(latestArea) && latestArea > 0
-      ? roundArea(latestArea)
-      : null;
   const chips: number[] = [];
-  let cluster: number[] = [];
-
-  const flush = () => {
-    if (cluster.length === 0) return;
-    chips.push(preferred !== null && cluster.includes(preferred) ? preferred : (cluster[0] ?? 0));
-    cluster = [];
+  const claim = (center: number) => {
+    chips.push(center);
+    for (const area of [...remaining]) {
+      if (Math.abs(area - center) <= AREA_WINDOW_CENTI) remaining.delete(area);
+    }
   };
 
-  for (const area of sorted) {
-    const previous = cluster[cluster.length - 1];
-    if (previous !== undefined && area - previous >= AREA_MERGE_GAP - 1e-9) flush();
-    cluster.push(area);
+  for (const area of [selectedArea, latestArea]) {
+    if (isValidArea(area) && remaining.has(toCenti(area))) claim(toCenti(area));
   }
-  flush();
+  for (const area of [...remaining].sort((left, right) => left - right)) {
+    if (remaining.has(area)) claim(area);
+  }
 
-  return chips;
+  return chips.sort((left, right) => left - right).map((centi) => centi / 100);
 }
 
 /** 전용면적 표기. 소수 둘째 자리까지 보여 주되 끝의 0은 뗍니다. 예: 84.8㎡, 59.97㎡, 85㎡ */
