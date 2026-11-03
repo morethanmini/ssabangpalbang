@@ -21,7 +21,18 @@ export const FALLBACK_LABEL: Record<string, string> = {
   CATALOG: '카탈로그 기본값',
   HARDCODED: '고정 기본값',
   DETERMINISTIC: '규칙 기반 대체',
+  // 요약 전용 키: 기존 결과를 재사용해 생성 단계가 없는 실행. 폴백이 아니다.
+  REUSED: '해당 없음(재사용)',
   UNKNOWN: UNKNOWN,
+};
+
+/**
+ * 재사용 종류(캐시 사례). 원래 결과가 어떻게 만들어졌는지는 이 실행에 없어서
+ * AI 생성 여부를 단정하지 않는다(서버 AiGenerationDisplay의 REUSED와 같은 기준).
+ */
+export const REUSE_LABEL: Record<string, string> = {
+  EXISTING_RESULT: '기존 결과 재사용',
+  CONCURRENT_RESULT: '동시 생성 결과 재사용',
 };
 
 export function label(map: Record<string, string>, value: string | null | undefined): string {
@@ -29,13 +40,21 @@ export function label(map: Record<string, string>, value: string | null | undefi
   return map[value] ?? value;
 }
 
+/** 폴백 단계 표기. 기존 결과를 재사용한 실행은 생성 단계가 없어 unknown 대신 재사용으로 적는다. */
+export function fallbackText(run: Pick<RunItem, 'fallbackTier' | 'reuseType'>): string {
+  if (run.fallbackTier == null && run.reuseType != null) return FALLBACK_LABEL.REUSED;
+  return label(FALLBACK_LABEL, run.fallbackTier);
+}
+
 /**
  * 결과 출처. 기록된 필드만으로 정한다.
  * INCOMPLETE·진행 중이면 결과를 알 수 없고, 채택·폴백 기록이 없으면 unknown이다.
+ * 재사용(캐시) 실행은 폴백·채택 값과 상관없이 재사용으로 보인다.
  */
 export function resultSource(run: RunItem): string {
   if (run.recordState !== 'COMPLETE') return '결과 알 수 없음';
   if (run.status === 'FAILED') return '최종 실패';
+  if (run.reuseType != null) return REUSE_LABEL[run.reuseType] ?? UNKNOWN;
   if (run.resultAdopted == null || run.fallbackTier == null) return UNKNOWN;
   if (run.resultAdopted && run.fallbackTier === 'NONE') return 'AI';
   if (run.resultAdopted) return '일부 AI+기본';
@@ -59,13 +78,13 @@ export function ratio(part: number, total: number): string {
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
-/** 실패·폴백 비율에 쓰는 건수: 실패 실행, 폴백(NONE 이외·UNKNOWN 제외) 실행. */
+/** 실패·폴백 비율에 쓰는 건수: 실패 실행, 폴백(NONE·REUSED·UNKNOWN 제외) 실행. */
 export function failureCount(summary: Summary): number {
   return summary.byStatus.FAILED ?? 0;
 }
 export function fallbackCount(summary: Summary): number {
   return Object.entries(summary.byFallbackTier)
-    .filter(([tier]) => tier !== 'NONE' && tier !== 'UNKNOWN')
+    .filter(([tier]) => tier !== 'NONE' && tier !== 'REUSED' && tier !== 'UNKNOWN')
     .reduce((sum, [, n]) => sum + n, 0);
 }
 
