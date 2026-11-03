@@ -41,6 +41,7 @@
                restore on failure. Never touches SSABANGPALBANG_MEMBER_PURGE_ENABLED
     controller apply infra/cd/patch_controller.py to the reviewed controller files (backup, check, atomic)
     rehearsal  prod pg_dump -Fc backup + isolated restore + Flyway migrate + row-count check
+               (-RehearsalFresh: always a new dump, even when a passed rehearsal of the same sha is reusable)
     deploy     run the existing f104-auto-deploy.service once, verify images/health/Flyway, rollback on failure
     timer      enable the existing f104-auto-deploy.timer (controller must be the reviewed/patched one; prod on latest CI success)
     watch      observe a later develop commit being deployed automatically (changes nothing)
@@ -61,6 +62,8 @@ param(
   [string]$ReviewedControllerSha256 = '',
   [int]$WatchMinutes = 60,
   [switch]$TimerForce,
+  # rehearsal: skip the reuse of a passed rehearsal and take a new dump (S15P31F104-98 backup evidence).
+  [switch]$RehearsalFresh,
   [ValidateSet('', 'https://ssabangpalbang.kr')]
   [string]$PublicBaseUrl = '',
   # Kakao/Naver consoles list <PublicBaseUrl>/account/delete/oauth/{kakao,naver}/callback (INF-003 confirmed).
@@ -97,10 +100,11 @@ function Get-RemoteScript([string]$Name) {
   $body = [IO.File]::ReadAllText((Join-Path $Here "$Name.sh"))
   $force = if ($TimerForce) { 'yes' } else { '' }
   $oauth = if ($OAuthCallbacksConfirmed) { 'yes' } else { '' }
+  $fresh = if ($RehearsalFresh) { 'yes' } else { '' }
   $script = @"
 set -uo pipefail
 export F104_TARGET_SHA='$TargetSha' F104_WATCH_MINUTES='$WatchMinutes' F104_TIMER_FORCE='$force' F104_REVIEWED_CONTROLLER_SHA256='$ReviewedControllerSha256'
-export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth'
+export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth' F104_REHEARSAL_FRESH='$fresh'
 export F104_MIGRATION_NAME='$MigrationName' F104_MIGRATION_SHA256='$MigrationSha256' F104_DOMAIN_MODE='$DomainMode' F104_RAG_MODE='$RagMode'
 export F104_REPORT_MODE='$ReportMode' F104_REPORT_IDS='$ReportIds'
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
