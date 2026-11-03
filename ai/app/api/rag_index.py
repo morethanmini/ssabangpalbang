@@ -46,7 +46,7 @@ def index_completed_report(
         )
 
     try:
-        settings = RagSettings.from_env()
+        settings = RagSettings.from_env(for_indexing=True)
     except Exception as exc:
         raise _database_failure(exc) from exc
 
