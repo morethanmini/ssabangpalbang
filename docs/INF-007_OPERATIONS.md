@@ -440,6 +440,10 @@ Document and periodically check:
 
 ## PostgreSQL backup tooling
 
+> S15P31F104-98: the reference tools for production backup and restore are the ops `rehearsal` step
+> and the CD controller's automatic pre-migration backup; this standalone script has no production run
+> on record. Backup/restore decisions and routines: [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md).
+
 Script: `infra/scripts/backup-postgres.sh`
 
 - custom-format dump
@@ -474,9 +478,20 @@ wording is the one in BE-031 ("최대 30일, 복구용 최신 백업 1개는 다
 
 Tool: `infra/backup/f104-backup-retention` (S15P31F104-230), installed on the host as
 `/etc/cron.daily/f104-backup-retention` and run daily. It deletes dump folders
-(`db-auto-bootstrap-*`, `db-rehearsal-*`, `ops-228/rehearsal-*`) older than 30 days, protects the
-newest restore-verified one, supports `DRY_RUN=1`, and logs to `/var/log/f104-backup-retention.log`
-and syslog. Its behaviour test is `infra/backup/f104-backup-retention.test.sh`.
+(`db-auto-bootstrap-*`, `db-rehearsal-*`, `ops-228/rehearsal-*`, and since S15P31F104-98 also
+`daily-backup-*`) older than 30 days, protects the newest restore-verified one, supports `DRY_RUN=1`,
+and logs to `/var/log/f104-backup-retention.log` and syslog. Its behaviour test is
+`infra/backup/f104-backup-retention.test.sh`. `daily-backup-*` folders are never the protected
+("restore-verified") dump: they are only checked with `pg_restore --list`, not restored. The copy
+installed on 2026-10-29 does not know `daily-backup-*`; the S15P31F104-98 version must be reinstalled
+together with the daily dump (user step U5).
+
+The daily dump `infra/backup/f104-daily-backup` (S15P31F104-98, installed as
+`/etc/cron.daily/f104-daily-backup` in U5) writes `daily-backup-<UTC>/prod.dump` once a day (RPO 24
+hours). Install, check and rollback steps for both tools: [infra/backup/README.md](../infra/backup/README.md).
+The host alert `infra/monitoring/f104-health-alert` (5-minute cron, user step U4) also raises an alert
+when the newest dump is older than 26 hours: [infra/monitoring/README.md](../infra/monitoring/README.md).
+Operational procedure: [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md).
 
 `Invoke-F104Ops -Step retentioncheck` (read-only) reports the dumps and their age,
 `DUMPS_OLDER_THAN_30D`, whether the cron file is installed (`RETENTION_CRON`) and the summary line of
@@ -545,6 +560,10 @@ protection").
       check the app log for `[residence-evidence]` lines (fileId and exception class only).
 
 ## Isolated restore tooling
+
+> S15P31F104-98: the reference isolated restore for production dumps is the ops `rehearsal` step
+> (`--network none`, all-table row counts); this standalone script has no production run on record.
+> DB recovery decision procedure: [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ④.
 
 Script: `infra/scripts/restore-postgres-isolated.sh`
 
@@ -619,6 +638,11 @@ Not introduced in INF-007 Phase 1.
 Optional follow-up after permission/cost review.
 
 ## Incident check order
+
+> S15P31F104-98: for the current CD path start with `Invoke-F104Ops -Step snapshot` and the
+> [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) §4 cause table. Incident criteria,
+> response order and the DB recovery decision are in
+> [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ②~④.
 
 1. Jenkins failed stage / console
 2. recent successful build and commit

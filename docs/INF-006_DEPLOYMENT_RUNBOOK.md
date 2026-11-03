@@ -600,6 +600,12 @@ EXPO_PUBLIC_WS_URL=wss://i15a701.p.ssafy.io/ws
 
 ## 6. 배포·검증
 
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 이 절은 이전 Jenkins 직접 배포 경로
+> (`last-success.env`, `/run/secrets/…`, 옛 호스트) 기준이다. 현행 CD는 Jenkins CI 성공 →
+> `f104-auto-deploy.timer` 컨트롤러 → `f104-compose` 경로이며 절차는
+> [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) §3~§5, 백업·복원·장애 대응은
+> [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md)를 따른다. 아래 본문은 기록으로 남긴다.
+
 Jenkins Pipeline은 다음 순서로 동작한다.
 
 1. 운영 환경·Compose 검증과 선택적 host Nginx helper 확인
@@ -669,6 +675,12 @@ Android Chrome에서 설치됨·미설치·API 미지원 또는 인앱 브라우
 
 ## 7. 실패 진단
 
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 현행 CD의 실패 진단은
+> `Invoke-F104Ops.ps1 -Step snapshot`·`diagnose`와
+> [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) §4 원인표(`F104_OPS_FAIL_REASON`)를 먼저 본다.
+> 장애 판정·대응 순서는 [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ②③.
+> 아래 명령은 이전 Jenkins 직접 배포 경로 기준이다.
+
 Pipeline 실패 시 자동 롤백하지 않는다. 먼저 다음을 확인한다.
 
 1. 실패한 Jenkins Stage와 Console Output
@@ -701,6 +713,12 @@ docker exec "$JENKINS_CONTAINER" sed -n \
 인증서 개인키는 진단 결과로 출력하지 않는다.
 
 ## 8. 최근 정상 이미지로 수동 복구
+
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 이 절은 이전 Jenkins 직접 배포 경로 기준이며,
+> 현행 CD는 `docs/ops/F104_CD_RECOVERY_STATUS.md` §3~§5를 따른다
+> ([F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md)). 현행 앱 롤백은 §5(`f104-rollback-<UTC>` 태그 +
+> `f104-compose`), DB 복구 결정은 [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ④를 본다.
+> 아래 명령 블록은 기록으로 남기며 현행 호스트에서 그대로 실행하지 않는다.
 
 먼저 최근 성공 이미지와 Flyway Migration 호환성을 확인한다. 실패한 새
 애플리케이션이 이미 전진 Migration을 적용했다면 이전 이미지가 현재
