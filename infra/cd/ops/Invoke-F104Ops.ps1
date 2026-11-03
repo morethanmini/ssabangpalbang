@@ -30,6 +30,11 @@
                input tables, RAG account moved to RAG_DB_* unchanged, report flags + internal token in .env.prod,
                recreate ai then app, verify without LLM calls, rollback on failure) or replay [-ReportIds 1,2]
                (publish the PENDING reports' requests once; the database is not changed)
+    ragindexenable S15P31F104-279 report RAG indexing with its own writer DB role (the RAG_DB_* account is read-only).
+               -RagIndexMode plan (default, read-only), apply -TargetSha <sha the AI runs> (role f104_rag_indexer:
+               SELECT on report/study/apartment, write on apartment_rag_document only; RAG_INDEX_DB_* in .env.prod;
+               recreate ai only; verify incl. one real index call, embedding only; rollback on failure) or backfill
+               (index the DONE reports without REPORT chunks, one call each)
     migreview  record a person's review of one migration file (-MigrationName, -MigrationSha256) in the root-owned
                /etc/f104-reviewed-migrations.sha256 (patch release 4 honors it for trigger functions)
     domainapply INF-003 ssabangpalbang.kr with the reviewed admin script pinned (sha256) under root;
@@ -54,7 +59,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'retentioncheck', 'chatbotcheck', 'ragenable', 'reportenable', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
+  [ValidateSet('snapshot', 'diagnose', 'envcheck', 'retentioncheck', 'chatbotcheck', 'ragenable', 'reportenable', 'ragindexenable', 'domaincheck', 'review', 'envapply', 'migreview', 'domainapply', 'prepare', 'resume', 'controller', 'rehearsal', 'deploy', 'timer', 'watch', 'release', 'golive')]
   [string]$Step,
   [ValidateScript({ $_ -cmatch '^([0-9a-f]{40})?\z' })]
   [string]$TargetSha = '',
@@ -80,6 +85,8 @@ param(
   [string]$ReportMode = 'plan',
   [ValidateScript({ $_ -cmatch '^([0-9]+(,[0-9]+)*)?\z' })]
   [string]$ReportIds = '',
+  [ValidateSet('plan', 'apply', 'backfill')]
+  [string]$RagIndexMode = 'plan',
   [string]$KeyPath = (Join-Path $HOME '.ssh\ssafy-f104\K15F104T.pem'),
   [string]$Target = 'ubuntu@k15f104.p.ssafy.io',
   [string]$OutDir = '',
@@ -106,7 +113,7 @@ set -uo pipefail
 export F104_TARGET_SHA='$TargetSha' F104_WATCH_MINUTES='$WatchMinutes' F104_TIMER_FORCE='$force' F104_REVIEWED_CONTROLLER_SHA256='$ReviewedControllerSha256'
 export F104_PUBLIC_BASE_URL='$PublicBaseUrl' F104_OAUTH_CALLBACKS_CONFIRMED='$oauth' F104_REHEARSAL_FRESH='$fresh'
 export F104_MIGRATION_NAME='$MigrationName' F104_MIGRATION_SHA256='$MigrationSha256' F104_DOMAIN_MODE='$DomainMode' F104_RAG_MODE='$RagMode'
-export F104_REPORT_MODE='$ReportMode' F104_REPORT_IDS='$ReportIds'
+export F104_REPORT_MODE='$ReportMode' F104_REPORT_IDS='$ReportIds' F104_RAG_INDEX_MODE='$RagIndexMode'
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
 printf '%s' '$gate' | base64 -d > "`$F104_OPS_TMP/flyway_history_gate.py"
 printf '%s' '$patcher' | base64 -d > "`$F104_OPS_TMP/patch_controller.py"
