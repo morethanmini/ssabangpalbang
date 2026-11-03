@@ -85,7 +85,7 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 - 조회 키는 세션 버전·placement·bounds로 분리한다. 최대5페이지(페이지당20스캔)까지 감소 keyset을 따라 빈 페이지도 이어 읽는다. 반복/역행/중복/후속 오류 시 부분 성공을 반환하지 않는다.
 - LIVE는 활성 지도에서20초 주기로 재검증하고 응답 신선도는 요청 시작 기준30초로 제한한다. DISABLED는 polling하지 않는다. 새 응답 전달 전에 표시 시계를 갱신하며 진행 중인 정상 재검증의 일시 비노출을 화면 이탈/재노출로 집계하지 않는다. 오류·세션/실제 화면 이탈 후보는 제거한다. QueryObserver 이탈 시 signal 취소, 자동 재시도 없음. 중지 반영은 push가 아닌 재검증 상한이며 일반 단지 상태와 분리한다.
 - 기존 인증 /members/me의 memberId로 기기 SecureStore 키만 분리한다. 광고 요청에는 프로필·회원 ID를 추가하지 않는다. 저장 값은 광고 숨김 ID·최근 표시 시각뿐이다. 숨김 저장 성공 후 모든 배치에 적용하며 저장 실패 시 광고만 비노출한다. 현재 화면에서 유지된 광고는 재노출이 아니며 이탈·복귀/앱 재시작에는10분 제한을 적용한다.
-- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 미연결 신고를 성공으로 표시하지 않는다.
+- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 광고 카드 신고는 BE-043부터 아래 "콘텐츠 신고 접수"로 보낸다(카드 id 접두사 `presale-`·`listing-`·`partner-`로 대상 유형을 고른다). 접수 응답을 받았을 때만 성공으로 표시한다.
 - 서버 schema/ERD/Flyway·운영 설정 변경 없음. 전체 FE-021 인수 완료는 Android Mapbox/실서버 검증을 별도로 통과해야 한다.
 
 ### BE-044 앱 게시 조회 완료 계약 (2026-10-29)
@@ -9721,7 +9721,7 @@ reportId != null
 #### 6. 좋아요·댓글 정보
 
 - `likeCount`는 현재 게시글의 좋아요 관계 수다.
-- `commentCount`는 삭제되지 않은 댓글 수다.
+- `commentCount`는 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수다. 댓글 목록 `totalCount`와 같은 기준이다.
 - 현재 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 댓글 본문은 별도 댓글 목록 API에서 조회한다.
 
@@ -9875,7 +9875,7 @@ reportId != null
 | `attachments` | Array | 첨부 파일 목록 |
 | `viewCount` | Long | 이번 조회 반영 후 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | HOT 여부 |
@@ -10857,7 +10857,7 @@ updatedAt = 서버 시각
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likeCount` | Long | 현재 좋아요 수 |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 작성 후 HOT 여부 |
@@ -11350,7 +11350,7 @@ WHERE id = :commentId
 
 #### 5. 댓글 수와 HOT 점수
 
-- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다.
+- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다. 삭제한 회원이 차단한 작성자의 댓글은 뺀다.
 - `commentCount`가 1 감소한다.
 - HOT 점수에는 댓글 수 × 3이 반영되므로 `isHot`, `hotScore`, `hotRank`가 변경될 수 있다.
 - 댓글 수는 0 미만이 될 수 없다.
@@ -11657,7 +11657,7 @@ VALUES (:postId, :memberId, NOW());
 | `postId` | Long | 좋아요 대상 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `true` |
 | `likeCount` | Long | 등록 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 등록 후 HOT 여부 |
 | `hotScore` | Decimal | null | 등록 후 HOT 점수 |
@@ -11902,7 +11902,7 @@ WHERE post_id = :postId
 | `postId` | Long | 좋아요를 해제한 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `false` |
 | `likeCount` | Long | 해제 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 해제 후 HOT 여부 |
 | `hotScore` | Decimal | null | 해제 후 HOT 점수 |
@@ -21740,7 +21740,7 @@ createdAt DESC
 #### 8. 반응·조회 정보
 
 - `likeCount`는 현재 `post_like` 수를 반환한다.
-- `commentCount`는 `deletedAt IS NULL`인 댓글 수를 반환한다.
+- `commentCount`는 `deletedAt IS NULL`인 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수를 반환한다. 댓글 목록 `totalCount`와 같은 기준이다. HOT 점수의 댓글 수는 차단과 관계없이 전체 수다.
 - `viewCount`는 게시글 상세 조회 과정에서 증가한 누적 조회 수다.
 - 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 로그인 회원이 작성자인지 `isMine`으로 반환한다.
@@ -21954,7 +21954,7 @@ createdAt DESC
 | `report` | Object | null | 연결 리포트 요약 |
 | `viewCount` | Long | 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | 확정 HOT 기준 충족 여부 |
@@ -23611,7 +23611,7 @@ createdAt ASC
 
 #### 7. 댓글 수
 
-- `totalCount`는 현재 삭제되지 않은 댓글 전체 수다.
+- `totalCount`는 현재 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 전체 수다.
 - 게시글 목록·상세의 `commentCount`와 같은 기준을 사용한다.
 - 댓글 목록 페이지 크기와 관계없이 전체 개수를 반환한다.
 
@@ -23696,7 +23696,7 @@ createdAt ASC
 | --- | --- | --- |
 | `postId` | Long | 댓글이 속한 게시글 ID |
 | `content` | Array | 평면 댓글 목록 |
-| `totalCount` | Long | 삭제되지 않은 전체 댓글 수 |
+| `totalCount` | Long | 삭제되지 않은 전체 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `nextCursor` | Long | null | 다음 조회에 사용할 댓글 ID |
 | `hasNext` | Boolean | 다음 댓글 존재 여부 |
 
@@ -36880,8 +36880,8 @@ URI: /api/v1/content-reports
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW`, `MESSAGE` |
-| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID, `MESSAGE`는 받은 쪽지의 `notificationId`(알림 목록 `content[].notificationId`, 쪽지 전송 응답 `notificationId`와 같은 값) |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW`, `MESSAGE`, `PRESALE_CAMPAIGN`, `PARTNER_PROFILE`, `PROPERTY_LISTING` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID, `MESSAGE`는 받은 쪽지의 `notificationId`(알림 목록 `content[].notificationId`, 쪽지 전송 응답 `notificationId`와 같은 값), `PRESALE_CAMPAIGN`은 `campaignId`, `PARTNER_PROFILE`은 제휴 업체 프로필 ID, `PROPERTY_LISTING`은 `listingId` |
 | `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
 | `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
 | `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
@@ -36921,6 +36921,7 @@ URI: /api/v1/content-reports
   - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 최초 접수 때 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: 없음)와 리포트 생성 정보(`report.generation_json`)를 함께 남긴다. 관리자 AI_OPS 신고 상세의 `reports[].generation`으로 읽는다(FE-013)
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
   - `MESSAGE`(BE-034): 신고자가 받은 1:1 쪽지만(`notification.type='MESSAGE'`, `recipient_id = 신고자`, `actor_id` 있음). 남이 받은 쪽지, 쪽지가 아닌 알림, 발신자 파기로 지워진 쪽지는 `404`다. 피신고자는 보낸 사람(`actor_id`), 스냅샷은 신고 당시 본문이다. 스냅샷은 신고자 응답에 넣지 않고 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다
+  - `PRESALE_CAMPAIGN`·`PROPERTY_LISTING`(BE-043): 앱 공개 상세(`GET /api/v1/advertising/presale-campaigns/{id}`·`/listings/{id}`)가 성공하는 광고만. 노출 설정이 꺼졌거나, 승인 전·중지·만료이거나, 사업자(매물은 중개사무소도)가 운영 중이 아니면 `404`다. `PARTNER_PROFILE`은 제휴 문의 접수와 같은 적격 판정을 통과해야 한다(앱 제휴 목록은 아직 꺼져 있다). 피신고자는 회원이 아니라 없고(`target_owner_id = NULL`), 스냅샷은 `사업자 · 제목 (소재 N|매물 N)` 줄 + 빈 줄 + 설명(캠페인)·단지명(매물)·소개(제휴)다. 광고주가 나중에 소재를 고쳐도 신고 당시 버전을 알 수 있다. 관리자 `BM` 경로에서 본다
 - 본인이 쓴 콘텐츠는 신고할 수 없다.
 - 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
 - 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
@@ -36966,12 +36967,14 @@ URI: /api/v1/content-reports/{reportId}
 | GET | `/api/v1/admin/community/reports` | `COMMUNITY` | 게시글·댓글·채팅·멤버 평가·1:1 쪽지 신고함 |
 | GET | `/api/v1/admin/review/reports` | `REVIEW` | 아파트 리뷰 신고함 |
 | GET | `/api/v1/admin/ai-ops/reports` | `AI_OPS` | AI 리포트·챗봇 답변 신고함 |
-| GET | `/api/v1/admin/{community\|review\|ai-ops}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
+| GET | `/api/v1/admin/bm/reports` | `BM` | 분양 광고·제휴 업체·중개 매물 신고함(BE-043) |
+| GET | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
 | GET | `/api/v1/admin/community/posts`, `/api/v1/admin/community/posts/{postId}` | `COMMUNITY` | 게시글 검색·상세 |
 | GET | `/api/v1/admin/community/comments`, `/api/v1/admin/community/comments/{commentId}` | `COMMUNITY` | 댓글 검색·상세 |
 | GET | `/api/v1/admin/review/apartment-reviews`, `/api/v1/admin/review/apartment-reviews/{reviewId}` | `REVIEW` | 아파트 리뷰 검색·상세 |
 
-권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`·`MESSAGE`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`.
+권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`·`MESSAGE`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`, `BM`은 `PRESALE_CAMPAIGN`·`PARTNER_PROFILE`·`PROPERTY_LISTING`.
+BM 광고 신고의 조치(중지·복구)는 따로 만들지 않고 기존 BM 관리 상태 변경 API로 한다: 캠페인 `PATCH /api/v1/admin/bm/presale-campaigns/{id}/status`, 제휴 `…/partners/{id}/status`, 매물 `…/listings/{id}/status`, 중개사무소 `…/broker-offices/{id}/status`, 사업자 전체 `…/businesses/{id}/status`. 사유 필수·버전 충돌 `409`·도메인별 감사 기록·복구는 검수 대기를 거쳐 재검수하는 규칙도 그대로다. 중지하면 앱 공개 조회가 다음 요청부터 빼고(서버 캐시 없음) 같은 대상의 새 신고는 `404`다. 신고의 처리 상태(`ACTIONED`·`DISMISSED`)는 BE-022에서 모든 신고에 함께 만든다.
 권한은 요청마다 DB에서 다시 읽는다. 권한을 회수하면 다음 요청부터 `403`이다.
 
 ### 신고함
@@ -37078,6 +37081,11 @@ URI: /api/v1/content-reports/{reportId}
 | `AI_REPORT` | 스터디 ID | 리포트 생성 상태 | 없음 | `ACTIVE`. 본문은 넣지 않는다 |
 | `CHATBOT_ANSWER` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자 없음 |
 | `MESSAGE` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자는 보낸 사람, `createdAt`은 보낸 시각. 받은 사람은 넣지 않는다(신고자로 이미 보인다). 발신자 파기로 행이 지워지면 `content`가 `null`이고 스냅샷만 남는다 |
+| `PRESALE_CAMPAIGN` | 사업자 ID | 지금 캠페인 상태(`APPROVED`·`SUSPENDED` 등) | 없음 | 자기 상태가 `APPROVED`면 `ACTIVE`, 그 밖은 `HIDDEN`, 삭제면 `DELETED`. 제목·본문은 현재 소재 버전. 작성자 없음 |
+| `PARTNER_PROFILE` | 사업자 ID | 지금 제휴 상태 | 없음 | 자기 상태가 `ACTIVE`면 `ACTIVE`, 그 밖은 `HIDDEN`. 제목은 표시 이름, 본문은 소개 |
+| `PROPERTY_LISTING` | 사업자 ID(중개사무소의 사업자) | 지금 매물 상태 | 없음 | 자기 상태가 `ACTIVE`면 `ACTIVE`, 그 밖은 `HIDDEN`. 제목만 넣는다 |
+
+BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개사무소가 중지돼 앱에서 빠졌는지는 `parentId`로 BM 관리 API(`GET /api/v1/admin/bm/businesses/{id}`, 연결 수는 `/links`)에서 확인한다.
 
 신고자가 탈퇴해 연결이 끊긴 신고와 자동 점검 신고는 `reporter`가 `null`이다.
 

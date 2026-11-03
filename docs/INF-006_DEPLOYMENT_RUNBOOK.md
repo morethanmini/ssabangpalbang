@@ -598,6 +598,21 @@ EXPO_PUBLIC_API_BASE_URL=https://i15a701.p.ssafy.io
 EXPO_PUBLIC_WS_URL=wss://i15a701.p.ssafy.io/ws
 ```
 
+### Media Gateway (INF-008)
+
+자동 배포 대상이 아니며 `media` 프로파일로 따로 올린다. 머지만으로는 운영에 뜨지 않는다.
+`/run/secrets/ssabangpalbang.env`에 `MEDIA_S3_BUCKET`, `MEDIA_AWS_REGION`, `MEDIA_AWS_ACCESS_KEY_ID`,
+`MEDIA_AWS_SECRET_ACCESS_KEY`, `MEDIA_GATEWAY_INTERNAL_TOKEN`(32자 이상)을 넣은 뒤 실행한다.
+
+```bash
+docker compose   --env-file /run/secrets/ssabangpalbang.env   -f infra/docker-compose.prod.yml   --profile media up -d --build media-gateway
+```
+
+컨테이너가 `healthy`가 되면 `MEDIA_GATEWAY_BASE_URL=http://media-gateway:8090`,
+`SSABANGPALBANG_BM_PHOTOS_ENABLED=true`, `SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS=<버킷>.s3.ap-northeast-2.amazonaws.com`로
+바꾸고 `app`, `ai`를 다시 올린다. `BASE_URL`과 토큰은 백엔드와 AI 서버가 함께 쓰므로 바꾸기 전에 기존 값을 기록해 둔다.
+S3 CORS에는 운영 관리자 웹 주소의 `PUT`을 허용한다. 되돌릴 때는 기록한 값으로 복원하고 `app`, `ai`를 다시 올린다.
+
 ## 6. 배포·검증
 
 > **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 이 절은 이전 Jenkins 직접 배포 경로

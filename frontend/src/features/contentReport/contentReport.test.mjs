@@ -11,6 +11,10 @@ import {
   contentReportReceivedAlert,
   contentReportTitle,
   isReportableChatbotAnswer,
+  isReportableMessageNotification,
+  memberReviewTarget,
+  messageNotificationTarget,
+  sponsoredContentReportRequest,
 } from './contentReport.ts';
 
 const chatbotTarget = { targetType: 'CHATBOT_ANSWER', targetId: 42, targetPart: null };
@@ -155,6 +159,30 @@ test('받은 쪽지 신고는 notificationId 를 대상 id 로, 문구 위치 �
   );
 });
 
+test('알림함에서는 다른 회원이 보낸 쪽지만 신고할 수 있다', () => {
+  const actor = { memberId: 7 };
+  assert.equal(isReportableMessageNotification({ type: 'MESSAGE', actor }), true);
+  assert.equal(isReportableMessageNotification({ type: 'MESSAGE', actor: null }), false);
+  assert.equal(isReportableMessageNotification({ type: 'FOLLOW', actor }), false);
+  assert.equal(isReportableMessageNotification({ type: 'STUDY_JOINED', actor }), false);
+});
+
+test('받은 쪽지 신고 대상은 알림 id 를 문구 위치 없이 쓴다', () => {
+  assert.deepEqual(messageNotificationTarget(81), {
+    targetType: 'MESSAGE',
+    targetId: 81,
+    targetPart: null,
+  });
+});
+
+test('스터디원 평가 신고 대상은 reviewId 만 쓴다', () => {
+  assert.deepEqual(memberReviewTarget(120), {
+    targetType: 'MEMBER_REVIEW',
+    targetId: 120,
+    targetPart: null,
+  });
+});
+
 test('스터디원 평가는 사람이 쓴 글 사유 7종을 쓴다', () => {
   assert.equal(contentReportReasons('MEMBER_REVIEW').length, 7);
   assert.equal(contentReportTitle('MEMBER_REVIEW'), '신고하기');
@@ -173,3 +201,19 @@ test('스터디원 평가 신고는 reviewId 만 대상 id 로, 문구 위치·�
     description: null,
   });
 });
+
+test('광고 카드 신고는 id 접두사로 BM 신고 대상을 고르고 앱 사유를 서버 사유로 바꾼다', () => {
+  assert.deepEqual(sponsoredContentReportRequest('presale-12', 'MISLEADING'), {
+    targetType: 'PRESALE_CAMPAIGN', targetId: 12, reason: 'MISINFORMATION', description: null,
+  });
+  assert.deepEqual(sponsoredContentReportRequest('listing-7', 'WRONG_REGION'), {
+    targetType: 'PROPERTY_LISTING', targetId: 7, reason: 'MISINFORMATION', description: '지역이나 단지 정보가 달라요',
+  });
+  assert.deepEqual(sponsoredContentReportRequest('partner-3', 'INAPPROPRIATE'), {
+    targetType: 'PARTNER_PROFILE', targetId: 3, reason: 'ABUSE', description: null,
+  });
+  for (const id of ['campaign-1', 'listing-0', 'listing-1a', 'presale-']) {
+    assert.equal(sponsoredContentReportRequest(id, 'OTHER'), null);
+  }
+});
+

@@ -19,6 +19,14 @@ import {
   GLASS_ICON_BUTTON_SIZE,
 } from '@/components/GlassIconButton';
 import { DARK_GREEN_COLOR, ERROR_COLOR, SURFACE_COLOR } from '@/constants/colors';
+import {
+  CONTENT_REPORT_ENABLED,
+  contentReportReceivedAlert,
+  isReportableMessageNotification,
+  messageNotificationTarget,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
@@ -69,6 +77,7 @@ export function NotificationButton({
     maxHeight: DROPDOWN_MAX_HEIGHT,
   }));
   const [processingNotificationId, setProcessingNotificationId] = useState<number | null>(null);
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const notificationsQuery = useNotifications();
@@ -149,6 +158,29 @@ export function NotificationButton({
       }
     },
     [close, markNotificationAsRead, router],
+  );
+
+  /** 받은 쪽지 길게 누르기 → 드롭다운을 닫고 신고 메뉴. 신고 시트는 드롭다운 Modal 밖에 띄운다. */
+  const handleNotificationLongPress = useCallback(
+    async (notification: NotificationItem) => {
+      if (isSelectionInFlightRef.current || !isReportableMessageNotification(notification)) {
+        return;
+      }
+      close();
+      await waitForNextFrame();
+      if (!isFocusedRef.current) {
+        return;
+      }
+      appAlert('쪽지', undefined, [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '신고하기',
+          style: 'destructive',
+          onPress: () => setReportTarget(messageNotificationTarget(notification.notificationId)),
+        },
+      ]);
+    },
+    [close],
   );
 
   useFocusEffect(
@@ -312,6 +344,14 @@ export function NotificationButton({
               isLoading={notificationsQuery.isPending}
               maxHeight={anchor.maxHeight}
               notifications={notifications}
+              isLongPressable={
+                CONTENT_REPORT_ENABLED ? isReportableMessageNotification : undefined
+              }
+              onNotificationLongPress={
+                CONTENT_REPORT_ENABLED
+                  ? (notification) => void handleNotificationLongPress(notification)
+                  : undefined
+              }
               onLoadMore={async () => {
                 if (
                   notificationsQuery.hasNextPage &&
@@ -339,6 +379,18 @@ export function NotificationButton({
           </View>
         </View>
       </Modal>
+
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(_target, { duplicate }) => {
+            setReportTarget(null);
+            const alert = contentReportReceivedAlert(duplicate);
+            appAlert(alert.title, alert.message);
+          }}
+          target={reportTarget}
+        />
+      )}
     </View>
   );
 }

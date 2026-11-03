@@ -1368,7 +1368,14 @@ function FollowingList({
   );
 }
 
-function ProfileReputation({ topTags }: { topTags: ReviewTagSummary[] }) {
+function ProfileReputation({
+  topTags,
+  onOpenReviews,
+}: {
+  topTags: ReviewTagSummary[];
+  /** 있으면 배지를 눌러 받은 평가 목록(신고 진입점, FE-009)으로 간다. */
+  onOpenReviews?: () => void;
+}) {
   // 상위 1~2개만 배지로 노출해 프로필 요약이 길어지지 않게 한다.
   const badges = topTags.slice(0, 2);
 
@@ -1381,17 +1388,33 @@ function ProfileReputation({ topTags }: { topTags: ReviewTagSummary[] }) {
   }
 
   const accessibilityLabel = `대표 태그 ${badges.map((tag) => tag.label).join(', ')}`;
+  const tags = badges.map((tag) => (
+    <View key={tag.code} style={styles.reputationTag}>
+      <Text style={styles.reputationTagEmoji}>{tag.emoji}</Text>
+      <Text numberOfLines={1} style={styles.reputationTagLabel}>
+        {tag.label}
+      </Text>
+    </View>
+  ));
+
+  if (onOpenReviews) {
+    return (
+      <Pressable
+        accessibilityHint="받은 평가 목록을 열어요"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        onPress={onOpenReviews}
+        style={({ pressed }) => [styles.reputationLine, pressed && styles.pressed]}
+      >
+        {tags}
+        <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={14} />
+      </Pressable>
+    );
+  }
 
   return (
     <View accessibilityLabel={accessibilityLabel} style={styles.reputationLine}>
-      {badges.map((tag) => (
-        <View key={tag.code} style={styles.reputationTag}>
-          <Text style={styles.reputationTagEmoji}>{tag.emoji}</Text>
-          <Text numberOfLines={1} style={styles.reputationTagLabel}>
-            {tag.label}
-          </Text>
-        </View>
-      ))}
+      {tags}
     </View>
   );
 }
@@ -2256,7 +2279,18 @@ export default function MyScreen() {
                     </View>
                   ) : null}
                 </View>
-                {!isCoreTrack && <ProfileReputation topTags={reviewSummary.topTags} />}
+                {!isCoreTrack && (
+                  <ProfileReputation
+                    onOpenReviews={
+                      !isTemporaryDevelopmentSession &&
+                      typeof profileMemberId === 'number' &&
+                      reviewSummary.reviewCount > 0
+                        ? () => router.push(`/(app)/member/${profileMemberId}/reviews`)
+                        : undefined
+                    }
+                    topTags={reviewSummary.topTags}
+                  />
+                )}
               </View>
               {profileQuery.isError && !isTemporaryDevelopmentSession ? (
                 <Pressable
