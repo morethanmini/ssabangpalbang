@@ -1,0 +1,6 @@
+# S15P31F104-98: 운영 장애 알림 5분 주기. 운영 /etc/cron.d/f104-health-alert (root 644)로 설치한다(README.md).
+# 채널이 Discord처럼 content 키를 쓰면 아래 주석을 풀어 F104_ALERT_PAYLOAD_KEY=content로 바꾼다.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# F104_ALERT_PAYLOAD_KEY=content
+*/5 * * * * root flock -n /run/lock/f104-health-alert.lock /usr/local/sbin/f104-health-alert >/dev/null 2>&1
