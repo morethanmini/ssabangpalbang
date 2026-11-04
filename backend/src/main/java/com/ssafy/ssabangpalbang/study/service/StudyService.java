@@ -127,14 +127,20 @@ public class StudyService {
             );
         }
         validateUpdateDetails(request);
-        if (request.capacity() != null) {
-            validateCapacityNotBelowMembers(studyId, request.capacity());
-        }
+        Long activeMemberCount = request.capacity() == null
+                ? null
+                : validateCapacityNotBelowMembers(studyId, request.capacity());
 
         ugcRulesAgreementService.requireAgreed(memberId);
         study.updateDetails(request.title(), request.intro(), request.goal());
         if (request.capacity() != null) {
             study.changeCapacity(request.capacity());
+            // 승인으로 정원이 차면 모집을 닫는 것(StudyApplicationDecisionService)과 같은 규칙.
+            // 모집 중인데 정원을 현재 인원까지 줄이면 더는 신청·승인을 받을 수 없으므로 함께 마감한다.
+            if (study.getStatus() == StudyStatus.RECRUITING
+                    && activeMemberCount >= request.capacity()) {
+                study.closeRecruitment(Instant.now());
+            }
         }
         return StudyUpdateResponse.from(study);
     }
@@ -397,7 +403,7 @@ public class StudyService {
      * 이미 참여 중인 인원(스터디장 포함)보다 정원을 작게 줄이면 멤버가 정원을 넘게 되므로 막는다.
      * 스터디 행을 비관적 잠금으로 읽은 뒤라 동시 승인과 엇갈리지 않는다.
      */
-    private void validateCapacityNotBelowMembers(Long studyId, int capacity) {
+    private long validateCapacityNotBelowMembers(Long studyId, int capacity) {
         long activeMemberCount = studyMemberRepository.countByStudyIdAndStatus(
                 studyId,
                 StudyMemberStatus.ACTIVE
@@ -409,6 +415,7 @@ public class StudyService {
                     Map.of("currentMemberCount", activeMemberCount, "capacity", capacity)
             );
         }
+        return activeMemberCount;
     }
 
     private boolean hasVisibleText(String value) {

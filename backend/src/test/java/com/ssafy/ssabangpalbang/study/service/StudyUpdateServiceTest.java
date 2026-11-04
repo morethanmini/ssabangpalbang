@@ -350,6 +350,37 @@ class StudyUpdateServiceTest {
     }
 
     @Test
+    void 모집_중에_정원을_현재_인원까지_줄이면_모집을_마감한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 3));
+
+        assertThat(study.getCapacity()).isEqualTo(3);
+        assertThat(study.getStatus()).isEqualTo(StudyStatus.CLOSED);
+        assertThat(study.getRecruitmentClosedAt()).isNotNull();
+    }
+
+    @Test
+    void 모집_중에_정원에_여유가_남으면_모집_상태를_유지한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 4));
+
+        assertThat(study.getStatus()).isEqualTo(StudyStatus.RECRUITING);
+        assertThat(study.getRecruitmentClosedAt()).isNull();
+    }
+
+    @Test
     void 정원을_현재_참여_인원보다_적게_줄이면_거부한다() {
         Study study = study(7L, StudyStatus.RECRUITING);
         arrangeActiveLeader();
