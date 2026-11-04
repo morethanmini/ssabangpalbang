@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input_preview": "{\"command\":\"Get-ChildItem -Path C:\\\\,D:\\\\ -Filter adb.exe -Recurse -ErrorAction SilentlyContinue -Depth 6 | Select-Object -First 3 -ExpandProperty FullName\",\"timeout\":120000,\"description\":\"Search for ...",
+  "error": "Exit code 1",
+  "timestamp": "2026-11-04T03:38:20.780Z",
+  "retry_count": 1
+}

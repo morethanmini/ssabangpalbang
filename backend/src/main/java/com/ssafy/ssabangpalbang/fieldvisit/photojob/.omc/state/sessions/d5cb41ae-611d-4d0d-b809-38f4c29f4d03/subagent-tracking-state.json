@@ -1,0 +1,17 @@
+{
+  "agents": [
+    {
+      "agent_id": "acb57d48e01f41a11",
+      "agent_type": "unknown",
+      "started_at": "2026-10-30T05:14:29.079Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-10-30T05:14:29.079Z",
+      "duration_ms": 0
+    }
+  ],
+  "total_spawned": 0,
+  "total_completed": 1,
+  "total_failed": 0,
+  "last_updated": "2026-10-30T05:14:30.501Z"
+}

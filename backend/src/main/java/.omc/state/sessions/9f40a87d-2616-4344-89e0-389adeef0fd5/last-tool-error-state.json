@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input_preview": "{\"command\":\"cd /c/workspace/S15P31F104/backend/src/main/java/com/ssafy/ssabangpalbang/report && python -I - <<'EOF'\\ndef edit(p, pairs):\\n    s=open(p,encoding='utf-8').read()\\n    for old,new in pair...",
+  "error": "Exit code 2\n/usr/bin/bash: -c: line 166: unexpected EOF while looking for matching `''",
+  "timestamp": "2026-10-29T10:41:56.844Z",
+  "retry_count": 1
+}
