@@ -31327,14 +31327,14 @@ status = CANCELED
 
 ---
 
-## 스터디 목표·소개 수정
+## 스터디 제목·목표·소개·정원 수정
 
 Method: PATCH
 Progress: 완료
 URI: /api/v1/studies/{studyId}
 연동여부: Yes
 
-활성 상태의 스터디장만 제목·목표·소개를 수정한다. 전달하지 않은 필드는 기존 값을 유지한다.
+활성 상태의 스터디장만 제목·목표·소개·정원을 수정한다. 전달하지 않은 필드는 기존 값을 유지한다.
 완료되거나 취소된 스터디는 읽기 전용이므로 수정할 수 없다.
 
 ### Request
@@ -31343,7 +31343,8 @@ URI: /api/v1/studies/{studyId}
 {
   "title": "옥수동 실거주 임장 스터디",
   "goal": "역 접근성과 야간 소음을 함께 확인합니다.",
-  "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다."
+  "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다.",
+  "capacity": 8
 }
 ```
 
@@ -31352,11 +31353,14 @@ URI: /api/v1/studies/{studyId}
 | `title` | String | N | 앞뒤 공백 제거 후 1~200자. 공백만 전달할 수 없음 |
 | `goal` | String | N | 앞뒤 공백 제거 후 1~300자. 공백만 전달할 수 없음 |
 | `intro` | String | N | 앞뒤 공백 제거 후 0~1000자. 빈 문자열은 소개 삭제 |
+| `capacity` | Integer | N | 최대 참여 인원(스터디장 포함) 1~20. 현재 참여 인원보다 적게 줄일 수 없음 |
 
-- 세 필드 중 하나 이상을 전달해야 한다.
+- 네 필드 중 하나 이상을 전달해야 한다.
 - 스터디장이 아닌 회원의 요청은 `403 STUDY_UPDATE_FORBIDDEN`이다.
 - 완료·취소 상태는 `409 STUDY_UPDATE_NOT_ALLOWED`이다.
-- 빈 요청은 `400 STUDY_UPDATE_EMPTY`, 유효하지 않은 길이·공백 제목·목표는 `400 COMMON_INVALID_REQUEST`다.
+- 빈 요청은 `400 STUDY_UPDATE_EMPTY`, 유효하지 않은 길이·공백 제목·목표나 1~20 밖의 정원은 `400 COMMON_INVALID_REQUEST`다.
+- 정원을 현재 참여 인원(`ACTIVE` 멤버 수)보다 적게 요청하면 `400 STUDY_CAPACITY_INVALID`이고 `data`에 `currentMemberCount`, `capacity`를 담는다.
+- 모집 중(`RECRUITING`)인 스터디의 정원을 현재 참여 인원과 같게 줄이면, 신청 승인으로 정원이 찼을 때와 같이 모집을 마감(`CLOSED`)한다.
 
 ### Response
 
@@ -31369,13 +31373,15 @@ URI: /api/v1/studies/{studyId}
     "studyId": 10,
     "title": "옥수동 실거주 임장 스터디",
     "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다.",
-    "goal": "역 접근성과 야간 소음을 함께 확인합니다."
+    "goal": "역 접근성과 야간 소음을 함께 확인합니다.",
+    "capacity": 8
   },
   "timestamp": "2026-08-06T15:00:00+09:00"
 }
 ```
 
 프론트는 `isLeader=true`이고 `readOnly=false`일 때만 목표 탭에 수정 동작을 표시한다.
+마이 탭 스터디 목록에서는 스터디장이 카드를 길게 누르면 제목·정원 수정과 스터디 취소(`DELETE /api/v1/studies/{studyId}`) 메뉴를 표시한다.
 성공 후 스터디 상세와 내 스터디 목록을 다시 조회한다.
 
 ---
@@ -37389,7 +37395,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 | 1:1 쪽지 | `POST /api/v1/members/{memberId}/messages` |
 | 스터디원 평가 | `POST /api/v1/studies/{studyId}/members/{memberId}/reviews` |
 | 아파트 리뷰 작성·수정 | `PUT /api/v1/apartments/{apartmentId}/reviews/me` |
-| 스터디 만들기·소개 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
+| 스터디 만들기·소개·정원 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
 | 스터디 공지 작성·수정 | `POST /api/v1/studies/{studyId}/notices`, `PATCH /api/v1/studies/{studyId}/notices/{noticeId}` |
 | 임장 일정 등록·수정(모임 장소) | `POST /api/v1/studies/{studyId}/schedule`, `PATCH /api/v1/studies/{studyId}/schedule` |
 | 리포트 공개 | `POST /api/v1/reports/{reportId}/publication` |
