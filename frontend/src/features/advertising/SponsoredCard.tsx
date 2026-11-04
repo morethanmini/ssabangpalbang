@@ -60,14 +60,14 @@ export function SponsoredMarker({
   selected?: boolean;
   onPress: () => void;
 }) {
-  const measurement=useAdMetrics(ad,'MAP');
+  const { ref: measurementRef, click: measureClick } = useAdMetrics(ad, 'MAP');
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`광고, ${ad.title}, ${ad.advertiserName}`}
       accessibilityState={{ selected }}
-      ref={measurement.ref}
-      onPress={()=>{measurement.click();onPress();}}
+      ref={measurementRef}
+      onPress={()=>{measureClick();onPress();}}
       style={[styles.marker, selected && styles.markerSelected]}
     >
       <View style={[styles.markerBadge, selected && styles.markerBadgeSelected]}>
@@ -126,7 +126,11 @@ export function SponsoredCard({
 }: SponsoredCardProps) {
   const insets = useSafeAreaInsets();
   const [sheet, setSheet] = useState<'options' | 'report' | null>(null);
-  const measurement=useAdMetrics({...ad,...(measurementLive?{measurementSource:'LIVE' as const}:{})},metricPlacement,sheet!==null);
+  const { ref: measurementRef, click: measureClick } = useAdMetrics(
+    { ...ad, ...(measurementLive ? { measurementSource: 'LIVE' as const } : {}) },
+    metricPlacement,
+    sheet !== null,
+  );
   const [reason, setReason] = useState<AdReportReason | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,7 +180,7 @@ export function SponsoredCard({
   };
 
   return (
-    <View ref={measurement.ref} style={[styles.card, compact && styles.cardCompact]}>
+    <View ref={measurementRef} style={[styles.card, compact && styles.cardCompact]}>
       <View style={styles.header}>
         <AdDisclosure category={ad.category} />
         <Text numberOfLines={1} style={styles.advertiser}>
@@ -208,7 +212,7 @@ export function SponsoredCard({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${category.label}, ${ad.title}, ${ad.actionLabel}`}
-        onPress={()=>{measurement.click();onOpen();}}
+        onPress={()=>{measureClick();onOpen();}}
         style={({ pressed }) => [
           styles.body,
           compact && styles.bodyCompact,
