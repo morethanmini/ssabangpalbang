@@ -96,6 +96,11 @@ def api(monkeypatch):
     )
     store = FakeRagStore()
     model_loads = {"count": 0}
+    settings_calls = []
+
+    def fake_from_env(cls, **kwargs):
+        settings_calls.append(kwargs)
+        return settings
 
     def make_embedder(model_name: str, device: str) -> FakeEmbedder:
         model_loads["count"] += 1
@@ -107,8 +112,9 @@ def api(monkeypatch):
     monkeypatch.setattr(
         rag_index.RagSettings,
         "from_env",
-        classmethod(lambda cls: settings),
+        classmethod(fake_from_env),
     )
+    store.settings_calls = settings_calls
     monkeypatch.setattr(
         report_indexer,
         "connect",
@@ -164,6 +170,8 @@ def test_done_report_is_indexed_with_source_metadata(api) -> None:
     assert document.source_type is SourceType.REPORT
     assert document.source_id == 73
     assert document.source_at == datetime(2026, 8, 5, tzinfo=timezone.utc)
+    # Indexing writes, so it asks for the writer account (RAG_INDEX_DB_*).
+    assert store.settings_calls == [{"for_indexing": True}]
 
 
 def test_reindexing_same_report_does_not_add_chunks(api) -> None:
