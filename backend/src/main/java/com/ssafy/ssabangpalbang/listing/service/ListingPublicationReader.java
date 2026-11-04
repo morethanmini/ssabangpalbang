@@ -60,7 +60,7 @@ public class ListingPublicationReader {
         var c=r.getContent();var p=c.price();
         return new PublicListingItem(r.getId(),r.getApartmentId(),r.getApartmentName(),c.title(),r.getOfficeDetails().officeName(),"ASKING",c.tradeType().name(),
                 new PublicListingItem.Price(number(p.saleWon()),number(p.depositWon()),number(p.monthlyRentWon())),number(c.exclusiveArea()),c.floorDescription(),c.moveInDescription(),
-                c.confirmedOn(),r.getDetailsRevision(),"APPROVED",true,r.getOfficeVerification().validUntil());
+                c.confirmedOn(),r.getDetailsRevision(),"APPROVED",true,ListingLifecyclePolicy.validUntil(r.getOfficeVerification().validUntil(),r.getLifecycle()));
     }
     private static boolean matchesSafe(ListingRow r,ListingFeedContext.Filters f){
         if(r.getContent()==null||r.getContent().tradeType()==null||r.getContent().price()==null)return false;
