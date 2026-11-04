@@ -1,7 +1,0 @@
-{
-  "tool_name": "Bash",
-  "tool_input_preview": "{\"command\":\"cd /c/workspace/S15P31F104 && git status --short | grep -v '\\\\.omc/' | head -3; git fetch -q origin && git switch -q -c feature/S15P31F104-30-add-deid-task-api origin/develop && git log --...",
-  "error": "Exit code 128\nfatal: unable to access 'https://lab.ssafy.com/s15-final/S15P31F104.git/': The requested URL returned error: 500",
-  "timestamp": "2026-10-23T00:47:36.218Z",
-  "retry_count": 1
-}
