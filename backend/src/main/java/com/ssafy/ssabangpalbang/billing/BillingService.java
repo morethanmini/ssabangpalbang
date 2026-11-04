@@ -50,6 +50,7 @@ public class BillingService {
         var before=contractRow(business,id);active(business);sources.target(business,before.terms());
         if(!before.complete())throw new BusinessException(ErrorCode.BILLING_POLICY_PENDING);
         if(before.signedAt()!=null)state();
+        sources.validateTerms(business,before.terms());
         jdbc.update("UPDATE bm_billing_contract SET signed_at=?,signature_evidence=? WHERE id=?",ts(clock.instant()),r.evidenceReference(),id);
         var result=contractRow(business,id);audit(business,r.requestId(),hash,"SIGN",id,admin,before,result,r.evidenceReference());return result;
     }
@@ -76,7 +77,7 @@ public class BillingService {
     private BillingViews.Estimate estimate(BillingViews.Contract c,LocalDate from,LocalDate to) {
         var t=c.terms();period(t,from,to);
         if(!c.complete()||c.signedAt()==null)throw new BusinessException(ErrorCode.BILLING_POLICY_PENDING);
-        sources.target(c.businessId(),t);var candidates=sources.candidates(c.businessId(),t,from,to);
+        sources.target(c.businessId(),t);sources.validateTerms(c.businessId(),t);var candidates=sources.candidates(c.businessId(),t,from,to);
         if(candidates.size()>1000)invalid();long quantity=t.perLead()?candidates.size():1;
         try {return new BillingViews.Estimate(quantity,t.amounts(quantity),candidates);}
         catch(IllegalArgumentException e){invalid();return null;}
@@ -137,6 +138,7 @@ public class BillingService {
             long tax=BillingAmounts.calculate(net,1,t.vatBps(),t.taxRounding()).tax();
             deltaTax=Math.subtractExact(tax,before.tax());long total=Math.addExact(net,tax);
             if(net<0||tax<0||total<before.paid())invalid();
+            if(r.netDelta()>0)sources.requireInvoiceBudget(business,t,total);
         }catch(IllegalArgumentException|ArithmeticException e){invalid();return null;}
         jdbc.update("""
             INSERT INTO bm_billing_adjustment(id,invoice_id,net_delta,tax_delta,reason,evidence_reference,created_by_admin_id,created_at) VALUES (?,?,?,?,?,?,?,?)
@@ -183,8 +185,10 @@ public class BillingService {
         for(var a:adjustments){net=Math.addExact(net,a.netDelta());tax=Math.addExact(tax,a.taxDelta());}
         for(var p:payments)paid=Math.addExact(paid,p.reversalOf()==null?p.amount():-p.amount());
         var reasons=new ArrayList<String>();if(!isActive(business))reasons.add("BUSINESS_INACTIVE");
-        if(!sources.unchanged(business,contract.terms(),sourceRows))reasons.add("SOURCE_CHANGED");
+        if(!sources.unchanged(business,contract.terms(),sourceRows,clock.instant()))reasons.add("SOURCE_CHANGED");
         long total=Math.addExact(net,tax);
+        try {sources.requireInvoiceBudget(business,contract.terms(),total);}
+        catch(BusinessException e){reasons.add(e.getErrorCode()==ErrorCode.BILLING_BUDGET_EXCEEDED?"BUDGET_EXCEEDED":"SOURCE_CHANGED");}
         return new BillingViews.Invoice(id,contract.id(),business,true,row.from(),row.to(),row.quantity(),row.net(),row.tax(),net,tax,total,paid,total-paid,row.state(),row.version(),row.issuedAt(),row.createdAt(),sourceRows,adjustments,payments,reasons);
     }
     private long guard(long business) {

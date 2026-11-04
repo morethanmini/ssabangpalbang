@@ -41,9 +41,9 @@ class PresaleReconciliationTest {
         var shorter=new PresaleReconciliation.Campaign(c.id(),2,1,c.status(),false,c.regionCode(),start,end,c.contractReference(),c.contractVersion(),start.plusSeconds(1),end,null);
         assertThat(PresaleReconciliation.compare(contract(),invoice(1,10000,1000,10000,1000),shorter).mismatches()).contains("CAMPAIGN_PERIOD_MISMATCH");
     }
-    @Test void budgetTaxAmbiguityIsNeverSilentlyResolved() {
+    @Test void approvedBudgetCapIncludesTaxRatherThanTreatingItAsUnknown() {
         var i=invoice(1,10000,1000,10000,1000);
-        assertThat(PresaleReconciliation.compare(contract(),i,campaign("synthetic-contract","v1","11",new BigDecimal("10500"))).budgetStatus()).isEqualTo("TAX_BASIS_PENDING");
+        assertThat(PresaleReconciliation.compare(contract(),i,campaign("synthetic-contract","v1","11",new BigDecimal("10500"))).budgetStatus()).isEqualTo("EXCEEDED");
         assertThat(PresaleReconciliation.compare(contract(),i,campaign("synthetic-contract","v1","11",new BigDecimal("9999"))).budgetStatus()).isEqualTo("EXCEEDED");
         assertThat(PresaleReconciliation.compare(contract(),i,campaign("synthetic-contract","v1","11",new BigDecimal("11000"))).budgetStatus()).isEqualTo("WITHIN_LIMIT");
         assertThat(PresaleReconciliation.compare(contract(),i,campaign("synthetic-contract","v1","11",null)).budgetStatus()).isEqualTo("NOT_SPECIFIED");

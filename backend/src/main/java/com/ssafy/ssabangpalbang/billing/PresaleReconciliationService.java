@@ -25,7 +25,7 @@ public class PresaleReconciliationService {
     public record History(List<BillingViews.Operation> items,Long nextAfter) {
         public History { items=List.copyOf(items); }
     }
-    public record Report(String mode,boolean liveBillingEnabled,String billingBasis,Instant asOf,
+    public record Report(String mode,boolean liveBillingEnabled,String billingBasis,String budgetBasis,String adjustmentPolicy,Instant asOf,
         BillingViews.Contract contract,BillingViews.Invoice invoice,PresaleReconciliation.Campaign campaign,
         PresaleReconciliation.Checks checks,Performance performance,History history,List<String> reviewReasons) {
         public Report { reviewReasons=List.copyOf(reviewReasons); }
@@ -60,14 +60,14 @@ public class PresaleReconciliationService {
         }
         switch(checks.budgetStatus()) {
             case "EXCEEDED" -> reasons.add("BUDGET_EXCEEDED");
-            case "TAX_BASIS_PENDING" -> reasons.add("BUDGET_TAX_BASIS_PENDING");
             case "NOT_SPECIFIED" -> reasons.add("BUDGET_NOT_SPECIFIED");
             default -> { }
         }
-        // A fixed-period fee does not imply an approved outage/proration policy. Never infer one
-        // from a paused current state or the absence of retained, consent-dependent observations.
-        reasons.add("ADJUSTMENT_POLICY_REVIEW_REQUIRED");
-        return new Report("TEST_ONLY",false,"PERIOD_FIXED",asOf,contract,invoice,campaign,checks,performance,
+        // Approved manual-evidence policy: do not infer downtime or an automatic refund from
+        // a paused current state or the absence of consent-dependent retained observations.
+        if(performance.observedImpressions()==0||campaign==null||!"APPROVED".equals(campaign.status())
+                ||!checks.mismatches().isEmpty())reasons.add("MANUAL_ADJUSTMENT_REVIEW_REQUIRED");
+        return new Report("TEST_ONLY",false,"PERIOD_FIXED","GROSS_CONTRACT_TOTAL","ADMIN_EVIDENCED_MANUAL",asOf,contract,invoice,campaign,checks,performance,
             new History(history,next),List.copyOf(reasons));
     }
     private PresaleReconciliation.Campaign campaign(long business,long id) {

@@ -85,7 +85,7 @@ class PresaleReconciliationHttpPostgresTest extends BmAdminIntegrationTestSuppor
     }
     @Test void zeroRetainedEventsAndPausedCampaignRequireReviewWithoutAutomaticCredit()throws Exception {
         var f=fixture();jdbc.update("UPDATE presale_campaign SET status='SUSPENDED' WHERE id=?",f.campaign());
-        report(f).andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewReasons",org.hamcrest.Matchers.hasItems("NO_RETAINED_IMPRESSIONS","CAMPAIGN_NOT_APPROVED","ADJUSTMENT_POLICY_REVIEW_REQUIRED")))
+        report(f).andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewReasons",org.hamcrest.Matchers.hasItems("NO_RETAINED_IMPRESSIONS","CAMPAIGN_NOT_APPROVED","MANUAL_ADJUSTMENT_REVIEW_REQUIRED")))
             .andExpect(jsonPath("$.data.invoice.total").value(11000)).andExpect(jsonPath("$.data.invoice.state").value("DRAFT"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_adjustment WHERE invoice_id=?",Long.class,UUID.fromString(f.invoice()))).isZero();
     }
@@ -120,10 +120,10 @@ class PresaleReconciliationHttpPostgresTest extends BmAdminIntegrationTestSuppor
         jdbc.update("DELETE FROM admin_account_permission WHERE admin_account_id=? AND permission='BM'",f.admin());
         report(f).andExpect(status().isForbidden());
     }
-    @Test void missingOrAmbiguousCommercialFactsAreVisibleRatherThanInferred()throws Exception {
+    @Test void taxInclusiveOverrunIsVisibleRatherThanTreatedAsAnUnknownPolicy()throws Exception {
         var f=fixture();jdbc.update("UPDATE presale_campaign_revision SET details=jsonb_set(details,'{budgetWon}','10500'::jsonb) WHERE campaign_id=? AND revision=1",f.campaign());
-        report(f).andExpect(status().isOk()).andExpect(jsonPath("$.data.checks.budgetStatus").value("TAX_BASIS_PENDING"))
-            .andExpect(jsonPath("$.data.reviewReasons",org.hamcrest.Matchers.hasItem("BUDGET_TAX_BASIS_PENDING")));
+        report(f).andExpect(status().isOk()).andExpect(jsonPath("$.data.checks.budgetStatus").value("EXCEEDED"))
+            .andExpect(jsonPath("$.data.reviewReasons",org.hamcrest.Matchers.hasItem("BUDGET_EXCEEDED")));
     }
     @Test void negativeCursorAndDeletedCampaignCannotBePresentedAsClearEvidence()throws Exception {
         var f=fixture();

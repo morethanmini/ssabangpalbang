@@ -42,9 +42,7 @@ public final class PresaleReconciliation {
             mismatches.add("CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED");
         String budget="NOT_SPECIFIED";
         if(campaign.budgetWon()!=null) {
-            if(campaign.budgetWon().compareTo(BigDecimal.valueOf(invoice.net()))<0)budget="EXCEEDED";
-            else if(campaign.budgetWon().compareTo(BigDecimal.valueOf(invoice.total()))<0)budget="TAX_BASIS_PENDING";
-            else budget="WITHIN_LIMIT";
+            budget=PresaleBudgetPolicy.within(campaign.budgetWon(),BigDecimal.valueOf(invoice.total()))?"WITHIN_LIMIT":"EXCEEDED";
         }
         return new Checks(expected,mismatches,budget);
     }
