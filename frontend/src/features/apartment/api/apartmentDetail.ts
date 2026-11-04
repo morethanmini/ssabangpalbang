@@ -135,6 +135,8 @@ export interface ApartmentReport {
   completedAt: string | null;
   isAiGenerated: boolean;
   favoritedByMe: boolean;
+  /** 살아 있는 공개본 ID(BE-011). 공개본이 없거나 철회됐으면 null. */
+  publicationId: number | null;
 }
 
 /** AI-011 같은 단지 누적 리포트(GET /api/v1/apartments/{id}/reports/cumulative). */
