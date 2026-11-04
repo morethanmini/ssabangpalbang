@@ -1,7 +1,11 @@
 import type {
+  Listing,
   ListingContent,
   ListingDecision,
   ListingDetails,
+  ListingEffectiveState,
+  ListingLifecycleAction,
+  ListingLifecycleState,
   ListingStatus,
   TradeType,
 } from '@/api/listings';
@@ -51,7 +55,67 @@ export const LISTING_BLOCKER_LABELS: Record<string, string> = {
   APARTMENT_INELIGIBLE: '서울 등록 단지가 아님',
   APARTMENT_CHANGED: '승인 뒤 단지 정보가 바뀜',
   DETAILS_CHANGED: '승인 뒤 매물 상세가 바뀜',
+  LISTING_COMPLETED: '거래 완료',
+  LISTING_EXPIRED: '매물 기한 끝남',
+  LISTING_CONFIRMATION_REQUIRED: '재확인 필요',
 };
+
+export const EFFECTIVE_STATE_LABELS: Record<ListingEffectiveState, string> = {
+  ...LISTING_STATUS_LABELS,
+  DELETED: '삭제됨',
+  COMPLETED: '거래 완료',
+  EXPIRED: '만료',
+  NEEDS_CONFIRMATION: '재확인 필요',
+};
+
+export const EFFECTIVE_STATE_COLORS: Record<ListingEffectiveState, string> = {
+  ...LISTING_STATUS_COLORS,
+  DELETED: 'default',
+  COMPLETED: 'default',
+  EXPIRED: 'error',
+  NEEDS_CONFIRMATION: 'warning',
+};
+
+export const LIFECYCLE_STATE_LABELS: Record<ListingLifecycleState, string> = {
+  AVAILABLE: '거래 가능',
+  NEEDS_CONFIRMATION: '재확인 필요',
+  COMPLETED: '거래 완료',
+  EXPIRED: '만료',
+};
+
+export const LIFECYCLE_ACTION_LABELS: Record<ListingLifecycleAction, string> = {
+  SET_DEADLINES: '기한 설정',
+  REQUEST_CONFIRMATION: '재확인 요청',
+  RECONFIRM: '재확인 완료',
+  COMPLETE: '거래 완료',
+  EXPIRE: '만료',
+  SUSPEND: '중지',
+  RESTORE: '복구',
+};
+
+/**
+ * 서버 PropertyListingService.lifecycle 기준으로 지금 누를 수 있는 운영 명령.
+ * 중지(SUSPEND)는 기존 상태 변경 버튼과 같아서 뺍니다.
+ */
+export function availableLifecycleActions(
+  listing: Pick<Listing, 'status' | 'lifecycle' | 'deletedAt'>,
+): ListingLifecycleAction[] {
+  const state = listing.lifecycle.state;
+  if (listing.deletedAt || state === 'COMPLETED' || state === 'EXPIRED') return ['RESTORE'];
+  const actions: ListingLifecycleAction[] = [];
+  if (state === 'AVAILABLE' && listing.status !== 'SUSPENDED') actions.push('SET_DEADLINES');
+  if (state !== 'NEEDS_CONFIRMATION') actions.push('REQUEST_CONFIRMATION');
+  actions.push('RECONFIRM', 'COMPLETE', 'EXPIRE');
+  if (listing.status === 'SUSPENDED') actions.push('RESTORE');
+  return actions;
+}
+
+/** 서버 ListingValidation.lifecycle 의 증빙 참조 형식 */
+export const EVIDENCE_REFERENCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+
+export function lifecycleNeedsEvidence(action: ListingLifecycleAction): boolean {
+  return action === 'COMPLETE' || action === 'RECONFIRM' || action === 'RESTORE';
+}
 
 export function listingBlockerLabel(code: string): string {
   return LISTING_BLOCKER_LABELS[code] ?? code;
