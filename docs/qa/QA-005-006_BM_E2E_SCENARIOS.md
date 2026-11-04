@@ -2,7 +2,7 @@
 
 - Jira: S15P31F104-99 [QA-005] 분양 광고 노출·성과·청구 E2E, S15P31F104-100 [QA-006] 이사·인테리어 제휴 및 중개사 매물 E2E (담당 박진우)
 - 실행 기간: S05(2026-11-12 ~ 11-17). 이 문서는 **미리 만든 시나리오**이며, 실행 결과는 아래 "실행 기록"에 채운다.
-- 작성: 2026-10-30, 갱신: 2026-11-04(선행 현황). 문서 작성만으로 기능 완료를 주장하지 않는다.
+- 작성: 2026-10-30, 갱신: 2026-11-04(선행 현황, 7a 사전 자동 검증). 문서 작성만으로 기능 완료를 주장하지 않는다.
 
 ## 1. 원칙
 
@@ -108,6 +108,35 @@
 | R-2 | 노출 설정을 끈 상태 | 앱 광고·제휴·매물 조회가 DISABLED/빈 목록, 화면 오류 없음 |
 | R-3 | 배포·백업·복구 리허설 | BM 데이터 보존(INF-002 뒤) |
 | R-4 | 개인정보 삭제 요청(회원 탈퇴) 뒤 문의 기록 | 원문 개인정보 미노출 |
+
+## 7a. 사전 자동 검증 (2026-11-04)
+
+S05 실행 전에, 각 시나리오의 서버 규칙을 이미 확인하는 자동 테스트를 짝지어 한 번 돌렸다. **앱·관리자 화면 실행을 대신하지 않는다.** S05 실행 기록(8장)은 그대로 채운다.
+
+- 실행: develop `c5debf45`, 로컬 Windows. `./gradlew test`(H2) 42개 클래스 385개, `./gradlew postgresTest`(Testcontainers PostgreSQL) 30개 클래스 296개 모두 통과. 대상 패키지: admin.integration, advertising, broker, business, businessmetrics, inquiry, listing, partner, moderation.
+
+| 시나리오 | 확인하는 테스트(클래스) |
+| --- | --- |
+| A-1, A-2 | `AdminPresaleCampaignHttpTest`(초안 허용·검수 체크 누락 시 승인 안 됨), `CampaignLifecycleTest` |
+| A-2a | `PresaleCampaignPostgresTest`(사업자 중지 뒤 승인 불가), `PresaleCampaignServiceTest` |
+| A-2b | `BmCampaignLifecycleHttpTest`(소재 교체 시 승인 해제·재검수) |
+| A-2c | `PresaleCampaignPostgresTest`(동시 재시도 1건), `AdminBusinessPostgresTest`(같은 버전 동시 변경 1건만 성공) |
+| A-3, A-8 | `CampaignFeedPostgresTest`(승인된 현재 소재만, 중지·삭제 제외), `BmCampaignLifecycleHttpTest`(기간 시작 포함·종료 제외) |
+| A-4 | `PresaleInquiryHttpPostgresTest`(동의 거부 시 접수 안 됨, 재시도 1건, 중지·만료 광고 문의 거부) |
+| A-5 | `InquiryWorkflowPostgresTest`(동의한 문의만 지표 1회), `BusinessPerformancePostgresTest` |
+| A-7 | `BmCampaignPublicationPostgresTest`(중지 시 노출 제외), `BmCampaignLifecycleHttpTest`(중지 뒤 재검수 필요) |
+| A-9 | `CampaignSessionGateTest`, `BmAdminSessionPostgresTest`(앱 토큰·다른 권한 차단) |
+| P-1, P-2, P-2a | `PartnerAdminHttpPostgresTest`(계약 자료·가격 안내·직접 활성화 거부), `PartnerProfilePostgresTest`(업체 수정 시 후보 제외) |
+| P-2c | `PartnerFeedPostgresTest`(지역 일치, 계약 기간) |
+| P-6(신고·중지) | `PartnerFeedPostgresTest`(중지 즉시 제외), `ContentReportTargetReaderBmTest` |
+| L-1 | `BrokerAdminHttpPostgresTest`, `BrokerOfficePostgresTest`(직접 확인 금지, 확인 기한) |
+| L-2, L-2a, L-2c | `ListingAdminHttpPostgresTest`(빠진 자료 제출 불가, 영업 지역 밖 후보 제외, 원본번호 중복 거부) |
+| L-2b | `BrokerOfficePostgresTest`(사업자 수정 시 확인 해제), `PropertyListingPostgresTest` |
+| L-3 | `ListingPublicationPostgresTest`(사업자 중지 시 상세 숨김, 관리 사진만) |
+| L-5 | `BusinessPerformancePostgresTest` |
+| L-8 | `ListingContentReportPostgresTest`(허위 매물 신고 → 중지 → 재검수, 신고함·앱 노출 연동) |
+
+자동 테스트로 확인하지 않은 것: 화면 문구·배지(광고/호가 표시), A-3a 반복 노출 간격(앱), 실기기 동작. 이것들은 S05 실행에서 본다.
 
 ## 8. 실행 기록 (S05에 채움)
 
