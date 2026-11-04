@@ -23,22 +23,22 @@
 ### Task 1: Gross cap and shared evidence guard
 **Files:** create `billing/PresaleBudgetPolicy.java`, `advertising/service/PresaleBillingGuard.java`; tests `billing/PresaleBudgetPolicyTest.java`; update reconciliation unit expectations.
 **Interfaces:** `PresaleBudgetPolicy.within(BigDecimal cap, BigDecimal gross)` / `require(BigDecimal cap,long gross)`; guard `requireTerms(long,BillingTerms)`, `requireInvoiceBudget(long,BillingTerms,long)`, `collectible(long,BillingTerms,Instant)`, `publicationStatus(long,long,CampaignDetails,Instant)` returns status string and never mutates.
-- [ ] Write exact/over/zero/gross-tax tests; observe RED.
-- [ ] Implement pure comparison and JDBC evidence rules with no extra tables; run GREEN.
-- [ ] Record completed scope and commit.
+- [x] Write exact/over/zero/gross-tax tests; observe RED.
+- [x] Implement pure comparison and JDBC evidence rules with no extra tables; run GREEN.
+- [x] Record completed scope and commit (b98eda3).
 
 ### Task 2: Enforce writes/publication and actual integration
 **Files:** modify `billing/BillingSourceService.java`, `BillingService.java`, `PresaleReconciliation*.java`, `advertising/service/PresaleCampaignService.java`, `CampaignPublicationReader.java`, ErrorCode; adapt existing test constructors/valid contract fixtures; create `admin/integration/PresaleBillingAcceptancePostgresTest.java`.
 **Interfaces:** Task1 guard injected into source/campaign/publication services. BillingSource delegates presale validation and receives `Instant` for collection eligibility. All financial mutation stays behind current business lock.
-- [ ] Write failing real HTTP cases for exact-cap visibility, over-cap signature/positive adjustment, stop/expiry/unapproved collection, photo revocation, duplicate requests and manual credits/history.
-- [ ] Observe RED before enforcement; connect guards and keep other BM behavior.
-- [ ] Run targeted PG acceptance and billing/performance/publication regressions to GREEN, resolve any date/ownership fixture incompatibility without relaxing production checks.
-- [ ] Add bounded real concurrent report/write verification (or explicit retry conflict contract) and verify.
-- [ ] Commit.
+- [x] Write failing real HTTP cases for exact-cap visibility, over-cap signature/positive adjustment, stop/expiry/unapproved collection, photo revocation, duplicate requests and manual credits/history.
+- [x] Observe RED before enforcement; connect guards and keep other BM behavior.
+- [x] Run targeted PG acceptance and billing/performance/publication regressions to GREEN, resolve any date/ownership fixture incompatibility without relaxing production checks.
+- [x] Add bounded real concurrent report/write verification (or explicit retry conflict contract) and verify.
+- [x] Commit (b98eda3), integrate latest develop c5debf4 (683a9dd).
 
 ### Task 3: Whole verification, docs and existing MR readiness
 **Files:** API.md, ERD.md, requirements/BE-045.md, review/BE-045_2026-11-04.md, QA-005-006_BM_E2E_SCENARIOS.md; update existing MR !211 and Jira comments/policy approval.
-- [ ] Run full Linux Dockerfile clean test/bootJar and targeted PostgreSQL suites, zero failures; disclose optional existing skips.
-- [ ] Independent review once; Important/Critical fixes RED→GREEN plus green suite.
-- [ ] Record approved policy, exact development Done conditions and separate operational approvals; no blanket pending-policy blocker for completed development.
-- [ ] Commit/push same branch, update MR !211 to Ready when verified. Do not merge or deploy; keep Jira In Progress until merge.
+- [x] Run full Linux Dockerfile clean test/bootJar and targeted PostgreSQL suites, zero failures; disclose optional existing skips (3,818 ordinary passed / 40 optional skips; 108 PG passed).
+- [x] Independent review once; Important/Critical fixes RED→GREEN plus green suite.
+- [x] Record approved policy, exact development Done conditions and separate operational approvals; no blanket pending-policy blocker for completed development.
+- [ ] Commit/push same branch, update MR !211 to Ready when verified. Do not merge or deploy; keep Jira In Progress until merge. External handoff outcome is recorded in Jira and the materials artifact execution ledger rather than inferred from this pre-push checkbox.
