@@ -79,10 +79,6 @@
   evidence: `member_review.status`를 바꾸는 코드가 없고, post·apartment_review의 HIDDEN도 같은 상태다. 113 대상 목록에 스터디원 평가가 없다.
 
 - source_spec: `docs/review/spec-s15p31f104-149.md`
-  summary: 101(FE-009)에서 스터디원 평가 개별 목록 화면과 `MEMBER_REVIEW` 신고 진입점을 만든다. targetId에는 reviewId만 넣고 작성자 정보 표시·차단 버튼은 두지 않는다.
-  evidence: 앱에는 평가 `content[]`를 그리는 화면이 없다(`my.tsx`, `member/[memberId].tsx`는 size=1 요약만 사용). 149는 타입 union만 추가했다.
-
-- source_spec: `docs/review/spec-s15p31f104-149.md`
   summary: 스터디원 평가 본문(`content`)도 저장 전 자동 점검(BE-028 `CommunityTextModerationService`)을 거치게 할지 정한다.
   evidence: `MemberReviewService.createReview`에 텍스트 점검 호출이 없다. 게시글·댓글·채팅·아파트 리뷰 서비스만 호출한다.
 
@@ -97,3 +93,27 @@
 - source_spec: `docs/review/spec-s15p31f104-149.md`
   summary: `Be033ErdV7ConstraintPostgresTest` 매니페스트에 V89·V93~V97 테이블 제약을 등록한다(149 범위 밖).
   evidence: 매니페스트 일치 테스트가 503b19b 기준선부터 실패한다(미등록 제약 67개, 12개 테이블: bm_inquiry*, business_*, service_metric_*, field_photo_draft*, photo_job 등. billing V97로 더 늘어남). 149의 `ck_member_review_status`는 등록돼 일치한다.
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 운영 점검 U1~U5를 실행하고 결과 키를 `docs/review/INF-002_VERIFICATION.md`에 반영한 뒤(T10) 98 Jira 댓글을 게시한다. 순서는 U1 snapshot → U2 retentioncheck → U3 rehearsal(-RehearsalFresh) → U5 정기 백업(보존 스크립트 재설치 포함) → U4 알림.
+  evidence: core 체크리스트 C1~C7에 PASS가 없다(운영 실측 전). Claude는 운영 SSH·DB 접근이 금지돼 사용자 실행이 필요하다.
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 장애 알림 채널·수신자(Q1), 가동 주 담당 실명(Q6), 운영 DB 복원 승인자(제안: 사고 이슈 담당 + Dani 확인, 실행 EC2 권한자)를 확정한다.
+  evidence: Runbook·장부에 "미정" 또는 "제안, 사용자 확인 대기"로 남아 있다. U4 알림 설치는 채널이 정해져야 한다.
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 복원본 대상 앱 기동 스모크, 다른 호스트·스토리지 백업 사본(Q10), Redis·Kafka 백업 범위, 운영 nginx 로그 `$uri` 형식 전환, PostgreSQL 컨테이너 로그 회전, 전역 로그 마스킹 컨버터, INF-006 §6·§8 본문 재작성, `restore-postgres-isolated.sh` 사후 확인 전 테이블 확대를 검토한다.
+  evidence: 스펙 Deferred 목록. 현재 리허설은 스키마·행 수 수준만 확인하고, 덤프는 모두 같은 EC2 디스크에 있다.
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 정기 덤프만 생기고 마이그레이션·리허설이 없으면 마지막 복원 검증본이 30일을 넘어 보호되는 점을 BE-031 사용자 안내 문구와 맞춘다(Q4 주 1회 리허설이 지켜지면 해소).
+  evidence: `f104-backup-retention`은 복원 검증본만 KEEP하고 `daily-backup-*`는 검증본이 아니다. 검증본이 하나도 없으면 아무것도 지우지 않는다.
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 알림 판정의 남은 한계를 보완한다 — 수동 재시도 배포(`f104-auto-deploy-retry-<TS>.service`) 중에는 health 보류가 적용되지 않고, 웹훅 전송 실패 중 회복된 짧은 장애는 알림이 가지 않으며, pg_dump는 끝났지만 `pg_restore --list`가 실패한 리허설 덤프도 최신 백업으로 센다.
+  evidence: `infra/cd/ops/deploy.sh:120`, `infra/monitoring/f104-health-alert`(SEND_FAILED만 기록, `.sha256` 기준).
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: T6 로그 점검 허용 목록을 파일+토큰보다 좁은 단위(행 또는 호출)로 바꾸고, 푸시 리스너가 예외 객체 전체를 남기는 로그와 `toString()` 경유 노출을 점검한다.
+  evidence: 푸시 리스너 6개 파일은 `token`이 통째로 허용돼 같은 파일의 새 토큰 원문 로그를 잡지 못한다. 정적 점검은 예외 메시지·`toString()` 내용을 볼 수 없다(BE-016 L5와 같은 항목).

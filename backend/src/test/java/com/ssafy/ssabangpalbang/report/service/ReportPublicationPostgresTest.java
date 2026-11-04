@@ -1,7 +1,10 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPhotoProperties;
+import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotPublicPhotoRepository;
+import com.ssafy.ssabangpalbang.chatbot.service.ChatbotPublicPhotoService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
@@ -291,6 +294,61 @@ class ReportPublicationPostgresTest {
 
         assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
         assertThat(chatbotPhotos.findServableByDerivativeIds(apartmentId, java.util.List.of(copy))).isEmpty();
+    }
+
+    /**
+     * S15P31F104-51(AI-012) 질문 → 사진 선택 → 저장된 참조 → 조회 때 URL 발급 → 철회까지 실제 DB로 잇는다.
+     * 체크리스트 분류는 실제 앱이 저장하는 한글 이름("주차")이다(위 테스트의 'NOISE'는 매처와 결합되지 않는다).
+     */
+    @Test
+    void 챗봇은_한글_분류_사진을_질문_주제로_골라_사본_URL만_내보내고_철회되면_이전_대화에서도_뺀다() {
+        jdbc.update("UPDATE checklist_item SET category = '주차' WHERE id = ?", itemId);
+        MediaAccessUrlProvider chatbotUrls = mock(MediaAccessUrlProvider.class);
+        when(chatbotUrls.issueAll(any())).thenAnswer(invocation -> ((Collection<Long>) invocation.getArgument(0))
+                .stream()
+                .collect(Collectors.toMap(Function.identity(),
+                        id -> new MediaAccessUrl("https://media.test/copy/" + id, Instant.parse("2026-11-02T09:05:00Z")))));
+        ChatbotPublicPhotoService photos = new ChatbotPublicPhotoService(
+                new ChatbotPublicPhotoRepository(jdbcClient),
+                chatbotUrls,
+                new ChatbotPhotoProperties(4),
+                new ObjectMapper().findAndRegisterModules()
+        );
+        long approved = photo(participant, "READY");
+        long originalFileId = jdbc.queryForObject(
+                "SELECT photo_file_id FROM field_record WHERE id = ?", Long.class, approved);
+        consentAll();
+        long copy = latestDerivative(approved);
+        long copyFileId = jdbc.queryForObject(
+                "SELECT derivative_file_id FROM file_derivative WHERE id = ?", Long.class, copy);
+        service.approvePhoto(participant, reportId, approved, copy);
+        service.publish(leader, reportId);
+        long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
+
+        String refs = photos.selectRefsJson(apartmentId, "주차장 사진 보여줘");
+
+        assertThat(refs).contains("\"derivativeId\":" + copy).contains("주차");
+        assertThat(photos.selectRefsJson(apartmentId, "놀이터 사진 있어?")).isNull();
+        assertThat(photos.selectRefsJson(apartmentId, "주차 여유는 어때?")).isNull();
+
+        long messageId = 77L;
+        java.util.Map<Long, java.util.List<ChatbotMessageListResponse.PhotoBody>> shown =
+                photos.resolveAll(apartmentId, java.util.Map.of(messageId, refs));
+
+        assertThat(shown.get(messageId)).singleElement().satisfies(body -> {
+            assertThat(body.photoId()).isEqualTo(copy);
+            assertThat(body.url()).isEqualTo("https://media.test/copy/" + copyFileId);
+            assertThat(copyFileId).isNotEqualTo(originalFileId);
+            assertThat(body.category()).isEqualTo("주차");
+            assertThat(body.reportId()).isEqualTo(reportId);
+            assertThat(body.apartmentId()).isEqualTo(apartmentId);
+        });
+        assertThat(photos.resolveAll(apartmentId + 9_999, java.util.Map.of(messageId, refs)).get(messageId)).isEmpty();
+
+        service.revokePhotoApproval(participant, reportId, approved);
+
+        assertThat(photos.resolveAll(apartmentId, java.util.Map.of(messageId, refs)).get(messageId)).isEmpty();
+        assertThat(photos.selectRefsJson(apartmentId, "주차장 사진 보여줘")).isNull();
     }
 
     @Test

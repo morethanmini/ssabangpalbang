@@ -1,0 +1,72 @@
+#!/bin/sh
+# S15P31F104-98 (Q3=B, RPO 24시간): 운영 DB 일 1회 정기 덤프. 새 마이그레이션이 없어도 백업이 생기게 한다.
+# - 운영 postgres 컨테이너에서 pg_dump -Fc --no-owner --no-acl로 $CD/daily-backup-<UTC>/prod.dump를 만든다.
+#   운영 DB는 읽기만 한다. 덤프에는 회원 데이터가 들어 있다(mode 600, 폴더 700, root).
+# - 디스크 여유가 DB 크기×2+1GiB보다 적으면 만들지 않는다.
+# - prod.dump.sha256을 쓰고 pg_restore --list가 성공해야 완료다. 실패하면 폴더를 남기지 않는다.
+# - 보존은 f104-backup-retention이 30일로 정리한다. 이 덤프는 격리 복원을 하지 않으므로 "복원 검증"으로
+#   치지 않는다(마지막 복구본 보호 대상이 아님). 복구에 쓰려면 먼저 격리 복원한다(F104_BACKUP_RESTORE_RUNBOOK).
+# 로그에는 시각, 폴더, 크기, sha256 앞 12자, TOC 항목 수, 실패 단계만 남긴다(행 값·비밀값 없음).
+# 설치: README.md (운영 /etc/cron.daily/f104-daily-backup, root 755)
+set -u
+umask 077
+CD=${F104_CD_DIR:-/home/ubuntu/.config/ssabangpalbang-f104/cd}
+PG=${F104_PG_CONTAINER:-ssabangpalbang-prod-postgres-1}
+LOG=${F104_DAILY_BACKUP_LOG:-/var/log/f104-daily-backup.log}
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+DIR=$CD/daily-backup-$TS
+DUMP=$DIR/prod.dump
+
+log() {
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
+  echo "$line" >> "$LOG"
+  echo "$line"
+  command -v logger >/dev/null 2>&1 && logger -t f104-daily-backup "$*"
+  return 0
+}
+
+# 오류 원문은 남기지 않는다(덤프 오류에 행 값이 섞일 수 있음). 마지막 줄을 200자로 자르고 이메일을 가린다.
+err_line() {
+  tail -1 "$1" 2>/dev/null | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/***EMAIL***/g' | cut -c1-200
+}
+
+fail() {
+  rm -f "${ERR:-}" "${TOC:-}" 2>/dev/null
+  rm -rf -- "$DIR"
+  log "FAILED $1${2:+ $2}"
+  exit 1
+}
+
+[ -d "$CD" ] || { log "FAILED CD_DIR_MISSING $CD"; exit 1; }
+[ ! -e "$DIR" ] || { log "FAILED DIR_EXISTS $DIR"; exit 1; }
+[ "$(docker inspect -f '{{.State.Status}}' "$PG" 2>/dev/null)" = running ] || { log "FAILED PG_NOT_RUNNING $PG"; exit 1; }
+
+DB_BYTES=$(docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$PG" \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -c "SELECT pg_database_size(current_database())"' 2>/dev/null)
+case "$DB_BYTES" in ''|*[!0-9]*) log "FAILED DB_SIZE_READ_FAILED"; exit 1 ;; esac
+# df가 실패하거나 숫자가 아닌 값을 주면 산술 오류로 끝나지 않게 먼저 멈추고 로그를 남긴다.
+FREE_KB=$(df -Pk "$CD" 2>/dev/null | awk 'NR==2 {print $4}')
+case "$FREE_KB" in ''|*[!0-9]*) log "FAILED DISK_CHECK_FAILED $CD"; exit 1 ;; esac
+FREE_BYTES=$(( FREE_KB * 1024 ))
+NEED_BYTES=$(( DB_BYTES * 2 + 1024 * 1024 * 1024 ))
+[ "$FREE_BYTES" -ge "$NEED_BYTES" ] || { log "FAILED INSUFFICIENT_DISK free=$FREE_BYTES need=$NEED_BYTES"; exit 1; }
+
+mkdir -m 700 "$DIR" || { log "FAILED DIR_CREATE $DIR"; exit 1; }
+trap 'fail INTERRUPTED' INT TERM HUP
+ERR=$(mktemp); TOC=$(mktemp)
+# 덤프가 끝나고 확인을 통과한 뒤에만 prod.dump라는 이름이 생긴다(목록·보존·알림이 반쯤 쓴 파일을 세지 않게).
+docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' > "$DUMP.partial" 2>"$ERR" \
+  || fail PG_DUMP_FAILED "$(err_line "$ERR")"
+[ -s "$DUMP.partial" ] || fail PG_DUMP_EMPTY
+# 목록(객체 이름만)은 임시 파일로 받아 pg_restore의 종료 코드를 그대로 본다.
+docker exec -i "$PG" pg_restore --list < "$DUMP.partial" > "$TOC" 2>"$ERR" \
+  || fail PG_RESTORE_LIST_FAILED "$(err_line "$ERR")"
+ENTRIES=$(grep -c -v '^;' "$TOC")
+[ "$ENTRIES" -gt 0 ] || fail PG_RESTORE_LIST_EMPTY
+mv "$DUMP.partial" "$DUMP" || fail RENAME_FAILED
+sha256sum "$DUMP" > "$DUMP.sha256" || fail SHA256_FAILED
+chmod 600 "$DUMP" "$DUMP.sha256" || fail CHMOD_FAILED
+rm -f "$ERR" "$TOC"
+trap - INT TERM HUP
+SUM=$(cut -c1-12 "$DUMP.sha256")
+log "DONE dir=$DIR bytes=$(wc -c < "$DUMP" | tr -d ' ') sha256_12=$SUM toc_entries=$ENTRIES db_bytes=$DB_BYTES"
