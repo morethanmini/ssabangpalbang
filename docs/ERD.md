@@ -1244,3 +1244,11 @@ bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected
 | 테이블 | 구분 | 이름 | 정의 |
 | --- | --- | --- | --- |
 | `member_review` | CHECK | `ck_member_review_status` | `status IN (PUBLISHED, HIDDEN)` |
+
+## BE-045 분양 실적·청구 대조 (2026-11-04)
+
+추가 테이블·뷰·마이그레이션 없음. `bm_billing_invoice.contract_id → bm_billing_contract`의 사업자/종류/캠페인/기간과 불변 원금, `bm_billing_adjustment/payment/operation`의 기존 조정·수납·감사 근거를 읽는다. 동일 사업자의 `presale_campaign → presale_campaign_revision(current_revision)`은 현재 지역·계약 연결·예산의 참고 증빙이며 원장 스냅샷을 덮어쓰지 않는다.
+
+`business_performance_event`는 같은 business_id/PRESALE/resource_id와 KST 청구 기간으로 한정하고 관측·유효·제외를 분리한다. 이 임시 실적 테이블은 청구 원장의 FK나 원금 계산 원천으로 만들지 않는다. 동의 철회/보존 파기가 원장을 변경하지 않으며 관측 0건을 확정 미노출로 취급하지 않는다. 읽기 대조 전체는 REPEATABLE_READ 트랜잭션이고 기존 관리자/사업자/원장 잠금 순서를 재사용한다. [API/한계](requirements/BE-045.md).
+
+2026-11-04 승인된 예산 상한은 VAT 포함 계약 총액이다. 서명·청구 생성·증액·발행/수납 검증은 기존 사업자 직렬화 잠금 아래 현재 캠페인/계약 참조·버전·기간과 대조한다. 앱 게시 snapshot은 같은 업체/캠페인의 서명 계약, 해당 기간의 유일한 원장 및 append-only 조정 합계(numeric)를 읽는다. HELD/VOID·초과·누락/상충은 비노출이며 동액은 정상 집행한다. 사진 I/O 전후 별도 REPEATABLE_READ snapshot을 유지한다. 자동 환불·클릭 차감·새 집행 잔액 컬럼은 추가하지 않는다.

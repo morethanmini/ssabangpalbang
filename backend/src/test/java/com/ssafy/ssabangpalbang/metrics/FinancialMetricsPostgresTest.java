@@ -41,10 +41,20 @@ class FinancialMetricsPostgresTest {
         campaign=jdbc.queryForObject("INSERT INTO presale_campaign(business_id,created_by_admin_id,updated_by_admin_id,client_request_id,request_fingerprint,status,current_revision,row_version,created_at,updated_at) VALUES (?,?,?,?,repeat('a',64),'DRAFT',1,0,now(),now()) RETURNING id",Long.class,business,admin,admin,UUID.randomUUID());
         jdbc.update("INSERT INTO presale_campaign_revision(campaign_id,revision,details,created_by_admin_id,created_at) VALUES (?,1,'{\"regionCode\":\"11680\"}',?,now())",campaign,admin);
         access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(admin);
-        billing=new BillingService(jdbc,clock,new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,new InquiryPolicy(false,0,null,null,null,false)));
+        billing=new BillingService(jdbc,clock,new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,new InquiryPolicy(false,0,null,null,null,false),
+            new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules())));
         metrics=new FinancialMetricsService(jdbc,clock,new BillingPolicy(true),access);
     }
     BillingViews.Contract signed(String reference,String version) {
+        // Coherent prior-approved evidence for this metrics-only fixture.
+        var d=new ObjectMapper().createObjectNode().put("regionCode","11680")
+            .put("startsAt",from.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant().toString())
+            .put("endsAt",to.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant().toString());
+        d.putObject("contract").put("reference",reference).put("version",version)
+            .put("startsAt",from.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant().toString())
+            .put("endsAt",to.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant().toString());
+        jdbc.update("UPDATE presale_campaign_revision SET details=CAST(? AS jsonb) WHERE campaign_id=? AND revision=1",d.toString(),campaign);
+        jdbc.update("UPDATE presale_campaign SET status='APPROVED',approved_revision=1 WHERE id=?",campaign);
         var t=new BillingTerms("PRESALE",campaign,reference,version,from,to,10000L,1000,RoundingMode.DOWN,"s","c","d","o","a",null,"e");
         var c=tx.execute(s->billing.createContract(business,new BillingRequests.Contract(UUID.randomUUID(),true,t)));
         var request=new BillingRequests.Sign(UUID.randomUUID(),true,"synthetic-signature");

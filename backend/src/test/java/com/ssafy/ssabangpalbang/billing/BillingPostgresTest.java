@@ -42,9 +42,12 @@ class BillingPostgresTest {
         access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(admin);
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
         service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,
-            new BillingPolicy(true),new BillingSourceService(jdbc,p));
+            new BillingPolicy(true),source(p));
         workflow=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
+    }
+    BillingSourceService source(InquiryPolicy policy) {
+        return new BillingSourceService(jdbc,policy,new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules()));
     }
     BillingTerms terms(String version) {
         return new BillingTerms("MOVING",profile,"synthetic-contract",version,from,to,10000L,1000,RoundingMode.DOWN,
@@ -154,7 +157,7 @@ class BillingPostgresTest {
     @Test void changedQualificationPolicyBlocksAnExistingDraft() {
         inquiry();var i=invoice(contract().id());
         service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),
-            new BillingSourceService(jdbc,new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q2")));
+            source(new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q2")));
         assertThatThrownBy(()->act(i,"ISSUE")).isInstanceOf(BusinessException.class);
     }
     @Test void brokerChargesOnlyWholeCalendarMonthsAndNeverPerLead() {
@@ -195,7 +198,7 @@ class BillingPostgresTest {
     }
     @Test void defaultDisabledLedgerNeverWritesAContract() {
         service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(false),
-            new BillingSourceService(jdbc,new InquiryPolicy(false,0,null,null,null,false)));
+            source(new InquiryPolicy(false,0,null,null,null,false)));
         assertThatThrownBy(()->contract()).isInstanceOf(BusinessException.class);
         assertThat(tx.execute(s->service.capability()).enabled()).isFalse();
     }
@@ -206,13 +209,13 @@ class BillingPostgresTest {
         workflow=new InquiryWorkflowService(jdbc,Clock.fixed(later,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
         tx.executeWithoutResult(s->workflow.adminAction(source,new InquiryAction(UUID.randomUUID(),5,"REVIEW_VALID",business,true,null,"synthetic-q1",true,true)));
-        service=new BillingService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,p));
+        service=new BillingService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),source(p));
         i=act(i,"RELEASE");assertThat(i.state()).isEqualTo("ISSUED");
         assertThat(i.sources()).singleElement().satisfies(x->{assertThat(x.version()).isEqualTo(4);assertThat(x.qualifiedAt()).isEqualTo(now);});
     }
     @Test void anOpenLeadPeriodMayBeEstimatedButMustNotReserveAnInvoiceInterval() {
         inquiry();var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
-        service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,p));
+        service=new BillingService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),source(p));
         var c=contract();assertThat(tx.execute(s->service.estimate(business,c.id(),from,to)).quantity()).isEqualTo(1);
         assertThatThrownBy(()->invoice(c.id())).isInstanceOf(BusinessException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_invoice WHERE business_id=?",Long.class,business)).isZero();
@@ -221,9 +224,9 @@ class BillingPostgresTest {
         inquiry();var i=act(invoice(contract().id()),"ISSUE");
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
         var checked=new CountDownLatch(1);var proceed=new CountDownLatch(1);var calls=new AtomicInteger();
-        var source=spy(new BillingSourceService(jdbc,p));
+        var source=spy(source(p));
         doAnswer(a->{boolean result=(boolean)a.callRealMethod();if(calls.getAndIncrement()==0){checked.countDown();if(!proceed.await(30,TimeUnit.SECONDS))throw new IllegalStateException("test gate timed out");}return result;})
-            .when(source).unchanged(anyLong(),any(BillingTerms.class),anyList());
+            .when(source).unchanged(anyLong(),any(BillingTerms.class),anyList(),any(Instant.class));
         service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),source);
         var pool=Executors.newSingleThreadExecutor();var paid=pool.submit(()->pay(i,5000,null));boolean blocked=false;
         try {

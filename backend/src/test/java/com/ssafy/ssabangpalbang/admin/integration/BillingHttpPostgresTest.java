@@ -32,13 +32,21 @@ class BillingHttpPostgresTest extends BmAdminIntegrationTestSupport {
         var c=loginBm();var r=businessRequest();((ObjectNode)r.get("details")).put("businessType","DEVELOPER_ADVERTISER");
         long b=data(mvc.perform(write(post(BUSINESSES),c).content(r.toString())).andExpect(status().isCreated()).andReturn()).path("businessId").asLong();
         businessState(c,b,0,"PENDING_REVIEW");businessState(c,b,1,"ACTIVE");
-        var ad=mapper.createObjectNode().put("businessId",b).put("clientRequestId",UUID.randomUUID().toString());ad.set("details",mapper.valueToTree(completeCampaign()));
+        var details=(ObjectNode)mapper.valueToTree(completeCampaign());
+        details.put("startsAt","2026-09-30T15:00:00Z").put("endsAt","2026-10-31T15:00:00Z");
+        details.putObject("contract").put("reference","synthetic-contract").put("version","v1")
+            .put("startsAt","2026-09-30T15:00:00Z").put("endsAt","2026-10-31T15:00:00Z");
+        var ad=mapper.createObjectNode().put("businessId",b).put("clientRequestId",UUID.randomUUID().toString());ad.set("details",details);
         long campaign=data(mvc.perform(write(post(CAMPAIGNS),c).content(ad.toString())).andExpect(status().isCreated()).andReturn()).path("campaignId").asLong();
+        mvc.perform(write(patch(CAMPAIGNS+"/"+campaign+"/status"),c).content(mapper.createObjectNode().put("version",0).put("status","PENDING_REVIEW").put("reason","계약 자료 검토").toString())).andExpect(status().isOk());
+        var review=mapper.createObjectNode().put("version",1).put("revision",1).put("decision","APPROVE").put("reason","계약 확인");
+        review.putObject("checks").put("contract",true).put("rights",true).put("source",true).put("claims",true);review.putArray("evidenceReferences").add("synthetic-review");
+        mvc.perform(write(post(CAMPAIGNS+"/"+campaign+"/reviews"),c).content(review.toString())).andExpect(status().isOk());
         return new Fixture(c,b,campaign);
     }
     ObjectNode contract(Fixture f) {
         var r=mapper.createObjectNode().put("requestId",UUID.randomUUID().toString()).put("testOnly",true);
-        r.putObject("terms").put("kind","PRESALE").put("resourceId",f.campaign()).put("reference","synthetic-contract").put("version",UUID.randomUUID().toString())
+        r.putObject("terms").put("kind","PRESALE").put("resourceId",f.campaign()).put("reference","synthetic-contract").put("version","v1")
             .put("startsOn","2026-10-01").put("endsOn","2026-11-01").put("unitPriceKrw",10000).put("vatBps",1000).put("taxRounding","DOWN")
             .put("scopeReference","synthetic-scope").put("billingCycleReference","synthetic-cycle").put("duplicatePolicyReference","synthetic-duplicate")
             .put("objectionPolicyReference","synthetic-objection").put("adjustmentPolicyReference","synthetic-adjustment").put("evidenceReference","synthetic-evidence");return r;
