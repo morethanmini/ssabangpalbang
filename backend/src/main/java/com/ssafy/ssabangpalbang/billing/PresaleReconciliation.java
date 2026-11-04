@@ -37,6 +37,9 @@ public final class PresaleReconciliation {
         Instant from=invoice.from().atStartOfDay(KST).toInstant(),to=invoice.to().atStartOfDay(KST).toInstant();
         if(campaign.contractStartsAt()==null||campaign.contractEndsAt()==null
                 ||from.isBefore(campaign.contractStartsAt())||to.isAfter(campaign.contractEndsAt()))mismatches.add("CAMPAIGN_PERIOD_MISMATCH");
+        if(campaign.startsAt()==null||campaign.endsAt()==null||!campaign.startsAt().isBefore(campaign.endsAt())
+                ||from.isBefore(campaign.startsAt())||to.isAfter(campaign.endsAt()))
+            mismatches.add("CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED");
         String budget="NOT_SPECIFIED";
         if(campaign.budgetWon()!=null) {
             if(campaign.budgetWon().compareTo(BigDecimal.valueOf(invoice.net()))<0)budget="EXCEEDED";

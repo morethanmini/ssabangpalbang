@@ -40446,3 +40446,19 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 PRODUCTION은 실청구 미지원으로 `available:false,unavailableReason:LIVE_BILLING_NOT_SUPPORTED,rows:[],cash:null`. 명시적 TEST_ONLY도 app.billing.enabled=false이면 BILLING_LEDGER_DISABLED. 금융 원장 소유권/숫자 증빙 불완전은 SOURCE_EVIDENCE_INVALID. 사용 불가를 금액 0으로 대체하지 않는다. 정상 테스트 소스의 0건만 available=true/금액 "0". asOf 이후 사실은 제외하고 같은 계약 참조의 새 버전은 새 계약으로 세지 않는다.
 
 오류: 400 누락/역전/93일 초과 날짜·잘못된 mode·0 이하 사업자 ID, 401 관리자 미인증, 403 BM 권한 없음/회수, 404 BILLING_NOT_FOUND. unavailable는 HTTP 200의 명시적 capability 상태다. 연락처·회원/관리자 ID·증빙 참조·원장 JSON을 노출하지 않는다. 신규 테이블·마이그레이션·운영 활성화 설정 없음.
+
+## BE-045 분양 광고 실적·청구 대조 API (2026-11-04)
+
+`GET /api/v1/admin/bm/businesses/{businessId}/billing/invoices/{id}/presale-reconciliation?after=0`
+
+관리자 BM 로그인 쿠키 전용, `Cache-Control: no-store`. 앱 JWT·성과 조회 grant는 사용할 수 없다. `app.billing.enabled=false`이면 기존 503 BILLING_DISABLED. 해당 사업자의 PRESALE 청구서만 조회하며 다른 사업자/없는 청구서는 404 BILLING_NOT_FOUND, 다른 종류 또는 음수 after는 400이다. 조회로 발행·원금·입금·감사 이벤트를 변경하지 않는다.
+
+`data`: mode=TEST_ONLY, liveBillingEnabled=false, billingBasis=PERIOD_FIXED, asOf, contract(기존 계약 DTO), invoice(기존 청구 DTO), campaign(현재 id/version/revision/status/deleted/regionCode/startsAt/endsAt/contractReference/contractVersion/contractStartsAt/contractEndsAt/budgetWon), checks, performance, history, reviewReasons.
+
+- checks.expectedOriginal: 계약 정액 1단위의 net/tax/total. 조정 후 금액이 아닌 불변 원금과 비교한다. mismatches는 INVOICE_CONTRACT_MISMATCH/INVOICE_PERIOD_MISMATCH/QUANTITY_MISMATCH/ORIGINAL_AMOUNT_MISMATCH/CAMPAIGN_SOURCE_MISSING/CAMPAIGN_ID_MISMATCH/REGION_MISMATCH/CAMPAIGN_CONTRACT_MISMATCH/CAMPAIGN_PERIOD_MISMATCH/CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED. 마지막 항목은 실제 집행 기간이 청구 기간을 덮지 못하거나 누락된 경우이며 자동 일할 계산을 뜻하지 않는다. 빈 배열도 기계적 대조만 통과했다는 뜻이며 발행·집행 승인이 아니다.
+- checks.budgetStatus: WITHIN_LIMIT(세후까지 상한 이내), EXCEEDED(세전부터 초과), TAX_BASIS_PENDING(세전~세후 사이), NOT_SPECIFIED. 예산의 세금 포함 정책을 확정하지 않는다.
+- performance: measurement=APP_REPORTED_VALIDATED_RETAINED_ONLY, retentionLimited=true, observedImpressions/qualifiedImpressions/observedClicks/qualifiedClicks/qualifiedDetailViews/excludedEvents. 해당 사업자·PRESALE·캠페인의 KST 청구 기간 `[from,to)` 중 `occurred_at,received_at <= asOf`, `expires_at > asOf`인 자료만 집계한다. 클릭 수는 기간 정액을 증가시키지 않는다. 동의·보존 만료 때문에 관측 0건이 실제 미노출을 증명하지 않으며 현재 regionCode도 과거 이벤트별 위치 증빙이 아니다.
+- history: 청구서 operation items 최대 100건(기존 before/after/실제 admin ID/증빙 참조 DTO), nextAfter(더 있으면 마지막 operation id, 없으면 null). 같은 스냅샷에서 다음 페이지 존재를 확인한다. 계약 감사 이력은 기존 계약 history API를 사용한다.
+- reviewReasons: RETAINED_EVENTS_ONLY와 ADJUSTMENT_POLICY_REVIEW_REQUIRED를 항상 명시하고, 보류 사유·대조 불일치·NO_RETAINED_IMPRESSIONS/PERIOD_STILL_OPEN/CAMPAIGN_DELETED/CAMPAIGN_NOT_APPROVED/BUDGET_EXCEEDED/BUDGET_TAX_BASIS_PENDING/BUDGET_NOT_SPECIFIED를 해당 시 추가한다. 중지/미노출을 자동 환급·일할 계산하거나 계약 기간을 자동 갱신하지 않는다. 기존 HOLD/ADJUST API와 합의된 정책·증빙으로 처리한다.
+
+신규 테이블·Flyway·운영 활성화 설정 없음. [요구사항 및 미정 정책](requirements/BE-045.md).

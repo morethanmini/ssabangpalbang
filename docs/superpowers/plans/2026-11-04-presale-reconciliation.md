@@ -30,8 +30,8 @@
 ### Task 2: Scoped report integration and HTTP
 **Files:** create `billing/PresaleReconciliationService.java`, `billing/AdminPresaleReconciliationController.java`, test `admin/integration/PresaleReconciliationHttpPostgresTest.java`.
 **Interfaces:** `service.report(long businessId,UUID invoiceId,long after)` returns `Report` containing invoice/contract, checks, campaign, retained counts, warnings and audit cursor. Existing `BillingService.invoice`, `contract`, `invoiceHistory` enforce access/disabled policy and ledger scoping.
-- [ ] Write missing-route RED tests with real admin cookies and PostgreSQL: anonymous/JWT/non-BM/cross-business/revoked/default-disabled, retained events at KST boundaries, campaign isolation, duplicate replay, paused campaign and correction evidence, zero observations and budget ambiguity.
-- [ ] Run focused postgres test and observe RED.
-- [ ] Implement report and endpoint, rerun GREEN; preserve existing issue/payment behavior.
-- [ ] Run focused billing/performance/campaign postgres regression and general backend `test`.
-- [ ] Update API.md, ERD.md (read relation only), requirements/BE-045.md and verification evidence. Commit and obtain one independent final review. Do not push completed code or create MR without user request.
+- [x] Write missing-route RED tests with real admin cookies and PostgreSQL: anonymous/JWT/non-BM/cross-business/revoked/default-disabled, retained events at KST boundaries, campaign isolation, duplicate replay, paused campaign and correction evidence, zero observations and budget ambiguity.
+- [x] Observe missing-service/controller compilation RED, then real PG run RED on two date comparisons; no missing-route behavior claim when the classes did not compile.
+- [x] Implement report and endpoint, rerun GREEN; preserve existing issue/payment behavior.
+- [x] Run focused billing/performance/campaign postgres regression (63/63) and general backend `test` in Linux Dockerfile builder (3814 pass, 40 pre-existing optional local-infra skips, zero failures/errors); bootJar succeeds.
+- [x] Update API.md, ERD.md (read relation only), requirements/BE-045.md and verification evidence. Independent review Important fix RED→GREEN with both pure/HTTP regression; commit locally. Do not push completed code or create MR without user request.

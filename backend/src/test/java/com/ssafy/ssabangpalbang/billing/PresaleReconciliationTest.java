@@ -51,4 +51,12 @@ class PresaleReconciliationTest {
     @Test void missingCampaignCannotBeReportedAsMatchingEvidence() {
         assertThat(PresaleReconciliation.compare(contract(),invoice(1,10000,1000,10000,1000),null).mismatches()).contains("CAMPAIGN_SOURCE_MISSING");
     }
+    @Test void shorterDeliveryWindowIsExplicitlyFlaggedWithoutProratingTheContract() {
+        var c=campaign("synthetic-contract","v1","11680",null);
+        var shorter=new PresaleReconciliation.Campaign(c.id(),2,1,c.status(),false,c.regionCode(),start.plusSeconds(1),end,
+            c.contractReference(),c.contractVersion(),start,end,null);
+        var result=PresaleReconciliation.compare(contract(),invoice(1,10000,1000,10000,1000),shorter);
+        assertThat(result.mismatches()).contains("CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED");
+        assertThat(result.expectedOriginal()).isEqualTo(new BillingAmounts(10000,1000,11000));
+    }
 }
