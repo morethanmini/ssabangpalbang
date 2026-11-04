@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.*;
 class ListingLifecyclePolicyTest {
     static final Instant NOW=Instant.parse("2026-11-04T03:00:00Z");
     ListingLifecycle lifecycle(ListingLifecycle.State state,Instant due,Instant end) {
-        return new ListingLifecycle(state,due,end,null,null,null);
+        return new ListingLifecycle(state,due,end,null,null,null,false);
     }
     @Test void legacyMissingFactsDoNotInventAnExpiryOrHideAnApprovedListing() {
         assertThat(ListingLifecyclePolicy.blockers(null,NOW)).isEmpty();

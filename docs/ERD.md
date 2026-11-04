@@ -94,7 +94,7 @@ FE-023(2026-11-02)은 캠페인 전용 동의 조회에서 기존 `presale_campa
 | property_listing | office_id FK; source_reference(100); UNIQUE(office_id,source_reference) | 계약 사무소의 원본 매물번호. 둘 다 변경 불가, 대소문자 구분. 삭제 후에도 번호 재사용 불가 |
 | property_listing | apartment_id FK; trade_type; content JSONB; details_revision>0 | 기존 서울 단지 ID 연결, 거래유형·호가·면적·층·입주 문구·확인일·사진/사용권·광고 정보. 미입력은 null |
 | property_listing | status CHECK; approval JSONB; ACTIVE는 approval 필수; row_version≥0 | 내부 검수/중지 상태. 승인 스냅샷은 사업자·사무소 version, 상세 revision, 단지 fingerprint/이름/주소, 시점 보존 |
-| property_listing (BE-052, V100) | lifecycle JSONB NOT NULL DEFAULT '{}'; ck_listing_lifecycle_object | 검수와 별개인 state/confirmationDueAt/expiresAt/lastConfirmedAt/evidenceReference/lastAction. 기존 행의 기한을 추정하지 않음 |
+| property_listing (BE-052, V100) | lifecycle JSONB NOT NULL DEFAULT '{}'; ck_listing_lifecycle_object | 검수와 별개인 state/confirmationDueAt/expiresAt/lastConfirmedAt/evidenceReference/lastAction/confirmationPending. 기존 행의 기한을 추정하지 않음 |
 | property_listing | created_by/updated_by/deleted_by_admin_id FK; (created_by_admin_id,client_request_id) UNIQUE; request_fingerprint | 실제 관리자, 생성 멱등성, 논리 삭제. 삭제 시각/행위자 동시 존재 CHECK |
 | property_listing_audit | listing_id FK; UNIQUE(listing_id,listing_version); actor_admin_id FK; action/from_status/to_status | 변경마다 한 건. 감사 저장 실패 시 본체 변경도 롤백 |
 | property_listing_audit | details_revision; snapshot JSONB; review JSONB; reason; created_at | 자료/단지/승인/당시 현재 버전과 검수 결과의 불변 스냅샷. REVIEW에만 review 필수 |

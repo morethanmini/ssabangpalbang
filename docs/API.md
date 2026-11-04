@@ -37243,11 +37243,11 @@ Jira `S15P31F104-191`, 박재명, 5SP. 기존 검수 `status`는 변경하지 �
 | COMPLETE | evidenceReference 필수 | COMPLETED + SUSPENDED, 즉시 비노출. 수정/검수로 우회 불가 |
 | EXPIRE | 추가 필드 없음 | EXPIRED + SUSPENDED, 즉시 비노출 |
 | SUSPEND | 추가 필드 없음 | 기존 PENDING_REVIEW/ACTIVE에서 SUSPENDED. 재개는 복구/재검수 |
-| RESTORE | evidenceReference 필수 | 논리 삭제/중지/명시적 COMPLETED·EXPIRED만 허용. 같은 ID/원본번호/문의·감사 유지, 삭제 표시 해제·AVAILABLE/DRAFT·승인 해제. **ACTIVE로 복구하지 않음**. 기존 기한 유지, 지난 기한은 별도 재확인 필요 |
+| RESTORE | evidenceReference 필수 | 논리 삭제/중지/명시적 COMPLETED·EXPIRED만 허용. 같은 ID/원본번호/문의·감사 유지, 삭제 표시 해제·DRAFT·승인 해제. 미완료 확인 요청이 있으면 NEEDS_CONFIRMATION 유지, 없으면 AVAILABLE. **ACTIVE로 복구하지 않음**. 기존 기한 유지, 지난 기한은 별도 재확인 필요 |
 
 - 모든 명령은 현재 version≥0, 사유1~500자 필수. 증빙은 URL/원문이 아닌 `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}` 참조이며 COMPLETE/RECONFIRM/RESTORE만 받는다. 행위에 사용하지 않는 필드, 미래/과거 부적절 날짜는400. 버전/상태 충돌409. 명시적 완료/만료는 RESTORE 전 다른 명령 불가다.
 - 복구 대상 사업자·사무소가 삭제/관리 부적격이거나 단지가 부적격이면409. 사업자가 단순 비활성이면 비노출 초안 복구는 가능하나 검토 제출/승인은 차단한다.
-- 관리자 상세/목록 응답 추가: `lifecycle={state,confirmationDueAt,expiresAt,lastConfirmedAt,evidenceReference,lastAction}`, `effectiveState`, `deletedAt`. lifecycle.state는 AVAILABLE/NEEDS_CONFIRMATION/COMPLETED/EXPIRED. effectiveState는 삭제→거래완료→만료→재확인 필요→기존 검수 status 순으로 계산하며, 모든 부모 부적격 사유는 별도 readiness.blockers를 확인한다.
+- 관리자 상세/목록 응답 추가: `lifecycle={state,confirmationDueAt,expiresAt,lastConfirmedAt,evidenceReference,lastAction,confirmationPending}`, `effectiveState`, `deletedAt`. lifecycle.state는 AVAILABLE/NEEDS_CONFIRMATION/COMPLETED/EXPIRED. confirmationPending은 명시적 확인 요청 뒤 삭제/완료/만료/복구로 지워지지 않으며 RECONFIRM만 해제한다. effectiveState는 삭제→거래완료→만료→재확인 필요→기존 검수 status 순으로 계산하며, 모든 부모 부적격 사유는 별도 readiness.blockers를 확인한다.
 - 관리자 목록은 `includeDeleted=false`가 기본이다. true로 조회한 삭제 항목의 version으로 RESTORE한다. 삭제 상세 GET은 계속404이며 감사/과거 상세 조회는 유지한다. 기존 필터는 **검수 status** 필터이며 effectiveState 필터가 아니다.
 - `readiness.blockers`에 `LISTING_COMPLETED`, `LISTING_EXPIRED`, `LISTING_CONFIRMATION_REQUIRED` 추가. 기한 정각(`now >= deadline`)부터 검토 제출/승인과 새 앱 목록/상세/사진·문의 차단. DB 행을 자동 변경하는 스케줄러나 자동 주기/자동 연장은 없다. 레거시 `{}`는 AVAILABLE·기한 없음이다.
 - 앱 공개 DTO에는 내부 lifecycle/증빙을 노출하지 않는다. `validUntil`만 사무소 확인/매물 만료/확인 기한 중 최솟값이다. 사진은 외부 저장소 읽기 전후 모두 현재 상태·기한을 새 스냅샷으로 검증한다. 새 문의는 차단하되 기존 문의 조회·처리 이력을 지우지 않는다. 이미 단말에 표시된 화면/바이트를 강제 회수하는 계약은 아니다.

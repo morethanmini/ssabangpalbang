@@ -12,7 +12,7 @@ public final class ListingLifecyclePolicy {
         var l=normalized(value);var reasons=new ArrayList<String>();
         if(l.state()==ListingLifecycle.State.COMPLETED)return List.of("LISTING_COMPLETED");
         if(l.state()==ListingLifecycle.State.EXPIRED||ended(l.expiresAt(),now))reasons.add("LISTING_EXPIRED");
-        if(l.state()==ListingLifecycle.State.NEEDS_CONFIRMATION||ended(l.confirmationDueAt(),now))reasons.add("LISTING_CONFIRMATION_REQUIRED");
+        if(l.confirmationPending()||l.state()==ListingLifecycle.State.NEEDS_CONFIRMATION||ended(l.confirmationDueAt(),now))reasons.add("LISTING_CONFIRMATION_REQUIRED");
         return List.copyOf(reasons);
     }
     public static String effectiveState(ListingStatus status,Instant deletedAt,ListingLifecycle lifecycle,Instant now) {

@@ -108,6 +108,25 @@ class ListingLifecyclePostgresTest extends ListingAdminHttpContract {
         mvc.perform(get(f.path()+"/revisions/2").secure(true).cookie(f.cookies().session())).andExpect(status().isOk()).andExpect(jsonPath("$.data.details.content.confirmedOn").value(date().minusDays(1).toString()));
         mvc.perform(get(f.path()+"/revisions/3").secure(true).cookie(f.cookies().session())).andExpect(status().isOk()).andExpect(jsonPath("$.data.details.content.confirmedOn").value(date().toString()));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"DELETE","COMPLETE","EXPIRE"})
+    void pendingConfirmationSurvivesDeletionOrTerminalRestorationUntilReconfirmed(String intermediate)throws Exception {
+        var f=fixture(true);
+        act(f,command(f,"REQUEST_CONFIRMATION").put("confirmationDueAt",clock.instant().plusSeconds(30).toString()));
+        JsonNode restored;
+        if(intermediate.equals("DELETE")) {
+            long version=admin(f).path("version").asLong();
+            mvc.perform(write(delete(f.path()),f.cookies()).content(mapper.createObjectNode().put("version",version).put("reason","삭제 후에도 미완료 확인 의무 유지").toString())).andExpect(status().isOk());
+            restored=act(f,command(version+1,"RESTORE").put("evidenceReference","synthetic-restore"));
+        } else {
+            var r=command(f,intermediate);if(intermediate.equals("COMPLETE"))r.put("evidenceReference","synthetic-completion");act(f,r);
+            restored=act(f,command(f,"RESTORE").put("evidenceReference","synthetic-restore"));
+        }
+        assertThat(restored.path("effectiveState").asText()).isEqualTo("NEEDS_CONFIRMATION");
+        assertThat(restored.path("lifecycle").path("lastConfirmedAt").isNull()).isTrue();cannotSubmit(f);absent(f);
+        act(f,command(f,"RECONFIRM").put("confirmedOn",date().toString()).put("evidenceReference","synthetic-reconfirmation"));
+        approve(f);visible(f);
+    }
     @Test void scheduledConfirmationBoundaryHidesWithoutMutatingTheRow()throws Exception {
         var f=fixture(false);act(f,command(f,"SET_DEADLINES").put("confirmationDueAt",clock.instant().plusSeconds(10).toString()));approve(f);long version=admin(f).path("version").asLong();
         clock.advance(Duration.ofSeconds(9));visible(f);clock.advance(Duration.ofSeconds(1));absent(f);

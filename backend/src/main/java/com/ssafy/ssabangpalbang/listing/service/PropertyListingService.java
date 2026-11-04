@@ -113,7 +113,8 @@ public class PropertyListingService {
         Long actor=access.requireActiveBmAdmin();ListingValidation.lifecycle(r,now());
         var action=r.action();var p=lock(id,r.version(),action==ListingLifecycle.Action.RESTORE);var context=context(p.getOfficeId(),p.getApartmentId());
         var old=ListingLifecyclePolicy.normalized(p.getLifecycle());var previous=p.getStatus();Instant now=now();
-        var state=old.state();Instant due=old.confirmationDueAt(),end=old.expiresAt(),confirmed=old.lastConfirmedAt();String evidence=old.evidenceReference();
+        var state=old.state();boolean confirmationPending=old.confirmationPending();
+        Instant due=old.confirmationDueAt(),end=old.expiresAt(),confirmed=old.lastConfirmedAt();String evidence=old.evidenceReference();
         boolean terminal=state==ListingLifecycle.State.COMPLETED||state==ListingLifecycle.State.EXPIRED;
         if(terminal&&action!=ListingLifecycle.Action.RESTORE)throw error(ErrorCode.LISTING_STATUS_INVALID);
         switch(action) {
@@ -125,7 +126,7 @@ public class PropertyListingService {
             }
             case REQUEST_CONFIRMATION -> {
                 if(state==ListingLifecycle.State.NEEDS_CONFIRMATION)throw error(ErrorCode.LISTING_STATUS_INVALID);
-                state=ListingLifecycle.State.NEEDS_CONFIRMATION;due=r.confirmationDueAt();p.resetReview(actor,now);
+                state=ListingLifecycle.State.NEEDS_CONFIRMATION;confirmationPending=true;due=r.confirmationDueAt();p.resetReview(actor,now);
             }
             case RECONFIRM -> {
                 requireManaged(context);
@@ -133,7 +134,7 @@ public class PropertyListingService {
                 if(p.getContent().confirmedOn()!=null&&r.confirmedOn().isBefore(p.getContent().confirmedOn()))ListingValidation.invalid();
                 var details=new ListingDetails(p.getApartmentId(),p.getContent().withConfirmedOn(r.confirmedOn()));
                 ListingValidation.details(details,now,false);p.edit(details,actor,now);
-                state=ListingLifecycle.State.AVAILABLE;due=r.confirmationDueAt();confirmed=now;evidence=r.evidenceReference();
+                state=ListingLifecycle.State.AVAILABLE;confirmationPending=false;due=r.confirmationDueAt();confirmed=now;evidence=r.evidenceReference();
             }
             case COMPLETE -> {state=ListingLifecycle.State.COMPLETED;evidence=r.evidenceReference();p.status(ListingStatus.SUSPENDED,actor,now);}
             case EXPIRE -> {state=ListingLifecycle.State.EXPIRED;p.status(ListingStatus.SUSPENDED,actor,now);}
@@ -143,10 +144,11 @@ public class PropertyListingService {
             }
             case RESTORE -> {
                 if(p.getDeletedAt()==null&&previous!=ListingStatus.SUSPENDED&&!terminal)throw error(ErrorCode.LISTING_STATUS_INVALID);
-                requireManaged(context);state=ListingLifecycle.State.AVAILABLE;evidence=r.evidenceReference();p.restore(actor,now);
+                requireManaged(context);state=confirmationPending?ListingLifecycle.State.NEEDS_CONFIRMATION:ListingLifecycle.State.AVAILABLE;
+                evidence=r.evidenceReference();p.restore(actor,now);
             }
         }
-        p.lifecycle(new ListingLifecycle(state,due,end,confirmed,evidence,action),actor,now);listings.flush();
+        p.lifecycle(new ListingLifecycle(state,due,end,confirmed,evidence,action,confirmationPending),actor,now);listings.flush();
         // Existing action CHECK/index are immutable. The exact operation is in snapshot.lifecycle.lastAction.
         audit(p,actor,action==ListingLifecycle.Action.RECONFIRM?"UPDATE":"STATUS",previous,r.reason(),null,context,now);
         return response(row(id));
