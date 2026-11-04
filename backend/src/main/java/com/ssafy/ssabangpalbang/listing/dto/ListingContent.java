@@ -21,6 +21,9 @@ public record ListingContent(String title, TradeType tradeType, BigDecimal exclu
     public record Photo(String materialReference,String rightsEvidence) {
         public Photo {materialReference=clean(materialReference);rightsEvidence=clean(rightsEvidence);}
     }
+    public ListingContent withConfirmedOn(LocalDate date) {
+        return new ListingContent(title,tradeType,exclusiveArea,floorDescription,price,moveInDescription,date,publicContact,photos,sourceEvidence,advertisingInformation);
+    }
     static String clean(String s) {return s==null||s.isBlank()?null:s.strip();}
     static BigDecimal number(BigDecimal n) {return n==null?null:n.stripTrailingZeros();}
 }

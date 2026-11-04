@@ -48,6 +48,7 @@ public class ListingReadinessService {
     }
     static ListingResponse.Readiness evaluate(ListingRow r,Instant now) {
         var blockers=new ArrayList<>(contextBlockers(r,now));
+        blockers.addAll(ListingLifecyclePolicy.blockers(r.getLifecycle(),now));
         if(r.getDeletedAt()!=null)blockers.add("LISTING_DELETED");
         if(r.getStatus()!=ListingStatus.ACTIVE)blockers.add("LISTING_NOT_APPROVED");
         var a=r.getApproval();
