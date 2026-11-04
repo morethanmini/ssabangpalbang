@@ -23,6 +23,8 @@ public class PropertyListing {
     @Column(name="details_revision",nullable=false) private Long detailsRevision;
     @Enumerated(EnumType.STRING) @Column(nullable=false,length=20) private ListingStatus status;
     @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition="jsonb") private ListingApproval approval;
+    @JdbcTypeCode(SqlTypes.JSON) @Column(nullable=false,columnDefinition="jsonb")
+    @org.hibernate.annotations.ColumnDefault("'{}'") private ListingLifecycle lifecycle=ListingLifecycle.empty();
     @Version @Column(name="row_version",nullable=false) private Long version;
     @Column(name="created_by_admin_id",nullable=false,updatable=false) private Long createdByAdminId;
     @Column(name="updated_by_admin_id",nullable=false) private Long updatedByAdminId;

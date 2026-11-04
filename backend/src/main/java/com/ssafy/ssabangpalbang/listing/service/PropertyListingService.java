@@ -142,14 +142,15 @@ public class PropertyListingService {
         requireManaged(r);if(!ListingReadinessService.contextBlockers(r,now()).isEmpty())throw error(ErrorCode.LISTING_OFFICE_INELIGIBLE);
     }
     private void audit(PropertyListing p,Long actor,String action,ListingStatus previous,String reason,ListingRequests.Review review,ListingContextRow c,Instant now) {
-        var snapshot=new ListingSnapshot(p.getOfficeId(),p.getSourceReference(),p.details(),ListingReadinessService.identity(c),p.getApproval(),c.getBusinessVersion(),c.getOfficeVersion());
+        var snapshot=new ListingSnapshot(p.getOfficeId(),p.getSourceReference(),p.details(),ListingReadinessService.identity(c),p.getApproval(),c.getBusinessVersion(),c.getOfficeVersion(),p.getLifecycle());
         audits.saveAndFlush(PropertyListingAudit.record(p,actor,action,previous,reason,review,snapshot,now));
     }
     private ListingResponse response(ListingRow r) {
         return new ListingResponse(r.getId(),r.getOfficeId(),r.getBusinessId(),r.getSourceReference(),new ListingDetails(r.getApartmentId(),r.getContent()),
                 r.getStatus(),r.getVersion(),r.getDetailsRevision(),r.getApproval()==null?null:r.getApproval().detailsRevision(),ListingReadinessService.identity(r),
                 r.getBusinessVersion(),r.getOfficeVersion(),r.getCreatedByAdminId(),r.getUpdatedByAdminId(),r.getCreatedAt(),r.getUpdatedAt(),
-                ListingReadinessService.evaluate(r,now()),"ASKING",false,false);
+                ListingReadinessService.evaluate(r,now()),"ASKING",false,false,ListingLifecyclePolicy.normalized(r.getLifecycle()),
+                ListingLifecyclePolicy.effectiveState(r.getStatus(),r.getDeletedAt(),r.getLifecycle(),now()),r.getDeletedAt());
     }
     private PageRequest paging(int page,int size) {if(page<0||size<1||size>100||(long)page*size>Integer.MAX_VALUE)ListingValidation.invalid();return PageRequest.of(page,size,Sort.by("id").descending());}
     private Instant now() {return clock.instant().truncatedTo(ChronoUnit.MICROS);}

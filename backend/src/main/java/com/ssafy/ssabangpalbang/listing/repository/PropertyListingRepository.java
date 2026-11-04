@@ -18,7 +18,7 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
         """;
     String ROW="""
         p.id as id,p.sourceReference as sourceReference,p.content as content,p.detailsRevision as detailsRevision,
-        p.status as status,p.approval as approval,p.version as version,p.deletedAt as deletedAt,
+        p.status as status,p.approval as approval,p.lifecycle as lifecycle,p.version as version,p.deletedAt as deletedAt,
         p.createdByAdminId as createdByAdminId,p.updatedByAdminId as updatedByAdminId,p.createdAt as createdAt,p.updatedAt as updatedAt,
         """+CONTEXT;
     @Query("select p.id from PropertyListing p where p.createdByAdminId=:actor and p.clientRequestId=:request")
