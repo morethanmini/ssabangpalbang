@@ -34,13 +34,13 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
     @Query("select "+ROW+" from PropertyListing p join p.office o join o.business b join p.apartment a where p.id in :ids")
     List<ListingRow> rows(@Param("ids") Collection<Long> ids);
     @Query(value="""
-        select p.id from PropertyListing p where p.deletedAt is null and (:office is null or p.officeId=:office)
+        select p.id from PropertyListing p where (:includeDeleted=true or p.deletedAt is null) and (:office is null or p.officeId=:office)
         and (:apartment is null or p.apartmentId=:apartment) and (:type is null or p.tradeType=:type) and (:status is null or p.status=:status)
         """,countQuery="""
-        select count(p) from PropertyListing p where p.deletedAt is null and (:office is null or p.officeId=:office)
+        select count(p) from PropertyListing p where (:includeDeleted=true or p.deletedAt is null) and (:office is null or p.officeId=:office)
         and (:apartment is null or p.apartmentId=:apartment) and (:type is null or p.tradeType=:type) and (:status is null or p.status=:status)
         """)
-    Page<Long> pageIds(@Param("office") Long office,@Param("apartment") Long apartment,@Param("type") TradeType type,@Param("status") ListingStatus status,Pageable page);
+    Page<Long> pageIds(@Param("office") Long office,@Param("apartment") Long apartment,@Param("type") TradeType type,@Param("status") ListingStatus status,@Param("includeDeleted") boolean includeDeleted,Pageable page);
 
     @Query("select p.id from PropertyListing p where p.deletedAt is null and p.status=com.ssafy.ssabangpalbang.listing.domain.ListingStatus.ACTIVE and p.apartmentId=:apartment and (:before is null or p.id<:before) order by p.id desc")
     List<Long> publicIds(@Param("apartment") Long apartment,@Param("before") Long before,Pageable page);

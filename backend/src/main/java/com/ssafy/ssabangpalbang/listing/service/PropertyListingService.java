@@ -64,16 +64,20 @@ public class PropertyListingService {
     }
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public ListingResponse.Page<ListingResponse> list(Long officeId,Long apartmentId,ListingContent.TradeType type,ListingStatus status,int page,int size) {
+        return list(officeId,apartmentId,type,status,false,page,size);
+    }
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
+    public ListingResponse.Page<ListingResponse> list(Long officeId,Long apartmentId,ListingContent.TradeType type,ListingStatus status,boolean includeDeleted,int page,int size) {
         access.requireActiveBmAdmin();
         // REQUIRED may join an existing transaction: never silently lose the snapshot guarantee.
         Integer isolation=TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
         if(isolation==null||isolation<TransactionDefinition.ISOLATION_REPEATABLE_READ)
             throw new IllegalTransactionStateException("Listing pagination requires REPEATABLE_READ or stronger isolation");
         if(officeId!=null&&officeId<=0||apartmentId!=null&&apartmentId<=0)ListingValidation.invalid();
-        var ids=listings.pageIds(officeId,apartmentId,type,status,paging(page,size));
+        var ids=listings.pageIds(officeId,apartmentId,type,status,includeDeleted,paging(page,size));
         // ID/count/detail share this transaction's snapshot; authorization row locks stay held throughout.
         Map<Long,ListingRow> rows=ids.isEmpty()?Map.of():listings.rows(ids.getContent()).stream().collect(Collectors.toMap(ListingRow::getId,Function.identity()));
-        var items=ids.getContent().stream().map(rows::get).filter(Objects::nonNull).filter(r->r.getDeletedAt()==null).map(this::response).toList();
+        var items=ids.getContent().stream().map(rows::get).filter(Objects::nonNull).filter(r->includeDeleted||r.getDeletedAt()==null).map(this::response).toList();
         return new ListingResponse.Page<>(items,page,size,ids.getTotalElements(),ids.hasNext());
     }
     public ListingResponse update(Long id,ListingRequests.Update r) {
@@ -87,7 +91,7 @@ public class PropertyListingService {
         Long actor=access.requireActiveBmAdmin();if(r==null)ListingValidation.invalid();ListingValidation.text(r.reason(),500);
         var p=lock(id,r.version());var previous=p.getStatus();if(!previous.canTransitionTo(r.status()))throw error(ErrorCode.LISTING_STATUS_INVALID);
         var context=context(p.getOfficeId(),p.getApartmentId());
-        if(r.status()==ListingStatus.PENDING_REVIEW){photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
+        if(r.status()==ListingStatus.PENDING_REVIEW){requireLifecycleReady(p);photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
         Instant now=now();p.status(r.status(),actor,now);listings.flush();audit(p,actor,"STATUS",previous,r.reason(),null,context,now);return response(row(id));
     }
     public ListingResponse review(Long id,ListingRequests.Review r) {
@@ -96,7 +100,7 @@ public class PropertyListingService {
         if(!Objects.equals(r.businessVersion(),context.getBusinessVersion())||!Objects.equals(r.officeVersion(),context.getOfficeVersion())
                 ||!Objects.equals(r.apartmentFingerprint(),apartment.fingerprint()))throw error(ErrorCode.LISTING_VERSION_CONFLICT);
         if(p.getStatus()!=ListingStatus.PENDING_REVIEW)throw error(ErrorCode.LISTING_STATUS_INVALID);
-        if(r.decision()==ListingRequests.Decision.APPROVE){photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
+        if(r.decision()==ListingRequests.Decision.APPROVE){requireLifecycleReady(p);photoReview.requireReady(com.ssafy.ssabangpalbang.bmphoto.domain.BmPhotoTarget.LISTING,id);requireReady(context);ListingValidation.details(p.details(),now(),true);}
         var previous=p.getStatus();Instant now=now();p.review(r,apartment,actor,now);listings.flush();
         audit(p,actor,"REVIEW",previous,r.reason(),r,context,now);return response(row(id));
     }
@@ -104,6 +108,48 @@ public class PropertyListingService {
         Long actor=access.requireActiveBmAdmin();if(r==null)ListingValidation.invalid();ListingValidation.text(r.reason(),500);
         var p=lock(id,r.version());var context=context(p.getOfficeId(),p.getApartmentId());Instant now=now();
         p.delete(actor,now);listings.flush();audit(p,actor,"DELETE",p.getStatus(),r.reason(),null,context,now);
+    }
+    public ListingResponse lifecycle(Long id,ListingRequests.Lifecycle r) {
+        Long actor=access.requireActiveBmAdmin();ListingValidation.lifecycle(r,now());
+        var action=r.action();var p=lock(id,r.version(),action==ListingLifecycle.Action.RESTORE);var context=context(p.getOfficeId(),p.getApartmentId());
+        var old=ListingLifecyclePolicy.normalized(p.getLifecycle());var previous=p.getStatus();Instant now=now();
+        var state=old.state();Instant due=old.confirmationDueAt(),end=old.expiresAt(),confirmed=old.lastConfirmedAt();String evidence=old.evidenceReference();
+        boolean terminal=state==ListingLifecycle.State.COMPLETED||state==ListingLifecycle.State.EXPIRED;
+        if(terminal&&action!=ListingLifecycle.Action.RESTORE)throw error(ErrorCode.LISTING_STATUS_INVALID);
+        switch(action) {
+            case SET_DEADLINES -> {
+                if(p.getStatus()==ListingStatus.SUSPENDED||state!=ListingLifecycle.State.AVAILABLE)throw error(ErrorCode.LISTING_STATUS_INVALID);
+                var newDue=r.confirmationDueAt()==null?due:r.confirmationDueAt();var newEnd=r.expiresAt()==null?end:r.expiresAt();
+                if(Objects.equals(due,newDue)&&Objects.equals(end,newEnd))throw error(ErrorCode.LISTING_STATUS_INVALID);
+                due=newDue;end=newEnd;p.resetReview(actor,now);
+            }
+            case REQUEST_CONFIRMATION -> {
+                if(state==ListingLifecycle.State.NEEDS_CONFIRMATION)throw error(ErrorCode.LISTING_STATUS_INVALID);
+                state=ListingLifecycle.State.NEEDS_CONFIRMATION;due=r.confirmationDueAt();p.resetReview(actor,now);
+            }
+            case RECONFIRM -> {
+                requireManaged(context);
+                end=r.expiresAt()==null?end:r.expiresAt();if(end!=null&&!end.isAfter(now))ListingValidation.invalid();
+                if(p.getContent().confirmedOn()!=null&&r.confirmedOn().isBefore(p.getContent().confirmedOn()))ListingValidation.invalid();
+                var details=new ListingDetails(p.getApartmentId(),p.getContent().withConfirmedOn(r.confirmedOn()));
+                ListingValidation.details(details,now,false);p.edit(details,actor,now);
+                state=ListingLifecycle.State.AVAILABLE;due=r.confirmationDueAt();confirmed=now;evidence=r.evidenceReference();
+            }
+            case COMPLETE -> {state=ListingLifecycle.State.COMPLETED;evidence=r.evidenceReference();p.status(ListingStatus.SUSPENDED,actor,now);}
+            case EXPIRE -> {state=ListingLifecycle.State.EXPIRED;p.status(ListingStatus.SUSPENDED,actor,now);}
+            case SUSPEND -> {
+                if(!previous.canTransitionTo(ListingStatus.SUSPENDED))throw error(ErrorCode.LISTING_STATUS_INVALID);
+                p.status(ListingStatus.SUSPENDED,actor,now);
+            }
+            case RESTORE -> {
+                if(p.getDeletedAt()==null&&previous!=ListingStatus.SUSPENDED&&!terminal)throw error(ErrorCode.LISTING_STATUS_INVALID);
+                requireManaged(context);state=ListingLifecycle.State.AVAILABLE;evidence=r.evidenceReference();p.restore(actor,now);
+            }
+        }
+        p.lifecycle(new ListingLifecycle(state,due,end,confirmed,evidence,action),actor,now);listings.flush();
+        // Existing action CHECK/index are immutable. The exact operation is in snapshot.lifecycle.lastAction.
+        audit(p,actor,action==ListingLifecycle.Action.RECONFIRM?"UPDATE":"STATUS",previous,r.reason(),null,context,now);
+        return response(row(id));
     }
     public ListingResponse.Page<ListingResponse.Audit> audits(Long id,int page,int size) {
         access.requireActiveBmAdmin();exists(id);var p=audits.findByListingId(id,paging(page,size));
@@ -116,11 +162,14 @@ public class PropertyListingService {
     private void exists(Long id) {if(id==null||id<=0||!listings.existsById(id))throw error(ErrorCode.LISTING_NOT_FOUND);}
     private ListingRow row(Long id) {if(id==null||id<=0)throw error(ErrorCode.LISTING_NOT_FOUND);return listings.row(id).orElseThrow(()->error(ErrorCode.LISTING_NOT_FOUND));}
     private PropertyListing lock(Long id,Long version) {
+        return lock(id,version,false);
+    }
+    private PropertyListing lock(Long id,Long version,boolean includeDeleted) {
         if(version==null||version<0)ListingValidation.invalid();
         if(id==null||id<=0)throw error(ErrorCode.LISTING_NOT_FOUND);
         lockOffice(listings.findOfficeId(id).orElseThrow(()->error(ErrorCode.LISTING_NOT_FOUND)));
         var p=listings.lock(id).orElseThrow(()->error(ErrorCode.LISTING_NOT_FOUND));var current=row(id);
-        if(current.getDeletedAt()!=null)throw error(ErrorCode.LISTING_NOT_FOUND);
+        if(current.getDeletedAt()!=null&&!includeDeleted)throw error(ErrorCode.LISTING_NOT_FOUND);
         if(!Objects.equals(current.getVersion(),version)||!Objects.equals(p.getVersion(),current.getVersion()))throw error(ErrorCode.LISTING_VERSION_CONFLICT);
         return p;
     }
@@ -140,6 +189,9 @@ public class PropertyListingService {
     }
     private void requireReady(ListingContextRow r) {
         requireManaged(r);if(!ListingReadinessService.contextBlockers(r,now()).isEmpty())throw error(ErrorCode.LISTING_OFFICE_INELIGIBLE);
+    }
+    private void requireLifecycleReady(PropertyListing p) {
+        if(!ListingLifecyclePolicy.blockers(p.getLifecycle(),now()).isEmpty())throw error(ErrorCode.LISTING_STATUS_INVALID);
     }
     private void audit(PropertyListing p,Long actor,String action,ListingStatus previous,String reason,ListingRequests.Review review,ListingContextRow c,Instant now) {
         var snapshot=new ListingSnapshot(p.getOfficeId(),p.getSourceReference(),p.details(),ListingReadinessService.identity(c),p.getApproval(),c.getBusinessVersion(),c.getOfficeVersion(),p.getLifecycle());

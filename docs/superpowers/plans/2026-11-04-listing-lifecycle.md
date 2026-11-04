@@ -23,17 +23,17 @@
 ### Task 1: Lifecycle policy, persistence and readiness
 **Files:** new `listing/dto/ListingLifecycle.java`, `listing/service/ListingLifecyclePolicy.java`, `V100__add_listing_lifecycle.sql`; modify PropertyListing, ListingRow, PropertyListingRepository, ListingSnapshot, ListingResponse, ListingReadinessService and ListingPublicationReader. Tests new `listing/service/ListingLifecyclePolicyTest.java`. Existing audit action CHECK/index remains unchanged: STATUS operations and UPDATE reconfirmation, specific action in snapshot.lifecycle.lastAction.
 **Interfaces:** `ListingLifecycle.empty()`, `ListingLifecyclePolicy.blockers(ListingLifecycle,Instant):List<String>`, `effectiveState(ListingStatus,Instant,ListingLifecycle,Instant):String`, `validUntil(Instant,ListingLifecycle):Instant`. Later task uses lifecycle data and these pure policies.
-- [ ] Write exact expiry, request/overdue confirmation, terminal and legacy defaults tests; run `gradlew.bat test --tests '*ListingLifecyclePolicyTest'` expecting missing implementation RED.
-- [ ] Implement small pure policy and additive persistence/projection/snapshot fields, connect readiness/public validUntil; rerun GREEN.
-- [ ] Verify fresh listing admin baseline and PostgreSQL schema, commit locally and ledger result.
+- [x] Write exact expiry, request/overdue confirmation, terminal and legacy defaults tests; run `gradlew.bat test --tests '*ListingLifecyclePolicyTest'` expecting missing implementation RED.
+- [x] Implement small pure policy and additive persistence/projection/snapshot fields, connect readiness/public validUntil; rerun GREEN.
+- [x] Verify fresh listing admin baseline and PostgreSQL schema, commit locally and ledger result.
 
 ### Task 2: Versioned commands and real HTTP integration
 **Files:** ListingRequests, PropertyListingService, AdminPropertyListingController; new admin/integration/ListingLifecyclePostgresTest.java; existing inquiry/publication fixtures reused only as controlled external I/O.
 **Interfaces:** `ListingRequests.Lifecycle(version,action,confirmationDueAt,expiresAt,confirmedOn,evidenceReference,reason)`, Action enum, `PropertyListingService.lifecycle(Long,Lifecycle):ListingResponse`; list overload includeDeleted while old callers preserved. Task1 fields required in all snapshots.
-- [ ] Add failing HTTP actions (new endpoint404), strict field validation, scope/CSRF, terminal bypass prevention, deadline boundary, soft restore/DRAFT, detail history and includeDeleted. Observe RED.
-- [ ] Implement commands and common review guard, preserve locks/versions/audit rollback. RECONFIRM bumps detailsRevision with immutable old content.
-- [ ] Add real app detail/feed/photo recheck + prior inquiry preservation and concurrent one-winner/audit-failure coverage; run targeted PG suites serially to GREEN.
-- [ ] Commit locally, record the final task command/results.
+- [x] Add failing HTTP actions (new endpoint404), strict field validation, scope/CSRF, terminal bypass prevention, deadline boundary, soft restore/DRAFT, detail history and includeDeleted. Observe RED.
+- [x] Implement commands and common review guard, preserve locks/versions/audit rollback. RECONFIRM bumps detailsRevision with immutable old content.
+- [x] Add real app detail/feed/photo recheck + prior inquiry preservation and concurrent one-winner/audit-failure coverage; run targeted PG suites serially to GREEN.
+- [x] Commit locally, record the final task command/results.
 
 ### Task 3: Full verification, docs and independent review
 **Files:** docs/API.md, ERD.md, requirements/BE-052.md, review/BE-052_2026-11-04.md, qa/QA-005-006_BM_E2E_SCENARIOS.md.

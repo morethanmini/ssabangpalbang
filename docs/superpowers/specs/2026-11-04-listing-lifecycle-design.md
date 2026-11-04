@@ -17,7 +17,7 @@ BM 쿠키/현재 ACTIVE 계정·BM 권한/쓰기 CSRF를 그대로 사용한다.
 
 - SET_DEADLINES: 미래 기한을 적어도 하나 명시, 생략한 기존 기한 보존. 승인 해제/DRAFT. 자동 연장 없음.
 - REQUEST_CONFIRMATION: 미래 confirmationDueAt 필수. NEEDS_CONFIRMATION·DRAFT/승인 해제·즉시 비노출.
-- RECONFIRM: 미래가 아닌 confirmedOn과 증빙 참조 필수. 서버 lastConfirmedAt 기록, 상세 확인일 갱신/detailsRevision 증가/DRAFT/승인 해제. 새 confirmationDueAt이 없으면 처리 완료한 확인 요청을 해제하며 새 주기를 추정하지 않는다. expiresAt 생략 시 기존 값 보존, 이미 지난 만료일이면 미래 expiresAt을 명시해야 한다. 명시적 COMPLETED/EXPIRED는 RESTORE 먼저 필요.
+- RECONFIRM: 미래가 아니고 기존 자료 확인일보다 이전이 아닌 confirmedOn과 증빙 참조 필수(같은 날 재확인 허용). 오래된 자료로 재확인한 것처럼 처리하지 않는다. 서버 lastConfirmedAt 기록, 상세 확인일 갱신/detailsRevision 증가/DRAFT/승인 해제. 새 confirmationDueAt이 없으면 처리 완료한 확인 요청을 해제하며 새 주기를 추정하지 않는다. expiresAt 생략 시 기존 값 보존, 이미 지난 만료일이면 미래 expiresAt을 명시해야 한다. 명시적 COMPLETED/EXPIRED는 RESTORE 먼저 필요.
 - COMPLETE/EXPIRE: 거래완료는 증빙 참조 필수, 만료는 사유 필수. 각각 lifecycle terminal state + 기존 SUSPENDED. 내용 수정·직접 검수로 terminal state를 우회하지 못한다.
 - SUSPEND: 기존 SUSPENDED와 같은 차단, 사유/버전 기록. 중복 상태 조치는409.
 - RESTORE: 논리 삭제/중지/명시적 거래완료·만료만 허용, 증빙 참조 필수. 동일 id/원본 번호·과거 이력 보존, 삭제 표지만 해제, AVAILABLE/DRAFT/승인 해제. 기존 기한은 보존하므로 지난 기한을 고치지 않으면 여전히 비노출. parent가 삭제/부적격이면 복구 거절, 단순 비활성은 초안 복구만 가능하고 제출/승인은 기존 적격성 검증 적용.

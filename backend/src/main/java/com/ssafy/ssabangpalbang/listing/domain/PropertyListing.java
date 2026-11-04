@@ -51,5 +51,8 @@ public class PropertyListing {
         approval=status==ListingStatus.ACTIVE?new ListingApproval(r.businessVersion(),r.officeVersion(),detailsRevision,apartment,now):null;touch(actor,now);
     }
     public void delete(Long actor,Instant now) {deletedAt=now;deletedByAdminId=actor;touch(actor,now);}
+    public void lifecycle(ListingLifecycle value,Long actor,Instant now){lifecycle=value;touch(actor,now);}
+    public void resetReview(Long actor,Instant now){status=ListingStatus.DRAFT;approval=null;touch(actor,now);}
+    public void restore(Long actor,Instant now){deletedAt=null;deletedByAdminId=null;resetReview(actor,now);}
     private void touch(Long actor,Instant now) {updatedByAdminId=actor;updatedAt=now;}
 }
