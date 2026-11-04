@@ -37,7 +37,7 @@
 
 ### Task 3: Full verification, docs and independent review
 **Files:** docs/API.md, ERD.md, requirements/BE-052.md, review/BE-052_2026-11-04.md, qa/QA-005-006_BM_E2E_SCENARIOS.md.
-- [ ] Run Flyway classifier/history guard and real PG migration/regressions, full Linux test/bootJar; report optional existing skips accurately.
-- [ ] One fresh-context whole branch review; any Critical/Important fix in one RED→GREEN pass + full green regression, ledger all findings.
-- [ ] Update exact API fields/state/restore/rollback/policy pending and actual test evidence; no false production activation/completion claims.
-- [ ] Commit final code/docs locally, Jira progress/evidence comment, preserve In Progress until authorized merge. Report completion and await separate completed-code push/MR request.
+- [x] Run Flyway classifier/history guard and real PG migration/regressions, full Linux test/bootJar; report optional existing skips accurately. Existing unrelated exhaustive PG schema-manifest gap explicitly recorded, not weakened.
+- [x] One fresh-context whole branch review; Important pending-confirmation restoration gap fixed in one RED→GREEN pass + full green related PG/ordinary regression, ledger all findings.
+- [x] Update exact API fields/state/restore/rollback/policy pending and actual test evidence; no false production activation/completion claims.
+- [x] Commit final code/docs locally, Jira progress/evidence comment, preserve In Progress until authorized merge. Report completion and await separate completed-code push/MR request.
