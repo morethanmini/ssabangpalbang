@@ -60,10 +60,16 @@ rendered() {
 AI_KEYS_RE='^(RAG_INDEX_DB_USER|RAG_INDEX_DB_PASSWORD)='
 ai_health() { docker exec "$AI" python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=10).read().decode())' 2>/dev/null; }
 # One internal index call from inside the ai container (embedding model only). Prints HTTP status and JSON.
+# /internal/v1 routes need "Authorization: Bearer $REPORT_INTERNAL_TOKEN" (S15P31F104-231); the token is read
+# from the ai container's own environment inside docker exec and never leaves it.
 index_call() {
   docker exec -e F104_REPORT_ID="$1" "$AI" python -c '
 import json, os, urllib.error, urllib.request
-req = urllib.request.Request("http://127.0.0.1:8000/internal/v1/rag/reports/" + os.environ["F104_REPORT_ID"], data=b"", method="POST")
+headers = {}
+token = os.environ.get("REPORT_INTERNAL_TOKEN", "").strip()
+if token:
+    headers["Authorization"] = "Bearer " + token
+req = urllib.request.Request("http://127.0.0.1:8000/internal/v1/rag/reports/" + os.environ["F104_REPORT_ID"], data=b"", method="POST", headers=headers)
 try:
     with urllib.request.urlopen(req, timeout=120) as r:
         d = json.loads(r.read())
