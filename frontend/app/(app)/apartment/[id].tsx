@@ -253,6 +253,14 @@ export default function ApartmentDetailScreen() {
     });
   };
 
+  const handlePublicationPress = (publicationId: number) => {
+    setActivePanel(null);
+    router.push({
+      pathname: '/(app)/report-publication/[publicationId]',
+      params: { publicationId: String(publicationId) },
+    });
+  };
+
   let content: ReactNode;
 
   if (!isValidId) {
@@ -345,6 +353,7 @@ export default function ApartmentDetailScreen() {
           isPending={activeQuery.isPending}
           items={activeItems}
           onClose={() => setActivePanel(null)}
+          onPublicationPress={handlePublicationPress}
           onReportPress={handleReportPress}
           onRetry={() => void activeQuery.refetch()}
           onStudyPress={handleStudyPress}
