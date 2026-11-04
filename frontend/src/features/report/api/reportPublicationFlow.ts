@@ -1,0 +1,87 @@
+import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
+
+import { publicationFlowErrorMessage, type PublicationPreview } from '../publicationFlow';
+
+interface ApiEnvelope<T> {
+  success: boolean;
+  code: string;
+  message: string;
+  data: T | null;
+}
+
+export class ReportPublicationFlowError extends Error {
+  code: string;
+
+  constructor(code: string) {
+    super(publicationFlowErrorMessage(code));
+    this.name = 'ReportPublicationFlowError';
+    this.code = code;
+  }
+}
+
+export const publicationPreviewQueryKey = (reportId: number) =>
+  ['report', reportId, 'publication-preview'] as const;
+
+async function request<T>(path: string, init: RequestInit, expectData: boolean): Promise<T> {
+  let response: Response;
+  try {
+    response = await authenticatedFetch(path, {
+      ...init,
+      headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+  } catch (error) {
+    rethrowSessionFailure(error);
+    throw new ReportPublicationFlowError('COMMON_NETWORK_ERROR');
+  }
+  const body = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
+
+  if (!response.ok || !body?.success || (expectData && body.data === null)) {
+    throw new ReportPublicationFlowError(body?.code ?? 'UNKNOWN');
+  }
+  return body.data as T;
+}
+
+const base = (reportId: number) => `/api/v1/reports/${reportId}/publication`;
+
+/** 공개 전 점검(저장 안 함). 임장 참여자·스터디장만. */
+export function getPublicationPreview(reportId: number): Promise<PublicationPreview> {
+  return request<PublicationPreview>(`${base(reportId)}/preview`, { method: 'GET' }, true);
+}
+
+/** 내 기록 공개 동의(기록 작성자 본인). 다시 보내도 같다. */
+export function consentToPublication(reportId: number): Promise<void> {
+  return request<void>(`${base(reportId)}/consent`, { method: 'PUT' }, false);
+}
+
+/** 내 기록 공개 동의 철회. 기록 작성자의 동의였으면 살아 있는 공개본도 내려간다. */
+export function revokePublicationConsent(reportId: number): Promise<void> {
+  return request<void>(`${base(reportId)}/consent`, { method: 'DELETE' }, false);
+}
+
+/** 내 사진의 최신 비식별 사본 승인(사진 작성자 본인). */
+export function approvePublicationPhoto(
+  reportId: number,
+  fieldRecordId: number,
+  derivativeId: number,
+): Promise<void> {
+  return request<void>(
+    `${base(reportId)}/photos/${fieldRecordId}`,
+    { method: 'PUT', body: JSON.stringify({ derivativeId }) },
+    false,
+  );
+}
+
+/** 내 사진 승인 철회. 살아 있는 공개본에 들어 있으면 공개본도 내려간다. */
+export function revokePublicationPhoto(reportId: number, fieldRecordId: number): Promise<void> {
+  return request<void>(`${base(reportId)}/photos/${fieldRecordId}`, { method: 'DELETE' }, false);
+}
+
+/** 공개본 만들기(스터디장). 이미 공개 중이면 그 공개본을 돌려준다. */
+export function publishReport(reportId: number): Promise<{ publicationId: number }> {
+  return request<{ publicationId: number }>(base(reportId), { method: 'POST' }, true);
+}
+
+/** 공개본 내리기(스터디장). 없어도 성공. */
+export function withdrawReportPublication(reportId: number): Promise<void> {
+  return request<void>(base(reportId), { method: 'DELETE' }, false);
+}
