@@ -14,7 +14,7 @@ import pytest
 
 
 ROOT = Path("/opt/f104-migration-guard")
-MODULES = ("migration_mr_gate.py", "migration_guard.py", "migration_sql_policy.py", "flyway_history_gate.py")
+MODULES = ("migration_mr_gate.py", "migration_guard.py", "migration_sql_policy.py", "flyway_history_gate.py", "trigger_sql_policy.py")
 
 
 @pytest.fixture

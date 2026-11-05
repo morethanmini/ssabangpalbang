@@ -80,11 +80,11 @@
 - 기존 develop migration 파일의 내용·이름·번호·권한은 변경하지 않았습니다.
 - 최신 develop 기준 `python infra/cd/migration_guard.py --base origin/develop --head HEAD` 결과:
 - 신규 migration 파일명 / SHA-256:
-- 트리거·함수 등 검토 필요 SQL의 운영 담당자 검토 기록(해당 시):
+- 순수 트리거 자동 문법 검사 결과 / CD의 카탈로그·실제 연결 검사 결과(해당 시; 개별 사람 해시 승인 불필요):
 - MR `flyway-guard` 검사 결과 / 검사한 소스·develop SHA:
 - 현재 MR source SHA·ref·head pipeline의 guard 봇 결과와 전체 CI 연동 확인(옛 PASS·전체 pipeline 성공만으로 대체하지 않음):
 - exporter·worker의 최근 실제 검사 완료 증거(상태 생성 시각은 heartbeat가 아님):
-- `UNSUPPORTED_SQL`·repeatable/placeholder·trigger-only 등 현행 CD 범위 밖 변경의 별도 운영 설계(해당 시):
+- `UNSUPPORTED_SQL`·repeatable/placeholder·임의 함수·카탈로그 불확실 등 자동 정책 범위 밖 변경의 별도 운영 설계(해당 시; 승인 해시로 우회 불가):
 - 운영 적용 여부와 백업·격리 복원 증빙은 MR 코드 검증과 별도로 기록합니다.
 
 

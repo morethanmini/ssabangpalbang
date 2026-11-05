@@ -2,7 +2,17 @@
 
 ## 왜 필요한가
 
-V51→V53 같은 적용 이력 변경과 V97 트리거 검토 누락을 운영 CD에서 처음 발견하지 않도록 한다. 가드는 SQL을 실행하지 않고 Git blob과 보호된 검토 해시만 읽는다. 기존 root CD 승인·백업·격리 복원·Flyway 검증은 제거하거나 자동 통과시키지 않는다.
+V51→V53 같은 적용 이력 변경과 미지원 SQL을 운영 CD에서 처음 발견하지 않도록 한다. 가드는 SQL을 실행하지 않고 Git blob을 검사한다. 2026-11-05 사용자 승인 정책은 검증 가능한 순수 트리거에 한해 개별 사람의 해시 승인을 자동 문법 검사로 대체한다. 기존 이력 보호·백업·격리 복원·Flyway 검증을 제거하거나 자동 통과시키지 않는다. 아래 정책은 **코드 기준**이며 운영 설치 전에는 기존 live 정책이 계속 적용된다.
+
+## 사람 승인 없는 자동 트리거 정책 (v5)
+
+- V76·V97에서 사용하는 인자 없는 PL/pgSQL trigger 함수와 같은 파일의 `BEFORE UPDATE/DELETE ... FOR EACH ROW` 연결만 자동 검증한다. 단순 unquoted 이름과 public schema만 지원한다.
+- 본문은 BEGIN/END, IF/ELSIF/ELSE, OLD/NEW 필드·TG_OP·NULL/고정 리터럴의 순수 조건식, OLD/NEW의 to_jsonb 및 고정 키 제외, 고정 메시지/SQLSTATE의 RAISE EXCEPTION, RETURN NEW/OLD/NULL만 허용한다. `SELECT/PERFORM`, 동적 SQL, 임의 호출·대입·루프·SECURITY DEFINER·search_path 변경 등은 거부한다.
+- 함수/트리거 참조 불일치·중복, INSERT/AFTER/statement trigger, 알 수 없는 문법은 거부한다. 사람이 해시를 등록해도 이 제한을 우회하지 못한다. 전체 PostgreSQL/PLpgSQL의 안전성을 증명하는 범용 파서는 아니다.
+- 검증된 함수/트리거 쌍만 있는 파일은 유효한 DDL이므로 허용한다. 실제 빈 파일·주석뿐인 파일, 뒤에 붙인 미지원 일반 SQL은 계속 거부한다. 함수 안 위험 코드와 주석/문자열 속 단어를 구분한다.
+- 기존 번호·파일명·checksum·이력 불변 검사 및 일반 additive SQL 제한은 그대로다. 승인 export의 신선도/H1 연계 계약도 유지하지만, 통과한 순수 트리거마다 운영자가 새 승인 해시를 등록할 필요는 없다.
+- **MR PASS는 문법 부분집합 판정이지 실제 DB의 함수 해석까지 증명하지 않는다.** CD는 DB 변경 전과 실마이그레이션 직전에 읽기 전용 트랜잭션/pg_catalog 고정 경로로 카탈로그를 확인한다. 격리 복원 DB에서 실제 마이그레이션 후 `pg_trigger.tgfoid`가 검증한 public 함수에 연결되는지도 확인한 뒤에만 운영 마이그레이션을 허용한다.
+- 생성 역할의 현재 schema는 public이어야 하고 qualified/unqualified 함수 연결을 혼용하지 않는다. pg_catalog 밖의 to_jsonb, 관련 builtin 피연산자 연산자·사용자 implicit cast/행 cast, 대상 테이블의 사용자 타입·I/O 등 불확실한 dispatch는 `AUTO_TRIGGER_CATALOG_UNSAFE`로 차단한다. 이는 보수적 검사이므로 무해한 확장/오버로드도 거부할 수 있다. 미확인 카탈로그는 사람이 해시를 등록해 통과시키지 않는다. 표준 카탈로그와 배포 중 DDL 통제가 신뢰 전제이며 악의적인 DB superuser·모든 동시 카탈로그 변경까지 방어한다고 주장하지 않는다.
 
 ## 개발자 로컬 검사
 
@@ -27,12 +37,14 @@ python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
 
 - `IMMUTABLE_MIGRATION_CHANGED`: 기존 파일은 원래대로 복구하고 새 버전으로 별도 변경 작성. 이미 적용된 파일 번호를 옮기거나 Flyway repair로 숨기지 않는다.
 - `DUPLICATE_VERSION` / `OUT_OF_ORDER_VERSION`: 최신 develop을 반영하고 사용하지 않은 높은 번호 선택. 동시 MR은 병합 전에 재검증한다.
-- `REVIEW_REQUIRED`: MR 링크·소스 커밋·파일명·SHA-256을 운영 담당자에게 전달해 정확한 바이트를 검토받는다.
-- `UNSUPPORTED_SQL`: 해시 승인만으로는 통과하지 않는다. 임의 함수·DO·DML·DROP 등은 현행 CD 허용 범위 밖이므로 별도 안전한 변경 설계가 필요하다.
+- `UNSUPPORTED_SQL` / `UNSUPPORTED_TRIGGER_SQL_*`: 해시 승인만으로는 통과하지 않는다. 자동 허용 문법 밖의 함수·DO·DML·DROP 등은 별도 안전한 변경 설계가 필요하다. 검사 경계를 넓히거나 SQL 본문을 가린 채 승인하지 않는다.
+- `AUTO_TRIGGER_CATALOG_UNSAFE`: 현재 schema·동명 callable/operator/cast·타입 또는 실제 트리거 연결의 불확실성이다. 운영 DB를 임의 수정하지 말고 정제된 코드와 검사 환경을 기록한 뒤 별도 안전한 SQL/환경 설계를 검토한다. 네트워크/조회 오류도 성공으로 처리하지 않는다.
 - `STALE_SOURCE` / `STALE_TARGET` / `STALE_REVIEWS`: 입력이 검사 중 바뀌었으므로 새 입력으로 다시 검사한다. 이전 커밋 결과를 새 커밋 성공으로 돌리지 않는다.
 - 검토 export/API/인증 오류: 새 성공으로 처리하지 않는다. 설정·운영 가용성을 복구한 뒤 재실행한다.
 
 ## 운영 담당자: 병합 전 트리거 검토 등록
+
+**이 절차는 기존 v4 운영 release와 과거 승인 이력의 호환용이다.** v5 자동 정책을 MR guard와 CD 양쪽에 설치한 뒤에는 허용된 순수 트리거의 개별 해시 등록이 필요 없으며, 미지원 함수는 해시로도 통과하지 않는다. 이 문서의 코드 변경만으로 기존 서버의 검토 조건이 사라지지는 않는다.
 
 현행 `ops/migreview.sh`는 성공한 develop CI의 파일만 읽으므로 병합 전 승인이 필요한 경우 아래 경로를 사용한다. 반드시 사람의 SQL 본문 검토가 먼저다. CI는 이 명령을 호출하지 않으며 `--confirm-reviewed`를 자동으로 붙이지 않는다.
 
@@ -52,7 +64,7 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 
 - 전용 `F104-flyway-guard` 잡은 전체 앱 빌드 담당 OPS-CICD-003/278과 별개다. `F104-backend-ci`, ready 파일, 기존 배포 컨트롤러를 변경하지 않는다.
 - Python 실행 코드/의존 모듈은 root가 `/opt/f104-migration-guard/releases/<검토한 Git SHA>/`에 설치한다. Jenkinsfile은 그 절대 경로를 고정한다. MR의 스크립트나 Jenkinsfile은 실행하지 않는다.
-- 신뢰된 잡 정의 안의 bootstrap이 **release 코드를 import하기 전** `/`부터 release까지 디렉터리와 실행 파일·의존 모듈 4개를 `lstat`으로 검사한다. 경로는 소문자 40자리 SHA의 직접 자식만 허용하며 root 소유·group/world 쓰기 금지·심볼릭 링크 금지를 확인한다. 별도 bytecode cache는 거부하고 `python -I`로 환경·작업 폴더의 Python 주입을 차단한다. release를 `sys.path`에 추가하지 않고 의존 모듈 3개를 검증한 정확한 source 경로에서 순서대로 로드하므로 동일 이름의 미검증 package나 표준 라이브러리 shadow 파일을 실행하지 않는다. 설치 시 source 파일만 복사하며 `__pycache__`를 포함하지 않는다.
+- 신뢰된 잡 정의 안의 bootstrap이 **release 코드를 import하기 전** `/`부터 release까지 디렉터리와 실행 파일·의존 모듈 5개를 `lstat`으로 검사한다(`trigger_sql_policy.py` 포함). 경로는 소문자 40자리 SHA의 직접 자식만 허용하며 root 소유·group/world 쓰기 금지·심볼릭 링크 금지를 확인한다. 별도 bytecode cache는 거부하고 `python -I`로 환경·작업 폴더의 Python 주입을 차단한다. release를 `sys.path`에 추가하지 않고 의존 모듈 4개를 검증한 정확한 source 경로에서 순서대로 로드하므로 동일 이름의 미검증 package나 표준 라이브러리 shadow 파일을 실행하지 않는다. 설치 시 source 파일만 복사하며 `__pycache__`를 포함하지 않는다.
 - 신뢰 가정: 서버의 root 소유·운영체제로 관리되는 Python 3 실행 파일과 시스템 표준 라이브러리는 신뢰한다. `python3 -I`는 환경/작업 폴더 주입을 제한하지만, 이 bootstrap이 Python 실행 파일·시스템 표준 라이브러리 경로의 소유권·권한까지 별도로 검사하는 것은 아니다.
 - SCM은 F104 develop 및 MR 객체만 읽는다. MR 소스는 checkout/실행하지 않는다. 같은 프로젝트(1456075)에서 develop을 대상으로 한 MR만 검증한다.
 - 호스트 root의 별도 `f104-migration-review-export.timer`가 30초마다 실제 승인 파일을 소유자·권한·심볼릭 링크까지 확인하고 **공개 해시 기록만** Jenkins의 root-owned `/opt/f104-migration-guard/review-snapshot.json`으로 원자적으로 전달한다. SQL·키·DB·운영 환경변수는 전달하지 않으며 `/etc`나 운영 볼륨을 Jenkins에 mount하지 않는다.
@@ -66,6 +78,7 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 ### 롤아웃 순서
 
 1. 가드 코드 테스트·독립 리뷰·커밋 → 공개 코드만 host와 Jenkins의 root-owned release 디렉터리에 설치. 토큰 원문을 archive·스크립트·로그에 넣지 않는다.
+   v5에서는 `trigger_sql_policy.py`를 포함한 모듈 5개와 bootstrap/digest를 함께 교체해야 한다. CD는 검토한 보호 도구의 `patch_controller.py` v5가 공통 파서 원문을 컨트롤러에 내장한다. 기존 정확한 원본/backup hash 대조·self-test·원자 교체를 유지하며 앱 release/MR 경로에서 정책을 import하지 않는다. 운영 설치/patch 실행은 별도 승인 후 담당자가 수행하고, MR 가드만 먼저 완화하여 CD는 계속 사람 승인을 요구하는 불일치를 방치하지 않는다.
 2. root exporter unit/timer 설치 후 root-owned/신선도/실제 승인 digest 일치 확인. 기존 CD timer/service는 변경하지 않는다.
 3. `Jenkinsfile.migration-guard`의 `__GUARD_RELEASE__`만 검토한 SHA로 치환한 별도 잡과 승인된 secret binding 구성. 처음에는 자동 실행을 보류하고 수동 검증한다.
 4. F104 테스트용 MR에서 정상 PASS, 의도된 미지원 SQL FAIL, source/target 변경 재검증을 확인한다. 실제 업무 이슈/운영 데이터는 사용하지 않는다. 실패 MR의 `ci_must_pass`/비활성 병합 버튼을 확인하며, 승인 없는 MR 병합 API 호출은 하지 않는다.

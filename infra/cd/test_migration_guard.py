@@ -64,14 +64,16 @@ def test_non_versioned_nested_or_malformed_sql_fails_closed(name):
     assert "UNSUPPORTED_MIGRATION_FILE" in codes({"V1__a.sql": V1}, {"V1__a.sql": V1, name: V2})
 
 
-def test_exact_hash_review_is_required_and_changed_bytes_invalidate_it():
+def test_pure_trigger_uses_grammar_not_a_human_hash_and_mutations_are_rechecked():
     data = TRIGGER.encode()
     sha = hashlib.sha256(data).hexdigest()
     base = {"V1__a.sql": V1}
     head = {**base, "V2__evidence.sql": data}
-    assert "REVIEW_REQUIRED" in codes(base, head)
+    assert codes(base, head) == set()
     assert codes(base, head, {sha}) == set()
-    assert "REVIEW_REQUIRED" in codes(base, {**base, "V2__evidence.sql": data + b"\n"}, {sha})
+    assert codes(base, {**base, "V2__evidence.sql": data + b"\n"}, {sha}) == set()
+    unsafe = data.replace(b"RAISE EXCEPTION 'immutable; do not DELETE';", b"DELETE FROM evidence; RETURN OLD;")
+    assert 'UNSUPPORTED_SQL' in codes(base, {**base, 'V2__evidence.sql': unsafe}, {hashlib.sha256(unsafe).hexdigest()})
 
 
 def test_hash_does_not_approve_dml_and_invalid_utf8_is_blocked():

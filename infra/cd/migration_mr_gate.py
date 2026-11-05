@@ -179,7 +179,7 @@ def _pipeline_id(mr: dict, sha: str):
 def _guard_digest() -> str:
     root = Path(__file__).resolve().parent
     return hashlib.sha256(b"".join((root / name).read_bytes() for name in
-        ("migration_guard.py", "migration_sql_policy.py", "flyway_history_gate.py", "migration_mr_gate.py"))).hexdigest()
+        ("migration_guard.py", "migration_sql_policy.py", "flyway_history_gate.py", "migration_mr_gate.py", "trigger_sql_policy.py"))).hexdigest()
 
 
 def file_review_source(path: Path = REVIEW_FILE) -> ReviewSnapshot:

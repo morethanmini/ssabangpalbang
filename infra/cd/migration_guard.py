@@ -219,7 +219,7 @@ def main(argv=None) -> int:
         print("REVIEW_AUTHORITY=LOCAL_ADVISORY_ONLY")
     if findings:
         print(render_findings(findings))
-        print("NEXT_STEP=Restore existing files; use a new version; ask the operator to review the exact MR blob SHA-256. Never repair/rename applied migrations.")
+        print("NEXT_STEP=Restore existing files; use a new version; redesign unsupported SQL. Human hashes do not bypass the automatic trigger grammar. Never repair/rename applied migrations.")
     print("MIGRATION_GUARD=" + ("BLOCKED" if findings else "PASS"))
     return 1 if findings else 0
 

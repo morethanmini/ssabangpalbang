@@ -1,21 +1,15 @@
 """Conservative pre-merge SQL checks. This never executes SQL or grants a review.
 
-Only the reviewed trigger exception already supported by F104 CD is accepted.
+Pure validation triggers use the same bounded grammar as the CD controller.
 The lexer prevents quoted/commented words from being treated as statements;
 ambiguous/unclosed input is rejected, not silently stripped.
 """
 import re
 
 from flyway_history_gate import classify
+from trigger_sql_policy import reduce_automatic_triggers
 
 BODY = "\x01BODY\x01"
-FUNCTION = re.compile(
-    r'CREATE\s+FUNCTION\s+[\w".]+\s*\(\s*\)\s+RETURNS\s+TRIGGER\s+'
-    r'LANGUAGE\s+plpgsql\s+AS\s+' + re.escape(BODY), re.I)
-TRIGGER = re.compile(
-    r'CREATE\s+TRIGGER\s+[\w"]+\s+(?:BEFORE|AFTER)\s+(?:INSERT|UPDATE|DELETE)'
-    r'(?:\s+OR\s+(?:INSERT|UPDATE|DELETE))*\s+ON\s+[\w".]+\s+FOR\s+EACH\s+(?:ROW|STATEMENT)'
-    r'\s+EXECUTE\s+FUNCTION\s+[\w".]+\s*\(\s*\)', re.I)
 REVIEW_SYNTAX = re.compile(r'^(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE|TRIGGER)\b|DO\b)', re.I)
 
 
@@ -106,29 +100,29 @@ def inspect_sql(sql: str, reviewed: bool) -> list[str]:
         statements = _statements(sql)
     except ValueError:
         return ["MALFORMED_SQL"]
-    needs_review = any(BODY in s or REVIEW_SYNTAX.match(s) for s in statements)
-    if needs_review and not reviewed:
-        return ["REVIEW_REQUIRED"]
-    # CD invokes its trigger reducer only if a dollar body is present in the file.
-    has_trigger_body = any(FUNCTION.fullmatch(s) for s in statements)
+    reduced = reduce_automatic_triggers(sql)
+    if reduced is None:
+        return ["UNSUPPORTED_SQL"]
+    if reduced != sql:
+        try:
+            statements = _statements(reduced)
+        except ValueError:
+            return ["MALFORMED_SQL"]
+        if not statements:
+            return []  # Validated function/trigger pairs are real DDL, not empty SQL.
     ordinary = 0
     for statement in statements:
-        if reviewed and FUNCTION.fullmatch(statement):
-            continue
-        if reviewed and has_trigger_body and TRIGGER.fullmatch(statement):
-            continue
-        if BODY in statement or classify(statement) or not _cd_additive_shape(statement):
+        if BODY in statement or REVIEW_SYNTAX.match(statement) or classify(statement) or not _cd_additive_shape(statement):
             return ["UNSUPPORTED_SQL"]
         ordinary += 1
     if not ordinary:
-        # Reviewed CD also rejects an empty body after removing reviewed function/
-        # trigger statements (EMPTY_MIGRATION). Approval is not a broader SQL bypass.
+        # Truly empty/comment-only input is still not a migration.
         return ["UNSUPPORTED_SQL"]
     return []
 
 
 def _cd_additive_shape(statement: str) -> bool:
-    """Intersection with the reviewed release-4 controller, never a broader allowlist."""
+    """Ordinary additive DDL stays within the existing CD allowlist."""
     if re.match(r'^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w".]+\s*\(', statement, re.I):
         return not re.search(r'\bAS\s+SELECT\b', statement, re.I)
     if re.match(r'^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w"]+\s+ON\s+', statement, re.I):

@@ -53,8 +53,8 @@ def test_approval_never_allows_dml_arbitrary_functions_or_other_unsupported_sql(
     assert policy().inspect_sql(sql, reviewed=True)
 
 
-def test_unreviewed_trigger_requires_human_review():
-    assert "REVIEW_REQUIRED" in policy().inspect_sql(TRIGGER, reviewed=False)
+def test_pure_trigger_requires_no_human_review():
+    assert policy().inspect_sql(TRIGGER, reviewed=False) == []
 
 
 def test_reviewed_body_only_trigger_is_cd_compatible():
@@ -88,22 +88,8 @@ def test_broader_history_classifier_cannot_bypass_current_cd(sql):
     'CREATE TABLE "DROP; DELETE" (id INT);', 'CREATE TABLE "UPDATE" (id INT);',
 ])
 def test_premerge_contract_against_exact_reviewed_cd_controller(sql, tmp_path):
-    import ast
-    import hashlib
-    import os
-    from pathlib import Path
-    import re
-    import patch_controller as pc
-    sources = os.environ.get("F104_REVIEWED_SOURCES")
-    if not sources:
-        pytest.skip("exact reviewed production controller fixture not supplied")
-    original = (Path(sources) / "f104-auto-deploy").read_bytes()
-    assert hashlib.sha256(original).hexdigest() == pc.TARGETS[pc.AUTO_DEPLOY]["original"]
-    tree = ast.parse(pc.apply(original.decode(), pc.TARGETS[pc.AUTO_DEPLOY]["edits"]))
-    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "validate_sql")
-    def fail(code): raise SystemExit(code)
-    scope = {"re": re, "say": lambda *_: None, "fail": fail, "reviewed_migration_hashes": lambda: set()}
-    exec(compile(ast.Module(body=[function], type_ignores=[]), "<reviewed-controller-policy>", "exec"), scope)
+    from test_automatic_trigger_policy import generated_cd_scope
+    scope = generated_cd_scope()
     path = tmp_path / "V100__contract.sql"
     path.write_text(sql, encoding="utf-8")
     try:
@@ -114,34 +100,14 @@ def test_premerge_contract_against_exact_reviewed_cd_controller(sql, tmp_path):
     assert policy().inspect_sql(sql, reviewed=False) or cd_pass
 
 
-def test_reviewed_function_and_trigger_only_is_also_rejected_by_exact_cd(tmp_path):
-    """Do not broaden pre-merge approval beyond the actual reviewed CD reducer."""
-    import ast
-    import hashlib
-    import os
-    from pathlib import Path
-    import re
-    import patch_controller as pc
-    sources = os.environ.get("F104_REVIEWED_SOURCES")
-    if not sources:
-        pytest.skip("exact reviewed production controller fixture not supplied")
-    original = (Path(sources) / "f104-auto-deploy").read_bytes()
-    assert hashlib.sha256(original).hexdigest() == pc.TARGETS[pc.AUTO_DEPLOY]["original"]
-    tree = ast.parse(pc.apply(original.decode(), pc.TARGETS[pc.AUTO_DEPLOY]["edits"]))
-    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-                 and n.name in {"validate_sql", "drop_reviewed_triggers"}]
-    assert len(functions) == 2
+def test_pure_function_and_trigger_only_is_valid_ddl_in_both_gates(tmp_path):
+    from test_automatic_trigger_policy import generated_cd_scope
+    scope = generated_cd_scope()
     sql = TRIGGER.split("\n", 1)[1]
     path = tmp_path / "V100__trigger_only.sql"
     path.write_text(sql, encoding="utf-8")
-    def fail(code):
-        raise SystemExit(code)
-    scope = {"re": re, "hashlib": hashlib, "say": lambda *_: None, "fail": fail,
-             "reviewed_migration_hashes": lambda: {hashlib.sha256(path.read_bytes()).hexdigest()}}
-    exec(compile(ast.Module(body=functions, type_ignores=[]), "<reviewed-controller-policy>", "exec"), scope)
-    with pytest.raises(SystemExit, match="EMPTY_MIGRATION_V100__trigger_only.sql"):
-        scope["validate_sql"]([(100, path)], 99)
-    assert policy().inspect_sql(sql, reviewed=True) == ["UNSUPPORTED_SQL"]
+    scope["validate_sql"]([(100, path)], 99)
+    assert policy().inspect_sql(sql, reviewed=False) == []
 
 
 @pytest.mark.parametrize("sql", [
@@ -156,8 +122,8 @@ def test_malformed_lexical_input_fails_closed_without_hanging(sql):
     assert "MALFORMED_SQL" in policy().inspect_sql(sql, reviewed=True)
 
 
-def test_repository_v97_passes_only_with_review():
+def test_repository_v97_passes_with_or_without_human_review():
     from pathlib import Path
     sql = (Path(__file__).parents[2] / "backend/src/main/resources/db/migration/V97__add_test_business_billing_ledger.sql").read_text(encoding="utf-8")
-    assert "REVIEW_REQUIRED" in policy().inspect_sql(sql, reviewed=False)
+    assert policy().inspect_sql(sql, reviewed=False) == []
     assert policy().inspect_sql(sql, reviewed=True) == []

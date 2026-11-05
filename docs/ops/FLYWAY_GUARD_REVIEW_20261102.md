@@ -50,7 +50,7 @@ worker 장애 때 자동 fail-open 금지. `Pipelines must succeed`를 끄면 F1
 
 ## 5. SQL 보수성·남은 한계
 
-- 검토된 function+trigger만 있고 나머지 additive 문이 없는 파일은 현행 CD reducer도 `EMPTY_MIGRATION`으로 거부한다. 사전 guard도 거부하며 실제 검토 CD와의 differential test로 고정한다. 통과만을 위한 무의미한 SQL 추가 대신 변경 설계를 재검토한다.
+- 과거 v4의 function+trigger-only `EMPTY_MIGRATION` 거부는 2026-11-05 승인된 v5 자동 문법 정책으로 대체한다. 검증된 함수/트리거 쌍만 있으면 실제 DDL로 허용하며, 진짜 빈 파일·미지원 일반 SQL은 계속 거부한다. 과거 검토 기록은 당시 버전의 판정이며 현재 정책을 덮어쓰지 않는다.
 - DML/DO/임의 함수·파괴적 변경은 해시만 승인해도 통과하지 않는다. 데이터 백업·격리 복원·영향 분석·수동 변경/새 CD 정책을 별도 검토해야 하며, 임의 allowlist나 승인 해시로 우회하지 않는다.
 - repeatable migration, `$` 식별자/placeholder, 파일명 설명의 `-`/`.`은 현행 제한. 필요한 경우 별도 정책/CD 설계 없이 정규식만 넓히지 않는다.
 - target 이동·승인 취소와 polling/병합 간 짧은 경합은 남는다. merge 방식/merged-results/merge train 도입은 이번 변경 범위가 아니다.
@@ -67,3 +67,11 @@ worker 장애 때 자동 fail-open 금지. `Pipelines must succeed`를 끄면 F1
 실행 코드·테스트·SQL·Jenkins/live release·권한·토큰 설정은 변경하지 않는다. H1은 윤다인 담당 !200/278의 실제 연계·시나리오 검증 전까지 미해결로 유지하며, 이번 문서 보완이나 기존 코드의 테스트 통과를 H1 해결·Approve·병합 승인으로 간주하지 않는다.
 
 검증: 기존 로컬 `f104-flyway-guard-tests:20261102` 이미지에서 현재 `infra/cd`만 읽기 전용 mount하고 네트워크 없이 `test_migration_mr_gate.py`·`test_migration_review_snapshot.py`를 실행해 **46 passed (3.95s)**. 같은 실패 재사용·일시 입력 오류·누락/만료 export 회귀를 확인했다. Windows 번들 Python에는 pytest가 없어 첫 시도는 실행되지 않았으며 성공으로 계산하지 않는다. 과거 전체 263건·보호 런처 권한 테스트를 이번에 다시 실행한 것은 아니다. `git diff --check` 통과 및 변경 파일이 운영 문서 2개뿐임을 확인했다.
+
+## 8. 자동 트리거 정책 변경 — 2026-11-05
+
+사용자가 검증 가능한 트리거의 개별 사람 승인을 제거하도록 승인했다. MR/CD는 같은 표준-library 파서로 순수 검증 트리거만 허용하며 해시가 있어도 임의 본문은 차단한다. V76/V97 SQL 바이트·번호는 수정하지 않는다. 공통 모듈은 보호 release의 5번째 파일로 검사·로드·digest에 포함하고 CD 패치 v5가 동일 소스를 내장한다.
+
+승인 해시가 있으면 본문을 가리는 v4 가정을 유지한 채 조건만 삭제하지 않는다. 기존 승인 export의 신선도/worker 상태와 H1 연계는 별도로 유지한다. **서버 설치·CD patch 실행·Jenkins 잡 pin 교체·권한·비밀·MR 병합은 하지 않았다.** H1은 계속 !200/278 담당 연계·실증 전 미해결이다.
+
+독립 리뷰의 runtime dispatch·이름 연결·운영 패키지 Important3건을 재현 후 보완했다. 최종 격리 Linux infra/CD326 + 백업 복원24 = **350건 통과**, 실제 격리 PostgreSQL의 overload/operator/cast/type/연결 검사 및 V76/V97 원본 적용, PrintOnly 실제 패키지 검증도 통과했다. 세부 범위·한계는 [자동 트리거 검증 기록](../review/OPS-FLYWAY-001_AUTOMATIC_TRIGGER_20261105.md)을 따른다.
