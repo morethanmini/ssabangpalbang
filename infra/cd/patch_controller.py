@@ -338,6 +338,67 @@ TARGETS = {
 }
 
 
+# v5 embeds the exact same bounded parser as the MR gate. The protected
+# controller never imports policy from an application release/MR workspace.
+_AUTO_TRIGGER_SOURCE = Path(__file__).with_name('trigger_sql_policy.py').read_text(encoding='utf-8')
+_AUTO_CATALOG_CHECK = '''
+def _at_verify_catalog(container, user, database, migrations, current, after=False):
+    sources = [file.read_text(encoding='utf8') for version, file in migrations if version > current]
+    try:
+        query = automatic_trigger_catalog_sql(sources, after)
+    except ValueError:
+        fail('AUTO_TRIGGER_CATALOG_UNSAFE')
+    if query is None:
+        return
+    if db_sql(container, user, database, 'SELECT pg_catalog.current_schema();').strip() != 'public':
+        fail('AUTO_TRIGGER_CATALOG_UNSAFE')
+    result = db_sql(container, user, database, query).strip().splitlines()
+    if result != ['BEGIN', 'SET', 'AUTO_TRIGGER_CATALOG_PASS', 'ROLLBACK']:
+        fail('AUTO_TRIGGER_CATALOG_UNSAFE')
+    say('AUTOMATIC_TRIGGER_CATALOG=PASS')
+
+'''
+TARGETS[AUTO_DEPLOY]['edits'].extend([
+    ('def drop_reviewed_triggers(norm):\n',
+     _AUTO_TRIGGER_SOURCE + '\n' + _AUTO_CATALOG_CHECK + '\ndef drop_reviewed_triggers(norm):\n', 'v5'),
+    ("        raw = file.read_text(encoding='utf8')\n"
+     "        norm = mask_comments_and_literals(raw)\n",
+     "        raw = file.read_text(encoding='utf8')\n"
+     "        reduced_auto = reduce_automatic_triggers(raw)\n"
+     "        if reduced_auto is None:\n"
+     "            fail('UNSUPPORTED_TRIGGER_SQL_' + file.name)\n"
+     "        automatic_trigger_ddl = reduced_auto != raw\n"
+     "        norm = mask_comments_and_literals(reduced_auto)\n"
+     "        if automatic_trigger_ddl and not any(t[0] != 'SYMBOL' or t[1] != ';' for t in _at_lex(reduced_auto)):\n"
+     "            say('AUTOMATIC_TRIGGER_ONLY_MIGRATION=' + file.name)\n"
+     "            continue\n", 'v5'),
+    ("        if re.search(r'\\$[A-Za-z_0-9]*\\$', norm):\n"
+     '            # S15P31F104-228 (v4): allowed only for a file whose exact bytes a person reviewed.\n'
+     '            digest = hashlib.sha256(file.read_bytes()).hexdigest()\n'
+     '            reduced = drop_reviewed_triggers(norm) if digest in reviewed_migration_hashes() else None\n'
+     '            if reduced is None:\n'
+     "                say('REVIEW_REQUIRED_MIGRATION=' + file.name + ' SHA256=' + digest)\n"
+     "                fail('DOLLAR_QUOTED_SQL_REQUIRES_REVIEW')\n"
+     "            say('HUMAN_REVIEWED_MIGRATION=' + file.name + ' SHA256=' + digest)\n"
+     '            norm = reduced\n',
+     "        if re.search(r'\\$[A-Za-z_0-9]*\\$', norm):\n"
+     "            fail('UNSUPPORTED_DOLLAR_SQL_' + file.name)\n", 'v5'),
+    ('        validate_sql(migrations, curr_v)\n',
+     '        validate_sql(migrations, curr_v)\n'
+     '        _at_verify_catalog(PG, user, database, migrations, curr_v)\n', 'v5'),
+    ('def sandbox_flyway(sha, path, source_version, max_version, outdir, backup_file):\n',
+     'def sandbox_flyway(sha, path, source_version, max_version, outdir, backup_file, migrations=()):\n', 'v5'),
+    ('        ensure_data_preserved(counts, table_counts(sb, \'postgres\', \'postgres\'))\n',
+     "        _at_verify_catalog(sb, 'postgres', 'postgres', migrations, source_version, after=True)\n"
+     "        ensure_data_preserved(counts, table_counts(sb, 'postgres', 'postgres'))\n", 'v5'),
+    ('        sandbox_flyway(sha, path, curr_v, max_v, outdir, backup)\n',
+     '        sandbox_flyway(sha, path, curr_v, max_v, outdir, backup, migrations)\n', 'v5'),
+    ("        say('PRODUCTION_DB_MIGRATION_START=' + str(curr_v) + '_TO_' + str(max_v))\n",
+     "        _at_verify_catalog(PG, user, database, migrations, curr_v)\n"
+     "        say('PRODUCTION_DB_MIGRATION_START=' + str(curr_v) + '_TO_' + str(max_v))\n", 'v5'),
+])
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

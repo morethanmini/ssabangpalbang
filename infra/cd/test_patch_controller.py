@@ -138,4 +138,5 @@ def test_reviewed_controller_edits_are_well_formed():
         body = textwrap.dedent(new)
         if body.rstrip().endswith(':'):
             body += '    pass\n'
-        compile('def f():\n' + textwrap.indent(body, '    ') + '    pass\n', 'snippet', 'exec')
+        # SQL-policy edits live inside the migration loop (v5 can continue).
+        compile('def f():\n    for _ in [None]:\n' + textwrap.indent(body, '        ') + '        pass\n', 'snippet', 'exec')

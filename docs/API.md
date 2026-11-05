@@ -36510,13 +36510,76 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | `studyId`·`fieldSessionId` | Long | 임장 스터디·세션(화면 이동용) |
 | `endedAt` | String | 본인의 참여가 끝난 시각(UTC) |
 
-미정(팀 합의 필요): 단지별 실제 참여 판정 근거 세부, 임장 인증 부여·회수·운영자 보정 기준, 재방문 리뷰 갱신, 리뷰 삭제 시 대기 재생성, 참여 시간이 매우 짧은 종료를 대기에서 뺄지. 이 문서는 위 항목을 확정하지 않는다.
+2026-11-05 갱신: 실제 참여 판정·관리자 보정(PM-025 #7·#8)과 재방문 수정(#5)은 확정돼 아래 "스터디 임장 인증"에 구현했다.
+남은 미정: 리뷰 삭제 시 대기 재생성, 참여 시간이 매우 짧은 종료를 대기에서 뺄지(현재는 정상 종료된 참여자 모두 대기를 만든다).
+
+## 스터디 임장 인증 (BE-073 2단계)
+
+정책: [PM-025](requirements/PM-025.md) #7·#8·#9. 인증은 저장하지 않고 매번 계산한다.
+
+- **판정**: 그 아파트 스터디의 임장 세션에서 GPS 반경 검증을 통과해 참여하고(`field_participant`는 반경 검증 뒤에만 생긴다) 끝까지 마친(`ENDED`) 회원만 인증이다. 스터디 가입·일정 등록·진행 중 참여는 인증이 아니다.
+- **관리자 보정**: 사유를 적고 인정(`GRANT`)·회수(`REVOKE`)·해제(`CLEAR`, 실제 참여 기록으로 되돌림)를 한다. 계산값을 덮는 예외 행만 추가로 쌓고(내용 수정·삭제 없음, 단지 병합 때만 `apartment_id`가 대표로 바뀐다) 그 행이 보정 이력이다. 조회와 실제 보정은 열람·보정 기록(`apartment_visit_certification_access_log`: `VIEWED`·`OVERRIDDEN`, 관리자·대상 회원·단지·IP)에도 남는다. `admin_audit_log` CHECK는 바꾸지 않았다(V88 거주 증빙 열람 기록과 같은 방식). 자동 보정은 없다.
+- **리뷰 표시**: 아래 아파트 리뷰 응답의 `visitCertification`은 `certifiedWhenWritten`(리뷰 내용을 쓴 시각 — 수정했으면 마지막 수정 시각 — 에 인증이었는지)과 `certifiedNow`(지금)를 구분한다. 차이는 참여 시각에서만 생긴다: 참여 전에 쓴 리뷰는 작성 당시 미인증, 지금 인증이다.
+- **보정은 참여 사실의 정정**이라 기준 시각과 상관없이 적용된다. 대리 참여를 회수하면 이전 리뷰도 작성 당시·지금 모두 미인증이 되고, GPS 오차를 인정하면 이미 쓴 리뷰도 둘 다 인증이 된다(회수 사실 자체는 공개 화면에서 따로 구분되지 않는다). 본인 종료를 취소했다가 다시 끝내면 종료 시각이 늦어져 그 사이 쓴 리뷰의 작성 당시 값이 바뀔 수 있다.
+- **단지 병합**: 보정 이력은 대표 아파트로 함께 옮겨진다(`moves.apartment_visit_certification_override`).
+
+### 관리자 API
+
+관리자 세션·`REVIEW` 권한·CSRF(POST)는 기존 `/api/v1/admin/review/**` 규칙을 따른다(앱 JWT는 `401`, 권한 없음 `403`). 응답은 `Cache-Control: no-store`.
+
+| Method | URI | 설명 |
+| --- | --- | --- |
+| GET | `/api/v1/admin/review/visit-certifications?memberId={id}&apartmentId={id}` | 현재 판정·출처, 참여 근거, 보정 이력 |
+| POST | `/api/v1/admin/review/visit-certifications/overrides` | 인정·회수·해제 |
+
+POST 요청:
+
+```json
+{ "memberId": 12, "apartmentId": 3, "action": "GRANT", "reason": "GPS 오차로 참여가 기록되지 않음 — 스터디장 확인" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `memberId`·`apartmentId` | Long | Y | 1 이상. 없는 회원·탈퇴(유예 포함) 회원 `404 MEMBER_NOT_FOUND`, 없는 아파트 `404 APARTMENT_NOT_FOUND`. 조회(GET)는 탈퇴 회원도 된다 |
+| `action` | String | Y | `GRANT` · `REVOKE` · `CLEAR`. 그 밖의 값 `400` |
+| `reason` | String | Y | 원문 500자 이하, 앞뒤 공백을 지운 뒤 1자 이상(저장은 공백을 지운 값). **개인정보를 쓰지 않는다.** 공백뿐·501자 이상 `400` |
+
+지금 효력이 있는 마지막 보정과 같은 동작을 다시 보내면(재전송·중복 클릭) 새 행 없이 현재 상태를 준다. 보정이 하나도 없을 때의 `CLEAR`도 기록하지 않는다.
+비교 기준은 마지막 보정 행(저장 순서)이지 계산값이 아니다. 참여 기록으로 이미 인증인 회원에게 `GRANT`를 보내도 행이 남는다(이후 참여 기록이 바뀌어도 인정을 유지하려는 의도로 본다).
+
+응답 `data`(GET `ADMIN_VISIT_CERTIFICATION_VIEW_SUCCESS`, POST `ADMIN_VISIT_CERTIFICATION_OVERRIDE_SUCCESS`):
+
+```json
+{
+  "memberId": 12,
+  "apartmentId": 3,
+  "certified": true,
+  "source": "ADMIN_GRANT",
+  "participated": false,
+  "participations": [],
+  "overrides": [
+    { "overrideId": 5, "action": "GRANT", "reason": "GPS 오차로 참여가 기록되지 않음 — 스터디장 확인",
+      "adminLoginId": "dain", "createdAt": "2026-11-05T03:00:00Z" }
+  ],
+  "changed": true
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `changed` | 이번 요청으로 새 보정 이력이 생겼는지. 조회와 같은 동작 재전송은 `false`(화면에서 "이미 반영됨" 안내) |
+| `source` | `PARTICIPATION`(참여 기록) · `NONE`(참여 없음) · `ADMIN_GRANT` · `ADMIN_REVOKE` |
+| `participated` | 보정과 상관없이 참여 기록상 조건을 충족하는지 |
+| `participations[]` | `fieldSessionId`, `studyId`, `startedAt`, `endedAt`, `endReason`, `stayDurationSec`(최근 종료 순, 좌표 없음) |
+| `overrides[]` | 보정 이력 전체(오래된 순) |
+
+관리자 화면은 FE-039(S15P31F104-220).
 
 ## 아파트 리뷰 (BE-072)
 
 담당: 이상민(S15P31F104-214). 정책: [PM-025](requirements/PM-025.md) #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
 모든 API는 앱 로그인이 필요하다(`Authorization: Bearer {accessToken}`, 미인증 `401`). 없는 아파트는 `404 APARTMENT_NOT_FOUND`.
-목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 임장 인증·거주 인증 배지와 "인증 리뷰만 보기" 필터는 215 2단계·218 이후에 더한다.
+목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 내 리뷰·목록 항목에는 스터디 임장 인증 표시 `visitCertification`(BE-073 2단계, 위 "스터디 임장 인증")이 붙는다. 거주 인증 배지와 "인증 리뷰만 보기" 필터는 218 이후에 더한다.
 
 | Method | URI | 설명 |
 | --- | --- | --- |
@@ -36556,11 +36619,13 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
   "experienceType": "VISITED",
   "status": "PUBLISHED",
   "edited": false,
-  "createdAt": "2026-10-29T01:00:00Z"
+  "createdAt": "2026-10-29T01:00:00Z",
+  "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
 }
 ```
 
 `status`는 `PUBLISHED` 또는 `HIDDEN`(관리자가 숨김, 본인에게만 보임).
+`visitCertification`(BE-073): `certifiedWhenWritten`은 리뷰 내용을 쓴 시각(수정했으면 마지막 수정 시각)에 스터디 임장 인증이었는지, `certifiedNow`는 지금 인증인지다. 목록 항목에도 같은 필드가 있다. 경험 유형(`experienceType`)은 본인 선택일 뿐 인증이 아니다.
 
 ### DELETE /reviews/me
 
@@ -36587,7 +36652,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
       "edited": false,
       "createdAt": "2026-10-29T01:00:00Z",
       "author": { "memberId": 7, "nickname": "팔방", "profileImageUrl": null, "selectedCharacterId": "PALBANG" },
-      "mine": false
+      "mine": false,
+      "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
     }
   ],
   "nextCursor": 31,
@@ -38380,6 +38446,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -38537,7 +38604,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 - **이전 대상(스키마의 `REFERENCES apartment` 전수):**
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
     `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
-  - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)도 그대로 이전한다.
+  - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)·`apartment_visit_certification_override`(V102 임장 인증 보정 이력, BE-073)도 그대로 이전한다.
   - `apartment_review`(V78, 회원당 지우지 않은 리뷰 1개): 대표·흡수 아파트에 같은 회원의 지우지 않은 리뷰가 겹치면 가장 최근에 고친
     것(`updated_at`, 같으면 `id`가 큰 것)만 남기고 나머지는 `status=DELETED`(`deleted_reason=MERGE`)로 바꾼 뒤(대표 쪽 리뷰도
     대상, PM-025 #9), 지운 리뷰까지 모두 이전한다. `moves.apartment_review`는 옮긴 행 수(지운 리뷰 포함)이고 `deletions`에는 세지 않는다.
@@ -38623,6 +38690,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -38706,6 +38774,7 @@ URI: /api/v1/admin/apartment/apartments/merge
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0

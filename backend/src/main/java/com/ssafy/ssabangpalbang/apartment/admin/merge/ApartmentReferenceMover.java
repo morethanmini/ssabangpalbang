@@ -76,7 +76,9 @@ public class ApartmentReferenceMover {
      * 응답 {@code moves}에서 {@link #PLAIN_TABLES} 바로 뒤에 온다.
      */
     static final List<String> UNREFERENCED_TABLES = List.of(
-            "apartment_review_pending"
+            "apartment_review_pending",
+            // BE-073 2단계: 임장 인증 관리자 보정 이력(PM-025 #9: 인증은 대표 아파트로 옮긴다)
+            "apartment_visit_certification_override"
     );
 
     private static final List<String> MOVED_TABLES = java.util.stream.Stream

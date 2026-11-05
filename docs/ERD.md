@@ -1059,8 +1059,31 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `apartment_review_pending` | CHECK | `ck_apartment_review_pending_status` | `status IN (PENDING, COMPLETED, VOIDED)` |
 | `apartment_review_pending` | INDEX | `idx_apartment_review_pending_member_status` | `(member_id, status, created_at DESC)` |
 
-- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
-- 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시에는 `ApartmentReferenceMover`가 이 컬럼도 새 단지로 옮긴다.
+- 좌표·체류 시간·참여자 목록은 저장하지 않는다.
+
+### 스터디 임장 인증 보정 이력 (BE-073 2단계)
+
+`V102__add_apartment_visit_certification_override.sql`(S15P31F104-215, PM-025 #7·#8). 인증 자체는 저장하지 않고 `field_participant`(GPS 반경 검증 후 생성, `ENDED`)와 `study.apartment_id`에서 계산한다. 이 테이블은 관리자가 계산값을 덮는 예외 행만 추가로 쌓는다(수정·삭제 없음, 가장 최근 행이 효력, `CLEAR`는 계산값으로 되돌림).
+
+| 테이블 | 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_visit_certification_override` | `member_id`, `apartment_id`, `action`(GRANT/REVOKE/CLEAR), `reason`(1~500자), `admin_account_id`, `admin_login_id`, `created_at` | 관리자 보정 이력이자 감사 기록. `admin_audit_log` CHECK는 바꾸지 않았다(V88 선례) |
+| `apartment_visit_certification_access_log` | `admin_account_id`, `login_id`, `action`(VIEWED/OVERRIDDEN), `member_id`, `target_apartment_id`, `ip_address`, `created_at` | 관리자 열람·보정 기록(PM-010 #6). `member_id`·`target_apartment_id`는 FK 없음(기록이라 단지 병합 때 옮기지 않는다) |
+
+| 테이블 | 종류 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_admin` | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_action` | `action IN (GRANT, REVOKE, CLEAR)` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_reason` | `length(btrim(reason)) > 0` |
+| `apartment_visit_certification_override` | INDEX | `idx_apartment_visit_certification_override_member_apartment` | `(member_id, apartment_id, created_at, id)` |
+| `apartment_visit_certification_access_log` | FK | (이름 없음) | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_access_log` | CHECK | `ck_apartment_visit_certification_access_log_action` | `action IN (VIEWED, OVERRIDDEN)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_member` | `(member_id, created_at)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_admin` | `(admin_account_id, created_at)` |
+
+- `apartment_id`에는 FK를 두지 않는다(단지 병합·이관을 막지 않기 위해서다). 단지 병합 때 `ApartmentReferenceMover`가 함께 옮긴다(PM-025 #9).
 
 ## 아파트 리뷰 (BE-072)
 

@@ -69,7 +69,8 @@ public class ApartmentReviewRepository {
 
     public Optional<MyRow> findMine(Long memberId, Long apartmentId) {
         return jdbc.sql("""
-                        SELECT id, apartment_id, rating, content, experience_type, status, edited_at, created_at
+                        SELECT id, apartment_id, rating, content, experience_type, status, edited_at, created_at,
+                               coalesce(edited_at, created_at) AS written_at
                         FROM apartment_review
                         WHERE member_id = :memberId AND apartment_id = :apartmentId AND status <> 'DELETED'
                         """)
@@ -83,7 +84,8 @@ public class ApartmentReviewRepository {
                         ApartmentReviewExperienceType.valueOf(rs.getString("experience_type")),
                         rs.getString("status"),
                         rs.getTimestamp("edited_at") != null,
-                        rs.getTimestamp("created_at").toInstant()
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getTimestamp("written_at").toInstant()
                 ))
                 .optional();
     }
@@ -115,6 +117,7 @@ public class ApartmentReviewRepository {
     ) {
         return jdbc.sql("""
                         SELECT r.id, r.member_id, r.rating, r.content, r.experience_type, r.edited_at, r.created_at,
+                               coalesce(r.edited_at, r.created_at) AS written_at,
                                m.nickname, m.profile_image_url, m.selected_character_id,
                                m.status AS author_status, m.deleted_at AS author_deleted_at
                         FROM apartment_review r
@@ -181,6 +184,7 @@ public class ApartmentReviewRepository {
                 ApartmentReviewExperienceType.valueOf(rs.getString("experience_type")),
                 rs.getTimestamp("edited_at") != null,
                 rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("written_at").toInstant(),
                 rs.getString("nickname"),
                 rs.getString("profile_image_url"),
                 rs.getString("selected_character_id"),
@@ -196,7 +200,8 @@ public class ApartmentReviewRepository {
             ApartmentReviewExperienceType experienceType,
             String status,
             boolean edited,
-            Instant createdAt
+            Instant createdAt,
+            Instant writtenAt
     ) {
     }
 
@@ -208,6 +213,7 @@ public class ApartmentReviewRepository {
             ApartmentReviewExperienceType experienceType,
             boolean edited,
             Instant createdAt,
+            Instant writtenAt,
             String nickname,
             String profileImageUrl,
             String selectedCharacterId,
