@@ -147,5 +147,5 @@
   evidence: `FieldVisitController.java:223-300`, `ApartmentController.java:118-123`, `LocationLedgerProperties.java:12`(Set<Long> 바인딩 실패 시 Spring이 값 원문 출력).
 
 - source_spec: `docs/review/spec-s15p31f104-127.md`
-  summary: 원장 REQUIRES_NEW 기록이 요청당 커넥션 2개를 점유하는 점을 동시 임장 시작·주변 검색 부하에서 확인하고, 필요하면 풀 크기나 기록 방식을 조정한다. 관리자 원장 열람 기록(`location_ledger_view_audit`, V101) 1년 정리 작업도 함께 둔다.
+  summary: 원장 REQUIRES_NEW 기록이 요청당 커넥션 2개를 점유하는 점을 동시 임장 시작·주변 검색 부하에서 확인하고, 필요하면 풀 크기나 기록 방식을 조정한다. 관리자 원장 열람 기록(`location_ledger_view_audit`, V103) 1년 정리 작업도 함께 둔다.
   evidence: `LocationUsageRecorder.java:45-46,61`, 운영 Hikari 풀 10·대기 30s(`application-prod.yaml:20-21`).

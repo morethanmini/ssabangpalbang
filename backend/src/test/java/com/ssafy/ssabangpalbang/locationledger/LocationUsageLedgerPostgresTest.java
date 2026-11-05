@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
- * BE-032(127) V101: 원장 트리거(23514), 파기 경계와 Q8 시작 위치 해시 삭제, 좌표 컬럼 없음,
+ * BE-032(127) V103: 원장 트리거(23514), 파기 경계와 Q8 시작 위치 해시 삭제, 좌표 컬럼 없음,
  * REQUIRES_NEW 기록이 바깥 롤백 뒤에도 남는지, 동의 스냅샷, 본인 열람 범위, 관리자 감사 action CHECK.
  */
 @Tag("postgres")
@@ -112,7 +112,7 @@ class LocationUsageLedgerPostgresTest {
     }
 
     @Test
-    void V101_원장과_동의_이력에_좌표_해시_거리_주소_컬럼이_없다() {
+    void V103_원장과_동의_이력에_좌표_해시_거리_주소_컬럼이_없다() {
         List<String> columns = jdbcTemplate.queryForList("""
                 SELECT column_name FROM information_schema.columns
                 WHERE table_schema = 'public'
@@ -167,7 +167,7 @@ class LocationUsageLedgerPostgresTest {
     }
 
     @Test
-    void V101에는_TRUNCATE_트리거가_없다() {
+    void V103에는_TRUNCATE_트리거가_없다() {
         assertThat(jdbcTemplate.queryForList("""
                 SELECT tgname FROM pg_trigger
                 WHERE tgrelid = 'public.location_usage_ledger'::regclass AND NOT tgisinternal
@@ -275,7 +275,7 @@ class LocationUsageLedgerPostgresTest {
         // 거부는 회원 존재 확인 전에 남으므로 없는 회원 ID도 받는다(FK 없음).
         auditRecorder.recordDenied(admin, 999_999_999L, null);
         assertThat(count("location_ledger_view_audit WHERE target_member_id = 999999999")).isOne();
-        // admin_audit_log CHECK는 V101에서 바꾸지 않았다.
+        // admin_audit_log CHECK는 V103에서 바꾸지 않았다.
         assertThat(sqlState(() -> jdbcTemplate.update(
                 "INSERT INTO admin_audit_log (admin_account_id, login_id, action) VALUES (?, 'be032-admin', 'LOCATION_LEDGER_VIEWED')",
                 adminId))).isEqualTo("23514");

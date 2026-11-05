@@ -18,7 +18,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * 관리자 원장 열람·거부 기록(BE-032, V101 `location_ledger_view_audit`). 관리자 접근 기록이라 1년 보관(PM-010 #6)이고
+ * 관리자 원장 열람·거부 기록(BE-032, V103 `location_ledger_view_audit`). 관리자 접근 기록이라 1년 보관(PM-010 #6)이고
  * 회원 탈퇴 파기 대상이 아니다. 원장 내용은 넣지 않는다.
  */
 @Getter

@@ -17,7 +17,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * 위치정보 이용 동의·철회 이력(BE-032, V101). 행을 고치지 않고 쌓기만 한다(DB 트리거가 UPDATE를 막는다).
+ * 위치정보 이용 동의·철회 이력(BE-032, V103). 행을 고치지 않고 쌓기만 한다(DB 트리거가 UPDATE를 막는다).
  * 현재 상태는 회원의 가장 최근 행이다. 탈퇴 파기 때 회원 단위로 삭제된다.
  */
 @Getter

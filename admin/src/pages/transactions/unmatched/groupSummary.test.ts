@@ -260,11 +260,14 @@ describe('후보 비교', () => {
       ['도로명 주소', 'same'],
       ['법정동', 'same'],
     ]);
+    // 글자는 원래 값(정제 값 아님), 툴팁은 비교한 정제 값
     expect(rows.find((row) => row.label === '도로명 주소')).toMatchObject({
-      left: '강남구 언주로 320',
-      right: '강남구 언주로 320',
-      leftTooltip: '원래 값: 언주로 00320-00000',
+      left: '강남구 역삼로 314',
+      right: '서울특별시 강남구 언주로 320',
+      leftTooltip: '비교한 정제 값: 강남구 언주로 320',
+      rightTooltip: '비교한 정제 값: 강남구 언주로 320',
     });
+    expect(rows.find((row) => row.label === '단지명')?.right).toBe('역삼상지');
     expect(rows.some((row) => row.differs)).toBe(false);
   });
 

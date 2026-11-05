@@ -10,9 +10,9 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
 
-## 위치정보 이용 기록 원장·위치 동의 이력·관리자 열람 기록 (BE-032, S15P31F104-127, V101)
+## 위치정보 이용 기록 원장·위치 동의 이력·관리자 열람 기록 (BE-032, S15P31F104-127, V103)
 
-`V101__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장, 위치정보 이용 동의·철회 이력, 관리자 원장 열람·거부 기록이다.
+`V103__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장, 위치정보 이용 동의·철회 이력, 관리자 원장 열람·거부 기록이다.
 **좌표·좌표 해시·거리·정확도·주소 컬럼은 없다.** 보존 기간은 컬럼이 아니라 설정값(`ssabangpalbang.location-ledger.retention-days`, 미정 Q9, 기본 180일은 144 결과 전 잠정값)이고 파기할 때 계산한다.
 관리자 원장 열람·거부는 `admin_audit_log`가 아니라 전용 테이블 `location_ledger_view_audit`에 남긴다(스펙 D3 개정, 2026-11-05). CD 마이그레이션 가드가 `DROP CONSTRAINT`를 허용하지 않아 `admin_audit_log` CHECK를 바꾸지 않고, V88 `residence_evidence_access_log`와 같은 모양으로 둔다.
 
@@ -26,7 +26,7 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 | `location_ledger_view_audit` | `admin_account_id`(FK `admin_account`, NOT NULL), `login_id` VARCHAR(50), `action`(LOCATION_LEDGER_VIEWED/LOCATION_LEDGER_VIEW_DENIED), `target_member_id` BIGINT(FK 없음), `ip_address` VARCHAR(45) NULL, `created_at` | 지정 관리자의 원장 열람(`LOCATION_LEDGER_VIEWED`)과 REVIEW 보유·미지정 관리자의 거부(`LOCATION_LEDGER_VIEW_DENIED`). 각각 별도 트랜잭션으로 커밋. 원장 내용은 저장하지 않는다. 관리자 접근 기록이라 보존 1년(PM-010 #6), 정리 작업은 Deferred. 회원 탈퇴 파기 대상 아님 |
 | `location_consent_event` | `member_id`(FK `member`), `event_type`(AGREED/WITHDRAWN), `notice_version` VARCHAR(40), `occurred_at` | 동의·철회 이력. 현재 상태는 회원의 가장 최근 행. 트리거가 UPDATE만 막는다. 탈퇴 파기 때 회원 단위로 삭제 |
 
-### V101 제약 조건·인덱스·트리거
+### V103 제약 조건·인덱스·트리거
 
 | 테이블 | 구분 | 이름 | 정의 |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 - 기존 행 처리: 새 테이블 세 개라 기존 행이 없고 backfill도 없다(과거 위치 사용을 추정해 만들지 않는다). 기존 테이블(`admin_audit_log` 포함)은 바꾸지 않는다.
 - 파기: `LocationLedgerPurgeScheduler`(기본 꺼짐, 매시 30분 Asia/Seoul, 실행당 최대 1000건)가 `occurred_at <= now() - retention-days` 행을 지운다. 같은 실행에서 세션 `ended_at`이 30일 지난 `field_visit_start_request`(솔트 없는 시작 위치 해시)도 지운다(Q8).
 - 위변조 대응 범위: 트리거는 앱 버그·잘못된 운영 SQL·다른 파기 코드의 실수를 막는다. 트리거를 끌 수 있는 DB 슈퍼유저의 의도적 변조는 막지 못하며, 일일 백업 덤프(30일)가 2차 대조 자료다.
-- CD 게이트: V101은 CD·MR 마이그레이션 가드(S15P31F104-280)의 허용 형태만 쓴다(CREATE TABLE/INDEX, COMMENT, `RETURNS trigger` plpgsql 함수, `BEFORE UPDATE|DELETE` 행 트리거). 함수·트리거 때문에 `REVIEW_REQUIRED`(운영 검토 해시 등록 후 통과)로 분류된다.
+- CD 게이트: V103은 CD·MR 마이그레이션 가드(S15P31F104-280)의 허용 형태만 쓴다(CREATE TABLE/INDEX, COMMENT, `RETURNS trigger` plpgsql 함수, `BEFORE UPDATE|DELETE` 행 트리거). 함수·트리거 때문에 `REVIEW_REQUIRED`(운영 검토 해시 등록 후 통과)로 분류된다.
 - 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5절. 운영 건수는 `retentioncheck` 2-2절(테이블이 없으면 `TABLE_ABSENT`).
 
 ## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
@@ -1105,8 +1105,31 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `apartment_review_pending` | CHECK | `ck_apartment_review_pending_status` | `status IN (PENDING, COMPLETED, VOIDED)` |
 | `apartment_review_pending` | INDEX | `idx_apartment_review_pending_member_status` | `(member_id, status, created_at DESC)` |
 
-- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
-- 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시에는 `ApartmentReferenceMover`가 이 컬럼도 새 단지로 옮긴다.
+- 좌표·체류 시간·참여자 목록은 저장하지 않는다.
+
+### 스터디 임장 인증 보정 이력 (BE-073 2단계)
+
+`V102__add_apartment_visit_certification_override.sql`(S15P31F104-215, PM-025 #7·#8). 인증 자체는 저장하지 않고 `field_participant`(GPS 반경 검증 후 생성, `ENDED`)와 `study.apartment_id`에서 계산한다. 이 테이블은 관리자가 계산값을 덮는 예외 행만 추가로 쌓는다(수정·삭제 없음, 가장 최근 행이 효력, `CLEAR`는 계산값으로 되돌림).
+
+| 테이블 | 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_visit_certification_override` | `member_id`, `apartment_id`, `action`(GRANT/REVOKE/CLEAR), `reason`(1~500자), `admin_account_id`, `admin_login_id`, `created_at` | 관리자 보정 이력이자 감사 기록. `admin_audit_log` CHECK는 바꾸지 않았다(V88 선례) |
+| `apartment_visit_certification_access_log` | `admin_account_id`, `login_id`, `action`(VIEWED/OVERRIDDEN), `member_id`, `target_apartment_id`, `ip_address`, `created_at` | 관리자 열람·보정 기록(PM-010 #6). `member_id`·`target_apartment_id`는 FK 없음(기록이라 단지 병합 때 옮기지 않는다) |
+
+| 테이블 | 종류 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_admin` | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_action` | `action IN (GRANT, REVOKE, CLEAR)` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_reason` | `length(btrim(reason)) > 0` |
+| `apartment_visit_certification_override` | INDEX | `idx_apartment_visit_certification_override_member_apartment` | `(member_id, apartment_id, created_at, id)` |
+| `apartment_visit_certification_access_log` | FK | (이름 없음) | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_access_log` | CHECK | `ck_apartment_visit_certification_access_log_action` | `action IN (VIEWED, OVERRIDDEN)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_member` | `(member_id, created_at)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_admin` | `(admin_account_id, created_at)` |
+
+- `apartment_id`에는 FK를 두지 않는다(단지 병합·이관을 막지 않기 위해서다). 단지 병합 때 `ApartmentReferenceMover`가 함께 옮긴다(PM-025 #9).
 
 ## 아파트 리뷰 (BE-072)
 

@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 지정 관리자의 회원 위치정보 이용 기록 열람(BE-032, Q6=A). {@code /api/v1/admin/review/**}라 REVIEW 권한은
- * 경로 규칙이 검사하고, 지정 관리자 목록은 서비스가 다시 검사한다. 허용·거부 모두 location_ledger_view_audit(V101)에 남는다.
+ * 경로 규칙이 검사하고, 지정 관리자 목록은 서비스가 다시 검사한다. 허용·거부 모두 location_ledger_view_audit(V103)에 남는다.
  */
 @RestController
 @RequiredArgsConstructor

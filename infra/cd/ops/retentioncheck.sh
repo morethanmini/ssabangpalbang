@@ -9,10 +9,10 @@
 #      ABSENT/OTHER only), stored and not yet destroyed originals, originals past destroy_after, admin
 #      views and denials of the last 31 days (monthly access check, PM-010 #6). Before V88 is applied
 #      the counts print TABLE_ABSENT (to_regclass guard).
-#   2-2. location usage ledger (S15P31F104-127, V101): the ledger purge flag (true/false/ABSENT/OTHER),
+#   2-2. location usage ledger (S15P31F104-127, V103): the ledger purge flag (true/false/ABSENT/OTHER),
 #      the retention days the app uses (integer or code default 180, provisional until Q9 is decided),
 #      ledger rows, rows past that retention, admin view denials of the last 31 days (location_ledger_view_audit),
-#      and field visit start hashes of sessions ended 30+ days ago (Q8). Before V101 the ledger and view
+#      and field visit start hashes of sessions ended 30+ days ago (Q8). Before V103 the ledger and view
 #      audit counts print TABLE_ABSENT.
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged

@@ -234,7 +234,11 @@ class Be033ErdV7ConstraintPostgresTest {
             // V88 residence_evidence(221). access_log.evidence_file_id는 FK 없음(거부 기록은 없는 ID일 수 있다)
             "residence_evidence_file(member_id)->member(id)",
             "residence_evidence_access_log(admin_account_id)->admin_account(id)",
-            // V101 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
+            // V102 apartment_visit_certification_override(215). apartment_id는 FK 없음(병합 이전 대상)
+            "apartment_visit_certification_override(member_id)->member(id)",
+            "apartment_visit_certification_override(admin_account_id)->admin_account(id)",
+            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)",
+            // V103 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
             "location_consent_event(member_id)->member(id)",
             "location_usage_ledger(member_id)->member(id)",
             "location_ledger_view_audit(admin_account_id)->admin_account(id)"
@@ -249,7 +253,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_record_transcript_segment(field_record_id)->field_record(id)",
             "apartment_review_pending(member_id)->member(id)",
             "apartment_review_pending(field_session_id)->field_session(id)",
-            "apartment_review(member_id)->member(id)"
+            "apartment_review(member_id)->member(id)",
+            "apartment_visit_certification_override(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -508,7 +513,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "residence_evidence_file.ck_residence_evidence_file_destroyed",
             "residence_evidence_file.ck_residence_evidence_file_reason",
             "residence_evidence_access_log.ck_residence_evidence_access_log_action",
-            // V101 location ledger(127)
+            // V103 location ledger(127)
             "location_consent_event.ck_location_consent_event_type",
             "location_usage_ledger.ck_location_usage_ledger_purpose",
             "location_usage_ledger.ck_location_usage_ledger_processing",
@@ -600,7 +605,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_residence_evidence_access_log_file",
             "idx_residence_evidence_access_log_admin",
             "idx_residence_evidence_access_log_created",
-            // V101 location ledger(127)
+            // V102 apartment_visit_certification_override(215)
+            "idx_apartment_visit_certification_override_member_apartment",
+            "idx_apartment_visit_certification_access_log_member",
+            "idx_apartment_visit_certification_access_log_admin",
+            // V103 location ledger(127)
             "idx_location_consent_event_member",
             "idx_location_usage_ledger_member",
             "idx_location_usage_ledger_occurred",
@@ -769,7 +778,7 @@ class Be033ErdV7ConstraintPostgresTest {
                     List.of("destroy_reason is null", "upload_abandoned", "retention_expired", "canceled", "member_purged")),
             Map.entry("residence_evidence_access_log.ck_residence_evidence_access_log_action",
                     List.of("action", "evidence_viewed", "evidence_view_denied")),
-            // V101 location ledger(127)
+            // V103 location ledger(127)
             Map.entry("location_consent_event.ck_location_consent_event_type", List.of("event_type", "agreed", "withdrawn")),
             Map.entry("location_usage_ledger.ck_location_usage_ledger_purpose",
                     List.of("purpose", "field_visit_start_check", "home_weather", "apartment_nearby_search", "chatbot_location")),
@@ -786,6 +795,9 @@ class Be033ErdV7ConstraintPostgresTest {
     /** Static expectations from later SQL; never derive expected values from the database under test. */
     private static Map<String,List<String>> laterCheckFragments() {
         var m=new LinkedHashMap<String,List<String>>();
+        m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
+        m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
+        m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
@@ -998,7 +1010,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_residence_evidence_access_log_file", index("residence_evidence_access_log", false, "btree", List.of("evidence_file_id", "created_at"), List.of())),
             Map.entry("idx_residence_evidence_access_log_admin", index("residence_evidence_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
             Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of())),
-            // V101 location ledger(127)
+            Map.entry("idx_apartment_visit_certification_override_member_apartment", index("apartment_visit_certification_override", false, "btree", List.of("member_id", "apartment_id", "created_at", "id"), List.of())),
+            Map.entry("idx_apartment_visit_certification_access_log_member", index("apartment_visit_certification_access_log", false, "btree", List.of("member_id", "created_at"), List.of())),
+            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            // V103 location ledger(127)
             Map.entry("idx_location_consent_event_member", index("location_consent_event", false, "btree", List.of("member_id", "id desc"), List.of())),
             Map.entry("idx_location_usage_ledger_member", index("location_usage_ledger", false, "btree", List.of("member_id", "occurred_at desc", "id desc"), List.of())),
             Map.entry("idx_location_usage_ledger_occurred", index("location_usage_ledger", false, "btree", List.of("occurred_at"), List.of())),

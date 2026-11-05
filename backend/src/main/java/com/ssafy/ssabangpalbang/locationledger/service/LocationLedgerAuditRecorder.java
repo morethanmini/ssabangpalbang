@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 관리자 원장 열람·거부 기록(`location_ledger_view_audit`, V101). 거부(403) 응답이어도 기록이 남도록 별도 트랜잭션으로 커밋한다.
+ * 관리자 원장 열람·거부 기록(`location_ledger_view_audit`, V103). 거부(403) 응답이어도 기록이 남도록 별도 트랜잭션으로 커밋한다.
  * `admin_audit_log`의 CHECK를 바꾸지 않으려고 거주 증빙 열람 기록과 같은 방식의 전용 테이블을 쓴다.
  */
 @Component
