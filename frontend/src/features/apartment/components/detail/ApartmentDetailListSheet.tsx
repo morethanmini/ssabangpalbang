@@ -27,6 +27,7 @@ import {
 import type { ApartmentReport, ApartmentStudy } from '@/features/apartment/api/apartmentDetail';
 import type { CumulativeHighlights } from '@/features/apartment/cumulativeReport';
 import { formatDate, formatDDay, formatDateTime, formatPurpose } from '@/features/apartment/format';
+import { hasPublication } from '@/features/report/publication';
 
 export type ApartmentDetailPanel = 'studies' | 'reports';
 
@@ -38,6 +39,8 @@ type ApartmentDetailListSheetProps = {
   isPending: boolean;
   items: ApartmentStudy[] | ApartmentReport[];
   onClose: () => void;
+  /** 공개본이 있는 리포트의 '공개본 보기'(FE-005). 없으면 버튼을 그리지 않는다. */
+  onPublicationPress?: (publicationId: number) => void;
   onReportPress: (reportId: number) => void;
   onRetry: () => void;
   onStudyPress: (studyId: number) => void;
@@ -105,7 +108,17 @@ function StudyCard({ onPress, study }: { onPress: () => void; study: ApartmentSt
   );
 }
 
-function ReportCard({ onPress, report }: { onPress: () => void; report: ApartmentReport }) {
+function ReportCard({
+  onPress,
+  onPublicationPress,
+  report,
+}: {
+  onPress: () => void;
+  onPublicationPress?: (publicationId: number) => void;
+  report: ApartmentReport;
+}) {
+  const publicationId = hasPublication(report.publicationId) ? report.publicationId : null;
+
   return (
     <Pressable
       accessibilityLabel={`${report.title ?? '임장 리포트'} 상세 보기`}
@@ -115,6 +128,11 @@ function ReportCard({ onPress, report }: { onPress: () => void; report: Apartmen
     >
       <View style={styles.cardHeader}>
         <View style={styles.badgeRow}>
+          {publicationId !== null ? (
+            <View style={[styles.badge, styles.greenBadge]}>
+              <Text style={[styles.badgeText, styles.greenBadgeText]}>공개본</Text>
+            </View>
+          ) : null}
           {report.isAiGenerated ? (
             <View style={[styles.badge, styles.greenBadge]}>
               <Text style={[styles.badgeText, styles.greenBadgeText]}>AI 생성</Text>
@@ -142,6 +160,20 @@ function ReportCard({ onPress, report }: { onPress: () => void; report: Apartmen
       ) : (
         <Text style={styles.cardBody}>공개된 요약 정보가 없습니다.</Text>
       )}
+      {publicationId !== null && onPublicationPress ? (
+        <Pressable
+          accessibilityHint="참여자가 공개에 동의한 분석과 승인된 사진을 봐요"
+          accessibilityLabel={`${report.title ?? '임장 리포트'} 공개본 보기`}
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={() => onPublicationPress(publicationId)}
+          style={({ pressed }) => [styles.publicationLink, pressed && styles.cardPressed]}
+        >
+          <Ionicons color={PRIMARY_COLOR} name="images-outline" size={15} />
+          <Text style={styles.publicationLinkText}>공개본 보기</Text>
+          <Ionicons color={PRIMARY_COLOR} name="chevron-forward" size={15} />
+        </Pressable>
+      ) : null}
     </Pressable>
   );
 }
@@ -205,6 +237,7 @@ export function ApartmentDetailListSheet({
   isPending,
   items,
   onClose,
+  onPublicationPress,
   onReportPress,
   onRetry,
   onStudyPress,
@@ -300,6 +333,7 @@ export function ApartmentDetailListSheet({
                     <ReportCard
                       key={report.reportId}
                       onPress={() => onReportPress(report.reportId)}
+                      onPublicationPress={onPublicationPress}
                       report={report}
                     />
                   ))}
@@ -472,6 +506,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   cardBody: { fontSize: 13, lineHeight: 19, color: LABEL_COLOR },
+  publicationLink: {
+    minHeight: 36,
+    marginTop: 2,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: SOFT_GREEN_COLOR,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  publicationLinkText: { flex: 1, fontSize: 13, fontWeight: '800', color: PRIMARY_COLOR },
   cardFooter: {
     minWidth: 0,
     flexDirection: 'row',

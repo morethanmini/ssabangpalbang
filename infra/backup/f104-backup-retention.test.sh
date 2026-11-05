@@ -1,8 +1,9 @@
 #!/bin/sh
 # f104-backup-retention 동작 확인. GNU find가 있는 리눅스에서 가짜 백업 트리로 돌린다.
 # docker run --rm -v "$PWD/infra/backup:/work:ro" --entrypoint sh pgvector/pgvector:0.8.5-pg17-trixie /work/f104-backup-retention.test.sh
+# (Git Bash에서도 sh infra/backup/f104-backup-retention.test.sh로 돈다. logger가 없다는 경고는 무시한다.)
 set -u
-S=/work/f104-backup-retention
+S=$(cd "$(dirname "$0")" && pwd)/f104-backup-retention
 export F104_CD_DIR=/tmp/cd F104_RETENTION_LOG=/tmp/retention.log
 fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -16,6 +17,10 @@ boot() { # name days ok|bad
 reh() { # name days
   d=$F104_CD_DIR/ops-228/rehearsal-$1; mkdir -p "$d"; echo PGDMP > "$d/prod-$1.dump"
   (cd "$d" && sha256sum "$d/prod-$1.dump" > "$d/prod-$1.dump.sha256"); echo ok > "$d/flyway-validate.log"
+  touch -d "$2 days ago" "$d"
+}
+daily() { # name days: f104-daily-backup 폴더(sha256·pg_restore --list만 확인, 격리 복원 없음)
+  d=$F104_CD_DIR/daily-backup-$1; mkdir -p "$d"; echo PGDMP > "$d/prod.dump"; sha256sum "$d/prod.dump" > "$d/prod.dump.sha256"
   touch -d "$2 days ago" "$d"
 }
 old_db_rehearsal() { d=$F104_CD_DIR/db-rehearsal-$1; mkdir -p "$d"; echo PGDMP > "$d/production.dump"; touch -d "$2 days ago" "$d"; }
@@ -50,5 +55,16 @@ reset; boot A 40 ok; boot B 40 bad; boot E 1 ok
 DRY_RUN=1 sh "$S" >/dev/null
 check "5 dry run deletes nothing" 'exists db-auto-bootstrap-A && exists db-auto-bootstrap-B'
 check "5 dry run logs targets" 'grep -q "DRY_RUN WOULD_DELETE $F104_CD_DIR/db-auto-bootstrap-B" /tmp/retention.log'
+
+# 6. 정기 덤프(S15P31F104-98): 30일 지난 daily는 지우고, daily는 검증본이 아니라서 오래된 검증본(A)을 계속 보호한다
+reset; boot A 40 ok; daily X 40; daily Y 1
+sh "$S" >/dev/null
+check "6 old daily deleted, recent daily kept" '! exists daily-backup-X && exists daily-backup-Y'
+check "6 daily is never the protected verified backup" 'exists db-auto-bootstrap-A && grep -q "KEEP latest verified $F104_CD_DIR/db-auto-bootstrap-A" /tmp/retention.log'
+
+# 7. daily만 있고 복원 검증본이 없으면 아무것도 지우지 않는다
+reset; daily X 40; daily Y 1
+sh "$S" >/dev/null
+check "7 daily only, no verified backup: nothing deleted" 'exists daily-backup-X && exists daily-backup-Y && grep -q SKIP /tmp/retention.log'
 
 exit $fail

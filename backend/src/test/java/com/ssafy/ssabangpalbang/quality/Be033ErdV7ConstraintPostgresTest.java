@@ -809,6 +809,7 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("property_listing.property_listing_approval_check",List.of("approval is null","jsonb_typeof","object"));
         m.put("property_listing.ck_listing_active",List.of("status","active","approval is not null"));
         m.put("property_listing.ck_listing_deleted",List.of("deleted_at is null","deleted_by_admin_id is null","="));
+        m.put("property_listing.ck_listing_lifecycle_object",List.of("jsonb_typeof","lifecycle","object"));
         auditChecks(m,"property_listing_audit","listing_version","snapshot",listingStates,"ck_listing_audit_review");
         m.put("property_listing_audit.property_listing_audit_details_revision_check",List.of("details_revision > 0"));
         m.putAll(bmPhotoCheckFragments());

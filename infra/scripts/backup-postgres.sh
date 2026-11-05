@@ -171,4 +171,5 @@ backup_succeeded=1
 echo "Backup completed."
 echo "dump=${final_file}"
 echo "sha256=${checksum}"
-# Recommended policy (not automated here): daily backup, retain 7 days.
+# Retention: keep dumps 30 days (docs/requirements/BE-031.md backup section, S15P31F104-230). Not automated here;
+# dumps in BACKUP_DIR are not covered by f104-backup-retention (see docs/INF-007_OPERATIONS.md).
