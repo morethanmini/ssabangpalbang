@@ -119,6 +119,12 @@ public class MemberDataPurgeRepository {
                 "DELETE FROM field_visit_start_request WHERE member_id = ?",
                 memberId
         );
+        // BE-032: 위치 동의 이력은 지운다. 위치정보 이용 기록 원장(location_usage_ledger)은 건드리지 않고
+        // 보존 기간이 지나면 원장 파기 작업이 지운다(Q2=A, 기간은 미정 Q9).
+        jdbcTemplate.update(
+                "DELETE FROM location_consent_event WHERE member_id = ?",
+                memberId
+        );
         jdbcTemplate.update(
                 "DELETE FROM member_review WHERE reviewee_id = ?",
                 memberId

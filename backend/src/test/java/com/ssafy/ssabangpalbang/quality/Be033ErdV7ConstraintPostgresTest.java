@@ -233,7 +233,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "ugc_rules_agreement(member_id)->member(id)",
             // V88 residence_evidence(221). access_log.evidence_file_id는 FK 없음(거부 기록은 없는 ID일 수 있다)
             "residence_evidence_file(member_id)->member(id)",
-            "residence_evidence_access_log(admin_account_id)->admin_account(id)"
+            "residence_evidence_access_log(admin_account_id)->admin_account(id)",
+            // V101 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
+            "location_consent_event(member_id)->member(id)",
+            "location_usage_ledger(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -503,7 +506,15 @@ class Be033ErdV7ConstraintPostgresTest {
             "residence_evidence_file.ck_residence_evidence_file_stored_key",
             "residence_evidence_file.ck_residence_evidence_file_destroyed",
             "residence_evidence_file.ck_residence_evidence_file_reason",
-            "residence_evidence_access_log.ck_residence_evidence_access_log_action"
+            "residence_evidence_access_log.ck_residence_evidence_access_log_action",
+            // V101 location ledger(127)
+            "location_consent_event.ck_location_consent_event_type",
+            "location_usage_ledger.ck_location_usage_ledger_purpose",
+            "location_usage_ledger.ck_location_usage_ledger_processing",
+            "location_usage_ledger.ck_location_usage_ledger_recipient",
+            "location_usage_ledger.ck_location_usage_ledger_outcome",
+            "location_usage_ledger.ck_location_usage_ledger_consent_state",
+            "location_usage_ledger.ck_location_usage_ledger_consent_ref"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -586,7 +597,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_residence_evidence_file_member",
             "idx_residence_evidence_access_log_file",
             "idx_residence_evidence_access_log_admin",
-            "idx_residence_evidence_access_log_created"
+            "idx_residence_evidence_access_log_created",
+            // V101 location ledger(127)
+            "idx_location_consent_event_member",
+            "idx_location_usage_ledger_member",
+            "idx_location_usage_ledger_occurred"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -720,7 +735,7 @@ class Be033ErdV7ConstraintPostgresTest {
             // V48 admin_account(211)
             Map.entry("admin_account.ck_admin_account_status", List.of("status", "active", "disabled")),
             Map.entry("admin_account_permission.ck_admin_account_permission_permission", List.of("permission", "community", "bm", "apartment", "review", "ai_ops")),
-            Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout", "report_target_viewed")),
+            Map.entry("admin_audit_log.ck_admin_audit_log_action", List.of("action", "login_succeeded", "login_failed", "login_locked", "logout", "report_target_viewed", "location_ledger_viewed", "location_ledger_view_denied")), // 위치 원장 열람 2종은 V101(127)
             // V57 content_report(102)
             Map.entry("content_report.ck_content_report_target_type", List.of("target_type", "post", "comment", "chat_message", "member_review", "ai_report", "chatbot_answer", "apartment_review", "'message'", "presale_campaign", "partner_profile", "property_listing")), // 'message'는 V92(147), BM 3종은 V99(175)
             Map.entry("content_report.ck_content_report_reason", List.of("reason", "abuse", "spam", "sexual_illegal", "impersonation", "privacy", "misinformation", "other")),
@@ -748,7 +763,17 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("residence_evidence_file.ck_residence_evidence_file_reason",
                     List.of("destroy_reason is null", "upload_abandoned", "retention_expired", "canceled", "member_purged")),
             Map.entry("residence_evidence_access_log.ck_residence_evidence_access_log_action",
-                    List.of("action", "evidence_viewed", "evidence_view_denied"))
+                    List.of("action", "evidence_viewed", "evidence_view_denied")),
+            // V101 location ledger(127)
+            Map.entry("location_consent_event.ck_location_consent_event_type", List.of("event_type", "agreed", "withdrawn")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_purpose",
+                    List.of("purpose", "field_visit_start_check", "home_weather", "apartment_nearby_search", "chatbot_location")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_processing", List.of("processing_type", "use", "provide")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_recipient", List.of("processing_type", "provide", "recipient is not null")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_outcome",
+                    List.of("outcome", "within_range", "out_of_range", "already_started", "used", "received_unused")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_consent_state", List.of("consent_state", "agreed", "withdrawn", "none")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_consent_ref", List.of("consent_state", "none", "consent_event_id is null"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
@@ -965,7 +990,11 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_residence_evidence_file_member", index("residence_evidence_file", false, "btree", List.of("member_id"), List.of())),
             Map.entry("idx_residence_evidence_access_log_file", index("residence_evidence_access_log", false, "btree", List.of("evidence_file_id", "created_at"), List.of())),
             Map.entry("idx_residence_evidence_access_log_admin", index("residence_evidence_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
-            Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of()))
+            Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of())),
+            // V101 location ledger(127)
+            Map.entry("idx_location_consent_event_member", index("location_consent_event", false, "btree", List.of("member_id", "id desc"), List.of())),
+            Map.entry("idx_location_usage_ledger_member", index("location_usage_ledger", false, "btree", List.of("member_id", "occurred_at desc", "id desc"), List.of())),
+            Map.entry("idx_location_usage_ledger_occurred", index("location_usage_ledger", false, "btree", List.of("occurred_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

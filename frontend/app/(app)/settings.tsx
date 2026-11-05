@@ -863,6 +863,15 @@ export default function SettingsScreen() {
                         사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
                       </Text>
                     </View>
+                    {!isCoreTrack && (
+                      <View style={styles.warningRow}>
+                        <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                        <Text style={styles.warningText}>
+                          위치정보 이용 기록(시각·목적, 좌표 없음)은 정해진 보존 기간 동안 남았다가
+                          지워져요.
+                        </Text>
+                      </View>
+                    )}
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
