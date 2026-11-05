@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ListingDetails } from '@/api/listings';
+import type {
+  ListingDetails,
+  ListingLifecycle,
+  ListingLifecycleState,
+  ListingStatus,
+} from '@/api/listings';
 
 import {
+  availableLifecycleActions,
+  EVIDENCE_REFERENCE_PATTERN,
   formatWonKorean,
   missingForSubmission,
   nextListingStatuses,
@@ -81,5 +88,61 @@ describe('nextListingStatuses', () => {
     expect(nextListingStatuses('DRAFT')).toEqual(['PENDING_REVIEW']);
     expect(nextListingStatuses('PENDING_REVIEW')).toEqual(['SUSPENDED']);
     expect(nextListingStatuses('ACTIVE')).toEqual(['PENDING_REVIEW', 'SUSPENDED']);
+  });
+});
+
+describe('availableLifecycleActions (BE-052 서버 규칙)', () => {
+  const lifecycle = (
+    state: ListingLifecycleState,
+    confirmationPending = false,
+  ): ListingLifecycle => ({
+    state,
+    confirmationDueAt: null,
+    expiresAt: null,
+    lastConfirmedAt: null,
+    evidenceReference: null,
+    lastAction: null,
+    confirmationPending,
+  });
+  const actions = (
+    status: ListingStatus,
+    state: ListingLifecycleState,
+    deletedAt: string | null = null,
+  ) => availableLifecycleActions({ status, lifecycle: lifecycle(state), deletedAt });
+
+  it('거래 가능·승인이면 기한 설정부터 만료까지, 복구는 없다', () => {
+    expect(actions('ACTIVE', 'AVAILABLE')).toEqual([
+      'SET_DEADLINES',
+      'REQUEST_CONFIRMATION',
+      'RECONFIRM',
+      'COMPLETE',
+      'EXPIRE',
+    ]);
+  });
+
+  it('중지면 기한 설정은 막히고 복구가 생긴다', () => {
+    expect(actions('SUSPENDED', 'AVAILABLE')).toEqual([
+      'REQUEST_CONFIRMATION',
+      'RECONFIRM',
+      'COMPLETE',
+      'EXPIRE',
+      'RESTORE',
+    ]);
+  });
+
+  it('재확인 요청 중이면 다시 요청하거나 기한을 바꿀 수 없다', () => {
+    expect(actions('DRAFT', 'NEEDS_CONFIRMATION')).toEqual(['RECONFIRM', 'COMPLETE', 'EXPIRE']);
+  });
+
+  it('거래 완료·만료·삭제는 복구만 된다', () => {
+    expect(actions('SUSPENDED', 'COMPLETED')).toEqual(['RESTORE']);
+    expect(actions('SUSPENDED', 'EXPIRED')).toEqual(['RESTORE']);
+    expect(actions('DRAFT', 'AVAILABLE', '2026-11-04T00:00:00Z')).toEqual(['RESTORE']);
+  });
+
+  it('증빙 참조 형식은 서버와 같다', () => {
+    expect(EVIDENCE_REFERENCE_PATTERN.test('operator-source-20261104')).toBe(true);
+    expect(EVIDENCE_REFERENCE_PATTERN.test('https://x.y/z')).toBe(false);
+    expect(EVIDENCE_REFERENCE_PATTERN.test('-start')).toBe(false);
   });
 });
