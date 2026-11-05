@@ -1,15 +1,15 @@
 # BE-074 검증 기록
 
-## 2026-11-05 후속: 영속 요청·실명 수명주기 구현 (전체 회귀/독립 리뷰 진행 중)
+## 2026-11-05 후속: 영속 요청·실명 수명주기 구현 (로컬 검증 완료, 운영 비활성)
 
 - 사용자 승인: 잔여 BE-074 전부 진행, TTL10분/1신청1회/미연결 만료 파기 확정. 기존 티켓/SP/배정 유지. 최신 develop365f54a5를66212034에서 정상 통합. 운영 설정/배포/실사용자 인증 없음.
 - Task1 단위/경계: 기존126 + 새13 =139 PASS/fail0/skip0 (53s). 미구현 Settings/provider compile RED 후 구현. 테스트 도우미의 AssertJ 호출·합성 Base64 오류는 원인을 확인해 고쳤으며 검증을 완화하지 않았다. 기존 metadata 포트/Attempt 및 기본 비활성 HTTP는 유지했다.
 - Task2 HTTP/회원 파기 회귀:153 PASS/fail0/skip0 (1m11s). JWT/관리자 분리·CSRF·위조 필드 거부·no-store·비활성 새 경로404를 검증. 기존 loopback 취소 픽스처의1MB remainder는 Windows 버퍼에 전부 들어갈 수 있어 선언 크기를32MiB로 강화했고,3초 반환/실제 취소 관측 조건은 유지했다.
 - Task2 실제 격리 PostgreSQL:10 PASS/fail0/skip0 (1m49s). V102→V104와 기존 이력/회원 보존, 회원 바인딩/단일 열린 요청,2인스턴스 소비 경합, 호출자 rollback, 외부 조회 중 취소/정확한 만료, 잘못된 참조/TEST 소비 거부, 지정 심사/감사 저장 실패 비공개, 최초 확정30일/읽기 경계 즉시 파기, API-off cleanup, 회원 파기 후 감사 보존을 확인했다. 제공자는 테스트 포트로 대체했으며 실사용자 PortOne 성공 증거가 아니다.
 - PG RED9건 중4건 실패에서 실제 CHECK의 NULL/UNKNOWN 허용을 재현해 V104에 IS NOT NULL 보완. 나머지는 Spring MANDATORY 예외 타입, Mockito 재-stubbing의 시각 변경 부작용, 기한 조회가 먼저 파기한 뒤의 cleanup 수치 기대값을 고쳤다. API-off 무조회 파기 테스트를 별도로 추가해 의미를 보존했다.
-- 검증 로그: `.superpowers/sdd/2026-11-05-identity-verification-flow/`의 baseline/task1-red/task1-green/task2-capability-red/task2-http-green/task2-postgres 로그. 기존 SQL 수정·repair·운영 DB 변경 없음. V103 위치 원장 브랜치 예약과 운영 적용 순서는 별도 확인 필요.
+- 실행 중 상세 로그는 이 계획의 `.superpowers/sdd/2026-11-05-identity-verification-flow/` 임시 공간에 보관했고 최종 정리 대상이다. 영구 검증 기록은 본 문서·커밋·아래 재현 명령, 현재 JUnit XML이다. 기존 SQL 수정·repair·운영 DB 변경 없음. V103 위치 원장 브랜치 예약과 운영 적용 순서는 별도 확인 필요.
 - Task3 HTTP/회원 파기 회귀154 PASS/fail0/skip0(1m29s), 실제 격리 PostgreSQL11 PASS/fail0/skip0(1m45s). 실제 pg_dump/pg_restore로 요청 데이터0건·감사1건·스키마 보존을 확인했다. 활성에는 backup-exclusion-verified=true가 추가로 필요하며 cleanup 주기 상한은1분이다. 앞선154/153/139는 같은 대상의 발전 단계로 중복 합산하지 않는다.
-- 수동 백업24 PASS(39.707s), 일일 백업 Linux stub15 PASS, 개인정보 로그 검사1 PASS(기존 allowlist14/fail0), 실제 시크릿 메모리 대조44파일/검출false, 로컬 migration guard PASS(기준365f54a5, 새V104만). 운영 스크립트 stub/전체 backend/최종 독립 리뷰는 아직 완료 주장하지 않는다. 저장소 밖 운영 CD controller/기존 사본 검증·BE-075 실제 소비자·실계약/동의·실제 인증 성공·운영 배포는 별도이며 Jira In Progress 유지.
+- 수동 백업24 PASS(39.707s), 일일 백업 Linux stub15 PASS, 개인정보 로그 검사1 PASS(기존 allowlist14/fail0), 실제 시크릿 메모리 대조44파일/검출false, 로컬 migration guard PASS(기준365f54a5, 새V104만). 당시 미완료 검증은 아래 최종 결과로 갱신했다. 저장소 밖 운영 조건은 아래와 같이 미확인 상태이며 Jira In Progress를 유지한다.
 
 ### 최종 독립 리뷰 수정 (동일 작업, 두 번째 리뷰 없음)
 
@@ -20,9 +20,29 @@
 - 설정 기간:9분/1일처럼 합의보다 짧은 값을 받아 조기 파기하는 문제를 별도 RED로 확인. 요청은 정확히10분, 심사 확정 보존은 정확히30일만 허용한다. cleanup만1분 이하로 조정 가능하다.
 - RED: 제공자/설정16건 중5실패(34s), 기간 분리5건 중2실패(38s), PG/HTTP3건 모두실패(1m21s,500/감사0/503없음). 수정 후 본인확인·회원 파기·관리자 보안 **172 PASS/fail0/skip0(1m53s)**, 실제 PG **16 PASS/fail0/error0/skip0(1m14s)**. 외부 조회 중 회원 탈퇴와 두 완료의 동시 종료도 직접 PG 테스트로 추가했다.
 - Linux 운영 스크립트 stub는87 PASS/0fail. 새 dump 제외 RED 외에 드러난 기존 Windows 전용 파일모드 기대값·동일 timestamp 픽스처만 플랫폼별/명시 시각으로 고쳤다. 운영 watch/migreview 보안 규칙을 완화하지 않았다. 중단한 Windows 중복 stub 실행(exit-1)은 증거로 쓰지 않는다.
-- 리뷰 수정 후 개인정보 검사1 PASS(기존 allowlist14/0fail), 실제 시크릿45파일 대조/검출false. 수정 전 전체 회귀는3993건 중3953 PASS/기존40skip/0fail(8m56s)이지만 수정 후 전체 수치를 대신하지 않는다. 수정 후 전체 회귀 실행 중이며 최종 수치는 아래에 추가한다.
+- 리뷰 수정 후 개인정보 검사1 PASS(기존 allowlist14/0fail), 실제 시크릿45파일 대조/검출false. 수정 전 전체 회귀는3993건 중3953 PASS/기존40skip/0fail(8m56s)이지만 수정 후 전체 수치를 대신하지 않는다.
 - 후순위 Minor: 정확한 만료 시각에 cancel을 먼저 호출하면 CANCELLED, status를 먼저 호출하면 EXPIRED가 될 수 있다. 둘 다 이름은 파기되며 이번 수정 라운드에서는 상태 라벨 일관성만 보류했다.
 - 리뷰 판단 경계: 실제 인물/LIVE 성공·계약/비용/처리방침·외부 CD/기존 백업/운영 키·실제 BE-075 호출자/배지/복원 후 재인증·V103 선행/운영 배포는 권한·증거 밖이다. 로컬 합성 통과로 대체하지 않고 활성 게이트/담당 계약을 유지한다. 테스트 수치는 주 실행자의 실행 증거이지 reviewer의 두 번째 독립 실행이 아니다.
+
+### 최종 결과 (2026-11-05 17:45 KST)
+
+- 소스는 `07d24885`와 동일. Java17/Windows/Gradle8.14.3에서 `test --no-daemon --console=plain` **BUILD SUCCESSFUL(9m33s)**. 새 JUnit XML519개(모두17:45 작성): 총4000건 중 **3960 PASS/실패0/오류0/기존 조건부 local 인프라40skip**. 일반 `test`에서 제외한 postgres/STT Kafka E2E/matching-eval을 실행했다고 주장하지 않는다. 위172건은 이 전체의 부분집합이다.
+- 별도 `postgresTest --tests '*IdentityVerificationFlowPostgresTest'`: **16 PASS/실패·오류·skip0(1m14s)**. Docker의 실제 격리 PostgreSQL·Flyway·락·덤프/복원을 사용했지만 외부 본인확인 제공자는 합성 포트다.
+- `migration_guard.py --base origin/develop --head HEAD`는 소스07d24885/기준365f54a5에서 PASS. SQL diff는 신규V104 한 파일뿐이다. 기존 SQL·Flyway 이력·운영 서버 수정 없음.
+- 문서: API/ERD/BE-074/PM-025/개인정보 보존 인벤토리/BE-075 호출·복원 계약 일치. Jira 설명의 확정 정책을 갱신하고 In Progress/jaemyungp47/5SP/기존 스프린트58954 유지를 재조회했다. 원격 push/MR/운영 배포는 이번 단계에서 실행하지 않았다.
+- 코드의 로컬 개발·합성 검증을 마친 것이며 실제 인증·거주 배지 출시 또는 전체 이슈 Done 증거는 아니다. PortOne 실제 성공, LIVE 계약/채널·동의/처리방침, 실제218 소비자, 운영 키·모든 백업 경로의 제외 확인이 남는다. 활성 게이트는 기본false다.
+
+재현 명령(저장소 루트, Java17·Docker 준비):
+
+```powershell
+./backend/gradlew.bat -p ./backend test --no-daemon --console=plain
+./backend/gradlew.bat -p ./backend postgresTest --tests '*IdentityVerificationFlowPostgresTest' --no-daemon --console=plain
+python infra/cd/migration_guard.py --repo . --base origin/develop --head HEAD
+python infra/scripts/tests/test_log_privacy_scan.py LogPrivacyScanTest.test_head_sources_pass_with_allowlist -q
+python -m unittest discover -s infra/scripts/tests -p test_backup_restore_guards.py
+```
+
+백업 shell 테스트는 Linux에서 `bash infra/backup/f104-daily-backup.test.sh`, `bash infra/cd/ops/tests/stub_test.sh`. 두 실행 모두 모든 외부 명령을 stub 처리한 검증이며 운영 접속·실제 배포가 아니다. Windows backup helper 테스트는 Git Bash가 PATH의 bash보다 먼저 선택돼야 한다.
 
 ## 2026-11-05 PortOne TEST 조회 어댑터
 
