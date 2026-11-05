@@ -28,6 +28,8 @@ import {
 import type { PresaleFeedTransport } from './presaleFeed';
 import {
   createPresaleInquirySession,
+  createListingInquirySession,
+  type AppInquiryKind,
   type InquirySnapshot,
   type PresaleInquirySession,
 } from './presaleInquiry';
@@ -40,6 +42,7 @@ export function PresaleInquirySheet({
   isCurrent,
   onClose,
   campaignUnavailable = false,
+  kind = 'PRESALE',
 }: {
   campaignId: number;
   sessionVersion: number;
@@ -48,6 +51,7 @@ export function PresaleInquirySheet({
   isCurrent: () => boolean;
   onClose: () => void;
   campaignUnavailable?: boolean;
+  kind?: AppInquiryKind;
 }) {
   const insets = useSafeAreaInsets();
   const session = useRef<PresaleInquirySession | null>(null);
@@ -68,13 +72,16 @@ export function PresaleInquirySheet({
   });
   useEffect(() => {
     // Create inside the effect so StrictMode replay never reuses a disposed session.
-    const current = createPresaleInquirySession({
-      campaignId,
+    const common = {
       sessionVersion,
       transport,
       isCurrent,
       id: randomUUID,
-    });
+    };
+    const current =
+      kind === 'BROKER_LISTING'
+        ? createListingInquirySession({ ...common, listingId: campaignId })
+        : createPresaleInquirySession({ ...common, campaignId });
     session.current = current;
     const unsubscribe = current.subscribe(() => setState(current.getSnapshot()));
     if (!campaignState.current && !invalidated.current) void current.load();
@@ -90,7 +97,7 @@ export function PresaleInquirySheet({
       activity.remove();
       session.current = null;
     };
-  }, [campaignId, sessionVersion, transport, isCurrent, onClose]);
+  }, [campaignId, kind, sessionVersion, transport, isCurrent, onClose]);
   useEffect(() => {
     if (!campaignUnavailable || invalidated.current) return;
     invalidated.current = true;
@@ -153,7 +160,7 @@ export function PresaleInquirySheet({
           <View style={styles.header}>
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>
-                분양 상담 신청
+                {kind === 'BROKER_LISTING' ? '매물 상담 신청' : '분양 상담 신청'}
               </Text>
               <Text numberOfLines={2} style={styles.subtitle}>
                 {siteName}
@@ -262,7 +269,9 @@ export function PresaleInquirySheet({
                   onPress={() => session.current?.update({ agreed: !state.agreed })}
                 />
                 <Text style={styles.detail}>
-                  동의하지 않으면 상담을 신청할 수 없어요. 공식 분양 안내는 동의 없이 볼 수 있어요.
+                  {kind === 'BROKER_LISTING'
+                    ? '동의하지 않으면 상담을 신청할 수 없어요. 매물 정보는 동의 없이 볼 수 있어요.'
+                    : '동의하지 않으면 상담을 신청할 수 없어요. 공식 분양 안내는 동의 없이 볼 수 있어요.'}
                 </Text>
               </>
             ) : null}

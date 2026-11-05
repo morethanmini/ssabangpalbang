@@ -40512,3 +40512,11 @@ PRODUCTION은 실청구 미지원으로 `available:false,unavailableReason:LIVE_
 신규 테이블·Flyway·운영 활성화 설정 없음. [요구사항 및 미정 정책](requirements/BE-045.md).
 
 조회 중 원장 조정이 먼저 커밋되어 REPEATABLE_READ 잠금 snapshot을 유지할 수 없으면 409 BILLING_CONFLICT + no-store로 재조회를 요구한다. 서로 다른 시점의 금액/이력을 섞거나 금융 변경을 자동 재실행하지 않는다.
+
+## FE-027 매물 담당 중개사 문의 연결 (2026-11-05)
+
+앱 JWT `GET /api/v1/advertising/inquiries/listing/{listingId}/terms`를 추가한다. 서버가 현재 매물의 중개사무소→사업자를 결정하며 client query의 recipientBusinessId로 수신자를 바꾸지 않는다. 기존 terms의 공통 문의 gate·승인 동의 설정·현재 매물/사업자/사무소 자격을 그대로 적용한다.
+
+응답은 `INQUIRY_SUCCESS`/no-store, 기존 terms + `kind:BROKER_LISTING`, `resourceId:listingId`. 기존 POST `/api/v1/advertising/inquiries`에 해당 kind/resourceId/실제 recipientBusinessId/동의 버전·명시 동의·연락처를 제출한다. 미인증 401, 잘못된 ID 400, 없는/검수 전/중지/거래완료/만료 매물 404, 정책 미준비 503. 공개 매물 DTO·DB·Flyway·운영 gate 변경은 없다. 기존 PRESALE terms와 접수 계약은 유지한다.
+
+앱은 LIVE 매물 상세에서만 기존 스타일의 문의 sheet를 열고, 접수 직전 안내 변경 재동의·서버 자격 재검증·사용자별 같은 요청 멱등 재확인·입력의 화면 로컬 수명주기를 적용한다. 접수와 전달·상담/계약 완료·유효 문의/청구는 구분한다. 상세 [FE-027 계약](requirements/FE-027.md).

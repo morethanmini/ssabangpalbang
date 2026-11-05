@@ -33,6 +33,18 @@ public class InquiryWorkflowService {
         result.put("kind","PRESALE");result.put("resourceId",campaignId);return Map.copyOf(result);
     }
 
+    /** Bind the selected listing to its office's current business; no client-supplied owner. */
+    public Map<String,Object> listingTerms(long listingId) {
+        ready();if(listingId<=0)invalid();
+        var owners=jdbc.query("""
+            SELECT o.business_id FROM property_listing l JOIN broker_office o ON o.id=l.office_id
+            WHERE l.id=? AND l.deleted_at IS NULL AND o.deleted_at IS NULL
+            """,(rs,n)->rs.getLong(1),listingId);
+        if(owners.isEmpty())throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        var result=new LinkedHashMap<>(terms(InquiryKind.BROKER_LISTING,listingId,owners.get(0)));
+        result.put("kind","BROKER_LISTING");result.put("resourceId",listingId);return Map.copyOf(result);
+    }
+
     public Map<String,Object> terms(InquiryKind kind,long resource,long business) {
         ready();if(kind==null||resource<=0||business<=0)invalid();lockBusiness(business);
         recipients.requireEligible(kind,resource,business);
