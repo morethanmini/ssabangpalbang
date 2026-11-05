@@ -233,7 +233,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "ugc_rules_agreement(member_id)->member(id)",
             // V88 residence_evidence(221). access_log.evidence_file_id는 FK 없음(거부 기록은 없는 ID일 수 있다)
             "residence_evidence_file(member_id)->member(id)",
-            "residence_evidence_access_log(admin_account_id)->admin_account(id)"
+            "residence_evidence_access_log(admin_account_id)->admin_account(id)",
+            // V102 apartment_visit_certification_override(215). apartment_id는 FK 없음(병합 이전 대상)
+            "apartment_visit_certification_override(member_id)->member(id)",
+            "apartment_visit_certification_override(admin_account_id)->admin_account(id)",
+            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -245,7 +249,8 @@ class Be033ErdV7ConstraintPostgresTest {
             "field_record_transcript_segment(field_record_id)->field_record(id)",
             "apartment_review_pending(member_id)->member(id)",
             "apartment_review_pending(field_session_id)->field_session(id)",
-            "apartment_review(member_id)->member(id)"
+            "apartment_review(member_id)->member(id)",
+            "apartment_visit_certification_override(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -586,7 +591,11 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_residence_evidence_file_member",
             "idx_residence_evidence_access_log_file",
             "idx_residence_evidence_access_log_admin",
-            "idx_residence_evidence_access_log_created"
+            "idx_residence_evidence_access_log_created",
+            // V102 apartment_visit_certification_override(215)
+            "idx_apartment_visit_certification_override_member_apartment",
+            "idx_apartment_visit_certification_access_log_member",
+            "idx_apartment_visit_certification_access_log_admin"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -754,6 +763,9 @@ class Be033ErdV7ConstraintPostgresTest {
     /** Static expectations from later SQL; never derive expected values from the database under test. */
     private static Map<String,List<String>> laterCheckFragments() {
         var m=new LinkedHashMap<String,List<String>>();
+        m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
+        m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
+        m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
@@ -965,7 +977,10 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_residence_evidence_file_member", index("residence_evidence_file", false, "btree", List.of("member_id"), List.of())),
             Map.entry("idx_residence_evidence_access_log_file", index("residence_evidence_access_log", false, "btree", List.of("evidence_file_id", "created_at"), List.of())),
             Map.entry("idx_residence_evidence_access_log_admin", index("residence_evidence_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
-            Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of()))
+            Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of())),
+            Map.entry("idx_apartment_visit_certification_override_member_apartment", index("apartment_visit_certification_override", false, "btree", List.of("member_id", "apartment_id", "created_at", "id"), List.of())),
+            Map.entry("idx_apartment_visit_certification_access_log_member", index("apartment_visit_certification_access_log", false, "btree", List.of("member_id", "created_at"), List.of())),
+            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
