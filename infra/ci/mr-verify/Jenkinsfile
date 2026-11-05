@@ -147,8 +147,10 @@ pipeline {
         success {
             script {
                 if (env.MR_STATUS_STARTED == 'true') {
+                    // H1 (!206): success only into the MR head pipeline of this exact commit, and only when the latest
+                    // flyway-guard run there passed; otherwise "pass" posts canceled and fails this step.
                     withCredentials([string(credentialsId: env.STATUS_TOKEN_ID, variable: 'GITLAB_STATUS_TOKEN')]) {
-                        sh 'bash "$MR_VERIFY/run_checks.sh" gitlab status "$MR_SHA" "$MR_REF" success "develop 병합 결과 검사 통과"'
+                        sh 'bash "$MR_VERIFY/run_checks.sh" gitlab pass "$MR_IID" "$MR_SHA" "$MR_REF" "develop 병합 결과 검사 통과"'
                     }
                 }
             }

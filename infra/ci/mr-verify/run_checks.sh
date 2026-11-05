@@ -73,6 +73,7 @@ gitlab() {
   # -e NAME without a value forwards the variable only from this environment, so the token is never on a command line.
   docker run --rm -i -e GITLAB_STATUS_TOKEN -e GITLAB_API -e GITLAB_PROJECT_ID -e MR_VERIFY_STATUS_NAME \
     -e MR_VERIFY_TARGET_BRANCH -e MR_VERIFY_STALE_MINUTES -e MR_VERIFY_MAX_ATTEMPTS \
+    -e FLYWAY_GUARD_STATUS_NAME -e FLYWAY_GUARD_AUTHOR_ID \
     "$PYTHON_IMAGE" python - "$@" < "$HERE/mr_verify.py"
 }
 

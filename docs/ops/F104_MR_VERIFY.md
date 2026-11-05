@@ -10,9 +10,11 @@ develop 대상 MR마다 **develop에 병합한 결과**를 Jenkins에서 검사�
 | `infra/ci/mr-verify/mr_verify.py` | GitLab API: 다음 검증 MR 선택, 커밋 상태 기록(표준 라이브러리만, 토큰은 헤더로만) |
 | `infra/ci/mr-verify/run_checks.sh` | 자원 관문, develop 병합, 바뀐 경로별 검사, 격리 컨테이너 실행, 운영 health 기록 |
 | `infra/ci/mr-verify/gradle-memory.init.gradle` | 컨테이너 안 test 메모리(develop CI init script와 같은 값) |
-| `infra/ci/mr-verify/tests/` | 50개 테스트(선택·상태·토큰 비노출·관문·병합·격리·중단·CD 경로) |
+| `infra/ci/mr-verify/tests/` | 63개 테스트(선택·상태·토큰 비노출·관문·병합·격리·중단·CD 경로·`flyway-guard` 연계) |
 
-**흐름**: 관문(develop CI 실행 중이거나 `MemAvailable` < 4096MiB면 이번 주기 건너뜀) → develop 외 대상 MR에 "검증 대상 아님" `success` 표시 → 선택(target develop·같은 프로젝트·draft 아님, 그 브랜치 상태가 없는 SHA 중 가장 오래 기다린 1건) → `running` → MR head를 develop에 `--no-ff` 병합 → `backend/` 변경이면 `./gradlew test`, `frontend/` 변경이면 `npm ci && npm run typecheck && npm test` → `success`/`failed`.
+**흐름**: 관문(develop CI 실행 중이거나 `MemAvailable` < 4096MiB면 이번 주기 건너뜀) → develop 외 대상 MR에 "검증 대상 아님" `success` 표시 → 선택(target develop·같은 프로젝트·draft 아님, 그 브랜치 상태가 없는 SHA 중 가장 오래 기다린 1건) → `running` → MR head를 develop에 `--no-ff` 병합 → `backend/` 변경이면 `./gradlew test`, `frontend/` 변경이면 `npm ci && npm run typecheck && npm test` → `failed` 또는 `flyway-guard` 확인 후 `success`.
+
+**`flyway-guard` 연계(!206 H1)**: 검사가 통과해도 `success`는 `mr_verify.py pass`로만 올린다. MR의 현재 head SHA가 검증한 SHA와 같고, MR head pipeline이 그 SHA의 것이며, **그 SHA·브랜치·pipeline ID에 속한 `flyway-guard` 중 가장 최근 실행(재시도 포함, id 최대)**이 가드 봇(`FLYWAY_GUARD_AUTHOR_ID`, 기본 33948)이 쓴 `success`일 때만 그 pipeline ID로 `success`를 기록한다. 결과 없음·failed·pending·running·canceled·skipped·다른 작성자·다른 SHA/pipeline의 PASS·재시도 전 PASS는 모두 `canceled`(재시도 대상)로 남겨 병합을 막고 Jenkins 빌드도 실패로 끝난다. `status ... success`는 CLI에서 거부한다.
 
 **상태 의미**: `success`·`failed`는 그 SHA에서 끝(새 push = 새 SHA라 다시 검증). `canceled`는 인프라 오류(이미지 받기·복사 실패, 메모리 초과 종료, 시간 초과, 자원 보호 중단)라 최대 3회 다시 시도. `running`이 60분 넘게 멈추면 다시 시도. 같은 SHA를 다시 검증하려면 잡을 **Build with Parameters → `FORCE_MR_IID`=MR 번호**로 실행한다.
 
@@ -61,6 +63,8 @@ New Item → Pipeline `F104-mr-verify` → Pipeline script from SCM: 저장소 U
 - 토큰은 GitLab에서 Revoke, Jenkins 자격증명 삭제.
 
 ## 5. 한계
+
+- `flyway-guard` 연계는 `success`를 올리는 시점의 GitLab 기록만 본다. 가드·exporter가 지금 정상 가동 중인지(최근 poll·export 신선도)는 확인하지 않는다. `success`를 올린 뒤 같은 SHA에 새 pipeline이 생기면 그 pipeline에는 `f104-mr-verify`가 없다(새 push는 새 SHA라 다시 검증된다).
 
 - 상태는 SHA 단위다. 검사 뒤 develop이 바뀌어도 기존 `success`는 그대로다(병합 전 다시 보려면 MR에 새 커밋).
 - `backend/`·`frontend/` 밖(`ai/`, `media-gateway/`, `admin/`, 문서) 변경은 검사 대상이 아니어서 `success`("검사 대상 없음")로 남는다. 필요하면 후속으로 검사를 추가한다.

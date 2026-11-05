@@ -11,14 +11,19 @@ usage:
       MAX_ATTEMPTS runs), STALE (a running/pending status older than STALE_MINUTES) or FORCED (--force:
       verify that develop MR again whatever its status, e.g. after a flaky failure).
   mr_verify.py status <sha> <ref> <state> [description]
-      state: pending | running | success | failed | canceled
+      state: pending | running | failed | canceled (success only through "pass")
+  mr_verify.py pass <iid> <sha> <ref> [description]
+      the only way a develop MR gets "success": posted into the MR's head pipeline only when the MR head is
+      still <sha> and the latest flyway-guard run of exactly that commit and that pipeline is a success
+      written by the guard bot. Otherwise posts "canceled" (retried by select) and exits 1.
   mr_verify.py mark-others
       gives open MRs that do not target develop a "success" status saying they are not verified here, so a
       project-wide "Pipelines must succeed" does not block them. Prints how many were marked.
 
 env: GITLAB_API (default https://lab.ssafy.com/api/v4), GITLAB_PROJECT_ID (default 1456075),
      MR_VERIFY_STATUS_NAME (default f104-mr-verify), MR_VERIFY_TARGET_BRANCH (default develop),
-     MR_VERIFY_STALE_MINUTES (default 60), MR_VERIFY_MAX_ATTEMPTS (default 3)
+     MR_VERIFY_STALE_MINUTES (default 60), MR_VERIFY_MAX_ATTEMPTS (default 3),
+     FLYWAY_GUARD_STATUS_NAME (default flyway-guard), FLYWAY_GUARD_AUTHOR_ID (default 33948, the guard bot)
 """
 import json
 import os
@@ -34,6 +39,8 @@ NAME = os.environ.get('MR_VERIFY_STATUS_NAME', 'f104-mr-verify')
 TARGET = os.environ.get('MR_VERIFY_TARGET_BRANCH', 'develop')
 STALE = timedelta(minutes=int(os.environ.get('MR_VERIFY_STALE_MINUTES', '60')))
 MAX_ATTEMPTS = int(os.environ.get('MR_VERIFY_MAX_ATTEMPTS', '3'))
+GUARD_NAME = os.environ.get('FLYWAY_GUARD_STATUS_NAME', 'flyway-guard')
+GUARD_AUTHOR_ID = os.environ.get('FLYWAY_GUARD_AUTHOR_ID', '33948')
 STATES = ('pending', 'running', 'success', 'failed', 'canceled')
 NOT_VERIFIED_HERE = f'{TARGET} 대상이 아니라 이 검증을 적용하지 않음'
 
@@ -135,12 +142,51 @@ def select(force_iid=None):
         print(mr['iid'], mr['sha'], mr['source_branch'], reason)
 
 
-def status(sha, ref, state, description=''):
+def status(sha, ref, state, description='', pipeline_id=None):
     if state not in STATES:
         raise GitLabError(f'unknown state {state}')
-    _request('POST', f'/statuses/{sha}',
-             form={'state': state, 'ref': ref, 'name': NAME, 'description': description[:255]})
+    form = {'state': state, 'ref': ref, 'name': NAME, 'description': description[:255]}
+    if pipeline_id is not None:
+        form['pipeline_id'] = pipeline_id
+    _request('POST', f'/statuses/{sha}', form=form)
     print(f'STATUS {NAME} {state} {sha[:12]}')
+
+
+def guard_block(mr, sha, ref, guard_statuses):
+    """H1 (!206): (pipeline_id, None) when f104-mr-verify may pass, else (pipeline_id or None, reason).
+
+    The evaluated pipeline is the MR's head pipeline, and it must belong to the verified commit. Only flyway-guard
+    runs of exactly that commit, branch and pipeline count, and only the newest of them (a retry supersedes an
+    earlier PASS). A PASS from another commit or pipeline is never reused."""
+    if mr.get('sha') != sha or mr.get('source_branch') != ref:
+        return None, 'MR_HEAD_MOVED'
+    head = mr.get('head_pipeline')
+    pid = head.get('id') if isinstance(head, dict) else None
+    if type(pid) is not int or pid <= 0 or head.get('sha') != sha:
+        return None, 'NO_HEAD_PIPELINE'
+    runs = [s for s in guard_statuses if s.get('name') == GUARD_NAME and s.get('sha') == sha
+            and s.get('ref') == ref and s.get('pipeline_id') == pid]
+    if not runs:
+        return pid, 'GUARD_MISSING'
+    latest = max(runs, key=lambda s: s.get('id', 0))
+    if latest.get('status') != 'success':
+        return pid, f'GUARD_{str(latest.get("status")).upper()}'
+    if str((latest.get('author') or {}).get('id')) != GUARD_AUTHOR_ID:
+        return pid, 'GUARD_UNTRUSTED_AUTHOR'
+    return pid, None
+
+
+def pass_(iid, sha, ref, description=''):
+    mr, _ = _request('GET', f'/merge_requests/{iid}')
+    guard = _get_all(f'/repository/commits/{sha}/statuses', {'name': GUARD_NAME, 'ref': ref, 'all': 'true'})
+    pid, reason = guard_block(mr, sha, ref, guard)
+    if reason is None:
+        status(sha, ref, 'success', description, pid)
+        return True
+    # canceled, not failed: the merge stays blocked and select retries (bounded by MAX_ATTEMPTS).
+    status(sha, ref, 'canceled', f'{GUARD_NAME} 확인 실패({reason}), 재시도 예정', pid)
+    print(f'GUARD_BLOCK {reason}', file=sys.stderr)
+    return False
 
 
 def mark_others():
@@ -159,8 +205,10 @@ def main(argv):
             select()
         elif len(argv) == 3 and argv[:2] == ['select', '--force'] and argv[2].isdigit():
             select(argv[2])
-        elif argv[:1] == ['status'] and len(argv) in (4, 5):
+        elif argv[:1] == ['status'] and len(argv) in (4, 5) and argv[3] != 'success':
             status(*argv[1:])
+        elif argv[:1] == ['pass'] and len(argv) in (4, 5) and argv[1].isdigit():
+            return 0 if pass_(*argv[1:]) else 1
         elif argv == ['mark-others']:
             mark_others()
         else:

@@ -55,6 +55,13 @@ def test_cd_controller_selects_only_the_develop_job():
     assert 'F104-mr-verify' in (HERE / 'Jenkinsfile').read_text(encoding='utf-8')
 
 
+def test_the_only_success_status_goes_through_the_flyway_guard_check():
+    jf = code_only(HERE / 'Jenkinsfile')
+    success_block = jf[jf.index('success {'):jf.index('failure {')]
+    assert 'run_checks.sh" gitlab pass "$MR_IID" "$MR_SHA" "$MR_REF"' in success_block
+    assert not re.search(r'gitlab status [^\n]* success', jf)
+
+
 def test_automatic_verification_is_off_until_jenkins_turns_it_on():
     jf = code_only(HERE / 'Jenkinsfile')
     switch = jf.index("boolean auto = env.MR_VERIFY_AUTO == 'true'")

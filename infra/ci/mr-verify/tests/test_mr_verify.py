@@ -139,6 +139,7 @@ def test_usage_errors_exit_2(mv, capsys):
     assert mv.main([]) == 2
     assert mv.main(['status', 'x']) == 2
     assert mv.main(['select', '--force', '7; rm']) == 2
+    assert mv.main(['status', 'a' * 40, 'x', 'success']) == 2  # success only through the flyway-guard check ("pass")
 
 
 def test_force_reverifies_one_develop_mr_whatever_its_status(mv):
@@ -165,6 +166,69 @@ def test_mark_others_gives_non_develop_mrs_a_not_verified_success_once(mv, monke
     assert [r['path'] for r in posts] == [f'{P}/statuses/{"9" * 40}']
     assert posts[0]['form']['state'] == ['success'] and posts[0]['form']['ref'] == ['feature/x-9']
     assert 'MARKED_OTHERS=1' in capsys.readouterr().out
+
+
+# H1 (!206): success needs the latest flyway-guard PASS of exactly the MR head commit and its head pipeline.
+HEAD, NEW_HEAD = 'a1' * 20, 'c3' * 20
+PIPE, OTHER_PIPE = 270458, 270001
+BOT, SOMEONE = 33948, 12345
+
+
+def guard(sid, state, sha=HEAD, pipeline=PIPE, author=BOT):
+    return {'id': sid, 'name': 'flyway-guard', 'status': state, 'sha': sha, 'ref': 'feature/x-206',
+            'pipeline_id': pipeline, 'author': {'id': author}}
+
+
+def run_pass(mv, monkeypatch, guard_rows, mr_sha=HEAD, mr_pipeline=PIPE):
+    current = mr(206, mr_sha, 'x', head_pipeline={'id': mr_pipeline, 'sha': mr_sha})
+    fake = FakeGitLab({f'{P}/merge_requests/206': (200, current),
+                       f'{P}/repository/commits/{HEAD}/statuses': (200, guard_rows),
+                       f'{P}/statuses/{HEAD}': (201, {'id': 1})})
+    monkeypatch.setattr(mv, '_open', fake)
+    rc = mv.main(['pass', '206', HEAD, 'feature/x-206', '검사 통과'])
+    return rc, [r['form'] for r in fake.requests if r['method'] == 'POST']
+
+
+def test_pass_posts_success_into_the_head_pipeline_when_its_latest_guard_run_passed(mv, monkeypatch):
+    rc, posts = run_pass(mv, monkeypatch, [guard(1, 'success')])
+    assert rc == 0
+    assert posts == [{'state': ['success'], 'ref': ['feature/x-206'], 'name': ['f104-mr-verify'],
+                      'description': ['검사 통과'], 'pipeline_id': [str(PIPE)]}]
+
+
+def assert_blocked(rc, posts, reason):
+    assert rc == 1
+    assert [p['state'] for p in posts] == [['canceled']]  # never success
+    assert reason in posts[0]['description'][0]
+
+
+@pytest.mark.parametrize('rows, reason', [
+    ([], 'GUARD_MISSING'),
+    ([guard(1, 'failed')], 'GUARD_FAILED'),
+    ([guard(1, 'pending')], 'GUARD_PENDING'),
+    ([guard(1, 'running')], 'GUARD_RUNNING'),
+    ([guard(1, 'canceled')], 'GUARD_CANCELED'),
+    ([guard(1, 'skipped')], 'GUARD_SKIPPED'),
+    ([guard(1, 'success', author=SOMEONE)], 'GUARD_UNTRUSTED_AUTHOR'),  # anyone with api scope can post the name
+])
+def test_pass_blocks_unless_the_guard_result_is_success(mv, monkeypatch, rows, reason):
+    assert_blocked(*run_pass(mv, monkeypatch, rows), reason)
+
+
+@pytest.mark.parametrize('mr_sha, mr_pipeline, reason', [
+    (NEW_HEAD, PIPE, 'MR_HEAD_MOVED'),         # pushed during verification: the old commit's PASS is not reused
+    (HEAD, OTHER_PIPE, 'GUARD_MISSING'),        # same commit, new head pipeline: the PASS in the old one is not reused
+])
+def test_pass_blocks_when_the_commit_or_pipeline_changed(mv, monkeypatch, mr_sha, mr_pipeline, reason):
+    assert_blocked(*run_pass(mv, monkeypatch, [guard(1, 'success')], mr_sha, mr_pipeline), reason)
+
+
+@pytest.mark.parametrize('rows, reason', [
+    ([guard(1, 'success', pipeline=OTHER_PIPE), guard(2, 'running')], 'GUARD_RUNNING'),   # PASS of an earlier pipeline
+    ([guard(7, 'failed'), guard(3, 'success')], 'GUARD_FAILED'),                         # PASS before a retry
+])
+def test_pass_counts_only_the_latest_guard_run_of_this_pipeline(mv, monkeypatch, rows, reason):
+    assert_blocked(*run_pass(mv, monkeypatch, rows), reason)
 
 
 def test_redirects_are_refused_so_the_token_is_never_resent(mv):
