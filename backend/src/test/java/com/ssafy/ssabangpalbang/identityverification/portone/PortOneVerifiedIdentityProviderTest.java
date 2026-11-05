@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import static org.assertj.core.api.Assertions.*;
@@ -55,5 +56,22 @@ class PortOneVerifiedIdentityProviderTest {
         assertThat(provider.lookupIdentity("f104-test").metadata().status()).isEqualTo(ProviderStatus.FAILED);
         var ready=provider.lookupIdentity("f104-test");assertThat(ready.metadata().status()).isEqualTo(ProviderStatus.PENDING);
         assertThat(ready.verifiedName()).isNull();
+    }
+    @ParameterizedTest @ValueSource(ints={429,500,503})
+    void temporaryLookupFailureIsNotAnAuthoritativeIdentityFailure(int status) {
+        var builder=RestClient.builder();var server=MockRestServiceServer.bindTo(builder).build();
+        var provider=new PortOneVerifiedIdentityProvider(builder,STORE,CHANNEL,"synthetic-portone-secret",Mode.LIVE);
+        server.expect(anything()).andRespond(withStatus(HttpStatus.valueOf(status)).body("synthetic-private-provider-detail"));
+        assertThatThrownBy(()->provider.lookupIdentity("f104-test")).isInstanceOf(RuntimeException.class)
+                .hasMessage("Identity provider temporarily unavailable").hasNoCause();
+        server.verify();
+    }
+    @Test void networkTimeoutIsRetryableAndHasNoRawProviderCause() {
+        var builder=RestClient.builder();var server=MockRestServiceServer.bindTo(builder).build();
+        var provider=new PortOneVerifiedIdentityProvider(builder,STORE,CHANNEL,"synthetic-portone-secret",Mode.LIVE);
+        server.expect(anything()).andRespond(withException(new java.net.SocketTimeoutException("synthetic-private-transport-detail")));
+        assertThatThrownBy(()->provider.lookupIdentity("f104-test")).isInstanceOf(RuntimeException.class)
+                .hasMessage("Identity provider temporarily unavailable").hasNoCause();
+        server.verify();
     }
 }

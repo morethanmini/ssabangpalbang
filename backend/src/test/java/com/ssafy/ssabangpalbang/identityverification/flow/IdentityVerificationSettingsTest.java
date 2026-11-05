@@ -51,4 +51,16 @@ class IdentityVerificationSettingsTest {
         var values=active();values.put("cleanup-interval","2m");
         assertThatThrownBy(()->bind(values)).isInstanceOf(BindException.class);
     }
+    @Test void approvedRequestPeriodCannotBeShortenedOrExtended() {
+        for(String ttl:List.of("9m","11m")) {
+            var values=active();values.put("request-ttl",ttl);
+            assertThatThrownBy(()->bind(values)).isInstanceOf(BindException.class);
+        }
+    }
+    @Test void approvedRetentionPeriodCannotBeShortenedOrExtended() {
+        for(String retention:List.of("1d","29d","31d")) {
+            var values=active();values.put("retention-after-decision",retention);
+            assertThatThrownBy(()->bind(values)).isInstanceOf(BindException.class);
+        }
+    }
 }

@@ -23,8 +23,10 @@
 
 - 사용자 확정: 요청10분, 성공 결과는 거주 신청1건에1회(같은 신청 재시도만 멱등), 미연결 이름은 만료부터 접근 금지/파기 대상. `PENDING→VERIFIED→CLAIMED` 또는 FAILED/CANCELLED/EXPIRED. TEST 결과는 실제 거주 신청에 소비 불가.
 - 외부 조회는 잠금 밖에서, 확정은 회원→요청 잠금 안에서 현재 회원/상태/기한을 다시 검사한다. 이름은 AES-256-GCM(요청/회원 AAD) 암호문만 저장한다. CI/DI·전화·PG 원문은 저장하지 않는다.
+- PortOne429/5xx·네트워크 타임아웃 등 조회 장애는 실제 인증 실패와 구분한다. 만료 전 PENDING을 유지하고 일반503 UNAVAILABLE을 반환하므로 사용자가 명시적으로 재시도할 수 있다. 자동 재시도는 없다. 조회 중 취소/만료/탈퇴했다면 최신 상태가 우선하며 성공을 되살리지 않는다. 기존 메타데이터 전용 어댑터의 FAILED 호환 계약은 유지한다.
 - 미연결 이름 expiresAt, 연결 이름 심사 확정+30일, 취소 즉시, 탈퇴는 기존 회원 파기 트랜잭션에서 제거. 분당100건 cleanup(다중 worker SKIP LOCKED), 접근은 파기 작업 지연과 무관하게 기한부터 금지. 신규 API를 꺼도 storage/cleanup은 유지해야 한다.
-- 설정: storage-enabled / api-enabled, mode(TEST/LIVE), store-id/channel-key/api-secret, consent-version, contract-approved/privacy-approved/**backup-exclusion-verified**, current-name-key-id/name-keys(외부 key ring). 기본 api/storage false, TTL10m(상한10m), 확정 보존30d(상한30d), cleanup-interval 기본/상한1m. 필요한 설정·승인·키가 없으면 활성 기동 거부. 앱 공개 환경변수에 비밀값/암호키 금지. 키 교체 시 기존 암호문이 파기될 때까지 이전 키 유지.
+- 설정: storage-enabled / api-enabled, mode(TEST/LIVE), store-id/channel-key/api-secret, consent-version, contract-approved/privacy-approved/**backup-exclusion-verified**, current-name-key-id/name-keys(외부 key ring). 기본 api/storage false, TTL은 정확히10m, 확정 보존은 정확히30d만 허용하며 cleanup-interval은 기본/상한1m이다. 필요한 설정·승인·키가 없으면 활성 기동 거부. 앱 공개 환경변수에 비밀값/암호키 금지. 키 교체 시 기존 암호문이 파기될 때까지 이전 키 유지.
+- 관리자 이름 조회1경로만 인증된 세션·CSRF 확인 뒤 서비스에서 REVIEW+지정 allowlist를 검사하고 거부도 감사한다. 다른 관리자 REVIEW 경로의 기존 체인 권한 검사는 바꾸지 않는다. 만료 미소비 VERIFIED를 조회하면 EXPIRED 전환·암호문 제거·DENIED를 같은 트랜잭션에 남긴다.
 - 백업은 `identity_verification_request`의 **데이터 전체를 제외**, 스키마·이름 없는 접근 감사는 유지한다. 저장소의 수동/일일/격리 리허설 덤프3경로에 제외 옵션을 넣었다. 별도 설치된 CD controller·수동 도구·기존 사본까지 운영 담당자가 확인하기 전 backup-exclusion-verified를 true로 설정하지 않는다. 복원하면 진행 중 인증 요청은 없으므로 BE-075는 재인증을 안내해야 하며, 이미 확정된 배지를 이 임시 행 존재 여부로 판단하지 않는다.
 - capabilities는 기본 DISABLED data를 유지한다. 승인 설정 활성 시 TEST_ONLY 또는 AVAILABLE, verificationEnabled=true지만 residencyVerificationEnabled는 계속false(BE-075 실제 소비/출시 별도). 성공 message는 `본인확인 사용 가능 여부를 조회했습니다.`. 과거 호환 차단 코드 LIVE_VERIFICATION_NOT_IMPLEMENTED는 기본 비출시 상태의 호환값이다.
 - [BE-075 연결 계약](contracts/identity-residence-binding.md), [요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md). 아래 BE-078/TEST 내부 조회 절의 무저장·무API·TTL미정 문장은 **이전 단계 기록**이며, 현행은 본 절이다.

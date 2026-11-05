@@ -83,4 +83,14 @@ class IdentityVerificationFlowHttpTest {
             .header("X-XSRF-TOKEN","csrf")).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
             .andExpect(jsonPath("$.data.name").value("합성사용자"));
     }
+    @Test void unavailableProviderReturnsRetryableGeneric503WithoutSensitiveDetails() throws Exception {
+        when(flow.complete(7L,ID)).thenThrow(new com.ssafy.ssabangpalbang.global.error.BusinessException(
+                com.ssafy.ssabangpalbang.global.error.ErrorCode.IDENTITY_VERIFICATION_UNAVAILABLE));
+        String body=mvc.perform(post(ROOT+"/"+ID+"/complete").header("Authorization","Bearer app"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.code").value("IDENTITY_VERIFICATION_UNAVAILABLE"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("apiSecret","합성사용자");
+    }
 }

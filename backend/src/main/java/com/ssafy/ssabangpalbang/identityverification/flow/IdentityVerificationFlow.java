@@ -63,11 +63,14 @@ public class IdentityVerificationFlow {
         Row snapshot=tx(()->{activeMember(member);return expire(owned(member,id),clock.instant());});
         if(!snapshot.state().equals("PENDING"))return view(snapshot);
         VerifiedIdentityProvider.IdentityResult result;
-        try{result=provider.lookupIdentity(reference(id));}catch(RuntimeException ignored){result=null;}
+        boolean unavailable=false;
+        try{result=provider.lookupIdentity(reference(id));}catch(RuntimeException ignored){result=null;unavailable=true;}
         final var lookup=result;
-        return tx(()->{
+        final boolean retryable=unavailable;
+        var response=tx(()->{
             activeMember(member);Row row=expire(owned(member,id),clock.instant());
             if(!row.state().equals("PENDING"))return view(row);
+            if(retryable)return null;
             var metadata=lookup==null?null:lookup.metadata();
             if(metadata==null || !expectedCode(row).equals(metadata.providerCode()) || !reference(id).equals(metadata.providerReference()) || metadata.status()==null){
                 terminal(row,"FAILED",clock.instant());return view(owned(member,id));
@@ -86,6 +89,9 @@ public class IdentityVerificationFlow {
                     ts(verified),encrypted,id);
             return view(owned(member,id));
         });
+        // The transaction commits expiry/cancellation before an unavailable response is raised.
+        if(response==null)throw error(ErrorCode.IDENTITY_VERIFICATION_UNAVAILABLE);
+        return response;
     }
 
     public StatusView cancel(long member,UUID id){
@@ -134,7 +140,9 @@ public class IdentityVerificationFlow {
             Row row=rows.get(0);Instant now=clock.instant();
             if(!row.state().equals("CLAIMED") || row.encrypted()==null || row.destroyed()!=null
                     || row.destroyAfter()!=null && !now.isBefore(row.destroyAfter())){
-                if(row.encrypted()!=null && row.destroyAfter()!=null && !now.isBefore(row.destroyAfter()))erase(row,now);
+                if(row.encrypted()!=null && row.destroyAfter()!=null && !now.isBefore(row.destroyAfter())){
+                    if(open(row))terminal(row,"EXPIRED",now);else erase(row,now);
+                }
                 audit(admin,id,"DENIED");return null;
             }
             String name;

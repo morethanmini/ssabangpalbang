@@ -12,4 +12,8 @@ public interface VerifiedIdentityProvider extends IdentityVerificationProvider {
     record IdentityResult(LookupResult metadata,String verifiedName) {
         @Override public String toString() { return "VerifiedIdentityResult{status="+(metadata==null?"unknown":metadata.status())+"}"; }
     }
+    /** Lookup unavailable is not proof that the customer's verification failed. No raw cause. */
+    final class LookupUnavailableException extends RuntimeException {
+        public LookupUnavailableException(){super("Identity provider temporarily unavailable");}
+    }
 }

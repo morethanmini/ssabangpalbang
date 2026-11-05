@@ -15,8 +15,8 @@ public record IdentityVerificationSettings(
     public enum Mode {TEST,LIVE}
     public IdentityVerificationSettings {
         nameKeys=nameKeys==null?Map.of():Map.copyOf(nameKeys);
-        if(mode==null||!positive(requestTtl)||requestTtl.compareTo(Duration.ofMinutes(10))>0
-            ||!positive(retentionAfterDecision)||retentionAfterDecision.compareTo(Duration.ofDays(30))>0
+        if(mode==null||!Duration.ofMinutes(10).equals(requestTtl)
+            ||!Duration.ofDays(30).equals(retentionAfterDecision)
             ||!positive(cleanupInterval)||cleanupInterval.compareTo(Duration.ofMinutes(1))>0)invalid();
         if(storageEnabled)new VerifiedNameCipher(nameKeys,currentNameKeyId);
         if(apiEnabled&&(!storageEnabled||!contractApproved||!privacyApproved||!backupExclusionVerified||!identifier(storeId,"store-")||!identifier(channelKey,"channel-key-")

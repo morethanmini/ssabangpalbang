@@ -35,7 +35,7 @@
 **Interfaces:**
 - Produces `VerifiedIdentityProvider extends IdentityVerificationProvider` with `IdentityResult lookupIdentity(String reference)`, redacted record `(LookupResult metadata, String verifiedName)`; default lookup returns metadata.
 - Produces `VerifiedNameCipher(Map<String,String> base64Keys,String activeKeyId)`, `encrypt(UUID,long,String):String`, `decrypt(UUID,long,String):String`. Generic errors only.
-- Produces configuration record(prefix `ssabangpalbang.identity-verification`), mode enum TEST/LIVE, storageEnabled/apiEnabled, public store/channel, secret, name key ring/current id, consentVersion, contractApproved/privacyApproved; redacted diagnostics. Positive requestTtl default10m, retentionAfterDecision default30d, cleanupInterval default1m.
+- Produces configuration record(prefix `ssabangpalbang.identity-verification`), mode enum TEST/LIVE, storageEnabled/apiEnabled, public store/channel, secret, name key ring/current id, consentVersion, contractApproved/privacyApproved; redacted diagnostics. requestTtl exactly10m, retentionAfterDecision exactly30d, cleanupInterval positive/default1m/max1m (final review enforces the approved policy, not just upper bounds).
 - Existing metadata adapter uses shared transport, richer provider requires name on VERIFIED and exact configured mode; fixed origin/64KiB/timeout/redirect/duplicate media protections preserved.
 
 - [x] Run baseline `gradlew.bat test --tests '*identityverification*' --no-daemon --console=plain`, expect existing126 green.

@@ -11,6 +11,19 @@
 - Task3 HTTP/회원 파기 회귀154 PASS/fail0/skip0(1m29s), 실제 격리 PostgreSQL11 PASS/fail0/skip0(1m45s). 실제 pg_dump/pg_restore로 요청 데이터0건·감사1건·스키마 보존을 확인했다. 활성에는 backup-exclusion-verified=true가 추가로 필요하며 cleanup 주기 상한은1분이다. 앞선154/153/139는 같은 대상의 발전 단계로 중복 합산하지 않는다.
 - 수동 백업24 PASS(39.707s), 일일 백업 Linux stub15 PASS, 개인정보 로그 검사1 PASS(기존 allowlist14/fail0), 실제 시크릿 메모리 대조44파일/검출false, 로컬 migration guard PASS(기준365f54a5, 새V104만). 운영 스크립트 stub/전체 backend/최종 독립 리뷰는 아직 완료 주장하지 않는다. 저장소 밖 운영 CD controller/기존 사본 검증·BE-075 실제 소비자·실계약/동의·실제 인증 성공·운영 배포는 별도이며 Jira In Progress 유지.
 
+### 최종 독립 리뷰 수정 (동일 작업, 두 번째 리뷰 없음)
+
+- 읽기 전용 reviewer가365f54a5..b50ce4aa를 검토했고, 파일/외부 설정 변경·테스트 독립 재실행은 하지 않았다. Critical0/Important4는 주 실행자가 소스와 실패로 확인한 뒤 한 번의 수정 라운드로 처리했다.
+- 만료 미소비 VERIFIED의 관리자 조회: CHECK 위반500·파기/감사 rollback을 실제 PG/HTTP에서 재현. EXPIRED 전환+파기+DENIED를 같은 트랜잭션으로 바꿔404/이름NULL/감사1건을 검증했다.
+- REVIEW 없는 인증 관리자: 보안 체인에서403이 먼저 나가 감사0건인 문제를 재현. 이 이름조회1경로만 세션·CSRF 뒤 서비스의 REVIEW+지정자 검사를 사용하여403과 감사1건을 함께 검증했다. 다른 관리자 경로는 기존 권한 체인을 유지한다.
+- 제공자 일시 장애:429/5xx/timeout이 terminal FAILED로 고착되는 문제를 재현. richer provider의 일반 조회불가 예외·PENDING/503·명시 재시도/만료를 검증하고 기존 metadata FAILED 계약은 유지했다. 자동 재시도·실제 제공자 요청은 추가하지 않았다.
+- 설정 기간:9분/1일처럼 합의보다 짧은 값을 받아 조기 파기하는 문제를 별도 RED로 확인. 요청은 정확히10분, 심사 확정 보존은 정확히30일만 허용한다. cleanup만1분 이하로 조정 가능하다.
+- RED: 제공자/설정16건 중5실패(34s), 기간 분리5건 중2실패(38s), PG/HTTP3건 모두실패(1m21s,500/감사0/503없음). 수정 후 본인확인·회원 파기·관리자 보안 **172 PASS/fail0/skip0(1m53s)**, 실제 PG **16 PASS/fail0/error0/skip0(1m14s)**. 외부 조회 중 회원 탈퇴와 두 완료의 동시 종료도 직접 PG 테스트로 추가했다.
+- Linux 운영 스크립트 stub는87 PASS/0fail. 새 dump 제외 RED 외에 드러난 기존 Windows 전용 파일모드 기대값·동일 timestamp 픽스처만 플랫폼별/명시 시각으로 고쳤다. 운영 watch/migreview 보안 규칙을 완화하지 않았다. 중단한 Windows 중복 stub 실행(exit-1)은 증거로 쓰지 않는다.
+- 리뷰 수정 후 개인정보 검사1 PASS(기존 allowlist14/0fail), 실제 시크릿45파일 대조/검출false. 수정 전 전체 회귀는3993건 중3953 PASS/기존40skip/0fail(8m56s)이지만 수정 후 전체 수치를 대신하지 않는다. 수정 후 전체 회귀 실행 중이며 최종 수치는 아래에 추가한다.
+- 후순위 Minor: 정확한 만료 시각에 cancel을 먼저 호출하면 CANCELLED, status를 먼저 호출하면 EXPIRED가 될 수 있다. 둘 다 이름은 파기되며 이번 수정 라운드에서는 상태 라벨 일관성만 보류했다.
+- 리뷰 판단 경계: 실제 인물/LIVE 성공·계약/비용/처리방침·외부 CD/기존 백업/운영 키·실제 BE-075 호출자/배지/복원 후 재인증·V103 선행/운영 배포는 권한·증거 밖이다. 로컬 합성 통과로 대체하지 않고 활성 게이트/담당 계약을 유지한다. 테스트 수치는 주 실행자의 실행 증거이지 reviewer의 두 번째 독립 실행이 아니다.
+
 ## 2026-11-05 PortOne TEST 조회 어댑터
 
 - 최신 develop14242ce2 정상 통합65581af2, 설계/계획 e15a1373. 기존 원격 착수f2e26252 재사용, Jira217 In Progress 재확인. 새 Task/SP·중복 착수 커밋·운영 배포 없음.

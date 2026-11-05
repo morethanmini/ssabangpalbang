@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.identityverification.flow.VerifiedIdentityProvid
 import org.springframework.http.*;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
 import java.net.http.HttpClient;
 import java.time.*;
 import java.util.regex.Pattern;
@@ -39,7 +40,9 @@ final class PortOneLookupClient {
                     // Close FIRST: Spring response.close would otherwise drain rejected bodies.
                     try(var stream=res.getBody()) {
                         var types=res.getHeaders().get(HttpHeaders.CONTENT_TYPE);
-                        if(res.getStatusCode().value()!=200||types==null||types.size()!=1)return failed(ref);
+                        int status=res.getStatusCode().value();
+                        if(requireName&&(status==429||status>=500))throw new VerifiedIdentityProvider.LookupUnavailableException();
+                        if(status!=200||types==null||types.size()!=1)return failed(ref);
                         var type=res.getHeaders().getContentType();
                         if(type==null||!"application".equalsIgnoreCase(type.getType())||!"json".equalsIgnoreCase(type.getSubtype())
                             ||res.getHeaders().getContentLength()>MAX)return failed(ref);
@@ -47,6 +50,10 @@ final class PortOneLookupClient {
                         return body.length>MAX?failed(ref):map(ref,JSON.readValue(body,Payload.class),requireName);
                     }
                 });
+        } catch(VerifiedIdentityProvider.LookupUnavailableException unavailable){throw unavailable;}
+        catch(ResourceAccessException ignored){
+            if(requireName)throw new VerifiedIdentityProvider.LookupUnavailableException();
+            return failed(ref);
         } catch(RuntimeException ignored){return failed(ref);}
     }
     private IdentityResult map(String ref,Payload p,boolean requireName) {
