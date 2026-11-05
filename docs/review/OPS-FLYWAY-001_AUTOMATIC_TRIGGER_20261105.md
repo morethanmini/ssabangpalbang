@@ -43,3 +43,12 @@
 - 최종 두 PowerShell 도구를 외부 Python 경로 인자로 다시 실행해 `AUTOMATIC_TRIGGER_PACKAGE=PASS`, `AUTOMATIC_TRIGGER_CATALOG_POSTGRES=PASS` 및 원본 V76/V97 적용 전·후 PASS를 확인했다.
 - `git diff --check` 통과. migration 경로 diff 없음. 운영 설치·배포·Jenkins pin 교체·원격 완료 코드 push·MR 병합·Done 처리 없음.
 - 로그: 자료 작업 트리의 `tmp-auto-trigger-final.log` 및 관련 RED/GREEN 로그. 테스트 helper는 기존 fixture 소스만 읽고 신규 컨테이너 내부에서 실행했다. 실제 운영 환경 검사/설치 증거와 혼동하지 않는다.
+
+## 최신 develop 통합·푸시 전 재검증
+
+- 사용자 푸시 요청에 따라 최신 확인된 `origin/develop` `14242ce2b700004b096ba0eb9b4ca590a2cec7ed`를 정상 merge한 코드 기준 `5bcb8268`에서 재검증했다. 충돌·rebase·force push 없이 팀 변경을 보존했고, target 대비 migration 경로 diff는 없다(V100 포함).
+- 격리 Linux `pytest infra/cd -q`: **326 passed (235.54s), fail/skip 0**. 로그 `tmp-auto-trigger-prepush.log`.
+- 최신 develop에 추가된 로그 개인정보 검사를 포함한 `unittest discover -s infra/scripts/tests -p test_*.py`: **30 passed (34.123s)**. 합계 **356건**. 최초 실행은 앱 소스 mount 누락으로 stale allowlist 1건이 실패했고, backend Java·AI 소스를 읽기 전용 mount한 동일 테스트 재실행에서 통과했다. 검사/allowlist 자체는 수정하지 않았다. 로그 `tmp-auto-trigger-prepush-scripts.log`.
+- 실제 wrapper 패키지와 합성 PostgreSQL 검사를 다시 실행해 `AUTOMATIC_TRIGGER_PACKAGE=PASS`, 원본 V76/V97 `ORIGINAL_MIGRATION_AUTOMATIC=PASS`, `AUTOMATIC_TRIGGER_CATALOG_POSTGRES=PASS`를 확인했다. 운영 DB·서버에 적용하지 않았다.
+- `git diff --check` 통과. 이 문서 갱신 후 기존 !206 브랜치에 정상 push할 예정이며, 원격 HEAD/CI 확인 결과는 MR에 별도로 남긴다. 로컬 테스트를 원격 CI 성공으로 표현하지 않는다.
+- **병합 보류 조건 유지:** !200에서 담당자가 H1 연계(동일 source SHA·pipeline의 유효하고 최신인 `flyway-guard` 성공만 허용)를 구현하고 누락/실패/대기/소스·pipeline 변경/오래된 PASS 시나리오를 검증한 뒤 재리뷰가 필요하다. !200의 선행 병합 자체가 필수라는 뜻은 아니며, !206만 green인 상태도 H1 해소 증거가 아니다. 개별 SQL 해시 승인 제거는 MR 리뷰 승인 제거가 아니다.
