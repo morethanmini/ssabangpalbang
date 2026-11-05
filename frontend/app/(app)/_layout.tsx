@@ -1,6 +1,8 @@
 import { Redirect, Stack, usePathname } from 'expo-router';
+import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { appAlert } from '@/components/AppDialog';
 import { SplashScreen } from '@/components/SplashScreen';
 import { ActiveFieldVisitReturnButton } from '@/features/field/ActiveFieldVisitReturnButton';
 import {
@@ -27,9 +29,9 @@ export default function AppLayout() {
   }
 
   // core 빌드에서 제외한 화면(스터디·임장·채팅·커뮤니티·리포트·챗봇 등)은
-  // 딥링크나 남은 이동 코드로 들어와도 첫 화면(지도)으로 돌려보냅니다.
+  // 딥링크나 남은 이동 코드로 들어와도 안내한 뒤 첫 화면(지도)으로 돌려보냅니다.
   if (isCoreTrack && isPathBlockedInCore(pathname)) {
-    return <Redirect href={APP_HOME_ROUTE} />;
+    return <CoreUnavailableRedirect />;
   }
 
   if (status === 'unauthenticated') {
@@ -61,6 +63,18 @@ export default function AppLayout() {
   }
 
   return renderAppStack();
+}
+
+/** core 에서 열 수 없는 화면에 들어왔을 때, 조용히 넘기지 않고 이유를 알린 뒤 지도로 보냅니다. */
+function CoreUnavailableRedirect() {
+  useEffect(() => {
+    appAlert(
+      '지금 버전에서는 열 수 없는 화면이에요',
+      '지도에서 단지를 찾고 실거래와 관심 단지를 확인해 보세요.',
+    );
+  }, []);
+
+  return <Redirect href={APP_HOME_ROUTE} />;
 }
 
 function renderAppStack() {

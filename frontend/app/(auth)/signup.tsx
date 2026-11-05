@@ -207,7 +207,11 @@ export default function SignupScreen() {
           <BackButton />
 
           <Text style={styles.title}>회원가입</Text>
-          <Text style={styles.subtitle}>싸방팔방에서 임장을 시작해보세요.</Text>
+          <Text style={styles.subtitle}>
+            {isCoreTrack
+              ? '관심 단지와 실거래를 확인해 보세요.'
+              : '싸방팔방에서 임장을 시작해보세요.'}
+          </Text>
 
           {/* 입력 폼: 이메일 → 비밀번호 → 닉네임 순.
               textContentType="username"은 오타 아님 — 이메일 필드라도 iOS에서
