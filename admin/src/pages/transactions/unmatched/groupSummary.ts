@@ -11,7 +11,7 @@ import {
   COMPLETION_YEAR_LABEL,
   compareKeys,
   completionYear,
-  keyRow,
+  rawKeyRow,
   type CompareRowData,
 } from '@/pages/transactions/matchKeyCompare';
 import { EMPTY_LABEL, formatNumber } from '@/utils/format';
@@ -330,8 +330,9 @@ export function sourceCompareValues(group: TransactionGapGroup): {
 
 /**
  * 원문 요약 ↔ 후보.
- * 키 3행(단지명·도로명 주소·법정동)은 서버 matchKeyCompare.source(대표 원문) ↔ 후보 상세 matchKeys(+흡수 별칭)가 있으면
- * 정제 값과 글자색(keyTone)·툴팁으로 보여 주고 배경 강조를 하지 않습니다. 없으면 지금처럼 원래 값만.
+ * 키 3행(단지명·도로명 주소·법정동)은 글자를 항상 원래 값으로 둡니다("현재 아파트" 행과 같은 원문 표기).
+ * 서버 matchKeyCompare.source(대표 원문) ↔ 후보 상세 matchKeys(+흡수 별칭)가 있으면 정제 값 비교 결과를 글자색(keyTone)으로,
+ * 비교한 정제 값을 툴팁으로 보여 주고 배경 강조를 하지 않습니다. 없으면 색·툴팁 없이 원래 값만.
  * 배경 강조는 매처 후보의 서버 경고 BUILD_YEAR_GAP 의 준공연도 행만. 화면이 경고 규칙을 다시 계산하지 않습니다.
  */
 export function candidateCompareRows(
@@ -346,17 +347,17 @@ export function candidateCompareRows(
   const roads = group.roadAddresses.map((road) => (district ? `${district} ${road}` : road));
   const keys = compareKeys(group.matchKeyCompare?.source, detail?.matchKeys, detail?.kaptAliases);
   return [
-    keyRow('name', keys?.name, {
+    rawKeyRow('name', keys?.name, {
       left: joined(group.aptNames),
       right: text(detail?.name ?? fallback?.apartmentName),
     }),
     { label: '단지코드', left: EMPTY_LABEL, right: text(detail?.complexCode), differs: false },
-    keyRow('roadAddress', keys?.roadAddress, {
+    rawKeyRow('roadAddress', keys?.roadAddress, {
       left: joined(roads),
       right: text(detail?.address ?? fallback?.address),
     }),
     { label: '지번', left: joined(group.jibuns), right: EMPTY_LABEL, differs: false },
-    keyRow('legalDong', keys?.legalDong, {
+    rawKeyRow('legalDong', keys?.legalDong, {
       left: legalDongText(group.legalDongs),
       right: detail
         ? detail.dongName && detail.legalDongCode
