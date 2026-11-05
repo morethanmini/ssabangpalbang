@@ -59,3 +59,11 @@ worker 장애 때 자동 fail-open 금지. `Pipelines must succeed`를 끄면 F1
 ## 6. 검증 증거 기록 규칙
 
 로컬 Linux의 root 권한·symlink·격리 Python 테스트, 정확한 검토 CD fixture, 전체 infra/CD 회귀 결과를 source commit과 함께 기록한다. Windows skip은 Linux 검증이 아니다. 새 코드가 통과해도 live release 교체·H1 owner 연동·병합 차단 시나리오가 남으면 전체280을 Done 처리하거나 review를 일괄 resolve하지 않는다.
+
+## 7. 2026-11-05 재검토 문서 보완
+
+[윤다인 재검토](https://lab.ssafy.com/s15-final/S15P31F104/-/merge_requests/206#note_2976151)의 비차단 참고 2건을 운영 가이드에 명시했다. 검사 전 exporter/export/Git 읽기 장애에서는 매분 `pending → failed` 재등록에 따른 알림·웹훅 노이즈가 발생할 수 있으며, 서버의 root 소유 OS 관리 Python 실행 파일·시스템 표준 라이브러리는 별도 경로 권한 검사 없이 신뢰한다.
+
+실행 코드·테스트·SQL·Jenkins/live release·권한·토큰 설정은 변경하지 않는다. H1은 윤다인 담당 !200/278의 실제 연계·시나리오 검증 전까지 미해결로 유지하며, 이번 문서 보완이나 기존 코드의 테스트 통과를 H1 해결·Approve·병합 승인으로 간주하지 않는다.
+
+검증: 기존 로컬 `f104-flyway-guard-tests:20261102` 이미지에서 현재 `infra/cd`만 읽기 전용 mount하고 네트워크 없이 `test_migration_mr_gate.py`·`test_migration_review_snapshot.py`를 실행해 **46 passed (3.95s)**. 같은 실패 재사용·일시 입력 오류·누락/만료 export 회귀를 확인했다. Windows 번들 Python에는 pytest가 없어 첫 시도는 실행되지 않았으며 성공으로 계산하지 않는다. 과거 전체 263건·보호 런처 권한 테스트를 이번에 다시 실행한 것은 아니다. `git diff --check` 통과 및 변경 파일이 운영 문서 2개뿐임을 확인했다.

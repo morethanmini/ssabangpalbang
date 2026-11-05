@@ -53,11 +53,13 @@ sudo python3 /usr/local/lib/f104-migration-guard/current/ops/migration_review.py
 - 전용 `F104-flyway-guard` 잡은 전체 앱 빌드 담당 OPS-CICD-003/278과 별개다. `F104-backend-ci`, ready 파일, 기존 배포 컨트롤러를 변경하지 않는다.
 - Python 실행 코드/의존 모듈은 root가 `/opt/f104-migration-guard/releases/<검토한 Git SHA>/`에 설치한다. Jenkinsfile은 그 절대 경로를 고정한다. MR의 스크립트나 Jenkinsfile은 실행하지 않는다.
 - 신뢰된 잡 정의 안의 bootstrap이 **release 코드를 import하기 전** `/`부터 release까지 디렉터리와 실행 파일·의존 모듈 4개를 `lstat`으로 검사한다. 경로는 소문자 40자리 SHA의 직접 자식만 허용하며 root 소유·group/world 쓰기 금지·심볼릭 링크 금지를 확인한다. 별도 bytecode cache는 거부하고 `python -I`로 환경·작업 폴더의 Python 주입을 차단한다. release를 `sys.path`에 추가하지 않고 의존 모듈 3개를 검증한 정확한 source 경로에서 순서대로 로드하므로 동일 이름의 미검증 package나 표준 라이브러리 shadow 파일을 실행하지 않는다. 설치 시 source 파일만 복사하며 `__pycache__`를 포함하지 않는다.
+- 신뢰 가정: 서버의 root 소유·운영체제로 관리되는 Python 3 실행 파일과 시스템 표준 라이브러리는 신뢰한다. `python3 -I`는 환경/작업 폴더 주입을 제한하지만, 이 bootstrap이 Python 실행 파일·시스템 표준 라이브러리 경로의 소유권·권한까지 별도로 검사하는 것은 아니다.
 - SCM은 F104 develop 및 MR 객체만 읽는다. MR 소스는 checkout/실행하지 않는다. 같은 프로젝트(1456075)에서 develop을 대상으로 한 MR만 검증한다.
 - 호스트 root의 별도 `f104-migration-review-export.timer`가 30초마다 실제 승인 파일을 소유자·권한·심볼릭 링크까지 확인하고 **공개 해시 기록만** Jenkins의 root-owned `/opt/f104-migration-guard/review-snapshot.json`으로 원자적으로 전달한다. SQL·키·DB·운영 환경변수는 전달하지 않으며 `/etc`나 운영 볼륨을 Jenkins에 mount하지 않는다.
 - 스냅샷은 90초가 지나거나 5초 넘게 미래 시간이면 거부한다. 호스트 승인 파일 읽기가 실패하면 오류 스냅샷을 게시한다. exporter 중단·복사 실패도 TTL 이후 차단된다. 생성 시각만 바뀐 export는 새 승인으로 보지 않는다.
 - 잡은 동시 1개, 4분 제한, 1분 간격이다. root exporter는 96MiB/CPU25%/15초 제한이다. 새 토큰은 승인된 F104 프로젝트 한정 Developer `api`, 30일 만료, Jenkins ID `f104-gitlab-migration-status`. 이는 상태 기록만의 세분화된 권한이 아니라 해당 프로젝트 API 권한이므로 다른 용도로 재사용하지 않는다.
 - GitLab 상태 이름은 `flyway-guard`. 매번 Git blob을 실제 검사하며, 공개 상태 문자열을 검증 근거로 신뢰하지 않는다. 현재 인증된 봇이 현재 MR pipeline에 기록한 동일 소스·develop·승인 digest·가드 버전·동일 판정(성공 또는 같은 실패 코드)일 때만 중복 상태 쓰기를 생략한다. 이 경우에도 입력 신선도를 다시 확인한다. 입력 또는 pipeline이 검사 중 바뀌면 성공을 기록하지 않는다. 봇 자신의 식별은 고정된 GitLab `/api/v4/user` 읽기만 추가 사용한다. API/입력 오류로 실제 검사를 마치지 못한 경우 중복 실패 캐시를 재사용하지 않는다.
+- 검사 전 장애의 노이즈: exporter 중단·export 만료·Git 읽기 오류 등으로 blob 검사와 신선도 확인을 끝내지 못하면, worker가 실행되는 동안 열린 각 대상 MR에 매분 `pending → failed`가 새로 기록되어 status 행·알림·웹훅이 반복될 수 있다. 일시 오류 뒤 회복된 입력으로 이전 실패를 재사용하지 않기 위한 의도된 동작이며, 장애 원인 복구 후 실제 재검증으로 정상화를 확인한다.
 - fork/닫힌 MR/개별 API 오류가 한 건 있어도 나머지 MR 검사를 계속하고 전체 잡은 비정상 결과를 표시한다.
 - F104의 `Pipelines must succeed`는 활성화되어 있으나 **특정 외부 status 이름의 필수 실행을 보장하는 기능은 아니다**. 전체 CI만 있는 성공 pipeline이 생길 수 있어 278과의 H1 연동 검증 전에는 완전한 병합 차단을 주장하지 않는다. 다른 프로젝트 설정은 바꾸지 않는다.
 
