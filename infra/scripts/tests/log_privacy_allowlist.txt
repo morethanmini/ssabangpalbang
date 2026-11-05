@@ -1,0 +1,18 @@
+# S15P31F104-98 T6: log call privacy scan allowlist (test_log_privacy_scan.py)
+# Format: relative/path|token|reason
+# Every entry must still match a finding; unused entries fail as STALE_ALLOWLIST.
+# Confirmed against HEAD d818b66 on 2026-11-02.
+
+backend/src/main/java/com/ssafy/ssabangpalbang/admin/service/AdminBootstrapRunner.java|password|logs the constant MIN_PASSWORD_LENGTH only, never the password value
+backend/src/main/java/com/ssafy/ssabangpalbang/auth/email/LoggingEmailSender.java|email|@Profile({"local","test"}) dev-only sender; not active in prod
+backend/src/main/java/com/ssafy/ssabangpalbang/chat/event/ChatMessagePushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/member/event/MemberFollowPushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/notification/integration/FieldVisitStartedPushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/notification/integration/ReportCompletionPushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/study/event/StudyApplicationPushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/study/event/StudyNoticePushListener.java|token|token.getDeviceId() only (device ID), not the FCM token value
+backend/src/main/java/com/ssafy/ssabangpalbang/demoseed/DemoSeedService.java|latitude|@Profile("demoseed") only; apartment (public complex) coordinates, not a person
+backend/src/main/java/com/ssafy/ssabangpalbang/demoseed/DemoSeedService.java|longitude|@Profile("demoseed") only; apartment (public complex) coordinates, not a person
+backend/src/main/java/com/ssafy/ssabangpalbang/demoseed/DemoSeedService.java|email|@Profile("demoseed") only; fixed demo account catalog, not real members
+backend/src/main/java/com/ssafy/ssabangpalbang/demoseed/DemoSeedService.java|nickname|@Profile("demoseed") only; fixed demo account catalog, not real members
+ai/app/services/chatbot_answer_service.py|query|logs len(query) only, not the search query text (BE-016 T7)

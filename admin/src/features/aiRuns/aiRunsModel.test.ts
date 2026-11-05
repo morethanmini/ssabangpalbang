@@ -4,6 +4,7 @@ import {
   delta,
   failureCount,
   fallbackCount,
+  fallbackText,
   formatMs,
   formatNumber,
   label,
@@ -16,6 +17,35 @@ import {
 import { RUN, SUMMARY } from './aiRunsFixtures';
 
 describe('resultSource', () => {
+  it('재사용(캐시) 실행은 unknown·폴백이 아니라 재사용으로 보인다', () => {
+    // 서버가 기존 결과 재사용 때 남기는 모양: 채택 false, 폴백 단계·AI 호출 기록 없음.
+    const reused = {
+      ...RUN,
+      reuseType: 'EXISTING_RESULT',
+      resultAdopted: false,
+      fallbackTier: null,
+      aiCalled: null,
+    };
+    expect(resultSource(reused)).toBe('기존 결과 재사용');
+    expect(fallbackText(reused)).toBe('해당 없음(재사용)');
+    // 동시 생성 결과를 받은 실행은 자기 생성 결과가 채택되지 않았어도 기본값으로 보이지 않는다.
+    expect(
+      resultSource({
+        ...RUN,
+        reuseType: 'CONCURRENT_RESULT',
+        resultAdopted: false,
+        fallbackTier: 'NONE',
+        aiCalled: true,
+      }),
+    ).toBe('동시 생성 결과 재사용');
+    // 모르는 재사용 종류는 단정하지 않는다. 실패·미완료가 재사용보다 먼저다.
+    expect(resultSource({ ...reused, reuseType: 'SOMETHING_NEW' })).toBe('unknown');
+    expect(resultSource({ ...reused, status: 'FAILED' })).toBe('최종 실패');
+    expect(resultSource({ ...reused, recordState: 'IN_PROGRESS' })).toBe('결과 알 수 없음');
+    // 재사용이 아닌 실행의 폴백 표기는 그대로다.
+    expect(fallbackText({ fallbackTier: null, reuseType: null })).toBe('unknown');
+    expect(fallbackText({ fallbackTier: 'CATALOG', reuseType: null })).toBe('카탈로그 기본값');
+  });
   it('AI 결과를 채택하고 폴백이 없으면 AI', () => {
     expect(resultSource(RUN)).toBe('AI');
   });
@@ -63,6 +93,11 @@ describe('미측정 표기', () => {
 });
 
 describe('비율·비교 기간', () => {
+  it('요약의 REUSED(기존 결과 재사용)는 폴백 건수에 넣지 않는다', () => {
+    expect(
+      fallbackCount({ ...SUMMARY, byFallbackTier: { NONE: 3, CATALOG: 2, REUSED: 4, UNKNOWN: 1 } }),
+    ).toBe(2);
+  });
   it('실패·폴백 건수와 비율(분모 0이면 계산 안 함)', () => {
     expect(failureCount(SUMMARY)).toBe(2);
     expect(fallbackCount(SUMMARY)).toBe(3);

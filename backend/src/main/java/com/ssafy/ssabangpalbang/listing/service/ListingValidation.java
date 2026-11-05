@@ -38,6 +38,21 @@ final class ListingValidation {
         text(r.reason(),500);r.evidenceReferences().forEach(ref->text(ref,500));
         if(r.decision()==ListingRequests.Decision.APPROVE&&(r.checks()==null||!r.checks().allPassed()))invalid();
     }
+    static void lifecycle(ListingRequests.Lifecycle r,Instant now) {
+        if(r==null||r.version()==null||r.version()<0||r.action()==null)invalid();text(r.reason(),500);
+        var a=r.action();
+        boolean proof=a==ListingLifecycle.Action.COMPLETE||a==ListingLifecycle.Action.RECONFIRM||a==ListingLifecycle.Action.RESTORE;
+        if(proof&&(r.evidenceReference()==null||!r.evidenceReference().matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,99}"))
+            ||!proof&&r.evidenceReference()!=null)invalid();
+        if(r.confirmationDueAt()!=null&&(a!=ListingLifecycle.Action.SET_DEADLINES&&a!=ListingLifecycle.Action.REQUEST_CONFIRMATION&&a!=ListingLifecycle.Action.RECONFIRM
+            ||!r.confirmationDueAt().isAfter(now)))invalid();
+        if(r.expiresAt()!=null&&(a!=ListingLifecycle.Action.SET_DEADLINES&&a!=ListingLifecycle.Action.RECONFIRM||!r.expiresAt().isAfter(now)))invalid();
+        if(a==ListingLifecycle.Action.SET_DEADLINES&&r.confirmationDueAt()==null&&r.expiresAt()==null
+            ||a==ListingLifecycle.Action.REQUEST_CONFIRMATION&&r.confirmationDueAt()==null)invalid();
+        if(a==ListingLifecycle.Action.RECONFIRM) {
+            if(r.confirmedOn()==null||r.confirmedOn().isAfter(now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate()))invalid();
+        } else if(r.confirmedOn()!=null)invalid();
+    }
     static void text(String s,int max) {validateText(s,max,false);}
     private static void optional(String s,int max,boolean multiline) {if(s!=null)validateText(s,max,multiline);}
     private static void validateText(String s,int max,boolean multiline) {

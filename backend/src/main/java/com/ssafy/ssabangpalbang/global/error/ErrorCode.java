@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BILLING_BUDGET_EXCEEDED(HttpStatus.CONFLICT,"BILLING_BUDGET_EXCEEDED","부가세 포함 계약 금액이 광고 예산 상한을 초과합니다."),
     BILLING_DISABLED(HttpStatus.SERVICE_UNAVAILABLE,"BILLING_DISABLED","청구 테스트 원장이 비활성 상태입니다."),
     BILLING_TEST_ONLY(HttpStatus.CONFLICT,"BILLING_TEST_ONLY","실제 청구는 지원하지 않습니다. 테스트 전용 요청만 가능합니다."),
     BILLING_POLICY_PENDING(HttpStatus.CONFLICT,"BILLING_POLICY_PENDING","계약과 정책의 미정 항목을 확인해 주세요."),

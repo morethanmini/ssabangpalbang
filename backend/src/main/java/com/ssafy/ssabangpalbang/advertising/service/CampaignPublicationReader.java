@@ -19,7 +19,7 @@ import java.util.*;
 @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,propagation=Propagation.REQUIRES_NEW)
 public class CampaignPublicationReader {
     private static final String CANDIDATES="""
-            SELECT c.id,c.row_version,c.current_revision,r.details::text,b.business_name
+            SELECT c.id,c.row_version,c.current_revision,r.details::text,b.business_name,c.business_id
             FROM presale_campaign c
             JOIN presale_campaign_revision r ON r.campaign_id=c.id AND r.revision=c.current_revision
             JOIN business_account b ON b.id=c.business_id
@@ -27,9 +27,9 @@ public class CampaignPublicationReader {
               AND b.deleted_at IS NULL AND b.status='ACTIVE' AND b.business_type='DEVELOPER_ADVERTISER'
               AND b.business_name IS NOT NULL
             """;
-    private final JdbcTemplate jdbc;private final ObjectMapper mapper;private final CampaignPublicPhotos photos;private final Clock clock;
-    public CampaignPublicationReader(JdbcTemplate jdbc,ObjectMapper mapper,CampaignPublicPhotos photos,Clock clock){this.jdbc=jdbc;this.mapper=mapper;this.photos=photos;this.clock=clock;}
-    record Candidate(long id,long version,int revision,CampaignDetails details,String advertiser) {}
+    private final JdbcTemplate jdbc;private final ObjectMapper mapper;private final CampaignPublicPhotos photos;private final Clock clock;private final PresaleBillingGuard billing;
+    public CampaignPublicationReader(JdbcTemplate jdbc,ObjectMapper mapper,CampaignPublicPhotos photos,Clock clock,PresaleBillingGuard billing){this.jdbc=jdbc;this.mapper=mapper;this.photos=photos;this.clock=clock;this.billing=billing;}
+    record Candidate(long id,long version,int revision,CampaignDetails details,String advertiser,long business) {}
     record PhotoTicket(long campaignId,long version,int revision,long photoRevision,CampaignPublicPhotos.Asset asset) {}
     public CampaignFeedResponse feed(CampaignFeedQuery query){
         Instant now=now();
@@ -65,11 +65,12 @@ public class CampaignPublicationReader {
     private Candidate candidate(ResultSet rs,int n)throws SQLException{
         CampaignDetails d;
         try{d=mapper.readValue(rs.getString(4),CampaignDetails.class);}catch(Exception e){d=null;}
-        return new Candidate(rs.getLong(1),rs.getLong(2),rs.getInt(3),d,rs.getString(5));
+        return new Candidate(rs.getLong(1),rs.getLong(2),rs.getInt(3),d,rs.getString(5),rs.getLong(6));
     }
     private boolean ready(Candidate c,Instant now){
         if(c.details()==null||c.advertiser().isBlank())return false;
-        try{CampaignValidation.validateSubmission(c.details(),now);return !now.isBefore(c.details().startsAt());}
+        try{CampaignValidation.validateSubmission(c.details(),now);return !now.isBefore(c.details().startsAt())
+            &&PresaleBillingGuard.publishable(billing.publicationStatus(c.business(),c.id(),c.details(),now));}
         catch(BusinessException e){return false;}
     }
     private CampaignFeedItem item(Candidate c){var d=c.details();return new CampaignFeedItem(c.id(),c.revision(),"presale-"+c.id(),"PRESALE",d.type(),c.advertiser(),

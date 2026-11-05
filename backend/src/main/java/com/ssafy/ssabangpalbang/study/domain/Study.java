@@ -120,6 +120,13 @@ public class Study {
     }
 
     /**
+     * 스터디장이 최대 참여 인원을 바꾼다. 범위·현재 인원 검증은 서비스에서 끝낸 뒤 호출한다.
+     */
+    public void changeCapacity(int capacity) {
+        this.capacity = capacity;
+    }
+
+    /**
      * 최초 임장 세션 생성 시 CLOSED → IN_PROGRESS 전이(BE-014).
      *
      * @throws IllegalStateException CLOSED가 아닌 경우

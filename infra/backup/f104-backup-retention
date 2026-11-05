@@ -14,10 +14,11 @@ log() {
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $MODE $*" | tee -a "$LOG" | logger -t f104-backup-retention
 }
 
-# 덤프 폴더 세 종류: CD 자동 배포, 초기 수동 리허설, ops-228 리허설
+# 덤프 폴더 네 종류: CD 자동 배포, 초기 수동 리허설, ops-228 리허설, 정기 덤프(f104-daily-backup, S15P31F104-98)
+# 정기 덤프는 격리 복원을 하지 않으므로 아래 verified()에서 복원 검증으로 치지 않는다(KEEP 대상 아님).
 backup_dirs() {
   find "$CD" "$CD/ops-228" -mindepth 1 -maxdepth 1 -type d \
-    \( -name 'db-auto-bootstrap-*' -o -name 'db-rehearsal-*' -o -name 'rehearsal-*' \) "$@" 2>/dev/null
+    \( -name 'db-auto-bootstrap-*' -o -name 'db-rehearsal-*' -o -name 'rehearsal-*' -o -name 'daily-backup-*' \) "$@" 2>/dev/null
 }
 
 # 복원 검증: CD 자동 배포는 격리 DB에 복원한 뒤 Flyway 검증이 통과한 것,

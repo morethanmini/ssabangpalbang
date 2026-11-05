@@ -1,8 +1,9 @@
 import { PlusOutlined } from '@ant-design/icons';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Button, Empty, Flex, Segmented, Select, Table, Tag, Typography } from 'antd';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Checkbox, Empty, Flex, Segmented, Select, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 
+import { hasErrorCode } from '@/api/apiErrors';
 import {
   getListings,
   listingKeys,
@@ -16,7 +17,13 @@ import { formatDateTime, formatNumber } from '@/utils/format';
 
 import { ListingDrawer } from './ListingDrawer';
 import { ListingFormDrawer } from './ListingFormDrawer';
-import { LISTING_STATUS_COLORS, LISTING_STATUS_LABELS, priceText } from './listingModel';
+import { ListingLifecycleModal } from './ListingLifecycleModal';
+import {
+  EFFECTIVE_STATE_COLORS,
+  EFFECTIVE_STATE_LABELS,
+  LISTING_STATUS_LABELS,
+  priceText,
+} from './listingModel';
 
 const PAGE_SIZE = 20;
 const STATUS_OPTIONS = Object.entries(LISTING_STATUS_LABELS).map(([value, label]) => ({
@@ -30,6 +37,11 @@ export function ListingTab() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [form, setForm] = useState<Listing | 'new' | null>(null);
+  // 삭제한 매물은 상세 조회가 404라 목록에서 바로 복구합니다.
+  const [restoring, setRestoring] = useState<Listing | null>(null);
+  const queryClient = useQueryClient();
+  const open = (item: Listing) =>
+    item.deletedAt ? setRestoring(item) : setSelectedId(item.listingId);
   const query = useQuery({
     queryKey: listingKeys.list(filter, page - 1, PAGE_SIZE),
     queryFn: () => getListings(filter, page - 1, PAGE_SIZE),
@@ -64,6 +76,12 @@ export function ListingTab() {
             options={STATUS_OPTIONS}
             onChange={(value?: ListingStatus) => update({ status: value })}
           />
+          <Checkbox
+            checked={filter.includeDeleted ?? false}
+            onChange={(event) => update({ includeDeleted: event.target.checked || undefined })}
+          >
+            삭제 포함
+          </Checkbox>
         </Flex>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setForm('new')}>
           매물 등록
@@ -77,7 +95,7 @@ export function ListingTab() {
           loading={query.isFetching}
           dataSource={query.data?.items}
           onRow={(item) => ({
-            onClick: () => setSelectedId(item.listingId),
+            onClick: () => open(item),
             style: { cursor: 'pointer' },
           })}
           locale={{
@@ -87,7 +105,7 @@ export function ListingTab() {
             {
               title: '매물',
               render: (_, item) => (
-                <Typography.Link onClick={() => setSelectedId(item.listingId)}>
+                <Typography.Link onClick={() => open(item)}>
                   {item.details.content.title}
                 </Typography.Link>
               ),
@@ -98,8 +116,8 @@ export function ListingTab() {
               title: '상태',
               width: 100,
               render: (_, item) => (
-                <Tag color={LISTING_STATUS_COLORS[item.status]}>
-                  {LISTING_STATUS_LABELS[item.status]}
+                <Tag color={EFFECTIVE_STATE_COLORS[item.effectiveState]}>
+                  {EFFECTIVE_STATE_LABELS[item.effectiveState]}
                 </Tag>
               ),
             },
@@ -130,6 +148,23 @@ export function ListingTab() {
         onClose={() => setSelectedId(null)}
         onEdit={(listing) => setForm(listing)}
       />
+      {restoring && (
+        <ListingLifecycleModal
+          listing={restoring}
+          action="RESTORE"
+          onClose={() => setRestoring(null)}
+          onSaved={(saved) => {
+            setRestoring(null);
+            void queryClient.invalidateQueries({ queryKey: listingKeys.all });
+            setSelectedId(saved.listingId);
+          }}
+          onError={(error) => {
+            if (hasErrorCode(error, 'LISTING_VERSION_CONFLICT'))
+              void queryClient.invalidateQueries({ queryKey: listingKeys.lists() });
+            return false;
+          }}
+        />
+      )}
       <ListingFormDrawer
         open={form !== null}
         listing={form === 'new' ? null : form}

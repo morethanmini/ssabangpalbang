@@ -50,6 +50,13 @@ public class AiExecutionAdminQueryService {
                     THEN 'INCOMPLETE'
                 ELSE 'IN_PROGRESS' END""";
 
+    /**
+     * 요약의 폴백 단계 키. 기존 결과를 재사용한 실행(EXISTING_RESULT)은 생성하지 않아 단계가 없으므로
+     * unknown이 아니라 REUSED로 센다(캐시 사례가 결과 불명으로 섞이지 않게).
+     */
+    private static final String FALLBACK_TIER_KEY = """
+            COALESCE(r.fallback_tier, CASE WHEN r.reuse_type IS NOT NULL THEN 'REUSED' ELSE 'UNKNOWN' END)""";
+
     private final JdbcClient jdbc;
     private final AiExecutionProperties properties;
     private final AiExecutionQueryService timelineService;
@@ -145,7 +152,7 @@ public class AiExecutionAdminQueryService {
                 groupCount("r.feature_type", from, params),
                 groupCount("r.status", from, params),
                 groupCount(RECORD_STATE, from, params),
-                groupCount("COALESCE(r.fallback_tier, 'UNKNOWN')", from, params),
+                groupCount(FALLBACK_TIER_KEY, from, params),
                 totals[1], totals[2], totals[3], latency, reasons, models, usage);
     }
 

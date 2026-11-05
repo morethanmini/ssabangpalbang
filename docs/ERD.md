@@ -94,6 +94,7 @@ FE-023(2026-11-02)은 캠페인 전용 동의 조회에서 기존 `presale_campa
 | property_listing | office_id FK; source_reference(100); UNIQUE(office_id,source_reference) | 계약 사무소의 원본 매물번호. 둘 다 변경 불가, 대소문자 구분. 삭제 후에도 번호 재사용 불가 |
 | property_listing | apartment_id FK; trade_type; content JSONB; details_revision>0 | 기존 서울 단지 ID 연결, 거래유형·호가·면적·층·입주 문구·확인일·사진/사용권·광고 정보. 미입력은 null |
 | property_listing | status CHECK; approval JSONB; ACTIVE는 approval 필수; row_version≥0 | 내부 검수/중지 상태. 승인 스냅샷은 사업자·사무소 version, 상세 revision, 단지 fingerprint/이름/주소, 시점 보존 |
+| property_listing (BE-052, V100) | lifecycle JSONB NOT NULL DEFAULT '{}'; ck_listing_lifecycle_object | 검수와 별개인 state/confirmationDueAt/expiresAt/lastConfirmedAt/evidenceReference/lastAction/confirmationPending. 기존 행의 기한을 추정하지 않음 |
 | property_listing | created_by/updated_by/deleted_by_admin_id FK; (created_by_admin_id,client_request_id) UNIQUE; request_fingerprint | 실제 관리자, 생성 멱등성, 논리 삭제. 삭제 시각/행위자 동시 존재 CHECK |
 | property_listing_audit | listing_id FK; UNIQUE(listing_id,listing_version); actor_admin_id FK; action/from_status/to_status | 변경마다 한 건. 감사 저장 실패 시 본체 변경도 롤백 |
 | property_listing_audit | details_revision; snapshot JSONB; review JSONB; reason; created_at | 자료/단지/승인/당시 현재 버전과 검수 결과의 불변 스냅샷. REVIEW에만 review 필수 |
@@ -105,6 +106,8 @@ CREATE/UPDATE에 한정한 부분 UNIQUE(listing_id,details_revision)가 과거 
 매물 목록의 ID/count/scalar 상세는 하나의 REPEATABLE_READ 스냅샷으로 일치시킨다. 관리자/BM 권한 잠금을 유지하고, 낮은 격리수준의 기존 트랜잭션 합류는 거부한다. 별도 연결/중첩 트랜잭션이나 데이터 쓰기 잠금을 추가하지 않는다.
 모든 외부 노출/문의 플래그는 false. 가격은 ASKING이다. 파일 원본은 내려받지 않고 비공개 소재/권리 근거 참조만 저장한다.
 신규 V60만 추가하며 다른 팀 MR53의 V59(member_block), 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
+
+BE-052(2026-11-04)는 V100 가산 컬럼만 추가한다. lifecycle의 UTC 기한은 정각부터 공통 readiness에서 차단하고, effectiveState는 조회 시 계산한다. 재확인은 content.confirmedOn(KST)을 갱신해 details_revision을 올리고, lastConfirmedAt은 서버 처리 시각이다. 기존 STATUS 감사/UPDATE 감사와 snapshot.lifecycle.lastAction을 사용하므로 적용된 action CHECK·부분 UNIQUE는 변경하지 않는다. 논리 삭제 복구는 동일 ID/원본번호·기존 문의를 보존하되 DRAFT·승인 해제이며 기존 기한을 연장하지 않는다. 앱 validUntil은 사무소/매물/확인 기한의 최솟값. 롤백·혼합 버전 배포 시 노출 gate를 끄는 절차가 필요하다. [API](API.md)의 BE-052 절과 [요구사항](requirements/BE-052.md) 참조.
 
 ## 이사·인테리어 제휴 관리 (BE-046, V58)
 
@@ -1244,3 +1247,11 @@ bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected
 | 테이블 | 구분 | 이름 | 정의 |
 | --- | --- | --- | --- |
 | `member_review` | CHECK | `ck_member_review_status` | `status IN (PUBLISHED, HIDDEN)` |
+
+## BE-045 분양 실적·청구 대조 (2026-11-04)
+
+추가 테이블·뷰·마이그레이션 없음. `bm_billing_invoice.contract_id → bm_billing_contract`의 사업자/종류/캠페인/기간과 불변 원금, `bm_billing_adjustment/payment/operation`의 기존 조정·수납·감사 근거를 읽는다. 동일 사업자의 `presale_campaign → presale_campaign_revision(current_revision)`은 현재 지역·계약 연결·예산의 참고 증빙이며 원장 스냅샷을 덮어쓰지 않는다.
+
+`business_performance_event`는 같은 business_id/PRESALE/resource_id와 KST 청구 기간으로 한정하고 관측·유효·제외를 분리한다. 이 임시 실적 테이블은 청구 원장의 FK나 원금 계산 원천으로 만들지 않는다. 동의 철회/보존 파기가 원장을 변경하지 않으며 관측 0건을 확정 미노출로 취급하지 않는다. 읽기 대조 전체는 REPEATABLE_READ 트랜잭션이고 기존 관리자/사업자/원장 잠금 순서를 재사용한다. [API/한계](requirements/BE-045.md).
+
+2026-11-04 승인된 예산 상한은 VAT 포함 계약 총액이다. 서명·청구 생성·증액·발행/수납 검증은 기존 사업자 직렬화 잠금 아래 현재 캠페인/계약 참조·버전·기간과 대조한다. 앱 게시 snapshot은 같은 업체/캠페인의 서명 계약, 해당 기간의 유일한 원장 및 append-only 조정 합계(numeric)를 읽는다. HELD/VOID·초과·누락/상충은 비노출이며 동액은 정상 집행한다. 사진 I/O 전후 별도 REPEATABLE_READ snapshot을 유지한다. 자동 환불·클릭 차감·새 집행 잔액 컬럼은 추가하지 않는다.
