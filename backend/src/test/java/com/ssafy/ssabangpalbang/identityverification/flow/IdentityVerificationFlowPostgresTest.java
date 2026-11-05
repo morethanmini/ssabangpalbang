@@ -37,12 +37,12 @@ import static org.mockito.Mockito.*;
     "ssabangpalbang.identity-verification.storage-enabled=true","ssabangpalbang.identity-verification.api-enabled=true",
     "ssabangpalbang.identity-verification.mode=LIVE","ssabangpalbang.identity-verification.contract-approved=true",
     "ssabangpalbang.identity-verification.privacy-approved=true","ssabangpalbang.identity-verification.consent-version=identity-test-v1",
+    "ssabangpalbang.identity-verification.backup-exclusion-verified=true",
     "ssabangpalbang.identity-verification.store-id=store-00000000-0000-4000-8000-000000000001",
     "ssabangpalbang.identity-verification.channel-key=channel-key-00000000-0000-4000-8000-000000000002",
     "ssabangpalbang.identity-verification.api-secret=synthetic-portone-secret",
     "ssabangpalbang.identity-verification.current-name-key-id=test",
     "ssabangpalbang.identity-verification.name-keys.test=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "ssabangpalbang.identity-verification.cleanup-interval=24h",
     "ssabangpalbang.residence-evidence.reviewer-admin-ids=7"})
 @ActiveProfiles("test") @Testcontainers @Import(IdentityVerificationFlowPostgresTest.Config.class)
 class IdentityVerificationFlowPostgresTest {
@@ -71,6 +71,8 @@ class IdentityVerificationFlowPostgresTest {
     @Autowired ObjectProvider<VerifiedIdentityProvider> providers;
     @Autowired MemberDataPurgeRepository memberPurge;
     @MockitoBean VerifiedIdentityProvider provider; @MockitoBean RefreshTokenStore refreshTokens;
+    // Only the timer entry is mocked; purgeDue() is exercised against the real DB/clock below.
+    @MockitoBean IdentityVerificationCleanup timer;
     @BeforeEach void seed() {
         jdbc.update("DELETE FROM identity_verification_access");jdbc.update("DELETE FROM identity_verification_request");
         jdbc.update("INSERT INTO admin_account(id,login_id,password_hash,name) VALUES(7,'test-reviewer','unused','심사자'),(8,'other-reviewer','unused','다른심사자') ON CONFLICT(id) DO NOTHING");
@@ -155,14 +157,14 @@ class IdentityVerificationFlowPostgresTest {
         tx().executeWithoutResult(s->flow.finalizeResidence(app,clock.instant()));
         assertThat(jdbc.queryForObject("SELECT destroy_after FROM identity_verification_request WHERE id=?",java.sql.Timestamp.class,id).toInstant()).isEqualTo(NOW.plus(Duration.ofDays(30)));
         clock.set(NOW.plus(Duration.ofDays(30)));assertThatThrownBy(()->flow.verifiedName(REVIEWER,id)).isInstanceOf(BusinessException.class);
-        var p=settings;var off=new IdentityVerificationSettings(p.storageEnabled(),false,p.mode(),p.storeId(),p.channelKey(),p.apiSecret(),p.consentVersion(),p.contractApproved(),p.privacyApproved(),p.currentNameKeyId(),p.nameKeys(),p.requestTtl(),p.retentionAfterDecision(),p.cleanupInterval());
+        var p=settings;var off=new IdentityVerificationSettings(p.storageEnabled(),false,p.mode(),p.storeId(),p.channelKey(),p.apiSecret(),p.consentVersion(),p.contractApproved(),p.privacyApproved(),p.backupExclusionVerified(),p.currentNameKeyId(),p.nameKeys(),p.requestTtl(),p.retentionAfterDecision(),p.cleanupInterval());
         // The denied read at the exact boundary already erased this name in its committed transaction.
         assertThat(second(off).purgeDue()).isZero();assertThat(name(id)).isNull();
         assertThatThrownBy(()->second(off).start(m,START)).isInstanceOf(BusinessException.class);
     }
     @Test void apiOffCleanupErasesUnclaimedNameAtExactExpiryWithoutAnyRead() {
         long m=member();UUID id=verified(m);clock.set(NOW.plusSeconds(600));
-        var p=settings;var off=new IdentityVerificationSettings(p.storageEnabled(),false,p.mode(),p.storeId(),p.channelKey(),p.apiSecret(),p.consentVersion(),p.contractApproved(),p.privacyApproved(),p.currentNameKeyId(),p.nameKeys(),p.requestTtl(),p.retentionAfterDecision(),p.cleanupInterval());
+        var p=settings;var off=new IdentityVerificationSettings(p.storageEnabled(),false,p.mode(),p.storeId(),p.channelKey(),p.apiSecret(),p.consentVersion(),p.contractApproved(),p.privacyApproved(),p.backupExclusionVerified(),p.currentNameKeyId(),p.nameKeys(),p.requestTtl(),p.retentionAfterDecision(),p.cleanupInterval());
         assertThat(second(off).purgeDue()).isEqualTo(1);assertThat(name(id)).isNull();
         assertThat(jdbc.queryForObject("SELECT status FROM identity_verification_request WHERE id=?",String.class,id)).isEqualTo("EXPIRED");
         assertThatThrownBy(()->second(off).start(m,START)).isInstanceOf(BusinessException.class);
@@ -200,5 +202,20 @@ class IdentityVerificationFlowPostgresTest {
             VALUES(?,?,'LIVE','PENDING','test',?,?,?)
             """,UUID.randomUUID(),m,java.sql.Timestamp.from(NOW),java.sql.Timestamp.from(NOW.plusSeconds(600)),java.sql.Timestamp.from(NOW.plusSeconds(600))))
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+    @Test void logicalDumpRestoresSchemaAndAuditButCannotResurrectIdentityNames() throws Exception {
+        long m=member();UUID id=verified(m),app=UUID.randomUUID();tx().execute(s->flow.claimForResidence(m,id,app));
+        flow.verifiedName(REVIEWER,id);
+        String database="identity_restore_"+UUID.randomUUID().toString().replace("-","");
+        var dump=POSTGRES.execInContainer("pg_dump","-U",POSTGRES.getUsername(),"-d",POSTGRES.getDatabaseName(),"-Fc","--no-owner","--no-acl",
+                "--exclude-table-data=public.identity_verification_request","-f","/tmp/identity-no-names.dump");
+        assertThat(dump.getExitCode()).as("isolated dump").isZero();
+        assertThat(POSTGRES.execInContainer("createdb","-U",POSTGRES.getUsername(),database).getExitCode()).isZero();
+        assertThat(POSTGRES.execInContainer("pg_restore","-U",POSTGRES.getUsername(),"-d",database,"--no-owner","--no-acl","--exit-on-error","/tmp/identity-no-names.dump").getExitCode()).isZero();
+        var restored=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:postgresql://"+POSTGRES.getHost()+":"+POSTGRES.getMappedPort(5432)+"/"+database,POSTGRES.getUsername(),POSTGRES.getPassword()));
+        assertThat(restored.queryForObject("SELECT count(*) FROM identity_verification_request",Integer.class)).isZero();
+        assertThat(restored.queryForObject("SELECT count(*) FROM identity_verification_access",Integer.class)).isEqualTo(1);
+        assertThat(restored.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_name='identity_verification_request' AND column_name='name_ciphertext'",Integer.class)).isEqualTo(1);
     }
 }

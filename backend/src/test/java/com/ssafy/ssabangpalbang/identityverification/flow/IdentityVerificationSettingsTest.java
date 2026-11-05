@@ -20,7 +20,7 @@ class IdentityVerificationSettingsTest {
         return new HashMap<>(Map.of("storage-enabled",true,"api-enabled",true,"mode","LIVE",
                 "store-id",STORE,"channel-key",CHANNEL,"api-secret","synthetic-portone-secret",
                 "consent-version","identity-test-v1","contract-approved",true,"privacy-approved",true,
-                "current-name-key-id","test")) {{put("name-keys.test","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");}};
+                "current-name-key-id","test")) {{put("name-keys.test","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");put("backup-exclusion-verified",true);}};
     }
 
     @Test void disabledByDefaultAndSeparatesCleanupFromNewRequests() {
@@ -32,7 +32,7 @@ class IdentityVerificationSettingsTest {
         assertThat(bind(values).storageEnabled()).isTrue();
     }
     @Test void activationFailsClosedWithoutEveryPrerequisiteAndDoesNotPrintSecrets() {
-        for(String required:List.of("storage-enabled","contract-approved","privacy-approved")) {
+        for(String required:List.of("storage-enabled","contract-approved","privacy-approved","backup-exclusion-verified")) {
             var values=active();values.put(required,false);
             assertThatThrownBy(() -> bind(values)).isInstanceOf(BindException.class);
         }
@@ -46,5 +46,9 @@ class IdentityVerificationSettingsTest {
             var values=active();values.put("request-ttl",interval);
             assertThatThrownBy(() -> bind(values)).isInstanceOf(BindException.class);
         }
+    }
+    @Test void destructionIntervalCannotOutlivePrivacyBound() {
+        var values=active();values.put("cleanup-interval","2m");
+        assertThatThrownBy(()->bind(values)).isInstanceOf(BindException.class);
     }
 }

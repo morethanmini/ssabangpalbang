@@ -19,7 +19,8 @@ case "$1" in
   exec)
     case "$*" in
       *pg_database_size*) cat "$S/db_size" 2>/dev/null || echo 1000 ;;
-      *pg_dump*) echo pg_dump >> "$S/calls"
+      *pg_dump*) case "$*" in *--exclude-table-data=public.identity_verification_request*) ;; *) echo 'identity data exclusion missing' >&2; exit 1 ;; esac
+                 echo pg_dump >> "$S/calls"
                  [ -f "$S/dump_fail" ] && { echo "pg_dump: error: query failed: ERROR: permission denied (user1@example.test)" >&2; exit 1; }
                  printf 'PGDMP fake custom dump\n' ;;
       *"pg_restore --list"*) cat > /dev/null

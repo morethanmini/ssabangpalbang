@@ -130,6 +130,7 @@ if ! "${PG_DUMP_BIN}" \
   --format=custom \
   --no-owner \
   --no-acl \
+  --exclude-table-data=public.identity_verification_request \
   --file="${temp_file}" \
   --host="${POSTGRES_HOST}" \
   --port="${POSTGRES_PORT}" \

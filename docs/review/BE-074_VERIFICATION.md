@@ -1,6 +1,6 @@
 # BE-074 검증 기록
 
-## 2026-11-05 후속: 영속 요청·실명 수명주기 구현 (백업 보완/최종 회귀 진행 중)
+## 2026-11-05 후속: 영속 요청·실명 수명주기 구현 (전체 회귀/독립 리뷰 진행 중)
 
 - 사용자 승인: 잔여 BE-074 전부 진행, TTL10분/1신청1회/미연결 만료 파기 확정. 기존 티켓/SP/배정 유지. 최신 develop365f54a5를66212034에서 정상 통합. 운영 설정/배포/실사용자 인증 없음.
 - Task1 단위/경계: 기존126 + 새13 =139 PASS/fail0/skip0 (53s). 미구현 Settings/provider compile RED 후 구현. 테스트 도우미의 AssertJ 호출·합성 Base64 오류는 원인을 확인해 고쳤으며 검증을 완화하지 않았다. 기존 metadata 포트/Attempt 및 기본 비활성 HTTP는 유지했다.
@@ -8,7 +8,8 @@
 - Task2 실제 격리 PostgreSQL:10 PASS/fail0/skip0 (1m49s). V102→V104와 기존 이력/회원 보존, 회원 바인딩/단일 열린 요청,2인스턴스 소비 경합, 호출자 rollback, 외부 조회 중 취소/정확한 만료, 잘못된 참조/TEST 소비 거부, 지정 심사/감사 저장 실패 비공개, 최초 확정30일/읽기 경계 즉시 파기, API-off cleanup, 회원 파기 후 감사 보존을 확인했다. 제공자는 테스트 포트로 대체했으며 실사용자 PortOne 성공 증거가 아니다.
 - PG RED9건 중4건 실패에서 실제 CHECK의 NULL/UNKNOWN 허용을 재현해 V104에 IS NOT NULL 보완. 나머지는 Spring MANDATORY 예외 타입, Mockito 재-stubbing의 시각 변경 부작용, 기한 조회가 먼저 파기한 뒤의 cleanup 수치 기대값을 고쳤다. API-off 무조회 파기 테스트를 별도로 추가해 의미를 보존했다.
 - 검증 로그: `.superpowers/sdd/2026-11-05-identity-verification-flow/`의 baseline/task1-red/task1-green/task2-capability-red/task2-http-green/task2-postgres 로그. 기존 SQL 수정·repair·운영 DB 변경 없음. V103 위치 원장 브랜치 예약과 운영 적용 순서는 별도 확인 필요.
-- 백업 탐색에서 전체 덤프가 암호화 이름을 복원할 수 있는 경로를 확인했다. Task3에서 요청 데이터 제외/격리 dump-restore/활성 승인 gate를 추가 중. 전체 backend 재회귀·최종 독립 리뷰는 아직 완료 주장하지 않는다. BE-075 실제 소비자/실계약·동의/실제 인증 성공·운영 배포와 구분하고 Jira In Progress 유지.
+- Task3 HTTP/회원 파기 회귀154 PASS/fail0/skip0(1m29s), 실제 격리 PostgreSQL11 PASS/fail0/skip0(1m45s). 실제 pg_dump/pg_restore로 요청 데이터0건·감사1건·스키마 보존을 확인했다. 활성에는 backup-exclusion-verified=true가 추가로 필요하며 cleanup 주기 상한은1분이다. 앞선154/153/139는 같은 대상의 발전 단계로 중복 합산하지 않는다.
+- 수동 백업24 PASS(39.707s), 일일 백업 Linux stub15 PASS, 개인정보 로그 검사1 PASS(기존 allowlist14/fail0), 실제 시크릿 메모리 대조44파일/검출false, 로컬 migration guard PASS(기준365f54a5, 새V104만). 운영 스크립트 stub/전체 backend/최종 독립 리뷰는 아직 완료 주장하지 않는다. 저장소 밖 운영 CD controller/기존 사본 검증·BE-075 실제 소비자·실계약/동의·실제 인증 성공·운영 배포는 별도이며 Jira In Progress 유지.
 
 ## 2026-11-05 PortOne TEST 조회 어댑터
 

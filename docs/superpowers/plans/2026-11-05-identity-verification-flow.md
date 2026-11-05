@@ -74,6 +74,6 @@
 - All three repository dump commands pass `--exclude-table-data=public.identity_verification_request`; schema/audits remain. Isolated restore must have0 identity requests and preserve audit rows.
 - `IdentityVerificationSettings.backupExclusionVerified` defaultsfalse and is required for apiEnabled. All synthetic active fixtures settrue. Actual external CD controller remains unmodified; operator must verify its dump exclusion before enabling real collection.
 
-- [ ] Write failing executable backup argument/gate regressions and run before implementation (no source-text-only assertions). Run isolated PG dump/restore against real pg_dump/pg_restore.
+- [x] Write failing executable backup argument/gate regressions and run before implementation (no source-text-only assertions). Run isolated PG dump/restore against real pg_dump/pg_restore.
 - [ ] Add exclusion options and activation gate. Run backup helper/daily/ops tests, PG tests, full backend `test`, privacy scan and local migration guard; record exact failures/skips/counts.
 - [ ] Complete API/ERD/requirements/retention/review docs, commit and task-done. Generate whole-branch review package, dispatch one fresh reviewer per native execution. Fix Important/Critical via RED→GREEN once and rerun full suite. No deployment/real identity request/Done claims beyond evidence.
