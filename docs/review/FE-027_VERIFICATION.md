@@ -45,3 +45,11 @@ Windows 전체 일반 테스트 실행은 Spring classpath 파일 탐색 지연�
 - 기존 공통 문의 gate·동의/보관/암호화 정책·DB/ERD/Flyway는 변경하지 않는다. 운영 기본 차단과 정책 미정은 유지한다.
 - 전화번호를 공개하고 외부 발신하는 대신 앱 내 동의 기반 상담을 연결한 범위다. 접수는 실제 전달·상담 성사·유효 문의·매출이 아니다.
 - 독립 리뷰가 실행 판단을 보류한 HTTP/PG 결과는 직접 확인하고, 네이티브·실서버·외부 전달은 위 한계로 명시한다. 문서·머지 여부만으로 Jira Done을 주장하지 않는다.
+
+## MR 제출 전 통합·재검증 — 2026-11-05
+
+- 사용자 요청으로 완료 코드 push/MR 생성을 진행한다. 최신 develop `ff44e2f8`을 일반 merge `0dcb7ab9`로 반영했다. 관리자 매물 운영 화면·AI 부하 평가 문서 7개 파일만 유입됐으며 FE-027 구현 커밋 `29e24994` 대비 backend/frontend 제품·테스트 소스는 동일하다.
+- 현재 frontend 전체 `npm test`를 다시 실행해 423/423·skip/fail 0, lint 오류 0(기존 경고 2), typecheck 통과를 확인했다.
+- 통합된 admin 전체 46 suites / 541 tests 통과, typecheck·Vite production build 통과. 기존 500kB 초과 번들 경고는 유지하며 숨기거나 무관한 번들 변경은 하지 않았다. 최초 시도는 node_modules 부재로 실행기를 찾지 못했으며, 기존 lockfile을 로컬 캐시에서 설치한 뒤 실제 통과 결과만 집계했다.
+- backend/frontend 소스가 동일하므로 위 Linux 3,834 통과·40 skip 및 PostgreSQL 22/22 결과의 코드 기준도 일치한다. 이를 전체 backend를 이번 단계에서 다시 실행한 것으로 표현하지 않는다.
+- 브랜치/작업 트리를 유지한다. develop 직접 push, force push, MR 병합, 운영 배포·문의 활성화, 다른 Jira 업무 상태 변경은 수행하지 않는다.
