@@ -190,11 +190,12 @@ export function ApartmentTransactionSheet({
 
   const items = transactionsQuery.data?.content ?? [];
   const totalElements = transactionsQuery.data?.totalElements ?? 0;
-  const areaChips = buildAreaChips(latestArea, [
-    ...(areaSourceQuery.data?.content ?? []).map((transaction) => transaction.exclusiveArea),
-    // 고른 면적은 결과가 0건이어도 칩이 남아 있어야 합니다.
-    area ?? null,
-  ]);
+  // 고른 면적(챗봇 조건 면적 포함)은 결과가 0건이어도 칩으로 남고, 그 칩의 대표 값이 됩니다.
+  const areaChips = buildAreaChips(
+    latestArea,
+    (areaSourceQuery.data?.content ?? []).map((transaction) => transaction.exclusiveArea),
+    area,
+  );
   const listState = resolveTransactionListState({
     isError: transactionsQuery.isError,
     isPending: transactionsQuery.isPending,

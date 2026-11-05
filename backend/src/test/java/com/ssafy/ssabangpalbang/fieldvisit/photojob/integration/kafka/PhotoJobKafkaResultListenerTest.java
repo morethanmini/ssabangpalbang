@@ -159,6 +159,80 @@ class PhotoJobKafkaResultListenerTest {
         )).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void 항목_추천_결과는_빈_목록도_받는다() {
+        receive("""
+                {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"ITEM_SUGGESTION",
+                 "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+                 "suggestion":{"state":"SUCCEEDED","suggestions":[],
+                               "meta":{"model":"m","promptVersion":"sug-v1"}}}
+                """);
+
+        verify(handler).handleSuggestionCompleted(
+                eq("pjob-1"), eq(1), any(PhotoJobResultMessage.Suggestion.class), any(OffsetDateTime.class)
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // 관찰은 Kafka로 받지 않는다(GPU 워커 내부 API)
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+             "observation":{"state":"SUCCEEDED","observations":[],"meta":{"model":"m","promptVersion":"p"}}}
+            """,
+            // 분석 단계인데 schemaVersion 1
+            """
+            {"schemaVersion":1,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"PROCESSING","startedAt":"2026-10-30T20:00:00+09:00"}
+            """,
+            // 품질 점검인데 schemaVersion 2
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"QUALITY_CHECK",
+             "status":"PROCESSING","startedAt":"2026-10-30T20:00:00+09:00"}
+            """,
+            // 관찰 결과 없이 완료
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00"}
+            """,
+            // 메타데이터 없음
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+             "observation":{"state":"SUCCEEDED","observations":[]}}
+            """,
+            // 숫자 신뢰도 등 정해진 값 밖의 uncertainty
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"ITEM_SUGGESTION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+             "suggestion":{"state":"SUCCEEDED","meta":{"model":"m","promptVersion":"p"},
+                           "suggestions":[{"observationId":"obs-1","checklistItemId":501,
+                                           "observationText":"t","reason":"r","uncertainty":"0.9"}]}}
+            """,
+            // 다른 단계의 결과 필드
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"ITEM_SUGGESTION",
+             "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+             "observation":{"state":"SUCCEEDED","observations":[],"meta":{"model":"m","promptVersion":"p"}},
+             "suggestion":{"state":"SUCCEEDED","suggestions":[],"meta":{"model":"m","promptVersion":"p"}}}
+            """,
+            // 실패 결과에 분석 내용
+            """
+            {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
+             "status":"FAILED","failCode":"VLM_TIMEOUT","failReason":"t","retryable":true,
+             "failedAt":"2026-10-30T20:00:02+09:00",
+             "observation":{"state":"SUCCEEDED","observations":[],"meta":{"model":"m","promptVersion":"p"}}}
+            """
+    })
+    void 분석_단계_계약을_어긴_결과는_거부한다(String payload) {
+        assertThatThrownBy(() -> receive(payload)).isInstanceOf(IllegalArgumentException.class);
+        verify(handler, never()).handleObservationCompleted(anyString(), anyInt(), any(), any());
+        verify(handler, never()).handleSuggestionCompleted(anyString(), anyInt(), any(), any());
+        verify(handler, never()).markProcessing(anyString(), anyInt(), any(), any());
+        verify(handler, never()).handleFailure(anyString(), anyInt(), any(), anyString(), anyString(), anyBoolean(), any());
+    }
+
     private void receive(String payload) {
         listener.receive(payload, "pjob-1", "topic", 0, 0L);
     }

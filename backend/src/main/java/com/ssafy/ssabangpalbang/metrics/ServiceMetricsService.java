@@ -16,6 +16,13 @@ public class ServiceMetricsService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final MetricsPolicy policy;
+    @Transactional(readOnly=true)
+    public String storedConsentVersion(long member) {
+        if(member<=0||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM member WHERE id=? AND status='ACTIVE' AND deleted_at IS NULL)",Boolean.class,member)))
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        var rows=jdbc.queryForList("SELECT version FROM service_metric_consent WHERE member_id=?",String.class,member);
+        return rows.isEmpty()?null:rows.get(0);
+    }
 
     public void consent(long member, String version) {
         requireReady(); lockMember(member);
@@ -39,13 +46,14 @@ public class ServiceMetricsService {
         lockMember(member); requireConsent(member);
         return insert(member,r,"CLIENT",null,clock.instant());
     }
-    /** Internal fact port; callers supply a stable source-row ID, never an HTTP financial assertion. */
+    /** Member application facts only. Financial facts use the independent business ledger. */
     public boolean recordServer(long member, MetricType type, long sourceId) {
         return recordServerAt(member,type,sourceId,clock.instant());
     }
     public boolean recordServerAt(long member, MetricType type, long sourceId,Instant occurredAt) {
         if (!policy.ready()) return false;
-        if(type==null||type.clientAllowed()||sourceId<=0)invalid();
+        if(type==null||!Set.of(MetricType.ONBOARDING_COMPLETED,MetricType.STUDY_JOINED,MetricType.FIELD_RECORD_CREATED,
+                MetricType.REPORT_COMPLETED,MetricType.REPORT_PUBLISHED).contains(type)||sourceId<=0)invalid();
         lockMember(member);
         if(!hasConsent(member))return false;
         Instant consentAt=jdbc.queryForObject("SELECT agreed_at FROM service_metric_consent WHERE member_id=?",(rs,n)->rs.getTimestamp(1).toInstant(),member);
@@ -54,6 +62,17 @@ public class ServiceMetricsService {
         return insert(member,new MetricRequest(id,type,"GENERAL",sourceId,"APP"),"SERVER",null,occurredAt);
     }
     Instant cutoff(){return clock.instant().minus(Duration.ofDays(Math.max(0,policy.retentionDays())));}
+    /** UUID inquiry source is never truncated into the numeric resource ID namespace. */
+    public boolean recordInquiryAt(long member,MetricType type,UUID source,long business,Instant at) {
+        if(!policy.ready())return false;
+        if(source==null||business<=0||!Set.of(MetricType.INQUIRY_RECEIVED,MetricType.INQUIRY_DELIVERED,MetricType.INQUIRY_COMPLETED,MetricType.INQUIRY_ACCEPTED,MetricType.INQUIRY_VALID).contains(type))invalid();
+        lockMember(member);
+        if(!hasConsent(member))return false;
+        Instant agreed=jdbc.queryForObject("SELECT agreed_at FROM service_metric_consent WHERE member_id=?",(rs,n)->rs.getTimestamp(1).toInstant(),member);
+        if(at==null||at.isBefore(agreed)||at.isAfter(clock.instant())||!at.isAfter(cutoff()))return false;
+        UUID event=UUID.nameUUIDFromBytes(("INQUIRY:"+type+":"+source).getBytes(StandardCharsets.UTF_8));
+        return insert(member,new MetricRequest(event,type,"GENERAL",null,"APP"),"SERVER",business,at);
+    }
     private boolean insert(long member,MetricRequest r,String origin,Long business,Instant now) {
         String fingerprint=hash(r.type()+"|"+r.resourceKind()+"|"+r.resourceId()+"|"+r.placement()+"|"+origin);
         int count=jdbc.update("""
@@ -74,6 +93,7 @@ public class ServiceMetricsService {
             SELECT (occurred_at AT TIME ZONE 'Asia/Seoul')::date AS day,event_type,origin,
               count(*) AS events,count(DISTINCT member_id) AS members
             FROM service_metric_event WHERE occurred_at>=? AND occurred_at<? AND expires_at>?
+              AND event_type NOT IN ('CONTRACT_SIGNED','INVOICE_ISSUED','PAYMENT_RECEIVED')
             GROUP BY day,event_type,origin ORDER BY day,event_type,origin
             """,(rs,n)->new MetricSummary(rs.getDate("day").toLocalDate(),rs.getString("event_type"),
                 rs.getString("origin"),rs.getLong("events"),rs.getLong("members")),

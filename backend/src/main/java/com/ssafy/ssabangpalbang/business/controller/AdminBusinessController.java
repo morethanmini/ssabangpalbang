@@ -1,9 +1,12 @@
 package com.ssafy.ssabangpalbang.business.controller;
 
+import com.ssafy.ssabangpalbang.business.domain.BusinessType;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessCreateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessUpdateRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessStatusChangeRequest;
 import com.ssafy.ssabangpalbang.business.dto.request.BusinessDeleteRequest;
+import com.ssafy.ssabangpalbang.business.dto.response.BusinessAuditListResponse;
+import com.ssafy.ssabangpalbang.business.dto.response.BusinessLinksResponse;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessListResponse;
 import com.ssafy.ssabangpalbang.business.dto.response.BusinessResponse;
 import com.ssafy.ssabangpalbang.business.response.BusinessResponseCode;
@@ -20,6 +23,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -40,17 +45,32 @@ public class AdminBusinessController {
     }
 
     @GetMapping
-    @Operation(summary = "관리자 업체 목록", description = "등록 관리자와 무관하게 모든 관리자가 조회합니다. 과거 신청 초안은 제외합니다.")
+    @Operation(summary = "관리자 업체 목록", description = "등록 관리자와 무관하게 모든 관리자가 조회합니다. 과거 신청 초안은 제외합니다. type을 여러 번 주면 그 유형만 돌려줍니다.")
     public ApiResponse<BusinessListResponse> list(
+            @RequestParam(name = "type", required = false) List<BusinessType> types,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success(BusinessResponseCode.BUSINESS_LIST_SUCCESS, service.list(page, size));
+        return ApiResponse.success(BusinessResponseCode.BUSINESS_LIST_SUCCESS, service.list(types, page, size));
     }
 
     @GetMapping("/{businessId}")
     @Operation(summary = "관리자 업체 상세 조회")
     public ApiResponse<BusinessResponse> get(@PathVariable @Positive Long businessId) {
         return ApiResponse.success(BusinessResponseCode.BUSINESS_GET_SUCCESS, service.get(businessId));
+    }
+
+    @GetMapping("/{businessId}/audits")
+    @Operation(summary = "관리자 업체 변경 이력", description = "최신순. 삭제된 업체도 조회합니다.")
+    public ApiResponse<BusinessAuditListResponse> audits(@PathVariable @Positive Long businessId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.success(BusinessResponseCode.BUSINESS_AUDIT_SUCCESS, service.audits(businessId, page, size));
+    }
+
+    @GetMapping("/{businessId}/links")
+    @Operation(summary = "업체에 연결된 콘텐츠 수", description = "삭제되지 않은 광고·제휴·중개사무소·매물 수. 상태 변경·삭제 전 영향 확인용입니다.")
+    public ApiResponse<BusinessLinksResponse> links(@PathVariable @Positive Long businessId) {
+        return ApiResponse.success(BusinessResponseCode.BUSINESS_LINKS_SUCCESS, service.links(businessId));
     }
 
     @PutMapping("/{businessId}")

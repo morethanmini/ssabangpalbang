@@ -151,6 +151,32 @@ public class MemberDataPurgeRepository {
                 memberId
         );
         markFilesForErasure(memberId, now, "'FIELD_PHOTO', 'STT_AUDIO'");
+        markResidenceEvidenceForDestruction(memberId, now);
+    }
+
+    /**
+     * 거주 증빙 원본(INF-007/221)은 파기 시각만 {@code min(기존, 지금)}으로 당긴다. 저장소 삭제는
+     * ResidenceEvidenceDestructionService가 한다. 더 이른 파기 예약이 이미 있으면 그 시각·사유를 둔다.
+     */
+    private void markResidenceEvidenceForDestruction(Long memberId, Timestamp now) {
+        jdbcTemplate.update(
+                """
+                        UPDATE residence_evidence_file
+                        SET destroy_reason = CASE
+                                WHEN destroy_after IS NULL OR destroy_after > ? THEN 'MEMBER_PURGED'
+                                ELSE destroy_reason
+                            END,
+                            destroy_after = LEAST(COALESCE(destroy_after, ?), ?),
+                            updated_at = ?
+                        WHERE member_id = ?
+                          AND destroyed_at IS NULL
+                        """,
+                now,
+                now,
+                now,
+                now,
+                memberId
+        );
     }
 
     /**

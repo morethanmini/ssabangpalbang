@@ -12,6 +12,7 @@ public enum CampaignResponseCode implements ResponseCode {
     CAMPAIGN_ALREADY_CREATED("CAMPAIGN_ALREADY_CREATED","현재 캠페인 정보를 반환합니다."),
     CAMPAIGN_GET_SUCCESS("CAMPAIGN_GET_SUCCESS","캠페인을 조회했습니다."),
     CAMPAIGN_LIST_SUCCESS("CAMPAIGN_LIST_SUCCESS","캠페인 목록을 조회했습니다."),
+    CAMPAIGN_AUDIT_SUCCESS("CAMPAIGN_AUDIT_SUCCESS","캠페인 변경·검수 이력을 조회했습니다."),
     CAMPAIGN_UPDATED("CAMPAIGN_UPDATED","새 소재 버전을 저장했습니다. 재검토가 필요합니다."),
     CAMPAIGN_STATUS_CHANGED("CAMPAIGN_STATUS_CHANGED","캠페인 관리 상태를 변경했습니다."),
     CAMPAIGN_REVIEWED("CAMPAIGN_REVIEWED","캠페인 검수 결과를 기록했습니다."),

@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.review.domain.MemberReview;
+import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
 import com.ssafy.ssabangpalbang.review.domain.MemberReviewTag;
 import com.ssafy.ssabangpalbang.review.domain.ReviewTag;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewListResponse;
@@ -30,6 +31,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -63,8 +65,9 @@ class MemberReviewQueryServiceTest {
         MemberReview newest = review(30L, true, "최신 리뷰", "2026-08-03T13:30:00Z");
         MemberReview second = review(20L, false, null, "2026-08-03T13:20:00Z");
         MemberReview extra = review(10L, true, "다음 페이지", "2026-08-03T13:10:00Z");
-        when(memberReviewRepository.findFirstPageByRevieweeId(
+        when(memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
                 2L,
+                MemberReviewStatus.PUBLISHED,
                 PageRequest.of(0, 3)
         )).thenReturn(List.of(newest, second, extra));
         when(memberReviewTagRepository.findByReviewIdIn(any()))
@@ -106,8 +109,9 @@ class MemberReviewQueryServiceTest {
         );
         when(cursorCodec.decode("opaque-cursor", 2L))
                 .thenReturn(cursor);
-        when(memberReviewRepository.findNextPageByRevieweeId(
+        when(memberReviewRepository.findNextPageByRevieweeIdAndStatus(
                 2L,
+                MemberReviewStatus.PUBLISHED,
                 cursor.createdAt(),
                 cursor.reviewId(),
                 PageRequest.of(0, 3)
@@ -139,8 +143,9 @@ class MemberReviewQueryServiceTest {
     @Test
     void 평가가_없으면_빈_요약과_빈_목록을_반환한다() {
         stubActiveMembers(1L, 2L);
-        when(memberReviewRepository.findFirstPageByRevieweeId(
+        when(memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
                 2L,
+                MemberReviewStatus.PUBLISHED,
                 PageRequest.of(0, 21)
         )).thenReturn(List.of());
         when(memberReviewSummaryReader.read(2L))
@@ -155,6 +160,55 @@ class MemberReviewQueryServiceTest {
         assertThat(response.nextCursor()).isNull();
         assertThat(response.hasNext()).isFalse();
         verify(memberReviewTagRepository, never()).findByReviewIdIn(any());
+    }
+
+    @Test
+    void 요약은_공개_평가_기준_리더를_쓰고_프로필과_목록이_같은_값을_준다() {
+        MemberReviewSummaryReader realReader =
+                new MemberReviewSummaryReader(memberReviewRepository);
+        MemberReviewQueryService serviceWithRealReader =
+                new MemberReviewQueryService(
+                        memberRepository,
+                        memberReviewRepository,
+                        memberReviewTagRepository,
+                        realReader,
+                        cursorCodec
+                );
+        stubActiveMembers(1L, 2L);
+        when(memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED,
+                PageRequest.of(0, 21)
+        )).thenReturn(List.of());
+        when(memberReviewRepository.countByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(2L);
+        when(memberReviewRepository.countByRevieweeIdAndStatusAndLikedTrue(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(1L);
+        when(memberReviewRepository.aggregateTagCountsByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(List.of());
+
+        MemberReviewListResponse response =
+                serviceWithRealReader.getReviews(1L, 2L, null, 20);
+
+        assertThat(response.summary().reviewCount()).isEqualTo(2L);
+        assertThat(response.summary().likeReceivedCount()).isEqualTo(1L);
+        // 프로필(MemberService)도 같은 리더를 쓰므로 목록 요약과 같은 값을 받는다.
+        assertThat(realReader.read(2L)).isEqualTo(response.summary());
+        verify(memberReviewRepository, never()).findFirstPageByRevieweeIdAndStatus(
+                any(),
+                eq(MemberReviewStatus.HIDDEN),
+                any()
+        );
+        verify(memberReviewRepository, never()).countByRevieweeIdAndStatus(
+                any(),
+                eq(MemberReviewStatus.HIDDEN)
+        );
     }
 
     @Test

@@ -14,6 +14,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictInt,
+    PrivateAttr,
     field_validator,
     model_validator,
 )
@@ -100,6 +101,23 @@ class ChatbotAnswerSource(BaseModel):
     transactionFilter: TransactionFilter | None = None
 
 
+class ChatbotGeneration(BaseModel):
+    """Server-owned trace of the selected final answer; nulls mean unknown."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["LLM", "TRANSACTION", "STATIC"]
+    provider: str | None = Field(default=None, max_length=200)
+    modelName: str | None = Field(default=None, max_length=200)
+    modelVersion: str | None = Field(default=None, max_length=200)
+    promptVersion: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def non_llm_has_no_model(self) -> "ChatbotGeneration":
+        if self.mode != "LLM" and any((self.provider, self.modelName, self.modelVersion, self.promptVersion)):
+            raise ValueError("non-LLM answers cannot claim a model or prompt")
+        return self
+
+
 class ChatbotAnswerResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -111,6 +129,7 @@ class ChatbotAnswerResponse(BaseModel):
     sources: list[ChatbotAnswerSource] = Field(default_factory=list)
     topSimilarity: float | None = None
     fallbackToWeb: bool = False
+    generation: ChatbotGeneration | None = None
 
     @field_validator("fallbackToWeb")
     @classmethod
@@ -143,6 +162,7 @@ class LlmAnswerPayload(BaseModel):
     """The model answer and the one-based evidence numbers it actually used."""
 
     model_config = ConfigDict(extra="forbid")
+    _generation: ChatbotGeneration | None = PrivateAttr(default=None)
 
     answer: str = Field(min_length=1)
     usedSources: list[StrictInt] = Field(default_factory=list)

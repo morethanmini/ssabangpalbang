@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { appAlert } from '@/components/AppDialog';
+import { type AppAlertButton, appAlert } from '@/components/AppDialog';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   GlassIconButton,
@@ -89,6 +89,11 @@ import {
   type StudyMember,
   type StudyMemberListResult,
 } from '@/features/study/api/types';
+import {
+  StudyQuickEditSheet,
+  type StudyQuickEditTarget,
+} from '@/features/study/StudyQuickEditSheet';
+import { useCancelStudy } from '@/features/study/useStudyManagement';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 
@@ -197,6 +202,16 @@ const STUDY_STATUS_LABELS: Record<MyStudy['status'], string> = {
 };
 
 type StudyFilter = 'ALL' | 'ACTIVE' | 'COMPLETED';
+
+/** 스터디장이고 아직 끝나지 않은(읽기 전용이 아닌) 스터디만 목록에서 수정·삭제 메뉴를 엽니다. */
+function isManageableStudy(study: MyStudy): boolean {
+  return study.role === 'LEADER' && !study.readOnly && study.status !== 'COMPLETED';
+}
+
+/** 서버 스터디 취소(DELETE /studies/{studyId})는 임장 시작 전(모집 중·모집 마감)에만 됩니다. */
+function isDeletableStudy(study: MyStudy): boolean {
+  return study.status === 'RECRUITING' || study.status === 'CLOSED';
+}
 
 const STUDY_FILTERS: { key: StudyFilter; label: string }[] = [
   { key: 'ALL', label: '전체' },
@@ -954,6 +969,7 @@ function StudyList({
   isError,
   isFetchingNextPage,
   isPending,
+  onLongPress,
   onOpen,
   onReview,
   onRetry,
@@ -962,6 +978,8 @@ function StudyList({
   isError: boolean;
   isFetchingNextPage: boolean;
   isPending: boolean;
+  /** 스터디장이 관리할 수 있는 카드를 길게 눌렀을 때(수정·삭제 메뉴). */
+  onLongPress: (study: MyStudy) => void;
   onOpen: (studyId: number) => void;
   onReview: (study: MyStudy) => void;
   onRetry: () => void;
@@ -1067,12 +1085,25 @@ function StudyList({
             : study.status === 'CLOSED'
               ? 'red'
               : 'green';
+        const isManageable = isManageableStudy(study);
 
         return (
           <View key={study.studyId} style={[styles.listCard, styles.studyCard]}>
             <Pressable
+              accessibilityActions={
+                isManageable ? [{ name: 'longpress', label: '스터디 수정·삭제' }] : undefined
+              }
+              accessibilityHint={isManageable ? '길게 누르면 수정하거나 삭제할 수 있어요' : undefined}
               accessibilityLabel={`${study.title}, ${statusLabel}`}
               accessibilityRole="button"
+              onAccessibilityAction={
+                isManageable
+                  ? (event) => {
+                      if (event.nativeEvent.actionName === 'longpress') onLongPress(study);
+                    }
+                  : undefined
+              }
+              onLongPress={isManageable ? () => onLongPress(study) : undefined}
               onPress={() => onOpen(study.studyId)}
               style={({ pressed }) => [styles.studyOpenArea, pressed && styles.cardPressed]}
             >
@@ -1368,7 +1399,14 @@ function FollowingList({
   );
 }
 
-function ProfileReputation({ topTags }: { topTags: ReviewTagSummary[] }) {
+function ProfileReputation({
+  topTags,
+  onOpenReviews,
+}: {
+  topTags: ReviewTagSummary[];
+  /** 있으면 배지를 눌러 받은 평가 목록(신고 진입점, FE-009)으로 간다. */
+  onOpenReviews?: () => void;
+}) {
   // 상위 1~2개만 배지로 노출해 프로필 요약이 길어지지 않게 한다.
   const badges = topTags.slice(0, 2);
 
@@ -1381,17 +1419,33 @@ function ProfileReputation({ topTags }: { topTags: ReviewTagSummary[] }) {
   }
 
   const accessibilityLabel = `대표 태그 ${badges.map((tag) => tag.label).join(', ')}`;
+  const tags = badges.map((tag) => (
+    <View key={tag.code} style={styles.reputationTag}>
+      <Text style={styles.reputationTagEmoji}>{tag.emoji}</Text>
+      <Text numberOfLines={1} style={styles.reputationTagLabel}>
+        {tag.label}
+      </Text>
+    </View>
+  ));
+
+  if (onOpenReviews) {
+    return (
+      <Pressable
+        accessibilityHint="받은 평가 목록을 열어요"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        onPress={onOpenReviews}
+        style={({ pressed }) => [styles.reputationLine, pressed && styles.pressed]}
+      >
+        {tags}
+        <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={14} />
+      </Pressable>
+    );
+  }
 
   return (
     <View accessibilityLabel={accessibilityLabel} style={styles.reputationLine}>
-      {badges.map((tag) => (
-        <View key={tag.code} style={styles.reputationTag}>
-          <Text style={styles.reputationTagEmoji}>{tag.emoji}</Text>
-          <Text numberOfLines={1} style={styles.reputationTagLabel}>
-            {tag.label}
-          </Text>
-        </View>
-      ))}
+      {tags}
     </View>
   );
 }
@@ -1855,6 +1909,8 @@ export default function MyScreen() {
   const isNavigatingRef = useRef(false);
   const [selectedSection, setSelectedSection] = useState<MyPageSectionKey>('studies');
   const [reviewStudy, setReviewStudy] = useState<ReviewSheetStudy | null>(null);
+  const [editStudy, setEditStudy] = useState<StudyQuickEditTarget | null>(null);
+  const cancelStudyMutation = useCancelStudy();
   const [carouselPageHeights, setCarouselPageHeights] = useState<
     Partial<Record<MyPageSectionKey, number>>
   >({});
@@ -1864,6 +1920,60 @@ export default function MyScreen() {
   // TODO: 로그인 화면의 임시 로그인 제거 시 함께 삭제합니다.
   const isTemporaryDevelopmentSession = __DEV__ && accessToken === 'dummy-access-token';
   const myPageDataSource = isTemporaryDevelopmentSession ? 'mock' : 'api';
+
+  const confirmDeleteStudy = (study: MyStudy) => {
+    appAlert(
+      '스터디를 삭제할까요?',
+      '삭제하면 모집·신청·채팅·일정을 더 이상 쓸 수 없고, 스터디원과 신청자에게 알림이 가요. 되돌릴 수 없어요.',
+      [
+        { text: '닫기', style: 'cancel' },
+        {
+          text: '삭제',
+          style: 'destructive',
+          onPress: () =>
+            cancelStudyMutation.mutate(study.studyId, {
+              onSuccess: () => appAlert('스터디를 삭제했어요'),
+              onError: (error) =>
+                appAlert(
+                  '스터디를 삭제하지 못했어요',
+                  error instanceof Error ? error.message : undefined,
+                ),
+            }),
+        },
+      ],
+    );
+  };
+
+  const handleStudyLongPress = (study: MyStudy) => {
+    if (isTemporaryDevelopmentSession) {
+      appAlert('미리보기', '실제 로그인 후 스터디를 수정하거나 삭제할 수 있습니다.');
+      return;
+    }
+    if (cancelStudyMutation.isPending) return;
+
+    const canDelete = isDeletableStudy(study);
+    const buttons: AppAlertButton[] = [
+      {
+        text: '수정',
+        onPress: () =>
+          setEditStudy({
+            studyId: study.studyId,
+            title: study.title,
+            apartmentName: study.apartment.name,
+          }),
+      },
+    ];
+    if (canDelete) {
+      buttons.push({ text: '삭제', style: 'destructive', onPress: () => confirmDeleteStudy(study) });
+    }
+    buttons.push({ text: '닫기', style: 'cancel' });
+
+    appAlert(
+      study.title,
+      canDelete ? '스터디명과 정원을 바꾸거나 스터디를 삭제할 수 있어요.' : '임장이 시작된 스터디는 삭제할 수 없어요.',
+      buttons,
+    );
+  };
   const profileQuery = useQuery({
     queryKey: myPageQueryKeys.profile(sessionVersion),
     queryFn: getMyProfile,
@@ -2256,7 +2366,18 @@ export default function MyScreen() {
                     </View>
                   ) : null}
                 </View>
-                {!isCoreTrack && <ProfileReputation topTags={reviewSummary.topTags} />}
+                {!isCoreTrack && (
+                  <ProfileReputation
+                    onOpenReviews={
+                      !isTemporaryDevelopmentSession &&
+                      typeof profileMemberId === 'number' &&
+                      reviewSummary.reviewCount > 0
+                        ? () => router.push(`/(app)/member/${profileMemberId}/reviews`)
+                        : undefined
+                    }
+                    topTags={reviewSummary.topTags}
+                  />
+                )}
               </View>
               {profileQuery.isError && !isTemporaryDevelopmentSession ? (
                 <Pressable
@@ -2322,6 +2443,7 @@ export default function MyScreen() {
                   isError={studiesQuery.isError}
                   isFetchingNextPage={studiesQuery.isFetchingNextPage}
                   isPending={studiesQuery.isPending}
+                  onLongPress={handleStudyLongPress}
                   onOpen={(studyId) =>
                     navigateOnce({ pathname: '/(app)/study/[id]', params: { id: String(studyId) } })
                   }
@@ -2384,6 +2506,13 @@ export default function MyScreen() {
           onClose={() => setReviewStudy(null)}
           study={reviewStudy}
           viewerMemberId={profile?.memberId}
+        />
+      ) : null}
+      {!isCoreTrack && editStudy ? (
+        <StudyQuickEditSheet
+          key={editStudy.studyId}
+          onClose={() => setEditStudy(null)}
+          study={editStudy}
         />
       ) : null}
     </View>

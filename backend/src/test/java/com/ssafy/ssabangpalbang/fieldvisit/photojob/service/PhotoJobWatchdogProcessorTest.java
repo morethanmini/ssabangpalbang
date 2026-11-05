@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.photojob.service;
 
+import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftAnalysisService;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
@@ -29,7 +30,8 @@ class PhotoJobWatchdogProcessorTest {
         repository = mock(PhotoJobRepository.class);
         processor = new PhotoJobWatchdogProcessor(
                 repository,
-                PhotoJobPropertiesFixture.enabled(10)
+                PhotoJobPropertiesFixture.enabled(10),
+                mock(PhotoDraftAnalysisService.class)
         );
         job = PhotoJob.create("pjob-1", 900L, 42L, 7L, 300L, PhotoJobStage.QUALITY_CHECK, T0);
         when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(job));

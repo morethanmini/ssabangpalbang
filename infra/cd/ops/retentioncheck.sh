@@ -5,9 +5,15 @@
 #   2. withdrawal ledger by status, withdrawn members without a ledger, rows the BE-016 purge
 #      extension targets (actor notifications and application intros per ledger state, sent messages
 #      of deleteContents withdrawals), expired STT audio still in storage
+#   2-1. residence evidence (S15P31F104-221, V88): the two feature flags of the running app (true/false/
+#      ABSENT/OTHER only), stored and not yet destroyed originals, originals past destroy_after, admin
+#      views and denials of the last 31 days (monthly access check, PM-010 #6). Before V88 is applied
+#      the counts print TABLE_ABSENT (to_regclass guard).
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged
-#   4. log settings: Docker LogConfig per container, nginx logrotate, PostgreSQL log settings
+#   4. log settings: Docker LogConfig per container, nginx logrotate, whether the nginx access log
+#      format writes query strings, personal-data-like line counts in the app/ai logs of the last
+#      7 days (counts only, S15P31F104-98), PostgreSQL log settings
 #   5. Kafka STT topic retention.ms, Redis appendonly (from the container command, no AUTH)
 # Changes nothing. Prints counts and settings only: never e-mail, nickname, coordinates, tokens or
 # message bodies. Every lookup is required: one failure makes the step FAIL.
@@ -51,6 +57,29 @@ setting() {
     req_fail RETENTION_SETTING "$2"; kv "$1" QUERY_FAILED; return
   fi
   if [[ $v =~ ^-?[A-Za-z0-9_]{1,40}$ ]]; then kv "$1" "$v"; else req_fail RETENTION_SETTING_UNEXPECTED "$2"; kv "$1" UNEXPECTED; fi
+}
+
+# table_count NAME LABEL TABLE SQL: like count, for a table a later migration creates. TABLE_ABSENT
+# when the table does not exist (yet); the count query is never sent then.
+table_count() {
+  local present
+  if ! present=$(pg_ro "SELECT to_regclass('public.$3') IS NOT NULL" 2>>"$ERRLOG"); then
+    req_fail RETENTION_QUERY "$2"; kv "$1" QUERY_FAILED; return
+  fi
+  case "$present" in
+    t) count "$1" "$2" "$4" ;;
+    f) kv "$1" TABLE_ABSENT ;;
+    *) req_fail RETENTION_QUERY_UNEXPECTED "$2"; kv "$1" UNEXPECTED ;;
+  esac
+}
+
+# app_flag VALUE_OR_<absent>: a feature flag of the app container shown as true/false/ABSENT/OTHER only.
+app_flag() {
+  case "$1" in
+    '<absent>') echo 'ABSENT (code default false)' ;;
+    true|false) echo "$1" ;;
+    *) echo OTHER ;;
+  esac
 }
 
 age_days() { echo $(( (NOW - ${1%.*}) / 86400 )); }
@@ -155,10 +184,40 @@ elif [ -n "$COMPLETED_N" ]; then
   kv COMPLETED_REPURGE_DECISION "NOT_NEEDED (COMPLETED=$COMPLETED_N, BE-016 targets still present=0)"
 fi
 
+sec "2-1. residence evidence (S15P31F104-221, counts only; flags are true/false/ABSENT/OTHER)"
+# Production keeps both flags off (code default false, not in Compose). Keys, URLs and admin IDs are never read.
+if EVENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>>"$ERRLOG"); then
+  for ev_pair in RESIDENCE_EVIDENCE_ENABLED:SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED \
+              RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED:SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED; do
+    ev_name=${ev_pair%%:*}; ev_key=${ev_pair#*:}
+    if printf '%s\n' "$EVENV" | grep -q "^$ev_key="; then
+      kv "$ev_name" "$(app_flag "$(printf '%s\n' "$EVENV" | sed -n "s/^$ev_key=//p" | tail -1)")"
+    else
+      kv "$ev_name" "$(app_flag '<absent>')"
+    fi
+  done
+else
+  req_fail APP_ENV_UNREADABLE "$APP"; kv RESIDENCE_EVIDENCE_ENABLED UNREADABLE
+fi
+table_count RESIDENCE_EVIDENCE_STORED evidence_stored residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE status = 'STORED'"
+# Originals not destroyed yet (PENDING or STORED, any deadline): needed before turning the feature off.
+table_count RESIDENCE_EVIDENCE_NOT_DESTROYED evidence_not_destroyed residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE destroyed_at IS NULL"
+# Due for destruction but still in storage: 0 after one destruction run (10 min) when the job is on.
+table_count RESIDENCE_EVIDENCE_DESTROY_OVERDUE evidence_overdue residence_evidence_file \
+  "SELECT count(*) FROM residence_evidence_file WHERE destroy_after <= now() AND destroyed_at IS NULL"
+table_count EVIDENCE_VIEWS_LAST_31D evidence_views residence_evidence_access_log \
+  "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEWED' AND created_at >= now() - interval '31 days'"
+table_count EVIDENCE_VIEW_DENIALS_LAST_31D evidence_denials residence_evidence_access_log \
+  "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
+
 sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
-# Same three dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228 rehearsal.
+# Same dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228
+# rehearsal and the daily backup (infra/backup/f104-daily-backup, S15P31F104-98).
 if DUMPS=$(sudo -n find "$CFG/cd" -maxdepth 3 -type f \( -path "$CFG/cd/db-auto-bootstrap-*/pre-migration.dump" \
-             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \) \
+             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \
+             -o -path "$CFG/cd/daily-backup-*/prod.dump" \) \
              -printf '%T@ %p\n' 2>>"$ERRLOG"); then
   total=0; over=0; newest=
   while read -r mtime path; do
@@ -236,6 +295,92 @@ elif [ "$NL_STATE" = ABSENT ]; then
 else
   req_fail NGINX_LOG_DIR_UNREADABLE "$NGINX_LOG_DIR ${NL_STATE:-sudo failed}"; kv NGINX_LOG_FILES UNREADABLE
 fi
+# nginx access log format (S15P31F104-98): whether the formats access_log uses write the query string.
+# $request, $request_uri, $args, $query_string (and $arg_<name>) carry it; $uri alone does not. An
+# access_log without a format name uses nginx's built-in combined ("$request" -> yes). access_log off
+# is ignored. Only format names and yes/no are printed, never the configuration itself.
+if NGINX_T=$(sudo -n nginx -T 2>>"$ERRLOG") && [ -n "$NGINX_T" ]; then
+  NGINX_ACCESS=$(printf '%s\n' "$NGINX_T" | python3 -c '
+import re, sys
+
+def statements(text):
+    # nginx tokens: quoted strings, comments, ; { } end a statement
+    words, word, quote, i = [], "", None, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(text):
+                word += text[i + 1]; i += 2; continue
+            if ch == quote:
+                quote = None
+            else:
+                word += ch
+        elif ch in "\"'"'"'":
+            quote = ch
+        elif ch == "#" and not word:
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        elif ch.isspace() or ch in ";{}":
+            if word:
+                words.append(word); word = ""
+            if ch in ";{}":
+                if words:
+                    yield words
+                words = []
+        else:
+            word += ch
+        i += 1
+
+QUERY = re.compile(r"\$\{?(request|request_uri|args|query_string|arg_[A-Za-z0-9_]+)\}?(?![A-Za-z0-9_])")
+formats = {"combined": "$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\""}
+used, off_seen = [], False
+for w in statements(sys.stdin.read()):
+    if w[0] == "log_format" and len(w) >= 2:
+        formats[w[1]] = " ".join(x for x in w[2:] if not x.startswith("escape="))
+    elif w[0] == "access_log" and len(w) >= 2:
+        if w[1] == "off":
+            off_seen = True
+        elif len(w) >= 3 and "=" not in w[2] and w[2] != "gzip":
+            used.append(w[2])
+        else:
+            used.append("default")
+if not used and not off_seen:
+    used = ["default"]  # no access_log at all: nginx logs to its default file in combined
+names = sorted(set(used))
+verdicts = set()
+for n in names:
+    body = formats.get("combined" if n == "default" else n)
+    verdicts.add("UNKNOWN" if body is None else ("yes" if QUERY.search(body) else "no"))
+shown = " ".join(n if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", n) else "OTHER" for n in names) or "off"
+print(shown + "|" + ("yes" if "yes" in verdicts else "UNKNOWN" if "UNKNOWN" in verdicts else "no"))' 2>>"$ERRLOG")
+fi
+if [ -n "${NGINX_ACCESS:-}" ]; then
+  kv NGINX_ACCESS_LOG_FORMATS "${NGINX_ACCESS%|*}"
+  kv NGINX_ACCESS_LOG_QUERY "${NGINX_ACCESS##*|}"
+else
+  req_fail NGINX_CONFIG_UNREADABLE "nginx -T"; kv NGINX_ACCESS_LOG_FORMATS UNKNOWN; kv NGINX_ACCESS_LOG_QUERY UNKNOWN
+fi
+# Personal-data-like lines in the app and ai logs of the last 7 days (S15P31F104-98): line counts per
+# pattern only. The log goes straight from docker logs into grep -c; nothing is stored or printed.
+LOG_PII_PATTERNS="email=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}
+phone=01[016789][- ]?[0-9]{3,4}[- ]?[0-9]{4}
+bearer=[Bb]earer [A-Za-z0-9._-]{10,}
+signed_url=X-Amz-(Signature|Credential)=
+password_kv=(password|passwd|secret)[\"']?[=:]"
+for c in "$APP" "$AI"; do
+  counts=; unreadable=
+  while IFS= read -r p; do
+    # the subshell's status is docker's (grep -c exits 1 for zero matches)
+    if n=$(docker logs --since 168h "$c" 2>&1 < /dev/null | grep -a -c -E -- "${p#*=}"; exit "${PIPESTATUS[0]}") && [[ $n =~ ^[0-9]+$ ]]; then
+      counts="$counts ${p%%=*}=$n"
+    else
+      counts="$counts ${p%%=*}=UNREADABLE"; unreadable=1
+    fi
+  done <<< "$LOG_PII_PATTERNS"
+  [ -n "$unreadable" ] && req_fail LOG_SAMPLE "$c"
+  kv "LOG_PII_LIKE $c" "${counts# }"
+done
 setting PG_LOG_STATEMENT log_statement "SHOW log_statement"
 setting PG_LOG_MIN_ERROR_STATEMENT log_min_error_statement "SHOW log_min_error_statement"
 setting PG_LOG_MIN_DURATION_STATEMENT log_min_duration_statement "SHOW log_min_duration_statement"

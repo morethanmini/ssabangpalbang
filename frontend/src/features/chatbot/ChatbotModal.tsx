@@ -517,7 +517,9 @@ function LocationNotice({
 }
 
 function PhotoStrip({ message }: { message: ChatbotMessage }) {
-  const photos = selectDisplayPhotos(message.photos, Date.now());
+  // 만료 판정 기준 시각은 카드를 처음 그릴 때 한 번만 잡습니다(렌더마다 바뀌지 않게).
+  const [now] = useState(() => Date.now());
+  const photos = selectDisplayPhotos(message.photos, now);
   if (photos.length === 0) {
     return null;
   }

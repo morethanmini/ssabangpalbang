@@ -31,6 +31,7 @@ import {
   type ListingAudit,
   type ListingChecks,
   type ListingDecision,
+  type ListingLifecycleAction,
   type ListingStatus,
 } from '@/api/listings';
 import { BRAND } from '@/brand';
@@ -39,7 +40,13 @@ import { BmPhotoManager } from '@/features/bm/photos/BmPhotoManager';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { formatAdminId, formatDateTime } from '@/utils/format';
 
+import { ListingLifecycleModal } from './ListingLifecycleModal';
 import {
+  availableLifecycleActions,
+  EFFECTIVE_STATE_COLORS,
+  EFFECTIVE_STATE_LABELS,
+  LIFECYCLE_ACTION_LABELS,
+  LIFECYCLE_STATE_LABELS,
   LISTING_AUDIT_LABELS,
   LISTING_DECISION_LABELS,
   LISTING_ERROR_COPY,
@@ -55,7 +62,11 @@ import {
 
 const STALE_CODES = ['LISTING_VERSION_CONFLICT', 'LISTING_STATUS_INVALID'];
 
-type Action = { kind: 'status'; to: ListingStatus } | { kind: 'delete' } | { kind: 'review' };
+type Action =
+  | { kind: 'status'; to: ListingStatus }
+  | { kind: 'delete' }
+  | { kind: 'review' }
+  | { kind: 'lifecycle'; action: ListingLifecycleAction };
 
 const or = (value: string | number | null | undefined) =>
   value === null || value === undefined || value === '' ? '—' : String(value);
@@ -124,6 +135,9 @@ function ListingDetail({
   const listing = query.data;
   const c = listing.details.content;
   const apt = listing.apartment;
+  const lc = listing.lifecycle;
+  const lifecycleActions = availableLifecycleActions(listing);
+  const terminal = lc.state === 'COMPLETED' || lc.state === 'EXPIRED';
 
   return (
     <Flex vertical gap={16}>
@@ -134,6 +148,11 @@ function ListingDetail({
         <Tag color={LISTING_STATUS_COLORS[listing.status]}>
           {LISTING_STATUS_LABELS[listing.status]}
         </Tag>
+        {listing.effectiveState !== listing.status && (
+          <Tag color={EFFECTIVE_STATE_COLORS[listing.effectiveState]}>
+            {EFFECTIVE_STATE_LABELS[listing.effectiveState]}
+          </Tag>
+        )}
         <Tag>상세 {listing.detailsRevision}판</Tag>
       </Flex>
 
@@ -176,6 +195,13 @@ function ListingDetail({
         <Descriptions.Item label="입주·확인일">
           {or(c.moveInDescription)} · 확인 {or(c.confirmedOn)}
         </Descriptions.Item>
+        <Descriptions.Item label="운영 상태">
+          {LIFECYCLE_STATE_LABELS[lc.state]}
+          {lc.confirmationPending && lc.state !== 'NEEDS_CONFIRMATION' ? ' · 재확인 요청 중' : ''}
+          {' · '}재확인 기한 {lc.confirmationDueAt ? formatDateTime(lc.confirmationDueAt) : '—'}
+          {' · '}만료 {lc.expiresAt ? formatDateTime(lc.expiresAt) : '—'}
+          {lc.lastConfirmedAt && ` · 마지막 확인 ${formatDateTime(lc.lastConfirmedAt)}`}
+        </Descriptions.Item>
         <Descriptions.Item label="공개 연락처">{or(c.publicContact)}</Descriptions.Item>
         <Descriptions.Item label="원본 근거">{or(c.sourceEvidence)}</Descriptions.Item>
         <Descriptions.Item label="사진 근거">{c.photos.length}개</Descriptions.Item>
@@ -191,13 +217,15 @@ function ListingDetail({
       </Descriptions>
 
       <Flex gap={8} wrap>
-        <Button onClick={() => onEdit(listing)}>상세 수정</Button>
-        {listing.status === 'PENDING_REVIEW' && (
+        <Button disabled={terminal} onClick={() => onEdit(listing)}>
+          상세 수정
+        </Button>
+        {listing.status === 'PENDING_REVIEW' && !terminal && (
           <Button type="primary" disabled={!apt} onClick={() => setAction({ kind: 'review' })}>
             검수
           </Button>
         )}
-        {nextListingStatuses(listing.status).map((to) => (
+        {(terminal ? [] : nextListingStatuses(listing.status)).map((to) => (
           <Button key={to} onClick={() => setAction({ kind: 'status', to })}>
             {listingTransitionLabel(listing.status, to)}
           </Button>
@@ -206,9 +234,19 @@ function ListingDetail({
           삭제
         </Button>
       </Flex>
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        만료·거래완료·복구는 서버 기능(BE-052)이 준비되면 추가돼요.
-      </Typography.Text>
+      <Flex gap={8} wrap align="center">
+        <Typography.Text type="secondary">운영</Typography.Text>
+        {lifecycleActions.map((lifecycle) => (
+          <Button
+            key={lifecycle}
+            size="small"
+            danger={lifecycle === 'COMPLETE' || lifecycle === 'EXPIRE'}
+            onClick={() => setAction({ kind: 'lifecycle', action: lifecycle })}
+          >
+            {LIFECYCLE_ACTION_LABELS[lifecycle]}
+          </Button>
+        ))}
+      </Flex>
 
       <Divider titlePlacement="start">사진</Divider>
       <BmPhotoManager
@@ -245,7 +283,7 @@ function ListingDetail({
       <ReasonModal
         listing={listing}
         officeReady={office.data?.readiness.listingReady ?? false}
-        action={action?.kind === 'review' ? null : action}
+        action={action?.kind === 'status' || action?.kind === 'delete' ? action : null}
         onClose={() => setAction(null)}
         onSaved={(deleted) => {
           setAction(null);
@@ -254,6 +292,16 @@ function ListingDetail({
             queryClient.removeQueries({ queryKey: listingKeys.detail(id) });
             onClose();
           } else refreshAfterChange();
+        }}
+        onError={refreshAfterError}
+      />
+      <ListingLifecycleModal
+        listing={listing}
+        action={action?.kind === 'lifecycle' ? action.action : null}
+        onClose={() => setAction(null)}
+        onSaved={() => {
+          setAction(null);
+          refreshAfterChange();
         }}
         onError={refreshAfterError}
       />
@@ -282,7 +330,7 @@ function ReasonModal({
 }: {
   listing: Listing;
   officeReady: boolean;
-  action: Exclude<Action, { kind: 'review' }> | null;
+  action: Extract<Action, { kind: 'status' | 'delete' }> | null;
   onClose: () => void;
   onSaved: (deleted: boolean) => void;
   onError: (error: unknown) => boolean;
@@ -292,7 +340,7 @@ function ReasonModal({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const mutation = useMutation({
-    mutationFn: async (next: Exclude<Action, { kind: 'review' }>) => {
+    mutationFn: async (next: Extract<Action, { kind: 'status' | 'delete' }>) => {
       if (next.kind === 'delete')
         await deleteListing(listing.listingId, listing.version, reason.trim());
       else await changeListingStatus(listing.listingId, listing.version, next.to, reason.trim());
@@ -364,8 +412,8 @@ function ReasonModal({
           <Alert
             type="warning"
             showIcon
-            title="삭제하면 목록에서 사라지고 되돌릴 수 없어요."
-            description="이력은 보존돼요. 같은 원본 매물번호는 이 사무소에서 다시 쓸 수 없어요."
+            title="삭제하면 목록에서 사라져요."
+            description="이력은 보존돼요. 목록의 '삭제 포함'에서 찾아 복구할 수 있고, 복구하면 작성 중(비노출)으로 돌아가요."
           />
         )}
         {action?.kind === 'status' && listing.status === 'ACTIVE' && (

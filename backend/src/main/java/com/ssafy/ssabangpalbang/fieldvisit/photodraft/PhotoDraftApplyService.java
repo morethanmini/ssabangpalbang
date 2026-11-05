@@ -65,6 +65,7 @@ public class PhotoDraftApplyService {
     private final ChecklistAnswerRepository checklistAnswerRepository;
     private final PhotoJobEnqueuer photoJobEnqueuer;
     private final PhotoDraftService photoDraftService;
+    private final PhotoDraftAnalysisService draftAnalysisService;
 
     public record ApplyResult(boolean replayed, PhotoDraftApplyResponse body) {
     }
@@ -153,6 +154,8 @@ public class PhotoDraftApplyService {
         }
         checklistAnswerRepository.saveAll(answersToSave);
         draft.markApplied(applyRequestId, fingerprint, now);
+        // 분석 중에 적용했으면 남은 분석 작업을 멈춘다(늦게 온 결과는 반영하지 않는다).
+        draftAnalysisService.onDraftClosed(draft.getId());
         try {
             draftRepository.flush();
         } catch (DataIntegrityViolationException exception) {

@@ -22,7 +22,26 @@ public interface BusinessPartnerRepository extends JpaRepository<BusinessPartner
     Optional<BusinessPartner> findByCreatedByAdminIdAndClientRequestId(Long createdByMemberId, UUID clientRequestId);
     Optional<BusinessPartner> findByIdAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(Long id);
     Page<BusinessPartner> findByProfileBusinessNameIsNotNullAndDeletedAtIsNull(Pageable pageable);
+    Page<BusinessPartner> findByProfileBusinessTypeInAndProfileBusinessNameIsNotNullAndDeletedAtIsNull(
+            java.util.Collection<com.ssafy.ssabangpalbang.business.domain.BusinessType> types, Pageable pageable);
     boolean existsByIdAndProfileBusinessNameIsNotNullAndStatusAndDeletedAtIsNull(Long id, BusinessStatus status);
+    boolean existsByIdAndProfileBusinessNameIsNotNull(Long id);
+
+    // 다른 도메인 표라 업체 슬라이스 테스트에 엔티티가 없어도 뜨도록 네이티브로 센다.
+    @Query(value = "SELECT COUNT(*) FROM presale_campaign WHERE business_id = :id AND deleted_at IS NULL", nativeQuery = true)
+    long countCampaigns(@Param("id") Long id);
+
+    @Query(value = "SELECT COUNT(*) FROM partner_profile WHERE business_id = :id AND deleted_at IS NULL", nativeQuery = true)
+    long countPartnerProfiles(@Param("id") Long id);
+
+    @Query(value = "SELECT COUNT(*) FROM broker_office WHERE business_id = :id AND deleted_at IS NULL", nativeQuery = true)
+    long countBrokerOffices(@Param("id") Long id);
+
+    @Query(value = """
+            SELECT COUNT(*) FROM property_listing l JOIN broker_office o ON o.id = l.office_id
+            WHERE o.business_id = :id AND l.deleted_at IS NULL
+            """, nativeQuery = true)
+    long countListings(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM BusinessPartner b WHERE b.id = :id AND b.profile.businessName IS NOT NULL AND b.deletedAt IS NULL")

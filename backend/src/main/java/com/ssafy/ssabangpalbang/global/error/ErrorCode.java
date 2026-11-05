@@ -4,6 +4,15 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BILLING_BUDGET_EXCEEDED(HttpStatus.CONFLICT,"BILLING_BUDGET_EXCEEDED","부가세 포함 계약 금액이 광고 예산 상한을 초과합니다."),
+    BILLING_DISABLED(HttpStatus.SERVICE_UNAVAILABLE,"BILLING_DISABLED","청구 테스트 원장이 비활성 상태입니다."),
+    BILLING_TEST_ONLY(HttpStatus.CONFLICT,"BILLING_TEST_ONLY","실제 청구는 지원하지 않습니다. 테스트 전용 요청만 가능합니다."),
+    BILLING_POLICY_PENDING(HttpStatus.CONFLICT,"BILLING_POLICY_PENDING","계약과 정책의 미정 항목을 확인해 주세요."),
+    BILLING_NOT_FOUND(HttpStatus.NOT_FOUND,"BILLING_NOT_FOUND","이 사업자의 계약 또는 청구 내역을 찾을 수 없습니다."),
+    BILLING_CONFLICT(HttpStatus.CONFLICT,"BILLING_CONFLICT","중복 청구, 요청 재사용 또는 변경된 버전을 확인해 주세요."),
+    BILLING_STATE_INVALID(HttpStatus.CONFLICT,"BILLING_STATE_INVALID","현재 청구 상태에서는 처리할 수 없습니다."),
+    BILLING_SOURCE_CHANGED(HttpStatus.CONFLICT,"BILLING_SOURCE_CHANGED","계약 대상 또는 실적 근거가 변경되었습니다. 청구를 보류하고 확인해 주세요."),
+    BILLING_PERIOD_OPEN(HttpStatus.CONFLICT,"BILLING_PERIOD_OPEN","유효 문의 집계 기간이 종료된 후 청구서를 만들 수 있습니다."),
     METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
     INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),
@@ -1616,7 +1625,34 @@ public enum ErrorCode implements ResponseCode {
     BM_PHOTO_CONFLICT(HttpStatus.CONFLICT,"BM_PHOTO_CONFLICT","광고 또는 사진이 변경되었습니다. 다시 확인해 주세요."),
     BM_PHOTO_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE,"BM_PHOTO_TOO_LARGE","사진 용량 또는 해상도 제한을 초과했습니다."),
     BM_PHOTO_UNSUPPORTED(HttpStatus.UNSUPPORTED_MEDIA_TYPE,"BM_PHOTO_UNSUPPORTED","JPG 또는 PNG 사진만 등록할 수 있습니다."),
-    BM_PHOTO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"BM_PHOTO_UNAVAILABLE","사진 저장소가 준비되지 않았거나 일시적으로 사용할 수 없습니다.");
+    BM_PHOTO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"BM_PHOTO_UNAVAILABLE","사진 저장소가 준비되지 않았거나 일시적으로 사용할 수 없습니다."),
+
+    // INF-007(221) 거주 증빙 저장·열람. 메시지에 키·URL·토큰 값을 넣지 않는다.
+    RESIDENCE_EVIDENCE_FILE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "RESIDENCE_EVIDENCE_FILE_INVALID",
+            "증빙 파일 형식 또는 크기를 확인해 주세요."
+    ),
+    RESIDENCE_EVIDENCE_REVIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "RESIDENCE_EVIDENCE_REVIEWER_REQUIRED",
+            "지정된 심사 관리자만 증빙을 열람할 수 있습니다."
+    ),
+    RESIDENCE_EVIDENCE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "RESIDENCE_EVIDENCE_NOT_FOUND",
+            "열람할 수 있는 증빙을 찾을 수 없습니다."
+    ),
+    RESIDENCE_EVIDENCE_UPLOAD_EXPIRED(
+            HttpStatus.CONFLICT,
+            "RESIDENCE_EVIDENCE_UPLOAD_EXPIRED",
+            "증빙 업로드 기한이 지났습니다. 다시 업로드해 주세요."
+    ),
+    RESIDENCE_EVIDENCE_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "RESIDENCE_EVIDENCE_UNAVAILABLE",
+            "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    );
 
     private final HttpStatus status;
     private final String code;

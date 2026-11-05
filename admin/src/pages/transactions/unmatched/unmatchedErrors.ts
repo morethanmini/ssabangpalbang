@@ -10,15 +10,12 @@ import {
   complexExistingCopy,
   targetGoneCopy,
 } from './copy';
-import { RECOLLECT_REJECTED_CAUSE_LABELS } from './labels';
 import type { LinkScope } from './unmatchedFilters';
 
 /**
  * 207 오류 → 화면 문구·칸 오류·227 재연결 이동 주소.
  * 실행 중 409(ADMIN_TRANSACTION_INGEST_RUNNING)는 224 기본 문구("…아무것도 바뀌지 않았어요…")를 그대로 씁니다.
  */
-const RECOLLECT_REJECTED_DEFAULT = '재수집 실행이 거절됐어요';
-
 export const UNMATCHED_ERROR_OVERRIDES: Record<string, string> = {
   MATCH_RULE_NOTHING_TO_COVER: `${LINK_COPY.nothingToCover} 다시 미리보기 해 주세요.`,
   MATCH_RULE_EXISTING_TRANSACTIONS_AFFECTED: `${RESULT_COPY.existingAfter}. 재연결 화면에서 저장 거래와 함께 옮겨 주세요.`,
@@ -28,20 +25,10 @@ export const UNMATCHED_ERROR_OVERRIDES: Record<string, string> = {
   EXCLUSION_NOT_FOUND: EXCLUSION_COPY.releaseNotFound,
   INGEST_GAP_NOT_FOUND: EXCLUSION_COPY.gapGone,
   APARTMENT_NOT_FOUND: targetGoneCopy('?'),
-  ADMIN_TRANSACTION_RECOLLECT_REJECTED: RECOLLECT_REJECTED_DEFAULT,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** 409 ADMIN_TRANSACTION_RECOLLECT_REJECTED → cause 라벨(모르는 코드는 코드 그대로) */
-export function recollectRejectedMessage(error: unknown): string | null {
-  if (!hasErrorCode(error, 'ADMIN_TRANSACTION_RECOLLECT_REJECTED')) return null;
-  const data = getErrorData<unknown>(error, 'ADMIN_TRANSACTION_RECOLLECT_REJECTED');
-  const cause = isRecord(data) && typeof data.cause === 'string' ? data.cause : null;
-  if (!cause) return RECOLLECT_REJECTED_DEFAULT;
-  return RECOLLECT_REJECTED_CAUSE_LABELS[cause] ?? `${RECOLLECT_REJECTED_DEFAULT}(${cause})`;
 }
 
 /** 409 EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED 의 저장 거래 수 */
@@ -64,8 +51,6 @@ export function describeUnmatchedError(error: unknown): string | null {
   }
   if (hasErrorCode(error, 'EXCLUSION_EXISTING_TRANSACTIONS_AFFECTED'))
     return complexExistingCopy(exclusionExistingCount(error));
-  const rejected = recollectRejectedMessage(error);
-  if (rejected) return rejected;
   const validation = getValidationError(error);
   if (validation && error instanceof ApiError && error.status === 400) return validation.reason;
   return describeApiError(error, UNMATCHED_ERROR_OVERRIDES);
@@ -90,11 +75,6 @@ export function toLinkFieldErrors(error: unknown) {
 /** 제외 폼: reason·aptDong → 칸, scope·gapId·aptSeq 는 상단 */
 export function toExclusionFieldErrors(error: unknown) {
   return fieldErrors(error, { reason: 'reason', aptDong: 'aptDong' } as const);
-}
-
-/** 재수집: lawdCodes·fromYm → 칸(toYm 오류도 서버는 fromYm 으로 줌) */
-export function toRecollectFieldErrors(error: unknown) {
-  return fieldErrors(error, { lawdCodes: 'lawdCodes', fromYm: 'fromYm', toYm: 'toYm' } as const);
 }
 
 /**

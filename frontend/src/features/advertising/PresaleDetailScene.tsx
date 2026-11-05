@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AppState,
   Linking,
@@ -37,12 +37,16 @@ export function PresaleDetailScene({
   imageSource,
   onFollowOfficial,
   nowMs,
+  onRequestInquiry,
+  inquiry,
 }: {
   item: PresaleDetailModel;
   onBack: () => void;
   imageSource?: AdImageSource;
   nowMs?: number;
   onFollowOfficial?: (ticket: OfficialLinkTicket) => Promise<'OPENED' | 'UNAVAILABLE' | 'FAILED'>;
+  onRequestInquiry?: () => void;
+  inquiry?: ReactNode;
 }) {
   const insets = useSafeAreaInsets(),
     [localNow, setNow] = useState(Date.now);
@@ -185,6 +189,22 @@ export function PresaleDetailScene({
               </Text>
               <Ionicons name="open-outline" size={18} color={SURFACE_COLOR} />
             </Pressable>
+            {onRequestInquiry ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="분양 상담 신청"
+                onPress={onRequestInquiry}
+                style={({ pressed }) => [styles.inquiry, pressed && styles.pressed]}
+              >
+                <Text style={styles.inquiryText}>분양 상담 신청</Text>
+                <Ionicons
+                  name="chatbubble-outline"
+                  size={18}
+                  color={DARK_GREEN_COLOR}
+                  accessible={false}
+                />
+              </Pressable>
+            ) : null}
           </>
         )}
         {notice ? (
@@ -226,6 +246,7 @@ export function PresaleDetailScene({
           </View>
         </View>
       </Modal>
+      {inquiry}
     </View>
   );
 }
@@ -285,6 +306,24 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontFamily: TAB_LABEL_FONT_BOLD,
   },
+  inquiry: {
+    minHeight: 50,
+    borderRadius: 18,
+    backgroundColor: SOFT_GREEN_COLOR,
+    paddingHorizontal: 20,
+    paddingVertical: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  inquiryText: {
+    fontSize: 14,
+    lineHeight: 22,
+    color: DARK_GREEN_COLOR,
+    fontFamily: TAB_LABEL_FONT_BOLD,
+  },
+  pressed: { opacity: 0.7 },
   disabled: { opacity: 0.42 },
   feedback: { fontSize: 13, lineHeight: 22, color: DARK_GREEN_COLOR },
   unavailable: { paddingVertical: 90, gap: 18, alignItems: 'center' },

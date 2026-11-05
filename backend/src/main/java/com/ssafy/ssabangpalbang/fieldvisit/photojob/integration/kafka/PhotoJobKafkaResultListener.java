@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityVerdict;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobResultHandler;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -17,6 +18,7 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -38,6 +40,11 @@ public class PhotoJobKafkaResultListener {
     private static final int MAX_CRITERIA_VERSION_LENGTH = 50;
     private static final int MAX_ISSUES = 8;
     private static final Pattern ISSUE_CODE = Pattern.compile("[A-Z][A-Z_]{0,39}");
+    private static final int MAX_SUGGESTIONS = 50;
+    private static final int MAX_OBSERVATION_ID_LENGTH = 50;
+    private static final int MAX_SUGGESTION_TEXT_LENGTH = 2000;
+    private static final int MAX_REASON_LENGTH = 500;
+    private static final Set<String> UNCERTAINTIES = Set.of("LOW", "MEDIUM", "HIGH");
 
     private final ObjectMapper objectMapper;
     private final PhotoJobResultHandler resultHandler;
@@ -82,6 +89,7 @@ public class PhotoJobKafkaResultListener {
         require(message.startedAt() != null, "startedAt");
         require(message.completedAt() == null, "completedAt");
         require(message.quality() == null, "quality");
+        requireNoAnalysis(message);
         requireNoFailure(message);
         return resultHandler.markProcessing(
                 message.jobId(),
@@ -97,6 +105,37 @@ public class PhotoJobKafkaResultListener {
         require(message.startedAt() == null, "startedAt");
         require(message.completedAt() != null, "completedAt");
         requireNoFailure(message);
+        return switch (message.stage()) {
+            case QUALITY_CHECK -> handleQualityCompleted(message);
+            case OBSERVATION -> throw new IllegalArgumentException("stage");
+            case ITEM_SUGGESTION -> handleSuggestionCompleted(message);
+        };
+    }
+
+    private PhotoJobResultHandler.Outcome handleSuggestionCompleted(PhotoJobResultMessage message) {
+        require(message.quality() == null, "quality");
+        require(message.observation() == null, "observation");
+        PhotoJobResultMessage.Suggestion suggestion = message.suggestion();
+        require(suggestion != null, "suggestion");
+        require(suggestion.state() != null, "suggestion.state");
+        requireMeta(suggestion.meta(), "suggestion.meta");
+        require(suggestion.suggestions() != null
+                && suggestion.suggestions().size() <= MAX_SUGGESTIONS, "suggestion.suggestions");
+        for (PhotoJobResultMessage.SuggestionItem item : suggestion.suggestions()) {
+            require(item != null, "suggestion.suggestions");
+            requireText(item.observationId(), "suggestion.observationId", MAX_OBSERVATION_ID_LENGTH);
+            require(item.checklistItemId() != null && item.checklistItemId() >= 1, "suggestion.checklistItemId");
+            requireText(item.observationText(), "suggestion.observationText", MAX_SUGGESTION_TEXT_LENGTH);
+            require(item.reason() == null || item.reason().length() <= MAX_REASON_LENGTH, "suggestion.reason");
+            require(UNCERTAINTIES.contains(item.uncertainty()), "suggestion.uncertainty");
+        }
+        return resultHandler.handleSuggestionCompleted(
+                message.jobId(), message.attemptNo(), suggestion, message.completedAt()
+        );
+    }
+
+    private PhotoJobResultHandler.Outcome handleQualityCompleted(PhotoJobResultMessage message) {
+        requireNoAnalysis(message);
         PhotoJobResultMessage.Quality quality = message.quality();
         require(quality != null, "quality");
         require(quality.verdict() != null, "quality.verdict");
@@ -139,6 +178,7 @@ public class PhotoJobKafkaResultListener {
         require(message.startedAt() == null, "startedAt");
         require(message.completedAt() == null, "completedAt");
         require(message.quality() == null, "quality");
+        requireNoAnalysis(message);
         requireText(message.failCode(), "failCode", PhotoJob.MAX_FAIL_CODE_LENGTH);
         requireText(
                 message.failReason(),
@@ -173,16 +213,29 @@ public class PhotoJobKafkaResultListener {
 
     private void validateCommon(String key, PhotoJobResultMessage message) {
         require(message != null, "message");
-        require(
-                Integer.valueOf(PhotoJobRequestMessage.CURRENT_SCHEMA_VERSION)
-                        .equals(message.schemaVersion()),
-                "schemaVersion"
-        );
         requireText(message.jobId(), "jobId", MAX_JOB_ID_LENGTH);
         require(message.attemptNo() != null && message.attemptNo() >= 1, "attemptNo");
         require(message.stage() != null, "stage");
+        // 관찰(AI-004)은 GPU 워커가 내부 API로 돌려준다.
+        require(message.stage() != PhotoJobStage.OBSERVATION, "stage");
+        // 품질 점검은 schemaVersion 1, BE-076 분석 단계는 2다.
+        int expectedVersion = message.stage().isDraftAnalysis()
+                ? PhotoJobRequestMessage.DRAFT_ANALYSIS_SCHEMA_VERSION
+                : PhotoJobRequestMessage.CURRENT_SCHEMA_VERSION;
+        require(Integer.valueOf(expectedVersion).equals(message.schemaVersion()), "schemaVersion");
         require(message.status() != null, "status");
         require(message.jobId().equals(key), "Kafka key");
+    }
+
+    private void requireNoAnalysis(PhotoJobResultMessage message) {
+        require(message.observation() == null, "observation");
+        require(message.suggestion() == null, "suggestion");
+    }
+
+    private void requireMeta(PhotoJobResultMessage.Meta meta, String field) {
+        require(meta != null, field);
+        requireText(meta.model(), field + ".model", PhotoJob.MAX_META_LENGTH);
+        requireText(meta.promptVersion(), field + ".promptVersion", PhotoJob.MAX_META_LENGTH);
     }
 
     private void requireNoFailure(PhotoJobResultMessage message) {

@@ -16,6 +16,8 @@ const {
   cardsFromSuggestions,
   mergeCards,
   removeCard,
+  shouldPollDraft,
+  ANALYSIS_POLL_MAX,
   updateCard,
 } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
@@ -133,4 +135,11 @@ test('관찰문은 앞뒤 공백을 빼고 2000자까지 받는다', () => {
 test('분석 중과 폴백도 사실대로 안내한다', () => {
   assert.match(analysisNotice('RUNNING', 0), /살펴보고/);
   assert.match(analysisNotice('FALLBACK', 1), /정확하지 않을 수/);
+});
+
+test('분석 중일 때만, 정해진 횟수까지 다시 조회한다', () => {
+  assert.equal(shouldPollDraft('ANALYZING', 0), true);
+  assert.equal(shouldPollDraft('ANALYZING', ANALYSIS_POLL_MAX), false);
+  assert.equal(shouldPollDraft('READY', 0), false);
+  assert.equal(shouldPollDraft('APPLIED', 0), false);
 });

@@ -9,6 +9,7 @@ import {
 import { lazy, Suspense, type ReactNode } from 'react';
 
 import type { AdminPermission, RouteAccess } from '@/auth/types';
+import { AiRunsPage } from '@/pages/ai/AiRunsPage';
 import { ApartmentDetailPage } from '@/pages/apartments/ApartmentDetailPage';
 import { ApartmentEditPage } from '@/pages/apartments/ApartmentEditPage';
 import { ApartmentListPage } from '@/pages/apartments/ApartmentListPage';
@@ -20,6 +21,8 @@ import { CampaignListPage } from '@/pages/bm/ads/CampaignListPage';
 import { BusinessListPage } from '@/pages/bm/businesses/BusinessListPage';
 import { ListingAdminPage } from '@/pages/bm/listings/ListingAdminPage';
 import { PartnerListPage } from '@/pages/bm/partners/PartnerListPage';
+import { InquiryOperationsPage } from '@/pages/bm/InquiryOperationsPage';
+import { PerformancePage } from '@/pages/bm/PerformancePage';
 import { FieldVisitOverviewPage } from '@/pages/fieldVisit/FieldVisitOverviewPage';
 import { HomePage } from '@/pages/HomePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
@@ -82,6 +85,20 @@ export const ADMIN_ROUTES: AdminRoute[] = [
   },
 
   // 수익 모델
+  {
+    path: '/bm/inquiries',
+    title: '상담 문의',
+    access: 'BM',
+    menu: 'bm',
+    element: <InquiryOperationsPage />,
+  },
+  {
+    path: '/bm/performance',
+    title: '광고·제휴 성과',
+    access: 'BM',
+    menu: 'bm',
+    element: <PerformancePage />,
+  },
   {
     path: '/bm/businesses',
     title: '사업자 관리',
@@ -250,7 +267,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: 'AI 실행 모니터링',
     access: 'AI_OPS',
     menu: 'ai',
-    element: placeholder('AI 실행·폴백 모니터링', '윤다인', 'ADMIN-002'),
+    element: <AiRunsPage />,
   },
 ];
 

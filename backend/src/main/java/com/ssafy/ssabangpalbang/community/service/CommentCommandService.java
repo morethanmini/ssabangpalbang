@@ -25,6 +25,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
@@ -58,6 +59,7 @@ public class CommentCommandService {
     private final Clock clock;
     private final CommunityTextModerationService textModerationService;
     private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional
     public CommentCreateResponse create(
@@ -68,6 +70,10 @@ public class CommentCommandService {
         String content = normalizeContent(request.content());
         Member member = findActiveMember(memberId);
         Post post = findCommentablePost(postId);
+        // BE-024: 내가 차단한 작성자의 글은 상세·댓글 목록처럼 없는 글로 본다.
+        if (memberBlockRepository.exists(memberId, post.getAuthorId())) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
         ugcRulesAgreementService.requireAgreed(memberId);
         TextModerationResult moderation = textModerationService.inspect(content);
         textModerationService.rejectIfBlocked(moderation);
@@ -177,7 +183,7 @@ public class CommentCommandService {
         }
 
         CommentPostMetricsRow metricRow = commentQueryRepository
-                .findPostMetrics(snapshot.postId())
+                .findPostMetrics(snapshot.postId(), memberId)
                 .orElseThrow(() -> new IllegalStateException(
                         "댓글 원문 게시글 지표를 조회할 수 없습니다."
                 ));

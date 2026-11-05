@@ -72,7 +72,7 @@ public class FieldPhotoDraft {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** AI 항목 추천(AI-005)이 아직 연결되지 않아 바로 READY이며, 사용자가 직접 항목을 고를 수 있다. */
+    /** 바로 READY로 만든다. AI 분석을 켜 두었으면 {@link #startAnalysis}로 분석 중으로 바꾼다. 사용자는 언제든 직접 항목을 고를 수 있다. */
     public static FieldPhotoDraft create(
             Long sessionId,
             Long memberId,
@@ -121,5 +121,48 @@ public class FieldPhotoDraft {
         this.status = FieldPhotoDraftStatus.CANCELED;
         this.canceledAt = Objects.requireNonNull(now);
         this.updatedAt = now;
+    }
+
+    public boolean isAnalyzing() {
+        return status == FieldPhotoDraftStatus.ANALYZING;
+    }
+
+    /** BE-076 2단계: AI 분석(관찰 → 항목 추천)을 시작한다. 막 만든 초안에서만 한다. */
+    public void startAnalysis(Instant now) {
+        if (status != FieldPhotoDraftStatus.READY || analysisState != FieldPhotoDraftAnalysisState.NOT_RUN) {
+            throw new IllegalStateException("analysis can start only on a new draft: " + status + "/" + analysisState);
+        }
+        this.status = FieldPhotoDraftStatus.ANALYZING;
+        this.analysisState = FieldPhotoDraftAnalysisState.RUNNING;
+        this.updatedAt = Objects.requireNonNull(now);
+    }
+
+    /** 분석이 끝났다. 추천이 없으면 version은 null이다. */
+    public void finishAnalysis(FieldPhotoDraftAnalysisState state, String suggestionVersion, Instant now) {
+        if (state != FieldPhotoDraftAnalysisState.SUCCEEDED && state != FieldPhotoDraftAnalysisState.FALLBACK) {
+            throw new IllegalArgumentException("finished analysis must be SUCCEEDED or FALLBACK: " + state);
+        }
+        requireAnalyzing();
+        this.status = FieldPhotoDraftStatus.READY;
+        this.analysisState = state;
+        this.analysisFailCode = null;
+        this.suggestionVersion = suggestionVersion;
+        this.updatedAt = Objects.requireNonNull(now);
+    }
+
+    /** 분석이 실패했다. 기본 항목을 채우지 않고, 사용자가 직접 고를 수 있게 READY로 둔다. */
+    public void failAnalysis(String failCode, Instant now) {
+        requireAnalyzing();
+        this.status = FieldPhotoDraftStatus.READY;
+        this.analysisState = FieldPhotoDraftAnalysisState.FAILED;
+        this.analysisFailCode = failCode == null || failCode.length() <= 100 ? failCode : failCode.substring(0, 100);
+        this.suggestionVersion = null;
+        this.updatedAt = Objects.requireNonNull(now);
+    }
+
+    private void requireAnalyzing() {
+        if (!isAnalyzing()) {
+            throw new IllegalStateException("draft is not analyzing: " + status);
+        }
     }
 }

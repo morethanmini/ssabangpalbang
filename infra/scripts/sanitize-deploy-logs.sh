@@ -61,6 +61,7 @@ redact_known_secrets() {
             BEGIN {
                 add_secret(ENVIRON["JWT_SECRET"])
                 add_secret(ENVIRON["MEDIA_GATEWAY_INTERNAL_TOKEN"])
+                add_secret(ENVIRON["RESIDENCE_EVIDENCE_GATEWAY_TOKEN"])
                 add_secret(ENVIRON["POSTGRES_PASSWORD"])
                 add_secret(ENVIRON["REDIS_PASSWORD"])
                 add_secret(ENVIRON["AI_REPORT_DB_PASSWORD"])

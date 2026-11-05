@@ -1,5 +1,8 @@
 package com.ssafy.ssabangpalbang.moderation.repository;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportStatus;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -37,6 +40,8 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AdminModerationQueryRepository {
+
+    private static final ObjectMapper GENERATION_JSON = new ObjectMapper();
 
     private static final String OPEN = "status IN ('RECEIVED', 'IN_REVIEW')";
 
@@ -97,7 +102,7 @@ public class AdminModerationQueryRepository {
         return jdbc.sql("""
                         SELECT r.id, r.source, r.reporter_id, rm.nickname AS reporter_nickname,
                                r.reason, r.description, r.snapshot, r.target_part, r.status,
-                               r.created_at, r.updated_at,
+                               r.created_at, r.updated_at, r.generation_snapshot_json::text AS generation_json,
                                r.target_owner_id, om.nickname AS owner_nickname
                         FROM content_report r
                         LEFT JOIN member rm ON rm.id = r.reporter_id
@@ -118,11 +123,21 @@ public class AdminModerationQueryRepository {
                                 emptyToNull(rs.getString("target_part")),
                                 ContentReportStatus.valueOf(rs.getString("status")),
                                 instant(rs, "created_at"),
-                                instant(rs, "updated_at")
+                                instant(rs, "updated_at"),
+                                generation(rs.getString("generation_json"))
                         ),
                         member(rs, "target_owner_id", "owner_nickname")
                 ))
                 .list();
+    }
+
+    private static JsonNode generation(String json) {
+        if (json == null) return null;
+        try {
+            return GENERATION_JSON.readTree(json);
+        } catch (Exception exception) {
+            throw new IllegalStateException("신고 당시 생성 정보를 읽지 못했습니다.", exception);
+        }
     }
 
     /** 신고 이력 요약. 신고자·설명·스냅샷은 빼고 상태만 담는다. */
@@ -280,7 +295,7 @@ public class AdminModerationQueryRepository {
             case MEMBER_REVIEW -> """
                     SELECT t.id, t.reviewer_id AS author_id, m.nickname AS author_nickname, NULL::TEXT AS title,
                            t.content AS body, t.study_id AS parent_id, NULL::TEXT AS category,
-                           t.rating::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           t.rating::NUMERIC AS rating, t.status AS raw_state,
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM member_review t
                     LEFT JOIN member m ON m.id = t.reviewer_id
@@ -305,6 +320,41 @@ public class AdminModerationQueryRepository {
                            NULL::NUMERIC AS rating, NULL::TEXT AS raw_state,
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM chatbot_message t
+                    """;
+            // findContent가 뒤에 WHERE t.id를 붙이므로 쪽지 종류 조건은 파생 테이블에 둔다. 수신자는 노출하지 않는다.
+            case MESSAGE -> """
+                    SELECT t.id, t.actor_id AS author_id, m.nickname AS author_nickname, NULL::TEXT AS title,
+                           t.body AS body, NULL::BIGINT AS parent_id, NULL::TEXT AS category,
+                           NULL::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           NULL::TIMESTAMPTZ AS deleted_at, t.sent_at AS created_at
+                    FROM (SELECT * FROM notification WHERE type = 'MESSAGE') t
+                    LEFT JOIN member m ON m.id = t.actor_id
+                    """;
+            // BM 광고(BE-043): 작성자는 회원이 아니라 비우고 parent_id에 사업자 ID를 둔다(사업자째 중지할지 판단용).
+            // category는 지금 상태 값 그대로, state는 자기 상태가 운영 중(APPROVED·ACTIVE)일 때만 ACTIVE이고 나머지는 HIDDEN이다.
+            // 사업자·중개사무소가 중지돼 앱에서 빠졌는지는 BM 관리 API(parent_id 사업자)에서 본다.
+            case PRESALE_CAMPAIGN -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, r.details->>'title' AS title,
+                           r.details->>'description' AS body, t.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'APPROVED' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM presale_campaign t
+                    JOIN presale_campaign_revision r ON r.campaign_id = t.id AND r.revision = t.current_revision
+                    """;
+            case PARTNER_PROFILE -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, t.content->>'displayName' AS title,
+                           t.content->>'introduction' AS body, t.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM partner_profile t
+                    """;
+            case PROPERTY_LISTING -> """
+                    SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, t.content->>'title' AS title,
+                           NULL::TEXT AS body, o.business_id AS parent_id, t.status AS category,
+                           NULL::NUMERIC AS rating, CASE WHEN t.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'HIDDEN' END AS raw_state,
+                           t.deleted_at, t.created_at
+                    FROM property_listing t
+                    JOIN broker_office o ON o.id = t.office_id
                     """;
         };
     }

@@ -2,17 +2,23 @@ package com.ssafy.ssabangpalbang.member.event;
 
 import com.ssafy.ssabangpalbang.member.entity.FcmToken;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.fcm.FcmPushGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -29,12 +35,16 @@ class MemberFollowPushListenerTest {
     private FcmTokenRepository fcmTokenRepository;
     @Mock
     private FcmPushGateway fcmPushGateway;
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
 
     private MemberFollowPushListener listener;
 
     @BeforeEach
     void setUp() {
-        listener = new MemberFollowPushListener(fcmTokenRepository, fcmPushGateway);
+        listener = new MemberFollowPushListener(
+                fcmTokenRepository, fcmPushGateway, memberBlockRepository
+        );
     }
 
     @Test
@@ -98,6 +108,34 @@ class MemberFollowPushListenerTest {
         verify(fcmPushGateway, times(2)).sendNotification(
                 anyString(), anyString(), anyString(), anyMap()
         );
+    }
+
+    @Test
+    void 차단_관계면_토큰을_조회하지_않고_FCM을_보내지_않는다() {
+        when(fcmPushGateway.isReady()).thenReturn(true);
+        when(memberBlockRepository.existsEither(15L, 1L)).thenReturn(true);
+
+        listener.sendAfterCommit(event(true));
+
+        verify(fcmTokenRepository, never()).findAllByMemberId(anyLong());
+        verify(fcmPushGateway, never()).sendNotification(
+                anyString(), anyString(), anyString(), anyMap()
+        );
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 차단_조회가_실패해도_예외를_밖으로_던지지_않는다(CapturedOutput output) {
+        when(fcmPushGateway.isReady()).thenReturn(true);
+        when(memberBlockRepository.existsEither(15L, 1L))
+                .thenThrow(new IllegalStateException("db down"));
+
+        assertThatCode(() -> listener.sendAfterCommit(event(true)))
+                .doesNotThrowAnyException();
+
+        verify(fcmTokenRepository, never()).findAllByMemberId(anyLong());
+        assertThat(output.getOut() + output.getErr())
+                .containsOnlyOnce("팔로우 FCM 후처리에 실패했습니다.");
     }
 
     private MemberFollowPushRequestedEvent event(boolean agreed) {

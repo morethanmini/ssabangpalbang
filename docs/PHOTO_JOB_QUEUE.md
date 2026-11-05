@@ -1,6 +1,14 @@
 # 사진 작업 큐 (BE-015 / S15P31F104-54)
 
-현장 PHOTO 기록을 AI 서버에서 단계별로 처리하는 작업 큐다. 지금은 **AI-003 품질 점검** 단계만 있다.
+현장 PHOTO 기록과 사진 초안을 AI 서버에서 단계별로 처리하는 작업 큐다.
+
+| 단계 | 연결 대상 | 메시지 | 처리 |
+|---|---|---|---|
+| `QUALITY_CHECK` | 현장 기록(`field_record_id`) | schemaVersion 1 | AI-003 품질 점검 |
+| `OBSERVATION` | 사진 초안(`draft_id`) | Kafka 없음, GPU 워커 폴링 | AI-004 사진 관찰문 (BE-076) |
+| `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 | AI-005 관찰문 → 후보 항목 연결 (BE-076) |
+
+작업은 기록·초안 중 하나에만 연결한다(`ck_photo_job_target`). 분석 단계 계약·배포 순서는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장을 따른다.
 STT 큐와 같은 신뢰성 규칙(아웃박스 발행, attempt 번호, 결과 멱등 처리, 워치독)을 따른다.
 
 기본값은 꺼짐(`PHOTO_JOB_ENABLED=false`)이다. 꺼져 있으면 작업을 만들지 않고 스케줄러·Kafka 리스너·AI 워커도 뜨지 않는다.
@@ -94,12 +102,14 @@ Backend 리스너 ◀── field-visit.photo-job.result.v1 ◀─────�
 ## DB
 
 `V45__add_photo_job_tables.sql`: `photo_job`(기록·단계당 1건, `uk_photo_job_record_stage`), `photo_job_outbox`(`uk_photo_job_outbox_attempt`).
+`V89__add_photo_draft_analysis.sql`: `photo_job.draft_id`(초안·단계당 1건, `uk_photo_job_draft_stage`)·`model_version`·`prompt_version`, `photo_job_outbox.request_payload`(분석 단계 추가 필드 JSON), `field_photo_draft_observation`(AI-004 관찰문).
 
 ## 설정
 
 Backend(`ssabangpalbang.fieldvisit.photo-job.*`): `PHOTO_JOB_ENABLED`, `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`,
 `PHOTO_JOB_RESULT_DLT_TOPIC`, `PHOTO_JOB_BACKEND_CONSUMER_GROUP`, `PHOTO_JOB_PENDING_TIMEOUT`(5m),
-`PHOTO_JOB_PROCESSING_TIMEOUT`(5m), `PHOTO_JOB_MAX_USER_RETRIES`(3) 등. 결과 리스너는 전용 컨테이너 팩토리를 써서 STT 리스너의 DLT 설정에 영향을 주지 않는다.
+`PHOTO_JOB_PROCESSING_TIMEOUT`(5m), `PHOTO_JOB_MAX_USER_RETRIES`(3) 등.
+BE-076 분석(`ssabangpalbang.fieldvisit.photo-draft-analysis.*`): `PHOTO_DRAFT_ANALYSIS_ENABLED`(false), `PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES`(200). 결과 리스너는 전용 컨테이너 팩토리를 써서 STT 리스너의 DLT 설정에 영향을 주지 않는다.
 
 AI: `PHOTO_JOB_ENABLED`, `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `PHOTO_JOB_REQUEST_DLQ_TOPIC`,
 `PHOTO_JOB_CONSUMER_GROUP`, `PHOTO_JOB_MAX_CONCURRENCY`(1 고정), `PHOTO_JOB_TIMEOUT_SECONDS`(60), `PHOTO_JOB_MAX_DELIVERIES`(3),
@@ -107,7 +117,8 @@ AI: `PHOTO_JOB_ENABLED`, `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `P
 
 ## 아직 없는 것
 
-- 다음 단계(비식별 AI-002, 사진 분석 AI-004)는 `stage` 값과 처리기를 추가해 이어 붙인다.
+- 비식별(AI-002) 단계는 `stage` 값과 처리기를 추가해 이어 붙인다.
+- 분석 단계(OBSERVATION·ITEM_SUGGESTION)는 백엔드만 준비됐다. AI 서버가 schemaVersion 2를 받게 배포한 뒤 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`로 켠다. 분석 단계에는 사용자 재시도 API가 없다(실패하면 초안이 READY + FAILED가 되고 직접 고른다).
 - 앱 화면(재촬영 안내, 상태 표시)은 FE 작업에서 위 API를 호출한다.
 - AI 워커는 STT처럼 한 번에 한 건씩 처리한다. 처리량을 늘리려면 토픽 파티션과 AI 컨슈머 수를 늘린다(백엔드가 만드는 토픽은 파티션 1개).
 - PENDING 시간 제한은 발행 시점부터 잰다. 한꺼번에 사진이 몰려 대기열이 길어지면 늦게 처리된 작업이 먼저 FAILED가 될 수 있다(사용자 재시도 가능). 품질 점검은 건당 1초 안팎이라 기본 5분으로 두었다.

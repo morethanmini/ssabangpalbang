@@ -14,12 +14,24 @@ import java.util.*;
 
 @Service @RequiredArgsConstructor @Transactional
 public class InquiryWorkflowService {
+    private static final String SELECT="SELECT i.*,EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL) AS owner_active FROM bm_inquiry i";
+    private static final Set<String> REVIEW_ACTIONS=Set.of("REVIEW_VALID","REVIEW_INVALID","DISPUTE");
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final InquiryPolicy policy;
     private final InquiryCipher cipher;
     private final InquiryRecipientAccess recipients;
     private final AdminBmAccessService access;
+    private final InquiryMetricRecorder metricRecorder;
+
+    /** Resolve the recipient from the campaign, never a guessed/client-provided business ID. */
+    public Map<String,Object> presaleTerms(long campaignId) {
+        ready();if(campaignId<=0)invalid();
+        var owners=jdbc.query("SELECT business_id FROM presale_campaign WHERE id=? AND deleted_at IS NULL",(rs,n)->rs.getLong(1),campaignId);
+        if(owners.isEmpty())throw new BusinessException(ErrorCode.CAMPAIGN_NOT_FOUND);
+        var result=new LinkedHashMap<>(terms(InquiryKind.PRESALE,campaignId,owners.get(0)));
+        result.put("kind","PRESALE");result.put("resourceId",campaignId);return Map.copyOf(result);
+    }
 
     public Map<String,Object> terms(InquiryKind kind,long resource,long business) {
         ready();if(kind==null||resource<=0||business<=0)invalid();lockBusiness(business);
@@ -32,7 +44,7 @@ public class InquiryWorkflowService {
 
     public InquiryView create(long member,InquiryCreateRequest r) {
         ready();validate(r);lockMember(member);
-        var existing=jdbc.query("SELECT * FROM bm_inquiry WHERE member_id=? AND request_id=? FOR UPDATE",this::row,member,r.requestId());
+        var existing=jdbc.query(SELECT+" WHERE member_id=? AND request_id=? FOR UPDATE",this::row,member,r.requestId());
         String payload=payload(r);String fingerprint=cipher.fingerprint(payload);
         if(!existing.isEmpty()){
             if(!existing.get(0).fingerprint().equals(fingerprint))conflict();
@@ -48,6 +60,7 @@ public class InquiryWorkflowService {
                 consented_at,received_at,updated_at,contact_ciphertext,fingerprint,evidence_retention_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,id,member,r.requestId(),r.recipientBusinessId(),r.kind().name(),r.resourceId(),r.consentVersion(),
                 ts(now),ts(now),ts(now),encrypted,fingerprint,policy.evidenceRetentionDays());
+        metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_RECEIVED);
         return required(id).view();
     }
     public InquiryView get(long member,UUID id) {
@@ -55,12 +68,13 @@ public class InquiryWorkflowService {
     }
     public List<InquiryView> list(long member,int page,int size) {
         lockMember(member);page(page,size);
-        return jdbc.query("SELECT * FROM bm_inquiry WHERE member_id=? ORDER BY received_at DESC,id LIMIT ? OFFSET ?",
+        return jdbc.query(SELECT+" WHERE member_id=? ORDER BY received_at DESC,id LIMIT ? OFFSET ?",
                 this::row,member,size,page*size).stream().map(Row::view).toList();
     }
     public InquiryView end(long member,UUID id,InquiryAction a) {
         lockMember(member);var r=required(id);if(r.member()!=member)notFound();
-        if(a==null||!Set.of("CANCEL","WITHDRAW").contains(a.action())||!a.confirmed()||a.recipientBusinessId()!=r.view().businessId())invalid();
+        if(a==null||a.action()==null||!Set.of("CANCEL","WITHDRAW").contains(a.action())||!a.confirmed()||a.recipientBusinessId()!=r.view().businessId())invalid();
+        validateReviewFields(a);
         if(replayed(r,a,member,null))return r.view();
         version(r,a);
         if(!"ACTIVE".equals(r.view().lifecycle()))state();
@@ -70,7 +84,7 @@ public class InquiryWorkflowService {
     public InquiryView adminGet(UUID id){access.requireActiveBmAdmin();return required(id).view();}
     public List<InquiryView> adminList(int page,int size){
         access.requireActiveBmAdmin();page(page,size);
-        return jdbc.query("SELECT * FROM bm_inquiry ORDER BY received_at DESC,id LIMIT ? OFFSET ?",this::row,size,page*size)
+        return jdbc.query(SELECT+" ORDER BY received_at DESC,id LIMIT ? OFFSET ?",this::row,size,page*size)
                 .stream().map(Row::view).toList();
     }
     /** Explicit operator confirmation is an historical manual delivery assertion, not a network send. */
@@ -79,12 +93,24 @@ public class InquiryWorkflowService {
         boolean ownerActive=lockMemberForHistory(owner(id));
         long business=business(id);lockBusinessForHistory(business);
         var r=required(id);
-        if(a==null||!Set.of("CONTACT_REACHABLE","CONTACT_UNREACHABLE","DELIVER","PURPOSE_COMPLETED","DELETION_REQUESTED","DELETION_CONFIRMED").contains(a.action()))invalid();
+        if(a==null||a.action()==null||!Set.of("CONTACT_REACHABLE","CONTACT_UNREACHABLE","DELIVER","PURPOSE_COMPLETED","DELETION_REQUESTED","DELETION_CONFIRMED",
+            "RECIPIENT_ACCEPT","RECIPIENT_REJECT","REVIEW_VALID","REVIEW_INVALID","DISPUTE").contains(a.action()))invalid();
+        validateReviewFields(a);
         if(replayed(r,a,null,admin))return r.view();
         version(r,a);
         if(a.recipientBusinessId()!=business||!a.confirmed())invalid();
         Instant now=clock.instant();
         switch(a.action()){
+            case "RECIPIENT_ACCEPT","RECIPIENT_REJECT" -> {
+                if(!ownerActive||!"ACTIVE".equals(r.view().lifecycle())||!"DELIVERED".equals(r.view().deliveryStatus())
+                    ||!"PENDING".equals(r.view().acceptanceStatus()))state();
+                boolean accepted="RECIPIENT_ACCEPT".equals(a.action());
+                if(accepted) {
+                    jdbc.update("UPDATE bm_inquiry SET acceptance_status='ACCEPTED',accepted_at=?,row_version=row_version+1,updated_at=? WHERE id=?",ts(now),ts(now),id);
+                    metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_ACCEPTED);
+                } else jdbc.update("UPDATE bm_inquiry SET acceptance_status='REJECTED',rejected_at=?,validity_status='INVALID',validity_reason='RECIPIENT_REJECTED',reviewed_at=?,row_version=row_version+1,updated_at=? WHERE id=?",ts(now),ts(now),ts(now),id);
+            }
+            case "REVIEW_VALID","REVIEW_INVALID","DISPUTE" -> review(r,a,ownerActive,now);
             case "DELETION_REQUESTED" -> {
                 if(!"REQUIRED".equals(r.view().deletionFollowUp()))state();
                 update(id,"deletion_follow_up='REQUESTED'",now);
@@ -96,6 +122,7 @@ public class InquiryWorkflowService {
             case "PURPOSE_COMPLETED" -> {
                 if(!"ACTIVE".equals(r.view().lifecycle()))state();
                 finish(r,"COMPLETED");
+                metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_COMPLETED);
             }
             default -> {
                 ready();
@@ -106,6 +133,7 @@ public class InquiryWorkflowService {
                 if("DELIVER".equals(a.action())){
                     if(!"REACHABLE".equals(r.view().contactStatus()))state();
                     jdbc.update("UPDATE bm_inquiry SET delivery_status='DELIVERED',delivered_at=?,row_version=row_version+1,updated_at=? WHERE id=?",ts(now),ts(now),id);
+                    metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_DELIVERED);
                 } else update(id,"contact_status='"+("CONTACT_REACHABLE".equals(a.action())?"REACHABLE":"UNREACHABLE")+"'",now);
             }
         }
@@ -129,7 +157,7 @@ public class InquiryWorkflowService {
         if(!policy.cleanupEnabled())return 0;
         Instant now=clock.instant();
         // No external I/O; inquiry row locking also serializes cancellation/delivery/expiry.
-        var rows=jdbc.query("SELECT * FROM bm_inquiry WHERE lifecycle='ACTIVE' AND delivery_status='NOT_DELIVERED' AND received_at<=? ORDER BY received_at,id LIMIT 500 FOR UPDATE SKIP LOCKED",this::row,ts(now.minus(Duration.ofDays(30))));
+        var rows=jdbc.query(SELECT+" WHERE lifecycle='ACTIVE' AND delivery_status='NOT_DELIVERED' AND received_at<=? ORDER BY received_at,id LIMIT 500 FOR UPDATE SKIP LOCKED",this::row,ts(now.minus(Duration.ofDays(30))));
         for(var r:rows)finish(r,"EXPIRED");
         // Do not silently forget unconfirmed recipient deletion. Minimized evidence remains operationally held.
         jdbc.update("DELETE FROM bm_inquiry WHERE evidence_expires_at<=? AND deletion_follow_up NOT IN ('REQUIRED','REQUESTED')",ts(now));
@@ -147,6 +175,32 @@ public class InquiryWorkflowService {
     private void update(UUID id,String assignments,Instant now){
         jdbc.update("UPDATE bm_inquiry SET "+assignments+",row_version=row_version+1,updated_at=? WHERE id=?",ts(now),id);
     }
+    private void review(Row r,InquiryAction a,boolean ownerActive,Instant now) {
+        var v=r.view();
+        if(!Set.of("ACTIVE","COMPLETED").contains(v.lifecycle()))state();
+        if("REVIEW_VALID".equals(a.action())) {
+            if(!policy.qualificationReady())throw new BusinessException(ErrorCode.INQUIRY_UNAVAILABLE);
+            if(!Objects.equals(a.policyVersion(),policy.qualificationPolicyVersion())||!a.duplicateChecked()||!a.exclusionsChecked())invalid();
+            if(!ownerActive||!"ACCEPTED".equals(v.acceptanceStatus())||!"DELIVERED".equals(v.deliveryStatus())||!"REACHABLE".equals(v.contactStatus()))state();
+            jdbc.update("UPDATE bm_inquiry SET validity_status='VALID',validity_reason=NULL,qualification_policy_version=?,reviewed_at=?,qualified_at=?,row_version=row_version+1,updated_at=? WHERE id=?",
+                a.policyVersion(),ts(now),ts(now),ts(now),v.id());
+            // Only the first persisted qualification is a new milestone. Never backfill after
+            // later consent, revocation, or retention cleanup; re-review only changes current state.
+            if(v.qualifiedAt()==null)metricRecorder.record(v.id(),com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_VALID);
+        } else {
+            boolean dispute="DISPUTE".equals(a.action());
+            if(dispute&&!"VALID".equals(v.validityStatus()))state();
+            jdbc.update("UPDATE bm_inquiry SET validity_status=?,validity_reason=?,reviewed_at=?,row_version=row_version+1,updated_at=? WHERE id=?",
+                dispute?"DISPUTED":"INVALID",dispute?"DISPUTED":a.reasonCode(),ts(now),ts(now),v.id());
+        }
+    }
+    private static void validateReviewFields(InquiryAction a) {
+        if("REVIEW_INVALID".equals(a.action())) {
+            if(a.reasonCode()==null||!Set.of("DUPLICATE","FRAUDULENT","INTERNAL_TEST","REGION_OR_KIND_MISMATCH","CONTACT_UNREACHABLE").contains(a.reasonCode()))invalid();
+        } else if(a.reasonCode()!=null)invalid();
+        if(!"REVIEW_VALID".equals(a.action())&&(a.policyVersion()!=null||a.duplicateChecked()||a.exclusionsChecked()))invalid();
+        if(a.policyVersion()!=null&&(a.policyVersion().isBlank()||a.policyVersion().length()>100))invalid();
+    }
     private boolean replayed(Row r,InquiryAction a,Long member,Long admin) {
         if(a==null||a.requestId()==null)invalid();
         var events=jdbc.query("SELECT actor_member_id,actor_admin_id,fingerprint FROM bm_inquiry_action WHERE inquiry_id=? AND request_id=?",
@@ -155,22 +209,35 @@ public class InquiryWorkflowService {
         if(!Objects.equals(member,e[0])||!Objects.equals(admin,e[1])||!actionHash(a).equals(e[2]))conflict();
         return true;
     }
-    private String actionHash(InquiryAction a){return cipher.fingerprint(a.version()+"|"+a.action()+"|"+a.recipientBusinessId()+"|"+a.confirmed());}
+    private String actionHash(InquiryAction a){
+        String payload=a.version()+"|"+a.action()+"|"+a.recipientBusinessId()+"|"+a.confirmed();
+        // Preserve fingerprints of already-published five-field actions.
+        if(REVIEW_ACTIONS.contains(a.action()))payload+="|"+a.reasonCode()+"|"+a.policyVersion()+"|"+a.duplicateChecked()+"|"+a.exclusionsChecked();
+        return cipher.fingerprint(payload);
+    }
     private void audit(UUID id,InquiryAction a,Long member,Long admin) {
-        jdbc.update("INSERT INTO bm_inquiry_action(inquiry_id,request_id,actor_member_id,actor_admin_id,action,fingerprint,created_at) VALUES (?,?,?,?,?,?,?)",
-                id,a.requestId(),member,admin,a.action(),actionHash(a),ts(clock.instant()));
+        jdbc.update("INSERT INTO bm_inquiry_action(inquiry_id,request_id,actor_member_id,actor_admin_id,action,fingerprint,created_at,reason_code,policy_version,duplicate_checked,exclusions_checked) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                id,a.requestId(),member,admin,a.action(),actionHash(a),ts(clock.instant()),a.reasonCode(),a.policyVersion(),a.duplicateChecked(),a.exclusionsChecked());
     }
     private void version(Row r,InquiryAction a){if(a.version()!=r.view().version())throw new BusinessException(ErrorCode.INQUIRY_VERSION_CONFLICT);}
     private long business(UUID id){var ids=jdbc.query("SELECT recipient_business_id FROM bm_inquiry WHERE id=?",(rs,n)->rs.getLong(1),id);if(ids.isEmpty())notFound();return ids.get(0);}
     private long owner(UUID id){var ids=jdbc.query("SELECT member_id FROM bm_inquiry WHERE id=?",(rs,n)->rs.getLong(1),id);if(ids.isEmpty())notFound();return ids.get(0);}
     private boolean lockMemberForHistory(long id){var states=jdbc.query("SELECT status='ACTIVE' AND deleted_at IS NULL FROM member WHERE id=? FOR UPDATE",(rs,n)->rs.getBoolean(1),id);if(states.isEmpty())notFound();return states.get(0);}
-    private Row required(UUID id){if(id==null)invalid();var rows=jdbc.query("SELECT * FROM bm_inquiry WHERE id=? FOR UPDATE",this::row,id);if(rows.isEmpty())notFound();return rows.get(0);}
+    private Row required(UUID id){if(id==null)invalid();var rows=jdbc.query(SELECT+" WHERE id=? FOR UPDATE",this::row,id);if(rows.isEmpty())notFound();return rows.get(0);}
     private Row row(ResultSet rs,int n)throws SQLException{
+        boolean candidate=policy.qualificationReady()&&Objects.equals(policy.qualificationPolicyVersion(),rs.getString("qualification_policy_version"))
+            &&Set.of("MOVING","INTERIOR").contains(rs.getString("kind"))
+            &&rs.getBoolean("owner_active")&&Set.of("ACTIVE","COMPLETED").contains(rs.getString("lifecycle"))
+            &&"VALID".equals(rs.getString("validity_status"))&&"ACCEPTED".equals(rs.getString("acceptance_status"))
+            &&"DELIVERED".equals(rs.getString("delivery_status"))&&"REACHABLE".equals(rs.getString("contact_status"));
         return new Row(rs.getLong("member_id"),rs.getString("fingerprint"),rs.getString("contact_ciphertext"),
             new InquiryView(rs.getObject("id",UUID.class),rs.getLong("recipient_business_id"),rs.getString("kind"),rs.getLong("resource_id"),
                 rs.getString("lifecycle"),rs.getString("contact_status"),rs.getString("delivery_status"),rs.getTimestamp("received_at").toInstant(),
-                rs.getTimestamp("delivered_at")==null?null:rs.getTimestamp("delivered_at").toInstant(),rs.getLong("row_version"),rs.getString("deletion_follow_up"),false));
+                instant(rs,"delivered_at"),rs.getLong("row_version"),rs.getString("deletion_follow_up"),candidate,
+                rs.getString("acceptance_status"),instant(rs,"accepted_at"),instant(rs,"rejected_at"),rs.getString("validity_status"),rs.getString("validity_reason"),
+                rs.getString("qualification_policy_version"),instant(rs,"reviewed_at"),instant(rs,"qualified_at")));
     }
+    private static Instant instant(ResultSet rs,String name)throws SQLException{return rs.getTimestamp(name)==null?null:rs.getTimestamp(name).toInstant();}
     private record Row(long member,String fingerprint,String encrypted,InquiryView view){}
     private void lockMember(long id){if(jdbc.query("SELECT id FROM member WHERE id=? AND status='ACTIVE' AND deleted_at IS NULL FOR UPDATE",(rs,n)->rs.getLong(1),id).isEmpty())throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);}
     private void lockBusiness(long id){if(jdbc.query("SELECT id FROM business_account WHERE id=? AND status='ACTIVE' AND deleted_at IS NULL FOR UPDATE",(rs,n)->rs.getLong(1),id).isEmpty())throw new BusinessException(ErrorCode.INQUIRY_RECIPIENT_UNAVAILABLE);}

@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.review.domain.MemberReview;
+import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
 import com.ssafy.ssabangpalbang.review.domain.MemberReviewTag;
 import com.ssafy.ssabangpalbang.review.domain.ReviewTag;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewItemResponse;
@@ -25,6 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * 피평가자가 받은 평가 목록과 요약을 조회한다. 목록·요약 모두 공개(PUBLISHED) 평가만 다루며,
+ * 피평가자 본인을 포함해 누가 보든 결과가 같다. 작성자 정보와 평가의 스터디는 응답에 넣지 않는다.
+ */
 @Service
 @RequiredArgsConstructor
 public class MemberReviewQueryService {
@@ -50,12 +55,14 @@ public class MemberReviewQueryService {
                 : cursorCodec.decode(encodedCursor, revieweeId);
         PageRequest limit = PageRequest.of(0, size + 1);
         List<MemberReview> fetched = cursor == null
-                ? memberReviewRepository.findFirstPageByRevieweeId(
+                ? memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
                         revieweeId,
+                        MemberReviewStatus.PUBLISHED,
                         limit
                 )
-                : memberReviewRepository.findNextPageByRevieweeId(
+                : memberReviewRepository.findNextPageByRevieweeIdAndStatus(
                         revieweeId,
+                        MemberReviewStatus.PUBLISHED,
                         cursor.createdAt(),
                         cursor.reviewId(),
                         limit

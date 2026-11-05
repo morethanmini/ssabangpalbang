@@ -24,6 +24,15 @@ class ChatbotAiContractFixtureTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Test
+    void 생성_정보는_AI_서버와_같은_필드로_역직렬화되고_이전_응답은_null이다() throws IOException {
+        ChatbotAiAnswerResponse response = read("chatbot_answer_response_generation.json", ChatbotAiAnswerResponse.class);
+        assertThat(response.generation().modelName()).isEqualTo("requested-alias");
+        assertThat(response.generation().modelVersion()).isEqualTo("resolved-model-snapshot");
+        assertThat(response.generation().promptVersion()).isEqualTo("sha256-" + "0".repeat(64));
+        assertThat(read("chatbot_answer_response_web.json", ChatbotAiAnswerResponse.class).generation()).isNull();
+    }
+
     private <T> T read(String name, Class<T> type) throws IOException {
         String location = CONTRACTS + name;
         ClassPathResource resource = new ClassPathResource(location);

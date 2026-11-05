@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -121,10 +122,17 @@ public class ChatbotAnswerWriter {
                 serializeSources(response),
                 completedAt
         );
+        // 답변이 근거로 인용한 리포트의 사진을 먼저 고른다(AI-012).
         message.attachPhotoRefs(publicPhotoService.selectRefsJson(
                 event.apartmentId(),
-                event.question()
+                event.question(),
+                response.sourcesOrEmpty().stream()
+                        .filter(Objects::nonNull)
+                        .map(ChatbotAiAnswerResponse.Source::reportId)
+                        .filter(Objects::nonNull)
+                        .toList()
         ));
+        message.attachGeneration(serializeGeneration(response));
         touchConversation(event.conversationId(), completedAt);
     }
 
@@ -179,6 +187,15 @@ public class ChatbotAnswerWriter {
         } catch (Exception exception) {
             log.warn("출처 직렬화에 실패했습니다.", exception);
             return null;
+        }
+    }
+
+    private String serializeGeneration(ChatbotAiAnswerResponse response) {
+        if (response.generation() == null) return null;
+        try {
+            return objectMapper.writeValueAsString(response.generation());
+        } catch (Exception exception) {
+            throw new IllegalStateException("답변 생성 정보 직렬화에 실패했습니다.", exception);
         }
     }
 }

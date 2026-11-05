@@ -76,13 +76,94 @@ test('목록 상태는 로딩 → 오류 → 빈 결과 → 목록 순으로 정
   );
 });
 
-test('0.1㎡ 안쪽으로 붙은 면적은 칩 하나로 합치고 최신 거래 면적을 대표로 쓴다', () => {
+test('조회 범위(±0.05㎡) 안의 면적은 칩 하나로 합치고 최신 거래 면적을 대표로 쓴다', () => {
   assert.deepEqual(buildAreaChips(84.8, [84.79, 84.8, 84.85]), [84.8]);
   assert.deepEqual(buildAreaChips(null, [84.79, 84.8]), [84.79]);
 });
 
 test('0.1㎡ 이상 떨어진 면적은 별도 칩으로 둔다', () => {
   assert.deepEqual(buildAreaChips(null, [84.6, 84.9, 84.4]), [84.4, 84.6, 84.9]);
+});
+
+test('칩 조회 범위(±0.05㎡) 밖의 면적은 0.1㎡ 안쪽이어도 합치지 않는다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.9, 84.98]), [84.9, 84.98]);
+  assert.deepEqual(buildAreaChips(null, [84.9, 84.95, 85]), [84.9, 85]);
+});
+
+test('모든 면적은 자기가 합쳐진 칩의 조회 범위 안에 있다', () => {
+  const areas = [59.97, 84.86, 84.9, 84.92, 84.95, 84.97, 85, 85.02, 85.08, 114.5];
+  const chips = buildAreaChips(84.97, areas);
+  for (const area of areas) {
+    assert.ok(
+      chips.some((chip) => Math.abs(Math.round(chip * 100) - Math.round(area * 100)) <= 5),
+      `${area}㎡가 어느 칩 조회에도 포함되지 않음: ${chips.join(', ')}`,
+    );
+  }
+});
+
+/** 상세 API의 면적 조건과 같은 판정: 칩 값 ±0.05㎡, 양 끝 포함(서버 저장 정밀도 0.01㎡). */
+const inServerWindow = (chip, area) => Math.abs(Math.round(chip * 100) - Math.round(area * 100)) <= 5;
+
+test('조회 범위 경계: 정확히 0.05㎡ 차이는 합치고 0.06㎡ 차이는 나눈다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.92, 84.97]), [84.92]);
+  assert.deepEqual(buildAreaChips(null, [84.91, 84.97]), [84.91, 84.97]);
+  assert.deepEqual(buildAreaChips(null, [84.97, 85.02], 84.97), [84.97]);
+  assert.deepEqual(buildAreaChips(null, [84.92, 84.97, 85.02], 84.97), [84.97]);
+});
+
+test('부동소수 오차가 있는 면적은 같은 0.01㎡ 값으로 본다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.97000001, 84.969999, 84.97]), [84.97]);
+  assert.deepEqual(buildAreaChips(84.970000001, [84.92], 84.97), [84.97]);
+});
+
+test('0.05㎡ 간격으로 이어진 면적은 칩 조회 범위마다 끊어 칩을 만든다', () => {
+  assert.deepEqual(buildAreaChips(null, [84.85, 84.9, 84.95, 85, 85.05]), [84.85, 84.95, 85.05]);
+});
+
+test('챗봇 조건 면적이 최신 거래 면적과 겹치면 챗봇 면적을 대표로 쓰고 두 면적 모두 그 칩 조회에 들어간다', () => {
+  const chips = buildAreaChips(84.95, [84.92, 84.95, 84.97, 59.97], 84.97);
+  assert.deepEqual(chips, [59.97, 84.97]);
+  for (const area of [84.92, 84.95, 84.97]) assert.ok(inServerWindow(84.97, area));
+});
+
+test('무작위 면적 500가지: 누락 없음·적용 면적 칩 유지·입력에 없는 칩 없음', () => {
+  let seed = 20261030;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (items) => items[Math.floor(random() * items.length)];
+
+  for (let run = 0; run < 500; run += 1) {
+    const bases = [59.9, 84.8, 114.6];
+    const areas = Array.from({ length: 1 + Math.floor(random() * 8) }, () =>
+      Math.round((pick(bases) + Math.floor(random() * 25) / 100) * 100) / 100,
+    );
+    const latest = pick([null, undefined, pick(areas), 74.5]);
+    const selected = pick([undefined, null, pick(areas), pick(areas)]);
+    const chips = buildAreaChips(latest, [...areas, null], selected);
+    const inputs = [latest, selected, ...areas].filter((area) => typeof area === 'number');
+    const context = JSON.stringify({ latest, selected, areas, chips });
+
+    assert.deepEqual(chips, [...new Set(chips)].sort((a, b) => a - b), `정렬·중복 ${context}`);
+    for (const area of inputs) {
+      assert.ok(chips.some((chip) => inServerWindow(chip, area)), `누락 ${area} ${context}`);
+    }
+    for (const chip of chips) {
+      assert.ok(inputs.some((area) => Math.round(area * 100) === Math.round(chip * 100)), `없는 값 ${context}`);
+    }
+    if (typeof selected === 'number') {
+      assert.ok(chips.includes(Math.round(selected * 100) / 100), `적용 면적 칩 없음 ${context}`);
+    }
+  }
+});
+
+test('지금 적용된 면적(챗봇 조건 등)이 있으면 그 값을 칩 대표로 쓴다', () => {
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97]), [59.97, 84.92]);
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97], 84.97), [59.97, 84.97]);
+  assert.deepEqual(buildAreaChips(59.97, [84.92, 84.97], null), [59.97, 84.92]);
 });
 
 test('면적 표기는 소수 둘째 자리까지 보이고 끝의 0은 뗀다', () => {

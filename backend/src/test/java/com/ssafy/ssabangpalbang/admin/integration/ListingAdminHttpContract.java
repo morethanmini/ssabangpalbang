@@ -74,7 +74,10 @@ abstract class ListingAdminHttpContract extends BmAdminIntegrationTestSupport {
                 .andExpect(jsonPath("$.data.approvedDetailsRevision").isEmpty()).andExpect(jsonPath("$.data.detailsRevision").value(2));
         mvc.perform(write(put(LISTINGS+"/"+id),c).content(update.toString())).andExpect(status().isConflict());
         mvc.perform(get(LISTINGS+"/"+id+"/revisions/1").secure(true).cookie(c.session())).andExpect(status().isOk()).andExpect(jsonPath("$.data.details.apartmentId").value(old));
+        var links=BUSINESSES+"/"+jdbc.queryForObject("SELECT o.business_id FROM property_listing l JOIN broker_office o ON o.id=l.office_id WHERE l.id=?",Long.class,id)+"/links";
+        mvc.perform(get(links).secure(true).cookie(c.session())).andExpect(jsonPath("$.data.brokerOffices").value(1)).andExpect(jsonPath("$.data.listings").value(1));
         mvc.perform(write(delete(LISTINGS+"/"+id),c).content("{\"version\":3,\"reason\":\"광고 종료\"}")).andExpect(status().isOk());
+        mvc.perform(get(links).secure(true).cookie(c.session())).andExpect(jsonPath("$.data.listings").value(0));
         mvc.perform(get(LISTINGS+"/"+id).secure(true).cookie(c.session())).andExpect(status().isNotFound());
         mvc.perform(get(LISTINGS+"/"+id+"/revisions/2").secure(true).cookie(c.session())).andExpect(status().isOk()).andExpect(jsonPath("$.data.details.apartmentId").value(replacement));
         mvc.perform(get(LISTINGS+"/"+id+"/audits").secure(true).cookie(c.session())).andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(5));

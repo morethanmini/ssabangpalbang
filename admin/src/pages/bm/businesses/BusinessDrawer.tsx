@@ -4,12 +4,14 @@ import {
   Alert,
   Button,
   Descriptions,
+  Divider,
   Drawer,
   Flex,
   Form,
   Input,
   Modal,
   Skeleton,
+  Table,
   Tag,
   Typography,
 } from 'antd';
@@ -21,8 +23,11 @@ import {
   changeBusinessStatus,
   deleteBusiness,
   getBusiness,
+  getBusinessAudits,
+  getBusinessLinks,
   updateBusiness,
   type Business,
+  type BusinessAudit,
   type BusinessStatus,
 } from '@/api/businesses';
 import { BRAND } from '@/brand';
@@ -32,6 +37,7 @@ import { formatAdminId, formatDateTime, formatOptional } from '@/utils/format';
 
 import { BusinessFormFields } from './BusinessFormFields';
 import {
+  BUSINESS_AUDIT_ACTION_LABELS,
   BUSINESS_ERROR_COPY,
   BUSINESS_STATUS_COLORS,
   BUSINESS_STATUS_LABELS,
@@ -59,6 +65,11 @@ export function BusinessDrawer({ id, onClose }: { id: number | null; onClose: ()
 function BusinessDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: businessKeys.detail(id), queryFn: () => getBusiness(id) });
+  const audits = useQuery({
+    queryKey: businessKeys.audits(id),
+    queryFn: () => getBusinessAudits(id),
+  });
+  const links = useQuery({ queryKey: businessKeys.links(id), queryFn: () => getBusinessLinks(id) });
   const [editing, setEditing] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const { message } = AntApp.useApp();
@@ -84,6 +95,7 @@ function BusinessDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const applySaved = (saved: Business) => {
     queryClient.setQueryData(businessKeys.detail(id), saved);
     void queryClient.invalidateQueries({ queryKey: businessKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: businessKeys.audits(id) });
   };
 
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 8 }} />;
@@ -164,6 +176,27 @@ function BusinessDetail({ id, onClose }: { id: number; onClose: () => void }) {
         </Button>
       </Flex>
 
+      <Divider titlePlacement="start">연결된 콘텐츠</Divider>
+      {links.isError ? (
+        <Alert type="warning" showIcon title="연결 현황을 불러오지 못했어요." />
+      ) : (
+        <Descriptions column={2} size="small" bordered>
+          <Descriptions.Item label="광고">{links.data?.campaigns ?? '—'}</Descriptions.Item>
+          <Descriptions.Item label="제휴">{links.data?.partnerProfiles ?? '—'}</Descriptions.Item>
+          <Descriptions.Item label="중개사무소">
+            {links.data?.brokerOffices ?? '—'}
+          </Descriptions.Item>
+          <Descriptions.Item label="매물">{links.data?.listings ?? '—'}</Descriptions.Item>
+        </Descriptions>
+      )}
+
+      <Divider titlePlacement="start">변경 이력</Divider>
+      {audits.isError ? (
+        <Alert type="warning" showIcon title="변경 이력을 불러오지 못했어요." />
+      ) : (
+        <AuditTable audits={audits.data?.items} loading={audits.isLoading} />
+      )}
+
       <ReasonModal
         business={business}
         action={action}
@@ -180,6 +213,34 @@ function BusinessDetail({ id, onClose }: { id: number; onClose: () => void }) {
         onError={refreshAfterError}
       />
     </Flex>
+  );
+}
+
+function AuditTable({ audits, loading }: { audits?: BusinessAudit[]; loading: boolean }) {
+  return (
+    <Table<BusinessAudit>
+      size="small"
+      rowKey="auditId"
+      loading={loading}
+      dataSource={audits}
+      pagination={false}
+      columns={[
+        { title: '시각', width: 140, render: (_, a) => formatDateTime(a.createdAt) },
+        {
+          title: '내용',
+          render: (_, a) => {
+            const action = BUSINESS_AUDIT_ACTION_LABELS[a.action] ?? a.action;
+            const status =
+              a.toStatus && a.fromStatus !== a.toStatus
+                ? ` · ${a.fromStatus ? BUSINESS_STATUS_LABELS[a.fromStatus] : '—'} → ${BUSINESS_STATUS_LABELS[a.toStatus]}`
+                : '';
+            return `${action}${status}`;
+          },
+        },
+        { title: '사유', render: (_, a) => a.reason ?? '—' },
+        { title: '관리자', width: 90, render: (_, a) => formatAdminId(a.actorAdminId) },
+      ]}
+    />
   );
 }
 

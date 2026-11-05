@@ -6,6 +6,8 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoQualityVerdict;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftAnalysisService;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.kafka.PhotoJobResultMessage;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 워커 결과를 작업에 반영한다. 같은 결과의 중복 수신, 이전 attempt의 늦은 결과,
@@ -28,6 +31,7 @@ public class PhotoJobResultHandler {
             LoggerFactory.getLogger(PhotoJobResultHandler.class);
 
     private final PhotoJobRepository photoJobRepository;
+    private final PhotoDraftAnalysisService draftAnalysisService;
     private final Clock clock;
 
     @Transactional
@@ -78,6 +82,51 @@ public class PhotoJobResultHandler {
         return Outcome.APPLIED;
     }
 
+    /** BE-076 관찰(AI-004) 결과. 관찰문을 저장하고 항목 추천 작업을 넣는다. */
+    @Transactional
+    public Outcome handleObservationCompleted(
+            String jobId,
+            int attemptNo,
+            PhotoJobResultMessage.Observation observation,
+            OffsetDateTime completedAt
+    ) {
+        return completeDraftStage(jobId, attemptNo, PhotoJobStage.OBSERVATION, observation.meta(), completedAt,
+                job -> draftAnalysisService.onObservationCompleted(job, observation));
+    }
+
+    /** BE-076 항목 추천(AI-005) 결과. 검증한 제안을 초안에 저장한다. */
+    @Transactional
+    public Outcome handleSuggestionCompleted(
+            String jobId,
+            int attemptNo,
+            PhotoJobResultMessage.Suggestion suggestion,
+            OffsetDateTime completedAt
+    ) {
+        return completeDraftStage(jobId, attemptNo, PhotoJobStage.ITEM_SUGGESTION, suggestion.meta(), completedAt,
+                job -> draftAnalysisService.onSuggestionCompleted(job, suggestion));
+    }
+
+    private Outcome completeDraftStage(
+            String jobId,
+            int attemptNo,
+            PhotoJobStage stage,
+            PhotoJobResultMessage.Meta meta,
+            OffsetDateTime completedAt,
+            Consumer<PhotoJob> applyToDraft
+    ) {
+        Current current = current(jobId, attemptNo, stage);
+        if (current.outcome() != null) {
+            return current.outcome();
+        }
+        PhotoJob job = current.job();
+        if (!job.acceptsWorkerResult()) {
+            return Outcome.IGNORED_DUPLICATE;
+        }
+        job.completeDraftAnalysis(meta.model(), meta.promptVersion(), completedAt, OffsetDateTime.now(clock));
+        applyToDraft.accept(job);
+        return Outcome.APPLIED;
+    }
+
     @Transactional
     public Outcome handleFailure(
             String jobId,
@@ -97,6 +146,9 @@ public class PhotoJobResultHandler {
             return Outcome.IGNORED_DUPLICATE;
         }
         job.fail(failCode, failReason, retryable, failedAt);
+        if (job.isDraftJob()) {
+            draftAnalysisService.onJobFailed(job);
+        }
         return Outcome.APPLIED;
     }
 

@@ -17,6 +17,7 @@ import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import { DARK_GREEN_COLOR, LABEL_COLOR, SURFACE_COLOR } from '@/constants/colors';
 import {
   currentPresaleDetail,
+  presaleAvailable,
   presaleRouteDescriptor,
   type OfficialLinkTicket,
 } from '@/features/advertising/presaleDetail';
@@ -27,12 +28,15 @@ import {
   presalePhotoSource,
 } from '@/features/advertising/presaleDetailMedia';
 import { PresaleDetailScene } from '@/features/advertising/PresaleDetailScene';
+import { PresaleInquirySheet } from '@/features/advertising/PresaleInquirySheet';
 import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { env } from '@/lib/env';
+import { useDetailMetric } from '@/features/metrics/useAdMetrics';
+import { telemetry } from '@/features/metrics/telemetry';
 
 /** Public app contract only. No preview fixtures or administrator response fallback. */
 export default function PresaleScreen() {
@@ -86,11 +90,15 @@ function ActivePresaleDetail({
   const activationId = useId(),
     mounted = useRef(true),
     screenLive = useRef(true);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [inquirySite, setInquirySite] = useState(''); // Non-PII display context, not contact data.
+  const closeInquiry = useCallback(() => setInquiryOpen(false), []);
   useFocusEffect(
     useCallback(() => {
       screenLive.current = true;
       return () => {
         screenLive.current = false;
+        setInquiryOpen(false);
       };
     }, []),
   );
@@ -124,14 +132,34 @@ function ActivePresaleDetail({
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, [query.data?.mode, refresh]);
-  const isCurrent = () =>
-    mounted.current &&
-    screenLive.current &&
-    AppState.currentState === 'active' &&
-    useAuthStore.getState().status === 'authenticated' &&
-    useAuthStore.getState().sessionVersion === sessionVersion &&
-    useAuthStore.getState().accessToken !== null;
+  const isCurrent = useCallback(
+    () =>
+      mounted.current &&
+      screenLive.current &&
+      AppState.currentState === 'active' &&
+      useAuthStore.getState().status === 'authenticated' &&
+      useAuthStore.getState().sessionVersion === sessionVersion &&
+      useAuthStore.getState().accessToken !== null,
+    [sessionVersion],
+  );
   const live = currentPresaleDetail(query.data, renderActive, query.isError, now);
+  const openInquiry = () => {
+    if (live && isCurrent()) {
+      setInquirySite(live.item.siteName);
+      setInquiryOpen(true);
+    }
+  };
+  const campaignUnavailable =
+    query.data?.mode === 'UNAVAILABLE' ||
+    (query.data?.mode === 'LIVE' &&
+      !presaleAvailable(
+        query.data.item,
+        Date.parse(query.data.asOf) + Math.max(0, now - query.data.requestStartedAt),
+      ));
+  useDetailMetric(
+    live ? { kind: 'PRESALE', resourceId: campaignId } : null,
+    !!live && renderActive,
+  );
   const imageSource = (photo: AdPhoto) =>
     live ? presalePhotoSource(photo.url, live, env.apiBaseUrl, accessToken, renderActive) : null;
   const followOfficial = (ticket: OfficialLinkTicket) =>
@@ -144,35 +172,57 @@ function ActivePresaleDetail({
         return result.data;
       },
       isCurrent,
-      (url) => Linking.openURL(url),
+      (url) => {
+        telemetry.current()?.ad({ kind: 'PRESALE', resourceId: campaignId }, 'AD_CLICK', 'DETAIL');
+        return Linking.openURL(url);
+      },
     );
-  if (live)
+  const content = () => {
+    if (live)
+      return (
+        <PresaleDetailScene
+          item={presaleDetailWithPhotos(live, env.apiBaseUrl)}
+          nowMs={live.serverNow}
+          imageSource={imageSource}
+          onFollowOfficial={followOfficial}
+          onBack={back}
+          onRequestInquiry={openInquiry}
+        />
+      );
+    const loading = query.isPending || query.isFetching;
     return (
-      <PresaleDetailScene
-        item={presaleDetailWithPhotos(live, env.apiBaseUrl)}
-        nowMs={live.serverNow}
-        imageSource={imageSource}
-        onFollowOfficial={followOfficial}
-        onBack={back}
+      <PresaleState
+        back={back}
+        loading={loading}
+        error={query.isError}
+        message={
+          query.isError
+            ? '분양 안내를 불러오지 못했어요.'
+            : loading
+              ? '분양 안내를 확인하고 있어요.'
+              : '현재 볼 수 없는 광고예요'
+        }
+        retry={() => {
+          void query.refetch();
+        }}
       />
     );
-  const loading = query.isPending || query.isFetching;
+  };
   return (
-    <PresaleState
-      back={back}
-      loading={loading}
-      error={query.isError}
-      message={
-        query.isError
-          ? '분양 안내를 불러오지 못했어요.'
-          : loading
-            ? '분양 안내를 확인하고 있어요.'
-            : '현재 볼 수 없는 광고예요'
-      }
-      retry={() => {
-        void query.refetch();
-      }}
-    />
+    <View style={styles.detailRoot}>
+      {content()}
+      {inquiryOpen && renderActive ? (
+        <PresaleInquirySheet
+          campaignId={campaignId}
+          sessionVersion={sessionVersion}
+          siteName={inquirySite}
+          transport={authenticatedFetch}
+          isCurrent={isCurrent}
+          onClose={closeInquiry}
+          campaignUnavailable={campaignUnavailable}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -221,6 +271,7 @@ function PresaleState({
   );
 }
 const styles = StyleSheet.create({
+  detailRoot: { flex: 1, backgroundColor: SURFACE_COLOR },
   root: { flex: 1, backgroundColor: SURFACE_COLOR, paddingHorizontal: 22 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   heading: { fontSize: 16, color: DARK_GREEN_COLOR, fontFamily: TAB_LABEL_FONT_BOLD },

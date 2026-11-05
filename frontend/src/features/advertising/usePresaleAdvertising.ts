@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { useAuthStore } from '@/store/authStore';
 import { getMyProfile } from '@/features/member/api/getMyProfile';
 import { myPageQueryKeys } from '@/features/member/api/myPageQueryKeys';
+import { reportSponsoredContent } from '@/features/contentReport/api/createContentReport';
 import type { AdBounds, SponsoredContent } from './adModel';
 import type { AdvertisingSource } from './AdPlacements';
 import { usePresaleFeedStatus } from './usePresaleFeedStatus';
@@ -100,9 +101,7 @@ export function usePresaleAdvertising(bounds: AdBounds | null, enabled: boolean)
         throw new Error('광고 표시 설정을 확인하지 못했습니다.');
       await session.hide(id);
     },
-    report: async () => {
-      throw new Error('광고 신고 기능은 연결 준비 중입니다.');
-    },
+    report: reportSponsoredContent,
     open: (ad: SponsoredContent) => {
       const route = presaleCampaignRoute(ad);
       if (

@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.moderation;
 
 import com.ssafy.ssabangpalbang.community.dto.request.PostListCondition;
 import com.ssafy.ssabangpalbang.community.dto.response.PostListItemResponse;
+import com.ssafy.ssabangpalbang.community.service.CommentCommandService;
+import com.ssafy.ssabangpalbang.community.service.CommentQueryService;
 import com.ssafy.ssabangpalbang.community.service.PostQueryService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -83,6 +85,8 @@ class MemberBlockPostgresTest {
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
     @Autowired MemberFollowService memberFollowService;
     @Autowired PostQueryService postQueryService;
+    @Autowired CommentQueryService commentQueryService;
+    @Autowired CommentCommandService commentCommandService;
 
     private Long meId;
     private Long aId;
@@ -211,6 +215,37 @@ class MemberBlockPostgresTest {
                 "SELECT view_count FROM post WHERE id = ?", Long.class, blockedPost
         )).isZero();
         assertThat(postQueryService.getDetail(bId, blockedPost).postId()).isEqualTo(blockedPost);
+    }
+
+    @Test
+    void 글_카드_상세_댓글_삭제_응답의_댓글_수는_댓글_목록처럼_내가_차단한_작성자_댓글을_뺀다() {
+        Long postId = insertPost(cId);
+        Long myComment = insertComment(postId, meId);
+        insertComment(postId, aId);
+        insertComment(postId, bId);
+        memberBlockService.block(meId, aId);
+
+        assertThat(commentQueryService.getComments(meId, postId, null).totalCount()).isEqualTo(2);
+        assertThat(postQueryService.getPosts(meId, new PostListCondition(null, null, null, null, 20))
+                .content())
+                .extracting(PostListItemResponse::commentCount)
+                .containsExactly(2L);
+        assertThat(postQueryService.getDetail(meId, postId).commentCount()).isEqualTo(2);
+        assertThat(postQueryService.getDetail(cId, postId).commentCount())
+                .as("차단하지 않은 회원은 전체 댓글 수")
+                .isEqualTo(3);
+
+        assertThat(commentCommandService.delete(meId, myComment).postMetrics().commentCount())
+                .isEqualTo(1);
+        assertThat(commentQueryService.getComments(meId, postId, null).totalCount()).isEqualTo(1);
+    }
+
+    private Long insertComment(Long postId, Long authorId) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post_comment (post_id, author_id, content)
+                VALUES (?, ?, '댓글')
+                RETURNING id
+                """, Long.class, postId, authorId);
     }
 
     private Long insertPost(Long authorId) {

@@ -287,7 +287,7 @@ export async function renderSponsoredMarker() {
   const fn = find(file, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'SponsoredMarker');
   assert.ok(fn);
   const { outputText } = ts.transpileModule(
-    `export function render(React, ad, onPress) {
+    `export function render(React, ad, onPress, useAdMetrics = () => ({ref:null,click(){}})) {
     const Pressable='button', Text='text', View='view', styles={};
     ${fn.getText(file).replace(/^export /, '')}
     return SponsoredMarker({ad,onPress,selected:true});
@@ -408,7 +408,7 @@ export async function renderPresaleLiveBranch() {
   assert.ok(fn, 'actual active detail route must exist');
   const branch = find(fn, (n) => ts.isIfStatement(n) && n.expression.getText(file) === 'live');
   assert.ok(branch, 'actual route must gate the success Scene on validated live data');
-  const code = `export function render(React,live,presaleDetailWithPhotos,imageSource,followOfficial,back){ const PresaleDetailScene='scene',env={apiBaseUrl:'https://api.example.test'}; ${branch.getText(file)} return null; }`;
+  const code = `export function render(React,live,presaleDetailWithPhotos,imageSource,followOfficial,back,openInquiry=()=>{}){ const inquiryOpen=false,PresaleDetailScene='scene',env={apiBaseUrl:'https://api.example.test'}; ${branch.getText(file)} return null; }`;
   const { outputText } = ts.transpileModule(code, {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -433,7 +433,21 @@ export async function presaleCurrentGuard() {
   assert.ok(variable);
   return (
     await compile(
-      `export function create(mounted,screenLive,AppState,useAuthStore,sessionVersion){return ${variable.initializer.getText(file)};}`,
+      `export function create(mounted,screenLive,AppState,useAuthStore,sessionVersion){const useCallback=(fn)=>fn;return ${variable.initializer.getText(file)};}`,
+    )
+  ).create;
+}
+
+export async function presaleOfficialAction() {
+  const file = await source('../../../../app/(app)/presale/[id].tsx');
+  const variable = find(
+    file,
+    (n) => ts.isVariableDeclaration(n) && n.name.getText(file) === 'followOfficial',
+  );
+  assert.ok(variable, 'production official navigation handler must exist');
+  return (
+    await compile(
+      `export function create(confirmPresaleOfficial,query,isCurrent,telemetry,Linking,campaignId){return ${variable.initializer.getText(file)};}`,
     )
   ).create;
 }

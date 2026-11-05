@@ -12,14 +12,12 @@ import {
   dongOptions,
   dongText,
   duplicateCheckInput,
-  groupFindings,
   groupStateTags,
   monthRange,
   needsDuplicateCheck,
   periodText,
   registerPrefill,
   resolveWorkspaceGroup,
-  sourceMissingCount,
   summaryFromGroup,
 } from './groupSummary';
 import { toExclusionRequest } from './exclusionForm';
@@ -78,7 +76,7 @@ describe('groupStateTags', () => {
       '규칙 있음 · 남은 결손 12',
       '저장 거래 2건',
       '분할 의심',
-      '지번·건축연도 없음',
+      '지번·준공연도 없음',
     ]);
   });
 
@@ -95,93 +93,10 @@ describe('groupStateTags', () => {
   });
 });
 
-describe('groupFindings', () => {
-  const titles = (findings: ReturnType<typeof groupFindings>) => findings.map((f) => f.title);
-
-  it('사유별로 다른 제목', () => {
-    const findings = groupFindings(
-      makeGroup({
-        countsByReason: {
-          REVIEW_REQUIRED: 3,
-          AMBIGUOUS_MATCH: 2,
-          INVALID_FIELD: 1,
-          PARSE_ERROR: 1,
-        },
-        countsByDong: { '': 4, '101': 7, '102': 5 },
-      }),
-    );
-    expect(findings.map((f) => f.kind)).toEqual([
-      'REVIEW_REQUIRED',
-      'AMBIGUOUS',
-      'INVALID',
-      'NO_DONG',
-    ]);
-    expect(titles(findings)).toEqual([
-      '부분일치 확인 필요 3건',
-      '후보 여러 개 2건',
-      '원문 값 오류 2건',
-      '동 정보 없는 결손 4건',
-    ]);
-    expect(findings[0].tone).toBe('warning');
-  });
-
-  it('중복 확인 NO_CANDIDATE → 미등재 의심 + 확정할 수 없어요', () => {
-    const findings = groupFindings(notFoundGroup, {
-      duplicate: { verdict: 'NO_CANDIDATE', candidates: [], kaptLoadFailures: [] },
-    });
-    const suspect = findings.find((f) => f.kind === 'NOT_LISTED_SUSPECT');
-    expect(suspect?.title).toContain('미등재 의심');
-    expect(suspect?.title).toContain('확정할 수 없어요');
-    expect(suspect?.description).toContain('확정할 수 없어요');
-  });
-
-  it('중복 확인 KAPT_LOAD_FAILED → 빨강 K-apt 수집 실패', () => {
-    const findings = groupFindings(notFoundGroup, {
-      duplicate: {
-        verdict: 'KAPT_LOAD_FAILED',
-        candidates: [],
-        kaptLoadFailures: [
-          { kaptCode: 'A10027999', kaptName: null, reasonCode: 'GEOCODING_FAILED', gapId: 5 },
-        ],
-      },
-    });
-    const failed = findings.find((f) => f.kind === 'KAPT_LOAD_FAILED');
-    expect(failed).toMatchObject({ tone: 'error', title: 'K-apt 수집 실패 단지와 같아요' });
-    expect(findings.some((f) => f.kind === 'NOT_LISTED_SUSPECT')).toBe(false);
-  });
-
-  it('매처 후보가 있으면 중복 확인 판정을 쓰지 않는다', () => {
-    const findings = groupFindings(makeGroup(), {
-      duplicate: { verdict: 'NO_CANDIDATE', candidates: [], kaptLoadFailures: [] },
-    });
-    expect(findings.some((f) => f.kind === 'NOT_LISTED_SUSPECT')).toBe(false);
+describe('needsDuplicateCheck', () => {
+  it('매처 후보가 없고 못 찾음 결손이 있을 때만 중복 확인', () => {
     expect(needsDuplicateCheck(makeGroup())).toBe(false);
     expect(needsDuplicateCheck(notFoundGroup)).toBe(true);
-  });
-
-  it('원문 미보관은 표본 기준을 밝힌다', () => {
-    const findings = groupFindings(makeGroup(), {
-      sourceMissing: { missing: 5, sampled: 100, total: 340 },
-    });
-    expect(findings.find((f) => f.kind === 'SOURCE_MISSING')?.title).toContain(
-      '최근 결손 100건 중 보관된 원문이 없는 결손 5건',
-    );
-    const all = groupFindings(makeGroup(), {
-      sourceMissing: { missing: 5, sampled: 12, total: 12 },
-    });
-    expect(all.find((f) => f.kind === 'SOURCE_MISSING')?.title).toBe(
-      '원문 미보관 — 보관된 원문이 없는 결손 5건',
-    );
-  });
-
-  it('sourceMissingCount 는 sourceRecordIds 가 빈 결손 수', () => {
-    expect(
-      sourceMissingCount([
-        { sourceRecordIds: [] },
-        { sourceRecordIds: [1] },
-        { sourceRecordIds: [] },
-      ]),
-    ).toBe(2);
   });
 });
 
@@ -263,12 +178,10 @@ describe('후보 비교', () => {
     expect(entries[0].storedCount).toBe(2);
   });
 
-  it('매처 후보 경고 BUILD_YEAR_GAP 이면 건축연도 행만 강조', () => {
+  it('매처 후보 경고 BUILD_YEAR_GAP 이면 준공연도 행만 강조', () => {
     const [, entry] = collectCandidates({ group: makeGroup() });
     const rows = candidateCompareRows(makeGroup(), entry, detail);
-    expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual([
-      '건축연도/준공연월',
-    ]);
+    expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual(['준공연도']);
     expect(rows.find((row) => row.label === '도로명 주소')?.left).toBe('강남구 역삼로 314');
     expect(rows.find((row) => row.label === '세대수')?.right).toBe('120');
   });

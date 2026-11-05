@@ -18,7 +18,7 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
         """;
     String ROW="""
         p.id as id,p.sourceReference as sourceReference,p.content as content,p.detailsRevision as detailsRevision,
-        p.status as status,p.approval as approval,p.version as version,p.deletedAt as deletedAt,
+        p.status as status,p.approval as approval,p.lifecycle as lifecycle,p.version as version,p.deletedAt as deletedAt,
         p.createdByAdminId as createdByAdminId,p.updatedByAdminId as updatedByAdminId,p.createdAt as createdAt,p.updatedAt as updatedAt,
         """+CONTEXT;
     @Query("select p.id from PropertyListing p where p.createdByAdminId=:actor and p.clientRequestId=:request")
@@ -34,14 +34,29 @@ public interface PropertyListingRepository extends JpaRepository<PropertyListing
     @Query("select "+ROW+" from PropertyListing p join p.office o join o.business b join p.apartment a where p.id in :ids")
     List<ListingRow> rows(@Param("ids") Collection<Long> ids);
     @Query(value="""
-        select p.id from PropertyListing p where p.deletedAt is null and (:office is null or p.officeId=:office)
+        select p.id from PropertyListing p where (:includeDeleted=true or p.deletedAt is null) and (:office is null or p.officeId=:office)
         and (:apartment is null or p.apartmentId=:apartment) and (:type is null or p.tradeType=:type) and (:status is null or p.status=:status)
         """,countQuery="""
-        select count(p) from PropertyListing p where p.deletedAt is null and (:office is null or p.officeId=:office)
+        select count(p) from PropertyListing p where (:includeDeleted=true or p.deletedAt is null) and (:office is null or p.officeId=:office)
         and (:apartment is null or p.apartmentId=:apartment) and (:type is null or p.tradeType=:type) and (:status is null or p.status=:status)
         """)
-    Page<Long> pageIds(@Param("office") Long office,@Param("apartment") Long apartment,@Param("type") TradeType type,@Param("status") ListingStatus status,Pageable page);
+    Page<Long> pageIds(@Param("office") Long office,@Param("apartment") Long apartment,@Param("type") TradeType type,@Param("status") ListingStatus status,@Param("includeDeleted") boolean includeDeleted,Pageable page);
 
     @Query("select p.id from PropertyListing p where p.deletedAt is null and p.status=com.ssafy.ssabangpalbang.listing.domain.ListingStatus.ACTIVE and p.apartmentId=:apartment and (:before is null or p.id<:before) order by p.id desc")
     List<Long> publicIds(@Param("apartment") Long apartment,@Param("before") Long before,Pageable page);
+
+    /** 매물 등록용 서울 단지 검색. APARTMENT 권한 없이 BM 관리자가 쓰므로 고르는 데 필요한 값만 준다. */
+    interface ApartmentOption { Long getId(); String getName(); String getAddress(); String getDistrictName(); }
+
+    @org.springframework.data.jpa.repository.Query("""
+            SELECT a.id AS id, a.name AS name, a.address AS address, a.districtName AS districtName
+            FROM Apartment a
+            WHERE a.districtCode LIKE '11%'
+              AND (a.name LIKE :pattern ESCAPE '!' OR a.address LIKE :pattern ESCAPE '!')
+            ORDER BY a.name, a.id
+            """)
+    java.util.List<ApartmentOption> searchApartmentOptions(
+            @org.springframework.data.repository.query.Param("pattern") String pattern,
+            org.springframework.data.domain.Pageable pageable
+    );
 }

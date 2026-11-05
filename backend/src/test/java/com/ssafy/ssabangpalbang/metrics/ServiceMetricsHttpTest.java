@@ -13,12 +13,14 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.TestPropertySource;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers={ServiceMetricsController.class,AdminServiceMetricsController.class})
 @Import({AuthSecurityConfiguration.class,AdminSecurityConfiguration.class,GlobalExceptionHandler.class})
+@TestPropertySource(properties="app.metrics.consent-notice=synthetic approved notice")
 class ServiceMetricsHttpTest {
     @Autowired MockMvc mvc;
     @MockitoBean ServiceMetricsService service;
@@ -26,10 +28,28 @@ class ServiceMetricsHttpTest {
     @MockitoBean JwtTokenProvider tokens;
     @MockitoBean AdminAccountRepository accounts;
     @MockitoBean AdminSessionStore sessions;
+    @MockitoBean MetricsPolicy policy;
+    @MockitoBean com.ssafy.ssabangpalbang.businessmetrics.PerformancePolicy ads;
+    @Test void consentReadRequiresTokenAndReturnsOnlyOwnApprovedState() throws Exception {
+        mvc.perform(get("/api/v1/metrics/consent")).andExpect(status().isUnauthorized());
+        when(tokens.parseAccessToken("app-token")).thenReturn(7L);
+        mvc.perform(get("/api/v1/metrics/consent").header("Authorization","Bearer app-token"))
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+            .andExpect(jsonPath("$.data.available").value(false)).andExpect(jsonPath("$.data.consented").value(false));
+    }
     @Test void appJwtCannotReadAdminMetrics() throws Exception {
         when(tokens.parseAccessToken("app-token")).thenReturn(7L);
         mvc.perform(get("/api/v1/admin/bm/metrics?from=2026-10-30&to=2026-10-31").header("Authorization","Bearer app-token"))
                 .andExpect(status().isUnauthorized());
+    }
+    @Test void outdatedConsentIsShownAsRevocableButNotCurrent() throws Exception {
+        when(tokens.parseAccessToken("app-token")).thenReturn(7L);
+        when(policy.ready()).thenReturn(true);when(policy.consentVersion()).thenReturn("v2");when(policy.retentionDays()).thenReturn(7);
+        when(service.storedConsentVersion(7L)).thenReturn("v1");
+        mvc.perform(get("/api/v1/metrics/consent").header("Authorization","Bearer app-token"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true))
+            .andExpect(jsonPath("$.data.consented").value(false)).andExpect(jsonPath("$.data.hasStoredConsent").value(true))
+            .andExpect(jsonPath("$.data.version").value("v2")).andExpect(jsonPath("$.data.notice").value("synthetic approved notice"));
     }
     @Test void appEndpointNeedsAuthenticationAndDoesNotCacheConsent() throws Exception {
         mvc.perform(delete("/api/v1/metrics/consent")).andExpect(status().isUnauthorized());

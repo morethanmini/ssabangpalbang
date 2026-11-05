@@ -3,16 +3,33 @@ import { test } from 'node:test';
 
 import { checklistChipNote, checklistTotalNote } from './checklistCountLabel.ts';
 
+const lineText = (line) => line.map((segment) => segment.text).join('');
+const emphasized = (line) => line.filter((segment) => segment.emphasis).map((segment) => segment.text);
+
 test('1인 스터디는 보조 문구가 없다(총합이 곧 한 사람의 체크 수)', () => {
   assert.equal(checklistTotalNote(9, 1), null);
 });
 
-test('여러 명이고 나누어떨어지면 합산이며 1인당은 평균으로만 보여 준다', () => {
-  assert.equal(checklistTotalNote(12, 3), '참여자 3명 합산 · 1인당 평균 4개');
+test('여러 명이고 나누어떨어지면 두 줄로 인원과 1인 평균을 알려 준다', () => {
+  const lines = checklistTotalNote(20, 2);
+  assert.deepEqual(lines.map(lineText), [
+    '2명이 함께 남긴 기록이에요.',
+    '한 사람당 평균 10개 항목을 체크했어요.',
+  ]);
 });
 
-test('나누어떨어지지 않으면 합산임을 알린다(항목 수가 사람마다 다른 경우)', () => {
-  assert.equal(checklistTotalNote(10, 3), '참여자 3명의 체크 항목을 합산한 수예요');
+test('나누어떨어지지 않으면 평균 대신 합계로 말한다(항목 수가 사람마다 다른 경우)', () => {
+  const lines = checklistTotalNote(10, 3);
+  assert.deepEqual(lines.map(lineText), [
+    '3명이 함께 남긴 기록이에요.',
+    '모두 합쳐 10개 항목을 체크했어요.',
+  ]);
+  assert.doesNotMatch(lines.map(lineText).join(' '), /평균/);
+});
+
+test('인원과 개수만 강조 조각이다', () => {
+  assert.deepEqual(checklistTotalNote(12, 3).map(emphasized), [['3명'], ['4개']]);
+  assert.deepEqual(checklistTotalNote(7, 2).map(emphasized), [['2명'], ['7개']]);
 });
 
 test('체크 항목이 없거나 인원 정보가 이상하면 문구를 만들지 않는다', () => {

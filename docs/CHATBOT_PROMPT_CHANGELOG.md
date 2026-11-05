@@ -6,6 +6,8 @@ AI-017(S15P31F104-206) 챗봇 답변 생성·프롬프트 개선 기록이다. �
 
 ## 프롬프트 구분
 
+FE-014/AI-017 생성 추적(2026-10-30): 답변 생성 시 `ANSWER_PROMPT_VERSION`에 `chatbot_prompt.py` 배포 소스 파일의 SHA-256을 넣는다. 프롬프트·렌더링 규칙 변경 시 자동으로 달라지며, 질문·근거 원문은 버전 값에 포함하지 않는다. 이 변경은 프롬프트 문구·모델 선택·기존 평가 기준본을 바꾸지 않는다. 모델 요청 별칭과 제공사 응답 버전은 별도로 기록한다. 전체 계약은 [FE-014 모델 추적](requirements/FE-014-MODEL-TRACE.md)을 따른다.
+
 | 이름 | 위치 | 쓰는 곳 | 수정 |
 |---|---|---|---|
 | `ANSWER_SYSTEM_PROMPT`, `build_answer_prompt` | `ai/app/prompts/chatbot_prompt.py` | 운영 답변 생성(`ChatbotAnswerService._generate`) | 이 문서에 기록하고 바꾼다 |

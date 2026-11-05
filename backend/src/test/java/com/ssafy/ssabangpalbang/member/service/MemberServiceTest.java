@@ -22,8 +22,10 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldParticipantRepository;
 import com.ssafy.ssabangpalbang.report.repository.PublicProfileReportRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
+import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewSummaryResponse;
 import com.ssafy.ssabangpalbang.review.dto.response.ReviewTagCountView;
+import com.ssafy.ssabangpalbang.review.repository.MemberReviewRepository;
 import com.ssafy.ssabangpalbang.review.service.MemberReviewSummaryReader;
 import com.ssafy.ssabangpalbang.study.repository.PublicProfileStudyRow;
 import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
@@ -199,6 +201,72 @@ class MemberServiceTest {
                 .isEqualTo(ZoneOffset.ofHours(9));
         assertThat(response.updatedAt().getOffset())
                 .isEqualTo(ZoneOffset.ofHours(9));
+    }
+
+    @Test
+    void 요약은_공개_평가_기준_리더를_쓰고_프로필과_목록이_같은_값을_준다() {
+        MemberReviewRepository memberReviewRepository =
+                mock(MemberReviewRepository.class);
+        MemberReviewSummaryReader realReader =
+                new MemberReviewSummaryReader(memberReviewRepository);
+        MemberService serviceWithRealReader = new MemberService(
+                memberRepository,
+                memberPreferenceRepository,
+                studyRepository,
+                reportRepository,
+                realReader,
+                fieldParticipantRepository,
+                memberBlockRepository,
+                new ObjectMapper(),
+                CLOCK
+        );
+        Member reviewee = activeMember(2L);
+        ReflectionTestUtils.setField(reviewee, "createdAt", NOW);
+        ReflectionTestUtils.setField(reviewee, "updatedAt", NOW);
+        Member viewer = activeMember(3L);
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(reviewee));
+        when(memberRepository.findById(3L)).thenReturn(Optional.of(viewer));
+        when(studyRepository.findPublicProfileStudies(
+                2L,
+                "ACTIVE",
+                PageRequest.of(0, 20)
+        )).thenReturn(Page.empty(PageRequest.of(0, 20)));
+        when(memberReviewRepository.countByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(2L);
+        when(memberReviewRepository.countByRevieweeIdAndStatusAndLikedTrue(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(1L);
+        when(memberReviewRepository.aggregateTagCountsByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(List.of());
+
+        MemberReviewSummaryResponse mine = serviceWithRealReader
+                .getMyProfile(2L)
+                .reviewSummary();
+        MemberReviewSummaryResponse others = serviceWithRealReader
+                .getPublicProfile(
+                        3L,
+                        2L,
+                        MemberPublicProfileSection.STUDIES,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                )
+                .reviewSummary();
+
+        assertThat(mine.reviewCount()).isEqualTo(2L);
+        assertThat(mine.likeReceivedCount()).isEqualTo(1L);
+        assertThat(others).isEqualTo(mine);
+        // 평가 목록(MemberReviewQueryService)도 같은 리더로 같은 요약을 만든다.
+        assertThat(realReader.read(2L)).isEqualTo(mine);
+        verify(memberReviewRepository, never()).countByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.HIDDEN
+        );
     }
 
     @Test
@@ -491,6 +559,54 @@ class MemberServiceTest {
                 .isFalse();
         assertThat(response.followings().content().get(0).canSendMessage())
                 .isTrue();
+    }
+
+    @Test
+    void 나를_차단한_회원은_팔로잉_목록에서_팔로우와_쪽지가_불가로_보인다() {
+        Member viewer = activeMember(1L);
+        Member target = activeMember(2L);
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(target));
+        when(memberPreferenceRepository.findByMemberId(2L))
+                .thenReturn(Optional.empty());
+
+        PublicProfileFollowingRow blockedMe = mock(PublicProfileFollowingRow.class);
+        when(blockedMe.getMemberId()).thenReturn(3L);
+        when(blockedMe.getIsFollowing()).thenReturn(false);
+        when(blockedMe.getBlockedViewer()).thenReturn(true);
+        when(blockedMe.getParticipatingStudyCount()).thenReturn(0L);
+        PublicProfileFollowingRow normal = mock(PublicProfileFollowingRow.class);
+        when(normal.getMemberId()).thenReturn(4L);
+        when(normal.getIsFollowing()).thenReturn(false);
+        when(normal.getBlockedViewer()).thenReturn(false);
+        when(normal.getParticipatingStudyCount()).thenReturn(0L);
+        when(memberRepository.findPublicProfileFollowings(
+                1L,
+                2L,
+                PageRequest.of(0, 20)
+        )).thenReturn(new PageImpl<>(
+                List.of(blockedMe, normal),
+                PageRequest.of(0, 20),
+                2
+        ));
+
+        MemberPublicProfileResponse response = memberService
+                .getPublicProfile(
+                        1L,
+                        2L,
+                        MemberPublicProfileSection.FOLLOWINGS,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                );
+
+        // 목록에서 빼지 않는다(빼면 나를 차단한 사실이 드러난다). 버튼만 막는다.
+        assertThat(response.followings().content()).hasSize(2);
+        assertThat(response.followings().content().get(0).isFollowing()).isFalse();
+        assertThat(response.followings().content().get(0).canFollow()).isFalse();
+        assertThat(response.followings().content().get(0).canSendMessage()).isFalse();
+        assertThat(response.followings().content().get(1).canFollow()).isTrue();
+        assertThat(response.followings().content().get(1).canSendMessage()).isFalse();
     }
 
     @Test

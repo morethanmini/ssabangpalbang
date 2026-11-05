@@ -57,8 +57,8 @@ class ApartmentReportServiceTest {
         var rows = List.of(
                 new ApartmentReportRow(2L,
                         "{\"title\":\"정상\",\"summary\":\"요약\",\"analysisTags\":[\"교통\"]}",
-                        Instant.parse("2026-07-22T09:07:00Z"), true),
-                new ApartmentReportRow(1L, "{broken", null, false)
+                        Instant.parse("2026-07-22T09:07:00Z"), true, 7L),
+                new ApartmentReportRow(1L, "{broken", null, false, null)
         );
         when(reportRepository.findPublicReports(10L, 1L, 0, 20))
                 .thenReturn(new PageImpl<>(rows, PageRequest.of(0, 20), 2));
@@ -75,7 +75,9 @@ class ApartmentReportServiceTest {
         assertThat(response.content().get(0).favoritedByMe()).isTrue();
         assertThat(response.content().get(0).completedAt().getOffset().toString())
                 .isEqualTo("+09:00");
+        assertThat(response.content().get(0).publicationId()).isEqualTo(7L);
         assertThat(response.content().get(1).title()).isNull();
+        assertThat(response.content().get(1).publicationId()).isNull();
     }
 
     @Test

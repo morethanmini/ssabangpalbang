@@ -114,6 +114,9 @@ class PhotoDraftPostgresTest {
     private PhotoDraftApplyService photoDraftApplyService;
 
     @Autowired
+    private PhotoDraftExpiryScheduler photoDraftExpiryScheduler;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private Long studyId;
@@ -350,6 +353,37 @@ class PhotoDraftPostgresTest {
         assertError(() -> apply(draftId, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true))),
                 ErrorCode.FIELD_PARTICIPANT_ALREADY_ENDED);
         assertThat(count("SELECT COUNT(*) FROM field_record")).isZero();
+    }
+
+    @Test
+    void 참여가_끝나고_7일이_지난_방치_초안만_취소하고_적용한_초안과_7일_안의_초안은_둔다() {
+        Long abandoned = createDraft();
+        Long applied = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), insertPhoto(memberId))).body().draftId();
+        apply(applied, UUID.randomUUID().toString(), List.of(entry(itemA, "관찰", true)));
+        Long recent = photoDraftService.create(studyId, otherMemberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), insertPhoto(otherMemberId))).body().draftId();
+        jdbcTemplate.update("""
+                UPDATE field_participant SET status = 'ENDED', ended_at = now() - make_interval(days => ?)
+                WHERE member_id = ?
+                """, 8, memberId);
+        jdbcTemplate.update("""
+                UPDATE field_participant SET status = 'ENDED', ended_at = now() - make_interval(days => ?)
+                WHERE member_id = ?
+                """, 6, otherMemberId);
+
+        photoDraftExpiryScheduler.cancelAbandonedDrafts();
+        photoDraftExpiryScheduler.cancelAbandonedDrafts();
+
+        assertThat(draftStatus(abandoned)).isEqualTo("CANCELED");
+        assertThat(draftStatus(applied)).isEqualTo("APPLIED");
+        assertThat(draftStatus(recent)).isEqualTo("READY");
+        assertThat(count("SELECT COUNT(*) FROM field_photo_draft WHERE id = ? AND canceled_at IS NOT NULL", abandoned))
+                .isEqualTo(1);
+    }
+
+    private String draftStatus(Long draftId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM field_photo_draft WHERE id = ?", String.class, draftId);
     }
 
     @Test
@@ -601,6 +635,7 @@ class PhotoDraftPostgresTest {
 
     private void cleanup() {
         for (String table : List.of("photo_job_outbox", "photo_job", "field_record", "field_photo_draft_suggestion",
+                "field_photo_draft_observation",
                 "field_photo_draft", "checklist_answer", "checklist_item", "checklist", "field_participant",
                 "field_session", "report", "file_meta", "study_member")) {
             jdbcTemplate.update("DELETE FROM " + table);

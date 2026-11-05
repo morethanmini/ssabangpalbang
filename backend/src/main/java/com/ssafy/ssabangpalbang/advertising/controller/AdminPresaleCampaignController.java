@@ -37,6 +37,12 @@ public class AdminPresaleCampaignController {
     public ApiResponse<CampaignResponse> get(@PathVariable @Positive Long campaignId) {
         return ApiResponse.success(CampaignResponseCode.CAMPAIGN_GET_SUCCESS,service.get(campaignId));
     }
+    @GetMapping("/{campaignId}/audits")
+    @Operation(summary="캠페인 변경·검수 이력",description="최신순. 삭제된 캠페인도 조회합니다.")
+    public ApiResponse<CampaignAuditListResponse> audits(@PathVariable @Positive Long campaignId,
+            @RequestParam(defaultValue="0") @Min(0) int page,@RequestParam(defaultValue="20") @Min(1) @Max(100) int size) {
+        return ApiResponse.success(CampaignResponseCode.CAMPAIGN_AUDIT_SUCCESS,service.audits(campaignId,page,size));
+    }
     @PutMapping("/{campaignId}")
     @Operation(summary="소재 전체 교체",description="현재 version 필수. 새 revision 생성, 승인 해제 후 DRAFT. 업체 변경 불가.")
     public ApiResponse<CampaignResponse> update(@PathVariable @Positive Long campaignId,

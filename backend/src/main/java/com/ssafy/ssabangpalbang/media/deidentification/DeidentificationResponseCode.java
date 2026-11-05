@@ -7,7 +7,10 @@ public enum DeidentificationResponseCode implements ResponseCode {
     DEID_TASK_CLAIMED("DEID_TASK_CLAIMED", "비식별화 작업을 맡았습니다."),
     DEID_UPLOAD_ISSUED("DEID_UPLOAD_ISSUED", "가린 사본 업로드 주소를 발급했습니다."),
     DEID_TASK_COMPLETED("DEID_TASK_COMPLETED", "비식별화 결과를 저장했습니다."),
-    DEID_TASK_FAILED("DEID_TASK_FAILED", "비식별화 실패를 기록했습니다.");
+    DEID_TASK_FAILED("DEID_TASK_FAILED", "비식별화 실패를 기록했습니다."),
+    OBSERVATION_TASK_CLAIMED("OBSERVATION_TASK_CLAIMED", "사진 관찰 작업을 맡았습니다."),
+    OBSERVATION_TASK_COMPLETED("OBSERVATION_TASK_COMPLETED", "사진 관찰 결과를 저장했습니다."),
+    OBSERVATION_TASK_FAILED("OBSERVATION_TASK_FAILED", "사진 관찰 실패를 기록했습니다.");
 
     private final String code;
     private final String message;

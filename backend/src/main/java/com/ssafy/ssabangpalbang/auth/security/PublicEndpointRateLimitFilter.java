@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.auth.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.global.redis.ExpiringCounter;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -61,11 +62,7 @@ public class PublicEndpointRateLimitFilter extends OncePerRequestFilter {
     private boolean isWithinLimit(HttpServletRequest request) {
         String key = KEY_PREFIX + request.getRequestURI() + ":" + clientIp(request);
         try {
-            Long count = redisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1) {
-                redisTemplate.expire(key, WINDOW);
-            }
-            return count == null || count <= MAX_REQUESTS_PER_WINDOW;
+            return ExpiringCounter.increment(redisTemplate, key, WINDOW) <= MAX_REQUESTS_PER_WINDOW;
         } catch (RuntimeException exception) {
             log.warn("공개 요청 제한 확인에 실패해 통과시킵니다. uri={}", request.getRequestURI());
             return true;

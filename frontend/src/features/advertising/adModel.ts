@@ -12,6 +12,7 @@ export type AdScreenContext = {
   districtCode?: string | null;
 };
 export interface SponsoredContent {
+  measurementSource?: 'LIVE';
   presale?: import('./presaleDetail').PresaleDetailData;
   /** Listing ID/apartment linkage is checked before structured listing UI consumes this. */
   listing?: ListingCardModel;

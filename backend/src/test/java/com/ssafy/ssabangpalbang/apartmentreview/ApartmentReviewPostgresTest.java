@@ -296,15 +296,15 @@ class ApartmentReviewPostgresTest {
         long apartment = apartment();
         long writer = member();
         long id = service.upsert(writer, apartment, request("1.5", "별로")).reviewId();
-        ContentReportTargetReader reader = new ContentReportTargetReader(jdbcClient, mock(StudyMembershipPort.class));
+        ContentReportTargetReader reader = new ContentReportTargetReader(jdbcClient, mock(StudyMembershipPort.class), null, null, null, null);
 
-        assertThat(reader.read(ContentReportTargetType.APARTMENT_REVIEW, id, member()))
+        assertThat(reader.read(ContentReportTargetType.APARTMENT_REVIEW, id, "", member()))
                 .hasValueSatisfying(target -> {
                     assertThat(target.ownerId()).isEqualTo(writer);
                     assertThat(target.snapshot()).isEqualTo("별점 1.5\n\n별로");
                 });
         jdbcTemplate.update("UPDATE apartment_review SET status = 'HIDDEN' WHERE id = ?", id);
-        assertThat(reader.read(ContentReportTargetType.APARTMENT_REVIEW, id, member())).isEmpty();
+        assertThat(reader.read(ContentReportTargetType.APARTMENT_REVIEW, id, "", member())).isEmpty();
         jdbcTemplate.update("""
                 INSERT INTO content_report (reporter_id, target_type, target_id, reason)
                 VALUES (?, 'APARTMENT_REVIEW', ?, 'SPAM')

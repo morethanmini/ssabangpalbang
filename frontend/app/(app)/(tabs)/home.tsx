@@ -34,7 +34,11 @@ import { GlossyFill } from '@/components/GlossyFill';
 import { formatTodayLabel, formatVisitDateBadge, formatVisitTime } from '@/features/home/formatHomeDate';
 import { HomeBackgroundIcons } from '@/features/home/HomeBackgroundIcons';
 import { ApartmentReviewPendingPrompt } from '@/features/apartmentReview/ApartmentReviewPendingPrompt';
-import { HOME_VISIT_COPY, resolveHomeVisitState } from '@/features/home/homeVisitState';
+import {
+  HOME_VISIT_COPY,
+  endedVisitSubtitle,
+  resolveHomeVisitState,
+} from '@/features/home/homeVisitState';
 import { HomeApiError, type FineDustGrade } from '@/features/home/types';
 import { useHomeLocation } from '@/features/home/useHomeLocation';
 import { homeSummaryQueryKey, useHomeSummary } from '@/features/home/useHomeSummary';
@@ -244,6 +248,8 @@ export default function HomeScreen() {
     hasData: data !== undefined,
     exists: nextVisit?.exists === true,
     hasError: error !== null,
+    visitStatus: nextVisit?.visitStatus,
+    endedToday: data?.todayEndedVisit != null,
   });
   // 임장일 날짜 배지. (임장 날짜·시간의 예보는 백엔드 예보 필드가 붙으면 여기에 추가 예정 —
   // 현재 API의 weather는 '오늘 현재 날씨'라 미래 임장일에 붙이면 오해 소지가 있어 표시하지 않음.)
@@ -344,7 +350,11 @@ export default function HomeScreen() {
           <HomeDdaySkeleton />
         ) : nextVisit?.exists ? (
           <>
-            <Text style={styles.ddayLabel}>다음 임장까지</Text>
+            <Text style={styles.ddayLabel}>
+              {visitState === 'IN_PROGRESS'
+                ? HOME_VISIT_COPY.inProgressLabel
+                : HOME_VISIT_COPY.scheduledLabel}
+            </Text>
             <View style={styles.ddayRow}>
               <Image
                 resizeMode="contain"
@@ -406,6 +416,13 @@ export default function HomeScreen() {
               </View>
             </Pressable>
           </>
+        ) : visitState === 'ENDED_TODAY' ? (
+          <View style={styles.emptyVisit}>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.endedTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>
+              {endedVisitSubtitle(data?.todayEndedVisit?.apartmentName)}
+            </Text>
+          </View>
         ) : visitState === 'ERROR' ? (
           <View style={styles.emptyVisit}>
             <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.errorTitle}</Text>

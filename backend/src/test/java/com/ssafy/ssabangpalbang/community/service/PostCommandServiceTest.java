@@ -26,6 +26,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.hibernate.exception.ConstraintViolationException;
@@ -94,6 +95,9 @@ class PostCommandServiceTest {
 
     @Mock
     private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
 
     @InjectMocks
     private PostCommandService postCommandService;
@@ -525,6 +529,21 @@ class PostCommandServiceTest {
         );
 
         verifyNoInteractions(postCommandRepository, postQueryRepository);
+    }
+
+    @Test
+    void 내가_차단한_작성자의_글에는_좋아요할_수_없다() {
+        Post post = activePost();
+        ReflectionTestUtils.setField(post, "authorId", 99L);
+        when(memberRepository.findByIdForShare(7L))
+                .thenReturn(Optional.of(activeMember()));
+        when(postRepository.findByIdForShare(154L))
+                .thenReturn(Optional.of(post));
+        when(memberBlockRepository.exists(7L, 99L)).thenReturn(true);
+
+        assertError(() -> postCommandService.like(7L, 154L), ErrorCode.POST_NOT_FOUND);
+
+        verifyNoInteractions(postCommandRepository);
     }
 
     @Test

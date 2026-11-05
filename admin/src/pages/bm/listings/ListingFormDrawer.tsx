@@ -29,13 +29,11 @@ import {
   type ListingDetails,
   type TradeType,
 } from '@/api/listings';
-import { canAccess } from '@/auth/access';
-import { useAuth } from '@/auth/context';
-import { ApartmentSearchSelect } from '@/components/apartment/ApartmentSearchSelect';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { nextCreateAttempt, type CreateAttempt } from '@/pages/bm/businesses/businessModel';
 
 import { BROKER_STATUS_LABELS } from './brokerModel';
+import { ListingApartmentSelect } from './ListingApartmentSelect';
 import {
   LISTING_ERROR_COPY,
   PHONE_PATTERN,
@@ -95,10 +93,7 @@ export function ListingFormDrawer({
   );
 }
 
-/** 아파트 권한이 있으면 단지 검색, 없으면(검색 API 403) 단지 ID 를 직접 넣습니다. */
 function ApartmentField({ listing }: { listing: Listing | null }) {
-  const { session } = useAuth();
-  const canSearch = canAccess('APARTMENT', session);
   const current = listing?.apartment;
   return (
     <Form.Item
@@ -108,37 +103,13 @@ function ApartmentField({ listing }: { listing: Listing | null }) {
         <>
           {current &&
             `지금 연결: ${current.name}${current.address ? ` (${current.address})` : ''}. `}
-          {canSearch
-            ? '서울 등록 단지만 연결할 수 있어요.'
-            : '단지 검색은 아파트 메뉴 권한이 필요해요. 단지 ID를 직접 넣어 주세요.'}
+          서울 등록 단지만 연결할 수 있어요.
         </>
       }
       rules={[{ required: true, message: '단지를 골라 주세요.' }]}
     >
-      {canSearch ? (
-        <ApartmentSearchSelectField />
-      ) : (
-        <InputNumber min={1} precision={0} style={{ width: '100%' }} placeholder="단지 ID" />
-      )}
+      <ListingApartmentSelect currentLabel={current?.name} />
     </Form.Item>
-  );
-}
-
-/** Form.Item 이 넘기는 value/onChange 를 ApartmentSearchSelect 모양으로 맞춥니다. */
-function ApartmentSearchSelectField({
-  id,
-  value,
-  onChange,
-}: {
-  id?: string;
-  value?: number | null;
-  onChange?: (id: number | null) => void;
-}) {
-  // 부품이 id 를 받지 않아 감싸는 div 에 둡니다(오류 시 scrollToField 가 찾을 수 있게).
-  return (
-    <div id={id}>
-      <ApartmentSearchSelect value={value} onChange={(next) => onChange?.(next)} />
-    </div>
   );
 }
 
