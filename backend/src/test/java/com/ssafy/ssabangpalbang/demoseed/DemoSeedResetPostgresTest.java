@@ -26,7 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
- * 데모 리셋(`TRUNCATE … RESTART IDENTITY CASCADE`)이 위치정보 이용 기록 원장(V101) 트리거에 막히지 않는지 본다(BE-032 리뷰 B1).
+ * 데모 리셋(`TRUNCATE … RESTART IDENTITY CASCADE`)이 위치정보 이용 기록 원장(V101)이 있어도 성공하는지 본다(BE-032 리뷰 B1).
+ * V101은 TRUNCATE 트리거를 두지 않으므로(CD 마이그레이션 가드 허용 형태) 리셋은 플래그 없이 원장을 비운다.
  *
  * <p>{@code DemoSeedResetService}는 demoseed 프로필 전용이고 그 프로필은 시딩 러너가 앱을 종료시키므로,
  * test 프로필 컨텍스트에서 서비스를 직접 만들고 실제 리셋처럼 한 트랜잭션 안에서 호출한다.
@@ -104,7 +105,7 @@ class DemoSeedResetPostgresTest {
     }
 
     @Test
-    void 리셋이_켠_플래그는_그_트랜잭션_밖에서는_남지_않는다() {
+    void 리셋_뒤에도_원장_DELETE_가드는_그대로다() {
         DemoSeedResetService resetService = new DemoSeedResetService(entityManager);
         new TransactionTemplate(transactionManager).executeWithoutResult(
                 status -> resetService.reset(DemoSeedResetService.RESET_TOKEN)
@@ -119,7 +120,6 @@ class DemoSeedResetPostgresTest {
                 """, memberId);
 
         assertThat(sqlState(() -> jdbcTemplate.execute("DELETE FROM location_usage_ledger"))).isEqualTo("23514");
-        assertThat(sqlState(() -> jdbcTemplate.execute("TRUNCATE location_usage_ledger"))).isEqualTo("23514");
         assertThat(count("location_usage_ledger")).isOne();
     }
 

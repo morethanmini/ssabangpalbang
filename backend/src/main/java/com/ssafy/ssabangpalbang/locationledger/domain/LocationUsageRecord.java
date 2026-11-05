@@ -20,7 +20,7 @@ import java.util.Objects;
  * 위치정보 이용·제공사실 확인자료 원장 1행(BE-032, V101).
  *
  * <p>서버가 사용자 실제 좌표를 받아 처리한 결과를 남긴다. 좌표·좌표 해시·거리·정확도·주소는 넣지 않는다.
- * append-only라 이 엔티티에는 상태 변경 메서드가 없고, DB 트리거가 UPDATE를 항상 막고 DELETE·TRUNCATE는 파기 작업·데모 리셋이
+ * append-only라 이 엔티티에는 상태 변경 메서드가 없고, DB 트리거가 UPDATE를 항상 막고 DELETE는 파기 작업이
  * 켠 트랜잭션에서만 허용한다.
  */
 @Getter

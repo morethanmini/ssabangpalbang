@@ -74,7 +74,7 @@ case "$cmd" in
             # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
             *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*|*residence_evidence*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
             # location usage ledger (S15P31F104-127): same count file
-            *location_usage_ledger*|*admin_audit_log*|*field_visit_start_request*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
+            *location_usage_ledger*|*location_ledger_view_audit*|*field_visit_start_request*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
       kafka) case "$*" in
                *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
@@ -730,7 +730,7 @@ retention_env; echo f > "$S/pg_regclass"; retention_run
 check "retentioncheck: residence evidence tables absent (before V88) are TABLE_ABSENT" \
   '^RESIDENCE_EVIDENCE_STORED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=TABLE_ABSENT$' \
   '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$' \
-  '^LOCATION_LEDGER_ROWS=TABLE_ABSENT$' '^LOCATION_LEDGER_PAST_RETENTION=TABLE_ABSENT$'
+  '^LOCATION_LEDGER_ROWS=TABLE_ABSENT$' '^LOCATION_LEDGER_PAST_RETENTION=TABLE_ABSENT$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$'
 
 # 77. tables present with rows, flags set in the app container: counts and true/false/OTHER only (no value)
 retention_env; echo 4 > "$S/pg_count"

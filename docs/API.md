@@ -36379,7 +36379,7 @@ URI: /api/v1/admin/auth/logout
 
 담당자: 최태선
 
-서버가 사용자 실제 좌표를 받아 처리할 때마다 위치정보 이용 기록 원장(`location_usage_ledger`, V101)에 1행을 남긴다. **원장에는 좌표·좌표 해시·거리·정확도·주소를 넣지 않는다.** 회원 ID, 시각, 목적·처리 유형·결과 코드, `studyId`·`fieldSessionId`, 그 시점 위치 동의 상태 스냅샷만 넣는다. 원장은 append-only이고(DB 트리거가 UPDATE를 항상 막고, DELETE·TRUNCATE는 보존 기간 파기 작업과 데모 리셋(demoseed 프로필)이 켠 트랜잭션에서만 허용한다), 원장 기록을 끄는 설정은 없다.
+서버가 사용자 실제 좌표를 받아 처리할 때마다 위치정보 이용 기록 원장(`location_usage_ledger`, V101)에 1행을 남긴다. **원장에는 좌표·좌표 해시·거리·정확도·주소를 넣지 않는다.** 회원 ID, 시각, 목적·처리 유형·결과 코드, `studyId`·`fieldSessionId`, 그 시점 위치 동의 상태 스냅샷만 넣는다. 원장은 append-only이고(DB 트리거가 UPDATE를 항상 막고, DELETE는 보존 기간 파기 작업이 켠 트랜잭션에서만 허용한다. 앱 코드에 원장 UPDATE·TRUNCATE 경로는 없다), 원장 기록을 끄는 설정은 없다.
 
 | 목적 `purpose` | 기록 지점 | 결과 `outcome` | 기록 실패 시 |
 | --- | --- | --- | --- |
@@ -36502,7 +36502,7 @@ URI: /api/v1/admin/review/location-usage?memberId={id}&page=0&size=20
 - Query: `memberId` 필수(1 이상), `page`·`size`는 본인 열람과 같다.
 - 응답 `code`는 `ADMIN_LOCATION_USAGE_RETRIEVED`이고 `data`는 본인 열람과 같으며 각 항목에 `memberId`(Long)가 붙는다. 없는 회원 ID는 `200` 빈 목록이다. 응답 헤더 `Cache-Control: no-store`.
 - 처리 순서: 입력 검증 → 지정 관리자(아니면 거부 감사 행 커밋 후 `403`) → 조회 → 열람 감사 행 커밋 → 응답. 열람 감사 행을 남기지 못하면 결과를 돌려주지 않는다(`500`).
-- 감사: `admin_audit_log`에 `admin_account_id`·`login_id`·`action`·`ip_address`·`target_type='MEMBER'`·`target_id=memberId`로 남긴다. 허용은 `LOCATION_LEDGER_VIEWED`, 지정 밖 거부는 `LOCATION_LEDGER_VIEW_DENIED`이고 둘 다 별도 트랜잭션으로 커밋한다. `REVIEW` 권한이 없거나 세션이 없어 필터에서 막힌 요청은 기록되지 않는다.
+- 감사: 전용 테이블 `location_ledger_view_audit`(V101)에 `admin_account_id`·`login_id`·`action`·`target_member_id=memberId`·`ip_address`·`created_at`으로 남긴다(`admin_audit_log`에는 남기지 않는다). 허용은 `LOCATION_LEDGER_VIEWED`, 지정 밖 거부는 `LOCATION_LEDGER_VIEW_DENIED`이고 둘 다 별도 트랜잭션으로 커밋한다. 관리자 접근 기록이라 1년 보관(PM-010 #6) 대상이고 회원 탈퇴 파기로 지우지 않는다. `REVIEW` 권한이 없거나 세션이 없어 필터에서 막힌 요청은 기록되지 않는다.
 - 관리자 웹 화면은 아직 없다(API만).
 
 | HTTP | code | 상황 |

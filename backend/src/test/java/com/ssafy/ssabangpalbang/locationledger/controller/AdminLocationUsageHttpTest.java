@@ -3,20 +3,20 @@ package com.ssafy.ssabangpalbang.locationledger.controller;
 import com.ssafy.ssabangpalbang.admin.config.AdminSecurityConfiguration;
 import com.ssafy.ssabangpalbang.admin.domain.AdminAccount;
 import com.ssafy.ssabangpalbang.admin.domain.AdminAccountStatus;
-import com.ssafy.ssabangpalbang.admin.domain.AdminAuditAction;
-import com.ssafy.ssabangpalbang.admin.domain.AdminAuditLog;
 import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.admin.repository.AdminAccountRepository;
-import com.ssafy.ssabangpalbang.admin.repository.AdminAuditLogRepository;
 import com.ssafy.ssabangpalbang.admin.security.AdminSessionStore;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
 import com.ssafy.ssabangpalbang.locationledger.config.LocationLedgerProperties;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationConsentSnapshot;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationLedgerViewAction;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationLedgerViewAudit;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageRecord;
+import com.ssafy.ssabangpalbang.locationledger.repository.LocationLedgerViewAuditRepository;
 import com.ssafy.ssabangpalbang.locationledger.repository.LocationUsageRecordRepository;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerAuditRecorder;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageQueryService;
@@ -89,7 +89,7 @@ class AdminLocationUsageHttpTest {
     @MockitoBean JwtTokenProvider jwtTokenProvider;
     @MockitoBean AdminSessionStore sessionStore;
     @MockitoBean AdminAccountRepository adminAccountRepository;
-    @MockitoBean AdminAuditLogRepository auditLogRepository;
+    @MockitoBean LocationLedgerViewAuditRepository auditLogRepository;
     @MockitoBean LocationUsageRecordRepository recordRepository;
 
     @BeforeEach
@@ -128,11 +128,11 @@ class AdminLocationUsageHttpTest {
                 .andExpect(jsonPath("$.code").value("LOCATION_LEDGER_VIEWER_REQUIRED"))
                 .andExpect(jsonPath("$.data").doesNotExist());
 
-        AdminAuditLog log = savedAudit();
+        LocationLedgerViewAudit log = savedAudit();
         assertThat(log.getAdminAccountId()).isEqualTo(5L);
-        assertThat(log.getAction()).isEqualTo(AdminAuditAction.LOCATION_LEDGER_VIEW_DENIED);
-        assertThat(log.getTargetType()).isEqualTo("MEMBER");
-        assertThat(log.getTargetId()).isEqualTo(42L);
+        assertThat(log.getLoginId()).isEqualTo("admin5");
+        assertThat(log.getAction()).isEqualTo(LocationLedgerViewAction.LOCATION_LEDGER_VIEW_DENIED);
+        assertThat(log.getTargetMemberId()).isEqualTo(42L);
         assertThat(log.getIpAddress()).isEqualTo("203.0.113.5");
         verifyNoInteractions(recordRepository);
     }
@@ -155,10 +155,10 @@ class AdminLocationUsageHttpTest {
                 .andExpect(jsonPath("$.data.content[0].recordId").value(9))
                 .andExpect(jsonPath("$.data.content[0].purpose").value("HOME_WEATHER"));
 
-        AdminAuditLog log = savedAudit();
+        LocationLedgerViewAudit log = savedAudit();
         assertThat(log.getAdminAccountId()).isEqualTo(7L);
-        assertThat(log.getAction()).isEqualTo(AdminAuditAction.LOCATION_LEDGER_VIEWED);
-        assertThat(log.getTargetId()).isEqualTo(42L);
+        assertThat(log.getAction()).isEqualTo(LocationLedgerViewAction.LOCATION_LEDGER_VIEWED);
+        assertThat(log.getTargetMemberId()).isEqualTo(42L);
     }
 
     @Test
@@ -171,7 +171,7 @@ class AdminLocationUsageHttpTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").isEmpty())
                 .andExpect(jsonPath("$.data.totalElements").value(0));
-        assertThat(savedAudit().getAction()).isEqualTo(AdminAuditAction.LOCATION_LEDGER_VIEWED);
+        assertThat(savedAudit().getAction()).isEqualTo(LocationLedgerViewAction.LOCATION_LEDGER_VIEWED);
     }
 
     @Test
@@ -189,8 +189,8 @@ class AdminLocationUsageHttpTest {
         verifyNoInteractions(recordRepository);
     }
 
-    private AdminAuditLog savedAudit() {
-        ArgumentCaptor<AdminAuditLog> captor = ArgumentCaptor.forClass(AdminAuditLog.class);
+    private LocationLedgerViewAudit savedAudit() {
+        ArgumentCaptor<LocationLedgerViewAudit> captor = ArgumentCaptor.forClass(LocationLedgerViewAudit.class);
         verify(auditLogRepository).save(captor.capture());
         return captor.getValue();
     }

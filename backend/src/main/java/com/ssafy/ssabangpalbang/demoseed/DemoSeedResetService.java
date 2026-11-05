@@ -101,10 +101,6 @@ public class DemoSeedResetService {
                 String.join(", ", PRESERVED_TABLES)
         );
 
-        // 위치정보 이용 기록 원장(V101)은 트리거가 TRUNCATE를 막는다. 이 트랜잭션에서만 플래그를 켠다(SET LOCAL).
-        entityManager
-                .createNativeQuery("SET LOCAL ssabangpalbang.location_ledger_purge = 'on'")
-                .executeUpdate();
         entityManager
                 .createNativeQuery("TRUNCATE TABLE " + tableList + " RESTART IDENTITY CASCADE")
                 .executeUpdate();

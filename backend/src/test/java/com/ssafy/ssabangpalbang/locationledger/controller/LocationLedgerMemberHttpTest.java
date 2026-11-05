@@ -1,6 +1,5 @@
 package com.ssafy.ssabangpalbang.locationledger.controller;
 
-import com.ssafy.ssabangpalbang.admin.repository.AdminAuditLogRepository;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
@@ -10,6 +9,7 @@ import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageRecord;
 import com.ssafy.ssabangpalbang.locationledger.dto.response.LocationConsentResponse;
+import com.ssafy.ssabangpalbang.locationledger.repository.LocationLedgerViewAuditRepository;
 import com.ssafy.ssabangpalbang.locationledger.repository.LocationUsageRecordRepository;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationConsentService;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerAuditRecorder;
@@ -72,7 +72,7 @@ class LocationLedgerMemberHttpTest {
 
     @MockitoBean JwtTokenProvider jwtTokenProvider;
     @MockitoBean LocationUsageRecordRepository recordRepository;
-    @MockitoBean AdminAuditLogRepository auditLogRepository;
+    @MockitoBean LocationLedgerViewAuditRepository viewAuditRepository;
     @MockitoBean LocationConsentService consentService;
 
     @BeforeEach

@@ -11,8 +11,9 @@
 #      the counts print TABLE_ABSENT (to_regclass guard).
 #   2-2. location usage ledger (S15P31F104-127, V101): the ledger purge flag (true/false/ABSENT/OTHER),
 #      the retention days the app uses (integer or code default 180, provisional until Q9 is decided),
-#      ledger rows, rows past that retention, admin view denials of the last 31 days, and field visit
-#      start hashes of sessions ended 30+ days ago (Q8). Before V101 the ledger counts print TABLE_ABSENT.
+#      ledger rows, rows past that retention, admin view denials of the last 31 days (location_ledger_view_audit),
+#      and field visit start hashes of sessions ended 30+ days ago (Q8). Before V101 the ledger and view
+#      audit counts print TABLE_ABSENT.
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged
 #   4. log settings: Docker LogConfig per container, nginx logrotate, whether the nginx access log
@@ -250,8 +251,8 @@ if [ -n "$LEDGER_RETENTION_DAYS" ]; then
 else
   kv LOCATION_LEDGER_PAST_RETENTION NOT_CHECKED
 fi
-count LOCATION_LEDGER_VIEW_DENIALS_LAST_31D ledger_denials \
-  "SELECT count(*) FROM admin_audit_log WHERE action = 'LOCATION_LEDGER_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
+table_count LOCATION_LEDGER_VIEW_DENIALS_LAST_31D ledger_denials location_ledger_view_audit \
+  "SELECT count(*) FROM location_ledger_view_audit WHERE action = 'LOCATION_LEDGER_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
 # Field visit start hashes (coordinate-derived) of sessions ended 30+ days ago: the ledger purge removes them (Q8).
 count START_FINGERPRINTS_PAST_30D start_fingerprints \
   "SELECT count(*) FROM field_visit_start_request r JOIN field_session s ON s.id = r.session_id WHERE s.ended_at <= now() - interval '30 days'"

@@ -99,7 +99,7 @@ class LocationUsageLedgerPostgresTest {
     @BeforeEach
     void setUp() {
         LocationLedgerTestSupport.deleteAll(jdbcTemplate);
-        jdbcTemplate.update("DELETE FROM admin_audit_log");
+        jdbcTemplate.update("DELETE FROM location_ledger_view_audit");
         jdbcTemplate.update("DELETE FROM admin_account WHERE login_id LIKE 'be032-%'");
         jdbcTemplate.update("DELETE FROM field_visit_start_request");
         jdbcTemplate.update("DELETE FROM field_participant");
@@ -124,14 +124,13 @@ class LocationUsageLedgerPostgresTest {
     }
 
     @Test
-    void 원장은_UPDATE_플래그_없는_DELETE_TRUNCATE를_23514로_거부하고_행이_그대로다() {
+    void 원장은_UPDATE와_플래그_없는_DELETE를_23514로_거부하고_행이_그대로다() {
         recorder.record(memberA, LocationUsagePurpose.HOME_WEATHER, LocationUsageOutcome.USED, null, null);
         Map<String, Object> before = jdbcTemplate.queryForMap("SELECT * FROM location_usage_ledger");
 
         for (String sql : List.of(
                 "UPDATE location_usage_ledger SET outcome = 'RECEIVED_UNUSED'",
-                "DELETE FROM location_usage_ledger",
-                "TRUNCATE location_usage_ledger"
+                "DELETE FROM location_usage_ledger"
         )) {
             assertThat(sqlState(() -> jdbcTemplate.execute(sql))).as(sql).isEqualTo("23514");
         }
@@ -153,19 +152,26 @@ class LocationUsageLedgerPostgresTest {
     }
 
     @Test
-    void 플래그를_켠_트랜잭션의_TRUNCATE는_허용하고_플래그는_트랜잭션_밖으로_새지_않는다() {
+    void 플래그를_켠_트랜잭션의_DELETE는_허용하고_플래그는_트랜잭션_밖으로_새지_않는다() {
         recorder.record(memberA, LocationUsagePurpose.HOME_WEATHER, LocationUsageOutcome.USED, null, null);
         recorder.record(memberB, LocationUsagePurpose.CHATBOT_LOCATION, LocationUsageOutcome.RECEIVED_UNUSED, null, null);
 
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             jdbcTemplate.execute("SET LOCAL ssabangpalbang.location_ledger_purge = 'on'");
-            jdbcTemplate.execute("TRUNCATE location_usage_ledger");
+            jdbcTemplate.execute("DELETE FROM location_usage_ledger WHERE member_id = " + memberA);
         });
 
-        assertThat(count("location_usage_ledger")).isZero();
-        recorder.record(memberA, LocationUsagePurpose.HOME_WEATHER, LocationUsageOutcome.USED, null, null);
-        assertThat(sqlState(() -> jdbcTemplate.execute("TRUNCATE location_usage_ledger"))).isEqualTo("23514");
         assertThat(count("location_usage_ledger")).isOne();
+        assertThat(sqlState(() -> jdbcTemplate.execute("DELETE FROM location_usage_ledger"))).isEqualTo("23514");
+        assertThat(count("location_usage_ledger")).isOne();
+    }
+
+    @Test
+    void V101에는_TRUNCATE_트리거가_없다() {
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT tgname FROM pg_trigger
+                WHERE tgrelid = 'public.location_usage_ledger'::regclass AND NOT tgisinternal
+                """, String.class)).containsExactly("location_usage_ledger_guard");
     }
 
     @Test
@@ -247,7 +253,7 @@ class LocationUsageLedgerPostgresTest {
     }
 
     @Test
-    void 관리자_열람과_거부_감사_행이_admin_audit_log_CHECK를_통과한다() {
+    void 관리자_열람과_거부가_location_ledger_view_audit에_남고_admin_audit_log는_그대로다() {
         Long adminId = jdbcTemplate.queryForObject("""
                 INSERT INTO admin_account (login_id, password_hash, name) VALUES ('be032-admin', 'unused', '관리자')
                 RETURNING id
@@ -258,11 +264,21 @@ class LocationUsageLedgerPostgresTest {
         auditRecorder.recordViewed(admin, memberA, "203.0.113.5");
 
         assertThat(jdbcTemplate.queryForList("""
-                SELECT action FROM admin_audit_log
-                WHERE admin_account_id = ? AND target_type = 'MEMBER' AND target_id = ?
+                SELECT action || '/' || login_id || '/' || COALESCE(ip_address, '-')
+                FROM location_ledger_view_audit
+                WHERE admin_account_id = ? AND target_member_id = ?
                 ORDER BY id
                 """, String.class, adminId, memberA))
-                .containsExactly("LOCATION_LEDGER_VIEW_DENIED", "LOCATION_LEDGER_VIEWED");
+                .containsExactly("LOCATION_LEDGER_VIEW_DENIED/be032-admin/203.0.113.5",
+                        "LOCATION_LEDGER_VIEWED/be032-admin/203.0.113.5");
+        assertThat(count("admin_audit_log WHERE admin_account_id = ?", adminId)).isZero();
+        // 거부는 회원 존재 확인 전에 남으므로 없는 회원 ID도 받는다(FK 없음).
+        auditRecorder.recordDenied(admin, 999_999_999L, null);
+        assertThat(count("location_ledger_view_audit WHERE target_member_id = 999999999")).isOne();
+        // admin_audit_log CHECK는 V101에서 바꾸지 않았다.
+        assertThat(sqlState(() -> jdbcTemplate.update(
+                "INSERT INTO admin_audit_log (admin_account_id, login_id, action) VALUES (?, 'be032-admin', 'LOCATION_LEDGER_VIEWED')",
+                adminId))).isEqualTo("23514");
     }
 
     @Test
