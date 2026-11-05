@@ -43,6 +43,8 @@ test('core 에서 제외한 화면은 하위 경로까지 막는다', () => {
     '/field-visit-waiting/2',
     '/report/5',
     '/report-generating/5',
+    '/report-publication/8',
+    '/blocked-members',
     '/open/report/5',
     '/chatbot',
     '/ads-preview',

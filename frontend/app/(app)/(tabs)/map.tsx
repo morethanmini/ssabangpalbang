@@ -67,6 +67,7 @@ import {
 } from '@/features/map/districtCluster';
 import { DistrictCountCard } from '@/features/map/DistrictCountCard';
 import { POI_LABEL_STYLE_OVERRIDE, useFacilityFilters } from '@/features/map/facilityFilters';
+import { toListErrorMessage } from '@/features/map/listErrorMessage';
 import { isMapSheetExpanded } from '@/features/map/mapSheetControls';
 import { ApartmentListCard as ApartmentRowItem } from '@/features/map/ApartmentListCard';
 import { useSponsoredAds, useAdvertisingSource } from '@/features/advertising/AdPlacements';
@@ -1046,9 +1047,7 @@ export default function MapScreen() {
       } catch (error) {
         if (controller.signal.aborted) return;
         console.warn('아파트를 검색하지 못했습니다.', error);
-        setSearchErrorMessage(
-          error instanceof Error && error.message.length > 0 ? error.message : null,
-        );
+        setSearchErrorMessage(toListErrorMessage(error));
         setSearchState('error');
       }
     };
@@ -1135,9 +1134,8 @@ export default function MapScreen() {
             console.warn('지도 영역의 아파트를 불러오지 못했습니다.', error);
             // 서버 메시지를 그대로 보여 줍니다. 조회 영역이 너무 넓을 때처럼
             // (APARTMENT_BOUNDS_TOO_LARGE) 사용자가 할 수 있는 행동이 담겨 있습니다.
-            setViewportErrorMessage(
-              error instanceof Error && error.message.length > 0 ? error.message : null,
-            );
+            // 네트워크 실패 원문(fetch failed ...)은 연결 안내로 바꿉니다.
+            setViewportErrorMessage(toListErrorMessage(error));
             setViewportState('error');
           } finally {
             if (viewportAbortControllerRef.current === controller) {

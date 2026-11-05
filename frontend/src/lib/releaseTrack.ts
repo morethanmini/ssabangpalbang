@@ -40,6 +40,8 @@ const CORE_BLOCKED_SEGMENTS = new Set([
   'field-visit-waiting',
   'report',
   'report-generating',
+  'report-publication',
+  'blocked-members',
   'open',
   'chatbot',
   'onboarding',
