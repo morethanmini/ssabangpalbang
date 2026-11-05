@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.SourceBody;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -38,6 +41,7 @@ public class ChatbotMessageService {
     private final ApartmentRepository apartmentRepository;
     private final ObjectMapper objectMapper;
     private final ChatbotPublicPhotoService publicPhotoService;
+    private final ChatbotSourceReferenceRepository sourceReferenceRepository;
 
     @Transactional(readOnly = true)
     public ChatbotMessageListResponse getMessages(
@@ -87,10 +91,11 @@ public class ChatbotMessageService {
                 .forEach(message -> photoRefs.put(message.getId(), message.getPhotoRefsJson()));
         Map<Long, List<PhotoBody>> photos =
                 publicPhotoService.resolveAll(apartmentId, photoRefs);
+        Map<Long, List<SourceBody>> sources = visibleSources(apartmentId, page);
         List<MessageBody> content = page.stream()
                 .map(message -> ChatbotMessageListResponse.messageFrom(
                         message,
-                        parseSources(message),
+                        sources.getOrDefault(message.getId(), List.of()),
                         apartmentId,
                         photos.getOrDefault(message.getId(), List.of())
                 ))
@@ -106,6 +111,32 @@ public class ChatbotMessageService {
                 hasNext,
                 hasResponseInProgress
         );
+    }
+
+    /**
+     * 저장된 출처를 지금 보여도 되는 것만 남긴다(BE-001). 저장 뒤 스터디가 삭제·취소됐거나 단지가 바뀐 리포트,
+     * 서버 검증 이전에 저장된 안전하지 않은 웹 주소는 응답에서 뺀다. 리포트 확인은 페이지 전체를 한 번에 조회한다.
+     */
+    private Map<Long, List<SourceBody>> visibleSources(Long apartmentId, List<ChatbotMessage> page) {
+        Map<Long, List<SourceBody>> parsed = new HashMap<>();
+        page.forEach(message -> parsed.put(message.getId(), parseSources(message)));
+        Set<Long> visibleReports = sourceReferenceRepository.findDoneReportIds(apartmentId, parsed.values().stream()
+                .flatMap(List::stream)
+                .filter(source -> source != null && "REPORT".equals(source.sourceType()))
+                .map(SourceBody::reportId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList());
+        Map<Long, List<SourceBody>> visible = new HashMap<>();
+        parsed.forEach((messageId, list) -> visible.put(messageId, list.stream()
+                .filter(Objects::nonNull)
+                .filter(source -> switch (source.sourceType() == null ? "" : source.sourceType()) {
+                    case "REPORT" -> source.reportId() != null && visibleReports.contains(source.reportId());
+                    case "WEB" -> ChatbotSourceValidator.isSafeWebUrl(source.url());
+                    default -> true;
+                })
+                .toList()));
+        return visible;
     }
 
     private List<SourceBody> parseSources(ChatbotMessage message) {

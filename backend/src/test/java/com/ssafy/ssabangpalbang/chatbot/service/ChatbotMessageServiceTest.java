@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -55,6 +58,9 @@ class ChatbotMessageServiceTest {
     @Mock
     private ChatbotPublicPhotoService publicPhotoService;
 
+    @Mock
+    private ChatbotSourceReferenceRepository sourceReferenceRepository;
+
     private ChatbotMessageService service;
 
     @BeforeEach
@@ -64,8 +70,54 @@ class ChatbotMessageServiceTest {
                 messageRepository,
                 apartmentRepository,
                 new ObjectMapper(),
-                publicPhotoService
+                publicPhotoService,
+                sourceReferenceRepository
         );
+        // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.
+        lenient().when(sourceReferenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
+            java.util.Collection<Long> ids = invocation.getArgument(1);
+            return ids.contains(48L) ? Set.of(48L) : Set.of();
+        });
+    }
+
+    @Test
+    void 저장_뒤_볼_수_없게_된_리포트_출처와_안전하지_않은_옛_웹_주소는_이력에서_뺀다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REPORT","sourceId":77,"reportId":77,"title":"삭제된 스터디 리포트"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"임장 리포트"},
+                 {"sourceType":"WEB","title":"옛 행","url":"javascript:alert(1)"},
+                 {"sourceType":"WEB","title":"정상","url":"https://example.com/s?q=a|b"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","title":"실거래","sourceAt":"2026-10-01"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("임장 리포트", "정상", "실거래");
+        // 답변 본문과 근거 판정은 저장된 그대로다.
+        assertThat(getMessages(null, 20).content().get(0).basisType()).isEqualTo("REPORT");
+    }
+
+    @Test
+    void 이력_한_페이지의_리포트_출처는_한_번에_확인한다() {
+        ChatbotMessage first = message(1L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답1", "REPORT");
+        ChatbotMessage second = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답2", "REPORT");
+        ReflectionTestUtils.setField(first, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"a\"}]");
+        ReflectionTestUtils.setField(second, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":49,\"reportId\":49,\"title\":\"b\"},"
+                        + "{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"c\"}]");
+        givenPage(List.of(first, second), false, null);
+
+        getMessages(null, 20);
+
+        verify(sourceReferenceRepository, times(1)).findDoneReportIds(eq(APARTMENT_ID), any());
     }
 
     @Test

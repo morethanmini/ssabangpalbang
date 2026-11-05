@@ -14952,7 +14952,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `title` | String | 출처 제목 |
 | `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
-| `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
+| `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 2026-11-05부터 ISO 형식으로 읽히지 않는 값은 저장할 때 null로 바꾼다(「서버 출처 검증」). 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
 | `retrievedAt` | String | null | **근거를 조회한 시점**. 2026-11-05(S15P31F104-17 4단계)부터 서버가 AI 답변을 받은 시각을 서울 시각 ISO-8601 일시(`2026-11-05T17:30:15+09:00`, 초 단위)로 기록한다. 조회는 그 AI 호출 안에서 끝나므로 실제 조회 시각의 상한이다. 그 전에 저장된 답변은 null |
 | `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
 | `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
@@ -14986,15 +14986,17 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 
 | 출처 | 통과 조건 | 버리는 경우 | 정리(지우는 필드) |
 | --- | --- | --- | --- |
-| `REPORT` | `reportId`가 대화 아파트의 `DONE` 리포트, `sourceId`가 있으면 `reportId`와 같음 | 다른 단지·미완료·없는 리포트, ID 불일치 | `url`, `transactionFilter` |
-| `WEB` | `url`이 `https`/`http` 절대 주소, 호스트 있음, 사용자 정보 없음, 공백·제어문자 없음, 2048자 이하 | `javascript:`·`data:`·상대 경로·`ftp:` 등 | `sourceId`, `reportId`, `transactionFilter` |
+| `REPORT` | `reportId`가 대화 아파트의 `DONE` 리포트이고 스터디가 삭제·취소되지 않음, `sourceId`가 있으면 `reportId`와 같음 | 다른 단지·미완료·없는 리포트, 삭제·취소된 스터디의 리포트, ID 불일치 | `url`, `transactionFilter` |
+| `WEB` | `url`이 `https://`·`http://`로 시작, 호스트 있음(문자·숫자·`-`·`.`·`_`, 한글 도메인 허용), 사용자 정보(`@`) 없음, 공백·제어·서식 문자(U+202E·U+200B 등)·역슬래시 없음, 2048자 이하 | `javascript:`·`data:`·상대 경로·`//` 시작·`ftp:` 등 | `sourceId`, `reportId`, `transactionFilter` |
 | `REAL_ESTATE_TRANSACTION` | 제목이 있음 | — | `sourceId`, `reportId`, `url` |
-| 그 밖 | — | 알 수 없는 `sourceType`, 빈 제목, null 항목 | — |
+| 그 밖 | — | 알 수 없는 `sourceType`, 빈 제목·300자 넘는 제목, null 항목, 21번째 이후 출처(답변당 최대 20건) | `sectionLabel`이 100자를 넘으면 null |
 
 - `observedAt`(기준 시점)은 ISO 날짜·일시로 읽힐 때만 남기고, 아니면 null이다(출처는 유지).
 - AI가 출처를 줬는데 **모두** 버려지면 답변 본문은 그대로 두고 `basisType=NONE`, `basisLabel=null`(→ `evidenceStatus=NO_EVIDENCE`)로 저장한다. 일부만 버려지면 근거 판정은 그대로다. 원래 출처가 없던 답변은 바뀌지 않는다.
 - 답변에 붙는 임장 사진(AI-012)은 검증을 통과한 리포트만 기준으로 고른다.
-- 버린 출처는 건수와 사유 코드만 로그에 남기고 URL·제목은 남기지 않는다. 이미 저장된 답변은 다시 검증하지 않는다.
+- 버린 출처는 건수와 사유 코드만 로그에 남기고 URL·제목은 남기지 않는다.
+- **이력 조회 때 다시 거름**: 메시지 목록 API는 저장된 출처 중 지금 볼 수 있는 것만 돌려준다. `REPORT`는 지금도 그 단지의 `DONE` 리포트이고 스터디가 삭제·취소되지 않은 것만(저장 뒤 삭제·취소되면 빠진다), `WEB`은 위 주소 규칙을 통과한 것만(검증 이전에 저장된 행 포함) 남긴다. 리포트 확인은 페이지 전체를 한 번에 조회한다. 답변 본문과 `basisType`은 저장된 그대로다.
+- 리포트 출처 공개 범위: DONE 리포트 상세는 스터디가 정상이면 활성 회원 누구나 볼 수 있으므로(리포트 상세 API와 같은 기준) 그 범위의 리포트만 출처로 남긴다. 리포트 공개본(커뮤니티 공개) 여부는 출처 조건이 아니다. 답변 사진(AI-012)은 공개본·사진 승인 조건을 따로 확인한다.
 
 근거 상태 구분 원칙(예정):
 

@@ -157,9 +157,12 @@ class ChatbotAnswerWriterPostgresTest {
     }
 
     @Test
-    void 다른_단지나_미완료_리포트만_인용하면_근거_없음으로_커밋된다() {
+    void 다른_단지나_미완료_리포트나_취소된_스터디_리포트만_인용하면_근거_없음으로_커밋된다() {
         Long otherApartmentReport = report(otherApartment(), "DONE");
         Long inProgressReport = report(apartmentId, "IN_PROGRESS");
+        Long canceledStudyReport = report(apartmentId, "DONE");
+        jdbcTemplate.update("UPDATE study SET status = 'CANCELED', canceled_at = now() "
+                + "WHERE id = (SELECT study_id FROM report WHERE id = ?)", canceledStudyReport);
         when(chatbotAiClient.generateAnswer(any())).thenReturn(
                 new ChatbotAiAnswerResponse(
                         "REPORT", "리포트 기반", "옥수역까지 도보 8분입니다.",
@@ -167,7 +170,9 @@ class ChatbotAnswerWriterPostgresTest {
                                 new ChatbotAiAnswerResponse.Source("REPORT", otherApartmentReport,
                                         otherApartmentReport, "다른 단지 리포트", null, null, null, null),
                                 new ChatbotAiAnswerResponse.Source("REPORT", inProgressReport,
-                                        inProgressReport, "미완료 리포트", null, null, null, null)
+                                        inProgressReport, "미완료 리포트", null, null, null, null),
+                                new ChatbotAiAnswerResponse.Source("REPORT", canceledStudyReport,
+                                        canceledStudyReport, "취소된 스터디 리포트", null, null, null, null)
                         ),
                         0.72, false
                 )

@@ -6,8 +6,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -19,6 +17,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -40,6 +39,10 @@ public class ChatbotSourceValidator {
 
     static final String NONE_BASIS_TYPE = "NONE";
     static final int MAX_URL_LENGTH = 2048;
+    /** 답변 하나의 출처 상한. 넘는 항목은 버린다(깨진 응답이 큰 IN 목록·저장을 만들지 않게). */
+    static final int MAX_SOURCES = 20;
+    static final int MAX_TITLE_LENGTH = 300;
+    static final int MAX_SECTION_LABEL_LENGTH = 100;
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     private final ChatbotSourceReferenceRepository referenceRepository;
@@ -68,13 +71,15 @@ public class ChatbotSourceValidator {
     }
 
     enum DropReason {
-        NULL_ENTRY, UNKNOWN_TYPE, BLANK_TITLE, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT, UNSAFE_URL
+        NULL_ENTRY, UNKNOWN_TYPE, BLANK_TITLE, TITLE_TOO_LONG, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT,
+        UNSAFE_URL, TOO_MANY
     }
 
     enum Kind { REPORT, WEB, REAL_ESTATE_TRANSACTION }
 
     public Result validate(Long apartmentId, ChatbotAiAnswerResponse response, Instant retrievedAt) {
-        List<ChatbotAiAnswerResponse.Source> given = response.sourcesOrEmpty();
+        List<ChatbotAiAnswerResponse.Source> all = response.sourcesOrEmpty();
+        List<ChatbotAiAnswerResponse.Source> given = all.size() > MAX_SOURCES ? all.subList(0, MAX_SOURCES) : all;
         String retrieved = retrievedAt.atZone(SEOUL).toOffsetDateTime()
                 .truncatedTo(ChronoUnit.SECONDS)
                 .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
@@ -87,6 +92,9 @@ public class ChatbotSourceValidator {
                 .toList());
 
         Map<DropReason, Integer> dropped = new EnumMap<>(DropReason.class);
+        if (all.size() > given.size()) {
+            dropped.put(DropReason.TOO_MANY, all.size() - given.size());
+        }
         List<StoredSource> kept = new ArrayList<>();
         for (ChatbotAiAnswerResponse.Source source : given) {
             DropReason reason = dropReason(source, validReports);
@@ -101,7 +109,7 @@ public class ChatbotSourceValidator {
             log.warn("AI 출처 일부를 버렸습니다. apartmentId={}, kept={}, dropped={}", apartmentId, kept.size(), dropped);
         }
 
-        boolean allDropped = !given.isEmpty() && kept.isEmpty();
+        boolean allDropped = !all.isEmpty() && kept.isEmpty();
         return new Result(
                 allDropped ? NONE_BASIS_TYPE : response.basisType(),
                 allDropped ? null : response.basisLabel(),
@@ -124,6 +132,9 @@ public class ChatbotSourceValidator {
         if (source.title() == null || source.title().isBlank()) {
             return DropReason.BLANK_TITLE;
         }
+        if (source.title().length() > MAX_TITLE_LENGTH) {
+            return DropReason.TITLE_TOO_LONG;
+        }
         return switch (kind) {
             case REPORT -> {
                 if (source.reportId() == null
@@ -145,7 +156,9 @@ public class ChatbotSourceValidator {
                 kind == Kind.REPORT ? source.sourceId() : null,
                 kind == Kind.REPORT ? source.reportId() : null,
                 source.title(),
-                source.sectionLabel(),
+                source.sectionLabel() == null || source.sectionLabel().length() > MAX_SECTION_LABEL_LENGTH
+                        ? null
+                        : source.sectionLabel(),
                 kind == Kind.WEB ? source.url() : null,
                 isoTimeOrNull(source.sourceAt()),
                 retrievedAt,
@@ -171,21 +184,50 @@ public class ChatbotSourceValidator {
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+            // 양방향·폭 없는 문자(U+202E, U+200B 등)로 화면에 보이는 주소를 속이지 못하게 한다.
+            // 역슬래시는 브라우저가 '/'로 읽어 호스트를 바꿀 수 있어 거부한다.
+            if (Character.isWhitespace(c) || Character.isISOControl(c)
+                    || Character.getType(c) == Character.FORMAT || c == '\\') {
                 return false;
             }
         }
-        try {
-            URI uri = new URI(value);
-            String scheme = uri.getScheme();
-            return uri.isAbsolute()
-                    && ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))
-                    && uri.getHost() != null
-                    && !uri.getHost().isBlank()
-                    && uri.getRawUserInfo() == null;
-        } catch (URISyntaxException exception) {
+        // java.net.URI는 실제 검색 결과 주소(쿼리의 '|', 한글 도메인, '_' 호스트)를 거절해서 쓰지 않는다.
+        // 스킴과 호스트만 직접 확인한다.
+        String lower = value.toLowerCase(Locale.ROOT);
+        int schemeEnd = lower.startsWith("https://") ? 8 : lower.startsWith("http://") ? 7 : -1;
+        if (schemeEnd < 0) {
             return false;
         }
+        int authorityEnd = value.length();
+        for (int i = schemeEnd; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                authorityEnd = i;
+                break;
+            }
+        }
+        String authority = value.substring(schemeEnd, authorityEnd);
+        if (authority.isEmpty() || authority.indexOf('@') >= 0) {
+            return false;
+        }
+        int portStart = authority.lastIndexOf(':');
+        String host = portStart >= 0 ? authority.substring(0, portStart) : authority;
+        String port = portStart >= 0 ? authority.substring(portStart + 1) : "";
+        if (host.isEmpty() || host.startsWith(".") || host.startsWith("-")) {
+            return false;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '-' || c == '.' || c == '_')) {
+                return false;
+            }
+        }
+        for (int i = 0; i < port.length(); i++) {
+            if (!Character.isDigit(port.charAt(i)) || port.length() > 5) {
+                return false;
+            }
+        }
+        return portStart < 0 || !port.isEmpty();
     }
 
     static String isoTimeOrNull(String value) {

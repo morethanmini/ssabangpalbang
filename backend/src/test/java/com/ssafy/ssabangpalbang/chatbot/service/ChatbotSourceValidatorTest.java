@@ -109,6 +109,14 @@ class ChatbotSourceValidatorTest {
             "https:///no-host",
             "https://example.com/a b",
             "data:text/html,hi",
+            "https://example.com/\u202Egnp.exe",
+            "https://exa\u200Bmple.com/a",
+            "//example.com/protocol-relative",
+            "https://evil.example.com\\@good.example.com/",
+            "https://:443/a",
+            "https://example.com:abc/a",
+            "https://-bad.example.com/a",
+            "https://exa%2Emple.com/a",
             ""
     })
     void 안전하지_않은_웹_주소는_버린다(String url) {
@@ -117,6 +125,20 @@ class ChatbotSourceValidatorTest {
 
         assertThat(result.sources()).extracting(ChatbotSourceValidator.StoredSource::url)
                 .containsExactly("https://news.example.com/x?y=1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://example.com/s?q=a|b",
+            "https://부동산.kr/x",
+            "https://my_host.example.com/a",
+            "HTTPS://EXAMPLE.COM/A",
+            "http://example.com:8080/a?b=c#d",
+            "https://example.com",
+            "https://example.com?q=1"
+    })
+    void 실제_검색_결과에_나오는_웹_주소는_통과한다(String url) {
+        assertThat(ChatbotSourceValidator.isSafeWebUrl(url)).isTrue();
     }
 
     @Test
@@ -128,6 +150,34 @@ class ChatbotSourceValidatorTest {
         assertThat(result.sources()).isEmpty();
         assertThat(result.basisType()).isEqualTo("NONE");
         assertThat(result.basisLabel()).isNull();
+    }
+
+    @Test
+    void 출처는_최대_20건까지만_검증하고_나머지는_버린다() {
+        List<Source> many = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            many.add(web("https://example.com/" + i));
+        }
+
+        ChatbotSourceValidator.Result result = validator.validate(APARTMENT_ID, response("WEB", "웹 기반", many), RECEIVED);
+
+        assertThat(result.sources()).hasSize(ChatbotSourceValidator.MAX_SOURCES);
+        assertThat(result.sources().get(19).url()).isEqualTo("https://example.com/19");
+    }
+
+    @Test
+    void 너무_긴_제목은_버리고_너무_긴_항목_라벨은_비운다() {
+        Source longTitle = new Source("WEB", null, null, "가".repeat(ChatbotSourceValidator.MAX_TITLE_LENGTH + 1),
+                null, "https://example.com/a", null, null);
+        Source longLabel = new Source("WEB", null, null, "문서", "나".repeat(ChatbotSourceValidator.MAX_SECTION_LABEL_LENGTH + 1),
+                "https://example.com/b", null, null);
+
+        ChatbotSourceValidator.Result result = validator.validate(APARTMENT_ID,
+                response("WEB", "웹 기반", List.of(longTitle, longLabel)), RECEIVED);
+
+        assertThat(result.sources()).hasSize(1);
+        assertThat(result.sources().get(0).url()).isEqualTo("https://example.com/b");
+        assertThat(result.sources().get(0).sectionLabel()).isNull();
     }
 
     @Test
