@@ -38,4 +38,10 @@
 
 실제 사람의 PortOne 성공 응답과 BE-075의 실제 호출은 각각 외부 참여/후속 업무가 필요하다. 구현 완료·로컬 합성 통합·운영 출시를 구분하며 이 조건을 숨겨 Done 처리하지 않는다.
 
+## 백업 파기 경계 보완 (코드 탐색 후 추가)
+
+DB 전체 덤프가 이름 암호문을 보존하면 행을 지워도 동일 key ring으로 복원될 수 있다. 임시 본인확인 요청 행은 복구보다 재인증을 우선하므로 **identity_verification_request의 데이터 전체를 pg_dump에서 제외**한다. 스키마·마이그레이션·이름 없는 접근 감사는 백업한다. 로컬 백업 helper, 일일 백업, 리허설 명령을 수정/실행 검증하고 실제 격리 dump/restore에서 이름/요청 행0을 확인한다. 복원한 미완료 신청은 재인증/보완이 필요하며 BE-075가 이를 실패로 처리해야 한다.
+
+운영 CD controller의 덤프 코드는 저장소에 원본이 없고 신뢰 checksum으로 관리된다. 이번 작업에서 운영 controller를 임의 패치하지 않는다. api 활성화에 `backup-exclusion-verified=true`를 추가로 요구해 운영 담당자가 모든 덤프 경로(자동 CD 포함)와 과거 실명 덤프 없음/격리 상태를 확인하기 전에는 수집을 막는다. 이 외부 확인을 로컬 테스트로 대체하지 않는다. 비용: 재해 복구 후 기존 본인확인 요청은 되살리지 않고 다시 진행해야 한다.
+
 공식 규격: https://developers.portone.io/api/rest-v2/identityVerification , https://developers.portone.io/opi/ko/extra/identity-verification/readme-v2 , https://developers.portone.io/api/schema/v2/openapi.json

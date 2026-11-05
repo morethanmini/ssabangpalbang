@@ -58,8 +58,22 @@
 - Start DTO requires `purpose=RESIDENCY`, `consentAccepted=true`, exact consentVersion; rejects unknown fields. Complete/cancel accept empty JSON only. AuthenticatedMember from JWT, no member argument from body. Admin uses REVIEW+allowlist and durable audit.
 - PK request UUID; mode/status/consent/time/name ciphertext/destroy time/application UUID, partial UNIQUE(member) open states, UNIQUE(application). Dedicated access audit stores no name/ref/secret. Purge member rows in existing data purge transaction.
 
-- [ ] Write HTTP and PG integration tests first and run compile/targeted RED. Assert the five review-focus cases including two service instances/late lookup, single consume, caller rollback, no name leakage, default404, enabled JWT401/CSRF403, expiry10m exactly, 30d destruction and API-off cleanup.
-- [ ] Implement DB/flow/HTTP/lifecycle/codes. External provider call outside locks. Finalize rechecks current membership/status/expiry/mode. Keep return status idempotent, hide foreign member IDs with404.
-- [ ] Run `gradlew.bat test --tests '*identityverification*' --tests '*MemberDataPurge*' --no-daemon --console=plain` and `gradlew.bat postgresTest --tests '*IdentityVerificationFlowPostgresTest' --no-daemon --console=plain`; expect green, no skipped new PG tests. Check migration fresh/full baseline upgrade, no previous SQL edits.
-- [ ] Update API/ERD/policy/retention/handoff docs with caller obligations and remaining external success/BE-075 consumer verification. Run complete backend `test`, privacy scanner and local Flyway guard. Capture actual pass/fail/skip counts.
-- [ ] Commit source/tests/docs, task-done targeted+PG evidence. Fresh whole-branch review once; fix Important/Critical with RED→GREEN and whole suite. No repeated review dispatch. Keep final status truthful; no automatic Done for remaining external criteria.
+- [x] Write HTTP and PG integration tests first and run compile/targeted RED. Assert the five review-focus cases including two service instances/late lookup, single consume, caller rollback, no name leakage, default404, enabled JWT401/CSRF403, expiry10m exactly, 30d destruction and API-off cleanup.
+- [x] Implement DB/flow/HTTP/lifecycle/codes. External provider call outside locks. Finalize rechecks current membership/status/expiry/mode. Keep return status idempotent, hide foreign member IDs with404.
+- [x] Run `gradlew.bat test --tests '*identityverification*' --tests '*MemberDataPurge*' --no-daemon --console=plain` and `gradlew.bat postgresTest --tests '*IdentityVerificationFlowPostgresTest' --no-daemon --console=plain`; expect green, no skipped new PG tests. Check migration fresh/full baseline upgrade, no previous SQL edits.
+- [x] Update API/ERD/policy/handoff docs with caller obligations and remaining external success/BE-075 consumer verification. Commit source/tests/docs, task-done targeted+PG evidence.
+
+### Task 3: 백업에서 실명 복원 방지·전체 회귀·독립 리뷰
+
+**Files:**
+- Modify `infra/scripts/backup-postgres.sh`, `infra/backup/f104-daily-backup`, `infra/cd/ops/rehearsal.sh`.
+- Test existing `infra/scripts/tests/test_backup_restore_guards.py`, `infra/backup/f104-daily-backup.test.sh`, `infra/cd/ops/tests/stub_test.sh`; extend PG integration dump/restore test.
+- Modify settings and tests to require `backup-exclusion-verified`; update API/policy/privacy inventory/verification record.
+
+**Interfaces:**
+- All three repository dump commands pass `--exclude-table-data=public.identity_verification_request`; schema/audits remain. Isolated restore must have0 identity requests and preserve audit rows.
+- `IdentityVerificationSettings.backupExclusionVerified` defaultsfalse and is required for apiEnabled. All synthetic active fixtures settrue. Actual external CD controller remains unmodified; operator must verify its dump exclusion before enabling real collection.
+
+- [ ] Write failing executable backup argument/gate regressions and run before implementation (no source-text-only assertions). Run isolated PG dump/restore against real pg_dump/pg_restore.
+- [ ] Add exclusion options and activation gate. Run backup helper/daily/ops tests, PG tests, full backend `test`, privacy scan and local migration guard; record exact failures/skips/counts.
+- [ ] Complete API/ERD/requirements/retention/review docs, commit and task-done. Generate whole-branch review package, dispatch one fresh reviewer per native execution. Fix Important/Critical via RED→GREEN once and rerun full suite. No deployment/real identity request/Done claims beyond evidence.

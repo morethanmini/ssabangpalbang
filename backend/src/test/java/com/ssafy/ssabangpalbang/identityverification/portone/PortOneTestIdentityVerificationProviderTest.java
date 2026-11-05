@@ -141,7 +141,9 @@ class PortOneTestIdentityVerificationProviderTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"500,application/json,0", "200,text/html,0", "200,application/json,1000000", "200,application/json,0"})
+    // A 1MB remainder can fit entirely in Windows loopback buffers before the reset is visible.
+    // Keep the declared oversized response larger than those buffers, without overrunning it.
+    @CsvSource({"500,application/json,0", "200,text/html,0", "200,application/json,33554432", "200,application/json,0"})
     void rejectedResponseCancelsBodyInsteadOfDrainingStalledRemainder(int status, String type, long declaredLength) throws Exception {
         var started = new CountDownLatch(1);
         var releaseTail = new CountDownLatch(1);

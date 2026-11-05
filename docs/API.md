@@ -7,7 +7,28 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
-### BE-074 PortOne TEST 내부 서버 조회 (2026-11-05)
+### BE-074 영속 본인확인 흐름 (2026-11-05 후속, 현행)
+
+기본은 비활성이다. `ssabangpalbang.identity-verification.storage-enabled=false`이면 아래 새 경로는 등록하지 않는다. storage를 켜고 api-enabled만 끈 경우 상태/취소·심사/파기는 남고 새 요청/서버 재조회/소비는503으로 차단한다. 실제 운영 설정·계약·실사용자 인증·배포는 실행하지 않았다.
+
+| 경로 | 인증·입력 | 결과 |
+| --- | --- | --- |
+| POST `/api/v1/identity-verifications/requests` | 앱 JWT. `purpose=RESIDENCY`, `consentAccepted=true`, 승인된 `consentVersion` | 서버 requestId/SDK identityVerificationId/public storeId·channelKey/mode/status/expiresAt |
+| GET `/api/v1/identity-verifications/requests/{id}` | 앱 JWT, 본인 요청만 | requestId/status/mode/expiresAt/verifiedAt/claimed, 이름 없음 |
+| POST `.../requests/{id}/complete` | 앱 JWT, 본인 요청, 빈 본문 또는 `{}` | 서버가 PortOne 결과를 재조회·검증. 클라이언트 성공/성명/회원번호 입력 거부 |
+| POST `.../requests/{id}/cancel` | 앱 JWT, 본인 미소비 요청, 빈 본문 또는 `{}` | 취소와 이름 즉시 파기. 이미 신청에 소비한 결과는 BE-075 취소 경로 사용 |
+| POST `/api/v1/admin/review/identity-verifications/{id}/verified-name` | 관리자 쿠키+CSRF+REVIEW+기존 지정 심사자 allowlist | CLAIMED이며 보존 기한 내인 이름만. 접근 기록 저장 실패 시 이름 반환 없음 |
+
+성공 envelope 코드는 REQUEST_SUCCESS/STATUS_SUCCESS/NAME_SUCCESS에 `IDENTITY_VERIFICATION_` 접두가 붙는다. 다른 회원/없는 요청은 같은404 `IDENTITY_VERIFICATION_NOT_FOUND`, 상태/재사용 충돌409 `IDENTITY_VERIFICATION_STATE_CONFLICT`, 활성 조건 미충족503 `IDENTITY_VERIFICATION_UNAVAILABLE`. 앱 JWT로 관리자 권한을 대체하지 않는다. callback/mock-success/임의 신청 ID 소비 HTTP는 없다.
+
+- 사용자 확정: 요청10분, 성공 결과는 거주 신청1건에1회(같은 신청 재시도만 멱등), 미연결 이름은 만료부터 접근 금지/파기 대상. `PENDING→VERIFIED→CLAIMED` 또는 FAILED/CANCELLED/EXPIRED. TEST 결과는 실제 거주 신청에 소비 불가.
+- 외부 조회는 잠금 밖에서, 확정은 회원→요청 잠금 안에서 현재 회원/상태/기한을 다시 검사한다. 이름은 AES-256-GCM(요청/회원 AAD) 암호문만 저장한다. CI/DI·전화·PG 원문은 저장하지 않는다.
+- 미연결 이름 expiresAt, 연결 이름 심사 확정+30일, 취소 즉시, 탈퇴는 기존 회원 파기 트랜잭션에서 제거. 분당100건 cleanup(다중 worker SKIP LOCKED), 접근은 파기 작업 지연과 무관하게 기한부터 금지. 신규 API를 꺼도 storage/cleanup은 유지해야 한다.
+- 설정: storage-enabled / api-enabled, mode(TEST/LIVE), store-id/channel-key/api-secret, consent-version, contract-approved/privacy-approved, current-name-key-id/name-keys(외부 key ring). 기본 api/storage false, TTL10m(상한10m), 확정 보존30d(상한30d). 필요한 설정·승인·키가 없으면 활성 기동 거부. 앱 공개 환경변수에 비밀값/암호키 금지. 키 교체 시 기존 암호문이 파기될 때까지 이전 키 유지.
+- capabilities는 기본 DISABLED data를 유지한다. 승인 설정 활성 시 TEST_ONLY 또는 AVAILABLE, verificationEnabled=true지만 residencyVerificationEnabled는 계속false(BE-075 실제 소비/출시 별도). 성공 message는 `본인확인 사용 가능 여부를 조회했습니다.`. 과거 호환 차단 코드 LIVE_VERIFICATION_NOT_IMPLEMENTED는 기본 비출시 상태의 호환값이다.
+- [BE-075 연결 계약](contracts/identity-residence-binding.md), [요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md). 아래 BE-078/TEST 내부 조회 절의 무저장·무API·TTL미정 문장은 **이전 단계 기록**이며, 현행은 본 절이다.
+
+### 이전 단계: BE-074 PortOne TEST 내부 서버 조회 (2026-11-05 오전)
 
 기존 `GET /api/v1/identity-verifications/capabilities`의 JWT·no-store·항상 DISABLED 계약은 바뀌지 않는다. 새 인증 시작/완료/콜백 경로·운영 Provider bean·활성화 환경변수는 없다.
 
@@ -26,6 +47,8 @@
 `GET /api/v1/metrics/consent`: 앱 JWT, no-store. data는 `available`, `consented`(현재 승인 버전), `hasStoredConsent`(철회 가능한 과거 동의 포함), `version`, `notice`, `retentionDays`, `advertisingEnabled`. 설정 미승인 시 available/consented/advertisingEnabled=false, version/notice/retentionDays=null. 승인 문구 app.metrics.consent-notice 미지정 시 PUT도 503, DELETE는 계속 허용. [앱 연결/가시성/비출시 경계](requirements/FE-046.md).
 
 ### BE-078 본인확인 capability 차단 조회 (2026-10-28)
+
+> 이전 준비 Task의 당시 기록. 현재 API·DB·TTL/재사용·메시지·조건부 활성 규격은 위 BE-074 현행 절을 따른다. 기본 비활성 data 계약은 유지한다.
 
 S15P31F104-269는 BE-074/217의 **독립 준비 Task**다. 실제 본인확인 시작·완료 API나 거주 인증 출시가 아니다. PM-025 #1·#2를 유지한다.
 

@@ -8,7 +8,10 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum IdentityVerificationResponseCode implements ResponseCode {
     IDENTITY_VERIFICATION_CAPABILITIES_SUCCESS("IDENTITY_VERIFICATION_CAPABILITIES_SUCCESS",
-            "현재 본인확인 및 거주 인증은 비활성 상태입니다.");
+            "본인확인 사용 가능 여부를 조회했습니다."),
+    IDENTITY_VERIFICATION_REQUEST_SUCCESS("IDENTITY_VERIFICATION_REQUEST_SUCCESS","본인확인 요청을 준비했습니다."),
+    IDENTITY_VERIFICATION_STATUS_SUCCESS("IDENTITY_VERIFICATION_STATUS_SUCCESS","본인확인 상태를 확인했습니다."),
+    IDENTITY_VERIFICATION_NAME_SUCCESS("IDENTITY_VERIFICATION_NAME_SUCCESS","심사용 본인확인 정보를 조회했습니다.");
 
     private final String code;
     private final String message;
