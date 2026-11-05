@@ -82,6 +82,7 @@ function renderAppStack() {
         <Stack.Screen name="report-generating/[reportId]" options={{ headerShown: false }} />
         <Stack.Screen name="report/[reportId]" options={{ headerShown: false }} />
         <Stack.Screen name="report/[reportId]/publication" options={{ headerShown: false }} />
+        <Stack.Screen name="report/[reportId]/photo/[fieldRecordId]" options={{ headerShown: false }} />
         <Stack.Screen name="report-publication/[publicationId]" options={{ headerShown: false }} />
         <Stack.Screen name="open/report/[reportId]" options={{ headerShown: false }} />
         <Stack.Screen name="post/create" options={{ headerShown: false }} />
