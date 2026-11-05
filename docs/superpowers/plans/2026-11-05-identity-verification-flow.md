@@ -38,10 +38,10 @@
 - Produces configuration record(prefix `ssabangpalbang.identity-verification`), mode enum TEST/LIVE, storageEnabled/apiEnabled, public store/channel, secret, name key ring/current id, consentVersion, contractApproved/privacyApproved; redacted diagnostics. Positive requestTtl default10m, retentionAfterDecision default30d, cleanupInterval default1m.
 - Existing metadata adapter uses shared transport, richer provider requires name on VERIFIED and exact configured mode; fixed origin/64KiB/timeout/redirect/duplicate media protections preserved.
 
-- [ ] Run baseline `gradlew.bat test --tests '*identityverification*' --no-daemon --console=plain`, expect existing126 green.
-- [ ] Write new provider/cipher/settings tests first: missing name/PII ignored, TEST/LIVE mismatch, wrong reference/channel/version, cipher tamper/AAD/rotation, no raw diagnostics, enable gates. Run same command, expect missing-symbol RED.
-- [ ] Implement above interfaces, reuse bounded HTTP client. Run identity suite, expect green and unchanged default capabilities/Attempt tests.
-- [ ] Commit Task1 source/tests/settings documentation. Use task-done command above; record fresh counts.
+- [x] Run baseline `gradlew.bat test --tests '*identityverification*' --no-daemon --console=plain`, expect existing126 green.
+- [x] Write new provider/cipher/settings tests first: missing name/PII ignored, TEST/LIVE mismatch, wrong reference/channel/version, cipher tamper/AAD/rotation, no raw diagnostics, enable gates. Run same command, expect missing-symbol RED.
+- [x] Implement above interfaces, reuse bounded HTTP client. Run identity suite, expect green and unchanged default capabilities/Attempt tests.
+- [x] Commit Task1 source/tests/settings documentation. Use task-done command above; record fresh counts.
 
 ### Task 2: 영속 요청·HTTP·거주 연결·파기·검증
 
