@@ -1,4 +1,23 @@
-# BE-074 mock-only 재검증 기록
+# BE-074 검증 기록
+
+## 2026-11-05 PortOne TEST 조회 어댑터
+
+- 최신 develop14242ce2 정상 통합65581af2, 설계/계획 e15a1373. 기존 원격 착수f2e26252 재사용, Jira217 In Progress 재확인. 새 Task/SP·중복 착수 커밋·운영 배포 없음.
+- 실제 시크릿은 이 PC Windows 자격증명 저장소에만 보관. 별도 읽기 전용 연결 점검에서 임의 미존재 ID에 무인증401 / 인증404 `IDENTITY_VERIFICATION_NOT_FOUND`. 실제 본인인증·기존 내역/개인정보 조회·결제 요청 없음. 이 점검을 검증된 성명·개인 인증 성공 증거로 표현하지 않는다.
+- 기존 identity 기준선: Attempt38 + capabilities20 = **58건 통과, 실패/skip0** (Gradle5m37s). 기존 코드/테스트를 바꾸지 않았다.
+- TDD RED: 새 어댑터 미존재로 compileTestJava의 cannot find symbol 실패(1m12s). 첫 구현에서 RestClient가 IOException을 runtime 예외로 감싸는 API 경계를 반영해 불필요한 checked catch를 수정했다. GREEN/전체 회귀 최종 수치는 아래 실행 증거에 기록한다.
+- 코드 범위: TEST/INICIS_UNIFIED/지정 channel key/V2/id 바인딩, JSON 중복/trailing·64KiB, 오류/타임아웃, 안전한 참조/설정, 기존 Attempt 통합 및 실제 loopback redirect 비추종.
+- 운영 bean/인증 완료 HTTP·DB·회원/배지·실명 수집/저장·미정 TTL/재사용 기본값·ERD/Flyway 변경 없음. API 명세·요구사항에서 TEST 내부 메타데이터와 전체 미완료 조건을 구분한다.
+- 최초 GREEN: 새 어댑터62 + 기존58 = **120/120 PASS**, fail/skip0 (2m29s). 로그 `.superpowers/sdd/2026-11-05-portone-test-lookup/green.log`.
+- 독립 read-only 리뷰는 테스트를 재실행하지 않았다. Important2건: Spring6.2.19 `JdkClientHttpResponse.close()`의 본문 drain과 `HttpHeaders.getContentType()`의 첫 헤더만 읽는 동작. 주 실행자가 설치된 jar의 javap 결과로 두 동작을 확인했다. 실제 factory+loopback의 지연/과대 응답 취소4건, 충돌 Content-Type2건을 추가해 RED→GREEN으로 보완했다.
+- Minor(후순위): 설계/계획의 "자동 재시도 없음"은 애플리케이션 수준이다. JDK17 자체의 멱등 GET 연결 복구/재시도까지 없다고 보장하지 않는다. JVM 전역 설정은 바꾸지 않는다. 요구사항의 정확한 애플리케이션 수준 표현을 우선한다.
+- 리뷰 판단 경계: 실제 사람의 성공 호환성은 미검증(실제 테스트 필요), 계약/동의/식별정보 수명주기/회원·거주·배지 연결은 비출시(후속 구현 필요), 영속 TTL/재사용/분산 replay는 미정(전체 완료 아님), 운영 배포/설정·외부 wire log는 미점검(별도 출시 검증), 테스트 건수는 주 실행자의 실제 실행 증거(리뷰어 독립 실행 수치 아님)다.
+- 리뷰 회귀 RED:6건 중5건 실패(본문 지연4건 TimeoutException, JSON-first 중복 Content-Type1건 잘못 성공), HTML-first1건은 기존에도 거부. 두 Important를 한 번의 수정으로 보완해 최종 identity **126/126 PASS**, fail/skip0 (1m37s): 기존58 + 어댑터68. 실제 factory의 거부 응답을3초 안에 반환하고 서버의 후속 쓰기에 연결 취소가 관측되는지까지 확인했다.
+- 리뷰 전 전체 회귀는 두 보완을 우선하기 위해 자체 테스트 워커만 대조 후 중단했다(10m32s/exit-1). 통과 증거로 쓰지 않는다. 수정 후 `full-final.log`의 완주 결과만 최종 전체 회귀로 기록한다.
+- 최종 전체 회귀: Java17 / Windows / Gradle8.14.3, `backend/gradlew.bat test --no-daemon --console=plain` **BUILD SUCCESSFUL (18m55s)**. 새로 작성된 JUnit XML512개: 전체3,960건 중 **3,920 PASS, 실패/오류0, 기존 조건부 로컬 인프라40 skip**. 위 identity126건은 이 전체 수치의 부분집합이며 중복 합산하지 않는다. 기본 test에서 제외하는 postgres / stt-kafka-e2e / matching-eval 태그는 이번 실행 범위가 아니다. DB/마이그레이션 변경은 없으며 PostgreSQL 전용 통합을 실행했다고 주장하지 않는다.
+- 최종 검증 증거: `.superpowers/sdd/2026-11-05-portone-test-lookup/full-final.log` 및 `backend/build/test-results/test/TEST-*.xml` (2026-11-05 15:55 KST). 소스 개인정보 로그 검사1 PASS, 기존 allowlist14건/failures0. 실제 로컬 시크릿과 공개 소스·문서7개를 메모리에서 대조해 actualSecretFound=false. 원문은 출력하지 않았다. 공백 검사 통과, develop 대비 Flyway diff 없음.
+
+## 2026-10-30 mock-only 재검증 (이전 단계)
 
 - 2026-10-30 사용자 확인: 제공자/계약 미정, 기존 mock 검증까지만 유지.
 - 브랜치 `codex/S15P31F104-217-identity-mock-verification`. 최신 develop `8871820` + 세 BE 구현을 로컬 통합한 `ccf3023`에서 clean 전체 회귀 성공. 이후 문서만 변경.

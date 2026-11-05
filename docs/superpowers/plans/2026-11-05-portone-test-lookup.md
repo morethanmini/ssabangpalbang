@@ -37,11 +37,11 @@
 - Produces constructor `(String storeId, String channelKey, String apiSecret)`, package-private builder overload for transport-boundary tests, `.code()` / `.lookup(String)`.
 - Produces package-private `httpBuilder()` used by the normal constructor and actual loopback redirect regression.
 
-- [ ] Run existing identity tests as baseline: `gradlew.bat test --tests '*identityverification*' --no-daemon --console=plain`, expect green.
-- [ ] Write tests proving missing provider: READY/VERIFIED/FAILED, exact URL/header/query, wrong id/channel/version, missing timestamps, unsafe refs/config, malformed/oversized JSON, HTTP/timeouts, no sensitive causes, Attempt ownership/expiry/replay and real redirect non-follow. Fixture values are synthetic literals.
-- [ ] Run the targeted command and observe expected missing-class compile RED; once the class exists use failing behavior tests for additional changes.
-- [ ] Implement only the TEST adapter to satisfy those assertions. Jackson DTO ignores unrelated personal fields; strict duplicates/trailing and bounded read. No bean or application flag.
-- [ ] Targeted identity suite green, existing capability/Attempt tests unchanged; execute backend `test` whole suite, inspect failures/skips rather than hiding them.
-- [ ] Update API/requirements/review with exact local API probe + automated counts and remaining full-BE-074 conditions; no schema change means no invented ERD/Flyway edit.
-- [ ] `git diff --check`, secret scan limited to synthetic/new files, commit code/tests/docs under217. Completed code push/MR are not included in this request.
-- [ ] Fresh whole-branch review, one important-fix RED→GREEN pass if needed; final verification and truthful handoff (BE-074 In Progress).
+- [x] Run existing identity tests as baseline: `gradlew.bat test --tests '*identityverification*' --no-daemon --console=plain`, expect green.
+- [x] Write tests proving missing provider: READY/VERIFIED/FAILED, exact URL/header/query, wrong id/channel/version, missing timestamps, unsafe refs/config, malformed/oversized JSON, HTTP/timeouts, no sensitive causes, Attempt ownership/expiry/replay and real redirect non-follow. Fixture values are synthetic literals.
+- [x] Run the targeted command and observe expected missing-class compile RED; once the class exists use failing behavior tests for additional changes.
+- [x] Implement only the TEST adapter to satisfy those assertions. Jackson DTO ignores unrelated personal fields; strict duplicates/trailing and bounded read. No bean or application flag.
+- [x] Targeted identity suite green, existing capability/Attempt tests unchanged; execute backend `test` whole suite, inspect failures/skips rather than hiding them.
+- [x] Update API/requirements/review with exact local API probe + automated counts and remaining full-BE-074 conditions; no schema change means no invented ERD/Flyway edit.
+- [x] `git diff --check`, secret scan limited to synthetic/new files, commit code/tests/docs under217. Completed code push/MR are not included in this request.
+- [x] Fresh whole-branch review, one important-fix RED→GREEN pass if needed; final verification and truthful handoff (BE-074 In Progress).

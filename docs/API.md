@@ -1,11 +1,25 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-30
+> 최종 갱신: 2026-11-05
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
+
+### BE-074 PortOne TEST 내부 서버 조회 (2026-11-05)
+
+기존 `GET /api/v1/identity-verifications/capabilities`의 JWT·no-store·항상 DISABLED 계약은 바뀌지 않는다. 새 인증 시작/완료/콜백 경로·운영 Provider bean·활성화 환경변수는 없다.
+
+`PortOneTestIdentityVerificationProvider`는 **내부 개발용 TEST 메타데이터 어댑터**다. 실제 계약/실명 저장/거주 신청·배지 연동을 완료한 API가 아니다. 고정 PortOne V2 HTTPS GET을 서버 비밀값으로 인증하고 지정한 상점·TEST 채널 key·INICIS_UNIFIED 및 응답 id/version/시각을 검증한다. 클라이언트의 성공 플래그나 리디렉션 쿼리는 입력받지 않는다.
+
+- 생성자 주입: 상점 ID, 테스트 채널 key, 서버용 V2 API Secret. 실제 값/기본 정책 수치가 Git에 들어가지 않으며 앱·`EXPO_PUBLIC_*`·일반 API 응답에 시크릿을 전달하지 않는다.
+- READY→PENDING, FAILED/손상/누락/불일치/HTTP오류/과대한 응답→FAILED. VERIFIED와 올바른 바인딩·시각만 내부 SUCCEEDED 메타데이터. 기존 Attempt의 회원/시간/중복 조건도 따로 충족해야 한다.
+- 임의 참조 URL/경로/헤더 주입 거부, HTTP redirect 금지, JSON64KiB·중복 key/trailing 데이터 차단. 본문·외부 오류 cause·이름/CI/DI/전화번호/PG 원문을 기록·반환하지 않는다.
+- Content-Type은 application/json 단일 필드만 허용하고 중복/충돌 헤더는 거부한다. 응답 거부 시 본문 스트림을 먼저 닫아 라이브러리의 잔여 본문 drain을 막는다.
+- TTL/재사용·영속 회원 바인딩·이름 암호화/심사 접근/파기·거주 신청 실제 연결은 남아 있다. 테스트 메타데이터 SUCCEEDED/VERIFIED를 회원 인증이나 거주 인증 완료로 사용하지 않는다. DB/ERD/Flyway/앱 UI 변경 없음.
+
+상세: [BE-074 요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md).
 
 ### FE-046 선택 통계 동의 상태 (2026-10-30)
 
