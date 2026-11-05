@@ -14946,14 +14946,14 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `sourceType` | String | 현재 구현 값 `REPORT`, `WEB` |
+| `sourceType` | String | 현재 구현 값 `REPORT`, `WEB`, `REAL_ESTATE_TRANSACTION`. 서버는 이 밖의 값을 가진 출처를 저장하지 않는다(아래 「서버 출처 검증」) |
 | `sourceId` | Long | null | 리포트 원문 근거 ID. 웹 근거는 null |
 | `reportId` | Long | null | 리포트 근거의 리포트 ID. 웹 근거는 null |
 | `title` | String | 출처 제목 |
 | `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
 | `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
-| `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
+| `retrievedAt` | String | null | **근거를 조회한 시점**. 2026-11-05(S15P31F104-17 4단계)부터 서버가 AI 답변을 받은 시각을 서울 시각 ISO-8601 일시(`2026-11-05T17:30:15+09:00`, 초 단위)로 기록한다. 조회는 그 AI 호출 안에서 끝나므로 실제 조회 시각의 상한이다. 그 전에 저장된 답변은 null |
 | `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
 | `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
 | `transactionFilter.fromDate` | String | 조회 시작일(`yyyy-MM-dd`, 포함, 서울 날짜 기준). 실거래 목록 API의 `fromDate`로 보낸다. `toDate`는 보내지 않는다(서버가 오늘로 채움) |
@@ -14973,12 +14973,28 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
-| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
+| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 2026-11-05부터 서버가 기록. 그 전 답변은 null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | 예정 |
 | 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 예정 |
 | 요청 | `contractVersion` | 예정 |
-| 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
+| 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | **구현**(2026-11-05 S15P31F104-17). AI는 검색 결과로 출처를 만들고 LLM은 번호만 고른다. 서버는 저장 전에 아래 「서버 출처 검증」 규칙으로 한 번 더 거른다 |
+
+##### 서버 출처 검증 (2026-11-05, S15P31F104-17)
+
+답변을 저장하기 전에 서버가 AI 출처를 거른다. 외부 모델·HTTP를 다시 부르지 않고, 리포트 출처가 있을 때만 DB 조회 1번(`report.id IN (...)`)으로 확인한다.
+
+| 출처 | 통과 조건 | 버리는 경우 | 정리(지우는 필드) |
+| --- | --- | --- | --- |
+| `REPORT` | `reportId`가 대화 아파트의 `DONE` 리포트, `sourceId`가 있으면 `reportId`와 같음 | 다른 단지·미완료·없는 리포트, ID 불일치 | `url`, `transactionFilter` |
+| `WEB` | `url`이 `https`/`http` 절대 주소, 호스트 있음, 사용자 정보 없음, 공백·제어문자 없음, 2048자 이하 | `javascript:`·`data:`·상대 경로·`ftp:` 등 | `sourceId`, `reportId`, `transactionFilter` |
+| `REAL_ESTATE_TRANSACTION` | 제목이 있음 | — | `sourceId`, `reportId`, `url` |
+| 그 밖 | — | 알 수 없는 `sourceType`, 빈 제목, null 항목 | — |
+
+- `observedAt`(기준 시점)은 ISO 날짜·일시로 읽힐 때만 남기고, 아니면 null이다(출처는 유지).
+- AI가 출처를 줬는데 **모두** 버려지면 답변 본문은 그대로 두고 `basisType=NONE`, `basisLabel=null`(→ `evidenceStatus=NO_EVIDENCE`)로 저장한다. 일부만 버려지면 근거 판정은 그대로다. 원래 출처가 없던 답변은 바뀌지 않는다.
+- 답변에 붙는 임장 사진(AI-012)은 검증을 통과한 리포트만 기준으로 고른다.
+- 버린 출처는 건수와 사유 코드만 로그에 남기고 URL·제목은 남기지 않는다. 이미 저장된 답변은 다시 검증하지 않는다.
 
 근거 상태 구분 원칙(예정):
 

@@ -91,6 +91,11 @@ class ChatbotAnswerWriterPostgresTest {
 
     private Long conversationId;
     private Long assistantMessageId;
+    private Long apartmentId;
+    private Long memberId;
+    /** 이 단지의 완료 리포트(BE-001 서버 출처 검증이 통과시키는 리포트). */
+    private Long reportId;
+    private final java.util.List<Long> studyIds = new java.util.ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -105,7 +110,7 @@ class ChatbotAnswerWriterPostgresTest {
 
     private ChatbotAnswerRequestedEvent event() {
         return new ChatbotAnswerRequestedEvent(
-                conversationId, assistantMessageId, 1L, "테스트 아파트", "교통 어때요?"
+                conversationId, assistantMessageId, apartmentId, "테스트 아파트", "교통 어때요?"
         );
     }
 
@@ -127,7 +132,7 @@ class ChatbotAnswerWriterPostgresTest {
                 new ChatbotAiAnswerResponse(
                         "REPORT", "리포트 기반", "옥수역까지 도보 8분입니다.",
                         List.of(new ChatbotAiAnswerResponse.Source(
-                                "REPORT", 48L, 48L, "테스트 아파트 임장 리포트",
+                                "REPORT", reportId, reportId, "테스트 아파트 임장 리포트",
                                 null, null, "2026-07-25T16:00:00+09:00", null
                         )),
                         0.72, false
@@ -144,10 +149,37 @@ class ChatbotAnswerWriterPostgresTest {
         // postgres 가 jsonb 를 정규화해 저장하므로 공백·키 순서가 달라진다.
         assertThat((String) row.get("sources_json"))
                 .contains("\"reportId\"")
-                .contains("48")
+                .contains(String.valueOf(reportId))
+                .contains("\"retrievedAt\"")
                 .contains("\"sourceType\"")
                 .contains("REPORT");
         assertThat(row.get("completed_at")).isNotNull();
+    }
+
+    @Test
+    void 다른_단지나_미완료_리포트만_인용하면_근거_없음으로_커밋된다() {
+        Long otherApartmentReport = report(otherApartment(), "DONE");
+        Long inProgressReport = report(apartmentId, "IN_PROGRESS");
+        when(chatbotAiClient.generateAnswer(any())).thenReturn(
+                new ChatbotAiAnswerResponse(
+                        "REPORT", "리포트 기반", "옥수역까지 도보 8분입니다.",
+                        List.of(
+                                new ChatbotAiAnswerResponse.Source("REPORT", otherApartmentReport,
+                                        otherApartmentReport, "다른 단지 리포트", null, null, null, null),
+                                new ChatbotAiAnswerResponse.Source("REPORT", inProgressReport,
+                                        inProgressReport, "미완료 리포트", null, null, null, null)
+                        ),
+                        0.72, false
+                )
+        );
+
+        writer.generate(event());
+
+        Map<String, Object> row = assistantRow();
+        assertThat(row.get("status")).isEqualTo("COMPLETED");
+        assertThat(row.get("basis_type")).isEqualTo("NONE");
+        assertThat(row.get("basis_label")).isNull();
+        assertThat((String) row.get("sources_json")).isEqualTo("[]");
     }
 
     @Test
@@ -192,7 +224,7 @@ class ChatbotAnswerWriterPostgresTest {
     private void seed() {
         String suffix = UUID.randomUUID().toString()
                 .replace("-", "").substring(0, 12);
-        Long memberId = jdbcTemplate.queryForObject(
+        memberId = jdbcTemplate.queryForObject(
                 """
                         INSERT INTO member
                             (email, password_hash, nickname, status)
@@ -203,7 +235,7 @@ class ChatbotAnswerWriterPostgresTest {
                 "writer-" + suffix + "@example.com",
                 "작성자" + suffix
         );
-        Long apartmentId = jdbcTemplate.queryForObject(
+        apartmentId = jdbcTemplate.queryForObject(
                 """
                         INSERT INTO apartment
                             (complex_code, name, longitude, latitude)
@@ -230,9 +262,43 @@ class ChatbotAnswerWriterPostgresTest {
                 Long.class,
                 conversationId
         );
+        reportId = report(apartmentId, "DONE");
+    }
+
+    /** 그 단지의 스터디·종료 세션·리포트를 만든다. 리포트 ID를 돌려준다. */
+    private Long report(Long targetApartmentId, String status) {
+        Long studyId = jdbcTemplate.queryForObject(
+                "INSERT INTO study (apartment_id, leader_id, goal, capacity) VALUES (?, ?, '목표', 4) RETURNING id",
+                Long.class, targetApartmentId, memberId
+        );
+        studyIds.add(studyId);
+        Long sessionId = jdbcTemplate.queryForObject(
+                "INSERT INTO field_session (study_id, status) VALUES (?, 'ENDED') RETURNING id", Long.class, studyId
+        );
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO report (study_id, apartment_id, field_session_id, status) VALUES (?, ?, ?, ?) RETURNING id",
+                Long.class, studyId, targetApartmentId, sessionId, status
+        );
+    }
+
+    private Long otherApartment() {
+        return jdbcTemplate.queryForObject(
+                """
+                        INSERT INTO apartment (complex_code, name, longitude, latitude)
+                        VALUES (?, '다른 아파트', 127.1, 37.1) RETURNING id
+                        """,
+                Long.class,
+                "W-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12)
+        );
     }
 
     private void cleanup() {
+        for (Long studyId : studyIds) {
+            jdbcTemplate.update("DELETE FROM report WHERE study_id = ?", studyId);
+            jdbcTemplate.update("DELETE FROM field_session WHERE study_id = ?", studyId);
+            jdbcTemplate.update("DELETE FROM study WHERE id = ?", studyId);
+        }
+        studyIds.clear();
         jdbcTemplate.update(
                 "DELETE FROM chatbot_message WHERE conversation_id IN "
                         + "(SELECT id FROM chatbot_conversation)"
