@@ -18,8 +18,8 @@ public class ChatbotSourceReferenceRepository {
     private final JdbcClient jdbc;
 
     /**
-     * 주어진 ID 중 그 아파트의 DONE 리포트이고, 스터디가 삭제·취소되지 않은 것만 돌려준다
-     * (리포트 목록·공개본과 같은 스터디 조건).
+     * 주어진 ID 중 그 아파트의 DONE 리포트이고, 스터디가 삭제·취소되지 않았으며 스터디·세션 연결이 맞는 것만
+     * 돌려준다(리포트 상세 API의 source_valid와 같은 조건).
      */
     public Set<Long> findDoneReportIds(Long apartmentId, Collection<Long> reportIds) {
         if (apartmentId == null || reportIds.isEmpty()) {
@@ -29,8 +29,11 @@ public class ChatbotSourceReferenceRepository {
                         SELECT r.id
                         FROM report r
                         JOIN study s ON s.id = r.study_id
+                        JOIN field_session fs ON fs.id = r.field_session_id
                         WHERE r.apartment_id = :apartmentId
                           AND r.status = 'DONE'
+                          AND s.apartment_id = r.apartment_id
+                          AND fs.study_id = r.study_id
                           AND s.deleted_at IS NULL
                           AND s.canceled_at IS NULL
                           AND s.status <> 'CANCELED'

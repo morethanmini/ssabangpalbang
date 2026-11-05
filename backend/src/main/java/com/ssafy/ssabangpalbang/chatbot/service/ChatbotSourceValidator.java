@@ -71,7 +71,7 @@ public class ChatbotSourceValidator {
     }
 
     enum DropReason {
-        NULL_ENTRY, UNKNOWN_TYPE, BLANK_TITLE, TITLE_TOO_LONG, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT,
+        NULL_ENTRY, UNKNOWN_TYPE, UNSAFE_TITLE, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT,
         UNSAFE_URL, TOO_MANY
     }
 
@@ -129,11 +129,8 @@ public class ChatbotSourceValidator {
         if (kind == null) {
             return DropReason.UNKNOWN_TYPE;
         }
-        if (source.title() == null || source.title().isBlank()) {
-            return DropReason.BLANK_TITLE;
-        }
-        if (source.title().length() > MAX_TITLE_LENGTH) {
-            return DropReason.TITLE_TOO_LONG;
+        if (!isDisplayableTitle(source.title())) {
+            return DropReason.UNSAFE_TITLE;
         }
         return switch (kind) {
             case REPORT -> {
@@ -156,14 +153,32 @@ public class ChatbotSourceValidator {
                 kind == Kind.REPORT ? source.sourceId() : null,
                 kind == Kind.REPORT ? source.reportId() : null,
                 source.title(),
-                source.sectionLabel() == null || source.sectionLabel().length() > MAX_SECTION_LABEL_LENGTH
-                        ? null
-                        : source.sectionLabel(),
+                displayableLabelOrNull(source.sectionLabel()),
                 kind == Kind.WEB ? source.url() : null,
                 isoTimeOrNull(source.sourceAt()),
                 retrievedAt,
                 kind == Kind.REAL_ESTATE_TRANSACTION ? source.transactionFilter() : null
         );
+    }
+
+    /** 비어 있지 않고 300자 이하이며 화면을 속이는 숨은 문자(제어·서식 문자)가 없는 제목이다. */
+    static boolean isDisplayableTitle(String title) {
+        return title != null && !title.isBlank() && title.length() <= MAX_TITLE_LENGTH && !hasHiddenCharacter(title);
+    }
+
+    /** 항목 라벨은 100자 이하이고 숨은 문자가 없을 때만 남긴다. */
+    static String displayableLabelOrNull(String label) {
+        return label == null || label.length() > MAX_SECTION_LABEL_LENGTH || hasHiddenCharacter(label) ? null : label;
+    }
+
+    private static boolean hasHiddenCharacter(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isISOControl(c) || Character.getType(c) == Character.FORMAT) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Kind kindOf(String sourceType) {

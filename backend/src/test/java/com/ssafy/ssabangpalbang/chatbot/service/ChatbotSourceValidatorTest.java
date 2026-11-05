@@ -181,6 +181,19 @@ class ChatbotSourceValidatorTest {
     }
 
     @Test
+    void 숨은_문자가_있는_제목은_버리고_라벨은_비운다() {
+        Source bidiTitle = new Source("WEB", null, null, "공식‮문서", null, "https://example.com/a", null, null);
+        Source zeroWidthLabel = new Source("WEB", null, null, "문서", "교​통", "https://example.com/b", null, null);
+
+        ChatbotSourceValidator.Result result = validator.validate(APARTMENT_ID,
+                response("WEB", "웹 기반", List.of(bidiTitle, zeroWidthLabel)), RECEIVED);
+
+        assertThat(result.sources()).extracting(ChatbotSourceValidator.StoredSource::url)
+                .containsExactly("https://example.com/b");
+        assertThat(result.sources().get(0).sectionLabel()).isNull();
+    }
+
+    @Test
     void 알_수_없는_유형_빈_제목_null_항목은_버린다() {
         List<Source> sources = new ArrayList<>();
         sources.add(null);

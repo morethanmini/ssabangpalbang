@@ -119,7 +119,10 @@ public class ChatbotMessageService {
      */
     private Map<Long, List<SourceBody>> visibleSources(Long apartmentId, List<ChatbotMessage> page) {
         Map<Long, List<SourceBody>> parsed = new HashMap<>();
-        page.forEach(message -> parsed.put(message.getId(), parseSources(message)));
+        // 검증 이전 행은 개수 제한이 없어 메시지당 저장 규칙과 같은 상한까지만 본다(IN 목록이 커지지 않게).
+        page.forEach(message -> parsed.put(message.getId(), parseSources(message).stream()
+                .limit(ChatbotSourceValidator.MAX_SOURCES)
+                .toList()));
         Set<Long> visibleReports = sourceReferenceRepository.findDoneReportIds(apartmentId, parsed.values().stream()
                 .flatMap(List::stream)
                 .filter(source -> source != null && "REPORT".equals(source.sourceType()))
@@ -129,14 +132,34 @@ public class ChatbotMessageService {
                 .toList());
         Map<Long, List<SourceBody>> visible = new HashMap<>();
         parsed.forEach((messageId, list) -> visible.put(messageId, list.stream()
+                .map(source -> visibleOrNull(source, visibleReports))
                 .filter(Objects::nonNull)
-                .filter(source -> switch (source.sourceType() == null ? "" : source.sourceType()) {
-                    case "REPORT" -> source.reportId() != null && visibleReports.contains(source.reportId());
-                    case "WEB" -> ChatbotSourceValidator.isSafeWebUrl(source.url());
-                    default -> true;
-                })
                 .toList()));
         return visible;
+    }
+
+    /** 저장 규칙(ChatbotSourceValidator)과 같은 기준으로 다시 보고, 유형에 맞지 않는 필드는 비운다. */
+    private static SourceBody visibleOrNull(SourceBody source, Set<Long> visibleReports) {
+        if (source == null || !ChatbotSourceValidator.isDisplayableTitle(source.title())) {
+            return null;
+        }
+        String sectionLabel = ChatbotSourceValidator.displayableLabelOrNull(source.sectionLabel());
+        String type = source.sourceType() == null ? "" : source.sourceType();
+        return switch (type) {
+            case "REPORT" -> source.reportId() != null
+                    && (source.sourceId() == null || source.sourceId().equals(source.reportId()))
+                    && visibleReports.contains(source.reportId())
+                    ? new SourceBody(type, source.sourceId(), source.reportId(), source.title(), sectionLabel,
+                            null, source.observedAt(), source.retrievedAt(), null, null, null)
+                    : null;
+            case "WEB" -> ChatbotSourceValidator.isSafeWebUrl(source.url())
+                    ? new SourceBody(type, null, null, source.title(), sectionLabel,
+                            source.url(), source.observedAt(), source.retrievedAt(), null, null, null)
+                    : null;
+            case "REAL_ESTATE_TRANSACTION" -> new SourceBody(type, null, null, source.title(), sectionLabel,
+                    null, source.observedAt(), source.retrievedAt(), null, null, source.transactionFilter());
+            default -> null;
+        };
     }
 
     private List<SourceBody> parseSources(ChatbotMessage message) {

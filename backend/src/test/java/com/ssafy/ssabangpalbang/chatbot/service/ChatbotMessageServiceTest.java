@@ -105,6 +105,54 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void 이력의_옛_행도_저장_규칙으로_다시_거르고_유형에_맞지_않는_필드는_비운다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"report","sourceId":48,"reportId":48,"title":"소문자 유형"},
+                 {"sourceType":"ARTICLE","title":"모르는 유형","url":"javascript:alert(1)"},
+                 {"sourceType":"REPORT","sourceId":99,"reportId":48,"title":"ID 불일치"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"숨은‮문자"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"정상 리포트","url":"https://evil.example.com"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":7,"reportId":48,"title":"실거래",
+                  "url":"https://example.com","transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("정상 리포트", "실거래");
+        assertThat(sources.get(0).url()).isNull();
+        assertThat(sources.get(0).referenceId()).isEqualTo("48");
+        assertThat(sources.get(1).sourceId()).isNull();
+        assertThat(sources.get(1).reportId()).isNull();
+        assertThat(sources.get(1).url()).isNull();
+        assertThat(sources.get(1).transactionFilter().exclusiveArea()).isEqualTo(84.97);
+    }
+
+    @Test
+    void 검증_이전에_저장된_긴_출처_목록은_20건까지만_본다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < 30; i++) {
+            json.append(i == 0 ? "" : ",")
+                    .append("{\"sourceType\":\"WEB\",\"title\":\"t").append(i)
+                    .append("\",\"url\":\"https://example.com/").append(i).append("\"}");
+        }
+        ReflectionTestUtils.setField(message, "sourcesJson", json.append("]").toString());
+        givenPage(List.of(message), false, null);
+
+        assertThat(getMessages(null, 20).content().get(0).sources()).hasSize(20);
+    }
+
+    @Test
     void 이력_한_페이지의_리포트_출처는_한_번에_확인한다() {
         ChatbotMessage first = message(1L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답1", "REPORT");
         ChatbotMessage second = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답2", "REPORT");
