@@ -189,6 +189,37 @@ class AiExecutionAdminQueryPostgresTest {
     }
 
     @Test
+    void 기존_결과를_재사용한_실행은_요약에서_unknown이_아니라_REUSED로_센다() {
+        // AiExecutionWriter가 기존 결과 재사용 때 남기는 모양: 시도 0회, 채택 false, 폴백 단계·AI 호출 기록 없음.
+        long reused = run("e", "CHECKLIST", "SUCCEEDED", null, null, false, null, 0,
+                "2026-10-26T13:00:00+09:00", null, "2026-10-26T13:00:00+09:00",
+                "2026-10-26T13:00:00+09:00", null);
+        jdbc.sql("UPDATE ai_execution_run SET reuse_type = 'EXISTING_RESULT' WHERE id = :id")
+                .param("id", reused).update();
+        // 동시 생성 결과를 받은 실행은 스스로 생성했으므로 자기 폴백 단계로 센다(REUSED 아님).
+        long concurrent = run("f", "CHECKLIST", "SUCCEEDED", "CATALOG", true, false, null, 1,
+                "2026-10-26T13:10:00+09:00", "2026-10-26T13:10:00+09:00", "2026-10-26T13:10:02+09:00",
+                "2026-10-26T13:10:02+09:00", null);
+        jdbc.sql("UPDATE ai_execution_run SET reuse_type = 'CONCURRENT_RESULT' WHERE id = :id")
+                .param("id", concurrent).update();
+
+        Summary s = service.summary(ALL);
+
+        assertThat(s.byFallbackTier()).containsEntry("REUSED", 1L).containsEntry("UNKNOWN", 2L)
+                .containsEntry("NONE", 1L).containsEntry("HARDCODED", 1L).containsEntry("CATALOG", 1L);
+        // REUSED는 요약 집계 키일 뿐 목록 필터 값이 아니다.
+        assertThatThrownBy(() -> service.list(new Filter(null, null, null, "REUSED", null, null), null, null))
+                .isInstanceOf(BusinessException.class);
+        assertThat(service.list(new Filter(null, "SUCCEEDED", null, null, null, null), null, null).content())
+                .filteredOn(r -> r.runId() == reused)
+                .singleElement()
+                .satisfies(r -> {
+                    assertThat(r.reuseType()).isEqualTo("EXISTING_RESULT");
+                    assertThat(r.fallbackTier()).isNull();
+                });
+    }
+
+    @Test
     void 요약은_건수_채택_재시도_지연_원인_모델_사용량을_집계한다() {
         Summary s = service.summary(ALL);
 
