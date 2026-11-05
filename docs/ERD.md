@@ -10,6 +10,47 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
 
+## 위치정보 이용 기록 원장·위치 동의 이력 (BE-032, S15P31F104-127, V101)
+
+`V101__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장과 위치정보 이용 동의·철회 이력이다.
+**좌표·좌표 해시·거리·정확도·주소 컬럼은 없다.** 보존 기간은 컬럼이 아니라 설정값(`ssabangpalbang.location-ledger.retention-days`, 미정 Q9, 기본 180일은 144 결과 전 잠정값)이고 파기할 때 계산한다.
+`admin_audit_log`의 action CHECK를 교체해 관리자 원장 열람·거부를 그 테이블에 남긴다(스펙 D3, V82와 같은 CHECK 교체).
+
+`member 1 ─ N location_usage_ledger`, `member 1 ─ N location_consent_event`.
+`location_usage_ledger.study_id`·`field_session_id`·`consent_event_id`는 FK가 없다. 원장이 다른 테이블 정리·탈퇴 파기(동의 이력 삭제)와 독립적으로 남아야 하기 때문이다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `location_usage_ledger` | `member_id`(FK `member`), `purpose`(FIELD_VISIT_START_CHECK/HOME_WEATHER/APARTMENT_NEARBY_SEARCH/CHATBOT_LOCATION), `processing_type`(USE/PROVIDE), `recipient` VARCHAR(40) NULL, `outcome`(WITHIN_RANGE/OUT_OF_RANGE/ALREADY_STARTED/USED/RECEIVED_UNUSED), `study_id` NULL, `field_session_id` NULL, `consent_state`(AGREED/WITHDRAWN/NONE), `consent_event_id` NULL, `consent_version` VARCHAR(40) NULL, `occurred_at` | 처리 결과 1행. 별도 트랜잭션으로 커밋해 바깥 요청이 롤백돼도 남는다. 동의 상태·버전·이벤트 ID는 기록 시점 스냅샷(동의 이력이 지워져도 원장만으로 확인 가능). 지금은 `USE`만 쓰고 `recipient`는 비어 있다(Q3c). append-only: 트리거가 UPDATE를 항상 막고, DELETE·TRUNCATE는 `SET LOCAL ssabangpalbang.location_ledger_purge = 'on'`을 켠 트랜잭션에서만 허용한다. 플래그를 켜는 코드는 보존 기간 파기 작업과 데모 리셋(`DemoSeedResetService`, demoseed 프로필 전용)뿐이다(리뷰 B1 결정). 탈퇴 파기에서 지우지 않는다(Q2) |
+| `location_consent_event` | `member_id`(FK `member`), `event_type`(AGREED/WITHDRAWN), `notice_version` VARCHAR(40), `occurred_at` | 동의·철회 이력. 현재 상태는 회원의 가장 최근 행. 트리거가 UPDATE만 막는다. 탈퇴 파기 때 회원 단위로 삭제 |
+
+### V101 제약 조건·인덱스·트리거
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `location_consent_event` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_consent_event` | CHECK | `ck_location_consent_event_type` | `event_type IN (AGREED, WITHDRAWN)` |
+| `location_consent_event` | INDEX | `idx_location_consent_event_member` | `(member_id, id DESC)` — 최신 이벤트 조회 |
+| `location_consent_event` | TRIGGER | `location_consent_event_guard` | `BEFORE UPDATE FOR EACH ROW` → SQLSTATE 23514 |
+| `location_usage_ledger` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_purpose` | `purpose IN (FIELD_VISIT_START_CHECK, HOME_WEATHER, APARTMENT_NEARBY_SEARCH, CHATBOT_LOCATION)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_processing` | `processing_type IN (USE, PROVIDE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_recipient` | `(processing_type = 'PROVIDE') = (recipient IS NOT NULL)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_outcome` | `outcome IN (WITHIN_RANGE, OUT_OF_RANGE, ALREADY_STARTED, USED, RECEIVED_UNUSED)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_state` | `consent_state IN (AGREED, WITHDRAWN, NONE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_ref` | `(consent_state = 'NONE') = (consent_event_id IS NULL)` |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_member` | `(member_id, occurred_at DESC, id DESC)` — 본인·관리자 열람 |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_occurred` | `(occurred_at)` — 보존 기간 파기·`retentioncheck` |
+| `location_usage_ledger` | TRIGGER | `location_usage_ledger_guard` | `BEFORE UPDATE OR DELETE FOR EACH ROW`. DELETE는 `current_setting('ssabangpalbang.location_ledger_purge', true) = 'on'`일 때만 통과, UPDATE는 플래그와 관계없이 SQLSTATE 23514 |
+| `location_usage_ledger` | TRIGGER | `location_usage_ledger_no_truncate` | `BEFORE TRUNCATE FOR EACH STATEMENT`. 같은 함수: 플래그가 `on`이면 통과(데모 리셋의 `TRUNCATE … CASCADE`), 아니면 SQLSTATE 23514 |
+| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | V101에서 `LOCATION_LEDGER_VIEWED`, `LOCATION_LEDGER_VIEW_DENIED` 추가(DROP 후 ADD) |
+
+- 기존 행 처리: 새 테이블 두 개라 기존 행이 없고 backfill도 없다(과거 위치 사용을 추정해 만들지 않는다). `admin_audit_log` 기존 행은 새 CHECK를 그대로 만족한다.
+- 파기: `LocationLedgerPurgeScheduler`(기본 꺼짐, 매시 30분 Asia/Seoul, 실행당 최대 1000건)가 `occurred_at <= now() - retention-days` 행을 지운다. 같은 실행에서 세션 `ended_at`이 30일 지난 `field_visit_start_request`(솔트 없는 시작 위치 해시)도 지운다(Q8).
+- 위변조 대응 범위: 트리거는 앱 버그·잘못된 운영 SQL·다른 파기 코드의 실수를 막는다. 트리거를 끌 수 있는 DB 슈퍼유저의 의도적 변조는 막지 못하며, 일일 백업 덤프(30일)가 2차 대조 자료다.
+- CD 게이트: `infra/cd/flyway_history_gate.py`는 `$$` 함수 본문과 `DROP CONSTRAINT` 때문에 V101을 additive가 아닌 것으로 보고한다. V97·V82처럼 배포 때 수동 검토한다.
+- 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5절. 운영 건수는 `retentioncheck` 2-2절(테이블이 없으면 `TABLE_ABSENT`).
+
 ## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
 
 `V88__create_residence_evidence_file.sql`. 218(거주 인증 제출·심사)이 올라탈 증빙 원본의 저장소 메타데이터와 관리자 열람 기록이다.
@@ -1101,7 +1142,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- |
 | `admin_account` | `login_id` UNIQUE, `password_hash`(BCrypt), `name`, `status`(ACTIVE/DISABLED) | 첫 관리자는 서버 기동 시 환경변수로 만든다 |
 | `admin_account_permission` | PK `(admin_account_id, permission)`, `permission`(COMMUNITY/BM/APARTMENT/REVIEW/AI_OPS) | 관리자 웹 메뉴 묶음 권한. 계정을 지우면 함께 지워진다(CASCADE) |
-| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `target_type`·`target_id`(NULL 가능, V82), `created_at` | 로그인 성공·실패·잠금·로그아웃, 신고 대상 상세 열람(BE-021, 대상 유형·ID 기록). 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL. 로그인 기록은 대상 칸이 NULL. 거주 증빙 열람은 여기가 아니라 `residence_evidence_access_log`(V88)에 남긴다 |
+| `admin_audit_log` | `admin_account_id`(NULL 가능), `login_id`, `action`, `ip_address`, `target_type`·`target_id`(NULL 가능, V82), `created_at` | 로그인 성공·실패·잠금·로그아웃, 신고 대상 상세 열람(BE-021, 대상 유형·ID 기록), 위치정보 이용 기록 원장 열람·거부(BE-032 V101, `target_type='MEMBER'`, `target_id`=회원 ID). 없는 아이디로 실패하거나 잠긴 시도는 `admin_account_id`가 NULL. 로그인 기록은 대상 칸이 NULL. 거주 증빙 열람은 여기가 아니라 `residence_evidence_access_log`(V88)에 남긴다 |
 
 ### 제약 조건과 인덱스
 
@@ -1112,7 +1153,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `admin_account_permission` | FK | (자동 이름) | `admin_account_id -> admin_account.id ON DELETE CASCADE` |
 | `admin_account_permission` | CHECK | `ck_admin_account_permission_permission` | `permission IN (COMMUNITY, BM, APARTMENT, REVIEW, AI_OPS)` |
 | `admin_audit_log` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
-| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT, REPORT_TARGET_VIEWED)`. V82에서 `REPORT_TARGET_VIEWED` 추가. 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
+| `admin_audit_log` | CHECK | `ck_admin_audit_log_action` | `action IN (LOGIN_SUCCEEDED, LOGIN_FAILED, LOGIN_LOCKED, LOGOUT, REPORT_TARGET_VIEWED, LOCATION_LEDGER_VIEWED, LOCATION_LEDGER_VIEW_DENIED)`. V82에서 `REPORT_TARGET_VIEWED`, V101에서 위치 원장 열람 2종 추가. 중요 행위를 추가할 때 다음 버전에서 넓힌다 |
 | `admin_audit_log` | INDEX | `idx_admin_audit_log_admin_account_created` | `(admin_account_id, created_at)` |
 
 ## 콘텐츠 신고 (BE-019·BE-020)
