@@ -26,8 +26,21 @@ public record ReportDetailResponse(
         long favoriteCount,
         Long postId,
         OffsetDateTime completedAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        @Schema(description = "살아 있는 공개본(BE-011)의 비식별 사진. 참여자 전원 동의·사진 작성자 승인·"
+                + "스터디장 공개를 마친 리포트만 있고, 없거나 철회됐으면 null. 비참여자에게도 같은 값을 준다",
+                nullable = true)
+        DetailPublication publication
 ) {
+
+    @Schema(name = "ReportDetailPublication")
+    public record DetailPublication(
+            @Schema(description = "공개본 ID. GET /api/v1/report-publications/{publicationId}로 전체 공개본을 연다")
+            Long publicationId,
+            @Schema(description = "작성자가 승인한 비식별 사본만. 원본 사진·작성자 정보는 없다. URL은 expiresAt까지 유효")
+            List<ReportPublicationResponse.PhotoView> photos
+    ) {
+    }
 
     @Schema(name = "ReportDetailApartmentSummary")
     public record ReportApartmentSummary(

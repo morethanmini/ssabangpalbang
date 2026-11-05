@@ -27625,6 +27625,13 @@ averageCompletionRate
 - 현재 회원이 이 리포트를 찜할 수 있는지 `canFavorite`으로 반환한다.
 - 완료 리포트에 자동 생성된 정보 게시글이 있으면 `postId`를 반환한다.
 
+#### 11. 공개 사진 (FE-047)
+
+- 기록 작성자 전원이 공개에 동의하고, 사진 작성자가 비식별 사본을 승인하고, 스터디장이 공개해 살아 있는 공개본(`report_publication.status = 'PUBLISHED'`)이 있으면 `publication`을 반환한다.
+- 스터디 참여 여부와 관계없이 활성 로그인 회원 모두에게 같은 값을 준다. 원본 사진·작성자 정보는 넣지 않고, 공개본과 같은 비식별 사본(`photos`)만 넣는다. 각 사진 URL은 `expiresAt`까지 유효하다.
+- 공개본이 없거나 철회됐거나 원본 스터디가 삭제·취소됐으면 `publication = null`이다.
+- 공개본 전체(분석문·빠진 사진 사유 포함)는 `GET /api/v1/report-publications/{publicationId}`로 연다.
+
 ---
 
 ### Response
@@ -27782,7 +27789,18 @@ averageCompletionRate
     "favoriteCount": 18,
     "postId": 123,
     "completedAt": "2026-07-22T18:07:00+09:00",
-    "updatedAt": "2026-07-22T18:07:00+09:00"
+    "updatedAt": "2026-07-22T18:07:00+09:00",
+    "publication": {
+      "publicationId": 31,
+      "photos": [
+        {
+          "photoId": 501,
+          "category": "교통",
+          "url": "https://media.example.com/masked/501.jpg",
+          "expiresAt": "2026-07-25T16:10:00Z"
+        }
+      ]
+    }
   },
   "timestamp": "2026-07-25T15:10:00+09:00"
 }
@@ -27815,6 +27833,17 @@ averageCompletionRate
 | `postId` | Long | null | 연결된 정보 게시글 ID |
 | `completedAt` | String | 생성 완료 시각 |
 | `updatedAt` | String | 최종 갱신 시각 |
+| `publication` | Object | null | 살아 있는 공개본의 비식별 사진. 공개본이 없으면 null |
+
+#### `publication`
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `publicationId` | Long | 공개본 ID(원본 리포트 ID와 다름) |
+| `photos[].photoId` | Long | 비식별 사본 ID |
+| `photos[].category` | String | 사진 분류 |
+| `photos[].url` | String | null | 비식별 사본 URL. 발급이 일시적으로 실패하면 null |
+| `photos[].expiresAt` | String | null | URL 만료 시각 |
 
 #### `metrics`
 
