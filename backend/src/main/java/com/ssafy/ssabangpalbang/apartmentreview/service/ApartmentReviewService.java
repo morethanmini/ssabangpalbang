@@ -16,6 +16,9 @@ import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingService;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationBadge;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationService;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationService.Subject;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +31,7 @@ import java.util.Map;
 
 /**
  * BE-072 아파트 리뷰. 정책은 docs/requirements/PM-025.md(#4 1인 1리뷰, #5 재방문은 수정, #6 500자).
- * 임장·거주 인증 배지는 215 2단계·218에서 붙인다.
+ * 스터디 임장 인증 표시(작성 당시·지금)는 215 2단계({@link VisitCertificationService})가 계산한다. 거주 인증 배지는 218.
  */
 @Service
 @RequiredArgsConstructor
@@ -43,6 +46,7 @@ public class ApartmentReviewService {
     private final ApartmentReviewPendingService pendingService;
     private final Clock clock;
     private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final VisitCertificationService visitCertificationService;
 
     /** 작성·수정. 같은 요청을 다시 보내도 리뷰는 하나다. 제출하면 215 작성 대기를 완료한다. */
     @Transactional
@@ -61,7 +65,7 @@ public class ApartmentReviewService {
         );
         pendingService.complete(memberId, apartmentId, reviewId, clock.instant());
         return repository.findMine(memberId, apartmentId)
-                .map(ApartmentReviewService::toMyResponse)
+                .map(row -> toMyResponse(memberId, row))
                 .orElseThrow();
     }
 
@@ -70,7 +74,7 @@ public class ApartmentReviewService {
     public ApartmentReviewMyResponse findMine(Long memberId, Long apartmentId) {
         requireApartment(apartmentId);
         return repository.findMine(memberId, apartmentId)
-                .map(ApartmentReviewService::toMyResponse)
+                .map(row -> toMyResponse(memberId, row))
                 .orElse(null);
     }
 
@@ -93,8 +97,13 @@ public class ApartmentReviewService {
         List<ListRow> fetched = repository.findPublished(apartmentId, experienceType, viewerId, cursor, size + 1);
         boolean hasNext = fetched.size() > size;
         List<ListRow> page = hasNext ? fetched.subList(0, size) : fetched;
+        Map<Long, VisitCertificationBadge> badges = visitCertificationService.badgesFor(
+                apartmentId,
+                page.stream().map(row -> new Subject(row.memberId(), row.writtenAt())).toList()
+        );
         List<ApartmentReviewListResponse.Item> content = page.stream()
-                .map(row -> toItem(row, viewerId))
+                .map(row -> toItem(row, viewerId,
+                        badges.getOrDefault(row.memberId(), VisitCertificationBadge.NONE)))
                 .toList();
         Long nextCursor = hasNext ? page.get(page.size() - 1).id() : null;
         return new ApartmentReviewListResponse(content, nextCursor, hasNext);
@@ -129,21 +138,26 @@ public class ApartmentReviewService {
         return content == null || content.isBlank() ? null : content.strip();
     }
 
-    private static ApartmentReviewMyResponse toMyResponse(MyRow row) {
+    private ApartmentReviewMyResponse toMyResponse(Long memberId, MyRow row) {
         return new ApartmentReviewMyResponse(
                 row.id(), row.apartmentId(), row.rating(), row.content(), row.experienceType(),
-                row.status(), row.edited(), row.createdAt()
+                row.status(), row.edited(), row.createdAt(),
+                visitCertificationService.badgeFor(row.apartmentId(), memberId, row.writtenAt())
         );
     }
 
-    private static ApartmentReviewListResponse.Item toItem(ListRow row, Long viewerId) {
+    private static ApartmentReviewListResponse.Item toItem(
+            ListRow row,
+            Long viewerId,
+            VisitCertificationBadge badge
+    ) {
         ApartmentReviewListResponse.Author author = row.authorActive()
                 ? new ApartmentReviewListResponse.Author(
                         row.memberId(), row.nickname(), row.profileImageUrl(), row.selectedCharacterId())
                 : new ApartmentReviewListResponse.Author(null, WITHDRAWN_NICKNAME, null, DEFAULT_CHARACTER_ID);
         return new ApartmentReviewListResponse.Item(
                 row.id(), row.rating(), row.content(), row.experienceType(), row.edited(), row.createdAt(),
-                author, viewerId.equals(row.memberId())
+                author, viewerId.equals(row.memberId()), badge
         );
     }
 }
