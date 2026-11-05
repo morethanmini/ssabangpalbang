@@ -32,6 +32,7 @@ import {
 import {
   blockerMessage,
   canApprovePhoto,
+  canReviewPhoto,
   photoStatusLabel,
   publicationFlowErrorMessage,
   publicationStatusLine,
@@ -108,13 +109,17 @@ export default function ReportPublicationSettingsScreen() {
       if (Number.isSafeInteger(apartmentId) && apartmentId > 0) {
         await queryClient.invalidateQueries({ queryKey: ['apartment', apartmentId, 'reports'] });
       }
-      if (action.kind === 'publish') appAlert('공개했어요', '다른 회원이 단지 상세에서 볼 수 있어요.');
-      if (action.kind === 'withdraw') appAlert('공개를 내렸어요', '다른 회원에게 더 이상 보이지 않아요.');
+      if (action.kind === 'publish')
+        appAlert('공개했어요', '다른 회원이 단지 상세에서 볼 수 있어요.');
+      if (action.kind === 'withdraw')
+        appAlert('공개를 내렸어요', '다른 회원에게 더 이상 보이지 않아요.');
     },
     onError: (error) => {
       appAlert(
         '처리하지 못했어요',
-        error instanceof ReportPublicationFlowError ? error.message : publicationFlowErrorMessage(undefined),
+        error instanceof ReportPublicationFlowError
+          ? error.message
+          : publicationFlowErrorMessage(undefined),
       );
       void queryClient.invalidateQueries({ queryKey: publicationPreviewQueryKey(reportId) });
     },
@@ -168,7 +173,8 @@ export default function ReportPublicationSettingsScreen() {
         <View style={styles.state}>
           <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={30} />
           <Text style={styles.stateTitle}>{publicationFlowErrorMessage(errorCode)}</Text>
-          {errorCode === 'REPORT_PUBLICATION_FORBIDDEN' || errorCode === 'REPORT_NOT_FOUND' ? null : (
+          {errorCode === 'REPORT_PUBLICATION_FORBIDDEN' ||
+          errorCode === 'REPORT_NOT_FOUND' ? null : (
             <Pressable
               accessibilityRole="button"
               onPress={() => void previewQuery.refetch()}
@@ -180,7 +186,10 @@ export default function ReportPublicationSettingsScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 24 }]}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom, 20) + 24 },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.card}>
@@ -192,8 +201,8 @@ export default function ReportPublicationSettingsScreen() {
               </View>
             ))}
             <Text style={styles.mutedText}>
-              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 승인된 사진을 볼 수 있어요. 참여자는
-              ‘참여자 N’으로만 보이고 원본 메모·녹음·사진은 공개되지 않아요.
+              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 승인된 사진을 볼 수 있어요.
+              참여자는 ‘참여자 N’으로만 보이고 원본 메모·녹음·사진은 공개되지 않아요.
             </Text>
             {preview.publicationId !== null ? (
               <Pressable
@@ -278,6 +287,31 @@ export default function ReportPublicationSettingsScreen() {
                   <View style={styles.photoBody}>
                     <Text style={styles.bodyText}>{photo.category}</Text>
                     <Text style={styles.mutedText}>{photoStatusLabel(photo)}</Text>
+                    {canReviewPhoto(photo) ? (
+                      <Pressable
+                        accessibilityLabel={`${photo.category} 사진 원본과 사본 비교, 더 가리기`}
+                        accessibilityRole="button"
+                        disabled={busy}
+                        hitSlop={6}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/(app)/report/[reportId]/photo/[fieldRecordId]',
+                            params: {
+                              reportId: String(reportId),
+                              fieldRecordId: String(photo.fieldRecordId),
+                              category: photo.category,
+                            },
+                          })
+                        }
+                        style={({ pressed }) => pressed && styles.pressed}
+                      >
+                        <Text style={styles.linkText}>
+                          {photo.derivativeStatus === 'REVIEW_REQUIRED'
+                            ? '가린 결과 확인하기'
+                            : '원본과 비교·더 가리기'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                   {photo.approved ? (
                     <Pressable
@@ -306,7 +340,10 @@ export default function ReportPublicationSettingsScreen() {
                       accessibilityState={{ disabled: busy }}
                       disabled={busy}
                       onPress={() => mutation.mutate({ kind: 'approvePhoto', photo })}
-                      style={({ pressed }) => [styles.smallPrimaryButton, pressed && styles.pressed]}
+                      style={({ pressed }) => [
+                        styles.smallPrimaryButton,
+                        pressed && styles.pressed,
+                      ]}
                     >
                       <Text style={styles.primaryButtonText}>승인</Text>
                     </Pressable>
@@ -401,6 +438,7 @@ const styles = StyleSheet.create({
   photo: { width: 64, height: 64, borderRadius: 12, backgroundColor: SOFT_GREEN_COLOR },
   photoMissing: { alignItems: 'center', justifyContent: 'center' },
   photoBody: { flex: 1, minWidth: 0, gap: 2 },
+  linkText: { color: PRIMARY_COLOR, fontSize: 12, fontWeight: '800', paddingTop: 2 },
   primaryButton: {
     minHeight: 46,
     borderRadius: 23,
@@ -438,7 +476,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   disabledButton: { opacity: 0.4 },
-  state: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
+  state: {
+    flex: 1,
+    minHeight: 280,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    padding: 24,
+  },
   stateTitle: { color: TEXT_COLOR, fontSize: 15, fontWeight: '800', textAlign: 'center' },
   pressed: { opacity: 0.65 },
 });

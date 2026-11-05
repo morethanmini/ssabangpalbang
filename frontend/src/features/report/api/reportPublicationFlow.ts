@@ -1,5 +1,6 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
+import type { ImageBox, PhotoReview, RedactionResult } from '../photoRedaction';
 import { publicationFlowErrorMessage, type PublicationPreview } from '../publicationFlow';
 
 interface ApiEnvelope<T> {
@@ -27,7 +28,10 @@ async function request<T>(path: string, init: RequestInit, expectData: boolean):
   try {
     response = await authenticatedFetch(path, {
       ...init,
-      headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: {
+        Accept: 'application/json',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
     });
   } catch (error) {
     rethrowSessionFailure(error);
@@ -74,6 +78,35 @@ export function approvePublicationPhoto(
 /** 내 사진 승인 철회. 살아 있는 공개본에 들어 있으면 공개본도 내려간다. */
 export function revokePublicationPhoto(reportId: number, fieldRecordId: number): Promise<void> {
   return request<void>(`${base(reportId)}/photos/${fieldRecordId}`, { method: 'DELETE' }, false);
+}
+
+export const photoReviewQueryKey = (reportId: number, fieldRecordId: number) =>
+  ['report', reportId, 'publication-photo', fieldRecordId] as const;
+
+/** 내 사진의 원본과 최신 공개 사본 비교(사진 작성자 본인). 원본 URL은 작성자 확인용이다. */
+export function getPhotoReview(reportId: number, fieldRecordId: number): Promise<PhotoReview> {
+  return request<PhotoReview>(
+    `${base(reportId)}/photos/${fieldRecordId}/review`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+/**
+ * 최신 사본(baseDerivativeId)에 고른 영역을 더 가린 새 사본을 만든다. boxes 를 비우면
+ * 확인 필요 사본을 "가릴 곳 없음"으로 확인한다. 새 사본은 다시 승인해야 공개된다.
+ */
+export function redactPhoto(
+  reportId: number,
+  fieldRecordId: number,
+  baseDerivativeId: number,
+  boxes: readonly ImageBox[],
+): Promise<RedactionResult> {
+  return request<RedactionResult>(
+    `${base(reportId)}/photos/${fieldRecordId}/redactions`,
+    { method: 'POST', body: JSON.stringify({ baseDerivativeId, boxes }) },
+    true,
+  );
 }
 
 /** 공개본 만들기(스터디장). 이미 공개 중이면 그 공개본을 돌려준다. */
