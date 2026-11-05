@@ -1,0 +1,273 @@
+package com.ssafy.ssabangpalbang.report.service;
+
+import com.ssafy.ssabangpalbang.auth.token.RefreshTokenStore;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
+import com.ssafy.ssabangpalbang.media.domain.FileUsage;
+import com.ssafy.ssabangpalbang.media.gateway.MediaGatewayClient;
+import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoRedactionRequest;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
+import com.ssafy.ssabangpalbang.study.service.port.StudyNotificationPort;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+/**
+ * FE-004(S15P31F104-31) 작성자 추가 가림을 실제 PostgreSQL(Flyway 전체)·JPA로 확인한다.
+ * 미디어 게이트웨이와 저장소 전송만 가짜로 둔다.
+ */
+@Tag("postgres")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=false",
+        "management.health.redis.enabled=false",
+        "ssabangpalbang.media.gateway.enabled=true",
+        "ssabangpalbang.media.gateway.base-url=https://gateway.example",
+        "ssabangpalbang.media.gateway.internal-token=gateway-token"
+})
+@ActiveProfiles("test")
+@Testcontainers
+class ReportPhotoRedactionPostgresTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = Be033PostgresContainerFactory.create();
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.flyway.enabled", () -> "true");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.kafka.bootstrap-servers", () -> "127.0.0.1:9092");
+    }
+
+    private final AtomicInteger uploadSeq = new AtomicInteger();
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ReportPhotoRedactionService service;
+
+    @MockitoBean MediaGatewayClient gatewayClient;
+    @MockitoBean PhotoRedactionStorageClient storage;
+    @MockitoBean RefreshTokenStore refreshTokenStore;
+    @MockitoBean StringRedisTemplate stringRedisTemplate;
+    @MockitoBean StudyNotificationPort studyNotificationPort;
+
+    private long author;
+    private long other;
+    private long studyId;
+    private long reportId;
+    private long recordId;
+    private long sourceFileId;
+    private long baseDerivativeId;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        seed();
+        when(gatewayClient.createDownloadUrl(eq(FileUsage.FIELD_PHOTO), anyString()))
+                .thenAnswer(invocation -> new MediaGatewayClient.DownloadUrlResponse(
+                        FileUsage.FIELD_PHOTO, invocation.getArgument(1),
+                        "https://storage.test/" + invocation.getArgument(1), Instant.now().plusSeconds(300)));
+        when(gatewayClient.createUploadUrl(eq(FileUsage.FIELD_PHOTO), anyString(), anyLong()))
+                .thenAnswer(invocation -> new MediaGatewayClient.UploadUrlResponse(
+                        FileUsage.FIELD_PHOTO, "pending/fe004/" + UUID.randomUUID() + "-" + uploadSeq.incrementAndGet() + ".jpg",
+                        "https://storage.test/put", "PUT", Map.of("Content-Type", invocation.getArgument(1)),
+                        invocation.getArgument(2), Instant.now().plusSeconds(300)));
+        when(gatewayClient.verify(eq(FileUsage.FIELD_PHOTO), anyString(), anyString(), anyLong()))
+                .thenAnswer(invocation -> new MediaGatewayClient.VerifyResponse(
+                        true, FileUsage.FIELD_PHOTO,
+                        invocation.getArgument(1, String.class).replace("pending/", "field-photo/"),
+                        invocation.getArgument(2), invocation.getArgument(3), "\"manual-etag\""));
+        when(storage.download(any())).thenReturn(png(120, 80));
+    }
+
+    @Test
+    void 작성자는_원본과_READY_사본을_비교해_볼_수_있고_다른_참여자는_403이다() {
+        ReportPhotoReviewResponse review = service.review(author, reportId, recordId);
+
+        assertThat(review.derivativeId()).isEqualTo(baseDerivativeId);
+        assertThat(review.derivativeVersion()).isEqualTo(1);
+        assertThat(review.derivativeStatus()).isEqualTo(FileDerivativeStatus.READY);
+        assertThat(review.originalUrl()).contains("source");
+        assertThat(review.copyUrl()).contains("copy");
+        assertThatThrownBy(() -> service.review(other, reportId, recordId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+    }
+
+    @Test
+    void 추가_가림은_새_READY_사본을_만들고_이전_승인을_지우며_공개본을_내린다() {
+        ReportPhotoRedactionResponse response = service.redact(author, reportId, recordId, boxes(baseDerivativeId));
+
+        assertThat(response.derivativeVersion()).isEqualTo(2);
+        assertThat(response.derivativeStatus()).isEqualTo(FileDerivativeStatus.READY);
+        assertThat(response.publicationWithdrawn()).isTrue();
+        Map<String, Object> created = jdbc.queryForMap("""
+                SELECT d.status, d.processor, d.version, f.upload_status, f.study_id, f.content_type
+                FROM file_derivative d JOIN file_meta f ON f.id = d.derivative_file_id
+                WHERE d.id = ?
+                """, response.derivativeId());
+        assertThat(created).containsEntry("status", "READY")
+                .containsEntry("processor", ReportPhotoRedactionService.PROCESSOR)
+                .containsEntry("upload_status", "COMPLETED")
+                .containsEntry("study_id", studyId)
+                .containsEntry("content_type", "image/jpeg");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM report_publication_photo_approval WHERE field_record_id = ?",
+                Long.class, recordId)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT status || ':' || withdraw_reason FROM report_publication WHERE report_id = ?",
+                String.class, reportId)).isEqualTo("WITHDRAWN:PHOTO_REVOKED");
+        // GPU 비식별화 처리기가 가져갈 대기 작업을 남기지 않는다.
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM file_derivative WHERE source_file_id = ? AND status = 'PENDING'",
+                Long.class, sourceFileId)).isZero();
+    }
+
+    @Test
+    void 이미_더_새_사본이_있으면_예전_사본_기준_요청은_409다() {
+        ReportPhotoRedactionResponse first = service.redact(author, reportId, recordId, boxes(baseDerivativeId));
+
+        assertThatThrownBy(() -> service.redact(author, reportId, recordId, boxes(baseDerivativeId)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.MEDIA_DERIVATIVE_STATE_CONFLICT);
+        assertThat(service.redact(author, reportId, recordId, boxes(first.derivativeId())).derivativeVersion())
+                .isEqualTo(3);
+    }
+
+    @Test
+    void 확인_필요_사본은_가릴_곳_없음_확인으로_READY가_되고_새_버전은_없다() {
+        jdbc.update("UPDATE file_derivative SET status = 'REVIEW_REQUIRED' WHERE id = ?", baseDerivativeId);
+
+        ReportPhotoRedactionResponse response = service.redact(author, reportId, recordId,
+                new ReportPhotoRedactionRequest(baseDerivativeId, List.of()));
+
+        assertThat(response.derivativeId()).isEqualTo(baseDerivativeId);
+        assertThat(response.derivativeStatus()).isEqualTo(FileDerivativeStatus.READY);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_derivative WHERE source_file_id = ?",
+                Long.class, sourceFileId)).isOne();
+    }
+
+    @Test
+    void 지운_사진_기록은_비교도_가림도_할_수_없다() {
+        jdbc.update("UPDATE field_record SET deleted_at = now() WHERE id = ?", recordId);
+
+        assertThatThrownBy(() -> service.review(author, reportId, recordId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+    }
+
+    private static ReportPhotoRedactionRequest boxes(long base) {
+        return new ReportPhotoRedactionRequest(base, List.of(new ReportPhotoRedactionRequest.Box(10, 10, 30, 20)));
+    }
+
+    private void seed() {
+        String key = UUID.randomUUID().toString().substring(0, 8);
+        author = member("fe004-a-" + key);
+        other = member("fe004-o-" + key);
+        long apartmentId = jdbc.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES (?, 'FE004', 127.0, 37.5) RETURNING id
+                """, Long.class, "FE004-" + key);
+        studyId = jdbc.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, goal, capacity, title, status)
+                VALUES (?, ?, 'FE004', 3, ?, 'IN_PROGRESS') RETURNING id
+                """, Long.class, apartmentId, author, "fe004-" + key);
+        long sessionId = jdbc.queryForObject("""
+                INSERT INTO field_session (study_id, status) VALUES (?, 'IN_PROGRESS') RETURNING id
+                """, Long.class, studyId);
+        long checklistId = jdbc.queryForObject("""
+                INSERT INTO checklist (session_id, member_id) VALUES (?, ?) RETURNING id
+                """, Long.class, sessionId, author);
+        long itemId = jdbc.queryForObject("""
+                INSERT INTO checklist_item (checklist_id, category, title, display_order)
+                VALUES (?, 'NOISE', '소음', 1) RETURNING id
+                """, Long.class, checklistId);
+        sourceFileId = file("field-photo/fe004/" + key + "/source.jpg");
+        recordId = jdbc.queryForObject("""
+                INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type,
+                    photo_file_id, client_request_id, request_fingerprint)
+                VALUES (?, ?, ?, 'PHOTO', ?, ?, 'fp') RETURNING id
+                """, Long.class, sessionId, itemId, author, sourceFileId, "fe004-photo-" + key);
+        long copyFileId = file("field-photo/fe004/" + key + "/copy.jpg");
+        baseDerivativeId = jdbc.queryForObject("""
+                INSERT INTO file_derivative (source_file_id, derivative_file_id, derivative_kind, version,
+                    status, source_etag, processor)
+                VALUES (?, ?, 'PUBLIC_REDACTED', 1, 'READY', '"source-etag"', 'ai-002/gpu') RETURNING id
+                """, Long.class, sourceFileId, copyFileId);
+        reportId = jdbc.queryForObject("""
+                INSERT INTO report (study_id, apartment_id, field_session_id, status, progress_stage,
+                                    result_json, completed_at)
+                VALUES (?, ?, ?, 'DONE', 'COMPLETED', '{}'::jsonb, now()) RETURNING id
+                """, Long.class, studyId, apartmentId, sessionId);
+        jdbc.update("INSERT INTO report_publication_photo_approval (field_record_id, derivative_id) VALUES (?, ?)",
+                recordId, baseDerivativeId);
+        jdbc.update("""
+                INSERT INTO report_publication (report_id, version, content_json, published_by)
+                VALUES (?, 1, ?::jsonb, ?)
+                """, reportId, "{\"photos\":[{\"derivativeId\":" + baseDerivativeId + ",\"category\":\"NOISE\"}]}",
+                author);
+    }
+
+    private long member(String name) {
+        return jdbc.queryForObject("""
+                INSERT INTO member (email, nickname, age_group_public_agreed,
+                    service_notification_agreed, ad_notification_agreed)
+                VALUES (?, ?, false, true, false) RETURNING id
+                """, Long.class, name + "@test.local", name);
+    }
+
+    private long file(String s3Key) {
+        return jdbc.queryForObject("""
+                INSERT INTO file_meta (owner_id, study_id, file_usage, s3_key, content_type,
+                    size_bytes, upload_status, content_etag)
+                VALUES (?, ?, 'FIELD_PHOTO', ?, 'image/jpeg', 4096, 'COMPLETED', '"source-etag"') RETURNING id
+                """, Long.class, author, studyId, s3Key);
+    }
+
+    private static byte[] png(int width, int height) throws IOException {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setColor(Color.LIGHT_GRAY);
+        graphics.fillRect(0, 0, width, height);
+        graphics.dispose();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", output);
+        return output.toByteArray();
+    }
+}

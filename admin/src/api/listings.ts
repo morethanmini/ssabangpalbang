@@ -80,6 +80,43 @@ export interface Listing {
   priceType: string;
   externalDisplayEnabled: boolean;
   inquiryEnabled: boolean;
+  lifecycle: ListingLifecycle;
+  /** 삭제 → 거래완료 → 만료 → 재확인 필요 → 검수 status 순으로 서버가 계산 */
+  effectiveState: ListingEffectiveState;
+  deletedAt: string | null;
+}
+
+/** BE-052 운영 상태. 검수 status와 따로 관리합니다. */
+export type ListingLifecycleState = 'AVAILABLE' | 'NEEDS_CONFIRMATION' | 'COMPLETED' | 'EXPIRED';
+export type ListingLifecycleAction =
+  | 'SET_DEADLINES'
+  | 'REQUEST_CONFIRMATION'
+  | 'RECONFIRM'
+  | 'COMPLETE'
+  | 'EXPIRE'
+  | 'SUSPEND'
+  | 'RESTORE';
+export type ListingEffectiveState =
+  ListingStatus | 'DELETED' | 'COMPLETED' | 'EXPIRED' | 'NEEDS_CONFIRMATION';
+
+export interface ListingLifecycle {
+  state: ListingLifecycleState;
+  confirmationDueAt: string | null;
+  expiresAt: string | null;
+  lastConfirmedAt: string | null;
+  evidenceReference: string | null;
+  lastAction: ListingLifecycleAction | null;
+  confirmationPending: boolean;
+}
+
+export interface ListingLifecycleCommand {
+  action: ListingLifecycleAction;
+  confirmationDueAt?: string;
+  expiresAt?: string;
+  /** YYYY-MM-DD, KST 오늘 이하 */
+  confirmedOn?: string;
+  evidenceReference?: string;
+  reason: string;
 }
 
 export interface ListingAudit {
@@ -98,6 +135,8 @@ export interface ListingAudit {
 export interface ListingFilter {
   status?: ListingStatus;
   tradeType?: TradeType;
+  /** true면 삭제한 매물도 보여 줍니다(복구용) */
+  includeDeleted?: boolean;
 }
 
 const BASE = '/bm/listings';
@@ -183,6 +222,15 @@ export function reviewListing(listing: Listing, review: ListingReview): Promise<
       ...review,
     },
   });
+}
+
+/** 재확인·기한·거래완료·만료·복구(BE-052). 삭제한 매물은 RESTORE만 됩니다. */
+export function runListingLifecycle(
+  id: number,
+  version: number,
+  command: ListingLifecycleCommand,
+): Promise<Listing> {
+  return request(`${BASE}/${id}/lifecycle`, { method: 'POST', body: { version, ...command } });
 }
 
 export function deleteListing(id: number, version: number, reason: string): Promise<null> {
