@@ -3,11 +3,15 @@ package com.ssafy.ssabangpalbang.moderation;
 import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
 import com.ssafy.ssabangpalbang.apartmentreview.service.ApartmentReviewService;
+import com.ssafy.ssabangpalbang.community.dto.request.CommentUpdateRequest;
 import com.ssafy.ssabangpalbang.community.dto.request.PostCreateRequest;
+import com.ssafy.ssabangpalbang.community.service.CommentCommandService;
+import com.ssafy.ssabangpalbang.community.service.CommentQueryService;
 import com.ssafy.ssabangpalbang.community.service.PostCommandService;
 import com.ssafy.ssabangpalbang.community.service.PostQueryService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.service.MediaService;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
@@ -17,10 +21,13 @@ import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.ContentState;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
 import com.ssafy.ssabangpalbang.moderation.dto.response.ModerationDecisionResponse;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsResponse;
+import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
+import com.ssafy.ssabangpalbang.moderation.service.AdminModerationQueryService;
 import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.moderation.service.ModerationDecisionService;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -58,7 +65,7 @@ import java.util.concurrent.Future;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** BE-022 신고 판정·콘텐츠 조치·회원 제재와 V105 테이블을 실제 PostgreSQL에서 확인한다. */
+/** BE-022·BE-027 신고 판정·콘텐츠 조치·회원 제재와 V105·V108 테이블을 실제 PostgreSQL에서 확인한다. */
 @Tag("postgres")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
@@ -108,6 +115,10 @@ class ModerationDecisionPostgresTest {
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
     @Autowired MemberSanctionRepository sanctionRepository;
     @Autowired PostCommandService postCommandService;
+    @Autowired CommentQueryService commentQueryService;
+    @Autowired CommentCommandService commentCommandService;
+    @Autowired MediaService mediaService;
+    @Autowired AdminModerationQueryService adminQueryService;
 
     private Long authorId;
     private Long reporterId;
@@ -116,13 +127,15 @@ class ModerationDecisionPostgresTest {
     private Long studyId;
     private AdminPrincipal community;
     private AdminPrincipal review;
+    private AdminPrincipal aiOps;
 
     @BeforeEach
     void setUp() {
         for (String table : List.of(
                 "notification", "content_report", "member_sanction", "moderation_decision",
                 "admin_audit_log", "admin_account_permission", "admin_account",
-                "apartment_review", "chat_message", "post_comment", "post",
+                "apartment_review", "chat_message", "file_meta", "post_comment", "post",
+                "report_publication", "report", "field_session",
                 "study_member", "study", "apartment", "member"
         )) {
             jdbcTemplate.update("DELETE FROM " + table);
@@ -147,6 +160,7 @@ class ModerationDecisionPostgresTest {
                 """, Long.class);
         community = new AdminPrincipal(adminId, "moderator", "운영자", Set.of(AdminPermission.COMMUNITY));
         review = new AdminPrincipal(adminId, "moderator", "운영자", Set.of(AdminPermission.REVIEW));
+        aiOps = new AdminPrincipal(adminId, "moderator", "운영자", Set.of(AdminPermission.AI_OPS));
     }
 
     @Test
@@ -283,7 +297,7 @@ class ModerationDecisionPostgresTest {
         assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT,
                 9999L, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)),
                 ErrorCode.CONTENT_REPORT_NOT_FOUND);
-        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT,
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.CHAT_MESSAGE,
                 commentId, request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null)),
                 ErrorCode.MODERATION_ACTION_NOT_ALLOWED);
         assertBusiness(() -> decisionService.decide(review, AdminPermission.REVIEW, ContentReportTargetType.COMMENT,
@@ -314,6 +328,118 @@ class ModerationDecisionPostgresTest {
                 ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM content_report WHERE target_id = ?", String.class, goneChatId))
                 .isEqualTo("RECEIVED");
+    }
+
+    @Test
+    void 댓글_숨김은_목록과_댓글_수에서_빠지고_작성자도_고치거나_지울_수_없으며_복구하면_돌아온다() {
+        Long postId = insertPost();
+        Long hiddenId = insertComment(postId, "비방 댓글");
+        Long keptId = insertComment(postId, "보통 댓글");
+        insertReport(reporterId, "COMMENT", hiddenId, "RECEIVED");
+
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, hiddenId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, "다른 회원 비방"));
+
+        assertThat(commentQueryService.getComments(reporterId, postId, null).content())
+                .extracting(item -> item.commentId()).containsExactly(keptId);
+        assertThat(commentQueryService.getComments(reporterId, postId, null).totalCount()).isEqualTo(1);
+        assertThat(postQueryService.getDetail(reporterId, postId).commentCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NULL FROM post_comment WHERE id = ?", Boolean.class, hiddenId))
+                .isTrue();
+        assertBusiness(() -> commentCommandService.update(authorId, hiddenId, new CommentUpdateRequest("고친 댓글")),
+                ErrorCode.COMMENT_NOT_FOUND);
+        assertBusiness(() -> commentCommandService.delete(authorId, hiddenId), ErrorCode.COMMENT_NOT_FOUND);
+        assertThat(notifications(authorId)).singleElement()
+                .satisfies(row -> assertThat((String) row.get("body")).contains("작성하신 댓글 1건을 숨겼어요"));
+        assertThat(adminQueryService.contentDetail(ContentReportTargetType.COMMENT, hiddenId, ErrorCode.COMMENT_NOT_FOUND)
+                .content().state()).isEqualTo(ContentState.HIDDEN);
+        assertThat(adminQueryService.search(ContentReportTargetType.COMMENT,
+                new AdminModerationQueryRepository.ContentQuery(null, null, postId, null, ContentState.HIDDEN), 0, 20).content())
+                .extracting(item -> item.content().id()).containsExactly(hiddenId);
+
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, hiddenId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, "이의 인용"));
+
+        assertThat(commentQueryService.getComments(reporterId, postId, null).totalCount()).isEqualTo(2);
+        assertThat(postQueryService.getDetail(reporterId, postId).commentCount()).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT content FROM post_comment WHERE id = ?", String.class, hiddenId))
+                .isEqualTo("비방 댓글");
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, hiddenId,
+                        new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null)),
+                ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+    }
+
+    @Test
+    void AI_리포트_숨김은_살아_있는_공개본만_숨기고_공개한_스터디장에게_알리며_복구하면_돌아온다() {
+        Long reportId = insertDoneReport();
+        Long publicationId = jdbcTemplate.queryForObject("""
+                INSERT INTO report_publication (report_id, version, content_json, published_by)
+                VALUES (?, 1, '{}'::jsonb, ?) RETURNING id
+                """, Long.class, reportId, authorId);
+        // AI 리포트 신고는 피신고자가 없다(ContentReportTargetReader.readAiReport).
+        jdbcTemplate.update("""
+                INSERT INTO content_report (reporter_id, target_type, target_id, reason, description, snapshot, status)
+                VALUES (?, 'AI_REPORT', ?, 'MISINFORMATION', '설명', '스냅샷', 'RECEIVED')
+                """, reporterId, reportId);
+
+        decisionService.decide(aiOps, AdminPermission.AI_OPS, ContentReportTargetType.AI_REPORT, reportId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, "사실과 다른 분석"));
+
+        assertThat(jdbcTemplate.queryForMap("SELECT status, hidden_at IS NOT NULL AS hidden FROM report_publication WHERE id = ?",
+                publicationId)).containsEntry("status", "PUBLISHED").containsEntry("hidden", true);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM report WHERE id = ?", String.class, reportId))
+                .isEqualTo("DONE");
+        assertThat(adminQueryService.contentDetail(ContentReportTargetType.AI_REPORT, reportId, ErrorCode.REPORT_NOT_FOUND)
+                .content().state()).isEqualTo(ContentState.HIDDEN);
+        assertThat(notifications(authorId)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("type", "CONTENT_ACTION").containsEntry("title", "AI 리포트 운영 조치 안내");
+            assertThat((String) row.get("body")).contains("공개하신 AI 리포트 공개본 1건을 숨겼어요");
+        });
+
+        decisionService.decide(aiOps, AdminPermission.AI_OPS, ContentReportTargetType.AI_REPORT, reportId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT hidden_at IS NULL FROM report_publication WHERE id = ?",
+                Boolean.class, publicationId)).isTrue();
+        assertThat(adminQueryService.contentDetail(ContentReportTargetType.AI_REPORT, reportId, ErrorCode.REPORT_NOT_FOUND)
+                .content().state()).isEqualTo(ContentState.ACTIVE);
+        assertThat(notifications(authorId)).extracting(row -> row.get("title"))
+                .containsExactly("AI 리포트 운영 조치 안내", "AI 리포트 다시 공개 안내");
+
+        jdbcTemplate.update("""
+                UPDATE report_publication
+                SET status = 'WITHDRAWN', withdrawn_at = now(), withdrawn_by = ?, withdraw_reason = 'LEADER'
+                WHERE id = ?
+                """, authorId, publicationId);
+        insertReport(otherReporterId, "AI_REPORT", reportId, "RECEIVED");
+        assertBusiness(() -> decisionService.decide(aiOps, AdminPermission.AI_OPS, ContentReportTargetType.AI_REPORT, reportId,
+                        request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null)),
+                ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.AI_REPORT,
+                        reportId, request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null)),
+                ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    void 지운_채팅의_이미지는_파일_ID로_새_URL을_받을_수_없다() {
+        Long fileId = jdbcTemplate.queryForObject("""
+                INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,
+                                       size_bytes, upload_status)
+                VALUES (?, ?, 'CHAT_IMAGE', 'chat.jpg', 'chat-image/be027.jpg', 'image/jpeg', 100, 'COMPLETED')
+                RETURNING id
+                """, Long.class, authorId, studyId);
+        Long chatId = jdbcTemplate.queryForObject("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, image_file_id)
+                VALUES (?, ?, 'IMAGE', ?) RETURNING id
+                """, Long.class, studyId, authorId, fileId);
+        insertReport(reporterId, "CHAT_MESSAGE", chatId, "RECEIVED");
+
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.CHAT_MESSAGE, chatId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null));
+
+        assertBusiness(() -> mediaService.get(authorId, fileId), ErrorCode.MEDIA_ACCESS_DENIED);
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NULL FROM file_meta WHERE id = ?", Boolean.class, fileId))
+                .isTrue();
     }
 
     @Test
@@ -557,6 +683,25 @@ class ModerationDecisionPostgresTest {
                 VALUES ('FREE', ?, '신고된 글', '본문')
                 RETURNING id
                 """, Long.class, authorId);
+    }
+
+    private Long insertComment(Long postId, String content) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post_comment (post_id, author_id, content) VALUES (?, ?, ?) RETURNING id
+                """, Long.class, postId, authorId, content);
+    }
+
+    private Long insertDoneReport() {
+        Long sessionId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_session (study_id, status, started_at, ended_at, ended_by_id, end_reason)
+                VALUES (?, 'ENDED', now() - INTERVAL '2 hours', now() - INTERVAL '1 hour', ?, 'ALL_COMPLETED')
+                RETURNING id
+                """, Long.class, studyId, authorId);
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO report (study_id, apartment_id, field_session_id, status, progress_stage, result_json, completed_at)
+                VALUES (?, ?, ?, 'DONE', 'COMPLETED', '{}'::jsonb, now())
+                RETURNING id
+                """, Long.class, studyId, apartmentId, sessionId);
     }
 
     private Long insertReport(Long reporter, String targetType, Long targetId, String status) {

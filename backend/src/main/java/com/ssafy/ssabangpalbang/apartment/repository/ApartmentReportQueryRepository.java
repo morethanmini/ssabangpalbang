@@ -50,6 +50,7 @@ public class ApartmentReportQueryRepository {
                         LEFT JOIN report_publication rp
                           ON rp.report_id = r.id
                          AND rp.status = 'PUBLISHED'
+                         AND rp.hidden_at IS NULL
                         WHERE r.apartment_id = :apartmentId
                           AND r.status = 'DONE'
                           AND s.deleted_at IS NULL

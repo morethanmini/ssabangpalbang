@@ -83,7 +83,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "CREATE TABLE post_comment ("
                 + "post_id BIGINT, "
                 + "author_id BIGINT, "
-                + "deleted_at TIMESTAMP WITH TIME ZONE)"
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "hidden_at TIMESTAMP WITH TIME ZONE)"
 })
 @Sql(
         statements = {
