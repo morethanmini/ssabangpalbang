@@ -53,3 +53,11 @@ Windows 전체 일반 테스트 실행은 Spring classpath 파일 탐색 지연�
 - 통합된 admin 전체 46 suites / 541 tests 통과, typecheck·Vite production build 통과. 기존 500kB 초과 번들 경고는 유지하며 숨기거나 무관한 번들 변경은 하지 않았다. 최초 시도는 node_modules 부재로 실행기를 찾지 못했으며, 기존 lockfile을 로컬 캐시에서 설치한 뒤 실제 통과 결과만 집계했다.
 - backend/frontend 소스가 동일하므로 위 Linux 3,834 통과·40 skip 및 PostgreSQL 22/22 결과의 코드 기준도 일치한다. 이를 전체 backend를 이번 단계에서 다시 실행한 것으로 표현하지 않는다.
 - 브랜치/작업 트리를 유지한다. develop 직접 push, force push, MR 병합, 운영 배포·문의 활성화, 다른 Jira 업무 상태 변경은 수행하지 않는다.
+
+## MR !228 develop 동기화·Flyway 가드 재검증 — 2026-11-06
+
+- MR source `6abd1dab`은 최신 develop `16659feb`보다93커밋 뒤처져 있었다. 이 MR의 원래 기능 diff에는 SQL 변경이 없지만 V102~V106이 source에 없어 `IMMUTABLE_MIGRATION_CHANGED`5건을 재현했다. 구 source에는 가드 파일도 없으므로, develop과 전체 `infra/cd` Git 트리가 같은 검증된 로컬 도구로 source Git blob을 검사했다.
+- develop을 기존 `codex/S15P31F104-189-listing-inquiry`에 정상 merge했다. Git 충돌 없이 통합됐으며 기존 문의 구현과 target 변경을 모두 유지했다. 병합 결과의 migration 디렉터리 Git tree `0c4d5deea369b7b192721c85fad4a635848c1497`은 develop과 동일하다. SQL 작성/수정/이름 변경·Flyway repair·가드 완화·운영 DB 변경 없음.
+- frontend 전체 `npm test`: **436/436 PASS, fail/skip/cancel0**. `npm run lint`: 오류0, 기존 community.withSequence/home.hasUnread 경고2. `npm run typecheck`: 통과.
+- `InquiryWorkflowHttpTest`: **4/4 PASS, 실패·오류·skip0**(3m12s, 컴파일 포함). 실제 격리 PostgreSQL **48/48 PASS, 실패·오류·skip0**(2m13s): 매물14·기존 분양8·공통 문의26. 이 실행은 전체 일반 backend/모든 PG/admin/Android/실서버 재검증이 아니다.
+- Git blob 기반 migration guard는 통합 커밋 생성 후 같은 develop 기준으로 재실행하고 원격 현재 source의 `flyway-guard` 결과와 함께 MR에 기록한다. 이전 source pipeline 성공으로 간주하지 않는다. MR 자체 병합·배포·실제 문의 수집 활성화·Jira Done 처리는 하지 않는다.

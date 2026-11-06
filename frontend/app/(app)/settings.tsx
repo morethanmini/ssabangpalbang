@@ -716,13 +716,18 @@ export default function SettingsScreen() {
 
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
-          <AccountRow
-            description="글·채팅·쪽지를 쓸 때 지킬 규칙을 확인해요."
-            icon="people-outline"
-            onPress={() => router.push('/community-rules' as import('expo-router').Href)}
-            title="커뮤니티 이용 규칙"
-          />
-          <View style={styles.divider} />
+          {/* core 에는 글·채팅·쪽지가 없어 커뮤니티 규칙 진입점을 두지 않습니다. */}
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="글·채팅·쪽지를 쓸 때 지킬 규칙을 확인해요."
+                icon="people-outline"
+                onPress={() => router.push('/community-rules' as import('expo-router').Href)}
+                title="커뮤니티 이용 규칙"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
           <AccountRow
             description="서비스 이용 규칙을 확인해요."
             icon="reader-outline"
@@ -740,7 +745,7 @@ export default function SettingsScreen() {
 
         <SectionTitle>계정</SectionTitle>
         <View style={styles.card}>
-          {MEMBER_BLOCK_ENABLED && (
+          {MEMBER_BLOCK_ENABLED && !isCoreTrack && (
             <>
               <AccountRow
                 description="차단한 회원을 확인하고 해제해요."
@@ -863,6 +868,15 @@ export default function SettingsScreen() {
                         사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
                       </Text>
                     </View>
+                    {!isCoreTrack && (
+                      <View style={styles.warningRow}>
+                        <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                        <Text style={styles.warningText}>
+                          위치정보 이용 기록(시각·목적, 좌표 없음)은 정해진 보존 기간 동안 남았다가
+                          지워져요.
+                        </Text>
+                      </View>
+                    )}
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>

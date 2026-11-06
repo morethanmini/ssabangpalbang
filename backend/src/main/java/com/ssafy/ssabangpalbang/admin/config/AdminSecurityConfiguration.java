@@ -74,7 +74,13 @@ public class AdminSecurityConfiguration {
                 .authorizeHttpRequests(authorize -> {
                     authorize
                             .requestMatchers(HttpMethod.POST, LOGIN_PATH).permitAll()
-                            .requestMatchers("/api/v1/admin/auth/**").authenticated();
+                            .requestMatchers("/api/v1/admin/auth/**").authenticated()
+                            // This one name-read route enforces REVIEW + reviewer allowlist in the
+                            // audited service, so authenticated permission denials are durable too.
+                            // Session authentication and CSRF stay in this chain; other REVIEW routes
+                            // retain the normal authority matcher below.
+                            .requestMatchers(HttpMethod.POST,
+                                    "/api/v1/admin/review/identity-verifications/*/verified-name").authenticated();
                     for (AdminPermission permission : AdminPermission.values()) {
                         authorize.requestMatchers(permission.pathPattern())
                                 .hasAuthority(permission.authority());

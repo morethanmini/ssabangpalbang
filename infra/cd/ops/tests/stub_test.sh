@@ -62,7 +62,8 @@ case "$cmd" in
           sql=${!#}
           case "$sql" in
             # rehearsal backup (S15P31F104-98 -RehearsalFresh): every pg_dump call is recorded
-            *pg_dump*) echo pg_dump >> "$S/calls"; printf 'PGDMP fake custom dump\n' ;;
+            *pg_dump*) case "$sql" in *--exclude-table-data=public.identity_verification_request*) ;; *) echo 'identity data exclusion missing' >&2; exit 1 ;; esac
+                       echo pg_dump >> "$S/calls"; printf 'PGDMP fake custom dump\n' ;;
             --list) cat > /dev/null; printf ';\n; Archive created at fake\n1; 2615 2200 SCHEMA - public\n2; 1259 16385 TABLE public a\n' ;;
             *pg_database_size*) echo 1000 ;;
             *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
@@ -73,6 +74,8 @@ case "$cmd" in
             *to_regclass*) cat "$S/pg_regclass" 2>/dev/null || echo t ;;
             # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
             *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*|*residence_evidence*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
+            # location usage ledger (S15P31F104-127): same count file
+            *location_usage_ledger*|*location_ledger_view_audit*|*field_visit_start_request*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
       kafka) case "$*" in
                *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
@@ -228,8 +231,10 @@ EOF
   chmod +x "$T/bin/"*
 }
 
-# F104_REVIEW_FILE_MODE=600: Git Bash (MSYS) cannot add group/other bits under umask 077; on the
-# host the review file is created with install -m 0644 and migreview requires exactly root 644.
+# Git Bash (MSYS) cannot add group/other bits under umask 077. Linux must test the
+# actual production contract (root 644), not the Windows-only fixture adaptation.
+REVIEW_FIXTURE_MODE=644
+case "$(uname -s)" in MINGW*|MSYS*) REVIEW_FIXTURE_MODE=600 ;; esac
 run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo STUB_RENDER=$HERE/compose_render.py F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
@@ -238,7 +243,7 @@ run_step() {
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
       F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 F104_REVIEWED_MIGRATIONS=$T/reviewed-migrations \
-      F104_REVIEW_FILE_MODE=600 \
+      F104_REVIEW_FILE_MODE=$REVIEW_FIXTURE_MODE \
       F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="${F104_DOMAIN_SCRIPT_SHA256:-$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)}" \
       F104_PIN_DIR=$T/pin F104_NGINX_SITE=$T/site.conf F104_DOMAIN_BACKUP_DIR=$T/bk F104_APP_LINK_ROOT=$T/assets \
       F104_NGINX_DIR=$T/repo F104_LETSENCRYPT_DIR=$T/repo \
@@ -491,7 +496,11 @@ check "watch: automatic release proven against the golive baseline" "^AUTO_DEPLO
   'PROTECTED_SETTINGS=UNCHANGED since 20261027T042734Z' 'CD_EVIDENCE .*APP_LIVE_AUTO_DEPLOY=PASS' 'FLYWAY=top=1 failed_rows=0' '^F104_OPS_RESULT=PASS$' '!hidden'
 
 # 43. an ops deploy ran after the baseline: not evidence of automatic CD
-watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up; mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+# Separate timestamps explicitly: fast filesystems may otherwise give both the
+# baseline manifest and the new deployment directory the same timestamp.
+touch -d '1 minute ago' "$T/ops/deployments/$B.env"
+mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
 check "watch: a later ops deploy is not automatic CD" 'F104_OPS_FAIL_REASON=AUTO_DEPLOY_NOT_PROVEN' 'MANUAL_OPS_DEPLOYS_SINCE_BASELINE=1'
 
 # 44. the timer's release of the new success failed and rolled back: reason shown at once
@@ -677,7 +686,9 @@ check "retentioncheck: counts and settings only, every lookup answered" \
   '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
   '^REDIS_APPENDONLY=yes ' '^RESIDENCE_EVIDENCE_ENABLED=ABSENT' '^RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=ABSENT' \
   '^RESIDENCE_EVIDENCE_STORED=0$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=0$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=0$' \
-  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden'
+  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden' \
+  '^LOCATION_LEDGER_PURGE_ENABLED=ABSENT' '^LOCATION_LEDGER_RETENTION_DAYS=180 \(ABSENT' '^LOCATION_LEDGER_ROWS=0$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=0$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=0$' '^START_FINGERPRINTS_PAST_30D=0$'
 
 # 67. ledgers purged before BE-016 still have actor notifications / intros / sent messages: re-purge decision
 retention_env; echo 3 > "$S/pg_count"; retention_run
@@ -725,7 +736,8 @@ check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQU
 retention_env; echo f > "$S/pg_regclass"; retention_run
 check "retentioncheck: residence evidence tables absent (before V88) are TABLE_ABSENT" \
   '^RESIDENCE_EVIDENCE_STORED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=TABLE_ABSENT$' \
-  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$'
+  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$' \
+  '^LOCATION_LEDGER_ROWS=TABLE_ABSENT$' '^LOCATION_LEDGER_PAST_RETENTION=TABLE_ABSENT$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$'
 
 # 77. tables present with rows, flags set in the app container: counts and true/false/OTHER only (no value)
 retention_env; echo 4 > "$S/pg_count"
@@ -797,6 +809,24 @@ retention_env; mkdir -p "$T/cfg/cd/daily-backup-20261102T062501Z"; touch "$T/cfg
 retention_run
 check "retentioncheck: daily backup dumps count as dumps" '^DUMP=age_days=0 path=.*/daily-backup-20261102T062501Z/prod\.dump$' \
   '^DUMPS_TOTAL=4$' '^DUMP_NEWEST_AGE_DAYS=0$' '^F104_OPS_RESULT=PASS$'
+
+# 88. location usage ledger (S15P31F104-127): flags and retention days from the app, counts only
+retention_env; echo 4 > "$S/pg_count"
+printf '%s\n' SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=true SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=365 \
+  SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS=7,9 >> "$S/app.env"
+retention_run
+check "retentioncheck: location ledger flag, retention days and counts (admin IDs never printed)" \
+  '^LOCATION_LEDGER_PURGE_ENABLED=true$' '^LOCATION_LEDGER_RETENTION_DAYS=365$' '^LOCATION_LEDGER_ROWS=4$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=4$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=4$' '^START_FINGERPRINTS_PAST_30D=4$' \
+  '!7,9' '^F104_OPS_RESULT=PASS$'
+
+# 89. a retention days value that is not an integer 1-3650 is never put into SQL or printed: required failure
+retention_env
+printf '%s\n' "SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=1;drop-s3cr3t" SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=yes-please >> "$S/app.env"
+retention_run
+check "retentioncheck: an invalid location ledger retention value fails the step" \
+  'REQUIRED_FAIL=LOCATION_LEDGER_RETENTION_DAYS_INVALID' '^LOCATION_LEDGER_RETENTION_DAYS=OTHER$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=NOT_CHECKED$' '^LOCATION_LEDGER_PURGE_ENABLED=OTHER$' '!s3cr3t' '!yes-please' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

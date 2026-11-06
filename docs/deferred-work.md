@@ -117,3 +117,51 @@
 - source_spec: `docs/review/spec-s15p31f104-98.md`
   summary: T6 로그 점검 허용 목록을 파일+토큰보다 좁은 단위(행 또는 호출)로 바꾸고, 푸시 리스너가 예외 객체 전체를 남기는 로그와 `toString()` 경유 노출을 점검한다.
   evidence: 푸시 리스너 6개 파일은 `token`이 통째로 허용돼 같은 파일의 새 토큰 원문 로그를 잡지 못한다. 정적 점검은 예외 메시지·`toString()` 내용을 볼 수 없다(BE-016 L5와 같은 항목).
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 홈 날씨가 Open-Meteo·Kakao 로컬에 보내는 좌표를 캐시 키와 같은 소수 3자리로 줄인다.
+  evidence: `HomeWeatherService.java:36-39`, `KakaoRegionClient.java:66-67`이 전체 정밀도 좌표를 외부로 보낸다(원장에는 HOME_WEATHER/USE로 기록됨).
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 챗봇이 서버에서 쓰지 않는 위치를 앱이 보내면서 "내 위치 기준" 라벨을 보여 주는 문제를 정리한다(보내지 않거나 문구 수정, FE-001/125).
+  evidence: `ChatbotAskRequest.validLocation()` 호출처 없음, `chatbotLocation.ts:86-87`. 원장에는 CHATBOT_LOCATION/RECEIVED_UNUSED로 기록됨.
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 임장 사진 서버 저장본에 EXIF GPS가 없는지 실기기로 확인하고, 미사용 위치 코드(`NextVisitCompass.tsx`, `getWalkingRoute.ts`, `map.tsx` 고정 `nearbyOrigin`)를 정리한다.
+  evidence: `fieldPhotoUpload.ts:15-18` 재인코딩에만 의존하고 확인 기록이 없다.
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: Mapbox SDK 텔레메트리 처리(끄기 또는 데이터 보안 선언)를 정한다(인벤토리 Q12).
+  evidence: gps 빌드는 위치 권한이 있어 텔레메트리에 위치가 포함될 수 있다.
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 위치 동의 서버 강제(`403 LOCATION_CONSENT_REQUIRED`)를 125 앱 배포 시점에 켜고, 관리자 웹 원장 조회 화면과 본인 열람 화면(125)을 붙인다.
+  evidence: Q5=A(기록만), Q7=B(API만)로 이번 범위에서 제외.
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 탈퇴 안내 "정해진 보존 기간 동안 남았다가 지워져요"와 파기 스케줄러 기본 꺼짐의 차이를 개인정보처리방침(124)·동의 화면(125)에서 "보존 기간 미정(144 결과 전)"으로 맞추고, 144 결과에 따라 보존 기간과 파기 플래그를 확정한다.
+  evidence: `AccountDeletionPageController.java:59`, `settings.tsx:866-874`, `ssabangpalbang.location-ledger.purge.enabled` 기본 false.
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 리뷰 MINOR — 임장 시작·아파트 검색 Swagger `@ApiResponses`에 503 `LOCATION_LEDGER_UNAVAILABLE` 추가, `viewer-admin-ids`를 문자열로 받아 직접 파싱해 바인딩 실패 로그에 값이 남지 않게 한다.
+  evidence: `FieldVisitController.java:223-300`, `ApartmentController.java:118-123`, `LocationLedgerProperties.java:12`(Set<Long> 바인딩 실패 시 Spring이 값 원문 출력).
+
+- source_spec: `docs/review/spec-s15p31f104-127.md`
+  summary: 원장 REQUIRES_NEW 기록이 요청당 커넥션 2개를 점유하는 점을 동시 임장 시작·주변 검색 부하에서 확인하고, 필요하면 풀 크기나 기록 방식을 조정한다. 관리자 원장 열람 기록(`location_ledger_view_audit`, V103) 1년 정리 작업도 함께 둔다.
+  evidence: `LocationUsageRecorder.java:45-46,61`, 운영 Hikari 풀 10·대기 30s(`application-prod.yaml:20-21`).
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: 거리 추천 정렬에서 1m 미만 차이 후보를 동률로 묶은 뒤 동 번호 일치 건수로 순서를 정하도록 정렬 기준을 맞춘다.
+  evidence: GapRecommendationRanker는 반올림한 정수 m로 먼저 정렬하므로 55.4m(동 번호 일치 0)와 55.6m(117건)는 둘 다 distanceTied=true인데도 거리만으로 순서가 정해진다.
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: PENDING 실거래 결손의 aptSeq 조회(payload->>'aptSeq')에 인덱스를 둘지 검토한다.
+  evidence: AptSeqGeocodeRepository.findPendingGaps와 기존 AdminTransactionGapRepository가 PENDING TRANSACTION 결손 약 4.2만 행의 JSONB를 상태·유형 인덱스 앞부분으로만 걸러 훑는다.
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: 거리 추천 후보의 address·dongName을 API.md와 관리자 웹 타입에서 nullable로 표기한다.
+  evidence: apartment.address·dong_name은 NOT NULL이 아니지만 docs/API.md 필드표와 admin/src/api/transactionGaps.ts 타입은 non-null로 적혀 있다(화면은 이미 null을 처리).
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: Be033ErdV7ConstraintPostgresTest 제약 매니페스트에 BM·사진 기능 테이블 제약을 추가한다.
+  evidence: V83·V89·V93~V95·V97(field_photo_draft, business_performance, bm_billing 등 18개 테이블) 제약 104개가 실제 스키마에만 있어 제약 목록 일치 테스트가 실패한다(geo-candidate-recommend 검증 중 확인, 이번 변경과 무관).

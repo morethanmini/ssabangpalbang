@@ -19,6 +19,9 @@ import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
 import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingService;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationBadge;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationRepository;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -94,7 +97,9 @@ class ApartmentReviewPostgresTest {
                 moderation,
                 new ApartmentReviewPendingService(jdbcClient),
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                mock(UgcRulesAgreementService.class)
+                mock(UgcRulesAgreementService.class),
+                new VisitCertificationService(
+                        new VisitCertificationRepository(jdbcClient), Clock.fixed(NOW, ZoneOffset.UTC))
         );
     }
 
@@ -252,6 +257,27 @@ class ApartmentReviewPostgresTest {
         assertThat(jdbcTemplate.queryForMap(
                 "SELECT status, review_id FROM apartment_review_pending WHERE member_id = ?", member))
                 .containsEntry("status", "COMPLETED").containsEntry("review_id", reviewId);
+    }
+
+    @Test
+    void 끝까지_임장에_참여한_작성자의_리뷰에만_임장_인증이_붙는다_215() {
+        long apartment = apartment();
+        long participant = member();
+        long visitorOnly = member();
+        long session = endedFieldSession(apartment, participant);
+        jdbcTemplate.update("""
+                INSERT INTO field_participant (session_id, member_id, status, started_at, ended_at, end_reason)
+                VALUES (?, ?, 'ENDED', ?, ?, 'SELF')
+                """, session, participant,
+                Timestamp.from(NOW.minusSeconds(7200)), Timestamp.from(NOW.minusSeconds(3600)));
+
+        ApartmentReviewMyResponse mine = service.upsert(participant, apartment, request("4.0", "주차 넉넉"));
+        service.upsert(visitorOnly, apartment, request("3.0", "혼자 둘러봄"));
+
+        assertThat(mine.visitCertification()).isEqualTo(new VisitCertificationBadge(true, true));
+        List<ApartmentReviewListResponse.Item> items = service.list(member(), apartment, null, null, 10).content();
+        assertThat(items).extracting(ApartmentReviewListResponse.Item::visitCertification)
+                .containsExactlyInAnyOrder(new VisitCertificationBadge(true, true), VisitCertificationBadge.NONE);
     }
 
     @Test

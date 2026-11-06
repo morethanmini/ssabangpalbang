@@ -22,7 +22,14 @@ import {
 } from './groupSummary';
 import { toExclusionRequest } from './exclusionForm';
 import { toMatchRuleRequest } from './linkForm';
-import { makeGroup, makeKeySet, makeMatchKeyCompare } from './testFixtures';
+import {
+  makeDeungchonGroup,
+  makeGeoCandidate,
+  makeGroup,
+  makeKeySet,
+  makeMatchKeyCompare,
+  makeRecommendation,
+} from './testFixtures';
 import { returnToFromLocation } from './unmatchedFilters';
 
 const notFoundGroup = makeGroup({
@@ -146,44 +153,99 @@ describe('등록 prefill·중복 확인 입력', () => {
   });
 });
 
-describe('후보 비교', () => {
+describe('후보 비교(거리 추천 Q4-B)', () => {
   const detail = {
-    id: 3383,
+    id: 4746,
     complexCode: 'A1',
-    name: '역삼미등록빌2차',
-    address: '서울특별시 강남구 역삼로 314',
-    dongName: '역삼동',
-    legalDongCode: '1168010100',
-    completionYearMonth: '2009-11',
+    name: '등촌주공1단지',
+    address: '서울특별시 강서구 등촌동 687',
+    dongName: '등촌동',
+    legalDongCode: '1150010300',
+    completionYearMonth: '1994-11',
     householdCount: 120,
   } as AdminApartmentDetail;
+  const deungchon = makeDeungchonGroup({
+    matchKeyCompare: makeMatchKeyCompare({
+      sameRoadApartmentIds: [9100],
+      sameNameApartmentIds: [9101],
+    }),
+  });
+  const geo = makeRecommendation().candidates;
 
-  it('같은 id 는 카드 하나, 출처 태그를 모은다', () => {
-    const entries = collectCandidates({
-      group: makeGroup({
-        linkedApartments: [{ apartmentId: 3382, name: 'x', transactionCount: 2 }],
-      }),
-      duplicateCandidates: [
-        { apartmentId: 4100, name: 'y', address: null, source: 'KAPT', matchedBy: 'NAME' },
-      ],
-      searchedId: 3383,
-      registeredId: 4001,
-    });
+  it('추천 행은 거리 추천뿐: 매처 후보·같은 값 아파트·저장 거래 연결 단지는 행이 없다', () => {
+    const entries = collectCandidates({ group: deungchon, geo });
     expect(entries.map((e) => [e.apartmentId, e.origins])).toEqual([
-      [3382, ['MATCHER', 'STORED']],
-      [3383, ['MATCHER', 'SEARCH']],
-      [4100, ['DUPLICATE']],
-      [4001, ['REGISTERED']],
+      [2058, ['GEO']],
+      [4746, ['GEO']],
     ]);
-    expect(entries[0].storedCount).toBe(2);
+    const ids = entries.map((e) => e.apartmentId);
+    for (const hidden of [9000, 9001, 9100, 9101]) expect(ids).not.toContain(hidden);
+    expect(entries[0].geo?.distanceMeters).toBe(55);
+    expect(entries[0].geo?.matcherCandidate).toBe(true);
   });
 
-  it('매처 후보 경고 BUILD_YEAR_GAP 이면 준공연도 행만 강조', () => {
-    const [, entry] = collectCandidates({ group: makeGroup() });
-    const rows = candidateCompareRows(makeGroup(), entry, detail);
+  it('candidateWarnings 경고는 거리 추천 행에 있는 단지에만 붙는다', () => {
+    const entries = collectCandidates({ group: deungchon, geo, searchedId: 9000 });
+    expect(entries.map((e) => [e.apartmentId, e.matcherWarning?.warnings ?? null])).toEqual([
+      [2058, ['MULTIPLE_ROAD_CANDIDATES']],
+      [4746, ['BUILD_YEAR_GAP', 'MULTIPLE_ROAD_CANDIDATES']],
+      [9000, null],
+    ]);
+  });
+
+  it('거리 추천이 비면(NOT_FOUND) 추천 행 0개, 검색 선택·방금 등록은 행으로 붙는다', () => {
+    expect(collectCandidates({ group: deungchon, geo: [] })).toEqual([]);
+    expect(collectCandidates({ group: deungchon })).toEqual([]);
+    const entries = collectCandidates({ group: deungchon, searchedId: 9000, registeredId: 4001 });
+    expect(entries.map((e) => [e.apartmentId, e.origins])).toEqual([
+      [9000, ['SEARCH']],
+      [4001, ['REGISTERED']],
+    ]);
+  });
+
+  it('같은 id 는 한 행으로 합치고 출처를 모은다(거리 추천 → 검색 → 방금 등록)', () => {
+    const entries = collectCandidates({
+      group: deungchon,
+      geo,
+      searchedId: 4746,
+      registeredId: 4746,
+    });
+    expect(entries.map((e) => [e.apartmentId, e.origins])).toEqual([
+      [2058, ['GEO']],
+      [4746, ['GEO', 'SEARCH', 'REGISTERED']],
+    ]);
+    expect(entries[1].geo?.rank).toBe(2);
+  });
+
+  it('거리 추천은 rank 순, 최대 3개', () => {
+    const many = [
+      makeGeoCandidate({ rank: 3, apartmentId: 3 }),
+      makeGeoCandidate({ rank: 1, apartmentId: 1 }),
+      makeGeoCandidate({ rank: 4, apartmentId: 4 }),
+      makeGeoCandidate({ rank: 2, apartmentId: 2 }),
+    ];
+    expect(collectCandidates({ group: deungchon, geo: many }).map((e) => e.apartmentId)).toEqual([
+      1, 2, 3,
+    ]);
+  });
+
+  it('거리 추천 행의 매처 경고 BUILD_YEAR_GAP 이면 준공연도 행만 강조', () => {
+    const [first, second] = collectCandidates({ group: deungchon, geo });
+    const rows = candidateCompareRows(deungchon, second, detail);
     expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual(['준공연도']);
-    expect(rows.find((row) => row.label === '도로명 주소')?.left).toBe('강남구 역삼로 314');
     expect(rows.find((row) => row.label === '세대수')?.right).toBe('120');
+    expect(candidateCompareRows(deungchon, first, null).some((row) => row.differs)).toBe(false);
+  });
+
+  it('상세를 못 불렀으면 거리 추천 응답의 원래 단지명·주소·법정동·준공연도로 채운다', () => {
+    const [entry] = collectCandidates({ group: deungchon, geo });
+    const rows = candidateCompareRows(deungchon, entry, null);
+    expect(rows.find((row) => row.label === '단지명')?.right).toBe('등촌주공2단지');
+    expect(rows.find((row) => row.label === '도로명 주소')?.right).toBe(
+      '서울특별시 강서구 등촌동 687',
+    );
+    expect(rows.find((row) => row.label === '법정동')?.right).toBe('등촌동 (1150010300)');
+    expect(rows.find((row) => row.label === '준공연도')?.right).toBe('1994');
   });
 
   it('ADDRESS_MISMATCH 여도 키 행(도로명 주소·법정동)은 배경 강조하지 않는다', () => {
@@ -200,35 +262,13 @@ describe('후보 비교', () => {
       ],
       candidateApartmentIds: [3382],
     });
-    const [entry] = collectCandidates({ group });
+    const [entry] = collectCandidates({
+      group,
+      geo: [makeGeoCandidate({ apartmentId: 3382 })],
+    });
     const rows = candidateCompareRows(group, entry, null);
     expect(rows.some((row) => row.differs)).toBe(false);
     expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
-  });
-
-  it('같은 값 아파트(SAME_KEY): 매처 후보 다음, 도로명 같음 → 법정동·단지명 같음 순, 저장 연결 앞', () => {
-    const group = makeGroup({
-      candidateApartmentIds: [3382],
-      candidateWarnings: [],
-      linkedApartments: [{ apartmentId: 9001, name: 'x', transactionCount: 1 }],
-      matchKeyCompare: makeMatchKeyCompare({
-        sameRoadApartmentIds: [4001, 3382],
-        sameNameApartmentIds: [4002, 4001],
-      }),
-    });
-    const entries = collectCandidates({ group, searchedId: 4100 });
-    expect(entries.map((e) => [e.apartmentId, e.origins])).toEqual([
-      [3382, ['MATCHER', 'SAME_KEY']],
-      [4001, ['SAME_KEY']],
-      [4002, ['SAME_KEY']],
-      [9001, ['STORED']],
-      [4100, ['SEARCH']],
-    ]);
-  });
-
-  it('matchKeyCompare 가 없으면(옛 백엔드) SAME_KEY 출처도 없다', () => {
-    const entries = collectCandidates({ group: makeGroup() });
-    expect(entries.flatMap((e) => e.origins)).not.toContain('SAME_KEY');
   });
 
   it('원문 기준 값 ↔ 후보 matchKeys: 키 3행 색(도로명 초록), 배경 강조 없음', () => {
@@ -237,7 +277,7 @@ describe('후보 비교', () => {
       candidateWarnings: [],
       matchKeyCompare: makeMatchKeyCompare({ sameRoadApartmentIds: [4001] }),
     });
-    const [entry] = collectCandidates({ group });
+    const [entry] = collectCandidates({ group, searchedId: 4001 });
     const candidate = {
       id: 4001,
       complexCode: 'M1',
@@ -260,17 +300,23 @@ describe('후보 비교', () => {
       ['도로명 주소', 'same'],
       ['법정동', 'same'],
     ]);
+    // 글자는 원래 값(정제 값 아님), 툴팁은 비교한 정제 값
     expect(rows.find((row) => row.label === '도로명 주소')).toMatchObject({
-      left: '강남구 언주로 320',
-      right: '강남구 언주로 320',
-      leftTooltip: '원래 값: 언주로 00320-00000',
+      left: '강남구 역삼로 314',
+      right: '서울특별시 강남구 언주로 320',
+      leftTooltip: '비교한 정제 값: 강남구 언주로 320',
+      rightTooltip: '비교한 정제 값: 강남구 언주로 320',
     });
+    expect(rows.find((row) => row.label === '단지명')?.right).toBe('역삼상지');
     expect(rows.some((row) => row.differs)).toBe(false);
   });
 
-  it('검색으로 고른 후보는 강조가 없다', () => {
-    const entries = collectCandidates({ group: makeGroup(), searchedId: 4100 });
-    const rows = candidateCompareRows(makeGroup(), entries[2], detail);
+  it('검색으로 고른 후보는 매처 후보여도 강조가 없다', () => {
+    const entries = collectCandidates({ group: makeGroup(), searchedId: 3383 });
+    const rows = candidateCompareRows(makeGroup(), entries[0], {
+      ...detail,
+      id: 3383,
+    } as AdminApartmentDetail);
     expect(rows.some((row) => row.differs)).toBe(false);
   });
 });

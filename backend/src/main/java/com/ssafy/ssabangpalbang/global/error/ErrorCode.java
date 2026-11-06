@@ -947,6 +947,12 @@ public enum ErrorCode implements ResponseCode {
             "BATCH_RUN_INVALID",
             "실행 요청 값을 확인해 주세요."
     ),
+    // 미매칭 거리 추천(spec-geo-candidate-recommend): aptSeq 대표 주소 지오코딩 백필 동시 실행
+    BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING",
+            "aptSeq 지오코딩 백필이 이미 실행 중입니다."
+    ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
             "STALE_PROCESSING_TOKEN",
@@ -1168,6 +1174,21 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.NOT_FOUND,
             "CONTENT_REPORT_NOT_FOUND",
             "신고를 찾을 수 없습니다."
+    ),
+    CONTENT_REPORT_ALREADY_DECIDED(
+            HttpStatus.CONFLICT,
+            "CONTENT_REPORT_ALREADY_DECIDED",
+            "이미 판정된 신고입니다. 신고함을 새로 고쳐 주세요."
+    ),
+    MODERATION_ACTION_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "MODERATION_ACTION_NOT_ALLOWED",
+            "이 대상에는 할 수 없는 콘텐츠 조치입니다."
+    ),
+    MODERATION_CONTENT_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MODERATION_CONTENT_STATE_CONFLICT",
+            "콘텐츠가 이미 삭제됐거나 상태가 바뀌어 조치할 수 없습니다. 다시 조회해 주세요."
     ),
     MEMBER_SELF_BLOCK_NOT_ALLOWED(
             HttpStatus.BAD_REQUEST,
@@ -1491,6 +1512,17 @@ public enum ErrorCode implements ResponseCode {
             "CHECKLIST_NOT_FOUND",
             "체크리스트를 찾을 수 없습니다."
     ),
+    // FE-006/BE-076: 사진 추천으로 고른 전체 목록 항목을 진행 중 임장 체크리스트에 추가
+    CHECKLIST_CATALOG_ITEM_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHECKLIST_CATALOG_ITEM_NOT_FOUND",
+            "추가할 체크리스트 항목을 찾을 수 없습니다."
+    ),
+    CHECKLIST_CATALOG_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "CHECKLIST_CATALOG_UNAVAILABLE",
+            "체크리스트 항목 목록을 일시적으로 불러올 수 없습니다."
+    ),
     FIELD_VISIT_REPORT_LOCKED(
             HttpStatus.CONFLICT,
             "FIELD_VISIT_REPORT_LOCKED",
@@ -1652,6 +1684,20 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.SERVICE_UNAVAILABLE,
             "RESIDENCE_EVIDENCE_UNAVAILABLE",
             "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+    IDENTITY_VERIFICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"IDENTITY_VERIFICATION_UNAVAILABLE","현재 본인확인을 사용할 수 없습니다."),
+    IDENTITY_VERIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND,"IDENTITY_VERIFICATION_NOT_FOUND","본인확인 요청을 찾을 수 없습니다."),
+    IDENTITY_VERIFICATION_STATE_CONFLICT(HttpStatus.CONFLICT,"IDENTITY_VERIFICATION_STATE_CONFLICT","현재 상태에서 본인확인 결과를 사용할 수 없습니다."),
+    // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
+    LOCATION_LEDGER_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "LOCATION_LEDGER_UNAVAILABLE",
+            "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
+    ),
+    LOCATION_LEDGER_VIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "LOCATION_LEDGER_VIEWER_REQUIRED",
+            "지정된 관리자만 위치정보 이용 기록을 열람할 수 있습니다."
     );
 
     private final HttpStatus status;

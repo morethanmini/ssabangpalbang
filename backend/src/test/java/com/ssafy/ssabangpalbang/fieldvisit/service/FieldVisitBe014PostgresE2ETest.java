@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.locationledger.LocationLedgerTestSupport;
 import com.ssafy.ssabangpalbang.media.service.GatewayMediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.dto.request.MemberWithdrawalRequest;
 import com.ssafy.ssabangpalbang.member.service.MemberWithdrawalService;
@@ -161,6 +162,49 @@ class FieldVisitBe014PostgresE2ETest {
         );
         assertThat(sessions).isEqualTo(1);
         assertThat(candidates).isEqualTo(2);
+        // BE-032: 최초 시작은 세션 생성 전에 판정하므로 field_session_id가 비어 있다.
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT purpose || '/' || processing_type || '/' || outcome || '/' || consent_state
+                       || '/' || COALESCE(field_session_id::text, '-') || '/' || COALESCE(consent_event_id::text, '-')
+                FROM location_usage_ledger WHERE member_id = ? AND study_id = ?
+                """, String.class, leaderId, studyId))
+                .containsExactly("FIELD_VISIT_START_CHECK/USE/WITHIN_RANGE/NONE/-/-");
+    }
+
+    @Test
+    void 반경_밖이면_422이고_세션은_롤백되지만_원장_OUT_OF_RANGE는_남는다() {
+        assertThatThrownBy(() -> startService.start(
+                studyId, leaderId, body(APT_LAT + 0.02, APT_LNG, UUID.randomUUID().toString())
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FIELD_VISIT_OUT_OF_RANGE);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM field_session WHERE study_id = ?", Integer.class, studyId)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM field_visit_start_request WHERE study_id = ?", Integer.class, studyId)).isZero();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT outcome FROM location_usage_ledger WHERE member_id = ? AND study_id = ?",
+                String.class, leaderId, studyId))
+                .containsExactly("OUT_OF_RANGE");
+    }
+
+    @Test
+    void 스터디원이_아니면_403이고_원장은_늘지_않는다() {
+        Long outsider = jdbcTemplate.queryForObject("""
+                INSERT INTO member (email, password_hash, nickname, status)
+                VALUES ('be014-outsider@test.local', 'hash', 'be014-outsider', 'ACTIVE') RETURNING id
+                """, Long.class);
+
+        assertThatThrownBy(() -> startService.start(
+                studyId, outsider, body(APT_LAT, APT_LNG, UUID.randomUUID().toString())
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FIELD_VISIT_START_FORBIDDEN);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM location_usage_ledger WHERE study_id = ?", Integer.class, studyId)).isZero();
     }
 
     @Test
@@ -204,6 +248,14 @@ class FieldVisitBe014PostgresE2ETest {
                 .isEqualTo(first.body().session().sessionId());
         assertThat(second.body().participant().participantId())
                 .isEqualTo(first.body().participant().participantId());
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT outcome FROM location_usage_ledger WHERE member_id = ? AND study_id = ? ORDER BY id",
+                String.class, leaderId, studyId))
+                .containsExactly("WITHIN_RANGE", "ALREADY_STARTED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT field_session_id FROM location_usage_ledger WHERE outcome = 'ALREADY_STARTED' AND study_id = ?",
+                Long.class, studyId))
+                .isEqualTo(second.body().session().sessionId());
     }
 
     @Test
@@ -719,6 +771,7 @@ class FieldVisitBe014PostgresE2ETest {
                     WHERE email LIKE 'be014-%@test.local'
                 )
                 """);
+        LocationLedgerTestSupport.deleteLedgerAndConsent(jdbcTemplate, "email LIKE 'be014-%@test.local'");
         jdbcTemplate.update("DELETE FROM member WHERE email LIKE 'be014-%@test.local'");
     }
 

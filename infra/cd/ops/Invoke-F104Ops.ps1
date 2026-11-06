@@ -103,6 +103,7 @@ function Get-RemoteScript([string]$Name) {
   $gatePath = Join-Path $Here '..\flyway_history_gate.py'
   $gate = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $gatePath)))
   $patcher = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path (Join-Path $Here '..\patch_controller.py'))))
+  $triggerPolicy = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path (Join-Path $Here '..\trigger_sql_policy.py'))))
   $lib = [IO.File]::ReadAllText((Join-Path $Here 'lib.sh'))
   $body = [IO.File]::ReadAllText((Join-Path $Here "$Name.sh"))
   $force = if ($TimerForce) { 'yes' } else { '' }
@@ -117,6 +118,7 @@ export F104_REPORT_MODE='$ReportMode' F104_REPORT_IDS='$ReportIds' F104_RAG_INDE
 export F104_OPS_TMP=`$(mktemp -d /tmp/f104-ops.XXXXXX)
 printf '%s' '$gate' | base64 -d > "`$F104_OPS_TMP/flyway_history_gate.py"
 printf '%s' '$patcher' | base64 -d > "`$F104_OPS_TMP/patch_controller.py"
+printf '%s' '$triggerPolicy' | base64 -d > "`$F104_OPS_TMP/trigger_sql_policy.py"
 chmod 755 "`$F104_OPS_TMP" && chmod 644 "`$F104_OPS_TMP"/*.py
 echo "F104_OPS_STEP=$Name"
 (

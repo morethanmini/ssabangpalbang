@@ -65,6 +65,14 @@ export function canApprovePhoto(photo: PublicationMyPhoto): boolean {
   return photo.derivativeStatus === 'READY' && photo.derivativeId !== null;
 }
 
+/** 원본·사본 비교와 추가 가림 화면으로 들어갈 수 있는지(READY·REVIEW_REQUIRED 사본). */
+export function canReviewPhoto(photo: PublicationMyPhoto): boolean {
+  return (
+    photo.derivativeId !== null &&
+    (photo.derivativeStatus === 'READY' || photo.derivativeStatus === 'REVIEW_REQUIRED')
+  );
+}
+
 /** 승인할 수 없는 사진의 안내. */
 export function photoStatusLabel(photo: PublicationMyPhoto): string {
   if (photo.approved) return '공개 승인함';
@@ -93,6 +101,14 @@ export function publicationFlowErrorMessage(code: string | undefined): string {
       return '지금은 공개할 수 없는 리포트예요. 화면을 새로 고쳐 주세요.';
     case 'REPORT_NOT_FOUND':
       return '리포트를 찾을 수 없어요.';
+    case 'MEDIA_DERIVATIVE_STATE_CONFLICT':
+      return '그사이 사진 사본이 바뀌었어요. 새 사본을 다시 확인해 주세요.';
+    case 'MEDIA_DERIVATIVE_SOURCE_INVALID':
+      return '이 사본은 앱에서 더 가릴 수 없어요. 공개하지 않으려면 승인하지 않으면 돼요.';
+    case 'MEDIA_GATEWAY_UNAVAILABLE':
+      return '사진 저장소에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
+    case 'COMMON_INVALID_REQUEST':
+      return '가릴 영역을 다시 골라 주세요.';
     case 'COMMON_NETWORK_ERROR':
       return '네트워크 연결을 확인해 주세요.';
     default:

@@ -5,7 +5,8 @@ S15P31F104-157(BATCH-001)에서 확정한 적재 스키마와 키·카운터·�
 `V39__add_spring_batch_metadata.sql`, `V40__add_apartment_match_rule_soft_delete.sql`이고, 수동 단지 보호(223)는
 `V69__add_apartment_manual_registration.sql`, 분할 단지 병합(238)은 `V70__add_apartment_merge.sql`, 실거래 원문 보관·결손 제외 규칙(207)은
 `V71__add_transaction_source_and_exclusion.sql`, 기존 매칭 검수·재연결(226)은 `V72__add_transaction_link_review_and_relink.sql`,
-수동 단지 삭제·이관 이력(223 검토 반영)은 `V73__add_apartment_transfer_history.sql`이다.
+수동 단지 삭제·이관 이력(223 검토 반영)은 `V73__add_apartment_transfer_history.sql`, 미매칭 묶음 거리 추천 좌표 캐시(17절)는
+`V104__create_apt_seq_geocode.sql`이다.
 Job·Matcher·Writer 구현은 158~161에서
 이 문서를 기준으로 한다. 규칙이 바뀌면 이 문서를 같은 변경에서 갱신한다.
 
@@ -30,6 +31,7 @@ Job·Matcher·Writer 구현은 158~161에서
 | `transaction_link_review` | V72 | 저장 거래 연결 `(apt_seq, apt_dong, apartment_id)` 검수 상태와 확인 당시 근거(16.2) |
 | `transaction_relink_history`, `transaction_relink_item` | V72 | 재연결 작업 이력(범위·목표·상태·건수·진행 위치)과 거래별 변경 전·후(16.3) |
 | `apartment_transfer_history` | V73 | 수동 단지 삭제·이관 이력(2026-10-26 결정 D1, 8.9). 지운 수동 단지·대상 id(FK 없음), 규칙·재연결 단계, 테이블별 이전 수 |
+| `apt_seq_geocode` | V104 | aptSeq 묶음 대표 주소의 카카오 좌표 캐시(미매칭 거리 추천, 17.4). 후보·근거는 저장하지 않는다. FK 없음, 데모 리셋이 보존한다 |
 
 `apartment_match_rule.created_by`에는 member FK를 두지 않는다. 데모 리셋(`TRUNCATE member CASCADE`)에 규칙이
 함께 지워지지 않도록 하기 위해서이며, `ingest_gap.resolved_by`와 같은 방식이다. 데모 리셋은 V38의 원장·결손·규칙
@@ -1249,6 +1251,8 @@ RETURNING t.dedup_key, (t.xmax = 0) AS inserted
 | `POST` | `/internal/v1/batch/pipelines` `{fromYm, toYm}` | 202 `{runKey, status: STARTED}` | 409 `ALREADY_RUNNING`(`jobExecutionId`는 null일 수 있다), 400(기간 오류, 그날 runKey 999개 소진, 서버 종료 중 거절), 401 |
 | `POST` | `/internal/v1/batch/jobs/{jobName}/restart` `{runKey}` | 202 | 409 `ALREADY_RUNNING`·`ALREADY_COMPLETED`(`jobExecutionId`는 null일 수 있다, 12.2), 404 `NOT_FOUND`, 400 `INVALID`, 401 |
 | `GET` | `/internal/v1/batch/status?lawdCode=` | 200 수집 상태(13.6) | 400, 401 |
+| `POST` | `/internal/v1/batch/apt-seq-geocodes/backfill` `{target, limit, retryFailed}` | 200 처리·상태별 수·`remaining`(동기, 17.6) | 400(`target`·`limit` 1~1000), 401, 409 `BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING` |
+| `GET` | `/internal/v1/batch/apt-seq-geocodes/calibration` | 200 보정 집계(주소·단지명 없음, 17.6) | 401 |
 
 - 인증은 `Authorization: Bearer {BATCH_INTERNAL_TOKEN}`만 허용한다. 사용자 Access Token은 검증하지 않고 401이다.
   `BATCH_INTERNAL_TOKEN`이 비면 앱은 정상 기동하고(경고 로그 1회) 모든 내부 배치 요청이 401이다. Token 값과
@@ -1443,6 +1447,7 @@ REST 계약은 `docs/API.md` "관리자 실거래 미매칭 연결 API"가 정�
   검수 조회에 나오지 않으므로 여기서 확인한다(예: 개포자이르네 원문 ↔ 개포자이아파트 후보 → 주소·연도 차이). 병합·삭제로 사라진 후보는
   `exists=false`이고 경고가 없다. 매처 스냅샷은 후보가 있을 때만 요청마다 한 번 읽는다.
 - 원문: `dedupKey`(같은 거래로 합쳐진 원문 + 같은 키 결손 원문) 또는 `gapKey`로 처음 관측순.
+- 거리 추천: 묶음 대표 주소 좌표 기준 같은 법정동 단지 거리 추천(최대 3개, 근거 포함)은 별도 엔드포인트이며 17절이 정본이다. 위 묶음·목록 응답은 바뀌지 않는다.
 
 ### 15.3 결손 제외 규칙 `ingest_exclusion_rule`
 
@@ -1609,3 +1614,119 @@ match-v1로 저장된 `match_method='NAME_PARTIAL'` 거래를 한 번 다시 판
 - 재연결은 동기 실행이다(aptSeq 단위 전제). 대량 범위 비동기·진행률, 다중 인스턴스 잠금은 Deferred다.
 - 검수 목록의 `warning` 필터는 연결마다 경고를 계산한 뒤 메모리에서 거른다. 전체 대상이면 느릴 수 있어 시군구·aptSeq와 함께 쓴다.
 - 검수 목록은 원문 없는 거래 수를 세기 위해 저장 거래마다 원문 키를 조회한다(`dedup_key` 인덱스). 실측 전이다.
+
+## 17. 미매칭 묶음 거리 추천 (spec-geo-candidate-recommend)
+
+관리자 미매칭 작업 화면(225)의 "추천 아파트" 표를 aptSeq 묶음 대표 주소의 카카오 좌표와 같은 법정동 단지의 거리로 채운다. 스펙은
+`docs/review/spec-geo-candidate-recommend.md`(2026-11-05 승인, Jira 없음), REST 계약은 `docs/API.md` "미매칭 묶음 거리 추천 조회"·"미매칭 묶음 대표
+주소 위치 계산"·"aptSeq 대표 주소 지오코딩 백필"·"거리 추천 보정 측정 집계"가 정본이다. 코드: `apartment/admin/transaction`
+(`AptSeqRepresentativeAddress`, `GapRecommendationRanker`, `AptSeqGeocodeService`, `GapRecommendationQueryService`, `AptSeqGeocodeBackfillService`,
+`AptSeqGeocodeCalibrationService`), 내부 API `batch/web/AptSeqGeocodeInternalController`, 스키마 V104 `apt_seq_geocode`.
+
+### 17.1 목적·경계
+
+- 결손 대부분(`APARTMENT_NOT_FOUND`, 2026-11-05 운영 aptSeq 4,696개)은 매처 후보가 없거나 이름이 비슷한 단지뿐이라 근거가 애매했다. 실거래는
+  aptSeq로 묶이고 묶음 하나를 단지 하나에 연결하면 거래가 한 번에 풀리므로, **추천 단위는 aptSeq 묶음**이다(사용자 확정). 동 단위 판단은 근거
+  (동 번호 앞자리 일치 건수)로만 보여 주고, 동 규칙은 기존 207 규칙 패널(특정 동)로 만든다.
+- **자동 연결하지 않는다.** 거리 추천으로 수동 규칙을 만들거나 거래를 저장·연결하지 않는다. 관리자는 지금처럼 수동 매칭 규칙(15.4)으로 확정한다.
+  `ApartmentMatcher`·`MATCHER_VERSION`·`match_method`·결손 `reason_code`/`reason_detail`·`candidateApartmentIds` 형식, 매칭률은 바뀌지 않는다.
+- AI·LLM·임베딩을 쓰지 않는다. 등급·점수·확률 표기가 없다(Q6-A, 등급은 17.6 측정 뒤 결정).
+- 화면(Q4-B): "추천 아파트" 표는 거리 추천 최대 3개 + 관리자가 검색으로 고른 단지·방금 등록한 단지만. 매처 후보·같은 값 아파트·224 중복 확인·이
+  aptSeq 저장 거래 연결 단지는 별도 행으로 보이지 않고, 매처 후보 여부·기존 연결 수는 거리 추천 행의 근거 태그로만 보인다. 기존 묶음·목록 API 필드는
+  그대로다(15.2).
+
+### 17.2 대표 주소 규칙 `AptSeqRepresentativeAddress`
+
+- 입력: `transaction_source_record`를 `payload ->> 'aptSeq'`(V72 표현식 인덱스)로 읽고 `gap_key`별 최신 1건(마지막 관측 시각 → id 내림차순, 15.3 D3과
+  같은 규칙)을 1건으로 센다. 정정·재관측(`seen_count`)이 최빈 계산을 왜곡하지 않게 하기 위해서다. 원문이 하나도 없으면(207 배포 전 결손) PENDING
+  결손 payload로 센다(`source_max_id = NULL`). 결손 묶음 API는 `reasonCode` 필터로 집계가 달라지므로 쓰지 않는다.
+- **지번 우선**(사용자 확정): 최빈 (법정동코드 10자리, 지번). 동수면 지번 사전순 → 법정동코드 사전순. 주소 = `"{접두}{umdNm} {지번}"`.
+- 도로명: 최빈 (sggCd, `도로명 본번[-부번]`(선행 0 제거, 부번 0 생략, 15.2와 같은 표기)). 동수면 도로명 사전순. 주소 = `"{접두}{roadNm} {본번[-부번]}"`.
+- 접두: `SeoulDistrict`에 있는 sggCd면 `"서울특별시 {구} "`, 아니면 접두 없음(서울 밖은 결과 `b_code` 확인이 동명이동을 막는다).
+- 대표 법정동: 지번이 있으면 그 지번의 법정동, 없으면 최빈 도로명 원문 중 최빈 법정동. 법정동코드가 10자리가 아니면 주소 없음(`NO_ADDRESS`).
+- 그 밖: 최빈 `buildYear`(동수면 사전순), 동 값이 숫자 3~4자리(앞뒤 공백·끝 "동" 제거)인 원문 수(`numericDongCount`)와 앞자리(`n / 100`, 101 → 1,
+  1201 → 12)별 건수.
+- 이유: 2026-11-05 실측에서 거래별 도로명으로 지오코딩하면 큰 단지(중계그린)는 정문이 아닌 쪽 도로에 붙어 다른 단지가 1위가 됐고, aptSeq 최빈 지번
+  하나로는 맞았다(지번은 필지 단위라 단지 대표 필지가 가장 많이 나오고, 도로명은 단지가 여러 도로에 접해 갈라진다).
+
+### 17.3 후보·근거·정렬 `GapRecommendationRanker`
+
+- 후보: 캐시 법정동코드와 `apartment.legal_dong_code`가 같은 **현재** 단지(병합 흡수로 지워진 행은 없다). 수동 등록 단지 포함(Q5-A,
+  `apartment.gap-recommendation.include-manual`, 기본 true). 같은 법정동 밖 단지는 넣지 않는다(경계 단지는 Deferred, 17.6으로 규모만 잰다).
+- 거리: 하버사인(지구 반경 6,371,008.8m), 정수 m 반올림. 반경 상한 `apartment.gap-recommendation.max-distance-meters`(기본 1,000m, Q3-A) 안에서
+  최대 3개. 반경 안이 비면 `emptyReason=NONE_WITHIN_RADIUS` + 가장 가까운 거리, 법정동에 단지가 없으면 `NO_APARTMENT_IN_LEGAL_DONG`.
+- 정렬: 거리(정수 m) 오름차순 → 동 번호 앞자리 일치 건수 내림차순 → `apartment.id` 오름차순. 준공연도·기존 연결·매처 후보는 정렬에 넣지 않고 근거로만
+  보인다(숨은 점수 없음). 카카오 건물명으로 거르거나 정렬하지 않는다.
+- 동률: 반경 안 다른 후보(잘린 후보 포함)와 반올림 전 거리 차가 1m 미만이면 `distanceTied`. 3번째와 1m 미만 차이로 잘린 수가 `hiddenTiedCount`.
+- K-apt 좌표 동일 문제: K-apt 좌표는 K-apt 주소를 카카오로 바꾼 값이라(8.3) 같은 주소에 두 단지를 등록하면 좌표가 같다(등촌 1·2, 7·8). 이때 단지명
+  번호(`([0-9]+(?:\s*[,·]\s*[0-9]+)*)\s*(단지|차)`, 숫자가 정확히 하나일 때만 `complexNumber`)와 원문 동 앞자리 일치 건수(`dongSeriesMatchCount`)가
+  근거이자 동률일 때의 2순위다. 매처와 무관한 근거 표시용 휴리스틱이다.
+- 근거(요청마다 계산): `buildYearDiff`(최빈 buildYear ↔ 준공연도), `linkedTransactionCount`(이 aptSeq로 그 단지에 저장된 거래 수),
+  `matcherCandidate`(이 aptSeq PENDING 결손 `candidateApartmentIds` 합집합), `removedRule`(이 aptSeq의 삭제된 수동 규칙이 가리킴, 어떤 동이든).
+- 후보·근거는 **조회 때마다** 계산한다. 단지 좌표(8.3 재조회)·병합 삭제(8.10)·규칙·저장 거래가 바뀌어도 캐시를 지울 필요가 없다. GET 1회 비용:
+  캐시 1, aptSeq 원문 1(인덱스), PENDING 결손 1, 법정동 단지 1, (후보가 있으면) 저장 거래 집계 1·삭제 규칙 1.
+
+### 17.4 캐시 `apt_seq_geocode`(V104)와 재계산 조건
+
+- aptSeq PK 1행. 대표 주소(지번·도로명 문자열과 건수, 법정동), 카카오 결과(좌표·주소·건물명), `source_max_id`(계산 때 그 aptSeq 원문 id 최댓값),
+  `status`, `error_code`, `attempt_count`, `geocoded_at`. apartment FK 없음. 데모 리셋은 이 테이블을 보존한다(`DemoSeedResetService`).
+- 상태: `GEOCODED`(좌표 있음, `address_kind` `JIBUN`·`ROAD`) · `NOT_FOUND` · `NO_ADDRESS` · `SKIPPED_NO_APARTMENT` · `FAILED`. CHECK로
+  `GEOCODED ⇔ 좌표·address_kind 있음`을 묶는다. 응답의 `NOT_GEOCODED`는 캐시 행이 없다는 뜻이다(원문·결손도 없으면 `NO_ADDRESS`).
+- `attempt_count`: `GEOCODED`가 되면 1, 같은 상태로 다시 계산하면 +1, 상태가 바뀌면 1.
+- `stale`(GET): 캐시가 있고 지금 원문으로 계산한 대표 주소(지번·도로명·법정동)가 캐시와 다르거나, `SKIPPED_NO_APARTMENT`인데 지금 그 법정동에 단지가
+  있다. GET은 대표 주소를 매번 계산하므로 문자열로 정확히 판정한다. `stale`이어도 이전 좌표·후보를 보여 준다.
+- 다시 계산(POST·백필 공통 `AptSeqGeocodeService.refresh`): 원문·결손이 없으면 저장 없이 `NO_ADDRESS` → 주소 없음 `NO_ADDRESS` 저장 → 법정동에 단지
+  없음 `SKIPPED_NO_APARTMENT` 저장(호출 0) → 캐시가 `GEOCODED`·`NOT_FOUND`이고 force 아님·대표 주소 같음이면 `source_max_id`만 갱신(호출 0) →
+  지번 → 도로명 → `GEOCODED`/`NOT_FOUND`. `FAILED`·`SKIPPED_NO_APARTMENT`·`NO_ADDRESS` 캐시는 대표 주소가 같아도 다시 계산한다.
+- 백필 대상 선정은 수천 aptSeq를 모두 다시 계산하지 않도록 `source_max_id`가 늘어난 aptSeq만 고른 뒤 대표 주소를 비교한다(같으면 `unchangedRefreshed`).
+- 계산 시점(Q2-A): 관리자 웹이 GET 결과 `NOT_GEOCODED`·`stale`이면 POST를 aptSeq·마운트당 1회 자동 호출하고, 운영은 배포 뒤 1회 백필(17.6)한다.
+  배치 Job은 바뀌지 않는다(새 aptSeq는 처음 열 때 채워진다).
+
+### 17.5 카카오 호출·실패·키 노출 방지
+
+- 기존 `KakaoGeocodingClient.findCandidates(query, 10)`만 쓴다(같은 `kakao.rest-api-key`, 같은 `dataload.request-delay-ms` 간격, 기본 120ms).
+  결과 `address.b_code`가 대표 법정동과 같은 첫 결과만 채택하고, 법정동이 다른 결과의 좌표는 쓰지 않는다. `road_address.building_name`은
+  참고용으로 저장한다(빈 값 → null).
+- aptSeq당 최대 2회(지번 1 + 도로명 1). 지번이 없으면 도로명 1회. `NO_ADDRESS`·`SKIPPED_NO_APARTMENT`·대표 주소 그대로면 0회.
+- **GET 조회(묶음·목록·추천)는 카카오를 부르지 않고 캐시를 쓰지 않는다.** 외부 호출은 관리자 POST와 내부 백필뿐이다. POST는
+  `IngestJobRunner.runExclusive` 잠금을 쓰지 않는다(매칭·결손·규칙을 바꾸지 않음).
+- 실패(5xx·429·타임아웃·401 키 없음/오류): `FAILED` 저장(`error_code` = `KAKAO_HTTP_{status}` 또는 상태 없는 오류 `KAKAO_IO`, 메시지·URL 없음).
+  관리자 POST는 503 `APARTMENT_GEOCODING_UNAVAILABLE`(data null). 화면은 자동 재시도하지 않는다.
+- 키 노출 방지는 8.7을 따른다: 로그 `[gap-geocode] aptSeq={} status={} calls={}`(주소·키·URL 없음), 실패는 `ExternalApiException`의 안전한 메시지만.
+  테스트는 실제 카카오를 부르지 않는다(대역, 가짜 키).
+
+### 17.6 운영 백필·보정 측정(T-CAL)
+
+배포 뒤 서버에서(Token은 셸 환경변수로만). 아파트 Job(04:00 정기 실행)과 같은 카카오 키를 쓰므로 그 시간대를 피한다. 카카오 로컬 API 일 한도는
+운영자가 카카오 개발자 콘솔에서 확인하고 `limit`로 나눠 돌린다(이 문서는 한도 수치를 가정하지 않는다). 호출량 ≈ aptSeq × 최대 2회, 500개당 약 2~4분.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/internal/v1/batch/apt-seq-geocodes/backfill \
+  -H "Authorization: Bearer ${BATCH_INTERNAL_TOKEN}" -H "Content-Type: application/json" \
+  -d '{"target":"PENDING","limit":500}'
+```
+
+1. `remaining`이 0이 될 때까지 반복한다(대기 aptSeq 5,012개 기준 약 11회). `aborted=true`나 `failed>0`이면 원인(키·한도)을 확인한 뒤
+   `"retryFailed":true`로 한 번 더 돌린다.
+2. 보정 표본: `{"target":"LINKED","limit":500}`(저장 거래가 단지 1개에만 연결되고 PENDING 결손이 없는 aptSeq, `md5(apt_seq)` 순).
+3. `curl -sS http://127.0.0.1:8080/internal/v1/batch/apt-seq-geocodes/calibration -H "Authorization: Bearer ${BATCH_INTERNAL_TOKEN}"`
+   결과(주소·단지명 없음)를 아래 표에 날짜·표본 수와 함께 기록한다.
+4. 같은 결과로 반경 상한(정답 거리 p99 기준 반올림 제안, Q3)과 등급 여부·기준 초안(Q6)을 사용자에게 보고해 결정받는다. 결정 전에는 기본값을 유지한다.
+   `correctOutsideLegalDong / GEOCODED 표본`이 5%를 넘으면 같은 법정동 제한이 맞지 않으므로 사용자에게 묻는다(스펙 멈춤 조건).
+
+측정 결과: _아직 없음(배포 뒤 1회 측정해 기록)._
+
+| 날짜 | 표본 | GEOCODED | 1·2·3위 | 3위 밖·반경 밖 | 법정동 밖 | 1위 동률(동 번호로 맞음) | 정답 거리 p50/p90/p95/p99/max | 비고 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+LINKED 표본은 도로명으로 이미 매칭된 쉬운 단지에 치우친다(정답이 K-apt에 있음이 보장됨). 그래서 정답 거리 분포·동률 빈도를 재는 데 쓰고, K-apt
+미가입 묶음에서 "추천이 틀릴 비율"을 재는 데는 쓰지 않는다. 미가입 묶음의 위험은 반경 상한(Q3)과 화면 문구로 다룬다.
+
+### 17.7 알려진 한계
+
+- 같은 법정동 밖 단지(법정동 경계 단지)는 후보가 아니다. 규모는 17.6 `correctOutsideLegalDong`으로 잰 뒤 결정한다(Deferred).
+- K-apt 미가입 단지(대부분의 `APARTMENT_NOT_FOUND`)에도 반경 안 다른 단지가 추천될 수 있다. 거리 추천은 근거일 뿐이며 관리자가 원문과 비교해 확정한다.
+- 서울 밖 sggCd는 시도·시군구 이름 표가 없어 접두 없이 묻는다(`b_code`로 검증, Deferred).
+- 백필 동시 실행 차단은 프로세스 안 `AtomicBoolean`이다(인스턴스 1개 전제, 12.1). 동기 실행이라 `limit`이 크면 요청이 오래 걸린다.
+- 단지명 번호·동 번호 앞자리는 휴리스틱이다(`1,2단지`처럼 번호가 여러 개면 `complexNumber=null`).
+- 캐시 정리 정책(결손이 모두 해결된 aptSeq 행 보존 기간)은 정하지 않았다(Deferred). 묶음 목록의 추천 요약 열·지도 다중 마커도 Deferred다.
