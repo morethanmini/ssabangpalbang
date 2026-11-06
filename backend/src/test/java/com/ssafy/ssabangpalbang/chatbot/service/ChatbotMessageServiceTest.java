@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -55,6 +58,9 @@ class ChatbotMessageServiceTest {
     @Mock
     private ChatbotPublicPhotoService publicPhotoService;
 
+    @Mock
+    private ChatbotSourceReferenceRepository sourceReferenceRepository;
+
     private ChatbotMessageService service;
 
     @BeforeEach
@@ -64,8 +70,103 @@ class ChatbotMessageServiceTest {
                 messageRepository,
                 apartmentRepository,
                 new ObjectMapper(),
-                publicPhotoService
+                publicPhotoService,
+                sourceReferenceRepository
         );
+        // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.
+        lenient().when(sourceReferenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
+            java.util.Collection<Long> ids = invocation.getArgument(1);
+            return ids.contains(48L) ? Set.of(48L) : Set.of();
+        });
+    }
+
+    @Test
+    void 저장_뒤_볼_수_없게_된_리포트_출처와_안전하지_않은_옛_웹_주소는_이력에서_뺀다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REPORT","sourceId":77,"reportId":77,"title":"삭제된 스터디 리포트"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"임장 리포트"},
+                 {"sourceType":"WEB","title":"옛 행","url":"javascript:alert(1)"},
+                 {"sourceType":"WEB","title":"정상","url":"https://example.com/s?q=a|b"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","title":"실거래","sourceAt":"2026-10-01"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("임장 리포트", "정상", "실거래");
+        // 답변 본문과 근거 판정은 저장된 그대로다.
+        assertThat(getMessages(null, 20).content().get(0).basisType()).isEqualTo("REPORT");
+    }
+
+    @Test
+    void 이력의_옛_행도_저장_규칙으로_다시_거르고_유형에_맞지_않는_필드는_비운다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"report","sourceId":48,"reportId":48,"title":"소문자 유형"},
+                 {"sourceType":"ARTICLE","title":"모르는 유형","url":"javascript:alert(1)"},
+                 {"sourceType":"REPORT","sourceId":99,"reportId":48,"title":"ID 불일치"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"숨은\\u202E문자"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"정상 리포트","url":"https://evil.example.com"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":7,"reportId":48,"title":"실거래",
+                  "url":"https://example.com","transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        // 숨은 문자(U+202E)는 지우고 출처는 남긴다.
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("숨은문자", "정상 리포트", "실거래");
+        assertThat(sources.get(1).url()).isNull();
+        assertThat(sources.get(1).referenceId()).isEqualTo("48");
+        assertThat(sources.get(2).sourceId()).isNull();
+        assertThat(sources.get(2).reportId()).isNull();
+        assertThat(sources.get(2).url()).isNull();
+        assertThat(sources.get(2).transactionFilter().exclusiveArea()).isEqualTo(84.97);
+    }
+
+    @Test
+    void 검증_이전에_저장된_긴_출처_목록은_20건까지만_본다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < 30; i++) {
+            json.append(i == 0 ? "" : ",")
+                    .append("{\"sourceType\":\"WEB\",\"title\":\"t").append(i)
+                    .append("\",\"url\":\"https://example.com/").append(i).append("\"}");
+        }
+        ReflectionTestUtils.setField(message, "sourcesJson", json.append("]").toString());
+        givenPage(List.of(message), false, null);
+
+        assertThat(getMessages(null, 20).content().get(0).sources()).hasSize(20);
+    }
+
+    @Test
+    void 이력_한_페이지의_리포트_출처는_한_번에_확인한다() {
+        ChatbotMessage first = message(1L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답1", "REPORT");
+        ChatbotMessage second = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답2", "REPORT");
+        ReflectionTestUtils.setField(first, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"a\"}]");
+        ReflectionTestUtils.setField(second, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":49,\"reportId\":49,\"title\":\"b\"},"
+                        + "{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"c\"}]");
+        givenPage(List.of(first, second), false, null);
+
+        getMessages(null, 20);
+
+        verify(sourceReferenceRepository, times(1)).findDoneReportIds(eq(APARTMENT_ID), any());
     }
 
     @Test
