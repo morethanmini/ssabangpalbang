@@ -42,6 +42,8 @@ import {
 } from '@/features/report/api/reportDetail';
 import { checklistChipNote, checklistTotalNote } from '@/features/report/checklistCountLabel';
 import { ReportMascotSprite } from '@/features/report/ReportMascotSprite';
+import { ReportPublicPhotos } from '@/features/report/ReportPublicPhotos';
+import { detailPublicPhotos } from '@/features/report/publication';
 import { createReportShareUrl } from '@/features/report/reportShareLink';
 import { useToggleReportFavorite } from '@/features/report/api/useReportFavorite';
 import { useAuthStore } from '@/store/authStore';
@@ -566,6 +568,7 @@ export default function ReportDetailScreen() {
   const hasNoOpinions = !hasPositiveOpinions && !hasCautionOpinions;
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
+  const publicPhotos = detailPublicPhotos(report.publication);
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
   const totalChecklistNote = checklistTotalNote(
     report.metrics.totalChecklistItemCount,
@@ -757,6 +760,21 @@ export default function ReportDetailScreen() {
             </>
           )}
         </View>
+
+        {publicPhotos !== null ? (
+          <>
+            <View style={styles.divider} />
+            <ReportPublicPhotos
+              onOpenPublication={(publicationId) =>
+                router.push({
+                  pathname: '/(app)/report-publication/[publicationId]',
+                  params: { publicationId: String(publicationId) },
+                })
+              }
+              publication={publicPhotos}
+            />
+          </>
+        ) : null}
 
         <View style={styles.divider} />
 

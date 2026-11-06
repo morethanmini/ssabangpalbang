@@ -5,13 +5,19 @@ import com.ssafy.ssabangpalbang.chat.dto.ChatSenderResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.messaging.MessageHeaders;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -54,6 +60,23 @@ class ChatMessageBroadcastListenerTest {
         assertThatThrownBy(() -> listener.onChatMessageBroadcast(event))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("broker down");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 발신자를_차단한_회원이_있으면_native가_아닌_내부_헤더로_함께_보낸다() {
+        ChatMessageBroadcastEvent event = new ChatMessageBroadcastEvent(event().payload(), Set.of(8L));
+
+        listener.onChatMessageBroadcast(event);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(messagingTemplate).convertAndSend(eq(DESTINATION), eq(event.payload()), captor.capture());
+        MessageHeaders sent = (MessageHeaders) captor.getValue();
+        assertThat(sent.get(ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER)).isEqualTo(Set.of(8L));
+        // native 헤더로 넣으면 STOMP 프레임에 노출되므로 native 헤더에는 없어야 한다.
+        assertThat(SimpMessageHeaderAccessor.getFirstNativeHeader(
+                ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER, sent
+        )).isNull();
     }
 
     private ChatMessageBroadcastEvent event() {

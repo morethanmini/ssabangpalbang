@@ -1658,6 +1658,17 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.SERVICE_UNAVAILABLE,
             "RESIDENCE_EVIDENCE_UNAVAILABLE",
             "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+    // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
+    LOCATION_LEDGER_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "LOCATION_LEDGER_UNAVAILABLE",
+            "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
+    ),
+    LOCATION_LEDGER_VIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "LOCATION_LEDGER_VIEWER_REQUIRED",
+            "지정된 관리자만 위치정보 이용 기록을 열람할 수 있습니다."
     );
 
     private final HttpStatus status;

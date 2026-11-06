@@ -47,6 +47,7 @@ import {
   redactionResultMessage,
   reviewStatusMessage,
 } from '@/features/report/photoRedaction';
+import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 import { publicationFlowErrorMessage } from '@/features/report/publicationFlow';
 
 type ViewMode = 'copy' | 'original';
@@ -145,6 +146,8 @@ export default function ReportPhotoRedactionScreen() {
       });
       if (result.publicationWithdrawn) {
         await queryClient.invalidateQueries({ queryKey: ['report-publication'] });
+        // 재처리로 공개본이 내려가면 리포트 상세의 공개 사진도 빠진다.
+        await queryClient.invalidateQueries({ queryKey: reportDetailQueryKey(reportId) });
       }
       appAlert(
         selected.length === 0 ? '확인했어요' : '더 가렸어요',
