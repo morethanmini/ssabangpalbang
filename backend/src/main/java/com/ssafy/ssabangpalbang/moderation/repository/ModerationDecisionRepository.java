@@ -50,8 +50,17 @@ public class ModerationDecisionRepository {
                 .single();
     }
 
-    /** 열린 신고가 없을 때(숨김 되돌리기) 작성자를 찾는다. 신고 당시 기록한 피신고자다. */
+    /**
+     * 열린 신고가 없을 때(숨김 되돌리기) 작성자를 찾는다. 신고 당시 기록한 피신고자다.
+     * AI 리포트는 피신고자가 없어 조치한 공개본을 공개한 스터디장에게 알린다.
+     */
     public Optional<Long> findOwnerId(ContentReportTargetType type, Long targetId) {
+        if (type == ContentReportTargetType.AI_REPORT) {
+            return jdbc.sql("SELECT published_by FROM report_publication WHERE report_id = :reportId ORDER BY id DESC LIMIT 1")
+                    .param("reportId", targetId)
+                    .query(Long.class)
+                    .optional();
+        }
         return jdbc.sql("""
                         SELECT target_owner_id
                         FROM content_report
@@ -115,7 +124,11 @@ public class ModerationDecisionRepository {
 
     /**
      * 상태 칸이 있는 콘텐츠의 숨김·삭제·복구. 지금 상태가 맞을 때만 바꾸고 바뀐 행이 없으면 false다.
-     * 앱 조회는 이미 이 상태로 거른다(글 ACTIVE, 리뷰·평가 PUBLISHED, 댓글 deleted_at). 채팅은 실시간 전파가 있어 서비스가 한다.
+     * 앱 조회는 이미 이 상태로 거른다(글 ACTIVE, 리뷰·평가 PUBLISHED, 댓글·공개본 hidden_at, 댓글 deleted_at).
+     * 채팅은 실시간 전파가 있어 서비스가 한다.
+     *
+     * <p>AI 리포트는 원본(report)이 아니라 살아 있는 공개본을 숨긴다. 숨긴 공개본은 철회돼도 hidden_at이 남아 다시 공개를 막고,
+     * 복구는 hidden_at만 지운다. 그사이 동의 철회 등으로 철회됐으면 철회 상태 그대로라 다시 보이지 않는다.
      */
     public boolean applyContentAction(ContentReportTargetType type, Long targetId, ModerationContentAction action) {
         String sql = switch (type) {
@@ -125,9 +138,20 @@ public class ModerationDecisionRepository {
                 case RESTORE -> "UPDATE post SET status = 'ACTIVE' WHERE id = :id AND deleted_at IS NULL AND status = 'HIDDEN'";
                 case NONE -> null;
             };
-            case COMMENT -> action == ModerationContentAction.DELETE
-                    ? "UPDATE post_comment SET deleted_at = now(), updated_at = now() WHERE id = :id AND deleted_at IS NULL"
-                    : null;
+            case COMMENT -> switch (action) {
+                case HIDE -> "UPDATE post_comment SET hidden_at = now() WHERE id = :id AND deleted_at IS NULL AND hidden_at IS NULL";
+                case DELETE -> "UPDATE post_comment SET deleted_at = now(), updated_at = now() WHERE id = :id AND deleted_at IS NULL";
+                case RESTORE -> "UPDATE post_comment SET hidden_at = NULL WHERE id = :id AND deleted_at IS NULL AND hidden_at IS NOT NULL";
+                case NONE -> null;
+            };
+            case AI_REPORT -> switch (action) {
+                case HIDE -> """
+                        UPDATE report_publication SET hidden_at = now(), updated_at = now()
+                        WHERE report_id = :id AND status = 'PUBLISHED' AND hidden_at IS NULL
+                        """;
+                case RESTORE -> "UPDATE report_publication SET hidden_at = NULL, updated_at = now() WHERE report_id = :id AND hidden_at IS NOT NULL";
+                default -> null;
+            };
             case APARTMENT_REVIEW -> switch (action) {
                 case HIDE -> "UPDATE apartment_review SET status = 'HIDDEN', updated_at = now() WHERE id = :id AND status = 'PUBLISHED'";
                 case RESTORE -> "UPDATE apartment_review SET status = 'PUBLISHED', updated_at = now() WHERE id = :id AND status = 'HIDDEN'";

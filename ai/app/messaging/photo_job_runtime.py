@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 
 # Share of PHOTO_JOB_TIMEOUT_SECONDS the catalog stage (2nd LLM call) may use.
 CATALOG_TIME_SHARE = 0.4
+# Measured 2026-11-06 (gemini-3.5-flash, 6 observations, 25 + 275 candidates, 3 runs each):
+# default thinking spent ~97% of the time thinking (stage 1: 223 answer tokens, 3,447
+# thinking tokens), took 22-31 s and once timed out stage 1 at the 20 s read limit;
+# "low" took 6.0-7.6 s with the same suggestions and no timeout.
+PHOTO_SUGGESTION_THINKING_LEVEL = "low"
 
 
 class PhotoJobRuntime:
@@ -79,9 +84,19 @@ def create_photo_job_runtime(settings: PhotoJobSettings) -> PhotoJobRuntime:
         # stage uses the same model with its own response schema (itemCode instead of
         # checklistItemId) and gets part of the job time limit, so a slow catalog call
         # still leaves time to report the checklist suggestions.
+        # Gemini thinks low here (PHOTO_SUGGESTION_AI_THINKING_LEVEL overrides): see
+        # PHOTO_SUGGESTION_THINKING_LEVEL.
         suggestion=PhotoItemSuggestionService(
-            create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION"),
-            create_llm_provider(CATALOG_RESPONSE_SCHEMA, purpose="PHOTO_SUGGESTION"),
+            create_llm_provider(
+                SUGGESTION_SCHEMA,
+                purpose="PHOTO_SUGGESTION",
+                thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+            ),
+            create_llm_provider(
+                CATALOG_RESPONSE_SCHEMA,
+                purpose="PHOTO_SUGGESTION",
+                thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+            ),
             catalog_timeout_seconds=settings.timeout_seconds * CATALOG_TIME_SHARE,
             total_timeout_seconds=settings.timeout_seconds,
         ),

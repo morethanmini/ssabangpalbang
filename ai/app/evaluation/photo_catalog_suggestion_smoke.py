@@ -4,8 +4,9 @@ Runs one ITEM_SUGGESTION v3 request through PhotoItemSuggestionService with the 
 providers the worker builds (PHOTO_SUGGESTION_AI_*, falling back to AI_*), then checks
 the result against the contract rules and prints the stage timings.
 
-The member's checklist is 25 items taken from the real catalog; the other 275 go to
-catalogCandidates, like the server does (titles the member has are left out). The
+The member's checklist is 25 items taken from the real catalog; the rest that a photo can
+record (213) go to catalogCandidates, like the server does (titles the member has and items
+without PHOTO evidence are left out). The
 observations are synthetic, written so each one has an expected outcome.
 
 Each run calls the model at most twice (stage 1 + stage 2). The GMS key is a shared
@@ -146,7 +147,8 @@ def build_request(catalog: list[dict[str, Any]], *, job_id: str = "smoke-1") -> 
                 }
                 for index, item in enumerate(checklist, start=1)
             ],
-            # Like the server: active items whose title is not in the member's checklist.
+            # Like the server (PhotoDraftAnalysisService.catalogCandidates): active items a photo
+            # can record (evidenceTypes has PHOTO) whose title is not in the member's checklist.
             "catalogCandidates": [
                 {
                     "itemCode": item["itemCode"],
@@ -154,7 +156,8 @@ def build_request(catalog: list[dict[str, Any]], *, job_id: str = "smoke-1") -> 
                     "question": item["title"],
                 }
                 for item in catalog
-                if item["title"].strip() not in titles
+                if "PHOTO" in item.get("evidenceTypes", [])
+                and item["title"].strip() not in titles
             ],
         }
     )
@@ -247,9 +250,20 @@ async def run_once(
 
 
 def _providers() -> tuple[LlmProvider, LlmProvider]:
+    # Same thinking level as the worker (app.messaging.photo_job_runtime).
+    from app.messaging.photo_job_runtime import PHOTO_SUGGESTION_THINKING_LEVEL
+
     return (
-        create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION"),
-        create_llm_provider(CATALOG_RESPONSE_SCHEMA, purpose="PHOTO_SUGGESTION"),
+        create_llm_provider(
+            SUGGESTION_SCHEMA,
+            purpose="PHOTO_SUGGESTION",
+            thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+        ),
+        create_llm_provider(
+            CATALOG_RESPONSE_SCHEMA,
+            purpose="PHOTO_SUGGESTION",
+            thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+        ),
     )
 
 
@@ -274,7 +288,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     checklist_provider, catalog_provider = _providers()
     configured = _is_configured(checklist_provider) and _is_configured(catalog_provider)
-    print(f"모델 설정됨: {configured} (model={getattr(checklist_provider, 'model', None)})")
+    print(
+        f"모델 설정됨: {configured} (model={getattr(checklist_provider, 'model', None)}, "
+        f"thinking_level={getattr(checklist_provider, 'thinking_level', None) or 'default'})"
+    )
     if not args.yes:
         print(f"--yes 가 없어 모델을 부르지 않았습니다. 부르면 최대 {args.runs * 2}번 호출합니다.")
         return 0

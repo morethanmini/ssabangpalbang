@@ -71,9 +71,16 @@ def test_request_is_v3_with_25_checklist_items_and_the_rest_of_the_catalog() -> 
 
     assert request.schemaVersion == 3
     assert len(request.candidates) == 25
-    assert len(request.catalogCandidates) == 275
+    # 300 items: 226 a photo can record, minus the 13 of those already in the checklist.
+    assert len(request.catalogCandidates) == 213
     mine = {c.question for c in request.candidates}
     assert not any(c.question in mine for c in request.catalogCandidates)
+    photo_codes = {
+        item["itemCode"]
+        for item in smoke.load_catalog(CATALOG_PATH)
+        if "PHOTO" in item.get("evidenceTypes", [])
+    }
+    assert {c.itemCode for c in request.catalogCandidates} <= photo_codes
     assert len(request.observations) == len(smoke.CASES)
 
 
@@ -113,7 +120,7 @@ def test_dry_run_never_calls_the_model(monkeypatch, capsys) -> None:
     assert smoke.main(["--catalog", str(CATALOG_PATH)]) == 0
 
     out = capsys.readouterr().out
-    assert "전체 목록 후보 275개" in out
+    assert "전체 목록 후보 213개" in out
     assert "--yes" in out
     assert never.last_user is None
 

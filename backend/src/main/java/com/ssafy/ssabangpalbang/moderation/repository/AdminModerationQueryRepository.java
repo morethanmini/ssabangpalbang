@@ -281,7 +281,7 @@ public class AdminModerationQueryRepository {
             case COMMENT -> """
                     SELECT t.id, t.author_id, m.nickname AS author_nickname, NULL::TEXT AS title, t.content AS body,
                            t.post_id AS parent_id, NULL::TEXT AS category, NULL::NUMERIC AS rating,
-                           NULL::TEXT AS raw_state, t.deleted_at, t.created_at
+                           CASE WHEN t.hidden_at IS NOT NULL THEN 'HIDDEN' END AS raw_state, t.deleted_at, t.created_at
                     FROM post_comment t
                     LEFT JOIN member m ON m.id = t.author_id
                     """;
@@ -307,10 +307,14 @@ public class AdminModerationQueryRepository {
                     FROM apartment_review t
                     LEFT JOIN member m ON m.id = t.member_id
                     """;
+            // 원본 리포트는 숨기지 않는다. 운영자가 숨긴 공개본이 있으면 HIDDEN이다(BE-027).
             case AI_REPORT -> """
                     SELECT t.id, NULL::BIGINT AS author_id, NULL::TEXT AS author_nickname, NULL::TEXT AS title,
                            NULL::TEXT AS body, t.study_id AS parent_id, t.status AS category,
-                           NULL::NUMERIC AS rating, NULL::TEXT AS raw_state,
+                           NULL::NUMERIC AS rating,
+                           CASE WHEN EXISTS (
+                               SELECT 1 FROM report_publication p WHERE p.report_id = t.id AND p.hidden_at IS NOT NULL
+                           ) THEN 'HIDDEN' END AS raw_state,
                            NULL::TIMESTAMPTZ AS deleted_at, t.created_at
                     FROM report t
                     """;
@@ -379,8 +383,8 @@ public class AdminModerationQueryRepository {
                     null,
                     "t.content ILIKE :keyword ESCAPE '\\'",
                     Map.of(
-                            ContentState.ACTIVE, "t.deleted_at IS NULL",
-                            ContentState.HIDDEN, "FALSE",
+                            ContentState.ACTIVE, "t.deleted_at IS NULL AND t.hidden_at IS NULL",
+                            ContentState.HIDDEN, "t.deleted_at IS NULL AND t.hidden_at IS NOT NULL",
                             ContentState.DELETED, "t.deleted_at IS NOT NULL"
                     )
             );

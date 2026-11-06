@@ -41,16 +41,21 @@ import static com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction
  * 신고 판정(BE-022). 대상 하나의 열린 신고를 한 번에 조치·기각으로 닫고, 콘텐츠 조치와 판정 기록, 안내 알림을 한 트랜잭션에서 한다.
  *
  * <p>회원 제재는 PM-009대로 콘텐츠 조치와 별개라 {@link MemberSanctionService}로 따로 부른다. 숨김 되돌리기(RESTORE)는
- * 이의제기 인용처럼 열린 신고가 없어도 할 수 있다. 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027(113)이다.
+ * 이의제기 인용처럼 열린 신고가 없어도 할 수 있다. 댓글 숨김과 공개 리포트(공개본) 숨김은 BE-027이다. HOT·검색·별점은
+ * 조회 때마다 상태로 다시 세므로 따로 갱신할 파생물이 없다.
  */
 @Service
 @RequiredArgsConstructor
 public class ModerationDecisionService {
 
-    /** NONE은 모든 대상에 허용. 광고는 BM 상태 API(BE-043), AI 결과·쪽지는 원문을 바꾸지 않는다. */
+    /**
+     * NONE은 모든 대상에 허용. 광고는 BM 상태 API(BE-043), 챗봇 답변·쪽지는 원문을 바꾸지 않는다. AI 리포트는 원본이 아니라
+     * 살아 있는 공개본만 숨긴다(PM-001 D7). 채팅은 삭제가 이미 톰스톤이라 숨김을 따로 두지 않는다.
+     */
     static final Map<ContentReportTargetType, Set<ModerationContentAction>> CONTENT_ACTIONS = Map.of(
             ContentReportTargetType.POST, EnumSet.of(HIDE, DELETE, RESTORE),
-            ContentReportTargetType.COMMENT, EnumSet.of(DELETE),
+            ContentReportTargetType.COMMENT, EnumSet.of(HIDE, DELETE, RESTORE),
+            ContentReportTargetType.AI_REPORT, EnumSet.of(HIDE, RESTORE),
             ContentReportTargetType.CHAT_MESSAGE, EnumSet.of(DELETE),
             ContentReportTargetType.APARTMENT_REVIEW, EnumSet.of(HIDE, RESTORE),
             ContentReportTargetType.MEMBER_REVIEW, EnumSet.of(HIDE, RESTORE)
@@ -152,14 +157,18 @@ public class ModerationDecisionService {
     /** 작성자에게 조치 내용·사유·이의제기 경로를 알린다. 신고자 정보는 넣지 않는다. */
     private void notifyOwner(Long ownerId, Long decisionId, ContentReportTargetType type, ModerationDecisionRequest request) {
         String label = ModerationNotifier.targetLabel(type);
+        // AI 리포트는 작성자가 없고 공개를 요청한 스터디장이 받는다.
+        String what = type == ContentReportTargetType.AI_REPORT
+                ? "공개하신 AI 리포트 공개본 1건"
+                : "작성하신 " + label + " 1건";
         String title;
         String body;
         if (request.contentAction() == RESTORE) {
             title = label + " 다시 공개 안내";
-            body = "작성하신 " + label + " 1건을 다시 공개했어요.";
+            body = what + "을 다시 공개했어요.";
         } else {
             title = label + " 운영 조치 안내";
-            body = "운영 정책에 따라 작성하신 " + label + " 1건을 "
+            body = "운영 정책에 따라 " + what + "을 "
                     + (request.contentAction() == HIDE ? "숨겼어요. " : "삭제했어요. ")
                     + ModerationNotifier.reasonLine(request.reasonCode(), request.normalizedPublicReason()) + ". "
                     + APPEAL_GUIDE;

@@ -114,6 +114,7 @@ public class PostQueryRepository {
                                 FROM post_comment post_comment_count
                                 WHERE post_comment_count.post_id = post.id
                                   AND post_comment_count.deleted_at IS NULL
+                                  AND post_comment_count.hidden_at IS NULL
                                   AND NOT EXISTS (
                                       SELECT 1
                                       FROM member_block mb
@@ -251,6 +252,7 @@ public class PostQueryRepository {
                         FROM post_comment comment_count
                         WHERE comment_count.post_id = selected.id
                           AND comment_count.deleted_at IS NULL
+                          AND comment_count.hidden_at IS NULL
                           AND NOT EXISTS (
                               SELECT 1
                               FROM member_block mb

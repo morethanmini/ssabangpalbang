@@ -1287,8 +1287,8 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 `V105__create_moderation_decision_member_sanction.sql`. 정책은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md). 테이블 생성과 nullable 열 추가만 한다(Flyway 사전 가드 PASS).
 
 - 판정은 신고 대상 단위로 한 행을 남기고, 그때 열려 있던 `content_report`를 모두 `ACTIONED`/`DISMISSED`로 닫으며 `content_report.decision_id`로 잇는다. 고치지 않는 기록이라 관리자 감사 기록 역할을 한다(`admin_audit_log` CHECK는 V88 방침대로 바꾸지 않는다).
-- 콘텐츠 조치는 기존 상태 칸을 쓴다: `post.status`(HIDDEN)·`post.deleted_at`, `post_comment.deleted_at`, `chat_message.deleted_at`, `apartment_review.status`(HIDDEN), `member_review.status`(HIDDEN). 새 상태 값은 없다.
-- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026이 채운다.
+- 콘텐츠 조치는 기존 상태 칸을 쓴다: `post.status`(HIDDEN)·`post.deleted_at`, `post_comment.deleted_at`, `chat_message.deleted_at`, `apartment_review.status`(HIDDEN), `member_review.status`(HIDDEN). 새 상태 값은 없다. 댓글·공개본 숨김 칸은 V108(BE-027)이 더한다.
+- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026 조기 해제 API가 채운다(해제 안 된 행만 바꿔 동시 해제는 한 번만 성공, 이의 인용이면 `release_reason` 앞에 `이의 인용: `).
 - 회원 행은 물리 삭제되지 않으므로 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 `member_sanction`을 지운다. `moderation_decision`에는 회원 칸이 없다.
 - 롤백: 새 버전으로 `content_report.decision_id`와 두 테이블을 지운다(적용된 V105는 고치지 않는다). 판정으로 바뀐 콘텐츠 상태는 되돌리지 않는다.
 
@@ -1314,6 +1314,15 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `member_sanction` | CHECK | `ck_member_sanction_release` | `released_at`과 `released_by_admin_id`는 함께 채운다 |
 | `member_sanction` | INDEX | `idx_member_sanction_member` | `(member_id, starts_at)` |
 | `content_report` | FK | (자동 이름) | `decision_id -> moderation_decision.id` |
+
+### V108 댓글·공개본 운영자 숨김 (BE-027, S15P31F104-113)
+
+`V108__add_moderation_hidden_at_to_comment_and_report_publication.sql`. nullable 열 추가만 한다(CD Flyway 게이트 ADDITIVE). 제약·인덱스는 없다.
+
+- `post_comment.hidden_at`: 운영자 숨김 시각. 값이 있으면 댓글 목록·댓글 수에서 빠지고 작성자 수정·삭제도 없는 댓글로 본다. 복구는 NULL로 되돌린다. HOT VIEW(`post_hot_metric`)의 댓글 수는 V1 그대로라 숨긴 댓글도 센다.
+- `report_publication.hidden_at`: 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7). `status` CHECK(PUBLISHED·WITHDRAWN)를 바꾸지 않으려고 따로 둔다. 값이 있으면 공개 경로에서 빠지고, 철회된 뒤에도 복구 전까지 그 리포트의 새 공개를 막는다.
+- 누가 왜 숨겼는지는 `moderation_decision`이 남기므로 시각만 둔다.
+- 롤백: 새 버전으로 두 열을 지운다(숨긴 콘텐츠가 다시 보인다).
 
 ## 사용자 차단 (BE-023)
 
