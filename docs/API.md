@@ -37738,16 +37738,17 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 
 ---
 
-## 관리자 신고 판정·회원 제재 (BE-022)
+## 관리자 신고 판정·회원 제재 (BE-022·BE-026)
 
 담당자: 이상민. BE-021과 같은 관리자 세션·권한 경로 규칙이고, 변경 요청이라 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 응답은 `Cache-Control: no-store`. 기준은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md).
-판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 해제·연장은 BE-026, 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027이다.
+판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 조기 해제는 BE-026(아래 "제재 조기 해제"), 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027이다.
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
 | POST | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}/decision` | 경로와 같음 | 신고 판정과 콘텐츠 조치 |
 | POST | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 부과(경고·소통 제한) |
 | GET | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 이력 |
+| POST | `/api/v1/admin/community/members/{memberId}/sanctions/{sanctionId}/release` | `COMMUNITY` | 회원 제재 조기 해제(BE-026) |
 
 ### 신고 판정
 
@@ -37823,6 +37824,25 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 - 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
 - 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.
 
+### 제재 조기 해제 (BE-026)
+
+PM-009 "조기 해제"대로 제재 1건을 해제한다. 만료는 따로 처리하지 않는다(쓰기 요청마다 종료 시각으로 판정, BE-025 절). 연장은 위 부과 API가 새 행으로 이어 붙인다.
+
+```json
+{
+  "reason": "재검토 결과 비방으로 보기 어려움",
+  "appealAccepted": true
+}
+```
+
+- `reason` 필수, 190자 이하. `appealAccepted`(기본 `false`)가 `true`면 `releaseReason`에 `"이의 인용: "`을 붙여 저장한다(PM-009 이의제기 "이의 인용" 기록).
+- 해제 시각(`releasedAt`)·해제한 관리자(`released_by_admin_id`)·사유(`releaseReason`)를 그 제재 행에 남긴다. 이 행이 감사 기록 역할을 한다.
+- 경고·이미 끝난 제한도 해제할 수 있다(이의 인용을 남기려는 용도). 해제 직후 다음 쓰기 요청부터 풀린다.
+- 이어 붙은 다른 제한은 고치지 않는다. 앞 제한만 풀면 뒤 제한은 원래 시작 시각(앞 제한의 처음 종료 시각)에 시작하므로 그 사이엔 쓸 수 있다. 뒤 제한도 풀려면 따로 해제한다.
+- 아직 해제 안 된 행만 바꾸므로 두 관리자가 같은 제재를 동시에 해제하면 한 명만 성공하고 나머지는 `409 MEMBER_SANCTION_ALREADY_RELEASED`다. 경로의 회원 것이 아닌 `sanctionId`는 `404 MEMBER_SANCTION_NOT_FOUND`.
+- 대상 회원에게 `MEMBER_SANCTION_RELEASED` 알림(`SYSTEM`, 제목 "제재 해제 안내"): 해제 사실, 이의 인용이면 그 사실, 남은 소통 제한이 있으면 그 기간(한국 시간), 없으면 다시 쓸 수 있다는 안내. `reason`은 관리자 기록이라 넣지 않는다.
+- 응답은 이력 조회 항목과 같다(`releasedAt`·`releaseReason` 채워짐). 성공 code `ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS`.
+
 ### Exception
 
 | HTTP | code | 상황 |
@@ -37833,8 +37853,10 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 | `403` | `COMMON_FORBIDDEN` | 그 경로 권한 없음, XSRF 헤더 없음 |
 | `404` | `CONTENT_REPORT_NOT_FOUND` | 그 대상에 신고가 없음 |
 | `404` | `MEMBER_NOT_FOUND` | 제재 대상 회원이 없거나 탈퇴(유예 포함) |
+| `404` | `MEMBER_SANCTION_NOT_FOUND` | 해제할 제재가 없거나 경로의 회원 것이 아님 |
 | `409` | `CONTENT_REPORT_ALREADY_DECIDED` | 열린 신고가 없음(다른 관리자가 먼저 판정) |
 | `409` | `MODERATION_CONTENT_STATE_CONFLICT` | 콘텐츠가 이미 지워졌거나 조치할 상태가 아님 |
+| `409` | `MEMBER_SANCTION_ALREADY_RELEASED` | 이미 해제된 제재(다른 관리자가 먼저 해제) |
 
 ---
 
@@ -38182,7 +38204,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 - STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.
 - 같은 요청 재전송: 쪽지·채팅의 같은 `clientMessageId`가 제한 전에 이미 저장된 요청이면 검사 전에 기존 결과를 그대로 돌려준다. 막힌 요청은 저장되지 않았으므로 다시 보내도 같은 403이다.
 - 막지 않는 것: 열람, 로그인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 팔로우, 즐겨찾기, 스터디 참여 신청·나가기, 임장 일정, 임장 기록, 리포트 재시도·공개 동의·사진 승인·공개 철회, 챗봇, 서버 시스템 메시지.
-- 만료·조기 해제·연장 운영 API는 BE-026이다.
+- 조기 해제는 관리자 API("관리자 신고 판정·회원 제재"의 "제재 조기 해제", BE-026)다. 해제 직후 다음 요청부터 쓸 수 있다. 만료는 위 판정 그대로이고 연장은 부과 API가 새 행으로 이어 붙인다.
 
 ### 내 제재 조회
 

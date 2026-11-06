@@ -1284,7 +1284,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 
 - 판정은 신고 대상 단위로 한 행을 남기고, 그때 열려 있던 `content_report`를 모두 `ACTIONED`/`DISMISSED`로 닫으며 `content_report.decision_id`로 잇는다. 고치지 않는 기록이라 관리자 감사 기록 역할을 한다(`admin_audit_log` CHECK는 V88 방침대로 바꾸지 않는다).
 - 콘텐츠 조치는 기존 상태 칸을 쓴다: `post.status`(HIDDEN)·`post.deleted_at`, `post_comment.deleted_at`, `chat_message.deleted_at`, `apartment_review.status`(HIDDEN), `member_review.status`(HIDDEN). 새 상태 값은 없다.
-- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026이 채운다.
+- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026 조기 해제 API가 채운다(해제 안 된 행만 바꿔 동시 해제는 한 번만 성공, 이의 인용이면 `release_reason` 앞에 `이의 인용: `).
 - 회원 행은 물리 삭제되지 않으므로 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 `member_sanction`을 지운다. `moderation_decision`에는 회원 칸이 없다.
 - 롤백: 새 버전으로 `content_report.decision_id`와 두 테이블을 지운다(적용된 V105는 고치지 않는다). 판정으로 바뀐 콘텐츠 상태는 되돌리지 않는다.
 
