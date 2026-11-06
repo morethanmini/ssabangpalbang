@@ -11,7 +11,12 @@ export type PhotoDraftAnalysisState = 'NOT_RUN' | 'RUNNING' | 'SUCCEEDED' | 'FAI
 
 export interface PhotoDraftSuggestion {
   observationId: string;
-  checklistItemId: number;
+  /** false면 내 체크리스트에 없는 전체 목록 항목 추천이라 checklistItemId 대신 itemCode가 옵니다. */
+  inChecklist?: boolean;
+  checklistItemId: number | null;
+  itemCode?: string | null;
+  itemCategory?: string | null;
+  itemTitle?: string | null;
   observationText: string;
   reason: string | null;
   uncertainty: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -124,6 +129,29 @@ export function applyPhotoDraft(
       body: JSON.stringify({ applyRequestId, suggestionVersion, entries }),
     },
     '고른 항목에 기록하지 못했습니다.',
+  );
+}
+
+export interface ChecklistItemAdded {
+  checklistItemId: number;
+  title: string;
+  /** 이번에 새로 추가됐으면 true, 이미 있던 항목이면 false. */
+  added: boolean;
+}
+
+/**
+ * 전체 목록 항목을 진행 중 임장의 내 체크리스트에 추가합니다. 같은 제목이 이미 있으면 그 항목을 돌려받아
+ * 다시 불러도 두 번 생기지 않습니다.
+ */
+export function addChecklistItemFromCatalog(studyId: number, itemCode: string): Promise<ChecklistItemAdded> {
+  return request<ChecklistItemAdded>(
+    `/api/v1/studies/${studyId}/field-visit/checklist/items`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemCode }),
+    },
+    '체크리스트에 항목을 추가하지 못했습니다.',
   );
 }
 
