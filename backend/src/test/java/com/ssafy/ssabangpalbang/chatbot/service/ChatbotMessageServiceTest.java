@@ -114,7 +114,7 @@ class ChatbotMessageServiceTest {
                 [{"sourceType":"report","sourceId":48,"reportId":48,"title":"소문자 유형"},
                  {"sourceType":"ARTICLE","title":"모르는 유형","url":"javascript:alert(1)"},
                  {"sourceType":"REPORT","sourceId":99,"reportId":48,"title":"ID 불일치"},
-                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"숨은‮문자"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"숨은\\u202E문자"},
                  {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"정상 리포트","url":"https://evil.example.com"},
                  {"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":7,"reportId":48,"title":"실거래",
                   "url":"https://example.com","transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}}]
@@ -124,14 +124,15 @@ class ChatbotMessageServiceTest {
         List<ChatbotMessageListResponse.SourceBody> sources =
                 getMessages(null, 20).content().get(0).sources();
 
+        // 숨은 문자(U+202E)는 지우고 출처는 남긴다.
         assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
-                .containsExactly("정상 리포트", "실거래");
-        assertThat(sources.get(0).url()).isNull();
-        assertThat(sources.get(0).referenceId()).isEqualTo("48");
-        assertThat(sources.get(1).sourceId()).isNull();
-        assertThat(sources.get(1).reportId()).isNull();
+                .containsExactly("숨은문자", "정상 리포트", "실거래");
         assertThat(sources.get(1).url()).isNull();
-        assertThat(sources.get(1).transactionFilter().exclusiveArea()).isEqualTo(84.97);
+        assertThat(sources.get(1).referenceId()).isEqualTo("48");
+        assertThat(sources.get(2).sourceId()).isNull();
+        assertThat(sources.get(2).reportId()).isNull();
+        assertThat(sources.get(2).url()).isNull();
+        assertThat(sources.get(2).transactionFilter().exclusiveArea()).isEqualTo(84.97);
     }
 
     @Test

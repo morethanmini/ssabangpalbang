@@ -109,8 +109,8 @@ class ChatbotSourceValidatorTest {
             "https:///no-host",
             "https://example.com/a b",
             "data:text/html,hi",
-            "https://example.com/\u202Egnp.exe",
-            "https://exa\u200Bmple.com/a",
+            "https://example.com/‮gnp.exe",
+            "https://exa​mple.com/a",
             "//example.com/protocol-relative",
             "https://evil.example.com\\@good.example.com/",
             "https://:443/a",
@@ -181,16 +181,21 @@ class ChatbotSourceValidatorTest {
     }
 
     @Test
-    void 숨은_문자가_있는_제목은_버리고_라벨은_비운다() {
+    void 제목과_라벨의_숨은_문자는_지우고_출처는_유지한다() {
         Source bidiTitle = new Source("WEB", null, null, "공식‮문서", null, "https://example.com/a", null, null);
-        Source zeroWidthLabel = new Source("WEB", null, null, "문서", "교​통", "https://example.com/b", null, null);
+        Source zeroWidthLabel = new Source("WEB", null, null, "문서\t후기", "교​통", "https://example.com/b", null, null);
+        // 이모지 결합 문자(U+200D)가 있는 실제 검색 제목도 버리지 않는다.
+        Source emojiTitle = new Source("WEB", null, null, "우리 가족👨‍👩 이사 후기", null,
+                "https://example.com/c", null, null);
+        Source onlyHidden = new Source("WEB", null, null, "​‮", null, "https://example.com/d", null, null);
 
         ChatbotSourceValidator.Result result = validator.validate(APARTMENT_ID,
-                response("WEB", "웹 기반", List.of(bidiTitle, zeroWidthLabel)), RECEIVED);
+                response("WEB", "웹 기반", List.of(bidiTitle, zeroWidthLabel, emojiTitle, onlyHidden)), RECEIVED);
 
-        assertThat(result.sources()).extracting(ChatbotSourceValidator.StoredSource::url)
-                .containsExactly("https://example.com/b");
-        assertThat(result.sources().get(0).sectionLabel()).isNull();
+        assertThat(result.basisType()).isEqualTo("WEB");
+        assertThat(result.sources()).extracting(ChatbotSourceValidator.StoredSource::title)
+                .containsExactly("공식문서", "문서 후기", "우리 가족👨👩 이사 후기");
+        assertThat(result.sources().get(1).sectionLabel()).isEqualTo("교통");
     }
 
     @Test

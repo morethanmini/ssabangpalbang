@@ -71,7 +71,7 @@ public class ChatbotSourceValidator {
     }
 
     enum DropReason {
-        NULL_ENTRY, UNKNOWN_TYPE, UNSAFE_TITLE, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT,
+        NULL_ENTRY, UNKNOWN_TYPE, INVALID_TITLE, REPORT_ID_MISMATCH, REPORT_NOT_IN_APARTMENT,
         UNSAFE_URL, TOO_MANY
     }
 
@@ -129,8 +129,8 @@ public class ChatbotSourceValidator {
         if (kind == null) {
             return DropReason.UNKNOWN_TYPE;
         }
-        if (!isDisplayableTitle(source.title())) {
-            return DropReason.UNSAFE_TITLE;
+        if (displayableTitleOrNull(source.title()) == null) {
+            return DropReason.INVALID_TITLE;
         }
         return switch (kind) {
             case REPORT -> {
@@ -152,7 +152,7 @@ public class ChatbotSourceValidator {
                 source.sourceType(),
                 kind == Kind.REPORT ? source.sourceId() : null,
                 kind == Kind.REPORT ? source.reportId() : null,
-                source.title(),
+                displayableTitleOrNull(source.title()),
                 displayableLabelOrNull(source.sectionLabel()),
                 kind == Kind.WEB ? source.url() : null,
                 isoTimeOrNull(source.sourceAt()),
@@ -161,24 +161,35 @@ public class ChatbotSourceValidator {
         );
     }
 
-    /** 비어 있지 않고 300자 이하이며 화면을 속이는 숨은 문자(제어·서식 문자)가 없는 제목이다. */
-    static boolean isDisplayableTitle(String title) {
-        return title != null && !title.isBlank() && title.length() <= MAX_TITLE_LENGTH && !hasHiddenCharacter(title);
+    /**
+     * 화면에 보일 제목. 숨은 서식 문자(U+202E 방향 바꿈, U+200B·U+200D 폭 없음 등)는 지우고 제어 문자는 공백으로 바꾼다
+     * (이모지 결합 문자 때문에 정상 출처를 버리지 않도록 버리지 않고 정리한다). 정리 뒤 비었거나 300자를 넘으면 null이다.
+     */
+    static String displayableTitleOrNull(String title) {
+        String cleaned = cleanText(title);
+        return cleaned == null || cleaned.length() > MAX_TITLE_LENGTH ? null : cleaned;
     }
 
-    /** 항목 라벨은 100자 이하이고 숨은 문자가 없을 때만 남긴다. */
+    /** 항목 라벨도 같은 방식으로 정리하고, 비었거나 100자를 넘으면 null이다. */
     static String displayableLabelOrNull(String label) {
-        return label == null || label.length() > MAX_SECTION_LABEL_LENGTH || hasHiddenCharacter(label) ? null : label;
+        String cleaned = cleanText(label);
+        return cleaned == null || cleaned.length() > MAX_SECTION_LABEL_LENGTH ? null : cleaned;
     }
 
-    private static boolean hasHiddenCharacter(String value) {
+    private static String cleanText(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder cleaned = new StringBuilder(value.length());
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (Character.isISOControl(c) || Character.getType(c) == Character.FORMAT) {
-                return true;
+            if (Character.getType(c) == Character.FORMAT) {
+                continue;
             }
+            cleaned.append(Character.isISOControl(c) ? ' ' : c);
         }
-        return false;
+        String result = cleaned.toString().strip();
+        return result.isEmpty() ? null : result;
     }
 
     private static Kind kindOf(String sourceType) {

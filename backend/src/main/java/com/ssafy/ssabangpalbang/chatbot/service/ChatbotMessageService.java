@@ -140,7 +140,8 @@ public class ChatbotMessageService {
 
     /** 저장 규칙(ChatbotSourceValidator)과 같은 기준으로 다시 보고, 유형에 맞지 않는 필드는 비운다. */
     private static SourceBody visibleOrNull(SourceBody source, Set<Long> visibleReports) {
-        if (source == null || !ChatbotSourceValidator.isDisplayableTitle(source.title())) {
+        String title = source == null ? null : ChatbotSourceValidator.displayableTitleOrNull(source.title());
+        if (title == null) {
             return null;
         }
         String sectionLabel = ChatbotSourceValidator.displayableLabelOrNull(source.sectionLabel());
@@ -149,14 +150,14 @@ public class ChatbotMessageService {
             case "REPORT" -> source.reportId() != null
                     && (source.sourceId() == null || source.sourceId().equals(source.reportId()))
                     && visibleReports.contains(source.reportId())
-                    ? new SourceBody(type, source.sourceId(), source.reportId(), source.title(), sectionLabel,
+                    ? new SourceBody(type, source.sourceId(), source.reportId(), title, sectionLabel,
                             null, source.observedAt(), source.retrievedAt(), null, null, null)
                     : null;
             case "WEB" -> ChatbotSourceValidator.isSafeWebUrl(source.url())
-                    ? new SourceBody(type, null, null, source.title(), sectionLabel,
+                    ? new SourceBody(type, null, null, title, sectionLabel,
                             source.url(), source.observedAt(), source.retrievedAt(), null, null, null)
                     : null;
-            case "REAL_ESTATE_TRANSACTION" -> new SourceBody(type, null, null, source.title(), sectionLabel,
+            case "REAL_ESTATE_TRANSACTION" -> new SourceBody(type, null, null, title, sectionLabel,
                     null, source.observedAt(), source.retrievedAt(), null, null, source.transactionFilter());
             default -> null;
         };
