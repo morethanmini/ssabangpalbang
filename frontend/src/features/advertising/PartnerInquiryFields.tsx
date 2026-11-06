@@ -45,11 +45,12 @@ export function PartnerInquiryFields({
     DateTimePickerAndroid.open({
       value: selected,
       mode: 'date',
+      timeZoneName: 'Asia/Seoul',
       minimumDate: new Date(),
       onChange: (event, next) => {
         if (event.type === 'set' && next)
           onChange({
-            desiredDate: `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`,
+            desiredDate: new Date(next.valueOf() + 9 * 3600_000).toISOString().slice(0, 10),
           });
       },
     });

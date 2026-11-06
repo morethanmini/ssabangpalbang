@@ -20,3 +20,14 @@ test('partner sheet creates the right kind and opens own history only after rece
   control(view,'상담 신청 접수').props.onPress();await view.settle();assert.match(words(view),/아직 업체에 전달되지/);
   control(view,'내 제휴 상담 요청 보기').props.onPress();assert.equal(history,1);assert.equal(control(view,'휴대전화 번호'),undefined);view.unmount();
 });
+test('native calendar round-trip and minimum day stay in KST across device zones',async()=>{
+  const original=process.env.TZ;
+  try {for(const zone of ['Asia/Seoul','America/Los_Angeles']){
+    process.env.TZ=zone;let picker;const changes=[];const fixed=Date.parse('2026-11-06T23:30:00Z');
+    class Clock extends Date {constructor(...args){super(...(args.length?args:[fixed]));} static now(){return fixed;}}
+    const view=await mount('PartnerInquiryFields',{value:{desiredDistrict:'11680',desiredDate:'2026-11-09',housingAreaSqm:'',requestNote:''},errors:{},allowedDistrictCodes:['11680'],editable:true,onChange:p=>changes.push(p)},{...pure,Date:Clock,Platform:{OS:'android'},DateTimePickerAndroid:{open:options=>{picker=options;}}});
+    control(view,'희망 일정 선택').props.onPress();assert.equal(picker.timeZoneName,'Asia/Seoul');
+    assert.equal(new Date(picker.minimumDate.valueOf()+9*3600_000).toISOString().slice(0,10),'2026-11-07');
+    picker.onChange({type:'set'},picker.value);assert.deepEqual(changes,[{desiredDate:'2026-11-09'}],zone);view.unmount();
+  }}finally {if(original===undefined)delete process.env.TZ;else process.env.TZ=original;}
+});

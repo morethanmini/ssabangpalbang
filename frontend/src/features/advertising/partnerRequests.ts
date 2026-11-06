@@ -8,6 +8,7 @@ export type PartnerRequest = {
   resourceId: number;
   lifecycle: 'ACTIVE' | 'WITHDRAWN' | 'CANCELLED' | 'COMPLETED' | 'EXPIRED';
   deliveryStatus: 'NOT_DELIVERED' | 'DELIVERED';
+  acceptanceStatus: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   receivedAt: string;
   version: number;
   recipientName: string;
@@ -37,6 +38,7 @@ function parse(v: unknown): PartnerRequest {
     !['MOVING', 'INTERIOR'].includes(r.kind as string) ||
     !['ACTIVE', 'WITHDRAWN', 'CANCELLED', 'COMPLETED', 'EXPIRED'].includes(r.lifecycle as string) ||
     !['NOT_DELIVERED', 'DELIVERED'].includes(r.deliveryStatus as string) ||
+    !['PENDING', 'ACCEPTED', 'REJECTED'].includes(r.acceptanceStatus as string) ||
     !['NONE', 'REQUIRED', 'REQUESTED', 'CONFIRMED'].includes(r.deletionFollowUp as string) ||
     !Number.isSafeInteger(r.version) ||
     (r.version as number) < 0 ||
@@ -56,6 +58,7 @@ function parse(v: unknown): PartnerRequest {
     kind: r.kind as PartnerInquiryKind,
     lifecycle: r.lifecycle as PartnerRequest['lifecycle'],
     deliveryStatus: r.deliveryStatus as PartnerRequest['deliveryStatus'],
+    acceptanceStatus: r.acceptanceStatus as PartnerRequest['acceptanceStatus'],
     receivedAt: r.receivedAt,
     version: r.version as number,
     recipientName: r.recipientName,
@@ -67,7 +70,20 @@ export function partnerRequestStatus(item: PartnerRequest): string {
   if (item.lifecycle === 'CANCELLED') return '신청 취소';
   if (item.lifecycle === 'COMPLETED') return '상담 종료';
   if (item.lifecycle === 'EXPIRED') return '접수 만료';
+  if (item.deliveryStatus === 'DELIVERED' && item.acceptanceStatus === 'REJECTED')
+    return '업체 상담 불가';
+  if (item.deliveryStatus === 'DELIVERED' && item.acceptanceStatus === 'ACCEPTED')
+    return '업체 수락';
   return item.deliveryStatus === 'DELIVERED' ? '업체 전달' : '접수 완료';
+}
+export function partnerRequestDetail(item: PartnerRequest): string | null {
+  if (item.lifecycle !== 'ACTIVE') return null;
+  if (item.deliveryStatus !== 'DELIVERED')
+    return '업체 전달 전이에요. 연락을 받기까지 시간이 걸릴 수 있어요.';
+  if (item.acceptanceStatus === 'REJECTED') return '업체에서 이번 상담을 받기 어렵다고 답했어요.';
+  if (item.acceptanceStatus === 'ACCEPTED')
+    return '업체가 상담 요청을 수락했어요. 상담·견적 수락이나 계약 완료는 아니에요.';
+  return '신청 정보가 업체에 전달되었어요. 업체 확인을 기다리고 있어요.';
 }
 /** Per-screen, memory-only history. No global query/store persistence. */
 export function createPartnerRequestsSession(deps: {

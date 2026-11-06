@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadModule } from './testUtils/loadModule.mjs';
-const {createPartnerRequestsSession}=await loadModule('partnerRequests');
+const {createPartnerRequestsSession,partnerRequestStatus}=await loadModule('partnerRequests');
 const ID='00000000-0000-4000-8000-000000000001';
-const item=(n=1)=>({id:`${String(n).padStart(8,'0')}-0000-4000-8000-000000000001`,businessId:7,kind:'MOVING',resourceId:41,lifecycle:'ACTIVE',deliveryStatus:'NOT_DELIVERED',receivedAt:'2026-11-06T00:00:00Z',version:0,recipientName:'가상 이사 업체',deletionFollowUp:'NONE'});
+const item=(n=1)=>({id:`${String(n).padStart(8,'0')}-0000-4000-8000-000000000001`,businessId:7,kind:'MOVING',resourceId:41,lifecycle:'ACTIVE',deliveryStatus:'NOT_DELIVERED',acceptanceStatus:'PENDING',receivedAt:'2026-11-06T00:00:00Z',version:0,recipientName:'가상 이사 업체',deletionFollowUp:'NONE'});
 const response=(data,status=200)=>new Response(JSON.stringify({success:status===200,code:status===200?'INQUIRY_SUCCESS':'INQUIRY_CONFLICT',data}),{status});
 function setup(handler){const calls=[];let live=true;const s=createPartnerRequestsSession({sessionVersion:9,id:()=>ID,isCurrent:()=>live,transport:async(path,init,auth)=>{calls.push({path,init,auth});return handler(path,init,calls);}});return{s,calls,leave:()=>{live=false;}};}
 test('own partner list is filtered, deduped, paginated and never retains contact fields',async()=>{
@@ -36,4 +36,13 @@ test('version rejection requires refresh; malformed foreign-kind list is not acc
 });
 test('account exit clears rows and ignores late own-history response',async()=>{
   let done;const {s,leave}=setup(()=>new Promise(r=>{done=r;}));const pending=s.load();await new Promise(r=>setTimeout(r,0));leave();done(response([item()]));await pending;assert.equal(s.getSnapshot().phase,'CLOSED');assert.deepEqual(s.getSnapshot().items,[]);
+});
+test('existing recipient acceptance/refusal is preserved and distinct; ended lifecycle takes precedence',async()=>{
+  const expected={PENDING:'업체 전달',ACCEPTED:'업체 수락',REJECTED:'업체 상담 불가'};
+  for(const [acceptanceStatus,label] of Object.entries(expected)){
+    const {s}=setup(()=>response([{...item(),deliveryStatus:'DELIVERED',acceptanceStatus}]));await s.load();
+    const row=s.getSnapshot().items[0];assert.equal(row.acceptanceStatus,acceptanceStatus);assert.equal(partnerRequestStatus(row),label);
+    assert.equal(partnerRequestStatus({...row,lifecycle:'WITHDRAWN'}),'동의 철회');assert.equal(partnerRequestStatus({...row,lifecycle:'COMPLETED'}),'상담 종료');
+  }
+  const invalid=setup(()=>response([{...item(),acceptanceStatus:'UNKNOWN'}]));await invalid.s.load();assert.equal(invalid.s.getSnapshot().phase,'ERROR');
 });

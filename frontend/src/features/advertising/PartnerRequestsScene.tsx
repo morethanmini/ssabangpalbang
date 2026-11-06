@@ -25,6 +25,7 @@ import type { PresaleFeedTransport } from './presaleFeed';
 import {
   createPartnerRequestsSession,
   partnerRequestStatus,
+  partnerRequestDetail,
   type PartnerRequest,
   type PartnerRequestsSession,
   type PartnerRequestsSnapshot,
@@ -179,11 +180,7 @@ export function PartnerRequestsScene({
               신청
             </Text>
             {item.lifecycle === 'ACTIVE' ? (
-              <Text style={styles.description}>
-                {item.deliveryStatus === 'DELIVERED'
-                  ? '신청 정보가 업체에 전달되었어요.'
-                  : '업체 전달 전이에요. 연락을 받기까지 시간이 걸릴 수 있어요.'}
-              </Text>
+              <Text style={styles.description}>{partnerRequestDetail(item)}</Text>
             ) : null}
             {['REQUIRED', 'REQUESTED'].includes(item.deletionFollowUp) ? (
               <Text style={styles.description}>업체에 전달된 정보 삭제 확인 중</Text>
