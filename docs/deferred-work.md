@@ -117,3 +117,19 @@
 - source_spec: `docs/review/spec-s15p31f104-98.md`
   summary: T6 로그 점검 허용 목록을 파일+토큰보다 좁은 단위(행 또는 호출)로 바꾸고, 푸시 리스너가 예외 객체 전체를 남기는 로그와 `toString()` 경유 노출을 점검한다.
   evidence: 푸시 리스너 6개 파일은 `token`이 통째로 허용돼 같은 파일의 새 토큰 원문 로그를 잡지 못한다. 정적 점검은 예외 메시지·`toString()` 내용을 볼 수 없다(BE-016 L5와 같은 항목).
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: 거리 추천 정렬에서 1m 미만 차이 후보를 동률로 묶은 뒤 동 번호 일치 건수로 순서를 정하도록 정렬 기준을 맞춘다.
+  evidence: GapRecommendationRanker는 반올림한 정수 m로 먼저 정렬하므로 55.4m(동 번호 일치 0)와 55.6m(117건)는 둘 다 distanceTied=true인데도 거리만으로 순서가 정해진다.
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: PENDING 실거래 결손의 aptSeq 조회(payload->>'aptSeq')에 인덱스를 둘지 검토한다.
+  evidence: AptSeqGeocodeRepository.findPendingGaps와 기존 AdminTransactionGapRepository가 PENDING TRANSACTION 결손 약 4.2만 행의 JSONB를 상태·유형 인덱스 앞부분으로만 걸러 훑는다.
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: 거리 추천 후보의 address·dongName을 API.md와 관리자 웹 타입에서 nullable로 표기한다.
+  evidence: apartment.address·dong_name은 NOT NULL이 아니지만 docs/API.md 필드표와 admin/src/api/transactionGaps.ts 타입은 non-null로 적혀 있다(화면은 이미 null을 처리).
+
+- source_spec: `docs/review/spec-geo-candidate-recommend.md`
+  summary: Be033ErdV7ConstraintPostgresTest 제약 매니페스트에 BM·사진 기능 테이블 제약을 추가한다.
+  evidence: V83·V89·V93~V95·V97(field_photo_draft, business_performance, bm_billing 등 18개 테이블) 제약 104개가 실제 스키마에만 있어 제약 목록 일치 테스트가 실패한다(geo-candidate-recommend 검증 중 확인, 이번 변경과 무관).
