@@ -44,6 +44,7 @@ public class PhotoJobKafkaResultListener {
     private static final int MAX_OBSERVATION_ID_LENGTH = 50;
     private static final int MAX_SUGGESTION_TEXT_LENGTH = 2000;
     private static final int MAX_REASON_LENGTH = 500;
+    private static final int MAX_ITEM_CODE_LENGTH = 64;
     private static final Set<String> UNCERTAINTIES = Set.of("LOW", "MEDIUM", "HIGH");
 
     private final ObjectMapper objectMapper;
@@ -124,7 +125,8 @@ public class PhotoJobKafkaResultListener {
         for (PhotoJobResultMessage.SuggestionItem item : suggestion.suggestions()) {
             require(item != null, "suggestion.suggestions");
             requireText(item.observationId(), "suggestion.observationId", MAX_OBSERVATION_ID_LENGTH);
-            require(item.checklistItemId() != null && item.checklistItemId() >= 1, "suggestion.checklistItemId");
+            require(item.checklistItemId() == null || item.checklistItemId() >= 1, "suggestion.checklistItemId");
+            require(item.itemCode() == null || item.itemCode().length() <= MAX_ITEM_CODE_LENGTH, "suggestion.itemCode");
             requireText(item.observationText(), "suggestion.observationText", MAX_SUGGESTION_TEXT_LENGTH);
             require(item.reason() == null || item.reason().length() <= MAX_REASON_LENGTH, "suggestion.reason");
             require(UNCERTAINTIES.contains(item.uncertainty()), "suggestion.uncertainty");
@@ -218,11 +220,17 @@ public class PhotoJobKafkaResultListener {
         require(message.stage() != null, "stage");
         // 관찰(AI-004)은 GPU 워커가 내부 API로 돌려준다.
         require(message.stage() != PhotoJobStage.OBSERVATION, "stage");
-        // 품질 점검은 schemaVersion 1, BE-076 분석 단계는 2다.
-        int expectedVersion = message.stage().isDraftAnalysis()
-                ? PhotoJobRequestMessage.DRAFT_ANALYSIS_SCHEMA_VERSION
-                : PhotoJobRequestMessage.CURRENT_SCHEMA_VERSION;
-        require(Integer.valueOf(expectedVersion).equals(message.schemaVersion()), "schemaVersion");
+        // 품질 점검은 schemaVersion 1, BE-076 분석 단계는 2다. 항목 추천은 전체 목록 추천(3)도 받는다.
+        if (message.stage() == PhotoJobStage.ITEM_SUGGESTION) {
+            require(Integer.valueOf(PhotoJobRequestMessage.DRAFT_ANALYSIS_SCHEMA_VERSION).equals(message.schemaVersion())
+                    || Integer.valueOf(PhotoJobRequestMessage.CATALOG_SUGGESTION_SCHEMA_VERSION)
+                    .equals(message.schemaVersion()), "schemaVersion");
+        } else {
+            int expectedVersion = message.stage().isDraftAnalysis()
+                    ? PhotoJobRequestMessage.DRAFT_ANALYSIS_SCHEMA_VERSION
+                    : PhotoJobRequestMessage.CURRENT_SCHEMA_VERSION;
+            require(Integer.valueOf(expectedVersion).equals(message.schemaVersion()), "schemaVersion");
+        }
         require(message.status() != null, "status");
         require(message.jobId().equals(key), "Kafka key");
     }
