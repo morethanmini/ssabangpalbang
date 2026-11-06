@@ -41443,3 +41443,20 @@ PRODUCTION은 실청구 미지원으로 `available:false,unavailableReason:LIVE_
 응답은 `INQUIRY_SUCCESS`/no-store, 기존 terms + `kind:BROKER_LISTING`, `resourceId:listingId`. 기존 POST `/api/v1/advertising/inquiries`에 해당 kind/resourceId/실제 recipientBusinessId/동의 버전·명시 동의·연락처를 제출한다. 미인증 401, 잘못된 ID 400, 없는/검수 전/중지/거래완료/만료 매물 404, 정책 미준비 503. 공개 매물 DTO·DB·Flyway·운영 gate 변경은 없다. 기존 PRESALE terms와 접수 계약은 유지한다.
 
 앱은 LIVE 매물 상세에서만 기존 스타일의 문의 sheet를 열고, 접수 직전 안내 변경 재동의·서버 자격 재검증·사용자별 같은 요청 멱등 재확인·입력의 화면 로컬 수명주기를 적용한다. 접수와 전달·상담/계약 완료·유효 문의/청구는 구분한다. 상세 [FE-027 계약](requirements/FE-027.md).
+
+## BE-051 중개사 월정액 광고료 대조 API (2026-11-06)
+
+`GET /api/v1/admin/bm/businesses/{businessId}/billing/invoices/{id}/broker-reconciliation?after=0`
+
+관리자 BM 로그인 쿠키 전용/no-store, `app.billing.enabled` 기본 false. BROKER 사무소 월정액만 조회한다. 다른 사업자/없는 청구서는 404 BILLING_NOT_FOUND, 비 BROKER 청구/음수 after는 400, 미인증 401, 권한 없음/회수 403, 기본 비활성 503 BILLING_DISABLED, 스냅샷 동시 충돌 409 BILLING_CONFLICT. 앱 JWT나 성과 조회 grant는 사용할 수 없다.
+
+`data`: mode=TEST_ONLY, liveBillingEnabled=false, billingBasis=MONTHLY_EXPOSURE, inquiriesAffectPrice=false, adjustmentPolicy=ADMIN_EVIDENCED_MANUAL, asOf, contract, invoice, checks, office, listings, inquiries, history, reviewReasons.
+
+- checks.expectedOriginal(net/tax/total)는 계약 월정액 1단위. mismatches는 INVOICE_CONTRACT_MISMATCH/INVOICE_PERIOD_MISMATCH/QUANTITY_MISMATCH/ORIGINAL_AMOUNT_MISMATCH. 조정 후 금액이 아니라 불변 원금을 대조한다.
+- office: 현재 id/version/status/deleted/validUntil/collectible/blockers, 없는 원본은 null. 사무소 연락처·검수 원문은 반환하지 않는다. blockers는 OFFICE_DELETED/OFFICE_NOT_VERIFIED/BUSINESS_INELIGIBLE/BUSINESS_CHANGED/VERIFICATION_INVALID/VERIFICATION_EXPIRED/REGION_INVALID.
+- listings: currentStateOnly=true, totalRetained/activeStatus/suspended/deleted/reviewPending/completedOrExpired. 현재 상태일 뿐 과거 월별 집행/노출 증거가 아니며 activeStatus는 공개 적격 매물 수가 아니다. lifecycle 집계는 status 집계와 겹칠 수 있다.
+- inquiries: retentionLimited=true, timeBasis=RECEIVED_AT_KST_HALF_OPEN, received/pending/valid/invalid/disputed/cancelled/withdrawn/expired/completed. 수신 사업자+사무소의 매물, KST 청구월 `[from,to)`의 접수, received_at≤asOf, 미만료 보존 행만 집계한다. 유효성별 수와 lifecycle별 수는 서로 겹칠 수 있다. 문의 건수는 청구 수량·가격을 변경하지 않는다.
+- history: items 최대 100건의 기존 청구 감사 DTO, nextAfter(다음 페이지가 있을 때 마지막 operation id, 없으면 null). 동일 스냅샷 기준. 계약 감사는 기존 계약 history API 사용.
+- reviewReasons: CURRENT_LISTING_STATE_ONLY/RETAINED_INQUIRIES_ONLY를 항상 명시하고, 원장 holdReasons·대조 불일치·사무소 blockers·OFFICE_SOURCE_MISSING/LISTING_STATE_REVIEW_REQUIRED/INQUIRY_REVIEW_REQUIRED/PERIOD_STILL_OPEN 및 해당 시 MANUAL_ADJUSTMENT_REVIEW_REQUIRED. 0건 또는 현재 중지 상태만으로 자동 감액하지 않는다.
+
+기존 계약/청구 API의 BROKER 자원은 officeId이며, 온전한 달력 월당 수량 1·중복 기간 차단·문의 source 예약 없음이다. 검수 무효/정지/삭제/사업자 버전 변경 시 후속 서명·예상·신규 청구·발행·양수 수납을 차단하고 기존 원장·증빙 감액·입금 취소는 보존한다. 실제 가격·이의제기/감액 기간 등은 팀 합의 필요. 신규 Flyway/ERD 변경·실청구·운영 활성화 없음. 상세 [BE-051 요구사항](requirements/BE-051.md).

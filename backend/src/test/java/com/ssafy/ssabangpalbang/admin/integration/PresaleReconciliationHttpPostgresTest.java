@@ -23,7 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes=BmAdminIntegrationTestSupport.TestApplication.class,properties={
     "spring.jpa.hibernate.ddl-auto=validate","spring.flyway.enabled=true","app.billing.enabled=true"})
 @Import({BillingService.class,BillingSourceService.class,BillingPolicy.Registration.class,InquiryPolicy.Registration.class,
-    AdminBillingController.class,PresaleReconciliationService.class,AdminPresaleReconciliationController.class})
+    AdminBillingController.class,PresaleReconciliationService.class,AdminPresaleReconciliationController.class,
+    BrokerReconciliationService.class,AdminBrokerReconciliationController.class})
 class PresaleReconciliationHttpPostgresTest extends BmAdminIntegrationTestSupport {
     @Container static final PostgreSQLContainer<?> PG=Be033PostgresContainerFactory.create();
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
@@ -149,5 +150,10 @@ class PresaleReconciliationHttpPostgresTest extends BmAdminIntegrationTestSuppor
             .andExpect(jsonPath("$.data.reviewReasons",org.hamcrest.Matchers.hasItem("CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED")))
             .andExpect(jsonPath("$.data.checks.expectedOriginal.total").value(11000))
             .andExpect(jsonPath("$.data.invoice.total").value(11000));
+    }
+    @Test void presaleInvoiceCannotBePresentedAsBrokerMonthlyEvidence()throws Exception {
+        var f=fixture();
+        mvc.perform(get(f.billing()+"/invoices/"+f.invoice()+"/broker-reconciliation").secure(true).cookie(f.cookies().session()))
+            .andExpect(status().isBadRequest());
     }
 }
