@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportDetailResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
 import com.ssafy.ssabangpalbang.report.repository.ReportDetailQueryRepository;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +57,8 @@ class ReportDetailServiceTest {
     private ReportDetailQueryRepository reportDetailQueryRepository;
     @Mock
     private Validator validator;
+    @Mock
+    private ReportPublicationService reportPublicationService;
 
     private ObjectMapper objectMapper;
     private ReportDetailService service;
@@ -65,9 +70,12 @@ class ReportDetailServiceTest {
                 memberRepository,
                 reportDetailQueryRepository,
                 objectMapper,
-                validator
+                validator,
+                reportPublicationService
         );
         stubActiveMember();
+        lenient().when(reportPublicationService.findLiveForReport(any()))
+                .thenReturn(Optional.empty());
         lenient().when(validator.validate(any(
                         ReportGenerationResultRequest.class
                 )))
@@ -178,6 +186,73 @@ class ReportDetailServiceTest {
         assertThat(response.viewer().canViewEvidenceList()).isFalse();
         assertThat(response.viewer().canViewEvidenceOriginal()).isFalse();
         assertThat(response.viewer().canFavorite()).isTrue();
+    }
+
+    @Test
+    void 공개본이_있으면_비참여자에게도_비식별_공개_사진을_준다()
+            throws Exception {
+        when(reportDetailQueryRepository.findDetail(MEMBER_ID, REPORT_ID))
+                .thenReturn(Optional.of(detailRow(
+                        ReportStatus.DONE,
+                        false,
+                        true,
+                        false,
+                        resultJson()
+                )));
+        when(reportDetailQueryRepository.findEvidenceRows(REPORT_ID))
+                .thenReturn(evidenceRows());
+        ReportPublicationResponse.PhotoView photo =
+                new ReportPublicationResponse.PhotoView(
+                        501L,
+                        "교통",
+                        "https://media.example/masked/501.jpg",
+                        Instant.parse("2026-07-25T07:00:00Z")
+                );
+        when(reportPublicationService.findLiveForReport(REPORT_ID))
+                .thenReturn(Optional.of(new ReportPublicationResponse(
+                        31L,
+                        REPORT_ID,
+                        1,
+                        3L,
+                        "테스트 아파트",
+                        LocalDate.parse("2026-07-25"),
+                        COMPLETED_AT,
+                        null,
+                        List.of(photo),
+                        List.of()
+                )));
+
+        ReportDetailResponse response = service.getDetail(
+                MEMBER_ID,
+                REPORT_ID
+        );
+
+        assertThat(response.viewer().isParticipant()).isFalse();
+        assertThat(response.viewer().canViewEvidenceOriginal()).isFalse();
+        assertThat(response.publication()).isNotNull();
+        assertThat(response.publication().publicationId()).isEqualTo(31L);
+        assertThat(response.publication().photos()).containsExactly(photo);
+    }
+
+    @Test
+    void 공개본이_없으면_공개_사진은_null이다() throws Exception {
+        when(reportDetailQueryRepository.findDetail(MEMBER_ID, REPORT_ID))
+                .thenReturn(Optional.of(detailRow(
+                        ReportStatus.DONE,
+                        false,
+                        true,
+                        false,
+                        resultJson()
+                )));
+        when(reportDetailQueryRepository.findEvidenceRows(REPORT_ID))
+                .thenReturn(evidenceRows());
+
+        ReportDetailResponse response = service.getDetail(
+                MEMBER_ID,
+                REPORT_ID
+        );
+
+        assertThat(response.publication()).isNull();
     }
 
     @Test

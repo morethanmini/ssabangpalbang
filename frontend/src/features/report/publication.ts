@@ -92,6 +92,24 @@ export interface ReportPublication {
   excludedPhotos: ExcludedPhotoCount[];
 }
 
+/** 리포트 상세(GET /api/v1/reports/{id})에 붙는 살아 있는 공개본. 비참여자에게도 같은 값이 온다. */
+export interface ReportDetailPublication {
+  publicationId: number;
+  photos: PublicationPhoto[];
+}
+
+/**
+ * 리포트 상세에서 보여 줄 공개 사진. 공개본이 없거나 철회됐거나(null), 승인된 사진이 0장이면 null.
+ * 서버가 publication 필드를 아직 안 주는 옛 응답(undefined)도 null 로 본다.
+ */
+export function detailPublicPhotos(
+  publication: ReportDetailPublication | null | undefined,
+): ReportDetailPublication | null {
+  if (!publication || !hasPublication(publication.publicationId)) return null;
+  const photos = Array.isArray(publication.photos) ? publication.photos : [];
+  return photos.length > 0 ? { publicationId: publication.publicationId, photos } : null;
+}
+
 /** 목록 항목의 publicationId 가 열 수 있는 공개본인지. null·0·음수·소수는 공개본 없음. */
 export function hasPublication(publicationId: number | null | undefined): publicationId is number {
   return typeof publicationId === 'number' && Number.isSafeInteger(publicationId) && publicationId > 0;

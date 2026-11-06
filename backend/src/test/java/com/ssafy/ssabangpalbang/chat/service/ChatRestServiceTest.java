@@ -343,6 +343,7 @@ class ChatRestServiceTest {
         ReflectionTestUtils.setField(message, "createdAt", Instant.parse("2026-08-12T00:00:00Z"));
         when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
                 .thenReturn(Optional.of(message));
+        when(chatMessageRepository.findBlockerIdsOfSender(MEMBER_ID)).thenReturn(List.of(77L));
 
         ChatMessageDeleteResponse response =
                 chatRestService.deleteMessage(STUDY_ID, MEMBER_ID, 11L);
@@ -357,6 +358,8 @@ class ChatRestServiceTest {
         assertThat(captor.getValue().payload().deleted()).isTrue();
         assertThat(captor.getValue().payload().content()).isNull();
         assertThat(captor.getValue().payload().image()).isNull();
+        // BE-035: 작성자를 차단한 회원에게는 삭제 프레임도 보내지 않는다.
+        assertThat(captor.getValue().hiddenFromMemberIds()).containsExactly(77L);
     }
 
     @Test
@@ -455,6 +458,8 @@ class ChatRestServiceTest {
         when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
                 .thenReturn(Optional.of(message));
 
+        when(chatMessageRepository.findBlockerIdsOfSender(MEMBER_ID)).thenReturn(List.of(77L));
+
         ChatMessageEditResponse response = chatRestService.editMessage(
                 STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("고친 내용 ")
         );
@@ -470,6 +475,7 @@ class ChatRestServiceTest {
         assertThat(captor.getValue().payload().deleted()).isFalse();
         assertThat(captor.getValue().payload().content()).isEqualTo("고친 내용");
         assertThat(captor.getValue().payload().editedAt()).isNotNull();
+        assertThat(captor.getValue().hiddenFromMemberIds()).containsExactly(77L);
     }
 
     @Test

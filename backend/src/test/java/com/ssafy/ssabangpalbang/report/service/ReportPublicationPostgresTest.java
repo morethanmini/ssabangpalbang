@@ -366,6 +366,36 @@ class ReportPublicationPostgresTest {
         assertThat(after.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.UNAVAILABLE, 1));
     }
 
+    /** S15P31F104-284(FE-047): 리포트 상세는 살아 있는 공개본의 승인된 비식별 사본만 받고, 철회·삭제되면 받지 않는다. */
+    @Test
+    void 리포트_상세용_공개본은_공개_뒤에만_있고_철회되거나_스터디가_삭제되면_비어_있다() {
+        long approved = photo(participant, "READY");
+        photo(participant, "READY");
+        consentAll();
+        long approvedCopy = latestDerivative(approved);
+        service.approvePhoto(participant, reportId, approved, approvedCopy);
+
+        assertThat(service.findLiveForReport(reportId)).isEmpty();
+
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        assertThat(service.findLiveForReport(reportId)).hasValueSatisfying(live -> {
+            assertThat(live.publicationId()).isEqualTo(publicationId);
+            assertThat(live.photos()).singleElement().satisfies(view -> {
+                assertThat(view.photoId()).isEqualTo(approvedCopy);
+                assertThat(view.url()).startsWith("https://media.test/");
+            });
+        });
+
+        service.withdraw(leader, reportId);
+        assertThat(service.findLiveForReport(reportId)).isEmpty();
+
+        service.publish(leader, reportId);
+        assertThat(service.findLiveForReport(reportId)).isPresent();
+        jdbc.update("UPDATE study SET deleted_at = now() WHERE id = ?", studyId);
+        assertThat(service.findLiveForReport(reportId)).isEmpty();
+    }
+
     @Test
     void 원본_스터디가_삭제되면_공개본도_조회되지_않는다() {
         consentAll();
