@@ -53,13 +53,29 @@ public record PhotoJobResultMessage(
     public record Observation(AnalysisState state, List<ObservationItem> observations, Meta meta) {
     }
 
+    /**
+     * 항목 추천 한 건. schemaVersion 3부터 {@code inChecklist}가 false면 {@code checklistItemId} 대신 전체 목록
+     * {@code itemCode}가 온다. 둘 중 하나만 차 있는지는 저장할 때 보고, 아니면 그 제안만 버린다.
+     */
     public record SuggestionItem(
             String observationId,
             Long checklistItemId,
             String observationText,
             String reason,
-            String uncertainty
+            String uncertainty,
+            Boolean inChecklist,
+            String itemCode
     ) {
+        /** schemaVersion 2 형태(내 체크리스트 항목). */
+        public SuggestionItem(
+                String observationId,
+                Long checklistItemId,
+                String observationText,
+                String reason,
+                String uncertainty
+        ) {
+            this(observationId, checklistItemId, observationText, reason, uncertainty, null, null);
+        }
     }
 
     public record Suggestion(AnalysisState state, List<SuggestionItem> suggestions, Meta meta) {

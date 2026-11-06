@@ -11,12 +11,18 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "ssabangpalbang.fieldvisit.photo-draft-analysis")
 public record PhotoDraftAnalysisProperties(
         @DefaultValue("false") boolean enabled,
-        @DefaultValue("200") int maxCandidates
+        @DefaultValue("200") int maxCandidates,
+        // 전체 목록 추천(schemaVersion 3). AI가 3을 받게 배포된 뒤 켠다. 끄면 내 체크리스트만 추천(2)으로 돌아간다.
+        @DefaultValue("false") boolean catalogSuggestionEnabled,
+        @DefaultValue("300") int maxCatalogCandidates
 ) {
 
     public PhotoDraftAnalysisProperties {
         if (maxCandidates < 1) {
             throw new IllegalArgumentException("photo-draft-analysis max-candidates must be positive");
+        }
+        if (maxCatalogCandidates < 1) {
+            throw new IllegalArgumentException("photo-draft-analysis max-catalog-candidates must be positive");
         }
     }
 }

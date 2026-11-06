@@ -61,3 +61,5 @@ Windows 전체 일반 테스트 실행은 Spring classpath 파일 탐색 지연�
 - frontend 전체 `npm test`: **436/436 PASS, fail/skip/cancel0**. `npm run lint`: 오류0, 기존 community.withSequence/home.hasUnread 경고2. `npm run typecheck`: 통과.
 - `InquiryWorkflowHttpTest`: **4/4 PASS, 실패·오류·skip0**(3m12s, 컴파일 포함). 실제 격리 PostgreSQL **48/48 PASS, 실패·오류·skip0**(2m13s): 매물14·기존 분양8·공통 문의26. 이 실행은 전체 일반 backend/모든 PG/admin/Android/실서버 재검증이 아니다.
 - Git blob 기반 migration guard는 통합 커밋 생성 후 같은 develop 기준으로 재실행하고 원격 현재 source의 `flyway-guard` 결과와 함께 MR에 기록한다. 이전 source pipeline 성공으로 간주하지 않는다. MR 자체 병합·배포·실제 문의 수집 활성화·Jira Done 처리는 하지 않는다.
+- 첫 동기화 커밋 `1f0c7dd4`는 로컬 guard PASS였으나 검증 중 develop에 사진 추천 V107(`3c5f0f31`)이 추가되어 원격에서 다시 차단됐다. 같은 브랜치에 새 develop을 정상 merge했고 SQL 원본은 그대로 보존했다. 최종 migration Git tree `7e4b051844cfa2d1b95edc08c9c0838968e6a858`은 이 target과 동일하다.
+- V107 통합 뒤 문의 HTTP **4/4 PASS(56s)** 및 격리 PG **48/48 PASS(1m34s)**를 다시 확인했다(매물14·분양8·공통26, 실패·오류·skip0). frontend Git tree `b8809113607b137c642a0b4982f3a7a03fc9de36`은 위436건·lint/typecheck를 검증한 버전과 같으며 문의 구현·테스트도 그대로다. 테스트하지 않은 전체 backend/admin/네이티브/운영 검증까지 성공으로 확장하지 않는다.

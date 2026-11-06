@@ -173,8 +173,35 @@ class PhotoJobKafkaResultListenerTest {
         );
     }
 
+    @Test
+    void 항목_추천_v3는_목록_항목_코드를_받고_빠진_필드는_null이다() {
+        receive("""
+                {"schemaVersion":3,"jobId":"pjob-1","attemptNo":1,"stage":"ITEM_SUGGESTION",
+                 "status":"COMPLETED","completedAt":"2026-10-30T20:00:02+09:00",
+                 "suggestion":{"state":"SUCCEEDED","suggestions":[
+                   {"observationId":"obs-1","inChecklist":true,"checklistItemId":501,
+                    "observationText":"t","reason":"r","uncertainty":"LOW"},
+                   {"observationId":"obs-2","inChecklist":false,"itemCode":"TRN_001",
+                    "observationText":"t","reason":"r","uncertainty":"MEDIUM"}],
+                   "meta":{"model":"m","promptVersion":"photo-item-suggestion-v3+photo-catalog-suggestion-v1"}}}
+                """);
+
+        org.mockito.ArgumentCaptor<PhotoJobResultMessage.Suggestion> captor =
+                org.mockito.ArgumentCaptor.forClass(PhotoJobResultMessage.Suggestion.class);
+        verify(handler).handleSuggestionCompleted(eq("pjob-1"), eq(1), captor.capture(), any(OffsetDateTime.class));
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().suggestions().get(0).itemCode()).isNull();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().suggestions().get(1).checklistItemId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().suggestions().get(1).itemCode())
+                .isEqualTo("TRN_001");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
+            // 품질 점검은 v3를 받지 않는다
+            """
+            {"schemaVersion":3,"jobId":"pjob-1","attemptNo":1,"stage":"QUALITY_CHECK",
+             "status":"PROCESSING","startedAt":"2026-10-30T20:00:00+09:00"}
+            """,
             // 관찰은 Kafka로 받지 않는다(GPU 워커 내부 API)
             """
             {"schemaVersion":2,"jobId":"pjob-1","attemptNo":1,"stage":"OBSERVATION",
