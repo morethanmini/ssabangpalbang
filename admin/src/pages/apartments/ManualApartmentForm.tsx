@@ -13,7 +13,7 @@ import {
 } from 'antd';
 import type { ReactNode } from 'react';
 
-import { CoordinateMap } from '@/components/apartment/CoordinateMap';
+import { KakaoCoordinateMap } from '@/components/apartment/KakaoCoordinateMap';
 import { BRAND } from '@/brand';
 
 import { AddressGeocodeField } from './AddressGeocodeField';
@@ -36,7 +36,7 @@ const OPTIONAL_PANEL_KEY = 'optional';
 
 /**
  * 수동 단지 등록·수정 공용 폼. 선택값(세대수·준공 연월·주차)은 비워 둘 수 있고, 비우면 null 로 보냅니다.
- * variant='standard'(기본, 수정 화면·지도 SDK 를 못 쓸 때 등록 화면): 위도·경도 입력칸과 Leaflet 지도 마커가 같은 폼 값을 봐서 서로 맞춰집니다.
+ * variant='standard'(기본, 수정 화면·지도 SDK 를 못 쓸 때 등록 화면): 위도·경도 입력칸과 좌표 지도(카카오, 키 없음·로드 실패면 Leaflet) 마커가 같은 폼 값을 봐서 서로 맞춰집니다.
  * variant='placeSearch'(등록 화면 카카오 지도 배치): 좌표 카드 대신 숨은 위도·경도 칸(검증 유지, 핀은 위 지도에서),
  * 선택 정보는 접은 "선택 항목"(펼침 상태는 부모가 제어), 주소·법정동코드 아래 안내 자리를 둡니다.
  */
@@ -245,7 +245,7 @@ export function ManualApartmentForm({
                 </Form.Item>
               </Col>
             </Row>
-            <CoordinateMap
+            <KakaoCoordinateMap
               latitude={latitude}
               longitude={longitude}
               onChange={disabled ? undefined : setCoordinate}

@@ -9,6 +9,7 @@
 - 최신 개인정보 정적 검사는 **15 findings/1 failure**: develop에서 새로 들어온 `ModerationPushListener.java:39 token`이다. 실제 인자는 `token.getDeviceId()`지만 기존 allowlist에 이 새 경로가 없다. 일반 검사 예외를 자동 추가하지 않았으며 해당 원본 코드도 변경하지 않았다. 이 실패와 제재 PG 실패는 병합 검토 시 별도 확인해야 한다. 비밀값 실제 노출 여부의 메모리 대조와 이 정적 식별자 검사를 혼동하지 않는다.
 - V106 SHA-256 `EE5ECD67A16B200DB160A592C591932676EFC8C4E5845352F4B633C45F2722B0`. 기존 SQL/운영 DB/스키마 이력 변경 없음. 테스트 실패를 숨기거나 Jira를 Done 처리하지 않는다.
 - V106·신고/제재 통합본의 일반 backend `test --no-daemon --console=plain`: **4107건 중4067 PASS/실패0/오류0/기존 조건부 local 인프라40skip, BUILD SUCCESSFUL(13m25s)**. JUnit XML534개 모두11/06 10:48 KST에 새로 작성됐다. 위 PG69건·개인정보 정적 검사는 별도이며 이 일반 test 성공이 두 검사 실패를 해소하지 않는다. 실인증·운영 배포·MR 병합은 실행하지 않았다.
+- 마지막 develop `a36cab0c`의 관리자 지도·사진 계약 문서 변경도 정상 merge했다. 전후 backend 트리 `ebae963a566de93045e930567e3e96cbed5d25cb`, infra 트리 `f0e693e63da378fd25c6c676646a30d409dbd83f`가 각각 동일함을 Git object로 확인했다. 따라서 위 테스트 대상 backend/infra 코드가 마지막 통합에서도 바뀌지 않았다. 관리자 소스는 target 그대로이며 관리자 UI/빌드 검증을 별도로 수행했다고 주장하지 않는다.
 
 ## 2026-11-06 MR !239 중간 develop·V105 통합 (3a93d87b 기준)
 
