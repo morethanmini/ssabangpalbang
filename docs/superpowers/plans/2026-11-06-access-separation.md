@@ -38,10 +38,10 @@
 - Consumes: 실제 AdminSessionAuthenticationFilter/JwtAuthenticationFilter, UgcRulesAgreementService.requireWritable(Long), MemberSanctionService, ContentReportController, InquiryWorkflowController/AdminInquiryWorkflowController.
 - Produces: 위 Review Focus 5개를 고정하는 재현 가능한 통합 테스트와 API 권한 매트릭스.
 
-- [ ] 조합별 테스트를 먼저 작성하고 실행한다. 기존 올바른 동작이 통과하면 회귀 근거로 기록하며 실패를 만들기 위해 제품을 깨지 않는다.
-- [ ] 실패 시 원인을 분리하고 원래 완료 기준에 해당하는 누락만 최소 수정 후 RED→GREEN을 확인한다.
-- [ ] 권한표·사업자 상태별 노출/문의/청구 경계·완료 근거를 문서화한다.
-- [ ] 새 PostgreSQL 테스트와 관련 기존 회귀, 전체 일반 테스트를 실행하고 결과를 기록한다.
+- [x] 조합별 테스트를 먼저 작성하고 실행한다. 기존 올바른 동작이 통과하면 회귀 근거로 기록하며 실패를 만들기 위해 제품을 깨지 않는다.
+- [x] 실패 시 누락만 최소 수정한다. 결과: 신규 테스트가 기존 제품에서 통과하여 제품 수정/RED→GREEN 대상 없음.
+- [x] 권한표·사업자 상태별 노출/문의/청구 경계·완료 근거를 문서화한다.
+- [x] 새 PostgreSQL 테스트와 관련 기존 회귀, 전체 일반 테스트를 실행하고 결과를 기록한다.
   - Run: `./backend/gradlew.bat -p backend postgresTest --tests '*AccessSeparationMatrixPostgresTest' --tests '*PresaleInquiryHttpPostgresTest' --tests '*BillingHttpPostgresTest' --tests '*BrokerReconciliationHttpPostgresTest' --tests 'com.ssafy.ssabangpalbang.billing.BillingPostgresTest' --no-daemon --console=plain`
   - Expected: failures/errors 0; 격리 DB, 운영 변경 없음.
 - [ ] 독립 리뷰 결과를 확인하고 중요 결함만 재현 테스트와 함께 수정한다. 완료 코드는 로컬에 보존한다.

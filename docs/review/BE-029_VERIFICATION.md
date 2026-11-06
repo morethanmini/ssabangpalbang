@@ -14,9 +14,22 @@
 
 1. 기준 단위 테스트: `AdminBmAccessServiceTest` 4, `AdminBusinessSessionGateTest` 1, `UgcRulesAgreementServiceTest` 5 → 10건, failures/errors0.
 2. 첫 신규 PostgreSQL 조합 테스트 → 9건, skipped/failures/errors0, BUILD SUCCESSFUL.
-3. 신규 11건 + 분양 문의 HTTP 8건 + 청구 HTTP 8건 → 27건, skipped/failures/errors0. 중개 정산/금융 상태 PostgreSQL 회귀를 추가 실행하여 최종 결과로 갱신 예정.
+3. 최종 PostgreSQL → 신규 권한 조합11 + 분양 문의 HTTP8 + 청구 HTTP8 + 중개 정산 HTTP8 + 금융 상태38 = **73건 전부 통과**, skipped/failures/errors0. BUILD SUCCESSFUL (3분57초).
 4. 전체 일반 백엔드 테스트 → 536개 클래스, 총4,165건 중4,125통과·기존 제외40, failures/errors0. BUILD SUCCESSFUL (12분30초).
 5. 마지막 독립 리뷰 → 대기.
+6. `migration_guard.py --repo . --base origin/develop --head HEAD` → MIGRATION_GUARD=PASS (기준 `b3fd88ed`, 검증 커밋 `68e9c93f`). Flyway 파일 변경 없음.
+
+실행 명령:
+
+```powershell
+./backend/gradlew.bat -p backend test --no-daemon --console=plain
+./backend/gradlew.bat -p backend postgresTest --tests '*AccessSeparationMatrixPostgresTest' --tests '*PresaleInquiryHttpPostgresTest' --tests '*BillingHttpPostgresTest' --tests '*BrokerReconciliationHttpPostgresTest' --tests 'com.ssafy.ssabangpalbang.billing.BillingPostgresTest' --no-daemon --console=plain
+```
+
+## 구현 중 판단
+
+- 기존 권한 로직은 재작성하지 않고 조합 회귀로 검증했다. 잘못 판단하면 권한 과대 허용/필수 경로 차단을 놓칠 수 있으므로 실제 HTTP·DB 양성/음성 사례를 추가하고 관련 회귀를 실행했다.
+- 계획에 쓴 중개 월 정산 테스트 이름을 실제 `BrokerReconciliationHttpPostgresTest`로 정정했다. 잘못된 glob이 검증을 누락시킬 수 있으므로 최종 명령과 XML에 이 클래스의8건 실행을 확인했다.
 
 ## 경계
 
