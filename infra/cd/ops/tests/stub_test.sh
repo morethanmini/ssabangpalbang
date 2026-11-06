@@ -73,6 +73,8 @@ case "$cmd" in
             *to_regclass*) cat "$S/pg_regclass" 2>/dev/null || echo t ;;
             # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
             *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*|*residence_evidence*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
+            # location usage ledger (S15P31F104-127): same count file
+            *location_usage_ledger*|*location_ledger_view_audit*|*field_visit_start_request*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
       kafka) case "$*" in
                *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
@@ -677,7 +679,9 @@ check "retentioncheck: counts and settings only, every lookup answered" \
   '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
   '^REDIS_APPENDONLY=yes ' '^RESIDENCE_EVIDENCE_ENABLED=ABSENT' '^RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=ABSENT' \
   '^RESIDENCE_EVIDENCE_STORED=0$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=0$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=0$' \
-  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden'
+  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden' \
+  '^LOCATION_LEDGER_PURGE_ENABLED=ABSENT' '^LOCATION_LEDGER_RETENTION_DAYS=180 \(ABSENT' '^LOCATION_LEDGER_ROWS=0$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=0$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=0$' '^START_FINGERPRINTS_PAST_30D=0$'
 
 # 67. ledgers purged before BE-016 still have actor notifications / intros / sent messages: re-purge decision
 retention_env; echo 3 > "$S/pg_count"; retention_run
@@ -725,7 +729,8 @@ check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQU
 retention_env; echo f > "$S/pg_regclass"; retention_run
 check "retentioncheck: residence evidence tables absent (before V88) are TABLE_ABSENT" \
   '^RESIDENCE_EVIDENCE_STORED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=TABLE_ABSENT$' \
-  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$'
+  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$' \
+  '^LOCATION_LEDGER_ROWS=TABLE_ABSENT$' '^LOCATION_LEDGER_PAST_RETENTION=TABLE_ABSENT$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$'
 
 # 77. tables present with rows, flags set in the app container: counts and true/false/OTHER only (no value)
 retention_env; echo 4 > "$S/pg_count"
@@ -797,6 +802,24 @@ retention_env; mkdir -p "$T/cfg/cd/daily-backup-20261102T062501Z"; touch "$T/cfg
 retention_run
 check "retentioncheck: daily backup dumps count as dumps" '^DUMP=age_days=0 path=.*/daily-backup-20261102T062501Z/prod\.dump$' \
   '^DUMPS_TOTAL=4$' '^DUMP_NEWEST_AGE_DAYS=0$' '^F104_OPS_RESULT=PASS$'
+
+# 88. location usage ledger (S15P31F104-127): flags and retention days from the app, counts only
+retention_env; echo 4 > "$S/pg_count"
+printf '%s\n' SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=true SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=365 \
+  SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS=7,9 >> "$S/app.env"
+retention_run
+check "retentioncheck: location ledger flag, retention days and counts (admin IDs never printed)" \
+  '^LOCATION_LEDGER_PURGE_ENABLED=true$' '^LOCATION_LEDGER_RETENTION_DAYS=365$' '^LOCATION_LEDGER_ROWS=4$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=4$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=4$' '^START_FINGERPRINTS_PAST_30D=4$' \
+  '!7,9' '^F104_OPS_RESULT=PASS$'
+
+# 89. a retention days value that is not an integer 1-3650 is never put into SQL or printed: required failure
+retention_env
+printf '%s\n' "SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=1;drop-s3cr3t" SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=yes-please >> "$S/app.env"
+retention_run
+check "retentioncheck: an invalid location ledger retention value fails the step" \
+  'REQUIRED_FAIL=LOCATION_LEDGER_RETENTION_DAYS_INVALID' '^LOCATION_LEDGER_RETENTION_DAYS=OTHER$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=NOT_CHECKED$' '^LOCATION_LEDGER_PURGE_ENABLED=OTHER$' '!s3cr3t' '!yes-please' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

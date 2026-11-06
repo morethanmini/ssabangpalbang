@@ -947,6 +947,12 @@ public enum ErrorCode implements ResponseCode {
             "BATCH_RUN_INVALID",
             "실행 요청 값을 확인해 주세요."
     ),
+    // 미매칭 거리 추천(spec-geo-candidate-recommend): aptSeq 대표 주소 지오코딩 백필 동시 실행
+    BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING",
+            "aptSeq 지오코딩 백필이 이미 실행 중입니다."
+    ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
             "STALE_PROCESSING_TOKEN",
@@ -1491,6 +1497,17 @@ public enum ErrorCode implements ResponseCode {
             "CHECKLIST_NOT_FOUND",
             "체크리스트를 찾을 수 없습니다."
     ),
+    // FE-006/BE-076: 사진 추천으로 고른 전체 목록 항목을 진행 중 임장 체크리스트에 추가
+    CHECKLIST_CATALOG_ITEM_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHECKLIST_CATALOG_ITEM_NOT_FOUND",
+            "추가할 체크리스트 항목을 찾을 수 없습니다."
+    ),
+    CHECKLIST_CATALOG_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "CHECKLIST_CATALOG_UNAVAILABLE",
+            "체크리스트 항목 목록을 일시적으로 불러올 수 없습니다."
+    ),
     FIELD_VISIT_REPORT_LOCKED(
             HttpStatus.CONFLICT,
             "FIELD_VISIT_REPORT_LOCKED",
@@ -1652,6 +1669,17 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.SERVICE_UNAVAILABLE,
             "RESIDENCE_EVIDENCE_UNAVAILABLE",
             "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+    // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
+    LOCATION_LEDGER_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "LOCATION_LEDGER_UNAVAILABLE",
+            "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
+    ),
+    LOCATION_LEDGER_VIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "LOCATION_LEDGER_VIEWER_REQUIRED",
+            "지정된 관리자만 위치정보 이용 기록을 열람할 수 있습니다."
     );
 
     private final HttpStatus status;

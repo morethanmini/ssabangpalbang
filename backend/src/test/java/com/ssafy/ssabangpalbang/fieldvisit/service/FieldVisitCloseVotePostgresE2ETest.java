@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttAudioDeletionPort;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.locationledger.LocationLedgerTestSupport;
 import com.ssafy.ssabangpalbang.media.service.GatewayMediaAccessUrlProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -720,6 +721,7 @@ class FieldVisitCloseVotePostgresE2ETest {
                 + "(SELECT id FROM study WHERE title = 'be0181-study')");
         jdbcTemplate.update("DELETE FROM study WHERE title = 'be0181-study'");
         jdbcTemplate.update("DELETE FROM apartment WHERE name = 'BE0181-APT'");
+        LocationLedgerTestSupport.deleteLedgerAndConsent(jdbcTemplate, "email LIKE 'be0181-%@test.local'");
         jdbcTemplate.update("DELETE FROM member WHERE email LIKE 'be0181-%@test.local'");
     }
 }

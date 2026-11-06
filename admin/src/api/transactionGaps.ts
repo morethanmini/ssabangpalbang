@@ -1,4 +1,4 @@
-import type { MatchKeySet, PageResponse } from './apartments';
+import type { ApartmentSource, MatchKeySet, PageResponse } from './apartments';
 import { request } from './client';
 import type { SourceWarningCode } from './transactionLinks';
 
@@ -168,7 +168,114 @@ export interface ReprocessSummary {
   excluded: number;
 }
 
+/**
+ * aptSeq 묶음 거리 추천(geo-candidate-recommend). 대표 주소(최빈 지번, 없으면 최빈 도로명)의 카카오 좌표와 같은 법정동
+ * 단지의 거리로 고른 최대 3개 + 근거. 확률·등급이 아니라 근거만 줍니다. GET 은 외부 호출·쓰기가 없고,
+ * POST .../geocode 만 카카오를 부릅니다. 모르는 status·emptyReason 값은 문자열 그대로 받습니다.
+ */
+export type GapRecommendationStatus =
+  'NOT_GEOCODED' | 'GEOCODED' | 'NOT_FOUND' | 'NO_ADDRESS' | 'SKIPPED_NO_APARTMENT' | 'FAILED';
+
+export type GapRecommendationEmptyReason = 'NO_APARTMENT_IN_LEGAL_DONG' | 'NONE_WITHIN_RADIUS';
+
+/** 지금 원문 기준 대표 값(원문·결손이 하나도 없으면 응답에서 null) */
+export interface GapRecommendationRepresentative {
+  /** 캐시가 채택한 주소 종류(GEOCODED 일 때만) */
+  addressKind: 'JIBUN' | 'ROAD' | (string & {}) | null;
+  /** "서울특별시 노원구 중계동 502-1" */
+  jibunAddress: string | null;
+  jibunCount: number | null;
+  /** "서울특별시 노원구 동일로207길 17" */
+  roadAddress: string | null;
+  roadCount: number | null;
+  /** 계산에 쓴 원문 건수(gap_key 별 최신 1건) */
+  addressTotal: number;
+  legalDongCode: string | null;
+  legalDongName: string | null;
+  buildYear: string | null;
+  /** 동 값이 숫자 3~4자리인 원문 건수 */
+  numericDongCount: number;
+}
+
+export interface GapRecommendationGeocode {
+  latitude: number;
+  longitude: number;
+  kakaoAddress: string | null;
+  /** 카카오 road_address.building_name(참고용, 후보를 거르거나 정렬하지 않음) */
+  buildingName: string | null;
+  geocodedAt: string;
+}
+
+export interface GapRecommendationCandidate {
+  /** 1~3 */
+  rank: number;
+  apartmentId: number;
+  /** apartment.name·address 원래 값 */
+  name: string;
+  address: string;
+  /** KAPT·MANUAL(모르는 값은 원래 문자열) */
+  source: ApartmentSource | (string & {});
+  legalDongCode: string;
+  dongName: string;
+  /** yyyy-MM */
+  completionYearMonth: string | null;
+  latitude: number;
+  longitude: number;
+  /** 대표 좌표 ↔ 단지 좌표 하버사인(정수 m) */
+  distanceMeters: number;
+  /** 반경 안 다른 후보와 거리 차 1m 미만 */
+  distanceTied: boolean;
+  /** |대표 buildYear − 준공연도| */
+  buildYearDiff: number | null;
+  /** 단지명의 단지·차수 번호(없거나 여러 개면 null) */
+  complexNumber: number | null;
+  /** 숫자 동 앞자리가 complexNumber 와 같은 원문 건수(complexNumber null 이면 null) */
+  dongSeriesMatchCount: number | null;
+  /** 이 aptSeq 로 이 단지에 저장된 거래 수 */
+  linkedTransactionCount: number;
+  /** 이 aptSeq PENDING 결손 candidateApartmentIds 합집합에 있음 */
+  matcherCandidate: boolean;
+  /** 이 aptSeq 의 삭제된 수동 규칙이 이 단지를 가리킴 */
+  removedRule: boolean;
+}
+
+export interface GapRecommendation {
+  aptSeq: string;
+  status: GapRecommendationStatus | (string & {});
+  /** 캐시 뒤 대표 주소가 바뀌었거나, SKIPPED 법정동에 단지가 생김 */
+  stale: boolean;
+  /** POST 응답에만 의미(이번 요청에서 카카오를 불렀는지). GET 은 항상 false */
+  geocodeCalled: boolean;
+  representative: GapRecommendationRepresentative | null;
+  geocode: GapRecommendationGeocode | null;
+  /** 최대 3개, GEOCODED 가 아니면 [] */
+  candidates: GapRecommendationCandidate[];
+  emptyReason: GapRecommendationEmptyReason | (string & {}) | null;
+  nearestDistanceMeters: number | null;
+  /** 3번째 후보와 1m 미만 차이로 잘린 후보 수 */
+  hiddenTiedCount: number;
+  maxDistanceMeters: number;
+  failure: { errorCode: string; attemptCount: number; attemptedAt: string } | null;
+}
+
+/** POST .../geocode 503(카카오 장애·키 없음). data null */
+export const GEOCODING_UNAVAILABLE_CODE = 'APARTMENT_GEOCODING_UNAVAILABLE';
+
 const GAPS = '/apartment/transaction-gaps';
+
+const recommendationsPath = (aptSeq: string) =>
+  `${GAPS}/groups/${encodeURIComponent(aptSeq.trim())}/recommendations`;
+
+/** 거리 추천 조회(외부 호출 없음). 캐시가 없으면 status=NOT_GEOCODED */
+export const getGapRecommendations = (aptSeq: string) =>
+  request<GapRecommendation>(recommendationsPath(aptSeq));
+
+/** 대표 주소 지오코딩(카카오) 후 같은 형식으로 돌려줍니다. force 면 대표 주소가 같아도 다시 호출. XSRF 는 client 가 붙입니다 */
+export const geocodeGapRecommendations = (aptSeq: string, options: { force?: boolean } = {}) =>
+  request<GapRecommendation>(`${recommendationsPath(aptSeq)}/geocode`, {
+    method: 'POST',
+    body: { force: options.force ?? false },
+  });
 
 export const getTransactionGapGroups = (filter: TransactionGapGroupFilter = {}) =>
   request<PageResponse<TransactionGapGroup>>(`${GAPS}/groups`, {
@@ -209,6 +316,9 @@ export const transactionGapKeys = {
     ['admin', 'apartment', 'transaction-gaps', 'list', filter] as const,
   sources: (gapKey: string) =>
     ['admin', 'apartment', 'transaction-gaps', 'sources', gapKey] as const,
+  /** 거리 추천(aptSeq 묶음). 규칙 적용 뒤 transactionGapKeys.all 무효화에 함께 걸립니다(연결 수·지운 규칙 갱신) */
+  recommendations: (aptSeq: string) =>
+    ['admin', 'apartment', 'transaction-gaps', 'recommendations', aptSeq.trim()] as const,
   /** 224 checkApartmentDuplicate 결과(데이터를 바꾸지 않는 POST) */
   duplicateCheck: (input: { name: string; address: string; legalDongCode: string }) =>
     ['admin', 'apartment', 'transaction-gaps', 'duplicate-check', input] as const,

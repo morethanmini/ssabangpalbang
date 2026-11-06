@@ -10,6 +10,52 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
 
+## 위치정보 이용 기록 원장·위치 동의 이력·관리자 열람 기록 (BE-032, S15P31F104-127, V103)
+
+`V103__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장, 위치정보 이용 동의·철회 이력, 관리자 원장 열람·거부 기록이다.
+**좌표·좌표 해시·거리·정확도·주소 컬럼은 없다.** 보존 기간은 컬럼이 아니라 설정값(`ssabangpalbang.location-ledger.retention-days`, 미정 Q9, 기본 180일은 144 결과 전 잠정값)이고 파기할 때 계산한다.
+관리자 원장 열람·거부는 `admin_audit_log`가 아니라 전용 테이블 `location_ledger_view_audit`에 남긴다(스펙 D3 개정, 2026-11-05). CD 마이그레이션 가드가 `DROP CONSTRAINT`를 허용하지 않아 `admin_audit_log` CHECK를 바꾸지 않고, V88 `residence_evidence_access_log`와 같은 모양으로 둔다.
+
+`member 1 ─ N location_usage_ledger`, `member 1 ─ N location_consent_event`, `admin_account 1 ─ N location_ledger_view_audit`.
+`location_ledger_view_audit.target_member_id`는 FK가 없다(거부 기록은 회원 존재 확인 전에 남기므로 없는 ID일 수 있다).
+`location_usage_ledger.study_id`·`field_session_id`·`consent_event_id`는 FK가 없다. 원장이 다른 테이블 정리·탈퇴 파기(동의 이력 삭제)와 독립적으로 남아야 하기 때문이다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `location_usage_ledger` | `member_id`(FK `member`), `purpose`(FIELD_VISIT_START_CHECK/HOME_WEATHER/APARTMENT_NEARBY_SEARCH/CHATBOT_LOCATION), `processing_type`(USE/PROVIDE), `recipient` VARCHAR(40) NULL, `outcome`(WITHIN_RANGE/OUT_OF_RANGE/ALREADY_STARTED/USED/RECEIVED_UNUSED), `study_id` NULL, `field_session_id` NULL, `consent_state`(AGREED/WITHDRAWN/NONE), `consent_event_id` NULL, `consent_version` VARCHAR(40) NULL, `occurred_at` | 처리 결과 1행. 별도 트랜잭션으로 커밋해 바깥 요청이 롤백돼도 남는다. 동의 상태·버전·이벤트 ID는 기록 시점 스냅샷(동의 이력이 지워져도 원장만으로 확인 가능). 지금은 `USE`만 쓰고 `recipient`는 비어 있다(Q3c). append-only: 트리거가 UPDATE를 항상 막고, DELETE는 `SET LOCAL ssabangpalbang.location_ledger_purge = 'on'`을 켠 트랜잭션(보존 기간 파기 작업)에서만 허용한다. TRUNCATE 트리거는 없다(CD 마이그레이션 가드 허용 형태 밖). 앱 코드에 원장 TRUNCATE 경로는 없고 데모 리셋(demoseed 프로필)의 `TRUNCATE … CASCADE`는 원장도 비운다. 탈퇴 파기에서 지우지 않는다(Q2) |
+| `location_ledger_view_audit` | `admin_account_id`(FK `admin_account`, NOT NULL), `login_id` VARCHAR(50), `action`(LOCATION_LEDGER_VIEWED/LOCATION_LEDGER_VIEW_DENIED), `target_member_id` BIGINT(FK 없음), `ip_address` VARCHAR(45) NULL, `created_at` | 지정 관리자의 원장 열람(`LOCATION_LEDGER_VIEWED`)과 REVIEW 보유·미지정 관리자의 거부(`LOCATION_LEDGER_VIEW_DENIED`). 각각 별도 트랜잭션으로 커밋. 원장 내용은 저장하지 않는다. 관리자 접근 기록이라 보존 1년(PM-010 #6), 정리 작업은 Deferred. 회원 탈퇴 파기 대상 아님 |
+| `location_consent_event` | `member_id`(FK `member`), `event_type`(AGREED/WITHDRAWN), `notice_version` VARCHAR(40), `occurred_at` | 동의·철회 이력. 현재 상태는 회원의 가장 최근 행. 트리거가 UPDATE만 막는다. 탈퇴 파기 때 회원 단위로 삭제 |
+
+### V103 제약 조건·인덱스·트리거
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `location_consent_event` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_consent_event` | CHECK | `ck_location_consent_event_type` | `event_type IN (AGREED, WITHDRAWN)` |
+| `location_consent_event` | INDEX | `idx_location_consent_event_member` | `(member_id, id DESC)` — 최신 이벤트 조회 |
+| `location_consent_event` | TRIGGER | `location_consent_event_guard` | `BEFORE UPDATE FOR EACH ROW` → SQLSTATE 23514 |
+| `location_usage_ledger` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_purpose` | `purpose IN (FIELD_VISIT_START_CHECK, HOME_WEATHER, APARTMENT_NEARBY_SEARCH, CHATBOT_LOCATION)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_processing` | `processing_type IN (USE, PROVIDE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_recipient` | `(processing_type = 'PROVIDE') = (recipient IS NOT NULL)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_outcome` | `outcome IN (WITHIN_RANGE, OUT_OF_RANGE, ALREADY_STARTED, USED, RECEIVED_UNUSED)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_state` | `consent_state IN (AGREED, WITHDRAWN, NONE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_ref` | `(consent_state = 'NONE') = (consent_event_id IS NULL)` |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_member` | `(member_id, occurred_at DESC, id DESC)` — 본인·관리자 열람 |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_occurred` | `(occurred_at)` — 보존 기간 파기·`retentioncheck` |
+| `location_usage_ledger` | TRIGGER | `location_usage_ledger_guard` | `BEFORE UPDATE OR DELETE FOR EACH ROW`. DELETE는 `current_setting('ssabangpalbang.location_ledger_purge', true) = 'on'`일 때만 통과, UPDATE는 플래그와 관계없이 SQLSTATE 23514 |
+| `location_ledger_view_audit` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `location_ledger_view_audit` | CHECK | `ck_location_ledger_view_audit_action` | `action IN (LOCATION_LEDGER_VIEWED, LOCATION_LEDGER_VIEW_DENIED)` |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_member` | `(target_member_id, created_at)` — 회원별 열람 이력 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_admin` | `(admin_account_id, created_at)` — 관리자별 월 점검 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_created` | `(created_at)` — 1년 정리·최근 31일 거부 건수 |
+
+- 기존 행 처리: 새 테이블 세 개라 기존 행이 없고 backfill도 없다(과거 위치 사용을 추정해 만들지 않는다). 기존 테이블(`admin_audit_log` 포함)은 바꾸지 않는다.
+- 파기: `LocationLedgerPurgeScheduler`(기본 꺼짐, 매시 30분 Asia/Seoul, 실행당 최대 1000건)가 `occurred_at <= now() - retention-days` 행을 지운다. 같은 실행에서 세션 `ended_at`이 30일 지난 `field_visit_start_request`(솔트 없는 시작 위치 해시)도 지운다(Q8).
+- 위변조 대응 범위: 트리거는 앱 버그·잘못된 운영 SQL·다른 파기 코드의 실수를 막는다. 트리거를 끌 수 있는 DB 슈퍼유저의 의도적 변조는 막지 못하며, 일일 백업 덤프(30일)가 2차 대조 자료다.
+- CD 게이트: V103은 CD·MR 마이그레이션 가드(S15P31F104-280)의 허용 형태만 쓴다(CREATE TABLE/INDEX, COMMENT, `RETURNS trigger` plpgsql 함수, `BEFORE UPDATE|DELETE` 행 트리거). 함수·트리거 때문에 `REVIEW_REQUIRED`(운영 검토 해시 등록 후 통과)로 분류된다.
+- 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5절. 운영 건수는 `retentioncheck` 2-2절(테이블이 없으면 `TABLE_ABSENT`).
+
 ## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
 
 `V88__create_residence_evidence_file.sql`. 218(거주 인증 제출·심사)이 올라탈 증빙 원본의 저장소 메타데이터와 관리자 열람 기록이다.
@@ -504,6 +550,7 @@ erDiagram
 - `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
 - `V72__add_transaction_link_review_and_relink.sql`: 저장 거래 연결 검수 상태, 재연결 이력·항목, 원문 aptSeq 표현식 인덱스(S15P31F104-226, 아래 "V72 기존 매칭 검수·재연결")
 - `V73__add_apartment_transfer_history.sql`: 수동 단지 삭제·이관 이력(S15P31F104-223 검토 반영, 2026-10-26 결정 D1, 아래 "V73 수동 단지 삭제·이관 이력")
+- `V104__create_apt_seq_geocode.sql`: 미매칭 묶음 거리 추천의 aptSeq 대표 주소 카카오 좌표 캐시(spec-geo-candidate-recommend, 아래 "V104 미매칭 묶음 거리 추천 좌표 캐시")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -730,6 +777,22 @@ erDiagram
         TIMESTAMPTZ transferred_at
     }
 
+    APT_SEQ_GEOCODE {
+        VARCHAR_20 apt_seq PK "V104, aptSeq"
+        VARCHAR_25 status "GEOCODED NOT_FOUND NO_ADDRESS SKIPPED_NO_APARTMENT FAILED"
+        VARCHAR_10 address_kind "JIBUN ROAD, GEOCODED일 때만"
+        VARCHAR_10 legal_dong_code "대표 법정동, apartment FK 없음"
+        VARCHAR_300 jibun_address
+        VARCHAR_300 road_address
+        DOUBLE longitude "GEOCODED일 때만"
+        DOUBLE latitude "GEOCODED일 때만"
+        VARCHAR_200 building_name "카카오 참고값"
+        BIGINT source_max_id "transaction_source_record.id 최댓값, FK 없음"
+        VARCHAR_50 error_code "FAILED일 때만"
+        INT attempt_count
+        TIMESTAMPTZ geocoded_at
+    }
+
     APARTMENT {
         BIGINT id PK
         VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
@@ -752,7 +815,7 @@ erDiagram
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
 `apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
 `transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72),
-`apartment_transfer_history`(V73)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment_transfer_history`(V73), `apt_seq_geocode`(V104)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70),
 `transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72), `apartment_transfer_history.transferred_by`(V73)도
 같은 이유로 member FK가 없다
@@ -963,6 +1026,29 @@ erDiagram
 - 정합성 점검 I9처럼 사라진 아파트 id를 빼고 비교하는 절차는 병합 이력(`absorbed_apartment_ids`)과 함께 이 표의 `manual_apartment_id`도
   뺀다.
 - 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
+
+### V104 미매칭 묶음 거리 추천 좌표 캐시
+
+`V104__create_apt_seq_geocode.sql`(spec-geo-candidate-recommend, 2026-11-05 승인, Jira 없음). 미매칭 실거래 aptSeq 묶음마다 원문에서 고른
+대표 주소(최빈 지번, 없거나 못 찾으면 최빈 도로명)와 그 주소의 카카오 결과(좌표·주소·건물명)를 1행 둔다. 후보 단지·근거는 저장하지 않고 조회 때
+현재 `apartment`·`apartment_transaction`·`apartment_match_rule`·`ingest_gap`에서 계산한다(단지 좌표·병합·규칙이 바뀌어도 캐시를 지우지 않는다).
+규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 17절, API는 [API.md](API.md) "미매칭 묶음 거리 추천 조회".
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apt_seq_geocode` | PK | — | `apt_seq VARCHAR(20)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_status` | `status IN ('GEOCODED', 'NOT_FOUND', 'NO_ADDRESS', 'SKIPPED_NO_APARTMENT', 'FAILED')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_address_kind` | `address_kind IS NULL OR address_kind IN ('JIBUN', 'ROAD')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_coordinate` | `(status = 'GEOCODED') = (longitude IS NOT NULL AND latitude IS NOT NULL AND address_kind IS NOT NULL)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_attempt_count` | `attempt_count >= 1` |
+
+- 컬럼: `status`, `address_kind`, `legal_dong_code`·`legal_dong_name`(대표 법정동), `jibun_address`·`jibun_count`·`road_address`·`road_count`
+  (카카오에 보낸 대표 주소 문자열과 원문 건수), `address_total`(계산에 쓴 원문 건수, 기본 0), `longitude`·`latitude`, `kakao_address`,
+  `building_name`(참고용), `source_max_id`(계산 때 그 aptSeq `transaction_source_record.id` 최댓값, 원문 없이 결손 payload로 계산했으면 NULL),
+  `error_code`(`FAILED`일 때만 `KAKAO_HTTP_{status}`·`KAKAO_IO`, 메시지·URL 없음), `attempt_count`(기본 1), `geocoded_at`(기본 `now()`).
+- FK·추가 인덱스 없음(PK 조회, 백필은 PENDING 결손 aptSeq와 조인). 행 수 상한 ≈ aptSeq 수(수천~수만). `apartment` FK가 없어 병합·이관과
+  무관하고, 데모 리셋(`DemoSeedResetService`)이 보존한다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다. 운영은 배포 뒤 내부 백필 API로 채운다(BATCH_INGEST 17.6).
 
 ### V38 적용 시 기존 데이터
 

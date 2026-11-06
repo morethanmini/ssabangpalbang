@@ -104,6 +104,40 @@ class KakaoGeocodingClientTest {
     }
 
     @Test
+    void findCandidatesReadsBuildingNameAndBlankOrMissingIsNull() {
+        server.expect(requestTo(containsString("size=10")))
+                .andRespond(withSuccess("""
+                        {"documents":[
+                          {"x":"127.0761","y":"37.6487",
+                           "address":{"address_name":"서울 노원구 중계동 502-1","b_code":"1135010600"},
+                           "road_address":{"address_name":"서울 노원구 동일로207길 17","building_name":"중계그린아파트 A,B 상가"}},
+                          {"x":"127.1","y":"37.5",
+                           "address":{"address_name":"서울 노원구 중계동 1","b_code":"1135010600"},
+                           "road_address":{"address_name":"서울 노원구 도로 1","building_name":"  "}},
+                          {"x":"127.2","y":"37.6",
+                           "address":{"address_name":"서울 노원구 중계동 2","b_code":"1135010600"},
+                           "road_address":null}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var candidates = client.findCandidates("서울특별시 노원구 중계동 502-1", 10);
+
+        assertThat(candidates).hasSize(3);
+        assertThat(candidates.get(0).buildingName()).isEqualTo("중계그린아파트 A,B 상가");
+        assertThat(candidates.get(1).buildingName()).as("빈 건물명").isNull();
+        assertThat(candidates.get(2).buildingName()).as("road_address null").isNull();
+        assertThat(candidates.get(2).roadAddress()).isNull();
+        server.verify();
+    }
+
+    @Test
+    void fiveArgumentCandidateHasNoBuildingName() {
+        assertThat(new com.ssafy.ssabangpalbang.apartment.dataload.dto.GeocodingCandidate(
+                "도로", "지번", "1135010600", 127.0, 37.0
+        ).buildingName()).isNull();
+    }
+
+    @Test
     void findCandidatesWithBlankAddressDoesNotCall() {
         assertThat(client.findCandidates(" ", 5)).isEmpty();
         assertThat(client.getCallCount()).isZero();

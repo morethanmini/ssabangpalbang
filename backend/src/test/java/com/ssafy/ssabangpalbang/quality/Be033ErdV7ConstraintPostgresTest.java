@@ -237,7 +237,11 @@ class Be033ErdV7ConstraintPostgresTest {
             // V102 apartment_visit_certification_override(215). apartment_id는 FK 없음(병합 이전 대상)
             "apartment_visit_certification_override(member_id)->member(id)",
             "apartment_visit_certification_override(admin_account_id)->admin_account(id)",
-            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)"
+            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)",
+            // V103 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
+            "location_consent_event(member_id)->member(id)",
+            "location_usage_ledger(member_id)->member(id)",
+            "location_ledger_view_audit(admin_account_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -508,7 +512,16 @@ class Be033ErdV7ConstraintPostgresTest {
             "residence_evidence_file.ck_residence_evidence_file_stored_key",
             "residence_evidence_file.ck_residence_evidence_file_destroyed",
             "residence_evidence_file.ck_residence_evidence_file_reason",
-            "residence_evidence_access_log.ck_residence_evidence_access_log_action"
+            "residence_evidence_access_log.ck_residence_evidence_access_log_action",
+            // V103 location ledger(127)
+            "location_consent_event.ck_location_consent_event_type",
+            "location_usage_ledger.ck_location_usage_ledger_purpose",
+            "location_usage_ledger.ck_location_usage_ledger_processing",
+            "location_usage_ledger.ck_location_usage_ledger_recipient",
+            "location_usage_ledger.ck_location_usage_ledger_outcome",
+            "location_usage_ledger.ck_location_usage_ledger_consent_state",
+            "location_usage_ledger.ck_location_usage_ledger_consent_ref",
+            "location_ledger_view_audit.ck_location_ledger_view_audit_action"
     );
 
     private static final Set<String> EXPECTED_INDEXES = Set.of(
@@ -595,7 +608,14 @@ class Be033ErdV7ConstraintPostgresTest {
             // V102 apartment_visit_certification_override(215)
             "idx_apartment_visit_certification_override_member_apartment",
             "idx_apartment_visit_certification_access_log_member",
-            "idx_apartment_visit_certification_access_log_admin"
+            "idx_apartment_visit_certification_access_log_admin",
+            // V103 location ledger(127)
+            "idx_location_consent_event_member",
+            "idx_location_usage_ledger_member",
+            "idx_location_usage_ledger_occurred",
+            "idx_location_ledger_view_audit_member",
+            "idx_location_ledger_view_audit_admin",
+            "idx_location_ledger_view_audit_created"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -757,7 +777,19 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("residence_evidence_file.ck_residence_evidence_file_reason",
                     List.of("destroy_reason is null", "upload_abandoned", "retention_expired", "canceled", "member_purged")),
             Map.entry("residence_evidence_access_log.ck_residence_evidence_access_log_action",
-                    List.of("action", "evidence_viewed", "evidence_view_denied"))
+                    List.of("action", "evidence_viewed", "evidence_view_denied")),
+            // V103 location ledger(127)
+            Map.entry("location_consent_event.ck_location_consent_event_type", List.of("event_type", "agreed", "withdrawn")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_purpose",
+                    List.of("purpose", "field_visit_start_check", "home_weather", "apartment_nearby_search", "chatbot_location")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_processing", List.of("processing_type", "use", "provide")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_recipient", List.of("processing_type", "provide", "recipient is not null")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_outcome",
+                    List.of("outcome", "within_range", "out_of_range", "already_started", "used", "received_unused")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_consent_state", List.of("consent_state", "agreed", "withdrawn", "none")),
+            Map.entry("location_usage_ledger.ck_location_usage_ledger_consent_ref", List.of("consent_state", "none", "consent_event_id is null")),
+            Map.entry("location_ledger_view_audit.ck_location_ledger_view_audit_action",
+                    List.of("action", "location_ledger_viewed", "location_ledger_view_denied"))
     );
 
     /** Static expectations from later SQL; never derive expected values from the database under test. */
@@ -766,6 +798,11 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
         m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
+        // V104 apt_seq_geocode(미매칭 거리 추천)
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_status",List.of("status","geocoded","not_found","no_address","skipped_no_apartment","failed"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_address_kind",List.of("address_kind is null","jibun","road"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_coordinate",List.of("status","geocoded","longitude is not null","latitude is not null","address_kind is not null"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_attempt_count",List.of("attempt_count >= 1"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
@@ -980,7 +1017,14 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of())),
             Map.entry("idx_apartment_visit_certification_override_member_apartment", index("apartment_visit_certification_override", false, "btree", List.of("member_id", "apartment_id", "created_at", "id"), List.of())),
             Map.entry("idx_apartment_visit_certification_access_log_member", index("apartment_visit_certification_access_log", false, "btree", List.of("member_id", "created_at"), List.of())),
-            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of()))
+            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            // V103 location ledger(127)
+            Map.entry("idx_location_consent_event_member", index("location_consent_event", false, "btree", List.of("member_id", "id desc"), List.of())),
+            Map.entry("idx_location_usage_ledger_member", index("location_usage_ledger", false, "btree", List.of("member_id", "occurred_at desc", "id desc"), List.of())),
+            Map.entry("idx_location_usage_ledger_occurred", index("location_usage_ledger", false, "btree", List.of("occurred_at"), List.of())),
+            Map.entry("idx_location_ledger_view_audit_member", index("location_ledger_view_audit", false, "btree", List.of("target_member_id", "created_at"), List.of())),
+            Map.entry("idx_location_ledger_view_audit_admin", index("location_ledger_view_audit", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            Map.entry("idx_location_ledger_view_audit_created", index("location_ledger_view_audit", false, "btree", List.of("created_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

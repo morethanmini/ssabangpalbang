@@ -8,7 +8,6 @@ import { apartmentKeys, getApartment, type AdminApartmentDetail } from '@/api/ap
 import type { TransactionLinkItem } from '@/api/transactionLinks';
 import { BRAND, SOFT_SHADOW } from '@/brand';
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
-import { CoordinateMap } from '@/components/apartment/CoordinateMap';
 import { CompareCard } from '@/components/CompareCard';
 import { toCompareCardRows } from '@/components/MatchKeyText';
 import { ServerWarningList } from '@/components/ServerWarningList';
@@ -18,6 +17,8 @@ import {
   candidateResultLine,
   linkResultLines,
 } from '@/pages/transactions/matchKeyCompare';
+import { TransactionKakaoMap } from '@/pages/transactions/TransactionKakaoMap';
+import { singlePointMarkers } from '@/pages/transactions/transactionMap';
 
 import {
   DETAIL_COPY,
@@ -281,10 +282,8 @@ function CandidateCard({
           candidateResultLine(link.sourceSample?.matchKeys, detail.matchKeys, detail.kaptAliases),
         ]}
       />
-      <CoordinateMap
-        latitude={detail.latitude}
-        longitude={detail.longitude}
-        readOnly
+      <TransactionKakaoMap
+        markers={singlePointMarkers(detail.latitude, detail.longitude)}
         height={200}
       />
     </Flex>
