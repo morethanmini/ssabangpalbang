@@ -314,7 +314,7 @@ CREATE UNIQUE INDEX uk_field_photo_draft_suggestion_item_code
 ### 배포 순서
 
 1. AI: schemaVersion 2·3을 모두 받게 배포(3일 때만 2차 추천).
-2. 백엔드: 마이그레이션(V106) + 조회 필드 추가. 설정 `PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED`(기본 false)가 꺼져 있으면 지금처럼 2로 보냅니다.
+2. 백엔드: 마이그레이션(V107) + 조회 필드 추가. 설정 `PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED`(기본 false)가 꺼져 있으면 지금처럼 2로 보냅니다.
 3. 앱: `inChecklist=false` 카드 → 항목 추가 후 적용. **앱이 배포된 뒤** 설정을 켜서 3으로 보냅니다(옛 앱은 `checklistItemId`가 null인 카드를 처리하지 못합니다).
 4. 되돌리기: 설정을 끄면 다시 2로 보내 1차만 동작합니다.
 
