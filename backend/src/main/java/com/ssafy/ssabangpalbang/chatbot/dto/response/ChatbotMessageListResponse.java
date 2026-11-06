@@ -171,7 +171,8 @@ public record ChatbotMessageListResponse(
      * AI가 값을 주지 않았거나 이전에 저장된 행이면 {@code null}이며, ISO-8601 날짜 또는 일시 문자열을
      * 그대로 돌려준다(날짜만 오는 값이 있어 일시로 변환하지 않는다).
      * {@code retrievedAt}은 근거를 <b>조회한 시점</b>이며 {@code sources_json}에 같은 키가 있을 때만 채워진다
-     * (없으면 {@code null}, 값은 변환하지 않는다).
+     * (없으면 {@code null}, 값은 변환하지 않는다). 2026-11-05부터 서버가 AI 응답을 받은 시각을 기록하고
+     * ({@link com.ssafy.ssabangpalbang.chatbot.service.ChatbotSourceValidator}), 그 전에 저장된 답변은 null이다.
      * {@code transactionFilter}는 실거래 출처에만 있으며, 상세 화면 실거래 목록을 같은 조건으로 여는 데 쓴다.
      */
     public record SourceBody(

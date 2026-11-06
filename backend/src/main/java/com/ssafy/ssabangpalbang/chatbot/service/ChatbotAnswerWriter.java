@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -44,6 +44,7 @@ public class ChatbotAnswerWriter {
     private final ChatbotConversationRepository conversationRepository;
     private final ObjectMapper objectMapper;
     private final ChatbotPublicPhotoService publicPhotoService;
+    private final ChatbotSourceValidator sourceValidator;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -114,23 +115,21 @@ public class ChatbotAnswerWriter {
         }
 
         Instant completedAt = Instant.now();
-        // basisType을 재판정하지 않는다. AI-009의 결과를 그대로 저장한다.
+        // 근거 판정은 AI-009 결과를 따른다. 단, 서버 검증에서 출처가 모두 버려지면 근거 없음(NONE)으로 저장한다(BE-001).
+        ChatbotSourceValidator.Result validated =
+                sourceValidator.validate(event.apartmentId(), response, completedAt);
         message.complete(
                 response.answer(),
-                response.basisType(),
-                response.basisLabel(),
-                serializeSources(response),
+                validated.basisType(),
+                validated.basisLabel(),
+                serializeSources(validated.sources()),
                 completedAt
         );
-        // 답변이 근거로 인용한 리포트의 사진을 먼저 고른다(AI-012).
+        // 답변이 근거로 인용한(서버 검증을 통과한) 리포트의 사진을 먼저 고른다(AI-012).
         message.attachPhotoRefs(publicPhotoService.selectRefsJson(
                 event.apartmentId(),
                 event.question(),
-                response.sourcesOrEmpty().stream()
-                        .filter(Objects::nonNull)
-                        .map(ChatbotAiAnswerResponse.Source::reportId)
-                        .filter(Objects::nonNull)
-                        .toList()
+                validated.reportIds()
         ));
         message.attachGeneration(serializeGeneration(response));
         touchConversation(event.conversationId(), completedAt);
@@ -180,10 +179,10 @@ public class ChatbotAnswerWriter {
                         conversation.touchLastMessageAt(completedAt));
     }
 
-    /** AI가 준 배열을 가공하지 않고 그대로 직렬화한다. */
-    private String serializeSources(ChatbotAiAnswerResponse response) {
+    /** 서버 검증을 통과한 출처를 직렬화한다. 키 이름은 기존 {@code sources_json}과 같다. */
+    private String serializeSources(List<ChatbotSourceValidator.StoredSource> sources) {
         try {
-            return objectMapper.writeValueAsString(response.sourcesOrEmpty());
+            return objectMapper.writeValueAsString(sources);
         } catch (Exception exception) {
             log.warn("출처 직렬화에 실패했습니다.", exception);
             return null;
