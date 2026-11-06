@@ -1,7 +1,7 @@
 /**
  * 미매칭 실거래 화면(ADMIN-FE-002)의 코드 → 라벨. 모르는 코드는 원래 값을 그대로 보여 줍니다(227 labelOf).
  * 결손을 특정 원인으로 단정하지 않습니다(copy.test.ts 가 여기 라벨에도 금지어를 검사).
- * 경고 라벨·설명(WARNING_*)과 범위 표시(scopeLabel)는 227 labels.ts 를, matchedBy 라벨은 224 copy.ts 를 그대로 씁니다.
+ * 경고 라벨·설명(WARNING_*)과 범위 표시(scopeLabel)는 227 labels.ts 를, K-apt 수집 실패 사유 라벨은 224 copy.ts 를 그대로 씁니다.
  */
 export { labelOf, scopeLabel } from '@/pages/transactions/matches/labels';
 export {
@@ -9,7 +9,7 @@ export {
   WARNING_LABELS,
   WARNING_SHORT_LABELS,
 } from '@/pages/transactions/matches/labels';
-export { KAPT_LOAD_FAILURE_REASON_LABELS, MATCHED_BY_LABELS } from '@/pages/apartments/copy';
+export { KAPT_LOAD_FAILURE_REASON_LABELS } from '@/pages/apartments/copy';
 
 /** 결손 사유(표·필터·태그). 판정 구분과 같은 이름을 씁니다 */
 export const GAP_REASON_LABELS: Readonly<Record<string, string>> = {
@@ -31,17 +31,22 @@ export const EXCLUSION_SCOPE_LABELS: Readonly<Record<string, string>> = {
   COMPLEX: '단지·동',
 };
 
-/** 비교 카드의 후보 출처. SAME_KEY = 매칭 기준 값(도로명 주소 또는 법정동·단지명)이 원문과 같은 아파트 */
-export type CandidateOrigin =
-  'MATCHER' | 'SAME_KEY' | 'STORED' | 'DUPLICATE' | 'SEARCH' | 'REGISTERED';
+/**
+ * 추천 아파트 표의 행 출처(Q4-B 완전 대체). GEO = 대표 주소 좌표에서 가까운 단지(거리 추천, 최대 3).
+ * 매처 후보·같은 값 아파트·저장 거래 연결·224 중복 확인 결과로는 행을 만들지 않습니다(매처 후보·기존 연결은 GEO 행 근거 태그로만).
+ */
+export type CandidateOrigin = 'GEO' | 'SEARCH' | 'REGISTERED';
 
 export const CANDIDATE_ORIGIN_LABELS: Readonly<Record<CandidateOrigin, string>> = {
-  MATCHER: '매처 후보',
-  SAME_KEY: '같은 값 아파트',
-  STORED: '이 aptSeq 저장 거래 연결',
-  DUPLICATE: '주소·이름으로 찾은 단지',
+  GEO: '거리 추천',
   SEARCH: '검색으로 고름',
   REGISTERED: '방금 등록',
+};
+
+/** 거리 추천 대표 주소 종류(JIBUN·ROAD). 모르는 값은 원래 이름 */
+export const ADDRESS_KIND_LABELS: Readonly<Record<string, string>> = {
+  JIBUN: '지번',
+  ROAD: '도로명',
 };
 
 /** 표·필터에서 "동 없음"(결손 동 값 '') */

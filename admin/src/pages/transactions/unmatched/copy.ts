@@ -7,6 +7,7 @@ import { scopeLabel } from './labels';
  * - 후보를 못 찾은 묶음을 K-apt 등록 여부로 단정하지 않습니다. "미등재 의심"은 224 중복 확인으로도 못 찾았을 때만 쓰고,
  *   항상 "K-apt 등록 여부는 확정할 수 없어요"를 함께 씁니다.
  * - 경고는 "확인 필요" 표시입니다. 판정·경고별 전체 합계와 표본 통계를 전체 결과처럼 쓰지 않습니다.
+ * - 거리 추천은 "거리 추천" + 근거만 씁니다. 확률·% 일치 같은 확률 표기를 쓰지 않습니다(geo-candidate-recommend).
  * copy.test.ts 가 여기 문구·labels.ts 라벨 모두에 FORBIDDEN_PATTERNS 를 검사합니다.
  */
 export const FORBIDDEN_PATTERNS: readonly RegExp[] = [
@@ -16,6 +17,8 @@ export const FORBIDDEN_PATTERNS: readonly RegExp[] = [
   /오매칭/,
   /전수/,
   /잘못 (연결|붙)/,
+  /확률/,
+  /%\s*(일치|가능)/,
 ];
 
 /** "미등재 의심"은 이 문장과 항상 함께 씁니다 */
@@ -85,6 +88,8 @@ export const COMPARE_COPY = {
   currentTag: '현재',
   sourceTag: '국토부',
   noCandidates: '추천할 아파트가 없어요. 아래에서 다른 단지를 찾거나 새로 등록해 주세요.',
+  distanceColumn: '거리',
+  evidenceColumn: '근거',
   searchTitle: '다른 단지 찾기',
   registerNew: '새 단지 등록',
   chooseTarget: '이 단지로',
@@ -92,6 +97,92 @@ export const COMPARE_COPY = {
   registeredMissing: (id: number) => `등록한 단지 #${id}를 찾을 수 없어요`,
   candidateGone: (id: number) => `#${id} 없음(병합·이관으로 사라졌을 수 있어요)`,
 } as const;
+
+/** 거리 추천(대표 주소 좌표 ↔ 같은 법정동 단지 거리). 확률·등급 표기 없이 근거만 */
+export const RECOMMEND_COPY = {
+  caption:
+    '거리 추천: 대표 주소 위치에서 같은 법정동 단지를 가까운 순으로 최대 3개 보여 줘요. 거리로 고른 후보예요. 같은 단지인지 원문과 비교해 주세요.',
+  loading: '거리 추천을 불러오고 있어요',
+  geocoding: '대표 주소로 위치를 찾고 있어요',
+  notGeocoded: '아직 대표 주소 위치를 찾지 않았어요.',
+  notFound: '대표 주소로 위치를 찾지 못했어요',
+  noAddress: '원문에 지번·도로명 주소가 없어 거리를 계산할 수 없어요',
+  skippedNoApartment: '대표 주소 법정동에 등록된 단지가 없어 위치를 찾지 않았어요',
+  noApartmentInLegalDong: '대표 주소 법정동에 등록된 단지가 없어요',
+  unavailable: '위치 조회(카카오)를 지금 쓸 수 없어요. 잠시 뒤 다시 시도해 주세요.',
+  unsupported: '이 서버는 거리 추천을 지원하지 않아요',
+  loadFailed: '거리 추천을 불러오지 못했어요',
+  stale: '대표 주소를 계산한 뒤 원문이 바뀌었어요. 주소로 다시 찾으면 지금 원문 기준으로 바뀌어요.',
+  searchHint: "아래 '다른 단지 찾기'에서 검색해 단지를 고르거나 새로 등록해 주세요.",
+  retry: '다시 시도',
+  reload: '다시 불러오기',
+  forceRefresh: '주소로 다시 찾기',
+  noRepresentative: '대표 주소: 원문 없음',
+  tied: '거리 같음',
+  matcherCandidate: '매처 후보',
+  removedRule: '전에 지운 연결',
+} as const;
+
+/** "대표 주소(지번): 서울특별시 노원구 중계동 502-1 · 542건 중 380건" */
+export function representativeAddressCopy(
+  kindLabel: string,
+  address: string,
+  count: number | null,
+  total: number,
+): string {
+  const head = `대표 주소(${kindLabel}): ${address}`;
+  return count === null ? head : `${head} · ${formatNumber(total)}건 중 ${formatNumber(count)}건`;
+}
+
+export function kakaoBuildingNameCopy(name: string): string {
+  return `(참고) 카카오 건물명: ${name}`;
+}
+
+export function noneWithinRadiusCopy(maxMeters: number, nearestMeters: number | null): string {
+  const head = `대표 주소에서 ${formatNumber(maxMeters)}m 안에 단지가 없어요`;
+  return nearestMeters === null
+    ? head
+    : `${head}(가장 가까운 단지 ${formatNumber(nearestMeters)}m)`;
+}
+
+export function geocodeFailedCopy(errorCode: string | null, attemptCount: number | null): string {
+  const detail = [errorCode, attemptCount ? `${formatNumber(attemptCount)}회 시도` : null]
+    .filter(Boolean)
+    .join(' · ');
+  return detail
+    ? `대표 주소 위치를 찾다가 실패했어요(${detail})`
+    : '대표 주소 위치를 찾다가 실패했어요';
+}
+
+export function hiddenTiedCopy(count: number): string {
+  return `3번째 후보와 거리가 같은 단지 ${formatNumber(count)}개는 표에 없어요. 검색해서 함께 비교해 주세요.`;
+}
+
+export function unknownRecommendationCopy(value: string): string {
+  return `거리 추천 결과를 표시할 수 없어요(${value})`;
+}
+
+/** 근거 태그 */
+export function distanceTag(meters: number): string {
+  return `${formatNumber(meters)}m`;
+}
+
+/** "동 2xx 117/117건" = 숫자 동 117건 중 앞자리가 단지 번호 2와 같은 건수 */
+export function dongSeriesTag(
+  complexNumber: number,
+  matched: number,
+  numericTotal: number,
+): string {
+  return `동 ${complexNumber}xx ${formatNumber(matched)}/${formatNumber(numericTotal)}건`;
+}
+
+export function buildYearDiffTag(diff: number): string {
+  return `준공 차 ${formatNumber(diff)}년`;
+}
+
+export function linkedCountTag(count: number): string {
+  return `이 aptSeq 연결 ${formatNumber(count)}건`;
+}
 
 export const LINK_COPY = {
   title: '연결 규칙 적용',

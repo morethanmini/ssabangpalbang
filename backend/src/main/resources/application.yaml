@@ -284,6 +284,18 @@ ssabangpalbang:
       enabled: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED:false}
       poll-interval: 10m
       batch-size: 100
+  # BE-032(S15P31F104-127) 위치정보 이용 기록 원장. 원장 기록은 끄는 설정이 없고 파기 스케줄러만 기본 꺼짐이다.
+  location-ledger:
+    # 미정(Q9): 144(사업자 지위) 결과 전 잠정값. 법정 기간으로 단정하지 않는다. 1~3650, 밖이면 기동 실패.
+    retention-days: ${SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS:180}
+    # 비면 관리자 열람 전원 거부(REVIEW 권한 + 이 목록).
+    viewer-admin-ids: ${SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS:}
+    # 세션 종료 후 이 기간이 지난 임장 시작 위치 해시(field_visit_start_request)를 같은 파기 작업이 지운다(Q8).
+    start-fingerprint-retention-days: 30
+    purge:
+      enabled: ${SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED:false}
+      cron: "0 30 * * * *"   # Asia/Seoul, 회원 파기(정각)와 겹치지 않게
+      batch-size: 1000
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com
