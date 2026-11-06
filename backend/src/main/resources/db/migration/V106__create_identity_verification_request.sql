@@ -1,4 +1,4 @@
--- BE-074. Additive only. Unapplied migration follows the existing V1-V104 history; never rewrite applied SQL.
+-- BE-074. Additive only. Unapplied migration follows the existing V1-V105 history; never rewrite applied SQL.
 CREATE TABLE identity_verification_request (
     id UUID PRIMARY KEY,
     member_id BIGINT NOT NULL REFERENCES member(id),

@@ -531,6 +531,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/generate` | 개인 맞춤 체크리스트 생성 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist` | 내 체크리스트 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist/generate/status` | 개인 맞춤 체크리스트 생성 상태 조회 | 완료 | 김윤석 |
+| `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/items` | 전체 목록 항목을 내 체크리스트에 추가 | 완료 | 박진우 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/participants` | 참여자별 임장 상태 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/notifications` | 알림 목록 조회 | 진행 중 | 김윤석 |
 | `PATCH` | `/api/v1/notifications/read-all` | 알림 전체 읽음 처리 | 진행 중 | 김윤석 |
@@ -13305,6 +13306,69 @@ X-Checklist-Generation-Attempt-Id: {attemptId}   // 선택, 64자 이하
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `403 CHECKLIST_ACCESS_DENIED` — 임장 접근 권한 없음
 - `404 STUDY_NOT_FOUND` — 스터디 없음
+
+---
+
+## 체크리스트 항목 추가 (전체 목록에서)
+
+Domain: Field Visit
+Method: POST
+Progress: 완료
+URI: /api/v1/studies/{studyId}/field-visit/checklist/items
+담당자: 박진우
+연동여부: No
+
+사진 추천이 내 체크리스트에 없는 항목(전체 체크리스트 목록 기준)을 골랐을 때, 그 항목을 진행 중 임장의 내 체크리스트 끝에 추가한다. 응답의 `checklistItemId`로 사진 초안 적용(BE-076)의 항목을 연결한다.
+
+범위: FE-006/BE-076. 새 항목을 자동으로 만들지 않고, 사용자가 고른 항목만 추가한다.
+
+쓰기 조건: 체크리스트 답변 일괄 저장과 같다(ACTIVE 멤버, session/participant `IN_PROGRESS`, 해당 study의 `report` 행 없음).
+
+### Request
+
+- HTTP Method: `POST`
+- 인증 필요: 필요
+- Content-Type: `application/json`
+
+#### Request Body
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `itemCode` | String | Y | 전체 체크리스트 목록의 항목 코드, 64자 이하 |
+
+```json
+{ "itemCode": "PARKING_ENTRY_SAFETY" }
+```
+
+### 처리 기준
+
+- 목록에 없거나 비활성인 항목이면 `404 CHECKLIST_CATALOG_ITEM_NOT_FOUND`다.
+- 내 체크리스트에 같은 제목의 항목이 이미 있으면 새로 만들지 않고 그 항목을 `200 CHECKLIST_ITEM_ALREADY_EXISTS`로 돌려준다. 같은 요청을 다시 보내도 항목이 두 번 생기지 않는다.
+- 새 항목은 지금 마지막 순서 다음 번호로 들어가며 `201 CHECKLIST_ITEM_ADD_SUCCESS`다.
+- 내 체크리스트가 아직 없으면 `404 CHECKLIST_NOT_FOUND`, 목록을 불러올 수 없으면 `503 CHECKLIST_CATALOG_UNAVAILABLE`다.
+- 권한 없음 `403 CHECKLIST_ACCESS_DENIED`, 세션·참여자 종료 `409`, 리포트 생성 후 `409 FIELD_VISIT_REPORT_LOCKED`다.
+
+### Response
+
+#### 201 Created
+
+```json
+{
+  "success": true,
+  "code": "CHECKLIST_ITEM_ADD_SUCCESS",
+  "message": "체크리스트에 항목을 추가했습니다.",
+  "data": {
+    "checklistItemId": 4012,
+    "category": "주차",
+    "title": "차량 출입 혼잡",
+    "subtitle": "출퇴근 시간 차량 출입이 붐비는지 확인",
+    "displayOrder": 26,
+    "example": "출차 대기 차량이 5대 이상",
+    "added": true
+  },
+  "timestamp": "2026-11-06T15:30:00+09:00"
+}
+```
 
 ---
 
@@ -37493,7 +37557,7 @@ URI: /api/v1/content-reports/{reportId}
 ## 관리자 신고함·콘텐츠 조회 (BE-021)
 
 담당자: 이상민. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + 경로마다 정해진 권한이 필요하다. 모두 GET이라 XSRF 헤더는 필요 없다. 앱 JWT로는 쓸 수 없다.
-판정·조치(상태 변경, 처리자 기록)는 BE-022에서 만든다. 아파트 리뷰 점수·본문을 운영자가 고치는 입력은 없다. 운영 기준은 [PM-010](requirements/PM-010.md).
+판정·조치(상태 변경, 처리자 기록)는 아래 BE-022 절이다. 아파트 리뷰 점수·본문을 운영자가 고치는 입력은 없다. 운영 기준은 [PM-010](requirements/PM-010.md).
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
@@ -37646,6 +37710,106 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 | `403` | `COMMON_FORBIDDEN` | 그 경로 권한이 없는 관리자 |
 | `404` | `CONTENT_REPORT_NOT_FOUND` | 신고 대상 상세인데 그 대상에 신고가 없음 |
 | `404` | `POST_NOT_FOUND`, `COMMENT_NOT_FOUND`, `COMMON_RESOURCE_NOT_FOUND` | 게시글·댓글·아파트 리뷰 상세의 대상이 없음 |
+
+---
+
+## 관리자 신고 판정·회원 제재 (BE-022)
+
+담당자: 이상민. BE-021과 같은 관리자 세션·권한 경로 규칙이고, 변경 요청이라 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 응답은 `Cache-Control: no-store`. 기준은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md).
+판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 해제·연장은 BE-026, 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027이다.
+
+| Method | URI | 권한 | 설명 |
+| --- | --- | --- | --- |
+| POST | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}/decision` | 경로와 같음 | 신고 판정과 콘텐츠 조치 |
+| POST | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 부과(경고·소통 제한) |
+| GET | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 이력 |
+
+### 신고 판정
+
+대상 하나의 열린 신고(`RECEIVED`·`IN_REVIEW`)를 한 번에 `ACTIONED`·`DISMISSED`로 닫고, 콘텐츠 조치와 판정 기록(`moderation_decision`)을 같은 트랜잭션에 남긴다. 닫힌 신고에는 `decisionId`가 이어진다. 열린 신고를 잠그고 판정하므로 두 관리자가 동시에 판정하면 한 명만 성공하고 나머지는 `409 CONTENT_REPORT_ALREADY_DECIDED`다.
+
+```json
+{
+  "result": "ACTIONED",
+  "contentAction": "HIDE",
+  "reasonCode": "ABUSE",
+  "publicReason": "다른 회원을 비방하는 표현",
+  "internalMemo": "2차 신고, 같은 작성자 경고 이력 있음"
+}
+```
+
+| 필드 | 규칙 |
+| --- | --- |
+| `result` | 필수. `ACTIONED`(조치) · `DISMISSED`(위반 아님) |
+| `contentAction` | 필수. `NONE` · `HIDE` · `DELETE` · `RESTORE`. `DISMISSED`면 `NONE`만 |
+| `reasonCode` | 신고 사유 7종. `ACTIONED`면 필수(`RESTORE`는 없어도 됨) |
+| `publicReason` | 200자 이하. 작성자 알림에 그대로 나간다. 개인정보를 쓰지 않는다 |
+| `internalMemo` | 1000자 이하. 회원에게 보이지 않는다 |
+
+대상별 콘텐츠 조치(그 밖의 조합은 `400 MODERATION_ACTION_NOT_ALLOWED`):
+
+| 대상 | 허용 | 바뀌는 것 |
+| --- | --- | --- |
+| `POST` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `status=HIDDEN`(앱 목록·상세·댓글 작성에서 빠짐), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
+| `COMMENT` | `DELETE` | `deleted_at`(댓글 수에서 빠짐) |
+| `CHAT_MESSAGE` | `DELETE` | 본인 삭제와 같은 톰스톤. 커밋 뒤 열린 채팅방에 `deleted=true`를 보낸다 |
+| `APARTMENT_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(공개 목록·별점 집계에서 빠짐). 삭제는 없다. 거주 인증 배지와 무관 |
+| `MEMBER_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(목록·요약에서 빠짐) |
+| 그 밖(`AI_REPORT`·`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
+
+- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
+- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다).
+- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
+
+```json
+{
+  "status": 200,
+  "code": "ADMIN_REPORT_DECISION_SUCCESS",
+  "message": "신고 판정을 반영했습니다.",
+  "data": {
+    "decisionId": 31,
+    "targetType": "POST",
+    "targetId": 42,
+    "result": "ACTIONED",
+    "contentAction": "HIDE",
+    "closedReportCount": 2,
+    "decidedAt": "2026-11-06T02:10:00Z"
+  }
+}
+```
+
+### 회원 제재
+
+PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만(탈퇴 유예 포함 탈퇴 회원은 `404 MEMBER_NOT_FOUND`).
+
+```json
+{
+  "type": "COMMUNICATION_RESTRICTION",
+  "reasonCode": "PRIVACY",
+  "publicReason": "다른 회원 연락처를 올림",
+  "internalMemo": "경고 후 30일 안 재위반",
+  "decisionId": 31
+}
+```
+
+- `type`: `WARNING`(경고, 기록·알림만) · `COMMUNICATION_RESTRICTION`(소통 제한). `reasonCode` 필수, `publicReason` 200자, `internalMemo` 1000자, `decisionId`는 선택(없는 판정이면 `400`).
+- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 이미 끝나지 않은 제한이 있으면 그 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 정책 버전 `PM-009 v1`이 함께 저장된다.
+- 대상 회원에게 `MEMBER_SANCTION` 알림(`SYSTEM`): 사유 분류·`publicReason`, 소통 제한이면 시작·종료(한국 시간)와 막히는 기능, 14일 이의제기 안내.
+- 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
+- 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 없음·길이 초과·모르는 enum, 기각인데 조치 있음, 조치인데 사유 코드 없음, 다른 권한 경로의 대상 유형, 없는 `decisionId` |
+| `400` | `MODERATION_ACTION_NOT_ALLOWED` | 그 대상에 허용되지 않는 콘텐츠 조치 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·정지 |
+| `403` | `COMMON_FORBIDDEN` | 그 경로 권한 없음, XSRF 헤더 없음 |
+| `404` | `CONTENT_REPORT_NOT_FOUND` | 그 대상에 신고가 없음 |
+| `404` | `MEMBER_NOT_FOUND` | 제재 대상 회원이 없거나 탈퇴(유예 포함) |
+| `409` | `CONTENT_REPORT_ALREADY_DECIDED` | 열린 신고가 없음(다른 관리자가 먼저 판정) |
+| `409` | `MODERATION_CONTENT_STATE_CONFLICT` | 콘텐츠가 이미 지워졌거나 조치할 상태가 아님 |
 
 ---
 

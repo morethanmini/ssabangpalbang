@@ -1,6 +1,16 @@
 # BE-074 검증 기록
 
-## 2026-11-06 MR !239 후속 최신 develop·V105 통합 (현행)
+## 2026-11-06 MR !239 최종 develop·V106 통합 (현행)
+
+- V105 통합본 `bdb5d6ad` 푸시 직후, 원격 develop이 `5b32a8b7`까지 진행됐음을 확인했다. 체크리스트 항목 추가·관리자 지도·신고/회원 제재를 정상 merge했다. ERD 매니페스트의 본인확인·기존 누락 보완과 새 신고/제재 정의를 모두 유지하여 해당 파일의2개 충돌 블록을 해결했다.
+- 먼저 병합된 `V105__create_moderation_decision_member_sanction.sql` blob `580d46c0f1cfb410945baa69816524d40aece0ea`을 보존하고 이 MR의 미병합 본인확인 SQL만 **V106**으로 옮겼다. DDL은 그대로이며 선행 순서 주석만 갱신했다. 기존 V1~V105 변경·운영 이력 수정·repair·배포·실인증 활성화 없음. 아래 V104/V105 본인확인 기록은 중간 단계다.
+- F104 열린 MR4개에서 다른 V106 예약은 없었으며 Jira217 댓글310256으로 사용 번호를 공유했다. 최신 업그레이드 회귀는 V105→V106이며 기존 이력/checksum/회원 자료의 전체 일치 조건을 유지한다. 회원 파기에는 본인확인 요청·위치 동의·새 제재 기록 삭제를 모두 유지한다.
+- 최신 확장 PostgreSQL 회귀는 **69건 중68 PASS/1실패/오류·skip0(5m08s)**. 본인확인16·위치 원장13·회원 탈퇴16·좌표 캐시12·ERD 제약5, 합계62건은 모두 통과했다. 추가로 포함한 새 `ModerationDecisionPostgresTest`는7건 중6통과/1실패다. 실패는330행 `first.active()` 기대true/실제false이며 제재 서비스·해당 테스트는 develop 원본과 동일하다. 본인확인 수정의 실패로 돌리거나 전체 PG 성공으로 표현하지 않는다. Java Instant/DB timestamp 정밀도 경계와의 관련성은 추가 확인 대상이며 제재 정책/구현을 이 MR에서 변경하지 않았다.
+- 최신 개인정보 정적 검사는 **15 findings/1 failure**: develop에서 새로 들어온 `ModerationPushListener.java:39 token`이다. 실제 인자는 `token.getDeviceId()`지만 기존 allowlist에 이 새 경로가 없다. 일반 검사 예외를 자동 추가하지 않았으며 해당 원본 코드도 변경하지 않았다. 이 실패와 제재 PG 실패는 병합 검토 시 별도 확인해야 한다. 비밀값 실제 노출 여부의 메모리 대조와 이 정적 식별자 검사를 혼동하지 않는다.
+- V106 SHA-256 `EE5ECD67A16B200DB160A592C591932676EFC8C4E5845352F4B633C45F2722B0`. 기존 SQL/운영 DB/스키마 이력 변경 없음. 테스트 실패를 숨기거나 Jira를 Done 처리하지 않는다.
+- V106·신고/제재 통합본의 일반 backend `test --no-daemon --console=plain`: **4107건 중4067 PASS/실패0/오류0/기존 조건부 local 인프라40skip, BUILD SUCCESSFUL(13m25s)**. JUnit XML534개 모두11/06 10:48 KST에 새로 작성됐다. 위 PG69건·개인정보 정적 검사는 별도이며 이 일반 test 성공이 두 검사 실패를 해소하지 않는다. 실인증·운영 배포·MR 병합은 실행하지 않았다.
+
+## 2026-11-06 MR !239 중간 develop·V105 통합 (3a93d87b 기준)
 
 - 1차 통합 후 원격 develop에 `3a93d87b`(미매칭 거리 추천)가 추가되어 같은 브랜치에 정상 merge했다. 새 develop의 `V104__create_apt_seq_geocode.sql`을 그대로 보존하고, 아직 이 MR에만 있는 미병합 본인확인 마이그레이션을 **V105**로 옮겼다. DDL은 같고 선행 순서 주석만 갱신했다. 아래 과거 V104 본인확인 기록은 당시 단계이며 현행 번호는 V105다.
 - 격리 PostgreSQL에서 `Found more than one migration with version 104`를1건/1실패(1m31s)로 재현한 뒤 번호를 조정했다. 업그레이드 회귀도 기존 V104→V105로 맞추고 이전 이력/checksum/회원 자료 일치 검증을 유지했다. F104 열린 MR3개를 확인했으며 당시 다른 V105 예약은 없었다.

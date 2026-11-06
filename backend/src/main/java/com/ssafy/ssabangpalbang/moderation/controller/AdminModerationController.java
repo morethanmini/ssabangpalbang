@@ -188,8 +188,8 @@ public class AdminModerationController {
         );
     }
 
-    /** 경로 정규식이 네 값만 받는다. */
-    private static AdminPermission scopeOf(String scope) {
+    /** 경로 정규식이 네 값만 받는다. 판정(AdminModerationActionController)도 같은 경로를 쓴다. */
+    static AdminPermission scopeOf(String scope) {
         return switch (scope) {
             case "community" -> AdminPermission.COMMUNITY;
             case "review" -> AdminPermission.REVIEW;

@@ -189,15 +189,15 @@ class IdentityVerificationFlowPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM identity_verification_request WHERE member_id=?",Integer.class,m)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM identity_verification_access",Integer.class)).isGreaterThan(0);
     }
-    @Test void migrationUpgradesV104WithoutChangingItsChecksumOrData() {
+    @Test void migrationUpgradesV105WithoutChangingItsChecksumOrData() {
         String db="identity_upgrade_"+UUID.randomUUID().toString().replace("-","");jdbc.execute("CREATE DATABASE "+db);
         String url="jdbc:postgresql://"+POSTGRES.getHost()+":"+POSTGRES.getMappedPort(5432)+"/"+db;
-        var old=Flyway.configure().dataSource(url,POSTGRES.getUsername(),POSTGRES.getPassword()).locations("classpath:db/migration").target("104").load();old.migrate();
+        var old=Flyway.configure().dataSource(url,POSTGRES.getUsername(),POSTGRES.getPassword()).locations("classpath:db/migration").target("105").load();old.migrate();
         var template=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(url,POSTGRES.getUsername(),POSTGRES.getPassword()));
         template.update("INSERT INTO member(email,nickname) VALUES('upgrade@test.invalid','upgrade')");
         var history=template.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
         Flyway.configure().dataSource(url,POSTGRES.getUsername(),POSTGRES.getPassword()).locations("classpath:db/migration").load().migrate();
-        assertThat(template.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version<>'105' AND version IS NOT NULL ORDER BY installed_rank")).isEqualTo(history);
+        assertThat(template.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version<>'106' AND version IS NOT NULL ORDER BY installed_rank")).isEqualTo(history);
         assertThat(template.queryForObject("SELECT count(*) FROM member WHERE nickname='upgrade'",Integer.class)).isEqualTo(1);
         assertThat(template.queryForObject("SELECT to_regclass('identity_verification_request') IS NOT NULL",Boolean.class)).isTrue();
     }

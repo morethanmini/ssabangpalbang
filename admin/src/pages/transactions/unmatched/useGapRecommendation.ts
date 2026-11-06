@@ -32,8 +32,6 @@ export interface GapRecommendationApi {
   state: RecommendationState;
   /** POST(force 없음) 다시 — FAILED·503 뒤 "다시 시도" */
   retry: () => void;
-  /** POST force=true — "주소로 다시 찾기" */
-  forceRefresh: () => void;
   /** GET 다시 */
   reload: () => void;
 }
@@ -61,6 +59,7 @@ export function useGapRecommendation(aptSeq: string, enabled: boolean): GapRecom
     mutationFn: (force: boolean) => refreshGapRecommendations(queryClient, aptSeq, force),
   });
 
+  // force=true("주소로 다시 찾기")는 05 round1 사용자 요청으로 화면에서 뺐습니다. 화면은 항상 force=false 로 부릅니다.
   const run = useCallback(
     (force: boolean) =>
       void singleFlight(() =>
@@ -92,10 +91,6 @@ export function useGapRecommendation(aptSeq: string, enabled: boolean): GapRecom
     retry: () => {
       reset();
       run(false);
-    },
-    forceRefresh: () => {
-      reset();
-      run(true);
     },
     reload: () => void query.refetch(),
   };
