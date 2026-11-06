@@ -1,7 +1,8 @@
 import type { PresaleFeedTransport } from './presaleFeed';
 
+export type AppInquiryKind = 'PRESALE' | 'BROKER_LISTING';
 export type InquiryTerms = {
-  kind: 'PRESALE';
+  kind: AppInquiryKind;
   resourceId: number;
   version: string;
   notice: string;
@@ -40,7 +41,7 @@ export type InquirySnapshot = {
 type Fields = Pick<InquirySnapshot, 'displayName' | 'phone' | 'agreed' | 'contactConfirmed'>;
 type Payload = {
   requestId: string;
-  kind: 'PRESALE';
+  kind: AppInquiryKind;
   resourceId: number;
   recipientBusinessId: number;
   consentVersion: string;
@@ -72,12 +73,12 @@ class TermsFailure extends Error {
     super('문의 안내 확인 실패');
   }
 }
-function parseTerms(v: unknown, campaign: number): InquiryTerms {
+function parseTerms(v: unknown, resourceId: number, kind: AppInquiryKind): InquiryTerms {
   const t = object(v);
   if (
     !t ||
-    t.kind !== 'PRESALE' ||
-    t.resourceId !== campaign ||
+    t.kind !== kind ||
+    t.resourceId !== resourceId ||
     !text(t.version, 100) ||
     !text(t.notice, 10000) ||
     !positive(t.recipientBusinessId) ||
@@ -94,8 +95,8 @@ function parseTerms(v: unknown, campaign: number): InquiryTerms {
   )
     throw new TermsFailure(false);
   return {
-    kind: 'PRESALE',
-    resourceId: campaign,
+    kind,
+    resourceId,
     version: t.version,
     notice: t.notice,
     recipientBusinessId: t.recipientBusinessId,
@@ -113,7 +114,7 @@ function parseReceipt(v: unknown, p: Payload): InquiryReceipt | null {
     !uuid(r.id) ||
     r.businessId !== p.recipientBusinessId ||
     r.resourceId !== p.resourceId ||
-    r.kind !== 'PRESALE' ||
+    r.kind !== p.kind ||
     !['ACTIVE', 'CANCELLED', 'WITHDRAWN', 'COMPLETED', 'EXPIRED'].includes(r.lifecycle as string) ||
     !['NOT_DELIVERED', 'DELIVERED'].includes(r.deliveryStatus as string) ||
     typeof r.receivedAt !== 'string' ||
@@ -129,13 +130,21 @@ function parseReceipt(v: unknown, p: Payload): InquiryReceipt | null {
   };
 }
 /** Screen-local only. Never install in a global store or Query cache; dispose on every activity exit. */
-export function createPresaleInquirySession(deps: {
-  campaignId: number;
+type SessionDependencies = {
   sessionVersion: number;
   transport: PresaleFeedTransport;
   id: () => string;
   isCurrent: () => boolean;
-}) {
+};
+export function createPresaleInquirySession(deps: SessionDependencies & { campaignId: number }) {
+  return createInquirySession({ ...deps, kind: 'PRESALE', resourceId: deps.campaignId });
+}
+export function createListingInquirySession(deps: SessionDependencies & { listingId: number }) {
+  return createInquirySession({ ...deps, kind: 'BROKER_LISTING', resourceId: deps.listingId });
+}
+function createInquirySession(
+  deps: SessionDependencies & { kind: AppInquiryKind; resourceId: number },
+) {
   let state = empty('LOADING'),
     alive = true,
     inFlight: Promise<void> | null = null,
@@ -183,18 +192,18 @@ export function createPresaleInquirySession(deps: {
   }
   async function readTerms() {
     if (
-      !positive(deps.campaignId) ||
+      !positive(deps.resourceId) ||
       !Number.isSafeInteger(deps.sessionVersion) ||
       deps.sessionVersion < 0
     )
       throw new TermsFailure(true);
     const { response, envelope } = await request(
-      `/api/v1/advertising/inquiries/presale/${deps.campaignId}/terms`,
+      `/api/v1/advertising/inquiries/${deps.kind === 'PRESALE' ? 'presale' : 'listing'}/${deps.resourceId}/terms`,
       { method: 'GET', headers: { Accept: 'application/json' } },
     );
     if (!response.ok || envelope?.success !== true || envelope.code !== 'INQUIRY_SUCCESS')
       throw new TermsFailure([401, 403, 404, 409, 503].includes(response.status));
-    return parseTerms(envelope.data, deps.campaignId);
+    return parseTerms(envelope.data, deps.resourceId, deps.kind);
   }
   function single(work: () => Promise<void>) {
     if (inFlight) return inFlight;
@@ -336,8 +345,8 @@ export function createPresaleInquirySession(deps: {
         }
         frozen = {
           requestId,
-          kind: 'PRESALE',
-          resourceId: deps.campaignId,
+          kind: deps.kind,
+          resourceId: deps.resourceId,
           recipientBusinessId: latest.recipientBusinessId,
           consentVersion: latest.version,
           agreed: true,

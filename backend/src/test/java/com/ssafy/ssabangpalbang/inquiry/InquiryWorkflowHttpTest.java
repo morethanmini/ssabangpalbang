@@ -23,6 +23,13 @@ class InquiryWorkflowHttpTest {
     @MockitoBean JwtTokenProvider tokens;
     @MockitoBean AdminAccountRepository accounts;
     @MockitoBean AdminSessionStore sessions;
+    @Test void listingTermsRequiresAppJwtAndNeverCaches() throws Exception {
+        mvc.perform(get("/api/v1/advertising/inquiries/listing/411/terms")).andExpect(status().isUnauthorized());
+        when(tokens.parseAccessToken("app-token")).thenReturn(7L);
+        mvc.perform(get("/api/v1/advertising/inquiries/listing/411/terms").header("Authorization","Bearer app-token"))
+            .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"));
+        verify(service).listingTerms(411L);
+    }
     @Test void appTokenCannotReadAdminContacts() throws Exception {
         when(tokens.parseAccessToken("app-token")).thenReturn(7L);
         mvc.perform(get("/api/v1/admin/bm/inquiries/01234567-89ab-cdef-0123-456789abcdef/contact").header("Authorization","Bearer app-token")).andExpect(status().isUnauthorized());
