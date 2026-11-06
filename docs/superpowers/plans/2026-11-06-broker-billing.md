@@ -26,25 +26,25 @@
 **Files:** BillingSourceService.java, new BrokerBillingGuard.java; BillingPostgresTest.java; affected explicit test imports.
 **Interface:** `BrokerBillingGuard.requireTerms(business, terms)`, `collectible(business, terms, at)`, and `snapshot(business, office, at)` returning a sanitized readiness snapshot.
 
-- [ ] Add a PostgreSQL test: an unverified office can retain a draft but cannot sign. Run and observe BILLING_POLICY_PENDING/SOURCE_CHANGED missing (RED).
-- [ ] Implement guard from existing BrokerReadiness rules; wire signing/estimate and current source checks. Update valid broker test fixtures, not their expectations.
-- [ ] Add tests for suspension, expiry and stale business version blocking issue/positive payment while read/credit/reversal survive. Verify monthly one-unit and duplicate-period behavior.
-- [ ] Run focused billing PostgreSQL tests (Expected: PASS) and commit task changes locally.
+- [x] Add a PostgreSQL test: an unverified office can retain a draft but cannot sign. Run and observe BILLING_POLICY_PENDING/SOURCE_CHANGED missing (RED).
+- [x] Implement guard from existing BrokerReadiness rules; wire signing/estimate and current source checks. Update valid broker test fixtures, not their expectations.
+- [x] Add tests for suspension, expiry and stale business version blocking issue/positive payment while read/credit/reversal survive. Verify monthly one-unit and duplicate-period behavior.
+- [x] Run focused billing PostgreSQL tests (Expected: PASS) and commit task changes locally.
 
 ### Task 2: Monthly broker reconciliation endpoint
 
 **Files:** new BrokerReconciliationService.java, AdminBrokerReconciliationController.java, BrokerReconciliationHttpPostgresTest.java, BrokerReconciliationGateTest.java.
 **Interface:** GET route in spec; TEST_ONLY report with monthly checks, sanitized office, current listing counts, retained month inquiry counts, ledger/history and manual review reasons. `after` nonnegative, history page 100.
 
-- [ ] Write real-cookie HTTP test for a broker monthly invoice report; run expecting missing route 404 (RED).
-- [ ] Implement report using existing BillingService gate/locks, one repeatable-read snapshot, aggregate counts scoped by business+office, KST half-open period and asOf.
-- [ ] Cover permissions/scopes, retained counts/PII absence, no mutations, adjustments, paging, invalid kind/cursor, current paused/deleted sources.
-- [ ] Run targeted HTTP PostgreSQL and billing unit regressions (Expected: PASS) and commit locally.
+- [x] Write real-cookie HTTP test for a broker monthly invoice report; run expecting missing route 404 (RED).
+- [x] Implement report using existing BillingService gate/locks, one repeatable-read snapshot, aggregate counts scoped by business+office, KST half-open period and asOf.
+- [x] Cover permissions/scopes, retained counts/PII absence, no mutations, adjustments, paging, invalid kind/cursor, current paused/deleted sources.
+- [x] Run targeted HTTP PostgreSQL and billing unit regressions (Expected: PASS) and commit locally.
 
 ### Task 3: Docs and whole-branch verification
 
 **Files:** API.md, docs/requirements/BE-051.md, docs/review/BE-051_VERIFICATION.md.
 
-- [ ] Document policies, report semantics, errors, no schema change and unresolved commercial choices.
-- [ ] Run default backend test suite and PostgreSQL billing regressions; inspect result totals and failures. Run migration guard against branch base (Expected: PASS; migration diff empty).
-- [ ] Independent final review, fix Important/Critical once with RED→GREEN and regressions. Record evidence and local-only handoff; do not mark Done before actual completion criteria.
+- [x] Document policies, report semantics, errors, no schema change and unresolved commercial choices.
+- [x] Run default backend test suite and PostgreSQL billing regressions; inspect result totals and failures. Run migration guard against branch base (Expected: PASS; migration diff empty).
+- [x] Independent final review, fix Important/Critical once with RED→GREEN and regressions. Record evidence and local-only handoff; do not mark Done before actual completion criteria.
