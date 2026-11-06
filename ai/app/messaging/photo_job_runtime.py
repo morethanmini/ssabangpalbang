@@ -12,6 +12,7 @@ from app.messaging.kafka_photo_job import (
     create_photo_job_kafka_clients,
 )
 from app.messaging.result_lease_store import RedisResultLeaseStore
+from app.prompts.photo_item_suggestion import CATALOG_RESPONSE_SCHEMA
 from app.prompts.photo_item_suggestion import RESPONSE_SCHEMA as SUGGESTION_SCHEMA
 from app.providers.llm_provider import create_llm_provider
 from app.providers.photo_store import MediaGatewayPhotoStore
@@ -20,6 +21,9 @@ from app.services.photo_item_suggestion import PhotoItemSuggestionService
 from app.services.photo_job_service import PhotoJobService
 
 logger = logging.getLogger(__name__)
+
+# Share of PHOTO_JOB_TIMEOUT_SECONDS the catalog stage (2nd LLM call) may use.
+CATALOG_TIME_SHARE = 0.4
 
 
 class PhotoJobRuntime:
@@ -71,9 +75,14 @@ def create_photo_job_runtime(settings: PhotoJobSettings) -> PhotoJobRuntime:
         ),
         timeout_seconds=settings.timeout_seconds,
         max_concurrency=settings.max_concurrency,
-        # PHOTO_SUGGESTION_AI_* overrides the shared AI_* provider settings.
+        # PHOTO_SUGGESTION_AI_* overrides the shared AI_* provider settings. The catalog
+        # stage uses the same model with its own response schema (itemCode instead of
+        # checklistItemId) and gets part of the job time limit, so a slow catalog call
+        # still leaves time to report the checklist suggestions.
         suggestion=PhotoItemSuggestionService(
-            create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION")
+            create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION"),
+            create_llm_provider(CATALOG_RESPONSE_SCHEMA, purpose="PHOTO_SUGGESTION"),
+            catalog_timeout_seconds=settings.timeout_seconds * CATALOG_TIME_SHARE,
         ),
     )
     leases = RedisResultLeaseStore(

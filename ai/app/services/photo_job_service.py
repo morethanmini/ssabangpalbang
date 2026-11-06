@@ -19,7 +19,6 @@ from app.providers.photo_store import (
     PhotoTooLargeError,
 )
 from app.schemas.photo_job import (
-    DRAFT_ANALYSIS_SCHEMA_VERSION,
     ItemSuggestionJobRequest,
     ObservationJobRequest,
     PhotoJobCompletedResult,
@@ -137,7 +136,8 @@ class PhotoJobService:
                 request, "PHOTO_PROCESSING_ERROR", "Photo item suggestion failed", True
             )
         return PhotoJobCompletedResult(
-            schemaVersion=DRAFT_ANALYSIS_SCHEMA_VERSION,
+            # 2 = checklist only, 3 = with the catalog stage; answer in the version asked.
+            schemaVersion=request.schemaVersion,
             jobId=request.jobId,
             attemptNo=request.attemptNo,
             stage=request.stage,
