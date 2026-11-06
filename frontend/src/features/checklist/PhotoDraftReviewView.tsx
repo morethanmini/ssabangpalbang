@@ -342,7 +342,7 @@ export function PhotoDraftReviewView({
               <ActivityIndicator color={PRIMARY_COLOR} size="large" />
               <View style={styles.waitingTextColumn}>
                 <Text style={styles.waitingTitle}>사진을 분석하고 있어요. 잠시만 기다려 주세요</Text>
-                <Text style={styles.mutedText}>보통 15초쯤 걸려요. 기다리지 않고 아래에서 직접 항목을 골라도 돼요.</Text>
+                <Text style={styles.mutedText}>맞춤 체크리스트를 찾고 있어요. 잠시만 기다려주세요!</Text>
               </View>
             </View>
           ) : (
