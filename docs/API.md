@@ -2908,7 +2908,7 @@ Authorization: Bearer {accessToken}
 - `fieldVisitCompletedCount`는 로그인 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
 - `ageGroupPublicAgreed`는 공개 프로필에서 연령대를 공개할지 나타낸다.
 - `studyCount`는 로그인 회원이 스터디장이거나 현재 `ACTIVE` 멤버인 삭제되지 않은 스터디 수다.
-- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다.
+- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다. 취소된 스터디(`status=CANCELED`)의 리포트는 세지 않는다(`GET /api/v1/members/me/reports`와 같은 기준, BE-033).
 - `followingCount`는 로그인 회원이 팔로우한 회원 수다.
 - `reviewSummary`는 로그인 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
@@ -6182,6 +6182,7 @@ GET /api/v1/members/me/reports?page=0&size=20
 
 - 로그인 회원 ID는 Access Token에서 확인한다.
 - 로그인 회원이 스터디장이거나 현재 `ACTIVE` 스터디원인 삭제되지 않은 스터디를 대상으로 한다.
+- 취소된 스터디(`status=CANCELED`)의 리포트는 빼고 건수에도 넣지 않는다. 리포트 상세가 막히는 리포트를 목록에 두지 않는다(BE-033). `GET /api/v1/members/me`의 `summary.reportCount`도 같은 기준이다.
 - `DONE` 상태 리포트만 최근 완료 순으로 반환한다.
 - `PROCESSING`, `FAILED` 등 완료되지 않은 리포트는 목록에 포함하지 않는다.
 - 실제 임장 참여 여부는 리포트 요약 목록 접근을 제한하지 않는다.
@@ -33267,6 +33268,7 @@ GET /api/v1/media/{fileId}
 ### 처리 기준
 
 - 파일 소유자 또는 파일이 연결된 스터디의 `ACTIVE` 멤버만 조회한다.
+- 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
 - `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
@@ -33324,9 +33326,10 @@ GET /api/v1/media/{fileId}
 ### Exception
 
 - `401 AUTH_ACCESS_TOKEN_INVALID`
-- `403 MEDIA_FORBIDDEN`
+- `403 MEDIA_FORBIDDEN`: 소유자·스터디 멤버가 아니거나, 현장 원본인데 임장 참여자·스터디장이 아님
 - `403 MEDIA_ACCESS_DENIED`: 완료 상태가 아니거나 삭제된 파일, 지운 채팅의 이미지
 - `404 MEDIA_FILE_NOT_FOUND`
+- `404 STUDY_NOT_FOUND`: 현장 원본의 스터디가 삭제됨(소유자 본인은 제외)
 - `500 COMMON_INTERNAL_SERVER_ERROR`
 
 ---
