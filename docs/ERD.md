@@ -1232,7 +1232,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - 대상은 `target_type` + `target_id`로 가리킨다(여러 테이블이라 FK 없음). 피신고자 `target_owner_id`는 서버가 대상에서 읽는다.
 - 같은 신고자·대상·문구 위치는 한 행만 둔다(`uk_content_report_reporter_target`, `INSERT … ON CONFLICT DO NOTHING`). `target_part`는 AI 리포트 문구 위치이고 없으면 `''`(유니크 키에 NULL을 넣지 않으려고).
 - 신고자 탈퇴 파기 때 `reporter_id`만 NULL로 끊고 기록은 남긴다(`MemberDataPurgeRepository`).
-- 처리자·처리 시각, 보존 기간 경과 파기는 BE-022에서 추가한다.
+- 판정(처리자·처리 시각)은 V105 `moderation_decision`(아래 BE-022 절). 보존 기간 경과 파기 작업은 아직 없다.
 
 ### FE-014/AI-017 답변 생성 추적 (V90)
 
@@ -1267,6 +1267,39 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - `V67__add_content_report_source.sql`: `content_report.source`(`MEMBER` 기본, `AUTO_MODERATION`). 자동 신고는 `reporter_id`가 NULL이어야 한다(`ck_content_report_source`). 회원 신고에서 NULL `reporter_id`는 탈퇴 신고자라 `source`로 구분한다.
 - `uk_content_report_auto_open_target`: `(target_type, target_id) WHERE source = 'AUTO_MODERATION' AND status IN ('RECEIVED','IN_REVIEW')` — 처리 전 자동 신고는 글마다 하나. 다시 걸리면 그 행의 사유·내용을 고친다. 처리(`ACTIONED`·`DISMISSED`)된 뒤 다시 걸리면 새로 접수한다.
 - 롤백: 새 버전으로 인덱스·제약·열을 지운다(적용된 V67은 고치지 않는다).
+
+### V105 신고 판정·회원 제재 (BE-022, S15P31F104-105)
+
+`V105__create_moderation_decision_member_sanction.sql`. 정책은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md). 테이블 생성과 nullable 열 추가만 한다(Flyway 사전 가드 PASS).
+
+- 판정은 신고 대상 단위로 한 행을 남기고, 그때 열려 있던 `content_report`를 모두 `ACTIONED`/`DISMISSED`로 닫으며 `content_report.decision_id`로 잇는다. 고치지 않는 기록이라 관리자 감사 기록 역할을 한다(`admin_audit_log` CHECK는 V88 방침대로 바꾸지 않는다).
+- 콘텐츠 조치는 기존 상태 칸을 쓴다: `post.status`(HIDDEN)·`post.deleted_at`, `post_comment.deleted_at`, `chat_message.deleted_at`, `apartment_review.status`(HIDDEN), `member_review.status`(HIDDEN). 새 상태 값은 없다.
+- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026이 채운다.
+- 회원 행은 물리 삭제되지 않으므로 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 `member_sanction`을 지운다. `moderation_decision`에는 회원 칸이 없다.
+- 롤백: 새 버전으로 `content_report.decision_id`와 두 테이블을 지운다(적용된 V105는 고치지 않는다). 판정으로 바뀐 콘텐츠 상태는 되돌리지 않는다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `moderation_decision` | `target_type`, `target_id`, `result`(ACTIONED/DISMISSED), `content_action`(NONE/HIDE/DELETE/RESTORE), `reason_code`, `public_reason`(200), `internal_memo`(1000), `report_count`, `admin_account_id`, `admin_login_id`, `created_at` | 신고 판정 기록(추가 전용). `public_reason`은 작성자 알림에 나가고 `internal_memo`는 보이지 않는다 |
+| `member_sanction` | `member_id`, `sanction_type`(WARNING/COMMUNICATION_RESTRICTION), `reason_code`, `public_reason`(200), `internal_memo`(1000), `decision_id`, `starts_at`, `ends_at`, `admin_account_id`, `admin_login_id`, `released_at`, `released_by_admin_id`, `release_reason`(200), `policy_version`, `created_at` | PM-009 제재 기록 항목 그대로. 경고는 `ends_at` NULL, 연장은 새 행을 기존 종료 시각에 이어 붙인다 |
+| `content_report` | `decision_id`(NULL 가능) | 이 신고를 닫은 판정 |
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `moderation_decision` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_result` | `result IN (ACTIONED, DISMISSED)` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_content_action` | `content_action IN (NONE, HIDE, DELETE, RESTORE)` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_dismissed_no_action` | `result = ACTIONED OR content_action = NONE` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_reason` | 조치면 `reason_code` 필수(`RESTORE` 제외), 값은 신고 사유 7종 |
+| `moderation_decision` | CHECK | `ck_moderation_decision_report_count` | `report_count >= 0` |
+| `moderation_decision` | INDEX | `idx_moderation_decision_target` | `(target_type, target_id, created_at)` |
+| `member_sanction` | FK | (자동 이름) | `member_id -> member.id`, `decision_id -> moderation_decision.id`, `admin_account_id -> admin_account.id`, `released_by_admin_id -> admin_account.id` |
+| `member_sanction` | CHECK | `ck_member_sanction_type` | `sanction_type IN (WARNING, COMMUNICATION_RESTRICTION)` |
+| `member_sanction` | CHECK | `ck_member_sanction_reason` | 신고 사유 7종 |
+| `member_sanction` | CHECK | `ck_member_sanction_period` | 경고만 `ends_at` NULL, `ends_at > starts_at` |
+| `member_sanction` | CHECK | `ck_member_sanction_release` | `released_at`과 `released_by_admin_id`는 함께 채운다 |
+| `member_sanction` | INDEX | `idx_member_sanction_member` | `(member_id, starts_at)` |
+| `content_report` | FK | (자동 이름) | `decision_id -> moderation_decision.id` |
 
 ## 사용자 차단 (BE-023)
 

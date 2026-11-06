@@ -1,0 +1,122 @@
+package com.ssafy.ssabangpalbang.moderation.service;
+
+import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository.NewSanction;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository.Row;
+import com.ssafy.ssabangpalbang.moderation.repository.ModerationDecisionRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
+/**
+ * 회원 제재 부과·이력 조회(BE-022, PM-009). COMMUNITY 관리자만 부른다(경로 규칙). 판정과 별개로 부른다.
+ *
+ * <p>소통 제한은 부과 시각부터 정해진 시간(기본 168시간)이고, 이미 제한 중이면 기존 종료 시각에 이어 붙인다(#5).
+ * 쓰기 차단은 BE-025(110), 조기 해제·연장 운영 API는 BE-026(111)이다.
+ */
+@Service
+@RequiredArgsConstructor
+public class MemberSanctionService {
+
+    static final String POLICY_VERSION = "PM-009 v1";
+    private static final DateTimeFormatter KST = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ModerationNotifier.SEOUL);
+    private static final String APPEAL_GUIDE = "이의가 있으면 알림을 받은 날부터 14일 안에 앱의 문의하기로 알려 주세요.";
+
+    private final MemberSanctionRepository repository;
+    private final ModerationDecisionRepository decisions;
+    private final ModerationNotifier notifier;
+    private final Clock clock;
+
+    /** PM-009 기간. 바꾸면 POLICY_VERSION도 올린다. */
+    @Value("${ssabangpalbang.moderation.restriction-hours:168}")
+    private long restrictionHours;
+
+    @Transactional
+    public MemberSanctionResponse impose(AdminPrincipal admin, Long memberId, MemberSanctionRequest request) {
+        if (!repository.lockActiveMember(memberId)) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        if (request.decisionId() != null && !decisions.exists(request.decisionId())) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE, "관련 판정을 찾을 수 없습니다.");
+        }
+        Instant now = clock.instant();
+        boolean restriction = request.type() == MemberSanctionType.COMMUNICATION_RESTRICTION;
+        Instant startsAt = restriction ? repository.findLatestRestrictionEnd(memberId, now).orElse(now) : now;
+        Row row = repository.insert(new NewSanction(
+                memberId,
+                request.type(),
+                request.reasonCode(),
+                request.normalizedPublicReason(),
+                request.normalizedInternalMemo(),
+                request.decisionId(),
+                startsAt,
+                restriction ? startsAt.plus(Duration.ofHours(restrictionHours)) : null,
+                admin.adminId(),
+                admin.loginId(),
+                POLICY_VERSION
+        ));
+        notifyMember(row);
+        return toResponse(row, now);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MemberSanctionResponse> list(Long memberId) {
+        if (!repository.memberExists(memberId)) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        Instant now = clock.instant();
+        return repository.findByMember(memberId).stream().map(row -> toResponse(row, now)).toList();
+    }
+
+    private void notifyMember(Row row) {
+        String reason = ModerationNotifier.reasonLine(row.reasonCode(), row.publicReason());
+        String title;
+        String body;
+        if (row.type() == MemberSanctionType.WARNING) {
+            title = "운영 정책 위반 경고 안내";
+            body = reason + ". 같은 위반이 다시 확인되면 글·댓글·채팅 같은 소통 기능 쓰기가 제한될 수 있어요. " + APPEAL_GUIDE;
+        } else {
+            title = "소통 제한 안내";
+            body = reason + ". " + KST.format(row.startsAt()) + "부터 " + KST.format(row.endsAt())
+                    + "까지(한국 시간) 글·댓글·채팅·쪽지·리뷰 쓰기가 제한돼요. 조회와 신고·문의는 그대로 할 수 있어요. " + APPEAL_GUIDE;
+        }
+        notifier.send(row.memberId(), "MEMBER_SANCTION", title, body, "MEMBER_SANCTION:" + row.id());
+    }
+
+    private static MemberSanctionResponse toResponse(Row row, Instant now) {
+        boolean active = row.endsAt() != null
+                && row.releasedAt() == null
+                && !row.startsAt().isAfter(now)
+                && now.isBefore(row.endsAt());
+        return new MemberSanctionResponse(
+                row.id(),
+                row.memberId(),
+                row.type(),
+                row.reasonCode(),
+                row.publicReason(),
+                row.internalMemo(),
+                row.decisionId(),
+                row.startsAt(),
+                row.endsAt(),
+                active,
+                row.adminLoginId(),
+                row.releasedAt(),
+                row.releaseReason(),
+                row.policyVersion(),
+                row.createdAt()
+        );
+    }
+}

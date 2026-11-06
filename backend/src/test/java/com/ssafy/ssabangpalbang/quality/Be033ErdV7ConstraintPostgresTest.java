@@ -241,7 +241,14 @@ class Be033ErdV7ConstraintPostgresTest {
             // V103 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
             "location_consent_event(member_id)->member(id)",
             "location_usage_ledger(member_id)->member(id)",
-            "location_ledger_view_audit(admin_account_id)->admin_account(id)"
+            "location_ledger_view_audit(admin_account_id)->admin_account(id)",
+            // V105 moderation_decision·member_sanction(105)
+            "moderation_decision(admin_account_id)->admin_account(id)",
+            "member_sanction(member_id)->member(id)",
+            "member_sanction(decision_id)->moderation_decision(id)",
+            "member_sanction(admin_account_id)->admin_account(id)",
+            "member_sanction(released_by_admin_id)->admin_account(id)",
+            "content_report(decision_id)->moderation_decision(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -615,7 +622,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "idx_location_usage_ledger_occurred",
             "idx_location_ledger_view_audit_member",
             "idx_location_ledger_view_audit_admin",
-            "idx_location_ledger_view_audit_created"
+            "idx_location_ledger_view_audit_created",
+            // V105 moderation_decision·member_sanction(105)
+            "idx_moderation_decision_target",
+            "idx_member_sanction_member"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -803,6 +813,15 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("apt_seq_geocode.ck_apt_seq_geocode_address_kind",List.of("address_kind is null","jibun","road"));
         m.put("apt_seq_geocode.ck_apt_seq_geocode_coordinate",List.of("status","geocoded","longitude is not null","latitude is not null","address_kind is not null"));
         m.put("apt_seq_geocode.ck_apt_seq_geocode_attempt_count",List.of("attempt_count >= 1"));
+        m.put("moderation_decision.ck_moderation_decision_result",List.of("result","actioned","dismissed"));
+        m.put("moderation_decision.ck_moderation_decision_content_action",List.of("content_action","none","hide","delete","restore"));
+        m.put("moderation_decision.ck_moderation_decision_dismissed_no_action",List.of("result","actioned","content_action","none"));
+        m.put("moderation_decision.ck_moderation_decision_reason",List.of("dismissed","restore","reason_code is not null","abuse","other"));
+        m.put("moderation_decision.ck_moderation_decision_report_count",List.of("report_count",">= 0"));
+        m.put("member_sanction.ck_member_sanction_type",List.of("sanction_type","warning","communication_restriction"));
+        m.put("member_sanction.ck_member_sanction_reason",List.of("reason_code","abuse","other"));
+        m.put("member_sanction.ck_member_sanction_period",List.of("warning","ends_at is null","ends_at > starts_at"));
+        m.put("member_sanction.ck_member_sanction_release",List.of("released_at is null","released_by_admin_id is null"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
@@ -1024,7 +1043,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_location_usage_ledger_occurred", index("location_usage_ledger", false, "btree", List.of("occurred_at"), List.of())),
             Map.entry("idx_location_ledger_view_audit_member", index("location_ledger_view_audit", false, "btree", List.of("target_member_id", "created_at"), List.of())),
             Map.entry("idx_location_ledger_view_audit_admin", index("location_ledger_view_audit", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
-            Map.entry("idx_location_ledger_view_audit_created", index("location_ledger_view_audit", false, "btree", List.of("created_at"), List.of()))
+            Map.entry("idx_location_ledger_view_audit_created", index("location_ledger_view_audit", false, "btree", List.of("created_at"), List.of())),
+            Map.entry("idx_moderation_decision_target", index("moderation_decision", false, "btree", List.of("target_type", "target_id", "created_at"), List.of())),
+            Map.entry("idx_member_sanction_member", index("member_sanction", false, "btree", List.of("member_id", "starts_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
