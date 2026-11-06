@@ -263,6 +263,9 @@ ssabangpalbang:
     photo-draft-analysis:
       enabled: ${PHOTO_DRAFT_ANALYSIS_ENABLED:false}
       max-candidates: ${PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES:200}
+      # 전체 목록 추천(schemaVersion 3). AI가 3을 받게 배포된 뒤 켠다.
+      catalog-suggestion-enabled: ${PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED:false}
+      max-catalog-candidates: ${PHOTO_DRAFT_MAX_CATALOG_CANDIDATES:300}
   # INF-007(221) 거주 증빙 저장·열람·파기. 기본 꺼짐이며 운영 Compose에는 키를 두지 않는다(코드 기본값으로 꺼 둔다).
   # 토큰은 MEDIA_GATEWAY_INTERNAL_TOKEN과 달라야 기동된다. 정책값 근거: PM-010:39(5분), #3(30일).
   residence-evidence:

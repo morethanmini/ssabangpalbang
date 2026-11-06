@@ -86,10 +86,8 @@ export const COMPARE_COPY = {
   currentTitle: '현재 아파트',
   candidatesTitle: '추천 아파트',
   currentTag: '현재',
-  sourceTag: '국토부',
   noCandidates: '추천할 아파트가 없어요. 아래에서 다른 단지를 찾거나 새로 등록해 주세요.',
   distanceColumn: '거리',
-  evidenceColumn: '근거',
   searchTitle: '다른 단지 찾기',
   registerNew: '새 단지 등록',
   chooseTarget: '이 단지로',
@@ -100,8 +98,6 @@ export const COMPARE_COPY = {
 
 /** 거리 추천(대표 주소 좌표 ↔ 같은 법정동 단지 거리). 확률·등급 표기 없이 근거만 */
 export const RECOMMEND_COPY = {
-  caption:
-    '거리 추천: 대표 주소 위치에서 같은 법정동 단지를 가까운 순으로 최대 3개 보여 줘요. 거리로 고른 후보예요. 같은 단지인지 원문과 비교해 주세요.',
   loading: '거리 추천을 불러오고 있어요',
   geocoding: '대표 주소로 위치를 찾고 있어요',
   notGeocoded: '아직 대표 주소 위치를 찾지 않았어요.',
@@ -112,31 +108,12 @@ export const RECOMMEND_COPY = {
   unavailable: '위치 조회(카카오)를 지금 쓸 수 없어요. 잠시 뒤 다시 시도해 주세요.',
   unsupported: '이 서버는 거리 추천을 지원하지 않아요',
   loadFailed: '거리 추천을 불러오지 못했어요',
-  stale: '대표 주소를 계산한 뒤 원문이 바뀌었어요. 주소로 다시 찾으면 지금 원문 기준으로 바뀌어요.',
+  stale:
+    '대표 주소를 계산한 뒤 원문이 바뀌었어요. 이 화면을 다시 열면 지금 원문 기준으로 다시 찾아요.',
   searchHint: "아래 '다른 단지 찾기'에서 검색해 단지를 고르거나 새로 등록해 주세요.",
   retry: '다시 시도',
   reload: '다시 불러오기',
-  forceRefresh: '주소로 다시 찾기',
-  noRepresentative: '대표 주소: 원문 없음',
-  tied: '거리 같음',
-  matcherCandidate: '매처 후보',
-  removedRule: '전에 지운 연결',
 } as const;
-
-/** "대표 주소(지번): 서울특별시 노원구 중계동 502-1 · 542건 중 380건" */
-export function representativeAddressCopy(
-  kindLabel: string,
-  address: string,
-  count: number | null,
-  total: number,
-): string {
-  const head = `대표 주소(${kindLabel}): ${address}`;
-  return count === null ? head : `${head} · ${formatNumber(total)}건 중 ${formatNumber(count)}건`;
-}
-
-export function kakaoBuildingNameCopy(name: string): string {
-  return `(참고) 카카오 건물명: ${name}`;
-}
 
 export function noneWithinRadiusCopy(maxMeters: number, nearestMeters: number | null): string {
   const head = `대표 주소에서 ${formatNumber(maxMeters)}m 안에 단지가 없어요`;
@@ -162,27 +139,15 @@ export function unknownRecommendationCopy(value: string): string {
   return `거리 추천 결과를 표시할 수 없어요(${value})`;
 }
 
-/** 근거 태그 */
+/** 거리 열·지도 라벨: "66m" */
 export function distanceTag(meters: number): string {
   return `${formatNumber(meters)}m`;
 }
 
-/** "동 2xx 117/117건" = 숫자 동 117건 중 앞자리가 단지 번호 2와 같은 건수 */
-export function dongSeriesTag(
-  complexNumber: number,
-  matched: number,
-  numericTotal: number,
-): string {
-  return `동 ${complexNumber}xx ${formatNumber(matched)}/${formatNumber(numericTotal)}건`;
-}
-
-export function buildYearDiffTag(diff: number): string {
-  return `준공 차 ${formatNumber(diff)}년`;
-}
-
-export function linkedCountTag(count: number): string {
-  return `이 aptSeq 연결 ${formatNumber(count)}건`;
-}
+/** 실거래 관리자 지도(미매칭 작업 화면) */
+export const MAP_COPY = {
+  origin: '실거래 위치',
+} as const;
 
 export const LINK_COPY = {
   title: '연결 규칙 적용',

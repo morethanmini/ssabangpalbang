@@ -30,6 +30,9 @@ public class MemberDataPurgeRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public void deletePersonalData(Long memberId, Instant purgedAt) {
+        // BE-074: remove encrypted verified names and member-bound requests at the existing account purge point.
+        // Reviewer access evidence has no member FK/name and retains its independent one-year lifecycle.
+        jdbcTemplate.update("DELETE FROM identity_verification_request WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_performance_event WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_metric_viewer WHERE member_id = ?", memberId);
         jdbcTemplate.update("UPDATE business_metric_grant_audit SET member_id = NULL WHERE member_id = ?", memberId);
@@ -96,6 +99,8 @@ public class MemberDataPurgeRepository {
                 "DELETE FROM fcm_token WHERE member_id = ?",
                 memberId
         );
+        // PM-009 보존·탈퇴: 회원을 파기할 때 제재 기록도 함께 지운다(BE-022 member_sanction).
+        jdbcTemplate.update("DELETE FROM member_sanction WHERE member_id = ?", memberId);
         // 신고 기록은 보존 기간 동안 남기고 신고자 연결만 끊는다(PM-010).
         jdbcTemplate.update(
                 "UPDATE content_report SET reporter_id = NULL WHERE reporter_id = ?",

@@ -55,7 +55,7 @@ mkdir -m 700 "$DIR" || { log "FAILED DIR_CREATE $DIR"; exit 1; }
 trap 'fail INTERRUPTED' INT TERM HUP
 ERR=$(mktemp); TOC=$(mktemp)
 # 덤프가 끝나고 확인을 통과한 뒤에만 prod.dump라는 이름이 생긴다(목록·보존·알림이 반쯤 쓴 파일을 세지 않게).
-docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' > "$DUMP.partial" 2>"$ERR" \
+docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl --exclude-table-data=public.identity_verification_request' > "$DUMP.partial" 2>"$ERR" \
   || fail PG_DUMP_FAILED "$(err_line "$ERR")"
 [ -s "$DUMP.partial" ] || fail PG_DUMP_EMPTY
 # 목록(객체 이름만)은 임시 파일로 받아 pg_restore의 종료 코드를 그대로 본다.

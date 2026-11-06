@@ -5,23 +5,18 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isNotFoundError } from '@/api/apiErrors';
-import {
-  apartmentKeys,
-  getApartment,
-  type AdminApartmentDetail,
-  type ApartmentSource,
-} from '@/api/apartments';
-import type { GapRecommendationRepresentative, TransactionGapGroup } from '@/api/transactionGaps';
+import { apartmentKeys, getApartment, type AdminApartmentDetail } from '@/api/apartments';
+import type { TransactionGapGroup } from '@/api/transactionGaps';
 import { BRAND } from '@/brand';
 import { ApartmentSearchSelect } from '@/components/apartment/ApartmentSearchSelect';
-import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
-import { CoordinateMap } from '@/components/apartment/CoordinateMap';
 import { MatchKeyText } from '@/components/MatchKeyText';
 import { COMPLETION_YEAR_LABEL, KEY_FIELD_LABELS } from '@/pages/transactions/matchKeyCompare';
 import { ToneTag } from '@/pages/transactions/matches/LinkTags';
+import { TransactionKakaoMap } from '@/pages/transactions/TransactionKakaoMap';
 import { EMPTY_LABEL } from '@/utils/format';
 
 import { COMPARE_COPY, RECOMMEND_COPY, distanceTag, kaptLoadFailedInline } from './copy';
+import { gapMapMarkers } from './gapMap';
 import {
   candidateCompareRows,
   collectCandidates,
@@ -29,15 +24,10 @@ import {
   summaryFromGroup,
   type CandidateEntry,
 } from './groupSummary';
-import { CANDIDATE_ORIGIN_LABELS } from './labels';
 import { SectionCard } from './parts';
 import {
-  buildingNameText,
-  canForceRefresh,
-  evidenceTags,
   recommendationNotes,
   recommendationNotice,
-  representativeText,
   type RecommendationNotice,
 } from './recommendation';
 import type { GapRecommendationApi } from './useGapRecommendation';
@@ -48,10 +38,8 @@ const MAX_CANDIDATE_DETAILS = 5;
 /** 다른 단지 찾기 결과는 한 번에 5개만 보이고 나머지는 스크롤 */
 const SEARCH_VISIBLE_COUNT = 5;
 
-/** 두 표(현재·추천)의 열이 맞도록 같은 최소 너비. 좁은 화면에서는 가로 스크롤 */
-const COMPARE_TABLE_MIN_WIDTH = 1320;
-
-const KNOWN_SOURCES: readonly string[] = ['KAPT', 'MANUAL'] satisfies ApartmentSource[];
+/** 추천 표 아래 지도 높이 */
+const MAP_HEIGHT = 360;
 
 /** 표 한 칸: 글자 + 매칭 기준 값이면 초록/빨강 글자색·툴팁 */
 type Cell = ReactNode;
@@ -65,30 +53,39 @@ interface CompareTableRow {
   year: Cell;
   household: Cell;
   distance: Cell;
-  evidence: Cell;
-  source: Cell;
   action: Cell;
   selected: boolean;
 }
 
+/** 단지명·주소·법정동은 줄바꿈 허용(단어 단위, 너무 긴 값은 아무 곳에서나) */
+const WRAP_CELL = { style: { wordBreak: 'keep-all', overflowWrap: 'anywhere' } } as const;
+
+/**
+ * 두 표(현재·추천)가 같은 열 정의를 써서 열이 맞습니다. 가로 스크롤 없이 카드 너비에 맞추고(tableLayout fixed),
+ * 단지명·도로명 주소는 남는 너비를 나눠 가지며 줄바꿈합니다.
+ */
 const COLUMNS: TableColumnsType<CompareTableRow> = [
   { title: '순서', dataIndex: 'order', width: 64, align: 'center' },
-  { title: KEY_FIELD_LABELS.name, dataIndex: 'name' },
-  { title: KEY_FIELD_LABELS.roadAddress, dataIndex: 'roadAddress' },
-  { title: KEY_FIELD_LABELS.legalDong, dataIndex: 'legalDong', width: 200 },
-  { title: COMPLETION_YEAR_LABEL, dataIndex: 'year', width: 100, align: 'center' },
-  { title: '세대수', dataIndex: 'household', width: 90, align: 'center' },
-  { title: COMPARE_COPY.distanceColumn, dataIndex: 'distance', width: 80, align: 'center' },
-  { title: COMPARE_COPY.evidenceColumn, dataIndex: 'evidence', width: 240 },
-  { title: '출처', dataIndex: 'source', width: 100, align: 'center' },
-  { title: '', dataIndex: 'action', width: 130, align: 'center' },
+  { title: KEY_FIELD_LABELS.name, dataIndex: 'name', onCell: () => WRAP_CELL },
+  { title: KEY_FIELD_LABELS.roadAddress, dataIndex: 'roadAddress', onCell: () => WRAP_CELL },
+  {
+    title: KEY_FIELD_LABELS.legalDong,
+    dataIndex: 'legalDong',
+    width: 150,
+    onCell: () => WRAP_CELL,
+  },
+  { title: COMPLETION_YEAR_LABEL, dataIndex: 'year', width: 88, align: 'center' },
+  { title: '세대수', dataIndex: 'household', width: 76, align: 'center' },
+  { title: COMPARE_COPY.distanceColumn, dataIndex: 'distance', width: 92, align: 'center' },
+  { title: '', dataIndex: 'action', width: 112, align: 'center' },
 ];
 
 /**
  * 추천 후보: 위에 "현재 아파트"(원문) 한 줄, 아래 추천 아파트 표(같은 열). 후보 = 거리 추천(최대 3, 서버 rank 순)·검색 선택·
- * 방금 등록(Q4-B 완전 대체, collectCandidates 순서, 같은 id 는 한 줄). 표 위에 대표 주소 줄·카카오 건물명(참고)·상태 안내를 두고,
- * 거리 추천 행은 "거리"·"근거"(태그) 열을 채웁니다. 단지명·도로명 주소·법정동은 원래 값을 보여 주고, 원문과 정제 값이 같으면 초록,
- * 다르면 빨강 글자(툴팁에 비교한 정제 값). 고른 대상만 표 아래 지도를 보여 줍니다.
+ * 방금 등록(Q4-B 완전 대체, collectCandidates 순서, 같은 id 는 한 줄). 표 위에는 상태 안내만 두고, 거리 추천 행은 "거리" 열에
+ * 초록 박스("66m")를, 그 밖의 행은 "—"를 보입니다. 단지명·도로명 주소·법정동은 원래 값을 보여 주고, 원문과 정제 값이 같으면 초록,
+ * 다르면 빨강 글자(툴팁에 비교한 정제 값). 표 아래 카카오 지도에 실거래 위치·추천 단지·고른 단지를 함께 그리고,
+ * 대상을 고르면 그 단지 중심으로 옮깁니다(좌표가 하나도 없으면 지도 없이 상태 안내만).
  */
 export function CandidateComparePanel({
   group,
@@ -118,12 +115,6 @@ export function CandidateComparePanel({
   const recommended = recommendationState.data;
   const notice = recommendationNotice(recommendationState);
   const notes = recommendationNotes(recommendationState);
-  const representative = recommended?.representative ?? null;
-  const representativeLine = recommended
-    ? (representativeText(representative) ?? RECOMMEND_COPY.noRepresentative)
-    : null;
-  const buildingName = buildingNameText(recommended);
-  const geocoding = recommendationState.geocoding;
   const waiting = notice?.tone === 'loading';
 
   const entries = collectCandidates({
@@ -160,8 +151,6 @@ export function CandidateComparePanel({
     year: source.year,
     household: EMPTY_LABEL,
     distance: EMPTY_LABEL,
-    evidence: null,
-    source: <ToneTag tone="neutral">{COMPARE_COPY.sourceTag}</ToneTag>,
     action: null,
     selected: false,
   };
@@ -175,13 +164,22 @@ export function CandidateComparePanel({
       detail: query?.data,
       loading: query?.isLoading ?? false,
       gone: isNotFoundError(query?.error),
-      representative,
       selected: targetId === entry.apartmentId,
       onSelect: () => onSelectTarget(entry.apartmentId),
       disabled,
     });
   });
-  const target = targetId === null ? null : (detailOf(targetId)?.data ?? null);
+  const mapMarkers = gapMapMarkers({
+    geocode: recommended?.geocode,
+    entries,
+    pickedDetail: (id) => {
+      const detail = detailOf(id)?.data;
+      return detail
+        ? { latitude: detail.latitude, longitude: detail.longitude, name: detail.name }
+        : null;
+    },
+    targetId,
+  });
 
   return (
     <SectionCard
@@ -196,7 +194,6 @@ export function CandidateComparePanel({
         <Table<CompareTableRow>
           size="middle"
           tableLayout="fixed"
-          scroll={{ x: COMPARE_TABLE_MIN_WIDTH }}
           pagination={false}
           columns={COLUMNS}
           dataSource={[sourceRow]}
@@ -205,33 +202,7 @@ export function CandidateComparePanel({
       </Flex>
 
       <Flex vertical gap={8}>
-        <Flex justify="space-between" align="center" gap={8} wrap>
-          <SubTitle>{COMPARE_COPY.candidatesTitle}</SubTitle>
-          {canForceRefresh(recommendationState) && (
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={geocoding}
-              disabled={disabled || geocoding}
-              onClick={recommendation.forceRefresh}
-            >
-              {RECOMMEND_COPY.forceRefresh}
-            </Button>
-          )}
-        </Flex>
-        {!recommendationState.unsupported && (
-          <Typography.Text style={{ color: BRAND.muted }}>{RECOMMEND_COPY.caption}</Typography.Text>
-        )}
-        {representativeLine && (
-          <Flex vertical gap={2}>
-            <Typography.Text strong style={{ color: BRAND.label }}>
-              {representativeLine}
-            </Typography.Text>
-            {buildingName && (
-              <Typography.Text style={{ color: BRAND.muted }}>{buildingName}</Typography.Text>
-            )}
-          </Flex>
-        )}
+        <SubTitle>{COMPARE_COPY.candidatesTitle}</SubTitle>
         {notice && (
           <RecommendationNoticeView
             notice={notice}
@@ -253,7 +224,6 @@ export function CandidateComparePanel({
         <Table<CompareTableRow>
           size="middle"
           tableLayout="fixed"
-          scroll={{ x: COMPARE_TABLE_MIN_WIDTH }}
           pagination={false}
           columns={COLUMNS}
           dataSource={candidateRows}
@@ -265,14 +235,7 @@ export function CandidateComparePanel({
         />
       </Flex>
 
-      {target && (
-        <CoordinateMap
-          latitude={target.latitude}
-          longitude={target.longitude}
-          readOnly
-          height={220}
-        />
-      )}
+      {mapMarkers.length > 0 && <TransactionKakaoMap markers={mapMarkers} height={MAP_HEIGHT} />}
 
       <Flex vertical gap={8}>
         <SubTitle>{COMPARE_COPY.searchTitle}</SubTitle>
@@ -339,41 +302,6 @@ function RecommendationNoticeView({
   );
 }
 
-/** 출처 열: K-apt·수동 등록 태그. 모르는 값은 원래 이름 */
-function SourceCell({ source }: { source: string | null | undefined }) {
-  if (!source) return EMPTY_LABEL;
-  if (KNOWN_SOURCES.includes(source))
-    return <ApartmentSourceTag source={source as ApartmentSource} />;
-  return <ToneTag tone="neutral">{source}</ToneTag>;
-}
-
-/** 근거 열: 행 출처(거리 추천·검색으로 고름·방금 등록) → 거리 추천 근거 태그(거리는 "거리" 열에 있어 뺌) */
-function EvidenceCell({
-  entry,
-  representative,
-}: {
-  entry: CandidateEntry;
-  representative: GapRecommendationRepresentative | null;
-}) {
-  const tags = entry.geo
-    ? evidenceTags(entry.geo, representative).filter((tag) => tag.key !== 'distance')
-    : [];
-  return (
-    <Flex gap={4} wrap>
-      {entry.origins.map((origin) => (
-        <ToneTag key={origin} tone={origin === 'GEO' ? 'success' : 'neutral'}>
-          {CANDIDATE_ORIGIN_LABELS[origin]}
-        </ToneTag>
-      ))}
-      {tags.map((tag) => (
-        <ToneTag key={tag.key} tone={tag.tone}>
-          {tag.label}
-        </ToneTag>
-      ))}
-    </Flex>
-  );
-}
-
 function SubTitle({ children }: { children: ReactNode }) {
   return (
     <Typography.Text strong style={{ fontSize: 15, color: BRAND.label }}>
@@ -389,7 +317,6 @@ function candidateRow({
   detail,
   loading,
   gone,
-  representative,
   selected,
   onSelect,
   disabled,
@@ -400,7 +327,6 @@ function candidateRow({
   detail: AdminApartmentDetail | undefined;
   loading: boolean;
   gone: boolean;
-  representative: GapRecommendationRepresentative | null;
   selected: boolean;
   onSelect: () => void;
   disabled: boolean;
@@ -410,8 +336,11 @@ function candidateRow({
     key: String(id),
     order,
     selected,
-    distance: entry.geo ? distanceTag(entry.geo.distanceMeters) : EMPTY_LABEL,
-    evidence: <EvidenceCell entry={entry} representative={representative} />,
+    distance: entry.geo ? (
+      <ToneTag tone="success">{distanceTag(entry.geo.distanceMeters)}</ToneTag>
+    ) : (
+      EMPTY_LABEL
+    ),
   };
   if (gone) {
     const message =
@@ -425,7 +354,6 @@ function candidateRow({
       legalDong: EMPTY_LABEL,
       year: EMPTY_LABEL,
       household: EMPTY_LABEL,
-      source: EMPTY_LABEL,
       action: null,
     };
   }
@@ -451,7 +379,6 @@ function candidateRow({
     legalDong: cell(KEY_FIELD_LABELS.legalDong),
     year: cell(COMPLETION_YEAR_LABEL),
     household: cell('세대수'),
-    source: <SourceCell source={detail?.source ?? entry.geo?.source} />,
     action: selected ? (
       <ToneTag tone="success">{COMPARE_COPY.chosenTarget}</ToneTag>
     ) : (

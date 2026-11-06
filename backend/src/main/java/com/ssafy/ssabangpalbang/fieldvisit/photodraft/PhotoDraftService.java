@@ -147,7 +147,7 @@ public class PhotoDraftService {
     PhotoDraftResponse toResponse(FieldPhotoDraft draft) {
         List<PhotoDraftResponse.Suggestion> suggestions = suggestionRepository
                 .findByDraftIdOrderByDisplayOrderAsc(draft.getId()).stream()
-                .map(PhotoDraftService::toSuggestion)
+                .map(this::toSuggestion)
                 .toList();
         return new PhotoDraftResponse(
                 draft.getId(),
@@ -203,10 +203,18 @@ public class PhotoDraftService {
         return existing;
     }
 
-    private static PhotoDraftResponse.Suggestion toSuggestion(FieldPhotoDraftSuggestion suggestion) {
+    private PhotoDraftResponse.Suggestion toSuggestion(FieldPhotoDraftSuggestion suggestion) {
+        // 목록 항목 제목·분류는 저장하지 않고 조회 때 붙인다. 목록에서 사라졌으면 null로 둔다.
+        var catalogItem = suggestion.isInChecklist()
+                ? java.util.Optional.<com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogItem>empty()
+                : draftAnalysisService.catalogItem(suggestion.getItemCode());
         return new PhotoDraftResponse.Suggestion(
                 suggestion.getObservationId(),
+                suggestion.isInChecklist(),
                 suggestion.getChecklistItemId(),
+                suggestion.getItemCode(),
+                catalogItem.map(item -> item.categoryTitle()).orElse(null),
+                catalogItem.map(item -> item.title()).orElse(null),
                 suggestion.getObservationText(),
                 suggestion.getReason(),
                 suggestion.getUncertainty()

@@ -65,6 +65,7 @@ public class KafkaPhotoJobDispatchAdapter implements PhotoJobDispatchPort {
             message.put("jobId", command.jobId());
             message.put("attemptNo", command.attemptNo());
             message.put("stage", command.stage().name());
+            // 전체 목록 추천은 저장한 payload에 schemaVersion 3을 담아 두므로 여기서 덮어쓴다.
             message.setAll((ObjectNode) objectMapper.readTree(command.draftPayload()));
             return objectMapper.writeValueAsString(message);
         } catch (JsonProcessingException | ClassCastException exception) {
