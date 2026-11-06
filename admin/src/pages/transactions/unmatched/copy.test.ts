@@ -4,13 +4,11 @@ import * as copy from './copy';
 import { groupStateTags } from './groupSummary';
 import * as labels from './labels';
 import {
-  evidenceTags,
   recommendationNotes,
   recommendationNotice,
-  representativeText,
   type RecommendationState,
 } from './recommendation';
-import { makeGeoCandidate, makeGroup, makeRecommendation } from './testFixtures';
+import { makeGroup, makeRecommendation } from './testFixtures';
 
 function collectStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === 'string') out.push(value);
@@ -29,7 +27,7 @@ const baseState: RecommendationState = {
   geocodeError: null,
 };
 
-/** 거리 추천 상태별 안내·근거 태그·대표 주소 줄(모든 분기) */
+/** 거리 추천 상태별 안내·거리 표시·지도 라벨(모든 분기) */
 function recommendationStrings(): string[] {
   const data = makeRecommendation();
   const states: RecommendationState[] = [
@@ -71,16 +69,9 @@ function recommendationStrings(): string[] {
     if (notice) out.push(notice.message);
     out.push(...recommendationNotes(state));
   }
-  const tagged = makeGeoCandidate({
-    linkedTransactionCount: 160,
-    removedRule: true,
-    buildYearDiff: 4,
-  });
-  out.push(...evidenceTags(tagged, data.representative).map((tag) => tag.label));
-  out.push(representativeText(data.representative) ?? '');
   out.push(
-    representativeText({ ...data.representative!, addressKind: 'ROAD' }) ?? '',
-    copy.kakaoBuildingNameCopy('중계그린아파트 A,B 상가'),
+    copy.distanceTag(1420),
+    copy.MAP_COPY.origin,
     copy.geocodeFailedCopy(null, null),
     copy.unknownRecommendationCopy('X'),
   );

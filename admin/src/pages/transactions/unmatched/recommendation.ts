@@ -5,120 +5,21 @@ import {
   isForbiddenError,
 } from '@/api/apiErrors';
 import { ApiError } from '@/api/client';
-import {
-  GEOCODING_UNAVAILABLE_CODE,
-  type GapRecommendation,
-  type GapRecommendationCandidate,
-  type GapRecommendationRepresentative,
-} from '@/api/transactionGaps';
+import { GEOCODING_UNAVAILABLE_CODE, type GapRecommendation } from '@/api/transactionGaps';
 
 import {
   RECOMMEND_COPY,
-  buildYearDiffTag,
-  distanceTag,
-  dongSeriesTag,
   geocodeFailedCopy,
   hiddenTiedCopy,
-  kakaoBuildingNameCopy,
-  linkedCountTag,
   noneWithinRadiusCopy,
-  representativeAddressCopy,
   unknownRecommendationCopy,
 } from './copy';
-import type { Tone } from './groupSummary';
-import { ADDRESS_KIND_LABELS, labelOf } from './labels';
 
 /**
- * 거리 추천(geo-candidate-recommend) 화면 판단(순수 함수): 근거 태그, 대표 주소 줄, 상태 안내, 자동 지오코딩 여부.
- * 순서·정렬은 서버(rank)를 그대로 쓰고 화면이 다시 계산하지 않습니다. 확률·등급 없이 근거만 보여 줍니다.
+ * 거리 추천(geo-candidate-recommend) 화면 판단(순수 함수): 상태 안내, 보조 안내, 자동 지오코딩 여부.
+ * 순서·정렬은 서버(rank)를 그대로 쓰고 화면이 다시 계산하지 않습니다. 확률·등급 표기 없이 거리만 보여 줍니다
+ * (근거 태그·대표 주소 줄·카카오 건물명 줄은 05 round1 사용자 요청으로 화면에서 뺐습니다).
  */
-
-/** 준공 차가 이 값 이상이면 주의(warning) 태그 */
-export const BUILD_YEAR_WARNING_DIFF = 3;
-
-export type EvidenceKey =
-  'distance' | 'tied' | 'dongSeries' | 'buildYear' | 'linked' | 'matcher' | 'removedRule';
-
-export interface EvidenceTag {
-  key: EvidenceKey;
-  label: string;
-  tone: Tone;
-}
-
-/**
- * 근거 태그(순서 고정): 거리 → 거리 같음 → 동 번호 앞자리 일치 → 준공 차 → 이 aptSeq 연결 → 매처 후보 → 전에 지운 연결.
- * 동 번호 태그는 단지 번호와 숫자 동이 모두 있을 때만(일치 0건이면 neutral). 연결 0건·매처 아님·지운 규칙 없음은 태그를 만들지 않습니다.
- */
-export function evidenceTags(
-  candidate: GapRecommendationCandidate,
-  representative: Pick<GapRecommendationRepresentative, 'numericDongCount'> | null,
-): EvidenceTag[] {
-  const tags: EvidenceTag[] = [
-    { key: 'distance', label: distanceTag(candidate.distanceMeters), tone: 'info' },
-  ];
-  if (candidate.distanceTied)
-    tags.push({ key: 'tied', label: RECOMMEND_COPY.tied, tone: 'warning' });
-  const numericTotal = representative?.numericDongCount ?? 0;
-  if (
-    candidate.complexNumber !== null &&
-    candidate.dongSeriesMatchCount !== null &&
-    numericTotal > 0
-  ) {
-    tags.push({
-      key: 'dongSeries',
-      label: dongSeriesTag(candidate.complexNumber, candidate.dongSeriesMatchCount, numericTotal),
-      tone: candidate.dongSeriesMatchCount > 0 ? 'success' : 'neutral',
-    });
-  }
-  if (candidate.buildYearDiff !== null) {
-    tags.push({
-      key: 'buildYear',
-      label: buildYearDiffTag(candidate.buildYearDiff),
-      tone: candidate.buildYearDiff >= BUILD_YEAR_WARNING_DIFF ? 'warning' : 'neutral',
-    });
-  }
-  if (candidate.linkedTransactionCount > 0)
-    tags.push({
-      key: 'linked',
-      label: linkedCountTag(candidate.linkedTransactionCount),
-      tone: 'info',
-    });
-  if (candidate.matcherCandidate)
-    tags.push({ key: 'matcher', label: RECOMMEND_COPY.matcherCandidate, tone: 'info' });
-  if (candidate.removedRule)
-    tags.push({ key: 'removedRule', label: RECOMMEND_COPY.removedRule, tone: 'warning' });
-  return tags;
-}
-
-/**
- * 추천 표 위 대표 주소 줄. 채택한 종류(addressKind)가 있으면 그 주소, 없으면 지번 → 도로명.
- * 주소가 하나도 없으면 null(원문이 없으면 RECOMMEND_COPY.noRepresentative 를 화면이 씀).
- */
-export function representativeText(
-  representative: GapRecommendationRepresentative | null,
-): string | null {
-  if (!representative) return null;
-  const jibun = representative.jibunAddress?.trim() || null;
-  const road = representative.roadAddress?.trim() || null;
-  const kind = representative.addressKind ?? (jibun ? 'JIBUN' : road ? 'ROAD' : null);
-  if (!kind) return null;
-  const useRoad = kind === 'ROAD' || (kind !== 'JIBUN' && !jibun);
-  const address = useRoad ? road : jibun;
-  if (!address) return null;
-  const count = useRoad ? representative.roadCount : representative.jibunCount;
-  return representativeAddressCopy(
-    labelOf(ADDRESS_KIND_LABELS, kind),
-    address,
-    count ?? null,
-    representative.addressTotal,
-  );
-}
-
-/** GEOCODED 이고 카카오 건물명이 있으면 "(참고) 카카오 건물명: …" */
-export function buildingNameText(data: GapRecommendation | null): string | null {
-  const name = data?.geocode?.buildingName?.trim();
-  return name ? kakaoBuildingNameCopy(name) : null;
-}
 
 /**
  * 화면이 POST .../geocode 를 자동으로 1회 부를지. 캐시 없음(NOT_GEOCODED) 또는 낡음(stale)일 때만,
@@ -249,9 +150,4 @@ export function recommendationNotes(state: RecommendationState): string[] {
   if (data.stale && data.status !== 'FAILED' && !state.geocodeError)
     notes.push(RECOMMEND_COPY.stale);
   return notes;
-}
-
-/** "주소로 다시 찾기"(force) 버튼을 보일지: 추천 API 가 있고 응답을 받았을 때 */
-export function canForceRefresh(state: RecommendationState): boolean {
-  return !state.unsupported && state.data !== null;
 }

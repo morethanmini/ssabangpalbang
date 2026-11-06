@@ -9,16 +9,12 @@ import {
 } from '@/api/transactionGaps';
 
 import {
-  buildingNameText,
-  canForceRefresh,
-  evidenceTags,
   recommendationNotes,
   recommendationNotice,
-  representativeText,
   shouldAutoGeocode,
   type RecommendationState,
 } from './recommendation';
-import { makeGeoCandidate, makeRecommendation } from './testFixtures';
+import { makeRecommendation } from './testFixtures';
 import { refreshGapRecommendations } from './useGapRecommendation';
 
 const baseState: RecommendationState = {
@@ -33,127 +29,6 @@ const baseState: RecommendationState = {
 const withData = (patch: Partial<GapRecommendation>): RecommendationState => ({
   ...baseState,
   data: makeRecommendation(patch),
-});
-
-describe('근거 태그(순서 고정)', () => {
-  const data = makeRecommendation();
-
-  it('11500-54 #2058: 거리 → 거리 같음 → 동 번호 → 준공 차 → 매처 후보', () => {
-    const tags = evidenceTags(data.candidates[0], data.representative);
-    expect(tags.map((tag) => [tag.key, tag.label, tag.tone])).toEqual([
-      ['distance', '55m', 'info'],
-      ['tied', '거리 같음', 'warning'],
-      ['dongSeries', '동 2xx 117/117건', 'success'],
-      ['buildYear', '준공 차 0년', 'neutral'],
-      ['matcher', '매처 후보', 'info'],
-    ]);
-  });
-
-  it('11500-54 #4746: 동 번호 일치 0건이면 neutral', () => {
-    const tags = evidenceTags(data.candidates[1], data.representative);
-    expect(tags.find((tag) => tag.key === 'dongSeries')).toEqual({
-      key: 'dongSeries',
-      label: '동 1xx 0/117건',
-      tone: 'neutral',
-    });
-  });
-
-  it('모든 태그가 있으면 연결 → 매처 후보 → 전에 지운 연결 순', () => {
-    const tags = evidenceTags(
-      makeGeoCandidate({
-        distanceMeters: 111,
-        linkedTransactionCount: 160,
-        removedRule: true,
-        buildYearDiff: 3,
-      }),
-      data.representative,
-    );
-    expect(tags.map((tag) => tag.label)).toEqual([
-      '111m',
-      '거리 같음',
-      '동 2xx 117/117건',
-      '준공 차 3년',
-      '이 aptSeq 연결 160건',
-      '매처 후보',
-      '전에 지운 연결',
-    ]);
-    expect(tags.find((tag) => tag.key === 'buildYear')?.tone).toBe('warning');
-    expect(tags.find((tag) => tag.key === 'removedRule')?.tone).toBe('warning');
-  });
-
-  it('없는 근거는 태그를 만들지 않는다(단지 번호 없음·숫자 동 없음·준공 차 모름·연결 0·매처 아님)', () => {
-    const plain = makeGeoCandidate({
-      distanceMeters: 1420,
-      distanceTied: false,
-      complexNumber: null,
-      dongSeriesMatchCount: null,
-      buildYearDiff: null,
-      matcherCandidate: false,
-    });
-    expect(evidenceTags(plain, data.representative).map((tag) => tag.label)).toEqual(['1,420m']);
-    const noNumericDong = { numericDongCount: 0 };
-    expect(
-      evidenceTags(makeGeoCandidate(), noNumericDong).some((tag) => tag.key === 'dongSeries'),
-    ).toBe(false);
-    expect(evidenceTags(makeGeoCandidate(), null).some((tag) => tag.key === 'dongSeries')).toBe(
-      false,
-    );
-  });
-
-  it('준공 차 2년은 neutral, 3년부터 warning', () => {
-    const tone = (diff: number) =>
-      evidenceTags(makeGeoCandidate({ buildYearDiff: diff }), null).find(
-        (tag) => tag.key === 'buildYear',
-      )?.tone;
-    expect(tone(2)).toBe('neutral');
-    expect(tone(3)).toBe('warning');
-  });
-});
-
-describe('대표 주소 줄', () => {
-  it('11350-120: 지번 채택이면 "대표 주소(지번): … · 542건 중 380건"', () => {
-    expect(
-      representativeText({
-        addressKind: 'JIBUN',
-        jibunAddress: '서울특별시 노원구 중계동 502-1',
-        jibunCount: 380,
-        roadAddress: '서울특별시 노원구 동일로207길 17',
-        roadCount: 200,
-        addressTotal: 542,
-        legalDongCode: '1135010600',
-        legalDongName: '중계동',
-        buildYear: '1990',
-        numericDongCount: 0,
-      }),
-    ).toBe('대표 주소(지번): 서울특별시 노원구 중계동 502-1 · 542건 중 380건');
-  });
-
-  it('도로명 채택이면 도로명 주소와 그 건수', () => {
-    const representative = makeRecommendation().representative!;
-    expect(representativeText({ ...representative, addressKind: 'ROAD' })).toBe(
-      '대표 주소(도로명): 서울특별시 강서구 강서로56길 17 · 139건 중 70건',
-    );
-  });
-
-  it('아직 채택 전(addressKind null)이면 지번, 지번이 없으면 도로명', () => {
-    const representative = { ...makeRecommendation().representative!, addressKind: null };
-    expect(representativeText(representative)).toContain('대표 주소(지번): 서울특별시 강서구');
-    expect(representativeText({ ...representative, jibunAddress: null })).toBe(
-      '대표 주소(도로명): 서울특별시 강서구 강서로56길 17 · 139건 중 70건',
-    );
-    expect(
-      representativeText({ ...representative, jibunAddress: null, roadAddress: null }),
-    ).toBeNull();
-    expect(representativeText(null)).toBeNull();
-  });
-
-  it('카카오 건물명은 참고 표시만', () => {
-    expect(buildingNameText(makeRecommendation())).toBe(
-      '(참고) 카카오 건물명: 등촌주공1,2단지아파트',
-    );
-    expect(buildingNameText(makeRecommendation({ geocode: null }))).toBeNull();
-    expect(buildingNameText(null)).toBeNull();
-  });
 });
 
 describe('자동 지오코딩 여부', () => {
@@ -241,11 +116,9 @@ describe('상태 안내', () => {
     ).toMatchObject({ key: 'unavailable', tone: 'error', action: 'retry' });
   });
 
-  it('옛 서버(404)는 지원 안 함 안내만, 다시 찾기 버튼 없음', () => {
+  it('옛 서버(404)는 지원 안 함 안내만(버튼 없음)', () => {
     const state = { ...baseState, unsupported: true };
     expect(recommendationNotice(state)).toMatchObject({ key: 'unsupported', action: null });
-    expect(canForceRefresh(state)).toBe(false);
-    expect(canForceRefresh(withData({}))).toBe(true);
   });
 
   it('조회 실패는 "다시 불러오기", 403 은 버튼 없음', () => {
@@ -260,7 +133,7 @@ describe('상태 안내', () => {
   it('보조 안내: 잘린 동률 후보 수, 낡은 캐시', () => {
     expect(recommendationNotes(withData({ hiddenTiedCount: 1, stale: true }))).toEqual([
       '3번째 후보와 거리가 같은 단지 1개는 표에 없어요. 검색해서 함께 비교해 주세요.',
-      '대표 주소를 계산한 뒤 원문이 바뀌었어요. 주소로 다시 찾으면 지금 원문 기준으로 바뀌어요.',
+      '대표 주소를 계산한 뒤 원문이 바뀌었어요. 이 화면을 다시 열면 지금 원문 기준으로 다시 찾아요.',
     ]);
     expect(recommendationNotes({ ...withData({ stale: true }), geocoding: true })).toEqual([]);
   });
