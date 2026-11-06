@@ -447,3 +447,67 @@ def test_v3_result_and_other_stages_keep_their_versions() -> None:
         PhotoJobCompletedResult.model_validate(
             {**_completed(3, {**_item(), "inChecklist": True}), "stage": "QUALITY_CHECK"}
         )
+
+
+# --- job time limit (the worker cancels the whole call at PHOTO_JOB_TIMEOUT_SECONDS) ---
+
+
+class _DelayedProvider(FakeLlmProvider):
+    def __init__(self, payload: dict, delay: float) -> None:
+        super().__init__(payload)
+        self.delay = delay
+
+    async def complete_json(self, system_prompt: str, user_prompt: str) -> dict:
+        self.last_user = user_prompt
+        await asyncio.sleep(self.delay)
+        return self.payload
+
+
+async def test_slow_stage_one_skips_the_catalog_instead_of_losing_everything() -> None:
+    # Stage 1 leaves less than the 1 s margin of a 1.2 s job: stage 2 must not start,
+    # or the worker's job timeout would cancel the call and drop stage 1 too.
+    catalog = FakeLlmProvider(error=AssertionError("catalog must not be called"))
+    service = PhotoItemSuggestionService(
+        _DelayedProvider({"suggestions": [_item()]}, delay=0.3),
+        catalog,
+        catalog_timeout_seconds=30,
+        total_timeout_seconds=1.2,
+    )
+
+    payload = await asyncio.wait_for(service.suggest(_catalog_request()), timeout=1.2)
+
+    assert [(s.checklistItemId, s.inChecklist) for s in payload.suggestions] == [(501, True)]
+    assert catalog.last_user is None
+    assert payload.meta.promptVersion == PROMPT_VERSION
+
+
+async def test_catalog_stage_stops_before_the_job_limit() -> None:
+    # catalog_timeout alone (30 s) would outlive the 1.6 s job; the job limit cuts it first.
+    service = PhotoItemSuggestionService(
+        FakeLlmProvider({"suggestions": [_item()]}),
+        _SlowProvider(),
+        catalog_timeout_seconds=30,
+        total_timeout_seconds=1.6,
+    )
+
+    payload = await asyncio.wait_for(service.suggest(_catalog_request()), timeout=1.6)
+
+    assert [s.checklistItemId for s in payload.suggestions] == [501]
+
+
+async def test_no_time_left_with_nothing_else_to_return_fails_retryably() -> None:
+    service = PhotoItemSuggestionService(
+        FakeLlmProvider(error=AssertionError("checklist must not be called")),
+        FakeLlmProvider(error=AssertionError("catalog must not be called")),
+        total_timeout_seconds=0.5,
+    )
+
+    with pytest.raises(PhotoItemSuggestionError) as caught:
+        await service.suggest(_catalog_request(candidates=[]))
+    assert caught.value.code == "PHOTO_SUGGESTION_TIMEOUT"
+    assert caught.value.retryable is True
+
+
+def test_total_timeout_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        PhotoItemSuggestionService(_none(), _none(), total_timeout_seconds=0)

@@ -136,7 +136,12 @@ class PhotoItemSuggestionService:
     catalog_provider must be built with CATALOG_RESPONSE_SCHEMA (the schema is fixed per
     provider). Without it, catalogCandidates are ignored and only stage 1 runs.
     catalog_timeout_seconds bounds stage 2 so a slow catalog call cannot lose stage 1.
+    total_timeout_seconds is the job's own limit (the worker cancels the whole call at it):
+    stage 2 also stops TOTAL_MARGIN_SECONDS before it, and is skipped when no time is left,
+    so a slow stage 1 still gets reported.
     """
+
+    TOTAL_MARGIN_SECONDS = 1.0
 
     def __init__(
         self,
@@ -144,12 +149,18 @@ class PhotoItemSuggestionService:
         catalog_provider: LlmProvider | None = None,
         *,
         catalog_timeout_seconds: float | None = None,
+        total_timeout_seconds: float | None = None,
     ) -> None:
-        if catalog_timeout_seconds is not None and catalog_timeout_seconds <= 0:
-            raise ValueError("catalog_timeout_seconds must be positive")
+        for name, value in (
+            ("catalog_timeout_seconds", catalog_timeout_seconds),
+            ("total_timeout_seconds", total_timeout_seconds),
+        ):
+            if value is not None and value <= 0:
+                raise ValueError(f"{name} must be positive")
         self._provider = provider
         self._catalog_provider = catalog_provider
         self._catalog_timeout_seconds = catalog_timeout_seconds
+        self._total_timeout_seconds = total_timeout_seconds
 
     async def suggest(self, request: ItemSuggestionJobRequest) -> SuggestionPayload:
         started = time.monotonic()
@@ -165,7 +176,10 @@ class PhotoItemSuggestionService:
             checklist_ms = _elapsed_ms(started)
 
         catalog = await self._suggest_from_catalog(
-            request, checklist_items, checklist_ran=bool(request.candidates)
+            request,
+            checklist_items,
+            checklist_ran=bool(request.candidates),
+            time_limit=self._catalog_time_limit(started),
         )
         if model is None:
             model = catalog.model
@@ -197,6 +211,18 @@ class PhotoItemSuggestionService:
         )
         return self._payload(items, model=model, prompt_version=prompt_version)
 
+    def _catalog_time_limit(self, started: float) -> float | None:
+        """Seconds stage 2 may use: its own share, cut to what the job limit leaves."""
+        limit = self._catalog_timeout_seconds
+        if self._total_timeout_seconds is not None:
+            left = (
+                self._total_timeout_seconds
+                - (time.monotonic() - started)
+                - self.TOTAL_MARGIN_SECONDS
+            )
+            limit = left if limit is None else min(limit, left)
+        return limit
+
     async def _complete(
         self,
         provider: LlmProvider,
@@ -227,6 +253,7 @@ class PhotoItemSuggestionService:
         checklist_items: list[SuggestionItem],
         *,
         checklist_ran: bool,
+        time_limit: float | None = None,
     ) -> "_CatalogOutcome":
         if not request.catalog_mode:
             return _CatalogOutcome.skipped("NOT_REQUESTED")
@@ -246,6 +273,19 @@ class PhotoItemSuggestionService:
         catalog = [c for c in request.catalogCandidates if _squash(c.question) not in mine]
         if not catalog:
             return _CatalogOutcome.skipped("CATALOG_ALL_IN_CHECKLIST", remaining=len(remaining))
+        if time_limit is not None and time_limit <= 0:
+            if not checklist_ran:
+                raise PhotoItemSuggestionError(
+                    "PHOTO_SUGGESTION_TIMEOUT",
+                    "No time left for catalog item suggestion",
+                    retryable=True,
+                )
+            logger.warning(
+                "No time left for catalog item suggestion; keeping checklist suggestions "
+                "draftId=%s",
+                request.draftId,
+            )
+            return _CatalogOutcome.skipped("NO_TIME_LEFT", remaining=len(remaining))
 
         prompt = build_catalog_user_prompt(
             [{"observationId": o.observationId, "text": o.text} for o in remaining],
@@ -263,10 +303,10 @@ class PhotoItemSuggestionService:
                 prompt,
                 _CATALOG_VALIDATION_SCHEMA,
             )
-            if self._catalog_timeout_seconds is None:
+            if time_limit is None:
                 raw = await call
             else:
-                raw = await asyncio.wait_for(call, timeout=self._catalog_timeout_seconds)
+                raw = await asyncio.wait_for(call, timeout=time_limit)
         except (PhotoItemSuggestionError, asyncio.TimeoutError) as exc:
             if not checklist_ran:
                 # Nothing else to return: fail (retryable) like a single-stage call.

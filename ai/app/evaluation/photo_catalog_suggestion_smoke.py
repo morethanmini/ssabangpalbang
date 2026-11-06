@@ -287,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         checklist_provider,
         catalog_provider,
         catalog_timeout_seconds=job_timeout * CATALOG_TIME_SHARE,
+        total_timeout_seconds=job_timeout,
     )
     capture = _TimingCapture()
     logging.getLogger("app.services.photo_item_suggestion").addHandler(capture)

@@ -83,6 +83,7 @@ def create_photo_job_runtime(settings: PhotoJobSettings) -> PhotoJobRuntime:
             create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION"),
             create_llm_provider(CATALOG_RESPONSE_SCHEMA, purpose="PHOTO_SUGGESTION"),
             catalog_timeout_seconds=settings.timeout_seconds * CATALOG_TIME_SHARE,
+            total_timeout_seconds=settings.timeout_seconds,
         ),
     )
     leases = RedisResultLeaseStore(
