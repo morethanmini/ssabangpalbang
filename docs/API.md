@@ -491,6 +491,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/generate` | 개인 맞춤 체크리스트 생성 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist` | 내 체크리스트 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist/generate/status` | 개인 맞춤 체크리스트 생성 상태 조회 | 완료 | 김윤석 |
+| `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/items` | 전체 목록 항목을 내 체크리스트에 추가 | 완료 | 박진우 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/participants` | 참여자별 임장 상태 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/notifications` | 알림 목록 조회 | 진행 중 | 김윤석 |
 | `PATCH` | `/api/v1/notifications/read-all` | 알림 전체 읽음 처리 | 진행 중 | 김윤석 |
@@ -13265,6 +13266,69 @@ X-Checklist-Generation-Attempt-Id: {attemptId}   // 선택, 64자 이하
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `403 CHECKLIST_ACCESS_DENIED` — 임장 접근 권한 없음
 - `404 STUDY_NOT_FOUND` — 스터디 없음
+
+---
+
+## 체크리스트 항목 추가 (전체 목록에서)
+
+Domain: Field Visit
+Method: POST
+Progress: 완료
+URI: /api/v1/studies/{studyId}/field-visit/checklist/items
+담당자: 박진우
+연동여부: No
+
+사진 추천이 내 체크리스트에 없는 항목(전체 체크리스트 목록 기준)을 골랐을 때, 그 항목을 진행 중 임장의 내 체크리스트 끝에 추가한다. 응답의 `checklistItemId`로 사진 초안 적용(BE-076)의 항목을 연결한다.
+
+범위: FE-006/BE-076. 새 항목을 자동으로 만들지 않고, 사용자가 고른 항목만 추가한다.
+
+쓰기 조건: 체크리스트 답변 일괄 저장과 같다(ACTIVE 멤버, session/participant `IN_PROGRESS`, 해당 study의 `report` 행 없음).
+
+### Request
+
+- HTTP Method: `POST`
+- 인증 필요: 필요
+- Content-Type: `application/json`
+
+#### Request Body
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `itemCode` | String | Y | 전체 체크리스트 목록의 항목 코드, 64자 이하 |
+
+```json
+{ "itemCode": "PARKING_ENTRY_SAFETY" }
+```
+
+### 처리 기준
+
+- 목록에 없거나 비활성인 항목이면 `404 CHECKLIST_CATALOG_ITEM_NOT_FOUND`다.
+- 내 체크리스트에 같은 제목의 항목이 이미 있으면 새로 만들지 않고 그 항목을 `200 CHECKLIST_ITEM_ALREADY_EXISTS`로 돌려준다. 같은 요청을 다시 보내도 항목이 두 번 생기지 않는다.
+- 새 항목은 지금 마지막 순서 다음 번호로 들어가며 `201 CHECKLIST_ITEM_ADD_SUCCESS`다.
+- 내 체크리스트가 아직 없으면 `404 CHECKLIST_NOT_FOUND`, 목록을 불러올 수 없으면 `503 CHECKLIST_CATALOG_UNAVAILABLE`다.
+- 권한 없음 `403 CHECKLIST_ACCESS_DENIED`, 세션·참여자 종료 `409`, 리포트 생성 후 `409 FIELD_VISIT_REPORT_LOCKED`다.
+
+### Response
+
+#### 201 Created
+
+```json
+{
+  "success": true,
+  "code": "CHECKLIST_ITEM_ADD_SUCCESS",
+  "message": "체크리스트에 항목을 추가했습니다.",
+  "data": {
+    "checklistItemId": 4012,
+    "category": "주차",
+    "title": "차량 출입 혼잡",
+    "subtitle": "출퇴근 시간 차량 출입이 붐비는지 확인",
+    "displayOrder": 26,
+    "example": "출차 대기 차량이 5대 이상",
+    "added": true
+  },
+  "timestamp": "2026-11-06T15:30:00+09:00"
+}
+```
 
 ---
 

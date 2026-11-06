@@ -1497,6 +1497,17 @@ public enum ErrorCode implements ResponseCode {
             "CHECKLIST_NOT_FOUND",
             "체크리스트를 찾을 수 없습니다."
     ),
+    // FE-006/BE-076: 사진 추천으로 고른 전체 목록 항목을 진행 중 임장 체크리스트에 추가
+    CHECKLIST_CATALOG_ITEM_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHECKLIST_CATALOG_ITEM_NOT_FOUND",
+            "추가할 체크리스트 항목을 찾을 수 없습니다."
+    ),
+    CHECKLIST_CATALOG_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "CHECKLIST_CATALOG_UNAVAILABLE",
+            "체크리스트 항목 목록을 일시적으로 불러올 수 없습니다."
+    ),
     FIELD_VISIT_REPORT_LOCKED(
             HttpStatus.CONFLICT,
             "FIELD_VISIT_REPORT_LOCKED",
