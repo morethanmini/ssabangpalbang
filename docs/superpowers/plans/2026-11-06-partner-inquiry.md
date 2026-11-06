@@ -75,9 +75,11 @@
 
 - [x] 실제 TSX 이벤트를 실행하는 테스트로 카드 진입·폼 입력/오류/동의/결과·목록 새로고침/철회 동작을 RED로 확인한다.
 - [x] 기존 시각 규칙과 네이티브 입력/안전 영역을 유지하며 최소 UI 연결.
-- [ ] Run: frontend `npm test`, `npm run lint`, `npm run typecheck`; backend `test` 및 Task1 PostgreSQL 회귀, migration guard. Expected: 실패0, 신규 lint오류0 (기존 오류는 구분 기록).
-- [ ] 실제 TSX 미리보기에서375/390/큰 글씨/가로 화면과 오류·불확실·접수/내 요청 상태를 확인하고 재현 자료를 남긴다. 네이티브/실서버 미검증을 구분한다.
+- [x] Run: frontend `npm test`, `npm run lint`, `npm run typecheck`; backend `test` 및 Task1 PostgreSQL 회귀, migration guard. Expected: 실패0, 신규 lint오류0 (기존 오류는 구분 기록).
+- [x] 실제 TSX 미리보기에서375/390/큰 글씨/가로 화면과 오류·불확실·접수/내 요청 상태를 확인하고 재현 자료를 남긴다. 네이티브/실서버 미검증을 구분한다.
 - [x] 단일 최종 독립 리뷰(기능·보안·UI/UX)를 받고 중요한 결함만 테스트와 함께 보완한다.
 - [x] 문서/로컬 커밋까지 정리. 푸시/MR/병합·운영 변경 없음.
 
-현재 잔여: 중단된 일반 서버 전체 재실행, 호환 네이티브 런타임의 키보드/Back/큰 글씨 검증. Task3 전체 완료/Done은 아직 아님.
+추가 네이티브 검증: Pixel8/API36에서375×760dp·글씨130%,390×844dp,키보드/Back/입력 파기, 실제 상담 접수→내 요청→철회→새로고침을 확인했다. 일회성 실제 HTTP/PostgreSQL1/1 PASS, 단일 접수·선택 상세 암호화·철회 파기 확인. SDK 권장 날짜 콜백은 KST 회귀 RED→GREEN으로 보완했다. 일반 서버4165건(실패0·오류0·기존skip40), 프론트468/468, PostgreSQL124/124, migration guardPASS.
+
+현재 잔여: 완료 코드 원격 푸시/MR·최신 CI 확인·병합. 개발 범위와 로컬 검증은 완료했고 운영 광고 활성화/실제 업체 전달은 별도 승인이다. Jira는 병합 전 In Progress 유지.

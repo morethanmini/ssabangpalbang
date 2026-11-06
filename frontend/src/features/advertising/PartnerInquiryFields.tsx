@@ -47,11 +47,10 @@ export function PartnerInquiryFields({
       mode: 'date',
       timeZoneName: 'Asia/Seoul',
       minimumDate: new Date(),
-      onChange: (event, next) => {
-        if (event.type === 'set' && next)
-          onChange({
-            desiredDate: new Date(next.valueOf() + 9 * 3600_000).toISOString().slice(0, 10),
-          });
+      onValueChange: (_event, next) => {
+        onChange({
+          desiredDate: new Date(next.valueOf() + 9 * 3600_000).toISOString().slice(0, 10),
+        });
       },
     });
   };

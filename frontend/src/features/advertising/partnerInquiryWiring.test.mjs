@@ -28,6 +28,8 @@ test('native calendar round-trip and minimum day stay in KST across device zones
     const view=await mount('PartnerInquiryFields',{value:{desiredDistrict:'11680',desiredDate:'2026-11-09',housingAreaSqm:'',requestNote:''},errors:{},allowedDistrictCodes:['11680'],editable:true,onChange:p=>changes.push(p)},{...pure,Date:Clock,Platform:{OS:'android'},DateTimePickerAndroid:{open:options=>{picker=options;}}});
     control(view,'희망 일정 선택').props.onPress();assert.equal(picker.timeZoneName,'Asia/Seoul');
     assert.equal(new Date(picker.minimumDate.valueOf()+9*3600_000).toISOString().slice(0,10),'2026-11-07');
-    picker.onChange({type:'set'},picker.value);assert.deepEqual(changes,[{desiredDate:'2026-11-09'}],zone);view.unmount();
+    assert.equal(picker.onChange,undefined,'do not register the deprecated Android callback');
+    assert.equal(typeof picker.onValueChange,'function');
+    picker.onValueChange({type:'set',nativeEvent:{timestamp:picker.value.valueOf(),utcOffset:540}},picker.value);assert.deepEqual(changes,[{desiredDate:'2026-11-09'}],zone);view.unmount();
   }}finally {if(original===undefined)delete process.env.TZ;else process.env.TZ=original;}
 });
