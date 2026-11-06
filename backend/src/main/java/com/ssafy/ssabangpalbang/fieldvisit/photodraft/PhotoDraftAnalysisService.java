@@ -2,6 +2,9 @@ package com.ssafy.ssabangpalbang.fieldvisit.photodraft;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalog;
+import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogItem;
+import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogLoader;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldPhotoDraft;
@@ -13,6 +16,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJob;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobDispatchCommand;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobOutbox;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.domain.PhotoJobStage;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.kafka.PhotoJobRequestMessage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.integration.kafka.PhotoJobResultMessage;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobOutboxRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.photojob.repository.PhotoJobRepository;
@@ -45,7 +49,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * BE-076(S15P31F104-236) 2단계: 사진 초안을 사진 작업 큐로 분석한다(AI-004 관찰 → AI-005 항목 추천).
@@ -61,6 +67,8 @@ public class PhotoDraftAnalysisService {
 
     private static final Logger log = LoggerFactory.getLogger(PhotoDraftAnalysisService.class);
     private static final Set<String> UNCERTAINTIES = Set.of("LOW", "MEDIUM", "HIGH");
+    /** 전체 목록 추천은 새 항목 추가로 이어지므로 더 엄격하게: 최대 3개, 근거가 약한 HIGH는 버린다(AI 규칙과 같음). */
+    static final int MAX_CATALOG_SUGGESTIONS = 3;
 
     private final PhotoDraftAnalysisProperties properties;
     private final PhotoJobProperties photoJobProperties;
@@ -70,6 +78,7 @@ public class PhotoDraftAnalysisService {
     private final FieldSessionRepository fieldSessionRepository;
     private final ChecklistRepository checklistRepository;
     private final ChecklistItemRepository checklistItemRepository;
+    private final ChecklistCatalogLoader catalogLoader;
     private final FileMetaRepository fileMetaRepository;
     private final PhotoJobRepository photoJobRepository;
     private final PhotoJobOutboxRepository outboxRepository;
@@ -132,7 +141,11 @@ public class PhotoDraftAnalysisService {
         observationRepository.saveAll(saved);
 
         List<ChecklistItem> candidates = candidates(draft);
-        if (saved.isEmpty() || candidates.isEmpty()) {
+        // 전체 목록 추천이 켜져 있으면 내 체크리스트 후보가 없어도 목록 후보만으로 추천한다(AI가 2차만 돈다).
+        List<ChecklistCatalogItem> catalogCandidates = properties.catalogSuggestionEnabled()
+                ? catalogCandidates(candidates).stream().limit(properties.maxCatalogCandidates()).toList()
+                : List.of();
+        if (saved.isEmpty() || (candidates.isEmpty() && catalogCandidates.isEmpty())) {
             draft.finishAnalysis(stateOf(result.state()), null, now.toInstant());
             return;
         }
@@ -154,18 +167,27 @@ public class PhotoDraftAnalysisService {
                         now
                 )));
         Map<String, Object> payload = new LinkedHashMap<>();
+        if (properties.catalogSuggestionEnabled()) {
+            payload.put("schemaVersion", PhotoJobRequestMessage.CATALOG_SUGGESTION_SCHEMA_VERSION);
+        }
         payload.put("draftId", draft.getId());
         payload.put("photoVersion", photoVersion(photo));
         payload.put("observations", saved.stream()
                 .map(o -> Map.of("observationId", o.getObservationId(), "text", o.getObservationText()))
                 .toList());
         payload.put("candidates", candidates.stream().map(PhotoDraftAnalysisService::candidate).toList());
+        if (properties.catalogSuggestionEnabled()) {
+            payload.put("catalogCandidates", catalogCandidates.stream()
+                    .map(PhotoDraftAnalysisService::catalogCandidate)
+                    .toList());
+        }
         enqueue(suggestionJob, photo, payload, now);
     }
 
     /**
      * 항목 추천 결과: 후보 항목·저장한 관찰문 안의 제안만 저장한다. 벗어난 제안은 버리고 로그에는 ID·개수만 남긴다.
-     * 같은 항목 중복은 첫 번째만 쓴다.
+     * 같은 항목 중복은 첫 번째만 쓴다. 전체 목록 제안({@code itemCode})은 내 체크리스트에 같은 제목이 없는 활성 항목만,
+     * HIGH를 빼고 최대 3개, 관찰문당 1개이며 1차 제안에 쓴 관찰문에는 붙이지 않는다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void onSuggestionCompleted(PhotoJob job, PhotoJobResultMessage.Suggestion result) {
@@ -176,24 +198,62 @@ public class PhotoDraftAnalysisService {
         Set<String> observationIds = new HashSet<>();
         observationRepository.findByDraftIdOrderByDisplayOrderAsc(draft.getId())
                 .forEach(o -> observationIds.add(o.getObservationId()));
+        List<ChecklistItem> candidates = candidates(draft);
         Set<Long> candidateIds = new HashSet<>();
-        candidates(draft).forEach(item -> candidateIds.add(item.getId()));
+        candidates.forEach(item -> candidateIds.add(item.getId()));
 
         List<FieldPhotoDraftSuggestion> saved = new ArrayList<>();
+        Set<String> usedObservations = new HashSet<>();
         Set<Long> usedItems = new HashSet<>();
+        List<PhotoJobResultMessage.SuggestionItem> catalogItems = new ArrayList<>();
         int dropped = 0;
         for (PhotoJobResultMessage.SuggestionItem item : result.suggestions()) {
-            boolean valid = observationIds.contains(item.observationId())
+            if (item.checklistItemId() == null && item.itemCode() != null && Boolean.FALSE.equals(item.inChecklist())) {
+                catalogItems.add(item);
+                continue;
+            }
+            boolean valid = item.checklistItemId() != null && item.itemCode() == null
+                    && !Boolean.FALSE.equals(item.inChecklist())
+                    && observationIds.contains(item.observationId())
                     && candidateIds.contains(item.checklistItemId())
                     && UNCERTAINTIES.contains(item.uncertainty());
+            // 1차는 관찰문 하나를 여러 항목에 붙일 수 있다(곰팡이 → 습기·외벽).
             if (!valid || !usedItems.add(item.checklistItemId())) {
                 dropped++;
                 continue;
             }
+            usedObservations.add(item.observationId());
             saved.add(FieldPhotoDraftSuggestion.of(
                     draft.getId(),
                     item.observationId(),
                     item.checklistItemId(),
+                    item.observationText(),
+                    item.reason(),
+                    item.uncertainty(),
+                    saved.size()
+            ));
+        }
+        Set<String> catalogCodes = catalogItems.isEmpty() ? Set.of() : catalogCandidates(candidates).stream()
+                .map(ChecklistCatalogItem::itemCode)
+                .collect(Collectors.toSet());
+        Set<String> usedCodes = new HashSet<>();
+        int catalogSaved = 0;
+        for (PhotoJobResultMessage.SuggestionItem item : catalogItems) {
+            boolean valid = observationIds.contains(item.observationId())
+                    && catalogCodes.contains(item.itemCode())
+                    && UNCERTAINTIES.contains(item.uncertainty())
+                    && !"HIGH".equals(item.uncertainty());
+            if (!valid || catalogSaved >= MAX_CATALOG_SUGGESTIONS
+                    || usedObservations.contains(item.observationId()) || !usedCodes.add(item.itemCode())) {
+                dropped++;
+                continue;
+            }
+            usedObservations.add(item.observationId());
+            catalogSaved++;
+            saved.add(FieldPhotoDraftSuggestion.ofCatalog(
+                    draft.getId(),
+                    item.observationId(),
+                    item.itemCode(),
                     item.observationText(),
                     item.reason(),
                     item.uncertainty(),
@@ -272,6 +332,31 @@ public class PhotoDraftAnalysisService {
                 .orElse(List.of());
     }
 
+    /** 전체 목록의 활성 항목 중 내 체크리스트에 같은 제목이 없는 것. 목록을 못 읽으면 빈 목록(1차 추천만 동작). */
+    private List<ChecklistCatalogItem> catalogCandidates(List<ChecklistItem> myItems) {
+        Set<String> myTitles = myItems.stream().map(item -> item.getTitle().trim()).collect(Collectors.toSet());
+        return catalogLoader.get()
+                .map(ChecklistCatalog::items)
+                .orElse(List.of())
+                .stream()
+                .filter(ChecklistCatalogItem::isActiveFlag)
+                .filter(item -> item.title() != null && !myTitles.contains(item.title().trim()))
+                .toList();
+    }
+
+    /** 조회 때 전체 목록 제안에 제목·분류를 붙이려고 쓴다. */
+    public Optional<ChecklistCatalogItem> catalogItem(String itemCode) {
+        return catalogLoader.get().flatMap(catalog -> catalog.findByItemCode(itemCode));
+    }
+
+    private static Map<String, Object> catalogCandidate(ChecklistCatalogItem item) {
+        Map<String, Object> candidate = new LinkedHashMap<>();
+        candidate.put("itemCode", item.itemCode());
+        candidate.put("category", item.categoryTitle());
+        candidate.put("question", item.title());
+        return candidate;
+    }
+
     private static Map<String, Object> candidate(ChecklistItem item) {
         Map<String, Object> candidate = new LinkedHashMap<>();
         candidate.put("checklistItemId", item.getId());
@@ -303,12 +388,14 @@ public class PhotoDraftAnalysisService {
                 : FieldPhotoDraftAnalysisState.SUCCEEDED;
     }
 
-    /** 저장한 제안 목록의 SHA-256(관찰 ID·항목 ID·관찰문 순서대로). 오래된 제안으로 적용하는 것을 막는다. */
+    /** 저장한 제안 목록의 SHA-256(관찰 ID·항목 ID 또는 목록 코드·관찰문 순서대로). 오래된 제안으로 적용하는 것을 막는다. */
     static String suggestionVersion(List<FieldPhotoDraftSuggestion> suggestions) {
         StringBuilder canonical = new StringBuilder();
         for (FieldPhotoDraftSuggestion suggestion : suggestions) {
             canonical.append(suggestion.getObservationId()).append('\u001f')
-                    .append(suggestion.getChecklistItemId()).append('\u001f')
+                    .append(suggestion.isInChecklist()
+                            ? String.valueOf(suggestion.getChecklistItemId())
+                            : "code:" + suggestion.getItemCode()).append('\u001f')
                     .append(suggestion.getObservationText()).append('\u001e');
         }
         try {
