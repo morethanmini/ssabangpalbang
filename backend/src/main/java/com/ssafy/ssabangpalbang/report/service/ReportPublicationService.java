@@ -168,7 +168,8 @@ public class ReportPublicationService {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         // 스터디가 삭제·취소되면 살아 있는 공개본도 조회되지 않으므로 기존 공개본을 돌려주지 않는다.
-        if (!source.sourceValid()) {
+        // 운영자가 숨긴 공개본이 있으면 철회 후 다시 공개해 숨김을 우회하지 못하게 복구 전까지 막는다(BE-027, PM-001 D7).
+        if (!source.sourceValid() || repository.hasHiddenPublication(reportId)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
         }
         Optional<Long> live = repository.findLivePublicationId(reportId);

@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.media.service;
 
+import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -26,6 +27,7 @@ public class MediaService {
     private final FileMetaRepository fileMetaRepository;
     private final StudyMemberRepository studyMemberRepository;
     private final MediaAccessUrlProvider accessUrlProvider;
+    private final ChatMessageRepository chatMessageRepository;
 
     public MediaPrepareResponse prepare(
             Long memberId,
@@ -51,7 +53,8 @@ public class MediaService {
             return MediaFileResponse.from(file, null);
         }
         if (file.getUploadStatus() != UploadStatus.COMPLETED
-                || file.getDeletedAt() != null) {
+                || file.getDeletedAt() != null
+                || isDeletedChatImage(file)) {
             throw new BusinessException(
                     ErrorCode.MEDIA_ACCESS_DENIED
             );
@@ -60,6 +63,15 @@ public class MediaService {
                 file,
                 accessUrlProvider.issue(fileId)
         );
+    }
+
+    /**
+     * 본인·운영자가 지운 채팅 메시지의 이미지(BE-027). 채팅 이력은 이미 이미지를 빼지만 파일 ID로 새 URL을 받지 못하게 한다.
+     * 파일은 신고 증거라 지우지 않는다.
+     */
+    private boolean isDeletedChatImage(FileMeta file) {
+        return file.getFileUsage() == FileUsage.CHAT_IMAGE
+                && chatMessageRepository.existsByImageFileIdAndDeletedAtIsNotNull(file.getId());
     }
 
     public MediaDeleteResponse delete(Long memberId, Long fileId) {

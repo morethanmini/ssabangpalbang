@@ -36,6 +36,7 @@ public class ChatbotPublicPhotoRepository {
             JOIN file_meta copy ON copy.id = d.derivative_file_id
             WHERE r.apartment_id = :apartmentId
               AND p.status = 'PUBLISHED'
+              AND p.hidden_at IS NULL
               AND r.status = 'DONE'
               AND s.deleted_at IS NULL
               AND s.canceled_at IS NULL
