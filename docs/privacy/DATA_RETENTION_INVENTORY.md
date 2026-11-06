@@ -18,8 +18,8 @@
 
 | 자료 | 저장·접근 | 보존·파기 | 백업 |
 | --- | --- | --- | --- |
-| 임시 본인확인 요청·검증 이름 | V104 `identity_verification_request`. 이름은 요청UUID/회원ID AAD의 AES-256-GCM 암호문만. 일반 DTO/로그/프로필에 이름 없음. CLAIMED 이름은 관리자 REVIEW+지정 allowlist+접근 감사 성공 시만 no-store 반환 | 사용자 확정: 요청10분. 미연결 이름은 만료부터 접근 금지/파기 대상. 연결 이름은 최초 승인·반려 확정+30일, 신청 취소 즉시. 회원 파기는 기존14일 유예 뒤 같은 트랜잭션에서 요청 행 삭제. 일반 cleanup은 기본/상한1분·100건 SKIP LOCKED이며 신규 API를 꺼도 storage를 유지하면 계속 실행 | 테이블 **데이터 전체 제외**, 스키마 유지. 수동/일일/리허설3경로에 제외 옵션. 복원 뒤 진행 중 신청은 새 본인확인 필요 |
-| 본인확인 이름 접근 감사 | V104 `identity_verification_access`: request UUID/admin ID/VIEWED 또는 DENIED/시각만. 이름·회원번호·제공자 응답·토큰 없음 | UTC 달력 기준1년 지난 행을 cleanup에서 삭제. 회원 요청이 삭제돼도 감사는 유지 | 일반 덤프에 포함. 복원 후 만료 감사 재파기 |
+| 임시 본인확인 요청·검증 이름 | V105 `identity_verification_request`. 이름은 요청UUID/회원ID AAD의 AES-256-GCM 암호문만. 일반 DTO/로그/프로필에 이름 없음. CLAIMED 이름은 관리자 REVIEW+지정 allowlist+접근 감사 성공 시만 no-store 반환 | 사용자 확정: 요청10분. 미연결 이름은 만료부터 접근 금지/파기 대상. 연결 이름은 최초 승인·반려 확정+30일, 신청 취소 즉시. 회원 파기는 기존14일 유예 뒤 같은 트랜잭션에서 요청 행 삭제. 일반 cleanup은 기본/상한1분·100건 SKIP LOCKED이며 신규 API를 꺼도 storage를 유지하면 계속 실행 | 테이블 **데이터 전체 제외**, 스키마 유지. 수동/일일/리허설3경로에 제외 옵션. 복원 뒤 진행 중 신청은 새 본인확인 필요 |
+| 본인확인 이름 접근 감사 | V105 `identity_verification_access`: request UUID/admin ID/VIEWED 또는 DENIED/시각만. 이름·회원번호·제공자 응답·토큰 없음 | UTC 달력 기준1년 지난 행을 cleanup에서 삭제. 회원 요청이 삭제돼도 감사는 유지 | 일반 덤프에 포함. 복원 후 만료 감사 재파기 |
 | API Secret·이름 암호키 ring | 서버 외부 비밀 저장소/런타임 주입. 앱·Git·로그에 없음. 키 ID만 암호문 envelope에 포함 | 키 회전 시 미파기 암호문을 읽는 이전 키는 유지. 데이터가 남은 상태에서 storage/cleanup을 끄지 않음 | DB 덤프에 키 없음. 비밀 저장소 백업·접근 권한은 운영 담당자가 별도 검증 |
 
 - 수집 활성에는 `contract-approved`, `privacy-approved`, `backup-exclusion-verified`와 서버 키/동의 버전이 모두 필요하다. 기본 storage/API/승인 false. TEST 성공은 LIVE 거주 신청에 사용하지 않는다.

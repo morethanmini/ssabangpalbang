@@ -1,4 +1,4 @@
--- BE-074. Additive only. V103 is reserved by the location-ledger branch: merge it before production V104 deployment.
+-- BE-074. Additive only. Unapplied migration follows the existing V1-V104 history; never rewrite applied SQL.
 CREATE TABLE identity_verification_request (
     id UUID PRIMARY KEY,
     member_id BIGINT NOT NULL REFERENCES member(id),

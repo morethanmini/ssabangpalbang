@@ -241,7 +241,48 @@ class Be033ErdV7ConstraintPostgresTest {
             // V103 location ledger(127). study_id·field_session_id·consent_event_id는 FK 없음(원장 독립 보존)
             "location_consent_event(member_id)->member(id)",
             "location_usage_ledger(member_id)->member(id)",
-            "location_ledger_view_audit(admin_account_id)->admin_account(id)"
+            "location_ledger_view_audit(admin_account_id)->admin_account(id)",
+            // V105 identity verification(217). Audit intentionally outlives request/member erasure.
+            "identity_verification_request(member_id)->member(id)",
+            "identity_verification_access(admin_id)->admin_account(id)",
+            // Existing V83/V89 and V93-V97 definitions also belong in the exact schema manifest.
+            "field_photo_draft(session_id)->field_session(id)",
+            "field_photo_draft(member_id)->member(id)",
+            "field_photo_draft(photo_file_id)->file_meta(id)",
+            "field_photo_draft_suggestion(draft_id)->field_photo_draft(id)",
+            "field_photo_draft_suggestion(checklist_item_id)->checklist_item(id)",
+            "field_record(source_photo_draft_id)->field_photo_draft(id)",
+            "photo_job(draft_id)->field_photo_draft(id)",
+            "field_photo_draft_observation(draft_id)->field_photo_draft(id)",
+            "service_metric_consent(member_id)->member(id)",
+            "service_metric_event(member_id)->member(id)",
+            "service_metric_event(business_id)->business_account(id)",
+            "bm_inquiry(member_id)->member(id)",
+            "bm_inquiry(recipient_business_id)->business_account(id)",
+            "bm_inquiry_action(inquiry_id)->bm_inquiry(id)",
+            "bm_inquiry_action(actor_member_id)->member(id)",
+            "bm_inquiry_action(actor_admin_id)->admin_account(id)",
+            "business_metric_viewer(business_id)->business_account(id)",
+            "business_metric_viewer(member_id)->member(id)",
+            "business_metric_viewer(granted_by_admin_id)->admin_account(id)",
+            "business_metric_grant_audit(business_id)->business_account(id)",
+            "business_metric_grant_audit(member_id)->member(id)",
+            "business_metric_grant_audit(actor_admin_id)->admin_account(id)",
+            "business_performance_event(member_id)->member(id)",
+            "business_performance_event(business_id)->business_account(id)",
+            "business_performance_event(impression_id)->business_performance_event(id)",
+            "bm_billing_contract(business_id)->business_account(id)",
+            "bm_billing_contract(created_by_admin_id)->admin_account(id)",
+            "bm_billing_invoice(business_id,contract_id)->bm_billing_contract(business_id,id)",
+            "bm_billing_invoice(created_by_admin_id)->admin_account(id)",
+            "bm_billing_source(invoice_id)->bm_billing_invoice(id)",
+            "bm_billing_adjustment(invoice_id)->bm_billing_invoice(id)",
+            "bm_billing_adjustment(created_by_admin_id)->admin_account(id)",
+            "bm_billing_payment(invoice_id)->bm_billing_invoice(id)",
+            "bm_billing_payment(reversal_of)->bm_billing_payment(id)",
+            "bm_billing_payment(created_by_admin_id)->admin_account(id)",
+            "bm_billing_operation(business_id)->business_account(id)",
+            "bm_billing_operation(actor_admin_id)->admin_account(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -254,7 +295,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "apartment_review_pending(member_id)->member(id)",
             "apartment_review_pending(field_session_id)->field_session(id)",
             "apartment_review(member_id)->member(id)",
-            "apartment_visit_certification_override(member_id)->member(id)"
+            "apartment_visit_certification_override(member_id)->member(id)",
+            "bm_inquiry_action(inquiry_id)->bm_inquiry(id)",
+            "business_performance_event(impression_id)->business_performance_event(id)"
     );
 
     private static final Set<String> EXPECTED_UNIQUES = Set.of(
@@ -352,7 +395,22 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication(report_id,version)",
             // V88 residence_evidence(221)
             "residence_evidence_file(upload_key)",
-            "residence_evidence_file(object_key)"
+            "residence_evidence_file(object_key)",
+            "identity_verification_request(application_id)",
+            "field_photo_draft(client_request_id)",
+            "field_photo_draft(apply_request_id)",
+            "field_photo_draft_suggestion(draft_id,checklist_item_id)",
+            "field_photo_draft_observation(draft_id,observation_id)",
+            "service_metric_event(member_id,origin,event_id)",
+            "bm_inquiry(member_id,request_id)",
+            "bm_inquiry_action(inquiry_id,request_id)",
+            "business_performance_event(member_id,event_id)",
+            "bm_billing_contract(business_id,reference,contract_version)",
+            "bm_billing_contract(business_id,id)",
+            "bm_billing_invoice(contract_id,period_from,period_to)",
+            "bm_billing_source(source_id)",
+            "bm_billing_payment(reversal_of)",
+            "bm_billing_operation(business_id,request_id)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -732,7 +790,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_attempt_kind", List.of("attempt_kind", "first", "retry", "lease_reclaim")),
             Map.entry("ai_execution_attempt.ck_ai_execution_attempt_status", List.of("status", "in_progress", "succeeded", "failed")),
             Map.entry("apartment_review_pending.ck_apartment_review_pending_status", List.of("status", "pending", "completed", "voided")),
-            Map.entry("photo_job.ck_photo_job_stage", List.of("stage", "quality_check")),
+            Map.entry("photo_job.ck_photo_job_stage", List.of("stage", "quality_check", "observation", "item_suggestion")),
             Map.entry("photo_job.ck_photo_job_status", List.of("status", "pending", "processing", "review_required", "completed", "failed", "canceled")),
             Map.entry("photo_job.ck_photo_job_attempt_no", List.of("attempt_no >= 1")),
             Map.entry("photo_job.ck_photo_job_retry_count", List.of("retry_count >= 0")),
@@ -798,6 +856,77 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
         m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
+        // V104 apt_seq_geocode(미매칭 거리 추천)
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_status",List.of("status","geocoded","not_found","no_address","skipped_no_apartment","failed"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_address_kind",List.of("address_kind is null","jibun","road"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_coordinate",List.of("status","geocoded","longitude is not null","latitude is not null","address_kind is not null"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_attempt_count",List.of("attempt_count >= 1"));
+        // V105 identity verification(217): require the actual guards, not an ignored-table exception.
+        m.put("identity_verification_request.identity_verification_request_mode_check",List.of("mode","test","live"));
+        m.put("identity_verification_request.identity_verification_request_status_check",List.of("status","pending","verified","claimed","failed","cancelled","expired"));
+        m.put("identity_verification_request.ck_identity_expiry",List.of("expires_at > created_at","expires_at <=","created_at","00:10:00"));
+        m.put("identity_verification_request.ck_identity_verified_time",List.of("verified_at is null","verified_at >= created_at","verified_at < expires_at"));
+        m.put("identity_verification_request.ck_identity_pending",List.of("status","pending","verified_at is null","application_id is null"));
+        m.put("identity_verification_request.ck_identity_verified",List.of("status","verified","verified_at is not null","name_ciphertext is not null","application_id is null","destroy_after is not null","destroy_after = expires_at"));
+        m.put("identity_verification_request.ck_identity_claimed",List.of("status","claimed","application_id is not null","verified_at is not null","mode","live"));
+        m.put("identity_verification_request.ck_identity_name",List.of("name_ciphertext is null","status","verified","claimed","verified_at is not null","destroyed_at is null"));
+        m.put("identity_verification_request.ck_identity_decision",List.of("decided_at is null","application_id is not null"));
+        m.put("identity_verification_request.ck_identity_destroyed",List.of("destroyed_at is null","name_ciphertext is null"));
+        m.put("identity_verification_access.identity_verification_access_action_check",List.of("action","viewed","denied"));
+        // Existing V83/V89 and V93-V97: explicit definitions, never blanket exclusions.
+        m.put("field_photo_draft.ck_field_photo_draft_status",List.of("status","analyzing","ready","applied","canceled"));
+        m.put("field_photo_draft.ck_field_photo_draft_analysis_state",List.of("analysis_state","not_run","running","succeeded","failed","fallback"));
+        m.put("field_photo_draft.ck_field_photo_draft_applied",List.of("status","applied","applied_at is not null","apply_request_id is not null","apply_fingerprint is not null"));
+        m.put("field_photo_draft.ck_field_photo_draft_canceled",List.of("status","canceled","canceled_at is not null"));
+        m.put("field_photo_draft_suggestion.ck_field_photo_draft_suggestion_uncertainty",List.of("uncertainty","low","medium","high"));
+        m.put("field_record.ck_field_record_photo_draft_source",List.of("source_photo_draft_id is not null","source_observation_id is null","source_photo_draft_id is null","source_type","text","photo"));
+        m.put("photo_job.ck_photo_job_target",List.of("field_record_id is null","<>","draft_id is null"));
+        m.put("photo_job.ck_photo_job_draft_stage",List.of("draft_id is not null","stage","observation","item_suggestion"));
+        m.put("service_metric_event.service_metric_event_origin_check",List.of("origin","client","server"));
+        m.put("service_metric_event.service_metric_event_resource_id_check",List.of("resource_id is null","resource_id > 0"));
+        m.put("service_metric_event.service_metric_event_check",List.of("expires_at > occurred_at"));
+        m.put("bm_inquiry.bm_inquiry_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
+        m.put("bm_inquiry.bm_inquiry_resource_id_check",List.of("resource_id > 0"));
+        m.put("bm_inquiry.bm_inquiry_lifecycle_check",List.of("lifecycle","active","cancelled","withdrawn","expired","completed"));
+        m.put("bm_inquiry.bm_inquiry_contact_status_check",List.of("contact_status","unverified","reachable","unreachable"));
+        m.put("bm_inquiry.bm_inquiry_delivery_status_check",List.of("delivery_status","not_delivered","delivered"));
+        m.put("bm_inquiry.bm_inquiry_row_version_check",List.of("row_version >= 0"));
+        m.put("bm_inquiry.bm_inquiry_deletion_follow_up_check",List.of("deletion_follow_up","none","required","requested","confirmed"));
+        m.put("bm_inquiry.bm_inquiry_evidence_retention_days_check",List.of("evidence_retention_days > 0","evidence_retention_days <= 3650"));
+        m.put("bm_inquiry.bm_inquiry_check",List.of("lifecycle","active","contact_ciphertext is null"));
+        m.put("bm_inquiry.bm_inquiry_check1",List.of("delivery_status","delivered","delivered_at is not null"));
+        m.put("bm_inquiry.bm_inquiry_check2",List.of("deletion_follow_up","none","delivery_status","delivered"));
+        m.put("bm_inquiry_action.bm_inquiry_action_check",List.of("actor_member_id is null","<>","actor_admin_id is null"));
+        m.put("bm_inquiry.ck_inquiry_acceptance",List.of("acceptance_status","pending","accepted","rejected","accepted_at is null","accepted_at is not null","rejected_at is null","rejected_at is not null","delivery_status","delivered"));
+        m.put("bm_inquiry.ck_inquiry_validity",List.of("validity_status","pending","valid","invalid","disputed","validity_reason","accepted","reachable","qualified_at is not null","reviewed_at is not null","qualification_policy_version is not null"));
+        m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
+        m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
+        m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));
+        m.put("business_performance_event.business_performance_event_placement_check",List.of("placement","map","list","detail"));
+        m.put("business_performance_event.business_performance_event_event_type_check",List.of("event_type","ad_impression","ad_click","ad_detail_view"));
+        m.put("business_performance_event.business_performance_event_quality_check",List.of("quality","qualified","excluded"));
+        m.put("business_performance_event.business_performance_event_check",List.of("quality","excluded","exclusion_reason is not null"));
+        m.put("business_performance_event.business_performance_event_check1",List.of("event_type","ad_click","quality","qualified","impression_id is not null"));
+        m.put("business_performance_event.business_performance_event_check2",List.of("expires_at > occurred_at"));
+        m.put("bm_billing_contract.bm_billing_contract_kind_check",List.of("kind","presale","moving","interior","broker"));
+        m.put("bm_billing_contract.bm_billing_contract_resource_id_check",List.of("resource_id > 0"));
+        m.put("bm_billing_contract.bm_billing_contract_terms_check",List.of("jsonb_typeof(terms)","object"));
+        m.put("bm_billing_contract.bm_billing_contract_test_only_check",List.of("test_only"));
+        m.put("bm_billing_contract.bm_billing_contract_check",List.of("signed_at is null","signature_evidence is null"));
+        m.put("bm_billing_invoice.bm_billing_invoice_kind_check",List.of("kind","presale","moving","interior","broker"));
+        m.put("bm_billing_invoice.bm_billing_invoice_resource_id_check",List.of("resource_id > 0"));
+        m.put("bm_billing_invoice.bm_billing_invoice_check",List.of("period_to > period_from"));
+        m.put("bm_billing_invoice.bm_billing_invoice_quantity_check",List.of("quantity >= 0","quantity <= 1000"));
+        m.put("bm_billing_invoice.bm_billing_invoice_net_check",List.of("net >= 0"));
+        m.put("bm_billing_invoice.bm_billing_invoice_tax_check",List.of("tax >= 0"));
+        m.put("bm_billing_invoice.bm_billing_invoice_test_only_check",List.of("test_only"));
+        m.put("bm_billing_invoice.bm_billing_invoice_state_check",List.of("state","draft","issued","held","void"));
+        m.put("bm_billing_invoice.bm_billing_invoice_row_version_check",List.of("row_version >= 0"));
+        m.put("bm_billing_invoice.bm_billing_invoice_check1",List.of("state","issued","issued_at is not null"));
+        m.put("bm_billing_source.bm_billing_source_source_version_check",List.of("source_version >= 0"));
+        m.put("bm_billing_adjustment.bm_billing_adjustment_net_delta_check",List.of("net_delta <> 0"));
+        m.put("bm_billing_adjustment.bm_billing_adjustment_reason_check",List.of("reason","duplicate","invalid","cancel","dispute_resolution","outage","correction"));
+        m.put("bm_billing_payment.bm_billing_payment_amount_check",List.of("amount > 0"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));

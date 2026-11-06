@@ -3,13 +3,87 @@ import { describe, expect, it } from 'vitest';
 import * as copy from './copy';
 import { groupStateTags } from './groupSummary';
 import * as labels from './labels';
-import { makeGroup } from './testFixtures';
+import {
+  evidenceTags,
+  recommendationNotes,
+  recommendationNotice,
+  representativeText,
+  type RecommendationState,
+} from './recommendation';
+import { makeGeoCandidate, makeGroup, makeRecommendation } from './testFixtures';
 
 function collectStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === 'string') out.push(value);
   else if (Array.isArray(value)) value.forEach((item) => collectStrings(item, out));
   else if (value && typeof value === 'object' && !(value instanceof RegExp))
     Object.values(value).forEach((item) => collectStrings(item, out));
+  return out;
+}
+
+const baseState: RecommendationState = {
+  data: null,
+  loading: false,
+  geocoding: false,
+  unsupported: false,
+  loadError: null,
+  geocodeError: null,
+};
+
+/** 거리 추천 상태별 안내·근거 태그·대표 주소 줄(모든 분기) */
+function recommendationStrings(): string[] {
+  const data = makeRecommendation();
+  const states: RecommendationState[] = [
+    { ...baseState, loading: true },
+    { ...baseState, geocoding: true },
+    { ...baseState, unsupported: true },
+    { ...baseState, data: { ...data, status: 'NOT_GEOCODED', candidates: [] } },
+    { ...baseState, data: { ...data, status: 'NOT_FOUND', candidates: [] } },
+    { ...baseState, data: { ...data, status: 'NO_ADDRESS', candidates: [] } },
+    { ...baseState, data: { ...data, status: 'SKIPPED_NO_APARTMENT', candidates: [] } },
+    {
+      ...baseState,
+      data: {
+        ...data,
+        status: 'FAILED',
+        candidates: [],
+        failure: { errorCode: 'KAKAO_HTTP_503', attemptCount: 2, attemptedAt: '' },
+      },
+    },
+    {
+      ...baseState,
+      data: {
+        ...data,
+        candidates: [],
+        emptyReason: 'NONE_WITHIN_RADIUS',
+        nearestDistanceMeters: 1420,
+      },
+    },
+    {
+      ...baseState,
+      data: { ...data, candidates: [], emptyReason: 'NO_APARTMENT_IN_LEGAL_DONG' },
+    },
+    { ...baseState, data: { ...data, status: 'SOMETHING_NEW', candidates: [] } },
+    { ...baseState, data: { ...data, stale: true, hiddenTiedCount: 1 } },
+  ];
+  const out: string[] = [];
+  for (const state of states) {
+    const notice = recommendationNotice(state);
+    if (notice) out.push(notice.message);
+    out.push(...recommendationNotes(state));
+  }
+  const tagged = makeGeoCandidate({
+    linkedTransactionCount: 160,
+    removedRule: true,
+    buildYearDiff: 4,
+  });
+  out.push(...evidenceTags(tagged, data.representative).map((tag) => tag.label));
+  out.push(representativeText(data.representative) ?? '');
+  out.push(
+    representativeText({ ...data.representative!, addressKind: 'ROAD' }) ?? '',
+    copy.kakaoBuildingNameCopy('중계그린아파트 A,B 상가'),
+    copy.geocodeFailedCopy(null, null),
+    copy.unknownRecommendationCopy('X'),
+  );
   return out;
 }
 
@@ -69,6 +143,7 @@ describe('미매칭 화면 문구', () => {
     copy.scopeText(''),
     copy.scopeText('101'),
     ...collectStrings(groupStateTags(group)),
+    ...recommendationStrings(),
   ];
   const all = [...collectStrings(rest), ...collectStrings(labels), ...generated];
 
@@ -84,7 +159,7 @@ describe('미매칭 화면 문구', () => {
     },
   );
 
-  it('금지어 목록은 스펙의 6개 패턴이다', () => {
+  it('금지어 목록은 스펙의 8개 패턴이다(거리 추천에서 확률 표기 2개 추가)', () => {
     expect(FORBIDDEN_PATTERNS.map(String)).toEqual([
       '/미등재(?! 의심)/',
       '/K-apt에 없/',
@@ -92,6 +167,8 @@ describe('미매칭 화면 문구', () => {
       '/오매칭/',
       '/전수/',
       '/잘못 (연결|붙)/',
+      '/확률/',
+      String(/%\s*(일치|가능)/),
     ]);
   });
 
@@ -109,8 +186,15 @@ describe('미매칭 화면 문구', () => {
       '오매칭',
       '전수 결과',
       '잘못 연결됨',
+      '일치 확률 90',
+      '95% 일치',
     ];
     samples.forEach((sample, index) => expect(sample).toMatch(FORBIDDEN_PATTERNS[index]));
     expect('미등재 의심').not.toMatch(FORBIDDEN_PATTERNS[0]);
+    expect('70 % 가능').toMatch(FORBIDDEN_PATTERNS[7]);
+  });
+
+  it('거리 추천 문구에 % 기호 자체가 없다', () => {
+    for (const text of recommendationStrings()) expect(text).not.toContain('%');
   });
 });

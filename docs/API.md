@@ -574,6 +574,8 @@ Authorization: Bearer {accessToken}
 | `POST` | `/internal/v1/batch/pipelines` | 적재 파이프라인(아파트 → 실거래) 수동 실행 (내부 전용) | 진행 중 | 최태선 |
 | `POST` | `/internal/v1/batch/jobs/{jobName}/restart` | 실패한 적재 Job 재시작 (내부 전용) | 진행 중 | 최태선 |
 | `GET` | `/internal/v1/batch/status` | 적재 수집 상태 조회 (내부 전용) | 진행 중 | 최태선 |
+| `POST` | `/internal/v1/batch/apt-seq-geocodes/backfill` | aptSeq 대표 주소 지오코딩 백필 (내부 전용) | 진행 중 | 최태선 |
+| `GET` | `/internal/v1/batch/apt-seq-geocodes/calibration` | 거리 추천 보정 측정 집계 (내부 전용) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments` | 관리자 아파트 목록 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}` | 관리자 아파트 상세 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/duplicate-check` | 수동 등록 전 중복 확인 (관리자) | 진행 중 | 최태선 |
@@ -591,6 +593,8 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/apartment/apartments/merge-candidates` | 아파트 병합 후보 조회 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-gaps/groups` | 미매칭 실거래 묶음 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-gaps` | 미매칭 실거래 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations` | 미매칭 묶음 거리 추천 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations/geocode` | 미매칭 묶음 대표 주소 위치 계산 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-sources` | 실거래 원문 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/match-rules/preview` | 수동 매칭 규칙 미리보기 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/match-rules` | 수동 매칭 규칙 적용 (관리자) | 진행 중 | 최태선 |
@@ -36055,6 +36059,7 @@ S15P31F104-163. 아파트·실거래 적재 파이프라인을 운영자(추후 
   이때 `data`에는 값이 null인 항목을 넣지 않는다(항목 순서는 보장하지 않는다). 성공(`202`) 응답의 `data`는 null 항목도 `null`로 포함한다.
 - 실행 요청은 등록만 하고 바로 `202 Accepted`를 반환한다. 결과는 `GET /internal/v1/batch/status`와 원장으로 확인한다.
 - 적재 Job(`apartmentSyncJob`, `transactionSyncJob`)은 합쳐서 한 번에 하나만 실행한다.
+- 미매칭 거리 추천 백필·보정 측정(`/internal/v1/batch/apt-seq-geocodes/**`)은 같은 Token 체인을 쓰며 동기 실행(`200`)이다. 적재 Job 잠금과 무관하다.
 
 #### 공통 Exception
 
@@ -36355,6 +36360,165 @@ Authorization: Bearer {BATCH_INTERNAL_TOKEN}
 | HTTP | code | 상황 |
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `lawdCode`가 숫자 5자리가 아님 |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+
+---
+
+## aptSeq 대표 주소 지오코딩 백필
+
+Domain: Internal Batch
+Method: POST
+Progress: 진행 중
+URI: /internal/v1/batch/apt-seq-geocodes/backfill
+담당자: 최태선
+연동여부: 내부 운영 전용(미매칭 거리 추천 운영 백필·보정 표본, `docs/BATCH_INGEST.md` 17.6)
+
+관리자 POST(`.../recommendations/geocode`)와 같은 계산(`AptSeqGeocodeService.refresh`, force 없음)을 대상 aptSeq마다 순서대로 실행한다.
+**동기 실행**이다(요청 스레드에서 끝까지, 500개당 약 2~4분). 배치 Job 잠금은 쓰지 않고, 프로세스 안 `AtomicBoolean`으로 백필끼리만 막는다
+(인스턴스 1개 전제). 카카오가 연속 5건 실패하면(키·한도 문제로 보고) 남은 대상을 부르지 않고 `aborted=true`로 끝낸다.
+
+- `PENDING`: PENDING 실거래 결손 aptSeq 중 캐시 없음 · 원문 최대 id가 캐시 `source_max_id`보다 큼 · `SKIPPED_NO_APARTMENT`인데 그 법정동에 단지가
+  생김 · (`retryFailed=true`면) `FAILED`. 결손 수 많은 순 → aptSeq 순으로 최대 `limit`개. 원문이 늘었어도 대표 주소가 같으면 카카오 없이
+  `source_max_id`만 갱신한다(`unchangedRefreshed`).
+- `LINKED`(보정 표본): 저장 거래가 단지 1개에만 연결되고 PENDING 결손이 없고 원문이 있는 aptSeq 중 캐시 없음(`retryFailed=true`면 `FAILED` 포함)을
+  `md5(apt_seq)` 순으로 최대 `limit`개.
+
+### Request
+
+```http
+POST /internal/v1/batch/apt-seq-geocodes/backfill
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+Content-Type: application/json
+
+{ "target": "PENDING", "limit": 500, "retryFailed": false }
+```
+
+| Body | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `target` | String | Y | `PENDING` 또는 `LINKED` |
+| `limit` | Integer | N | 1~1000, 기본 200 |
+| `retryFailed` | Boolean | N | 기본 false. true면 `FAILED` 캐시도 다시 시도 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "BATCH_APT_SEQ_GEOCODE_BACKFILL_DONE",
+  "message": "aptSeq 지오코딩 백필을 마쳤습니다.",
+  "data": {
+    "target": "PENDING",
+    "processed": 500,
+    "geocoded": 410,
+    "notFound": 25,
+    "noAddress": 3,
+    "skippedNoApartment": 62,
+    "failed": 0,
+    "unchangedRefreshed": 0,
+    "kakaoCalls": 470,
+    "remaining": 4512,
+    "aborted": false
+  },
+  "timestamp": "2026-11-05T15:00:00+09:00"
+}
+```
+
+위 값은 형식 예시이며 실측이 아니다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `target` | String | 요청 대상 |
+| `processed` | Integer | 이번에 처리한 aptSeq 수(= 아래 상태별 수 + `unchangedRefreshed`) |
+| `geocoded`·`notFound`·`noAddress`·`skippedNoApartment`·`failed` | Integer | 결과 상태별 수 |
+| `unchangedRefreshed` | Integer | 대표 주소가 그대로라 카카오 없이 원문 최대 id만 갱신한 수 |
+| `kakaoCalls` | Integer | 이번 요청의 카카오 호출 수 |
+| `remaining` | Integer | 처리 뒤 같은 조건으로 남은 대상 수. 0이 될 때까지 반복한다 |
+| `aborted` | Boolean | 연속 `FAILED` 5건으로 남은 대상을 건너뛰었다 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `target`이 없거나 `PENDING`·`LINKED`가 아님, `limit`이 1~1000 밖. `data`: `{ "field", "reason" }` |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+| `409` | `BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING` | 백필 실행 중. `data` null |
+
+---
+
+## 거리 추천 보정 측정 집계
+
+Domain: Internal Batch
+Method: GET
+Progress: 진행 중
+URI: /internal/v1/batch/apt-seq-geocodes/calibration
+담당자: 최태선
+연동여부: 내부 운영 전용(T-CAL, `docs/BATCH_INGEST.md` 17.6)
+
+캐시가 있고 저장 거래가 단지 1개에만 연결된 aptSeq를 표본으로, 그 단지를 정답으로 보고 집계만 돌려준다. 카카오를 부르지 않고 아무것도 쓰지 않는다.
+**응답·로그에 주소·단지명이 없다.** 순위는 현재 반경 상한 기준이고 `correctDistanceMeters`는 상한과 무관한 분포다. 거리·순위 값은 `GEOCODED`
+표본만 센다. 표본은 도로명으로 이미 매칭된 쉬운 단지에 치우치므로, 정답 거리 분포·동률 빈도·법정동 밖 비율을 재는 데만 쓴다.
+
+### Request
+
+```http
+GET /internal/v1/batch/apt-seq-geocodes/calibration
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+```
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "BATCH_APT_SEQ_GEOCODE_CALIBRATION_SUCCESS",
+  "message": "거리 추천 보정 측정을 집계했습니다.",
+  "data": {
+    "sampleSize": 3,
+    "byStatus": { "GEOCODED": 3, "NOT_FOUND": 0, "NO_ADDRESS": 0, "SKIPPED_NO_APARTMENT": 0, "FAILED": 0 },
+    "correctOutsideLegalDong": 1,
+    "rank1": 1,
+    "rank2": 1,
+    "rank3": 0,
+    "beyondTop3WithinRadius": 0,
+    "beyondRadius": 0,
+    "rank1Tied": 0,
+    "rank1TiedCorrectByDongSeries": 0,
+    "correctDistanceMeters": { "p50": 50, "p90": 200, "p95": 200, "p99": 200, "max": 200 },
+    "rank1GapMeters": { "p10": 150, "p50": 150 },
+    "buildYearDiffOfCorrect": { "0": 1, "1": 0, "2": 0, "3+": 1, "null": 1 },
+    "buildingNamePresent": 3
+  },
+  "timestamp": "2026-11-05T15:10:00+09:00"
+}
+```
+
+위 값은 형식 예시(테스트 표본)이며 운영 측정값이 아니다. 운영 결과는 `docs/BATCH_INGEST.md` 17.6에 기록한다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `sampleSize` | Integer | 표본 수(모든 상태) |
+| `byStatus` | Object | 캐시 상태별 표본 수(5개 키 모두) |
+| `correctOutsideLegalDong` | Integer | 정답 단지 법정동 ≠ 대표 법정동(같은 법정동 제한 밖) |
+| `rank1`·`rank2`·`rank3` | Integer | 정답이 1·2·3위 |
+| `beyondTop3WithinRadius` | Integer | 정답이 반경 안이지만 4위 이하 |
+| `beyondRadius` | Integer | 정답이 대표 법정동 안이지만 반경 밖 |
+| `rank1Tied` | Integer | 1위가 거리 동률(1m 미만)인 표본 |
+| `rank1TiedCorrectByDongSeries` | Integer | 그중 정답이 1위이고 동 번호 일치 건수가 동률 상대보다 많아 1위가 된 수 |
+| `correctDistanceMeters` | Object | 정답 단지까지 거리 `{p50, p90, p95, p99, max}`(nearest-rank, 값 없으면 null) |
+| `rank1GapMeters` | Object | 정답이 1위일 때 2위와 거리 차 `{p10, p50}` |
+| `buildYearDiffOfCorrect` | Object | 정답 단지 준공연도 차 `{"0","1","2","3+","null"}` 건수 |
+| `buildingNamePresent` | Integer | 카카오 건물명이 있는 표본 수 |
+
+표본이 없으면 200이고 수는 0, 분포는 null이다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
 | `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
 
 ---
@@ -39176,6 +39340,7 @@ S15P31F104-207(ADMIN-BE-002). 단지 매칭에 실패해 결손(`ingest_gap` PEN
   3년 이상 `BUILD_YEAR_GAP`, 원문 도로명 키 후보 2개 이상 `MULTIPLE_ROAD_CANDIDATES`). match-v2 부분일치 보류(`REVIEW_REQUIRED`)는 저장 거래가
   아니라 226 검수 조회에 나오지 않으므로 이 경고로 확인한다. 확인 필요 표시일 뿐 오매칭 확정이 아니다.
 - 공공데이터 API는 조회 API에서 부르지 않는다. 원문 보완은 재수집 API가 적재 Job으로만 한다.
+- 카카오 주소 검색은 거리 추천 지오코딩 POST(`.../groups/{aptSeq}/recommendations/geocode`)와 내부 백필(`/internal/v1/batch/apt-seq-geocodes/backfill`)에서만 부른다. 조회 API(묶음·목록·추천 조회)는 부르지 않는다.
 - 응답은 공통 5필드 `ApiResponse<T>`, 시각은 Asia/Seoul ISO-8601 오프셋이다. 목록 페이지는 `{content, totalElements, page, size, totalPages}`이고
   `page` 기본 0, `size` 1~100 기본 20이다.
 
@@ -39446,6 +39611,238 @@ GET /api/v1/admin/apartment/transaction-gaps?aptSeq=11680-9999&aptDong=101&fromY
 | HTTP | code | 상황 |
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `aptSeq`·`aptDong` 길이, `fromYm`·`toYm` 형식·순서, `reasonCode`, `page`·`size` |
+
+---
+
+## 미매칭 묶음 거리 추천 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations
+담당자: 최태선
+연동여부: 관리자 화면(225 미매칭 작업 화면 "추천 아파트" 표, spec-geo-candidate-recommend)
+
+aptSeq 묶음의 대표 주소(최빈 지번, 없거나 못 찾으면 최빈 도로명)와 저장된 카카오 좌표로, 대표 법정동의 **현재** 단지(병합으로 지워진 행 제외,
+수동 등록 단지 포함)를 하버사인 거리순으로 최대 3개 근거와 함께 돌려준다. 후보·근거는 요청마다 현재 `apartment`·`apartment_transaction`·
+`apartment_match_rule`·PENDING 결손에서 계산하고, 캐시(`apt_seq_geocode`)에는 대표 주소와 카카오 결과만 있다. **카카오를 부르지 않고 아무것도
+바꾸지 않는다.** AI를 쓰지 않고 자동 연결하지 않는다. 관리자는 지금처럼 수동 매칭 규칙(207)으로 확정한다. 규칙 정본은 `docs/BATCH_INGEST.md` 17절.
+
+- 대표 주소: 원문(`transaction_source_record`, `gap_key`별 최신 1건)을 aptSeq로 모아 최빈 (법정동코드, 지번). 동수면 지번 사전순. 원문이 하나도
+  없으면 PENDING 결손 payload로 센다. 서울 25개 구는 `"서울특별시 {구} "` 접두를 붙인다.
+- 정렬: 거리(정수 m) 오름차순 → 동 번호 앞자리 일치 건수 내림차순 → `apartment.id` 오름차순. 반경 상한(`maxDistanceMeters`, 기본 1,000m) 밖은 뺀다.
+  숨은 점수·등급·확률 표기는 없다. 카카오 건물명은 참고 표시용이며 후보를 거르거나 정렬하지 않는다.
+- 기존 묶음·목록 API(`candidateApartmentIds`·`candidateWarnings`·`matchKeyCompare`)는 바뀌지 않는다.
+- **관리자 웹 자동 호출 정책:** 관리자 웹은 GET 결과가 `NOT_GEOCODED` 또는 `stale=true`면 POST(force 없음)를 화면 마운트·aptSeq당 1회만 자동
+  호출하고, `FAILED`·503은 자동 재시도하지 않는다("다시 시도" 버튼).
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-gaps/groups/11350-120/recommendations
+```
+
+| Path | 타입 | 설명 |
+| --- | --- | --- |
+| `aptSeq` | String | payload aptSeq(앞뒤 공백 제거, 1~20자) |
+
+### Response
+
+#### 200 OK
+
+예시: 큰 단지, 일부 거래가 이미 #1441에 저장됨(I/O 매트릭스 1행, 값은 설명용).
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS",
+  "message": "미매칭 실거래 묶음의 거리 추천 조회에 성공했습니다.",
+  "data": {
+    "aptSeq": "11350-120",
+    "status": "GEOCODED",
+    "stale": false,
+    "geocodeCalled": false,
+    "representative": {
+      "addressKind": "JIBUN",
+      "jibunAddress": "서울특별시 노원구 중계동 502-1",
+      "jibunCount": 380,
+      "roadAddress": "서울특별시 노원구 동일로207길 17",
+      "roadCount": 301,
+      "addressTotal": 542,
+      "legalDongCode": "1135010600",
+      "legalDongName": "중계동",
+      "buildYear": "1990",
+      "numericDongCount": 512
+    },
+    "geocode": {
+      "latitude": 37.6487,
+      "longitude": 127.0761,
+      "kakaoAddress": "서울 노원구 중계동 502-1",
+      "buildingName": "중계그린아파트 A,B 상가",
+      "geocodedAt": "2026-11-05T14:00:00+09:00"
+    },
+    "candidates": [
+      {
+        "rank": 1,
+        "apartmentId": 1441,
+        "name": "중계그린",
+        "address": "서울특별시 노원구 동일로207길 17",
+        "source": "KAPT",
+        "legalDongCode": "1135010600",
+        "dongName": "중계동",
+        "completionYearMonth": "1990-11",
+        "latitude": 37.6497,
+        "longitude": 127.0761,
+        "distanceMeters": 111,
+        "distanceTied": false,
+        "buildYearDiff": 0,
+        "complexNumber": null,
+        "dongSeriesMatchCount": null,
+        "linkedTransactionCount": 160,
+        "matcherCandidate": false,
+        "removedRule": false
+      },
+      {
+        "rank": 2,
+        "apartmentId": 1450,
+        "name": "중계주공1단지",
+        "address": "서울특별시 노원구 섬밭로 285",
+        "source": "KAPT",
+        "legalDongCode": "1135010600",
+        "dongName": "중계동",
+        "completionYearMonth": "1992-03",
+        "latitude": 37.6517,
+        "longitude": 127.0761,
+        "distanceMeters": 329,
+        "distanceTied": false,
+        "buildYearDiff": 2,
+        "complexNumber": 1,
+        "dongSeriesMatchCount": 0,
+        "linkedTransactionCount": 0,
+        "matcherCandidate": false,
+        "removedRule": false
+      }
+    ],
+    "emptyReason": null,
+    "nearestDistanceMeters": null,
+    "hiddenTiedCount": 0,
+    "maxDistanceMeters": 1000,
+    "failure": null
+  },
+  "timestamp": "2026-11-05T14:00:01+09:00"
+}
+```
+
+같은 좌표의 두 단지(I/O 매트릭스 2행, `11500-54`): K-apt가 같은 주소에 두 단지를 등록해 좌표가 같으면 둘 다 `distanceMeters=55`,
+`distanceTied=true`이고, 원문 동 201~206(117건)의 앞자리 2와 단지명 번호가 같은 #2058 "등촌주공2단지"(`complexNumber=2`,
+`dongSeriesMatchCount=117`)가 1위, #4746 "등촌주공1단지"(`complexNumber=1`, `dongSeriesMatchCount=0`)가 2위다
+(`representative.numericDongCount=117`). 매처가 같은 도로명 후보로 남겼으므로 둘 다 `matcherCandidate=true`다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `aptSeq` | String | 경로 값(trim) |
+| `status` | String | `NOT_GEOCODED`(캐시 없음) · `GEOCODED` · `NOT_FOUND`(지번·도로명 모두 법정동 일치 결과 없음) · `NO_ADDRESS`(주소·법정동 없음, 또는 원문·결손이 하나도 없는 aptSeq) · `SKIPPED_NO_APARTMENT`(대표 법정동에 단지 없음) · `FAILED`(카카오 실패) |
+| `stale` | Boolean | 캐시가 있고, 지금 원문으로 계산한 대표 주소(`jibunAddress`·`roadAddress`·`legalDongCode`)가 캐시와 다르거나, `SKIPPED_NO_APARTMENT`인데 지금 그 법정동에 단지가 있음. 캐시 없으면 false. true여도 이전 좌표·후보를 그대로 보여 준다 |
+| `geocodeCalled` | Boolean | POST 응답에만 의미(이번 요청에서 카카오를 불렀는지). GET은 항상 false |
+| `representative` | Object, nullable | 지금 원문 기준 대표 값. 원문·결손이 하나도 없으면 null |
+| `representative.addressKind` | String, nullable | 캐시가 좌표를 채택한 주소 종류 `JIBUN`·`ROAD`(`GEOCODED`일 때만) |
+| `representative.jibunAddress` / `jibunCount` | String·Integer, nullable | 최빈 지번 주소(카카오에 보내는 문자열) / 그 건수 |
+| `representative.roadAddress` / `roadCount` | String·Integer, nullable | 최빈 도로명 주소 / 그 건수 |
+| `representative.addressTotal` | Integer | 계산에 쓴 원문 건수(`gap_key`별 최신 1건) |
+| `representative.legalDongCode` / `legalDongName` | String, nullable | 대표 주소의 법정동(10자리) / `umdNm` |
+| `representative.buildYear` | String, nullable | 최빈 `buildYear` |
+| `representative.numericDongCount` | Integer | 동 값이 숫자 3~4자리(끝 "동" 허용)인 원문 건수 |
+| `geocode` | Object, nullable | `GEOCODED`일 때 `{latitude, longitude, kakaoAddress, buildingName(nullable, 참고용), geocodedAt}` |
+| `candidates[]` | Array | 최대 3개. `GEOCODED`가 아니면 `[]` |
+| `emptyReason` | String, nullable | 후보 0개 사유. `GEOCODED`이고 후보 0개일 때 `NO_APARTMENT_IN_LEGAL_DONG`(법정동 단지가 지금 없음) · `NONE_WITHIN_RADIUS`. `SKIPPED_NO_APARTMENT`일 때도 `NO_APARTMENT_IN_LEGAL_DONG` |
+| `nearestDistanceMeters` | Integer, nullable | `NONE_WITHIN_RADIUS`일 때 가장 가까운 단지 거리 |
+| `hiddenTiedCount` | Integer | 3번째 후보와 1m 미만 차이로 잘린 후보 수 |
+| `maxDistanceMeters` | Integer | 적용한 반경 상한(`apartment.gap-recommendation.max-distance-meters`, 기본 1000) |
+| `failure` | Object, nullable | `FAILED`일 때 `{errorCode(KAKAO_HTTP_{status}·KAKAO_IO), attemptCount, attemptedAt}` |
+
+`candidates[]` 항목:
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `rank` | Integer | 1~3 |
+| `apartmentId` | Long | |
+| `name`, `address` | String | `apartment.name`·`address` 원래 값 |
+| `source` | String | `KAPT`·`MANUAL` |
+| `legalDongCode`, `dongName` | String | |
+| `completionYearMonth` | String, nullable | `yyyy-MM` |
+| `latitude`, `longitude` | Double | 단지 좌표 |
+| `distanceMeters` | Integer | 대표 좌표 ↔ 단지 좌표 하버사인(지구 반경 6,371,008.8m), 반올림 |
+| `distanceTied` | Boolean | 반경 안 다른 후보(잘린 후보 포함)와 반올림 전 거리 차 1m 미만 |
+| `buildYearDiff` | Integer, nullable | `|representative.buildYear − 준공연도|`. 둘 중 하나 없으면 null |
+| `complexNumber` | Integer, nullable | 단지명의 단지·차수 번호(`등촌8단지주공아파트` → 8, `신동아3차` → 3). 없거나 여러 개(`1,2단지`)면 null |
+| `dongSeriesMatchCount` | Integer, nullable | 숫자 동 앞자리(3자리 → 첫 자리, 4자리 → 앞 두 자리, `101동` → 1, `1201` → 12)가 `complexNumber`와 같은 원문 건수. `complexNumber`가 null이면 null |
+| `linkedTransactionCount` | Integer | 이 aptSeq로 이 단지에 저장된 거래 수(0 이상) |
+| `matcherCandidate` | Boolean | 이 aptSeq PENDING 결손의 `candidateApartmentIds` 합집합에 있음 |
+| `removedRule` | Boolean | 이 aptSeq(어떤 동이든)의 삭제된 수동 규칙이 이 단지를 가리킴(주의 태그 "전에 지운 연결") |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq`가 공백이거나 20자 초과. `data`: `{ "field": "aptSeq", "reason" }` |
+| `401`·`403` | 공통 정책 | 세션 없음 / `APARTMENT` 권한 없음 |
+
+없는 aptSeq도 404가 아니라 200 `status=NO_ADDRESS`, `representative=null`이다.
+
+---
+
+## 미매칭 묶음 대표 주소 위치 계산
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations/geocode
+담당자: 최태선
+연동여부: 관리자 화면(225, 자동 1회·"주소로 다시 찾기"·"다시 시도")
+
+대표 주소를 다시 계산하고 필요하면 기존 `KakaoGeocodingClient`(같은 `kakao.rest-api-key`, 같은 호출 간격)로 좌표를 구해 캐시를 쓴 뒤, 조회와 같은
+형식으로 돌려준다(`geocodeCalled`만 다름). 매칭·결손·규칙·저장 거래는 바꾸지 않으므로 적재 Job 잠금(`runExclusive`)을 쓰지 않는다. 같은 aptSeq
+동시 요청·백필은 마지막 값이 남는다.
+
+처리 순서(카카오 호출은 aptSeq당 최대 2회):
+
+1. 원문·결손이 하나도 없으면 캐시를 쓰지 않고 `NO_ADDRESS`.
+2. 지번·도로명이 모두 없거나 법정동코드가 10자리가 아니면 `NO_ADDRESS` 저장(호출 0).
+3. 대표 법정동에 단지가 없으면 `SKIPPED_NO_APARTMENT` 저장(호출 0, `emptyReason=NO_APARTMENT_IN_LEGAL_DONG`).
+4. 캐시가 `GEOCODED`·`NOT_FOUND`이고 `force`가 아니고 대표 주소가 같으면 원문 최대 id만 갱신(호출 0, `geocodeCalled=false`).
+5. 지번 주소로 `findCandidates(query, 10)` → `address.b_code`가 대표 법정동과 같은 첫 결과의 좌표(`JIBUN`). 없으면 도로명으로 한 번 더(`ROAD`).
+   둘 다 없으면 `NOT_FOUND`(좌표 null). 법정동이 다른 결과의 좌표는 쓰지 않는다.
+6. 카카오 실패(5xx·429·타임아웃·401 키 없음/오류)면 `FAILED`(`error_code=KAKAO_HTTP_{status}`·`KAKAO_IO`, 같은 상태 재시도마다 `attemptCount+1`)를
+   저장하고 503. 로그에는 `ExternalApiException`의 안전한 메시지만 남긴다(키·`Authorization`·URL·주소 없음).
+
+### Request
+
+```http
+POST /api/v1/admin/apartment/transaction-gaps/groups/11500-54/recommendations/geocode
+Content-Type: application/json
+X-XSRF-TOKEN: ...
+
+{ "force": false }
+```
+
+| Body | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `force` | Boolean | N | true면 대표 주소가 캐시와 같아도 다시 계산하고 카카오를 다시 부른다. 본문 없음·`null` = false |
+
+### Response
+
+#### 200 OK
+
+`code`는 `ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED`, `data`는 조회와 같은 형식이고 `geocodeCalled`가 이번 요청의 카카오 호출 여부다.
+결과 `status`는 `GEOCODED`·`NOT_FOUND`·`NO_ADDRESS`·`SKIPPED_NO_APARTMENT` 중 하나다(`FAILED`는 503).
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq` 공백·20자 초과(`field=aptSeq`), `force`가 불리언·null이 아님 또는 본문이 객체가 아님(`field=force`) |
+| `401`·`403` | 공통 정책 | 세션 없음 / `APARTMENT` 권한 없음 / XSRF 토큰 누락·불일치. 아무것도 바꾸지 않음 |
+| `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 카카오 주소 검색 실패. `data` null. 캐시는 `FAILED`로 남아 다음 GET이 `failure`를 보여 준다 |
 
 ---
 

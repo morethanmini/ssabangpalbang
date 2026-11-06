@@ -6,7 +6,9 @@ import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentWebMvcTestSupport;
 import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeyCompare;
 import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet;
 import com.ssafy.ssabangpalbang.apartment.admin.matchkey.MatchKeySet.MatchKeyValue;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.GeocodeRefreshRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.TransactionRecollectRequest;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.GapRecommendationResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.CandidateWarning;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionRecollectResponse;
@@ -19,6 +21,7 @@ import com.ssafy.ssabangpalbang.global.response.PageResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -27,11 +30,13 @@ import java.util.Map;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -54,6 +59,12 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
 
     @MockitoBean
     private AdminTransactionRecollectService recollectService;
+
+    @MockitoBean
+    private GapRecommendationQueryService recommendationQueryService;
+
+    @MockitoBean
+    private AptSeqGeocodeService geocodeService;
 
     @Test
     void 묶음_조회는_파라미터를_넘기고_페이지_형식으로_돌려준다() throws Exception {
@@ -206,5 +217,133 @@ class AdminTransactionGapControllerTest extends AdminApartmentWebMvcTestSupport 
         performAsAdmin(post(RECOLLECT).contentType(MediaType.APPLICATION_JSON).content(RECOLLECT_BODY))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ADMIN_TRANSACTION_INGEST_RUNNING"));
+    }
+
+    // ---------------------------------------------------------------------
+    // 거리 추천(spec-geo-candidate-recommend)
+    // ---------------------------------------------------------------------
+
+    private static final String RECOMMENDATIONS = "/api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations";
+    private static final String GEOCODE = RECOMMENDATIONS + "/geocode";
+
+    @Test
+    void 거리_추천_조회는_계약_필드를_그대로_돌려준다() throws Exception {
+        when(recommendationQueryService.getRecommendations("11500-54")).thenReturn(recommendation(false));
+
+        performAsAdmin(get(RECOMMENDATIONS, "11500-54"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS"))
+                .andExpect(jsonPath("$.data.aptSeq").value("11500-54"))
+                .andExpect(jsonPath("$.data.status").value("GEOCODED"))
+                .andExpect(jsonPath("$.data.stale").value(false))
+                .andExpect(jsonPath("$.data.geocodeCalled").value(false))
+                .andExpect(jsonPath("$.data.representative.addressKind").value("JIBUN"))
+                .andExpect(jsonPath("$.data.representative.jibunAddress").value("서울특별시 강서구 등촌동 687"))
+                .andExpect(jsonPath("$.data.representative.numericDongCount").value(117))
+                .andExpect(jsonPath("$.data.geocode.buildingName").value("등촌주공1,2단지아파트"))
+                .andExpect(jsonPath("$.data.candidates[0].rank").value(1))
+                .andExpect(jsonPath("$.data.candidates[0].apartmentId").value(2058))
+                .andExpect(jsonPath("$.data.candidates[0].distanceMeters").value(55))
+                .andExpect(jsonPath("$.data.candidates[0].distanceTied").value(true))
+                .andExpect(jsonPath("$.data.candidates[0].complexNumber").value(2))
+                .andExpect(jsonPath("$.data.candidates[0].dongSeriesMatchCount").value(117))
+                .andExpect(jsonPath("$.data.candidates[0].linkedTransactionCount").value(0))
+                .andExpect(jsonPath("$.data.candidates[0].matcherCandidate").value(true))
+                .andExpect(jsonPath("$.data.candidates[0].removedRule").value(false))
+                .andExpect(jsonPath("$.data.candidates[0].buildYearDiff").value(nullValue()))
+                .andExpect(jsonPath("$.data.candidates[1].dongSeriesMatchCount").value(0))
+                .andExpect(jsonPath("$.data.emptyReason").value(nullValue()))
+                .andExpect(jsonPath("$.data.nearestDistanceMeters").value(nullValue()))
+                .andExpect(jsonPath("$.data.hiddenTiedCount").value(0))
+                .andExpect(jsonPath("$.data.maxDistanceMeters").value(1000))
+                .andExpect(jsonPath("$.data.failure").value(nullValue()))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("확률"))));
+    }
+
+    @Test
+    void 거리_추천_aptSeq_형식_오류는_400이다() throws Exception {
+        when(recommendationQueryService.getRecommendations(anyString())).thenThrow(
+                AdminTransactionQueryParameters.invalid("aptSeq", "aptSeq는 20자 이하여야 합니다.")
+        );
+
+        performAsAdmin(get(RECOMMENDATIONS, "1".repeat(21)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("aptSeq"));
+    }
+
+    @Test
+    void 지오코딩은_본문_없으면_force_false이고_force를_넘긴다() throws Exception {
+        when(geocodeService.geocode("11500-54", new GeocodeRefreshRequest(false))).thenReturn(recommendation(true));
+        when(geocodeService.geocode("11500-54", new GeocodeRefreshRequest(true))).thenReturn(recommendation(true));
+
+        performAsAdmin(post(GEOCODE, "11500-54"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED"))
+                .andExpect(jsonPath("$.data.geocodeCalled").value(true));
+        performAsAdmin(post(GEOCODE, "11500-54").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        performAsAdmin(post(GEOCODE, "11500-54").contentType(MediaType.APPLICATION_JSON).content("{\"force\":null}"))
+                .andExpect(status().isOk());
+        performAsAdmin(post(GEOCODE, "11500-54").contentType(MediaType.APPLICATION_JSON).content("{\"force\":true}"))
+                .andExpect(status().isOk());
+
+        verify(geocodeService, org.mockito.Mockito.times(3)).geocode("11500-54", new GeocodeRefreshRequest(false));
+        verify(geocodeService).geocode("11500-54", new GeocodeRefreshRequest(true));
+    }
+
+    @Test
+    void 지오코딩_force가_불리언이_아니면_400_field_force다() throws Exception {
+        for (String body : List.of("{\"force\":\"yes\"}", "{\"force\":1}", "[]")) {
+            performAsAdmin(post(GEOCODE, "11500-54").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.data.field").value("force"));
+        }
+        verifyNoInteractions(geocodeService);
+    }
+
+    @Test
+    void 지오코딩_카카오_장애는_503이고_data는_null이다() throws Exception {
+        when(geocodeService.geocode(any(), any())).thenThrow(new BusinessException(ErrorCode.APARTMENT_GEOCODING_UNAVAILABLE));
+
+        performAsAdmin(post(GEOCODE, "11500-54"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("APARTMENT_GEOCODING_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+    }
+
+    @Test
+    void 거리_추천은_세션_없으면_401_권한_없으면_403_XSRF_없으면_403이고_서비스를_부르지_않는다() throws Exception {
+        mockMvc.perform(get(RECOMMENDATIONS, "11500-54"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(GEOCODE, "11500-54").with(xsrfWithoutSession()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get(RECOMMENDATIONS, "11500-54").header(HttpHeaders.AUTHORIZATION, "Bearer app-access-token"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(GEOCODE, "11500-54").with(sessionWithoutXsrf()))
+                .andExpect(status().isForbidden());
+
+        signedIn(com.ssafy.ssabangpalbang.admin.domain.AdminPermission.BM);
+        performAsAdmin(get(RECOMMENDATIONS, "11500-54")).andExpect(status().isForbidden());
+        performAsAdmin(post(GEOCODE, "11500-54")).andExpect(status().isForbidden());
+
+        verifyNoInteractions(recommendationQueryService, geocodeService);
+    }
+
+    private static GapRecommendationResponse recommendation(boolean geocodeCalled) {
+        return new GapRecommendationResponse(
+                "11500-54", "GEOCODED", false, geocodeCalled,
+                new GapRecommendationResponse.Representative("JIBUN", "서울특별시 강서구 등촌동 687", 139, null, null, 139,
+                        "1150010200", "등촌동", null, 117),
+                new GapRecommendationResponse.Geocode(37.55, 126.86, "서울 강서구 등촌동 687", "등촌주공1,2단지아파트", null),
+                List.of(
+                        new GapRecommendationResponse.Candidate(1, 2058L, "등촌주공2단지", "서울특별시 강서구 가짜로 1", "KAPT",
+                                "1150010200", "등촌동", "1994-12", 37.5505, 126.86, 55, true, null, 2, 117, 0, true, false),
+                        new GapRecommendationResponse.Candidate(2, 4746L, "등촌주공1단지", "서울특별시 강서구 가짜로 1", "KAPT",
+                                "1150010200", "등촌동", "1994-12", 37.5505, 126.86, 55, true, null, 1, 0, 0, true, false)
+                ),
+                null, null, 0, 1000, null
+        );
     }
 }

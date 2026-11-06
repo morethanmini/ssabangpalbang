@@ -1,8 +1,11 @@
 package com.ssafy.ssabangpalbang.apartment.admin.transaction;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.ssafy.ssabangpalbang.apartment.admin.AdminApartmentPaths;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.GeocodeRefreshRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.TransactionRecollectRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.AdminTransactionResponseCode;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.GapRecommendationResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapGroupItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionGapItem;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.TransactionRecollectResponse;
@@ -19,13 +22,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 관리자 미매칭 실거래 조회·원문 조회·원문 보완 재수집 API(S15P31F104-207, ADMIN-BE-002).
+ * 관리자 미매칭 실거래 조회·원문 조회·원문 보완 재수집 API(S15P31F104-207, ADMIN-BE-002)와 묶음 거리 추천
+ * (spec-geo-candidate-recommend).
  * BE-071 관리자 보안 체인이 {@link AdminApartmentPaths#BASE} 아래 경로를 관리자 웹 세션과
  * {@code APARTMENT} 권한으로 검사한다(없으면 401, 권한 없으면 403).
  */
@@ -41,6 +46,8 @@ public class AdminTransactionGapController {
 
     private final AdminTransactionGapQueryService queryService;
     private final AdminTransactionRecollectService recollectService;
+    private final GapRecommendationQueryService recommendationQueryService;
+    private final AptSeqGeocodeService geocodeService;
 
     @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS + "/groups")
     @Operation(
@@ -68,6 +75,56 @@ public class AdminTransactionGapController {
         return ApiResponse.success(
                 AdminTransactionResponseCode.ADMIN_TRANSACTION_GAP_GROUPS_SUCCESS,
                 queryService.getGroups(aptSeq, districtCode, reasonCode, page, size)
+        );
+    }
+
+    @GetMapping(AdminApartmentPaths.TRANSACTION_GAPS + "/groups/{aptSeq}/recommendations")
+    @Operation(
+            summary = "미매칭 묶음 거리 추천 조회",
+            description = "aptSeq 묶음의 대표 주소(최빈 지번, 없으면 최빈 도로명)와 저장된 카카오 좌표로, 같은 법정동의 현재 단지를 거리순 최대 3개 "
+                    + "근거(거리·거리 같음·준공연도 차·동 번호 일치·이 aptSeq 연결 수·매처 후보·지운 규칙)와 함께 반환합니다. 카카오를 부르지 않고 "
+                    + "아무것도 바꾸지 않습니다. 좌표가 아직 없으면 status=NOT_GEOCODED입니다. 자동 연결은 하지 않습니다."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "추천 조회 성공(없는 aptSeq는 status=NO_ADDRESS)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "aptSeq가 비었거나 20자 초과(COMMON_INVALID_REQUEST, field=aptSeq)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음(COMMON_FORBIDDEN)")
+    })
+    public ApiResponse<GapRecommendationResponse> getRecommendations(
+            @Parameter(description = "payload aptSeq(20자 이하)", example = "11350-120")
+            @PathVariable String aptSeq
+    ) {
+        return ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS,
+                recommendationQueryService.getRecommendations(aptSeq)
+        );
+    }
+
+    @PostMapping(AdminApartmentPaths.TRANSACTION_GAPS + "/groups/{aptSeq}/recommendations/geocode")
+    @Operation(
+            summary = "미매칭 묶음 대표 주소 위치 계산",
+            description = "대표 주소를 다시 계산하고, 캐시가 없거나 대표 주소가 바뀌었거나 force=true면 카카오 주소 검색(aptSeq당 최대 2회)으로 좌표를 "
+                    + "구해 저장한 뒤 조회와 같은 형식으로 반환합니다(geocodeCalled). 매칭·결손·규칙은 바꾸지 않습니다. 본문 없음 = force false."
+    )
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "계산 완료(결과 status는 GEOCODED·NOT_FOUND·NO_ADDRESS·SKIPPED_NO_APARTMENT)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "aptSeq 또는 force 값 오류(COMMON_INVALID_REQUEST, field=aptSeq|force)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "관리자 세션 없음·만료(AUTH_ACCESS_TOKEN_INVALID)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "APARTMENT 권한 없음 또는 XSRF 토큰 누락·불일치(COMMON_FORBIDDEN)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "카카오 주소 검색 실패(APARTMENT_GEOCODING_UNAVAILABLE, data null). 캐시는 FAILED로 남음")
+    })
+    public ApiResponse<GapRecommendationResponse> geocodeRecommendations(
+            @Parameter(description = "payload aptSeq(20자 이하)", example = "11350-120")
+            @PathVariable String aptSeq,
+            @RequestBody(required = false) JsonNode body
+    ) {
+        GeocodeRefreshRequest request = GeocodeRefreshRequest.from(body).orElseThrow(
+                () -> AdminTransactionQueryParameters.invalid("force", "force는 true 또는 false여야 합니다.")
+        );
+        return ApiResponse.success(
+                AdminTransactionResponseCode.ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED,
+                geocodeService.geocode(aptSeq, request)
         );
     }
 

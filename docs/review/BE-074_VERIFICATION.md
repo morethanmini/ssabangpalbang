@@ -1,6 +1,16 @@
 # BE-074 검증 기록
 
-## 2026-11-06 MR !239 develop 충돌 해결
+## 2026-11-06 MR !239 후속 최신 develop·V105 통합 (현행)
+
+- 1차 통합 후 원격 develop에 `3a93d87b`(미매칭 거리 추천)가 추가되어 같은 브랜치에 정상 merge했다. 새 develop의 `V104__create_apt_seq_geocode.sql`을 그대로 보존하고, 아직 이 MR에만 있는 미병합 본인확인 마이그레이션을 **V105**로 옮겼다. DDL은 같고 선행 순서 주석만 갱신했다. 아래 과거 V104 본인확인 기록은 당시 단계이며 현행 번호는 V105다.
+- 격리 PostgreSQL에서 `Found more than one migration with version 104`를1건/1실패(1m31s)로 재현한 뒤 번호를 조정했다. 업그레이드 회귀도 기존 V104→V105로 맞추고 이전 이력/checksum/회원 자료 일치 검증을 유지했다. F104 열린 MR3개를 확인했으며 당시 다른 V105 예약은 없었다.
+- 확장 PG 검사는62건 중61통과/1실패(1m57s): 기존 ERD 제약 매니페스트에 새 본인확인2FK·1UNIQUE·11CHECK뿐 아니라 기존 V83/V89 사진 초안·V93~V97 통계/문의/청구 원장 정의도 누락돼 정확한 전체 비교가 실패했다. 본인확인만 추가한 재실행도 같은1건이 실패(1m56s)하여, 해당 기존 SQL을 읽고 누락 FK·CASCADE·UNIQUE·CHECK 이름과 정의를 명시적으로 보완했다. 기존 전체 일치·정의 검사/DB 제약을 완화하거나 테이블을 제외하지 않았다. photo_job 단계 검사도 기존3단계를 모두 요구하도록 강화했다.
+- 기존 V103 blob `db884a9643d08b75391126060f844813876ad533`, 기존 V104 blob `0db1e0aa78ba852a3f1b7ae5a771c3a8857fda02`은 develop과 동일하다. develop 대비 SQL 변경은 신규V105 하나뿐이며 SHA-256은 `AE8DD953E9B71A8C67A6DA319A13242F123E010DF0AF2212E912729C67B97207`이다. 운영 적용 SQL 재작성·repair·배포·기능 활성화 없음.
+- Linux Ops 회귀 **89 PASS/0fail, 컨테이너 종료0**. 모든 외부 명령은 stub이며 운영 작업이 아니다. 두 develop 통합 사이 infra 변경은 없고, 기존 dump 제외·위치 원장 보존 검사도 함께 유지한다.
+- 최종 V105 통합본의 실제 격리 PostgreSQL 회귀 **62 PASS/실패·오류·skip0(2m12s)**: 본인확인16, 위치 원장13, 회원 탈퇴16, 미매칭 좌표 캐시12, ERD 제약5. V104→V105 업그레이드의 기존 이력/checksum/회원 자료 보존을 확인했다. 개인정보 소스 검사1 PASS(기존 allowlist14/실패0), 변경46파일의 실제 PortOne 비밀값 메모리 대조 일치0. 외부 제공자는 합성 포트이며 실인증·운영 배포 증거가 아니다.
+- 같은 최종 통합 소스의 전체 backend `test --no-daemon --console=plain`: **4097건 중4057 PASS/실패0/오류0/기존 조건부 local 인프라40skip, BUILD SUCCESSFUL(8m29s)**. JUnit XML532개 모두11/06 10:22 KST에 새로 작성됐다. 이 일반 test 수치에 별도 postgres/STT Kafka E2E/matching-eval은 포함하지 않는다. Git blob 기반 migration guard는 통합 커밋 생성 후 실행하며 결과는 MR에도 남긴다. 원격 CI·리뷰·병합은 별도 조건이다.
+
+## 2026-11-06 MR !239 1차 develop 충돌 해결 (d2a991de 기준, 후속 결과는 위 절)
 
 - 기존 source `a3f940f2`에 develop `d2a991de`를 정상 merge했다. !226의 위치정보 원장(V103)과 채팅 차단 개선을 보존했다. `ErrorCode.java`는 본인확인·위치 원장 오류 코드를 모두, `API.md`는 두 API 명세를 모두 유지하여 충돌을 해결했다. 회원 파기에도 본인확인 요청과 위치 동의 삭제가 함께 남는다.
 - 첫 본인확인 PG 회귀는16건 중1실패: 업그레이드 픽스처가 V102에서 시작하면서 최신 develop의 V103까지 신규 이력으로 세어 기존 이력 보존 비교가 실패했다. 픽스처 기준만 V103으로 올렸으며 기존 checksum/회원 자료 보존 검증은 유지했다. SQL 내용·번호·운영 Flyway 이력은 변경하지 않았다.
