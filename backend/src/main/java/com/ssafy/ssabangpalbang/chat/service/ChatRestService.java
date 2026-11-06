@@ -40,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * BE-012 채팅 REST API(이력 조회·읽음 처리·안 읽은 수 조회)의 서비스 계층이다.
@@ -206,7 +207,8 @@ public class ChatRestService {
                     .map(ChatSenderResponse::from)
                     .orElse(null);
             eventPublisher.publishEvent(new ChatMessageBroadcastEvent(
-                    ChatMessageBroadcastResponse.deleted(message, sender)
+                    ChatMessageBroadcastResponse.deleted(message, sender),
+                    hiddenFrom(memberId)
             ));
         }
 
@@ -256,7 +258,8 @@ public class ChatRestService {
                 .map(ChatSenderResponse::from)
                 .orElse(null);
         eventPublisher.publishEvent(new ChatMessageBroadcastEvent(
-                ChatMessageBroadcastResponse.edited(message, sender)
+                ChatMessageBroadcastResponse.edited(message, sender),
+                hiddenFrom(memberId)
         ));
 
         return new ChatMessageEditResponse(
@@ -265,6 +268,11 @@ public class ChatRestService {
                 message.getContent(),
                 OffsetDateTime.ofInstant(message.getEditedAt(), SEOUL)
         );
+    }
+
+    /** BE-035: 수정·삭제 실시간 프레임도 작성자를 차단한 회원에게는 보내지 않는다(이력 필터와 같은 기준). */
+    private Set<Long> hiddenFrom(Long senderId) {
+        return Set.copyOf(chatMessageRepository.findBlockerIdsOfSender(senderId));
     }
 
     /** COMPLETED·CANCELED 스터디는 읽기 전용이다. SEND 차단(isStudyOpenForSend)과 같은 기준. */

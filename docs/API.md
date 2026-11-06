@@ -1,6 +1,6 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-11-05
+> 최종 갱신: 2026-11-06
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
@@ -44,6 +44,10 @@
 - TTL/재사용·영속 회원 바인딩·이름 암호화/심사 접근/파기·거주 신청 실제 연결은 남아 있다. 테스트 메타데이터 SUCCEEDED/VERIFIED를 회원 인증이나 거주 인증 완료로 사용하지 않는다. DB/ERD/Flyway/앱 UI 변경 없음.
 
 상세: [BE-074 요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md).
+
+### BE-032 위치정보 이용 기록 원장 (2026-11-04)
+
+신규: `GET /api/v1/members/me/location-usage`, `GET·PUT·DELETE /api/v1/members/me/location-consent`, `GET /api/v1/admin/review/location-usage`. 기존 변경: `POST /api/v1/studies/{studyId}/field-visit/start`와 `GET /api/v1/apartments`(위치 지정)에 `503 LOCATION_LEDGER_UNAVAILABLE` 추가. 홈·챗봇 질문은 계약 변경 없이 내부 기록만 한다. 성공 응답 모양과 기존 에러 코드는 그대로다. 상세: [위치정보 이용 기록·동의](#위치정보-이용-기록동의-be-032--s15p31f104-127).
 
 ### FE-046 선택 통계 동의 상태 (2026-10-30)
 
@@ -655,6 +659,11 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/review/residence-evidence-files/{fileId}/view-url` | 관리자 거주 증빙 열람 URL 발급(기본 비활성) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/members/me/location-usage` | 내 위치정보 이용 기록 조회 (BE-032) | 구현 | 최태선 |
+| `GET` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 상태 조회 (BE-032) | 구현 | 최태선 |
+| `PUT` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 (BE-032) | 구현 | 최태선 |
+| `DELETE` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 철회 (BE-032) | 구현 | 최태선 |
+| `GET` | `/api/v1/admin/review/location-usage` | 관리자 회원 위치정보 이용 기록 조회 (BE-032) | 구현 | 최태선 |
 
 ## 상세 API 명세
 
@@ -3412,12 +3421,13 @@ Authorization: Bearer {accessToken}
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 탈퇴 회원 닉네임이 들어 있기 때문이다.
     - 탈퇴 회원의 `study_application.intro`(신청 소개글)를 `NULL`로 비운다. 신청 행과 `status`·`decidedAt`은 스터디 이력이라 남긴다.
-    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
+    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)을 소프트 삭제하고 `title`을 고정 문구 `삭제된 글`, `content`를 고정 문구 `탈퇴한 회원이 삭제한 글입니다.`로 바꾸고(`ck_post_title_not_blank`·`ck_post_content_length`가 빈 값을 막는다), 작성 댓글을 소프트 삭제하고 `content`를 빈 문자열로 비운다(이미 소프트 삭제된 글·댓글도 제목·본문을 비운다). 작성 `apartment_review`는 `status=DELETED`(`deleted_reason=WITHDRAWAL`, 이미 삭제된 리뷰는 기존 사유 유지)로 바꾸고 `content`를 `NULL`로 비운다. 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`와 보낸 쪽지(`notification.type=MESSAGE`, `actor_id`=탈퇴 회원)를 삭제한다. 신고 대응에 필요한 내용은 `content_report.snapshot`이 따로 보관한다.
     - `deleteContents = false`면 보낸 쪽지는 받은 회원의 알림 목록에 남는다. 발신자(`actor`)는 파기로 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같은 규칙, `탈퇴한 회원` 문구로 바꾸지 않는다).
     - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
+- 위치정보 이용 기록 원장(`location_usage_ledger`, BE-032)은 탈퇴 파기에서 지우지 않는다. 좌표 없이 시각·목적·결과만 담고, 보존 기간(미정 Q9, 설정 기본 180일은 144 결과 전 잠정값)이 지나면 원장 파기 작업이 지운다. 회원 행이 익명화돼도 원장은 회원 ID로 남는다.
 - 임장 경로(`field_visit_route`)는 아파트 좌표에서 계산한 스터디 공용 경로라 개인 위치가 아니어서 남긴다. STT·사진 작업 행(`stt_job`, `photo_job`)은 개인 내용 없이 파일·기록을 가리키기만 해서 남긴다.
 - 스터디장으로 만든 스터디의 제목·소개·목표(`study`), 공지(`study_notice`), 일정과 모임 장소(`schedule`)는 스터디원과 함께 쓴 공동 기록이라 남긴다. 계정 삭제 안내에 이 사실을 고지한다.
 - 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남는다. 백업에서 복원하면 기한이 지난 `PENDING` 원장은 다음 파기 실행에서 다시 처리된다. 데이터별 보존 근거·외부 업체 전달 자료·복원 뒤 재파기 절차는 `docs/requirements/BE-031.md`, 저장 자료 전체의 보존·파기 기준은 `docs/privacy/DATA_RETENTION_INVENTORY.md`를 따른다.
@@ -6103,6 +6113,9 @@ studyStatus = COMPLETED
 unreadChatCount > 0
 → 채팅 탭 또는 스터디 카드에 읽지 않은 메시지 배지 표시
 
+unreadChatCount 계산 기준(BE-035)
+→ 채팅방 안 읽은 수 API와 같다. 본인 메시지와 내가 차단한 회원이 보낸 TEXT·IMAGE 메시지는 세지 않고, 시스템 메시지는 센다.
+
 schedule = null
 → 임장 일정 영역에 "등록된 일정이 없습니다." 표시
 
@@ -6770,6 +6783,8 @@ GET /api/v1/home?latitude=37.5412&longitude=127.0178
 | `longitude` | Double | N | 현재 위치 경도 |
 
 위도와 경도는 함께 전달한다. 위치 권한이 없으면 둘 다 생략한다.
+
+현재 위치를 날씨 조회에 쓰면 위치정보 이용 기록 원장에 1행(`HOME_WEATHER`, 좌표 없음)이 남는다(BE-032). 기록에 실패하면 현재 위치를 쓰지 않고 다음 임장 아파트 → 기본 위치 순서로 응답한다(응답 모양은 같다).
 
 #### Request Header
 
@@ -8667,6 +8682,8 @@ POST /api/v1/studies/7/field-visit/start
 - 서버는 요청 좌표와 `apartment.latitude`, `apartment.longitude` 사이의 직선거리를 미터 단위로 계산한다.
 - 허용 반경은 서버 설정값(`FIELD_VISIT_START_ALLOWED_RADIUS_METERS`, 기본 1000m)으로 관리하며 코드에 하드코딩하지 않는다.
 - 계산된 거리가 허용 반경 이내(`distanceMeters <= allowedRadiusMeters`)이면 통과하고, 초과하면 세션·참여 기록을 생성하지 않는다.
+- (BE-032) 거리를 계산한 직후, 판정 전에 위치정보 이용 기록 원장(`location_usage_ledger`)에 1행을 별도 트랜잭션으로 남긴다. 목적 `FIELD_VISIT_START_CHECK`, 결과 `WITHIN_RANGE`/`OUT_OF_RANGE`/`ALREADY_STARTED`(이미 참여·같은 `clientRequestId` 재요청), 그 시점 위치 동의 상태 스냅샷. 좌표·거리·좌표 해시는 원장에 남기지 않는다. 최초 시작의 `WITHIN_RANGE` 행은 세션 생성 전이라 `fieldSessionId`가 비어 있다. 반경 밖 `422`로 요청이 롤백돼도 원장 행은 남는다.
+- (BE-032) 거리 계산 전에 거부되는 요청(`404`·`403`·`409` 시간·`400` 입력·멱등 충돌)은 원장에 남지 않는다. 원장 기록에 실패하면 세션·참여·멱등 이력을 만들지 않고 `503 LOCATION_LEDGER_UNAVAILABLE`로 막는다. 동의가 없거나 철회돼도 지금은 거부하지 않고 원장에 상태만 남긴다(Q5).
 
 #### 3. 세션 생성과 멤버 명단 고정
 
@@ -8954,6 +8971,22 @@ POST /api/v1/studies/7/field-visit/start
   "message": "일시적인 오류가 발생했습니다.",
   "data": null,
   "timestamp": "2026-07-25T14:00:00+09:00"
+}
+```
+
+---
+
+#### 503 Service Unavailable — 위치 이용 기록 실패 (BE-032)
+
+위치정보 이용 기록 원장에 남기지 못해 위치를 쓴 결과(세션·참여)를 만들지 않았다. 앱은 기존 시작 실패 분기에서 서버 `message`를 보여 준다.
+
+```json
+{
+  "success": false,
+  "code": "LOCATION_LEDGER_UNAVAILABLE",
+  "message": "위치 이용 기록을 남기지 못해 지금은 임장을 시작할 수 없어요. 잠시 후 다시 시도해 주세요.",
+  "data": null,
+  "timestamp": "2026-11-04T14:00:00+09:00"
 }
 ```
 
@@ -19462,6 +19495,7 @@ Authorization: Bearer {accessToken}
 - `keyword`는 앞뒤 공백을 제거하고 `apartment.name`, `dong_name`, `address`를 대상으로 검색한다.
 - 위도와 경도는 함께 전달해야 한다.
 - 위치가 전달되면 반경 안의 아파트만 조회하고 거리 오름차순으로 정렬한다.
+- (BE-032) 위치가 전달된 주변 검색은 조회 전에 위치정보 이용 기록 원장에 1행(`APARTMENT_NEARBY_SEARCH`, 좌표 없음)을 남긴다. 기록에 실패하면 검색하지 않고 `503 LOCATION_LEDGER_UNAVAILABLE`이다. 키워드·지역 검색은 기록하지 않는다.
 - 위치 권한이 없으면 키워드·지역 필터 검색만 사용한다.
 - 동일 아파트는 `apartmentId` 기준으로 한 번만 반환한다.
 - 최근 실거래는 `isCanceled=false`인 가장 최신 거래를 사용한다.
@@ -19634,6 +19668,7 @@ UNIQUE(member_id, apartment_id)
 - `400 COMMON_INVALID_REQUEST`: 검색어·페이지 크기 오류
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `500 COMMON_INTERNAL_SERVER_ERROR`
+- `503 LOCATION_LEDGER_UNAVAILABLE`: 주변 검색의 위치정보 이용 기록을 남기지 못함(BE-032). 메시지 "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
 
 ### 추가 Exception 예시
 
@@ -28142,7 +28177,7 @@ URI: /api/v1/studies/{studyId}/chat/messages
 
 스터디 멤버가 스터디 채팅방의 이전 메시지 이력을 조회한다.
 
-차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP) 브로드캐스트는 공용 토픽이라 서버가 사용자별로 거르지 못하므로, 클라이언트는 `senderId`가 내 차단 목록에 있는 메시지를 숨긴다. 첨부 이미지 URL은 노출 대상 메시지에만 발급한다. 7일 소통 제한(BE-025·026)은 이번 범위가 아니다.
+차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP)도 같은 기준을 서버가 적용한다(2026-11-05): `/sub/studies/{studyId}/chat` 토픽과 페이로드는 그대로이고, 발신자를 차단한 회원의 연결 세션에는 그 발신자의 TEXT·IMAGE 메시지와 수정·삭제 프레임을 보내지 않는다. 판정은 메시지마다 하므로 차단·해제 직후 이미 연결된 세션, 토큰 재발급 뒤 재접속한 세션에도 바로 적용된다. 시스템 메시지는 모두에게 보낸다. 실시간 IMAGE 페이로드의 이미지 URL도 차단한 회원에게는 가지 않는다. 앱의 `senderId` 숨김은 2차 방어로 유지해도 된다. 발행(SEND)은 차단과 무관하게 허용해 공동 채팅방을 유지한다. 7일 소통 제한(BE-025·026)은 아직 반영하지 않았다(BE-025 구현 후 연결).
 
 스터디 홈의 채팅 탭에서 사용하며, 재연결·스크롤 시 이전 메시지를 커서 기반으로 불러온다. 실시간 신규 메시지는 WebSocket(STOMP)으로 수신하고, 본 API는 과거 이력 로딩에 사용한다.
 
@@ -31199,6 +31234,7 @@ GET /api/v1/studies/10
 - 승인된 참여자에게 최근 공지와 임장 일정 요약을 반환한다.
 - 참여하지 않은 회원에게는 비공개 공지와 채팅 정보를 반환하지 않는다.
 - 읽지 않은 채팅 수와 새로운 공지 여부를 함께 반환할 수 있다.
+- `unreadChatCount`는 채팅방 안 읽은 수 API와 같은 기준이다. 본인 메시지와 내가 차단한 회원이 보낸 TEXT·IMAGE 메시지는 세지 않는다(BE-035).
 - 등록된 공지나 일정이 없으면 해당 값은 `null`로 반환한다.
 
 ---
@@ -36412,6 +36448,146 @@ URI: /api/v1/admin/auth/logout
 
 ---
 
+## 위치정보 이용 기록·동의 (BE-032 / S15P31F104-127)
+
+담당자: 최태선
+
+서버가 사용자 실제 좌표를 받아 처리할 때마다 위치정보 이용 기록 원장(`location_usage_ledger`, V103)에 1행을 남긴다. **원장에는 좌표·좌표 해시·거리·정확도·주소를 넣지 않는다.** 회원 ID, 시각, 목적·처리 유형·결과 코드, `studyId`·`fieldSessionId`, 그 시점 위치 동의 상태 스냅샷만 넣는다. 원장은 append-only이고(DB 트리거가 UPDATE를 항상 막고, DELETE는 보존 기간 파기 작업이 켠 트랜잭션에서만 허용한다. 앱 코드에 원장 UPDATE·TRUNCATE 경로는 없다), 원장 기록을 끄는 설정은 없다.
+
+| 목적 `purpose` | 기록 지점 | 결과 `outcome` | 기록 실패 시 |
+| --- | --- | --- | --- |
+| `FIELD_VISIT_START_CHECK` | 임장 시작의 거리 계산 직후 | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED` | `503 LOCATION_LEDGER_UNAVAILABLE`, 세션·참여 생성 없음 |
+| `HOME_WEATHER` | 홈 좌표 파싱 성공 뒤 | `USED` | 좌표를 버리고 다음 임장/기본 위치로 응답 |
+| `APARTMENT_NEARBY_SEARCH` | 아파트 주변 검색(위치 지정) | `USED` | `503 LOCATION_LEDGER_UNAVAILABLE` |
+| `CHATBOT_LOCATION` | 챗봇 질문 본문에 `location`이 있을 때(유효 여부 무관, 서버는 쓰지 않음) | `RECEIVED_UNUSED` | 질문은 그대로 처리 |
+
+- 처리 유형 `processingType`은 지금 항상 `USE`이고 `recipient`는 `null`이다. 홈 날씨가 Open-Meteo·Kakao 로컬로 좌표를 보내는 것은 목적 정의 문서(`docs/GPS_LOCATION_DECLARATION.md`)에만 적는다. `PROVIDE`·`recipient`는 144(사업자 지위) 결과에 대비해 스키마에만 둔다.
+- 좌표를 쓰기 전에 다른 이유(권한·없는 스터디·시간·입력 형식)로 거부된 요청은 기록하지 않는다. 단지 중심 좌표, 지도 화면 범위(bounds), 관리자 지오코딩은 사용자 위치가 아니라 기록하지 않는다. 데모 모드 앱이 보낸 가상 좌표는 서버가 구분할 수 없어 실제 좌표와 같이 기록한다.
+- 동의가 없거나 철회돼도 지금은 위치 기능을 막지 않고 원장에 `consentState`(`NONE`/`WITHDRAWN`)만 남긴다(Q5).
+- 보존 기간은 **미정(Q9)**이며 설정 `ssabangpalbang.location-ledger.retention-days`(기본 180일, 144 결과 전 잠정값)로 둔다. 파기 기준은 `occurredAt <= now - retention-days`이고 파기할 때 계산한다. 파기 스케줄러(`ssabangpalbang.location-ledger.purge.enabled`)는 기본 꺼짐이다. 같은 작업이 세션 종료 후 30일 지난 `field_visit_start_request`(시작 위치 해시)도 지운다.
+- 탈퇴 파기는 동의 이력을 지우고 원장은 지우지 않는다(보존 기간 경과로만 파기, Q2).
+
+### 내 위치정보 이용 기록 조회
+
+Method: GET
+URI: /api/v1/members/me/location-usage
+
+- 인증: 회원 JWT. 토큰의 회원 ID로만 조회하며 다른 회원 ID를 받는 파라미터는 없다.
+- Query: `page`(기본 0, 0 이상), `size`(기본 20, 1~50).
+- 정렬: `occurredAt DESC, recordId DESC`.
+- 응답 헤더 `Cache-Control: no-store`.
+
+```json
+{
+  "success": true,
+  "code": "LOCATION_USAGE_RETRIEVED",
+  "message": "위치정보 이용 기록을 조회했습니다.",
+  "data": {
+    "content": [
+      {
+        "recordId": 31,
+        "occurredAt": "2026-11-04T10:00:00+09:00",
+        "purpose": "FIELD_VISIT_START_CHECK",
+        "processingType": "USE",
+        "recipient": null,
+        "outcome": "WITHIN_RANGE",
+        "studyId": 7,
+        "consentState": "AGREED",
+        "consentVersion": "gps-location-v1",
+        "expiresAt": "2027-05-03T10:00:00+09:00"
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-11-04T10:00:01+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `recordId` | Long | 원장 행 ID |
+| `occurredAt` | String(ISO-8601 offset) | 서버가 위치를 처리한 시각 |
+| `purpose` | String | `FIELD_VISIT_START_CHECK`·`HOME_WEATHER`·`APARTMENT_NEARBY_SEARCH`·`CHATBOT_LOCATION` |
+| `processingType` | String | `USE`·`PROVIDE`(지금은 `USE`만) |
+| `recipient` | String \| null | `PROVIDE`일 때만 값. 지금은 항상 `null` |
+| `outcome` | String | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED`·`USED`·`RECEIVED_UNUSED` |
+| `studyId` | Long \| null | 임장 시작 기록일 때 스터디 ID |
+| `consentState` | String | 기록 시점 동의 상태 `AGREED`·`WITHDRAWN`·`NONE` |
+| `consentVersion` | String \| null | 기록 시점 최신 동의·철회 이벤트의 고지 버전. `NONE`이면 `null` |
+| `expiresAt` | String(ISO-8601 offset) | `occurredAt + 현재 retention-days`. "현재 설정 기준 파기 예정 시각"이며 설정이 바뀌면 달라지고, 파기 스케줄러가 꺼져 있으면 이 시각이 지나도 남아 있을 수 있다 |
+
+좌표·거리·좌표 해시 필드는 없다.
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `page < 0`, `size`가 1~50 밖 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 토큰 없음·오류 |
+
+### 위치정보 이용 동의 상태 조회·동의·철회
+
+| Method | URI | 성공 `code` |
+| --- | --- | --- |
+| `GET` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_RETRIEVED` |
+| `PUT` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_AGREED` |
+| `DELETE` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_WITHDRAWN` |
+
+- 인증: 회원 JWT. 동의·철회 화면은 FE 125 범위이고 이 계약을 쓴다. core 빌드 앱에는 진입점이 없다.
+- 이력은 `location_consent_event`(V103)에 쌓기만 한다(UPDATE 금지 트리거). 현재 상태는 가장 최근 이벤트다. 같은 회원의 동시 동의·철회는 회원 행 잠금으로 직렬화한다.
+- `PUT` 본문 `{ "noticeVersion": "gps-location-v1" }`: 1~40자, `^[A-Za-z0-9._-]+$`. 최신 이벤트가 같은 버전의 `AGREED`면 새 행 없이 같은 응답, 아니면 `AGREED` 행을 추가한다.
+- `DELETE`: 최신 이벤트가 `AGREED`일 때만 `WITHDRAWN` 행을 추가한다(버전은 그 `AGREED`의 버전). 이력이 없거나 이미 철회면 현재 상태를 그대로 `200`으로 준다.
+- 세 API 모두 같은 `data`를 준다.
+
+```json
+{
+  "success": true,
+  "code": "LOCATION_CONSENT_AGREED",
+  "message": "위치정보 이용에 동의했습니다.",
+  "data": {
+    "state": "AGREED",
+    "noticeVersion": "gps-location-v1",
+    "decidedAt": "2026-11-04T10:00:00+09:00"
+  },
+  "timestamp": "2026-11-04T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `state` | String | `AGREED`·`WITHDRAWN`·`NONE`(이력 없음) |
+| `noticeVersion` | String \| null | 최신 이벤트의 고지 버전. `NONE`이면 `null` |
+| `decidedAt` | String(ISO-8601 offset) \| null | 최신 이벤트 시각. `NONE`이면 `null` |
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `PUT`의 `noticeVersion` 누락·빈 값·40자 초과·허용 문자 밖 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 토큰 없음·오류 |
+
+### 관리자 회원 위치정보 이용 기록 조회
+
+Method: GET
+URI: /api/v1/admin/review/location-usage?memberId={id}&page=0&size=20
+
+- 인증: `SSBP_ADMIN_SESSION` 쿠키. 앱 JWT는 쓸 수 없다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+- 권한: 경로 규칙상 `REVIEW` 권한이 필요하고, 서비스가 지정 관리자 목록(`ssabangpalbang.location-ledger.viewer-admin-ids`, 환경 변수 `SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS`, 쉼표 구분 `admin_account.id`)을 다시 검사한다. 목록이 비어 있으면(기본) 아무도 열람할 수 없다.
+- Query: `memberId` 필수(1 이상), `page`·`size`는 본인 열람과 같다.
+- 응답 `code`는 `ADMIN_LOCATION_USAGE_RETRIEVED`이고 `data`는 본인 열람과 같으며 각 항목에 `memberId`(Long)가 붙는다. 없는 회원 ID는 `200` 빈 목록이다. 응답 헤더 `Cache-Control: no-store`.
+- 처리 순서: 입력 검증 → 지정 관리자(아니면 거부 감사 행 커밋 후 `403`) → 조회 → 열람 감사 행 커밋 → 응답. 열람 감사 행을 남기지 못하면 결과를 돌려주지 않는다(`500`).
+- 감사: 전용 테이블 `location_ledger_view_audit`(V103)에 `admin_account_id`·`login_id`·`action`·`target_member_id=memberId`·`ip_address`·`created_at`으로 남긴다(`admin_audit_log`에는 남기지 않는다). 허용은 `LOCATION_LEDGER_VIEWED`, 지정 밖 거부는 `LOCATION_LEDGER_VIEW_DENIED`이고 둘 다 별도 트랜잭션으로 커밋한다. 관리자 접근 기록이라 1년 보관(PM-010 #6) 대상이고 회원 탈퇴 파기로 지우지 않는다. `REVIEW` 권한이 없거나 세션이 없어 필터에서 막힌 요청은 기록되지 않는다.
+- 관리자 웹 화면은 아직 없다(API만).
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `memberId` 없음·1 미만·숫자 아님, `page`·`size` 범위 밖 (기록 없음) |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료, 앱 JWT 사용 |
+| `403` | `COMMON_FORBIDDEN` | `REVIEW` 권한 없음 (기록 없음) |
+| `403` | `LOCATION_LEDGER_VIEWER_REQUIRED` | `REVIEW` 권한은 있으나 지정 관리자가 아님 (`LOCATION_LEDGER_VIEW_DENIED` 기록) |
+| `500` | `COMMON_INTERNAL_SERVER_ERROR` | 열람 감사 행 저장 실패(결과 미반환) |
+
+---
+
 ## 관리자 거주 증빙 열람 URL 발급 (INF-007 / S15P31F104-221)
 
 Method: POST
@@ -37479,7 +37655,7 @@ URI: /api/v1/members/{memberId}/block
   - 1:1 소통은 양쪽 다 막는다. 어느 쪽이든 차단이 있으면 팔로우는 `403 MEMBER_BLOCKED_RELATION`이고, 쪽지는 팔로우가 필요하므로 `MEMBER_MESSAGE_FOLLOW_REQUIRED`로 거절된다.
   - 콘텐츠는 차단한 회원에게서만 숨긴다. 게시글 목록·검색에서 차단한 작성자의 글을 빼고, 그 글의 상세·댓글 목록은 `404 POST_NOT_FOUND`(조회수도 오르지 않는다). 다른 글의 댓글 목록에서도 차단한 작성자의 댓글을 빼고 `totalCount`도 같은 기준으로 센다. 작성자가 없는 자동 리포트 글은 숨기지 않는다.
   - 차단당한 회원에게는 차단 사실을 알리지 않고, 그 회원이 보는 화면은 바뀌지 않는다. 공개 프로필 조회도 막지 않는다.
-  - 스터디 채팅(BE-035)·알림함과 쪽지함(BE-034)의 차단 반영은 각 일감에서 한다. 실시간 채팅은 방 전체에 한 번에 전달되므로 앱이 차단 목록으로 `senderId`를 걸러 숨긴다.
+  - 스터디 채팅(BE-035)·알림함과 쪽지함(BE-034)의 차단 반영은 각 일감에서 한다. 실시간 채팅은 서버가 발신자를 차단한 회원의 세션에 프레임을 보내지 않는다(BE-035, 토픽·페이로드 불변). 앱의 `senderId` 숨김은 2차 방어다.
   - 예외: 스터디원 익명 평가(BE-036)에는 차단을 반영하지 않는다. 평가 목록·요약(`reviewSummary` 포함)은 차단과 관계없이 같고, 평가 작성도 차단 여부로 거절하지 않는다. 차단한 작성자의 평가를 빼면 차단 전후 목록·`reviewCount`를 비교해 익명 작성자를 좁힐 수 있고, 작성을 거절하면 차단 사실이 드러나기 때문이다. 평가 화면에는 작성자 차단 동작을 두지 않는다(클라이언트는 작성자를 모른다). 원치 않는 평가는 신고(`targetType=MEMBER_REVIEW`) 뒤 운영자 숨김으로 처리한다.
 - 차단 여부는 공개 프로필 조회(`GET /api/v1/members/{memberId}`)의 `isBlocked`로 확인한다.
 - 탈퇴 회원 데이터 파기 때 그 회원이 차단한 관계와 차단당한 관계를 모두 지운다.

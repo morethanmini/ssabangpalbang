@@ -8,6 +8,10 @@ import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.service.ChatbotAskService;
 import com.ssafy.ssabangpalbang.chatbot.service.ChatbotMessageService;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -48,6 +52,7 @@ public class ChatbotMessageController {
 
     private final ChatbotMessageService messageService;
     private final ChatbotAskService askService;
+    private final LocationUsageRecorder locationUsageRecorder;
 
     @GetMapping
     @Operation(
@@ -216,10 +221,31 @@ public class ChatbotMessageController {
                 authenticatedMember.memberId(),
                 request.content()
         );
+        if (request.location() != null) {
+            recordReceivedLocation(authenticatedMember.memberId());
+        }
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.success(
                         ChatbotResponseCode.CHATBOT_MESSAGE_ACCEPTED,
                         response
                 ));
+    }
+
+    /**
+     * 위치는 받기만 하고 답변에 쓰지 않지만, 서버가 받은 위치는 원장에 남긴다(Q3a=A).
+     * 기록하지 못해도 질문은 처리한다(실패 로그는 기록기가 남긴다).
+     */
+    private void recordReceivedLocation(Long memberId) {
+        try {
+            locationUsageRecorder.record(
+                    memberId,
+                    LocationUsagePurpose.CHATBOT_LOCATION,
+                    LocationUsageOutcome.RECEIVED_UNUSED,
+                    null,
+                    null
+            );
+        } catch (LocationLedgerUnavailableException ignored) {
+            // 질문 처리에는 영향이 없다.
+        }
     }
 }

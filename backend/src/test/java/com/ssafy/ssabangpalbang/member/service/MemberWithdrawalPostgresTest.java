@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.member.service;
 import com.ssafy.ssabangpalbang.auth.token.RefreshTokenStore;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.locationledger.LocationLedgerTestSupport;
 import com.ssafy.ssabangpalbang.member.domain.MemberWithdrawalChannel;
 import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberWithdrawalRepository;
@@ -97,6 +98,7 @@ class MemberWithdrawalPostgresTest {
 
     @BeforeEach
     void setUp() {
+        LocationLedgerTestSupport.deleteAll(jdbcTemplate);
         for (String table : new String[]{
                 "chatbot_message",
                 "chatbot_conversation",
@@ -300,6 +302,27 @@ class MemberWithdrawalPostgresTest {
         assertThat(memberDataPurgeService.findFilesToErase(100))
                 .extracting(file -> file.fileId())
                 .containsExactly(data.photoFileId(), data.chatImageFileId());
+    }
+
+    @Test
+    void 파기하면_위치_동의_이력과_시작_위치_해시는_지우고_위치_이용_기록_원장은_남긴다() {
+        GpsData data = insertGpsData("BE032W");
+        for (String purpose : new String[]{"FIELD_VISIT_START_CHECK", "HOME_WEATHER"}) {
+            jdbcTemplate.update("""
+                    INSERT INTO location_usage_ledger (member_id, purpose, processing_type, outcome, consent_state)
+                    VALUES (?, ?, 'USE', 'USED', 'NONE')
+                    """, data.memberId(), purpose);
+        }
+        jdbcTemplate.update("""
+                INSERT INTO location_consent_event (member_id, event_type, notice_version)
+                VALUES (?, 'AGREED', 'gps-location-v1')
+                """, data.memberId());
+
+        assertThat(memberDataPurgeService.purge(data.withdrawalId(false))).isTrue();
+
+        assertThat(count("location_usage_ledger WHERE member_id = ?", data.memberId())).isEqualTo(2);
+        assertThat(count("location_consent_event WHERE member_id = ?", data.memberId())).isZero();
+        assertThat(count("field_visit_start_request WHERE member_id = ?", data.memberId())).isZero();
     }
 
     private List<String> actorNotificationTypes(Long actorId) {

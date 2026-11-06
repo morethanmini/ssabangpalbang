@@ -188,6 +188,12 @@ public interface StudyRepository extends JpaRepository<Study, Long> {
                                      crs.last_read_at IS NULL
                                      OR cm.created_at > crs.last_read_at
                                  )
+                                 AND NOT EXISTS (
+                                     SELECT 1
+                                     FROM member_block mb
+                                     WHERE mb.blocker_id = :memberId
+                                       AND mb.blocked_id = cm.sender_id
+                                 )
                            ) AS unreadChatCount,
                            (
                                SELECT COUNT(*)

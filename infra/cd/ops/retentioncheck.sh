@@ -9,6 +9,11 @@
 #      ABSENT/OTHER only), stored and not yet destroyed originals, originals past destroy_after, admin
 #      views and denials of the last 31 days (monthly access check, PM-010 #6). Before V88 is applied
 #      the counts print TABLE_ABSENT (to_regclass guard).
+#   2-2. location usage ledger (S15P31F104-127, V103): the ledger purge flag (true/false/ABSENT/OTHER),
+#      the retention days the app uses (integer or code default 180, provisional until Q9 is decided),
+#      ledger rows, rows past that retention, admin view denials of the last 31 days (location_ledger_view_audit),
+#      and field visit start hashes of sessions ended 30+ days ago (Q8). Before V103 the ledger and view
+#      audit counts print TABLE_ABSENT.
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged
 #   4. log settings: Docker LogConfig per container, nginx logrotate, whether the nginx access log
@@ -211,6 +216,46 @@ table_count EVIDENCE_VIEWS_LAST_31D evidence_views residence_evidence_access_log
   "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEWED' AND created_at >= now() - interval '31 days'"
 table_count EVIDENCE_VIEW_DENIALS_LAST_31D evidence_denials residence_evidence_access_log \
   "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
+
+sec "2-2. location usage ledger (S15P31F104-127, counts only; retention is undecided Q9, 180 days is provisional)"
+# The ledger never holds coordinates. The purge flag is shown as true/false/ABSENT/OTHER; the retention days
+# value is used only when it is a plain integer 1-3650 (the app refuses to start otherwise).
+LEDGER_RETENTION_DAYS=
+if LLENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>>"$ERRLOG"); then
+  if printf '%s\n' "$LLENV" | grep -q '^SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED='; then
+    kv LOCATION_LEDGER_PURGE_ENABLED "$(app_flag "$(printf '%s\n' "$LLENV" | sed -n 's/^SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=//p' | tail -1)")"
+  else
+    kv LOCATION_LEDGER_PURGE_ENABLED "$(app_flag '<absent>')"
+  fi
+  if printf '%s\n' "$LLENV" | grep -q '^SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS='; then
+    ll_days=$(printf '%s\n' "$LLENV" | sed -n 's/^SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=//p' | tail -1)
+    if [[ $ll_days =~ ^[0-9]{1,4}$ ]] && [ "$((10#$ll_days))" -ge 1 ] && [ "$((10#$ll_days))" -le 3650 ]; then
+      LEDGER_RETENTION_DAYS=$((10#$ll_days)); kv LOCATION_LEDGER_RETENTION_DAYS "$LEDGER_RETENTION_DAYS"
+    elif [ -z "$ll_days" ]; then
+      LEDGER_RETENTION_DAYS=180; kv LOCATION_LEDGER_RETENTION_DAYS "180 (empty, code default)"
+    else
+      req_fail LOCATION_LEDGER_RETENTION_DAYS_INVALID; kv LOCATION_LEDGER_RETENTION_DAYS OTHER
+    fi
+  else
+    LEDGER_RETENTION_DAYS=180; kv LOCATION_LEDGER_RETENTION_DAYS "180 (ABSENT, code default)"
+  fi
+else
+  req_fail APP_ENV_UNREADABLE "$APP"; kv LOCATION_LEDGER_PURGE_ENABLED UNREADABLE
+fi
+table_count LOCATION_LEDGER_ROWS ledger_rows location_usage_ledger \
+  "SELECT count(*) FROM location_usage_ledger"
+if [ -n "$LEDGER_RETENTION_DAYS" ]; then
+  # 0 after one purge run when the flag is on; rows stay while it is off (production default).
+  table_count LOCATION_LEDGER_PAST_RETENTION ledger_past location_usage_ledger \
+    "SELECT count(*) FROM location_usage_ledger WHERE occurred_at <= now() - make_interval(days => $LEDGER_RETENTION_DAYS)"
+else
+  kv LOCATION_LEDGER_PAST_RETENTION NOT_CHECKED
+fi
+table_count LOCATION_LEDGER_VIEW_DENIALS_LAST_31D ledger_denials location_ledger_view_audit \
+  "SELECT count(*) FROM location_ledger_view_audit WHERE action = 'LOCATION_LEDGER_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
+# Field visit start hashes (coordinate-derived) of sessions ended 30+ days ago: the ledger purge removes them (Q8).
+count START_FINGERPRINTS_PAST_30D start_fingerprints \
+  "SELECT count(*) FROM field_visit_start_request r JOIN field_session s ON s.id = r.session_id WHERE s.ended_at <= now() - interval '30 days'"
 
 sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
 # Same dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228

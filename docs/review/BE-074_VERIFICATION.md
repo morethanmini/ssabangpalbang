@@ -1,5 +1,16 @@
 # BE-074 검증 기록
 
+## 2026-11-06 MR !239 develop 충돌 해결
+
+- 기존 source `a3f940f2`에 develop `d2a991de`를 정상 merge했다. !226의 위치정보 원장(V103)과 채팅 차단 개선을 보존했다. `ErrorCode.java`는 본인확인·위치 원장 오류 코드를 모두, `API.md`는 두 API 명세를 모두 유지하여 충돌을 해결했다. 회원 파기에도 본인확인 요청과 위치 동의 삭제가 함께 남는다.
+- 첫 본인확인 PG 회귀는16건 중1실패: 업그레이드 픽스처가 V102에서 시작하면서 최신 develop의 V103까지 신규 이력으로 세어 기존 이력 보존 비교가 실패했다. 픽스처 기준만 V103으로 올렸으며 기존 checksum/회원 자료 보존 검증은 유지했다. SQL 내용·번호·운영 Flyway 이력은 변경하지 않았다.
+- 수정 후 실제 격리 PostgreSQL 회귀 **45 PASS/실패·오류·skip0(2m48s)**: 본인확인16, 위치 원장13, 회원 탈퇴16. V103→V104 업그레이드 및 기존 이력/checksum/회원 자료 보존을 포함한다. 외부 본인확인 제공자는 합성 포트이며 실제 사람의 인증 성공 증거가 아니다.
+- 같은 통합 소스의 전체 backend `test --no-daemon --console=plain`: **4054건 중4014 PASS/실패0/오류0/기존 조건부 local 인프라40skip, BUILD SUCCESSFUL(8m32s)**. JUnit XML527개 모두11/06 09:56 KST에 새로 작성됐다. 별도 postgres/STT Kafka E2E/matching-eval 태그를 이 일반 test 수치에 포함하지 않는다.
+- develop 대비 SQL 변경은 새V104 하나뿐이다. V103 blob `db884a9643d08b75391126060f844813876ad533`은 develop과 동일하며 V104 SHA-256은 `CD4E94BA32D18E47912AAD701774B54DAA02E610D43485587EEB8265BEBD49D3`로 이전 푸시와 같다. repair·운영 DB 변경·실인증/광고/개인정보 수집 활성화 없음.
+- 개인정보 소스 검사1 PASS(기존 allowlist14/실패0). 기존 개발/출시 구분과 기본 비활성·승인 게이트는 유지한다. 원격 CI·사람 리뷰·develop 병합 전에는 Jira In Progress를 유지하며, 과거 head의 pipeline 결과를 새 통합본의 통과 증거로 사용하지 않는다.
+
+재현 명령: `./backend/gradlew.bat -p ./backend postgresTest --tests '*IdentityVerificationFlowPostgresTest' --tests '*LocationUsageLedgerPostgresTest' --tests '*MemberWithdrawalPostgresTest' --no-daemon --console=plain`.
+
 ## 2026-11-06 MR 준비: 개발 완료와 출시 조건 분리
 
 - 사용자 요청에 따라 BE-074의 서버 개발 Done과 실제 서비스 출시를 구분한다. BE-075/218과 FE-038/219는 후행 작업이므로 그 전체 완료를 BE-074에 역으로 요구하지 않는다.11/05 기록의 외부 조건 때문에 In Progress를 유지한 판단은 역사 기록이며, 현재 판정은 [BE-074 현행 완료 기준](../requirements/BE-074.md)을 따른다.

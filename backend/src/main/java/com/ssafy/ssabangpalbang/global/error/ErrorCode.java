@@ -1655,7 +1655,18 @@ public enum ErrorCode implements ResponseCode {
     ),
     IDENTITY_VERIFICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"IDENTITY_VERIFICATION_UNAVAILABLE","현재 본인확인을 사용할 수 없습니다."),
     IDENTITY_VERIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND,"IDENTITY_VERIFICATION_NOT_FOUND","본인확인 요청을 찾을 수 없습니다."),
-    IDENTITY_VERIFICATION_STATE_CONFLICT(HttpStatus.CONFLICT,"IDENTITY_VERIFICATION_STATE_CONFLICT","현재 상태에서 본인확인 결과를 사용할 수 없습니다.");
+    IDENTITY_VERIFICATION_STATE_CONFLICT(HttpStatus.CONFLICT,"IDENTITY_VERIFICATION_STATE_CONFLICT","현재 상태에서 본인확인 결과를 사용할 수 없습니다."),
+    // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
+    LOCATION_LEDGER_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "LOCATION_LEDGER_UNAVAILABLE",
+            "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
+    ),
+    LOCATION_LEDGER_VIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "LOCATION_LEDGER_VIEWER_REQUIRED",
+            "지정된 관리자만 위치정보 이용 기록을 열람할 수 있습니다."
+    );
 
     private final HttpStatus status;
     private final String code;
