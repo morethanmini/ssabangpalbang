@@ -28245,7 +28245,7 @@ URI: /api/v1/studies/{studyId}/chat/messages
 
 스터디 멤버가 스터디 채팅방의 이전 메시지 이력을 조회한다.
 
-차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP)도 같은 기준을 서버가 적용한다(2026-11-05): `/sub/studies/{studyId}/chat` 토픽과 페이로드는 그대로이고, 발신자를 차단한 회원의 연결 세션에는 그 발신자의 TEXT·IMAGE 메시지와 수정·삭제 프레임을 보내지 않는다. 판정은 메시지마다 하므로 차단·해제 직후 이미 연결된 세션, 토큰 재발급 뒤 재접속한 세션에도 바로 적용된다. 시스템 메시지는 모두에게 보낸다. 실시간 IMAGE 페이로드의 이미지 URL도 차단한 회원에게는 가지 않는다. 앱의 `senderId` 숨김은 2차 방어로 유지해도 된다. 발행(SEND)은 차단과 무관하게 허용해 공동 채팅방을 유지한다. 7일 소통 제한(BE-025·026)은 아직 반영하지 않았다(BE-025 구현 후 연결).
+차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP)도 같은 기준을 서버가 적용한다(2026-11-05): `/sub/studies/{studyId}/chat` 토픽과 페이로드는 그대로이고, 발신자를 차단한 회원의 연결 세션에는 그 발신자의 TEXT·IMAGE 메시지와 수정·삭제 프레임을 보내지 않는다. 판정은 메시지마다 하므로 차단·해제 직후 이미 연결된 세션, 토큰 재발급 뒤 재접속한 세션에도 바로 적용된다. 시스템 메시지는 모두에게 보낸다. 실시간 IMAGE 페이로드의 이미지 URL도 차단한 회원에게는 가지 않는다. 앱의 `senderId` 숨김은 2차 방어로 유지해도 된다. 발행(SEND)은 차단과 무관하게 허용해 공동 채팅방을 유지한다. 7일 소통 제한 중인 회원의 발행·수정은 저장하지 않는다(BE-025, "7일 소통 제한 쓰기 검사" 절).
 
 스터디 홈의 채팅 탭에서 사용하며, 재연결·스크롤 시 이전 메시지를 커서 기반으로 불러온다. 실시간 신규 메시지는 WebSocket(STOMP)으로 수신하고, 본 API는 과거 이력 로딩에 사용한다.
 
@@ -29193,6 +29193,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
 | `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
+| `COMMUNICATION_RESTRICTED` | `/user/queue/errors` | BE-025: 보낸 회원이 7일 소통 제한 중. 이미 연결된 세션도 전송마다 막힌다. 저장·발행하지 않고 연결도 끊지 않는다. `clientMessageId`와 `data.restrictedUntil`(제한 종료 시각, UTC)을 함께 줌 |
 | `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
@@ -29637,11 +29638,10 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
 - 메시지별 별도 읽음 상태
 - 답장 스레드
 - 이미지·파일 메시지
-- 운영자 7일 소통 제한(BE-025) 검사. BE-025가 멱등 기존 결과 확인과 팔로우 확인 뒤, 규칙 동의 확인 앞에 붙인다.
 
 #### 8. 차단과 신고 (BE-034)
 
-- 검사 순서: 입력 오류(400) → 발신자 탈퇴 → 본인 → 멱등 기존 결과(200 `MEMBER_MESSAGE_ALREADY_SENT`, 다른 수신자면 400) → 수신자 없음(404) → 팔로우 없음(403 `MEMBER_MESSAGE_FOLLOW_REQUIRED`) → 규칙 미동의(403 `UGC_RULES_AGREEMENT_REQUIRED`) → 저장.
+- 검사 순서: 입력 오류(400) → 발신자 탈퇴 → 본인 → 멱등 기존 결과(200 `MEMBER_MESSAGE_ALREADY_SENT`, 다른 수신자면 400) → 수신자 없음(404) → 팔로우 없음(403 `MEMBER_MESSAGE_FOLLOW_REQUIRED`) → 7일 소통 제한(403 `COMMUNICATION_RESTRICTED`, BE-025) → 규칙 미동의(403 `UGC_RULES_AGREEMENT_REQUIRED`) → 저장.
 - 차단하면 양방향 팔로우가 끊기므로(BE-024) 차단 뒤 새 쪽지는 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`다. 차단한 쪽·당한 쪽 모두 같다.
 - 저장 직전 재확인: 저장 트랜잭션 안에서 팔로우 행을 공유 잠금(`FOR SHARE`)으로 다시 읽는다. 그 사이 차단이 커밋돼 팔로우가 없으면 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`, 팔로우는 남았는데 차단이 있으면(팔로우·차단 동시 요청 경합) `403 MEMBER_BLOCKED_RELATION`이다. 둘 다 아무것도 저장하지 않는다. 쪽지가 먼저 잠금을 잡았으면 쪽지가 커밋된 뒤 차단이 진행되고, 쪽지는 차단 전 발송으로 남는다.
 - 이미 저장된 쪽지의 같은 `clientMessageId` 재전송은 차단 뒤에도 `200 MEMBER_MESSAGE_ALREADY_SENT`로 기존 결과를 돌려준다. 새 알림·새 Push는 생기지 않는다. 거부된 요청은 저장되지 않았으므로 다시 보내면 다시 검사를 받는다.
@@ -35887,7 +35887,7 @@ category 코드: `PERSON`(사람·협업), `VISIT`(임장·활동).
 - 운영자가 숨긴(`status=HIDDEN`) 평가도 중복으로 본다. 숨긴 뒤 같은 스터디에서 같은 대상에게 다시 쓰면 `409 MEMBER_REVIEW_ALREADY_EXISTS`다(BE-036). 스터디 멤버 목록 `reviewedByMe`와 내 스터디 `pendingReviewCount`도 숨긴 평가를 쓴 대상을 평가한 것으로 센다.
 - 새 평가는 `status=PUBLISHED`로 저장한다.
 - 태그는 리뷰 저장과 같은 트랜잭션에서 `member_review_tag`에 저장한다.
-- 검사 순서: 작성자 활성 → 스터디 존재 → 작성자 활성 멤버 → 취소 스터디 → 본인 → 대상 활성 멤버 → 대상 활성 → 태그·신호·본문 → 중복(409) → UGC 운영정책 동의 → 저장. 7일 소통 제한(BE-025)은 이 API를 막는 쓰기에 포함되며(PM-009), 구현되면 중복 검사 뒤·UGC 동의 앞에서 확인한다. 아직 구현되지 않았다.
+- 검사 순서: 작성자 활성 → 스터디 존재 → 작성자 활성 멤버 → 취소 스터디 → 본인 → 대상 활성 멤버 → 대상 활성 → 태그·신호·본문 → 중복(409) → 7일 소통 제한(403 `COMMUNICATION_RESTRICTED`, BE-025) → UGC 운영정책 동의 → 저장.
 - 개인 차단(BE-023)은 평가 작성에 영향을 주지 않는다. 차단 여부로 거절하면 차단 사실이 드러나기 때문이다.
 - 프론트는 스터디 멤버 목록의 `reviewedByMe=true` 대상을 선택할 수 없게 표시한다.
 - 등록 성공 후 멤버 목록과 내 스터디 목록의 남은 평가 인원을 다시 조회한다.
@@ -38108,7 +38108,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 
 ### 작성 검사
 
-아래 쓰기는 저장 전에 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
+아래 쓰기는 저장 전에 7일 소통 제한(BE-025, 일정 등록·수정 제외)을 먼저 보고, 그다음 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
 
 | 쓰기 | API |
 | --- | --- |
@@ -38123,7 +38123,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 | 임장 일정 등록·수정(모임 장소) | `POST /api/v1/studies/{studyId}/schedule`, `PATCH /api/v1/studies/{studyId}/schedule` |
 | 리포트 공개 | `POST /api/v1/reports/{reportId}/publication` |
 
-- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). 이 경로에는 `data`가 없으므로 앱은 GET으로 현재 버전을 조회한다. 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
+- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). `data.currentVersion`도 함께 준다(BE-025부터). 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
 - 막지 않는 것: 열람, 이용 규칙 확인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 스터디 참여 신청, 일정 삭제, 임장 기록, 챗봇, 닉네임 변경.
 - 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
 - 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
@@ -38143,6 +38143,54 @@ URI: /api/v1/members/me/ugc-rules-agreement
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
 | `403` | `UGC_RULES_AGREEMENT_REQUIRED` | 위 쓰기 API에서 현재 버전에 동의하지 않음 |
 | `409` | `UGC_RULES_VERSION_MISMATCH` | POST `version`이 현재 버전과 다름 |
+
+---
+
+## 7일 소통 제한 쓰기 검사 (BE-025)
+
+담당자: 이상민. 기준은 [PM-009](requirements/PM-009.md). 운영자가 부과한 소통 제한(BE-022 `member_sanction`) 동안 남에게 보이는 글을 새로 쓰거나 고치는 요청을 서버가 저장 전에 막는다.
+
+- 판정: 해제되지 않은 `COMMUNICATION_RESTRICTION` 중 `starts_at <= 지금 < ends_at`인 것이 있으면 제한 중이다. 요청마다 DB로 판정하므로 정리 작업 없이 종료 시각이 지나면 바로 풀린다. 경고는 막지 않는다.
+- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 아무것도 저장하지 않는다.
+- 막는 쓰기: "커뮤니티 이용 규칙 동의" 절의 작성 검사 표에서 임장 일정 등록·수정을 뺀 전부 + 닉네임 변경(`PATCH /api/v1/members/me`에서 닉네임이 실제로 바뀔 때만. 다른 항목만 바꾸거나 같은 닉네임을 보내면 통과하고, 바뀐 닉네임과 다른 항목을 함께 보내면 요청 전체가 403이다).
+- 순서: 제한을 규칙 동의보다 먼저 본다. 제한 중이면 동의하지 않았어도 `COMMUNICATION_RESTRICTED`다. 존재·권한·입력 검사의 기존 응답은 그대로다.
+- STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.
+- 같은 요청 재전송: 쪽지·채팅의 같은 `clientMessageId`가 제한 전에 이미 저장된 요청이면 검사 전에 기존 결과를 그대로 돌려준다. 막힌 요청은 저장되지 않았으므로 다시 보내도 같은 403이다.
+- 막지 않는 것: 열람, 로그인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 팔로우, 즐겨찾기, 스터디 참여 신청·나가기, 임장 일정, 임장 기록, 리포트 재시도·공개 동의·사진 승인·공개 철회, 챗봇, 서버 시스템 메시지.
+- 만료·조기 해제·연장 운영 API는 BE-026이다.
+
+### 내 제재 조회
+
+| Method | URI | 설명 |
+| --- | --- | --- |
+| GET | `/api/v1/members/me/sanctions` | 내 경고·소통 제한 이력과 지금 제한 종료 시각 |
+
+- 앱 토큰 인증. 본인 제재만 최근 시작 순으로 준다. 성공 code `MY_SANCTIONS_SUCCESS`.
+- `data.restrictedUntil`: 지금 제한 중이면 연장까지 포함한 마지막 종료 시각, 아니면 `null`.
+- `data.sanctions[]`: `{ sanctionId, type, reasonCode, publicReason, startsAt, endsAt, active, releasedAt }`. 경고는 `endsAt`이 `null`, `active`는 지금 효력이 있는 소통 제한인지다. 내부 메모·처리 관리자·신고자 정보는 담지 않는다.
+
+```json
+{
+  "success": true,
+  "code": "MY_SANCTIONS_SUCCESS",
+  "data": {
+    "restrictedUntil": "2026-11-20T01:00:00Z",
+    "sanctions": [
+      { "sanctionId": 12, "type": "COMMUNICATION_RESTRICTION", "reasonCode": "ABUSE", "publicReason": null,
+        "startsAt": "2026-11-13T01:00:00Z", "endsAt": "2026-11-20T01:00:00Z", "active": false, "releasedAt": null },
+      { "sanctionId": 11, "type": "COMMUNICATION_RESTRICTION", "reasonCode": "ABUSE", "publicReason": "비방",
+        "startsAt": "2026-11-06T01:00:00Z", "endsAt": "2026-11-13T01:00:00Z", "active": true, "releasedAt": null }
+    ]
+  }
+}
+```
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `403` | `COMMUNICATION_RESTRICTED` | 막는 쓰기 API를 제한 중에 호출함. `data.restrictedUntil` 포함 |
 
 ---
 
