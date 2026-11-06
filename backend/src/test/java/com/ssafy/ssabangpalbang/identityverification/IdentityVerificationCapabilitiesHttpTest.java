@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
@@ -130,6 +131,10 @@ class IdentityVerificationCapabilitiesHttpTest {
 
     @Configuration(proxyBeanMethods = false)
     @Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class})
-    @ComponentScan(basePackages = "com.ssafy.ssabangpalbang.identityverification")
+    // 같은 패키지 Postgres 테스트의 @TestConfiguration까지 스캔하면 Testcontainers가 떠서 Docker 없는 CI에서 깨진다.
+    @ComponentScan(
+            basePackages = "com.ssafy.ssabangpalbang.identityverification",
+            excludeFilters = @ComponentScan.Filter(TestConfiguration.class)
+    )
     static class TestApplication {}
 }
