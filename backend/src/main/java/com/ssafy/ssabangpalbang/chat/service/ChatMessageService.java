@@ -59,7 +59,7 @@ public class ChatMessageService {
         Member sender = memberRepository.findById(senderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         ChatSenderResponse senderResponse = ChatSenderResponse.from(sender);
-        requireRulesAgreed(senderId, clientMessageId);
+        requireWritable(senderId, clientMessageId);
 
         try {
             if (messageType == MessageType.TEXT) {
@@ -134,10 +134,13 @@ public class ChatMessageService {
         return clientMessageId;
     }
 
-    /** FE-012: 이용 규칙에 동의하지 않은 전송도 저장하지 않는다. 앱은 동의 뒤 같은 clientMessageId로 다시 보낸다. */
-    private void requireRulesAgreed(Long senderId, String clientMessageId) {
+    /**
+     * BE-025·FE-012: 7일 소통 제한 중이거나 이용 규칙에 동의하지 않은 전송은 저장하지 않는다. 이미 연결된 세션도
+     * 전송마다 여기서 막힌다. 연결은 끊지 않고 /user/queue/errors로 알리며, 앱은 동의 뒤 같은 clientMessageId로 다시 보낸다.
+     */
+    private void requireWritable(Long senderId, String clientMessageId) {
         try {
-            ugcRulesAgreementService.requireAgreed(senderId);
+            ugcRulesAgreementService.requireWritable(senderId);
         } catch (BusinessException exception) {
             throw new ChatSendRejectedException(exception, clientMessageId);
         }

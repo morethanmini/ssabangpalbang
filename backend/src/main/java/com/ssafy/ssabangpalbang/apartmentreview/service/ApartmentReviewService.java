@@ -54,7 +54,7 @@ public class ApartmentReviewService {
         requireApartment(apartmentId);
         BigDecimal rating = requireHalfStep(request.rating());
         String content = normalize(request.content());
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         TextModerationResult moderation = textModerationService.inspect(content);
         textModerationService.rejectIfBlocked(moderation);
 

@@ -22,6 +22,7 @@ public class UgcRulesAgreementService {
     public static final int CURRENT_VERSION = 1;
 
     private final UgcRulesAgreementRepository repository;
+    private final MemberSanctionService memberSanctionService;
 
     @Transactional(readOnly = true)
     public UgcRulesAgreementResponse getStatus(Long memberId) {
@@ -41,7 +42,17 @@ public class UgcRulesAgreementService {
         return new UgcRulesAgreementResponse(CURRENT_VERSION, true);
     }
 
-    /** 작성 API가 저장 전에 부른다. 앱은 data.currentVersion으로 동의 팝업을 띄운다. */
+    /**
+     * 남에게 보이는 글을 쓰거나 고치는 API가 저장 전에 부르는 공통 검사(PM-009 #3).
+     * 7일 소통 제한(BE-025)을 먼저 보고, 제한이 아니면 규칙 동의를 본다. 제한 중에도 되는 쓰기(일정 등)는 {@link #requireAgreed}만 부른다.
+     */
+    @Transactional(readOnly = true)
+    public void requireWritable(Long memberId) {
+        memberSanctionService.requireNotRestricted(memberId);
+        requireAgreed(memberId);
+    }
+
+    /** 규칙 동의만 본다. 앱은 data.currentVersion으로 동의 팝업을 띄운다. */
     @Transactional(readOnly = true)
     public void requireAgreed(Long memberId) {
         if (!repository.exists(memberId, CURRENT_VERSION)) {

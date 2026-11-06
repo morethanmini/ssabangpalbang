@@ -3,6 +3,8 @@ package com.ssafy.ssabangpalbang.moderation;
 import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
 import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
 import com.ssafy.ssabangpalbang.apartmentreview.service.ApartmentReviewService;
+import com.ssafy.ssabangpalbang.community.dto.request.PostCreateRequest;
+import com.ssafy.ssabangpalbang.community.service.PostCommandService;
 import com.ssafy.ssabangpalbang.community.service.PostQueryService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
@@ -16,6 +18,8 @@ import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
 import com.ssafy.ssabangpalbang.moderation.dto.response.ModerationDecisionResponse;
+import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsResponse;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
 import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.moderation.service.ModerationDecisionService;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -35,6 +39,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -98,6 +103,8 @@ class ModerationDecisionPostgresTest {
     @Autowired PostQueryService postQueryService;
     @Autowired ApartmentReviewService apartmentReviewService;
     @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
+    @Autowired MemberSanctionRepository sanctionRepository;
+    @Autowired PostCommandService postCommandService;
 
     private Long authorId;
     private Long reporterId;
@@ -362,6 +369,56 @@ class ModerationDecisionPostgresTest {
                 .containsExactly(reporterId);
     }
 
+    @Test
+    void 소통_제한은_시작부터_종료_1초_전까지_막히고_이어_붙인_연장의_끝을_종료_시각으로_준다() {
+        Instant t0 = Instant.parse("2026-11-06T01:00:00Z");
+        Instant t1 = t0.plus(Duration.ofHours(168));
+        Instant t2 = t1.plus(Duration.ofHours(168));
+        insertSanction(MemberSanctionType.WARNING, t0.minusSeconds(60), null);
+        Long first = insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t0, t1);
+        insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t1, t2);
+
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0.minusSeconds(1))).isEmpty();
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0)).contains(t2);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t1.minusSeconds(1))).contains(t2);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t1)).contains(t2);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t2.minusSeconds(1))).contains(t2);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t2)).isEmpty();
+        assertThat(sanctionRepository.findRestrictedUntil(reporterId, t0)).isEmpty();
+
+        jdbcTemplate.update("UPDATE member_sanction SET released_at = ?, released_by_admin_id = ?, release_reason = '조기 해제' WHERE id = ?",
+                Timestamp.from(t0.plusSeconds(60)), community.adminId(), first);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0.plusSeconds(120))).as("아직 시작 안 한 연장만 남으면 제한이 아니다").isEmpty();
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t1)).contains(t2);
+    }
+
+    @Test
+    void 제한_중인_회원의_글_작성은_403과_종료_시각으로_막고_저장하지_않으며_내_제재에서_보인다() {
+        MemberSanctionResponse first = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, "비방", "내부 메모", null));
+        MemberSanctionResponse second = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        int postsBefore = jdbcTemplate.queryForObject("SELECT count(*) FROM post", Integer.class);
+
+        assertThatThrownBy(() -> postCommandService.create(authorId, new PostCreateRequest("FREE", "제목", "본문", null, null)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> {
+                    BusinessException business = (BusinessException) exception;
+                    assertThat(business.getErrorCode()).isEqualTo(ErrorCode.COMMUNICATION_RESTRICTED);
+                    assertThat(business.getData()).isEqualTo(Map.of("restrictedUntil", second.endsAt()));
+                });
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM post", Integer.class)).isEqualTo(postsBefore);
+        assertBusiness(() -> postCommandService.create(reporterId, new PostCreateRequest("FREE", "제목", "본문", null, null)),
+                ErrorCode.UGC_RULES_AGREEMENT_REQUIRED);
+
+        MyMemberSanctionsResponse mine = sanctionService.listMine(authorId);
+        assertThat(mine.restrictedUntil()).isEqualTo(second.endsAt());
+        assertThat(mine.sanctions()).extracting(MyMemberSanctionsResponse.Item::sanctionId)
+                .containsExactly(second.sanctionId(), first.sanctionId());
+        assertThat(mine.sanctions()).extracting(MyMemberSanctionsResponse.Item::active).containsExactly(false, true);
+        assertThat(sanctionService.listMine(reporterId).restrictedUntil()).isNull();
+    }
+
     private static ModerationDecisionRequest request(ModerationResult result, ModerationContentAction action, String publicReason) {
         return new ModerationDecisionRequest(result, action, ContentReportReason.ABUSE, publicReason, "내부 메모");
     }
@@ -377,6 +434,13 @@ class ModerationDecisionPostgresTest {
                 SELECT category, type, actor_id, target_screen, title, body
                 FROM notification WHERE recipient_id = ? ORDER BY id
                 """, recipientId);
+    }
+
+    private Long insertSanction(MemberSanctionType type, Instant startsAt, Instant endsAt) {
+        return sanctionRepository.insert(new MemberSanctionRepository.NewSanction(
+                authorId, type, ContentReportReason.ABUSE, null, null, null, startsAt, endsAt,
+                community.adminId(), community.loginId(), "PM-009 v1"
+        )).id();
     }
 
     private Long insertMember(String email, String nickname) {

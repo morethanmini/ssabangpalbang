@@ -122,7 +122,7 @@ class ChatMessageServiceTest {
     @Test
     void 이용_규칙에_동의하지_않은_회원의_TEXT와_IMAGE_전송은_저장하지_않고_전송_ID와_함께_거절한다() {
         doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
-                .when(ugcRulesAgreementService).requireAgreed(SENDER_ID);
+                .when(ugcRulesAgreementService).requireWritable(SENDER_ID);
 
         for (ChatMessageSendRequest request : new ChatMessageSendRequest[]{
                 new ChatMessageSendRequest("TEXT", "다들 몇 시에 모일까요?", null, CLIENT_MESSAGE_ID),

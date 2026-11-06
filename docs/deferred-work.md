@@ -71,10 +71,6 @@
   evidence: 로컬 DB에 같은 번호의 다른 마이그레이션이 있으면 Flyway validate가 실패하거나 같은 이름 테이블 생성이 실패한다. 164 AC4(실측 리허설)는 157~163 머지와 이 정렬 후 진행한다.
 
 - source_spec: `docs/review/spec-s15p31f104-149.md`
-  summary: 스터디원 평가 등록 API의 7일 소통 제한 검사는 110(BE-025)에서 `MemberReviewService`의 `// BE-025(110)` 주석 위치(중복 검사 뒤, UGC 동의 앞)에 붙인다.
-  evidence: 회원 제재 테이블·서비스·ErrorCode가 코드에 없다(PM-009:89 오류 코드 이름은 BE-025가 정한다). Jira 149 인수 조건 "7일 제재 중 후기 작성 거부"는 110 머지 후 확인한다.
-
-- source_spec: `docs/review/spec-s15p31f104-149.md`
   summary: 스터디원 평가 숨김·복구 관리자 조치 API와 감사 action, 작성자 통지는 105/113에서 `UPDATE member_review SET status`로 붙인다(재계산 작업 불필요). 신고자·피평가자 처리 통지에는 작성자를 넣지 않는다.
   evidence: `member_review.status`를 바꾸는 코드가 없고, post·apartment_review의 HIDDEN도 같은 상태다. 113 대상 목록에 스터디원 평가가 없다.
 

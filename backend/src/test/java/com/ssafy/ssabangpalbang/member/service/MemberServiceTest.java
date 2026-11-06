@@ -20,6 +20,7 @@ import com.ssafy.ssabangpalbang.member.repository.PublicProfileFollowingRow;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldParticipantRepository;
+import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.report.repository.PublicProfileReportRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
 import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
@@ -88,6 +89,9 @@ class MemberServiceTest {
     @Mock
     private MemberBlockRepository memberBlockRepository;
 
+    @Mock
+    private MemberSanctionService memberSanctionService;
+
     private MemberService memberService;
 
     @BeforeEach
@@ -100,6 +104,7 @@ class MemberServiceTest {
                 memberReviewSummaryReader,
                 fieldParticipantRepository,
                 memberBlockRepository,
+                memberSanctionService,
                 new ObjectMapper(),
                 CLOCK
         );
@@ -217,6 +222,7 @@ class MemberServiceTest {
                 realReader,
                 fieldParticipantRepository,
                 memberBlockRepository,
+                memberSanctionService,
                 new ObjectMapper(),
                 CLOCK
         );
@@ -834,6 +840,7 @@ class MemberServiceTest {
         assertThat(response.nickname()).isEqualTo("루돌푸");
         verify(memberRepository, never())
                 .existsByNicknameAndIdNot(any(), any());
+        verify(memberSanctionService, never()).requireNotRestricted(any());
         verify(memberPreferenceRepository, never()).save(any());
     }
 
@@ -895,6 +902,25 @@ class MemberServiceTest {
                 ErrorCode.INVALID_INPUT_VALUE
         );
         assertThat(exception.getData()).containsEntry("field", "nickname");
+    }
+
+    @Test
+    void 소통_제한_중에는_닉네임을_바꿀_수_없다() {
+        mockActiveMember(1L);
+        doThrow(new BusinessException(ErrorCode.COMMUNICATION_RESTRICTED))
+                .when(memberSanctionService).requireNotRestricted(1L);
+        MemberProfileUpdateRequest request = new MemberProfileUpdateRequest();
+        request.setNickname("새닉네임");
+
+        BusinessException exception = catchThrowableOfType(
+                BusinessException.class,
+                () -> memberService.updateMyProfile(1L, request)
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(
+                ErrorCode.COMMUNICATION_RESTRICTED
+        );
+        verify(memberRepository, never()).flush();
     }
 
     @Test

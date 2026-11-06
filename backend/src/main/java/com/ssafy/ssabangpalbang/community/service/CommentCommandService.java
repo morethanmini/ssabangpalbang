@@ -74,7 +74,7 @@ public class CommentCommandService {
         if (memberBlockRepository.exists(memberId, post.getAuthorId())) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         TextModerationResult moderation = textModerationService.inspect(content);
         textModerationService.rejectIfBlocked(moderation);
 
@@ -127,7 +127,7 @@ public class CommentCommandService {
                 lockedSnapshot,
                 memberId
         );
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         TextModerationResult moderation = textModerationService.inspect(content);
         textModerationService.rejectIfBlocked(moderation);
 
