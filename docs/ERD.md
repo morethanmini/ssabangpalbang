@@ -1,6 +1,16 @@
 # 데이터베이스 ERD
 
-## 본인확인 서버 검증 준비 (BE-078, DB 변경 없음)
+## BE-074 영속 본인확인 요청·실명 접근 기록 (V106, 2026-11-06)
+
+`member 1:N identity_verification_request`, `admin_account 1:N identity_verification_access`. 기존 V1~V105는 수정하지 않는다. 위치 원장 V103·미매칭 거리 추천 V104·신고/제재 V105가 develop `5b32a8b7`에 반영되어, 이 MR의 미병합 본인확인 SQL만 V106으로 옮겼다. 기존 V105 DB에서 업그레이드할 때 이력/checksum/자료를 보존하는지 검증한다. 운영 적용 이력 확인·배포는 별도이며 이 작업은 운영 DB를 변경하지 않았다.
+
+- request: UUID PK, member FK, mode(TEST/LIVE), 상태, 동의 버전/서버 생성·만료·검증 시각, application UUID(unique), name_ciphertext, destroy_after/decided_at/destroyed_at. 참조는 UUID에서 계산하며 원 PG 응답/CI·DI/전화/평문 이름은 열이 없다.
+- 한 회원의 PENDING/VERIFIED 요청 부분 unique, 신청 UUID unique, 회원 FK 인덱스, 만료/이름 파기 부분 인덱스. CHECK로 상태/모드/검증 시각·이름/소비/파기 조합을 제한. AES-GCM AAD는 요청 UUID+회원 ID다.
+- 신청(application_id)은 아직 BE-075 테이블이 없어 FK를 임의 생성하지 않는다. 일반 HTTP로 채우지 않고, BE-075가 소유권·상태를 검증한 같은 트랜잭션에서만 소비한다. TEST의 CLAIMED는 DB도 거부한다.
+- access: 자동 PK, request UUID, admin FK, VIEWED/DENIED, 서버 시각. 이름/회원 ID/외부 참조 없음. 요청 FK는 없어 회원 파기 후에도1년 감사가 유지된다. 이름은 미소비 만료/확정30일/취소/탈퇴 정책으로 지우며, 회원 파기는 요청 행을 삭제한다.
+- 기본 비활성. storage 활성과 신규 API 활성을 분리한다. 실거주 배지·리뷰 관계는 BE-075 범위다. 아래 BE-078의 DB 없음/TTL미정은 당시 준비 단계만 설명한다.
+
+## 이전 준비 단계: 본인확인 서버 검증 (BE-078, 당시 DB 변경 없음)
 
 S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트와 회원·요청·제공자·명시 기한 바인딩은 **비영속 순수 Java 모델**이며 JPA entity/repository·본인확인 테이블·마이그레이션을 추가하지 않는다. 기존 Flyway 파일/적용 이력·회원/리뷰/거주 인증 관계를 변경하지 않는다.
 
