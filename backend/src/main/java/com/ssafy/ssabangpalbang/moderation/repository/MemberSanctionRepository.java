@@ -126,6 +126,34 @@ public class MemberSanctionRepository {
                 .single();
     }
 
+    /**
+     * 해제 칸을 채운다(BE-026). 아직 해제 안 된 행만 바꾸므로 동시에 해제하면 한 요청만 행을 돌려받는다.
+     * 비면 없는 제재이거나 이미 해제된 제재다({@link #exists}로 가른다).
+     */
+    public Optional<Row> release(Long memberId, Long sanctionId, Instant releasedAt, Long adminId, String reason) {
+        return jdbc.sql("""
+                        UPDATE member_sanction
+                        SET released_at = :releasedAt, released_by_admin_id = :adminId, release_reason = :reason
+                        WHERE id = :id AND member_id = :memberId AND released_at IS NULL
+                        RETURNING
+                        """ + COLUMNS)
+                .param("releasedAt", Timestamp.from(releasedAt))
+                .param("adminId", adminId)
+                .param("reason", reason)
+                .param("id", sanctionId)
+                .param("memberId", memberId)
+                .query(ROW_MAPPER)
+                .optional();
+    }
+
+    public boolean exists(Long memberId, Long sanctionId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM member_sanction WHERE id = :id AND member_id = :memberId)")
+                .param("id", sanctionId)
+                .param("memberId", memberId)
+                .query(Boolean.class)
+                .single();
+    }
+
     public List<Row> findByMember(Long memberId) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM member_sanction WHERE member_id = :memberId ORDER BY starts_at DESC, id DESC")
                 .param("memberId", memberId)

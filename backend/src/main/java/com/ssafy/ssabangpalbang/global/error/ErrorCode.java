@@ -1215,6 +1215,16 @@ public enum ErrorCode implements ResponseCode {
             "COMMUNICATION_RESTRICTED",
             "소통 제한 기간에는 글·댓글·채팅·쪽지·리뷰를 쓸 수 없어요."
     ),
+    MEMBER_SANCTION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MEMBER_SANCTION_NOT_FOUND",
+            "제재 기록을 찾을 수 없습니다."
+    ),
+    MEMBER_SANCTION_ALREADY_RELEASED(
+            HttpStatus.CONFLICT,
+            "MEMBER_SANCTION_ALREADY_RELEASED",
+            "이미 해제된 제재입니다. 제재 이력을 새로 고쳐 주세요."
+    ),
     STUDY_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "STUDY_SCHEDULE_NOT_FOUND", "등록된 임장 일정을 찾을 수 없습니다."),
     STUDY_SCHEDULE_ALREADY_EXISTS(HttpStatus.CONFLICT, "STUDY_SCHEDULE_ALREADY_EXISTS", "이미 등록된 임장 일정이 있습니다."),
     STUDY_SCHEDULE_TIME_INVALID(HttpStatus.BAD_REQUEST, "STUDY_SCHEDULE_TIME_INVALID", "종료 시각은 시작 시각보다 늦어야 합니다."),

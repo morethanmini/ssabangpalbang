@@ -14,6 +14,7 @@ import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
@@ -42,6 +43,8 @@ import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -417,6 +420,103 @@ class ModerationDecisionPostgresTest {
                 .containsExactly(second.sanctionId(), first.sanctionId());
         assertThat(mine.sanctions()).extracting(MyMemberSanctionsResponse.Item::active).containsExactly(false, true);
         assertThat(sanctionService.listMine(reporterId).restrictedUntil()).isNull();
+    }
+
+    @Test
+    void 조기_해제하면_다음_요청부터_제한이_풀리고_해제_기록과_알림이_남으며_다시_해제하면_409다() {
+        MemberSanctionResponse restriction = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        assertBusiness(() -> postCommandService.create(authorId, new PostCreateRequest("FREE", "제목", "본문", null, null)),
+                ErrorCode.COMMUNICATION_RESTRICTED);
+
+        MemberSanctionResponse released = sanctionService.release(community, authorId, restriction.sanctionId(),
+                new MemberSanctionReleaseRequest(" 재검토 결과 비방 아님 ", true));
+
+        assertThat(released.releasedAt()).isNotNull();
+        assertThat(released.releaseReason()).isEqualTo("이의 인용: 재검토 결과 비방 아님");
+        assertThat(released.active()).isFalse();
+        assertThat(jdbcTemplate.queryForObject("SELECT released_by_admin_id FROM member_sanction WHERE id = ?", Long.class,
+                restriction.sanctionId())).isEqualTo(community.adminId());
+        assertBusiness(() -> postCommandService.create(authorId, new PostCreateRequest("FREE", "제목", "본문", null, null)),
+                ErrorCode.UGC_RULES_AGREEMENT_REQUIRED);
+        assertThat(sanctionService.listMine(authorId).restrictedUntil()).isNull();
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION_RELEASED".equals(row.get("type")))
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row).containsEntry("category", "SYSTEM").containsEntry("title", "제재 해제 안내");
+                    assertThat((String) row.get("body")).contains("이의제기가 받아들여져 소통 제한(", "다시 쓸 수 있어요")
+                            .doesNotContain("비방 아님");
+                });
+
+        assertBusiness(() -> sanctionService.release(community, authorId, restriction.sanctionId(),
+                new MemberSanctionReleaseRequest("다시", false)), ErrorCode.MEMBER_SANCTION_ALREADY_RELEASED);
+        assertBusiness(() -> sanctionService.release(community, reporterId, restriction.sanctionId(),
+                new MemberSanctionReleaseRequest("다른 회원", false)), ErrorCode.MEMBER_SANCTION_NOT_FOUND);
+    }
+
+    @Test
+    void 이어_붙은_제한_중_앞의_것만_풀면_뒤의_것은_원래_시작_시각을_지키고_경고도_이의_인용으로_풀_수_있다() {
+        MemberSanctionResponse warning = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse first = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse second = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+
+        sanctionService.release(community, authorId, first.sanctionId(), new MemberSanctionReleaseRequest("운영 검토", false));
+        MemberSanctionResponse releasedWarning = sanctionService.release(community, authorId, warning.sanctionId(),
+                new MemberSanctionReleaseRequest("재검토", true));
+
+        assertThat(releasedWarning.releaseReason()).isEqualTo("이의 인용: 재검토");
+        assertThat(sanctionService.listMine(authorId).restrictedUntil()).as("뒤 제한은 아직 시작 전이다").isNull();
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, second.startsAt())).contains(second.endsAt());
+        assertThat(sanctionService.list(authorId)).filteredOn(row -> row.sanctionId().equals(second.sanctionId()))
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.releasedAt()).isNull();
+                    assertThat(row.startsAt()).isEqualTo(first.endsAt());
+                });
+        DateTimeFormatter kst = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Seoul"));
+        String upcoming = "예정된 다른 소통 제한은 그대로라 " + kst.format(second.startsAt()) + "부터 " + kst.format(second.endsAt());
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION_RELEASED".equals(row.get("type")))
+                .extracting(row -> (String) row.get("body"))
+                .satisfiesExactly(
+                        body -> assertThat(body).startsWith("운영 검토 결과 소통 제한(").contains(upcoming),
+                        body -> assertThat(body).startsWith("이의제기가 받아들여져 경고를 해제했어요.").contains(upcoming)
+                );
+    }
+
+    @Test
+    void 같은_제재를_동시에_해제하면_한_명만_성공하고_다른_한_명은_409다() throws Exception {
+        Long sanctionId = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null))
+                .sanctionId();
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Object> outcomes = Collections.synchronizedList(new ArrayList<>());
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                try {
+                    outcomes.add(sanctionService.release(community, authorId, sanctionId,
+                            new MemberSanctionReleaseRequest("동시 해제", false)));
+                } catch (BusinessException exception) {
+                    outcomes.add(exception.getErrorCode());
+                }
+                return null;
+            }));
+        }
+        start.countDown();
+        for (Future<?> future : futures) {
+            future.get();
+        }
+        pool.shutdown();
+
+        assertThat(outcomes).hasSize(2);
+        assertThat(outcomes).filteredOn(MemberSanctionResponse.class::isInstance).hasSize(1);
+        assertThat(outcomes).contains(ErrorCode.MEMBER_SANCTION_ALREADY_RELEASED);
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION_RELEASED".equals(row.get("type"))).hasSize(1);
     }
 
     private static ModerationDecisionRequest request(ModerationResult result, ModerationContentAction action, String publicReason) {

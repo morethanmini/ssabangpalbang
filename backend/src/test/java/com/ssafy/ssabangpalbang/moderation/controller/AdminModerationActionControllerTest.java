@@ -14,6 +14,7 @@ import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
 import com.ssafy.ssabangpalbang.moderation.dto.response.ModerationDecisionResponse;
 import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
@@ -62,6 +63,10 @@ class AdminModerationActionControllerTest {
             """;
     static final String WARNING = """
             {"type": "WARNING", "reasonCode": "SPAM"}
+            """;
+    static final String RELEASE = SANCTIONS + "/3/release";
+    static final String APPEAL = """
+            {"reason": "재검토 결과 비방 아님", "appealAccepted": true}
             """;
 
     @Autowired MockMvc mockMvc;
@@ -175,6 +180,41 @@ class AdminModerationActionControllerTest {
             mockMvc.perform(authorized(json(post(SANCTIONS), body))).andExpect(status().isBadRequest());
         }
         verifyNoInteractions(sanctionService);
+    }
+
+    @Test
+    void 제재_해제는_COMMUNITY_권한과_CSRF가_있어야_하고_사유가_필요하다() throws Exception {
+        admin(AdminPermission.REVIEW);
+        mockMvc.perform(authorized(json(post(RELEASE), APPEAL))).andExpect(status().isForbidden());
+
+        admin(AdminPermission.COMMUNITY);
+        mockMvc.perform(json(post(RELEASE), APPEAL).cookie(new Cookie(SESSION_COOKIE_NAME, SESSION)))
+                .andExpect(status().isForbidden());
+        for (String body : List.of(
+                "{}",
+                """
+                {"reason": "  ", "appealAccepted": true}
+                """,
+                """
+                {"reason": "%s"}
+                """.formatted("가".repeat(191))
+        )) {
+            mockMvc.perform(authorized(json(post(RELEASE), body))).andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(authorized(json(post(SANCTIONS + "/0/release"), APPEAL))).andExpect(status().isBadRequest());
+        verifyNoInteractions(sanctionService);
+
+        when(sanctionService.release(any(), eq(12L), eq(3L), any())).thenReturn(new MemberSanctionResponse(3L, 12L,
+                MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null, Instant.now(),
+                Instant.now(), false, "admin", Instant.now(), "이의 인용: 재검토 결과 비방 아님", "PM-009 v1", Instant.now()));
+
+        mockMvc.perform(authorized(json(post(RELEASE), APPEAL)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value("ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS"))
+                .andExpect(jsonPath("$.data.releaseReason").value("이의 인용: 재검토 결과 비방 아님"));
+        verify(sanctionService).release(any(), eq(12L), eq(3L),
+                eq(new MemberSanctionReleaseRequest("재검토 결과 비방 아님", true)));
     }
 
     private void admin(AdminPermission first, AdminPermission... rest) {

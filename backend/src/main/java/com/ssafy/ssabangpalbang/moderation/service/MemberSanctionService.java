@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsResponse;
@@ -24,10 +25,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 회원 제재 부과·이력 조회(BE-022, PM-009). COMMUNITY 관리자만 부른다(경로 규칙). 판정과 별개로 부른다.
+ * 회원 제재 부과·조기 해제·이력 조회(BE-022·BE-026, PM-009). COMMUNITY 관리자만 부른다(경로 규칙). 판정과 별개로 부른다.
  *
  * <p>소통 제한은 부과 시각부터 정해진 시간(기본 168시간)이고, 이미 제한 중이면 기존 종료 시각에 이어 붙인다(#5).
- * 쓰기 차단은 BE-025(110), 조기 해제·연장 운영 API는 BE-026(111)이다.
+ * 쓰기 차단은 BE-025(110)다. 만료는 요청마다 종료 시각으로 판정해 정리 작업이 없다.
  */
 @Service
 @RequiredArgsConstructor
@@ -71,6 +72,21 @@ public class MemberSanctionService {
                 POLICY_VERSION
         ));
         notifyMember(row);
+        return toResponse(row, now);
+    }
+
+    /**
+     * 제재 1건을 조기 해제한다(BE-026, PM-009). 경고·이미 끝난 제한도 이의 인용을 남기려고 해제할 수 있다.
+     * 이어 붙은 다른 제한은 고치지 않는다(PM-009 "기존 제한을 고치지 않는다"). 앞 제한만 풀리면 뒤 제한은 원래 시작 시각까지 공백이 생긴다.
+     */
+    @Transactional
+    public MemberSanctionResponse release(AdminPrincipal admin, Long memberId, Long sanctionId, MemberSanctionReleaseRequest request) {
+        Instant now = clock.instant();
+        Row row = repository.release(memberId, sanctionId, now, admin.adminId(), request.releaseReason())
+                .orElseThrow(() -> new BusinessException(repository.exists(memberId, sanctionId)
+                        ? ErrorCode.MEMBER_SANCTION_ALREADY_RELEASED
+                        : ErrorCode.MEMBER_SANCTION_NOT_FOUND));
+        notifyRelease(row, request.appealAccepted(), now);
         return toResponse(row, now);
     }
 
@@ -119,6 +135,28 @@ public class MemberSanctionService {
                     + "까지(한국 시간) 글·댓글·채팅·쪽지·리뷰 쓰기가 제한돼요. 조회와 신고·문의는 그대로 할 수 있어요. " + APPEAL_GUIDE;
         }
         notifier.send(row.memberId(), "MEMBER_SANCTION", title, body, "MEMBER_SANCTION:" + row.id());
+    }
+
+    /** 해제 사실과 이의 인용 여부, 남은 제한만 알린다(PM-009 통지). 해제 사유는 관리자 기록이라 넣지 않는다. */
+    private void notifyRelease(Row released, boolean appealAccepted, Instant now) {
+        String what = released.type() == MemberSanctionType.WARNING
+                ? "경고를"
+                : "소통 제한(" + KST.format(released.startsAt()) + "~" + KST.format(released.endsAt()) + ")을";
+        String body = (appealAccepted ? "이의제기가 받아들여져 " : "운영 검토 결과 ") + what + " 해제했어요.";
+        List<Row> remaining = repository.findByMember(released.memberId()).stream()
+                .filter(row -> row.endsAt() != null && row.releasedAt() == null && now.isBefore(row.endsAt()))
+                .toList();
+        if (!remaining.isEmpty()) {
+            Instant from = remaining.stream().map(Row::startsAt).min(Instant::compareTo).orElseThrow();
+            Instant until = remaining.stream().map(Row::endsAt).max(Instant::compareTo).orElseThrow();
+            body += from.isAfter(now)
+                    ? " 예정된 다른 소통 제한은 그대로라 " + KST.format(from) + "부터 " + KST.format(until) + "까지(한국 시간) 쓰기가 제한돼요."
+                    : " 다른 소통 제한은 그대로라 " + KST.format(until) + "까지(한국 시간) 쓰기 제한이 이어져요.";
+        } else if (released.type() == MemberSanctionType.COMMUNICATION_RESTRICTION) {
+            body += " 지금부터 글·댓글·채팅·쪽지·리뷰를 다시 쓸 수 있어요.";
+        }
+        notifier.send(released.memberId(), "MEMBER_SANCTION_RELEASED", "제재 해제 안내", body,
+                "MEMBER_SANCTION_RELEASED:" + released.id());
     }
 
     private static boolean isActive(Row row, Instant now) {
