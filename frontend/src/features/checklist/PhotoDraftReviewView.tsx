@@ -26,6 +26,7 @@ import {
 } from '@/features/checklist/api/photoDrafts';
 import {
   ANALYSIS_POLL_INTERVAL_MS,
+  ANALYSIS_POLL_MAX,
   addManualCard,
   analysisNotice,
   applyKeyFor,
@@ -335,9 +336,22 @@ export function PhotoDraftReviewView({
         </View>
       ) : (
         <>
-          <Text style={styles.notice}>
-            {analysisNotice(loadState.draft.analysis.state, cards.filter((c) => c.observationId).length)}
-          </Text>
+          {loadState.draft.status === 'ANALYZING' && pollCount < ANALYSIS_POLL_MAX ? (
+            // 분석 중에는 기다리는 중인 게 바로 보이도록 눈에 띄는 상자로 보여 줍니다.
+            <View accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.waitingBox}>
+              <ActivityIndicator color={PRIMARY_COLOR} size="large" />
+              <View style={styles.waitingTextColumn}>
+                <Text style={styles.waitingTitle}>사진을 분석하고 있어요. 잠시만 기다려 주세요</Text>
+                <Text style={styles.mutedText}>보통 15초쯤 걸려요. 기다리지 않고 아래에서 직접 항목을 골라도 돼요.</Text>
+              </View>
+            </View>
+          ) : (
+            <Text style={styles.notice}>
+              {loadState.draft.status === 'ANALYZING'
+                ? '분석이 오래 걸리고 있어요. 기록할 항목을 직접 골라 주세요.'
+                : analysisNotice(loadState.draft.analysis.state, cards.filter((c) => c.observationId).length)}
+            </Text>
+          )}
 
           {cards.map((card) => {
             const key = cardKey(card);
@@ -534,6 +548,16 @@ const styles = StyleSheet.create({
   photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 12, backgroundColor: '#E9EEEB' },
   centerBox: { alignItems: 'center', gap: 10, paddingVertical: 16 },
   notice: { fontSize: 12, color: DARK_GREEN_COLOR, lineHeight: 17 },
+  waitingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: '#E4FFF0',
+  },
+  waitingTextColumn: { flex: 1, gap: 4 },
+  waitingTitle: { fontSize: 14, fontFamily: TAB_LABEL_FONT_BOLD, color: DARK_GREEN_COLOR },
   mutedText: { fontSize: 12, color: MUTED_TEXT_COLOR, lineHeight: 17 },
   errorText: { fontSize: 12, color: ERROR_COLOR },
   card: {
