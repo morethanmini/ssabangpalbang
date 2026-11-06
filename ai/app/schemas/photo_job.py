@@ -6,6 +6,7 @@ Result:   field-visit.photo-job.result.v1  (key = jobId), produced by this worke
 schemaVersion 1 is the AI-003 quality stage on a field record. schemaVersion 2 is
 the BE-076 photo draft analysis: OBSERVATION (AI-004) and ITEM_SUGGESTION
 (AI-005). See docs/contracts/be-076-photo-draft-apply-DRAFT.md section 4.
+schemaVersion 3 is ITEM_SUGGESTION with the full-catalog stage (section 4-2).
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ class _ContractModel(BaseModel):
 
 PhotoJobStage = Literal["QUALITY_CHECK", "OBSERVATION", "ITEM_SUGGESTION"]
 DRAFT_ANALYSIS_SCHEMA_VERSION = 2
+# ITEM_SUGGESTION with the full-catalog stage (contract section 4-2).
+CATALOG_SCHEMA_VERSION = 3
 IssueCode = Annotated[str, Field(pattern=r"^[A-Z][A-Z_]{0,39}$")]
 
 
@@ -90,10 +93,32 @@ class SuggestionCandidate(_ContractModel):
     question: str = Field(min_length=1, max_length=500)
 
 
-class ItemSuggestionJobRequest(_ContractModel):
-    """AI-005 request. Observations come from AI-004; candidates are fixed by the server."""
+# Contract section 4-2: itemCode is at most 64 characters (no fixed format).
+ItemCode = Annotated[str, Field(min_length=1, max_length=64)]
+MAX_CATALOG_CANDIDATES = 300
 
-    schemaVersion: Literal[2]
+
+class CatalogSuggestionCandidate(_ContractModel):
+    """A full-catalog item that is not in the member's checklist yet (no checklistItemId)."""
+
+    itemCode: ItemCode
+    category: str | None = Field(default=None, max_length=100)
+    question: str = Field(min_length=1, max_length=500)
+
+    _not_blank = field_validator("itemCode", "question")(_reject_blank)
+
+
+class ItemSuggestionJobRequest(_ContractModel):
+    """
+    AI-005 request. Observations come from AI-004; candidates are fixed by the server.
+
+    schemaVersion 2: candidates (the member's own checklist) only, one stage.
+    schemaVersion 3 (contract section 4-2): also catalogCandidates, full-catalog items the
+    member can add, already without the titles the member has. They are tried only for
+    observations no checklist item took, and every result suggestion carries inChecklist.
+    """
+
+    schemaVersion: Literal[2, 3]
     jobId: str = Field(min_length=1, max_length=50)
     attemptNo: int = Field(ge=1)
     stage: Literal["ITEM_SUGGESTION"]
@@ -101,16 +126,29 @@ class ItemSuggestionJobRequest(_ContractModel):
     photoVersion: str = Field(min_length=1, max_length=200)
     observations: list[SuggestionObservation] = Field(min_length=1, max_length=20)
     candidates: list[SuggestionCandidate] = Field(max_length=200)
+    catalogCandidates: list[CatalogSuggestionCandidate] = Field(
+        default_factory=list, max_length=MAX_CATALOG_CANDIDATES
+    )
 
     @model_validator(mode="after")
     def ids_are_unique(self) -> "ItemSuggestionJobRequest":
         observation_ids = [item.observationId for item in self.observations]
         candidate_ids = [item.checklistItemId for item in self.candidates]
+        item_codes = [item.itemCode for item in self.catalogCandidates]
         if len(set(observation_ids)) != len(observation_ids):
             raise ValueError("observationId must be unique")
         if len(set(candidate_ids)) != len(candidate_ids):
             raise ValueError("checklistItemId must be unique")
+        if len(set(item_codes)) != len(item_codes):
+            raise ValueError("itemCode must be unique")
+        if self.schemaVersion == 2 and "catalogCandidates" in self.model_fields_set:
+            raise ValueError("catalogCandidates needs schemaVersion 3")
         return self
+
+    @property
+    def catalog_mode(self) -> bool:
+        """schemaVersion 3: run the catalog stage and mark every suggestion with inChecklist."""
+        return self.schemaVersion == CATALOG_SCHEMA_VERSION
 
 
 AnyPhotoJobRequest = Annotated[
@@ -123,15 +161,20 @@ PHOTO_JOB_REQUEST_ADAPTER: TypeAdapter[AnyPhotoJobRequest] = TypeAdapter(
 
 
 class _PhotoJobResult(_ContractModel):
-    schemaVersion: Literal[1, 2] = 1
+    schemaVersion: Literal[1, 2, 3] = 1
     jobId: str = Field(min_length=1, max_length=50)
     attemptNo: int = Field(ge=1)
     stage: PhotoJobStage = "QUALITY_CHECK"
 
     @model_validator(mode="after")
     def version_matches_stage(self) -> "_PhotoJobResult":
-        expected = 1 if self.stage == "QUALITY_CHECK" else DRAFT_ANALYSIS_SCHEMA_VERSION
-        if self.schemaVersion != expected:
+        if self.stage == "QUALITY_CHECK":
+            allowed = {1}
+        elif self.stage == "ITEM_SUGGESTION":
+            allowed = {DRAFT_ANALYSIS_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION}
+        else:
+            allowed = {DRAFT_ANALYSIS_SCHEMA_VERSION}
+        if self.schemaVersion not in allowed:
             raise ValueError("schemaVersion does not match stage")
         return self
 
@@ -170,11 +213,33 @@ class AnalysisMeta(_ContractModel):
 
 
 class SuggestionItem(_ContractModel):
+    """
+    One link from an observation to an item.
+
+    schemaVersion 2: checklistItemId only, and itemCode/inChecklist stay None so they
+    are left out of the message (the v2 server rejects unknown fields). schemaVersion 3:
+    inChecklist is always set; True carries checklistItemId, False carries itemCode.
+    None fields are left out rather than sent as null.
+    """
+
     observationId: str = Field(min_length=1, max_length=50)
-    checklistItemId: int = Field(ge=1)
+    checklistItemId: int | None = Field(default=None, ge=1)
+    itemCode: ItemCode | None = None
+    inChecklist: bool | None = None
     observationText: str = Field(min_length=1, max_length=2000)
     reason: str = Field(min_length=1, max_length=500)
     uncertainty: Uncertainty
+
+    @model_validator(mode="after")
+    def target_matches_in_checklist(self) -> "SuggestionItem":
+        if (self.checklistItemId is None) == (self.itemCode is None):
+            raise ValueError("exactly one of checklistItemId and itemCode is required")
+        in_checklist = self.checklistItemId is not None
+        if self.inChecklist is None and not in_checklist:
+            raise ValueError("a catalog suggestion must set inChecklist=false")
+        if self.inChecklist is not None and self.inChecklist != in_checklist:
+            raise ValueError("inChecklist does not match checklistItemId/itemCode")
+        return self
 
 
 class SuggestionPayload(_ContractModel):
@@ -205,6 +270,13 @@ class PhotoJobCompletedResult(_PhotoJobResult):
             raise ValueError("ITEM_SUGGESTION result needs suggestion only")
         if self.stage == "OBSERVATION":
             raise ValueError("OBSERVATION results are not produced by this worker")
+        if self.suggestion is not None:
+            marked = [item.inChecklist is not None for item in self.suggestion.suggestions]
+            if self.schemaVersion == CATALOG_SCHEMA_VERSION and not all(marked):
+                raise ValueError("schemaVersion 3 suggestions must all set inChecklist")
+            # The v2 server rejects unknown fields: no inChecklist/itemCode at all.
+            if self.schemaVersion == DRAFT_ANALYSIS_SCHEMA_VERSION and any(marked):
+                raise ValueError("schemaVersion 2 suggestions cannot carry inChecklist")
         return self
 
 
