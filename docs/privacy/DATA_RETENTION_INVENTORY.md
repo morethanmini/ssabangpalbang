@@ -58,6 +58,8 @@
 | FCM 토큰·deviceId | `fcm_token` V1:74 | gps(core는 등록 안 함) | 확인 필요(`FCM_ENABLED`: compose 기본 false, example true) | 기기 등록 동안. 무효 토큰 정리 없음(Deferred) | 로그아웃(`DELETE /{deviceId}/fcm-token`), 탈퇴 접수 | 회원 / 백엔드 | 탈퇴 접수 즉시 삭제 `MemberWithdrawalService.requestWithdrawal` + 파기 때 다시 `deletePersonalData` |
 | 탈퇴 원장 | `member_withdrawal` V41 | core | on | `미정(Q10)` | — | — | 유지(`COMPLETED` 기록). 원장 없는 `WITHDRAWN` 회원(운영 3명, 2026-10-27)은 스케줄러가 처리하지 않는다. BE-016 배포 뒤 백업을 확보하고 운영에서 **사람이 backfill SQL을 1회 실행**해 `PENDING` 원장을 만든다(Q5, [F104_CD_RECOVERY_STATUS.md](../ops/F104_CD_RECOVERY_STATUS.md) 8-1-1). V87은 인덱스만 담는다(CD 게이트가 데이터 변경 SQL을 막음). 기존 원장 행은 바꾸지 않음 |
 | 신고(신고자·대상·사유·설명·스냅샷). 스냅샷에는 받은 1:1 쪽지 본문(`target_type='MESSAGE'`, 보낸 사람이 피신고자)도 들어간다(S15P31F104-147, V92). 쪽지 원본이 탈퇴 파기로 지워져도 스냅샷은 남고, 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다 | `content_report` V57·V67·V92 | 후속 | on | 처리 후 1년, 스냅샷은 이의제기 기간 종료 시 파기(PM-010 #1·#2) | 기간 도래 | **정리 작업 없음**(Deferred, G9) | 신고자 연결만 끊음 `deletePersonalData` |
+| 신고 판정(대상·결과·콘텐츠 조치·사유 코드·회원에게 보인 사유·내부 메모·처리 관리자 login_id). 회원 칸은 없고 피신고자는 `content_report.target_owner_id`로 이어진다(S15P31F104-105) | `moderation_decision` V105, `content_report.decision_id` | 후속(운영) | on | 신고 기록과 같이 처리 후 1년, 관리자 접근 기록(신고 판정)으로도 1년(PM-010 #1·#6) | 기간 도래 | **정리 작업 없음**(Deferred, 신고 기록과 같이) | 회원 탈퇴와 무관. 내부 메모에 개인정보를 쓰지 않는다(API 문서 안내) |
+| 회원 제재(경고·소통 제한: 종류·사유 코드·회원에게 보인 사유·내부 메모·관련 판정·시작·종료·처리 관리자·해제)(S15P31F104-105) | `member_sanction` V105 | 후속(운영) | on | 종료 후 1년(경고는 부과 후 1년), 재위반 판단(90일·1년)에 쓴다(PM-009) | 기간 도래, 탈퇴 파기 | 파기 스케줄러(탈퇴), 기간 정리 작업 없음(Deferred) | 탈퇴 파기 때 `deletePersonalData`가 삭제(PM-009 보존·탈퇴) |
 | 챗봇 대화·메시지(질문 원문) | `chatbot_conversation`·`chatbot_message` V1:479·487 | 후속(AI) | 확인 필요(AI `RAG_ENABLED`: example false, 운영 활성화 진행 중) | 활성 회원 상한 `미정(Q4)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
 | 챗봇 "내 위치" 좌표 | 요청 DTO `ChatbotMessageCreateRequest.java:31`(저장·전달 코드 없음) | gps | on(수신만) | 저장하지 않음 | — | — | 해당 없음 |
 | 임장 시작 위치 해시 | `field_visit_start_request.request_fingerprint` V11, 생성 `FieldVisitStartFingerprint.java:19`(좌표 소수 7자리 문자열의 SHA-256, 솔트 없음 → 위치 파생값으로 취급) | gps | on | `미정(Q4·Q9)` | 탈퇴 파기 | 파기 스케줄러 | 삭제 `deletePersonalData` |
@@ -73,7 +75,7 @@
 | 게시글·댓글·좋아요·첨부 | `post`·`post_comment`·`post_like`·`post_attachment` V1:365~404 | 후속 | on | `deleteContents=false`: 작성자 "탈퇴한 회원"으로 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 soft delete와 **본문을 DB에서도 비움**(BE-016 이번 MR, Q3b). 게시글은 빈 값을 막는 DB 제약(V6 `ck_post_title_not_blank`·`ck_post_content_length`) 때문에 **제목을 "삭제된 글", 본문을 "탈퇴한 회원이 삭제한 글입니다."로 덮어쓰고**(`PURGED_POST_TITLE`·`PURGED_POST_CONTENT` :26~27, `softDeleteContents`:149, 결정2), 댓글 본문은 빈 문자열(:169). **이미 소프트 삭제된 글·댓글도 본문을 비운다**(삭제 시각은 유지). 자동 리포트 게시글은 남김. 신고 대응은 `content_report.snapshot`이 따로 보관 |
 | 스터디원 평가 | `member_review`·`member_review_tag` V28·V32·V98 | 후속 | on | 스터디 존속 동안 | 탈퇴 파기 | 파기 스케줄러 | 받은 것 삭제(`deletePersonalData`), 쓴 것은 `deleteContents=true`일 때 삭제(`softDeleteContents`). `deleteContents=false`로 남은 평가는 응답에 작성자가 없다(`MemberReviewItemResponse`). 공개 상태 `status`(PUBLISHED/HIDDEN, V98, S15P31F104-149): 운영자가 숨긴 평가는 목록·요약·새 신고에서 빠지지만 행·원문·작성자 연결은 신고 증거로 그대로 보존한다(물리 삭제는 위 탈퇴 파기만). 신고 스냅샷(`content_report.snapshot`)에는 태그 라벨·좋아요·본문이 남고 작성자는 `target_owner_id`로만 연결된다(관리자 `COMMUNITY` 상세에서만 보임) |
 | 아파트 리뷰·작성 대기 | `apartment_review` V78, `apartment_review_pending` V68(본문 없음) | 후속 | on | `deleteContents=false`: 남김 | 탈퇴 파기(`deleteContents=true`) | 파기 스케줄러 | `deleteContents=true`면 `status='DELETED'`와 **본문 NULL**(`softDeleteContents`:201, BE-016 이번 MR, Q3b). **이미 삭제된 리뷰도 본문을 비우고, 기존 `deleted_reason`(AUTHOR·MERGE 등)은 그대로 둔다**(새로 지우는 리뷰만 `WITHDRAWAL`). 작성 대기 행은 남음 |
-| 스터디 임장 인증 보정 이력 | `apartment_visit_certification_override` V102(회원 ID·사유·관리자 로그인 ID) | 후속 | on | 관리자 감사 기록으로 남김(탈퇴 유예 파기 단계에서 지우지 않음) | 없음(회원 행은 물리 삭제되지 않아 FK CASCADE도 실행되지 않는다) | 없음 | 사유는 1~500자, **개인정보를 쓰지 않는다**(API 문서 안내). 탈퇴(유예 포함) 회원에게는 새 보정을 받지 않는다. 조회·보정은 `apartment_visit_certification_access_log`(V102, 관리자·대상 회원·단지·IP, 사유·참여 내용 없음)에도 남는다. 인증 자체는 저장하지 않고 참여 기록에서 계산(BE-073, PM-025 #8). **미결: 보존 기간(PM-010 #6 관리자 접근 기록 1년과 맞출지) 개인정보 담당 확인 필요** |
+| 스터디 임장 인증 보정 이력 | `apartment_visit_certification_override` V102(회원 ID·사유·관리자 로그인 ID) | 후속 | on | 관리자 감사 기록으로 남김(탈퇴 유예 파기 단계에서 지우지 않음) | 없음(회원 행은 물리 삭제되지 않아 FK CASCADE도 실행되지 않는다) | 없음 | 사유는 1~500자, **개인정보를 쓰지 않는다**(API 문서 안내). 탈퇴(유예 포함) 회원에게는 새 보정을 받지 않는다. 조회·보정은 `apartment_visit_certification_access_log`(V102, 관리자·대상 회원·단지·IP, 사유·참여 내용 없음)에도 남는다. 인증 자체는 저장하지 않고 참여 기록에서 계산(BE-073, PM-025 #8). 열람·보정 기록은 관리자 접근 기록이라 **1년(PM-010 #6, 2026-11-06 PM-010 담당 이상민 결정, 증빙 열람 기록과 같은 방식)**, 정리 작업 없음(Deferred) |
 | 스터디 신청 소개글 | `study_application.intro` V1:184 | gps | on | 탈퇴 파기까지 | 탈퇴 파기 | 파기 스케줄러 | **항상 NULL** `deletePersonalData`:73, 신청 행·상태는 유지 (BE-016 이번 MR, Q3d) |
 | 스터디장이 쓴 스터디 제목·소개·목표·공지·일정(모임 장소)·멤버 | `study`·`study_notice`·`schedule`·`study_member` V1:159~207 | gps | on | 스터디 존속 동안 | — | — | **남김(공동 기록, Q3c).** API.md·웹 안내에 고지. 진행 중 스터디는 취소(`MemberDataPurgeService.java:75`) |
 | 리포트·근거·공개본·동의 | `report` V1:327, `report_evidence` V1:344, `report_publication` V79·V80 | 후속(AI) | 생성 확인 필요(`REPORT_KAFKA_ENABLED` 기본 false) | 스터디 공동 결과물로 유지 | — | — | 남김(고지됨) |
@@ -116,7 +118,7 @@
 | 구분 | 항목 |
 | --- | --- |
 | 탈퇴 접수 즉시 | Refresh Token 전체 폐기, FCM 토큰 삭제, 대기 신청 `REJECTED`, 일반 멤버 `REMOVED` |
-| 14일 뒤 파기(항상) | 거주 증빙 원본 파기 예약(S15P31F104-221, 기능 운영 비활성이라 현재 대상 없음), 계정 익명화, 소셜 계정·선호·관심·팔로우·차단·받은 알림·FCM 토큰 삭제, **탈퇴자가 actor인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED` 알림 삭제**(BE-016 이번 MR), 챗봇 대화, 임장 시작 위치 해시, 받은 스터디원 평가, 전사 구간 삭제, 현장 기록 본문 비움, **스터디 신청 소개글 NULL**(BE-016 이번 MR), 파일명 비움, 사진·음성 원본 삭제, 신고자 연결 끊기, 스터디장인 진행 중 스터디 취소 |
+| 14일 뒤 파기(항상) | 거주 증빙 원본 파기 예약(S15P31F104-221, 기능 운영 비활성이라 현재 대상 없음), 계정 익명화, 소셜 계정·선호·관심·팔로우·차단·받은 알림·FCM 토큰 삭제, **탈퇴자가 actor인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED` 알림 삭제**(BE-016 이번 MR), 챗봇 대화, 임장 시작 위치 해시, 받은 스터디원 평가, 회원 제재 기록(S15P31F104-105), 전사 구간 삭제, 현장 기록 본문 비움, **스터디 신청 소개글 NULL**(BE-016 이번 MR), 파일명 비움, 사진·음성 원본 삭제, 신고자 연결 끊기, 스터디장인 진행 중 스터디 취소 |
 | 14일 뒤 파기(`deleteContents=true`일 때만) | **보낸 쪽지 삭제**(BE-016 이번 MR), 게시글(자동 리포트 제외)·댓글·아파트 리뷰 삭제 처리와 **본문 비움, 게시글 제목 고정 문구로 덮어쓰기**(BE-016 이번 MR, 이미 소프트 삭제된 글·댓글·리뷰 포함, 삭제된 리뷰의 기존 `deleted_reason` 유지), 채팅 본문 비움, 쓴 스터디원 평가 삭제, 채팅 이미지·게시 첨부 원본 삭제 |
 | 남는 것 | `deleteContents=false`인 게시글·댓글·아파트 리뷰(작성자 "탈퇴한 회원"), 채팅·보낸 쪽지(작성자는 파기 뒤 익명화된 닉네임 `탈퇴회원#…`, 유예 14일 동안은 기존 닉네임), 쓴 스터디원 평가(작성자 비노출), 스터디장이 쓴 스터디 제목·소개·공지·모임 장소(공동 기록), 임장 리포트·공개본, 임장 경로, STT·사진 작업 행, AI 실행 이력, 신고 기록(신고자 연결 없음, 처리 후 1년), 탈퇴 원장 |
 | 파기 후에도 일정 기간 남는 사본 | DB 덤프(최대 30일, 복원 검증된 최신 덤프 1개는 다음 백업이 생길 때까지 유지, 4-2절), AI STT 결과 캐시(최대 7일), Kafka STT 토픽(브로커 보존 기간), app·ai 로그(내부 ID만), nginx 로그(IP·UA). 로그 30일은 잠정 목표로 기간 보장 아님(4-1절) |
@@ -146,7 +148,7 @@
 
 보존 기간: **30일은 잠정 목표(Q2)이며 기간 보장이 아니다.** 현재 회전은 크기 기준(app·ai·redis·kafka 10MB×5)이라 로그 양에 따라
 30일보다 짧거나 길게 남을 수 있고, PostgreSQL·nginx는 회전 설정을 아직 확인하지 못했다. 일반 로그에 적용할 법령은 Dani 확인 필요.
-개인정보취급자 접속기록 1년은 `admin_audit_log`(로그인·신고 대상 열람)와 `residence_evidence_access_log`(증빙 열람·거부, S15P31F104-221 Q6에서 별도 테이블로 결정) 두 곳에 적용한다(PM-010 #6). 점검·정리 대상도 두 테이블이다. 이번 작업에서 로그 회전 설정은 바꾸지 않았고,
+개인정보취급자 접속기록 1년은 `admin_audit_log`(로그인·신고 대상 열람), `residence_evidence_access_log`(증빙 열람·거부, S15P31F104-221 Q6에서 별도 테이블로 결정), `apartment_visit_certification_access_log`(임장 인증 열람·보정, S15P31F104-215), `moderation_decision`(신고 판정, S15P31F104-105) 네 곳에 적용한다(PM-010 #6). 점검·정리 대상도 이 네 테이블이다. 이번 작업에서 로그 회전 설정은 바꾸지 않았고,
 `retentioncheck`가 현재 설정을 출력한다.
 
 | 로그 | 위치(근거) | 담기는 값 | 현재 회전 |
@@ -158,6 +160,8 @@
 | nginx access/error | `ssabangpalbang.conf:6~9`(`ssabang_safe`: `$uri`만, 쿼리 제외), `:22~23` | IP·경로·UA | 호스트 logrotate **확인 필요**(`retentioncheck`가 `/etc/logrotate.d/nginx` 출력) |
 | 관리자 접근 기록 | `admin_audit_log` | login_id·IP·행위·대상 | 1년(PM-010 #6), 정리 작업 없음 |
 | 증빙 열람 기록(S15P31F104-221) | `residence_evidence_access_log` | admin ID·login_id·행위·증빙 ID·IP | 1년(PM-010 #6), 정리 작업 없음(Deferred). 월 1회 건수는 `retentioncheck` `EVIDENCE_VIEWS_LAST_31D`·`EVIDENCE_VIEW_DENIALS_LAST_31D` |
+| 임장 인증 열람·보정 기록(S15P31F104-215) | `apartment_visit_certification_access_log` | admin ID·login_id·행위·대상 회원·단지·IP | 1년(PM-010 #6, 2026-11-06 결정), 정리 작업 없음(Deferred) |
+| 신고 판정 기록(S15P31F104-105) | `moderation_decision` | admin ID·login_id·대상·결과·조치·사유 | 1년(PM-010 #1·#6), 정리 작업 없음(Deferred) |
 | CD·ops 출력 | `infra/cd/ops/lib.sh` `mask` | 마스킹된 값, 건수 | 운영자 PC·호스트 파일 |
 | 앱 SDK | Mapbox(`package.json:41` `@rnmapbox/maps` 10.3.5), expo-notifications(core 끔). 크래시·분석 SDK 없음 | Mapbox 텔레메트리 | `미정(Q12)` |
 
@@ -401,6 +405,7 @@ app·ai 로그에 남겨도 되는 값은 내부 ID(memberId, studyId, reportId,
 | `V59` | `backend/src/main/resources/db/migration/V59__add_member_block.sql` |
 | `V68` | `backend/src/main/resources/db/migration/V68__add_apartment_review_pending.sql` |
 | `V102` | `backend/src/main/resources/db/migration/V102__add_apartment_visit_certification_override.sql` |
+| `V105` (S15P31F104-105) | `backend/src/main/resources/db/migration/V105__create_moderation_decision_member_sanction.sql` |
 | `V78` | `backend/src/main/resources/db/migration/V78__create_apartment_review.sql` |
 | `V79`·`V80` | `backend/src/main/resources/db/migration/V79__create_report_publication.sql`, `backend/src/main/resources/db/migration/V80__add_report_publication_withdrawal.sql` |
 | `V82` | `backend/src/main/resources/db/migration/V82__add_admin_audit_log_target.sql` |
@@ -453,6 +458,7 @@ V96은 기존 문의 원장에 업체 수락/거절·유효/무효/분쟁 상태
 | 2026-10-30 | S15P31F104-221 수정 라운드1: 증빙 파기 사유 규칙을 실제 동작으로(탈퇴는 `LEAST(COALESCE(destroy_after, now), now)`, 기존 예약이 없거나 늦을 때만 `MEMBER_PURGED`), `scheduleRetention`은 `STORED` 뒤에만(리뷰 m1·m3) | S15P31F104-221 |
 | 2026-10-30 | S15P31F104-147: 신고 스냅샷 대상에 받은 1:1 쪽지 본문 추가(`content_report.target_type='MESSAGE'`, V91). origin/develop에 V89(S15P31F104-236)가 있고 V88 중복 해소(!163)로 챗봇 생성 추적이 V90을 써서 V91로 정함 | S15P31F104-147 |
 | 2026-11-02 | S15P31F104-149: 스터디원 평가 공개 상태(`member_review.status`, V98) 추가. 숨긴 평가는 노출·집계에서만 빠지고 원문은 보존. `MEMBER_REVIEW` 신고 스냅샷에 태그 라벨·좋아요를 함께 남겨 본문 없는 평가도 스냅샷이 남게 함. 보존 기간·파기 경로 변경 없음 | S15P31F104-149 |
+| 2026-11-06 | S15P31F104-105: 신고 판정 기록(`moderation_decision`)·회원 제재(`member_sanction`, V105) 추가, 제재는 탈퇴 파기 때 삭제. S15P31F104-215의 미결이던 `apartment_visit_certification_access_log` 보존 기간을 관리자 접근 기록 1년(PM-010 #6)으로 정함(PM-010 담당 결정). 정리 작업은 다른 접근 기록과 같이 Deferred | S15P31F104-105 |
 
 ## BE-042 테스트 계약·청구 원장 (2026-11-02)
 
