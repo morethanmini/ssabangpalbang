@@ -15,7 +15,8 @@ public class BillingSourceService {
     private final JdbcTemplate jdbc;
     private final InquiryPolicy policy;
     private final com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard presale;
-    public void validateTerms(long business,BillingTerms terms){presale.requireTerms(business,terms);}
+    private final com.ssafy.ssabangpalbang.broker.service.BrokerBillingGuard broker;
+    public void validateTerms(long business,BillingTerms terms){presale.requireTerms(business,terms);broker.requireTerms(business,terms);}
     public void requireInvoiceBudget(long business,BillingTerms terms,long gross){presale.requireInvoiceBudget(business,terms,gross);}
     public void target(long business, BillingTerms t) {
         String table=switch(t.kind()) {case "PRESALE"->"presale_campaign";case "BROKER"->"broker_office";default->"partner_profile";};
@@ -61,7 +62,7 @@ public class BillingSourceService {
     }
     public boolean unchanged(long business,BillingTerms t,List<BillingViews.Source> sources,Instant at) {
         try {target(business,t);}catch(BusinessException e){return false;}
-        if(!presale.collectible(business,t,at))return false;
+        if(!presale.collectible(business,t,at)||!broker.collectible(business,t,at))return false;
         if(!t.perLead())return true;
         if(!policy.qualificationReady()||!Objects.equals(policy.qualificationPolicyVersion(),t.qualificationPolicyVersion()))return false;
         for(var source:sources) {

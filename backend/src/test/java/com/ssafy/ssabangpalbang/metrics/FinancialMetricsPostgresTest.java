@@ -42,7 +42,8 @@ class FinancialMetricsPostgresTest {
         jdbc.update("INSERT INTO presale_campaign_revision(campaign_id,revision,details,created_by_admin_id,created_at) VALUES (?,1,'{\"regionCode\":\"11680\"}',?,now())",campaign,admin);
         access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(admin);
         billing=new BillingService(jdbc,clock,new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),new BillingSourceService(jdbc,new InquiryPolicy(false,0,null,null,null,false),
-            new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules())));
+            new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules()),
+            new com.ssafy.ssabangpalbang.broker.service.BrokerBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules(),clock)));
         metrics=new FinancialMetricsService(jdbc,clock,new BillingPolicy(true),access);
     }
     BillingViews.Contract signed(String reference,String version) {

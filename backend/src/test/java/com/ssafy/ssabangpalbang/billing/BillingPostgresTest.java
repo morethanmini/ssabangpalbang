@@ -47,7 +47,9 @@ class BillingPostgresTest {
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
     }
     BillingSourceService source(InquiryPolicy policy) {
-        return new BillingSourceService(jdbc,policy,new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,new ObjectMapper().findAndRegisterModules()));
+        var mapper=new ObjectMapper().findAndRegisterModules();
+        return new BillingSourceService(jdbc,policy,new com.ssafy.ssabangpalbang.advertising.service.PresaleBillingGuard(jdbc,mapper),
+            new com.ssafy.ssabangpalbang.broker.service.BrokerBillingGuard(jdbc,mapper,Clock.fixed(billingNow,ZoneOffset.UTC)));
     }
     BillingTerms terms(String version) {
         return new BillingTerms("MOVING",profile,"synthetic-contract",version,from,to,10000L,1000,RoundingMode.DOWN,
@@ -161,13 +163,92 @@ class BillingPostgresTest {
         assertThatThrownBy(()->act(i,"ISSUE")).isInstanceOf(BusinessException.class);
     }
     @Test void brokerChargesOnlyWholeCalendarMonthsAndNeverPerLead() {
-        jdbc.update("UPDATE business_account SET business_type='REAL_ESTATE_BROKER' WHERE id=?",business);
-        long office=jdbc.queryForObject("INSERT INTO broker_office(business_id,created_by_admin_id,updated_by_admin_id,client_request_id,request_fingerprint,details,details_revision,status,row_version,created_at,updated_at) VALUES (?,?,?,?,repeat('a',64),'{\"serviceRegionCodes\":[\"11680\"]}',1,'DRAFT',0,now(),now()) RETURNING id",Long.class,business,admin,admin,UUID.randomUUID());
-        var t=new BillingTerms("BROKER",office,"synthetic-broker","v1",from,to,200000L,1000,RoundingMode.DOWN,"s","c","d","o","a",null,"e");
-        var c=tx.execute(s->service.createContract(business,new BillingRequests.Contract(UUID.randomUUID(),true,t)));
-        tx.executeWithoutResult(s->service.signContract(business,c.id(),new BillingRequests.Sign(UUID.randomUUID(),true,"synthetic")));
+        long office=brokerOffice();var c=brokerContract(office,"v1");
         var i=invoice(c.id());assertThat(i.quantity()).isEqualTo(1);assertThat(i.total()).isEqualTo(220000);assertThat(i.sources()).isEmpty();
         assertThatThrownBy(()->tx.execute(s->service.estimate(business,c.id(),from.plusDays(1),to))).isInstanceOf(BusinessException.class);
+        var c2=brokerContract(office,"v2");
+        assertThatThrownBy(()->invoice(c2.id())).isInstanceOf(BusinessException.class);
+        var replay=new BillingRequests.Invoice(UUID.randomUUID(),true,c.id(),from,to);
+        assertThatThrownBy(()->tx.execute(s->service.createInvoice(business,replay))).isInstanceOf(BusinessException.class);
+    }
+    long brokerOffice() {
+        jdbc.update("UPDATE business_account SET business_type='REAL_ESTATE_BROKER' WHERE id=?",business);
+        return jdbc.queryForObject("INSERT INTO broker_office(business_id,created_by_admin_id,updated_by_admin_id,client_request_id,request_fingerprint,details,details_revision,status,verification,confirmed_business_version,row_version,created_at,updated_at) VALUES (?,?,?,?,repeat('a',64),'{\"serviceRegionCodes\":[\"11680\"]}',1,'VERIFIED',CAST(? AS jsonb),0,0,now(),now()) RETURNING id",Long.class,business,admin,admin,UUID.randomUUID(),
+            "{\"version\":1,\"businessVersion\":0,\"decision\":\"CONFIRM\",\"method\":\"synthetic\",\"evidenceReferences\":[\"synthetic\"],\"checkedAt\":\"2026-11-01T00:00:00Z\",\"validUntil\":\"2027-01-01T00:00:00Z\",\"checks\":{\"registration\":true,\"officeIdentity\":true,\"representative\":true,\"operatingStatus\":true},\"reason\":\"synthetic\"}");
+    }
+    BillingViews.Contract brokerContract(long office,String version) {
+        var t=new BillingTerms("BROKER",office,"synthetic-broker",version,from,to,200000L,1000,RoundingMode.DOWN,"s","c","d","o","a",null,"e");
+        var c=tx.execute(s->service.createContract(business,new BillingRequests.Contract(UUID.randomUUID(),true,t)));
+        return tx.execute(s->service.signContract(business,c.id(),new BillingRequests.Sign(UUID.randomUUID(),true,"synthetic")));
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"suspend","expire","business-change","business-suspend","review-change","malformed-review","future-review","failed-checks","region-invalid","delete"})
+    void brokerSourceChangeBlocksIssueAndPaymentWithoutLosingCreditsOrReversal(String change) {
+        long office=brokerOffice();var c=brokerContract(office,"v1");var draft=invoice(c.id());
+        var issued=act(draft,"ISSUE");var paid=pay(issued,10000,null);UUID receipt=paid.payments().get(0).id();
+        switch(change) {
+            case "suspend" -> jdbc.update("UPDATE broker_office SET status='SUSPENDED' WHERE id=?",office);
+            case "expire" -> jdbc.update("UPDATE broker_office SET verification=jsonb_set(verification,'{validUntil}',to_jsonb(CAST(? AS text))) WHERE id=?",billingNow.toString(),office);
+            case "business-change" -> jdbc.update("UPDATE business_account SET row_version=row_version+1 WHERE id=?",business);
+            case "business-suspend" -> jdbc.update("UPDATE business_account SET status='SUSPENDED' WHERE id=?",business);
+            case "review-change" -> jdbc.update("UPDATE broker_office SET status='DRAFT',verification=NULL,confirmed_business_version=NULL WHERE id=?",office);
+            case "malformed-review" -> jdbc.update("UPDATE broker_office SET verification='{\"validUntil\":\"invalid\"}' WHERE id=?",office);
+            case "future-review" -> jdbc.update("UPDATE broker_office SET verification=jsonb_set(verification,'{checkedAt}',to_jsonb(CAST(? AS text))) WHERE id=?",billingNow.plusSeconds(1).toString(),office);
+            case "failed-checks" -> jdbc.update("UPDATE broker_office SET verification=jsonb_set(verification,'{checks,registration}','false') WHERE id=?",office);
+            case "region-invalid" -> jdbc.update("UPDATE broker_office SET details='{\"serviceRegionCodes\":[\"11999\"]}' WHERE id=?",office);
+            case "delete" -> jdbc.update("UPDATE broker_office SET deleted_at=?,deleted_by_admin_id=? WHERE id=?",Timestamp.from(billingNow),admin,office);
+            default -> throw new AssertionError(change);
+        }
+        var current=tx.execute(s->service.invoice(business,draft.id()));
+        assertThat(current.holdReasons()).contains("SOURCE_CHANGED");
+        assertThatThrownBy(()->pay(current,1000,null)).isInstanceOf(BusinessException.class);
+        var held=act(current,"HOLD");assertThatThrownBy(()->act(held,"RELEASE")).isInstanceOf(BusinessException.class);
+        var reversed=pay(held,10000,receipt);assertThat(reversed.paid()).isZero();
+        var credited=tx.execute(s->service.adjust(business,reversed.id(),new BillingRequests.Adjustment(UUID.randomUUID(),reversed.version(),true,-20000,"OUTAGE","synthetic-outage")));
+        assertThat(credited.originalNet()).isEqualTo(200000);assertThat(credited.net()).isEqualTo(180000);assertThat(credited.total()).isEqualTo(198000);
+        assertThat(credited.payments()).hasSize(2);assertThat(credited.holdReasons()).contains("SOURCE_CHANGED");
+        assertThatThrownBy(()->tx.execute(s->service.estimate(business,c.id(),from,to))).isInstanceOf(BusinessException.class);
+    }
+    @Test void brokerReviewEpochTimestampsAndUnspecifiedExpiryFollowExistingReadinessSemantics() {
+        long office=brokerOffice();
+        jdbc.update("UPDATE broker_office SET verification=jsonb_set(jsonb_set(verification,'{checkedAt}',to_jsonb(CAST(? AS numeric))),'{validUntil}','null') WHERE id=?",now.getEpochSecond(),office);
+        var c=brokerContract(office,"epoch");var i=invoice(c.id());
+        assertThat(i.holdReasons()).isEmpty();assertThat(act(i,"ISSUE").state()).isEqualTo("ISSUED");
+    }
+    @Test void brokerSuspensionBeforeIssuePreservesDraftWithoutIssuingOrAutomaticallyCrediting() {
+        long office=brokerOffice();var i=invoice(brokerContract(office,"suspension").id());
+        jdbc.update("UPDATE broker_office SET status='SUSPENDED' WHERE id=?",office);
+        assertThatThrownBy(()->act(i,"ISSUE")).isInstanceOf(BusinessException.class);
+        var current=tx.execute(s->service.invoice(business,i.id()));
+        assertThat(current.state()).isEqualTo("DRAFT");assertThat(current.issuedAt()).isNull();
+        assertThat(current.total()).isEqualTo(220000);assertThat(current.adjustments()).isEmpty();
+    }
+    @Test void brokerMonthlyInvoiceReplayIsIdempotent() {
+        var c=brokerContract(brokerOffice(),"replay");var request=new BillingRequests.Invoice(UUID.randomUUID(),true,c.id(),from,to);
+        var first=tx.execute(s->service.createInvoice(business,request));
+        var replay=tx.execute(s->service.createInvoice(business,request));
+        assertThat(replay.id()).isEqualTo(first.id());assertThat(replay.total()).isEqualTo(220000);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_operation WHERE business_id=? AND action='INVOICE'",Long.class,business)).isEqualTo(1);
+    }
+    @Test void concurrentBrokerContractVersionsCannotInvoiceTheSameOfficeMonth()throws Exception {
+        long office=brokerOffice();var c1=brokerContract(office,"concurrent-v1");var c2=brokerContract(office,"concurrent-v2");
+        var pool=Executors.newFixedThreadPool(2);var start=new CountDownLatch(1);
+        try {
+            var a=pool.submit(()->{start.await();try{invoice(c1.id());return true;}catch(BusinessException e){return false;}});
+            var b=pool.submit(()->{start.await();try{invoice(c2.id());return true;}catch(BusinessException e){return false;}});start.countDown();
+            assertThat(List.of(a.get(30,TimeUnit.SECONDS),b.get(30,TimeUnit.SECONDS))).containsExactlyInAnyOrder(true,false);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_invoice WHERE business_id=?",Long.class,business)).isEqualTo(1);
+        }finally{pool.shutdownNow();}
+    }
+    @Test void unverifiedBrokerCanKeepDraftButCannotSignAMonthlyContract() {
+        jdbc.update("UPDATE business_account SET business_type='REAL_ESTATE_BROKER' WHERE id=?",business);
+        long office=jdbc.queryForObject("INSERT INTO broker_office(business_id,created_by_admin_id,updated_by_admin_id,client_request_id,request_fingerprint,details,details_revision,status,row_version,created_at,updated_at) VALUES (?,?,?,?,repeat('a',64),'{\"serviceRegionCodes\":[\"11680\"]}',1,'DRAFT',0,now(),now()) RETURNING id",Long.class,business,admin,admin,UUID.randomUUID());
+        var t=new BillingTerms("BROKER",office,"synthetic-unverified","v1",from,to,200000L,1000,RoundingMode.DOWN,"s","c","d","o","a",null,"e");
+        var c=tx.execute(s->service.createContract(business,new BillingRequests.Contract(UUID.randomUUID(),true,t)));
+        assertThat(c.signedAt()).isNull();
+        assertThatThrownBy(()->tx.execute(s->service.signContract(business,c.id(),new BillingRequests.Sign(UUID.randomUUID(),true,"synthetic"))))
+            .isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getErrorCode()).isEqualTo(com.ssafy.ssabangpalbang.global.error.ErrorCode.BILLING_SOURCE_CHANGED));
+        assertThat(tx.execute(s->service.contract(business,c.id())).signedAt()).isNull();
     }
     @Test void multipleSmallCreditsDoNotLeaveAnUnpayableVatRoundingResidue() {
         inquiry();var t=terms("rounding-test");
