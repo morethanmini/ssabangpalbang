@@ -43,7 +43,7 @@ class InquiryQualificationJdbcTest {
         var p=new Binder(new MapConfigurationPropertySource(values)).bind("",Bindable.of(InquiryPolicy.class)).get();
         var access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(7L);
         var metrics=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,0,null,false));
-        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,new InquiryMetricRecorder(jdbc,metrics));
+        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,new InquiryMetricRecorder(jdbc,metrics));
     }
     InquiryAction action(long version,String action,String reason) {
         var mapper=new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,false);
