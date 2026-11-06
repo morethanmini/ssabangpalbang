@@ -1,6 +1,6 @@
 # BE-074 → BE-075 본인확인 연결 계약
 
-대상: S15P31F104-217(박재명) →218(이상민). 현재218은 To Do이고 실제 application 테이블/호출자는 develop에 없다. 테스트용 임의 신청 ID를 받는 앱 API를 만들지 않는다.
+대상: S15P31F104-217(박재명) →218(이상민). 218 호출자는 `ResidenceApplicationService`(V109 `residence_application`, 2026-11-07): 제출·재제출 때 claim, 승인·반려 때 finalize, 취소·보완 기한 초과 때 cancel을 같은 트랜잭션에서 부른다. 본인확인 행이 없으면(복원) 승인을 막고 보완 사유 IDENTITY_REVERIFY로 새 본인확인을 받는다. 테스트용 임의 신청 ID를 받는 앱 API를 만들지 않는다.
 
 ## 앱
 
