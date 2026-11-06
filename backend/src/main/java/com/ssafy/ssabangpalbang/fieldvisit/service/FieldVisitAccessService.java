@@ -41,6 +41,9 @@ public class FieldVisitAccessService {
     public static final String CHECKLIST_ANSWER_PARTICIPANT_ENDED_MESSAGE =
             "임장을 종료한 뒤에는 체크리스트 완료 상태를 변경할 수 없습니다.";
 
+    public static final String CHECKLIST_ITEM_ADD_PARTICIPANT_ENDED_MESSAGE =
+            "임장을 종료한 뒤에는 체크리스트에 항목을 추가할 수 없습니다.";
+
     public static final String FIELD_RECORD_PARTICIPANT_ENDED_MESSAGE =
             "임장을 종료한 뒤에는 현장 기록을 변경할 수 없습니다.";
 
