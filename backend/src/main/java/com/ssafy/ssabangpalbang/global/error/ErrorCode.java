@@ -1703,6 +1703,17 @@ public enum ErrorCode implements ResponseCode {
     IDENTITY_VERIFICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"IDENTITY_VERIFICATION_UNAVAILABLE","현재 본인확인을 사용할 수 없습니다."),
     IDENTITY_VERIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND,"IDENTITY_VERIFICATION_NOT_FOUND","본인확인 요청을 찾을 수 없습니다."),
     IDENTITY_VERIFICATION_STATE_CONFLICT(HttpStatus.CONFLICT,"IDENTITY_VERIFICATION_STATE_CONFLICT","현재 상태에서 본인확인 결과를 사용할 수 없습니다."),
+    // BE-075(S15P31F104-218) 거주 인증 신청·심사
+    RESIDENCE_APPLICATION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "RESIDENCE_APPLICATION_NOT_FOUND",
+            "거주 인증 신청을 찾을 수 없습니다."
+    ),
+    RESIDENCE_APPLICATION_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "RESIDENCE_APPLICATION_STATE_CONFLICT",
+            "현재 상태에서는 거주 인증 신청을 처리할 수 없습니다."
+    ),
     // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
     LOCATION_LEDGER_UNAVAILABLE(
             HttpStatus.SERVICE_UNAVAILABLE,
