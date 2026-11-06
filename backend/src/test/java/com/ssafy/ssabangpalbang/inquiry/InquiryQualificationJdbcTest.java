@@ -24,7 +24,7 @@ class InquiryQualificationJdbcTest {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1","sa","");
         jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
         jdbc.execute("CREATE TABLE member(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
-        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
+        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,business_name VARCHAR DEFAULT 'synthetic partner',status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("""
             CREATE TABLE bm_inquiry(id UUID PRIMARY KEY,member_id BIGINT,recipient_business_id BIGINT,
              kind VARCHAR,resource_id BIGINT,lifecycle VARCHAR DEFAULT 'ACTIVE',contact_status VARCHAR DEFAULT 'REACHABLE',
