@@ -947,6 +947,12 @@ public enum ErrorCode implements ResponseCode {
             "BATCH_RUN_INVALID",
             "실행 요청 값을 확인해 주세요."
     ),
+    // 미매칭 거리 추천(spec-geo-candidate-recommend): aptSeq 대표 주소 지오코딩 백필 동시 실행
+    BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING",
+            "aptSeq 지오코딩 백필이 이미 실행 중입니다."
+    ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
             "STALE_PROCESSING_TOKEN",

@@ -28,6 +28,7 @@ import type { LinkScope } from './linkForm';
 import { LinkRulePanel, type RulesQueryState } from './LinkRulePanel';
 import { ReprocessResultView } from './ReprocessResultView';
 import { exclusionListUrl, listUrl, workspaceUrl, type UnmatchedParams } from './unmatchedFilters';
+import { useGapRecommendation } from './useGapRecommendation';
 import { useMatchRuleApply } from './useMatchRuleApply';
 import { WorkspaceHeader } from './WorkspaceHeader';
 
@@ -36,6 +37,7 @@ import { WorkspaceHeader } from './WorkspaceHeader';
  * 응답 묶음 aptSeq 가 화면 aptSeq 와 다르면(필터를 모르는 서버) 그 묶음을 쓰지 않고 오류로 안내하며,
  * 서버로 보내는 aptSeq(규칙 미리보기·적용, 제외, 224 등록 prefill, 재연결·검수 링크)는 모두 화면 aptSeq 입니다.
  * 224 등록 복귀(linkApartmentId)는 대상으로 미리 고른 뒤 주소에서 지우고(replace), 범위는 URL scope·aptDong 으로 복원합니다.
+ * 추천 아파트 표는 거리 추천(useGapRecommendation, 남은 결손 묶음이 있을 때만 조회·자동 지오코딩 1회) + 검색 선택 + 방금 등록입니다.
  */
 export function WorkspaceView({ aptSeq, params }: { aptSeq: string; params: UnmatchedParams }) {
   const location = useLocation();
@@ -87,8 +89,10 @@ export function WorkspaceView({ aptSeq, params }: { aptSeq: string; params: Unma
     enabled: duplicateInput !== null,
     retry: false,
   });
-  // 중복 확인은 추천 후보(같은 단지 의심)·K-apt 수집 실패 안내에만 씁니다. 실패하면 그 후보 없이 보여 줍니다
+  // 중복 확인은 K-apt 수집 실패 안내에만 씁니다(거리 추천 Q4-B 로 중복 후보는 표 행으로 쓰지 않음). 실패하면 안내 없이 보여 줍니다
   const duplicateResult = duplicateInput !== null ? (duplicateQuery.data ?? null) : null;
+
+  const recommendation = useGapRecommendation(aptSeq, group !== null);
 
   const applyApi = useMatchRuleApply({
     aptSeq,
@@ -196,9 +200,7 @@ export function WorkspaceView({ aptSeq, params }: { aptSeq: string; params: Unma
             if (id !== null) setTargetId(id);
           }}
           registeredId={registeredId}
-          duplicateCandidates={
-            duplicateResult?.verdict === 'DUPLICATE_SUSPECTED' ? duplicateResult.candidates : []
-          }
+          recommendation={recommendation}
           kaptLoadFailed={duplicateResult?.verdict === 'KAPT_LOAD_FAILED'}
           onRegister={() =>
             navigate(

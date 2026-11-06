@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 카카오 주소 검색 API. 검색 결과가 없거나 좌표를 해석할 수 없으면 {@link Optional#empty()},
  * 호출 실패는 {@link ExternalApiException}({@code EXTERNAL_API_FAILED})으로 던진다.
- * {@link #findCandidates(String, int)}는 관리자 수동 등록(S15P31F104-223)용으로 후보 여러 개와 법정동코드를 돌려준다.
+ * {@link #findCandidates(String, int)}는 관리자 수동 등록(S15P31F104-223)·미매칭 거리 추천용으로 후보 여러 개와 법정동코드,
+ * 건물명({@code road_address.building_name}, 참고용)을 돌려준다.
  */
 @Component
 public class KakaoGeocodingClient {
@@ -102,12 +103,14 @@ public class KakaoGeocodingClient {
                 continue;
             }
             JsonNode jibun = document.path("address");
+            JsonNode road = document.path("road_address");
             candidates.add(new GeocodingCandidate(
-                    text(document.path("road_address"), "address_name"),
+                    text(road, "address_name"),
                     text(jibun, "address_name"),
                     text(jibun, "b_code"),
                     longitude,
-                    latitude
+                    latitude,
+                    text(road, "building_name")
             ));
         }
         return List.copyOf(candidates);
