@@ -247,9 +247,20 @@ async def run_once(
 
 
 def _providers() -> tuple[LlmProvider, LlmProvider]:
+    # Same thinking level as the worker (app.messaging.photo_job_runtime).
+    from app.messaging.photo_job_runtime import PHOTO_SUGGESTION_THINKING_LEVEL
+
     return (
-        create_llm_provider(SUGGESTION_SCHEMA, purpose="PHOTO_SUGGESTION"),
-        create_llm_provider(CATALOG_RESPONSE_SCHEMA, purpose="PHOTO_SUGGESTION"),
+        create_llm_provider(
+            SUGGESTION_SCHEMA,
+            purpose="PHOTO_SUGGESTION",
+            thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+        ),
+        create_llm_provider(
+            CATALOG_RESPONSE_SCHEMA,
+            purpose="PHOTO_SUGGESTION",
+            thinking_level=PHOTO_SUGGESTION_THINKING_LEVEL,
+        ),
     )
 
 
@@ -274,7 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     checklist_provider, catalog_provider = _providers()
     configured = _is_configured(checklist_provider) and _is_configured(catalog_provider)
-    print(f"모델 설정됨: {configured} (model={getattr(checklist_provider, 'model', None)})")
+    print(
+        f"모델 설정됨: {configured} (model={getattr(checklist_provider, 'model', None)}, "
+        f"thinking_level={getattr(checklist_provider, 'thinking_level', None) or 'default'})"
+    )
     if not args.yes:
         print(f"--yes 가 없어 모델을 부르지 않았습니다. 부르면 최대 {args.runs * 2}번 호출합니다.")
         return 0

@@ -115,6 +115,8 @@ BE-076 분석(`ssabangpalbang.fieldvisit.photo-draft-analysis.*`): `PHOTO_DRAFT_
 AI: `PHOTO_JOB_ENABLED`, `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `PHOTO_JOB_REQUEST_DLQ_TOPIC`,
 `PHOTO_JOB_CONSUMER_GROUP`, `PHOTO_JOB_MAX_CONCURRENCY`(1 고정), `PHOTO_JOB_TIMEOUT_SECONDS`(60), `PHOTO_JOB_MAX_DELIVERIES`(3),
 `PHOTO_JOB_REDIS_LEASE_SECONDS`(180), `MEDIA_GATEWAY_BASE_URL`·`MEDIA_GATEWAY_INTERNAL_TOKEN`(켜면 필수).
+항목 추천(AI-005) 모델은 `PHOTO_SUGGESTION_AI_*`(없으면 `AI_*`)를 쓴다. Gemini 생각 강도는 코드 기본값이 `low`이고, `PHOTO_SUGGESTION_AI_THINKING_LEVEL`(`minimal`·`low`·`medium`·`high`, `default`면 보내지 않음)로 바꾼다.
+기본 생각 강도에서는 1차가 모델 호출 한 번의 읽기 제한(`AI_READ_TIMEOUT` 20초)을 넘긴 적이 있어 `low`로 둔다(2026-11-06 실측: 관찰문 6개 기준 전체 22~31초 → 6~8초, 추천 결과 같음).
 
 ## 아직 없는 것
 

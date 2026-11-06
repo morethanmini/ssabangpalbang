@@ -87,5 +87,9 @@ def test_photo_job_runtime_builds_suggestion_from_scoped_settings(monkeypatch):
         assert provider.is_configured()
         assert provider.model == "gemini-3.5-flash"
         assert provider.api_key == "photo-key"
+        # Both stages think low (measured 2026-11-06, see PHOTO_SUGGESTION_THINKING_LEVEL).
+        catalog_provider = runtime._service._suggestion._catalog_provider
+        assert provider.thinking_level == "low"
+        assert catalog_provider.thinking_level == "low"
     finally:
         runtime._service.close()
