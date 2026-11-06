@@ -17,6 +17,9 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
  * @MessageMapping 내부 검증 오류는 /user/queue/errors로 해당 사용자에게만 전달되며,
  * 이를 위해 simple broker에 /queue 접두어도 함께 등록한다
  * (사용자별 큐 접두어는 Spring 기본값인 /user를 그대로 사용한다).</p>
+ *
+ * <p>ChatBlockedSenderOutboundInterceptor는 클라이언트로 나가는 공용 토픽 프레임 중
+ * 발신자를 개인 차단한 회원의 세션으로 가는 것을 버린다(BE-035, 토픽·페이로드 계약은 그대로).</p>
  */
 @Configuration
 @EnableWebSocketMessageBroker
@@ -29,6 +32,7 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private static final String BROKER_QUEUE_PREFIX = "/queue";
 
     private final ChatChannelInterceptor chatChannelInterceptor;
+    private final ChatBlockedSenderOutboundInterceptor chatBlockedSenderOutboundInterceptor;
     private final ChatStompErrorHandler chatStompErrorHandler;
 
     @Override
@@ -46,5 +50,11 @@ public class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(chatChannelInterceptor);
+    }
+
+    /** BE-035: 구독 세션별로 발신자를 차단한 회원에게 가는 채팅 프레임을 거른다. */
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(chatBlockedSenderOutboundInterceptor);
     }
 }

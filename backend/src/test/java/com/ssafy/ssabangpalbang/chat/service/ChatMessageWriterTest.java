@@ -18,6 +18,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -59,6 +60,7 @@ class ChatMessageWriterTest {
         ReflectionTestUtils.setField(saved, "id", 1080L);
         ReflectionTestUtils.setField(saved, "createdAt", Instant.parse("2026-07-22T04:40:00Z"));
         when(chatMessageRepository.saveAndFlush(any(ChatMessage.class))).thenReturn(saved);
+        when(chatMessageRepository.findBlockerIdsOfSender(SENDER_ID)).thenReturn(List.of(8L, 9L));
 
         ChatMessage result = chatMessageWriter.saveText(
                 STUDY_ID, SENDER_ID, "내용", "client-message-id", sender
@@ -80,6 +82,8 @@ class ChatMessageWriterTest {
         ChatMessageBroadcastResponse payload = broadcastEvent.payload();
         assertThat(payload.messageId()).isEqualTo(1080L);
         assertThat(payload.sender()).isEqualTo(sender);
+        // BE-035: 같은 저장 트랜잭션에서 계산한 "발신자를 차단한 회원"이 실시간 이벤트에 실린다.
+        assertThat(broadcastEvent.hiddenFromMemberIds()).containsExactlyInAnyOrder(8L, 9L);
         assertThat(pushEvent.messageId()).isEqualTo(1080L);
         assertThat(pushEvent.senderId()).isEqualTo(SENDER_ID);
         assertThat(pushEvent.messageType()).isEqualTo("TEXT");
