@@ -1,5 +1,15 @@
 # BE-074 검증 기록
 
+## 2026-11-06 MR 준비: 개발 완료와 출시 조건 분리
+
+- 사용자 요청에 따라 BE-074의 서버 개발 Done과 실제 서비스 출시를 구분한다. BE-075/218과 FE-038/219는 후행 작업이므로 그 전체 완료를 BE-074에 역으로 요구하지 않는다.11/05 기록의 외부 조건 때문에 In Progress를 유지한 판단은 역사 기록이며, 현재 판정은 [BE-074 현행 완료 기준](../requirements/BE-074.md)을 따른다.
+- 실제 계약·채널·동의/처리방침·실인증·운영 백업/키·배포·수집 활성화는 미실행/미검증이다. 개발 Done 또는 MR 병합이 이 출시 조건을 충족시키지 않으며 기본 비활성·승인 게이트를 유지한다.
+- 최신 develop `0eabeb89`(공개 리포트 비식별 사진 변경)를 정상 merge `a6e14c9b`로 반영했다. 기존 SQL은 수정하지 않았으며 신규V104만 포함한다. V103은 열린 위치 원장 MR !226에 예약돼 있어 **!226 → 본 MR** 병합/적용 순서를 조율한다. 다른 담당자의 SQL 복제·강제 푸시·운영 DB 변경 없음.
+- 통합본의 전체 backend `test --no-daemon --console=plain`: **4002건 중3962 PASS/실패0/오류0/기존 조건부 local 인프라40skip**, BUILD SUCCESSFUL(14m27s). JUnit XML519개는11/06 09:21 KST에 새로 작성됐다. 별도 postgres/STT Kafka E2E/matching-eval을 이 일반 test 수치에 포함하지 않는다.
+- 별도 `postgresTest --tests '*IdentityVerificationFlowPostgresTest'`: **16 PASS/실패·오류·skip0(1m44s)**. 실제 격리 PostgreSQL/Flyway/락/덤프 복원을 사용하며 외부 제공자만 합성 포트다.11/05 수치를 새 통합본의 결과로 재사용하지 않았다.
+- 개인정보 소스 검사1 PASS(기존 allowlist14/실패0), 변경 파일·MR 본문46파일 실제 비밀값 메모리 대조/일치0. 로컬 migration guard PASS(기준0eabeb89, 통합a6e14c9b); 최종 문서 커밋 뒤 동일 SQL을 재확인한다. V104 SHA-256 `CD4E94BA32D18E47912AAD701774B54DAA02E610D43485587EEB8265BEBD49D3`. 기존 적용 SQL/이력 수정 없음.
+- 문서/권한 경계 정리 외 추가 기능·신규 티켓·SP 중복은 없다. MR 생성 이후 현재 head CI/flyway-guard·사람 리뷰·develop 병합을 확인하기 전에는 Jira In Progress를 유지한다. 원격 CI 통과를 로컬 결과로 대신 주장하지 않는다.
+
 ## 2026-11-05 후속: 영속 요청·실명 수명주기 구현 (로컬 검증 완료, 운영 비활성)
 
 - 사용자 승인: 잔여 BE-074 전부 진행, TTL10분/1신청1회/미연결 만료 파기 확정. 기존 티켓/SP/배정 유지. 최신 develop365f54a5를66212034에서 정상 통합. 운영 설정/배포/실사용자 인증 없음.
