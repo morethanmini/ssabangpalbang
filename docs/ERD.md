@@ -550,6 +550,7 @@ erDiagram
 - `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
 - `V72__add_transaction_link_review_and_relink.sql`: 저장 거래 연결 검수 상태, 재연결 이력·항목, 원문 aptSeq 표현식 인덱스(S15P31F104-226, 아래 "V72 기존 매칭 검수·재연결")
 - `V73__add_apartment_transfer_history.sql`: 수동 단지 삭제·이관 이력(S15P31F104-223 검토 반영, 2026-10-26 결정 D1, 아래 "V73 수동 단지 삭제·이관 이력")
+- `V104__create_apt_seq_geocode.sql`: 미매칭 묶음 거리 추천의 aptSeq 대표 주소 카카오 좌표 캐시(spec-geo-candidate-recommend, 아래 "V104 미매칭 묶음 거리 추천 좌표 캐시")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -776,6 +777,22 @@ erDiagram
         TIMESTAMPTZ transferred_at
     }
 
+    APT_SEQ_GEOCODE {
+        VARCHAR_20 apt_seq PK "V104, aptSeq"
+        VARCHAR_25 status "GEOCODED NOT_FOUND NO_ADDRESS SKIPPED_NO_APARTMENT FAILED"
+        VARCHAR_10 address_kind "JIBUN ROAD, GEOCODED일 때만"
+        VARCHAR_10 legal_dong_code "대표 법정동, apartment FK 없음"
+        VARCHAR_300 jibun_address
+        VARCHAR_300 road_address
+        DOUBLE longitude "GEOCODED일 때만"
+        DOUBLE latitude "GEOCODED일 때만"
+        VARCHAR_200 building_name "카카오 참고값"
+        BIGINT source_max_id "transaction_source_record.id 최댓값, FK 없음"
+        VARCHAR_50 error_code "FAILED일 때만"
+        INT attempt_count
+        TIMESTAMPTZ geocoded_at
+    }
+
     APARTMENT {
         BIGINT id PK
         VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
@@ -798,7 +815,7 @@ erDiagram
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
 `apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
 `transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72),
-`apartment_transfer_history`(V73)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment_transfer_history`(V73), `apt_seq_geocode`(V104)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70),
 `transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72), `apartment_transfer_history.transferred_by`(V73)도
 같은 이유로 member FK가 없다
@@ -1009,6 +1026,29 @@ erDiagram
 - 정합성 점검 I9처럼 사라진 아파트 id를 빼고 비교하는 절차는 병합 이력(`absorbed_apartment_ids`)과 함께 이 표의 `manual_apartment_id`도
   뺀다.
 - 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
+
+### V104 미매칭 묶음 거리 추천 좌표 캐시
+
+`V104__create_apt_seq_geocode.sql`(spec-geo-candidate-recommend, 2026-11-05 승인, Jira 없음). 미매칭 실거래 aptSeq 묶음마다 원문에서 고른
+대표 주소(최빈 지번, 없거나 못 찾으면 최빈 도로명)와 그 주소의 카카오 결과(좌표·주소·건물명)를 1행 둔다. 후보 단지·근거는 저장하지 않고 조회 때
+현재 `apartment`·`apartment_transaction`·`apartment_match_rule`·`ingest_gap`에서 계산한다(단지 좌표·병합·규칙이 바뀌어도 캐시를 지우지 않는다).
+규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 17절, API는 [API.md](API.md) "미매칭 묶음 거리 추천 조회".
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apt_seq_geocode` | PK | — | `apt_seq VARCHAR(20)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_status` | `status IN ('GEOCODED', 'NOT_FOUND', 'NO_ADDRESS', 'SKIPPED_NO_APARTMENT', 'FAILED')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_address_kind` | `address_kind IS NULL OR address_kind IN ('JIBUN', 'ROAD')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_coordinate` | `(status = 'GEOCODED') = (longitude IS NOT NULL AND latitude IS NOT NULL AND address_kind IS NOT NULL)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_attempt_count` | `attempt_count >= 1` |
+
+- 컬럼: `status`, `address_kind`, `legal_dong_code`·`legal_dong_name`(대표 법정동), `jibun_address`·`jibun_count`·`road_address`·`road_count`
+  (카카오에 보낸 대표 주소 문자열과 원문 건수), `address_total`(계산에 쓴 원문 건수, 기본 0), `longitude`·`latitude`, `kakao_address`,
+  `building_name`(참고용), `source_max_id`(계산 때 그 aptSeq `transaction_source_record.id` 최댓값, 원문 없이 결손 payload로 계산했으면 NULL),
+  `error_code`(`FAILED`일 때만 `KAKAO_HTTP_{status}`·`KAKAO_IO`, 메시지·URL 없음), `attempt_count`(기본 1), `geocoded_at`(기본 `now()`).
+- FK·추가 인덱스 없음(PK 조회, 백필은 PENDING 결손 aptSeq와 조인). 행 수 상한 ≈ aptSeq 수(수천~수만). `apartment` FK가 없어 병합·이관과
+  무관하고, 데모 리셋(`DemoSeedResetService`)이 보존한다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다. 운영은 배포 뒤 내부 백필 API로 채운다(BATCH_INGEST 17.6).
 
 ### V38 적용 시 기존 데이터
 

@@ -59,6 +59,14 @@ public enum AdminTransactionResponseCode implements ResponseCode {
     ADMIN_TRANSACTION_RECOLLECT_STARTED(
             "ADMIN_TRANSACTION_RECOLLECT_STARTED",
             "실거래 재수집을 시작했습니다."
+    ),
+    ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS(
+            "ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS",
+            "미매칭 실거래 묶음의 거리 추천 조회에 성공했습니다."
+    ),
+    ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED(
+            "ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED",
+            "미매칭 실거래 묶음의 대표 주소 위치를 다시 계산했습니다."
     );
 
     private final String code;

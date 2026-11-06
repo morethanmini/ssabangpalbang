@@ -17,6 +17,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleServic
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapController;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionRecollectService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AptSeqGeocodeService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.GapRecommendationQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transfer.AdminApartmentTransferController;
 import com.ssafy.ssabangpalbang.apartment.admin.transfer.ApartmentTransferService;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
@@ -66,6 +68,7 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
             BASE + "/apartments",
             BASE + "/apartments/merge-candidates",
             BASE + "/transaction-gaps/groups",
+            BASE + "/transaction-gaps/groups/11350-120/recommendations",
             BASE + "/match-rules",
             BASE + "/exclusions",
             BASE + "/transaction-links",
@@ -77,6 +80,7 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
             BASE + "/apartments/merge",
             BASE + "/apartments/3382/transfer",
             BASE + "/transactions/recollect",
+            BASE + "/transaction-gaps/groups/11350-120/recommendations/geocode",
             BASE + "/match-rules",
             BASE + "/exclusions",
             BASE + "/relinks"
@@ -96,6 +100,12 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
 
     @MockitoBean
     private AdminTransactionRecollectService recollectService;
+
+    @MockitoBean
+    private GapRecommendationQueryService recommendationQueryService;
+
+    @MockitoBean
+    private AptSeqGeocodeService geocodeService;
 
     @MockitoBean
     private AdminMatchRuleService matchRuleService;
@@ -199,7 +209,7 @@ class AdminApartmentAccessGuardTest extends AdminApartmentWebMvcTestSupport {
         verifyNoInteractions(
                 adminApartmentService, mergeService, transferService, gapQueryService, recollectService,
                 matchRuleService, exclusionService, reviewQueryService, linkReviewService, relinkEngine,
-                relinkHistoryService
+                relinkHistoryService, recommendationQueryService, geocodeService
         );
     }
 }

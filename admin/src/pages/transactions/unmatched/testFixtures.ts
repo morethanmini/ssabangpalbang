@@ -1,5 +1,10 @@
 import type { MatchKeySet, MatchKeyValue } from '@/api/apartments';
-import type { MatchKeyCompare, TransactionGapGroup } from '@/api/transactionGaps';
+import type {
+  GapRecommendation,
+  GapRecommendationCandidate,
+  MatchKeyCompare,
+  TransactionGapGroup,
+} from '@/api/transactionGaps';
 
 type KeyTriple = [key: string | null, display: string | null, raw: string | null];
 
@@ -90,4 +95,125 @@ export function makeGroup(patch: Partial<TransactionGapGroup> = {}): Transaction
     linkedApartments: [],
     ...patch,
   };
+}
+
+/** 거리 추천 후보(I/O 매트릭스 2행 #2058 기준). patch 로 바꿔 씁니다 */
+export function makeGeoCandidate(
+  patch: Partial<GapRecommendationCandidate> = {},
+): GapRecommendationCandidate {
+  return {
+    rank: 1,
+    apartmentId: 2058,
+    name: '등촌주공2단지',
+    address: '서울특별시 강서구 등촌동 687',
+    source: 'KAPT',
+    legalDongCode: '1150010300',
+    dongName: '등촌동',
+    completionYearMonth: '1994-11',
+    latitude: 37.5531,
+    longitude: 126.8611,
+    distanceMeters: 55,
+    distanceTied: true,
+    buildYearDiff: 0,
+    complexNumber: 2,
+    dongSeriesMatchCount: 117,
+    linkedTransactionCount: 0,
+    matcherCandidate: true,
+    removedRule: false,
+    ...patch,
+  };
+}
+
+/**
+ * I/O 매트릭스 2행: aptSeq 11500-54(AMBIGUOUS, 동 201~206 117건 + 빈 동 22건). #2058·#4746 좌표 같음(55m 동률),
+ * 동 번호 앞자리 2 ↔ 2단지 일치로 #2058 이 1번.
+ */
+export function makeRecommendation(patch: Partial<GapRecommendation> = {}): GapRecommendation {
+  return {
+    aptSeq: '11500-54',
+    status: 'GEOCODED',
+    stale: false,
+    geocodeCalled: false,
+    representative: {
+      addressKind: 'JIBUN',
+      jibunAddress: '서울특별시 강서구 등촌동 687',
+      jibunCount: 131,
+      roadAddress: '서울특별시 강서구 강서로56길 17',
+      roadCount: 70,
+      addressTotal: 139,
+      legalDongCode: '1150010300',
+      legalDongName: '등촌동',
+      buildYear: '1994',
+      numericDongCount: 117,
+    },
+    geocode: {
+      latitude: 37.5535,
+      longitude: 126.8615,
+      kakaoAddress: '서울 강서구 등촌동 687',
+      buildingName: '등촌주공1,2단지아파트',
+      geocodedAt: '2026-11-05T10:00:00+09:00',
+    },
+    candidates: [
+      makeGeoCandidate(),
+      makeGeoCandidate({
+        rank: 2,
+        apartmentId: 4746,
+        name: '등촌주공1단지',
+        complexNumber: 1,
+        dongSeriesMatchCount: 0,
+      }),
+    ],
+    emptyReason: null,
+    nearestDistanceMeters: null,
+    hiddenTiedCount: 0,
+    maxDistanceMeters: 1000,
+    failure: null,
+    ...patch,
+  };
+}
+
+/** 11500-54 묶음(매처 후보 #2058·#4746·#9000, AMBIGUOUS) */
+export function makeDeungchonGroup(patch: Partial<TransactionGapGroup> = {}): TransactionGapGroup {
+  return makeGroup({
+    aptSeq: '11500-54',
+    aptNames: ['등촌1,2단지주공아파트'],
+    sigunguCodes: ['11500'],
+    legalDongs: [{ code: '1150010300', name: '등촌동' }],
+    roadAddresses: [],
+    jibuns: ['687'],
+    buildYears: ['1994'],
+    countsByDong: { '201': 20, '202': 20, '203': 20, '204': 20, '205': 20, '206': 17, '': 22 },
+    countsByReason: { AMBIGUOUS_MATCH: 139 },
+    pendingGapCount: 139,
+    candidateApartmentIds: [2058, 4746, 9000],
+    candidateWarnings: [
+      {
+        apartmentId: 2058,
+        exists: true,
+        apartmentName: '등촌주공2단지',
+        address: '서울특별시 강서구 등촌동 687',
+        completionYearMonth: '1994-11',
+        warnings: ['MULTIPLE_ROAD_CANDIDATES'],
+      },
+      {
+        apartmentId: 4746,
+        exists: true,
+        apartmentName: '등촌주공1단지',
+        address: '서울특별시 강서구 등촌동 687',
+        completionYearMonth: '1994-11',
+        warnings: ['BUILD_YEAR_GAP', 'MULTIPLE_ROAD_CANDIDATES'],
+      },
+      {
+        apartmentId: 9000,
+        exists: true,
+        apartmentName: '등촌다른단지',
+        address: '서울특별시 강서구 등촌동 1',
+        completionYearMonth: null,
+        warnings: [],
+      },
+    ],
+    linkedApartments: [{ apartmentId: 9001, name: '등촌저장단지', transactionCount: 3 }],
+    storedTransactionCount: 3,
+    ...patch,
+  });
 }

@@ -798,6 +798,11 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
         m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
+        // V104 apt_seq_geocode(미매칭 거리 추천)
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_status",List.of("status","geocoded","not_found","no_address","skipped_no_apartment","failed"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_address_kind",List.of("address_kind is null","jibun","road"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_coordinate",List.of("status","geocoded","longitude is not null","latitude is not null","address_kind is not null"));
+        m.put("apt_seq_geocode.ck_apt_seq_geocode_attempt_count",List.of("attempt_count >= 1"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));

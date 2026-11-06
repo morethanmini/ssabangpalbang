@@ -14,6 +14,8 @@ import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminMatchRuleServic
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapController;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionGapQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.AdminTransactionRecollectService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.AptSeqGeocodeService;
+import com.ssafy.ssabangpalbang.apartment.admin.transaction.GapRecommendationQueryService;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.request.MatchRuleRequest;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.MatchRuleApplyResponse;
 import com.ssafy.ssabangpalbang.apartment.admin.transaction.dto.response.ReprocessSummary;
@@ -108,6 +110,12 @@ class ApartmentAdminSessionIntegrationTest {
 
     @MockitoBean
     private AdminTransactionRecollectService recollectService;
+
+    @MockitoBean
+    private GapRecommendationQueryService recommendationQueryService;
+
+    @MockitoBean
+    private AptSeqGeocodeService geocodeService;
 
     @BeforeEach
     void setupRedisIoOnly() {

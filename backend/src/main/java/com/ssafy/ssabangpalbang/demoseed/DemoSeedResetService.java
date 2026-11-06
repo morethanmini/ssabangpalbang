@@ -22,7 +22,8 @@ import java.util.Set;
  *
  * <p><b>보존 대상</b>은 다시 만드는 비용이 큰 참조 데이터뿐이다 — 아파트 마스터·실거래·이미지,
  * 아파트 RAG 색인, 배치 적재 원장(작업 원장·결손 원장·수동 매칭 규칙), 아파트 K-apt 연결 결정,
- * 병합 별칭·병합 이력(V70), 실거래 원문·결손 제외 규칙(V71), 연결 검수·재연결 이력(V72), 수동 단지 이관 이력(V73), Flyway 이력,
+ * 병합 별칭·병합 이력(V70), 실거래 원문·결손 제외 규칙(V71), 연결 검수·재연결 이력(V72), 수동 단지 이관 이력(V73),
+ * 미매칭 거리 추천 좌표 캐시(V104), Flyway 이력,
  * PostGIS 시스템 테이블.
  * 수동 매칭 규칙의 {@code created_by}, 제외 규칙의 {@code created_by}·{@code deleted_by}({@code ADMIN:n} 문자열), 아파트의
  * {@code created_by}·{@code updated_by}, 연결 결정의 {@code decided_by}, 병합 이력의 {@code merged_by}, 이관 이력의
@@ -61,7 +62,9 @@ public class DemoSeedResetService {
             "transaction_link_review",
             "transaction_relink_history",
             "transaction_relink_item",
-            "apartment_transfer_history"
+            "apartment_transfer_history",
+            // 미매칭 거리 추천 좌표 캐시(V104). 비우면 aptSeq 수천 개를 카카오로 다시 지오코딩해야 한다
+            "apt_seq_geocode"
     );
 
     /**
