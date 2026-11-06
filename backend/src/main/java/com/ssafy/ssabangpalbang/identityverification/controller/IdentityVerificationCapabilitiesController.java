@@ -25,12 +25,12 @@ public class IdentityVerificationCapabilitiesController {
     private final IdentityVerificationCapabilitiesService service;
 
     @GetMapping
-    @Operation(summary = "본인확인 비활성 계약 조회", description = "항상 DISABLED/no-store. 모든 query parameter를 거부하고 인증 요청·결과를 생성하지 않습니다.")
+    @Operation(summary = "본인확인 사용 가능 여부", description = "기본 DISABLED/no-store. 승인된 서버 설정만 반영하며 모든 query parameter를 거부합니다. 이 조회는 인증 요청·결과를 생성하지 않습니다.")
     public ResponseEntity<ApiResponse<IdentityVerificationCapabilitiesResponse>> get(
             @RequestParam MultiValueMap<String, String> parameters) {
         if (!parameters.isEmpty()) throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(IdentityVerificationResponseCode.IDENTITY_VERIFICATION_CAPABILITIES_SUCCESS,
-                        service.disabled()));
+                        service.capabilities()));
     }
 }

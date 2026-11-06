@@ -81,7 +81,7 @@ NEED_BYTES=$(( DB_BYTES * 3 + 2 * 1024 * 1024 * 1024 ))
 kv DB_BYTES "$DB_BYTES"; kv HOST_FREE_BYTES "$FREE_BYTES"
 [ "$FREE_BYTES" -ge "$NEED_BYTES" ] || fail INSUFFICIENT_DISK "free=$FREE_BYTES need=$NEED_BYTES"
 DUMP=$WORK/prod-$TS.dump
-docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' > "$DUMP" 2>"$WORK/dump.err" \
+docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl --exclude-table-data=public.identity_verification_request' > "$DUMP" 2>"$WORK/dump.err" \
   || fail PG_DUMP_FAILED "$(tail -3 "$WORK/dump.err" | mask | tr '\n' ' ')"
 [ -s "$DUMP" ] || fail PG_DUMP_EMPTY "$DUMP"
 sha256sum "$DUMP" > "$DUMP.sha256"

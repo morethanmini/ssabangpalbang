@@ -30,6 +30,9 @@ public class MemberDataPurgeRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public void deletePersonalData(Long memberId, Instant purgedAt) {
+        // BE-074: remove encrypted verified names and member-bound requests at the existing account purge point.
+        // Reviewer access evidence has no member FK/name and retains its independent one-year lifecycle.
+        jdbcTemplate.update("DELETE FROM identity_verification_request WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_performance_event WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_metric_viewer WHERE member_id = ?", memberId);
         jdbcTemplate.update("UPDATE business_metric_grant_audit SET member_id = NULL WHERE member_id = ?", memberId);
