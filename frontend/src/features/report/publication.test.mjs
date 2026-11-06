@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  detailPublicPhotos,
   excludedPhotoLines,
   hasPublication,
   isPublicationGone,
@@ -44,4 +45,16 @@ test('철회·없음은 다시 시도해도 같은 결과라 별도 문구를 �
   assert.equal(isPublicationGone('REPORT_NOT_FOUND'), true);
   assert.equal(isPublicationGone('COMMON_INTERNAL_ERROR'), false);
   assert.equal(publicationErrorMessage(undefined), '공개 리포트를 불러오지 못했어요.');
+});
+
+test('리포트 상세 공개 사진은 살아 있는 공개본에 사진이 있을 때만 보인다', () => {
+  const photo = { photoId: 501, category: '교통', url: 'https://media.test/501.jpg', expiresAt: null };
+  assert.deepEqual(detailPublicPhotos({ publicationId: 31, photos: [photo] }), {
+    publicationId: 31,
+    photos: [photo],
+  });
+  assert.equal(detailPublicPhotos({ publicationId: 31, photos: [] }), null);
+  assert.equal(detailPublicPhotos(null), null);
+  assert.equal(detailPublicPhotos(undefined), null);
+  assert.equal(detailPublicPhotos({ publicationId: 0, photos: [photo] }), null);
 });

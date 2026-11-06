@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportDetailResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
 import com.ssafy.ssabangpalbang.report.service.ReportDetailService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +98,12 @@ class ReportDetailControllerTest {
                         .value(true))
                 .andExpect(jsonPath("$.data.favoritedByMe").value(true))
                 .andExpect(jsonPath("$.data.favoriteCount").value(4))
+                .andExpect(jsonPath("$.data.publication.publicationId")
+                        .value(31))
+                .andExpect(jsonPath("$.data.publication.photos[0].photoId")
+                        .value(501))
+                .andExpect(jsonPath("$.data.publication.photos[0].url")
+                        .value("https://media.example/masked/501.jpg"))
                 .andExpect(jsonPath("$.data.completedAt")
                         .value("2026-07-25T15:01:30+09:00"));
 
@@ -261,7 +269,16 @@ class ReportDetailControllerTest {
                 4,
                 700L,
                 OffsetDateTime.parse("2026-07-25T15:01:30+09:00"),
-                OffsetDateTime.parse("2026-07-25T15:01:31+09:00")
+                OffsetDateTime.parse("2026-07-25T15:01:31+09:00"),
+                new ReportDetailResponse.DetailPublication(
+                        31L,
+                        List.of(new ReportPublicationResponse.PhotoView(
+                                501L,
+                                "교통",
+                                "https://media.example/masked/501.jpg",
+                                Instant.parse("2026-07-25T07:00:00Z")
+                        ))
+                )
         );
     }
 }

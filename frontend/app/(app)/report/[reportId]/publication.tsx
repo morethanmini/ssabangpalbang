@@ -39,6 +39,7 @@ import {
   type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
 import { useStudyDetail } from '@/features/study/useStudyDetail';
+import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 
 type FlowAction =
   | { kind: 'consent' }
@@ -106,6 +107,8 @@ export default function ReportPublicationSettingsScreen() {
       await queryClient.invalidateQueries({ queryKey: publicationPreviewQueryKey(reportId) });
       // 공개·철회는 단지 리포트 목록의 publicationId 와 공개본 조회 결과를 바꾼다.
       await queryClient.invalidateQueries({ queryKey: ['report-publication'] });
+      // 리포트 상세의 공개 사진(publication)도 공개·철회·동의 철회·사진 승인 철회에 따라 바뀐다.
+      await queryClient.invalidateQueries({ queryKey: reportDetailQueryKey(reportId) });
       if (Number.isSafeInteger(apartmentId) && apartmentId > 0) {
         await queryClient.invalidateQueries({ queryKey: ['apartment', apartmentId, 'reports'] });
       }
