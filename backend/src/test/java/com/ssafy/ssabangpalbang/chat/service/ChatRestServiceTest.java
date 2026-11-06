@@ -484,7 +484,7 @@ class ChatRestServiceTest {
         when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
                 .thenReturn(Optional.of(message));
         doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
-                .when(ugcRulesAgreementService).requireAgreed(MEMBER_ID);
+                .when(ugcRulesAgreementService).requireWritable(MEMBER_ID);
 
         assertThatThrownBy(() -> chatRestService.editMessage(
                 STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("고친 내용")

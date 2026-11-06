@@ -47,7 +47,7 @@ public class StudyNoticeService {
         requireLeader(study, memberId, ErrorCode.STUDY_NOTICE_CREATE_FORBIDDEN);
         requireWritable(study, ErrorCode.STUDY_NOTICE_CREATE_NOT_ALLOWED);
         String content = normalizeContent(request.content());
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         StudyNotice notice = studyNoticeRepository.save(StudyNotice.create(studyId, content));
         notificationWriter.notifyCreated(study, notice, memberId);
         return StudyNoticeResponse.from(notice);
@@ -98,7 +98,7 @@ public class StudyNoticeService {
         if (request.content() == null) {
             throw new BusinessException(ErrorCode.STUDY_NOTICE_UPDATE_EMPTY);
         }
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         notice.updateContent(normalizeContent(request.content()));
         studyNoticeRepository.flush();
         return StudyNoticeResponse.from(notice);

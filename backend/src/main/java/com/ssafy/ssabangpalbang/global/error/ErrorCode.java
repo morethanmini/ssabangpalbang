@@ -1210,6 +1210,11 @@ public enum ErrorCode implements ResponseCode {
             "UGC_RULES_VERSION_MISMATCH",
             "이용 규칙이 바뀌었어요. 최신 규칙을 확인한 뒤 다시 동의해 주세요."
     ),
+    COMMUNICATION_RESTRICTED(
+            HttpStatus.FORBIDDEN,
+            "COMMUNICATION_RESTRICTED",
+            "소통 제한 기간에는 글·댓글·채팅·쪽지·리뷰를 쓸 수 없어요."
+    ),
     STUDY_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "STUDY_SCHEDULE_NOT_FOUND", "등록된 임장 일정을 찾을 수 없습니다."),
     STUDY_SCHEDULE_ALREADY_EXISTS(HttpStatus.CONFLICT, "STUDY_SCHEDULE_ALREADY_EXISTS", "이미 등록된 임장 일정이 있습니다."),
     STUDY_SCHEDULE_TIME_INVALID(HttpStatus.BAD_REQUEST, "STUDY_SCHEDULE_TIME_INVALID", "종료 시각은 시작 시각보다 늦어야 합니다."),

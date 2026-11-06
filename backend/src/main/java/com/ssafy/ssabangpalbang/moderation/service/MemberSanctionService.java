@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
+import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsResponse;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository.NewSanction;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository.Row;
@@ -20,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 회원 제재 부과·이력 조회(BE-022, PM-009). COMMUNITY 관리자만 부른다(경로 규칙). 판정과 별개로 부른다.
@@ -81,6 +83,29 @@ public class MemberSanctionService {
         return repository.findByMember(memberId).stream().map(row -> toResponse(row, now)).toList();
     }
 
+    /**
+     * 소통 쓰기 전에 부른다(BE-025). 정리 작업 없이 요청마다 종료 시각으로 판정해 제때 풀린다(PM-009 #2).
+     * 앱은 data.restrictedUntil로 언제까지 막히는지 보여 준다.
+     */
+    @Transactional(readOnly = true)
+    public void requireNotRestricted(Long memberId) {
+        repository.findRestrictedUntil(memberId, clock.instant()).ifPresent(until -> {
+            throw new BusinessException(ErrorCode.COMMUNICATION_RESTRICTED, Map.of("restrictedUntil", until));
+        });
+    }
+
+    /** 내 제재 조회(BE-025, PM-009 #4). 내부 메모·관리자 정보는 빼고, 지금 제한 중이면 마지막 종료 시각을 같이 준다. */
+    @Transactional(readOnly = true)
+    public MyMemberSanctionsResponse listMine(Long memberId) {
+        Instant now = clock.instant();
+        return new MyMemberSanctionsResponse(
+                repository.findRestrictedUntil(memberId, now).orElse(null),
+                repository.findByMember(memberId).stream()
+                        .map(row -> MyMemberSanctionsResponse.Item.from(row, isActive(row, now)))
+                        .toList()
+        );
+    }
+
     private void notifyMember(Row row) {
         String reason = ModerationNotifier.reasonLine(row.reasonCode(), row.publicReason());
         String title;
@@ -96,11 +121,15 @@ public class MemberSanctionService {
         notifier.send(row.memberId(), "MEMBER_SANCTION", title, body, "MEMBER_SANCTION:" + row.id());
     }
 
-    private static MemberSanctionResponse toResponse(Row row, Instant now) {
-        boolean active = row.endsAt() != null
+    private static boolean isActive(Row row, Instant now) {
+        return row.endsAt() != null
                 && row.releasedAt() == null
                 && !row.startsAt().isAfter(now)
                 && now.isBefore(row.endsAt());
+    }
+
+    private static MemberSanctionResponse toResponse(Row row, Instant now) {
+        boolean active = isActive(row, now);
         return new MemberSanctionResponse(
                 row.id(),
                 row.memberId(),

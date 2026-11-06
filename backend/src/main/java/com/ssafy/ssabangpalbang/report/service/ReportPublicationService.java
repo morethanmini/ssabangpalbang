@@ -176,7 +176,7 @@ public class ReportPublicationService {
             return find(live.get());
         }
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         Assessment assessment = assess(source);
         if (assessment.blockers().contains(Blocker.REPORT_NOT_READY)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);

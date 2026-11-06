@@ -225,7 +225,7 @@ class MemberMessageServiceTest {
                 .isEqualTo(NOTIFICATION_ID);
         verify(followRepository, never())
                 .findByFollowerIdAndFollowingId(any(), any());
-        verify(ugcRulesAgreementService, never()).requireAgreed(any());
+        verify(ugcRulesAgreementService, never()).requireWritable(any());
         verifyNoInteractions(memberMessageWriter);
     }
 

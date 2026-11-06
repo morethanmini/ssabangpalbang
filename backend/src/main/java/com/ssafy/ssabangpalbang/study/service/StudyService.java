@@ -80,7 +80,7 @@ public class StudyService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         Apartment apartment = apartmentRepository.findById(request.apartmentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_NOT_FOUND));
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
 
         Study study = studyRepository.save(Study.create(
                 apartment.getId(),
@@ -131,7 +131,7 @@ public class StudyService {
                 ? null
                 : validateCapacityNotBelowMembers(studyId, request.capacity());
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         study.updateDetails(request.title(), request.intro(), request.goal());
         if (request.capacity() != null) {
             study.changeCapacity(request.capacity());

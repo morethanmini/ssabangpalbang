@@ -249,7 +249,7 @@ public class ChatRestService {
             throw new BusinessException(ErrorCode.CHAT_MESSAGE_TYPE_INVALID);
         }
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         String content = request.content().strip();
         textModerationService.rejectIfBlockedInStudyChat(content);
         message.editContent(content, Instant.now());

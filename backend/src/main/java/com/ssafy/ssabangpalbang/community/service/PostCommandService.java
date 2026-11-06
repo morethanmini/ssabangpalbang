@@ -100,7 +100,7 @@ public class PostCommandService {
                 lockAndValidateFiles(memberId, fileIds);
         validateFilesAreUnused(fileIds);
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         Post post = postRepository.save(Post.createMemberPost(
                 member.getId(),
                 boardType,
@@ -165,7 +165,7 @@ public class PostCommandService {
             );
         }
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         // 고친 뒤의 제목·본문 전체를 점검한다. 거부되면 엔티티를 바꾸기 전에 끝낸다.
         String nextTitle = patch.titlePresent() ? patch.title() : post.getTitle();
         String nextContent = patch.contentPresent() ? patch.content() : post.getContent();

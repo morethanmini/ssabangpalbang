@@ -78,6 +78,27 @@ public class MemberSanctionRepository {
                 .map(Timestamp::toInstant);
     }
 
+    /**
+     * 지금 소통 제한 중이면 이어 붙인 연장까지 포함한 마지막 종료 시각(BE-025, PM-009 #2).
+     * 끝나지 않은 행 중 가장 이른 시작이 지금 이전이어야 제한 중이다. 아직 시작 안 한 연장만 있으면 제한이 아니다.
+     */
+    public Optional<Instant> findRestrictedUntil(Long memberId, Instant now) {
+        return jdbc.sql("""
+                        SELECT max(ends_at)
+                        FROM member_sanction
+                        WHERE member_id = :memberId
+                          AND sanction_type = 'COMMUNICATION_RESTRICTION'
+                          AND released_at IS NULL
+                          AND ends_at > :now
+                        HAVING min(starts_at) <= :now
+                        """)
+                .param("memberId", memberId)
+                .param("now", Timestamp.from(now))
+                .query(Timestamp.class)
+                .optional()
+                .map(Timestamp::toInstant);
+    }
+
     public Row insert(NewSanction sanction) {
         return jdbc.sql("""
                         INSERT INTO member_sanction (
