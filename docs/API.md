@@ -39165,6 +39165,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
@@ -39323,7 +39324,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
   다시 보내면 흡수 대상이 이미 없어 `404 APARTMENT_NOT_FOUND`다.
 - **이전 대상(스키마의 `REFERENCES apartment` 전수):**
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
-    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
+    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물), `residence_application`(V109 거주 인증, BE-075)
   - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)·`apartment_visit_certification_override`(V102 임장 인증 보정 이력, BE-073)도 그대로 이전한다.
   - `apartment_review`(V78, 회원당 지우지 않은 리뷰 1개): 대표·흡수 아파트에 같은 회원의 지우지 않은 리뷰가 겹치면 가장 최근에 고친
     것(`updated_at`, 같으면 `id`가 큰 것)만 남기고 나머지는 `status=DELETED`(`deleted_reason=MERGE`)로 바꾼 뒤(대표 쪽 리뷰도
@@ -39409,6 +39410,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
@@ -39493,6 +39495,7 @@ URI: /api/v1/admin/apartment/apartments/merge
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
