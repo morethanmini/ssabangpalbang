@@ -135,8 +135,8 @@ public class AdminModerationQueryService {
                 .orElseThrow(() -> new BusinessException(notFound));
     }
 
-    /** 다른 권한 경로의 대상 유형은 400. */
-    private static ContentReportTargetType requireInScope(AdminPermission scope, ContentReportTargetType type) {
+    /** 다른 권한 경로의 대상 유형은 400. 판정(ModerationDecisionService)도 같은 경로 규칙을 쓴다. */
+    static ContentReportTargetType requireInScope(AdminPermission scope, ContentReportTargetType type) {
         if (permissionOf(type) != scope) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }

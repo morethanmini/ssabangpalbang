@@ -1,0 +1,407 @@
+package com.ssafy.ssabangpalbang.moderation;
+
+import com.ssafy.ssabangpalbang.admin.domain.AdminPermission;
+import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
+import com.ssafy.ssabangpalbang.apartmentreview.service.ApartmentReviewService;
+import com.ssafy.ssabangpalbang.community.service.PostQueryService;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
+import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
+import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.response.MemberSanctionResponse;
+import com.ssafy.ssabangpalbang.moderation.dto.response.ModerationDecisionResponse;
+import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
+import com.ssafy.ssabangpalbang.moderation.service.ModerationDecisionService;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.images.builder.ImageFromDockerfile;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** BE-022 신고 판정·콘텐츠 조치·회원 제재와 V105 테이블을 실제 PostgreSQL에서 확인한다. */
+@Tag("postgres")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=false",
+        "management.health.redis.enabled=false"
+})
+@ActiveProfiles("test")
+@Testcontainers
+class ModerationDecisionPostgresTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = buildContainer();
+
+    private static PostgreSQLContainer<?> buildContainer() {
+        ImageFromDockerfile image = new ImageFromDockerfile(
+                "ssabangpalbang-postgres-test",
+                false
+        ).withDockerfile(Path.of("..", "infra", "postgres", "Dockerfile"));
+        String imageId = image.get();
+        return new PostgreSQLContainer<>(
+                DockerImageName.parse(imageId)
+                        .asCompatibleSubstituteFor("postgres")
+        )
+                .withDatabaseName("ssabangpalbang_test")
+                .withUsername("test")
+                .withPassword("test");
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.flyway.enabled", () -> "true");
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", () -> 6379);
+        registry.add("spring.kafka.bootstrap-servers", () -> "127.0.0.1:9092");
+    }
+
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired ModerationDecisionService decisionService;
+    @Autowired MemberSanctionService sanctionService;
+    @Autowired PostQueryService postQueryService;
+    @Autowired ApartmentReviewService apartmentReviewService;
+    @Autowired MemberDataPurgeRepository memberDataPurgeRepository;
+
+    private Long authorId;
+    private Long reporterId;
+    private Long otherReporterId;
+    private Long apartmentId;
+    private Long studyId;
+    private AdminPrincipal community;
+    private AdminPrincipal review;
+
+    @BeforeEach
+    void setUp() {
+        for (String table : List.of(
+                "notification", "content_report", "member_sanction", "moderation_decision",
+                "admin_audit_log", "admin_account_permission", "admin_account",
+                "apartment_review", "chat_message", "post_comment", "post",
+                "study_member", "study", "apartment", "member"
+        )) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
+        authorId = insertMember("author@example.com", "작성자");
+        reporterId = insertMember("reporter@example.com", "신고자");
+        otherReporterId = insertMember("other@example.com", "다른신고자");
+        apartmentId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment (complex_code, name, longitude, latitude)
+                VALUES ('BE022', '판정 테스트 아파트', 127.0, 37.5)
+                RETURNING id
+                """, Long.class);
+        studyId = jdbcTemplate.queryForObject("""
+                INSERT INTO study (apartment_id, leader_id, title, goal, capacity, status)
+                VALUES (?, ?, '판정 스터디', '검증', 4, 'IN_PROGRESS')
+                RETURNING id
+                """, Long.class, apartmentId, authorId);
+        Long adminId = jdbcTemplate.queryForObject("""
+                INSERT INTO admin_account (login_id, password_hash, name)
+                VALUES ('moderator', 'hash', '운영자')
+                RETURNING id
+                """, Long.class);
+        community = new AdminPrincipal(adminId, "moderator", "운영자", Set.of(AdminPermission.COMMUNITY));
+        review = new AdminPrincipal(adminId, "moderator", "운영자", Set.of(AdminPermission.REVIEW));
+    }
+
+    @Test
+    void 글_숨김_판정은_열린_신고를_닫고_앱에서_빼며_신고자와_작성자에게_알리고_숨김을_되돌릴_수_있다() {
+        Long postId = insertPost();
+        insertReport(reporterId, "POST", postId, "RECEIVED");
+        insertReport(otherReporterId, "POST", postId, "IN_REVIEW");
+        Long oldReport = insertReport(insertMember("old@example.com", "예전신고자"), "POST", postId, "DISMISSED");
+
+        ModerationDecisionResponse decision = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId, request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, "다른 회원 비방"));
+
+        assertThat(decision.closedReportCount()).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM post WHERE id = ?", String.class, postId))
+                .isEqualTo("HIDDEN");
+        assertBusiness(() -> postQueryService.getDetail(reporterId, postId), ErrorCode.POST_NOT_FOUND);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT status FROM content_report WHERE decision_id = ? ORDER BY id", String.class, decision.decisionId()))
+                .containsExactly("ACTIONED", "ACTIONED");
+        assertThat(jdbcTemplate.queryForMap("SELECT status, decision_id FROM content_report WHERE id = ?", oldReport))
+                .containsEntry("status", "DISMISSED").containsEntry("decision_id", null);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT result, content_action, reason_code, public_reason, report_count, admin_login_id
+                FROM moderation_decision WHERE id = ?
+                """, decision.decisionId())).containsAllEntriesOf(Map.of(
+                "result", "ACTIONED", "content_action", "HIDE", "reason_code", "ABUSE",
+                "public_reason", "다른 회원 비방", "report_count", 2, "admin_login_id", "moderator"));
+
+        assertThat(notifications(reporterId)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("category", "SYSTEM").containsEntry("type", "REPORT_RESULT");
+            assertThat((String) row.get("body")).contains("조치를 했어요");
+        });
+        assertThat(notifications(otherReporterId)).hasSize(1);
+        assertThat(notifications(authorId)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("type", "CONTENT_ACTION").containsEntry("actor_id", null);
+            assertThat((String) row.get("body"))
+                    .contains("숨겼어요", "사유: 욕설·비방 - 다른 회원 비방", "14일")
+                    .doesNotContain("신고자", "설명");
+        });
+
+        ModerationDecisionResponse restored = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, "이의 인용"));
+
+        assertThat(restored.closedReportCount()).isZero();
+        assertThat(postQueryService.getDetail(reporterId, postId).postId()).isEqualTo(postId);
+        assertThat(notifications(authorId)).extracting(row -> row.get("title"))
+                .containsExactly("게시글 운영 조치 안내", "게시글 다시 공개 안내");
+        assertThat(notifications(reporterId)).hasSize(1);
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
+                        new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null)),
+                ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+    }
+
+    @Test
+    void 아파트_리뷰_숨김은_집계에서_빠지고_복구하면_다시_들어간다() {
+        Long reviewId = jdbcTemplate.queryForObject("""
+                INSERT INTO apartment_review (apartment_id, member_id, rating, content, experience_type)
+                VALUES (?, ?, 4.5, '리뷰', 'RESIDENT')
+                RETURNING id
+                """, Long.class, apartmentId, authorId);
+        insertReport(reporterId, "APARTMENT_REVIEW", reviewId, "RECEIVED");
+        assertThat(apartmentReviewService.summarize(apartmentId, null).reviewCount()).isEqualTo(1);
+
+        decisionService.decide(review, AdminPermission.REVIEW, ContentReportTargetType.APARTMENT_REVIEW, reviewId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null));
+
+        assertThat(apartmentReviewService.summarize(apartmentId, null).reviewCount()).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM apartment_review WHERE id = ?", String.class, reviewId))
+                .isEqualTo("HIDDEN");
+
+        decisionService.decide(review, AdminPermission.REVIEW, ContentReportTargetType.APARTMENT_REVIEW, reviewId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null));
+
+        assertThat(apartmentReviewService.summarize(apartmentId, null).reviewCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 동시에_판정하면_한_명만_성공하고_다른_한_명은_409다() throws Exception {
+        Long postId = insertPost();
+        insertReport(reporterId, "POST", postId, "RECEIVED");
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Object> outcomes = Collections.synchronizedList(new ArrayList<>());
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                try {
+                    outcomes.add(decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST,
+                            postId, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)));
+                } catch (BusinessException exception) {
+                    outcomes.add(exception.getErrorCode());
+                }
+                return null;
+            }));
+        }
+        start.countDown();
+        for (Future<?> future : futures) {
+            future.get();
+        }
+        pool.shutdown();
+
+        assertThat(outcomes).hasSize(2);
+        assertThat(outcomes).filteredOn(ModerationDecisionResponse.class::isInstance).hasSize(1);
+        assertThat(outcomes).contains(ErrorCode.CONTENT_REPORT_ALREADY_DECIDED);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM moderation_decision", Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NOT NULL FROM post WHERE id = ?", Boolean.class, postId))
+                .isTrue();
+    }
+
+    @Test
+    void 기각하면_콘텐츠는_그대로이고_신고자에게만_결과를_알린다() {
+        Long postId = insertPost();
+        Long commentId = jdbcTemplate.queryForObject("""
+                INSERT INTO post_comment (post_id, author_id, content) VALUES (?, ?, '댓글') RETURNING id
+                """, Long.class, postId, authorId);
+        insertReport(reporterId, "COMMENT", commentId, "RECEIVED");
+
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, commentId,
+                new ModerationDecisionRequest(ModerationResult.DISMISSED, ModerationContentAction.NONE, null, null, "위반 아님"));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NULL FROM post_comment WHERE id = ?", Boolean.class, commentId))
+                .isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM content_report WHERE target_id = ?", String.class, commentId))
+                .isEqualTo("DISMISSED");
+        assertThat(notifications(reporterId)).singleElement()
+                .satisfies(row -> assertThat((String) row.get("body")).contains("그대로 두었어요"));
+        assertThat(notifications(authorId)).isEmpty();
+
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT,
+                commentId, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)),
+                ErrorCode.CONTENT_REPORT_ALREADY_DECIDED);
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT,
+                9999L, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)),
+                ErrorCode.CONTENT_REPORT_NOT_FOUND);
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT,
+                commentId, request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null)),
+                ErrorCode.MODERATION_ACTION_NOT_ALLOWED);
+        assertBusiness(() -> decisionService.decide(review, AdminPermission.REVIEW, ContentReportTargetType.COMMENT,
+                commentId, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)),
+                ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    void 채팅_삭제_판정은_메시지를_톰스톤으로_남기고_작성자가_이미_지웠으면_409다() {
+        Long chatId = jdbcTemplate.queryForObject("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, content)
+                VALUES (?, ?, 'TEXT', '괴롭힘') RETURNING id
+                """, Long.class, studyId, authorId);
+        Long goneChatId = jdbcTemplate.queryForObject("""
+                INSERT INTO chat_message (study_id, sender_id, message_type, content, deleted_at)
+                VALUES (?, ?, 'TEXT', '이미 지움', now()) RETURNING id
+                """, Long.class, studyId, authorId);
+        insertReport(reporterId, "CHAT_MESSAGE", chatId, "RECEIVED");
+        insertReport(reporterId, "CHAT_MESSAGE", goneChatId, "RECEIVED");
+
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.CHAT_MESSAGE, chatId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NOT NULL FROM chat_message WHERE id = ?", Boolean.class, chatId))
+                .isTrue();
+        assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.CHAT_MESSAGE,
+                goneChatId, request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null)),
+                ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM content_report WHERE target_id = ?", String.class, goneChatId))
+                .isEqualTo("RECEIVED");
+    }
+
+    @Test
+    void 소통_제한은_168시간이고_제한_중에_다시_부과하면_기존_종료_시각에_이어_붙인다() {
+        Long postId = insertPost();
+        insertReport(reporterId, "POST", postId, "RECEIVED");
+        Long decisionId = decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null)).decisionId();
+
+        MemberSanctionResponse warning = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.ABUSE, "비방", "첫 위반", decisionId));
+        Instant before = Instant.now();
+        MemberSanctionResponse first = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse second = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.PRIVACY, null, null, null));
+
+        assertThat(warning.endsAt()).isNull();
+        assertThat(warning.active()).isFalse();
+        assertThat(warning.decisionId()).isEqualTo(decisionId);
+        assertThat(warning.policyVersion()).isEqualTo("PM-009 v1");
+        assertThat(first.startsAt()).isBetween(before.minusSeconds(1), Instant.now());
+        assertThat(Duration.between(first.startsAt(), first.endsAt())).isEqualTo(Duration.ofHours(168));
+        assertThat(first.active()).isTrue();
+        assertThat(second.startsAt()).isEqualTo(first.endsAt());
+        assertThat(second.endsAt()).isEqualTo(first.endsAt().plus(Duration.ofHours(168)));
+        assertThat(second.active()).isFalse();
+
+        assertThat(sanctionService.list(authorId)).extracting(MemberSanctionResponse::sanctionId)
+                .containsExactly(second.sanctionId(), first.sanctionId(), warning.sanctionId());
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION".equals(row.get("type")))
+                .extracting(row -> row.get("title"))
+                .containsExactly("운영 정책 위반 경고 안내", "소통 제한 안내", "소통 제한 안내");
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION".equals(row.get("type")))
+                .allSatisfy(row -> assertThat((String) row.get("body")).doesNotContain("첫 위반"));
+    }
+
+    @Test
+    void 탈퇴_회원에게는_부과할_수_없고_없는_판정은_400이며_파기하면_제재_기록을_지운다() {
+        sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.SPAM, null, null, null));
+        sanctionService.impose(community, reporterId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.SPAM, null, null, null));
+
+        assertBusiness(() -> sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.SPAM, null, null, 9999L)),
+                ErrorCode.INVALID_INPUT_VALUE);
+        jdbcTemplate.update("UPDATE member SET status = 'WITHDRAWN', deleted_at = now() WHERE id = ?", authorId);
+        assertBusiness(() -> sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.WARNING, ContentReportReason.SPAM, null, null, null)),
+                ErrorCode.MEMBER_NOT_FOUND);
+
+        memberDataPurgeRepository.deletePersonalData(authorId, Instant.now());
+
+        assertThat(jdbcTemplate.queryForList("SELECT member_id FROM member_sanction", Long.class))
+                .containsExactly(reporterId);
+    }
+
+    private static ModerationDecisionRequest request(ModerationResult result, ModerationContentAction action, String publicReason) {
+        return new ModerationDecisionRequest(result, action, ContentReportReason.ABUSE, publicReason, "내부 메모");
+    }
+
+    private static void assertBusiness(ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call)
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode()).isEqualTo(expected));
+    }
+
+    private List<Map<String, Object>> notifications(Long recipientId) {
+        return jdbcTemplate.queryForList("""
+                SELECT category, type, actor_id, target_screen, title, body
+                FROM notification WHERE recipient_id = ? ORDER BY id
+                """, recipientId);
+    }
+
+    private Long insertMember(String email, String nickname) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO member (email, password_hash, nickname)
+                VALUES (?, 'hash', ?)
+                RETURNING id
+                """, Long.class, email, nickname);
+    }
+
+    private Long insertPost() {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO post (board_type, author_id, title, content)
+                VALUES ('FREE', ?, '신고된 글', '본문')
+                RETURNING id
+                """, Long.class, authorId);
+    }
+
+    private Long insertReport(Long reporter, String targetType, Long targetId, String status) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO content_report (
+                    reporter_id, target_type, target_id, target_owner_id, reason, description, snapshot, status
+                )
+                VALUES (?, ?, ?, ?, 'ABUSE', '설명', '스냅샷', ?)
+                RETURNING id
+                """, Long.class, reporter, targetType, targetId, authorId, status);
+    }
+}

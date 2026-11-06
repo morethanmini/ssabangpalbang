@@ -237,7 +237,14 @@ class Be033ErdV7ConstraintPostgresTest {
             // V102 apartment_visit_certification_override(215). apartment_id는 FK 없음(병합 이전 대상)
             "apartment_visit_certification_override(member_id)->member(id)",
             "apartment_visit_certification_override(admin_account_id)->admin_account(id)",
-            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)"
+            "apartment_visit_certification_access_log(admin_account_id)->admin_account(id)",
+            // V105 moderation_decision·member_sanction(105)
+            "moderation_decision(admin_account_id)->admin_account(id)",
+            "member_sanction(member_id)->member(id)",
+            "member_sanction(decision_id)->moderation_decision(id)",
+            "member_sanction(admin_account_id)->admin_account(id)",
+            "member_sanction(released_by_admin_id)->admin_account(id)",
+            "content_report(decision_id)->moderation_decision(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -595,7 +602,10 @@ class Be033ErdV7ConstraintPostgresTest {
             // V102 apartment_visit_certification_override(215)
             "idx_apartment_visit_certification_override_member_apartment",
             "idx_apartment_visit_certification_access_log_member",
-            "idx_apartment_visit_certification_access_log_admin"
+            "idx_apartment_visit_certification_access_log_admin",
+            // V105 moderation_decision·member_sanction(105)
+            "idx_moderation_decision_target",
+            "idx_member_sanction_member"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -766,6 +776,15 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_action",List.of("action","grant","revoke","clear"));
         m.put("apartment_visit_certification_override.ck_apartment_visit_certification_override_reason",List.of("length","btrim","reason","> 0"));
         m.put("apartment_visit_certification_access_log.ck_apartment_visit_certification_access_log_action",List.of("action","viewed","overridden"));
+        m.put("moderation_decision.ck_moderation_decision_result",List.of("result","actioned","dismissed"));
+        m.put("moderation_decision.ck_moderation_decision_content_action",List.of("content_action","none","hide","delete","restore"));
+        m.put("moderation_decision.ck_moderation_decision_dismissed_no_action",List.of("result","actioned","content_action","none"));
+        m.put("moderation_decision.ck_moderation_decision_reason",List.of("dismissed","restore","reason_code is not null","abuse","other"));
+        m.put("moderation_decision.ck_moderation_decision_report_count",List.of("report_count",">= 0"));
+        m.put("member_sanction.ck_member_sanction_type",List.of("sanction_type","warning","communication_restriction"));
+        m.put("member_sanction.ck_member_sanction_reason",List.of("reason_code","abuse","other"));
+        m.put("member_sanction.ck_member_sanction_period",List.of("warning","ends_at is null","ends_at > starts_at"));
+        m.put("member_sanction.ck_member_sanction_release",List.of("released_at is null","released_by_admin_id is null"));
         m.put("business_account.ck_business_account_type",List.of("business_type","developer_advertiser","moving_partner","interior_partner","real_estate_broker"));
         m.put("business_account.ck_business_status",List.of("status","draft","pending_review","active","suspended","expired"));
         m.put("business_account.ck_business_creator_identity",List.of("created_by_admin_id","created_by_member_id","<>"));
@@ -980,7 +999,9 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_residence_evidence_access_log_created", index("residence_evidence_access_log", false, "btree", List.of("created_at"), List.of())),
             Map.entry("idx_apartment_visit_certification_override_member_apartment", index("apartment_visit_certification_override", false, "btree", List.of("member_id", "apartment_id", "created_at", "id"), List.of())),
             Map.entry("idx_apartment_visit_certification_access_log_member", index("apartment_visit_certification_access_log", false, "btree", List.of("member_id", "created_at"), List.of())),
-            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of()))
+            Map.entry("idx_apartment_visit_certification_access_log_admin", index("apartment_visit_certification_access_log", false, "btree", List.of("admin_account_id", "created_at"), List.of())),
+            Map.entry("idx_moderation_decision_target", index("moderation_decision", false, "btree", List.of("target_type", "target_id", "created_at"), List.of())),
+            Map.entry("idx_member_sanction_member", index("member_sanction", false, "btree", List.of("member_id", "starts_at"), List.of()))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(

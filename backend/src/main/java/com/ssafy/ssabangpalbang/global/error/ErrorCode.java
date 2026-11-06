@@ -1169,6 +1169,21 @@ public enum ErrorCode implements ResponseCode {
             "CONTENT_REPORT_NOT_FOUND",
             "신고를 찾을 수 없습니다."
     ),
+    CONTENT_REPORT_ALREADY_DECIDED(
+            HttpStatus.CONFLICT,
+            "CONTENT_REPORT_ALREADY_DECIDED",
+            "이미 판정된 신고입니다. 신고함을 새로 고쳐 주세요."
+    ),
+    MODERATION_ACTION_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "MODERATION_ACTION_NOT_ALLOWED",
+            "이 대상에는 할 수 없는 콘텐츠 조치입니다."
+    ),
+    MODERATION_CONTENT_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MODERATION_CONTENT_STATE_CONFLICT",
+            "콘텐츠가 이미 삭제됐거나 상태가 바뀌어 조치할 수 없습니다. 다시 조회해 주세요."
+    ),
     MEMBER_SELF_BLOCK_NOT_ALLOWED(
             HttpStatus.BAD_REQUEST,
             "MEMBER_SELF_BLOCK_NOT_ALLOWED",
