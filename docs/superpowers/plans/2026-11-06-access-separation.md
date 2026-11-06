@@ -44,4 +44,4 @@
 - [x] 새 PostgreSQL 테스트와 관련 기존 회귀, 전체 일반 테스트를 실행하고 결과를 기록한다.
   - Run: `./backend/gradlew.bat -p backend postgresTest --tests '*AccessSeparationMatrixPostgresTest' --tests '*PresaleInquiryHttpPostgresTest' --tests '*BillingHttpPostgresTest' --tests '*BrokerReconciliationHttpPostgresTest' --tests 'com.ssafy.ssabangpalbang.billing.BillingPostgresTest' --no-daemon --console=plain`
   - Expected: failures/errors 0; 격리 DB, 운영 변경 없음.
-- [ ] 독립 리뷰 결과를 확인하고 중요 결함만 재현 테스트와 함께 수정한다. 완료 코드는 로컬에 보존한다.
+- [x] 독립 리뷰: Critical/Important 없음. 비활성 이후 DELIVER 직접 회귀 추가 제안1건은 선택적 보강으로 기록. 완료 코드는 로컬에 보존한다.
