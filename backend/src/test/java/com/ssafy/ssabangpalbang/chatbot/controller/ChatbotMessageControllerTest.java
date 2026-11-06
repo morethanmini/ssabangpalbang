@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.chatbot.service.ChatbotMessageService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +50,10 @@ class ChatbotMessageControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
+
+    /** 질문 전송이 위치를 받으면 원장에 남긴다(BE-032). 조회 API는 쓰지 않는다. */
+    @MockitoBean
+    private LocationUsageRecorder locationUsageRecorder;
 
     @BeforeEach
     void setUp() {

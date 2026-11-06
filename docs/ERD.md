@@ -10,6 +10,52 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
 
+## 위치정보 이용 기록 원장·위치 동의 이력·관리자 열람 기록 (BE-032, S15P31F104-127, V103)
+
+`V103__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장, 위치정보 이용 동의·철회 이력, 관리자 원장 열람·거부 기록이다.
+**좌표·좌표 해시·거리·정확도·주소 컬럼은 없다.** 보존 기간은 컬럼이 아니라 설정값(`ssabangpalbang.location-ledger.retention-days`, 미정 Q9, 기본 180일은 144 결과 전 잠정값)이고 파기할 때 계산한다.
+관리자 원장 열람·거부는 `admin_audit_log`가 아니라 전용 테이블 `location_ledger_view_audit`에 남긴다(스펙 D3 개정, 2026-11-05). CD 마이그레이션 가드가 `DROP CONSTRAINT`를 허용하지 않아 `admin_audit_log` CHECK를 바꾸지 않고, V88 `residence_evidence_access_log`와 같은 모양으로 둔다.
+
+`member 1 ─ N location_usage_ledger`, `member 1 ─ N location_consent_event`, `admin_account 1 ─ N location_ledger_view_audit`.
+`location_ledger_view_audit.target_member_id`는 FK가 없다(거부 기록은 회원 존재 확인 전에 남기므로 없는 ID일 수 있다).
+`location_usage_ledger.study_id`·`field_session_id`·`consent_event_id`는 FK가 없다. 원장이 다른 테이블 정리·탈퇴 파기(동의 이력 삭제)와 독립적으로 남아야 하기 때문이다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `location_usage_ledger` | `member_id`(FK `member`), `purpose`(FIELD_VISIT_START_CHECK/HOME_WEATHER/APARTMENT_NEARBY_SEARCH/CHATBOT_LOCATION), `processing_type`(USE/PROVIDE), `recipient` VARCHAR(40) NULL, `outcome`(WITHIN_RANGE/OUT_OF_RANGE/ALREADY_STARTED/USED/RECEIVED_UNUSED), `study_id` NULL, `field_session_id` NULL, `consent_state`(AGREED/WITHDRAWN/NONE), `consent_event_id` NULL, `consent_version` VARCHAR(40) NULL, `occurred_at` | 처리 결과 1행. 별도 트랜잭션으로 커밋해 바깥 요청이 롤백돼도 남는다. 동의 상태·버전·이벤트 ID는 기록 시점 스냅샷(동의 이력이 지워져도 원장만으로 확인 가능). 지금은 `USE`만 쓰고 `recipient`는 비어 있다(Q3c). append-only: 트리거가 UPDATE를 항상 막고, DELETE는 `SET LOCAL ssabangpalbang.location_ledger_purge = 'on'`을 켠 트랜잭션(보존 기간 파기 작업)에서만 허용한다. TRUNCATE 트리거는 없다(CD 마이그레이션 가드 허용 형태 밖). 앱 코드에 원장 TRUNCATE 경로는 없고 데모 리셋(demoseed 프로필)의 `TRUNCATE … CASCADE`는 원장도 비운다. 탈퇴 파기에서 지우지 않는다(Q2) |
+| `location_ledger_view_audit` | `admin_account_id`(FK `admin_account`, NOT NULL), `login_id` VARCHAR(50), `action`(LOCATION_LEDGER_VIEWED/LOCATION_LEDGER_VIEW_DENIED), `target_member_id` BIGINT(FK 없음), `ip_address` VARCHAR(45) NULL, `created_at` | 지정 관리자의 원장 열람(`LOCATION_LEDGER_VIEWED`)과 REVIEW 보유·미지정 관리자의 거부(`LOCATION_LEDGER_VIEW_DENIED`). 각각 별도 트랜잭션으로 커밋. 원장 내용은 저장하지 않는다. 관리자 접근 기록이라 보존 1년(PM-010 #6), 정리 작업은 Deferred. 회원 탈퇴 파기 대상 아님 |
+| `location_consent_event` | `member_id`(FK `member`), `event_type`(AGREED/WITHDRAWN), `notice_version` VARCHAR(40), `occurred_at` | 동의·철회 이력. 현재 상태는 회원의 가장 최근 행. 트리거가 UPDATE만 막는다. 탈퇴 파기 때 회원 단위로 삭제 |
+
+### V103 제약 조건·인덱스·트리거
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `location_consent_event` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_consent_event` | CHECK | `ck_location_consent_event_type` | `event_type IN (AGREED, WITHDRAWN)` |
+| `location_consent_event` | INDEX | `idx_location_consent_event_member` | `(member_id, id DESC)` — 최신 이벤트 조회 |
+| `location_consent_event` | TRIGGER | `location_consent_event_guard` | `BEFORE UPDATE FOR EACH ROW` → SQLSTATE 23514 |
+| `location_usage_ledger` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_purpose` | `purpose IN (FIELD_VISIT_START_CHECK, HOME_WEATHER, APARTMENT_NEARBY_SEARCH, CHATBOT_LOCATION)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_processing` | `processing_type IN (USE, PROVIDE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_recipient` | `(processing_type = 'PROVIDE') = (recipient IS NOT NULL)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_outcome` | `outcome IN (WITHIN_RANGE, OUT_OF_RANGE, ALREADY_STARTED, USED, RECEIVED_UNUSED)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_state` | `consent_state IN (AGREED, WITHDRAWN, NONE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_ref` | `(consent_state = 'NONE') = (consent_event_id IS NULL)` |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_member` | `(member_id, occurred_at DESC, id DESC)` — 본인·관리자 열람 |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_occurred` | `(occurred_at)` — 보존 기간 파기·`retentioncheck` |
+| `location_usage_ledger` | TRIGGER | `location_usage_ledger_guard` | `BEFORE UPDATE OR DELETE FOR EACH ROW`. DELETE는 `current_setting('ssabangpalbang.location_ledger_purge', true) = 'on'`일 때만 통과, UPDATE는 플래그와 관계없이 SQLSTATE 23514 |
+| `location_ledger_view_audit` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `location_ledger_view_audit` | CHECK | `ck_location_ledger_view_audit_action` | `action IN (LOCATION_LEDGER_VIEWED, LOCATION_LEDGER_VIEW_DENIED)` |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_member` | `(target_member_id, created_at)` — 회원별 열람 이력 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_admin` | `(admin_account_id, created_at)` — 관리자별 월 점검 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_created` | `(created_at)` — 1년 정리·최근 31일 거부 건수 |
+
+- 기존 행 처리: 새 테이블 세 개라 기존 행이 없고 backfill도 없다(과거 위치 사용을 추정해 만들지 않는다). 기존 테이블(`admin_audit_log` 포함)은 바꾸지 않는다.
+- 파기: `LocationLedgerPurgeScheduler`(기본 꺼짐, 매시 30분 Asia/Seoul, 실행당 최대 1000건)가 `occurred_at <= now() - retention-days` 행을 지운다. 같은 실행에서 세션 `ended_at`이 30일 지난 `field_visit_start_request`(솔트 없는 시작 위치 해시)도 지운다(Q8).
+- 위변조 대응 범위: 트리거는 앱 버그·잘못된 운영 SQL·다른 파기 코드의 실수를 막는다. 트리거를 끌 수 있는 DB 슈퍼유저의 의도적 변조는 막지 못하며, 일일 백업 덤프(30일)가 2차 대조 자료다.
+- CD 게이트: V103은 CD·MR 마이그레이션 가드(S15P31F104-280)의 허용 형태만 쓴다(CREATE TABLE/INDEX, COMMENT, `RETURNS trigger` plpgsql 함수, `BEFORE UPDATE|DELETE` 행 트리거). 함수·트리거 때문에 `REVIEW_REQUIRED`(운영 검토 해시 등록 후 통과)로 분류된다.
+- 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5절. 운영 건수는 `retentioncheck` 2-2절(테이블이 없으면 `TABLE_ABSENT`).
+
 ## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
 
 `V88__create_residence_evidence_file.sql`. 218(거주 인증 제출·심사)이 올라탈 증빙 원본의 저장소 메타데이터와 관리자 열람 기록이다.

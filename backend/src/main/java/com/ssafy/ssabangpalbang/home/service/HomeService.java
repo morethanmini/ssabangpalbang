@@ -7,6 +7,10 @@ import com.ssafy.ssabangpalbang.home.weather.HomeWeatherLocation;
 import com.ssafy.ssabangpalbang.home.weather.HomeWeatherProperties;
 import com.ssafy.ssabangpalbang.home.weather.HomeWeatherAlertService;
 import com.ssafy.ssabangpalbang.home.weather.HomeWeatherService;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +24,7 @@ public class HomeService {
     private final HomeWeatherService homeWeatherService;
     private final HomeWeatherAlertService homeWeatherAlertService;
     private final HomeWeatherProperties weatherProperties;
+    private final LocationUsageRecorder locationUsageRecorder;
 
     public HomeResponse getHome(
             Long memberId,
@@ -28,6 +33,10 @@ public class HomeService {
     ) {
         Coordinates coordinates = Coordinates.parse(latitude, longitude);
         HomeCoreData core = homeCoreService.load(memberId);
+        if (coordinates != null && !recordLocationUse(memberId)) {
+            // 기록하지 못한 좌표는 쓰지 않는다. 다음 임장 단지 → 기본 위치로 날씨를 고른다.
+            coordinates = null;
+        }
         HomeWeatherLocation weatherLocation = selectWeatherLocation(
                 coordinates,
                 core.nextVisitWeatherLocation()
@@ -41,6 +50,22 @@ public class HomeService {
                 homeWeatherAlertService.getAlerts(weatherLocation),
                 core.todayEndedVisit()
         );
+    }
+
+    /** 현재 위치를 날씨·특보 조회에 쓰기 전에 원장에 남긴다. 실패 로그는 기록기가 남긴다(좌표 없음). */
+    private boolean recordLocationUse(Long memberId) {
+        try {
+            locationUsageRecorder.record(
+                    memberId,
+                    LocationUsagePurpose.HOME_WEATHER,
+                    LocationUsageOutcome.USED,
+                    null,
+                    null
+            );
+            return true;
+        } catch (LocationLedgerUnavailableException exception) {
+            return false;
+        }
     }
 
     private HomeWeatherLocation selectWeatherLocation(

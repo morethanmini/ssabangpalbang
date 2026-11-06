@@ -11,6 +11,10 @@ import com.ssafy.ssabangpalbang.chatbot.service.ChatbotMessageService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +60,9 @@ class ChatbotAskControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
+
+    @MockitoBean
+    private LocationUsageRecorder locationUsageRecorder;
 
     @BeforeEach
     void setUp() {
@@ -201,6 +208,32 @@ class ChatbotAskControllerTest {
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.code")
                         .value("CHATBOT_MESSAGE_ACCEPTED"));
+
+        // 서버는 위치를 쓰지 않지만 받은 사실은 원장에 남긴다(Q3a=A).
+        org.mockito.Mockito.verify(locationUsageRecorder).record(
+                7L,
+                LocationUsagePurpose.CHATBOT_LOCATION,
+                LocationUsageOutcome.RECEIVED_UNUSED,
+                null,
+                null
+        );
+    }
+
+    @Test
+    void l1_원장_기록이_실패해도_질문은_202로_처리한다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘")))
+                .thenReturn(response());
+        org.mockito.Mockito.doThrow(new LocationLedgerUnavailableException(
+                LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()
+        )).when(locationUsageRecorder).record(7L, LocationUsagePurpose.CHATBOT_LOCATION,
+                LocationUsageOutcome.RECEIVED_UNUSED, null, null);
+
+        mockMvc.perform(ask(locationBody(
+                        "37.50123", "127.03912", "25.5",
+                        OffsetDateTime.now().minusSeconds(30).toString())))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.code")
+                        .value("CHATBOT_MESSAGE_ACCEPTED"));
     }
 
     @Test
@@ -212,6 +245,7 @@ class ChatbotAskControllerTest {
                 .andExpect(status().isAccepted());
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
                 .andExpect(status().isAccepted());
+        verifyNoInteractions(locationUsageRecorder);
     }
 
     @Test
