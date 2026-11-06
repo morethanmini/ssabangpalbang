@@ -2,7 +2,7 @@
 
 - 작업: S15P31F104-190 / codex/S15P31F104-190-broker-billing
 - 기준 develop: 8dc6464e4f2ced5f48b591e91ab0c1df39050ba6 (!228 병합 확인).
-- 시작 커밋 db613a94 원격 푸시 후 Jira In Progress 확인. 구현 완료 코드 푸시/MR/병합/배포는 아직 수행하지 않음.
+- 시작 커밋 db613a94 원격 푸시 후 Jira In Progress 확인. 최초 검증 시점에는 구현 코드가 로컬 상태였으며, 후속 푸시 전 통합 검증 기록은 아래를 참조한다. MR 링크는 해당 Jira에도 기록한다. 병합/배포는 수행하지 않는다.
 - 환경: Windows, Java 17, Gradle 8.14.3, Docker 29.8.0, Testcontainers PostGIS/PostgreSQL 16. 합성 테스트 데이터만 사용. 운영 서버/원장 변경 없음.
 
 ## RED → GREEN
@@ -51,3 +51,13 @@
 ## 운영 경계
 
 실청구/실수납/세금계산서/PG/운영 배포·활성화·실광고 집행은 검증하지 않았고 변경하지 않았다. app.billing.enabled 기본 false와 TEST_ONLY 유지. 실제 단가·세율/상품 표시·이의제기·부분월/감액 기간은 팀 합의 필요. 신규 DB/Flyway/ERD 관계 없음. 앱 UI 변경 없음.
+
+## 푸시 전 develop 통합 재검증 — 2026-11-06 13:10 KST
+
+- 검증 기준 develop 06fa5d1af7ab7915e15011932129466ddb3fb349를 일반 병합한 소스 ec0040e4e382231e21d7a28b1b89a019848f8aec. 충돌 없음. BE-051 제품 코드는 독립 리뷰 대상 6ccdbf53과 동일함을 git diff로 확인.
+- 최초 통합 전체 실행: 4,161건 중 4,120 PASS / 1 FAIL / 40 skipped. 실패는 기존 ChatBlockedSenderRealtimeFilterTest.java:160의 헤더 전체 문자열에 회원 번호 `20`이 없어야 한다는 검사였다. 실제 내부 차단 헤더는 없고 임의 message-id `…ef204…`의 부분 문자열을 잡은 오탐을 XML에서 확인했다. 이번 MR은 해당 채팅 코드/테스트를 변경하지 않는다.
+- 코드/테스트 수정·제외 없이 같은 전체 명령 재실행: BUILD SUCCESSFUL (12m05s), 기본 536 suites / 4,161 tests = 4,121 PASS + 40 skipped / failures=0 / errors=0. 채팅 실시간 검사 6건도 모두 PASS.
+- 같은 실행의 청구 PostgreSQL 5개 클래스: 76 PASS / failures=0 / errors=0 / skipped=0. 기본 테스트 성공을 전체 PostgreSQL 스위트 성공으로 확대하지 않는다.
+- 실행 명령: `gradlew -p backend test postgresTest --tests com.ssafy.ssabangpalbang.billing.* --tests com.ssafy.ssabangpalbang.admin.integration.BrokerReconciliationHttpPostgresTest --tests com.ssafy.ssabangpalbang.admin.integration.PresaleReconciliationHttpPostgresTest --tests com.ssafy.ssabangpalbang.admin.integration.BillingHttpPostgresTest --tests com.ssafy.ssabangpalbang.metrics.FinancialMetricsPostgresTest --no-daemon --console=plain` (`--tests`는 뒤쪽 postgresTest 대상, 기본 test는 전체 실행).
+- 검증 중 후속 develop 3c728673cc38559919e340bcc19e0fc3228e6465(소통 제한·사진 추천)이 추가됐다. 해당 커밋은 이 테스트 소스에 재병합하지 않았다. 현재 target과 merge-tree 충돌 없음·마이그레이션 동일성을 확인했으며 MR에 테스트한 기준/미통합 target을 구분해 표시한다. 로컬 테스트를 원격 필수 CI 통과로 대체하지 않는다.
+- 기존 채팅 테스트의 부분 문자열 오탐은 알려진 별도 불안정성으로 기록하고 무관한 수정을 BE-051에 섞지 않는다. 최초 실패와 재실행 결과를 모두 남긴다.
