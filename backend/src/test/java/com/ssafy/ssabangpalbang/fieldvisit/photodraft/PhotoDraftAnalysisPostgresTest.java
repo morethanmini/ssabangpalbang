@@ -375,7 +375,7 @@ class PhotoDraftAnalysisPostgresTest {
     }
 
     @Test
-    void 전체_목록_추천이_켜지면_v3로_내_체크리스트에_없는_목록_항목만_후보로_보낸다() throws Exception {
+    void 전체_목록_추천이_켜지면_v3로_사진으로_기록할_수_있고_내_체크리스트에_없는_목록_항목만_후보로_보낸다() throws Exception {
         Long draftId = create().draftId();
         observe(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED,
                 List.of(new PhotoJobResultMessage.ObservationItem("obs-1", "역 출구가 가까움")));
@@ -383,7 +383,9 @@ class PhotoDraftAnalysisPostgresTest {
         JsonNode payload = latestPayload(draftId, "ITEM_SUGGESTION");
         assertThat(payload.get("schemaVersion").asInt()).isEqualTo(3);
         List<String> codes = payload.get("catalogCandidates").findValuesAsText("itemCode");
-        assertThat(codes).hasSize(299).contains("TRN_002").doesNotContain("TRN_001");
+        // v3 목록 300개 중 사진 기록 가능 226개, 그중 내 체크리스트 제목(TRN_003) 1개를 뺀다.
+        // TRN_002 '승강장까지 추가 이동 시간'은 사진으로 답할 수 없어(evidenceTypes에 PHOTO 없음) 빠진다.
+        assertThat(codes).hasSize(225).contains("TRN_006").doesNotContain("TRN_003", "TRN_002");
         assertThat(payload.get("catalogCandidates").get(0).fieldNames()).toIterable()
                 .containsExactly("itemCode", "category", "question");
     }
@@ -397,7 +399,7 @@ class PhotoDraftAnalysisPostgresTest {
 
         JsonNode payload = latestPayload(draftId, "ITEM_SUGGESTION");
         assertThat(payload.get("candidates")).isEmpty();
-        assertThat(payload.get("catalogCandidates")).hasSize(300);
+        assertThat(payload.get("catalogCandidates")).hasSize(226);
     }
 
     @Test
@@ -415,16 +417,17 @@ class PhotoDraftAnalysisPostgresTest {
         suggest(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED, List.of(
                 checklistSuggestion("obs-1", itemA, "LOW"),
                 checklistSuggestion("obs-1", itemB, "MEDIUM"),
-                catalogSuggestion("obs-1", "TRN_003", "LOW"),
-                catalogSuggestion("obs-2", "TRN_001", "LOW"),
-                catalogSuggestion("obs-2", "TRN_002", "MEDIUM"),
-                catalogSuggestion("obs-2", "TRN_003", "LOW"),
-                catalogSuggestion("obs-3", "TRN_004", "HIGH"),
+                catalogSuggestion("obs-1", "TRN_006", "LOW"),      // 1차에 쓴 관찰문
+                catalogSuggestion("obs-2", "TRN_003", "LOW"),      // 내 체크리스트 제목
+                catalogSuggestion("obs-2", "TRN_002", "LOW"),      // 사진으로 기록할 수 없는 항목
+                catalogSuggestion("obs-2", "TRN_006", "MEDIUM"),
+                catalogSuggestion("obs-2", "TRN_007", "LOW"),      // 같은 관찰문 두 번째
+                catalogSuggestion("obs-3", "TRN_007", "HIGH"),
                 catalogSuggestion("obs-3", "NOPE_999", "LOW"),
-                catalogSuggestion("obs-4", "TRN_004", "LOW"),
-                catalogSuggestion("obs-5", "TRN_005", "LOW"),
-                catalogSuggestion("obs-6", "TRN_006", "LOW"),
-                new PhotoJobResultMessage.SuggestionItem("obs-6", itemA, "둘 다", "r", "LOW", false, "TRN_007")
+                catalogSuggestion("obs-4", "TRN_007", "LOW"),
+                catalogSuggestion("obs-5", "TRN_009", "LOW"),
+                catalogSuggestion("obs-6", "TRN_010", "LOW"),      // 3개 넘음
+                new PhotoJobResultMessage.SuggestionItem("obs-6", itemA, "둘 다", "r", "LOW", false, "TRN_014")
         ));
 
         PhotoDraftResponse ready = get(draftId);
@@ -432,17 +435,17 @@ class PhotoDraftAnalysisPostgresTest {
                 .containsExactly("obs-1", "obs-1", "obs-2", "obs-4", "obs-5");
         assertThat(ready.suggestions()).filteredOn(s -> !s.inChecklist())
                 .extracting(PhotoDraftResponse.Suggestion::itemCode)
-                .containsExactly("TRN_002", "TRN_004", "TRN_005");
+                .containsExactly("TRN_006", "TRN_007", "TRN_009");
         PhotoDraftResponse.Suggestion catalog = ready.suggestions().get(2);
         assertThat(catalog.checklistItemId()).isNull();
         assertThat(catalog.itemCategory()).isEqualTo("교통 접근");
-        assertThat(catalog.itemTitle()).isEqualTo("승강장까지 추가 이동 시간");
+        assertThat(catalog.itemTitle()).isEqualTo("정류장 접근 안전성");
 
         // 앱 흐름: 목록 항목을 추가해 받은 ID로 그 관찰 ID와 함께 적용한다.
-        Long added = checklistItemAddService.add(studyId, memberId, "TRN_002").body().checklistItemId();
+        Long added = checklistItemAddService.add(studyId, memberId, "TRN_006").body().checklistItemId();
         photoDraftApplyService.apply(studyId, memberId, draftId, new PhotoDraftApplyRequest(
                 UUID.randomUUID().toString(), ready.suggestionVersion(),
-                List.of(new PhotoDraftApplyRequest.Entry(added, "승강장까지 멀다", "obs-2", true))
+                List.of(new PhotoDraftApplyRequest.Entry(added, "정류장 가는 길이 좁다", "obs-2", true))
         ));
         assertThat(count("SELECT count(*) FROM field_record WHERE source_photo_draft_id = ? "
                 + "AND checklist_item_id = ? AND source_observation_id = 'obs-2'", draftId, added)).isEqualTo(2);
@@ -539,8 +542,8 @@ class PhotoDraftAnalysisPostgresTest {
         myChecklistId = checklistId;
         itemA = insertItem(checklistId, "배수", 1);
         itemB = insertItem(checklistId, "외벽", 2);
-        // 전체 목록 TRN_001과 같은 제목: 목록 후보에서 빠져야 한다.
-        insertItem(checklistId, "역까지 실제 도보 시간", 3);
+        // 전체 목록 TRN_003(사진 기록 가능)과 같은 제목: 목록 후보에서 빠져야 한다.
+        insertItem(checklistId, "역 접근 편의", 3);
         otherMembersItem = insertItem(insertChecklist(otherMemberId), "남의 항목", 1);
         photoFileId = jdbcTemplate.queryForObject("""
                 INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,
