@@ -16,6 +16,7 @@ import {
   listingPhotoSource,
 } from '@/features/advertising/listingLive';
 import { ListingDetailScene } from '@/features/advertising/ListingDetailScene';
+import { PresaleInquirySheet } from '@/features/advertising/PresaleInquirySheet';
 import { AdRetryState } from '@/features/advertising/AdRetryState';
 import type { AdPhoto } from '@/features/advertising/adPhotos';
 import { useListingScreenActivity } from '@/features/advertising/useListingFeedStatus';
@@ -78,12 +79,16 @@ function ActiveListingDetail({
     mounted = useRef(true),
     screenLive = useRef(true);
   const [now, setNow] = useState(Date.now);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [inquirySite, setInquirySite] = useState('');
+  const closeInquiry = useCallback(() => setInquiryOpen(false), []);
   const refresh = useCallback(() => setNow(Date.now()), []);
   useFocusEffect(
     useCallback(() => {
       screenLive.current = true;
       return () => {
         screenLive.current = false;
+        setInquiryOpen(false);
       };
     }, []),
   );
@@ -114,15 +119,33 @@ function ActiveListingDetail({
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, [query.data?.mode, refresh]);
-  const isCurrent = () =>
-    mounted.current &&
-    screenLive.current &&
-    AppState.currentState === 'active' &&
-    useAuthStore.getState().status === 'authenticated' &&
-    useAuthStore.getState().sessionVersion === sessionVersion &&
-    useAuthStore.getState().accessToken !== null;
+  const isCurrent = useCallback(
+    () =>
+      mounted.current &&
+      screenLive.current &&
+      AppState.currentState === 'active' &&
+      useAuthStore.getState().status === 'authenticated' &&
+      useAuthStore.getState().sessionVersion === sessionVersion &&
+      useAuthStore.getState().accessToken !== null,
+    [sessionVersion],
+  );
   const live = currentListingDetail(query.data, renderActive, query.isError, now);
-  useDetailMetric(live?{kind:'BROKER_LISTING',resourceId:listingId}:null,!!live&&renderActive);
+  const openInquiry = () => {
+    if (live && isCurrent()) {
+      setInquirySite(live.item.apartmentName);
+      setInquiryOpen(true);
+    }
+  };
+  const listingUnavailable =
+    query.data?.mode === 'UNAVAILABLE' ||
+    (query.data?.mode === 'LIVE' &&
+      query.data.item.validUntil !== null &&
+      Date.parse(query.data.item.validUntil) <=
+        Date.parse(query.data.asOf) + Math.max(0, now - query.data.requestStartedAt));
+  useDetailMetric(
+    live ? { kind: 'BROKER_LISTING', resourceId: listingId } : null,
+    !!live && renderActive,
+  );
   const imageSource = (photo: AdPhoto) =>
     live
       ? listingPhotoSource(
@@ -133,33 +156,53 @@ function ActiveListingDetail({
           isCurrent(),
         )
       : null;
-  if (live)
+  const content = () => {
+    if (live)
+      return (
+        <ListingDetailScene
+          item={listingCardForDisplay(live.item)}
+          media={listingDetailMedia(live, env.apiBaseUrl)}
+          photoRevision={live.photoRevision}
+          imageSource={imageSource}
+          onBack={back}
+          onRequestInquiry={openInquiry}
+        />
+      );
+    const loading = query.isPending || query.isFetching;
     return (
-      <ListingDetailScene
-        item={listingCardForDisplay(live.item)}
-        media={listingDetailMedia(live, env.apiBaseUrl)}
-        photoRevision={live.photoRevision}
-        imageSource={imageSource}
-        onBack={back}
+      <ListingState
+        back={back}
+        loading={loading}
+        error={query.isError}
+        message={
+          query.isError
+            ? '매물 정보를 불러오지 못했어요.'
+            : loading
+              ? '매물 정보를 확인하고 있어요.'
+              : '현재 볼 수 없는 매물이에요'
+        }
+        retry={() => {
+          void query.refetch();
+        }}
       />
     );
-  const loading = query.isPending || query.isFetching;
+  };
   return (
-    <ListingState
-      back={back}
-      loading={loading}
-      error={query.isError}
-      message={
-        query.isError
-          ? '매물 정보를 불러오지 못했어요.'
-          : loading
-            ? '매물 정보를 확인하고 있어요.'
-            : '현재 볼 수 없는 매물이에요'
-      }
-      retry={() => {
-        void query.refetch();
-      }}
-    />
+    <>
+      {content()}
+      {renderActive && inquiryOpen ? (
+        <PresaleInquirySheet
+          kind="BROKER_LISTING"
+          campaignId={listingId}
+          sessionVersion={sessionVersion}
+          siteName={inquirySite}
+          transport={authenticatedFetch}
+          isCurrent={isCurrent}
+          onClose={closeInquiry}
+          campaignUnavailable={listingUnavailable}
+        />
+      ) : null}
+    </>
   );
 }
 function ListingState({

@@ -1,6 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ImageSourcePropType,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { TAB_LABEL_FONT_BOLD, TAB_LABEL_FONT_SEMIBOLD } from '@/components/TabIcon';
@@ -24,12 +32,14 @@ export function ListingDetailScene({
   imageSource,
   photoRevision,
   onBack,
+  onRequestInquiry,
 }: {
   item: ListingCardModel;
   media?: ListingDetailMedia;
   imageSource?: AdImageSource;
   photoRevision?: number;
   onBack: () => void;
+  onRequestInquiry?: () => void;
 }) {
   const insets = useSafeAreaInsets(),
     row = normalizeListingCard(item);
@@ -82,6 +92,17 @@ export function ListingDetailScene({
           <Text style={styles.officeName}>{row.officeName}</Text>
         </View>
       </View>
+      {onRequestInquiry ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="중개사에게 문의"
+          onPress={onRequestInquiry}
+          style={({ pressed }) => [styles.inquiryButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="chatbubble-ellipses-outline" size={20} color={SURFACE_COLOR} />
+          <Text style={styles.inquiryButtonText}>중개사에게 문의</Text>
+        </Pressable>
+      ) : null}
       <View style={styles.notice}>
         <Ionicons name="information-circle-outline" size={19} color={DARK_GREEN_COLOR} />
         <Text style={styles.noticeText}>
@@ -172,6 +193,18 @@ const styles = StyleSheet.create({
   },
   office: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   officeCopy: { flex: 1, gap: 4 },
+  inquiryButton: {
+    minHeight: 52,
+    borderRadius: 16,
+    backgroundColor: DARK_GREEN_COLOR,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    gap: 8,
+  },
+  inquiryButtonText: { fontSize: 16, color: SURFACE_COLOR, fontFamily: TAB_LABEL_FONT_SEMIBOLD },
+  pressed: { opacity: 0.78 },
   officeName: {
     fontSize: 15,
     lineHeight: 22,

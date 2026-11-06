@@ -62,7 +62,8 @@ case "$cmd" in
           sql=${!#}
           case "$sql" in
             # rehearsal backup (S15P31F104-98 -RehearsalFresh): every pg_dump call is recorded
-            *pg_dump*) echo pg_dump >> "$S/calls"; printf 'PGDMP fake custom dump\n' ;;
+            *pg_dump*) case "$sql" in *--exclude-table-data=public.identity_verification_request*) ;; *) echo 'identity data exclusion missing' >&2; exit 1 ;; esac
+                       echo pg_dump >> "$S/calls"; printf 'PGDMP fake custom dump\n' ;;
             --list) cat > /dev/null; printf ';\n; Archive created at fake\n1; 2615 2200 SCHEMA - public\n2; 1259 16385 TABLE public a\n' ;;
             *pg_database_size*) echo 1000 ;;
             *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
@@ -230,8 +231,10 @@ EOF
   chmod +x "$T/bin/"*
 }
 
-# F104_REVIEW_FILE_MODE=600: Git Bash (MSYS) cannot add group/other bits under umask 077; on the
-# host the review file is created with install -m 0644 and migreview requires exactly root 644.
+# Git Bash (MSYS) cannot add group/other bits under umask 077. Linux must test the
+# actual production contract (root 644), not the Windows-only fixture adaptation.
+REVIEW_FIXTURE_MODE=644
+case "$(uname -s)" in MINGW*|MSYS*) REVIEW_FIXTURE_MODE=600 ;; esac
 run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo STUB_RENDER=$HERE/compose_render.py F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
@@ -240,7 +243,7 @@ run_step() {
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
       F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 F104_REVIEWED_MIGRATIONS=$T/reviewed-migrations \
-      F104_REVIEW_FILE_MODE=600 \
+      F104_REVIEW_FILE_MODE=$REVIEW_FIXTURE_MODE \
       F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="${F104_DOMAIN_SCRIPT_SHA256:-$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)}" \
       F104_PIN_DIR=$T/pin F104_NGINX_SITE=$T/site.conf F104_DOMAIN_BACKUP_DIR=$T/bk F104_APP_LINK_ROOT=$T/assets \
       F104_NGINX_DIR=$T/repo F104_LETSENCRYPT_DIR=$T/repo \
@@ -493,7 +496,11 @@ check "watch: automatic release proven against the golive baseline" "^AUTO_DEPLO
   'PROTECTED_SETTINGS=UNCHANGED since 20261027T042734Z' 'CD_EVIDENCE .*APP_LIVE_AUTO_DEPLOY=PASS' 'FLYWAY=top=1 failed_rows=0' '^F104_OPS_RESULT=PASS$' '!hidden'
 
 # 43. an ops deploy ran after the baseline: not evidence of automatic CD
-watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up; mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+# Separate timestamps explicitly: fast filesystems may otherwise give both the
+# baseline manifest and the new deployment directory the same timestamp.
+touch -d '1 minute ago' "$T/ops/deployments/$B.env"
+mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
 check "watch: a later ops deploy is not automatic CD" 'F104_OPS_FAIL_REASON=AUTO_DEPLOY_NOT_PROVEN' 'MANUAL_OPS_DEPLOYS_SINCE_BASELINE=1'
 
 # 44. the timer's release of the new success failed and rolled back: reason shown at once
