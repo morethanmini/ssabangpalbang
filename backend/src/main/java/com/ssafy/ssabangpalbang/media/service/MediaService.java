@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.media.service;
 
 import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -28,6 +29,7 @@ public class MediaService {
     private final StudyMemberRepository studyMemberRepository;
     private final MediaAccessUrlProvider accessUrlProvider;
     private final ChatMessageRepository chatMessageRepository;
+    private final FieldVisitAccessService fieldVisitAccessService;
 
     public MediaPrepareResponse prepare(
             Long memberId,
@@ -101,6 +103,15 @@ public class MediaService {
         if (file.getOwnerId().equals(memberId)) {
             return;
         }
+        if (file.getStudyId() != null && isFieldOriginal(file)) {
+            // 현장 사진·녹음 원본은 현장 기록 조회와 같은 기준: 임장 참여자·스터디장만(BE-033, PM-001 권한표).
+            fieldVisitAccessService.readRecordStatus(
+                    file.getStudyId(),
+                    memberId,
+                    ErrorCode.MEDIA_FORBIDDEN
+            );
+            return;
+        }
         if (file.getStudyId() != null) {
             boolean activeMember = studyMemberRepository
                     .findByStudyIdAndMemberId(
@@ -117,6 +128,11 @@ public class MediaService {
             }
         }
         throw new BusinessException(ErrorCode.MEDIA_FORBIDDEN);
+    }
+
+    private boolean isFieldOriginal(FileMeta file) {
+        return file.getFileUsage() == FileUsage.FIELD_PHOTO
+                || file.getFileUsage() == FileUsage.STT_AUDIO;
     }
 
     private FileMeta find(Long fileId) {
