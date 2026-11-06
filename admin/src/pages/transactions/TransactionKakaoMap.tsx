@@ -3,12 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { BRAND, SOFT_SHADOW } from '@/brand';
 import { CoordinateMap } from '@/components/apartment/CoordinateMap';
-import type {
-  KakaoLatLng,
-  KakaoMap,
-  KakaoMaps,
-  KakaoNamespace,
-} from '@/components/apartment/kakao/kakaoTypes';
+import {
+  addKakaoZoomControl,
+  type KakaoMapsWithExtras,
+} from '@/components/apartment/kakao/kakaoMapExtras';
+import type { KakaoMap, KakaoMaps, KakaoNamespace } from '@/components/apartment/kakao/kakaoTypes';
 import { useKakaoMaps } from '@/components/apartment/kakao/useKakaoMaps';
 
 import {
@@ -43,31 +42,6 @@ const TEXTS = {
   fallback: '카카오 지도를 불러오지 못해 한 위치만 보여요.',
   retry: '카카오 지도 다시 불러오기',
 } as const;
-
-// kakaoTypes(공용, 수정 금지)에 없는 SDK API 만 이 파일에서 최소로 선언합니다.
-interface KakaoCustomOverlay {
-  setMap(map: KakaoMap | null): void;
-}
-
-interface KakaoCustomOverlayOptions {
-  position: KakaoLatLng;
-  content: HTMLElement;
-  map?: KakaoMap;
-  xAnchor?: number;
-  yAnchor?: number;
-  zIndex?: number;
-  clickable?: boolean;
-}
-
-interface MapsWithExtras extends KakaoMaps {
-  CustomOverlay?: new (options: KakaoCustomOverlayOptions) => KakaoCustomOverlay;
-  ZoomControl?: new () => object;
-  ControlPosition?: { RIGHT: number };
-}
-
-interface MapWithControls extends KakaoMap {
-  addControl?: (control: object, position: number) => void;
-}
 
 export interface TransactionKakaoMapProps {
   markers: readonly MapMarker[];
@@ -136,14 +110,13 @@ function KakaoMarkersMap({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const maps = kakao.maps as MapsWithExtras;
+    const { maps } = kakao;
     if (!mapRef.current) {
       const current = new maps.Map(container, {
         center: new maps.LatLng(SEOUL_CITY_HALL.latitude, SEOUL_CITY_HALL.longitude),
         level: DEFAULT_LEVEL,
-      }) as MapWithControls;
-      if (maps.ZoomControl && maps.ControlPosition && current.addControl)
-        current.addControl(new maps.ZoomControl(), maps.ControlPosition.RIGHT);
+      });
+      addKakaoZoomControl(maps, current);
       mapRef.current = current;
     }
     const current = mapRef.current;
@@ -157,7 +130,7 @@ function KakaoMarkersMap({
   // 마커(라벨 오버레이). CustomOverlay 가 없으면 기본 마커 + title 로 대체
   useEffect(() => {
     if (!map) return;
-    const maps = kakao.maps as MapsWithExtras;
+    const maps = kakao.maps as KakaoMapsWithExtras;
     const removers: (() => void)[] = [];
     for (const marker of stableMarkers) {
       const position = new maps.LatLng(marker.latitude, marker.longitude);

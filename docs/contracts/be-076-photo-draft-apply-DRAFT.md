@@ -221,6 +221,103 @@ ALTER TABLE field_record
 3. **분석 켜기:** 백엔드 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`(사진 작업 큐 `PHOTO_JOB_ENABLED=true` 필요).
 4. 되돌리기: 설정을 끄면 새 초안은 바로 `READY`입니다. 이미 분석 중인 초안은 결과가 오면 반영되고, 안 오면 시간 초과로 `FAILED`가 됩니다.
 
+## 4-2. 전체 목록 추천 (2026-11-06 개정 초안, 박진우·박효정 확인 중)
+
+내 체크리스트에 맞는 항목이 없을 때 전체 체크리스트 목록(300개)에서도 추천합니다. 사용자가 고른 항목만 진행 중 임장 체크리스트에 추가되고, 자동으로 추가하지 않습니다.
+
+### 흐름
+
+```
+초안 접수 → 관찰(OBSERVATION, 그대로)
+  → ITEM_SUGGESTION 1건 발행: candidates(내 체크리스트) + catalogCandidates(전체 목록) 함께
+      AI 1차: 관찰문 → candidates 에서 찾기 (지금과 같음)
+      AI 2차: 1차에서 어느 항목에도 안 붙은 관찰문만 → catalogCandidates 에서 찾기
+  → 결과 저장, READY
+앱: inChecklist=false 카드를 고르면
+  POST /checklist/items {itemCode} → checklistItemId 받기 → [3] 일괄 적용 (기존 그대로)
+```
+
+- 일은 지금처럼 **한 번만** 발행합니다. 1차·2차 나누기는 AI 안에서 합니다.
+- 2차는 관찰문 단위입니다. 1차에서 항목에 붙은 관찰문은 2차에 넣지 않습니다.
+
+### 요청 ITEM_SUGGESTION (schemaVersion 3)
+
+```json
+{"schemaVersion":3,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION",
+ "draftId":31,"photoVersion":"…",
+ "observations":[{"observationId":"obs-1","text":"…"}],
+ "candidates":[{"checklistItemId":501,"category":"주차·차량","question":"비 온 뒤 배수 상태"}],
+ "catalogCandidates":[{"itemCode":"TRN_001","category":"교통","question":"…"}]}
+```
+
+- `candidates`: 지금과 같음(내 체크리스트 항목, 최대 200개).
+- `catalogCandidates`: 전체 목록의 활성 항목 중 **내 체크리스트에 같은 제목이 없는 것**만(최대 300개). 서버가 미리 걸러서 AI는 중복을 신경 쓰지 않습니다. `itemCode` 최대 64자.
+- 필드가 새로 생겨 버전을 3으로 올립니다. 모르는 필드는 거부하는 규칙 때문입니다. 품질 점검은 1, 관찰은 2 그대로입니다.
+
+### 결과 (schemaVersion 3)
+
+```json
+{"schemaVersion":3,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION","status":"COMPLETED","completedAt":"…",
+ "suggestion":{"state":"SUCCEEDED","suggestions":[
+   {"observationId":"obs-1","inChecklist":true,"checklistItemId":501,"itemCode":null,
+    "observationText":"…","reason":"…","uncertainty":"LOW"},
+   {"observationId":"obs-3","inChecklist":false,"checklistItemId":null,"itemCode":"TRN_001",
+    "observationText":"…","reason":"…","uncertainty":"MEDIUM"}],
+   "meta":{"model":"…","promptVersion":"…"}}}
+```
+
+- `inChecklist=true`면 `checklistItemId`만, `false`면 `itemCode`만 채웁니다. 둘 다 있거나 둘 다 없으면 그 제안은 버립니다.
+- 2차(전체 목록) 제안 규칙: 관찰문당 1개, 전체 3개 이하, `uncertainty=HIGH`는 내지 않습니다.
+
+### 백엔드 검증과 처리 (추가)
+
+- `checklistItemId`는 `candidates` 안에, `itemCode`는 `catalogCandidates` 안에만 있어야 합니다. 벗어나면 그 제안만 버립니다.
+- 관찰문 하나는 제안 하나에만 씁니다. 같은 관찰 ID가 두 번 오면 첫 번째만 씁니다(1차 제안이 먼저).
+- 전체 목록 제안은 서버도 한 번 더 지킵니다: `HIGH`는 버리고 앞에서부터 3개까지만 저장합니다.
+- `suggestionVersion` 계산에 `itemCode`도 넣습니다(관찰 ID·항목 ID 또는 itemCode·관찰문 순서).
+
+### 초안 조회 `GET /photo-drafts/{draftId}` (추가 필드)
+
+```json
+{"observationId":"obs-3","inChecklist":false,"checklistItemId":null,"itemCode":"TRN_001",
+ "itemCategory":"교통","itemTitle":"…",
+ "observationText":"…","reason":"…","uncertainty":"MEDIUM"}
+```
+
+- `inChecklist=false` 제안은 앱이 제목을 모르므로 서버가 전체 목록에서 `itemCategory`·`itemTitle`을 채워 줍니다(저장하지 않고 조회 때 붙임).
+- 그 사이 사용자가 같은 항목을 추가했으면 제안은 그대로 `inChecklist=false`로 보이고, 앱이 `POST /checklist/items`를 부르면 기존 항목이 200으로 돌아옵니다.
+
+### 일괄 적용
+
+- 바꾸지 않습니다. 앱이 먼저 `POST /checklist/items`로 항목을 만들고 받은 `checklistItemId`와 그 제안의 `observationId`로 적용합니다. 적용은 관찰 ID가 지금 추천에 있는지만 보므로 그대로 통과합니다.
+
+### DB (새 마이그레이션, 번호는 작업 때 예약)
+
+```sql
+ALTER TABLE field_photo_draft_suggestion
+    ALTER COLUMN checklist_item_id DROP NOT NULL,
+    ADD COLUMN item_code VARCHAR(64) NULL,
+    ADD CONSTRAINT ck_field_photo_draft_suggestion_target
+        CHECK ((checklist_item_id IS NULL) <> (item_code IS NULL));
+CREATE UNIQUE INDEX uk_field_photo_draft_suggestion_item_code
+    ON field_photo_draft_suggestion (draft_id, item_code) WHERE item_code IS NOT NULL;
+```
+
+- 기존 `UNIQUE (draft_id, checklist_item_id)`는 NULL을 서로 다르게 보므로 그대로 둡니다.
+- 되돌리기: `item_code`가 찬 행을 지운 뒤 열·제약을 지우고 `NOT NULL`을 되돌립니다.
+
+### 배포 순서
+
+1. AI: schemaVersion 2·3을 모두 받게 배포(3일 때만 2차 추천).
+2. 백엔드: 마이그레이션 + 3으로 발행 + 조회 필드 추가.
+3. 앱: `inChecklist=false` 카드 → 항목 추가 후 적용.
+4. 되돌리기: 백엔드가 다시 2로 보내면 1차만 동작합니다.
+
+### 담당
+
+- 박진우: 마이그레이션, 후보 만들기(`PhotoDraftAnalysisService`), 서버 검증, 조회 필드, 앱 화면, 이 문서
+- 박효정: AI 1차·2차 추천, 시간 실측(photo_job 시작·완료 시각)
+
 ## 5. 합의할 것
 
 1. ~~AI 작업 연결 방식~~: 4장으로 합의(2026-10-30).
