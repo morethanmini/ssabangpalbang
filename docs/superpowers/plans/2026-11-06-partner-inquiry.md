@@ -41,7 +41,7 @@
 - [x] 기존 잠금/암호화 흐름 안에서 최소 구현하고 구4필드 암호문/지문 호환을 검증한다.
 - [x] Run: `./backend/gradlew.bat -p backend postgresTest --tests '*PartnerInquiryHttpPostgresTest' --tests '*PresaleInquiryHttpPostgresTest' --tests '*ListingInquiryHttpPostgresTest' --tests '*InquiryRecipientHttpPostgresTest' --tests '*AccessSeparationMatrixPostgresTest' --no-daemon --console=plain`
   Expected: 실패/오류0. 운영 설정 변화 없음.
-- [ ] 로컬 커밋.
+- [x] 로컬 커밋.
 
 ### Task 2: 제휴 신청·내 요청 상태 머신
 
@@ -54,10 +54,10 @@
 - Consumes: Task1의 서버 terms/접수/최소 목록/철회 계약, 기존 authenticatedFetch transport와 sessionVersion.
 - Produces: `createPartnerInquirySession({profileId,kind,initialDistrict,...})`, `partnerInquiryTarget(ad,context)`, `createPartnerRequestsSession({transport,sessionVersion,isCurrent,id})`.
 
-- [ ] 최소 요청·지역/날짜/면적/문자 검증·미동의 미전송·동의 변경·응답 유실 동일 UUID·파기·이전 세션 응답 무시를 RED로 확인한다.
-- [ ] 기존 분양/매물 동작을 보존하며 제휴 확장. 내 목록/새로고침/페이지/철회·버전 충돌·불확실 재확인 상태를 구현한다.
-- [ ] Run: `npm run test:advertising`와`npm run test:listing-live` (frontend). Expected: 모두 PASS.
-- [ ] 로컬 커밋.
+- [x] 최소 요청·지역/날짜/면적/문자 검증·미동의 미전송·동의 변경·응답 유실 동일 UUID·파기·이전 세션 응답 무시를 RED로 확인한다.
+- [x] 기존 분양/매물 동작을 보존하며 제휴 확장. 내 목록/새로고침/페이지/철회·버전 충돌·불확실 재확인 상태를 구현한다.
+- [x] Run: `npm run test:advertising`와`npm run test:listing-live` (frontend). Expected: 모두 PASS.
+- [x] 로컬 커밋.
 
 ### Task 3: 기존 스타일 앱 연결·검증·문서
 
@@ -73,9 +73,11 @@
 - Consumes: Task2의 상태 머신, 현재 앱 인증/focus/foreground·기존 카드와 토큰.
 - Produces: 카드→수신 업체 확인 폼→실제 접수 상태→내 요청 목록/철회. 운영 광고를 켜지 않는 개발 미리보기.
 
-- [ ] 실제 TSX 이벤트를 실행하는 테스트로 카드 진입·폼 입력/오류/동의/결과·목록 새로고침/철회 동작을 RED로 확인한다.
-- [ ] 기존 시각 규칙과 네이티브 입력/안전 영역을 유지하며 최소 UI 연결.
+- [x] 실제 TSX 이벤트를 실행하는 테스트로 카드 진입·폼 입력/오류/동의/결과·목록 새로고침/철회 동작을 RED로 확인한다.
+- [x] 기존 시각 규칙과 네이티브 입력/안전 영역을 유지하며 최소 UI 연결.
 - [ ] Run: frontend `npm test`, `npm run lint`, `npm run typecheck`; backend `test` 및 Task1 PostgreSQL 회귀, migration guard. Expected: 실패0, 신규 lint오류0 (기존 오류는 구분 기록).
 - [ ] 실제 TSX 미리보기에서375/390/큰 글씨/가로 화면과 오류·불확실·접수/내 요청 상태를 확인하고 재현 자료를 남긴다. 네이티브/실서버 미검증을 구분한다.
-- [ ] 단일 최종 독립 리뷰(기능·보안·UI/UX)를 받고 중요한 결함만 테스트와 함께 보완한다.
-- [ ] 문서/로컬 커밋까지 정리. 푸시/MR/병합·운영 변경 없음.
+- [x] 단일 최종 독립 리뷰(기능·보안·UI/UX)를 받고 중요한 결함만 테스트와 함께 보완한다.
+- [x] 문서/로컬 커밋까지 정리. 푸시/MR/병합·운영 변경 없음.
+
+현재 잔여: 중단된 일반 서버 전체 재실행, 호환 네이티브 런타임의 키보드/Back/큰 글씨 검증. Task3 전체 완료/Done은 아직 아님.
