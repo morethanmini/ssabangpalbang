@@ -22,6 +22,9 @@ public record PhotoJobRequestMessage(
     /** BE-076 분석 단계(OBSERVATION·ITEM_SUGGESTION) 요청·결과 버전. 품질 점검은 1 그대로다. */
     public static final int DRAFT_ANALYSIS_SCHEMA_VERSION = 2;
 
+    /** BE-076 항목 추천에 전체 목록 후보(catalogCandidates)를 함께 보낼 때. */
+    public static final int CATALOG_SUGGESTION_SCHEMA_VERSION = 3;
+
     public static PhotoJobRequestMessage from(PhotoJobDispatchCommand command) {
         return new PhotoJobRequestMessage(
                 CURRENT_SCHEMA_VERSION,

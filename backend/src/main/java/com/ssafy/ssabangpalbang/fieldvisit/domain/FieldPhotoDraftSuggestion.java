@@ -31,8 +31,12 @@ public class FieldPhotoDraftSuggestion {
     @Column(name = "observation_id", nullable = false, updatable = false, length = 50)
     private String observationId;
 
-    @Column(name = "checklist_item_id", nullable = false, updatable = false)
+    /** 내 체크리스트 항목 추천이면 채운다. 전체 목록 항목 추천이면 null이고 {@link #itemCode}를 쓴다. */
+    @Column(name = "checklist_item_id", updatable = false)
     private Long checklistItemId;
+
+    @Column(name = "item_code", updatable = false, length = 64)
+    private String itemCode;
 
     @Column(name = "observation_text", nullable = false, updatable = false, length = 2000)
     private String observationText;
@@ -64,5 +68,30 @@ public class FieldPhotoDraftSuggestion {
         suggestion.uncertainty = Objects.requireNonNull(uncertainty);
         suggestion.displayOrder = displayOrder;
         return suggestion;
+    }
+
+    /** 전체 목록 항목 추천. 사용자가 고르면 앱이 항목을 추가한 뒤 받은 ID로 적용한다. */
+    public static FieldPhotoDraftSuggestion ofCatalog(
+            Long draftId,
+            String observationId,
+            String itemCode,
+            String observationText,
+            String reason,
+            String uncertainty,
+            int displayOrder
+    ) {
+        FieldPhotoDraftSuggestion suggestion = new FieldPhotoDraftSuggestion();
+        suggestion.draftId = Objects.requireNonNull(draftId);
+        suggestion.observationId = Objects.requireNonNull(observationId);
+        suggestion.itemCode = Objects.requireNonNull(itemCode);
+        suggestion.observationText = Objects.requireNonNull(observationText);
+        suggestion.reason = reason;
+        suggestion.uncertainty = Objects.requireNonNull(uncertainty);
+        suggestion.displayOrder = displayOrder;
+        return suggestion;
+    }
+
+    public boolean isInChecklist() {
+        return checklistItemId != null;
     }
 }

@@ -60,6 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "ssabangpalbang.fieldvisit.photo-job.outbox-poll-interval=1h",
         "ssabangpalbang.fieldvisit.photo-job.watchdog-interval=1h",
         "ssabangpalbang.fieldvisit.photo-draft-analysis.enabled=true",
+        "ssabangpalbang.fieldvisit.photo-draft-analysis.catalog-suggestion-enabled=true",
         "ssabangpalbang.deidentification.enabled=true",
         "ssabangpalbang.deidentification.token=" + PhotoDraftAnalysisPostgresTest.WORKER_TOKEN
 })
@@ -128,6 +129,9 @@ class PhotoDraftAnalysisPostgresTest {
     private PhotoObservationTaskService observationTasks;
 
     @Autowired
+    private com.ssafy.ssabangpalbang.fieldvisit.service.ChecklistItemAddService checklistItemAddService;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @Autowired
@@ -142,6 +146,7 @@ class PhotoDraftAnalysisPostgresTest {
     private Long itemA;
     private Long itemB;
     private Long otherMembersItem;
+    private Long myChecklistId;
     private Long photoFileId;
 
     @BeforeEach
@@ -369,6 +374,92 @@ class PhotoDraftAnalysisPostgresTest {
                 String.class, suggestionJob)).isEqualTo("CANCELED");
     }
 
+    @Test
+    void 전체_목록_추천이_켜지면_v3로_내_체크리스트에_없는_목록_항목만_후보로_보낸다() throws Exception {
+        Long draftId = create().draftId();
+        observe(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED,
+                List.of(new PhotoJobResultMessage.ObservationItem("obs-1", "역 출구가 가까움")));
+
+        JsonNode payload = latestPayload(draftId, "ITEM_SUGGESTION");
+        assertThat(payload.get("schemaVersion").asInt()).isEqualTo(3);
+        List<String> codes = payload.get("catalogCandidates").findValuesAsText("itemCode");
+        assertThat(codes).hasSize(299).contains("TRN_002").doesNotContain("TRN_001");
+        assertThat(payload.get("catalogCandidates").get(0).fieldNames()).toIterable()
+                .containsExactly("itemCode", "category", "question");
+    }
+
+    @Test
+    void 내_체크리스트_후보가_없어도_목록_후보가_있으면_추천_작업을_보낸다() throws Exception {
+        jdbcTemplate.update("DELETE FROM checklist_item WHERE checklist_id = ?", myChecklistId);
+        Long draftId = create().draftId();
+        observe(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED,
+                List.of(new PhotoJobResultMessage.ObservationItem("obs-1", "역 출구가 가까움")));
+
+        JsonNode payload = latestPayload(draftId, "ITEM_SUGGESTION");
+        assertThat(payload.get("candidates")).isEmpty();
+        assertThat(payload.get("catalogCandidates")).hasSize(300);
+    }
+
+    @Test
+    void 목록_추천은_HIGH와_후보_밖_1차에_쓴_관찰문을_버리고_3개까지만_저장하며_1차는_관찰문을_여러_항목에_붙인다() {
+        Long draftId = create().draftId();
+        observe(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED, List.of(
+                new PhotoJobResultMessage.ObservationItem("obs-1", "곰팡이"),
+                new PhotoJobResultMessage.ObservationItem("obs-2", "역 출구"),
+                new PhotoJobResultMessage.ObservationItem("obs-3", "승강장"),
+                new PhotoJobResultMessage.ObservationItem("obs-4", "혼잡"),
+                new PhotoJobResultMessage.ObservationItem("obs-5", "버스"),
+                new PhotoJobResultMessage.ObservationItem("obs-6", "자전거")
+        ));
+
+        suggest(draftId, PhotoJobResultMessage.AnalysisState.SUCCEEDED, List.of(
+                checklistSuggestion("obs-1", itemA, "LOW"),
+                checklistSuggestion("obs-1", itemB, "MEDIUM"),
+                catalogSuggestion("obs-1", "TRN_003", "LOW"),
+                catalogSuggestion("obs-2", "TRN_001", "LOW"),
+                catalogSuggestion("obs-2", "TRN_002", "MEDIUM"),
+                catalogSuggestion("obs-2", "TRN_003", "LOW"),
+                catalogSuggestion("obs-3", "TRN_004", "HIGH"),
+                catalogSuggestion("obs-3", "NOPE_999", "LOW"),
+                catalogSuggestion("obs-4", "TRN_004", "LOW"),
+                catalogSuggestion("obs-5", "TRN_005", "LOW"),
+                catalogSuggestion("obs-6", "TRN_006", "LOW"),
+                new PhotoJobResultMessage.SuggestionItem("obs-6", itemA, "둘 다", "r", "LOW", false, "TRN_007")
+        ));
+
+        PhotoDraftResponse ready = get(draftId);
+        assertThat(ready.suggestions()).extracting(PhotoDraftResponse.Suggestion::observationId)
+                .containsExactly("obs-1", "obs-1", "obs-2", "obs-4", "obs-5");
+        assertThat(ready.suggestions()).filteredOn(s -> !s.inChecklist())
+                .extracting(PhotoDraftResponse.Suggestion::itemCode)
+                .containsExactly("TRN_002", "TRN_004", "TRN_005");
+        PhotoDraftResponse.Suggestion catalog = ready.suggestions().get(2);
+        assertThat(catalog.checklistItemId()).isNull();
+        assertThat(catalog.itemCategory()).isEqualTo("교통 접근");
+        assertThat(catalog.itemTitle()).isEqualTo("승강장까지 추가 이동 시간");
+
+        // 앱 흐름: 목록 항목을 추가해 받은 ID로 그 관찰 ID와 함께 적용한다.
+        Long added = checklistItemAddService.add(studyId, memberId, "TRN_002").body().checklistItemId();
+        photoDraftApplyService.apply(studyId, memberId, draftId, new PhotoDraftApplyRequest(
+                UUID.randomUUID().toString(), ready.suggestionVersion(),
+                List.of(new PhotoDraftApplyRequest.Entry(added, "승강장까지 멀다", "obs-2", true))
+        ));
+        assertThat(count("SELECT count(*) FROM field_record WHERE source_photo_draft_id = ? "
+                + "AND checklist_item_id = ? AND source_observation_id = 'obs-2'", draftId, added)).isEqualTo(2);
+    }
+
+    private static PhotoJobResultMessage.SuggestionItem checklistSuggestion(
+            String observationId, Long itemId, String uncertainty
+    ) {
+        return new PhotoJobResultMessage.SuggestionItem(observationId, itemId, "관찰", "관련", uncertainty, true, null);
+    }
+
+    private static PhotoJobResultMessage.SuggestionItem catalogSuggestion(
+            String observationId, String itemCode, String uncertainty
+    ) {
+        return new PhotoJobResultMessage.SuggestionItem(observationId, null, "관찰", "관련", uncertainty, false, itemCode);
+    }
+
     private PhotoDraftResponse create() {
         return photoDraftService.create(studyId, memberId,
                 new PhotoDraftCreateRequest(UUID.randomUUID().toString(), photoFileId)).body();
@@ -445,8 +536,11 @@ class PhotoDraftAnalysisPostgresTest {
                 VALUES (?, ?, 'IN_PROGRESS'), (?, ?, 'IN_PROGRESS')
                 """, sessionId, memberId, sessionId, otherMemberId);
         Long checklistId = insertChecklist(memberId);
+        myChecklistId = checklistId;
         itemA = insertItem(checklistId, "배수", 1);
         itemB = insertItem(checklistId, "외벽", 2);
+        // 전체 목록 TRN_001과 같은 제목: 목록 후보에서 빠져야 한다.
+        insertItem(checklistId, "역까지 실제 도보 시간", 3);
         otherMembersItem = insertItem(insertChecklist(otherMemberId), "남의 항목", 1);
         photoFileId = jdbcTemplate.queryForObject("""
                 INSERT INTO file_meta (owner_id, study_id, file_usage, original_name, s3_key, content_type,

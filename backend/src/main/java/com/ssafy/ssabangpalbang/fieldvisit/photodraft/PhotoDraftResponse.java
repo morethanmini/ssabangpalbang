@@ -28,7 +28,12 @@ public record PhotoDraftResponse(
 
     public record Suggestion(
             String observationId,
-            Long checklistItemId,
+            @Schema(description = "내 체크리스트 항목이면 true. false면 POST /checklist/items {itemCode}로 추가한 뒤 받은 ID로 적용")
+            boolean inChecklist,
+            @Schema(nullable = true, description = "inChecklist=true일 때만") Long checklistItemId,
+            @Schema(nullable = true, description = "inChecklist=false일 때만. 전체 체크리스트 목록 항목 코드") String itemCode,
+            @Schema(nullable = true, description = "inChecklist=false일 때 목록 항목 분류") String itemCategory,
+            @Schema(nullable = true, description = "inChecklist=false일 때 목록 항목 제목") String itemTitle,
             String observationText,
             @Schema(nullable = true) String reason,
             @Schema(description = "LOW, MEDIUM, HIGH") String uncertainty

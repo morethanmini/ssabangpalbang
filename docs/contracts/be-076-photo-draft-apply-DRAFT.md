@@ -221,7 +221,7 @@ ALTER TABLE field_record
 3. **분석 켜기:** 백엔드 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`(사진 작업 큐 `PHOTO_JOB_ENABLED=true` 필요).
 4. 되돌리기: 설정을 끄면 새 초안은 바로 `READY`입니다. 이미 분석 중인 초안은 결과가 오면 반영되고, 안 오면 시간 초과로 `FAILED`가 됩니다.
 
-## 4-2. 전체 목록 추천 (2026-11-06 개정 초안, 박진우·박효정 확인 중)
+## 4-2. 전체 목록 추천 (2026-11-06 박진우·박효정 합의)
 
 내 체크리스트에 맞는 항목이 없을 때 전체 체크리스트 목록(300개)에서도 추천합니다. 사용자가 고른 항목만 진행 중 임장 체크리스트에 추가되고, 자동으로 추가하지 않습니다.
 
@@ -239,6 +239,7 @@ ALTER TABLE field_record
 
 - 일은 지금처럼 **한 번만** 발행합니다. 1차·2차 나누기는 AI 안에서 합니다.
 - 2차는 관찰문 단위입니다. 1차에서 항목에 붙은 관찰문은 2차에 넣지 않습니다.
+- 내 체크리스트 후보가 0개여도 `catalogCandidates`가 있으면 발행합니다. AI는 그때 2차만 돕니다.
 
 ### 요청 ITEM_SUGGESTION (schemaVersion 3)
 
@@ -253,6 +254,7 @@ ALTER TABLE field_record
 - `candidates`: 지금과 같음(내 체크리스트 항목, 최대 200개).
 - `catalogCandidates`: 전체 목록의 활성 항목 중 **내 체크리스트에 같은 제목이 없는 것**만(최대 300개). 서버가 미리 걸러서 AI는 중복을 신경 쓰지 않습니다. `itemCode` 최대 64자.
 - 필드가 새로 생겨 버전을 3으로 올립니다. 모르는 필드는 거부하는 규칙 때문입니다. 품질 점검은 1, 관찰은 2 그대로입니다.
+- AI는 2·3을 모두 받습니다. 2인데 `catalogCandidates`가 있으면 잘못된 요청으로 봅니다.
 
 ### 결과 (schemaVersion 3)
 
@@ -266,14 +268,17 @@ ALTER TABLE field_record
    "meta":{"model":"…","promptVersion":"…"}}}
 ```
 
-- `inChecklist=true`면 `checklistItemId`만, `false`면 `itemCode`만 채웁니다. 둘 다 있거나 둘 다 없으면 그 제안은 버립니다.
+- 3이면 모든 제안에 `inChecklist`가 붙습니다. `true`면 `checklistItemId`만, `false`면 `itemCode`만 채웁니다. 둘 다 있거나 둘 다 없으면 그 제안은 버립니다.
+- AI는 null 필드를 빼고 보냅니다(1차 제안에는 `itemCode` 키가 없음). 서버는 빠진 필드를 null로 받습니다.
+- **2차가 실패하거나 시간(24초)을 넘기면** AI는 1차 결과만 `SUCCEEDED`로 보냅니다. 서버에서는 "2차 결과 없음"과 구분되지 않습니다.
+- 2차를 돌린 결과의 `meta.promptVersion`은 `photo-item-suggestion-v3+photo-catalog-suggestion-v1` 형식입니다(1차만이면 1차 버전만).
 - 2차(전체 목록) 제안 규칙: 관찰문당 1개, 전체 3개 이하, `uncertainty=HIGH`는 내지 않습니다.
 
 ### 백엔드 검증과 처리 (추가)
 
 - `checklistItemId`는 `candidates` 안에, `itemCode`는 `catalogCandidates` 안에만 있어야 합니다. 벗어나면 그 제안만 버립니다.
-- 관찰문 하나는 제안 하나에만 씁니다. 같은 관찰 ID가 두 번 오면 첫 번째만 씁니다(1차 제안이 먼저).
-- 전체 목록 제안은 서버도 한 번 더 지킵니다: `HIGH`는 버리고 앞에서부터 3개까지만 저장합니다.
+- 1차는 지금처럼 관찰문 하나를 여러 항목에 붙일 수 있습니다(곰팡이 → 습기·외벽).
+- 전체 목록 제안은 서버도 한 번 더 지킵니다: `HIGH`는 버리고, 관찰문당 1개, 1차 제안에 쓴 관찰문에는 붙이지 않고, 앞에서부터 3개까지만 저장합니다.
 - `suggestionVersion` 계산에 `itemCode`도 넣습니다(관찰 ID·항목 ID 또는 itemCode·관찰문 순서).
 
 ### 초안 조회 `GET /photo-drafts/{draftId}` (추가 필드)
@@ -309,9 +314,9 @@ CREATE UNIQUE INDEX uk_field_photo_draft_suggestion_item_code
 ### 배포 순서
 
 1. AI: schemaVersion 2·3을 모두 받게 배포(3일 때만 2차 추천).
-2. 백엔드: 마이그레이션 + 3으로 발행 + 조회 필드 추가.
-3. 앱: `inChecklist=false` 카드 → 항목 추가 후 적용.
-4. 되돌리기: 백엔드가 다시 2로 보내면 1차만 동작합니다.
+2. 백엔드: 마이그레이션(V106) + 조회 필드 추가. 설정 `PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED`(기본 false)가 꺼져 있으면 지금처럼 2로 보냅니다.
+3. 앱: `inChecklist=false` 카드 → 항목 추가 후 적용. **앱이 배포된 뒤** 설정을 켜서 3으로 보냅니다(옛 앱은 `checklistItemId`가 null인 카드를 처리하지 못합니다).
+4. 되돌리기: 설정을 끄면 다시 2로 보내 1차만 동작합니다.
 
 ### 담당
 
