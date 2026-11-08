@@ -338,6 +338,25 @@ services:
     networks:
       - ssabang-network
 
+  # INF-008(239) Media Gateway. 기본으로 뜨지 않고 `--profile media`를 줄 때만 뜬다.
+  # 실제 AWS S3에 붙는다. 버킷·키는 infra/.env.local의 MEDIA_S3_BUCKET·MEDIA_AWS_*에 직접 넣는다(커밋 금지).
+  media-gateway:
+    build:
+      context: ../media-gateway
+    container_name: ssabangpalbang-media-gateway
+    profiles: ["media"]
+    restart: unless-stopped
+    environment:
+      MEDIA_GATEWAY_INTERNAL_TOKEN: "${MEDIA_GATEWAY_INTERNAL_TOKEN}"
+      MEDIA_S3_BUCKET: "${MEDIA_S3_BUCKET}"
+      AWS_REGION: "${MEDIA_AWS_REGION:-ap-northeast-2}"
+      AWS_ACCESS_KEY_ID: "${MEDIA_AWS_ACCESS_KEY_ID}"
+      AWS_SECRET_ACCESS_KEY: "${MEDIA_AWS_SECRET_ACCESS_KEY}"
+    ports:
+      - "127.0.0.1:${MEDIA_GATEWAY_PORT:-8090}:8090"
+    networks:
+      - ssabang-network
+
 volumes:
   postgres-data:
   redis-data:

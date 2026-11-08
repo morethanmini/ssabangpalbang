@@ -46,13 +46,14 @@ public class ServiceMetricsService {
         lockMember(member); requireConsent(member);
         return insert(member,r,"CLIENT",null,clock.instant());
     }
-    /** Internal fact port; callers supply a stable source-row ID, never an HTTP financial assertion. */
+    /** Member application facts only. Financial facts use the independent business ledger. */
     public boolean recordServer(long member, MetricType type, long sourceId) {
         return recordServerAt(member,type,sourceId,clock.instant());
     }
     public boolean recordServerAt(long member, MetricType type, long sourceId,Instant occurredAt) {
         if (!policy.ready()) return false;
-        if(type==null||type.clientAllowed()||sourceId<=0)invalid();
+        if(type==null||!Set.of(MetricType.ONBOARDING_COMPLETED,MetricType.STUDY_JOINED,MetricType.FIELD_RECORD_CREATED,
+                MetricType.REPORT_COMPLETED,MetricType.REPORT_PUBLISHED).contains(type)||sourceId<=0)invalid();
         lockMember(member);
         if(!hasConsent(member))return false;
         Instant consentAt=jdbc.queryForObject("SELECT agreed_at FROM service_metric_consent WHERE member_id=?",(rs,n)->rs.getTimestamp(1).toInstant(),member);
@@ -92,6 +93,7 @@ public class ServiceMetricsService {
             SELECT (occurred_at AT TIME ZONE 'Asia/Seoul')::date AS day,event_type,origin,
               count(*) AS events,count(DISTINCT member_id) AS members
             FROM service_metric_event WHERE occurred_at>=? AND occurred_at<? AND expires_at>?
+              AND event_type NOT IN ('CONTRACT_SIGNED','INVOICE_ISSUED','PAYMENT_RECEIVED')
             GROUP BY day,event_type,origin ORDER BY day,event_type,origin
             """,(rs,n)->new MetricSummary(rs.getDate("day").toLocalDate(),rs.getString("event_type"),
                 rs.getString("origin"),rs.getLong("events"),rs.getLong("members")),

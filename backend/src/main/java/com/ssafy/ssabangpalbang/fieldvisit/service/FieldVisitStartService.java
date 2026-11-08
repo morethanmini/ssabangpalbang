@@ -21,6 +21,10 @@ import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldSessionRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldVisitStartRequestRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
@@ -60,6 +64,8 @@ public class FieldVisitStartService {
     private static final String PARTICIPANT_ENDED_MESSAGE =
             "이미 종료한 임장은 다시 시작할 수 없습니다.";
     private static final String IMMEDIATE_MEETING_PLACE = "현장";
+    private static final String LOCATION_LEDGER_UNAVAILABLE_MESSAGE =
+            "위치 이용 기록을 남기지 못해 지금은 임장을 시작할 수 없어요. 잠시 후 다시 시도해 주세요.";
 
     private final StudyRepository studyRepository;
     private final MemberRepository memberRepository;
@@ -74,6 +80,7 @@ public class FieldVisitStartService {
     private final FieldVisitStartProperties startProperties;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
+    private final LocationUsageRecorder locationUsageRecorder;
 
     @Transactional
     public StartResult start(
@@ -145,7 +152,9 @@ public class FieldVisitStartService {
             requireScheduleStartAtReached(
                     study.getId(), request.isScheduleOverrideConfirmed()
             );
-            int distance = requireWithinRadius(study, latitude, longitude);
+            int distance = requireWithinRadius(
+                    study, session.getId(), memberId, latitude, longitude
+            );
             Instant now = clock.instant();
             FieldParticipant created = fieldParticipantRepository.save(
                     FieldParticipant.start(session.getId(), memberId, now)
@@ -161,7 +170,10 @@ public class FieldVisitStartService {
                 study, request.isScheduleOverrideConfirmed()
         );
 
-        int distance = requireWithinRadius(study, latitude, longitude);
+        // 세션은 판정 뒤에 만들어지므로 이 원장 행의 fieldSessionId는 비어 있다(스펙 D4).
+        int distance = requireWithinRadius(
+                study, null, memberId, latitude, longitude
+        );
         Instant now = clock.instant();
         study.markInProgress();
         FieldSession createdSession = fieldSessionRepository.save(
@@ -246,6 +258,10 @@ public class FieldVisitStartService {
             );
         }
         int distance = measureDistance(study, latitude, longitude);
+        recordLocationUse(
+                history.getMemberId(), studyId, session.getId(),
+                LocationUsageOutcome.ALREADY_STARTED
+        );
         return alreadyResult(study, session, participant, distance);
     }
 
@@ -269,6 +285,10 @@ public class FieldVisitStartService {
                 now
         );
         int distance = measureDistance(study, latitude, longitude);
+        recordLocationUse(
+                participant.getMemberId(), study.getId(), session.getId(),
+                LocationUsageOutcome.ALREADY_STARTED
+        );
         return alreadyResult(study, session, participant, distance);
     }
 
@@ -456,12 +476,20 @@ public class FieldVisitStartService {
 
     private int requireWithinRadius(
             Study study,
+            Long sessionId,
+            Long memberId,
             double latitude,
             double longitude
     ) {
         int distance = measureDistance(study, latitude, longitude);
         int allowed = startProperties.allowedRadiusMeters();
-        if (distance > allowed) {
+        boolean outOfRange = distance > allowed;
+        // 판정 결과를 먼저 원장에 남긴다. 반경 밖 422로 바깥 트랜잭션이 롤백돼도 기록은 남는다.
+        recordLocationUse(
+                memberId, study.getId(), sessionId,
+                outOfRange ? LocationUsageOutcome.OUT_OF_RANGE : LocationUsageOutcome.WITHIN_RANGE
+        );
+        if (outOfRange) {
             throw new BusinessException(
                     ErrorCode.FIELD_VISIT_OUT_OF_RANGE,
                     Map.of(
@@ -471,6 +499,29 @@ public class FieldVisitStartService {
             );
         }
         return distance;
+    }
+
+    /** 기록하지 못하면 위치를 쓴 결과를 만들지 않고 503으로 막는다(fail-closed). */
+    private void recordLocationUse(
+            Long memberId,
+            Long studyId,
+            Long sessionId,
+            LocationUsageOutcome outcome
+    ) {
+        try {
+            locationUsageRecorder.record(
+                    memberId,
+                    LocationUsagePurpose.FIELD_VISIT_START_CHECK,
+                    outcome,
+                    studyId,
+                    sessionId
+            );
+        } catch (LocationLedgerUnavailableException exception) {
+            throw new BusinessException(
+                    ErrorCode.LOCATION_LEDGER_UNAVAILABLE,
+                    LOCATION_LEDGER_UNAVAILABLE_MESSAGE
+            );
+        }
     }
 
     private String normalizeClientRequestId(String clientRequestId) {

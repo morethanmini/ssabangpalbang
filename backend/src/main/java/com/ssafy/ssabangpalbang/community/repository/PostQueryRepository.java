@@ -96,6 +96,7 @@ public class PostQueryRepository {
                 .fetchFirst() != null;
     }
 
+    /** 댓글 수는 댓글 목록 totalCount와 같게 조회자가 차단한 작성자의 댓글을 뺀다. */
     public Optional<PostInteractionRow> findInteractions(
             Long postId,
             Long memberId
@@ -113,6 +114,13 @@ public class PostQueryRepository {
                                 FROM post_comment post_comment_count
                                 WHERE post_comment_count.post_id = post.id
                                   AND post_comment_count.deleted_at IS NULL
+                                  AND post_comment_count.hidden_at IS NULL
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM member_block mb
+                                      WHERE mb.blocker_id = ?
+                                        AND mb.blocked_id = post_comment_count.author_id
+                                  )
                             ) AS comment_count,
                             EXISTS (
                                 SELECT 1
@@ -136,6 +144,7 @@ public class PostQueryRepository {
                         resultSet.getObject("is_hot", Boolean.class),
                         resultSet.getObject("hot_rank", Long.class)
                 ),
+                memberId,
                 memberId,
                 postId
         ).stream().findFirst();
@@ -217,6 +226,7 @@ public class PostQueryRepository {
                 .fetch();
     }
 
+    /** 댓글 수는 {@link #findInteractions}와 같이 조회자가 차단한 작성자의 댓글을 뺀다. */
     public List<PostReactionCountRow> findReactionCounts(
             Collection<Long> postIds,
             Long memberId
@@ -242,6 +252,13 @@ public class PostQueryRepository {
                         FROM post_comment comment_count
                         WHERE comment_count.post_id = selected.id
                           AND comment_count.deleted_at IS NULL
+                          AND comment_count.hidden_at IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM member_block mb
+                              WHERE mb.blocker_id = ?
+                                AND mb.blocked_id = comment_count.author_id
+                          )
                     ) AS comment_count,
                     EXISTS (
                         SELECT 1
@@ -253,7 +270,8 @@ public class PostQueryRepository {
                 WHERE selected.id IN (%s)
                 """.formatted(placeholders);
 
-        List<Object> arguments = new ArrayList<>(postIds.size() + 1);
+        List<Object> arguments = new ArrayList<>(postIds.size() + 2);
+        arguments.add(memberId);
         arguments.add(memberId);
         arguments.addAll(postIds);
         return jdbcTemplate.query(

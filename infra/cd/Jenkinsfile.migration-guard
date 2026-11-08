@@ -1,0 +1,99 @@
+// OPS-FLYWAY-001. Install as a separate job, NOT F104-backend-ci.
+// Provisioning replaces only __GUARD_RELEASE__ with a reviewed full Git SHA.
+// Never load this pipeline or executable code from an MR/source branch.
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+        timeout(time: 4, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '40'))
+    }
+    triggers { cron('* * * * *') }
+    environment {
+        TRUSTED_GUARD = '/opt/f104-migration-guard/releases/__GUARD_RELEASE__'
+        REVIEW_EXPORT = '/opt/f104-migration-guard/review-snapshot.json'
+        PYTHONUNBUFFERED = '1'
+        GIT_TERMINAL_PROMPT = '0'
+        GIT_TRACE = '0'
+        GIT_TRACE_CURL = '0'
+        GIT_CURL_VERBOSE = '0'
+    }
+    stages {
+        stage('Read F104 Git objects only') {
+            steps {
+                checkout([$class: 'GitSCM', branches: [[name: '*/develop']],
+                    doGenerateSubmoduleConfigurations: false,
+                    extensions: [[$class: 'CloneOption', shallow: false, noTags: true, honorRefspec: true]],
+                    userRemoteConfigs: [[url: 'https://lab.ssafy.com/s15-final/S15P31F104.git',
+                        credentialsId: 'f104-gitlab-readonly',
+                        refspec: '+refs/heads/develop:refs/remotes/origin/develop +refs/merge-requests/*/head:refs/remotes/origin/mr/*']]])
+            }
+        }
+        stage('Trusted Flyway MR gate') {
+            steps {
+                withCredentials([string(credentialsId: 'f104-gitlab-migration-status', variable: 'F104_GITLAB_STATUS_TOKEN')]) {
+                    sh '''#!/bin/sh
+set +x
+set -eu
+# This bootstrap belongs to the trusted job definition, not the release it checks.
+python3 -I - "$TRUSTED_GUARD" "$WORKSPACE" "$REVIEW_EXPORT" <<'F104_TRUSTED_LAUNCH_PY'
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+def blocked(code):
+    print("TRUSTED_GUARD=BLOCKED CODE=" + code, flush=True)
+    raise SystemExit(2)
+
+release, repo, export = sys.argv[1:]
+if not re.fullmatch(r"/opt/f104-migration-guard/releases/[0-9a-f]{40}", release):
+    blocked("INVALID_RELEASE_PATH")
+root = Path(release)
+
+def protected(path, directory):
+    try:
+        info = path.lstat()
+    except OSError:
+        blocked("MISSING_TRUSTED_PATH")
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        blocked("UNPROTECTED_TRUSTED_PATH")
+
+for directory in (*reversed(root.parents), root):
+    protected(directory, True)
+for name in ("migration_mr_gate.py", "migration_guard.py", "migration_sql_policy.py", "flyway_history_gate.py", "trigger_sql_policy.py"):
+    protected(root / name, False)
+# Import must read reviewed source, not an independently writable bytecode cache.
+if os.path.lexists(root / "__pycache__"):
+    blocked("UNEXPECTED_BYTECODE_CACHE")
+launcher = """
+import importlib.util
+import runpy
+import sys
+sys.dont_write_bytecode = True
+release, adapter = sys.argv[1:3]
+sys.argv = [adapter] + sys.argv[3:]
+# Never add release to sys.path: unchecked packages/stdlib shadows are not trusted.
+for name in ("flyway_history_gate", "trigger_sql_policy", "migration_sql_policy", "migration_guard"):
+    spec = importlib.util.spec_from_file_location(name, release + "/" + name + ".py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+runpy.run_path(adapter, run_name="__main__")
+"""
+os.execv(sys.executable, [sys.executable, "-I", "-c", launcher, release,
+    str(root / "migration_mr_gate.py"), "--repo", repo, "--no-fetch", "--review-export", export])
+F104_TRUSTED_LAUNCH_PY
+'''
+                }
+            }
+        }
+    }
+    post {
+        success { echo 'Migration checks completed; no production CD request was created.' }
+        failure { echo 'Migration guard blocked, or verification unavailable. Review sanitized reason codes; never bypass the CD review gate.' }
+    }
+}

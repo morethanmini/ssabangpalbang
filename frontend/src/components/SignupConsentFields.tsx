@@ -12,6 +12,7 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 export interface SignupConsents {
   terms: boolean;
@@ -68,12 +69,15 @@ export function SignupConsentFields({ consents, onChange }: SignupConsentFieldsP
 
   return (
     <View style={styles.container}>
-      <Pressable
-        accessibilityRole="link"
-        onPress={() => router.push('/community-rules' as import('expo-router').Href)}
-      >
-        <Text style={styles.linkText}>커뮤니티 이용 규칙 보기</Text>
-      </Pressable>
+      {/* core 에는 글·채팅·쪽지가 없어 커뮤니티 규칙 링크를 두지 않습니다(보기 전용, 동의와 무관). */}
+      {!isCoreTrack && (
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => router.push('/community-rules' as import('expo-router').Href)}
+        >
+          <Text style={styles.linkText}>커뮤니티 이용 규칙 보기</Text>
+        </Pressable>
+      )}
       <ConsentCheckbox
         accessibilityLabel="약관 전체 동의"
         checked={isAllChecked}

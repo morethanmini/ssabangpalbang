@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.community.repository.CommentQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentPostMetricsRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentSnapshot;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
@@ -119,6 +120,9 @@ class CommentDeleteTransactionTest {
     @MockitoBean
     private UgcRulesAgreementService ugcRulesAgreementService;
 
+    @MockitoBean
+    private MemberBlockRepository memberBlockRepository;
+
     @Test
     void updatesOnlyDeleteTimestampsAndPreservesCommentData() {
         Long memberId = insertMember();
@@ -136,7 +140,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenReturn(Optional.of(new CommentPostMetricsRow(
                         true,
                         0L,
@@ -179,7 +183,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenThrow(new IllegalStateException(
                         "metrics query failed"
                 ));

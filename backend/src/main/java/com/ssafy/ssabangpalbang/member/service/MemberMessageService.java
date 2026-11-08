@@ -25,7 +25,7 @@ import java.util.UUID;
 /**
  * 팔로잉 회원에게 보내는 1:1 쪽지. 쪽지는 {@code notification}(type {@code MESSAGE}) 한 행이다.
  *
- * <p>검사 순서(BE-034): 입력 → 발신자 탈퇴 → 본인 → 멱등 기존 결과 → 수신자 → 팔로우 → (BE-025 제재) → UGC 동의 → 저장.
+ * <p>검사 순서(BE-034): 입력 → 발신자 탈퇴 → 본인 → 멱등 기존 결과 → 수신자 → 팔로우 → 7일 소통 제한(BE-025) → UGC 동의 → 저장.
  * 멱등 기존 결과는 새 행·이벤트·FCM을 만들지 않으므로 차단·제재 뒤 재전송이어도 그대로 돌려준다(처음에 거부된
  * 요청은 저장되지 않아 다시 검사를 받는다). 다만 멱등 키에 수신자가 없어서 다른 수신자의 기존 쪽지면 400이다.
  * 차단은 {@link MemberMessageWriter}가 저장 트랜잭션 안에서 다시 확인한다.
@@ -86,8 +86,7 @@ public class MemberMessageService {
             );
         }
 
-        // BE-025(110): 7일 소통 제한 검사 위치
-        ugcRulesAgreementService.requireAgreed(senderId);
+        ugcRulesAgreementService.requireWritable(senderId);
         try {
             Notification saved = memberMessageWriter.save(
                     senderId,

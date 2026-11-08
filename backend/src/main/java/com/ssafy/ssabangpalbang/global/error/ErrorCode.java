@@ -4,6 +4,15 @@ import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode implements ResponseCode {
+    BILLING_BUDGET_EXCEEDED(HttpStatus.CONFLICT,"BILLING_BUDGET_EXCEEDED","부가세 포함 계약 금액이 광고 예산 상한을 초과합니다."),
+    BILLING_DISABLED(HttpStatus.SERVICE_UNAVAILABLE,"BILLING_DISABLED","청구 테스트 원장이 비활성 상태입니다."),
+    BILLING_TEST_ONLY(HttpStatus.CONFLICT,"BILLING_TEST_ONLY","실제 청구는 지원하지 않습니다. 테스트 전용 요청만 가능합니다."),
+    BILLING_POLICY_PENDING(HttpStatus.CONFLICT,"BILLING_POLICY_PENDING","계약과 정책의 미정 항목을 확인해 주세요."),
+    BILLING_NOT_FOUND(HttpStatus.NOT_FOUND,"BILLING_NOT_FOUND","이 사업자의 계약 또는 청구 내역을 찾을 수 없습니다."),
+    BILLING_CONFLICT(HttpStatus.CONFLICT,"BILLING_CONFLICT","중복 청구, 요청 재사용 또는 변경된 버전을 확인해 주세요."),
+    BILLING_STATE_INVALID(HttpStatus.CONFLICT,"BILLING_STATE_INVALID","현재 청구 상태에서는 처리할 수 없습니다."),
+    BILLING_SOURCE_CHANGED(HttpStatus.CONFLICT,"BILLING_SOURCE_CHANGED","계약 대상 또는 실적 근거가 변경되었습니다. 청구를 보류하고 확인해 주세요."),
+    BILLING_PERIOD_OPEN(HttpStatus.CONFLICT,"BILLING_PERIOD_OPEN","유효 문의 집계 기간이 종료된 후 청구서를 만들 수 있습니다."),
     METRICS_RECONCILIATION_LIMIT(HttpStatus.SERVICE_UNAVAILABLE,"METRICS_RECONCILIATION_LIMIT","성과 지표를 현재 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INQUIRY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"INQUIRY_UNAVAILABLE","상담 문의가 아직 활성화되지 않았습니다."),
     INQUIRY_RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT,"INQUIRY_RECIPIENT_UNAVAILABLE","현재 상담을 전달할 수 없는 업체입니다."),
@@ -938,6 +947,12 @@ public enum ErrorCode implements ResponseCode {
             "BATCH_RUN_INVALID",
             "실행 요청 값을 확인해 주세요."
     ),
+    // 미매칭 거리 추천(spec-geo-candidate-recommend): aptSeq 대표 주소 지오코딩 백필 동시 실행
+    BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING(
+            HttpStatus.CONFLICT,
+            "BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING",
+            "aptSeq 지오코딩 백필이 이미 실행 중입니다."
+    ),
     STALE_PROCESSING_TOKEN(
             HttpStatus.CONFLICT,
             "STALE_PROCESSING_TOKEN",
@@ -1160,6 +1175,21 @@ public enum ErrorCode implements ResponseCode {
             "CONTENT_REPORT_NOT_FOUND",
             "신고를 찾을 수 없습니다."
     ),
+    CONTENT_REPORT_ALREADY_DECIDED(
+            HttpStatus.CONFLICT,
+            "CONTENT_REPORT_ALREADY_DECIDED",
+            "이미 판정된 신고입니다. 신고함을 새로 고쳐 주세요."
+    ),
+    MODERATION_ACTION_NOT_ALLOWED(
+            HttpStatus.BAD_REQUEST,
+            "MODERATION_ACTION_NOT_ALLOWED",
+            "이 대상에는 할 수 없는 콘텐츠 조치입니다."
+    ),
+    MODERATION_CONTENT_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "MODERATION_CONTENT_STATE_CONFLICT",
+            "콘텐츠가 이미 삭제됐거나 상태가 바뀌어 조치할 수 없습니다. 다시 조회해 주세요."
+    ),
     MEMBER_SELF_BLOCK_NOT_ALLOWED(
             HttpStatus.BAD_REQUEST,
             "MEMBER_SELF_BLOCK_NOT_ALLOWED",
@@ -1179,6 +1209,21 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.CONFLICT,
             "UGC_RULES_VERSION_MISMATCH",
             "이용 규칙이 바뀌었어요. 최신 규칙을 확인한 뒤 다시 동의해 주세요."
+    ),
+    COMMUNICATION_RESTRICTED(
+            HttpStatus.FORBIDDEN,
+            "COMMUNICATION_RESTRICTED",
+            "소통 제한 기간에는 글·댓글·채팅·쪽지·리뷰를 쓸 수 없어요."
+    ),
+    MEMBER_SANCTION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "MEMBER_SANCTION_NOT_FOUND",
+            "제재 기록을 찾을 수 없습니다."
+    ),
+    MEMBER_SANCTION_ALREADY_RELEASED(
+            HttpStatus.CONFLICT,
+            "MEMBER_SANCTION_ALREADY_RELEASED",
+            "이미 해제된 제재입니다. 제재 이력을 새로 고쳐 주세요."
     ),
     STUDY_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "STUDY_SCHEDULE_NOT_FOUND", "등록된 임장 일정을 찾을 수 없습니다."),
     STUDY_SCHEDULE_ALREADY_EXISTS(HttpStatus.CONFLICT, "STUDY_SCHEDULE_ALREADY_EXISTS", "이미 등록된 임장 일정이 있습니다."),
@@ -1482,6 +1527,17 @@ public enum ErrorCode implements ResponseCode {
             "CHECKLIST_NOT_FOUND",
             "체크리스트를 찾을 수 없습니다."
     ),
+    // FE-006/BE-076: 사진 추천으로 고른 전체 목록 항목을 진행 중 임장 체크리스트에 추가
+    CHECKLIST_CATALOG_ITEM_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "CHECKLIST_CATALOG_ITEM_NOT_FOUND",
+            "추가할 체크리스트 항목을 찾을 수 없습니다."
+    ),
+    CHECKLIST_CATALOG_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "CHECKLIST_CATALOG_UNAVAILABLE",
+            "체크리스트 항목 목록을 일시적으로 불러올 수 없습니다."
+    ),
     FIELD_VISIT_REPORT_LOCKED(
             HttpStatus.CONFLICT,
             "FIELD_VISIT_REPORT_LOCKED",
@@ -1643,6 +1699,20 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.SERVICE_UNAVAILABLE,
             "RESIDENCE_EVIDENCE_UNAVAILABLE",
             "증빙 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    ),
+    IDENTITY_VERIFICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,"IDENTITY_VERIFICATION_UNAVAILABLE","현재 본인확인을 사용할 수 없습니다."),
+    IDENTITY_VERIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND,"IDENTITY_VERIFICATION_NOT_FOUND","본인확인 요청을 찾을 수 없습니다."),
+    IDENTITY_VERIFICATION_STATE_CONFLICT(HttpStatus.CONFLICT,"IDENTITY_VERIFICATION_STATE_CONFLICT","현재 상태에서 본인확인 결과를 사용할 수 없습니다."),
+    // BE-032(S15P31F104-127): 위치정보 이용 기록 원장
+    LOCATION_LEDGER_UNAVAILABLE(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "LOCATION_LEDGER_UNAVAILABLE",
+            "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
+    ),
+    LOCATION_LEDGER_VIEWER_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "LOCATION_LEDGER_VIEWER_REQUIRED",
+            "지정된 관리자만 위치정보 이용 기록을 열람할 수 있습니다."
     );
 
     private final HttpStatus status;

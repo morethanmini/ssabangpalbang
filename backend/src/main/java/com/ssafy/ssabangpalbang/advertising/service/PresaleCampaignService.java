@@ -27,6 +27,7 @@ public class PresaleCampaignService {
     private final CampaignRevisionRepository revisions;
     private final CampaignAuditLogRepository audits;
     private final Clock clock;
+    private final PresaleBillingGuard billing;
     private final com.ssafy.ssabangpalbang.bmphoto.service.BmPhotoReviewGuard photoReview;
 
     public CreateResult create(CampaignCreateRequest request) {
@@ -136,6 +137,8 @@ public class PresaleCampaignService {
         var business=businesses.findById(c.getBusinessId()).orElse(null);
         if(!activeAdvertiser(business)) throw new BusinessException(ErrorCode.CAMPAIGN_BUSINESS_INELIGIBLE);
         CampaignValidation.validateSubmission(details(c),now);
+        if(!PresaleBillingGuard.publishable(billing.publicationStatus(c.getBusinessId(),c.getId(),details(c),now)))
+            throw new BusinessException(ErrorCode.BILLING_SOURCE_CHANGED);
     }
     private CampaignDetails details(PresaleCampaign c) {
         return revisions.findByCampaignIdAndRevision(c.getId(),c.getCurrentRevision())
@@ -144,8 +147,14 @@ public class PresaleCampaignService {
     private CampaignResponse response(PresaleCampaign c) {
         var d=details(c);
         var b=businesses.findById(c.getBusinessId()).orElse(null);
+        var eligibility=CampaignEligibility.evaluate(c,d,activeAdvertiser(b),now());
+        String money=billing.publicationStatus(c.getBusinessId(),c.getId(),d,now());
+        if(!PresaleBillingGuard.publishable(money)) {
+            var blockers=new java.util.ArrayList<>(eligibility.blockers());blockers.add("BILLING_"+money);
+            eligibility=new CampaignEligibility(false,false,c.getStatus()==CampaignStatus.APPROVED?"BLOCKED":eligibility.phase(),java.util.List.copyOf(blockers));
+        }
         return new CampaignResponse(c.getId(),c.getBusinessId(),d,c.getCurrentRevision(),c.getApprovedRevision(),c.getVersion(),
-                c.getStatus(),CampaignEligibility.evaluate(c,d,activeAdvertiser(b),now()),false,
+                c.getStatus(),eligibility,false,
                 c.getCreatedByAdminId(),c.getUpdatedByAdminId(),c.hasLegacyActorHistory(),c.getCreatedAt().atZone(SEOUL).toOffsetDateTime(),
                 c.getUpdatedAt().atZone(SEOUL).toOffsetDateTime());
     }

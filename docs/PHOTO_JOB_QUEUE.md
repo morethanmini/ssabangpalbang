@@ -6,9 +6,10 @@
 |---|---|---|---|
 | `QUALITY_CHECK` | 현장 기록(`field_record_id`) | schemaVersion 1 | AI-003 품질 점검 |
 | `OBSERVATION` | 사진 초안(`draft_id`) | Kafka 없음, GPU 워커 폴링 | AI-004 사진 관찰문 (BE-076) |
-| `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 | AI-005 관찰문 → 후보 항목 연결 (BE-076) |
+| `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 또는 3 | AI-005 관찰문 → 후보 항목 연결 (BE-076). 3이면 1차(내 체크리스트)에서 못 찾은 관찰문만 2차로 전체 목록에서 찾는다. 전체 목록 후보는 사진으로 기록할 수 있는 항목(`evidenceTypes`에 `PHOTO`, v3 목록 300개 중 226개) 중 내 체크리스트에 없는 것 |
 
-작업은 기록·초안 중 하나에만 연결한다(`ck_photo_job_target`). 분석 단계 계약·배포 순서는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장을 따른다.
+작업은 기록·초안 중 하나에만 연결한다(`ck_photo_job_target`). 분석 단계 계약·배포 순서는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장(전체 목록 추천은 4-2장)을 따른다.
+AI는 받은 schemaVersion 그대로 결과를 보낸다. 2차는 작업 시간 제한의 40%까지만 쓰고(제한 1초 전에는 끝냄), 넘기거나 실패하면 1차 결과만 보낸다. 단계별 소요 시간은 AI 로그 `Photo item suggestion timing`(`checklist_ms`·`catalog_ms`·`total_ms`)으로 본다.
 STT 큐와 같은 신뢰성 규칙(아웃박스 발행, attempt 번호, 결과 멱등 처리, 워치독)을 따른다.
 
 기본값은 꺼짐(`PHOTO_JOB_ENABLED=false`)이다. 꺼져 있으면 작업을 만들지 않고 스케줄러·Kafka 리스너·AI 워커도 뜨지 않는다.
@@ -114,11 +115,13 @@ BE-076 분석(`ssabangpalbang.fieldvisit.photo-draft-analysis.*`): `PHOTO_DRAFT_
 AI: `PHOTO_JOB_ENABLED`, `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `PHOTO_JOB_REQUEST_DLQ_TOPIC`,
 `PHOTO_JOB_CONSUMER_GROUP`, `PHOTO_JOB_MAX_CONCURRENCY`(1 고정), `PHOTO_JOB_TIMEOUT_SECONDS`(60), `PHOTO_JOB_MAX_DELIVERIES`(3),
 `PHOTO_JOB_REDIS_LEASE_SECONDS`(180), `MEDIA_GATEWAY_BASE_URL`·`MEDIA_GATEWAY_INTERNAL_TOKEN`(켜면 필수).
+항목 추천(AI-005) 모델은 `PHOTO_SUGGESTION_AI_*`(없으면 `AI_*`)를 쓴다. Gemini 생각 강도는 코드 기본값이 `low`이고, `PHOTO_SUGGESTION_AI_THINKING_LEVEL`(`minimal`·`low`·`medium`·`high`, `default`면 보내지 않음)로 바꾼다.
+기본 생각 강도에서는 1차가 모델 호출 한 번의 읽기 제한(`AI_READ_TIMEOUT` 20초)을 넘긴 적이 있어 `low`로 둔다(2026-11-06 실측: 관찰문 6개 기준 전체 22~31초 → 6~8초, 추천 결과 같음).
 
 ## 아직 없는 것
 
 - 비식별(AI-002) 단계는 `stage` 값과 처리기를 추가해 이어 붙인다.
-- 분석 단계(OBSERVATION·ITEM_SUGGESTION)는 백엔드만 준비됐다. AI 서버가 schemaVersion 2를 받게 배포한 뒤 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`로 켠다. 분석 단계에는 사용자 재시도 API가 없다(실패하면 초안이 READY + FAILED가 되고 직접 고른다).
+- 분석 단계(OBSERVATION·ITEM_SUGGESTION)는 백엔드만 준비됐다. AI 서버가 schemaVersion 2를 받게 배포한 뒤 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`로 켠다. 전체 목록 추천(schemaVersion 3)은 AI가 2·3을 모두 받게 먼저 배포한 뒤 백엔드가 3으로 보낸다. 분석 단계에는 사용자 재시도 API가 없다(실패하면 초안이 READY + FAILED가 되고 직접 고른다).
 - 앱 화면(재촬영 안내, 상태 표시)은 FE 작업에서 위 API를 호출한다.
 - AI 워커는 STT처럼 한 번에 한 건씩 처리한다. 처리량을 늘리려면 토픽 파티션과 AI 컨슈머 수를 늘린다(백엔드가 만드는 토픽은 파티션 1개).
 - PENDING 시간 제한은 발행 시점부터 잰다. 한꺼번에 사진이 몰려 대기열이 길어지면 늦게 처리된 작업이 먼저 FAILED가 될 수 있다(사용자 재시도 가능). 품질 점검은 건당 1초 안팎이라 기본 5분으로 두었다.

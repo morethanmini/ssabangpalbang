@@ -1,0 +1,117 @@
+/**
+ * 리포트 공개 전 흐름(FE-004): 공개 전 점검·내 기록 공개 동의·내 사진 승인·공개하기/내리기.
+ * docs/API.md "리포트 공개본 (BE-011·BE-012)". 공개 조건 판정은 서버가 하고, 여기서는 표시 문구만 정한다.
+ * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
+ */
+
+export type PublicationBlocker = 'REPORT_NOT_READY' | 'CONSENT_MISSING' | 'TEXT_RISK';
+
+/** 서버 FileDerivativeStatus. 사본이 아직 없으면 null. */
+export type DerivativeStatus = 'PENDING' | 'READY' | 'REVIEW_REQUIRED' | 'FAILED';
+
+export interface PublicationMyPhoto {
+  fieldRecordId: number;
+  category: string;
+  derivativeId: number | null;
+  derivativeStatus: DerivativeStatus | string | null;
+  approved: boolean;
+  /** READY 사본일 때만 있다. 원본 URL은 주지 않는다. */
+  previewUrl: string | null;
+  previewExpiresAt: string | null;
+}
+
+export interface PublicationPreview {
+  reportId: number;
+  /** 살아 있는 공개본. 없거나 철회됐으면 null. */
+  publicationId: number | null;
+  publishable: boolean;
+  blockers: (PublicationBlocker | string)[];
+  consent: {
+    requiredCount: number;
+    consentedCount: number;
+    /** 내가 기록을 남겨 동의가 필요한 작성자인지. */
+    requiredOfMe: boolean;
+    consentedByMe: boolean;
+  };
+  textRiskCount: number;
+  includedPhotoCount: number;
+  excludedPhotos: { reason: string; count: number }[];
+  myPhotos: PublicationMyPhoto[];
+}
+
+/** 공개를 막는 이유 안내. 모르는 값은 일반 문구로 바꾼다. */
+export function blockerMessage(blocker: string, preview: PublicationPreview): string {
+  switch (blocker) {
+    case 'REPORT_NOT_READY':
+      return '리포트가 아직 완성되지 않았어요.';
+    case 'CONSENT_MISSING':
+      return `기록을 남긴 참여자 ${preview.consent.requiredCount}명 중 ${preview.consent.consentedCount}명이 동의했어요. 모두 동의해야 공개할 수 있어요.`;
+    case 'TEXT_RISK':
+      return `개인정보로 보이는 문구 ${preview.textRiskCount}곳이 있어 공개할 수 없어요.`;
+    default:
+      return '지금은 공개할 수 없어요.';
+  }
+}
+
+/** 공개 상태 한 줄 요약. */
+export function publicationStatusLine(preview: PublicationPreview): string {
+  if (preview.publicationId !== null) return '다른 회원에게 공개 중이에요.';
+  if (preview.publishable) return '공개할 준비가 됐어요. 스터디장이 공개할 수 있어요.';
+  return '아직 공개할 수 없어요.';
+}
+
+/** 사진 승인 버튼을 보여 줄지. 최신 사본이 READY 이고 사본 id 가 있어야 승인할 수 있다. */
+export function canApprovePhoto(photo: PublicationMyPhoto): boolean {
+  return photo.derivativeStatus === 'READY' && photo.derivativeId !== null;
+}
+
+/** 원본·사본 비교와 추가 가림 화면으로 들어갈 수 있는지(READY·REVIEW_REQUIRED 사본). */
+export function canReviewPhoto(photo: PublicationMyPhoto): boolean {
+  return (
+    photo.derivativeId !== null &&
+    (photo.derivativeStatus === 'READY' || photo.derivativeStatus === 'REVIEW_REQUIRED')
+  );
+}
+
+/** 승인할 수 없는 사진의 안내. */
+export function photoStatusLabel(photo: PublicationMyPhoto): string {
+  if (photo.approved) return '공개 승인함';
+  switch (photo.derivativeStatus) {
+    case 'READY':
+      return '승인 전';
+    case 'REVIEW_REQUIRED':
+      return '가린 결과 확인 필요';
+    case 'FAILED':
+      return '가리기 실패';
+    default:
+      return '얼굴·번호판 가리는 중';
+  }
+}
+
+/** 공개 관련 API 오류 문구. 서버 문구를 그대로 보여 주지 않는다. */
+export function publicationFlowErrorMessage(code: string | undefined): string {
+  switch (code) {
+    case 'REPORT_PUBLICATION_FORBIDDEN':
+      return '이 작업을 할 수 있는 권한이 없어요.';
+    case 'REPORT_PUBLICATION_CONSENT_MISSING':
+      return '기록을 남긴 참여자 모두가 동의해야 공개할 수 있어요.';
+    case 'REPORT_PUBLICATION_TEXT_RISK':
+      return '개인정보로 보이는 문구가 있어 공개할 수 없어요.';
+    case 'REPORT_PUBLICATION_UNAVAILABLE':
+      return '지금은 공개할 수 없는 리포트예요. 화면을 새로 고쳐 주세요.';
+    case 'REPORT_NOT_FOUND':
+      return '리포트를 찾을 수 없어요.';
+    case 'MEDIA_DERIVATIVE_STATE_CONFLICT':
+      return '그사이 사진 사본이 바뀌었어요. 새 사본을 다시 확인해 주세요.';
+    case 'MEDIA_DERIVATIVE_SOURCE_INVALID':
+      return '이 사본은 앱에서 더 가릴 수 없어요. 공개하지 않으려면 승인하지 않으면 돼요.';
+    case 'MEDIA_GATEWAY_UNAVAILABLE':
+      return '사진 저장소에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
+    case 'COMMON_INVALID_REQUEST':
+      return '가릴 영역을 다시 골라 주세요.';
+    case 'COMMON_NETWORK_ERROR':
+      return '네트워크 연결을 확인해 주세요.';
+    default:
+      return '처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+  }
+}

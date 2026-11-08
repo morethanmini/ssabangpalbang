@@ -1,81 +1,43 @@
-import {
-  ArrowLeftOutlined,
-  CheckSquareOutlined,
-  CloudDownloadOutlined,
-  StopOutlined,
-} from '@ant-design/icons';
-import { Button, Flex } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { Flex } from 'antd';
 
 import type { TransactionGapGroup } from '@/api/transactionGaps';
+import { BRAND } from '@/brand';
 import { PageHeader } from '@/components/PageHeader';
-import { buildLinkListUrl } from '@/pages/transactions/matches/linkFilters';
 
-import { LIST_COPY, WORKSPACE_COPY, nameWithMore } from './copy';
+import { nameWithMore } from './copy';
 import { summaryFromGroup } from './groupSummary';
-import { exclusionListUrl, listUrl, type UnmatchedListState } from './unmatchedFilters';
 
-/** 작업 화면 머리: aptSeq·대표 단지명·지역 + 목록으로·제외 목록·검수 화면·원문 재수집·단지 제외 */
+/** 작업 화면 머리: 대표 단지명·aptSeq, 아래 도로명 주소(초록). 버튼은 두지 않습니다 */
 export function WorkspaceHeader({
   aptSeq,
-  list,
   group,
-  onRecollect,
-  onExcludeComplex,
-  actionsDisabled,
 }: {
   aptSeq: string;
-  list: UnmatchedListState;
   group: TransactionGapGroup | null;
-  onRecollect: () => void;
-  onExcludeComplex: () => void;
-  actionsDisabled: boolean;
 }) {
-  const navigate = useNavigate();
   const summary = group ? summaryFromGroup(group) : null;
-  const description = summary
-    ? [
-        nameWithMore(summary.names),
-        [summary.districtName, summary.legalDong?.name].filter(Boolean).join(' '),
-        summary.roadAddress,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : undefined;
+  const roadAddress = summary?.roadAddress
+    ? [summary.districtName, summary.roadAddress].filter(Boolean).join(' ')
+    : null;
 
   return (
     <PageHeader
-      title={`미매칭 · ${aptSeq}`}
-      description={description}
-      extra={
-        <Flex gap={8} wrap justify="flex-end" style={{ flexShrink: 0, maxWidth: 640 }}>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(listUrl(list))}>
-            {WORKSPACE_COPY.backToList}
-          </Button>
-          <Button icon={<StopOutlined />} onClick={() => navigate(exclusionListUrl({ aptSeq }))}>
-            {LIST_COPY.exclusionsButton}
-          </Button>
-          <Button
-            icon={<CheckSquareOutlined />}
-            onClick={() => navigate(buildLinkListUrl({ aptSeq }))}
-          >
-            {WORKSPACE_COPY.linkReview}
-          </Button>
-          {group && (
-            <>
-              <Button
-                icon={<CloudDownloadOutlined />}
-                disabled={actionsDisabled}
-                onClick={onRecollect}
-              >
-                {WORKSPACE_COPY.recollect}
-              </Button>
-              <Button danger disabled={actionsDisabled} onClick={onExcludeComplex}>
-                {WORKSPACE_COPY.excludeComplex}
-              </Button>
-            </>
+      title={
+        <Flex align="baseline" gap={10} wrap>
+          {summary ? nameWithMore(summary.names) : aptSeq}
+          {summary && (
+            <span
+              style={{ fontSize: 16, fontWeight: 500, letterSpacing: 'normal', color: BRAND.muted }}
+            >
+              {aptSeq}
+            </span>
           )}
         </Flex>
+      }
+      description={
+        roadAddress ? (
+          <span style={{ color: BRAND.primary, fontWeight: 600 }}>{roadAddress}</span>
+        ) : undefined
       }
     />
   );

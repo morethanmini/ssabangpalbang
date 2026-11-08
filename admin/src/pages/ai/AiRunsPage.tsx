@@ -23,6 +23,7 @@ import {
   delta,
   failureCount,
   fallbackCount,
+  fallbackText,
   FALLBACK_LABEL,
   FEATURE_LABEL,
   formatMs,
@@ -34,6 +35,7 @@ import {
   ratio,
   RECORD_STATE_LABEL,
   resultSource,
+  REUSE_LABEL,
   shortDetail,
   STATUS_LABEL,
   type Period,
@@ -133,7 +135,9 @@ function SummaryCard({
             : current.topReasonCodes.map((r) => `${r.reasonCode} ${r.count}`).join(', ')}
         </Descriptions.Item>
         <Descriptions.Item label="도입 전 기준선">없음(기록 도입 전 데이터 없음)</Descriptions.Item>
-        <Descriptions.Item label="이력 보존기간·재시도 한도">팀 합의 전</Descriptions.Item>
+        <Descriptions.Item label="이력 보존기간·재시도 한도">
+          보존 1년(자동 정리 미구현) · AI 제공자 호출 최대 3회, 처리권 재선점·재요청은 상한 없이 모두 기록
+        </Descriptions.Item>
       </Descriptions>
     </Card>
   );
@@ -162,10 +166,10 @@ function RunDetailDrawer({ runId, onClose }: { runId: number | null; onClose: ()
               {label(RECORD_STATE_LABEL, detail.run.recordState)}
             </Descriptions.Item>
             <Descriptions.Item label="결과 출처">{resultSource(detail.run)}</Descriptions.Item>
-            <Descriptions.Item label="폴백 단계">
-              {label(FALLBACK_LABEL, detail.run.fallbackTier)}
+            <Descriptions.Item label="폴백 단계">{fallbackText(detail.run)}</Descriptions.Item>
+            <Descriptions.Item label="재사용">
+              {detail.run.reuseType ? label(REUSE_LABEL, detail.run.reuseType) : '없음'}
             </Descriptions.Item>
-            <Descriptions.Item label="재사용">{detail.run.reuseType ?? '없음'}</Descriptions.Item>
             <Descriptions.Item label="원인(처음→최종)">
               {detail.run.firstReasonCode ?? '-'} → {detail.run.finalReasonCode ?? '-'}
             </Descriptions.Item>
@@ -372,7 +376,7 @@ export function AiRunsPage() {
               ),
             },
             { title: '결과 출처', render: (_, r) => resultSource(r) },
-            { title: '폴백', render: (_, r) => label(FALLBACK_LABEL, r.fallbackTier) },
+            { title: '폴백', render: (_, r) => fallbackText(r) },
             { title: '시도', dataIndex: 'attemptCount', width: 60 },
             { title: '최종 원인', render: (_, r) => r.finalReasonCode ?? '-' },
             { title: '소요', render: (_, r) => formatMs(r.durationMs) },

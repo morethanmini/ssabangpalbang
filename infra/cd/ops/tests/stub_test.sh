@@ -61,6 +61,11 @@ case "$cmd" in
       pg) [ -f "$S/pg_fail" ] && { echo "psql: connection refused" >&2; exit 2; }
           sql=${!#}
           case "$sql" in
+            # rehearsal backup (S15P31F104-98 -RehearsalFresh): every pg_dump call is recorded
+            *pg_dump*) case "$sql" in *--exclude-table-data=public.identity_verification_request*) ;; *) echo 'identity data exclusion missing' >&2; exit 1 ;; esac
+                       echo pg_dump >> "$S/calls"; printf 'PGDMP fake custom dump\n' ;;
+            --list) cat > /dev/null; printf ';\n; Archive created at fake\n1; 2615 2200 SCHEMA - public\n2; 1259 16385 TABLE public a\n' ;;
+            *pg_database_size*) echo 1000 ;;
             *"WHERE version IS NOT NULL"*) cat "$S/history" ;;
             *"max(version"*) cat "$S/top" ;;
             *"NOT success"*) echo 0 ;;
@@ -69,6 +74,8 @@ case "$cmd" in
             *to_regclass*) cat "$S/pg_regclass" 2>/dev/null || echo t ;;
             # retentioncheck / envcheck counts: one integer unless a test puts other content in pg_count
             *member_withdrawal*|*notification*|*study_application*|*file_meta*|*"FROM member "*|*residence_evidence*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
+            # location usage ledger (S15P31F104-127): same count file
+            *location_usage_ledger*|*location_ledger_view_audit*|*field_visit_start_request*) cat "$S/pg_count" 2>/dev/null || echo 0 ;;
           esac ;;
       kafka) case "$*" in
                *--list*) cat "$S/kafka_topics" 2>/dev/null || printf 'field-visit.stt.request.v1
@@ -81,7 +88,16 @@ __consumer_offsets
              esac ;;
       app) [ "$(cat "$S/app.internal")" = up ] && echo '{"status":"UP"}' ;;
       ai) [ "$(cat "$S/ai.internal")" = up ] ;;
+      # rehearsal's temporary PostgreSQL: one table a with 0 rows; top version 2 once Flyway ran
+      f104-rehearsal-*) sql=${!#}
+          case "$sql" in
+            *string_agg*) echo "SELECT 'public.a', count(*) FROM public.a" ;;
+            *"FROM public.a"*) printf 'public.a\t0\n' ;;
+            *"max(version"*) if [ -f "$S/tmp_migrated" ]; then echo 2; else echo 1; fi ;;
+            *"NOT success"*) echo 0 ;;
+          esac ;;
     esac ;;
+  run) echo "run $*" >> "$S/calls"; case "$*" in *" migrate"*) touch "$S/tmp_migrated" ;; esac ;;
   info) echo json-file ;;
   version) [ -f "$S/docker_down" ] && { echo "permission denied while trying to connect to the docker API" >&2; exit 1; }; echo 27.0 ;;
   inspect)
@@ -103,7 +119,10 @@ __consumer_offsets
       '{{.Id}}') cat "$S/tagid_$(echo "$ref" | tr ':/' '__')" 2>/dev/null ;;
     esac ;;
   tag) echo "$1" > "$S/tags/$(echo "$2" | tr ':/' '__')" ;;
-  logs|ps|images|stats) ;;
+  # docker logs: the container's lines from <name>.logs; logs_fail_<name> makes the call fail
+  logs) c=$(name_of "${!#}"); [ -f "$S/logs_fail_$c" ] && { echo "Error response from daemon: fake" >&2; exit 1; }
+        cat "$S/$c.logs" 2>/dev/null ;;
+  ps|images|stats) ;;
 esac
 exit 0
 EOF
@@ -152,6 +171,8 @@ EOF
 echo "nginx $*" >> "$STUB_STATE/calls"
 [ -f "$STUB_STATE/nginx_bad" ] && [ "$1" = -t ] && { echo "nginx: [emerg] bad" >&2; exit 1; }
 [ "$1" = -t ] && echo "nginx: configuration file /etc/nginx/nginx.conf test is successful" >&2
+# nginx -T: the configuration in nginx_T (retentioncheck access log format); nginx_T_fail = unreadable
+if [ "$1" = -T ]; then [ -f "$STUB_STATE/nginx_T_fail" ] && { echo "nginx: [emerg] open() failed" >&2; exit 1; }; cat "$STUB_STATE/nginx_T" 2>/dev/null; fi
 exit 0
 ' > "$T/bin/nginx"
   printf '#!/usr/bin/env bash
@@ -210,8 +231,10 @@ EOF
   chmod +x "$T/bin/"*
 }
 
-# F104_REVIEW_FILE_MODE=600: Git Bash (MSYS) cannot add group/other bits under umask 077; on the
-# host the review file is created with install -m 0644 and migreview requires exactly root 644.
+# Git Bash (MSYS) cannot add group/other bits under umask 077. Linux must test the
+# actual production contract (root 644), not the Windows-only fixture adaptation.
+REVIEW_FIXTURE_MODE=644
+case "$(uname -s)" in MINGW*|MSYS*) REVIEW_FIXTURE_MODE=600 ;; esac
 run_step() {
   (
     export PATH="$T/bin:$PATH" STUB_STATE=$S STUB_REPO=$T/repo STUB_RENDER=$HERE/compose_render.py F104_OPS_TMP=$T/tmp F104_OPS_STATE=$T/ops \
@@ -220,7 +243,7 @@ run_step() {
       F104_CONTROLLER=$T/controller F104_DEPLOY_APP=$T/deploy-app F104_PINS_FILE=$T/pins.yml F104_CD_STATUS=$T/status \
       F104_ENV_FILE=$T/env.prod F104_COMPOSE_FILE=$T/compose.yml F104_RELEASE_LOCK=$T/lock F104_LOCK_SECONDS=60 \
       F104_LOCK_WAIT_SECONDS=2 F104_HEALTH_TRIES=2 F104_REVIEWED_MIGRATIONS=$T/reviewed-migrations \
-      F104_REVIEW_FILE_MODE=600 \
+      F104_REVIEW_FILE_MODE=$REVIEW_FIXTURE_MODE \
       F104_DOMAIN_SCRIPT=$T/domain-script.sh F104_DOMAIN_SCRIPT_SHA256="${F104_DOMAIN_SCRIPT_SHA256:-$(sha256sum "$T/domain-script.sh" 2>/dev/null | cut -d' ' -f1)}" \
       F104_PIN_DIR=$T/pin F104_NGINX_SITE=$T/site.conf F104_DOMAIN_BACKUP_DIR=$T/bk F104_APP_LINK_ROOT=$T/assets \
       F104_NGINX_DIR=$T/repo F104_LETSENCRYPT_DIR=$T/repo \
@@ -473,7 +496,11 @@ check "watch: automatic release proven against the golive baseline" "^AUTO_DEPLO
   'PROTECTED_SETTINGS=UNCHANGED since 20261027T042734Z' 'CD_EVIDENCE .*APP_LIVE_AUTO_DEPLOY=PASS' 'FLYWAY=top=1 failed_rows=0' '^F104_OPS_RESULT=PASS$' '!hidden'
 
 # 43. an ops deploy ran after the baseline: not evidence of automatic CD
-watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up; mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
+watch_env; set_container app sha256:x "$SHA" healthy up; set_container ai sha256:y "$SHA" healthy up
+# Separate timestamps explicitly: fast filesystems may otherwise give both the
+# baseline manifest and the new deployment directory the same timestamp.
+touch -d '1 minute ago' "$T/ops/deployments/$B.env"
+mkdir -p "$T/ops/deploy-20261027T050000Z"; run_step watch
 check "watch: a later ops deploy is not automatic CD" 'F104_OPS_FAIL_REASON=AUTO_DEPLOY_NOT_PROVEN' 'MANUAL_OPS_DEPLOYS_SINCE_BASELINE=1'
 
 # 44. the timer's release of the new success failed and rolled back: reason shown at once
@@ -638,6 +665,10 @@ retention_env() {
   printf '2026-10-29T06:25:01Z DELETE KEEP latest verified /x/cd/db-auto-bootstrap-1\n2026-10-29T06:25:02Z DELETE DONE retention_days=30 candidates=0 failed=0\n' > "$T/retention.log"
   printf '/var/log/nginx/*.log {\n  daily\n  rotate 14\n  compress\n}\n' > "$T/logrotate-nginx"
   touch -d '3 days ago' "$T/nginxlog/access.log.1.gz"; touch "$T/nginxlog/access.log"
+  nginx_conf "log_format safe '\$remote_addr \"\$request_method \$uri\" \$status';" 'access_log /x.log safe;'
+}
+nginx_conf() {  # nginx -T output: the given directives inside http { }, after nginx's own header line
+  { echo '# configuration file /etc/nginx/nginx.conf:'; echo 'http {'; printf '  %s\n' "$@"; echo '}'; } > "$S/nginx_T"
 }
 retention_run() { F104_CONFIG_DIR=$T/cfg F104_NGINX_LOGROTATE=$T/logrotate-nginx F104_NGINX_LOG_DIR=$T/nginxlog \
   F104_RETENTION_CRON=$T/cron-retention F104_RETENTION_LOG=$T/retention.log run_step retentioncheck; }
@@ -655,7 +686,9 @@ check "retentioncheck: counts and settings only, every lookup answered" \
   '^KAFKA_TOPIC field-visit.stt.request.v1=retention.ms=604800000 \(days=7\)$' '^KAFKA_TOPIC field-visit.stt.result.dlt.v1=ABSENT' \
   '^REDIS_APPENDONLY=yes ' '^RESIDENCE_EVIDENCE_ENABLED=ABSENT' '^RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED=ABSENT' \
   '^RESIDENCE_EVIDENCE_STORED=0$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=0$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=0$' \
-  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden'
+  '^EVIDENCE_VIEWS_LAST_31D=0$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=0$' '^F104_OPS_RESULT=PASS$' '!hidden' \
+  '^LOCATION_LEDGER_PURGE_ENABLED=ABSENT' '^LOCATION_LEDGER_RETENTION_DAYS=180 \(ABSENT' '^LOCATION_LEDGER_ROWS=0$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=0$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=0$' '^START_FINGERPRINTS_PAST_30D=0$'
 
 # 67. ledgers purged before BE-016 still have actor notifications / intros / sent messages: re-purge decision
 retention_env; echo 3 > "$S/pg_count"; retention_run
@@ -703,7 +736,8 @@ check "retentioncheck: a sudo refusal on the retention log fails the step" 'REQU
 retention_env; echo f > "$S/pg_regclass"; retention_run
 check "retentioncheck: residence evidence tables absent (before V88) are TABLE_ABSENT" \
   '^RESIDENCE_EVIDENCE_STORED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_NOT_DESTROYED=TABLE_ABSENT$' '^RESIDENCE_EVIDENCE_DESTROY_OVERDUE=TABLE_ABSENT$' \
-  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$'
+  '^EVIDENCE_VIEWS_LAST_31D=TABLE_ABSENT$' '^EVIDENCE_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$' '^WITHDRAWAL_PENDING=0$' '^F104_OPS_RESULT=PASS$' \
+  '^LOCATION_LEDGER_ROWS=TABLE_ABSENT$' '^LOCATION_LEDGER_PAST_RETENTION=TABLE_ABSENT$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=TABLE_ABSENT$'
 
 # 77. tables present with rows, flags set in the app container: counts and true/false/OTHER only (no value)
 retention_env; echo 4 > "$S/pg_count"
@@ -718,6 +752,81 @@ check "retentioncheck: residence evidence counts and flags (values never printed
 retention_env; cp "$HERE/mask_samples.txt" "$S/pg_regclass"; retention_run
 check "retentioncheck: an unexpected table guard answer fails the step" 'REQUIRED_FAIL=RETENTION_QUERY_UNEXPECTED' \
   '^RESIDENCE_EVIDENCE_STORED=UNEXPECTED$' '!s3cr3t' '!F104_OPS_RESULT=PASS'
+
+# 79. S15P31F104-98 -RehearsalFresh: a reusable marker exists, yet a new dump is taken and the marker rewritten
+new_env; add_marker; F104_REHEARSAL_FRESH=yes run_step rehearsal
+[ "$(grep -c '^pg_dump$' "$S/calls" 2>/dev/null)" = 1 ] && echo PG_DUMP_CALLS=1 >> "$T/out"
+grep -q '^backup_sha256=[0-9a-f]\{64\}$' "$T/ops/rehearsal/$SHA.pass" && echo MARKER_REWRITTEN >> "$T/out"
+check "rehearsal: -RehearsalFresh takes a new dump even when a passed rehearsal is reusable" '^REHEARSAL_FRESH=yes$' \
+  '^BACKUP_SHA256=[0-9a-f]{64}$' '^BACKUP_TOC_ENTRIES=2$' '^PRESERVED_TABLES=1$' '^REHEARSAL_TOP_VERSION=2$' 'PG_DUMP_CALLS=1' \
+  'MARKER_REWRITTEN' '!REHEARSAL_REUSED' '^F104_OPS_RESULT=PASS$'
+
+# 80. without the option the passed rehearsal is still reused: no pg_dump at all
+new_env; add_marker; run_step rehearsal
+grep -q '^pg_dump$' "$S/calls" 2>/dev/null || echo PG_DUMP_CALLS=0 >> "$T/out"
+check "rehearsal: default reuse is unchanged (no dump)" "^REHEARSAL_REUSED=.*$SHA.pass" 'PG_DUMP_CALLS=0' '!REHEARSAL_FRESH' '!BACKUP_SHA256' '^F104_OPS_RESULT=PASS$'
+
+# 81. access log format with $uri only (the reference ssabang_safe style): no query string written
+retention_env; retention_run
+check "retentioncheck: \$uri-only access log format writes no query string" '^NGINX_ACCESS_LOG_FORMATS=safe$' \
+  '^NGINX_ACCESS_LOG_QUERY=no$' '!remote_addr' '^F104_OPS_RESULT=PASS$'
+
+# 82. the format uses $request (method, URI with query string, protocol): yes
+retention_env; nginx_conf "log_format main '\$remote_addr \"\$request\" \$status';" 'access_log /x.log main buffer=32k;' 'access_log off;'
+retention_run
+check "retentioncheck: \$request in the access log format writes the query string" '^NGINX_ACCESS_LOG_FORMATS=main$' \
+  '^NGINX_ACCESS_LOG_QUERY=yes$' '^F104_OPS_RESULT=PASS$'
+
+# 83. access_log without a format name: nginx's built-in combined ("$request") -> yes
+retention_env; nginx_conf "log_format safe '\$uri';" 'access_log /x.log;'; retention_run
+check "retentioncheck: access_log without a format is combined (query string written)" '^NGINX_ACCESS_LOG_FORMATS=default$' \
+  '^NGINX_ACCESS_LOG_QUERY=yes$' '^F104_OPS_RESULT=PASS$'
+
+# 84. nginx -T fails: UNKNOWN and a required failure
+retention_env; touch "$S/nginx_T_fail"; retention_run
+check "retentioncheck: unreadable nginx configuration is UNKNOWN and fails the step" '^NGINX_ACCESS_LOG_QUERY=UNKNOWN$' \
+  'REQUIRED_FAIL=NGINX_CONFIG_UNREADABLE' 'F104_OPS_FAIL_REASON=REQUIRED_CHECKS_FAILED' '!F104_OPS_RESULT=PASS'
+
+# 85. personal-data-like log lines (fake values) are counted, never printed
+retention_env
+printf '%s\n' 'INFO started' 'WARN contact user1@example.test' 'WARN contact user2@example.test' 'INFO phone 010-0000-0000' \
+  'INFO phone 01000000000' 'GET /x?X-Amz-Signature=abc' > "$S/app.logs"
+printf '%s\n' 'INFO Authorization: Bearer abcdefghijklmnop' 'ERROR password=hunter2' > "$S/ai.logs"
+retention_run
+check "retentioncheck: log personal-data patterns are counts only" \
+  '^LOG_PII_LIKE ssabangpalbang-prod-app-1=email=2 phone=2 bearer=0 signed_url=1 password_kv=0$' \
+  '^LOG_PII_LIKE ssabangpalbang-prod-ai-1=email=0 phone=0 bearer=1 signed_url=0 password_kv=1$' \
+  '!example\.test' '!0000-0000' '!01000000000' '!abcdefghijklmnop' '!hunter2' '^F104_OPS_RESULT=PASS$'
+
+# 86. the app log cannot be read: UNREADABLE and a required failure, never a count of 0
+retention_env; touch "$S/logs_fail_app"; retention_run
+check "retentioncheck: unreadable container log fails the step" \
+  '^LOG_PII_LIKE ssabangpalbang-prod-app-1=email=UNREADABLE phone=UNREADABLE bearer=UNREADABLE signed_url=UNREADABLE password_kv=UNREADABLE$' \
+  'REQUIRED_FAIL=LOG_SAMPLE ssabangpalbang-prod-app-1' '!F104_OPS_RESULT=PASS'
+
+# 87. daily backup dumps (infra/backup/f104-daily-backup) are listed with the other dumps
+retention_env; mkdir -p "$T/cfg/cd/daily-backup-20261102T062501Z"; touch "$T/cfg/cd/daily-backup-20261102T062501Z/prod.dump"
+retention_run
+check "retentioncheck: daily backup dumps count as dumps" '^DUMP=age_days=0 path=.*/daily-backup-20261102T062501Z/prod\.dump$' \
+  '^DUMPS_TOTAL=4$' '^DUMP_NEWEST_AGE_DAYS=0$' '^F104_OPS_RESULT=PASS$'
+
+# 88. location usage ledger (S15P31F104-127): flags and retention days from the app, counts only
+retention_env; echo 4 > "$S/pg_count"
+printf '%s\n' SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=true SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=365 \
+  SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS=7,9 >> "$S/app.env"
+retention_run
+check "retentioncheck: location ledger flag, retention days and counts (admin IDs never printed)" \
+  '^LOCATION_LEDGER_PURGE_ENABLED=true$' '^LOCATION_LEDGER_RETENTION_DAYS=365$' '^LOCATION_LEDGER_ROWS=4$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=4$' '^LOCATION_LEDGER_VIEW_DENIALS_LAST_31D=4$' '^START_FINGERPRINTS_PAST_30D=4$' \
+  '!7,9' '^F104_OPS_RESULT=PASS$'
+
+# 89. a retention days value that is not an integer 1-3650 is never put into SQL or printed: required failure
+retention_env
+printf '%s\n' "SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=1;drop-s3cr3t" SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=yes-please >> "$S/app.env"
+retention_run
+check "retentioncheck: an invalid location ledger retention value fails the step" \
+  'REQUIRED_FAIL=LOCATION_LEDGER_RETENTION_DAYS_INVALID' '^LOCATION_LEDGER_RETENTION_DAYS=OTHER$' \
+  '^LOCATION_LEDGER_PAST_RETENTION=NOT_CHECKED$' '^LOCATION_LEDGER_PURGE_ENABLED=OTHER$' '!s3cr3t' '!yes-please' '!F104_OPS_RESULT=PASS'
 
 echo "stub tests: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

@@ -50,7 +50,8 @@ import java.util.stream.Collectors;
  *   <li>살아 있는 공개본은 리포트당 하나다. 다시 요청하면 새로 만들지 않고 있는 공개본을 돌려준다.</li>
  * </ul>
  *
- * 기존 리포트 상세·자동 게시물·RAG는 바꾸지 않는다(PM-001 정책 2, 연동은 BE-013).
+ * 기존 리포트의 요약·자동 게시물·RAG는 바꾸지 않는다(PM-001 정책 2, 연동은 BE-013).
+ * 리포트 상세는 살아 있는 공개본의 비식별 사진만 함께 보여 준다({@link #findLiveForReport}).
  */
 @Service
 @RequiredArgsConstructor
@@ -167,7 +168,8 @@ public class ReportPublicationService {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         // 스터디가 삭제·취소되면 살아 있는 공개본도 조회되지 않으므로 기존 공개본을 돌려주지 않는다.
-        if (!source.sourceValid()) {
+        // 운영자가 숨긴 공개본이 있으면 철회 후 다시 공개해 숨김을 우회하지 못하게 복구 전까지 막는다(BE-027, PM-001 D7).
+        if (!source.sourceValid() || repository.hasHiddenPublication(reportId)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
         }
         Optional<Long> live = repository.findLivePublicationId(reportId);
@@ -175,7 +177,7 @@ public class ReportPublicationService {
             return find(live.get());
         }
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         Assessment assessment = assess(source);
         if (assessment.blockers().contains(Blocker.REPORT_NOT_READY)) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
@@ -284,9 +286,24 @@ public class ReportPublicationService {
         return find(publicationId);
     }
 
+    /**
+     * 리포트 상세에 붙일 살아 있는 공개본. 공개본이 없거나 철회됐거나 원본 스터디가 삭제·취소됐으면 비어 있다.
+     * 권한은 리포트 상세 조회가 이미 확인했다(활성 로그인 회원 누구나, PM-001 권한표).
+     */
+    @Transactional(readOnly = true)
+    public Optional<ReportPublicationResponse> findLiveForReport(Long reportId) {
+        return repository.findLivePublicationId(reportId)
+                .flatMap(repository::findPublished)
+                .map(this::toResponse);
+    }
+
     private ReportPublicationResponse find(Long publicationId) {
-        ReportPublicationRepository.PublicationRow row = repository.findPublished(publicationId)
+        return repository.findPublished(publicationId)
+                .map(this::toResponse)
                 .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
+    }
+
+    private ReportPublicationResponse toResponse(ReportPublicationRepository.PublicationRow row) {
         ReportPublicationContent content = read(row.contentJson());
 
         Map<Long, Long> servableFileIds = repository.findServablePhotos(content.photos().stream()

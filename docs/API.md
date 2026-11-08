@@ -1,17 +1,67 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-10-30
+> 최종 갱신: 2026-11-06
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### BE-029 권한 축 분리 (2026-11-06)
+
+앱 회원 JWT, 관리자 전용 세션/현재 메뉴 권한, 회원 소통 제재, 계약 사업자 운영 상태는 별도로 판정한다. 앱 JWT·X-Admin-Id·사업자 번호로 관리자 권한을 얻을 수 없다. 관리자 권한 회수/정지는 다음 요청에 반영하지만 별도 ACTIVE 앱 회원의 필수 경로를 막지 않는다. 소통 제한/개인 차단 중에도 기존 소유권·가시성·횟수 제한을 유지한 신고·본인 문의 조회/철회는 가능하다.
+
+사업자 중지/만료/논리 삭제는 새 노출·문의 접수/전달을 차단하되 기존 문의의 최소 이력·철회와 전달처 삭제 후속 처리는 유지한다. 금융 작업은 별도 원장/계약 적격 판정이며 정상 기간 종료와 사업자 정지를 혼동하지 않는다. 새 API·역할·스키마·활성 플래그는 없다. 세부 매트릭스와 검증 경계는 [BE-029](requirements/BE-029.md), 실행 근거는 [검증 기록](review/BE-029_VERIFICATION.md)을 따른다.
+
+### BE-074 영속 본인확인 흐름 (2026-11-05 후속, 현행)
+
+기본은 비활성이다. `ssabangpalbang.identity-verification.storage-enabled=false`이면 아래 새 경로는 등록하지 않는다. storage를 켜고 api-enabled만 끈 경우 상태/취소·심사/파기는 남고 새 요청/서버 재조회/소비는503으로 차단한다. 실제 운영 설정·계약·실사용자 인증·배포는 실행하지 않았다.
+
+| 경로 | 인증·입력 | 결과 |
+| --- | --- | --- |
+| POST `/api/v1/identity-verifications/requests` | 앱 JWT. `purpose=RESIDENCY`, `consentAccepted=true`, 승인된 `consentVersion` | 서버 requestId/SDK identityVerificationId/public storeId·channelKey/mode/status/expiresAt |
+| GET `/api/v1/identity-verifications/requests/{id}` | 앱 JWT, 본인 요청만 | requestId/status/mode/expiresAt/verifiedAt/claimed, 이름 없음 |
+| POST `.../requests/{id}/complete` | 앱 JWT, 본인 요청, 빈 본문 또는 `{}` | 서버가 PortOne 결과를 재조회·검증. 클라이언트 성공/성명/회원번호 입력 거부 |
+| POST `.../requests/{id}/cancel` | 앱 JWT, 본인 미소비 요청, 빈 본문 또는 `{}` | 취소와 이름 즉시 파기. 이미 신청에 소비한 결과는 BE-075 취소 경로 사용 |
+| POST `/api/v1/admin/review/identity-verifications/{id}/verified-name` | 관리자 쿠키+CSRF+REVIEW+기존 지정 심사자 allowlist | CLAIMED이며 보존 기한 내인 이름만. 접근 기록 저장 실패 시 이름 반환 없음 |
+
+성공 envelope 코드는 REQUEST_SUCCESS/STATUS_SUCCESS/NAME_SUCCESS에 `IDENTITY_VERIFICATION_` 접두가 붙는다. 다른 회원/없는 요청은 같은404 `IDENTITY_VERIFICATION_NOT_FOUND`, 상태/재사용 충돌409 `IDENTITY_VERIFICATION_STATE_CONFLICT`, 활성 조건 미충족503 `IDENTITY_VERIFICATION_UNAVAILABLE`. 앱 JWT로 관리자 권한을 대체하지 않는다. callback/mock-success/임의 신청 ID 소비 HTTP는 없다.
+
+- 사용자 확정: 요청10분, 성공 결과는 거주 신청1건에1회(같은 신청 재시도만 멱등), 미연결 이름은 만료부터 접근 금지/파기 대상. `PENDING→VERIFIED→CLAIMED` 또는 FAILED/CANCELLED/EXPIRED. TEST 결과는 실제 거주 신청에 소비 불가.
+- 외부 조회는 잠금 밖에서, 확정은 회원→요청 잠금 안에서 현재 회원/상태/기한을 다시 검사한다. 이름은 AES-256-GCM(요청/회원 AAD) 암호문만 저장한다. CI/DI·전화·PG 원문은 저장하지 않는다.
+- PortOne429/5xx·네트워크 타임아웃 등 조회 장애는 실제 인증 실패와 구분한다. 만료 전 PENDING을 유지하고 일반503 UNAVAILABLE을 반환하므로 사용자가 명시적으로 재시도할 수 있다. 자동 재시도는 없다. 조회 중 취소/만료/탈퇴했다면 최신 상태가 우선하며 성공을 되살리지 않는다. 기존 메타데이터 전용 어댑터의 FAILED 호환 계약은 유지한다.
+- 미연결 이름 expiresAt, 연결 이름 심사 확정+30일, 취소 즉시, 탈퇴는 기존 회원 파기 트랜잭션에서 제거. 분당100건 cleanup(다중 worker SKIP LOCKED), 접근은 파기 작업 지연과 무관하게 기한부터 금지. 신규 API를 꺼도 storage/cleanup은 유지해야 한다.
+- 설정: storage-enabled / api-enabled, mode(TEST/LIVE), store-id/channel-key/api-secret, consent-version, contract-approved/privacy-approved/**backup-exclusion-verified**, current-name-key-id/name-keys(외부 key ring). 기본 api/storage false, TTL은 정확히10m, 확정 보존은 정확히30d만 허용하며 cleanup-interval은 기본/상한1m이다. 필요한 설정·승인·키가 없으면 활성 기동 거부. 앱 공개 환경변수에 비밀값/암호키 금지. 키 교체 시 기존 암호문이 파기될 때까지 이전 키 유지.
+- 관리자 이름 조회1경로만 인증된 세션·CSRF 확인 뒤 서비스에서 REVIEW+지정 allowlist를 검사하고 거부도 감사한다. 다른 관리자 REVIEW 경로의 기존 체인 권한 검사는 바꾸지 않는다. 만료 미소비 VERIFIED를 조회하면 EXPIRED 전환·암호문 제거·DENIED를 같은 트랜잭션에 남긴다.
+- 백업은 `identity_verification_request`의 **데이터 전체를 제외**, 스키마·이름 없는 접근 감사는 유지한다. 저장소의 수동/일일/격리 리허설 덤프3경로에 제외 옵션을 넣었다. 별도 설치된 CD controller·수동 도구·기존 사본까지 운영 담당자가 확인하기 전 backup-exclusion-verified를 true로 설정하지 않는다. 복원하면 진행 중 인증 요청은 없으므로 BE-075는 재인증을 안내해야 하며, 이미 확정된 배지를 이 임시 행 존재 여부로 판단하지 않는다.
+- capabilities는 기본 DISABLED data를 유지한다. 승인 설정 활성 시 TEST_ONLY 또는 AVAILABLE, verificationEnabled=true지만 residencyVerificationEnabled는 계속false(BE-075 실제 소비/출시 별도). 성공 message는 `본인확인 사용 가능 여부를 조회했습니다.`. 과거 호환 차단 코드 LIVE_VERIFICATION_NOT_IMPLEMENTED는 기본 비출시 상태의 호환값이다.
+- [BE-075 연결 계약](contracts/identity-residence-binding.md), [요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md). 아래 BE-078/TEST 내부 조회 절의 무저장·무API·TTL미정 문장은 **이전 단계 기록**이며, 현행은 본 절이다.
+
+### 이전 단계: BE-074 PortOne TEST 내부 서버 조회 (2026-11-05 오전)
+
+기존 `GET /api/v1/identity-verifications/capabilities`의 JWT·no-store·항상 DISABLED 계약은 바뀌지 않는다. 새 인증 시작/완료/콜백 경로·운영 Provider bean·활성화 환경변수는 없다.
+
+`PortOneTestIdentityVerificationProvider`는 **내부 개발용 TEST 메타데이터 어댑터**다. 실제 계약/실명 저장/거주 신청·배지 연동을 완료한 API가 아니다. 고정 PortOne V2 HTTPS GET을 서버 비밀값으로 인증하고 지정한 상점·TEST 채널 key·INICIS_UNIFIED 및 응답 id/version/시각을 검증한다. 클라이언트의 성공 플래그나 리디렉션 쿼리는 입력받지 않는다.
+
+- 생성자 주입: 상점 ID, 테스트 채널 key, 서버용 V2 API Secret. 실제 값/기본 정책 수치가 Git에 들어가지 않으며 앱·`EXPO_PUBLIC_*`·일반 API 응답에 시크릿을 전달하지 않는다.
+- READY→PENDING, FAILED/손상/누락/불일치/HTTP오류/과대한 응답→FAILED. VERIFIED와 올바른 바인딩·시각만 내부 SUCCEEDED 메타데이터. 기존 Attempt의 회원/시간/중복 조건도 따로 충족해야 한다.
+- 임의 참조 URL/경로/헤더 주입 거부, HTTP redirect 금지, JSON64KiB·중복 key/trailing 데이터 차단. 본문·외부 오류 cause·이름/CI/DI/전화번호/PG 원문을 기록·반환하지 않는다.
+- Content-Type은 application/json 단일 필드만 허용하고 중복/충돌 헤더는 거부한다. 응답 거부 시 본문 스트림을 먼저 닫아 라이브러리의 잔여 본문 drain을 막는다.
+- TTL/재사용·영속 회원 바인딩·이름 암호화/심사 접근/파기·거주 신청 실제 연결은 남아 있다. 테스트 메타데이터 SUCCEEDED/VERIFIED를 회원 인증이나 거주 인증 완료로 사용하지 않는다. DB/ERD/Flyway/앱 UI 변경 없음.
+
+상세: [BE-074 요구사항](requirements/BE-074.md), [검증 기록](review/BE-074_VERIFICATION.md).
+
+### BE-032 위치정보 이용 기록 원장 (2026-11-04)
+
+신규: `GET /api/v1/members/me/location-usage`, `GET·PUT·DELETE /api/v1/members/me/location-consent`, `GET /api/v1/admin/review/location-usage`. 기존 변경: `POST /api/v1/studies/{studyId}/field-visit/start`와 `GET /api/v1/apartments`(위치 지정)에 `503 LOCATION_LEDGER_UNAVAILABLE` 추가. 홈·챗봇 질문은 계약 변경 없이 내부 기록만 한다. 성공 응답 모양과 기존 에러 코드는 그대로다. 상세: [위치정보 이용 기록·동의](#위치정보-이용-기록동의-be-032--s15p31f104-127).
+
 ### FE-046 선택 통계 동의 상태 (2026-10-30)
 
 `GET /api/v1/metrics/consent`: 앱 JWT, no-store. data는 `available`, `consented`(현재 승인 버전), `hasStoredConsent`(철회 가능한 과거 동의 포함), `version`, `notice`, `retentionDays`, `advertisingEnabled`. 설정 미승인 시 available/consented/advertisingEnabled=false, version/notice/retentionDays=null. 승인 문구 app.metrics.consent-notice 미지정 시 PUT도 503, DELETE는 계속 허용. [앱 연결/가시성/비출시 경계](requirements/FE-046.md).
 
 ### BE-078 본인확인 capability 차단 조회 (2026-10-28)
+
+> 이전 준비 Task의 당시 기록. 현재 API·DB·TTL/재사용·메시지·조건부 활성 규격은 위 BE-074 현행 절을 따른다. 기본 비활성 data 계약은 유지한다.
 
 S15P31F104-269는 BE-074/217의 **독립 준비 Task**다. 실제 본인확인 시작·완료 API나 거주 인증 출시가 아니다. PM-025 #1·#2를 유지한다.
 
@@ -85,7 +135,7 @@ BE-040 전체 접수/동의/전달의 독립 선행 Task(S15P31F104-267)다. **�
 - 조회 키는 세션 버전·placement·bounds로 분리한다. 최대5페이지(페이지당20스캔)까지 감소 keyset을 따라 빈 페이지도 이어 읽는다. 반복/역행/중복/후속 오류 시 부분 성공을 반환하지 않는다.
 - LIVE는 활성 지도에서20초 주기로 재검증하고 응답 신선도는 요청 시작 기준30초로 제한한다. DISABLED는 polling하지 않는다. 새 응답 전달 전에 표시 시계를 갱신하며 진행 중인 정상 재검증의 일시 비노출을 화면 이탈/재노출로 집계하지 않는다. 오류·세션/실제 화면 이탈 후보는 제거한다. QueryObserver 이탈 시 signal 취소, 자동 재시도 없음. 중지 반영은 push가 아닌 재검증 상한이며 일반 단지 상태와 분리한다.
 - 기존 인증 /members/me의 memberId로 기기 SecureStore 키만 분리한다. 광고 요청에는 프로필·회원 ID를 추가하지 않는다. 저장 값은 광고 숨김 ID·최근 표시 시각뿐이다. 숨김 저장 성공 후 모든 배치에 적용하며 저장 실패 시 광고만 비노출한다. 현재 화면에서 유지된 광고는 재노출이 아니며 이탈·복귀/앱 재시작에는10분 제한을 적용한다.
-- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 미연결 신고를 성공으로 표시하지 않는다.
+- 선택은 숫자 campaignId의 기존 `/presale/[id]` 경로로 연결한다. 상세 성공 본문/사진은 FE-022, 실제 신고는 BE-043, 과금 실적은 BE-041의 별도 범위다. 광고 카드 신고는 BE-043부터 아래 "콘텐츠 신고 접수"로 보낸다(카드 id 접두사 `presale-`·`listing-`·`partner-`로 대상 유형을 고른다). 접수 응답을 받았을 때만 성공으로 표시한다.
 - 서버 schema/ERD/Flyway·운영 설정 변경 없음. 전체 FE-021 인수 완료는 Android Mapbox/실서버 검증을 별도로 통과해야 한다.
 
 ### BE-044 앱 게시 조회 완료 계약 (2026-10-29)
@@ -487,6 +537,7 @@ Authorization: Bearer {accessToken}
 | `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/generate` | 개인 맞춤 체크리스트 생성 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist` | 내 체크리스트 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/checklist/generate/status` | 개인 맞춤 체크리스트 생성 상태 조회 | 완료 | 김윤석 |
+| `POST` | `/api/v1/studies/{studyId}/field-visit/checklist/items` | 전체 목록 항목을 내 체크리스트에 추가 | 완료 | 박진우 |
 | `GET` | `/api/v1/studies/{studyId}/field-visit/participants` | 참여자별 임장 상태 조회 | 완료 | 윤다인 |
 | `GET` | `/api/v1/notifications` | 알림 목록 조회 | 진행 중 | 김윤석 |
 | `PATCH` | `/api/v1/notifications/read-all` | 알림 전체 읽음 처리 | 진행 중 | 김윤석 |
@@ -530,6 +581,8 @@ Authorization: Bearer {accessToken}
 | `POST` | `/internal/v1/batch/pipelines` | 적재 파이프라인(아파트 → 실거래) 수동 실행 (내부 전용) | 진행 중 | 최태선 |
 | `POST` | `/internal/v1/batch/jobs/{jobName}/restart` | 실패한 적재 Job 재시작 (내부 전용) | 진행 중 | 최태선 |
 | `GET` | `/internal/v1/batch/status` | 적재 수집 상태 조회 (내부 전용) | 진행 중 | 최태선 |
+| `POST` | `/internal/v1/batch/apt-seq-geocodes/backfill` | aptSeq 대표 주소 지오코딩 백필 (내부 전용) | 진행 중 | 최태선 |
+| `GET` | `/internal/v1/batch/apt-seq-geocodes/calibration` | 거리 추천 보정 측정 집계 (내부 전용) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments` | 관리자 아파트 목록 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/apartments/{apartmentId}` | 관리자 아파트 상세 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/apartments/duplicate-check` | 수동 등록 전 중복 확인 (관리자) | 진행 중 | 최태선 |
@@ -547,6 +600,8 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/apartment/apartments/merge-candidates` | 아파트 병합 후보 조회 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-gaps/groups` | 미매칭 실거래 묶음 조회 (관리자, APARTMENT 권한) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-gaps` | 미매칭 실거래 목록 조회 (관리자) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations` | 미매칭 묶음 거리 추천 조회 (관리자) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations/geocode` | 미매칭 묶음 대표 주소 위치 계산 (관리자) | 진행 중 | 최태선 |
 | `GET` | `/api/v1/admin/apartment/transaction-sources` | 실거래 원문 조회 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/match-rules/preview` | 수동 매칭 규칙 미리보기 (관리자) | 진행 중 | 최태선 |
 | `POST` | `/api/v1/admin/apartment/match-rules` | 수동 매칭 규칙 적용 (관리자) | 진행 중 | 최태선 |
@@ -615,6 +670,11 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/review/residence-evidence-files/{fileId}/view-url` | 관리자 거주 증빙 열람 URL 발급(기본 비활성) | 진행 중 | 최태선 |
+| `GET` | `/api/v1/members/me/location-usage` | 내 위치정보 이용 기록 조회 (BE-032) | 구현 | 최태선 |
+| `GET` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 상태 조회 (BE-032) | 구현 | 최태선 |
+| `PUT` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 (BE-032) | 구현 | 최태선 |
+| `DELETE` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 철회 (BE-032) | 구현 | 최태선 |
+| `GET` | `/api/v1/admin/review/location-usage` | 관리자 회원 위치정보 이용 기록 조회 (BE-032) | 구현 | 최태선 |
 
 ## 상세 API 명세
 
@@ -2848,9 +2908,9 @@ Authorization: Bearer {accessToken}
 - `fieldVisitCompletedCount`는 로그인 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
 - `ageGroupPublicAgreed`는 공개 프로필에서 연령대를 공개할지 나타낸다.
 - `studyCount`는 로그인 회원이 스터디장이거나 현재 `ACTIVE` 멤버인 삭제되지 않은 스터디 수다.
-- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다.
+- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다. 취소된 스터디(`status=CANCELED`)의 리포트는 세지 않는다(`GET /api/v1/members/me/reports`와 같은 기준, BE-033).
 - `followingCount`는 로그인 회원이 팔로우한 회원 수다.
-- `reviewSummary`는 로그인 회원이 받은 전체 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다.
+- `reviewSummary`는 로그인 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
 - 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
 
@@ -3372,12 +3432,13 @@ Authorization: Bearer {accessToken}
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 탈퇴 회원 닉네임이 들어 있기 때문이다.
     - 탈퇴 회원의 `study_application.intro`(신청 소개글)를 `NULL`로 비운다. 신청 행과 `status`·`decidedAt`은 스터디 이력이라 남긴다.
-    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
+    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)을 소프트 삭제하고 `title`을 고정 문구 `삭제된 글`, `content`를 고정 문구 `탈퇴한 회원이 삭제한 글입니다.`로 바꾸고(`ck_post_title_not_blank`·`ck_post_content_length`가 빈 값을 막는다), 작성 댓글을 소프트 삭제하고 `content`를 빈 문자열로 비운다(이미 소프트 삭제된 글·댓글도 제목·본문을 비운다). 작성 `apartment_review`는 `status=DELETED`(`deleted_reason=WITHDRAWAL`, 이미 삭제된 리뷰는 기존 사유 유지)로 바꾸고 `content`를 `NULL`로 비운다. 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`와 보낸 쪽지(`notification.type=MESSAGE`, `actor_id`=탈퇴 회원)를 삭제한다. 신고 대응에 필요한 내용은 `content_report.snapshot`이 따로 보관한다.
     - `deleteContents = false`면 보낸 쪽지는 받은 회원의 알림 목록에 남는다. 발신자(`actor`)는 파기로 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같은 규칙, `탈퇴한 회원` 문구로 바꾸지 않는다).
     - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
+- 위치정보 이용 기록 원장(`location_usage_ledger`, BE-032)은 탈퇴 파기에서 지우지 않는다. 좌표 없이 시각·목적·결과만 담고, 보존 기간(미정 Q9, 설정 기본 180일은 144 결과 전 잠정값)이 지나면 원장 파기 작업이 지운다. 회원 행이 익명화돼도 원장은 회원 ID로 남는다.
 - 임장 경로(`field_visit_route`)는 아파트 좌표에서 계산한 스터디 공용 경로라 개인 위치가 아니어서 남긴다. STT·사진 작업 행(`stt_job`, `photo_job`)은 개인 내용 없이 파일·기록을 가리키기만 해서 남긴다.
 - 스터디장으로 만든 스터디의 제목·소개·목표(`study`), 공지(`study_notice`), 일정과 모임 장소(`schedule`)는 스터디원과 함께 쓴 공동 기록이라 남긴다. 계정 삭제 안내에 이 사실을 고지한다.
 - 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남는다. 백업에서 복원하면 기한이 지난 `PENDING` 원장은 다음 파기 실행에서 다시 처리된다. 데이터별 보존 근거·외부 업체 전달 자료·복원 뒤 재파기 절차는 `docs/requirements/BE-031.md`, 저장 자료 전체의 보존·파기 기준은 `docs/privacy/DATA_RETENTION_INVENTORY.md`를 따른다.
@@ -3639,7 +3700,7 @@ GET /api/v1/members/12?section=STUDIES&studyStatus=ACTIVE&page=0&size=20
 - 실제 임장 세션 참여 여부와 관계없이 스터디 참여 이력이 있으면 완료 리포트 목록에 포함한다.
 - `followingCount`는 대상 회원이 팔로우 중인 `ACTIVE` 회원 수다.
 - `fieldVisitCompletedCount`는 대상 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
-- `reviewSummary`는 대상 회원이 받은 전체 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다.
+- `reviewSummary`는 대상 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다. 차단 여부는 반영하지 않는다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
 - 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
 
@@ -6063,6 +6124,9 @@ studyStatus = COMPLETED
 unreadChatCount > 0
 → 채팅 탭 또는 스터디 카드에 읽지 않은 메시지 배지 표시
 
+unreadChatCount 계산 기준(BE-035)
+→ 채팅방 안 읽은 수 API와 같다. 본인 메시지와 내가 차단한 회원이 보낸 TEXT·IMAGE 메시지는 세지 않고, 시스템 메시지는 센다.
+
 schedule = null
 → 임장 일정 영역에 "등록된 일정이 없습니다." 표시
 
@@ -6118,6 +6182,7 @@ GET /api/v1/members/me/reports?page=0&size=20
 
 - 로그인 회원 ID는 Access Token에서 확인한다.
 - 로그인 회원이 스터디장이거나 현재 `ACTIVE` 스터디원인 삭제되지 않은 스터디를 대상으로 한다.
+- 취소된 스터디(`status=CANCELED`)의 리포트는 빼고 건수에도 넣지 않는다. 리포트 상세가 막히는 리포트를 목록에 두지 않는다(BE-033). `GET /api/v1/members/me`의 `summary.reportCount`도 같은 기준이다.
 - `DONE` 상태 리포트만 최근 완료 순으로 반환한다.
 - `PROCESSING`, `FAILED` 등 완료되지 않은 리포트는 목록에 포함하지 않는다.
 - 실제 임장 참여 여부는 리포트 요약 목록 접근을 제한하지 않는다.
@@ -6730,6 +6795,8 @@ GET /api/v1/home?latitude=37.5412&longitude=127.0178
 | `longitude` | Double | N | 현재 위치 경도 |
 
 위도와 경도는 함께 전달한다. 위치 권한이 없으면 둘 다 생략한다.
+
+현재 위치를 날씨 조회에 쓰면 위치정보 이용 기록 원장에 1행(`HOME_WEATHER`, 좌표 없음)이 남는다(BE-032). 기록에 실패하면 현재 위치를 쓰지 않고 다음 임장 아파트 → 기본 위치 순서로 응답한다(응답 모양은 같다).
 
 #### Request Header
 
@@ -8627,6 +8694,8 @@ POST /api/v1/studies/7/field-visit/start
 - 서버는 요청 좌표와 `apartment.latitude`, `apartment.longitude` 사이의 직선거리를 미터 단위로 계산한다.
 - 허용 반경은 서버 설정값(`FIELD_VISIT_START_ALLOWED_RADIUS_METERS`, 기본 1000m)으로 관리하며 코드에 하드코딩하지 않는다.
 - 계산된 거리가 허용 반경 이내(`distanceMeters <= allowedRadiusMeters`)이면 통과하고, 초과하면 세션·참여 기록을 생성하지 않는다.
+- (BE-032) 거리를 계산한 직후, 판정 전에 위치정보 이용 기록 원장(`location_usage_ledger`)에 1행을 별도 트랜잭션으로 남긴다. 목적 `FIELD_VISIT_START_CHECK`, 결과 `WITHIN_RANGE`/`OUT_OF_RANGE`/`ALREADY_STARTED`(이미 참여·같은 `clientRequestId` 재요청), 그 시점 위치 동의 상태 스냅샷. 좌표·거리·좌표 해시는 원장에 남기지 않는다. 최초 시작의 `WITHIN_RANGE` 행은 세션 생성 전이라 `fieldSessionId`가 비어 있다. 반경 밖 `422`로 요청이 롤백돼도 원장 행은 남는다.
+- (BE-032) 거리 계산 전에 거부되는 요청(`404`·`403`·`409` 시간·`400` 입력·멱등 충돌)은 원장에 남지 않는다. 원장 기록에 실패하면 세션·참여·멱등 이력을 만들지 않고 `503 LOCATION_LEDGER_UNAVAILABLE`로 막는다. 동의가 없거나 철회돼도 지금은 거부하지 않고 원장에 상태만 남긴다(Q5).
 
 #### 3. 세션 생성과 멤버 명단 고정
 
@@ -8914,6 +8983,22 @@ POST /api/v1/studies/7/field-visit/start
   "message": "일시적인 오류가 발생했습니다.",
   "data": null,
   "timestamp": "2026-07-25T14:00:00+09:00"
+}
+```
+
+---
+
+#### 503 Service Unavailable — 위치 이용 기록 실패 (BE-032)
+
+위치정보 이용 기록 원장에 남기지 못해 위치를 쓴 결과(세션·참여)를 만들지 않았다. 앱은 기존 시작 실패 분기에서 서버 `message`를 보여 준다.
+
+```json
+{
+  "success": false,
+  "code": "LOCATION_LEDGER_UNAVAILABLE",
+  "message": "위치 이용 기록을 남기지 못해 지금은 임장을 시작할 수 없어요. 잠시 후 다시 시도해 주세요.",
+  "data": null,
+  "timestamp": "2026-11-04T14:00:00+09:00"
 }
 ```
 
@@ -9721,7 +9806,7 @@ reportId != null
 #### 6. 좋아요·댓글 정보
 
 - `likeCount`는 현재 게시글의 좋아요 관계 수다.
-- `commentCount`는 삭제되지 않은 댓글 수다.
+- `commentCount`는 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수다. 댓글 목록 `totalCount`와 같은 기준이다.
 - 현재 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 댓글 본문은 별도 댓글 목록 API에서 조회한다.
 
@@ -9875,7 +9960,7 @@ reportId != null
 | `attachments` | Array | 첨부 파일 목록 |
 | `viewCount` | Long | 이번 조회 반영 후 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | HOT 여부 |
@@ -10745,6 +10830,7 @@ POST /api/v1/posts/154/comments
 - 게시글이 `status = ACTIVE`, `deletedAt IS NULL`인 경우에만 댓글을 작성할 수 있다.
 - 운영 숨김 또는 작성자 삭제 게시글에는 댓글을 추가할 수 없다.
 - 자동 리포트 게시글에도 활성 상태이고 접근 가능하면 댓글을 작성할 수 있다.
+- 내가 차단한 회원이 쓴 게시글은 상세·댓글 목록처럼 없는 글로 보고 `404 POST_NOT_FOUND`를 반환한다(BE-024). 상대가 나를 차단한 경우는 차단 사실을 드러내지 않도록 막지 않는다.
 
 #### 2. 댓글 본문 검증
 
@@ -10856,7 +10942,7 @@ updatedAt = 서버 시각
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 작성 후 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likeCount` | Long | 현재 좋아요 수 |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 작성 후 HOT 여부 |
@@ -11019,6 +11105,7 @@ PATCH /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt IS NULL`인지 확인한다.
+- 운영자가 숨긴 댓글(BE-027)은 없는 댓글로 보고 `404 COMMENT_NOT_FOUND`를 반환한다.
 - 댓글이 속한 게시글이 `ACTIVE`이고 삭제되지 않았는지 확인한다.
 - 원문 게시글이 삭제 또는 운영 숨김 상태면 댓글도 수정할 수 없다.
 
@@ -11315,7 +11402,7 @@ DELETE /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt` 상태를 확인한다.
-- 존재하지 않는 댓글은 `COMMENT_NOT_FOUND`로 처리한다.
+- 존재하지 않거나 운영자가 숨긴 댓글(BE-027)은 `COMMENT_NOT_FOUND`로 처리한다.
 - 이미 삭제된 댓글은 `COMMENT_ALREADY_DELETED`로 처리한다.
 
 #### 2. 작성자 권한
@@ -11349,7 +11436,7 @@ WHERE id = :commentId
 
 #### 5. 댓글 수와 HOT 점수
 
-- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다.
+- 삭제 후 게시글의 삭제되지 않은 댓글 수를 다시 집계한다. 삭제한 회원이 차단한 작성자의 댓글은 뺀다.
 - `commentCount`가 1 감소한다.
 - HOT 점수에는 댓글 수 × 3이 반영되므로 `isHot`, `hotScore`, `hotRank`가 변경될 수 있다.
 - 댓글 수는 0 미만이 될 수 없다.
@@ -11564,6 +11651,7 @@ PUT /api/v1/posts/154/like
 - `postId`에 해당하는 게시글이 존재하는지 확인한다.
 - 게시글이 `status = ACTIVE`, `deletedAt IS NULL`인 경우에만 좋아요를 등록할 수 있다.
 - 삭제 또는 운영 숨김 게시글에는 좋아요를 등록할 수 없다.
+- 내가 차단한 회원이 쓴 게시글은 상세처럼 없는 글로 보고 `404 POST_NOT_FOUND`를 반환한다(BE-024). 좋아요 해제는 차단 뒤에도 할 수 있다.
 
 #### 2. 좋아요 등록
 
@@ -11655,7 +11743,7 @@ VALUES (:postId, :memberId, NOW());
 | `postId` | Long | 좋아요 대상 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `true` |
 | `likeCount` | Long | 등록 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 등록 후 HOT 여부 |
 | `hotScore` | Decimal | null | 등록 후 HOT 점수 |
@@ -11900,7 +11988,7 @@ WHERE post_id = :postId
 | `postId` | Long | 좋아요를 해제한 게시글 ID |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부, 항상 `false` |
 | `likeCount` | Long | 해제 후 전체 좋아요 수 |
-| `commentCount` | Long | 현재 댓글 수 |
+| `commentCount` | Long | 현재 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `viewCount` | Long | 현재 조회 수 |
 | `isHot` | Boolean | 해제 후 HOT 여부 |
 | `hotScore` | Decimal | null | 해제 후 HOT 점수 |
@@ -13226,6 +13314,69 @@ X-Checklist-Generation-Attempt-Id: {attemptId}   // 선택, 64자 이하
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `403 CHECKLIST_ACCESS_DENIED` — 임장 접근 권한 없음
 - `404 STUDY_NOT_FOUND` — 스터디 없음
+
+---
+
+## 체크리스트 항목 추가 (전체 목록에서)
+
+Domain: Field Visit
+Method: POST
+Progress: 완료
+URI: /api/v1/studies/{studyId}/field-visit/checklist/items
+담당자: 박진우
+연동여부: No
+
+사진 추천이 내 체크리스트에 없는 항목(전체 체크리스트 목록 기준)을 골랐을 때, 그 항목을 진행 중 임장의 내 체크리스트 끝에 추가한다. 응답의 `checklistItemId`로 사진 초안 적용(BE-076)의 항목을 연결한다.
+
+범위: FE-006/BE-076. 새 항목을 자동으로 만들지 않고, 사용자가 고른 항목만 추가한다.
+
+쓰기 조건: 체크리스트 답변 일괄 저장과 같다(ACTIVE 멤버, session/participant `IN_PROGRESS`, 해당 study의 `report` 행 없음).
+
+### Request
+
+- HTTP Method: `POST`
+- 인증 필요: 필요
+- Content-Type: `application/json`
+
+#### Request Body
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `itemCode` | String | Y | 전체 체크리스트 목록의 항목 코드, 64자 이하 |
+
+```json
+{ "itemCode": "PARKING_ENTRY_SAFETY" }
+```
+
+### 처리 기준
+
+- 목록에 없거나 비활성인 항목이면 `404 CHECKLIST_CATALOG_ITEM_NOT_FOUND`다.
+- 내 체크리스트에 같은 제목의 항목이 이미 있으면 새로 만들지 않고 그 항목을 `200 CHECKLIST_ITEM_ALREADY_EXISTS`로 돌려준다. 같은 요청을 다시 보내도 항목이 두 번 생기지 않는다.
+- 새 항목은 지금 마지막 순서 다음 번호로 들어가며 `201 CHECKLIST_ITEM_ADD_SUCCESS`다.
+- 내 체크리스트가 아직 없으면 `404 CHECKLIST_NOT_FOUND`, 목록을 불러올 수 없으면 `503 CHECKLIST_CATALOG_UNAVAILABLE`다.
+- 권한 없음 `403 CHECKLIST_ACCESS_DENIED`, 세션·참여자 종료 `409`, 리포트 생성 후 `409 FIELD_VISIT_REPORT_LOCKED`다.
+
+### Response
+
+#### 201 Created
+
+```json
+{
+  "success": true,
+  "code": "CHECKLIST_ITEM_ADD_SUCCESS",
+  "message": "체크리스트에 항목을 추가했습니다.",
+  "data": {
+    "checklistItemId": 4012,
+    "category": "주차",
+    "title": "차량 출입 혼잡",
+    "subtitle": "출퇴근 시간 차량 출입이 붐비는지 확인",
+    "displayOrder": 26,
+    "example": "출차 대기 차량이 5대 이상",
+    "added": true
+  },
+  "timestamp": "2026-11-06T15:30:00+09:00"
+}
+```
 
 ---
 
@@ -14944,14 +15095,14 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `sourceType` | String | 현재 구현 값 `REPORT`, `WEB` |
+| `sourceType` | String | 현재 구현 값 `REPORT`, `WEB`, `REAL_ESTATE_TRANSACTION`. 서버는 이 밖의 값을 가진 출처를 저장하지 않는다(아래 「서버 출처 검증」) |
 | `sourceId` | Long | null | 리포트 원문 근거 ID. 웹 근거는 null |
 | `reportId` | Long | null | 리포트 근거의 리포트 ID. 웹 근거는 null |
 | `title` | String | 출처 제목 |
 | `sectionLabel` | String | null | 리포트 항목 라벨(예: `교통`) |
 | `url` | String | null | 웹 근거의 URL. 리포트 근거는 null |
-| `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
-| `retrievedAt` | String | null | **근거를 조회한 시점**. `sources_json`에 `retrievedAt`이 있으면 AI가 준 문자열을 변환 없이 반환하고, 없으면(이전 행·AI 미제공) null |
+| `observedAt` | String | null | **근거의 기준 시점**(거래일·게시일·데이터 기준일). ISO-8601 날짜(`2026-10-01`) 또는 일시(`2026-09-30T10:15:00+09:00`) 문자열을 AI가 준 그대로 반환한다. 2026-11-05부터 ISO 형식으로 읽히지 않는 값은 저장할 때 null로 바꾼다(「서버 출처 검증」). 값이 없거나 이 필드가 추가되기 전에 저장된 답변이면 null. 조회 시점이 아니다 |
+| `retrievedAt` | String | null | **근거를 조회한 시점**. 2026-11-05(S15P31F104-17 4단계)부터 서버가 AI 답변을 받은 시각을 서울 시각 ISO-8601 일시(`2026-11-05T17:30:15+09:00`, 초 단위)로 기록한다. 조회는 그 AI 호출 안에서 끝나므로 실제 조회 시각의 상한이다. 그 전에 저장된 답변은 null |
 | `transactionFilter` | Object | null | `REAL_ESTATE_TRANSACTION` 출처에만 있다. 답변이 요약한 조건이며 상세 화면 실거래 목록(`GET /apartments/{apartmentId}/transactions`)을 **같은 조건**으로 열 때 그대로 쓴다. 다른 출처와 이 필드가 추가되기 전에 저장된 답변은 null |
 | `transactionFilter.exclusiveArea` | Number | null | 전용면적(㎡). 실거래 목록 API의 `exclusiveArea`(±0.05)와 같은 값이다. 질문에 면적이 없으면 null(전체 면적) |
 | `transactionFilter.fromDate` | String | 조회 시작일(`yyyy-MM-dd`, 포함, 서울 날짜 기준). 실거래 목록 API의 `fromDate`로 보낸다. `toDate`는 보내지 않는다(서버가 오늘로 채움) |
@@ -14971,21 +15122,60 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
-| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 AI가 값을 줄 때만 non-null) |
+| 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 2026-11-05부터 서버가 기록. 그 전 답변은 null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
-| 응답 | `basis.retrievals[]` | 예정 |
+| 응답 | `basis.retrievals[]` | 부분. AI 응답(AI-009)에는 `retrievals`가 있다(2026-11-08, 아래 「근거 조회 결과와 웹 검색 장애」). 앱 응답·대화 이력 노출은 저장 필드(스키마 변경, 승인 필요)가 있어야 하므로 예정 |
 | 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 예정 |
 | 요청 | `contractVersion` | 예정 |
-| 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | 일부 구현(AI가 출처 번호를 검증한다). 서버 쪽 전면 검증은 예정 |
+| 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | **구현**(2026-11-05 S15P31F104-17). AI는 검색 결과로 출처를 만들고 LLM은 번호만 고른다. 서버는 저장 전에 아래 「서버 출처 검증」 규칙으로 한 번 더 거른다 |
 
-근거 상태 구분 원칙(예정):
+##### 서버 출처 검증 (2026-11-05, S15P31F104-17)
 
-| 상태 | 의미 | 사용자 처리 |
-| --- | --- | --- |
-| `GROUNDED` | 필요한 근거를 모두 확보 | 근거와 함께 표시 |
-| `PARTIAL` | 일부 조회만 성공(예: 실거래는 되고 장소 API는 장애) | 성공한 범위만 답하고 실패한 조회를 알림 |
-| `NO_EVIDENCE` | 조회는 정상이었지만 근거가 없음 | "확인된 근거가 없어요" 안내(장애 아님) |
-| `UPSTREAM_ERROR` | 외부 API 장애·쿼터 초과로 확인하지 못함 | "지금 확인하지 못했어요" 안내와 재시도 |
+답변을 저장하기 전에 서버가 AI 출처를 거른다. 외부 모델·HTTP를 다시 부르지 않고, 리포트 출처가 있을 때만 DB 조회 1번(`report.id IN (...)`)으로 확인한다.
+
+| 출처 | 통과 조건 | 버리는 경우 | 정리(지우는 필드) |
+| --- | --- | --- | --- |
+| `REPORT` | `reportId`가 대화 아파트의 `DONE` 리포트이고, 리포트 상세 API의 열람 조건(스터디 삭제·취소 아님, 스터디·리포트 단지 일치, 세션·스터디 연결 일치)을 만족, `sourceId`가 있으면 `reportId`와 같음 | 다른 단지·미완료·없는 리포트, 삭제·취소된 스터디의 리포트, 연결이 어긋난 리포트, ID 불일치 | `url`, `transactionFilter` |
+| `WEB` | `url`이 `https://`·`http://`로 시작, 호스트 있음(문자·숫자·`-`·`.`·`_`, 한글 도메인 허용), 사용자 정보(`@`) 없음, 공백·제어·서식 문자(U+202E·U+200B 등)·역슬래시 없음, 2048자 이하 | `javascript:`·`data:`·상대 경로·`//` 시작·`ftp:` 등 | `sourceId`, `reportId`, `transactionFilter` |
+| `REAL_ESTATE_TRANSACTION` | 제목이 있음 | — | `sourceId`, `reportId`, `url` |
+| 그 밖 | — | 알 수 없는 `sourceType`(대소문자 구분), 정리 뒤 빈 제목·300자 넘는 제목, null 항목, 21번째 이후 출처(답변당 최대 20건) | 제목·`sectionLabel`의 숨은 서식 문자(U+202E·U+200B·U+200D 등)는 지우고 제어 문자는 공백으로 바꿈. `sectionLabel`이 정리 뒤 비었거나 100자를 넘으면 null |
+
+- `observedAt`(기준 시점)은 ISO 날짜·일시로 읽힐 때만 남기고, 아니면 null이다(출처는 유지).
+- AI가 출처를 줬는데 **모두** 버려지면 답변 본문은 그대로 두고 `basisType=NONE`, `basisLabel=null`(→ `evidenceStatus=NO_EVIDENCE`)로 저장한다. 일부만 버려지면 근거 판정은 그대로다. 원래 출처가 없던 답변은 바뀌지 않는다.
+- 답변에 붙는 임장 사진(AI-012)은 검증을 통과한 리포트만 기준으로 고른다.
+- 버린 출처는 건수와 사유 코드만 로그에 남기고 URL·제목은 남기지 않는다.
+- **이력 조회 때 다시 거름**: 메시지 목록 API는 저장된 출처를 위 표와 같은 규칙으로 다시 거른다(검증 이전에 저장된 행 포함). `REPORT`는 지금도 열람 조건을 만족하는 리포트만(저장 뒤 스터디가 삭제·취소되면 빠진다), `WEB`은 주소 규칙을 통과한 것만, 알 수 없는 유형·제목 규칙 위반·21번째 이후 항목은 빼고, 유형에 맞지 않는 필드는 비운다. 리포트 확인은 페이지 전체를 한 번에 조회한다(추가 조회 1회). 답변 본문과 `basisType`·`evidenceStatus`는 저장된 그대로다.
+- 리포트 출처 공개 범위: DONE 리포트 상세는 열람 조건을 만족하면 활성 회원 누구나 볼 수 있으므로(리포트 상세 API와 같은 기준) 그 범위의 리포트만 출처로 남긴다. 리포트 공개본(커뮤니티 공개) 게시·철회와 스터디 참여 여부는 리포트 상세와 마찬가지로 출처 조건이 아니다. 답변 사진(AI-012)은 공개본·사진 승인 조건을 따로 확인한다.
+- 확인하는 것과 못 하는 것(웹): 서버는 웹 주소의 **형식과 안전성**만 확인한다. 그 주소가 실제 검색 결과에서 왔는지는 서버가 웹 검색을 하지 않아 대조할 수 없고, AI 서버가 검색 결과로만 출처를 만들고 LLM은 결과 번호만 고르게 해서 보장한다. 페이지 내용이 답변과 맞는지는 검증하지 않는다.
+
+##### 근거 조회 결과와 웹 검색 장애 (2026-11-08, S15P31F104-17 5단계)
+
+웹 검색이 "결과 없음"인지 "장애·시간 초과로 확인하지 못함"인지를 AI 서버가 구분한다. 이전에는 둘 다 빈 결과로 처리되어, 리포트 근거도 없으면 장애가 "근거 없음" 답변(`NONE`, `evidenceStatus=NO_EVIDENCE`)으로 저장됐다.
+
+- AI 응답(AI-009)의 `retrievals[]`(추가형, 없으면 빈 배열): 이번 답변에 쓴 근거 조회와 결과다.
+  - `kind`: `REPORT`, `WEB`, `TRANSACTION`
+  - `status`
+    - `OK`(쓸 수 있는 결과 있음)
+    - `EMPTY`(조회는 정상, 결과 없음)
+    - `TIMEOUT`(시간 초과)
+    - `ERROR`(HTTP 4xx(키·쿼터)·5xx, 연결 실패, 응답 형식 오류)
+  - 시도하지 않았거나 꺼진 조회(웹 검색 공급자 `none`·키 미설정)는 넣지 않는다.
+  - 웹은 여러 수집 대상 중 하나라도 결과가 있으면 `OK`다. 결과가 없는데 실패한 수집 대상이 있으면, 없음을 확인하지 못한 것이므로 `TIMEOUT`·`ERROR`다.
+- 근거 없음 대신 실패로 처리하는 경우: 답이 근거 없음(출처 없음, 아파트 기본 정보도 쓰지 않음)인데 웹 조회가 `TIMEOUT`·`ERROR`이면, AI 서버는 답변 대신 HTTP 502를 준다.
+  - `detail.code`는 `WEB_SEARCH_TIMEOUT` 또는 `WEB_SEARCH_UNAVAILABLE`이다.
+  - 백엔드는 5xx를 재시도 가능 실패로 받아 메시지를 `FAILED`로 저장한다. `evidenceStatus=UPSTREAM_ERROR`, `retryable=true`, `failReason=지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.`
+- 답을 유지하는 경우: 리포트·웹 근거가 있거나 아파트 기본 정보로 답했으면 답변을 그대로 저장한다. 실패한 조회는 AI 응답 `retrievals`와 서버 로그(종류·상태만)에 남는다.
+- 웹 출처의 `observedAt`(AI `sourceAt`)은 문서 게시일만 쓴다. 게시일을 모르면 null이다. 이전에는 조회 시각을 대신 넣었는데, 조회 시각은 `retrievedAt`이 따로 담는다.
+- 하위 호환: 앱 메시지 응답 형식은 바뀌지 않는다. `retrievals`를 모르는 이전 백엔드도 무시한다(`ignoreUnknown`). 이미 저장된 답변은 그대로다.
+
+근거 상태 구분 원칙:
+
+| 상태 | 의미 | 사용자 처리 | 구현 |
+| --- | --- | --- | --- |
+| `GROUNDED` | 필요한 근거를 모두 확보 | 근거와 함께 표시 | 구현(완료 답변 + 근거 있음) |
+| `PARTIAL` | 근거로 답했지만 일부 조회가 실패(예: 리포트는 있고 웹은 장애, 실거래는 되고 장소 API는 장애) | 성공한 범위만 답하고 실패한 조회를 알림 | **예정**. 실패한 조회는 AI 응답 `retrievals`로 알 수 있지만 저장 필드가 없어 지금은 `GROUNDED`로 보인다. 저장·노출에는 스키마 변경(승인 필요)이 있어야 한다 |
+| `NO_EVIDENCE` | 조회는 정상이었지만 근거가 없음 | "확인된 근거가 없어요" 안내(장애 아님) | 구현. 2026-11-08부터 웹 장애·시간 초과는 여기에 들어가지 않는다 |
+| `UPSTREAM_ERROR` | 외부 API 장애·쿼터 초과로 확인하지 못함 | "지금 확인하지 못했어요" 안내와 재시도 | 구현(`FAILED` 메시지). 웹 장애로 근거를 확인하지 못한 경우 포함 |
 
 하위 호환: `contractVersion`이 없는 응답과 이미 저장된 답변은 기존 형식으로 그대로 해석한다. 새 필드는 모두 추가형이다. 소득 등 민감정보와 불필요하게 정밀한 위치는 LLM에 전달하지 않는다.
 
@@ -18971,6 +19161,8 @@ GET /api/v1/apartments/25/reports
 - 리포트 카드에는 분석 태그·제목·작성일·AI 생성 여부·요약과 찜 여부를 제공한다.
 - 기존 근거 유형별 개수 중심 카드 구조는 사용하지 않는다.
 - 동일 `reportId`는 한 번만 반환한다.
+- `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐으면 `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
+- 목록·건수는 공개본 유무로 거르지 않는다. 기존 완료 리포트의 공개 요약·분석은 활성 로그인 회원이 계속 본다(PM-001 기존 정책 2·권한표, BE-013).
 
 ### 추가 상세 처리 기준
 
@@ -19093,7 +19285,8 @@ GET /api/v1/reports/{reportId}/evidences/{sourceId}
         "summary": "역 접근성이 좋고 일부 진입로 경사를 확인했습니다.",
         "completedAt": "2026-07-22T18:07:00+09:00",
         "isAiGenerated": true,
-        "favoritedByMe": false
+        "favoritedByMe": false,
+        "publicationId": 7
       }
     ],
     "totalElements": 5,
@@ -19417,6 +19610,7 @@ Authorization: Bearer {accessToken}
 - `keyword`는 앞뒤 공백을 제거하고 `apartment.name`, `dong_name`, `address`를 대상으로 검색한다.
 - 위도와 경도는 함께 전달해야 한다.
 - 위치가 전달되면 반경 안의 아파트만 조회하고 거리 오름차순으로 정렬한다.
+- (BE-032) 위치가 전달된 주변 검색은 조회 전에 위치정보 이용 기록 원장에 1행(`APARTMENT_NEARBY_SEARCH`, 좌표 없음)을 남긴다. 기록에 실패하면 검색하지 않고 `503 LOCATION_LEDGER_UNAVAILABLE`이다. 키워드·지역 검색은 기록하지 않는다.
 - 위치 권한이 없으면 키워드·지역 필터 검색만 사용한다.
 - 동일 아파트는 `apartmentId` 기준으로 한 번만 반환한다.
 - 최근 실거래는 `isCanceled=false`인 가장 최신 거래를 사용한다.
@@ -19589,6 +19783,7 @@ UNIQUE(member_id, apartment_id)
 - `400 COMMON_INVALID_REQUEST`: 검색어·페이지 크기 오류
 - `401 AUTH_ACCESS_TOKEN_INVALID`
 - `500 COMMON_INTERNAL_SERVER_ERROR`
+- `503 LOCATION_LEDGER_UNAVAILABLE`: 주변 검색의 위치정보 이용 기록을 남기지 못함(BE-032). 메시지 "위치 이용 기록을 남기지 못해 지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요."
 
 ### 추가 Exception 예시
 
@@ -21738,7 +21933,7 @@ createdAt DESC
 #### 8. 반응·조회 정보
 
 - `likeCount`는 현재 `post_like` 수를 반환한다.
-- `commentCount`는 `deletedAt IS NULL`인 댓글 수를 반환한다.
+- `commentCount`는 `deletedAt IS NULL`인 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 수를 반환한다. 댓글 목록 `totalCount`와 같은 기준이다. HOT 점수의 댓글 수는 차단과 관계없이 전체 수다.
 - `viewCount`는 게시글 상세 조회 과정에서 증가한 누적 조회 수다.
 - 로그인 회원의 좋아요 여부를 `likedByMe`로 반환한다.
 - 로그인 회원이 작성자인지 `isMine`으로 반환한다.
@@ -21952,7 +22147,7 @@ createdAt DESC
 | `report` | Object | null | 연결 리포트 요약 |
 | `viewCount` | Long | 누적 조회 수 |
 | `likeCount` | Long | 좋아요 수 |
-| `commentCount` | Long | 삭제되지 않은 댓글 수 |
+| `commentCount` | Long | 삭제되지 않은 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `likedByMe` | Boolean | 현재 회원의 좋아요 여부 |
 | `isMine` | Boolean | 현재 회원이 작성자인지 여부 |
 | `isHot` | Boolean | 확정 HOT 기준 충족 여부 |
@@ -23609,7 +23804,7 @@ createdAt ASC
 
 #### 7. 댓글 수
 
-- `totalCount`는 현재 삭제되지 않은 댓글 전체 수다.
+- `totalCount`는 현재 삭제되지 않은 댓글 중 로그인 회원이 차단한 작성자의 댓글을 뺀 전체 수다.
 - 게시글 목록·상세의 `commentCount`와 같은 기준을 사용한다.
 - 댓글 목록 페이지 크기와 관계없이 전체 개수를 반환한다.
 
@@ -23694,7 +23889,7 @@ createdAt ASC
 | --- | --- | --- |
 | `postId` | Long | 댓글이 속한 게시글 ID |
 | `content` | Array | 평면 댓글 목록 |
-| `totalCount` | Long | 삭제되지 않은 전체 댓글 수 |
+| `totalCount` | Long | 삭제되지 않은 전체 댓글 수(내가 차단한 작성자 댓글 제외) |
 | `nextCursor` | Long | null | 다음 조회에 사용할 댓글 ID |
 | `hasNext` | Boolean | 다음 댓글 존재 여부 |
 
@@ -24417,6 +24612,9 @@ basisType = NONE
   `현재 챗봇 답변 기능을 사용할 수 없습니다.`이다. 그 밖의 AI 실패(연결·타임아웃·5xx·빈 답변)는 기존 문구
   `답변을 생성하지 못했습니다. 잠시 후 다시 질문해 주세요.`를 쓴다. 유실 이벤트 복구도 `RAG_DISABLED`는
   `PENDING`으로 되돌리지 않는다.
+- 웹 검색 장애(2026-11-08, S15P31F104-17): `detail.code = WEB_SEARCH_TIMEOUT`·`WEB_SEARCH_UNAVAILABLE`(HTTP 502)은
+  근거 없음이 아니라 근거를 확인하지 못한 것이므로 재시도 가능 `FAILED`로 저장하고 `failReason`은
+  `지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.`이다.
 - 서버 로그에는 AI 오류 코드(`aiErrorCode`)만 남기고 AI 응답 본문은 남기지 않는다. AI 서버도 실패 코드와
   원인 예외 클래스·제공자 HTTP 상태만 기록하고, 5xx 본문의 `detail.message`는 고정 문구다(질문·DB·제공자 오류
   문자열 미포함). `detail.code`는 기존 값 그대로다.
@@ -27620,6 +27818,13 @@ averageCompletionRate
 - 현재 회원이 이 리포트를 찜할 수 있는지 `canFavorite`으로 반환한다.
 - 완료 리포트에 자동 생성된 정보 게시글이 있으면 `postId`를 반환한다.
 
+#### 11. 공개 사진 (FE-047)
+
+- 기록 작성자 전원이 공개에 동의하고, 사진 작성자가 비식별 사본을 승인하고, 스터디장이 공개해 살아 있는 공개본(`report_publication.status = 'PUBLISHED'`)이 있으면 `publication`을 반환한다.
+- 스터디 참여 여부와 관계없이 활성 로그인 회원 모두에게 같은 값을 준다. 원본 사진·작성자 정보는 넣지 않고, 공개본과 같은 비식별 사본(`photos`)만 넣는다. 각 사진 URL은 `expiresAt`까지 유효하다.
+- 공개본이 없거나 철회됐거나 원본 스터디가 삭제·취소됐으면 `publication = null`이다.
+- 공개본 전체(분석문·빠진 사진 사유 포함)는 `GET /api/v1/report-publications/{publicationId}`로 연다.
+
 ---
 
 ### Response
@@ -27777,7 +27982,18 @@ averageCompletionRate
     "favoriteCount": 18,
     "postId": 123,
     "completedAt": "2026-07-22T18:07:00+09:00",
-    "updatedAt": "2026-07-22T18:07:00+09:00"
+    "updatedAt": "2026-07-22T18:07:00+09:00",
+    "publication": {
+      "publicationId": 31,
+      "photos": [
+        {
+          "photoId": 501,
+          "category": "교통",
+          "url": "https://media.example.com/masked/501.jpg",
+          "expiresAt": "2026-07-25T16:10:00Z"
+        }
+      ]
+    }
   },
   "timestamp": "2026-07-25T15:10:00+09:00"
 }
@@ -27810,6 +28026,17 @@ averageCompletionRate
 | `postId` | Long | null | 연결된 정보 게시글 ID |
 | `completedAt` | String | 생성 완료 시각 |
 | `updatedAt` | String | 최종 갱신 시각 |
+| `publication` | Object | null | 살아 있는 공개본의 비식별 사진. 공개본이 없으면 null |
+
+#### `publication`
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `publicationId` | Long | 공개본 ID(원본 리포트 ID와 다름) |
+| `photos[].photoId` | Long | 비식별 사본 ID |
+| `photos[].category` | String | 사진 분류 |
+| `photos[].url` | String | null | 비식별 사본 URL. 발급이 일시적으로 실패하면 null |
+| `photos[].expiresAt` | String | null | URL 만료 시각 |
 
 #### `metrics`
 
@@ -28068,7 +28295,7 @@ URI: /api/v1/studies/{studyId}/chat/messages
 
 스터디 멤버가 스터디 채팅방의 이전 메시지 이력을 조회한다.
 
-차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP) 브로드캐스트는 공용 토픽이라 서버가 사용자별로 거르지 못하므로, 클라이언트는 `senderId`가 내 차단 목록에 있는 메시지를 숨긴다. 첨부 이미지 URL은 노출 대상 메시지에만 발급한다. 7일 소통 제한(BE-025·026)은 이번 범위가 아니다.
+차단 반영(BE-035): 로그인 회원이 차단한 회원이 보낸 TEXT·IMAGE 메시지는 이력에서 서버가 제외하며 `nextCursor`·`hasNext`는 제외 후 기준으로 계산한다. 시스템 메시지는 유지하고, 차단당한 쪽·제3자의 이력은 바뀌지 않는다. 차단을 해제하면 다시 보인다. 실시간(STOMP)도 같은 기준을 서버가 적용한다(2026-11-05): `/sub/studies/{studyId}/chat` 토픽과 페이로드는 그대로이고, 발신자를 차단한 회원의 연결 세션에는 그 발신자의 TEXT·IMAGE 메시지와 수정·삭제 프레임을 보내지 않는다. 판정은 메시지마다 하므로 차단·해제 직후 이미 연결된 세션, 토큰 재발급 뒤 재접속한 세션에도 바로 적용된다. 시스템 메시지는 모두에게 보낸다. 실시간 IMAGE 페이로드의 이미지 URL도 차단한 회원에게는 가지 않는다. 앱의 `senderId` 숨김은 2차 방어로 유지해도 된다. 발행(SEND)은 차단과 무관하게 허용해 공동 채팅방을 유지한다. 7일 소통 제한 중인 회원의 발행·수정은 저장하지 않는다(BE-025, "7일 소통 제한 쓰기 검사" 절).
 
 스터디 홈의 채팅 탭에서 사용하며, 재연결·스크롤 시 이전 메시지를 커서 기반으로 불러온다. 실시간 신규 메시지는 WebSocket(STOMP)으로 수신하고, 본 API는 과거 이력 로딩에 사용한다.
 
@@ -29016,6 +29243,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_MESSAGE_TYPE_INVALID` | `/user/queue/errors` | `messageType`이 `TEXT`·`IMAGE`가 아님(`SYSTEM` 직접 발행 포함) |
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
 | `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
+| `COMMUNICATION_RESTRICTED` | `/user/queue/errors` | BE-025: 보낸 회원이 7일 소통 제한 중. 이미 연결된 세션도 전송마다 막힌다. 저장·발행하지 않고 연결도 끊지 않는다. `clientMessageId`와 `data.restrictedUntil`(제한 종료 시각, UTC)을 함께 줌 |
 | `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
@@ -29460,11 +29688,10 @@ idempotency_key = member-message:{senderId}:{clientMessageId}
 - 메시지별 별도 읽음 상태
 - 답장 스레드
 - 이미지·파일 메시지
-- 운영자 7일 소통 제한(BE-025) 검사. BE-025가 멱등 기존 결과 확인과 팔로우 확인 뒤, 규칙 동의 확인 앞에 붙인다.
 
 #### 8. 차단과 신고 (BE-034)
 
-- 검사 순서: 입력 오류(400) → 발신자 탈퇴 → 본인 → 멱등 기존 결과(200 `MEMBER_MESSAGE_ALREADY_SENT`, 다른 수신자면 400) → 수신자 없음(404) → 팔로우 없음(403 `MEMBER_MESSAGE_FOLLOW_REQUIRED`) → 규칙 미동의(403 `UGC_RULES_AGREEMENT_REQUIRED`) → 저장.
+- 검사 순서: 입력 오류(400) → 발신자 탈퇴 → 본인 → 멱등 기존 결과(200 `MEMBER_MESSAGE_ALREADY_SENT`, 다른 수신자면 400) → 수신자 없음(404) → 팔로우 없음(403 `MEMBER_MESSAGE_FOLLOW_REQUIRED`) → 7일 소통 제한(403 `COMMUNICATION_RESTRICTED`, BE-025) → 규칙 미동의(403 `UGC_RULES_AGREEMENT_REQUIRED`) → 저장.
 - 차단하면 양방향 팔로우가 끊기므로(BE-024) 차단 뒤 새 쪽지는 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`다. 차단한 쪽·당한 쪽 모두 같다.
 - 저장 직전 재확인: 저장 트랜잭션 안에서 팔로우 행을 공유 잠금(`FOR SHARE`)으로 다시 읽는다. 그 사이 차단이 커밋돼 팔로우가 없으면 `403 MEMBER_MESSAGE_FOLLOW_REQUIRED`, 팔로우는 남았는데 차단이 있으면(팔로우·차단 동시 요청 경합) `403 MEMBER_BLOCKED_RELATION`이다. 둘 다 아무것도 저장하지 않는다. 쪽지가 먼저 잠금을 잡았으면 쪽지가 커밋된 뒤 차단이 진행되고, 쪽지는 차단 전 발송으로 남는다.
 - 이미 저장된 쪽지의 같은 `clientMessageId` 재전송은 차단 뒤에도 `200 MEMBER_MESSAGE_ALREADY_SENT`로 기존 결과를 돌려준다. 새 알림·새 Push는 생기지 않는다. 거부된 요청은 저장되지 않았으므로 다시 보내면 다시 검사를 받는다.
@@ -31125,6 +31352,7 @@ GET /api/v1/studies/10
 - 승인된 참여자에게 최근 공지와 임장 일정 요약을 반환한다.
 - 참여하지 않은 회원에게는 비공개 공지와 채팅 정보를 반환하지 않는다.
 - 읽지 않은 채팅 수와 새로운 공지 여부를 함께 반환할 수 있다.
+- `unreadChatCount`는 채팅방 안 읽은 수 API와 같은 기준이다. 본인 메시지와 내가 차단한 회원이 보낸 TEXT·IMAGE 메시지는 세지 않는다(BE-035).
 - 등록된 공지나 일정이 없으면 해당 값은 `null`로 반환한다.
 
 ---
@@ -31322,14 +31550,14 @@ status = CANCELED
 
 ---
 
-## 스터디 목표·소개 수정
+## 스터디 제목·목표·소개·정원 수정
 
 Method: PATCH
 Progress: 완료
 URI: /api/v1/studies/{studyId}
 연동여부: Yes
 
-활성 상태의 스터디장만 제목·목표·소개를 수정한다. 전달하지 않은 필드는 기존 값을 유지한다.
+활성 상태의 스터디장만 제목·목표·소개·정원을 수정한다. 전달하지 않은 필드는 기존 값을 유지한다.
 완료되거나 취소된 스터디는 읽기 전용이므로 수정할 수 없다.
 
 ### Request
@@ -31338,7 +31566,8 @@ URI: /api/v1/studies/{studyId}
 {
   "title": "옥수동 실거주 임장 스터디",
   "goal": "역 접근성과 야간 소음을 함께 확인합니다.",
-  "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다."
+  "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다.",
+  "capacity": 8
 }
 ```
 
@@ -31347,11 +31576,14 @@ URI: /api/v1/studies/{studyId}
 | `title` | String | N | 앞뒤 공백 제거 후 1~200자. 공백만 전달할 수 없음 |
 | `goal` | String | N | 앞뒤 공백 제거 후 1~300자. 공백만 전달할 수 없음 |
 | `intro` | String | N | 앞뒤 공백 제거 후 0~1000자. 빈 문자열은 소개 삭제 |
+| `capacity` | Integer | N | 최대 참여 인원(스터디장 포함) 1~20. 현재 참여 인원보다 적게 줄일 수 없음 |
 
-- 세 필드 중 하나 이상을 전달해야 한다.
+- 네 필드 중 하나 이상을 전달해야 한다.
 - 스터디장이 아닌 회원의 요청은 `403 STUDY_UPDATE_FORBIDDEN`이다.
 - 완료·취소 상태는 `409 STUDY_UPDATE_NOT_ALLOWED`이다.
-- 빈 요청은 `400 STUDY_UPDATE_EMPTY`, 유효하지 않은 길이·공백 제목·목표는 `400 COMMON_INVALID_REQUEST`다.
+- 빈 요청은 `400 STUDY_UPDATE_EMPTY`, 유효하지 않은 길이·공백 제목·목표나 1~20 밖의 정원은 `400 COMMON_INVALID_REQUEST`다.
+- 정원을 현재 참여 인원(`ACTIVE` 멤버 수)보다 적게 요청하면 `400 STUDY_CAPACITY_INVALID`이고 `data`에 `currentMemberCount`, `capacity`를 담는다.
+- 모집 중(`RECRUITING`)인 스터디의 정원을 현재 참여 인원과 같게 줄이면, 신청 승인으로 정원이 찼을 때와 같이 모집을 마감(`CLOSED`)한다.
 
 ### Response
 
@@ -31364,13 +31596,15 @@ URI: /api/v1/studies/{studyId}
     "studyId": 10,
     "title": "옥수동 실거주 임장 스터디",
     "intro": "옥수동 실거주 관점으로 함께 살펴보는 스터디입니다.",
-    "goal": "역 접근성과 야간 소음을 함께 확인합니다."
+    "goal": "역 접근성과 야간 소음을 함께 확인합니다.",
+    "capacity": 8
   },
   "timestamp": "2026-08-06T15:00:00+09:00"
 }
 ```
 
 프론트는 `isLeader=true`이고 `readOnly=false`일 때만 목표 탭에 수정 동작을 표시한다.
+마이 탭 스터디 목록에서는 스터디장이 카드를 길게 누르면 제목·정원 수정과 스터디 취소(`DELETE /api/v1/studies/{studyId}`) 메뉴를 표시한다.
 성공 후 스터디 상세와 내 스터디 목록을 다시 조회한다.
 
 ---
@@ -33057,8 +33291,10 @@ GET /api/v1/media/{fileId}
 ### 처리 기준
 
 - 파일 소유자 또는 파일이 연결된 스터디의 `ACTIVE` 멤버만 조회한다.
+- 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -33113,8 +33349,10 @@ GET /api/v1/media/{fileId}
 ### Exception
 
 - `401 AUTH_ACCESS_TOKEN_INVALID`
-- `403 MEDIA_FORBIDDEN`
+- `403 MEDIA_FORBIDDEN`: 소유자·스터디 멤버가 아니거나, 현장 원본인데 임장 참여자·스터디장이 아님
+- `403 MEDIA_ACCESS_DENIED`: 완료 상태가 아니거나 삭제된 파일, 지운 채팅의 이미지
 - `404 MEDIA_FILE_NOT_FOUND`
+- `404 STUDY_NOT_FOUND`: 현장 원본의 스터디가 삭제됨(소유자 본인은 제외)
 - `500 COMMON_INTERNAL_SERVER_ERROR`
 
 ---
@@ -35700,11 +35938,15 @@ category 코드: `PERSON`(사람·협업), `VISIT`(임장·활동).
 - `tags`에 유효하지 않은 코드나 중복 코드가 있으면 `400`이다.
 - 동일한 `studyId + reviewerId + revieweeId` 조합은 한 번만 저장한다.
 - 중복 여부는 서비스 검증과 DB unique constraint를 함께 사용하여 동시 요청에도 보장한다.
+- 운영자가 숨긴(`status=HIDDEN`) 평가도 중복으로 본다. 숨긴 뒤 같은 스터디에서 같은 대상에게 다시 쓰면 `409 MEMBER_REVIEW_ALREADY_EXISTS`다(BE-036). 스터디 멤버 목록 `reviewedByMe`와 내 스터디 `pendingReviewCount`도 숨긴 평가를 쓴 대상을 평가한 것으로 센다.
+- 새 평가는 `status=PUBLISHED`로 저장한다.
 - 태그는 리뷰 저장과 같은 트랜잭션에서 `member_review_tag`에 저장한다.
+- 검사 순서: 작성자 활성 → 스터디 존재 → 작성자 활성 멤버 → 취소 스터디 → 본인 → 대상 활성 멤버 → 대상 활성 → 태그·신호·본문 → 중복(409) → 7일 소통 제한(403 `COMMUNICATION_RESTRICTED`, BE-025) → UGC 운영정책 동의 → 저장.
+- 개인 차단(BE-023)은 평가 작성에 영향을 주지 않는다. 차단 여부로 거절하면 차단 사실이 드러나기 때문이다.
 - 프론트는 스터디 멤버 목록의 `reviewedByMe=true` 대상을 선택할 수 없게 표시한다.
 - 등록 성공 후 멤버 목록과 내 스터디 목록의 남은 평가 인원을 다시 조회한다.
 - 작성자 ID는 관리자 감사와 중복 검증을 위해 DB에 보존하지만 일반 API 응답에는 노출하지 않는다.
-- 이 API는 등록만 담당한다. 조회·수정·삭제·관리자 감사 API는 별도 범위다.
+- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구는 관리자 신고 판정 API(`contentAction` `HIDE`·`RESTORE`, BE-022)가 맡는다.
 
 ### Response
 
@@ -35781,11 +36023,13 @@ Authorization: Bearer {accessToken}
 
 - 로그인 회원과 조회 대상 회원은 모두 `ACTIVE` 상태여야 한다.
 - 대상 회원이 없거나 탈퇴 또는 Soft Delete된 경우 `MEMBER_NOT_FOUND`를 반환한다.
-- `reviewCount`, `likeReceivedCount`, `topTags`는 대상 회원이 받은 전체 `member_review`를 DB에서 집계한다.
-- `likeReceivedCount`는 `liked=true`인 평가 수다.
-- `topTags`는 받은 전체 태그를 `tag_code`별로 집계해 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬한다. `label`/`emoji`/`category`는 서버가 `ReviewTag`로 보강한다.
-- 받은 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
-- 목록은 `createdAt DESC, reviewId DESC`로 정렬한다.
+- 목록(`content`)과 요약(`reviewCount`, `likeReceivedCount`, `topTags`)은 공개 상태(`status=PUBLISHED`) 평가만 다룬다. 운영자가 숨긴(`HIDDEN`) 평가는 피평가자 본인을 포함해 누구에게나 똑같이 빠진다(BE-036).
+- `reviewCount`, `likeReceivedCount`, `topTags`는 대상 회원이 받은 공개 `member_review`를 요청마다 DB에서 집계한다. 요약을 저장하지 않으므로 숨김·복구는 다음 조회부터 바로 반영되고 별도 재계산 작업이 없다.
+- `likeReceivedCount`는 `liked=true`인 공개 평가 수다.
+- `topTags`는 공개 평가의 태그를 `tag_code`별로 집계해 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬한다. `label`/`emoji`/`category`는 서버가 `ReviewTag`로 보강한다.
+- 받은 공개 평가가 없으면 `topTags=[]`, `likeReceivedCount=0`, `reviewCount=0`을 반환한다.
+- 목록은 `createdAt DESC, reviewId DESC`로 정렬한다. 커서 조회 중에 다음 페이지의 평가가 숨겨지면 그 평가는 다음 페이지에서 빠진다(커서 형식은 같다).
+- 개인 차단(BE-023)은 이 목록과 요약에 반영하지 않는다. 차단 전후 목록·`reviewCount`를 비교해 작성자를 좁힐 수 있기 때문이다.
 - 각 항목의 `tags`는 현재 페이지 리뷰들의 태그를 일괄 조회해 매핑한다(N+1 회피).
 - 커서는 조회 대상 회원, 마지막 `createdAt`, 마지막 `reviewId`를 포함한 서명된 불투명 문자열이다.
 - 목록과 응답에는 `reviewerId`, 작성자 닉네임·프로필 이미지, `studyId`를 포함하지 않는다.
@@ -35933,6 +36177,7 @@ S15P31F104-163. 아파트·실거래 적재 파이프라인을 운영자(추후 
   이때 `data`에는 값이 null인 항목을 넣지 않는다(항목 순서는 보장하지 않는다). 성공(`202`) 응답의 `data`는 null 항목도 `null`로 포함한다.
 - 실행 요청은 등록만 하고 바로 `202 Accepted`를 반환한다. 결과는 `GET /internal/v1/batch/status`와 원장으로 확인한다.
 - 적재 Job(`apartmentSyncJob`, `transactionSyncJob`)은 합쳐서 한 번에 하나만 실행한다.
+- 미매칭 거리 추천 백필·보정 측정(`/internal/v1/batch/apt-seq-geocodes/**`)은 같은 Token 체인을 쓰며 동기 실행(`200`)이다. 적재 Job 잠금과 무관하다.
 
 #### 공통 Exception
 
@@ -36237,6 +36482,165 @@ Authorization: Bearer {BATCH_INTERNAL_TOKEN}
 
 ---
 
+## aptSeq 대표 주소 지오코딩 백필
+
+Domain: Internal Batch
+Method: POST
+Progress: 진행 중
+URI: /internal/v1/batch/apt-seq-geocodes/backfill
+담당자: 최태선
+연동여부: 내부 운영 전용(미매칭 거리 추천 운영 백필·보정 표본, `docs/BATCH_INGEST.md` 17.6)
+
+관리자 POST(`.../recommendations/geocode`)와 같은 계산(`AptSeqGeocodeService.refresh`, force 없음)을 대상 aptSeq마다 순서대로 실행한다.
+**동기 실행**이다(요청 스레드에서 끝까지, 500개당 약 2~4분). 배치 Job 잠금은 쓰지 않고, 프로세스 안 `AtomicBoolean`으로 백필끼리만 막는다
+(인스턴스 1개 전제). 카카오가 연속 5건 실패하면(키·한도 문제로 보고) 남은 대상을 부르지 않고 `aborted=true`로 끝낸다.
+
+- `PENDING`: PENDING 실거래 결손 aptSeq 중 캐시 없음 · 원문 최대 id가 캐시 `source_max_id`보다 큼 · `SKIPPED_NO_APARTMENT`인데 그 법정동에 단지가
+  생김 · (`retryFailed=true`면) `FAILED`. 결손 수 많은 순 → aptSeq 순으로 최대 `limit`개. 원문이 늘었어도 대표 주소가 같으면 카카오 없이
+  `source_max_id`만 갱신한다(`unchangedRefreshed`).
+- `LINKED`(보정 표본): 저장 거래가 단지 1개에만 연결되고 PENDING 결손이 없고 원문이 있는 aptSeq 중 캐시 없음(`retryFailed=true`면 `FAILED` 포함)을
+  `md5(apt_seq)` 순으로 최대 `limit`개.
+
+### Request
+
+```http
+POST /internal/v1/batch/apt-seq-geocodes/backfill
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+Content-Type: application/json
+
+{ "target": "PENDING", "limit": 500, "retryFailed": false }
+```
+
+| Body | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `target` | String | Y | `PENDING` 또는 `LINKED` |
+| `limit` | Integer | N | 1~1000, 기본 200 |
+| `retryFailed` | Boolean | N | 기본 false. true면 `FAILED` 캐시도 다시 시도 |
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "BATCH_APT_SEQ_GEOCODE_BACKFILL_DONE",
+  "message": "aptSeq 지오코딩 백필을 마쳤습니다.",
+  "data": {
+    "target": "PENDING",
+    "processed": 500,
+    "geocoded": 410,
+    "notFound": 25,
+    "noAddress": 3,
+    "skippedNoApartment": 62,
+    "failed": 0,
+    "unchangedRefreshed": 0,
+    "kakaoCalls": 470,
+    "remaining": 4512,
+    "aborted": false
+  },
+  "timestamp": "2026-11-05T15:00:00+09:00"
+}
+```
+
+위 값은 형식 예시이며 실측이 아니다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `target` | String | 요청 대상 |
+| `processed` | Integer | 이번에 처리한 aptSeq 수(= 아래 상태별 수 + `unchangedRefreshed`) |
+| `geocoded`·`notFound`·`noAddress`·`skippedNoApartment`·`failed` | Integer | 결과 상태별 수 |
+| `unchangedRefreshed` | Integer | 대표 주소가 그대로라 카카오 없이 원문 최대 id만 갱신한 수 |
+| `kakaoCalls` | Integer | 이번 요청의 카카오 호출 수 |
+| `remaining` | Integer | 처리 뒤 같은 조건으로 남은 대상 수. 0이 될 때까지 반복한다 |
+| `aborted` | Boolean | 연속 `FAILED` 5건으로 남은 대상을 건너뛰었다 |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `target`이 없거나 `PENDING`·`LINKED`가 아님, `limit`이 1~1000 밖. `data`: `{ "field", "reason" }` |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+| `409` | `BATCH_APT_SEQ_GEOCODE_ALREADY_RUNNING` | 백필 실행 중. `data` null |
+
+---
+
+## 거리 추천 보정 측정 집계
+
+Domain: Internal Batch
+Method: GET
+Progress: 진행 중
+URI: /internal/v1/batch/apt-seq-geocodes/calibration
+담당자: 최태선
+연동여부: 내부 운영 전용(T-CAL, `docs/BATCH_INGEST.md` 17.6)
+
+캐시가 있고 저장 거래가 단지 1개에만 연결된 aptSeq를 표본으로, 그 단지를 정답으로 보고 집계만 돌려준다. 카카오를 부르지 않고 아무것도 쓰지 않는다.
+**응답·로그에 주소·단지명이 없다.** 순위는 현재 반경 상한 기준이고 `correctDistanceMeters`는 상한과 무관한 분포다. 거리·순위 값은 `GEOCODED`
+표본만 센다. 표본은 도로명으로 이미 매칭된 쉬운 단지에 치우치므로, 정답 거리 분포·동률 빈도·법정동 밖 비율을 재는 데만 쓴다.
+
+### Request
+
+```http
+GET /internal/v1/batch/apt-seq-geocodes/calibration
+Authorization: Bearer {BATCH_INTERNAL_TOKEN}
+```
+
+### Response
+
+#### 200 OK
+
+```json
+{
+  "success": true,
+  "code": "BATCH_APT_SEQ_GEOCODE_CALIBRATION_SUCCESS",
+  "message": "거리 추천 보정 측정을 집계했습니다.",
+  "data": {
+    "sampleSize": 3,
+    "byStatus": { "GEOCODED": 3, "NOT_FOUND": 0, "NO_ADDRESS": 0, "SKIPPED_NO_APARTMENT": 0, "FAILED": 0 },
+    "correctOutsideLegalDong": 1,
+    "rank1": 1,
+    "rank2": 1,
+    "rank3": 0,
+    "beyondTop3WithinRadius": 0,
+    "beyondRadius": 0,
+    "rank1Tied": 0,
+    "rank1TiedCorrectByDongSeries": 0,
+    "correctDistanceMeters": { "p50": 50, "p90": 200, "p95": 200, "p99": 200, "max": 200 },
+    "rank1GapMeters": { "p10": 150, "p50": 150 },
+    "buildYearDiffOfCorrect": { "0": 1, "1": 0, "2": 0, "3+": 1, "null": 1 },
+    "buildingNamePresent": 3
+  },
+  "timestamp": "2026-11-05T15:10:00+09:00"
+}
+```
+
+위 값은 형식 예시(테스트 표본)이며 운영 측정값이 아니다. 운영 결과는 `docs/BATCH_INGEST.md` 17.6에 기록한다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `sampleSize` | Integer | 표본 수(모든 상태) |
+| `byStatus` | Object | 캐시 상태별 표본 수(5개 키 모두) |
+| `correctOutsideLegalDong` | Integer | 정답 단지 법정동 ≠ 대표 법정동(같은 법정동 제한 밖) |
+| `rank1`·`rank2`·`rank3` | Integer | 정답이 1·2·3위 |
+| `beyondTop3WithinRadius` | Integer | 정답이 반경 안이지만 4위 이하 |
+| `beyondRadius` | Integer | 정답이 대표 법정동 안이지만 반경 밖 |
+| `rank1Tied` | Integer | 1위가 거리 동률(1m 미만)인 표본 |
+| `rank1TiedCorrectByDongSeries` | Integer | 그중 정답이 1위이고 동 번호 일치 건수가 동률 상대보다 많아 1위가 된 수 |
+| `correctDistanceMeters` | Object | 정답 단지까지 거리 `{p50, p90, p95, p99, max}`(nearest-rank, 값 없으면 null) |
+| `rank1GapMeters` | Object | 정답이 1위일 때 2위와 거리 차 `{p10, p50}` |
+| `buildYearDiffOfCorrect` | Object | 정답 단지 준공연도 차 `{"0","1","2","3+","null"}` 건수 |
+| `buildingNamePresent` | Integer | 카카오 건물명이 있는 표본 수 |
+
+표본이 없으면 200이고 수는 0, 분포는 null이다.
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `BATCH_INTERNAL_AUTHENTICATION_FAILED` | 공통 정책 |
+
+---
+
 ## 관리자 로그인
 
 Method: POST
@@ -36326,6 +36730,146 @@ URI: /api/v1/admin/auth/logout
 
 ---
 
+## 위치정보 이용 기록·동의 (BE-032 / S15P31F104-127)
+
+담당자: 최태선
+
+서버가 사용자 실제 좌표를 받아 처리할 때마다 위치정보 이용 기록 원장(`location_usage_ledger`, V103)에 1행을 남긴다. **원장에는 좌표·좌표 해시·거리·정확도·주소를 넣지 않는다.** 회원 ID, 시각, 목적·처리 유형·결과 코드, `studyId`·`fieldSessionId`, 그 시점 위치 동의 상태 스냅샷만 넣는다. 원장은 append-only이고(DB 트리거가 UPDATE를 항상 막고, DELETE는 보존 기간 파기 작업이 켠 트랜잭션에서만 허용한다. 앱 코드에 원장 UPDATE·TRUNCATE 경로는 없다), 원장 기록을 끄는 설정은 없다.
+
+| 목적 `purpose` | 기록 지점 | 결과 `outcome` | 기록 실패 시 |
+| --- | --- | --- | --- |
+| `FIELD_VISIT_START_CHECK` | 임장 시작의 거리 계산 직후 | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED` | `503 LOCATION_LEDGER_UNAVAILABLE`, 세션·참여 생성 없음 |
+| `HOME_WEATHER` | 홈 좌표 파싱 성공 뒤 | `USED` | 좌표를 버리고 다음 임장/기본 위치로 응답 |
+| `APARTMENT_NEARBY_SEARCH` | 아파트 주변 검색(위치 지정) | `USED` | `503 LOCATION_LEDGER_UNAVAILABLE` |
+| `CHATBOT_LOCATION` | 챗봇 질문 본문에 `location`이 있을 때(유효 여부 무관, 서버는 쓰지 않음) | `RECEIVED_UNUSED` | 질문은 그대로 처리 |
+
+- 처리 유형 `processingType`은 지금 항상 `USE`이고 `recipient`는 `null`이다. 홈 날씨가 Open-Meteo·Kakao 로컬로 좌표를 보내는 것은 목적 정의 문서(`docs/GPS_LOCATION_DECLARATION.md`)에만 적는다. `PROVIDE`·`recipient`는 144(사업자 지위) 결과에 대비해 스키마에만 둔다.
+- 좌표를 쓰기 전에 다른 이유(권한·없는 스터디·시간·입력 형식)로 거부된 요청은 기록하지 않는다. 단지 중심 좌표, 지도 화면 범위(bounds), 관리자 지오코딩은 사용자 위치가 아니라 기록하지 않는다. 데모 모드 앱이 보낸 가상 좌표는 서버가 구분할 수 없어 실제 좌표와 같이 기록한다.
+- 동의가 없거나 철회돼도 지금은 위치 기능을 막지 않고 원장에 `consentState`(`NONE`/`WITHDRAWN`)만 남긴다(Q5).
+- 보존 기간은 **미정(Q9)**이며 설정 `ssabangpalbang.location-ledger.retention-days`(기본 180일, 144 결과 전 잠정값)로 둔다. 파기 기준은 `occurredAt <= now - retention-days`이고 파기할 때 계산한다. 파기 스케줄러(`ssabangpalbang.location-ledger.purge.enabled`)는 기본 꺼짐이다. 같은 작업이 세션 종료 후 30일 지난 `field_visit_start_request`(시작 위치 해시)도 지운다.
+- 탈퇴 파기는 동의 이력을 지우고 원장은 지우지 않는다(보존 기간 경과로만 파기, Q2).
+
+### 내 위치정보 이용 기록 조회
+
+Method: GET
+URI: /api/v1/members/me/location-usage
+
+- 인증: 회원 JWT. 토큰의 회원 ID로만 조회하며 다른 회원 ID를 받는 파라미터는 없다.
+- Query: `page`(기본 0, 0 이상), `size`(기본 20, 1~50).
+- 정렬: `occurredAt DESC, recordId DESC`.
+- 응답 헤더 `Cache-Control: no-store`.
+
+```json
+{
+  "success": true,
+  "code": "LOCATION_USAGE_RETRIEVED",
+  "message": "위치정보 이용 기록을 조회했습니다.",
+  "data": {
+    "content": [
+      {
+        "recordId": 31,
+        "occurredAt": "2026-11-04T10:00:00+09:00",
+        "purpose": "FIELD_VISIT_START_CHECK",
+        "processingType": "USE",
+        "recipient": null,
+        "outcome": "WITHIN_RANGE",
+        "studyId": 7,
+        "consentState": "AGREED",
+        "consentVersion": "gps-location-v1",
+        "expiresAt": "2027-05-03T10:00:00+09:00"
+      }
+    ],
+    "totalElements": 1,
+    "page": 0,
+    "size": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-11-04T10:00:01+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `recordId` | Long | 원장 행 ID |
+| `occurredAt` | String(ISO-8601 offset) | 서버가 위치를 처리한 시각 |
+| `purpose` | String | `FIELD_VISIT_START_CHECK`·`HOME_WEATHER`·`APARTMENT_NEARBY_SEARCH`·`CHATBOT_LOCATION` |
+| `processingType` | String | `USE`·`PROVIDE`(지금은 `USE`만) |
+| `recipient` | String \| null | `PROVIDE`일 때만 값. 지금은 항상 `null` |
+| `outcome` | String | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED`·`USED`·`RECEIVED_UNUSED` |
+| `studyId` | Long \| null | 임장 시작 기록일 때 스터디 ID |
+| `consentState` | String | 기록 시점 동의 상태 `AGREED`·`WITHDRAWN`·`NONE` |
+| `consentVersion` | String \| null | 기록 시점 최신 동의·철회 이벤트의 고지 버전. `NONE`이면 `null` |
+| `expiresAt` | String(ISO-8601 offset) | `occurredAt + 현재 retention-days`. "현재 설정 기준 파기 예정 시각"이며 설정이 바뀌면 달라지고, 파기 스케줄러가 꺼져 있으면 이 시각이 지나도 남아 있을 수 있다 |
+
+좌표·거리·좌표 해시 필드는 없다.
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `page < 0`, `size`가 1~50 밖 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 토큰 없음·오류 |
+
+### 위치정보 이용 동의 상태 조회·동의·철회
+
+| Method | URI | 성공 `code` |
+| --- | --- | --- |
+| `GET` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_RETRIEVED` |
+| `PUT` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_AGREED` |
+| `DELETE` | `/api/v1/members/me/location-consent` | `LOCATION_CONSENT_WITHDRAWN` |
+
+- 인증: 회원 JWT. 동의·철회 화면은 FE 125 범위이고 이 계약을 쓴다. core 빌드 앱에는 진입점이 없다.
+- 이력은 `location_consent_event`(V103)에 쌓기만 한다(UPDATE 금지 트리거). 현재 상태는 가장 최근 이벤트다. 같은 회원의 동시 동의·철회는 회원 행 잠금으로 직렬화한다.
+- `PUT` 본문 `{ "noticeVersion": "gps-location-v1" }`: 1~40자, `^[A-Za-z0-9._-]+$`. 최신 이벤트가 같은 버전의 `AGREED`면 새 행 없이 같은 응답, 아니면 `AGREED` 행을 추가한다.
+- `DELETE`: 최신 이벤트가 `AGREED`일 때만 `WITHDRAWN` 행을 추가한다(버전은 그 `AGREED`의 버전). 이력이 없거나 이미 철회면 현재 상태를 그대로 `200`으로 준다.
+- 세 API 모두 같은 `data`를 준다.
+
+```json
+{
+  "success": true,
+  "code": "LOCATION_CONSENT_AGREED",
+  "message": "위치정보 이용에 동의했습니다.",
+  "data": {
+    "state": "AGREED",
+    "noticeVersion": "gps-location-v1",
+    "decidedAt": "2026-11-04T10:00:00+09:00"
+  },
+  "timestamp": "2026-11-04T10:00:00+09:00"
+}
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `state` | String | `AGREED`·`WITHDRAWN`·`NONE`(이력 없음) |
+| `noticeVersion` | String \| null | 최신 이벤트의 고지 버전. `NONE`이면 `null` |
+| `decidedAt` | String(ISO-8601 offset) \| null | 최신 이벤트 시각. `NONE`이면 `null` |
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `PUT`의 `noticeVersion` 누락·빈 값·40자 초과·허용 문자 밖 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 토큰 없음·오류 |
+
+### 관리자 회원 위치정보 이용 기록 조회
+
+Method: GET
+URI: /api/v1/admin/review/location-usage?memberId={id}&page=0&size=20
+
+- 인증: `SSBP_ADMIN_SESSION` 쿠키. 앱 JWT는 쓸 수 없다. 공통 정책은 [관리자 웹 인증 정책](#관리자-웹-인증-정책).
+- 권한: 경로 규칙상 `REVIEW` 권한이 필요하고, 서비스가 지정 관리자 목록(`ssabangpalbang.location-ledger.viewer-admin-ids`, 환경 변수 `SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS`, 쉼표 구분 `admin_account.id`)을 다시 검사한다. 목록이 비어 있으면(기본) 아무도 열람할 수 없다.
+- Query: `memberId` 필수(1 이상), `page`·`size`는 본인 열람과 같다.
+- 응답 `code`는 `ADMIN_LOCATION_USAGE_RETRIEVED`이고 `data`는 본인 열람과 같으며 각 항목에 `memberId`(Long)가 붙는다. 없는 회원 ID는 `200` 빈 목록이다. 응답 헤더 `Cache-Control: no-store`.
+- 처리 순서: 입력 검증 → 지정 관리자(아니면 거부 감사 행 커밋 후 `403`) → 조회 → 열람 감사 행 커밋 → 응답. 열람 감사 행을 남기지 못하면 결과를 돌려주지 않는다(`500`).
+- 감사: 전용 테이블 `location_ledger_view_audit`(V103)에 `admin_account_id`·`login_id`·`action`·`target_member_id=memberId`·`ip_address`·`created_at`으로 남긴다(`admin_audit_log`에는 남기지 않는다). 허용은 `LOCATION_LEDGER_VIEWED`, 지정 밖 거부는 `LOCATION_LEDGER_VIEW_DENIED`이고 둘 다 별도 트랜잭션으로 커밋한다. 관리자 접근 기록이라 1년 보관(PM-010 #6) 대상이고 회원 탈퇴 파기로 지우지 않는다. `REVIEW` 권한이 없거나 세션이 없어 필터에서 막힌 요청은 기록되지 않는다.
+- 관리자 웹 화면은 아직 없다(API만).
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `memberId` 없음·1 미만·숫자 아님, `page`·`size` 범위 밖 (기록 없음) |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료, 앱 JWT 사용 |
+| `403` | `COMMON_FORBIDDEN` | `REVIEW` 권한 없음 (기록 없음) |
+| `403` | `LOCATION_LEDGER_VIEWER_REQUIRED` | `REVIEW` 권한은 있으나 지정 관리자가 아님 (`LOCATION_LEDGER_VIEW_DENIED` 기록) |
+| `500` | `COMMON_INTERNAL_SERVER_ERROR` | 열람 감사 행 저장 실패(결과 미반환) |
+
+---
+
 ## 관리자 거주 증빙 열람 URL 발급 (INF-007 / S15P31F104-221)
 
 Method: POST
@@ -36388,16 +36932,27 @@ URI: /api/v1/admin/review/residence-evidence-files/{fileId}/view-url
 ## 관리자 AI 실행 조회 (ADMIN-002 B1)
 
 Base URI: `/api/v1/admin/ai-ops/executions`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + `AI_OPS` 권한 필요. 읽기 전용이라 XSRF 헤더는 필요 없다. 앱 JWT는 사용할 수 없다. 담당: 윤다인(2026-10-26).
-AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간도 미정이며, 비교 기간·도입 전 기준선은 제공하지 않는다.
+AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답에 회원 식별자(`memberId`)는 없다**(탈퇴 시 이력의 회원 ID 처리 정책 미정). 이력 보존기간은 1년이다(2026-11-02 결정, 기간이 지난 행의 자동 정리는 아직 없음). 비교 기간·도입 전 기준선은 제공하지 않는다. 관리자 웹 `/ai/runs`의 "직전 같은 기간 비교"는 화면이 `/summary`를 직전 기간 `from`·`to`로 한 번 더 호출해 계산한다.
 
-| Method | URI (base 기준) | 설명 |
-| --- | --- | --- |
-| GET | `/` | 실행 목록. 최신순(run ID 내림차순) 커서 페이지 |
-| GET | `/summary` | 필터 범위의 요약 집계 |
-| GET | `/{runId}` | 실행 상세 타임라인(실행·시도·이벤트). 없으면 404 `COMMON_RESOURCE_NOT_FOUND` |
+| Method | URI (base 기준) | 성공 `code` | 설명 |
+| --- | --- | --- | --- |
+| GET | `/` | `AI_EXECUTION_LIST_SUCCESS` | 실행 목록. 최신순(run ID 내림차순) 커서 페이지 |
+| GET | `/summary` | `AI_EXECUTION_SUMMARY_SUCCESS` | 필터 범위의 요약 집계 |
+| GET | `/{runId}` | `AI_EXECUTION_GET_SUCCESS` | 실행 상세 타임라인(실행·시도·이벤트) |
 
-공통 필터(`/`, `/summary`, 모두 선택): `featureType`(`REPORT`·`CHECKLIST`), `status`(`PENDING`·`IN_PROGRESS`·`SUCCEEDED`·`FAILED`), `recordState`(`COMPLETE`·`IN_PROGRESS`·`INCOMPLETE`), `fallbackTier`(`NONE`·`CATALOG`·`HARDCODED`·`DETERMINISTIC`), `from`·`to`(요청 시각 `requestedAt`, ISO-8601 오프셋 일시, 양끝 포함). 허용 값 밖이거나 `from > to`이면 `400 COMMON_INVALID_REQUEST`.
+공통 필터(`/`, `/summary`, 모두 선택): `featureType`(`REPORT`·`CHECKLIST`), `status`(`PENDING`·`IN_PROGRESS`·`SUCCEEDED`·`FAILED`), `recordState`(`COMPLETE`·`IN_PROGRESS`·`INCOMPLETE`), `fallbackTier`(`NONE`·`CATALOG`·`HARDCODED`·`DETERMINISTIC`), `from`·`to`(요청 시각 `requestedAt`, ISO-8601 오프셋 일시, 양끝 포함). 모델·프롬프트 버전·원인 코드 필터는 없다(모델별 시도 수와 상위 원인 코드는 `/summary`로 본다).
 목록 전용: `cursor`(이전 응답의 `nextCursor`, 1 이상), `size`(1~100, 기본 20).
+
+요청과 시도(2026-11-02 재시도 정책 결정): `totalRuns`·목록 한 줄은 업무 요청(Run) 단위이고, `attemptCount`·상세 `attempts[]`는 실제 처리 시도 단위다. 기존 결과를 재사용한 요청은 시도 0회다. 같은 체크리스트 생성 시도 ID로 다시 보낸 요청은 같은 Run에 합쳐진다. 리포트 처리권 재선점은 같은 Run의 새 시도(`LEASE_RECLAIM`)이고, 사용자 재요청은 새 Run(`USER_RETRY`)이다. AI 서비스의 제공자 호출은 호출당 최대 3회이며, 처리권 재선점·사용자 재요청에는 횟수 상한이 없다(모두 기록).
+
+오류 응답
+
+| 상태 | `code` | 조건 |
+| --- | --- | --- |
+| 400 | `COMMON_INVALID_REQUEST` | 필터 값이 허용 목록 밖, `from > to`, `size`가 1~100 밖, `cursor < 1`, `from`·`to` 날짜 형식 오류, `runId`가 양수가 아님 |
+| 401 | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·로그아웃, 앱 JWT로 호출(「관리자 웹 인증 정책」) |
+| 403 | `COMMON_FORBIDDEN` | `AI_OPS` 권한이 없는 관리자 |
+| 404 | `COMMON_RESOURCE_NOT_FOUND` | `/{runId}`의 실행이 없음 |
 
 `recordState`: `COMPLETE`는 `SUCCEEDED`·`FAILED`로 끝난 실행, `IN_PROGRESS`는 열려 있지만 최근에 갱신된 실행, `INCOMPLETE`는 갱신 없이 오래 열려 있어(리포트 1시간, 체크리스트 5분 기본) **결과를 알 수 없는** 실행이다. `INCOMPLETE`를 성공·실패로 표시하지 않는다.
 
@@ -36422,9 +36977,14 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 `durationMs`는 시작·종료가 모두 있을 때만 값이 있고 없으면 null(0으로 채우지 않는다). `aiCalled`·`resultAdopted`·`fallbackTier`도 기록되지 않았으면 null이다.
 
-요약 응답 `data`: `totalRuns`, `byFeature`·`byStatus`·`byRecordState`·`byFallbackTier`(키→건수, `fallbackTier`가 없으면 `UNKNOWN`), `aiCalledRuns`, `resultAdoptedRuns`, `retriedRuns`(시도 2회 이상), `latency{measuredRuns, avgMs, p95Ms}`(종료된 실행의 시작→종료 시간, 측정 건이 없으면 값은 null), `topReasonCodes[{reasonCode, count}]`(최종 원인 코드 상위 10), `attemptsByModel[{modelName, attempts}]`(모델 미기록은 `unknown`), `usage{tokenMeasuredAttempts, inputTokens, outputTokens, costMeasuredAttempts, costAmount}`. **토큰·비용은 측정된 시도에 대해서만 합산하며 측정 건수를 함께 준다. 측정된 값이 없으면 합계는 null이다.**
+요약 응답 `data`: `from`·`to`(요청한 필터 시각을 UTC로 되돌려 줌, 지정하지 않으면 null), `totalRuns`, `byFeature`·`byStatus`·`byRecordState`·`byFallbackTier`(키→건수, `fallbackTier`가 없으면 `UNKNOWN`. 단 기존 결과를 재사용해 생성 단계가 없는 실행(`reuseType`이 있고 `fallbackTier`가 없음)은 `REUSED`로 센다 — 폴백이 아니며 결과 불명도 아님. `REUSED`·`UNKNOWN`은 집계 키일 뿐 목록 `fallbackTier` 필터 값이 아니다. 동시 생성 결과를 받은 실행(`CONCURRENT_RESULT`)은 스스로 생성했으므로 자기 `fallbackTier`로 센다), `aiCalledRuns`, `resultAdoptedRuns`, `retriedRuns`(시도 2회 이상), `latency{measuredRuns, avgMs, p95Ms}`(종료된 실행의 시작→종료 시간, 측정 건이 없으면 값은 null), `topReasonCodes[{reasonCode, count}]`(최종 원인 코드 상위 10), `attemptsByModel[{modelName, attempts}]`(시도 수 상위 20, 모델 미기록은 `unknown`), `usage{tokenMeasuredAttempts, inputTokens, outputTokens, costMeasuredAttempts, costAmount}`. **토큰·비용은 측정된 시도에 대해서만 합산하며 측정 건수를 함께 준다. 측정된 값이 없으면 합계는 null이다.** `latency`는 `COMPLETE` 실행만 대상이며 `INCOMPLETE`·진행 중 실행은 넣지 않는다.
 
-상세 응답 `data`: `run`(목록 항목과 같은 필드), `attempts[]`(시도 번호·종류·상태·실패 단계·오류 코드·재시도 가능 여부·모델·프롬프트/배포 버전·토큰·비용), `events[]`(이벤트 종류·단계·원인 코드·폴백 단계·AI 호출 여부·`detailJson`·발생 시각). 프롬프트 본문·응답 본문·예외 메시지·개인 식별 정보는 저장하지 않는다.
+상세 응답 `data`: `run`(목록 항목과 같은 필드), `attempts[]`, `events[]`. 프롬프트 본문·응답 본문·예외 메시지·개인 식별 정보는 저장하지 않는다.
+
+- `attempts[]`(시도 번호순): `attemptNo`, `attemptKind`, `status`, `startedAt`, `finishedAt`(null 가능), `failedStage`, `errorCode`, `retryable`, `modelName`, `promptVersion`, `deployVersion`, `inputTokens`, `outputTokens`, `costAmount`, `priceVersion`(비용 계산에 쓴 단가표 버전). 기록되지 않은 값은 모두 null이다.
+- `events[]`(발생 시각순): `attemptNo`(실행 단위 이벤트는 null), `eventType`, `stage`, `reasonCode`, `fallbackTier`, `aiCalled`, `detailJson`(코드·숫자만 담은 JSON 문자열), `occurredAt`.
+
+> **현재 기록 범위(2026-11-02, develop 기준)**: 기록 경로(`AiExecutionWriter`)는 `inputTokens`·`outputTokens`·`costAmount`·`priceVersion`을 쓰지 않는다. 따라서 지금은 모든 시도가 토큰·비용 미측정이며, `/summary`는 `tokenMeasuredAttempts=0`, `costMeasuredAttempts=0`과 합계 null을 돌려준다. 이것은 오류가 아니라 미측정이며, 0 토큰·0원으로 해석하지 않는다.
 
 ## 아파트 리뷰 작성 대기 조회 (BE-073 1단계, **초안**)
 
@@ -36463,13 +37023,76 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | `studyId`·`fieldSessionId` | Long | 임장 스터디·세션(화면 이동용) |
 | `endedAt` | String | 본인의 참여가 끝난 시각(UTC) |
 
-미정(팀 합의 필요): 단지별 실제 참여 판정 근거 세부, 임장 인증 부여·회수·운영자 보정 기준, 재방문 리뷰 갱신, 리뷰 삭제 시 대기 재생성, 참여 시간이 매우 짧은 종료를 대기에서 뺄지. 이 문서는 위 항목을 확정하지 않는다.
+2026-11-05 갱신: 실제 참여 판정·관리자 보정(PM-025 #7·#8)과 재방문 수정(#5)은 확정돼 아래 "스터디 임장 인증"에 구현했다.
+남은 미정: 리뷰 삭제 시 대기 재생성, 참여 시간이 매우 짧은 종료를 대기에서 뺄지(현재는 정상 종료된 참여자 모두 대기를 만든다).
+
+## 스터디 임장 인증 (BE-073 2단계)
+
+정책: [PM-025](requirements/PM-025.md) #7·#8·#9. 인증은 저장하지 않고 매번 계산한다.
+
+- **판정**: 그 아파트 스터디의 임장 세션에서 GPS 반경 검증을 통과해 참여하고(`field_participant`는 반경 검증 뒤에만 생긴다) 끝까지 마친(`ENDED`) 회원만 인증이다. 스터디 가입·일정 등록·진행 중 참여는 인증이 아니다.
+- **관리자 보정**: 사유를 적고 인정(`GRANT`)·회수(`REVOKE`)·해제(`CLEAR`, 실제 참여 기록으로 되돌림)를 한다. 계산값을 덮는 예외 행만 추가로 쌓고(내용 수정·삭제 없음, 단지 병합 때만 `apartment_id`가 대표로 바뀐다) 그 행이 보정 이력이다. 조회와 실제 보정은 열람·보정 기록(`apartment_visit_certification_access_log`: `VIEWED`·`OVERRIDDEN`, 관리자·대상 회원·단지·IP)에도 남는다. `admin_audit_log` CHECK는 바꾸지 않았다(V88 거주 증빙 열람 기록과 같은 방식). 자동 보정은 없다.
+- **리뷰 표시**: 아래 아파트 리뷰 응답의 `visitCertification`은 `certifiedWhenWritten`(리뷰 내용을 쓴 시각 — 수정했으면 마지막 수정 시각 — 에 인증이었는지)과 `certifiedNow`(지금)를 구분한다. 차이는 참여 시각에서만 생긴다: 참여 전에 쓴 리뷰는 작성 당시 미인증, 지금 인증이다.
+- **보정은 참여 사실의 정정**이라 기준 시각과 상관없이 적용된다. 대리 참여를 회수하면 이전 리뷰도 작성 당시·지금 모두 미인증이 되고, GPS 오차를 인정하면 이미 쓴 리뷰도 둘 다 인증이 된다(회수 사실 자체는 공개 화면에서 따로 구분되지 않는다). 본인 종료를 취소했다가 다시 끝내면 종료 시각이 늦어져 그 사이 쓴 리뷰의 작성 당시 값이 바뀔 수 있다.
+- **단지 병합**: 보정 이력은 대표 아파트로 함께 옮겨진다(`moves.apartment_visit_certification_override`).
+
+### 관리자 API
+
+관리자 세션·`REVIEW` 권한·CSRF(POST)는 기존 `/api/v1/admin/review/**` 규칙을 따른다(앱 JWT는 `401`, 권한 없음 `403`). 응답은 `Cache-Control: no-store`.
+
+| Method | URI | 설명 |
+| --- | --- | --- |
+| GET | `/api/v1/admin/review/visit-certifications?memberId={id}&apartmentId={id}` | 현재 판정·출처, 참여 근거, 보정 이력 |
+| POST | `/api/v1/admin/review/visit-certifications/overrides` | 인정·회수·해제 |
+
+POST 요청:
+
+```json
+{ "memberId": 12, "apartmentId": 3, "action": "GRANT", "reason": "GPS 오차로 참여가 기록되지 않음 — 스터디장 확인" }
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `memberId`·`apartmentId` | Long | Y | 1 이상. 없는 회원·탈퇴(유예 포함) 회원 `404 MEMBER_NOT_FOUND`, 없는 아파트 `404 APARTMENT_NOT_FOUND`. 조회(GET)는 탈퇴 회원도 된다 |
+| `action` | String | Y | `GRANT` · `REVOKE` · `CLEAR`. 그 밖의 값 `400` |
+| `reason` | String | Y | 원문 500자 이하, 앞뒤 공백을 지운 뒤 1자 이상(저장은 공백을 지운 값). **개인정보를 쓰지 않는다.** 공백뿐·501자 이상 `400` |
+
+지금 효력이 있는 마지막 보정과 같은 동작을 다시 보내면(재전송·중복 클릭) 새 행 없이 현재 상태를 준다. 보정이 하나도 없을 때의 `CLEAR`도 기록하지 않는다.
+비교 기준은 마지막 보정 행(저장 순서)이지 계산값이 아니다. 참여 기록으로 이미 인증인 회원에게 `GRANT`를 보내도 행이 남는다(이후 참여 기록이 바뀌어도 인정을 유지하려는 의도로 본다).
+
+응답 `data`(GET `ADMIN_VISIT_CERTIFICATION_VIEW_SUCCESS`, POST `ADMIN_VISIT_CERTIFICATION_OVERRIDE_SUCCESS`):
+
+```json
+{
+  "memberId": 12,
+  "apartmentId": 3,
+  "certified": true,
+  "source": "ADMIN_GRANT",
+  "participated": false,
+  "participations": [],
+  "overrides": [
+    { "overrideId": 5, "action": "GRANT", "reason": "GPS 오차로 참여가 기록되지 않음 — 스터디장 확인",
+      "adminLoginId": "dain", "createdAt": "2026-11-05T03:00:00Z" }
+  ],
+  "changed": true
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `changed` | 이번 요청으로 새 보정 이력이 생겼는지. 조회와 같은 동작 재전송은 `false`(화면에서 "이미 반영됨" 안내) |
+| `source` | `PARTICIPATION`(참여 기록) · `NONE`(참여 없음) · `ADMIN_GRANT` · `ADMIN_REVOKE` |
+| `participated` | 보정과 상관없이 참여 기록상 조건을 충족하는지 |
+| `participations[]` | `fieldSessionId`, `studyId`, `startedAt`, `endedAt`, `endReason`, `stayDurationSec`(최근 종료 순, 좌표 없음) |
+| `overrides[]` | 보정 이력 전체(오래된 순) |
+
+관리자 화면은 FE-039(S15P31F104-220).
 
 ## 아파트 리뷰 (BE-072)
 
 담당: 이상민(S15P31F104-214). 정책: [PM-025](requirements/PM-025.md) #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
 모든 API는 앱 로그인이 필요하다(`Authorization: Bearer {accessToken}`, 미인증 `401`). 없는 아파트는 `404 APARTMENT_NOT_FOUND`.
-목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 임장 인증·거주 인증 배지와 "인증 리뷰만 보기" 필터는 215 2단계·218 이후에 더한다.
+목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 내 리뷰·목록 항목에는 스터디 임장 인증 표시 `visitCertification`(BE-073 2단계, 위 "스터디 임장 인증")이 붙는다. 거주 인증 배지와 "인증 리뷰만 보기" 필터는 218 이후에 더한다.
 
 | Method | URI | 설명 |
 | --- | --- | --- |
@@ -36509,11 +37132,13 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
   "experienceType": "VISITED",
   "status": "PUBLISHED",
   "edited": false,
-  "createdAt": "2026-10-29T01:00:00Z"
+  "createdAt": "2026-10-29T01:00:00Z",
+  "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
 }
 ```
 
 `status`는 `PUBLISHED` 또는 `HIDDEN`(관리자가 숨김, 본인에게만 보임).
+`visitCertification`(BE-073): `certifiedWhenWritten`은 리뷰 내용을 쓴 시각(수정했으면 마지막 수정 시각)에 스터디 임장 인증이었는지, `certifiedNow`는 지금 인증인지다. 목록 항목에도 같은 필드가 있다. 경험 유형(`experienceType`)은 본인 선택일 뿐 인증이 아니다.
 
 ### DELETE /reviews/me
 
@@ -36540,7 +37165,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
       "edited": false,
       "createdAt": "2026-10-29T01:00:00Z",
       "author": { "memberId": 7, "nickname": "팔방", "profileImageUrl": null, "selectedCharacterId": "PALBANG" },
-      "mine": false
+      "mine": false,
+      "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
     }
   ],
   "nextCursor": 31,
@@ -36565,6 +37191,8 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 담당: 이상민(S15P31F104-34 생성, S15P31F104-36 철회). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
+단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
+운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
 
 | Method | URI | 누가 | 설명 |
@@ -36577,10 +37205,13 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 | DELETE | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 철회 |
 | DELETE | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 철회 |
 | DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
+| GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
+| POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
 
 공개 조건(POST):
 
 - 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
+- 운영자가 숨긴 공개본이 없다. 있으면 운영자가 복구할 때까지 `409 REPORT_PUBLICATION_UNAVAILABLE`이다. 숨긴 공개본을 철회한 뒤 다시 공개해도 같다.
 - 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
 - 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
@@ -36642,7 +37273,7 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 
 ### POST /publication, GET /report-publications/{publicationId}
 
-`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
+`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 운영자가 숨겼거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
 
 ```json
 {
@@ -36686,6 +37317,52 @@ AI 실행 기록(A0, `ai_execution_run/attempt/event`)을 조회한다. **응답
 - 철회된 공개본은 `GET /report-publications/{publicationId}`가 `404`이고, 공개 전 점검의 `publicationId`는 `null`이다. 새 사진 URL은 그 순간부터 발급하지 않는다.
 - 이미 발급된 사진 URL은 응답의 `expiresAt`(미디어 게이트웨이가 정한 만료 시각)까지 유효하다. 내려받은 파일의 회수는 보장하지 않는다(PM-001 정책 7).
 - 스터디장이 다시 공개하면 새 `publicationId`·`version`이 생긴다(D3: 숨긴 뒤 재검토하고 재공개). 승인을 철회한 사진은 `NOT_APPROVED`로 빠진다.
+
+### 공개 전 마스킹 수동 보완 (FE-004)
+
+담당: 박효정(S15P31F104-31). 사진 작성자 본인이 원본과 공개용 사본을 비교하고, 자동 비식별(AI-002)이 놓친 얼굴·번호판을 네모로 골라 더 가린다.
+실제로 칠하는 건 서버다(최신 사본 위에 검은색으로 칠한 새 JPEG, 메타데이터 없음). GPU 비식별 처리기는 쓰지 않으며 처리기가 가져갈 대기(`PENDING`) 사본을 남기지 않는다.
+두 API 모두 리포트가 생성 완료(`DONE`)이고 스터디가 삭제·취소되지 않아야 한다(아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`). 사진 작성자가 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`, 이 리포트의 살아 있는 사진 기록이 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`.
+
+#### GET /publication/photos/{fieldRecordId}/review
+
+`REPORT_PUBLICATION_PHOTO_REVIEW_SUCCESS`.
+
+```json
+{
+  "fieldRecordId": 301,
+  "derivativeId": 88,
+  "derivativeVersion": 1,
+  "derivativeStatus": "REVIEW_REQUIRED",
+  "originalUrl": "https://...",
+  "originalUrlExpiresAt": "2026-11-05T02:00:00Z",
+  "copyUrl": "https://...",
+  "copyUrlExpiresAt": "2026-11-05T02:00:00Z",
+  "redactable": true
+}
+```
+
+- `originalUrl`은 작성자 확인용이며 공개 경로에는 쓰지 않는다. `copyUrl`은 최신 사본이 `READY`·`REVIEW_REQUIRED`일 때만 있다.
+- 사본 작업이 아직 없으면 `derivativeId`·`derivativeVersion`·`derivativeStatus`가 `null`이다. `redactable`은 추가 가림을 요청할 수 있는지(`READY`·`REVIEW_REQUIRED`)다.
+
+#### POST /publication/photos/{fieldRecordId}/redactions
+
+`REPORT_PUBLICATION_PHOTO_REDACT_SUCCESS`.
+
+```json
+{ "baseDerivativeId": 88, "boxes": [{ "x": 120, "y": 340, "width": 80, "height": 60 }] }
+```
+
+```json
+{ "derivativeId": 91, "derivativeVersion": 2, "derivativeStatus": "READY", "publicationWithdrawn": true }
+```
+
+- `baseDerivativeId`는 작성자가 보고 있던 최신 사본이다. 그사이 새 사본이 생겼거나(다른 기기·재처리) 최신 사본이 `READY`·`REVIEW_REQUIRED`가 아니면 `409 MEDIA_DERIVATIVE_STATE_CONFLICT`(`data.latestDerivativeId`·`status`). 앱은 비교 화면을 다시 불러온다.
+- `boxes`는 사본 이미지 픽셀 기준(EXIF 방향을 적용한 뒤) `[x, y, width, height]` 정수, 최대 20개, 각 값 `0..20000`(`width`·`height`는 1 이상). 이미지 밖으로 나간 부분은 잘라 내고, 하나도 겹치지 않으면 `400 COMMON_INVALID_REQUEST`.
+- 결과는 다음 버전 `READY` 사본이다(`processor = fe-004/author-manual`). 이 사진의 이전 승인을 모두 지우므로 공개하려면 새 사본을 다시 승인해야 한다. 이전 사본이 살아 있는 공개본에 들어 있었으면 공개본을 내리고(`PHOTO_REVOKED`) `publicationWithdrawn = true`.
+- `boxes`를 비우면 `REVIEW_REQUIRED` 사본을 작성자가 "가릴 곳 없음"으로 확인한 것으로 보고 그 사본을 `READY`로 바꾼다(새 버전 없음, `publicationWithdrawn = false`). `READY` 사본에서 비우면 `400 COMMON_INVALID_REQUEST`. 자동 승인은 하지 않는다.
+- 사본이 JPEG·PNG가 아니거나 읽을 수 없으면 `409 MEDIA_DERIVATIVE_SOURCE_INVALID`. 미디어 게이트웨이·저장소에 연결하지 못하면 `503 MEDIA_GATEWAY_UNAVAILABLE`.
+- 서버는 게이트웨이가 발급한 서명 URL로만 사본을 받고 올리며, 저장소 호스트는 BM 사진과 같은 허용 목록(`SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS`)만 쓴다.
 
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
@@ -36856,8 +37533,8 @@ URI: /api/v1/content-reports
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW`, `MESSAGE` |
-| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID, `MESSAGE`는 받은 쪽지의 `notificationId`(알림 목록 `content[].notificationId`, 쪽지 전송 응답 `notificationId`와 같은 값) |
+| `targetType` | String | Y | `POST`, `COMMENT`, `CHAT_MESSAGE`, `MEMBER_REVIEW`, `AI_REPORT`, `CHATBOT_ANSWER`, `APARTMENT_REVIEW`, `MESSAGE`, `PRESALE_CAMPAIGN`, `PARTNER_PROFILE`, `PROPERTY_LISTING` |
+| `targetId` | Long | Y | 대상 ID. `CHATBOT_ANSWER`는 챗봇 메시지 ID(AI 답변), `AI_REPORT`는 리포트 ID, `APARTMENT_REVIEW`는 공개 중인 아파트 리뷰 ID, `MESSAGE`는 받은 쪽지의 `notificationId`(알림 목록 `content[].notificationId`, 쪽지 전송 응답 `notificationId`와 같은 값), `PRESALE_CAMPAIGN`은 `campaignId`, `PARTNER_PROFILE`은 제휴 업체 프로필 ID, `PROPERTY_LISTING`은 `listingId` |
 | `targetPart` | String | N | `AI_REPORT`일 때 문구 위치(예: `SUMMARY`, `CATEGORY:교통`, `OPINION:2`). 100자 이하. 다른 대상에 보내면 `400` |
 | `reason` | String | Y | `ABUSE` 욕설·괴롭힘, `SPAM` 스팸·광고, `SEXUAL_ILLEGAL` 음란·불법, `IMPERSONATION` 사칭, `PRIVACY` 개인정보 노출, `MISINFORMATION` 허위정보, `OTHER` 기타 |
 | `description` | String | N | 500자 이하. 공백뿐이면 없는 것으로 저장 |
@@ -36893,10 +37570,11 @@ URI: /api/v1/content-reports
 - 신고할 수 있는 대상은 신고자가 볼 수 있는 것만이다. 볼 수 없으면 없는 대상과 같은 `404`다.
   - `POST`·`COMMENT`: 삭제되지 않은 글·댓글(댓글은 상위 글도 삭제되지 않아야 한다)
   - `CHAT_MESSAGE`: 신고자가 그 스터디의 활성 멤버. 시스템 메시지는 신고할 수 없다
-  - `MEMBER_REVIEW`: 회원 누구나(평가 목록 공개 범위와 같다)
+  - `MEMBER_REVIEW`: 회원 누구나. 평가 목록 공개 범위와 같아서 공개(`member_review.status='PUBLISHED'`) 평가이고 피평가자가 `ACTIVE`이면서 `deleted_at`이 없어야 한다. 숨긴 평가, 탈퇴(대기) 회원이 받은 평가는 `404`다(BE-036). 피신고자는 작성자(`reviewer_id`)이며 관리자 `COMMUNITY` 경로에서만 보인다. 스냅샷은 `태그: {라벨1}, {라벨2}` 줄(태그가 없으면 생략, 태그 순서는 저장 순서, 라벨은 `ReviewTag` 라벨이고 모르는 코드는 코드 그대로) + `좋아요: 예|아니오` 줄 + 본문이 있으면 빈 줄 하나 뒤 본문이다. 예: `태그: 시간 약속을 잘 지켜요\n좋아요: 아니오`. 스냅샷에 작성자 정보는 넣지 않는다. 작성자가 자기 평가를 신고하면 `400 CONTENT_REPORT_SELF_TARGET`이다(작성자 본인만 받는 응답이라 작성자를 새로 드러내지 않는다). 신고 뒤 평가가 숨겨져도 신고·스냅샷은 그대로 남는다
   - `AI_REPORT`: 완료 리포트는 누구나, 그 전엔 스터디장·활성 멤버(리포트 상태 조회 규칙과 같다). 최초 접수 때 신고한 위치의 문구(전체: 제목과 요약, `SUMMARY`: 요약, `CATEGORY:분야`: 분야 요약과 참여자 의견, 찾지 못한 위치: 없음)와 리포트 생성 정보(`report.generation_json`)를 함께 남긴다. 관리자 AI_OPS 신고 상세의 `reports[].generation`으로 읽는다(FE-013)
   - `CHATBOT_ANSWER`: 본인 대화방의 AI 답변만
   - `MESSAGE`(BE-034): 신고자가 받은 1:1 쪽지만(`notification.type='MESSAGE'`, `recipient_id = 신고자`, `actor_id` 있음). 남이 받은 쪽지, 쪽지가 아닌 알림, 발신자 파기로 지워진 쪽지는 `404`다. 피신고자는 보낸 사람(`actor_id`), 스냅샷은 신고 당시 본문이다. 스냅샷은 신고자 응답에 넣지 않고 관리자 `COMMUNITY` 신고 대상 상세에서만 보인다
+  - `PRESALE_CAMPAIGN`·`PROPERTY_LISTING`(BE-043): 앱 공개 상세(`GET /api/v1/advertising/presale-campaigns/{id}`·`/listings/{id}`)가 성공하는 광고만. 노출 설정이 꺼졌거나, 승인 전·중지·만료이거나, 사업자(매물은 중개사무소도)가 운영 중이 아니면 `404`다. `PARTNER_PROFILE`은 제휴 문의 접수와 같은 적격 판정을 통과해야 한다(앱 제휴 목록은 아직 꺼져 있다). 피신고자는 회원이 아니라 없고(`target_owner_id = NULL`), 스냅샷은 `사업자 · 제목 (소재 N|매물 N)` 줄 + 빈 줄 + 설명(캠페인)·단지명(매물)·소개(제휴)다. 광고주가 나중에 소재를 고쳐도 신고 당시 버전을 알 수 있다. 관리자 `BM` 경로에서 본다
 - 본인이 쓴 콘텐츠는 신고할 수 없다.
 - 같은 회원·같은 대상(AI 리포트는 같은 문구 위치까지)은 한 건만 남는다(동시 요청 포함). 재신고 시 아직 `RECEIVED`면 사유·설명을 새 값으로 바꾸고, 검토가 시작된 신고는 그대로 둔다.
 - 회원당 1시간에 20건까지 받는다(`ssabangpalbang.content-report.max-per-hour`). Redis 장애 시에는 막지 않는다.
@@ -36935,19 +37613,21 @@ URI: /api/v1/content-reports/{reportId}
 ## 관리자 신고함·콘텐츠 조회 (BE-021)
 
 담당자: 이상민. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + 경로마다 정해진 권한이 필요하다. 모두 GET이라 XSRF 헤더는 필요 없다. 앱 JWT로는 쓸 수 없다.
-판정·조치(상태 변경, 처리자 기록)는 BE-022에서 만든다. 아파트 리뷰 점수·본문을 운영자가 고치는 입력은 없다. 운영 기준은 [PM-010](requirements/PM-010.md).
+판정·조치(상태 변경, 처리자 기록)는 아래 BE-022 절이다. 아파트 리뷰 점수·본문을 운영자가 고치는 입력은 없다. 운영 기준은 [PM-010](requirements/PM-010.md).
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/admin/community/reports` | `COMMUNITY` | 게시글·댓글·채팅·멤버 평가·1:1 쪽지 신고함 |
 | GET | `/api/v1/admin/review/reports` | `REVIEW` | 아파트 리뷰 신고함 |
 | GET | `/api/v1/admin/ai-ops/reports` | `AI_OPS` | AI 리포트·챗봇 답변 신고함 |
-| GET | `/api/v1/admin/{community\|review\|ai-ops}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
+| GET | `/api/v1/admin/bm/reports` | `BM` | 분양 광고·제휴 업체·중개 매물 신고함(BE-043) |
+| GET | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}` | 경로와 같음 | 신고 대상 상세. 열 때마다 감사 기록 |
 | GET | `/api/v1/admin/community/posts`, `/api/v1/admin/community/posts/{postId}` | `COMMUNITY` | 게시글 검색·상세 |
 | GET | `/api/v1/admin/community/comments`, `/api/v1/admin/community/comments/{commentId}` | `COMMUNITY` | 댓글 검색·상세 |
 | GET | `/api/v1/admin/review/apartment-reviews`, `/api/v1/admin/review/apartment-reviews/{reviewId}` | `REVIEW` | 아파트 리뷰 검색·상세 |
 
-권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`·`MESSAGE`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`.
+권한별 신고 대상: `COMMUNITY`는 `POST`·`COMMENT`·`CHAT_MESSAGE`·`MEMBER_REVIEW`·`MESSAGE`, `REVIEW`는 `APARTMENT_REVIEW`, `AI_OPS`는 `AI_REPORT`·`CHATBOT_ANSWER`, `BM`은 `PRESALE_CAMPAIGN`·`PARTNER_PROFILE`·`PROPERTY_LISTING`.
+BM 광고 신고의 조치(중지·복구)는 따로 만들지 않고 기존 BM 관리 상태 변경 API로 한다: 캠페인 `PATCH /api/v1/admin/bm/presale-campaigns/{id}/status`, 제휴 `…/partners/{id}/status`, 매물 `…/listings/{id}/status`, 중개사무소 `…/broker-offices/{id}/status`, 사업자 전체 `…/businesses/{id}/status`. 사유 필수·버전 충돌 `409`·도메인별 감사 기록·복구는 검수 대기를 거쳐 재검수하는 규칙도 그대로다. 중지하면 앱 공개 조회가 다음 요청부터 빼고(서버 캐시 없음) 같은 대상의 새 신고는 `404`다. 신고의 처리 상태(`ACTIONED`·`DISMISSED`)는 BE-022에서 모든 신고에 함께 만든다.
 권한은 요청마다 DB에서 다시 읽는다. 권한을 회수하면 다음 요청부터 `403`이다.
 
 ### 신고함
@@ -37049,11 +37729,16 @@ URI: /api/v1/content-reports/{reportId}
 | `POST` | 없음 | 게시판(`INFORMATION`·`FREE`) | 없음 | `ACTIVE`·`HIDDEN`·`DELETED` |
 | `COMMENT` | 게시글 ID | 없음 | 없음 | `ACTIVE`·`DELETED` |
 | `CHAT_MESSAGE` | 스터디 ID | 메시지 종류 | 없음 | `ACTIVE`·`DELETED` |
-| `MEMBER_REVIEW` | 스터디 ID | 없음 | 별점 | `ACTIVE` |
+| `MEMBER_REVIEW` | 스터디 ID | 없음 | 별점. BE-028 이전 평가에만 값이 있고 새 평가는 `null`(태그·좋아요는 신고 스냅샷으로 본다) | `ACTIVE`(공개)·`HIDDEN`(BE-036). 숨긴 평가도 원문과 작성자를 읽는다 |
 | `APARTMENT_REVIEW` | 단지 ID | 경험 유형(`VISITED`·`RESIDENT`) | 별점 | `ACTIVE`(공개)·`HIDDEN`·`DELETED` |
 | `AI_REPORT` | 스터디 ID | 리포트 생성 상태 | 없음 | `ACTIVE`. 본문은 넣지 않는다 |
 | `CHATBOT_ANSWER` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자 없음 |
 | `MESSAGE` | 없음 | 없음 | 없음 | `ACTIVE`. 작성자는 보낸 사람, `createdAt`은 보낸 시각. 받은 사람은 넣지 않는다(신고자로 이미 보인다). 발신자 파기로 행이 지워지면 `content`가 `null`이고 스냅샷만 남는다 |
+| `PRESALE_CAMPAIGN` | 사업자 ID | 지금 캠페인 상태(`APPROVED`·`SUSPENDED` 등) | 없음 | 자기 상태가 `APPROVED`면 `ACTIVE`, 그 밖은 `HIDDEN`, 삭제면 `DELETED`. 제목·본문은 현재 소재 버전. 작성자 없음 |
+| `PARTNER_PROFILE` | 사업자 ID | 지금 제휴 상태 | 없음 | 자기 상태가 `ACTIVE`면 `ACTIVE`, 그 밖은 `HIDDEN`. 제목은 표시 이름, 본문은 소개 |
+| `PROPERTY_LISTING` | 사업자 ID(중개사무소의 사업자) | 지금 매물 상태 | 없음 | 자기 상태가 `ACTIVE`면 `ACTIVE`, 그 밖은 `HIDDEN`. 제목만 넣는다 |
+
+BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개사무소가 중지돼 앱에서 빠졌는지는 `parentId`로 BM 관리 API(`GET /api/v1/admin/bm/businesses/{id}`, 연결 수는 `/links`)에서 확인한다.
 
 신고자가 탈퇴해 연결이 끊긴 신고와 자동 점검 신고는 `reporter`가 `null`이다.
 
@@ -37084,6 +37769,139 @@ URI: /api/v1/content-reports/{reportId}
 
 ---
 
+## 관리자 신고 판정·회원 제재 (BE-022·BE-026·BE-027)
+
+담당자: 이상민. BE-021과 같은 관리자 세션·권한 경로 규칙이고, 변경 요청이라 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 응답은 `Cache-Control: no-store`. 기준은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md).
+판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 조기 해제는 BE-026(아래 "제재 조기 해제"), 댓글·공개본 숨김과 파생물 반영은 BE-027(아래 "파생물 반영")이다.
+
+| Method | URI | 권한 | 설명 |
+| --- | --- | --- | --- |
+| POST | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}/decision` | 경로와 같음 | 신고 판정과 콘텐츠 조치 |
+| POST | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 부과(경고·소통 제한) |
+| GET | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 이력 |
+| POST | `/api/v1/admin/community/members/{memberId}/sanctions/{sanctionId}/release` | `COMMUNITY` | 회원 제재 조기 해제(BE-026) |
+
+### 신고 판정
+
+대상 하나의 열린 신고(`RECEIVED`·`IN_REVIEW`)를 한 번에 `ACTIONED`·`DISMISSED`로 닫고, 콘텐츠 조치와 판정 기록(`moderation_decision`)을 같은 트랜잭션에 남긴다. 닫힌 신고에는 `decisionId`가 이어진다. 열린 신고를 잠그고 판정하므로 두 관리자가 동시에 판정하면 한 명만 성공하고 나머지는 `409 CONTENT_REPORT_ALREADY_DECIDED`다.
+
+```json
+{
+  "result": "ACTIONED",
+  "contentAction": "HIDE",
+  "reasonCode": "ABUSE",
+  "publicReason": "다른 회원을 비방하는 표현",
+  "internalMemo": "2차 신고, 같은 작성자 경고 이력 있음"
+}
+```
+
+| 필드 | 규칙 |
+| --- | --- |
+| `result` | 필수. `ACTIONED`(조치) · `DISMISSED`(위반 아님) |
+| `contentAction` | 필수. `NONE` · `HIDE` · `DELETE` · `RESTORE`. `DISMISSED`면 `NONE`만 |
+| `reasonCode` | 신고 사유 7종. `ACTIONED`면 필수(`RESTORE`는 없어도 됨) |
+| `publicReason` | 200자 이하. 작성자 알림에 그대로 나간다. 개인정보를 쓰지 않는다 |
+| `internalMemo` | 1000자 이하. 회원에게 보이지 않는다 |
+
+대상별 콘텐츠 조치(그 밖의 조합은 `400 MODERATION_ACTION_NOT_ALLOWED`):
+
+| 대상 | 허용 | 바뀌는 것 |
+| --- | --- | --- |
+| `POST` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `status=HIDDEN`(앱 목록·상세·댓글 작성에서 빠짐), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
+| `COMMENT` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `hidden_at`(목록·댓글 수에서 빠지고 작성자 수정·삭제도 `404 COMMENT_NOT_FOUND`), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
+| `CHAT_MESSAGE` | `DELETE` | 본인 삭제와 같은 톰스톤. 커밋 뒤 열린 채팅방에 `deleted=true`를 보낸다 |
+| `APARTMENT_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(공개 목록·별점 집계에서 빠짐). 삭제는 없다. 거주 인증 배지와 무관 |
+| `MEMBER_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(목록·요약에서 빠짐) |
+| `AI_REPORT` | `HIDE`·`RESTORE` | 원본 리포트가 아니라 살아 있는 공개본의 `hidden_at`(PM-001 D7, 위 "리포트 공개본" 절). 숨긴 동안 스터디장이 다시 공개할 수 없다. 복구는 숨김만 되돌리고, 그사이 철회됐으면 철회 상태 그대로다 |
+| 그 밖(`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
+
+- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
+- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다). 살아 있는 공개본이 없는 AI 리포트 숨김도 같다.
+- 채팅은 삭제가 이미 톰스톤(원문은 DB에 남음)이라 숨김을 두지 않는다. 지운 채팅의 이미지는 파일 ID로 새 URL을 받을 수 없다(`403 MEDIA_ACCESS_DENIED`, 파일은 증거라 지우지 않는다).
+- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). AI 리포트는 작성자 대신 공개본을 공개한 스터디장이 받는다. 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
+
+```json
+{
+  "status": 200,
+  "code": "ADMIN_REPORT_DECISION_SUCCESS",
+  "message": "신고 판정을 반영했습니다.",
+  "data": {
+    "decisionId": 31,
+    "targetType": "POST",
+    "targetId": 42,
+    "result": "ACTIONED",
+    "contentAction": "HIDE",
+    "closedReportCount": 2,
+    "decidedAt": "2026-11-06T02:10:00Z"
+  }
+}
+```
+
+### 파생물 반영 (BE-027)
+
+숨김·삭제·복구는 다음 조회부터 모든 앱 경로에 반영된다. 따로 갱신하거나 비울 저장본이 없다.
+
+- HOT·검색·목록 카드·댓글 수·좋아요 수: 조회 때마다 `post`·`post_comment`를 상태 조건으로 다시 센다(HOT은 일반 VIEW `post_hot_metric`, 서버 캐시 없음). 숨긴 글은 직접 URL·딥링크도 `404 POST_NOT_FOUND`.
+- 아파트 리뷰 별점·개수, 스터디원 평가 요약: 저장하지 않고 `PUBLISHED`만 매번 센다. 상태 변경은 지금 상태일 때만 바꾸는 조건부 UPDATE라 같은 조치를 두 번·동시에 보내도 한 번만 반영되고 나머지는 `409`다. 거주 인증 만료·배지 회수는 리뷰를 바꾸지 않는다.
+- RAG·챗봇: 색인은 아파트와 원본 리포트뿐이라 글·댓글·리뷰는 들어가지 않는다. 챗봇 공개 사진은 숨긴 공개본에서 빠진다. 원본 리포트 요약·자동 게시글·RAG는 공개본 숨김과 무관하다(BE-013). 자동 게시글은 `POST` 숨김으로 따로 조치한다.
+- 남는 것: HOT 점수(`post_hot_metric`)의 댓글 수에는 숨긴 댓글이 들어간다. VIEW 교체는 CD Flyway 게이트(추가형 DDL만)를 통과하지 못해서다. 이미 발급한 사본·첨부 URL은 만료(수 분)까지 열린다(PM-001 후속 확정 항목).
+
+### 회원 제재
+
+PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만(탈퇴 유예 포함 탈퇴 회원은 `404 MEMBER_NOT_FOUND`).
+
+```json
+{
+  "type": "COMMUNICATION_RESTRICTION",
+  "reasonCode": "PRIVACY",
+  "publicReason": "다른 회원 연락처를 올림",
+  "internalMemo": "경고 후 30일 안 재위반",
+  "decisionId": 31
+}
+```
+
+- `type`: `WARNING`(경고, 기록·알림만) · `COMMUNICATION_RESTRICTION`(소통 제한). `reasonCode` 필수, `publicReason` 200자, `internalMemo` 1000자, `decisionId`는 선택(없는 판정이면 `400`).
+- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 이미 끝나지 않은 제한이 있으면 그 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 정책 버전 `PM-009 v1`이 함께 저장된다.
+- 대상 회원에게 `MEMBER_SANCTION` 알림(`SYSTEM`): 사유 분류·`publicReason`, 소통 제한이면 시작·종료(한국 시간)와 막히는 기능, 14일 이의제기 안내.
+- 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
+- 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.
+
+### 제재 조기 해제 (BE-026)
+
+PM-009 "조기 해제"대로 제재 1건을 해제한다. 만료는 따로 처리하지 않는다(쓰기 요청마다 종료 시각으로 판정, BE-025 절). 연장은 위 부과 API가 새 행으로 이어 붙인다.
+
+```json
+{
+  "reason": "재검토 결과 비방으로 보기 어려움",
+  "appealAccepted": true
+}
+```
+
+- `reason` 필수, 190자 이하. `appealAccepted`(기본 `false`)가 `true`면 `releaseReason`에 `"이의 인용: "`을 붙여 저장한다(PM-009 이의제기 "이의 인용" 기록).
+- 해제 시각(`releasedAt`)·해제한 관리자(`released_by_admin_id`)·사유(`releaseReason`)를 그 제재 행에 남긴다. 이 행이 감사 기록 역할을 한다.
+- 경고·이미 끝난 제한도 해제할 수 있다(이의 인용을 남기려는 용도). 해제 직후 다음 쓰기 요청부터 풀린다.
+- 이어 붙은 다른 제한은 고치지 않는다. 앞 제한만 풀면 뒤 제한은 원래 시작 시각(앞 제한의 처음 종료 시각)에 시작하므로 그 사이엔 쓸 수 있다. 뒤 제한도 풀려면 따로 해제한다.
+- 아직 해제 안 된 행만 바꾸므로 두 관리자가 같은 제재를 동시에 해제하면 한 명만 성공하고 나머지는 `409 MEMBER_SANCTION_ALREADY_RELEASED`다. 경로의 회원 것이 아닌 `sanctionId`는 `404 MEMBER_SANCTION_NOT_FOUND`.
+- 대상 회원에게 `MEMBER_SANCTION_RELEASED` 알림(`SYSTEM`, 제목 "제재 해제 안내"): 해제 사실, 이의 인용이면 그 사실, 남은 소통 제한이 있으면 그 기간(한국 시간), 없으면 다시 쓸 수 있다는 안내. `reason`은 관리자 기록이라 넣지 않는다.
+- 응답은 이력 조회 항목과 같다(`releasedAt`·`releaseReason` 채워짐). 성공 code `ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS`.
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | 필수값 없음·길이 초과·모르는 enum, 기각인데 조치 있음, 조치인데 사유 코드 없음, 다른 권한 경로의 대상 유형, 없는 `decisionId` |
+| `400` | `MODERATION_ACTION_NOT_ALLOWED` | 그 대상에 허용되지 않는 콘텐츠 조치 |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 관리자 세션 없음·만료·정지 |
+| `403` | `COMMON_FORBIDDEN` | 그 경로 권한 없음, XSRF 헤더 없음 |
+| `404` | `CONTENT_REPORT_NOT_FOUND` | 그 대상에 신고가 없음 |
+| `404` | `MEMBER_NOT_FOUND` | 제재 대상 회원이 없거나 탈퇴(유예 포함) |
+| `404` | `MEMBER_SANCTION_NOT_FOUND` | 해제할 제재가 없거나 경로의 회원 것이 아님 |
+| `409` | `CONTENT_REPORT_ALREADY_DECIDED` | 열린 신고가 없음(다른 관리자가 먼저 판정) |
+| `409` | `MODERATION_CONTENT_STATE_CONFLICT` | 콘텐츠가 이미 지워졌거나 조치할 상태가 아님 |
+| `409` | `MEMBER_SANCTION_ALREADY_RELEASED` | 이미 해제된 제재(다른 관리자가 먼저 해제) |
+
+---
+
 ## 관리자 아파트 매물 등록·단지 연결·검수 (BE-050)
 
 Base URI: `/api/v1/admin/bm/listings`. 담당 박재명. BE-049 사무소와 BE-071 관리자 인증 재사용.
@@ -37094,12 +37912,13 @@ Base URI: `/api/v1/admin/bm/listings`. 담당 박재명. BE-049 사무소와 BE-
 | Method | URI (base 뒤) | 요청/응답 |
 | --- | --- | --- |
 | POST | 없음 | Create. 최초201 `LISTING_CREATED`, 동일 관리자·UUID·본문 재시도200 `LISTING_ALREADY_CREATED`. 현재 응답 반환 |
-| GET | 없음 | officeId/apartmentId/tradeType/status 선택 필터, page 기본0/size 기본20(1~100), id DESC. `LISTING_LIST_SUCCESS` |
+| GET | 없음 | officeId/apartmentId/tradeType/status 선택 필터, includeDeleted 기본false(BM 관리자 명시true만 삭제 포함), page 기본0/size 기본20(1~100), id DESC. `LISTING_LIST_SUCCESS` |
 | GET | /{listingId} | 미삭제 상세. `LISTING_GET_SUCCESS` |
 | PUT | /{listingId} | `{version,details,reason}` 전체 교체. `LISTING_UPDATED`. 같은 내용도 version/revision 증가, DRAFT로 돌아가 승인 해제 |
 | PATCH | /{listingId}/status | `{version,status,reason}`. `LISTING_STATUS_CHANGED` |
 | POST | /{listingId}/reviews | Review. `LISTING_REVIEWED` |
-| DELETE | /{listingId} | `{version,reason}`. 논리 삭제, `LISTING_DELETED`. 감사/과거 자료 유지, 복원 없음 |
+| DELETE | /{listingId} | `{version,reason}`. 논리 삭제, `LISTING_DELETED`. 감사/과거 자료 유지. BE-052 RESTORE로만 비노출 초안 복구 |
+| POST | /{listingId}/lifecycle | BE-052 `{version,action,confirmationDueAt?,expiresAt?,confirmedOn?,evidenceReference?,reason}`. `LISTING_STATUS_CHANGED` |
 | GET | /{listingId}/audits | page/size. 최신 id DESC. `LISTING_AUDIT_SUCCESS` |
 | GET | /{listingId}/revisions/{detailsRevision} | CREATE/UPDATE 시점의 상세/단지 정보. 삭제 후에도 조회, `LISTING_REVISION_SUCCESS` |
 
@@ -37179,8 +37998,43 @@ blockers: BUSINESS_INELIGIBLE, BUSINESS_CHANGED, OFFICE_DELETED, OFFICE_NOT_VERI
 | 409 | LISTING_VERSION_CONFLICT / LISTING_STATUS_INVALID | 대상 변경/잘못된 상태 전이 |
 | 409 | LISTING_OFFICE_INELIGIBLE / LISTING_APARTMENT_INELIGIBLE | 사업자·사무소·지역·확인 상태 또는 단지 부적격 |
 
-PM-018 단가/실적/이의제기, 보관·비식별화·파기, 구체 검수 책임, 재확인/만료·거래완료(BE-052), 공개 노출·문의 동의/제공/청구는 후속·팀 합의 필요. 정책을 확정하거나 활성화하지 않는다.
+PM-018 단가/실적/이의제기, 보관·비식별화·파기, 구체 검수 책임과 재확인 자동 주기/유예기간은 팀 합의 필요. BE-052의 명시적 재확인/만료·거래완료·복구는 아래 구현하며, 공개 노출·문의·청구 정책을 이 API에서 활성화하지 않는다.
 V60만 추가. 다른 팀 MR53의 V59(member_block)와 기존 V51/V52/V57/V58 SQL/이력을 바꾸거나 repair하지 않는다. 운영 적용은 별도 백업/스테이징/번호 충돌 점검 후 인프라 담당자가 진행한다.
+
+### 관리자 매물 운영 상태·기한·재확인 (BE-052, 2026-11-04)
+
+Jira `S15P31F104-191`, 박재명, 5SP. 기존 검수 `status`는 변경하지 않고 별도 `lifecycle`로 운영 사실을 관리한다. 위와 동일한 전용 관리자 세션·현재 BM 권한·쓰기 CSRF가 필요하며 앱 JWT는 사용 불가다.
+
+`POST /api/v1/admin/bm/listings/{listingId}/lifecycle` 예시:
+
+```json
+{
+  "version": 3,
+  "action": "RECONFIRM",
+  "confirmedOn": "2026-11-04",
+  "evidenceReference": "operator-source-20261104",
+  "reason": "제공 사무소에 현재 거래 가능 여부 재확인"
+}
+```
+
+| action | 추가 필드 | 결과/제약 |
+| --- | --- | --- |
+| SET_DEADLINES | confirmationDueAt 또는 expiresAt을 1개 이상(UTC, 현재보다 미래) | 생략한 기존 기한 보존. AVAILABLE·미중지에서만 변경, DRAFT/승인 해제. 동일 값 재요청409 |
+| REQUEST_CONFIRMATION | 미래 confirmationDueAt 필수 | NEEDS_CONFIRMATION/DRAFT/승인 해제, **요청 즉시 비노출**. 이미 요청 중이면409 |
+| RECONFIRM | confirmedOn, evidenceReference 필수; 새 미래 기한 선택 | 확인일은 KST 오늘 이하·현재 자료 확인일 이상(같은 날 허용). 서버 lastConfirmedAt 기록, content.confirmedOn 갱신/detailsRevision 증가, AVAILABLE/DRAFT/승인 해제. 새 확인 기한 생략 시 기존 요청 기한 해제. 만료 기한 생략 시 보존하며, 이미 경과했으면 미래 expiresAt을 명시해야 함 |
+| COMPLETE | evidenceReference 필수 | COMPLETED + SUSPENDED, 즉시 비노출. 수정/검수로 우회 불가 |
+| EXPIRE | 추가 필드 없음 | EXPIRED + SUSPENDED, 즉시 비노출 |
+| SUSPEND | 추가 필드 없음 | 기존 PENDING_REVIEW/ACTIVE에서 SUSPENDED. 재개는 복구/재검수 |
+| RESTORE | evidenceReference 필수 | 논리 삭제/중지/명시적 COMPLETED·EXPIRED만 허용. 같은 ID/원본번호/문의·감사 유지, 삭제 표시 해제·DRAFT·승인 해제. 미완료 확인 요청이 있으면 NEEDS_CONFIRMATION 유지, 없으면 AVAILABLE. **ACTIVE로 복구하지 않음**. 기존 기한 유지, 지난 기한은 별도 재확인 필요 |
+
+- 모든 명령은 현재 version≥0, 사유1~500자 필수. 증빙은 URL/원문이 아닌 `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}` 참조이며 COMPLETE/RECONFIRM/RESTORE만 받는다. 행위에 사용하지 않는 필드, 미래/과거 부적절 날짜는400. 버전/상태 충돌409. 명시적 완료/만료는 RESTORE 전 다른 명령 불가다.
+- 복구 대상 사업자·사무소가 삭제/관리 부적격이거나 단지가 부적격이면409. 사업자가 단순 비활성이면 비노출 초안 복구는 가능하나 검토 제출/승인은 차단한다.
+- 관리자 상세/목록 응답 추가: `lifecycle={state,confirmationDueAt,expiresAt,lastConfirmedAt,evidenceReference,lastAction,confirmationPending}`, `effectiveState`, `deletedAt`. lifecycle.state는 AVAILABLE/NEEDS_CONFIRMATION/COMPLETED/EXPIRED. confirmationPending은 명시적 확인 요청 뒤 삭제/완료/만료/복구로 지워지지 않으며 RECONFIRM만 해제한다. effectiveState는 삭제→거래완료→만료→재확인 필요→기존 검수 status 순으로 계산하며, 모든 부모 부적격 사유는 별도 readiness.blockers를 확인한다.
+- 관리자 목록은 `includeDeleted=false`가 기본이다. true로 조회한 삭제 항목의 version으로 RESTORE한다. 삭제 상세 GET은 계속404이며 감사/과거 상세 조회는 유지한다. 기존 필터는 **검수 status** 필터이며 effectiveState 필터가 아니다.
+- `readiness.blockers`에 `LISTING_COMPLETED`, `LISTING_EXPIRED`, `LISTING_CONFIRMATION_REQUIRED` 추가. 기한 정각(`now >= deadline`)부터 검토 제출/승인과 새 앱 목록/상세/사진·문의 차단. DB 행을 자동 변경하는 스케줄러나 자동 주기/자동 연장은 없다. 레거시 `{}`는 AVAILABLE·기한 없음이다.
+- 앱 공개 DTO에는 내부 lifecycle/증빙을 노출하지 않는다. `validUntil`만 사무소 확인/매물 만료/확인 기한 중 최솟값이다. 사진은 외부 저장소 읽기 전후 모두 현재 상태·기한을 새 스냅샷으로 검증한다. 새 문의는 차단하되 기존 문의 조회·처리 이력을 지우지 않는다. 이미 단말에 표시된 화면/바이트를 강제 회수하는 계약은 아니다.
+- 감사 action CHECK/상세 버전 UNIQUE는 유지한다. 운영 명령은 STATUS, RECONFIRM은 UPDATE로 기록하며 정확한 명령은 `snapshot.lifecycle.lastAction`에 저장한다. 감사 실패 시 본체도 롤백하고 동시 같은 version은 한 명만 성공한다.
+- 신규 `V100__add_listing_lifecycle.sql`만 가산 적용. 기존 마이그레이션 수정/repair 없음. 배포 전 번호 충돌·백업 확인, 롤백/구버전 혼합 배포 동안에는 구 reader가 기한을 모르므로 매물 노출 gate를 꺼야 한다. 이번 작업에서 운영 gate/DB/배포는 변경하지 않았다.
 
 ---
 
@@ -37218,7 +38072,8 @@ URI: /api/v1/members/{memberId}/block
   - 1:1 소통은 양쪽 다 막는다. 어느 쪽이든 차단이 있으면 팔로우는 `403 MEMBER_BLOCKED_RELATION`이고, 쪽지는 팔로우가 필요하므로 `MEMBER_MESSAGE_FOLLOW_REQUIRED`로 거절된다.
   - 콘텐츠는 차단한 회원에게서만 숨긴다. 게시글 목록·검색에서 차단한 작성자의 글을 빼고, 그 글의 상세·댓글 목록은 `404 POST_NOT_FOUND`(조회수도 오르지 않는다). 다른 글의 댓글 목록에서도 차단한 작성자의 댓글을 빼고 `totalCount`도 같은 기준으로 센다. 작성자가 없는 자동 리포트 글은 숨기지 않는다.
   - 차단당한 회원에게는 차단 사실을 알리지 않고, 그 회원이 보는 화면은 바뀌지 않는다. 공개 프로필 조회도 막지 않는다.
-  - 스터디 채팅(BE-035)·알림함과 쪽지함(BE-034)의 차단 반영은 각 일감에서 한다. 실시간 채팅은 방 전체에 한 번에 전달되므로 앱이 차단 목록으로 `senderId`를 걸러 숨긴다.
+  - 스터디 채팅(BE-035)·알림함과 쪽지함(BE-034)의 차단 반영은 각 일감에서 한다. 실시간 채팅은 서버가 발신자를 차단한 회원의 세션에 프레임을 보내지 않는다(BE-035, 토픽·페이로드 불변). 앱의 `senderId` 숨김은 2차 방어다.
+  - 예외: 스터디원 익명 평가(BE-036)에는 차단을 반영하지 않는다. 평가 목록·요약(`reviewSummary` 포함)은 차단과 관계없이 같고, 평가 작성도 차단 여부로 거절하지 않는다. 차단한 작성자의 평가를 빼면 차단 전후 목록·`reviewCount`를 비교해 익명 작성자를 좁힐 수 있고, 작성을 거절하면 차단 사실이 드러나기 때문이다. 평가 화면에는 작성자 차단 동작을 두지 않는다(클라이언트는 작성자를 모른다). 원치 않는 평가는 신고(`targetType=MEMBER_REVIEW`) 뒤 운영자 숨김으로 처리한다.
 - 차단 여부는 공개 프로필 조회(`GET /api/v1/members/{memberId}`)의 `isBlocked`로 확인한다.
 - 탈퇴 회원 데이터 파기 때 그 회원이 차단한 관계와 차단당한 관계를 모두 지운다.
 
@@ -37342,7 +38197,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 
 ### 작성 검사
 
-아래 쓰기는 저장 전에 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
+아래 쓰기는 저장 전에 7일 소통 제한(BE-025, 일정 등록·수정 제외)을 먼저 보고, 그다음 현재 버전 동의를 확인한다. 동의하지 않았으면 `403 UGC_RULES_AGREEMENT_REQUIRED`와 `data.currentVersion`을 주고 아무것도 저장하지 않는다. 앱은 이 코드를 받으면 동의 팝업을 띄우고, 동의 뒤 같은 요청을 다시 보낸다.
 
 | 쓰기 | API |
 | --- | --- |
@@ -37352,12 +38207,12 @@ URI: /api/v1/members/me/ugc-rules-agreement
 | 1:1 쪽지 | `POST /api/v1/members/{memberId}/messages` |
 | 스터디원 평가 | `POST /api/v1/studies/{studyId}/members/{memberId}/reviews` |
 | 아파트 리뷰 작성·수정 | `PUT /api/v1/apartments/{apartmentId}/reviews/me` |
-| 스터디 만들기·소개 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
+| 스터디 만들기·소개·정원 수정 | `POST /api/v1/studies`, `PATCH /api/v1/studies/{studyId}` |
 | 스터디 공지 작성·수정 | `POST /api/v1/studies/{studyId}/notices`, `PATCH /api/v1/studies/{studyId}/notices/{noticeId}` |
 | 임장 일정 등록·수정(모임 장소) | `POST /api/v1/studies/{studyId}/schedule`, `PATCH /api/v1/studies/{studyId}/schedule` |
 | 리포트 공개 | `POST /api/v1/reports/{reportId}/publication` |
 
-- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). 이 경로에는 `data`가 없으므로 앱은 GET으로 현재 버전을 조회한다. 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
+- 채팅 전송(STOMP)은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "UGC_RULES_AGREEMENT_REQUIRED", "message": "...", "clientMessageId": "..." }`를 보낸다(BE-028 금칙어 거절과 같은 형태). `data.currentVersion`도 함께 준다(BE-025부터). 저장하지 않았으므로 동의 뒤 같은 `clientMessageId`로 다시 보내면 된다.
 - 막지 않는 것: 열람, 이용 규칙 확인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 스터디 참여 신청, 일정 삭제, 임장 기록, 챗봇, 닉네임 변경.
 - 존재·권한·입력 검사를 모두 통과한 뒤 저장 직전에 확인한다. 그래서 남의 글 수정(`POST_UPDATE_FORBIDDEN`), 없는 글(`POST_NOT_FOUND`), 입력 오류 같은 기존 응답은 동의 여부와 상관없이 그대로다.
 - 탈퇴 회원 데이터 파기 때 그 회원의 동의 기록을 지운다.
@@ -37377,6 +38232,54 @@ URI: /api/v1/members/me/ugc-rules-agreement
 | `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
 | `403` | `UGC_RULES_AGREEMENT_REQUIRED` | 위 쓰기 API에서 현재 버전에 동의하지 않음 |
 | `409` | `UGC_RULES_VERSION_MISMATCH` | POST `version`이 현재 버전과 다름 |
+
+---
+
+## 7일 소통 제한 쓰기 검사 (BE-025)
+
+담당자: 이상민. 기준은 [PM-009](requirements/PM-009.md). 운영자가 부과한 소통 제한(BE-022 `member_sanction`) 동안 남에게 보이는 글을 새로 쓰거나 고치는 요청을 서버가 저장 전에 막는다.
+
+- 판정: 해제되지 않은 `COMMUNICATION_RESTRICTION` 중 `starts_at <= 지금 < ends_at`인 것이 있으면 제한 중이다. 요청마다 DB로 판정하므로 정리 작업 없이 종료 시각이 지나면 바로 풀린다. 경고는 막지 않는다.
+- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 아무것도 저장하지 않는다.
+- 막는 쓰기: "커뮤니티 이용 규칙 동의" 절의 작성 검사 표에서 임장 일정 등록·수정을 뺀 전부 + 닉네임 변경(`PATCH /api/v1/members/me`에서 닉네임이 실제로 바뀔 때만. 다른 항목만 바꾸거나 같은 닉네임을 보내면 통과하고, 바뀐 닉네임과 다른 항목을 함께 보내면 요청 전체가 403이다).
+- 순서: 제한을 규칙 동의보다 먼저 본다. 제한 중이면 동의하지 않았어도 `COMMUNICATION_RESTRICTED`다. 존재·권한·입력 검사의 기존 응답은 그대로다.
+- STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.
+- 같은 요청 재전송: 쪽지·채팅의 같은 `clientMessageId`가 제한 전에 이미 저장된 요청이면 검사 전에 기존 결과를 그대로 돌려준다. 막힌 요청은 저장되지 않았으므로 다시 보내도 같은 403이다.
+- 막지 않는 것: 열람, 로그인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 팔로우, 즐겨찾기, 스터디 참여 신청·나가기, 임장 일정, 임장 기록, 리포트 재시도·공개 동의·사진 승인·공개 철회, 챗봇, 서버 시스템 메시지.
+- 조기 해제는 관리자 API("관리자 신고 판정·회원 제재"의 "제재 조기 해제", BE-026)다. 해제 직후 다음 요청부터 쓸 수 있다. 만료는 위 판정 그대로이고 연장은 부과 API가 새 행으로 이어 붙인다.
+
+### 내 제재 조회
+
+| Method | URI | 설명 |
+| --- | --- | --- |
+| GET | `/api/v1/members/me/sanctions` | 내 경고·소통 제한 이력과 지금 제한 종료 시각 |
+
+- 앱 토큰 인증. 본인 제재만 최근 시작 순으로 준다. 성공 code `MY_SANCTIONS_SUCCESS`.
+- `data.restrictedUntil`: 지금 제한 중이면 연장까지 포함한 마지막 종료 시각, 아니면 `null`.
+- `data.sanctions[]`: `{ sanctionId, type, reasonCode, publicReason, startsAt, endsAt, active, releasedAt }`. 경고는 `endsAt`이 `null`, `active`는 지금 효력이 있는 소통 제한인지다. 내부 메모·처리 관리자·신고자 정보는 담지 않는다.
+
+```json
+{
+  "success": true,
+  "code": "MY_SANCTIONS_SUCCESS",
+  "data": {
+    "restrictedUntil": "2026-11-20T01:00:00Z",
+    "sanctions": [
+      { "sanctionId": 12, "type": "COMMUNICATION_RESTRICTION", "reasonCode": "ABUSE", "publicReason": null,
+        "startsAt": "2026-11-13T01:00:00Z", "endsAt": "2026-11-20T01:00:00Z", "active": false, "releasedAt": null },
+      { "sanctionId": 11, "type": "COMMUNICATION_RESTRICTION", "reasonCode": "ABUSE", "publicReason": "비방",
+        "startsAt": "2026-11-06T01:00:00Z", "endsAt": "2026-11-13T01:00:00Z", "active": true, "releasedAt": null }
+    ]
+  }
+}
+```
+
+### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `401` | `AUTH_ACCESS_TOKEN_INVALID` | 인증 실패 |
+| `403` | `COMMUNICATION_RESTRICTED` | 막는 쓰기 API를 제한 중에 호출함. `data.restrictedUntil` 포함 |
 
 ---
 
@@ -38239,6 +39142,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -38396,7 +39300,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
 - **이전 대상(스키마의 `REFERENCES apartment` 전수):**
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
     `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
-  - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)도 그대로 이전한다.
+  - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)·`apartment_visit_certification_override`(V102 임장 인증 보정 이력, BE-073)도 그대로 이전한다.
   - `apartment_review`(V78, 회원당 지우지 않은 리뷰 1개): 대표·흡수 아파트에 같은 회원의 지우지 않은 리뷰가 겹치면 가장 최근에 고친
     것(`updated_at`, 같으면 `id`가 큰 것)만 남기고 나머지는 `status=DELETED`(`deleted_reason=MERGE`)로 바꾼 뒤(대표 쪽 리뷰도
     대상, PM-025 #9), 지운 리뷰까지 모두 이전한다. `moves.apartment_review`는 옮긴 행 수(지운 리뷰 포함)이고 `deletions`에는 세지 않는다.
@@ -38482,6 +39386,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -38565,6 +39470,7 @@ URI: /api/v1/admin/apartment/apartments/merge
       "property_listing": 0,
       "apartment_review": 0,
       "apartment_review_pending": 0,
+      "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
       "apartment_image": 0,
       "apartment_kapt_alias": 0
@@ -38735,6 +39641,7 @@ S15P31F104-207(ADMIN-BE-002). 단지 매칭에 실패해 결손(`ingest_gap` PEN
   3년 이상 `BUILD_YEAR_GAP`, 원문 도로명 키 후보 2개 이상 `MULTIPLE_ROAD_CANDIDATES`). match-v2 부분일치 보류(`REVIEW_REQUIRED`)는 저장 거래가
   아니라 226 검수 조회에 나오지 않으므로 이 경고로 확인한다. 확인 필요 표시일 뿐 오매칭 확정이 아니다.
 - 공공데이터 API는 조회 API에서 부르지 않는다. 원문 보완은 재수집 API가 적재 Job으로만 한다.
+- 카카오 주소 검색은 거리 추천 지오코딩 POST(`.../groups/{aptSeq}/recommendations/geocode`)와 내부 백필(`/internal/v1/batch/apt-seq-geocodes/backfill`)에서만 부른다. 조회 API(묶음·목록·추천 조회)는 부르지 않는다.
 - 응답은 공통 5필드 `ApiResponse<T>`, 시각은 Asia/Seoul ISO-8601 오프셋이다. 목록 페이지는 `{content, totalElements, page, size, totalPages}`이고
   `page` 기본 0, `size` 1~100 기본 20이다.
 
@@ -39005,6 +39912,238 @@ GET /api/v1/admin/apartment/transaction-gaps?aptSeq=11680-9999&aptDong=101&fromY
 | HTTP | code | 상황 |
 | --- | --- | --- |
 | `400` | `COMMON_INVALID_REQUEST` | `aptSeq`·`aptDong` 길이, `fromYm`·`toYm` 형식·순서, `reasonCode`, `page`·`size` |
+
+---
+
+## 미매칭 묶음 거리 추천 조회
+
+Domain: Admin Transaction
+Method: GET
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations
+담당자: 최태선
+연동여부: 관리자 화면(225 미매칭 작업 화면 "추천 아파트" 표, spec-geo-candidate-recommend)
+
+aptSeq 묶음의 대표 주소(최빈 지번, 없거나 못 찾으면 최빈 도로명)와 저장된 카카오 좌표로, 대표 법정동의 **현재** 단지(병합으로 지워진 행 제외,
+수동 등록 단지 포함)를 하버사인 거리순으로 최대 3개 근거와 함께 돌려준다. 후보·근거는 요청마다 현재 `apartment`·`apartment_transaction`·
+`apartment_match_rule`·PENDING 결손에서 계산하고, 캐시(`apt_seq_geocode`)에는 대표 주소와 카카오 결과만 있다. **카카오를 부르지 않고 아무것도
+바꾸지 않는다.** AI를 쓰지 않고 자동 연결하지 않는다. 관리자는 지금처럼 수동 매칭 규칙(207)으로 확정한다. 규칙 정본은 `docs/BATCH_INGEST.md` 17절.
+
+- 대표 주소: 원문(`transaction_source_record`, `gap_key`별 최신 1건)을 aptSeq로 모아 최빈 (법정동코드, 지번). 동수면 지번 사전순. 원문이 하나도
+  없으면 PENDING 결손 payload로 센다. 서울 25개 구는 `"서울특별시 {구} "` 접두를 붙인다.
+- 정렬: 거리(정수 m) 오름차순 → 동 번호 앞자리 일치 건수 내림차순 → `apartment.id` 오름차순. 반경 상한(`maxDistanceMeters`, 기본 1,000m) 밖은 뺀다.
+  숨은 점수·등급·확률 표기는 없다. 카카오 건물명은 참고 표시용이며 후보를 거르거나 정렬하지 않는다.
+- 기존 묶음·목록 API(`candidateApartmentIds`·`candidateWarnings`·`matchKeyCompare`)는 바뀌지 않는다.
+- **관리자 웹 자동 호출 정책:** 관리자 웹은 GET 결과가 `NOT_GEOCODED` 또는 `stale=true`면 POST(force 없음)를 화면 마운트·aptSeq당 1회만 자동
+  호출하고, `FAILED`·503은 자동 재시도하지 않는다("다시 시도" 버튼).
+
+### Request
+
+```http
+GET /api/v1/admin/apartment/transaction-gaps/groups/11350-120/recommendations
+```
+
+| Path | 타입 | 설명 |
+| --- | --- | --- |
+| `aptSeq` | String | payload aptSeq(앞뒤 공백 제거, 1~20자) |
+
+### Response
+
+#### 200 OK
+
+예시: 큰 단지, 일부 거래가 이미 #1441에 저장됨(I/O 매트릭스 1행, 값은 설명용).
+
+```json
+{
+  "success": true,
+  "code": "ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_SUCCESS",
+  "message": "미매칭 실거래 묶음의 거리 추천 조회에 성공했습니다.",
+  "data": {
+    "aptSeq": "11350-120",
+    "status": "GEOCODED",
+    "stale": false,
+    "geocodeCalled": false,
+    "representative": {
+      "addressKind": "JIBUN",
+      "jibunAddress": "서울특별시 노원구 중계동 502-1",
+      "jibunCount": 380,
+      "roadAddress": "서울특별시 노원구 동일로207길 17",
+      "roadCount": 301,
+      "addressTotal": 542,
+      "legalDongCode": "1135010600",
+      "legalDongName": "중계동",
+      "buildYear": "1990",
+      "numericDongCount": 512
+    },
+    "geocode": {
+      "latitude": 37.6487,
+      "longitude": 127.0761,
+      "kakaoAddress": "서울 노원구 중계동 502-1",
+      "buildingName": "중계그린아파트 A,B 상가",
+      "geocodedAt": "2026-11-05T14:00:00+09:00"
+    },
+    "candidates": [
+      {
+        "rank": 1,
+        "apartmentId": 1441,
+        "name": "중계그린",
+        "address": "서울특별시 노원구 동일로207길 17",
+        "source": "KAPT",
+        "legalDongCode": "1135010600",
+        "dongName": "중계동",
+        "completionYearMonth": "1990-11",
+        "latitude": 37.6497,
+        "longitude": 127.0761,
+        "distanceMeters": 111,
+        "distanceTied": false,
+        "buildYearDiff": 0,
+        "complexNumber": null,
+        "dongSeriesMatchCount": null,
+        "linkedTransactionCount": 160,
+        "matcherCandidate": false,
+        "removedRule": false
+      },
+      {
+        "rank": 2,
+        "apartmentId": 1450,
+        "name": "중계주공1단지",
+        "address": "서울특별시 노원구 섬밭로 285",
+        "source": "KAPT",
+        "legalDongCode": "1135010600",
+        "dongName": "중계동",
+        "completionYearMonth": "1992-03",
+        "latitude": 37.6517,
+        "longitude": 127.0761,
+        "distanceMeters": 329,
+        "distanceTied": false,
+        "buildYearDiff": 2,
+        "complexNumber": 1,
+        "dongSeriesMatchCount": 0,
+        "linkedTransactionCount": 0,
+        "matcherCandidate": false,
+        "removedRule": false
+      }
+    ],
+    "emptyReason": null,
+    "nearestDistanceMeters": null,
+    "hiddenTiedCount": 0,
+    "maxDistanceMeters": 1000,
+    "failure": null
+  },
+  "timestamp": "2026-11-05T14:00:01+09:00"
+}
+```
+
+같은 좌표의 두 단지(I/O 매트릭스 2행, `11500-54`): K-apt가 같은 주소에 두 단지를 등록해 좌표가 같으면 둘 다 `distanceMeters=55`,
+`distanceTied=true`이고, 원문 동 201~206(117건)의 앞자리 2와 단지명 번호가 같은 #2058 "등촌주공2단지"(`complexNumber=2`,
+`dongSeriesMatchCount=117`)가 1위, #4746 "등촌주공1단지"(`complexNumber=1`, `dongSeriesMatchCount=0`)가 2위다
+(`representative.numericDongCount=117`). 매처가 같은 도로명 후보로 남겼으므로 둘 다 `matcherCandidate=true`다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `aptSeq` | String | 경로 값(trim) |
+| `status` | String | `NOT_GEOCODED`(캐시 없음) · `GEOCODED` · `NOT_FOUND`(지번·도로명 모두 법정동 일치 결과 없음) · `NO_ADDRESS`(주소·법정동 없음, 또는 원문·결손이 하나도 없는 aptSeq) · `SKIPPED_NO_APARTMENT`(대표 법정동에 단지 없음) · `FAILED`(카카오 실패) |
+| `stale` | Boolean | 캐시가 있고, 지금 원문으로 계산한 대표 주소(`jibunAddress`·`roadAddress`·`legalDongCode`)가 캐시와 다르거나, `SKIPPED_NO_APARTMENT`인데 지금 그 법정동에 단지가 있음. 캐시 없으면 false. true여도 이전 좌표·후보를 그대로 보여 준다 |
+| `geocodeCalled` | Boolean | POST 응답에만 의미(이번 요청에서 카카오를 불렀는지). GET은 항상 false |
+| `representative` | Object, nullable | 지금 원문 기준 대표 값. 원문·결손이 하나도 없으면 null |
+| `representative.addressKind` | String, nullable | 캐시가 좌표를 채택한 주소 종류 `JIBUN`·`ROAD`(`GEOCODED`일 때만) |
+| `representative.jibunAddress` / `jibunCount` | String·Integer, nullable | 최빈 지번 주소(카카오에 보내는 문자열) / 그 건수 |
+| `representative.roadAddress` / `roadCount` | String·Integer, nullable | 최빈 도로명 주소 / 그 건수 |
+| `representative.addressTotal` | Integer | 계산에 쓴 원문 건수(`gap_key`별 최신 1건) |
+| `representative.legalDongCode` / `legalDongName` | String, nullable | 대표 주소의 법정동(10자리) / `umdNm` |
+| `representative.buildYear` | String, nullable | 최빈 `buildYear` |
+| `representative.numericDongCount` | Integer | 동 값이 숫자 3~4자리(끝 "동" 허용)인 원문 건수 |
+| `geocode` | Object, nullable | `GEOCODED`일 때 `{latitude, longitude, kakaoAddress, buildingName(nullable, 참고용), geocodedAt}` |
+| `candidates[]` | Array | 최대 3개. `GEOCODED`가 아니면 `[]` |
+| `emptyReason` | String, nullable | 후보 0개 사유. `GEOCODED`이고 후보 0개일 때 `NO_APARTMENT_IN_LEGAL_DONG`(법정동 단지가 지금 없음) · `NONE_WITHIN_RADIUS`. `SKIPPED_NO_APARTMENT`일 때도 `NO_APARTMENT_IN_LEGAL_DONG` |
+| `nearestDistanceMeters` | Integer, nullable | `NONE_WITHIN_RADIUS`일 때 가장 가까운 단지 거리 |
+| `hiddenTiedCount` | Integer | 3번째 후보와 1m 미만 차이로 잘린 후보 수 |
+| `maxDistanceMeters` | Integer | 적용한 반경 상한(`apartment.gap-recommendation.max-distance-meters`, 기본 1000) |
+| `failure` | Object, nullable | `FAILED`일 때 `{errorCode(KAKAO_HTTP_{status}·KAKAO_IO), attemptCount, attemptedAt}` |
+
+`candidates[]` 항목:
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `rank` | Integer | 1~3 |
+| `apartmentId` | Long | |
+| `name`, `address` | String | `apartment.name`·`address` 원래 값 |
+| `source` | String | `KAPT`·`MANUAL` |
+| `legalDongCode`, `dongName` | String | |
+| `completionYearMonth` | String, nullable | `yyyy-MM` |
+| `latitude`, `longitude` | Double | 단지 좌표 |
+| `distanceMeters` | Integer | 대표 좌표 ↔ 단지 좌표 하버사인(지구 반경 6,371,008.8m), 반올림 |
+| `distanceTied` | Boolean | 반경 안 다른 후보(잘린 후보 포함)와 반올림 전 거리 차 1m 미만 |
+| `buildYearDiff` | Integer, nullable | `|representative.buildYear − 준공연도|`. 둘 중 하나 없으면 null |
+| `complexNumber` | Integer, nullable | 단지명의 단지·차수 번호(`등촌8단지주공아파트` → 8, `신동아3차` → 3). 없거나 여러 개(`1,2단지`)면 null |
+| `dongSeriesMatchCount` | Integer, nullable | 숫자 동 앞자리(3자리 → 첫 자리, 4자리 → 앞 두 자리, `101동` → 1, `1201` → 12)가 `complexNumber`와 같은 원문 건수. `complexNumber`가 null이면 null |
+| `linkedTransactionCount` | Integer | 이 aptSeq로 이 단지에 저장된 거래 수(0 이상) |
+| `matcherCandidate` | Boolean | 이 aptSeq PENDING 결손의 `candidateApartmentIds` 합집합에 있음 |
+| `removedRule` | Boolean | 이 aptSeq(어떤 동이든)의 삭제된 수동 규칙이 이 단지를 가리킴(주의 태그 "전에 지운 연결") |
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq`가 공백이거나 20자 초과. `data`: `{ "field": "aptSeq", "reason" }` |
+| `401`·`403` | 공통 정책 | 세션 없음 / `APARTMENT` 권한 없음 |
+
+없는 aptSeq도 404가 아니라 200 `status=NO_ADDRESS`, `representative=null`이다.
+
+---
+
+## 미매칭 묶음 대표 주소 위치 계산
+
+Domain: Admin Transaction
+Method: POST
+Progress: 진행 중
+URI: /api/v1/admin/apartment/transaction-gaps/groups/{aptSeq}/recommendations/geocode
+담당자: 최태선
+연동여부: 관리자 화면(225, 자동 1회·"주소로 다시 찾기"·"다시 시도")
+
+대표 주소를 다시 계산하고 필요하면 기존 `KakaoGeocodingClient`(같은 `kakao.rest-api-key`, 같은 호출 간격)로 좌표를 구해 캐시를 쓴 뒤, 조회와 같은
+형식으로 돌려준다(`geocodeCalled`만 다름). 매칭·결손·규칙·저장 거래는 바꾸지 않으므로 적재 Job 잠금(`runExclusive`)을 쓰지 않는다. 같은 aptSeq
+동시 요청·백필은 마지막 값이 남는다.
+
+처리 순서(카카오 호출은 aptSeq당 최대 2회):
+
+1. 원문·결손이 하나도 없으면 캐시를 쓰지 않고 `NO_ADDRESS`.
+2. 지번·도로명이 모두 없거나 법정동코드가 10자리가 아니면 `NO_ADDRESS` 저장(호출 0).
+3. 대표 법정동에 단지가 없으면 `SKIPPED_NO_APARTMENT` 저장(호출 0, `emptyReason=NO_APARTMENT_IN_LEGAL_DONG`).
+4. 캐시가 `GEOCODED`·`NOT_FOUND`이고 `force`가 아니고 대표 주소가 같으면 원문 최대 id만 갱신(호출 0, `geocodeCalled=false`).
+5. 지번 주소로 `findCandidates(query, 10)` → `address.b_code`가 대표 법정동과 같은 첫 결과의 좌표(`JIBUN`). 없으면 도로명으로 한 번 더(`ROAD`).
+   둘 다 없으면 `NOT_FOUND`(좌표 null). 법정동이 다른 결과의 좌표는 쓰지 않는다.
+6. 카카오 실패(5xx·429·타임아웃·401 키 없음/오류)면 `FAILED`(`error_code=KAKAO_HTTP_{status}`·`KAKAO_IO`, 같은 상태 재시도마다 `attemptCount+1`)를
+   저장하고 503. 로그에는 `ExternalApiException`의 안전한 메시지만 남긴다(키·`Authorization`·URL·주소 없음).
+
+### Request
+
+```http
+POST /api/v1/admin/apartment/transaction-gaps/groups/11500-54/recommendations/geocode
+Content-Type: application/json
+X-XSRF-TOKEN: ...
+
+{ "force": false }
+```
+
+| Body | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `force` | Boolean | N | true면 대표 주소가 캐시와 같아도 다시 계산하고 카카오를 다시 부른다. 본문 없음·`null` = false |
+
+### Response
+
+#### 200 OK
+
+`code`는 `ADMIN_TRANSACTION_GAP_RECOMMENDATIONS_GEOCODED`, `data`는 조회와 같은 형식이고 `geocodeCalled`가 이번 요청의 카카오 호출 여부다.
+결과 `status`는 `GEOCODED`·`NOT_FOUND`·`NO_ADDRESS`·`SKIPPED_NO_APARTMENT` 중 하나다(`FAILED`는 503).
+
+#### Exception
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| `400` | `COMMON_INVALID_REQUEST` | `aptSeq` 공백·20자 초과(`field=aptSeq`), `force`가 불리언·null이 아님 또는 본문이 객체가 아님(`field=force`) |
+| `401`·`403` | 공통 정책 | 세션 없음 / `APARTMENT` 권한 없음 / XSRF 토큰 누락·불일치. 아무것도 바꾸지 않음 |
+| `503` | `APARTMENT_GEOCODING_UNAVAILABLE` | 카카오 주소 검색 실패. `data` null. 캐시는 `FAILED`로 남아 다음 GET이 `failure`를 보여 준다 |
 
 ---
 
@@ -40352,6 +41491,12 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 
 [현재 API·동의·전달·파기 계약](requirements/BE-040.md). 앱 JWT `/api/v1/advertising/inquiries` 접수/조회/종료와 관리자 BM 세션 `/api/v1/admin/bm/inquiries` 수동 처리. 기본 비활성, 과금 항상 차단. 기존 BE-077의 순수 상태 기반은 유지하되 실제 구현 현황은 BE-040 계약을 따른다.
 
+### FE-023 분양 상담 신청 연결 (2026-11-02)
+
+앱 JWT `GET /api/v1/advertising/inquiries/presale/{campaignId}/terms`를 추가한다. 현재 캠페인 PK의 실제 사업자를 서버가 해석한 뒤 기존 terms의 정책·사업자·공개 자격 검증을 그대로 사용한다. 응답은 기존 `INQUIRY_SUCCESS`/no-store terms + `kind:PRESALE`, `resourceId:campaignId`. 고객 입력으로 수신자를 추정/변경하지 않는다. 기존 generic terms·공개 상세 DTO·접수 POST는 변경하지 않는다. 정책 미준비 503, 미인증 401, 존재하지 않거나 현재 부적격한 광고 404. 상세 [FE-023 계약](requirements/FE-023.md).
+
+앱은 실제 수신자·동의 내용을 여는 순간과 제출 직전 확인하고 기본 미체크 두 동의를 요구한다. 동일 UUID·동일 본문으로만 불확실 접수를 재확인하며 전화/외부 링크 클릭을 문의 전환으로 기록하지 않는다. 운영 접수·전달·광고·과금은 활성화하지 않는다.
+
 ## BE-041 사업자 성과 API (2026-10-30)
 
 [집계·품질·조회 권한 계약](requirements/BE-041.md). 앱 JWT `POST /api/v1/metrics/ad-events`, 명시적 조회 grant가 있는 앱 회원 `GET /api/v1/business/performance`; 관리자 BM 세션 `GET /api/v1/admin/bm/performance`, `PUT/DELETE /api/v1/admin/bm/businesses/{businessId}/metric-viewers/{memberId}`. 소유권 자동 부여 없음, no-store. 관찰·유효·문의 사실·미구현 매출 소스 구분, 운영 수집 기본 차단.
@@ -40371,3 +41516,84 @@ core/로그인 전/비활성 화면은 조회하지 않는다. 매물 요청 gat
 ## BE-041 문의 집계 연결 (2026-11-02)
 
 기존 performance 응답의 inquiries에 INQUIRY_ACCEPTED/REJECTED/VALID/INVALID/DISPUTED 단계를 추가한다. 수락/거절은 발생 이력, 유효/무효/분쟁은 현재 상태 기준이다. 뒤늦은 분쟁·철회·정책 교체로 과거 날짜의 현재 유효 건수가 감소할 수 있다. 수락/거절/유효를 단순 합산하지 않는다. 승인 유효 정책이 없으면 unavailableStages.validInquiry=POLICY_PENDING, 금융 원장 소스는 contractInvoicePayment=NO_IMPLEMENTED_SOURCE 유지. KST [from,to), 업체 조회 grant/관리자 BM 권한·no-store는 동일하다. [집계 계약](requirements/BE-041.md) 참조.
+## BE-042 관리자 계약·테스트 청구 원장 (2026-11-02)
+
+상세 정책: [BE-042](requirements/BE-042.md). 모든 경로는 `/api/v1/admin/bm/businesses/{businessId}/billing` 기준이며 관리자 BM 세션 쿠키와 쓰기 CSRF가 필요하다. 응답은 no-store. 앱 JWT, 기존 사업자 성과 조회 grant는 접근 권한이 아니다. `app.billing.enabled` 기본 false; LIVE/실청구 경로 없음. 요청의 `testOnly:true` 필수.
+
+| 메서드·상대 경로 | 입력 | 결과 |
+|---|---|---|
+| GET `/capability` | 없음 | enabled, liveBillingEnabled=false, mode=TEST_ONLY |
+| POST `/contracts` | requestId(UUID), testOnly, terms | 201 계약 초안 |
+| GET `/contracts` / `/contracts/{id}` | 없음 | 계약 버전 목록/상세 |
+| POST `/contracts/{id}/sign` | requestId, testOnly, evidenceReference | 서명 확인; 미완성 정책 409 |
+| GET `/contracts/{id}/estimate` | from, to(ISO date) | quantity, amounts(net/tax/total), sources |
+| POST `/invoices` | requestId, testOnly, contractId, from, to | 201 청구 원본/문의 스냅샷 |
+| GET `/invoices` / `/invoices.csv` | from, to(청구 시작일 기준, 최대 366일) | 최대 200건, TEST_ONLY CSV |
+| GET `/invoices/{id}` | 없음 | 원금/조정 후 금액/입금/잔액/상태/버전/근거/보류 사유 |
+| GET `/contracts/{id}/history` / `/invoices/{id}/history` | after(마지막 operation id, 기본 0), size(1~100, 기본 50) | 관리자·증빙·수정 전후 감사 이력, cursor 순서 |
+| POST `/invoices/{id}/actions` | requestId, version, testOnly, action, evidenceReference | ISSUE/HOLD/RELEASE/VOID |
+| POST `/invoices/{id}/adjustments` | requestId, version, testOnly, netDelta(KRW), reason, evidenceReference | 별도 증감액·계약 세액 계산 |
+| POST `/invoices/{id}/payments` | requestId, version, testOnly, amount(양수 KRW), receivedAt, evidenceReference, reversalOf?(원래 입금 UUID) | 수기 테스트 입금·전액 취소 |
+
+`terms`: kind(PRESALE/MOVING/INTERIOR/BROKER), resourceId(캠페인/제휴 프로필/중개사 사무소), reference, version, startsOn, endsOn, unitPriceKrw?, vatBps?, taxRounding?(DOWN/HALF_UP), scopeReference?, billingCycleReference?, duplicatePolicyReference?, objectionPolicyReference?, adjustmentPolicyReference?, qualificationPolicyVersion?(제휴 필수), evidenceReference?. null은 미정이며 0으로 대체하지 않는다. ref는 `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}` 내부 증빙 ID만 허용. 임의 문구·URL·연락처를 넣지 않는다.
+
+정상 예시(테스트 전용): 단가 10,000 KRW × 유효 문의 1건, vatBps=1000, DOWN이면 net=10,000/tax=1,000/total=11,000. 이는 운영 단가·세율 확정이 아니다. 금액·주기·정책 문서가 없으면 계약 저장만 허용. 중개사 문의당 과금은 없음.
+
+오류: 400 잘못된 날짜/금액/증빙, 401 관리자 세션 없음, 403 BM/CSRF 없음, 404 업체 범위 밖 ID, 409 BILLING_TEST_ONLY/POLICY_PENDING/PERIOD_OPEN/CONFLICT/STATE_INVALID/SOURCE_CHANGED, 503 BILLING_DISABLED. 같은 업체+requestId의 동일 본문은 재사용 가능하지만 변경 본문/다른 API 재사용은 409. row version은 각 변경 후 증가한다. 제휴 청구 생성은 KST to가 도래한 닫힌 집계 기간만 허용하며, 열린 기간은 estimate만 가능하다. 회원 잠금과 사업자 잠금 사이에 대상 집합이 늘면 SOURCE_CHANGED로 재조회한다. 단가·세율·금액·버전은 JSON 정수만 허용하며 소수/숫자 문자열을 묵시적으로 정수 변환하지 않는다.
+
+## BE-018 금융 전환 집계 API (2026-11-02)
+
+`GET /api/v1/admin/bm/metrics/financial?from=2026-11-01&to=2026-11-04&mode=TEST_ONLY&businessId=1`
+
+관리자 BM 세션 쿠키 전용, no-store. 날짜 KST `[from,to)` 최대 93일, businessId 선택 양수 실재 업체(삭제 이력 가능). mode는 PRODUCTION(기본)/TEST_ONLY. 앱 JWT·사업자 성과 grant로 접근할 수 없다. 기존 `/admin/bm/metrics` 응답은 변경 없음.
+
+`data`는 asOf, mode, available, unavailableReason, source=BILLING_OPERATION_LEDGER, timeBasis=SERVER_RECORDED_AT, currency=KRW, businessId?, rows, cash. rows는 date/kind/eventType/events/netKrw/taxKrw/totalKrw/cashKrw. 금액은 정수 문자열이며 해당 없는 금액은 null. cash는 grossReceivedKrw/reversedKrw/netReceivedKrw. 계약/청구/조정/입금/취소의 별도 정의와 예시는 [BE-018](requirements/BE-018.md)을 따른다. 이는 매출 인식 보고가 아닌 서버 처리 사실 집계다.
+
+PRODUCTION은 실청구 미지원으로 `available:false,unavailableReason:LIVE_BILLING_NOT_SUPPORTED,rows:[],cash:null`. 명시적 TEST_ONLY도 app.billing.enabled=false이면 BILLING_LEDGER_DISABLED. 금융 원장 소유권/숫자 증빙 불완전은 SOURCE_EVIDENCE_INVALID. 사용 불가를 금액 0으로 대체하지 않는다. 정상 테스트 소스의 0건만 available=true/금액 "0". asOf 이후 사실은 제외하고 같은 계약 참조의 새 버전은 새 계약으로 세지 않는다.
+
+오류: 400 누락/역전/93일 초과 날짜·잘못된 mode·0 이하 사업자 ID, 401 관리자 미인증, 403 BM 권한 없음/회수, 404 BILLING_NOT_FOUND. unavailable는 HTTP 200의 명시적 capability 상태다. 연락처·회원/관리자 ID·증빙 참조·원장 JSON을 노출하지 않는다. 신규 테이블·마이그레이션·운영 활성화 설정 없음.
+
+## BE-045 분양 광고 실적·청구 대조 API (2026-11-04)
+
+`GET /api/v1/admin/bm/businesses/{businessId}/billing/invoices/{id}/presale-reconciliation?after=0`
+
+관리자 BM 로그인 쿠키 전용, `Cache-Control: no-store`. 앱 JWT·성과 조회 grant는 사용할 수 없다. `app.billing.enabled=false`이면 기존 503 BILLING_DISABLED. 해당 사업자의 PRESALE 청구서만 조회하며 다른 사업자/없는 청구서는 404 BILLING_NOT_FOUND, 다른 종류 또는 음수 after는 400이다. 조회로 발행·원금·입금·감사 이벤트를 변경하지 않는다.
+
+`data`: mode=TEST_ONLY, liveBillingEnabled=false, billingBasis=PERIOD_FIXED, budgetBasis=GROSS_CONTRACT_TOTAL, adjustmentPolicy=ADMIN_EVIDENCED_MANUAL, asOf, contract(기존 계약 DTO), invoice(기존 청구 DTO), campaign(현재 id/version/revision/status/deleted/regionCode/startsAt/endsAt/contractReference/contractVersion/contractStartsAt/contractEndsAt/budgetWon), checks, performance, history, reviewReasons.
+
+- checks.expectedOriginal: 계약 정액 1단위의 net/tax/total. 조정 후 금액이 아닌 불변 원금과 비교한다. mismatches는 INVOICE_CONTRACT_MISMATCH/INVOICE_PERIOD_MISMATCH/QUANTITY_MISMATCH/ORIGINAL_AMOUNT_MISMATCH/CAMPAIGN_SOURCE_MISSING/CAMPAIGN_ID_MISMATCH/REGION_MISMATCH/CAMPAIGN_CONTRACT_MISMATCH/CAMPAIGN_PERIOD_MISMATCH/CAMPAIGN_DELIVERY_PERIOD_REVIEW_REQUIRED. 마지막 항목은 실제 집행 기간이 청구 기간을 덮지 못하거나 누락된 경우이며 자동 일할 계산을 뜻하지 않는다. 빈 배열도 기계적 대조만 통과했다는 뜻이며 발행·집행 승인이 아니다.
+- checks.budgetStatus: WITHIN_LIMIT(부가세 포함 조정 후 총액 ≤ 상한), EXCEEDED(총액 > 상한), NOT_SPECIFIED(예산 선택 입력 없음). 2026-11-04 승인에 따라 TAX_BASIS_PENDING은 더 이상 반환하지 않는다. 동일 금액은 계약 기간 동안 정상 집행하며 클릭마다 차감하지 않는다.
+- performance: measurement=APP_REPORTED_VALIDATED_RETAINED_ONLY, retentionLimited=true, observedImpressions/qualifiedImpressions/observedClicks/qualifiedClicks/qualifiedDetailViews/excludedEvents. 해당 사업자·PRESALE·캠페인의 KST 청구 기간 `[from,to)` 중 `occurred_at,received_at <= asOf`, `expires_at > asOf`인 자료만 집계한다. 클릭 수는 기간 정액을 증가시키지 않는다. 동의·보존 만료 때문에 관측 0건이 실제 미노출을 증명하지 않으며 현재 regionCode도 과거 이벤트별 위치 증빙이 아니다.
+- history: 청구서 operation items 최대 100건(기존 before/after/실제 admin ID/증빙 참조 DTO), nextAfter(더 있으면 마지막 operation id, 없으면 null). 같은 스냅샷에서 다음 페이지 존재를 확인한다. 계약 감사 이력은 기존 계약 history API를 사용한다.
+- reviewReasons: RETAINED_EVENTS_ONLY를 항상 명시하고, 보류 사유·대조 불일치·NO_RETAINED_IMPRESSIONS/PERIOD_STILL_OPEN/CAMPAIGN_DELETED/CAMPAIGN_NOT_APPROVED/BUDGET_EXCEEDED/BUDGET_NOT_SPECIFIED를 해당 시 추가한다. 미관측/비승인/기간 등 대조 불일치는 MANUAL_ADJUSTMENT_REVIEW_REQUIRED로 증빙 검토를 요구한다. 승인된 원칙은 관리자 수동 증빙 조정이며 중지/미노출 자동 환급·일할 계산·자동 갱신은 없다.
+
+같은 업체·캠페인·계약 참조/버전/기간을 검증하고, 분양 계약 서명·청구 생성·증액에 부가세 포함 예산 상한을 적용한다. 초과는 409 BILLING_BUDGET_EXCEEDED, 근거 변경/미승인은 409 BILLING_SOURCE_CHANGED. 발행·양수 수납은 승인판/시작/중지/삭제를 재검증하며 정상 만료 후 원계약 후불 정산은 유지한다. 예산형 캠페인의 앱 목록·상세·사진은 서명 금액(청구 전) 또는 유일한 대응 원장의 조정 후 총액(청구 후)으로 재검증하고 초과·누락·상충·HELD/VOID면 비노출/404다. 사진 I/O 뒤에도 새 스냅샷으로 확인한다. 금액·계약·보류 내부 정보는 앱 응답에 넣지 않는다.
+
+신규 테이블·Flyway·운영 활성화 설정 없음. [요구사항 및 미정 정책](requirements/BE-045.md).
+
+조회 중 원장 조정이 먼저 커밋되어 REPEATABLE_READ 잠금 snapshot을 유지할 수 없으면 409 BILLING_CONFLICT + no-store로 재조회를 요구한다. 서로 다른 시점의 금액/이력을 섞거나 금융 변경을 자동 재실행하지 않는다.
+
+## FE-027 매물 담당 중개사 문의 연결 (2026-11-05)
+
+앱 JWT `GET /api/v1/advertising/inquiries/listing/{listingId}/terms`를 추가한다. 서버가 현재 매물의 중개사무소→사업자를 결정하며 client query의 recipientBusinessId로 수신자를 바꾸지 않는다. 기존 terms의 공통 문의 gate·승인 동의 설정·현재 매물/사업자/사무소 자격을 그대로 적용한다.
+
+응답은 `INQUIRY_SUCCESS`/no-store, 기존 terms + `kind:BROKER_LISTING`, `resourceId:listingId`. 기존 POST `/api/v1/advertising/inquiries`에 해당 kind/resourceId/실제 recipientBusinessId/동의 버전·명시 동의·연락처를 제출한다. 미인증 401, 잘못된 ID 400, 없는/검수 전/중지/거래완료/만료 매물 404, 정책 미준비 503. 공개 매물 DTO·DB·Flyway·운영 gate 변경은 없다. 기존 PRESALE terms와 접수 계약은 유지한다.
+
+앱은 LIVE 매물 상세에서만 기존 스타일의 문의 sheet를 열고, 접수 직전 안내 변경 재동의·서버 자격 재검증·사용자별 같은 요청 멱등 재확인·입력의 화면 로컬 수명주기를 적용한다. 접수와 전달·상담/계약 완료·유효 문의/청구는 구분한다. 상세 [FE-027 계약](requirements/FE-027.md).
+
+## BE-051 중개사 월정액 광고료 대조 API (2026-11-06)
+
+`GET /api/v1/admin/bm/businesses/{businessId}/billing/invoices/{id}/broker-reconciliation?after=0`
+
+관리자 BM 로그인 쿠키 전용/no-store, `app.billing.enabled` 기본 false. BROKER 사무소 월정액만 조회한다. 다른 사업자/없는 청구서는 404 BILLING_NOT_FOUND, 비 BROKER 청구/음수 after는 400, 미인증 401, 권한 없음/회수 403, 기본 비활성 503 BILLING_DISABLED, 스냅샷 동시 충돌 409 BILLING_CONFLICT. 앱 JWT나 성과 조회 grant는 사용할 수 없다.
+
+`data`: mode=TEST_ONLY, liveBillingEnabled=false, billingBasis=MONTHLY_EXPOSURE, inquiriesAffectPrice=false, adjustmentPolicy=ADMIN_EVIDENCED_MANUAL, asOf, contract, invoice, checks, office, listings, inquiries, history, reviewReasons.
+
+- checks.expectedOriginal(net/tax/total)는 계약 월정액 1단위. mismatches는 INVOICE_CONTRACT_MISMATCH/INVOICE_PERIOD_MISMATCH/QUANTITY_MISMATCH/ORIGINAL_AMOUNT_MISMATCH. 조정 후 금액이 아니라 불변 원금을 대조한다.
+- office: 현재 id/version/status/deleted/validUntil/collectible/blockers, 없는 원본은 null. 사무소 연락처·검수 원문은 반환하지 않는다. blockers는 OFFICE_DELETED/OFFICE_NOT_VERIFIED/BUSINESS_INELIGIBLE/BUSINESS_CHANGED/VERIFICATION_INVALID/VERIFICATION_EXPIRED/REGION_INVALID.
+- listings: currentStateOnly=true, totalRetained/activeStatus/suspended/deleted/reviewPending/completedOrExpired. 현재 상태일 뿐 과거 월별 집행/노출 증거가 아니며 activeStatus는 공개 적격 매물 수가 아니다. lifecycle 집계는 status 집계와 겹칠 수 있다.
+- inquiries: retentionLimited=true, timeBasis=RECEIVED_AT_KST_HALF_OPEN, received/pending/valid/invalid/disputed/cancelled/withdrawn/expired/completed. 수신 사업자+사무소의 매물, KST 청구월 `[from,to)`의 접수, received_at≤asOf, 미만료 보존 행만 집계한다. 유효성별 수와 lifecycle별 수는 서로 겹칠 수 있다. 문의 건수는 청구 수량·가격을 변경하지 않는다.
+- history: items 최대 100건의 기존 청구 감사 DTO, nextAfter(다음 페이지가 있을 때 마지막 operation id, 없으면 null). 동일 스냅샷 기준. 계약 감사는 기존 계약 history API 사용.
+- reviewReasons: CURRENT_LISTING_STATE_ONLY/RETAINED_INQUIRIES_ONLY를 항상 명시하고, 원장 holdReasons·대조 불일치·사무소 blockers·OFFICE_SOURCE_MISSING/LISTING_STATE_REVIEW_REQUIRED/INQUIRY_REVIEW_REQUIRED/PERIOD_STILL_OPEN 및 해당 시 MANUAL_ADJUSTMENT_REVIEW_REQUIRED. 0건 또는 현재 중지 상태만으로 자동 감액하지 않는다.
+
+기존 계약/청구 API의 BROKER 자원은 officeId이며, 온전한 달력 월당 수량 1·중복 기간 차단·문의 source 예약 없음이다. 검수 무효/정지/삭제/사업자 버전 변경 시 후속 서명·예상·신규 청구·발행·양수 수납을 차단하고 기존 원장·증빙 감액·입금 취소는 보존한다. 실제 가격·이의제기/감액 기간 등은 팀 합의 필요. 신규 Flyway/ERD 변경·실청구·운영 활성화 없음. 상세 [BE-051 요구사항](requirements/BE-051.md).

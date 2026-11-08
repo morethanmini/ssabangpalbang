@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.admin.security;
 
 import com.ssafy.ssabangpalbang.admin.config.AdminSessionProperties;
+import com.ssafy.ssabangpalbang.global.redis.ExpiringCounter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -24,12 +25,13 @@ public class AdminLoginFailureStore {
     }
 
     public void recordFailure(String loginId) {
-        String key = key(loginId);
-        Long count = redisTemplate.opsForValue().increment(key);
         // 첫 실패로 창을 열고, 잠기는 순간에는 잠금 시간을 처음부터 다시 센다.
-        if (count != null && (count == 1 || count == properties.maxLoginFailures())) {
-            redisTemplate.expire(key, properties.loginLockDuration());
-        }
+        ExpiringCounter.increment(
+                redisTemplate,
+                key(loginId),
+                properties.loginLockDuration(),
+                properties.maxLoginFailures()
+        );
     }
 
     public void clear(String loginId) {

@@ -42,6 +42,8 @@ import {
 } from '@/features/report/api/reportDetail';
 import { checklistChipNote, checklistTotalNote } from '@/features/report/checklistCountLabel';
 import { ReportMascotSprite } from '@/features/report/ReportMascotSprite';
+import { ReportPublicPhotos } from '@/features/report/ReportPublicPhotos';
+import { detailPublicPhotos } from '@/features/report/publication';
 import { createReportShareUrl } from '@/features/report/reportShareLink';
 import { useToggleReportFavorite } from '@/features/report/api/useReportFavorite';
 import { useAuthStore } from '@/store/authStore';
@@ -566,6 +568,7 @@ export default function ReportDetailScreen() {
   const hasNoOpinions = !hasPositiveOpinions && !hasCautionOpinions;
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
+  const publicPhotos = detailPublicPhotos(report.publication);
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
   const totalChecklistNote = checklistTotalNote(
     report.metrics.totalChecklistItemCount,
@@ -758,6 +761,21 @@ export default function ReportDetailScreen() {
           )}
         </View>
 
+        {publicPhotos !== null ? (
+          <>
+            <View style={styles.divider} />
+            <ReportPublicPhotos
+              onOpenPublication={(publicationId) =>
+                router.push({
+                  pathname: '/(app)/report-publication/[publicationId]',
+                  params: { publicationId: String(publicationId) },
+                })
+              }
+              publication={publicPhotos}
+            />
+          </>
+        ) : null}
+
         <View style={styles.divider} />
 
         <View style={styles.storySectionCompact}>
@@ -910,6 +928,34 @@ export default function ReportDetailScreen() {
             ) : null}
           </View>
         </View>
+
+        {report.viewer.isParticipant ? (
+          <Pressable
+            accessibilityHint="공개 동의, 사진 승인, 공개하기를 관리해요"
+            accessibilityLabel="다른 회원에게 공개 설정"
+            accessibilityRole="button"
+            onPress={() =>
+              router.push({
+                pathname: '/(app)/report/[reportId]/publication',
+                params: {
+                  reportId: String(reportId),
+                  studyId: String(report.study.studyId),
+                  apartmentId: String(report.apartment.apartmentId),
+                },
+              })
+            }
+            style={({ pressed }) => [styles.publicationCard, pressed && styles.publicationCardPressed]}
+          >
+            <Ionicons color="#0A3D2B" name="globe-outline" size={22} />
+            <View style={styles.publicationCardBody}>
+              <Text style={styles.publicationCardTitle}>다른 회원에게 공개</Text>
+              <Text style={styles.publicationCardText}>
+                참여자 모두 동의하면 스터디장이 공개할 수 있어요
+              </Text>
+            </View>
+            <Ionicons color={MUTED} name="chevron-forward" size={18} />
+          </Pressable>
+        ) : null}
 
         <View style={styles.closing}>
           <Image source={SUN_IMAGE} style={styles.sunImage} />
@@ -1357,6 +1403,31 @@ const styles = StyleSheet.create({
     color: MUTED,
     fontFamily: 'IBMPlexSansKR_700Bold',
     fontSize: 15,
+  },
+  publicationCard: {
+    marginTop: 30,
+    marginHorizontal: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    borderRadius: 20,
+    backgroundColor: '#F1F7F4',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  publicationCardPressed: { opacity: 0.7 },
+  publicationCardBody: { flex: 1, minWidth: 0, gap: 3 },
+  publicationCardTitle: {
+    color: '#0A3D2B',
+    fontFamily: 'IBMPlexSansKR_700Bold',
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  publicationCardText: {
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 13,
+    lineHeight: 19,
   },
   closing: { paddingHorizontal: 26, paddingTop: 46, alignItems: 'center' },
   sunImage: { width: 52, height: 52 },

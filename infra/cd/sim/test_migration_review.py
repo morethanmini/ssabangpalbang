@@ -1,8 +1,7 @@
-"""SQL policy of the reviewed f104-auto-deploy with patch release 4 (S15P31F104-228).
+"""SQL policy of the reviewed f104-auto-deploy with patch release 5 (S15P31F104-280).
 
-A dollar-quoted migration (V76 trigger function, 2026-10-27) passes only when its exact sha256 is
-in the review list, its dollar bodies belong to body-only trigger functions and its triggers are
-plain; everything else in the file still meets the original rules. Needs F104_REVIEWED_SOURCES
+Pure validation trigger migrations pass without a human hash, while arbitrary bodies
+remain blocked even with a matching hash; ordinary SQL meets the original rules. Needs F104_REVIEWED_SOURCES
 like test_release_simulation.py. Optionally F104_DEVELOP_MIGRATIONS=<dir of develop migrations>.
 """
 import hashlib
@@ -62,29 +61,31 @@ def ctl(tmp_path, monkeypatch, capsys):
     return run
 
 
-def test_unreviewed_trigger_migration_still_stops(ctl):
+def test_pure_trigger_migration_passes_without_human_review(ctl):
     code, out = ctl(TRIGGER_SQL)
-    assert code == 'STOP' and 'STOP=DOLLAR_QUOTED_SQL_REQUIRES_REVIEW' in out and 'SHA256=' in out
+    assert code == 'PASS' and 'NON_DESTRUCTIVE_DDL_POLICY=PASS' in out
 
 
 def test_reviewed_trigger_migration_passes(ctl):
     code, out = ctl(TRIGGER_SQL, review=True)
     assert code == 'PASS', out
-    assert 'HUMAN_REVIEWED_MIGRATION=V76__x.sql' in out and 'NON_DESTRUCTIVE_DDL_POLICY=PASS' in out
+    assert 'HUMAN_REVIEWED_MIGRATION=' not in out and 'NON_DESTRUCTIVE_DDL_POLICY=PASS' in out
 
 
-def test_review_does_not_cover_a_changed_file(ctl):
+def test_changed_bytes_are_revalidated_not_blocked_for_missing_hash(ctl):
     ctl(TRIGGER_SQL, review=True)
     code, out = ctl(TRIGGER_SQL + "COMMENT ON TABLE bm_revision IS 'x';\n")
-    assert code == 'STOP' and 'DOLLAR_QUOTED_SQL_REQUIRES_REVIEW' in out
+    assert code == 'PASS', out
+    code, out = ctl(TRIGGER_SQL.replace("RAISE EXCEPTION 'immutable' USING ERRCODE='23514';", 'DELETE FROM bm_revision; RETURN OLD;'), review=True)
+    assert code == 'STOP' and 'UNSUPPORTED_TRIGGER_SQL_' in out
 
 
 @pytest.mark.parametrize('extra,stop', [
     ("DELETE FROM member;\n", 'DESTRUCTIVE_OR_DATA_CHANGING_SQL_REQUIRES_REVIEW'),
-    ("DO $x$ BEGIN DELETE FROM member; END $x$;\n", 'DOLLAR_QUOTED_SQL_REQUIRES_REVIEW'),
-    ("CREATE FUNCTION f2() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN END $f$;\n", 'DOLLAR_QUOTED_SQL_REQUIRES_REVIEW'),
+    ("DO $x$ BEGIN DELETE FROM member; END $x$;\n", 'UNSUPPORTED_TRIGGER_SQL_'),
+    ("CREATE FUNCTION f2() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN END $f$;\n", 'UNSUPPORTED_TRIGGER_SQL_'),
     ("CREATE TRIGGER t2 AFTER INSERT ON bm_revision FOR EACH ROW WHEN (true) EXECUTE FUNCTION bm_reject_change();\n",
-     'DESTRUCTIVE_OR_DATA_CHANGING_SQL_REQUIRES_REVIEW'),
+     'UNSUPPORTED_TRIGGER_SQL_'),
     ("DROP TABLE member;\n", 'DESTRUCTIVE_OR_DATA_CHANGING_SQL_REQUIRES_REVIEW'),
 ])
 def test_reviewed_file_cannot_carry_anything_else(ctl, extra, stop):
@@ -93,11 +94,10 @@ def test_reviewed_file_cannot_carry_anything_else(ctl, extra, stop):
 
 
 @pytest.mark.skipif(not os.environ.get('F104_DEVELOP_MIGRATIONS'), reason='F104_DEVELOP_MIGRATIONS not set')
-def test_develop_v74_to_v77_pass_once_v76_is_reviewed(ctl, capsys):
+def test_develop_v74_to_v77_pass_without_a_v76_review(ctl, capsys):
     d = Path(os.environ['F104_DEVELOP_MIGRATIONS'])
     v76 = next(d.glob('V76__*.sql'))
     files = sorted(((int(p.name[1:].split('__')[0]), p) for p in d.glob('V*__*.sql')))
-    ctl.reviewed.add(hashlib.sha256(v76.read_bytes()).hexdigest())
     ctl.module.validate_sql(files, 73)
     out = capsys.readouterr().out
     for v in ('V74', 'V76', 'V77'):

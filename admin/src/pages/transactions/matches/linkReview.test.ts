@@ -165,7 +165,7 @@ describe('원문 표본·비교 행', () => {
       ['도로명 주소', false],
       ['지번', false],
       ['법정동', false],
-      ['건축연도/준공연월', true],
+      ['준공연도', true],
     ]);
     // matchKeys 가 없으면(옛 응답) 색 없이 원래 값
     expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
@@ -175,7 +175,7 @@ describe('원문 표본·비교 행', () => {
     });
     expect(rows[0]).toMatchObject({ left: '개포자이르네', right: '개포자이아파트' });
     expect(rows[2]).toMatchObject({ left: '1234', right: '—' });
-    expect(rows[4]).toMatchObject({ left: '2022', right: '2004-06' });
+    expect(rows[4]).toMatchObject({ left: '2022', right: '2004' });
   });
 
   it('227 이름 일치(11680-380 ↔ #159): 도로명 빨강, 법정동·단지명 초록, 키 행 배경 강조 없음', () => {
@@ -212,7 +212,7 @@ describe('원문 표본·비교 행', () => {
       ['도로명 주소', 'different', false],
       ['지번', null, false],
       ['법정동', 'same', false],
-      ['건축연도/준공연월', null, false],
+      ['준공연도', null, false],
     ]);
     expect(rows[1]).toMatchObject({
       left: '강남구 압구정로 321',
@@ -237,9 +237,7 @@ describe('원문 표본·비교 행', () => {
 
   it('연도 경고만 있으면 연도 행만 강조', () => {
     const rows = compareRowsForCurrent(link({ warnings: ['BUILD_YEAR_GAP'] }));
-    expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual([
-      '건축연도/준공연월',
-    ]);
+    expect(rows.filter((row) => row.differs).map((row) => row.label)).toEqual(['준공연도']);
   });
 
   it('원문 없음·읽지 못함은 원문 칸에 그 사실을 쓴다', () => {
@@ -253,7 +251,7 @@ describe('원문 표본·비교 행', () => {
     expect(unreadable[0].left).toBe('원문 표본을 읽지 못했어요');
   });
 
-  it('후보 비교는 강조 없이 이름·단지코드·주소·준공연월·세대수를 나란히', () => {
+  it('후보 비교는 강조 없이 이름·단지코드·주소·준공연도·세대수를 나란히', () => {
     const detail = {
       id: 2202,
       complexCode: 'A13579',
@@ -276,10 +274,11 @@ describe('원문 표본·비교 행', () => {
       '도로명 주소',
       '지번',
       '법정동',
-      '건축연도/준공연월',
+      '준공연도',
       '세대수',
     ]);
     expect(rows[1].right).toBe('A13579');
+    expect(rows[5].right).toBe('1983');
     expect(rows[6].right).toBe('900');
     expect(rows.some((row) => row.keyTone !== undefined)).toBe(false);
   });

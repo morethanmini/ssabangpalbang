@@ -38,6 +38,7 @@ public class ReportDetailService {
     private final ReportDetailQueryRepository reportDetailQueryRepository;
     private final ObjectMapper objectMapper;
     private final Validator validator;
+    private final ReportPublicationService reportPublicationService;
 
     @Transactional(readOnly = true)
     public ReportDetailResponse getDetail(Long memberId, Long reportId) {
@@ -144,8 +145,19 @@ public class ReportDetailService {
                 row.favoriteCount(),
                 row.postId(),
                 row.completedAt(),
-                row.updatedAt()
+                row.updatedAt(),
+                findPublication(reportId)
         );
+    }
+
+    /** 공개 조건을 다 거친 공개본이 있으면 그 비식별 사진을 참여 여부와 관계없이 붙인다. */
+    private ReportDetailResponse.DetailPublication findPublication(Long reportId) {
+        return reportPublicationService.findLiveForReport(reportId)
+                .map(publication -> new ReportDetailResponse.DetailPublication(
+                        publication.publicationId(),
+                        publication.photos()
+                ))
+                .orElse(null);
     }
 
     private void validateActiveMember(Long memberId) {

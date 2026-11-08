@@ -11,6 +11,7 @@ import {
   compareKeys,
   keyRow,
   linkResultLines,
+  rawKeyRow,
   sourceKeyCells,
   sourceVariantNote,
   verdictLine,
@@ -280,6 +281,51 @@ describe('keyRow', () => {
       right: 'b',
       differs: false,
     });
+  });
+});
+
+describe('rawKeyRow: 원래 값 글자 + 정제 값 비교 색(225 추천 표)', () => {
+  it('글자는 fallback(원래 값), 색은 정제 값 비교, 툴팁은 비교한 정제 값', () => {
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, HANYANG_APARTMENT_KEYS);
+    expect(rawKeyRow('name', keys?.name, { left: '한양3차', right: '압구정한양3단지' })).toEqual({
+      label: '단지명',
+      left: '한양3차',
+      right: '압구정한양3단지',
+      differs: false,
+      keyTone: 'same',
+      leftTooltip: '비교한 정제 값: 한양3',
+      rightTooltip: '비교한 정제 값: 한양3',
+    });
+  });
+
+  it('키가 없어 비교 불가 안내가 있으면 정제 값 줄을 넣지 않는다', () => {
+    const left = makeKeySet([null, null, '압구정로'], ['1', '1', '1'], ['a', 'a', 'a']);
+    const keys = compareKeys(left, left);
+    expect(rawKeyRow('roadAddress', keys?.roadAddress, { left: 'a', right: 'b' })).toMatchObject({
+      keyTone: 'different',
+      leftTooltip: '정제 값을 만들 수 없어 비교하지 못해요',
+    });
+  });
+
+  it('흡수 별칭 안내는 그대로 남긴다', () => {
+    const aliasRoad = makeKeySet(
+      ['11680|압구정로|321|0', '강남구 압구정로 321', '서울특별시 강남구 압구정로 321'],
+      ['1168010800', '논현동', '논현동 (1168010800)'],
+      ['다름', '다름', '다름'],
+    );
+    const aliases: KaptAlias[] = [
+      { kaptCode: 'A3', role: 'ABSORBED', name: 'a', address: null, matchKeys: aliasRoad },
+    ];
+    const keys = compareKeys(HANYANG_SOURCE_KEYS, HANYANG_APARTMENT_KEYS, aliases);
+    expect(
+      rawKeyRow('roadAddress', keys?.roadAddress, { left: 'a', right: 'b' }).rightTooltip,
+    ).toBe('비교한 정제 값: 강남구 압구정로 321\n병합으로 흡수한 단지코드 A3의 값과 같아요');
+  });
+
+  it('비교 불가면 keyRow 와 같다', () => {
+    expect(rawKeyRow('legalDong', null, { left: 'a', right: 'b' })).toEqual(
+      keyRow('legalDong', null, { left: 'a', right: 'b' }),
+    );
   });
 });
 

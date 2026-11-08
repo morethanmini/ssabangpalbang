@@ -16,6 +16,7 @@ const {
   cardsFromSuggestions,
   mergeCards,
   removeCard,
+  resolveCatalogEntries,
   shouldPollDraft,
   ANALYSIS_POLL_MAX,
   updateCard,
@@ -52,7 +53,7 @@ test('3개 추천 중 2개를 고치고 고르면 그 2개만 적용 요청에 �
 
 test('직접 고른 항목은 관찰 ID 없이 들어가고 빈 관찰문은 적용하지 않는다', () => {
   let cards = addManualCard([], 7);
-  assert.deepEqual(buildPhotoDraftApply(cards), { entries: [], invalidItemIds: [7] });
+  assert.deepEqual(buildPhotoDraftApply(cards), { entries: [], catalogEntries: [], invalidItemIds: [7] });
 
   cards = updateCard(cards, 7, { text: '직접 쓴 관찰' });
   assert.deepEqual(buildPhotoDraftApply(cards).entries, [
@@ -142,4 +143,74 @@ test('분석 중일 때만, 정해진 횟수까지 다시 조회한다', () => {
   assert.equal(shouldPollDraft('ANALYZING', ANALYSIS_POLL_MAX), false);
   assert.equal(shouldPollDraft('READY', 0), false);
   assert.equal(shouldPollDraft('APPLIED', 0), false);
+});
+
+const catalogSuggestion = (id, itemCode, title = `목록 ${itemCode}`) => ({
+  observationId: id,
+  inChecklist: false,
+  checklistItemId: null,
+  itemCode,
+  itemCategory: '교통 접근',
+  itemTitle: title,
+  observationText: `관찰 ${id}`,
+  reason: '이유',
+  uncertainty: 'MEDIUM',
+});
+
+test('전체 목록 추천은 코드로 카드를 만들고 고르면 추가할 항목으로 따로 모은다', () => {
+  let cards = cardsFromSuggestions([suggestion('o1', 1), catalogSuggestion('o2', 'TRN_002'), catalogSuggestion('o3', 'TRN_002')]);
+  assert.equal(cards.length, 2);
+  assert.equal(cards[1].checklistItemId, null);
+  assert.equal(cards[1].itemTitle, '목록 TRN_002');
+  assert.equal(cards[1].selected, false);
+
+  cards = updateCard(cards, 'code:TRN_002', { selected: true, text: '  고친 문장 ' });
+  const plan = buildPhotoDraftApply(cards);
+  assert.deepEqual(plan.entries, []);
+  assert.deepEqual(plan.catalogEntries, [
+    { itemCode: 'TRN_002', observationText: '고친 문장', observationId: 'o2', complete: true },
+  ]);
+});
+
+test('추가해 받은 ID로 적용 항목을 완성하고 이미 고른 내 항목과 겹치면 하나만 남긴다', () => {
+  const plan = {
+    entries: [{ checklistItemId: 5, observationText: 'a', observationId: 'o1', complete: true }],
+    catalogEntries: [
+      { itemCode: 'TRN_002', observationText: 'b', observationId: 'o2', complete: false },
+      { itemCode: 'TRN_003', observationText: 'c', observationId: 'o3', complete: true },
+    ],
+  };
+  const entries = resolveCatalogEntries(plan, new Map([['TRN_002', 40], ['TRN_003', 5]]));
+  assert.deepEqual(entries, [
+    { checklistItemId: 5, observationText: 'a', observationId: 'o1', complete: true },
+    { checklistItemId: 40, observationText: 'b', observationId: 'o2', complete: false },
+  ]);
+  assert.throws(() => resolveCatalogEntries(plan, new Map()), /추가하지 못한/);
+});
+
+test('목록 추천 카드는 빈 관찰문이면 코드 키로 알리고 빼도 추천은 남는다', () => {
+  let cards = cardsFromSuggestions([catalogSuggestion('o2', 'TRN_002')]);
+  cards = updateCard(cards, 'code:TRN_002', { selected: true, text: ' ' });
+  assert.deepEqual(buildPhotoDraftApply(cards).invalidItemIds, ['code:TRN_002']);
+
+  cards = removeCard(cards, 'code:TRN_002');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].selected, false);
+});
+
+test('다시 불러와도 고친 목록 추천 카드는 이어받는다', () => {
+  const previous = updateCard(cardsFromSuggestions([catalogSuggestion('o2', 'TRN_002')]), 'code:TRN_002', {
+    selected: true,
+    text: '고친 목록 문장',
+  });
+  const merged = mergeCards(previous, cardsFromSuggestions([catalogSuggestion('o2', 'TRN_002')]));
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].text, '고친 목록 문장');
+  assert.equal(merged[0].selected, true);
+});
+
+test('예전 서버 응답(inChecklist 없음)은 내 항목 추천으로 본다', () => {
+  const cards = cardsFromSuggestions([suggestion('o1', 3)]);
+  assert.equal(cards[0].checklistItemId, 3);
+  assert.equal(cards[0].itemCode, null);
 });

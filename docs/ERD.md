@@ -1,6 +1,16 @@
 # 데이터베이스 ERD
 
-## 본인확인 서버 검증 준비 (BE-078, DB 변경 없음)
+## BE-074 영속 본인확인 요청·실명 접근 기록 (V106, 2026-11-06)
+
+`member 1:N identity_verification_request`, `admin_account 1:N identity_verification_access`. 기존 V1~V105는 수정하지 않는다. 위치 원장 V103·미매칭 거리 추천 V104·신고/제재 V105가 develop `5b32a8b7`에 반영되어, 이 MR의 미병합 본인확인 SQL만 V106으로 옮겼다. 기존 V105 DB에서 업그레이드할 때 이력/checksum/자료를 보존하는지 검증한다. 운영 적용 이력 확인·배포는 별도이며 이 작업은 운영 DB를 변경하지 않았다.
+
+- request: UUID PK, member FK, mode(TEST/LIVE), 상태, 동의 버전/서버 생성·만료·검증 시각, application UUID(unique), name_ciphertext, destroy_after/decided_at/destroyed_at. 참조는 UUID에서 계산하며 원 PG 응답/CI·DI/전화/평문 이름은 열이 없다.
+- 한 회원의 PENDING/VERIFIED 요청 부분 unique, 신청 UUID unique, 회원 FK 인덱스, 만료/이름 파기 부분 인덱스. CHECK로 상태/모드/검증 시각·이름/소비/파기 조합을 제한. AES-GCM AAD는 요청 UUID+회원 ID다.
+- 신청(application_id)은 아직 BE-075 테이블이 없어 FK를 임의 생성하지 않는다. 일반 HTTP로 채우지 않고, BE-075가 소유권·상태를 검증한 같은 트랜잭션에서만 소비한다. TEST의 CLAIMED는 DB도 거부한다.
+- access: 자동 PK, request UUID, admin FK, VIEWED/DENIED, 서버 시각. 이름/회원 ID/외부 참조 없음. 요청 FK는 없어 회원 파기 후에도1년 감사가 유지된다. 이름은 미소비 만료/확정30일/취소/탈퇴 정책으로 지우며, 회원 파기는 요청 행을 삭제한다.
+- 기본 비활성. storage 활성과 신규 API 활성을 분리한다. 실거주 배지·리뷰 관계는 BE-075 범위다. 아래 BE-078의 DB 없음/TTL미정은 당시 준비 단계만 설명한다.
+
+## 이전 준비 단계: 본인확인 서버 검증 (BE-078, 당시 DB 변경 없음)
 
 S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트와 회원·요청·제공자·명시 기한 바인딩은 **비영속 순수 Java 모델**이며 JPA entity/repository·본인확인 테이블·마이그레이션을 추가하지 않는다. 기존 Flyway 파일/적용 이력·회원/리뷰/거주 인증 관계를 변경하지 않는다.
 
@@ -9,6 +19,52 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 후속 BE-074/BE-075/INF-007에서 실제 제공자 서버 검증, 회원 소유권·기한/재사용·영속 중복 방지, 검증 이름의 심사 중 암호화/지정 관리자 접근/확정 후 30일 파기를 검증해야 한다. PM-025 #2의 확정 보존 정책은 유지하지만 **이번에 구현된 저장/파기 기능이 아니다**. 제공자·본인확인 TTL/재사용 기간은 미정이며 임의 컬럼/관계를 ERD에 만들지 않는다.
 
 상세: [IDENTITY-VERIFICATION-PREPARATION.md](requirements/IDENTITY-VERIFICATION-PREPARATION.md).
+
+## 위치정보 이용 기록 원장·위치 동의 이력·관리자 열람 기록 (BE-032, S15P31F104-127, V103)
+
+`V103__create_location_usage_ledger.sql`. 서버가 사용자 실제 좌표를 받아 처리할 때마다 남기는 확인자료 원장, 위치정보 이용 동의·철회 이력, 관리자 원장 열람·거부 기록이다.
+**좌표·좌표 해시·거리·정확도·주소 컬럼은 없다.** 보존 기간은 컬럼이 아니라 설정값(`ssabangpalbang.location-ledger.retention-days`, 미정 Q9, 기본 180일은 144 결과 전 잠정값)이고 파기할 때 계산한다.
+관리자 원장 열람·거부는 `admin_audit_log`가 아니라 전용 테이블 `location_ledger_view_audit`에 남긴다(스펙 D3 개정, 2026-11-05). CD 마이그레이션 가드가 `DROP CONSTRAINT`를 허용하지 않아 `admin_audit_log` CHECK를 바꾸지 않고, V88 `residence_evidence_access_log`와 같은 모양으로 둔다.
+
+`member 1 ─ N location_usage_ledger`, `member 1 ─ N location_consent_event`, `admin_account 1 ─ N location_ledger_view_audit`.
+`location_ledger_view_audit.target_member_id`는 FK가 없다(거부 기록은 회원 존재 확인 전에 남기므로 없는 ID일 수 있다).
+`location_usage_ledger.study_id`·`field_session_id`·`consent_event_id`는 FK가 없다. 원장이 다른 테이블 정리·탈퇴 파기(동의 이력 삭제)와 독립적으로 남아야 하기 때문이다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `location_usage_ledger` | `member_id`(FK `member`), `purpose`(FIELD_VISIT_START_CHECK/HOME_WEATHER/APARTMENT_NEARBY_SEARCH/CHATBOT_LOCATION), `processing_type`(USE/PROVIDE), `recipient` VARCHAR(40) NULL, `outcome`(WITHIN_RANGE/OUT_OF_RANGE/ALREADY_STARTED/USED/RECEIVED_UNUSED), `study_id` NULL, `field_session_id` NULL, `consent_state`(AGREED/WITHDRAWN/NONE), `consent_event_id` NULL, `consent_version` VARCHAR(40) NULL, `occurred_at` | 처리 결과 1행. 별도 트랜잭션으로 커밋해 바깥 요청이 롤백돼도 남는다. 동의 상태·버전·이벤트 ID는 기록 시점 스냅샷(동의 이력이 지워져도 원장만으로 확인 가능). 지금은 `USE`만 쓰고 `recipient`는 비어 있다(Q3c). append-only: 트리거가 UPDATE를 항상 막고, DELETE는 `SET LOCAL ssabangpalbang.location_ledger_purge = 'on'`을 켠 트랜잭션(보존 기간 파기 작업)에서만 허용한다. TRUNCATE 트리거는 없다(CD 마이그레이션 가드 허용 형태 밖). 앱 코드에 원장 TRUNCATE 경로는 없고 데모 리셋(demoseed 프로필)의 `TRUNCATE … CASCADE`는 원장도 비운다. 탈퇴 파기에서 지우지 않는다(Q2) |
+| `location_ledger_view_audit` | `admin_account_id`(FK `admin_account`, NOT NULL), `login_id` VARCHAR(50), `action`(LOCATION_LEDGER_VIEWED/LOCATION_LEDGER_VIEW_DENIED), `target_member_id` BIGINT(FK 없음), `ip_address` VARCHAR(45) NULL, `created_at` | 지정 관리자의 원장 열람(`LOCATION_LEDGER_VIEWED`)과 REVIEW 보유·미지정 관리자의 거부(`LOCATION_LEDGER_VIEW_DENIED`). 각각 별도 트랜잭션으로 커밋. 원장 내용은 저장하지 않는다. 관리자 접근 기록이라 보존 1년(PM-010 #6), 정리 작업은 Deferred. 회원 탈퇴 파기 대상 아님 |
+| `location_consent_event` | `member_id`(FK `member`), `event_type`(AGREED/WITHDRAWN), `notice_version` VARCHAR(40), `occurred_at` | 동의·철회 이력. 현재 상태는 회원의 가장 최근 행. 트리거가 UPDATE만 막는다. 탈퇴 파기 때 회원 단위로 삭제 |
+
+### V103 제약 조건·인덱스·트리거
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `location_consent_event` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_consent_event` | CHECK | `ck_location_consent_event_type` | `event_type IN (AGREED, WITHDRAWN)` |
+| `location_consent_event` | INDEX | `idx_location_consent_event_member` | `(member_id, id DESC)` — 최신 이벤트 조회 |
+| `location_consent_event` | TRIGGER | `location_consent_event_guard` | `BEFORE UPDATE FOR EACH ROW` → SQLSTATE 23514 |
+| `location_usage_ledger` | FK | (자동 이름) | `member_id -> member.id` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_purpose` | `purpose IN (FIELD_VISIT_START_CHECK, HOME_WEATHER, APARTMENT_NEARBY_SEARCH, CHATBOT_LOCATION)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_processing` | `processing_type IN (USE, PROVIDE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_recipient` | `(processing_type = 'PROVIDE') = (recipient IS NOT NULL)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_outcome` | `outcome IN (WITHIN_RANGE, OUT_OF_RANGE, ALREADY_STARTED, USED, RECEIVED_UNUSED)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_state` | `consent_state IN (AGREED, WITHDRAWN, NONE)` |
+| `location_usage_ledger` | CHECK | `ck_location_usage_ledger_consent_ref` | `(consent_state = 'NONE') = (consent_event_id IS NULL)` |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_member` | `(member_id, occurred_at DESC, id DESC)` — 본인·관리자 열람 |
+| `location_usage_ledger` | INDEX | `idx_location_usage_ledger_occurred` | `(occurred_at)` — 보존 기간 파기·`retentioncheck` |
+| `location_usage_ledger` | TRIGGER | `location_usage_ledger_guard` | `BEFORE UPDATE OR DELETE FOR EACH ROW`. DELETE는 `current_setting('ssabangpalbang.location_ledger_purge', true) = 'on'`일 때만 통과, UPDATE는 플래그와 관계없이 SQLSTATE 23514 |
+| `location_ledger_view_audit` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `location_ledger_view_audit` | CHECK | `ck_location_ledger_view_audit_action` | `action IN (LOCATION_LEDGER_VIEWED, LOCATION_LEDGER_VIEW_DENIED)` |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_member` | `(target_member_id, created_at)` — 회원별 열람 이력 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_admin` | `(admin_account_id, created_at)` — 관리자별 월 점검 |
+| `location_ledger_view_audit` | INDEX | `idx_location_ledger_view_audit_created` | `(created_at)` — 1년 정리·최근 31일 거부 건수 |
+
+- 기존 행 처리: 새 테이블 세 개라 기존 행이 없고 backfill도 없다(과거 위치 사용을 추정해 만들지 않는다). 기존 테이블(`admin_audit_log` 포함)은 바꾸지 않는다.
+- 파기: `LocationLedgerPurgeScheduler`(기본 꺼짐, 매시 30분 Asia/Seoul, 실행당 최대 1000건)가 `occurred_at <= now() - retention-days` 행을 지운다. 같은 실행에서 세션 `ended_at`이 30일 지난 `field_visit_start_request`(솔트 없는 시작 위치 해시)도 지운다(Q8).
+- 위변조 대응 범위: 트리거는 앱 버그·잘못된 운영 SQL·다른 파기 코드의 실수를 막는다. 트리거를 끌 수 있는 DB 슈퍼유저의 의도적 변조는 막지 못하며, 일일 백업 덤프(30일)가 2차 대조 자료다.
+- CD 게이트: V103은 CD·MR 마이그레이션 가드(S15P31F104-280)의 허용 형태만 쓴다(CREATE TABLE/INDEX, COMMENT, `RETURNS trigger` plpgsql 함수, `BEFORE UPDATE|DELETE` 행 트리거). 함수·트리거 때문에 `REVIEW_REQUIRED`(운영 검토 해시 등록 후 통과)로 분류된다.
+- 보존·파기 정본: [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md) 2-1·5절. 운영 건수는 `retentioncheck` 2-2절(테이블이 없으면 `TABLE_ABSENT`).
 
 ## 거주 증빙 저장소 메타·열람 기록 (INF-007 B, S15P31F104-221, V88)
 
@@ -60,6 +116,8 @@ S15P31F104-267은 BE-040 전체 기능의 독립 선행 구현이다. 문의 종
 후속 BE-040/BE-016에서만 원본 연락처·문의 내용과 동의/전달 증빙의 분리 저장, 소유권·관리자 권한·현재 업체 적격성, 영속 멱등성, 취소/전달 경쟁, 목적 달성/미처리 30일 파기, 계정 삭제·백업 복원 후 재삭제를 설계·검증한다.
 이는 **아직 구현된 테이블이나 삭제 작업이 아니다**. 증빙의 별도 보존 항목/기간과 가격·중복·이의제기 기간은 미정이며 이번 ERD에 임의 컬럼/관계를 추가하지 않는다.
 상세: [BM-INQUIRY-FOUNDATION.md](requirements/BM-INQUIRY-FOUNDATION.md).
+
+FE-023(2026-11-02)은 캠페인 전용 동의 조회에서 기존 `presale_campaign.business_id`를 읽어 BE-040의 수신자 검증·문의 원장을 재사용한다. 새 테이블/컬럼/관계/마이그레이션 없음. 앱 입력은 화면 로컬 메모리이며 공개 상세 DTO나 DB에 별도 임시 저장하지 않는다. [앱/API 계약](requirements/FE-023.md).
 테이블별 보존 기간·파기 시점의 정본은 [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md)다(BE-016). 새 테이블은 그 문서 6절 체크리스트를 따른다.
 
 ## 관리자 BM 공통 사진 (FE-036 공통 모듈, V76·V77)
@@ -92,6 +150,7 @@ S15P31F104-267은 BE-040 전체 기능의 독립 선행 구현이다. 문의 종
 | property_listing | office_id FK; source_reference(100); UNIQUE(office_id,source_reference) | 계약 사무소의 원본 매물번호. 둘 다 변경 불가, 대소문자 구분. 삭제 후에도 번호 재사용 불가 |
 | property_listing | apartment_id FK; trade_type; content JSONB; details_revision>0 | 기존 서울 단지 ID 연결, 거래유형·호가·면적·층·입주 문구·확인일·사진/사용권·광고 정보. 미입력은 null |
 | property_listing | status CHECK; approval JSONB; ACTIVE는 approval 필수; row_version≥0 | 내부 검수/중지 상태. 승인 스냅샷은 사업자·사무소 version, 상세 revision, 단지 fingerprint/이름/주소, 시점 보존 |
+| property_listing (BE-052, V100) | lifecycle JSONB NOT NULL DEFAULT '{}'; ck_listing_lifecycle_object | 검수와 별개인 state/confirmationDueAt/expiresAt/lastConfirmedAt/evidenceReference/lastAction/confirmationPending. 기존 행의 기한을 추정하지 않음 |
 | property_listing | created_by/updated_by/deleted_by_admin_id FK; (created_by_admin_id,client_request_id) UNIQUE; request_fingerprint | 실제 관리자, 생성 멱등성, 논리 삭제. 삭제 시각/행위자 동시 존재 CHECK |
 | property_listing_audit | listing_id FK; UNIQUE(listing_id,listing_version); actor_admin_id FK; action/from_status/to_status | 변경마다 한 건. 감사 저장 실패 시 본체 변경도 롤백 |
 | property_listing_audit | details_revision; snapshot JSONB; review JSONB; reason; created_at | 자료/단지/승인/당시 현재 버전과 검수 결과의 불변 스냅샷. REVIEW에만 review 필수 |
@@ -103,6 +162,8 @@ CREATE/UPDATE에 한정한 부분 UNIQUE(listing_id,details_revision)가 과거 
 매물 목록의 ID/count/scalar 상세는 하나의 REPEATABLE_READ 스냅샷으로 일치시킨다. 관리자/BM 권한 잠금을 유지하고, 낮은 격리수준의 기존 트랜잭션 합류는 거부한다. 별도 연결/중첩 트랜잭션이나 데이터 쓰기 잠금을 추가하지 않는다.
 모든 외부 노출/문의 플래그는 false. 가격은 ASKING이다. 파일 원본은 내려받지 않고 비공개 소재/권리 근거 참조만 저장한다.
 신규 V60만 추가하며 다른 팀 MR53의 V59(member_block), 운영 적용 V51/V52 및 기존 V57/V58은 수정하지 않는다. 배포 전 다른 MR 번호 예약·백업·스테이징 확인 필요. repair/이력 수정/운영 배포는 이 작업에서 하지 않는다.
+
+BE-052(2026-11-04)는 V100 가산 컬럼만 추가한다. lifecycle의 UTC 기한은 정각부터 공통 readiness에서 차단하고, effectiveState는 조회 시 계산한다. 재확인은 content.confirmedOn(KST)을 갱신해 details_revision을 올리고, lastConfirmedAt은 서버 처리 시각이다. 기존 STATUS 감사/UPDATE 감사와 snapshot.lifecycle.lastAction을 사용하므로 적용된 action CHECK·부분 UNIQUE는 변경하지 않는다. 논리 삭제 복구는 동일 ID/원본번호·기존 문의를 보존하되 DRAFT·승인 해제이며 기존 기한을 연장하지 않는다. 앱 validUntil은 사무소/매물/확인 기한의 최솟값. 롤백·혼합 버전 배포 시 노출 gate를 끄는 절차가 필요하다. [API](API.md)의 BE-052 절과 [요구사항](requirements/BE-052.md) 참조.
 
 ## 이사·인테리어 제휴 관리 (BE-046, V58)
 
@@ -453,6 +514,12 @@ erDiagram
     }
 ```
 
+### V99 신고 대상에 BM 광고 3종 추가 (BE-043, S15P31F104-175)
+
+- `V99__add_bm_content_report_targets.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `PRESALE_CAMPAIGN`·`PARTNER_PROFILE`·`PROPERTY_LISTING`을 더한다(V92와 같은 방식). `target_id`는 각각 `presale_campaign.id`·`partner_profile.id`·`property_listing.id`, `target_owner_id`는 회원이 아니라 `NULL`, `snapshot`은 신고 당시 `사업자 · 제목 (소재 N|매물 N)`과 설명이다. 테이블·열·데이터 변경 없음.
+- CD 게이트: `DROP CONSTRAINT` 때문에 `REVIEW_REQUIRED`로 분류된다(V78·V82·V92와 같다). 운영 배포 검토 담당에게 병합 전에 공유한다.
+- 롤백: 새 버전으로 CHECK를 V92 목록으로 되돌린다(적용된 V99는 고치지 않는다). 세 유형의 신고 행이 있으면 먼저 처리해야 한다.
+
 ### V92 신고 대상에 1:1 쪽지 추가 (BE-034, S15P31F104-147)
 
 - `V92__add_content_report_message_target.sql`: `ck_content_report_target_type`을 같은 이름으로 DROP 후 ADD해 `MESSAGE`를 더한다(V78과 같은 방식). `MESSAGE` 신고의 `target_id`는 받은 쪽지의 `notification.id`, `target_owner_id`는 보낸 사람(`notification.actor_id`), `snapshot`은 신고 당시 `notification.body`다. 테이블·열·데이터 변경 없음.
@@ -493,6 +560,7 @@ erDiagram
 - `V71__add_transaction_source_and_exclusion.sql`: 실거래 원문 보관·결손 제외 규칙, 원장 `excluded_count`, 결손 `exclusion_rule_id`(S15P31F104-207, 아래 "V71 실거래 원문·결손 제외 규칙")
 - `V72__add_transaction_link_review_and_relink.sql`: 저장 거래 연결 검수 상태, 재연결 이력·항목, 원문 aptSeq 표현식 인덱스(S15P31F104-226, 아래 "V72 기존 매칭 검수·재연결")
 - `V73__add_apartment_transfer_history.sql`: 수동 단지 삭제·이관 이력(S15P31F104-223 검토 반영, 2026-10-26 결정 D1, 아래 "V73 수동 단지 삭제·이관 이력")
+- `V104__create_apt_seq_geocode.sql`: 미매칭 묶음 거리 추천의 aptSeq 대표 주소 카카오 좌표 캐시(spec-geo-candidate-recommend, 아래 "V104 미매칭 묶음 거리 추천 좌표 캐시")
 
 키·단위·카운터·재적재 규칙은 [BATCH_INGEST.md](BATCH_INGEST.md)를 따른다.
 
@@ -719,6 +787,22 @@ erDiagram
         TIMESTAMPTZ transferred_at
     }
 
+    APT_SEQ_GEOCODE {
+        VARCHAR_20 apt_seq PK "V104, aptSeq"
+        VARCHAR_25 status "GEOCODED NOT_FOUND NO_ADDRESS SKIPPED_NO_APARTMENT FAILED"
+        VARCHAR_10 address_kind "JIBUN ROAD, GEOCODED일 때만"
+        VARCHAR_10 legal_dong_code "대표 법정동, apartment FK 없음"
+        VARCHAR_300 jibun_address
+        VARCHAR_300 road_address
+        DOUBLE longitude "GEOCODED일 때만"
+        DOUBLE latitude "GEOCODED일 때만"
+        VARCHAR_200 building_name "카카오 참고값"
+        BIGINT source_max_id "transaction_source_record.id 최댓값, FK 없음"
+        VARCHAR_50 error_code "FAILED일 때만"
+        INT attempt_count
+        TIMESTAMPTZ geocoded_at
+    }
+
     APARTMENT {
         BIGINT id PK
         VARCHAR_50 complex_code UK "kaptCode 또는 MANUAL-{UUID v4}"
@@ -741,7 +825,7 @@ erDiagram
 (`DemoSeedResetService`)은 `apartment_ingest_task`, `transaction_ingest_task`, `ingest_gap`,
 `apartment_match_rule`, `apartment_kapt_link_decision`(V69), `apartment_kapt_alias`·`apartment_merge_history`(V70),
 `transaction_source_record`·`ingest_exclusion_rule`(V71), `transaction_link_review`·`transaction_relink_history`·`transaction_relink_item`(V72),
-`apartment_transfer_history`(V73)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
+`apartment_transfer_history`(V73), `apt_seq_geocode`(V104)를 보존한다. `batch_*` 메타는 비워져도 시퀀스가 초기화되지 않아 보존하지 않는다.
 `apartment.created_by`·`updated_by`, `apartment_kapt_link_decision.decided_by`(V69), `apartment_merge_history.merged_by`(V70),
 `transaction_link_review.reviewed_by`·`transaction_relink_history.requested_by`(V72), `apartment_transfer_history.transferred_by`(V73)도
 같은 이유로 member FK가 없다
@@ -953,6 +1037,29 @@ erDiagram
   뺀다.
 - 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다.
 
+### V104 미매칭 묶음 거리 추천 좌표 캐시
+
+`V104__create_apt_seq_geocode.sql`(spec-geo-candidate-recommend, 2026-11-05 승인, Jira 없음). 미매칭 실거래 aptSeq 묶음마다 원문에서 고른
+대표 주소(최빈 지번, 없거나 못 찾으면 최빈 도로명)와 그 주소의 카카오 결과(좌표·주소·건물명)를 1행 둔다. 후보 단지·근거는 저장하지 않고 조회 때
+현재 `apartment`·`apartment_transaction`·`apartment_match_rule`·`ingest_gap`에서 계산한다(단지 좌표·병합·규칙이 바뀌어도 캐시를 지우지 않는다).
+규칙은 [BATCH_INGEST.md](BATCH_INGEST.md) 17절, API는 [API.md](API.md) "미매칭 묶음 거리 추천 조회".
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apt_seq_geocode` | PK | — | `apt_seq VARCHAR(20)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_status` | `status IN ('GEOCODED', 'NOT_FOUND', 'NO_ADDRESS', 'SKIPPED_NO_APARTMENT', 'FAILED')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_address_kind` | `address_kind IS NULL OR address_kind IN ('JIBUN', 'ROAD')` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_coordinate` | `(status = 'GEOCODED') = (longitude IS NOT NULL AND latitude IS NOT NULL AND address_kind IS NOT NULL)` |
+| `apt_seq_geocode` | CHECK | `ck_apt_seq_geocode_attempt_count` | `attempt_count >= 1` |
+
+- 컬럼: `status`, `address_kind`, `legal_dong_code`·`legal_dong_name`(대표 법정동), `jibun_address`·`jibun_count`·`road_address`·`road_count`
+  (카카오에 보낸 대표 주소 문자열과 원문 건수), `address_total`(계산에 쓴 원문 건수, 기본 0), `longitude`·`latitude`, `kakao_address`,
+  `building_name`(참고용), `source_max_id`(계산 때 그 aptSeq `transaction_source_record.id` 최댓값, 원문 없이 결손 payload로 계산했으면 NULL),
+  `error_code`(`FAILED`일 때만 `KAKAO_HTTP_{status}`·`KAKAO_IO`, 메시지·URL 없음), `attempt_count`(기본 1), `geocoded_at`(기본 `now()`).
+- FK·추가 인덱스 없음(PK 조회, 백필은 PENDING 결손 aptSeq와 조인). 행 수 상한 ≈ aptSeq 수(수천~수만). `apartment` FK가 없어 병합·이관과
+  무관하고, 데모 리셋(`DemoSeedResetService`)이 보존한다.
+- 적용 시 기존 데이터: 새 테이블만 만들고 기존 행은 바꾸지 않는다. 운영은 배포 뒤 내부 백필 API로 채운다(BATCH_INGEST 17.6).
+
 ### V38 적용 시 기존 데이터
 
 - `apartment`는 변경하지 않는다. `apartment.id`를 참조하는 데이터도 그대로다.
@@ -973,7 +1080,7 @@ Run(업무 요청 1건) / Attempt(실제 처리 시도) / Event(단계·폴백·
 - 코드·숫자만 저장한다. 프롬프트·생성 본문·처리 토큰과 그 해시·예외 메시지·이메일/닉네임은 저장하지 않는다.
 - 도메인 테이블(report, checklist, member 등)에 FK를 두지 않는다. 이력이 업무 데이터의 삭제·파기를 막지 않게 하기 위해서다.
   `member_id`는 회원 ID 숫자만 담는다. 탈퇴 파기 후에는 익명화된 회원 행을 가리킨다.
-- 보존기간은 정해지지 않았다(Jira 미정 정책).
+- 보존기간은 1년이다(2026-11-02 결정, S15P31F104-208). 기간이 지난 행을 지우는 정리 작업은 아직 없다(Deferred). 정본은 [DATA_RETENTION_INVENTORY.md](privacy/DATA_RETENTION_INVENTORY.md).
 - 체크리스트의 `client_attempt_id`와 `run_key`에는 클라이언트가 보낸 생성 시도 ID(`X-Checklist-Generation-Attempt-Id`, 최대 64자)가
   그대로 들어간다. `checklist_generation_progress.attempt_id`와 같은 값이다. 관리자 API로 내보낼 때는 `run_key`를 응답에서 뺀다.
 
@@ -1048,8 +1155,31 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | `apartment_review_pending` | CHECK | `ck_apartment_review_pending_status` | `status IN (PENDING, COMPLETED, VOIDED)` |
 | `apartment_review_pending` | INDEX | `idx_apartment_review_pending_member_status` | `(member_id, status, created_at DESC)` |
 
-- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시 이 컬럼의 값도 새 단지로 옮겨야 하는지는 BE-050/병합 담당과 확인이 필요하다.
-- 좌표·체류 시간·참여자 목록은 저장하지 않는다. 임장 인증(부여·회수·운영자 보정)은 팀 합의 전이라 이 단계에 없다.
+- `apartment_id`·`study_id`에는 FK를 두지 않는다(단지 병합·스터디 정리를 막지 않기 위해서다). 단지 병합 시에는 `ApartmentReferenceMover`가 이 컬럼도 새 단지로 옮긴다.
+- 좌표·체류 시간·참여자 목록은 저장하지 않는다.
+
+### 스터디 임장 인증 보정 이력 (BE-073 2단계)
+
+`V102__add_apartment_visit_certification_override.sql`(S15P31F104-215, PM-025 #7·#8). 인증 자체는 저장하지 않고 `field_participant`(GPS 반경 검증 후 생성, `ENDED`)와 `study.apartment_id`에서 계산한다. 이 테이블은 관리자가 계산값을 덮는 예외 행만 추가로 쌓는다(수정·삭제 없음, 가장 최근 행이 효력, `CLEAR`는 계산값으로 되돌림).
+
+| 테이블 | 컬럼 | 설명 |
+| --- | --- | --- |
+| `apartment_visit_certification_override` | `member_id`, `apartment_id`, `action`(GRANT/REVOKE/CLEAR), `reason`(1~500자), `admin_account_id`, `admin_login_id`, `created_at` | 관리자 보정 이력이자 감사 기록. `admin_audit_log` CHECK는 바꾸지 않았다(V88 선례) |
+| `apartment_visit_certification_access_log` | `admin_account_id`, `login_id`, `action`(VIEWED/OVERRIDDEN), `member_id`, `target_apartment_id`, `ip_address`, `created_at` | 관리자 열람·보정 기록(PM-010 #6). `member_id`·`target_apartment_id`는 FK 없음(기록이라 단지 병합 때 옮기지 않는다) |
+
+| 테이블 | 종류 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_member` | `member_id -> member.id` ON DELETE CASCADE |
+| `apartment_visit_certification_override` | FK | `fk_apartment_visit_certification_override_admin` | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_action` | `action IN (GRANT, REVOKE, CLEAR)` |
+| `apartment_visit_certification_override` | CHECK | `ck_apartment_visit_certification_override_reason` | `length(btrim(reason)) > 0` |
+| `apartment_visit_certification_override` | INDEX | `idx_apartment_visit_certification_override_member_apartment` | `(member_id, apartment_id, created_at, id)` |
+| `apartment_visit_certification_access_log` | FK | (이름 없음) | `admin_account_id -> admin_account.id` |
+| `apartment_visit_certification_access_log` | CHECK | `ck_apartment_visit_certification_access_log_action` | `action IN (VIEWED, OVERRIDDEN)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_member` | `(member_id, created_at)` |
+| `apartment_visit_certification_access_log` | INDEX | `idx_apartment_visit_certification_access_log_admin` | `(admin_account_id, created_at)` |
+
+- `apartment_id`에는 FK를 두지 않는다(단지 병합·이관을 막지 않기 위해서다). 단지 병합 때 `ApartmentReferenceMover`가 함께 옮긴다(PM-025 #9).
 
 ## 아파트 리뷰 (BE-072)
 
@@ -1112,7 +1242,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - 대상은 `target_type` + `target_id`로 가리킨다(여러 테이블이라 FK 없음). 피신고자 `target_owner_id`는 서버가 대상에서 읽는다.
 - 같은 신고자·대상·문구 위치는 한 행만 둔다(`uk_content_report_reporter_target`, `INSERT … ON CONFLICT DO NOTHING`). `target_part`는 AI 리포트 문구 위치이고 없으면 `''`(유니크 키에 NULL을 넣지 않으려고).
 - 신고자 탈퇴 파기 때 `reporter_id`만 NULL로 끊고 기록은 남긴다(`MemberDataPurgeRepository`).
-- 처리자·처리 시각, 보존 기간 경과 파기는 BE-022에서 추가한다.
+- 판정(처리자·처리 시각)은 V105 `moderation_decision`(아래 BE-022 절). 보존 기간 경과 파기 작업은 아직 없다.
 
 ### FE-014/AI-017 답변 생성 추적 (V90)
 
@@ -1137,7 +1267,7 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 | --- | --- | --- | --- |
 | `content_report` | FK | (자동 이름) | `reporter_id -> member.id`, `target_owner_id -> member.id` |
 | `content_report` | UNIQUE | `uk_content_report_reporter_target` | `(reporter_id, target_type, target_id, target_part)` |
-| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE)` — 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92에서 추가 |
+| `content_report` | CHECK | `ck_content_report_target_type` | `target_type IN (POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, AI_REPORT, CHATBOT_ANSWER, APARTMENT_REVIEW, MESSAGE, PRESALE_CAMPAIGN, PARTNER_PROFILE, PROPERTY_LISTING)`: 아파트 리뷰는 V78, 1:1 쪽지(`notification.id`)는 V92, BM 광고 3종은 V99에서 추가 |
 | `content_report` | CHECK | `ck_content_report_reason` | `reason IN (ABUSE, SPAM, SEXUAL_ILLEGAL, IMPERSONATION, PRIVACY, MISINFORMATION, OTHER)` |
 | `content_report` | CHECK | `ck_content_report_status` | `status IN (RECEIVED, IN_REVIEW, ACTIONED, DISMISSED)` |
 | `content_report` | INDEX | `idx_content_report_target` | `(target_type, target_id)` — 대상별 신고 모아보기(BE-021) |
@@ -1147,6 +1277,48 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 - `V67__add_content_report_source.sql`: `content_report.source`(`MEMBER` 기본, `AUTO_MODERATION`). 자동 신고는 `reporter_id`가 NULL이어야 한다(`ck_content_report_source`). 회원 신고에서 NULL `reporter_id`는 탈퇴 신고자라 `source`로 구분한다.
 - `uk_content_report_auto_open_target`: `(target_type, target_id) WHERE source = 'AUTO_MODERATION' AND status IN ('RECEIVED','IN_REVIEW')` — 처리 전 자동 신고는 글마다 하나. 다시 걸리면 그 행의 사유·내용을 고친다. 처리(`ACTIONED`·`DISMISSED`)된 뒤 다시 걸리면 새로 접수한다.
 - 롤백: 새 버전으로 인덱스·제약·열을 지운다(적용된 V67은 고치지 않는다).
+
+### V105 신고 판정·회원 제재 (BE-022, S15P31F104-105)
+
+`V105__create_moderation_decision_member_sanction.sql`. 정책은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md). 테이블 생성과 nullable 열 추가만 한다(Flyway 사전 가드 PASS).
+
+- 판정은 신고 대상 단위로 한 행을 남기고, 그때 열려 있던 `content_report`를 모두 `ACTIONED`/`DISMISSED`로 닫으며 `content_report.decision_id`로 잇는다. 고치지 않는 기록이라 관리자 감사 기록 역할을 한다(`admin_audit_log` CHECK는 V88 방침대로 바꾸지 않는다).
+- 콘텐츠 조치는 기존 상태 칸을 쓴다: `post.status`(HIDDEN)·`post.deleted_at`, `post_comment.deleted_at`, `chat_message.deleted_at`, `apartment_review.status`(HIDDEN), `member_review.status`(HIDDEN). 새 상태 값은 없다. 댓글·공개본 숨김 칸은 V108(BE-027)이 더한다.
+- 제재는 회원 상태(`member.status`)에 넣지 않고 따로 둔다(PM-009, `WithdrawnMemberAccessFilter`가 막지 않게). 제한 중 여부는 요청마다 `starts_at <= now < ends_at AND released_at IS NULL`로 판정한다(BE-025). 해제 칸은 BE-026 조기 해제 API가 채운다(해제 안 된 행만 바꿔 동시 해제는 한 번만 성공, 이의 인용이면 `release_reason` 앞에 `이의 인용: `).
+- 회원 행은 물리 삭제되지 않으므로 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 `member_sanction`을 지운다. `moderation_decision`에는 회원 칸이 없다.
+- 롤백: 새 버전으로 `content_report.decision_id`와 두 테이블을 지운다(적용된 V105는 고치지 않는다). 판정으로 바뀐 콘텐츠 상태는 되돌리지 않는다.
+
+| 테이블 | 핵심 컬럼 | 설명 |
+| --- | --- | --- |
+| `moderation_decision` | `target_type`, `target_id`, `result`(ACTIONED/DISMISSED), `content_action`(NONE/HIDE/DELETE/RESTORE), `reason_code`, `public_reason`(200), `internal_memo`(1000), `report_count`, `admin_account_id`, `admin_login_id`, `created_at` | 신고 판정 기록(추가 전용). `public_reason`은 작성자 알림에 나가고 `internal_memo`는 보이지 않는다 |
+| `member_sanction` | `member_id`, `sanction_type`(WARNING/COMMUNICATION_RESTRICTION), `reason_code`, `public_reason`(200), `internal_memo`(1000), `decision_id`, `starts_at`, `ends_at`, `admin_account_id`, `admin_login_id`, `released_at`, `released_by_admin_id`, `release_reason`(200), `policy_version`, `created_at` | PM-009 제재 기록 항목 그대로. 경고는 `ends_at` NULL, 연장은 새 행을 기존 종료 시각에 이어 붙인다 |
+| `content_report` | `decision_id`(NULL 가능) | 이 신고를 닫은 판정 |
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `moderation_decision` | FK | (자동 이름) | `admin_account_id -> admin_account.id` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_result` | `result IN (ACTIONED, DISMISSED)` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_content_action` | `content_action IN (NONE, HIDE, DELETE, RESTORE)` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_dismissed_no_action` | `result = ACTIONED OR content_action = NONE` |
+| `moderation_decision` | CHECK | `ck_moderation_decision_reason` | 조치면 `reason_code` 필수(`RESTORE` 제외), 값은 신고 사유 7종 |
+| `moderation_decision` | CHECK | `ck_moderation_decision_report_count` | `report_count >= 0` |
+| `moderation_decision` | INDEX | `idx_moderation_decision_target` | `(target_type, target_id, created_at)` |
+| `member_sanction` | FK | (자동 이름) | `member_id -> member.id`, `decision_id -> moderation_decision.id`, `admin_account_id -> admin_account.id`, `released_by_admin_id -> admin_account.id` |
+| `member_sanction` | CHECK | `ck_member_sanction_type` | `sanction_type IN (WARNING, COMMUNICATION_RESTRICTION)` |
+| `member_sanction` | CHECK | `ck_member_sanction_reason` | 신고 사유 7종 |
+| `member_sanction` | CHECK | `ck_member_sanction_period` | 경고만 `ends_at` NULL, `ends_at > starts_at` |
+| `member_sanction` | CHECK | `ck_member_sanction_release` | `released_at`과 `released_by_admin_id`는 함께 채운다 |
+| `member_sanction` | INDEX | `idx_member_sanction_member` | `(member_id, starts_at)` |
+| `content_report` | FK | (자동 이름) | `decision_id -> moderation_decision.id` |
+
+### V108 댓글·공개본 운영자 숨김 (BE-027, S15P31F104-113)
+
+`V108__add_moderation_hidden_at_to_comment_and_report_publication.sql`. nullable 열 추가만 한다(CD Flyway 게이트 ADDITIVE). 제약·인덱스는 없다.
+
+- `post_comment.hidden_at`: 운영자 숨김 시각. 값이 있으면 댓글 목록·댓글 수에서 빠지고 작성자 수정·삭제도 없는 댓글로 본다. 복구는 NULL로 되돌린다. HOT VIEW(`post_hot_metric`)의 댓글 수는 V1 그대로라 숨긴 댓글도 센다.
+- `report_publication.hidden_at`: 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7). `status` CHECK(PUBLISHED·WITHDRAWN)를 바꾸지 않으려고 따로 둔다. 값이 있으면 공개 경로에서 빠지고, 철회된 뒤에도 복구 전까지 그 리포트의 새 공개를 막는다.
+- 누가 왜 숨겼는지는 `moderation_decision`이 남기므로 시각만 둔다.
+- 롤백: 새 버전으로 두 열을 지운다(숨긴 콘텐츠가 다시 보인다).
 
 ## 사용자 차단 (BE-023)
 
@@ -1205,3 +1377,42 @@ Run 자체가 없는 경우와 업무 상태와 다른 완료 Run은 점검 SQL�
 ## BE-040 문의 응답·심사 (신규 V96)
 
 bm_inquiry에 acceptance_status(PENDING/ACCEPTED/REJECTED), accepted_at/rejected_at, validity_status(PENDING/VALID/INVALID/DISPUTED), validity_reason(정형 코드), qualification_policy_version, reviewed_at, qualified_at 추가. bm_inquiry_action에 reason_code/policy_version/duplicate_checked/exclusions_checked 추가. 기존 UUID·행동별 고유 제약/파기 CASCADE 유지. 응답·심사 상태 조합은 CHECK로 제한. 사용자 원문·자유 JSON·가격/결제 열 추가 없음. 기존 V1~V95 불변, 새 행은 PENDING 기본값이며 과거 수락/유효 이력을 생성하지 않는다.
+## BE-042 테스트 금융 원장 — V97 (2026-11-02)
+
+- `business_account` 1:N `bm_billing_contract`: UUID, 종류/리소스/계약 참조·버전, 불변 terms JSONB, test_only=true, 서명 시각/증빙, 실제 admin 생성자. `(business_id,reference,contract_version)` unique.
+- `bm_billing_contract` 1:N `bm_billing_invoice`: 동일 사업자 복합 FK, `[period_from,period_to)`, 수량·원금·세액 불변, DRAFT/ISSUED/HELD/VOID, row_version, issued_at. 같은 사업자/종류/대상의 기간 겹침은 사업자 row lock 안에서 검사.
+- invoice 1:N `bm_billing_source`: 문의 UUID unique, 원본 row_version·qualified_at·정책 버전만 보존. 원본 문의 FK/cascade 없음(원본 정리 후에도 금융 증빙은 유지, 원본 소실은 hold reason).
+- invoice 1:N `bm_billing_adjustment`: net/tax 증감액·사유·증빙, admin 생성자, append-only.
+- invoice 1:N `bm_billing_payment`: 양수 입금, 원본 입금 reversal_of unique(self FK), 증빙·확인 시각·admin. 취소 행은 합계에서 빼며 원본은 그대로 유지.
+- `bm_billing_operation`: business/request UUID unique, SHA256, action/entity/admin, 전후 JSONB, 증빙. append-only 감사/멱등성 원장.
+- 트리거가 계약 조건/청구 원금의 변경·삭제 및 source/adjustment/payment/operation의 수정·삭제를 차단한다. admin/member ID 혼용 없음. 실제 연락처·이름·member_id는 금융 테이블에 복제하지 않는다.
+- FK 조회/기간/청구 자식/감사 주체 인덱스 포함. 기존 V1~V96 변경 없음. 보존·폐기는 팀 합의 전 자동 실행하지 않으며 운영 적재 불가.
+
+### BE-018 금융 지표 조회 (2026-11-02)
+
+추가 테이블/뷰/마이그레이션 없음. `bm_billing_operation` → 같은 사업자의 실제 contract/invoice를 단일 statement로 검증·집계한다. 원장 발생 시각 기준 최초 서명/발행, 발행 후 조정과 입금·취소를 분리하며 복제 이벤트를 만들지 않는다. 기존 member → service_metric_event에는 금융 사실을 적재하지 않고 과거 금융 유형도 이용 집계에서 제외한다. TEST_ONLY와 실제 매출은 엄격히 분리한다. [API·집계 정의](requirements/BE-018.md).
+
+## 스터디원 익명 평가 공개 상태 (BE-036, S15P31F104-149, V98)
+
+`V98__add_member_review_status.sql`. 운영자가 위반 평가를 숨기면 목록·요약에서 뺄 수 있게 공개 상태를 둔다. 값 이름은 아파트 리뷰(V78)와 같다.
+
+- `member_review.status VARCHAR(20) NOT NULL DEFAULT 'PUBLISHED'`, `ck_member_review_status`: `status IN ('PUBLISHED', 'HIDDEN')`. `DELETED`는 만들지 않는다(작성자 삭제 기능이 없고 원문은 신고 증거로 보존한다. 물리 삭제는 탈퇴 파기만).
+- 기존 행: 컬럼 기본값으로 모두 `PUBLISHED`가 된다. 데이터 변경 SQL(UPDATE·INSERT·DELETE)은 없다.
+- 노출 규칙(조회 조건): 평가 목록 `content`, 요약 `reviewCount`·`likeReceivedCount`·`topTags`, 회원 프로필 `reviewSummary`, 새 신고 대상 확인은 `PUBLISHED`만 본다. 요약은 저장하지 않고 요청마다 세므로 숨김·복구가 바로 반영된다(캐시 컬럼 없음).
+- 숨긴 평가도 남는 곳: `uq_member_review_study_reviewer_reviewee` 중복 검사, 스터디 멤버 목록 `reviewedByMe`, 내 스터디 `pendingReviewCount`. 숨긴 뒤 같은 대상에게 다시 쓰지 못한다. 이미 접수된 신고·스냅샷과 관리자 신고 상세 원문(`content.state=HIDDEN`)도 그대로다.
+- 상태를 바꾸는 코드는 아직 없다. 숨김·복구 조치와 누가 언제 바꿨는지(판정·감사 기록)는 BE-022·BE-027이 붙인다. 그래서 `hidden_at`·`hidden_by`는 두지 않는다(아파트 리뷰와 같다).
+- 인덱스 추가 없음. 기존 `idx_member_review_reviewee_created`가 피평가자 범위를 좁히고 상태는 그 안에서 거른다.
+- CD 게이트: `flyway_history_gate.classify` 결과 `[]`(ADD COLUMN NOT NULL DEFAULT, ADD CONSTRAINT 모두 가산).
+- 롤백: 이전 앱은 `status`를 모르고 INSERT해도 기본값이 들어간다. 다만 이전 앱은 숨긴 평가도 보여 준다. 컬럼 제거는 새 버전 마이그레이션으로 한다(적용된 V98은 고치지 않는다).
+
+| 테이블 | 구분 | 이름 | 정의 |
+| --- | --- | --- | --- |
+| `member_review` | CHECK | `ck_member_review_status` | `status IN (PUBLISHED, HIDDEN)` |
+
+## BE-045 분양 실적·청구 대조 (2026-11-04)
+
+추가 테이블·뷰·마이그레이션 없음. `bm_billing_invoice.contract_id → bm_billing_contract`의 사업자/종류/캠페인/기간과 불변 원금, `bm_billing_adjustment/payment/operation`의 기존 조정·수납·감사 근거를 읽는다. 동일 사업자의 `presale_campaign → presale_campaign_revision(current_revision)`은 현재 지역·계약 연결·예산의 참고 증빙이며 원장 스냅샷을 덮어쓰지 않는다.
+
+`business_performance_event`는 같은 business_id/PRESALE/resource_id와 KST 청구 기간으로 한정하고 관측·유효·제외를 분리한다. 이 임시 실적 테이블은 청구 원장의 FK나 원금 계산 원천으로 만들지 않는다. 동의 철회/보존 파기가 원장을 변경하지 않으며 관측 0건을 확정 미노출로 취급하지 않는다. 읽기 대조 전체는 REPEATABLE_READ 트랜잭션이고 기존 관리자/사업자/원장 잠금 순서를 재사용한다. [API/한계](requirements/BE-045.md).
+
+2026-11-04 승인된 예산 상한은 VAT 포함 계약 총액이다. 서명·청구 생성·증액·발행/수납 검증은 기존 사업자 직렬화 잠금 아래 현재 캠페인/계약 참조·버전·기간과 대조한다. 앱 게시 snapshot은 같은 업체/캠페인의 서명 계약, 해당 기간의 유일한 원장 및 append-only 조정 합계(numeric)를 읽는다. HELD/VOID·초과·누락/상충은 비노출이며 동액은 정상 집행한다. 사진 I/O 전후 별도 REPEATABLE_READ snapshot을 유지한다. 자동 환불·클릭 차감·새 집행 잔액 컬럼은 추가하지 않는다.

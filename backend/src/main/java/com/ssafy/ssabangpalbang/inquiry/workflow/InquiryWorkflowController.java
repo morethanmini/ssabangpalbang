@@ -13,6 +13,12 @@ import java.util.UUID;
 @RestController @RequiredArgsConstructor @RequestMapping("/api/v1/advertising/inquiries")
 public class InquiryWorkflowController {
     private final InquiryWorkflowService service;
+    @GetMapping("/presale/{campaignId}/terms") public ResponseEntity<?> presaleTerms(@PathVariable long campaignId) {
+        return ok(service.presaleTerms(campaignId));
+    }
+    @GetMapping("/listing/{listingId}/terms") public ResponseEntity<?> listingTerms(@PathVariable long listingId) {
+        return ok(service.listingTerms(listingId));
+    }
     @GetMapping("/terms") public ResponseEntity<?> terms(@RequestParam InquiryKind kind,@RequestParam long resourceId,@RequestParam long recipientBusinessId) {
         return ok(service.terms(kind,resourceId,recipientBusinessId));
     }

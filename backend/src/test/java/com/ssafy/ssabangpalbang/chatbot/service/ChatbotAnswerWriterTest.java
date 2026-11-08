@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,6 +45,8 @@ class ChatbotAnswerWriterTest {
     private ChatbotConversationRepository conversationRepository;
     @Mock
     private ChatbotPublicPhotoService publicPhotoService;
+    @Mock
+    private ChatbotSourceReferenceRepository referenceRepository;
 
     private ChatbotAnswerWriter writer;
     private ChatbotMessage message;
@@ -56,8 +59,14 @@ class ChatbotAnswerWriterTest {
                 messageRepository,
                 conversationRepository,
                 new ObjectMapper(),
-                publicPhotoService
+                publicPhotoService,
+                new ChatbotSourceValidator(referenceRepository)
         );
+        // 기본: 단지 15의 완료 리포트는 48뿐이다(BE-001 서버 출처 검증).
+        when(referenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
+            java.util.Collection<Long> ids = invocation.getArgument(1);
+            return ids.contains(48L) ? java.util.Set.of(48L) : java.util.Set.of();
+        });
         message = ChatbotMessage.assistantPlaceholder(CONVERSATION_ID);
         ReflectionTestUtils.setField(message, "id", MESSAGE_ID);
         conversation = ChatbotConversation.start(7L, 15L);
@@ -271,6 +280,63 @@ class ChatbotAnswerWriterTest {
                 .isEqualTo(ChatbotAnswerWriter.UNAVAILABLE_FAIL_REASON);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
+    void 복구_중_웹_검색_장애는_PENDING으로_되돌려_반복_호출하지_않고_FAILED로_끝낸다(String code) {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 502(" + code + ")를 반환했습니다.",
+                null,
+                true,
+                code
+        ));
+
+        writer.recover(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason()).isEqualTo(ChatbotAnswerWriter.WEB_SEARCH_FAIL_REASON);
+        verify(aiClient, org.mockito.Mockito.times(1)).generateAnswer(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
+    void 웹_검색_장애는_근거_없음이_아니라_재시도_안내_실패로_끝난다(String code) {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 502(" + code + ")를 반환했습니다.",
+                null,
+                true,
+                code
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason())
+                .isEqualTo(ChatbotAnswerWriter.WEB_SEARCH_FAIL_REASON)
+                .doesNotContain("502")
+                .doesNotContain("WEB_SEARCH");
+        assertThat(message.getBasisType()).isNull();
+        assertThat(conversation.getLastMessageAt()).isEqualTo(message.getCompletedAt());
+    }
+
+    @Test
+    void 일부_조회가_실패해도_근거_있는_답변은_그대로_저장한다() {
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "REPORT", "리포트 기반", ANSWER, List.of(reportSource()), 0.72, false, null,
+                List.of(
+                        new ChatbotAiAnswerResponse.Retrieval("REPORT", "OK"),
+                        new ChatbotAiAnswerResponse.Retrieval("WEB", "TIMEOUT")
+                )
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        assertThat(message.getBasisType()).isEqualTo("REPORT");
+        // 저장 필드가 없어 조회 결과는 sources_json·generation_json에 섞지 않는다.
+        assertThat(message.getSourcesJson()).doesNotContain("retrievals").doesNotContain("TIMEOUT");
+        assertThat(message.getGenerationJson()).isNull();
+    }
+
     @Test
     void 코드가_있는_일시_장애는_기존_일반_문구를_쓴다() {
         when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
@@ -329,7 +395,7 @@ class ChatbotAnswerWriterTest {
     }
 
     @Test
-    void b10_출처_배열을_가공하지_않고_그대로_저장한다() {
+    void b10_검증을_통과한_출처를_저장하고_조회_시점을_기록한다() {
         ChatbotAiAnswerResponse.Source web = new ChatbotAiAnswerResponse.Source(
                 "WEB", null, null, "래미안 옥수 리버젠 단지 정보",
                 null, "https://example.com/a", "2026-07-31T12:00:00+00:00", null
@@ -343,7 +409,8 @@ class ChatbotAnswerWriterTest {
         assertThat(message.getSourcesJson())
                 .contains("\"sourceType\":\"REPORT\"")
                 .contains("\"sourceType\":\"WEB\"")
-                .contains("https://example.com/a");
+                .contains("https://example.com/a")
+                .contains("\"retrievedAt\":\"");
     }
 
     @Test
@@ -361,6 +428,61 @@ class ChatbotAnswerWriterTest {
 
         assertThat(message.getSourcesJson())
                 .contains("\"transactionFilter\":{\"exclusiveArea\":84.97,\"fromDate\":\"2026-04-30\"}");
+    }
+
+    @Test
+    void 출처가_모두_검증에서_버려지면_근거_없음으로_저장하고_사진을_고르지_않는다() {
+        ChatbotAiAnswerResponse.Source otherApartmentReport = new ChatbotAiAnswerResponse.Source(
+                "REPORT", 999L, 999L, "다른 단지 리포트", null, null, null, null
+        );
+        ChatbotAiAnswerResponse.Source fakeUrl = new ChatbotAiAnswerResponse.Source(
+                "WEB", null, null, "가짜 문서", null, "javascript:alert(1)", null, null
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("REPORT", "리포트 기반", ANSWER, List.of(otherApartmentReport, fakeUrl))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        assertThat(message.getContent()).isEqualTo(ANSWER);
+        assertThat(message.getBasisType()).isEqualTo("NONE");
+        assertThat(message.getBasisLabel()).isNull();
+        assertThat(message.getSourcesJson()).isEqualTo("[]");
+        verify(publicPhotoService).selectRefsJson(15L, "교통 어때요?", List.of());
+    }
+
+    @Test
+    void 일부_출처만_버려지면_근거_판정은_유지하고_남은_출처만_저장한다() {
+        ChatbotAiAnswerResponse.Source otherApartmentReport = new ChatbotAiAnswerResponse.Source(
+                "REPORT", 999L, 999L, "다른 단지 리포트", null, null, null, null
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("REPORT", "리포트 기반", ANSWER, List.of(reportSource(), otherApartmentReport))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getBasisType()).isEqualTo("REPORT");
+        assertThat(message.getBasisLabel()).isEqualTo("리포트 기반");
+        assertThat(message.getSourcesJson()).contains("\"reportId\":48").doesNotContain("999");
+        verify(publicPhotoService).selectRefsJson(15L, "교통 어때요?", List.of(48L));
+    }
+
+    @Test
+    void 출처_검증_조회가_실패하면_AI를_다시_부르지_않고_예외로_끝낸다() {
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("REPORT", "리포트 기반", ANSWER, List.of(reportSource()))
+        );
+        org.mockito.Mockito.doThrow(new org.springframework.dao.QueryTimeoutException("timeout"))
+                .when(referenceRepository).findDoneReportIds(any(), any());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> writer.generate(event()))
+                .isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+
+        // 워커가 이 예외를 받아 markFailed로 FAILED를 남긴다(ChatbotAnswerWorker). 재시도·재호출은 없다.
+        verify(aiClient, org.mockito.Mockito.times(1)).generateAnswer(any());
+        assertThat(message.getStatus()).isNotEqualTo(ChatbotMessageStatus.COMPLETED);
     }
 
     @Test

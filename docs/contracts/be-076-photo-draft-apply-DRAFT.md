@@ -221,11 +221,114 @@ ALTER TABLE field_record
 3. **분석 켜기:** 백엔드 `PHOTO_DRAFT_ANALYSIS_ENABLED=true`(사진 작업 큐 `PHOTO_JOB_ENABLED=true` 필요).
 4. 되돌리기: 설정을 끄면 새 초안은 바로 `READY`입니다. 이미 분석 중인 초안은 결과가 오면 반영되고, 안 오면 시간 초과로 `FAILED`가 됩니다.
 
+## 4-2. 전체 목록 추천 (2026-11-06 박진우·박효정 합의)
+
+내 체크리스트에 맞는 항목이 없을 때 전체 체크리스트 목록(300개)에서도 추천합니다. 사용자가 고른 항목만 진행 중 임장 체크리스트에 추가되고, 자동으로 추가하지 않습니다.
+
+### 흐름
+
+```
+초안 접수 → 관찰(OBSERVATION, 그대로)
+  → ITEM_SUGGESTION 1건 발행: candidates(내 체크리스트) + catalogCandidates(전체 목록) 함께
+      AI 1차: 관찰문 → candidates 에서 찾기 (지금과 같음)
+      AI 2차: 1차에서 어느 항목에도 안 붙은 관찰문만 → catalogCandidates 에서 찾기
+  → 결과 저장, READY
+앱: inChecklist=false 카드를 고르면
+  POST /checklist/items {itemCode} → checklistItemId 받기 → [3] 일괄 적용 (기존 그대로)
+```
+
+- 일은 지금처럼 **한 번만** 발행합니다. 1차·2차 나누기는 AI 안에서 합니다.
+- 2차는 관찰문 단위입니다. 1차에서 항목에 붙은 관찰문은 2차에 넣지 않습니다.
+- 내 체크리스트 후보가 0개여도 `catalogCandidates`가 있으면 발행합니다. AI는 그때 2차만 돕니다.
+
+### 요청 ITEM_SUGGESTION (schemaVersion 3)
+
+```json
+{"schemaVersion":3,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION",
+ "draftId":31,"photoVersion":"…",
+ "observations":[{"observationId":"obs-1","text":"…"}],
+ "candidates":[{"checklistItemId":501,"category":"주차·차량","question":"비 온 뒤 배수 상태"}],
+ "catalogCandidates":[{"itemCode":"TRN_001","category":"교통","question":"…"}]}
+```
+
+- `candidates`: 지금과 같음(내 체크리스트 항목, 최대 200개).
+- `catalogCandidates`: 전체 목록의 활성 항목 중 **사진으로 기록할 수 있는(`evidenceTypes`에 `PHOTO`) 항목만**, 그중 **내 체크리스트에 같은 제목이 없는 것**만(최대 300개, v3 목록 기준 사진 가능 226개). 서버가 미리 걸러서 AI는 중복을 신경 쓰지 않습니다. 돌아온 전체 목록 제안도 같은 후보 안에서만 받습니다. `itemCode` 최대 64자.
+  - 거리·시간·소리처럼 사진으로 답할 수 없는 항목을 새 항목으로 권하지 않으려고 뺍니다(2026-11-06 박진우·박효정 합의). `candidates`(내 체크리스트)에는 이 조건을 걸지 않습니다.
+- 필드가 새로 생겨 버전을 3으로 올립니다. 모르는 필드는 거부하는 규칙 때문입니다. 품질 점검은 1, 관찰은 2 그대로입니다.
+- AI는 2·3을 모두 받습니다. 2인데 `catalogCandidates`가 있으면 잘못된 요청으로 봅니다.
+
+### 결과 (schemaVersion 3)
+
+```json
+{"schemaVersion":3,"jobId":"pjob-…","attemptNo":1,"stage":"ITEM_SUGGESTION","status":"COMPLETED","completedAt":"…",
+ "suggestion":{"state":"SUCCEEDED","suggestions":[
+   {"observationId":"obs-1","inChecklist":true,"checklistItemId":501,"itemCode":null,
+    "observationText":"…","reason":"…","uncertainty":"LOW"},
+   {"observationId":"obs-3","inChecklist":false,"checklistItemId":null,"itemCode":"TRN_001",
+    "observationText":"…","reason":"…","uncertainty":"MEDIUM"}],
+   "meta":{"model":"…","promptVersion":"…"}}}
+```
+
+- 3이면 모든 제안에 `inChecklist`가 붙습니다. `true`면 `checklistItemId`만, `false`면 `itemCode`만 채웁니다. 둘 다 있거나 둘 다 없으면 그 제안은 버립니다.
+- AI는 null 필드를 빼고 보냅니다(1차 제안에는 `itemCode` 키가 없음). 서버는 빠진 필드를 null로 받습니다.
+- **2차가 실패하거나 시간(24초)을 넘기면** AI는 1차 결과만 `SUCCEEDED`로 보냅니다. 서버에서는 "2차 결과 없음"과 구분되지 않습니다.
+- 2차를 돌린 결과의 `meta.promptVersion`은 `photo-item-suggestion-v3+photo-catalog-suggestion-v1` 형식입니다(1차만이면 1차 버전만).
+- 2차(전체 목록) 제안 규칙: 관찰문당 1개, 전체 3개 이하, `uncertainty=HIGH`는 내지 않습니다.
+
+### 백엔드 검증과 처리 (추가)
+
+- `checklistItemId`는 `candidates` 안에, `itemCode`는 `catalogCandidates` 안에만 있어야 합니다. 벗어나면 그 제안만 버립니다.
+- 1차는 지금처럼 관찰문 하나를 여러 항목에 붙일 수 있습니다(곰팡이 → 습기·외벽).
+- 전체 목록 제안은 서버도 한 번 더 지킵니다: `HIGH`는 버리고, 관찰문당 1개, 1차 제안에 쓴 관찰문에는 붙이지 않고, 앞에서부터 3개까지만 저장합니다.
+- `suggestionVersion` 계산에 `itemCode`도 넣습니다(관찰 ID·항목 ID 또는 itemCode·관찰문 순서).
+
+### 초안 조회 `GET /photo-drafts/{draftId}` (추가 필드)
+
+```json
+{"observationId":"obs-3","inChecklist":false,"checklistItemId":null,"itemCode":"TRN_001",
+ "itemCategory":"교통","itemTitle":"…",
+ "observationText":"…","reason":"…","uncertainty":"MEDIUM"}
+```
+
+- `inChecklist=false` 제안은 앱이 제목을 모르므로 서버가 전체 목록에서 `itemCategory`·`itemTitle`을 채워 줍니다(저장하지 않고 조회 때 붙임).
+- 그 사이 사용자가 같은 항목을 추가했으면 제안은 그대로 `inChecklist=false`로 보이고, 앱이 `POST /checklist/items`를 부르면 기존 항목이 200으로 돌아옵니다.
+
+### 일괄 적용
+
+- 바꾸지 않습니다. 앱이 먼저 `POST /checklist/items`로 항목을 만들고 받은 `checklistItemId`와 그 제안의 `observationId`로 적용합니다. 적용은 관찰 ID가 지금 추천에 있는지만 보므로 그대로 통과합니다.
+
+### DB (새 마이그레이션, 번호는 작업 때 예약)
+
+```sql
+ALTER TABLE field_photo_draft_suggestion
+    ALTER COLUMN checklist_item_id DROP NOT NULL,
+    ADD COLUMN item_code VARCHAR(64) NULL,
+    ADD CONSTRAINT ck_field_photo_draft_suggestion_target
+        CHECK ((checklist_item_id IS NULL) <> (item_code IS NULL));
+CREATE UNIQUE INDEX uk_field_photo_draft_suggestion_item_code
+    ON field_photo_draft_suggestion (draft_id, item_code) WHERE item_code IS NOT NULL;
+```
+
+- 기존 `UNIQUE (draft_id, checklist_item_id)`는 NULL을 서로 다르게 보므로 그대로 둡니다.
+- 되돌리기: `item_code`가 찬 행을 지운 뒤 열·제약을 지우고 `NOT NULL`을 되돌립니다.
+
+### 배포 순서
+
+1. AI: schemaVersion 2·3을 모두 받게 배포(3일 때만 2차 추천).
+2. 백엔드: 마이그레이션(V107) + 조회 필드 추가. 설정 `PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED`(기본 false)가 꺼져 있으면 지금처럼 2로 보냅니다.
+3. 앱: `inChecklist=false` 카드 → 항목 추가 후 적용. **앱이 배포된 뒤** 설정을 켜서 3으로 보냅니다(옛 앱은 `checklistItemId`가 null인 카드를 처리하지 못합니다).
+4. 되돌리기: 설정을 끄면 다시 2로 보내 1차만 동작합니다.
+
+### 담당
+
+- 박진우: 마이그레이션, 후보 만들기(`PhotoDraftAnalysisService`), 서버 검증, 조회 필드, 앱 화면, 이 문서
+- 박효정: AI 1차·2차 추천, 시간 실측(photo_job 시작·완료 시각)
+
 ## 5. 합의할 것
 
 1. ~~AI 작업 연결 방식~~: 4장으로 합의(2026-10-30).
 2. **품질 점검(AI-003)·비식별화(AI-002) 중복:** 품질 점검은 2026-10-30 구현(같은 초안·같은 사진의 PHOTO 기록은 작업 하나를 함께 씀). 비식별화 단계는 AI-002 연결 때 같은 방식으로.
-3. **취소·방치 초안과 임시 파일 보관 기간:** 아직 미정. 안: 적용·취소되지 않은 초안은 임장 종료 뒤 7일에 `CANCELED`로 바꾸고, 어디에도 연결되지 않은 파일은 기존 미디어 정리 규칙을 따릅니다.
+3. **취소·방치 초안과 임시 파일 보관 기간:** 2026-11-04 결정(담당 박진우). 작성자의 임장 참여가 끝나고 7일이 지나도록 적용·취소되지 않은 초안(`ANALYZING`·`READY`)은 `PhotoDraftExpiryScheduler`가 1시간마다 `CANCELED`로 바꾸고 남은 분석 작업도 취소합니다. 끝난 참여에서는 사용자가 적용·취소할 수 없어 초안이 영원히 열려 있기 때문입니다. 어디에도 연결되지 않은 사진 파일은 기존 미디어 정리 규칙을 따릅니다. 스키마 변경은 없습니다.
 4. **제안 없이 적용:** AI 전이나 실패 때도 사용자가 직접 항목을 골라 적용할 수 있습니다([3]이 이미 허용).
 5. **화면(FE-006):** `ANALYZING`인 동안 초안을 다시 조회해 제안이 오면 보여 줍니다.
 

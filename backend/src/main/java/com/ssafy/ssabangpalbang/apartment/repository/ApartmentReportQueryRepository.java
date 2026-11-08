@@ -40,12 +40,17 @@ public class ApartmentReportQueryRepository {
                         SELECT r.id,
                                CAST(r.result_json AS TEXT),
                                r.completed_at,
-                               CASE WHEN rf.id IS NULL THEN FALSE ELSE TRUE END
+                               CASE WHEN rf.id IS NULL THEN FALSE ELSE TRUE END,
+                               rp.id
                         FROM report r
                         JOIN study s ON s.id = r.study_id
                         LEFT JOIN report_favorite rf
                           ON rf.report_id = r.id
                          AND rf.member_id = :memberId
+                        LEFT JOIN report_publication rp
+                          ON rp.report_id = r.id
+                         AND rp.status = 'PUBLISHED'
+                         AND rp.hidden_at IS NULL
                         WHERE r.apartment_id = :apartmentId
                           AND r.status = 'DONE'
                           AND s.deleted_at IS NULL
@@ -105,7 +110,8 @@ public class ApartmentReportQueryRepository {
                 ((Number) values[0]).longValue(),
                 (String) values[1],
                 toInstant(values[2]),
-                Boolean.TRUE.equals(values[3])
+                Boolean.TRUE.equals(values[3]),
+                values[4] == null ? null : ((Number) values[4]).longValue()
         );
     }
 

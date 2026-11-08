@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -39,11 +39,16 @@ public class ChatbotAnswerWriter {
     static final String UNAVAILABLE_FAIL_REASON =
             "현재 챗봇 답변 기능을 사용할 수 없습니다.";
 
+    /** 웹 검색 장애·시간 초과로 근거를 확인하지 못했다. "근거 없음"과 구분하고 다시 질문하도록 안내한다. */
+    static final String WEB_SEARCH_FAIL_REASON =
+            "지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.";
+
     private final ChatbotAiClient aiClient;
     private final ChatbotMessageRepository messageRepository;
     private final ChatbotConversationRepository conversationRepository;
     private final ObjectMapper objectMapper;
     private final ChatbotPublicPhotoService publicPhotoService;
+    private final ChatbotSourceValidator sourceValidator;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -87,18 +92,19 @@ public class ChatbotAnswerWriter {
                     aiException != null && aiException.isRetryable(),
                     exception
             );
+            // 웹 검색 장애(키·쿼터 소진 포함)는 몇 분 안에 풀린다는 보장이 없다. 유실 복구가 PENDING으로
+            // 되돌려 계속 다시 부르면 LLM·외부 검색 호출만 반복되므로 바로 FAILED로 끝내고 사용자가 다시 묻게 한다.
             if (deferRetryableFailure
                     && aiException != null
-                    && aiException.isRetryable()) {
+                    && aiException.isRetryable()
+                    && !aiException.isWebSearchFailure()) {
                 message.deferRetry(Instant.now());
                 return;
             }
             failAndTouch(
                     message,
                     event.conversationId(),
-                    aiException != null && aiException.isDisabled()
-                            ? UNAVAILABLE_FAIL_REASON
-                            : GENERIC_FAIL_REASON
+                    failReasonOf(aiException)
             );
             return;
         }
@@ -114,26 +120,35 @@ public class ChatbotAnswerWriter {
         }
 
         Instant completedAt = Instant.now();
-        // basisType을 재판정하지 않는다. AI-009의 결과를 그대로 저장한다.
+        // 근거 판정은 AI-009 결과를 따른다. 단, 서버 검증에서 출처가 모두 버려지면 근거 없음(NONE)으로 저장한다(BE-001).
+        ChatbotSourceValidator.Result validated =
+                sourceValidator.validate(event.apartmentId(), response, completedAt);
         message.complete(
                 response.answer(),
-                response.basisType(),
-                response.basisLabel(),
-                serializeSources(response),
+                validated.basisType(),
+                validated.basisLabel(),
+                serializeSources(validated.sources()),
                 completedAt
         );
-        // 답변이 근거로 인용한 리포트의 사진을 먼저 고른다(AI-012).
+        // 답변이 근거로 인용한(서버 검증을 통과한) 리포트의 사진을 먼저 고른다(AI-012).
         message.attachPhotoRefs(publicPhotoService.selectRefsJson(
                 event.apartmentId(),
                 event.question(),
-                response.sourcesOrEmpty().stream()
-                        .filter(Objects::nonNull)
-                        .map(ChatbotAiAnswerResponse.Source::reportId)
-                        .filter(Objects::nonNull)
-                        .toList()
+                validated.reportIds()
         ));
         message.attachGeneration(serializeGeneration(response));
+        logFailedRetrievals(event, response);
         touchConversation(event.conversationId(), completedAt);
+    }
+
+    private static String failReasonOf(ChatbotAiException aiException) {
+        if (aiException == null) {
+            return GENERIC_FAIL_REASON;
+        }
+        if (aiException.isDisabled()) {
+            return UNAVAILABLE_FAIL_REASON;
+        }
+        return aiException.isWebSearchFailure() ? WEB_SEARCH_FAIL_REASON : GENERIC_FAIL_REASON;
     }
 
     /** 생성 트랜잭션이 통째로 실패했을 때 실패만 별도로 기록한다. */
@@ -180,13 +195,31 @@ public class ChatbotAnswerWriter {
                         conversation.touchLastMessageAt(completedAt));
     }
 
-    /** AI가 준 배열을 가공하지 않고 그대로 직렬화한다. */
-    private String serializeSources(ChatbotAiAnswerResponse response) {
+    /** 서버 검증을 통과한 출처를 직렬화한다. 키 이름은 기존 {@code sources_json}과 같다. */
+    private String serializeSources(List<ChatbotSourceValidator.StoredSource> sources) {
         try {
-            return objectMapper.writeValueAsString(response.sourcesOrEmpty());
+            return objectMapper.writeValueAsString(sources);
         } catch (Exception exception) {
             log.warn("출처 직렬화에 실패했습니다.", exception);
             return null;
+        }
+    }
+
+    /**
+     * 근거는 있지만 일부 조회가 실패한 답변(PARTIAL 후보)은 저장 필드가 없어 로그로만 남긴다.
+     * 조회 종류·상태만 남기고 질문·URL은 남기지 않는다.
+     */
+    private void logFailedRetrievals(ChatbotAnswerRequestedEvent event, ChatbotAiAnswerResponse response) {
+        List<ChatbotAiAnswerResponse.Retrieval> failed = response.retrievalsOrEmpty().stream()
+                .filter(ChatbotAiAnswerResponse.Retrieval::failed)
+                .filter(ChatbotAiAnswerResponse.Retrieval::knownKind)
+                .toList();
+        if (!failed.isEmpty()) {
+            log.warn(
+                    "근거 조회 일부가 실패한 답변을 저장했습니다. messageId={}, failed={}",
+                    event.assistantMessageId(),
+                    failed.stream().map(item -> item.kind() + "=" + item.status()).toList()
+            );
         }
     }
 

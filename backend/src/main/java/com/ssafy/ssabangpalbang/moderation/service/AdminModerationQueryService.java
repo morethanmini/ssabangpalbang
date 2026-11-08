@@ -34,7 +34,7 @@ import java.util.Set;
  * 관리자 신고함·콘텐츠 조회(BE-021).
  *
  * <p>신고 대상은 PM-010 역할표대로 권한에 묶인다: {@code COMMUNITY} 게시글·댓글·채팅·멤버 평가,
- * {@code REVIEW} 아파트 리뷰, {@code AI_OPS} AI 리포트·챗봇 답변. 권한 자체는 경로 규칙
+ * {@code REVIEW} 아파트 리뷰, {@code AI_OPS} AI 리포트·챗봇 답변, {@code BM} 분양 광고·제휴 업체·중개 매물(BE-043). 권한 자체는 경로 규칙
  * (AdminSecurityConfiguration)이 검사하고, 여기서는 그 경로가 볼 수 있는 대상 유형으로만 좁힌다.
  */
 @Service
@@ -51,6 +51,7 @@ public class AdminModerationQueryService {
             case POST, COMMENT, CHAT_MESSAGE, MEMBER_REVIEW, MESSAGE -> AdminPermission.COMMUNITY;
             case APARTMENT_REVIEW -> AdminPermission.REVIEW;
             case AI_REPORT, CHATBOT_ANSWER -> AdminPermission.AI_OPS;
+            case PRESALE_CAMPAIGN, PARTNER_PROFILE, PROPERTY_LISTING -> AdminPermission.BM;
         };
     }
 
@@ -134,8 +135,8 @@ public class AdminModerationQueryService {
                 .orElseThrow(() -> new BusinessException(notFound));
     }
 
-    /** 다른 권한 경로의 대상 유형은 400. */
-    private static ContentReportTargetType requireInScope(AdminPermission scope, ContentReportTargetType type) {
+    /** 다른 권한 경로의 대상 유형은 400. 판정(ModerationDecisionService)도 같은 경로 규칙을 쓴다. */
+    static ContentReportTargetType requireInScope(AdminPermission scope, ContentReportTargetType type) {
         if (permissionOf(type) != scope) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }

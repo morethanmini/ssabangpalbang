@@ -17,6 +17,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,6 +75,9 @@ class CommentCommandServiceTest {
 
     @Mock
     private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
 
     @InjectMocks
     private CommentCommandService commentCommandService;
@@ -256,6 +260,15 @@ class CommentCommandServiceTest {
         );
 
         assertThat(response.comment().isPostAuthor()).isFalse();
+    }
+
+    @Test
+    void 내가_차단한_작성자의_글에는_댓글을_달_수_없다() {
+        ReflectionTestUtils.setField(post, "authorId", 99L);
+        when(memberBlockRepository.exists(MEMBER_ID, 99L)).thenReturn(true);
+
+        assertPostNotFound();
+        verifyNoInteractions(postCommentRepository, ugcRulesAgreementService);
     }
 
     @Test

@@ -26,6 +26,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashSet;
 import java.util.List;
 
+/**
+ * 스터디원 익명 평가를 등록한다.
+ *
+ * <p>검사 순서: 작성자 활성 → 스터디 존재 → 작성자 활성 멤버 → 취소 스터디 → 본인 → 대상 활성 멤버
+ * → 대상 활성 → 태그·신호·본문 → 중복(409, 숨긴 평가도 중복으로 본다) → 7일 소통 제한(BE-025)
+ * → UGC 운영정책 동의 → 저장. 차단 여부는 보지 않는다(차단 사실과 작성자를 드러내지 않기 위해).
+ */
 @Service
 @RequiredArgsConstructor
 public class MemberReviewService {
@@ -90,7 +97,7 @@ public class MemberReviewService {
             );
         }
 
-        ugcRulesAgreementService.requireAgreed(reviewerId);
+        ugcRulesAgreementService.requireWritable(reviewerId);
         MemberReview saved;
         try {
             saved = memberReviewRepository.saveAndFlush(

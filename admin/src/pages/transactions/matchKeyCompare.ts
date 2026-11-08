@@ -24,9 +24,22 @@ export const KEY_FIELD_LABELS: Readonly<Record<KeyField, string>> = {
   legalDong: '법정동',
 };
 
+/**
+ * 연도 비교 행 이름. 원문 buildYear(연도)와 아파트 completionYearMonth(YYYY-MM)를 같은 "준공연도"로 보여 줍니다.
+ */
+export const COMPLETION_YEAR_LABEL = '준공연도';
+
+/** "1977-06" → "1977". 4자리 연도로 시작하지 않으면 그대로 */
+export function completionYear(yearMonth: string | null | undefined): string | null {
+  if (!yearMonth) return null;
+  return /^[0-9]{4}/.test(yearMonth) ? yearMonth.slice(0, 4) : yearMonth;
+}
+
 export const MATCH_KEY_COPY = {
   rawPrefix: '원래 값: ',
   noRaw: '원래 값 없음',
+  /** 원래 값을 글자로 보여 줄 때(225 추천 표) 툴팁 첫 줄 */
+  keyPrefix: '비교한 정제 값: ',
   noKey: '정제 값을 만들 수 없어 비교하지 못해요',
   aliasSame: (kaptCode: string) => `병합으로 흡수한 단지코드 ${kaptCode}의 값과 같아요`,
   /** 227·225 비교 카드 위 안내 */
@@ -308,7 +321,7 @@ export interface CompareRowData {
   label: string;
   left: string;
   right: string;
-  /** 배경 강조. 건축연도 행(BUILD_YEAR_GAP)에만 씀. 키 3행은 글자색으로만 */
+  /** 배경 강조. 준공연도 행(BUILD_YEAR_GAP)에만 씀. 키 3행은 글자색으로만 */
   differs: boolean;
   keyTone?: KeyTone;
   leftTooltip?: string;
@@ -331,5 +344,36 @@ export function keyRow(
     keyTone: compare.tone,
     leftTooltip: compare.leftTooltip,
     rightTooltip: compare.rightTooltip,
+  };
+}
+
+/**
+ * keyTooltip 툴팁(첫 줄 = 원래 값)을 "원래 값을 글자로 보여 줄 때" 툴팁으로: 첫 줄을 정제 값으로 바꾸고 나머지 안내는 그대로.
+ * 키가 없어 비교 불가면(noKey 줄) 정제 값 줄을 넣지 않습니다(그때 text 는 원래 값이라서).
+ */
+function keyValueTooltip(text: string, tooltip: string): string {
+  const rest = tooltip.split('\n').slice(1);
+  return (
+    rest.includes(MATCH_KEY_COPY.noKey) ? rest : [`${MATCH_KEY_COPY.keyPrefix}${text}`, ...rest]
+  ).join('\n');
+}
+
+/**
+ * 키 행 하나(225 추천 표): 글자는 원래 값(fallback) 그대로, 색은 정제 값 비교 결과, 툴팁은 비교한 정제 값.
+ * 비교 불가면 keyRow 와 같이 fallback 글자만.
+ */
+export function rawKeyRow(
+  field: KeyField,
+  compare: KeyCompare | null | undefined,
+  fallback: { left: string; right: string },
+): CompareRowData {
+  const row = keyRow(field, compare, fallback);
+  if (!compare) return row;
+  return {
+    ...row,
+    left: fallback.left,
+    right: fallback.right,
+    leftTooltip: keyValueTooltip(compare.leftText, compare.leftTooltip),
+    rightTooltip: keyValueTooltip(compare.rightText, compare.rightTooltip),
   };
 }

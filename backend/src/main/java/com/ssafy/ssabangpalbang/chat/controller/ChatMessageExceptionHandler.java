@@ -24,14 +24,15 @@ public class ChatMessageExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ChatMessageExceptionHandler.class);
 
-    /** 막힌 전송은 사유 문구와 전송 ID를 함께 준다. 원문은 담지 않는다. */
+    /** 막힌 전송은 사유 문구와 전송 ID, 추가 정보(data)를 함께 준다. 원문은 담지 않는다. */
     @MessageExceptionHandler(ChatSendRejectedException.class)
     @SendToUser(value = "/queue/errors", broadcast = false)
     public ChatErrorPayload handleSendRejected(ChatSendRejectedException exception) {
         return new ChatErrorPayload(
                 exception.getErrorCode().getCode(),
                 exception.getMessage(),
-                exception.getClientMessageId()
+                exception.getClientMessageId(),
+                exception.getData()
         );
     }
 

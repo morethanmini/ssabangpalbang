@@ -80,7 +80,7 @@ public class StudyService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         Apartment apartment = apartmentRepository.findById(request.apartmentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.APARTMENT_NOT_FOUND));
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
 
         Study study = studyRepository.save(Study.create(
                 apartment.getId(),
@@ -127,9 +127,21 @@ public class StudyService {
             );
         }
         validateUpdateDetails(request);
+        Long activeMemberCount = request.capacity() == null
+                ? null
+                : validateCapacityNotBelowMembers(studyId, request.capacity());
 
-        ugcRulesAgreementService.requireAgreed(memberId);
+        ugcRulesAgreementService.requireWritable(memberId);
         study.updateDetails(request.title(), request.intro(), request.goal());
+        if (request.capacity() != null) {
+            study.changeCapacity(request.capacity());
+            // 승인으로 정원이 차면 모집을 닫는 것(StudyApplicationDecisionService)과 같은 규칙.
+            // 모집 중인데 정원을 현재 인원까지 줄이면 더는 신청·승인을 받을 수 없으므로 함께 마감한다.
+            if (study.getStatus() == StudyStatus.RECRUITING
+                    && activeMemberCount >= request.capacity()) {
+                study.closeRecruitment(Instant.now());
+            }
+        }
         return StudyUpdateResponse.from(study);
     }
 
@@ -365,8 +377,14 @@ public class StudyService {
     }
 
     private void validateUpdateDetails(StudyUpdateRequest request) {
-        if (request.title() == null && request.goal() == null && request.intro() == null) {
+        if (request.title() == null
+                && request.goal() == null
+                && request.intro() == null
+                && request.capacity() == null) {
             throw new BusinessException(ErrorCode.STUDY_UPDATE_EMPTY);
+        }
+        if (request.capacity() != null) {
+            validateCapacity(request.capacity());
         }
         if (request.title() != null
                 && (!hasVisibleText(request.title()) || request.title().length() > 200)) {
@@ -379,6 +397,25 @@ public class StudyService {
         if (request.intro() != null && request.intro().length() > 1000) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
+    }
+
+    /**
+     * 이미 참여 중인 인원(스터디장 포함)보다 정원을 작게 줄이면 멤버가 정원을 넘게 되므로 막는다.
+     * 스터디 행을 비관적 잠금으로 읽은 뒤라 동시 승인과 엇갈리지 않는다.
+     */
+    private long validateCapacityNotBelowMembers(Long studyId, int capacity) {
+        long activeMemberCount = studyMemberRepository.countByStudyIdAndStatus(
+                studyId,
+                StudyMemberStatus.ACTIVE
+        );
+        if (capacity < activeMemberCount) {
+            throw new BusinessException(
+                    ErrorCode.STUDY_CAPACITY_INVALID,
+                    "현재 참여 인원(" + activeMemberCount + "명)보다 적게 줄일 수 없습니다.",
+                    Map.of("currentMemberCount", activeMemberCount, "capacity", capacity)
+            );
+        }
+        return activeMemberCount;
     }
 
     private boolean hasVisibleText(String value) {

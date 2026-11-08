@@ -56,7 +56,8 @@ class ContentReportMessageTargetMigrationPostgresTest {
                 .hasMessageContaining("ck_content_report_target_type");
         List<Map<String, Object>> before = db.queryForList("SELECT * FROM content_report ORDER BY id");
 
-        migrate(url, null);
+        // V92까지만 올린다. 뒤 버전이 칸을 더해도(V105 decision_id) 이 비교가 깨지지 않게.
+        migrate(url, "92");
 
         assertThat(applied(db, "92")).isOne();
         assertThat(db.queryForList("SELECT * FROM content_report ORDER BY id")).isEqualTo(before);

@@ -11,6 +11,8 @@ import com.ssafy.ssabangpalbang.member.repository.MemberDataPurgeRepository;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportReason;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ContentReportCreateRequest;
+import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.Content;
+import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponses.ContentState;
 import com.ssafy.ssabangpalbang.moderation.dto.response.ContentReportResponse;
 import com.ssafy.ssabangpalbang.moderation.service.ContentReportRateLimiter;
 import com.ssafy.ssabangpalbang.moderation.service.ContentReportService;
@@ -113,6 +115,7 @@ class ContentReportPostgresTest {
         for (String table : List.of(
                 "content_report", "notification", "chatbot_message", "chatbot_conversation",
                 "chat_message", "post_comment", "post", "report", "field_session",
+                "member_review_tag", "member_review",
                 "study_member", "study", "apartment", "member"
         )) {
             jdbcTemplate.update("DELETE FROM " + table);
@@ -423,6 +426,147 @@ class ContentReportPostgresTest {
                 .hasSize(4)
                 .allSatisfy(item -> assertThat(item.report().generation().get("modelVersion").asText())
                         .isEqualTo("version-original"));
+    }
+
+    @Test
+    void 공개_평가를_신고하면_작성자가_피신고자이고_태그_좋아요_본문이_스냅샷에_남는다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long reviewId = insertMemberReview(authorId, revieweeId, true, "본문",
+                "PUNCTUAL", "SHARES_INFO");
+
+        ContentReportResponse created = report(ContentReportTargetType.MEMBER_REVIEW, reviewId,
+                ContentReportReason.ABUSE, null);
+        ContentReportResponse byReviewee = contentReportService.create(revieweeId,
+                new ContentReportCreateRequest(ContentReportTargetType.MEMBER_REVIEW, reviewId,
+                        null, ContentReportReason.ABUSE, null));
+
+        assertThat(created.duplicate()).isFalse();
+        assertThat(byReviewee.duplicate()).isFalse();
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT target_type, target_owner_id, snapshot
+                FROM content_report
+                WHERE target_id = ?
+                """, reviewId))
+                .hasSize(2)
+                .allSatisfy(row -> assertThat(row)
+                        .containsEntry("target_type", "MEMBER_REVIEW")
+                        .containsEntry("target_owner_id", authorId)
+                        .containsEntry("snapshot",
+                                "태그: 시간 약속을 잘 지켜요, 정보 공유를 잘해요\n좋아요: 예\n\n본문"));
+    }
+
+    @Test
+    void 본문_없는_평가도_태그와_좋아요로_스냅샷을_남긴다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long reviewId = insertMemberReview(authorId, revieweeId, false, null, "PUNCTUAL");
+
+        report(ContentReportTargetType.MEMBER_REVIEW, reviewId, ContentReportReason.OTHER, null);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT snapshot FROM content_report WHERE target_id = ?", String.class, reviewId
+        )).isEqualTo("태그: 시간 약속을 잘 지켜요\n좋아요: 아니오");
+    }
+
+    @Test
+    void 스냅샷_태그는_코드_알파벳순이_아니라_저장한_순서다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long reviewId = insertMemberReview(authorId, revieweeId, true, null,
+                "SHARES_INFO", "PUNCTUAL");
+
+        report(ContentReportTargetType.MEMBER_REVIEW, reviewId, ContentReportReason.OTHER, null);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT snapshot FROM content_report WHERE target_id = ?", String.class, reviewId
+        )).isEqualTo("태그: 정보 공유를 잘해요, 시간 약속을 잘 지켜요\n좋아요: 예");
+    }
+
+    @Test
+    void 숨긴_평가와_탈퇴_대기_회원이_받은_평가는_404다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long withdrawnId = insertMember("withdrawn@example.com", "탈퇴대기");
+        Long deletedId = insertMember("deleted@example.com", "파기전");
+        Long hiddenReviewId = insertMemberReview(authorId, revieweeId, true, "숨긴 평가", "PUNCTUAL");
+        jdbcTemplate.update("UPDATE member_review SET status = 'HIDDEN' WHERE id = ?", hiddenReviewId);
+        Long withdrawnReviewId = insertMemberReview(authorId, withdrawnId, true, null);
+        jdbcTemplate.update("UPDATE member SET status = 'WITHDRAWN' WHERE id = ?", withdrawnId);
+        Long deletedReviewId = insertMemberReview(authorId, deletedId, true, null);
+        jdbcTemplate.update("UPDATE member SET deleted_at = now() WHERE id = ?", deletedId);
+
+        assertTargetNotFound(ContentReportTargetType.MEMBER_REVIEW, hiddenReviewId);
+        assertTargetNotFound(ContentReportTargetType.MEMBER_REVIEW, withdrawnReviewId);
+        assertTargetNotFound(ContentReportTargetType.MEMBER_REVIEW, deletedReviewId);
+        assertTargetNotFound(ContentReportTargetType.MEMBER_REVIEW, deletedReviewId + 999_999);
+        assertThat(countReports()).isZero();
+    }
+
+    @Test
+    void 작성자가_자기_평가를_신고하면_SELF_TARGET이다() {
+        Long reviewId = insertMemberReview(reporterId, authorId, true, null);
+
+        assertThatThrownBy(() -> report(ContentReportTargetType.MEMBER_REVIEW, reviewId,
+                ContentReportReason.SPAM, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_REPORT_SELF_TARGET);
+        assertThat(countReports()).isZero();
+    }
+
+    @Test
+    void 같은_평가_재신고는_기존_신고를_돌려준다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long reviewId = insertMemberReview(authorId, revieweeId, true, "본문");
+
+        ContentReportResponse first = report(ContentReportTargetType.MEMBER_REVIEW, reviewId,
+                ContentReportReason.SPAM, null);
+        ContentReportResponse again = report(ContentReportTargetType.MEMBER_REVIEW, reviewId,
+                ContentReportReason.ABUSE, null);
+
+        assertThat(again.duplicate()).isTrue();
+        assertThat(again.reportId()).isEqualTo(first.reportId());
+        assertThat(countReports()).isEqualTo(1);
+    }
+
+    @Test
+    void 신고_뒤_평가를_숨겨도_신고와_스냅샷은_남고_관리자_원문은_HIDDEN으로_읽힌다() {
+        Long revieweeId = insertMember("reviewee@example.com", "피평가자");
+        Long reviewId = insertMemberReview(authorId, revieweeId, true, "원문", "PUNCTUAL");
+        report(ContentReportTargetType.MEMBER_REVIEW, reviewId, ContentReportReason.ABUSE, null);
+
+        jdbcTemplate.update("UPDATE member_review SET status = 'HIDDEN' WHERE id = ?", reviewId);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT snapshot FROM content_report WHERE target_id = ?", String.class, reviewId
+        )).isEqualTo("태그: 시간 약속을 잘 지켜요\n좋아요: 예\n\n원문");
+        Content content = adminReports
+                .findContent(ContentReportTargetType.MEMBER_REVIEW, reviewId)
+                .orElseThrow();
+        assertThat(content.state()).isEqualTo(ContentState.HIDDEN);
+        assertThat(content.body()).isEqualTo("원문");
+        assertThat(content.author().memberId()).isEqualTo(authorId);
+        assertThat(adminReports.findReports(ContentReportTargetType.MEMBER_REVIEW, reviewId)).hasSize(1);
+    }
+
+    private Long insertMemberReview(
+            Long reviewerId,
+            Long revieweeId,
+            boolean liked,
+            String content,
+            String... tagCodes
+    ) {
+        Long studyId = insertStudy(reviewerId);
+        Long reviewId = jdbcTemplate.queryForObject("""
+                INSERT INTO member_review (study_id, reviewer_id, reviewee_id, liked, content)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING id
+                """, Long.class, studyId, reviewerId, revieweeId, liked, content);
+        for (String tagCode : tagCodes) {
+            jdbcTemplate.update(
+                    "INSERT INTO member_review_tag (review_id, tag_code) VALUES (?, ?)",
+                    reviewId,
+                    tagCode
+            );
+        }
+        return reviewId;
     }
 
     private Long insertMember(String email, String nickname) {

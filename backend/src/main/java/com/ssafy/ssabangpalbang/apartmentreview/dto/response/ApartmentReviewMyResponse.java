@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.apartmentreview.dto.response;
 
 import com.ssafy.ssabangpalbang.apartmentreview.domain.ApartmentReviewExperienceType;
+import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationBadge;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -14,6 +15,7 @@ public record ApartmentReviewMyResponse(
         ApartmentReviewExperienceType experienceType,
         String status,
         boolean edited,
-        Instant createdAt
+        Instant createdAt,
+        VisitCertificationBadge visitCertification
 ) {
 }

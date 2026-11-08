@@ -17,6 +17,7 @@ import {
   SURFACE_COLOR,
 } from '@/constants/colors';
 import {
+  addChecklistItemFromCatalog,
   applyPhotoDraft,
   cancelPhotoDraft,
   getPhotoDraft,
@@ -25,13 +26,16 @@ import {
 } from '@/features/checklist/api/photoDrafts';
 import {
   ANALYSIS_POLL_INTERVAL_MS,
+  ANALYSIS_POLL_MAX,
   addManualCard,
   analysisNotice,
   applyKeyFor,
   buildPhotoDraftApply,
+  cardKey,
   cardsFromSuggestions,
   mergeCards,
   removeCard,
+  resolveCatalogEntries,
   shouldPollDraft,
   updateCard,
   type PhotoDraftCard,
@@ -87,6 +91,8 @@ export function PhotoDraftReviewView({
   const applyingRef = useRef(false);
   const applyKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
   const requestRef = useRef(0);
+  // 이미 내 체크리스트에 추가한 전체 목록 항목(코드 → 항목 ID). 적용을 다시 눌러도 다시 추가하지 않습니다.
+  const addedCatalogIdsRef = useRef(new Map<string, number>());
 
   const itemById = useMemo(() => new Map(items.map((item) => [item.checklistItemId, item])), [items]);
   // 체크리스트가 새로 고쳐져도 편집 중인 카드를 다시 불러오지 않도록 항목 목록은 ref로 읽습니다.
@@ -101,9 +107,11 @@ export function PhotoDraftReviewView({
       try {
         const draft = await getPhotoDraft(studyId, draftId, signal);
         if (signal?.aborted || requestId !== requestRef.current) return;
-        // 내 체크리스트에 없는 항목 추천은 보이지 않게 합니다(서버도 후보 밖 항목은 저장하지 않음).
+        // 내 항목 추천은 지금 체크리스트에 있는 것만 보입니다. 전체 목록 추천(inChecklist=false)은 그대로 둡니다.
         const fresh = cardsFromSuggestions(
-          draft.suggestions.filter((s) => itemByIdRef.current.has(s.checklistItemId)),
+          draft.suggestions.filter(
+            (s) => s.inChecklist === false || (s.checklistItemId != null && itemByIdRef.current.has(s.checklistItemId)),
+          ),
         );
         // 다시 불러와도(추천이 바뀐 경우) 직접 더한 카드와 고친 문장은 지킵니다.
         setCards((current) => mergeCards(current, fresh));
@@ -149,6 +157,7 @@ export function PhotoDraftReviewView({
   const invalidIds = useMemo(() => new Set(plan.invalidItemIds), [plan.invalidItemIds]);
   const selectedCount = cards.filter((card) => card.selected).length;
   const cardIds = useMemo(() => new Set(cards.map((card) => card.checklistItemId)), [cards]);
+  const catalogSelectedCount = cards.filter((card) => card.selected && card.checklistItemId === null).length;
 
   const editCards = useCallback((change: (current: PhotoDraftCard[]) => PhotoDraftCard[]) => {
     setApplyError(null);
@@ -203,18 +212,36 @@ export function PhotoDraftReviewView({
       setApplyError('관찰문이 비었거나 2000자를 넘는 항목이 있어요. 고친 뒤 다시 적용해 주세요.');
       return;
     }
-    const applyKey = applyKeyFor(plan.entries, applyKeyRef.current, newKey);
-    applyKeyRef.current = applyKey;
     applyingRef.current = true;
     setIsApplying(true);
     setApplyError(null);
+    // 고른 전체 목록 항목을 먼저 내 체크리스트에 추가합니다. 실패하면 적용하지 않습니다.
+    const addedNow: number[] = [];
+    try {
+      for (const { itemCode } of plan.catalogEntries) {
+        if (addedCatalogIdsRef.current.has(itemCode)) continue;
+        const added = await addChecklistItemFromCatalog(studyId, itemCode);
+        addedCatalogIdsRef.current.set(itemCode, added.checklistItemId);
+        addedNow.push(added.checklistItemId);
+      }
+    } catch (error) {
+      setApplyError(error instanceof Error ? error.message : '체크리스트에 항목을 추가하지 못했습니다.');
+      // 일부만 추가됐으면 목록에 보이도록 새로 고칩니다(추가된 항목은 비어 있는 채로 남음).
+      if (addedNow.length > 0) onApplied(addedNow);
+      applyingRef.current = false;
+      setIsApplying(false);
+      return;
+    }
+    const entries = resolveCatalogEntries(plan, addedCatalogIdsRef.current);
+    const applyKey = applyKeyFor(entries, applyKeyRef.current, newKey);
+    applyKeyRef.current = applyKey;
     try {
       const result = await applyPhotoDraft(
         studyId,
         draftId,
         applyKey.key,
         loadState.draft.suggestionVersion,
-        plan.entries,
+        entries,
       );
       dropFocus();
       onApplied(result.records.map((record) => record.checklistItemId));
@@ -234,6 +261,8 @@ export function PhotoDraftReviewView({
       }
       // 네트워크 오류 등은 같은 내용으로 다시 누르면 같은 키라 중복 기록되지 않습니다.
       setApplyError(error instanceof Error ? error.message : '고른 항목에 기록하지 못했습니다.');
+      // 방금 추가한 항목은 체크리스트에 보이도록 새로 고칩니다.
+      if (addedNow.length > 0) onApplied(addedNow);
     } finally {
       applyingRef.current = false;
       setIsApplying(false);
@@ -307,30 +336,46 @@ export function PhotoDraftReviewView({
         </View>
       ) : (
         <>
-          <Text style={styles.notice}>
-            {analysisNotice(loadState.draft.analysis.state, cards.filter((c) => c.observationId).length)}
-          </Text>
+          {loadState.draft.status === 'ANALYZING' && pollCount < ANALYSIS_POLL_MAX ? (
+            // 분석 중에는 기다리는 중인 게 바로 보이도록 눈에 띄는 상자로 보여 줍니다.
+            <View accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.waitingBox}>
+              <ActivityIndicator color={PRIMARY_COLOR} size="large" />
+              <View style={styles.waitingTextColumn}>
+                <Text style={styles.waitingTitle}>사진을 분석하고 있어요. 잠시만 기다려 주세요</Text>
+                <Text style={styles.mutedText}>맞춤 체크리스트를 찾고 있어요. 잠시만 기다려주세요!</Text>
+              </View>
+            </View>
+          ) : (
+            <Text style={styles.notice}>
+              {loadState.draft.status === 'ANALYZING'
+                ? '분석이 오래 걸리고 있어요. 기록할 항목을 직접 골라 주세요.'
+                : analysisNotice(loadState.draft.analysis.state, cards.filter((c) => c.observationId).length)}
+            </Text>
+          )}
 
           {cards.map((card) => {
-            const item = itemById.get(card.checklistItemId);
+            const key = cardKey(card);
+            const isCatalog = card.checklistItemId === null;
+            const item = isCatalog ? undefined : itemById.get(card.checklistItemId as number);
+            const title = item?.title ?? card.itemTitle ?? '알 수 없는 항목';
             return (
               <View
-                key={card.checklistItemId}
+                key={String(key)}
                 style={[
                   styles.card,
                   card.selected && styles.cardSelected,
-                  invalidIds.has(card.checklistItemId) && styles.cardInvalid,
+                  invalidIds.has(key) && styles.cardInvalid,
                 ]}
               >
                 <Pressable
-                  accessibilityLabel={`${item?.title ?? '항목'}에 기록`}
+                  accessibilityLabel={
+                    isCatalog ? `${title}, 내 체크리스트에 없는 항목, 추가하고 기록` : `${title}에 기록`
+                  }
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: card.selected }}
                   onPress={() => {
                     if (card.selected) dropFocus();
-                    editCards((current) =>
-                      updateCard(current, card.checklistItemId, { selected: !card.selected }),
-                    );
+                    editCards((current) => updateCard(current, key, { selected: !card.selected }));
                   }}
                   style={styles.cardHeader}
                 >
@@ -340,21 +385,28 @@ export function PhotoDraftReviewView({
                     size={20}
                   />
                   <Text numberOfLines={2} style={styles.cardTitle}>
-                    {item?.title ?? '알 수 없는 항목'}
+                    {title}
                   </Text>
+                  {isCatalog && <Text style={styles.newBadge}>새 항목</Text>}
                   {card.uncertainty === 'HIGH' && <Text style={styles.warnBadge}>추가 확인 필요</Text>}
                   {item?.isCompleted && <Text style={styles.doneBadge}>이미 완료</Text>}
                 </Pressable>
+                {isCatalog ? (
+                  <Text style={styles.mutedText}>
+                    내 체크리스트에 없는 항목이에요{card.itemCategory ? `(${card.itemCategory})` : ''}. 고르고 기록하면
+                    체크리스트에 추가돼요.
+                  </Text>
+                ) : null}
                 {card.reason ? <Text style={styles.mutedText}>추천 이유: {card.reason}</Text> : null}
 
                 {card.selected && (
                   <>
                     <BottomSheetTextInput
-                      accessibilityLabel={`${item?.title ?? '항목'} 관찰문`}
+                      accessibilityLabel={`${title} 관찰문`}
                       multiline
                       onBlur={() => onInputFocusChange(false)}
                       onChangeText={(text) =>
-                        editCards((current) => updateCard(current, card.checklistItemId, { text }))
+                        editCards((current) => updateCard(current, key, { text }))
                       }
                       onFocus={() => onInputFocusChange(true)}
                       placeholder="사진에서 본 것을 적어 주세요"
@@ -367,13 +419,13 @@ export function PhotoDraftReviewView({
                         <Text style={styles.mutedText}>이미 확인 완료된 항목이에요. 완료는 그대로 둬요.</Text>
                       ) : (
                         <Pressable
-                          accessibilityLabel={`${item?.title ?? '항목'} 확인 완료로 표시`}
+                          accessibilityLabel={`${title} 확인 완료로 표시`}
                           accessibilityRole="switch"
                           accessibilityState={{ checked: card.complete }}
                           hitSlop={6}
                           onPress={() =>
                             editCards((current) =>
-                              updateCard(current, card.checklistItemId, { complete: !card.complete }),
+                              updateCard(current, key, { complete: !card.complete }),
                             )
                           }
                           style={styles.toggleRow}
@@ -388,12 +440,12 @@ export function PhotoDraftReviewView({
                       )}
                       {card.observationId === null && (
                         <Pressable
-                          accessibilityLabel={`${item?.title ?? '항목'} 빼기`}
+                          accessibilityLabel={`${title} 빼기`}
                           accessibilityRole="button"
                           hitSlop={6}
                           onPress={() => {
                             dropFocus();
-                            editCards((current) => removeCard(current, card.checklistItemId));
+                            editCards((current) => removeCard(current, key));
                           }}
                         >
                           <Text style={styles.linkText}>빼기</Text>
@@ -443,6 +495,12 @@ export function PhotoDraftReviewView({
             &apos;확인 완료&apos;는 현장에서 확인했다는 표시예요. 상태가 좋다는 뜻은 아니에요.
           </Text>
 
+          {catalogSelectedCount > 0 && (
+            <Text style={styles.mutedText}>
+              새 항목 {catalogSelectedCount}개는 기록할 때 내 체크리스트에 추가돼요.
+            </Text>
+          )}
+
           {applyError && <Text style={styles.errorText}>{applyError}</Text>}
 
           <Pressable
@@ -490,6 +548,16 @@ const styles = StyleSheet.create({
   photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 12, backgroundColor: '#E9EEEB' },
   centerBox: { alignItems: 'center', gap: 10, paddingVertical: 16 },
   notice: { fontSize: 12, color: DARK_GREEN_COLOR, lineHeight: 17 },
+  waitingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: '#E4FFF0',
+  },
+  waitingTextColumn: { flex: 1, gap: 4 },
+  waitingTitle: { fontSize: 14, fontFamily: TAB_LABEL_FONT_BOLD, color: DARK_GREEN_COLOR },
   mutedText: { fontSize: 12, color: MUTED_TEXT_COLOR, lineHeight: 17 },
   errorText: { fontSize: 12, color: ERROR_COLOR },
   card: {
@@ -505,6 +573,7 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   cardTitle: { flex: 1, fontSize: 13, fontWeight: '700', color: DARK_GREEN_COLOR },
   warnBadge: { fontSize: 11, fontWeight: '700', color: ERROR_COLOR },
+  newBadge: { fontSize: 11, fontWeight: '700', color: PRIMARY_COLOR },
   doneBadge: { fontSize: 11, color: MUTED_TEXT_COLOR },
   textInput: {
     minHeight: 44,

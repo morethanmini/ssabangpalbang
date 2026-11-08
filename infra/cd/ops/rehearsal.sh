@@ -10,7 +10,8 @@
 #      settings application-prod.yaml sets (validate-on-migrate true, baseline-on-migrate false;
 #      everything else is the Flyway default there too)
 #   6. every pre-existing table keeps its row count; new tables listed
-# On PASS writes $OPS_STATE/rehearsal/<sha>.pass, which the deploy step requires.
+# On PASS writes $OPS_STATE/rehearsal/<sha>.pass, which the deploy step requires. A passed marker of
+# the same sha and production Flyway state is reused (no new dump) unless F104_REHEARSAL_FRESH=yes.
 
 umask 077
 export LC_ALL=C
@@ -60,8 +61,12 @@ PENDING=$(gate_value "$WORK/gate.out" PENDING_COUNT)
 
 # Reuse a passed rehearsal of the same sha while production's Flyway state is unchanged: the gate
 # above just re-validated the applied history, and the sha's migration files cannot change.
+# F104_REHEARSAL_FRESH=yes (-RehearsalFresh, S15P31F104-98) skips the reuse and takes a new dump,
+# e.g. as backup/restore evidence; the marker is rewritten only when this run passes.
 MARKER=$OPS_STATE/rehearsal/$SHA.pass
-if [ -f "$MARKER" ] && grep -qx "prod_top=$PROD_TOP" "$MARKER" && grep -qx "release_top=$RELEASE_TOP" "$MARKER"; then
+if [ "${F104_REHEARSAL_FRESH:-}" = yes ]; then
+  kv REHEARSAL_FRESH yes
+elif [ -f "$MARKER" ] && grep -qx "prod_top=$PROD_TOP" "$MARKER" && grep -qx "release_top=$RELEASE_TOP" "$MARKER"; then
   kv REHEARSAL_REUSED "$MARKER"
   grep -E '^(at|backup|backup_sha256)=' "$MARKER"
   kv F104_OPS_RESULT PASS
@@ -76,7 +81,7 @@ NEED_BYTES=$(( DB_BYTES * 3 + 2 * 1024 * 1024 * 1024 ))
 kv DB_BYTES "$DB_BYTES"; kv HOST_FREE_BYTES "$FREE_BYTES"
 [ "$FREE_BYTES" -ge "$NEED_BYTES" ] || fail INSUFFICIENT_DISK "free=$FREE_BYTES need=$NEED_BYTES"
 DUMP=$WORK/prod-$TS.dump
-docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' > "$DUMP" 2>"$WORK/dump.err" \
+docker exec "$PG" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl --exclude-table-data=public.identity_verification_request' > "$DUMP" 2>"$WORK/dump.err" \
   || fail PG_DUMP_FAILED "$(tail -3 "$WORK/dump.err" | mask | tr '\n' ' ')"
 [ -s "$DUMP" ] || fail PG_DUMP_EMPTY "$DUMP"
 sha256sum "$DUMP" > "$DUMP.sha256"

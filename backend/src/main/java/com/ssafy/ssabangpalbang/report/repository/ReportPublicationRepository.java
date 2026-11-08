@@ -231,11 +231,23 @@ public class ReportPublicationRepository {
                 .optional();
     }
 
+    /** 운영자가 숨긴 공개본(BE-027)은 살아 있어도 비어 있다. */
     public Optional<Long> findLivePublicationId(Long reportId) {
-        return jdbc.sql("SELECT id FROM report_publication WHERE report_id = :reportId AND status = 'PUBLISHED'")
+        return jdbc.sql("""
+                        SELECT id FROM report_publication
+                        WHERE report_id = :reportId AND status = 'PUBLISHED' AND hidden_at IS NULL
+                        """)
                 .param("reportId", reportId)
                 .query(Long.class)
                 .optional();
+    }
+
+    /** 운영자가 숨긴 공개본이 있는가(BE-027). 철회된 뒤에도 복구 전까지 남는다. */
+    public boolean hasHiddenPublication(Long reportId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM report_publication WHERE report_id = :reportId AND hidden_at IS NOT NULL)")
+                .param("reportId", reportId)
+                .query(Boolean.class)
+                .single();
     }
 
     /** 리포트 행을 잠근 상태에서 부른다. 버전은 그 리포트의 마지막 버전 다음이다. */
@@ -267,6 +279,7 @@ public class ReportPublicationRepository {
                         JOIN apartment a ON a.id = r.apartment_id
                         WHERE p.id = :publicationId
                           AND p.status = 'PUBLISHED'
+                          AND p.hidden_at IS NULL
                           AND r.status = 'DONE'
                           AND s.deleted_at IS NULL
                           AND s.canceled_at IS NULL

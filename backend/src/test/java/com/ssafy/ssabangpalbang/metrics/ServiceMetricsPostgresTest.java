@@ -53,6 +53,19 @@ class ServiceMetricsPostgresTest {
         service.expire();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event WHERE member_id=?",Long.class,member)).isZero();
     }
+    @Test void financialFactsHaveNoMemberIdNamespaceEvenOnInternalNumericPort() {
+        tx.executeWithoutResult(s->service.consent(member,"test-consent"));
+        for(var type:List.of(MetricType.CONTRACT_SIGNED,MetricType.INVOICE_ISSUED,MetricType.PAYMENT_RECEIVED))
+            assertThatThrownBy(()->tx.execute(s->service.recordServer(member,type,7L))).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event",Long.class)).isZero();
+    }
+    @Test void legacyFinancialRowsAreExcludedWithoutRewritingStoredHistory() {
+        tx.executeWithoutResult(s->service.consent(member,"test-consent"));
+        tx.execute(s->service.recordServer(member,MetricType.ONBOARDING_COMPLETED,member));
+        jdbc.update("INSERT INTO service_metric_event(member_id,event_id,event_type,origin,resource_kind,placement,fingerprint,occurred_at,expires_at) VALUES (?,?,'PAYMENT_RECEIVED','SERVER','GENERAL','APP',repeat('a',64),?,?)",member,UUID.randomUUID(),java.sql.Timestamp.from(now),java.sql.Timestamp.from(now.plusSeconds(3600)));
+        assertThat(service.summary(LocalDate.parse("2026-10-30"),LocalDate.parse("2026-10-31"))).singleElement().satisfies(r->assertThat(r.eventType()).isEqualTo("ONBOARDING_COMPLETED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_metric_event",Long.class)).isEqualTo(2);
+    }
     @Test void reconcilesRealOnboardingFactOnlyAfterConsentAndWithoutProfileContent() {
         tx.executeWithoutResult(s->service.consent(member,"test-consent"));
         jdbc.update("INSERT INTO member_preference(member_id,purpose,created_at,updated_at,onboarding_completed_at) VALUES (?,'RESIDENCE',?,?,?)",member,java.sql.Timestamp.from(now),java.sql.Timestamp.from(now),java.sql.Timestamp.from(now));

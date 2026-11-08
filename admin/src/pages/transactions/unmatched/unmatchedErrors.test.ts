@@ -6,11 +6,9 @@ import { ApiError, SessionExpiredError } from '@/api/client';
 import {
   describeUnmatchedError,
   exclusionExistingCount,
-  recollectRejectedMessage,
   relinkUrlFromError,
   toExclusionFieldErrors,
   toLinkFieldErrors,
-  toRecollectFieldErrors,
 } from './unmatchedErrors';
 
 const APT_SEQ = '11680-9999';
@@ -91,22 +89,6 @@ describe('문구', () => {
     );
   });
 
-  it('재수집 거절 원인 라벨, 모르는 원인은 코드 그대로', () => {
-    const rejected = (cause: unknown) =>
-      new ApiError(409, 'ADMIN_TRANSACTION_RECOLLECT_REJECTED', 'x', { cause });
-    expect(recollectRejectedMessage(rejected('RUN_KEY_EXHAUSTED'))).toContain(
-      '오늘 실행 키를 다 썼어요',
-    );
-    expect(recollectRejectedMessage(rejected('LAUNCH_REJECTED'))).toContain(
-      '적재 Job 등록이 거절됐어요',
-    );
-    expect(recollectRejectedMessage(rejected('OTHER'))).toContain('OTHER');
-    expect(recollectRejectedMessage(new ApiError(409, 'X', 'x'))).toBeNull();
-    expect(describeUnmatchedError(rejected('RUN_KEY_EXHAUSTED'))).toContain(
-      '오늘 실행 키를 다 썼어요',
-    );
-  });
-
   it('대상 아파트 없음은 id 를 넣는다', () => {
     expect(
       describeUnmatchedError(new ApiError(404, 'APARTMENT_NOT_FOUND', 'x', { apartmentId: 3382 })),
@@ -141,12 +123,5 @@ describe('칸 오류 매핑', () => {
   it('제외 폼: reason·aptDong', () => {
     expect(toExclusionFieldErrors(invalid('reason'))).toEqual({ reason: '확인해 주세요' });
     expect(toExclusionFieldErrors(invalid('gapId'))).toEqual({});
-  });
-
-  it('재수집: lawdCodes·fromYm', () => {
-    expect(toRecollectFieldErrors(invalid('lawdCodes'))).toEqual({ lawdCodes: '확인해 주세요' });
-    expect(toRecollectFieldErrors(invalid('fromYm', '기간은 240개월 이하'))).toEqual({
-      fromYm: '기간은 240개월 이하',
-    });
   });
 });

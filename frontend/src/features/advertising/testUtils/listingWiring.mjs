@@ -74,7 +74,7 @@ export async function listingLiveRender() {
   assert.ok(branch, 'validated LIVE branch');
   return (
     await compile(
-      `export function render(React,live,listingCardForDisplay,listingDetailMedia,imageSource,back){const ListingDetailScene='scene',env={apiBaseUrl:'https://api.example.test'};${branch.getText(f)}return null;}`,
+      `export function render(React,live,listingCardForDisplay,listingDetailMedia,imageSource,back){const ListingDetailScene='scene',env={apiBaseUrl:'https://api.example.test'},openInquiry=()=>{};${branch.getText(f)}return null;}`,
     )
   ).render;
 }

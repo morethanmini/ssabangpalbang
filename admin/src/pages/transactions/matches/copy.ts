@@ -50,7 +50,7 @@ export const DETAIL_COPY = {
   noCandidates: '자동으로 찾은 다른 후보가 없어요. 표기 차이로 못 찾았을 수 있어요.',
   candidatesTitle: '같은 주소 다른 후보',
   candidateNote:
-    '후보 쪽은 값만 나란히 보여 줘요(서버 경고는 지금 연결된 아파트에만 계산돼요). 이름·단지코드·준공연월·세대수·위치로 구분해 주세요.',
+    '후보 쪽은 값만 나란히 보여 줘요(서버 경고는 지금 연결된 아파트에만 계산돼요). 이름·단지코드·준공연도·세대수·위치로 구분해 주세요.',
   moreCandidates: '나머지 후보(상세는 링크에서 확인)',
   transactionsTitle: '저장 거래',
   mixedDongNote:

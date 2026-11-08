@@ -32,7 +32,7 @@ import {
 import { isNotFoundError } from '@/api/apiErrors';
 import { BRAND, SOFT_SHADOW } from '@/brand';
 import { ApartmentSourceTag } from '@/components/apartment/ApartmentSourceTag';
-import { CoordinateMap } from '@/components/apartment/CoordinateMap';
+import { KakaoCoordinateMap } from '@/components/apartment/KakaoCoordinateMap';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -283,7 +283,7 @@ function ApartmentDetail({ id }: { id: number }) {
       </Card>
 
       <Card title="좌표" variant="borderless" style={{ borderRadius: 20, boxShadow: SOFT_SHADOW }}>
-        <CoordinateMap
+        <KakaoCoordinateMap
           latitude={detail.latitude}
           longitude={detail.longitude}
           readOnly

@@ -404,6 +404,7 @@ export function ApartmentDetailScene({
         apartmentId={detail.apartmentId}
         districtCode={detail.districtCode}
         reserveChatbotSpace={onOpenChatbot !== undefined}
+        reserveEntryRowSpace={onOpenTransactions !== undefined || onOpenReviews !== undefined}
       />
 
       {onOpenTransactions !== undefined || onOpenReviews !== undefined ? (

@@ -53,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "author_id BIGINT NOT NULL, "
                 + "content TEXT NOT NULL, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "hidden_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "
                 + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL)",
         "CREATE TABLE member_block ("

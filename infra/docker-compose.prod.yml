@@ -190,6 +190,14 @@ services:
       MEDIA_GATEWAY_CONNECT_TIMEOUT: ${MEDIA_GATEWAY_CONNECT_TIMEOUT:-3s}
       MEDIA_GATEWAY_READ_TIMEOUT: ${MEDIA_GATEWAY_READ_TIMEOUT:-10s}
       MEDIA_STT_RETENTION: ${MEDIA_STT_RETENTION:-24h}
+      SSABANGPALBANG_BM_PHOTOS_ENABLED: ${SSABANGPALBANG_BM_PHOTOS_ENABLED:-false}
+      SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS: ${SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS:-}
+      # AI-002 GPU 가리기(GPU가 터널로 폴링)와 사진 분석. 운영 서버 파일에 먼저 반영된 값과 같다.
+      DEIDENTIFICATION_ENABLED: ${DEIDENTIFICATION_ENABLED:-false}
+      DEIDENTIFICATION_INTERNAL_TOKEN: ${DEIDENTIFICATION_INTERNAL_TOKEN:-}
+      PHOTO_JOB_ENABLED: ${PHOTO_JOB_ENABLED:-false}
+      PHOTO_DRAFT_ANALYSIS_ENABLED: ${PHOTO_DRAFT_ANALYSIS_ENABLED:-false}
+      PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED: ${PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED:-false}
       CHATBOT_AI_BASE_URL: ${CHATBOT_AI_BASE_URL:-http://ai:8000}
       CHATBOT_AI_READ_TIMEOUT: ${CHATBOT_AI_READ_TIMEOUT:-60s}
 
@@ -254,6 +262,11 @@ services:
 
       # 탈퇴 회원 개인정보 파기 스케줄러(S15P31F104-123). 기본은 꺼짐, 운영 확인 후 true로 켠다.
       SSABANGPALBANG_MEMBER_PURGE_ENABLED: ${SSABANGPALBANG_MEMBER_PURGE_ENABLED:-false}
+      # 위치정보 이용 기록 원장(S15P31F104-127). 기록은 항상 켜져 있고 파기만 플래그로 켠다(기본 꺼짐).
+      # 보존 기간은 미정(Q9)이며 180일은 144(사업자 지위) 결과 전 잠정값이다. 열람 관리자 ID가 비면 관리자 열람은 모두 거부된다.
+      SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS: ${SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS:-180}
+      SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED: ${SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED:-false}
+      SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS: ${SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS:-}
       # 웹 계정 삭제(S15P31F104-122) 간편 로그인 본인 확인 콜백의 공개 주소. 비면 앱 로컬 기본값(127.0.0.1)이 쓰여 콜백이 깨진다.
       SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL: ${SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL:-https://ssabangpalbang.kr}
       # 웹 계정 삭제 페이지 하단 문의처. 비면 문의 줄이 숨겨진다. 앱 고객지원 메일(frontend legal.ts SUPPORT_EMAIL)과 같게 둔다.
@@ -305,13 +318,19 @@ services:
 
     environment:
       AI_PROVIDER: ${AI_PROVIDER:-gms-gemini}
-      AI_API_BASE_URL: ${AI_API_BASE_URL:-}
+      # 체크리스트 AI 생성·선택과 리포트 워커가 쓰는 공용 모델(GMS Gemini). 키는 AI_API_KEY(=GMS_KEY).
+      AI_API_BASE_URL: ${AI_API_BASE_URL:-https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
       AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-}
+      AI_MODEL: ${AI_MODEL:-gemini-3.5-flash}
       CHATBOT_AI_PROVIDER: ${CHATBOT_AI_PROVIDER:-}
       CHATBOT_AI_API_BASE_URL: ${CHATBOT_AI_API_BASE_URL:-}
       CHATBOT_AI_API_KEY: ${CHATBOT_AI_API_KEY:-}
       CHATBOT_AI_MODEL: ${CHATBOT_AI_MODEL:-}
+      # AI-005 사진 항목 추천 전용. 키는 기존 GMS_KEY를 그대로 넘긴다.
+      PHOTO_SUGGESTION_AI_PROVIDER: ${PHOTO_SUGGESTION_AI_PROVIDER:-gms-gemini}
+      PHOTO_SUGGESTION_AI_API_BASE_URL: ${PHOTO_SUGGESTION_AI_API_BASE_URL:-https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
+      PHOTO_SUGGESTION_AI_API_KEY: ${GMS_KEY:-}
+      PHOTO_SUGGESTION_AI_MODEL: ${PHOTO_SUGGESTION_AI_MODEL:-gemini-3.5-flash}
       AI_TEMPERATURE: ${AI_TEMPERATURE:-}
       AI_JSON_RETRY_COUNT: ${AI_JSON_RETRY_COUNT:-2}
       AI_STRUCTURED_OUTPUT: ${AI_STRUCTURED_OUTPUT:-true}
@@ -347,13 +366,16 @@ services:
       AI_REPORT_DB_PASSWORD: ${AI_REPORT_DB_PASSWORD:-}
       AI_REPORT_DB_CONNECT_TIMEOUT_SECONDS: ${AI_REPORT_DB_CONNECT_TIMEOUT_SECONDS:-5}
       AI_REPORT_DB_STATEMENT_TIMEOUT_MS: ${AI_REPORT_DB_STATEMENT_TIMEOUT_MS:-5000}
-      # AI-008 RAG 색인 · 검색 (DB 계정은 AI_REPORT_DB_* 를 재사용한다)
+      # AI-008 RAG 색인 · 검색. RAG_DB_* 가 비면 이전처럼 AI_REPORT_DB_* 를 쓴다(리포트 전용 계정 분리 전 호환).
       RAG_ENABLED: ${RAG_ENABLED:-false}
       RAG_DB_HOST: postgres
       RAG_DB_PORT: 5432
       RAG_DB_NAME: ${POSTGRES_DB}
-      RAG_DB_USER: ${AI_REPORT_DB_USER:-}
-      RAG_DB_PASSWORD: ${AI_REPORT_DB_PASSWORD:-}
+      RAG_DB_USER: ${RAG_DB_USER:-${AI_REPORT_DB_USER:-}}
+      RAG_DB_PASSWORD: ${RAG_DB_PASSWORD:-${AI_REPORT_DB_PASSWORD:-}}
+      # 리포트 RAG 색인(apartment_rag_document 쓰기) 전용 계정. 비면 색인도 RAG_DB_*를 쓴다.
+      RAG_INDEX_DB_USER: ${RAG_INDEX_DB_USER:-}
+      RAG_INDEX_DB_PASSWORD: ${RAG_INDEX_DB_PASSWORD:-}
       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-dragonkue/multilingual-e5-small-ko-v2}
       VOICE_DISTRIBUTION_MIN_SCORE: ${VOICE_DISTRIBUTION_MIN_SCORE:-0.60}
       VOICE_DISTRIBUTION_MIN_MARGIN: ${VOICE_DISTRIBUTION_MIN_MARGIN:-0.02}
@@ -373,6 +395,8 @@ services:
       WEB_SEARCH_TIMEOUT_SECONDS: ${WEB_SEARCH_TIMEOUT_SECONDS:-10}
       WEB_SEARCH_COLLECTIONS: ${WEB_SEARCH_COLLECTIONS:-web,blog}
       WEB_SEARCH_MAX_AGE_DAYS: ${WEB_SEARCH_MAX_AGE_DAYS:-1095}
+      # 사진 품질 점검(AI-003)·항목 추천(AI-005) Kafka 소비. app과 같은 값을 써야 일감이 처리된다.
+      PHOTO_JOB_ENABLED: ${PHOTO_JOB_ENABLED:-false}
       STT_ENABLED: ${STT_ENABLED:-true}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       STT_KAFKA_REQUEST_TOPIC: ${STT_KAFKA_REQUEST_TOPIC:-field-visit.stt.request.v1}
@@ -436,6 +460,30 @@ services:
 
     # Must be >= ReportKafkaWorker shutdown_grace_seconds (default 30s).
     stop_grace_period: 40s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - ssabang-prod-network
+
+  # INF-008(239) Media Gateway. 자동 배포 대상(app, ai)이 아니라 `--profile media`로 따로 올린다.
+  media-gateway:
+    build:
+      context: ../media-gateway
+      dockerfile: Dockerfile
+    image: ${MEDIA_GATEWAY_IMAGE:-ssabangpalbang-media-gateway:prod}
+    profiles: ["media"]
+    restart: unless-stopped
+
+    environment:
+      MEDIA_GATEWAY_INTERNAL_TOKEN: ${MEDIA_GATEWAY_INTERNAL_TOKEN:-}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
+      AWS_REGION: ${MEDIA_AWS_REGION:-ap-northeast-2}
+      AWS_ACCESS_KEY_ID: ${MEDIA_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${MEDIA_AWS_SECRET_ACCESS_KEY:-}
 
     logging:
       driver: json-file

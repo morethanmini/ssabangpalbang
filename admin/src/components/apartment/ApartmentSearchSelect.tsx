@@ -16,6 +16,8 @@ import { ApartmentSourceTag } from './ApartmentSourceTag';
 
 const DEBOUNCE_MS = 300;
 const SIZE = 20;
+/** 옵션 한 줄 높이(출처 태그 포함). visibleCount 로 목록 높이를 정할 때 씁니다 */
+const OPTION_HEIGHT = 32;
 
 export interface ApartmentSearchSelectProps {
   value: number | null | undefined;
@@ -25,6 +27,8 @@ export interface ApartmentSearchSelectProps {
   excludeIds?: readonly number[];
   placeholder?: string;
   disabled?: boolean;
+  /** 드롭다운에 한 번에 보이는 결과 수(나머지는 스크롤). 없으면 antd 기본 높이 */
+  visibleCount?: number;
 }
 
 function optionText(item: AdminApartmentListItem) {
@@ -43,6 +47,7 @@ export function ApartmentSearchSelect({
   excludeIds = [],
   placeholder = '단지명·주소·단지코드로 검색',
   disabled,
+  visibleCount,
 }: ApartmentSearchSelectProps) {
   const [input, setInput] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -87,6 +92,8 @@ export function ApartmentSearchSelect({
       disabled={disabled}
       allowClear
       loading={isFetching}
+      listHeight={visibleCount ? visibleCount * OPTION_HEIGHT : undefined}
+      listItemHeight={visibleCount ? OPTION_HEIGHT : undefined}
       showSearch={{ onSearch: setInput, filterOption: false, searchValue: input }}
       onChange={(id, option) => {
         const item = Array.isArray(option)

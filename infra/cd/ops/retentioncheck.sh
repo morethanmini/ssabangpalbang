@@ -9,9 +9,16 @@
 #      ABSENT/OTHER only), stored and not yet destroyed originals, originals past destroy_after, admin
 #      views and denials of the last 31 days (monthly access check, PM-010 #6). Before V88 is applied
 #      the counts print TABLE_ABSENT (to_regclass guard).
+#   2-2. location usage ledger (S15P31F104-127, V103): the ledger purge flag (true/false/ABSENT/OTHER),
+#      the retention days the app uses (integer or code default 180, provisional until Q9 is decided),
+#      ledger rows, rows past that retention, admin view denials of the last 31 days (location_ledger_view_audit),
+#      and field visit start hashes of sessions ended 30+ days ago (Q8). Before V103 the ledger and view
+#      audit counts print TABLE_ABSENT.
 #   3. database dumps on the host and their age in days (retention 30 days, Q1 = S15P31F104-230),
 #      whether infra/backup/f104-backup-retention is installed and what its last run logged
-#   4. log settings: Docker LogConfig per container, nginx logrotate, PostgreSQL log settings
+#   4. log settings: Docker LogConfig per container, nginx logrotate, whether the nginx access log
+#      format writes query strings, personal-data-like line counts in the app/ai logs of the last
+#      7 days (counts only, S15P31F104-98), PostgreSQL log settings
 #   5. Kafka STT topic retention.ms, Redis appendonly (from the container command, no AUTH)
 # Changes nothing. Prints counts and settings only: never e-mail, nickname, coordinates, tokens or
 # message bodies. Every lookup is required: one failure makes the step FAIL.
@@ -210,10 +217,52 @@ table_count EVIDENCE_VIEWS_LAST_31D evidence_views residence_evidence_access_log
 table_count EVIDENCE_VIEW_DENIALS_LAST_31D evidence_denials residence_evidence_access_log \
   "SELECT count(*) FROM residence_evidence_access_log WHERE action = 'EVIDENCE_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
 
+sec "2-2. location usage ledger (S15P31F104-127, counts only; retention is undecided Q9, 180 days is provisional)"
+# The ledger never holds coordinates. The purge flag is shown as true/false/ABSENT/OTHER; the retention days
+# value is used only when it is a plain integer 1-3650 (the app refuses to start otherwise).
+LEDGER_RETENTION_DAYS=
+if LLENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APP" 2>>"$ERRLOG"); then
+  if printf '%s\n' "$LLENV" | grep -q '^SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED='; then
+    kv LOCATION_LEDGER_PURGE_ENABLED "$(app_flag "$(printf '%s\n' "$LLENV" | sed -n 's/^SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED=//p' | tail -1)")"
+  else
+    kv LOCATION_LEDGER_PURGE_ENABLED "$(app_flag '<absent>')"
+  fi
+  if printf '%s\n' "$LLENV" | grep -q '^SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS='; then
+    ll_days=$(printf '%s\n' "$LLENV" | sed -n 's/^SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS=//p' | tail -1)
+    if [[ $ll_days =~ ^[0-9]{1,4}$ ]] && [ "$((10#$ll_days))" -ge 1 ] && [ "$((10#$ll_days))" -le 3650 ]; then
+      LEDGER_RETENTION_DAYS=$((10#$ll_days)); kv LOCATION_LEDGER_RETENTION_DAYS "$LEDGER_RETENTION_DAYS"
+    elif [ -z "$ll_days" ]; then
+      LEDGER_RETENTION_DAYS=180; kv LOCATION_LEDGER_RETENTION_DAYS "180 (empty, code default)"
+    else
+      req_fail LOCATION_LEDGER_RETENTION_DAYS_INVALID; kv LOCATION_LEDGER_RETENTION_DAYS OTHER
+    fi
+  else
+    LEDGER_RETENTION_DAYS=180; kv LOCATION_LEDGER_RETENTION_DAYS "180 (ABSENT, code default)"
+  fi
+else
+  req_fail APP_ENV_UNREADABLE "$APP"; kv LOCATION_LEDGER_PURGE_ENABLED UNREADABLE
+fi
+table_count LOCATION_LEDGER_ROWS ledger_rows location_usage_ledger \
+  "SELECT count(*) FROM location_usage_ledger"
+if [ -n "$LEDGER_RETENTION_DAYS" ]; then
+  # 0 after one purge run when the flag is on; rows stay while it is off (production default).
+  table_count LOCATION_LEDGER_PAST_RETENTION ledger_past location_usage_ledger \
+    "SELECT count(*) FROM location_usage_ledger WHERE occurred_at <= now() - make_interval(days => $LEDGER_RETENTION_DAYS)"
+else
+  kv LOCATION_LEDGER_PAST_RETENTION NOT_CHECKED
+fi
+table_count LOCATION_LEDGER_VIEW_DENIALS_LAST_31D ledger_denials location_ledger_view_audit \
+  "SELECT count(*) FROM location_ledger_view_audit WHERE action = 'LOCATION_LEDGER_VIEW_DENIED' AND created_at >= now() - interval '31 days'"
+# Field visit start hashes (coordinate-derived) of sessions ended 30+ days ago: the ledger purge removes them (Q8).
+count START_FINGERPRINTS_PAST_30D start_fingerprints \
+  "SELECT count(*) FROM field_visit_start_request r JOIN field_session s ON s.id = r.session_id WHERE s.ended_at <= now() - interval '30 days'"
+
 sec "3. database dumps on the host (retention $DUMP_RETENTION_DAYS days, newest restore-verified dump kept; contain member data)"
-# Same three dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228 rehearsal.
+# Same dump kinds as infra/backup/f104-backup-retention: CD auto deploy, early manual rehearsal, ops-228
+# rehearsal and the daily backup (infra/backup/f104-daily-backup, S15P31F104-98).
 if DUMPS=$(sudo -n find "$CFG/cd" -maxdepth 3 -type f \( -path "$CFG/cd/db-auto-bootstrap-*/pre-migration.dump" \
-             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \) \
+             -o -path "$CFG/cd/db-rehearsal-*/production.dump" -o -path "$CFG/cd/ops-228/rehearsal-*/prod-*.dump" \
+             -o -path "$CFG/cd/daily-backup-*/prod.dump" \) \
              -printf '%T@ %p\n' 2>>"$ERRLOG"); then
   total=0; over=0; newest=
   while read -r mtime path; do
@@ -291,6 +340,92 @@ elif [ "$NL_STATE" = ABSENT ]; then
 else
   req_fail NGINX_LOG_DIR_UNREADABLE "$NGINX_LOG_DIR ${NL_STATE:-sudo failed}"; kv NGINX_LOG_FILES UNREADABLE
 fi
+# nginx access log format (S15P31F104-98): whether the formats access_log uses write the query string.
+# $request, $request_uri, $args, $query_string (and $arg_<name>) carry it; $uri alone does not. An
+# access_log without a format name uses nginx's built-in combined ("$request" -> yes). access_log off
+# is ignored. Only format names and yes/no are printed, never the configuration itself.
+if NGINX_T=$(sudo -n nginx -T 2>>"$ERRLOG") && [ -n "$NGINX_T" ]; then
+  NGINX_ACCESS=$(printf '%s\n' "$NGINX_T" | python3 -c '
+import re, sys
+
+def statements(text):
+    # nginx tokens: quoted strings, comments, ; { } end a statement
+    words, word, quote, i = [], "", None, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(text):
+                word += text[i + 1]; i += 2; continue
+            if ch == quote:
+                quote = None
+            else:
+                word += ch
+        elif ch in "\"'"'"'":
+            quote = ch
+        elif ch == "#" and not word:
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        elif ch.isspace() or ch in ";{}":
+            if word:
+                words.append(word); word = ""
+            if ch in ";{}":
+                if words:
+                    yield words
+                words = []
+        else:
+            word += ch
+        i += 1
+
+QUERY = re.compile(r"\$\{?(request|request_uri|args|query_string|arg_[A-Za-z0-9_]+)\}?(?![A-Za-z0-9_])")
+formats = {"combined": "$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\""}
+used, off_seen = [], False
+for w in statements(sys.stdin.read()):
+    if w[0] == "log_format" and len(w) >= 2:
+        formats[w[1]] = " ".join(x for x in w[2:] if not x.startswith("escape="))
+    elif w[0] == "access_log" and len(w) >= 2:
+        if w[1] == "off":
+            off_seen = True
+        elif len(w) >= 3 and "=" not in w[2] and w[2] != "gzip":
+            used.append(w[2])
+        else:
+            used.append("default")
+if not used and not off_seen:
+    used = ["default"]  # no access_log at all: nginx logs to its default file in combined
+names = sorted(set(used))
+verdicts = set()
+for n in names:
+    body = formats.get("combined" if n == "default" else n)
+    verdicts.add("UNKNOWN" if body is None else ("yes" if QUERY.search(body) else "no"))
+shown = " ".join(n if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", n) else "OTHER" for n in names) or "off"
+print(shown + "|" + ("yes" if "yes" in verdicts else "UNKNOWN" if "UNKNOWN" in verdicts else "no"))' 2>>"$ERRLOG")
+fi
+if [ -n "${NGINX_ACCESS:-}" ]; then
+  kv NGINX_ACCESS_LOG_FORMATS "${NGINX_ACCESS%|*}"
+  kv NGINX_ACCESS_LOG_QUERY "${NGINX_ACCESS##*|}"
+else
+  req_fail NGINX_CONFIG_UNREADABLE "nginx -T"; kv NGINX_ACCESS_LOG_FORMATS UNKNOWN; kv NGINX_ACCESS_LOG_QUERY UNKNOWN
+fi
+# Personal-data-like lines in the app and ai logs of the last 7 days (S15P31F104-98): line counts per
+# pattern only. The log goes straight from docker logs into grep -c; nothing is stored or printed.
+LOG_PII_PATTERNS="email=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}
+phone=01[016789][- ]?[0-9]{3,4}[- ]?[0-9]{4}
+bearer=[Bb]earer [A-Za-z0-9._-]{10,}
+signed_url=X-Amz-(Signature|Credential)=
+password_kv=(password|passwd|secret)[\"']?[=:]"
+for c in "$APP" "$AI"; do
+  counts=; unreadable=
+  while IFS= read -r p; do
+    # the subshell's status is docker's (grep -c exits 1 for zero matches)
+    if n=$(docker logs --since 168h "$c" 2>&1 < /dev/null | grep -a -c -E -- "${p#*=}"; exit "${PIPESTATUS[0]}") && [[ $n =~ ^[0-9]+$ ]]; then
+      counts="$counts ${p%%=*}=$n"
+    else
+      counts="$counts ${p%%=*}=UNREADABLE"; unreadable=1
+    fi
+  done <<< "$LOG_PII_PATTERNS"
+  [ -n "$unreadable" ] && req_fail LOG_SAMPLE "$c"
+  kv "LOG_PII_LIKE $c" "${counts# }"
+done
 setting PG_LOG_STATEMENT log_statement "SHOW log_statement"
 setting PG_LOG_MIN_ERROR_STATEMENT log_min_error_statement "SHOW log_min_error_statement"
 setting PG_LOG_MIN_DURATION_STATEMENT log_min_duration_statement "SHOW log_min_duration_statement"

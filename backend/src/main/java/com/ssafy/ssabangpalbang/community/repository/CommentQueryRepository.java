@@ -97,6 +97,7 @@ public class CommentQueryRepository {
                               ON author.id = pc.author_id
                             WHERE pc.post_id = ?
                               AND pc.deleted_at IS NULL
+                              AND pc.hidden_at IS NULL
                               AND NOT EXISTS (
                                   SELECT 1
                                   FROM member_block mb
@@ -133,6 +134,7 @@ public class CommentQueryRepository {
                           ON author.id = pc.author_id
                         WHERE pc.post_id = ?
                           AND pc.deleted_at IS NULL
+                          AND pc.hidden_at IS NULL
                           AND NOT EXISTS (
                               SELECT 1
                               FROM member_block mb
@@ -168,6 +170,7 @@ public class CommentQueryRepository {
                         FROM post_comment pc
                         WHERE pc.post_id = ?
                           AND pc.deleted_at IS NULL
+                          AND pc.hidden_at IS NULL
                           AND NOT EXISTS (
                               SELECT 1
                               FROM member_block mb
@@ -192,6 +195,7 @@ public class CommentQueryRepository {
         return findSnapshot(commentId, true);
     }
 
+    /** 운영자가 숨긴 댓글(BE-027)은 없는 댓글로 본다. 작성자도 고치거나 지울 수 없어 복구할 원문이 그대로 남는다. */
     private Optional<CommentSnapshot> findSnapshot(
             Long commentId,
             boolean forUpdate
@@ -206,6 +210,7 @@ public class CommentQueryRepository {
                             deleted_at
                         FROM post_comment
                         WHERE id = ?
+                          AND hidden_at IS NULL
                         """ + lockClause,
                 (resultSet, rowNumber) -> new CommentSnapshot(
                         resultSet.getLong("id"),
@@ -220,7 +225,11 @@ public class CommentQueryRepository {
         ).stream().findFirst();
     }
 
-    public Optional<CommentPostMetricsRow> findPostMetrics(Long postId) {
+    /** 댓글 수는 {@link #countActiveComments}와 같이 조회자가 차단한 작성자의 댓글을 뺀다. */
+    public Optional<CommentPostMetricsRow> findPostMetrics(
+            Long postId,
+            Long viewerId
+    ) {
         return jdbcTemplate.query(
                 """
                         SELECT
@@ -234,6 +243,13 @@ public class CommentQueryRepository {
                                 FROM post_comment comment_count
                                 WHERE comment_count.post_id = post.id
                                   AND comment_count.deleted_at IS NULL
+                                  AND comment_count.hidden_at IS NULL
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM member_block mb
+                                      WHERE mb.blocker_id = ?
+                                        AND mb.blocked_id = comment_count.author_id
+                                  )
                             ) AS comment_count,
                             (
                                 SELECT COUNT(*)
@@ -260,6 +276,7 @@ public class CommentQueryRepository {
                                 ),
                                 resultSet.getBigDecimal("hot_score")
                         ),
+                viewerId,
                 postId
         ).stream().findFirst();
     }

@@ -36,6 +36,10 @@ import com.ssafy.ssabangpalbang.apartment.support.ReportResultJsonParser;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.response.PageResponse;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.region.domain.SeoulDistrict;
@@ -82,6 +86,8 @@ public class ApartmentService {
     private ApartmentImageUrlResolver apartmentImageUrlResolver;
     @Autowired(required = false)
     private TransactionDataStatusService transactionDataStatusService;
+    @Autowired(required = false)
+    private LocationUsageRecorder locationUsageRecorder;
 
     @Autowired
     public ApartmentService(
@@ -125,6 +131,9 @@ public class ApartmentService {
                 && !apartmentRepository.existsByLegalDongCode(condition.dongCode())) {
             throw new BusinessException(ErrorCode.REGION_NOT_FOUND);
         }
+        if (condition.mode() == ApartmentSearchMode.NEARBY) {
+            recordNearbyLocationUse(memberId);
+        }
         Page<ApartmentSearchRow> page = apartmentSearchQueryRepository.search(condition);
         List<Long> ids = page.getContent().stream()
                 .map(ApartmentSearchRow::apartmentId).toList();
@@ -146,6 +155,24 @@ public class ApartmentService {
                 condition.mode(), location, content, page.getTotalElements(),
                 condition.page(), condition.size(), page.getTotalPages()
         );
+    }
+
+    /** 주변 검색은 사용자 좌표로 반경 조회를 하므로 먼저 원장에 남긴다. 남기지 못하면 503(fail-closed). */
+    private void recordNearbyLocationUse(Long memberId) {
+        if (locationUsageRecorder == null) {
+            throw new BusinessException(ErrorCode.LOCATION_LEDGER_UNAVAILABLE);
+        }
+        try {
+            locationUsageRecorder.record(
+                    memberId,
+                    LocationUsagePurpose.APARTMENT_NEARBY_SEARCH,
+                    LocationUsageOutcome.USED,
+                    null,
+                    null
+            );
+        } catch (LocationLedgerUnavailableException exception) {
+            throw new BusinessException(ErrorCode.LOCATION_LEDGER_UNAVAILABLE);
+        }
     }
 
     private String locationName(List<ApartmentSearchRow> rows) {

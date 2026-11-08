@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(PostQueryRepository.class)
 @Sql(statements = {
         "DROP TABLE IF EXISTS post_like",
+        "DROP TABLE IF EXISTS member_block",
         "DROP TABLE IF EXISTS post_comment",
         "DROP TABLE IF EXISTS post_hot_metric",
         "DROP TABLE IF EXISTS post",
@@ -78,13 +79,17 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "created_at TIMESTAMP WITH TIME ZONE "
                 + "NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE post_like (post_id BIGINT, member_id BIGINT)",
+        "CREATE TABLE member_block (blocker_id BIGINT, blocked_id BIGINT)",
         "CREATE TABLE post_comment ("
                 + "post_id BIGINT, "
-                + "deleted_at TIMESTAMP WITH TIME ZONE)"
+                + "author_id BIGINT, "
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "hidden_at TIMESTAMP WITH TIME ZONE)"
 })
 @Sql(
         statements = {
                 "DROP TABLE IF EXISTS post_like",
+                "DROP TABLE IF EXISTS member_block",
                 "DROP TABLE IF EXISTS post_comment",
                 "DROP TABLE IF EXISTS post_hot_metric",
                 "DROP TABLE IF EXISTS post",

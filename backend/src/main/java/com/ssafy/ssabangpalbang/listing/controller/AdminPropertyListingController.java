@@ -30,12 +30,12 @@ public class AdminPropertyListingController {
             @RequestParam(required=false) @jakarta.validation.constraints.Size(max=100) String keyword) {
         return ApiResponse.success(ListingResponseCode.LISTING_APARTMENT_SEARCH_SUCCESS,service.searchApartments(keyword));
     }
-    @GetMapping @Operation(summary="관리 매물 목록",description="논리 삭제 제외, 사무소·아파트·거래유형·상태 필터. id DESC, 제한된 페이지.")
+    @GetMapping @Operation(summary="관리 매물 목록",description="기본 논리 삭제 제외, BM 관리자 includeDeleted=true에서만 삭제 포함. 사무소·아파트·거래유형·검수 상태 필터. id DESC, 제한된 페이지.")
     public ApiResponse<ListingResponse.Page<ListingResponse>> list(@RequestParam(required=false) @Positive Long officeId,
             @RequestParam(required=false) @Positive Long apartmentId,@RequestParam(required=false) ListingContent.TradeType tradeType,
-            @RequestParam(required=false) ListingStatus status,@RequestParam(defaultValue="0") @Min(0) int page,
+            @RequestParam(required=false) ListingStatus status,@RequestParam(defaultValue="false") boolean includeDeleted,@RequestParam(defaultValue="0") @Min(0) int page,
             @RequestParam(defaultValue="20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success(ListingResponseCode.LISTING_LIST_SUCCESS,service.list(officeId,apartmentId,tradeType,status,page,size));
+        return ApiResponse.success(ListingResponseCode.LISTING_LIST_SUCCESS,service.list(officeId,apartmentId,tradeType,status,includeDeleted,page,size));
     }
     @GetMapping("/{listingId}") @Operation(summary="관리 매물 상세",description="현재 단지 식별정보와 내부 준비 상태. 호가는 ASKING, 외부 노출/문의는 false 고정.")
     public ApiResponse<ListingResponse> get(@PathVariable @Positive Long listingId) {
@@ -53,9 +53,13 @@ public class AdminPropertyListingController {
     public ApiResponse<ListingResponse> review(@PathVariable @Positive Long listingId,@Valid @RequestBody ListingRequests.Review r) {
         return ApiResponse.success(ListingResponseCode.LISTING_REVIEWED,service.review(listingId,r));
     }
-    @DeleteMapping("/{listingId}") @Operation(summary="매물 논리 삭제",description="현재 version/사유 필수. 원본번호 재사용·복원 불가, 감사·상세 버전 보존.")
+    @DeleteMapping("/{listingId}") @Operation(summary="매물 논리 삭제",description="현재 version/사유 필수. 원본번호 재사용 불가, 감사·상세 버전 보존. lifecycle RESTORE로 같은 매물을 비노출 초안으로만 복구 가능.")
     public ApiResponse<Void> delete(@PathVariable @Positive Long listingId,@Valid @RequestBody ListingRequests.Delete r) {
         service.delete(listingId,r);return ApiResponse.success(ListingResponseCode.LISTING_DELETED);
+    }
+    @PostMapping("/{listingId}/lifecycle") @Operation(summary="매물 운영 기한·재확인·거래완료·만료·중지·복구",description="현재 version/사유 필수. 복구는 DRAFT/승인 해제이며 재검수 전 비노출. 주기나 기한 자동 연장 없음.")
+    public ApiResponse<ListingResponse> lifecycle(@PathVariable @Positive Long listingId,@Valid @RequestBody ListingRequests.Lifecycle r) {
+        return ApiResponse.success(ListingResponseCode.LISTING_STATUS_CHANGED,service.lifecycle(listingId,r));
     }
     @GetMapping("/{listingId}/audits") @Operation(summary="매물 변경·검수 이력",description="삭제 후에도 BM 관리자에게 사유·행위자·상세/승인 스냅샷 제공.")
     public ApiResponse<ListingResponse.Page<ListingResponse.Audit>> audits(@PathVariable @Positive Long listingId,

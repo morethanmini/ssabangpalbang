@@ -157,7 +157,7 @@ function SourceDetail({ item }: { item: LinkTransactionItem }) {
         { key: 'aptNm', label: '원문 단지명', children: fields.aptNm },
         { key: 'road', label: '도로명', children: fields.road },
         { key: 'jibun', label: '지번', children: fields.jibun },
-        { key: 'buildYear', label: '건축연도', children: fields.buildYear },
+        { key: 'buildYear', label: '준공연도', children: fields.buildYear },
         { key: 'umdNm', label: '법정동', children: fields.umdNm },
         { key: 'dedupKey', label: 'dedupKey', children: item.dedupKey },
       ]}
