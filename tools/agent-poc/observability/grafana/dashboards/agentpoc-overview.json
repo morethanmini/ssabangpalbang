@@ -63,7 +63,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_runs_total{mode=\"execute\",status=\"SUCCEEDED\"}) / (sum(agentpoc_runs_total{mode=\"execute\"}) > 0)",
+     "expr": "sum(agentpoc_runs_total{experiment=~\"$experiment\",mode=\"execute\",status=\"SUCCEEDED\"}) / (sum(agentpoc_runs_total{experiment=~\"$experiment\",mode=\"execute\"}) > 0)",
      "legendFormat": "",
      "instant": true,
      "range": false
@@ -104,7 +104,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_gate_total{result=\"SUCCEEDED\"}) / (sum(agentpoc_gate_total) > 0)",
+     "expr": "sum(agentpoc_gate_total{experiment=~\"$experiment\",result=\"SUCCEEDED\"}) / (sum(agentpoc_gate_total{experiment=~\"$experiment\"}) > 0)",
      "legendFormat": "",
      "instant": true,
      "range": false
@@ -145,7 +145,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_token_measurement_total{measured=\"false\"}) / (sum(agentpoc_token_measurement_total) > 0)",
+     "expr": "sum(agentpoc_token_measurement_total{experiment=~\"$experiment\",measured=\"false\"}) / (sum(agentpoc_token_measurement_total{experiment=~\"$experiment\"}) > 0)",
      "legendFormat": "",
      "instant": true,
      "range": false
@@ -185,7 +185,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_guard_violations_total)",
+     "expr": "sum(agentpoc_guard_violations_total{experiment=~\"$experiment\"})",
      "legendFormat": "",
      "instant": true,
      "range": false
@@ -230,7 +230,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "histogram_quantile(0.5, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket))",
+     "expr": "histogram_quantile(0.5, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket{experiment=~\"$experiment\"}))",
      "legendFormat": "{{phase}}",
      "instant": true,
      "range": false
@@ -275,7 +275,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "histogram_quantile(0.95, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket))",
+     "expr": "histogram_quantile(0.95, sum by (le, phase) (agentpoc_phase_duration_seconds_bucket{experiment=~\"$experiment\"}))",
      "legendFormat": "{{phase}}",
      "instant": true,
      "range": false
@@ -319,7 +319,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (phase, status) (agentpoc_phase_attempts_total{status=~\"FAILED|BLOCKED\"})",
+     "expr": "sum by (phase, status) (agentpoc_phase_attempts_total{experiment=~\"$experiment\",status=~\"FAILED|BLOCKED\"})",
      "legendFormat": "{{phase}} {{status}}",
      "instant": true,
      "range": false
@@ -363,13 +363,53 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (phase) (agentpoc_retries_total)",
+     "expr": "sum by (phase) (agentpoc_retries_total{experiment=~\"$experiment\"})",
      "legendFormat": "{{phase}}",
      "instant": true,
      "range": false
     }
    ],
    "id": 9
+  },
+  {
+   "type": "table",
+   "title": "하네스 버전·모델별 실행 수(최종 상태)",
+   "description": "harness_version = 실행 시점 .claude 마지막 커밋 짧은 해시, model = arms.json 모델 ID",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 24,
+    "h": 7
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (harness_version, model, mode, status) (agentpoc_runs_total{experiment=~\"$experiment\"})",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 10
   },
   {
    "type": "table",
@@ -380,8 +420,8 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 16,
-    "y": 17,
+    "x": 0,
+    "y": 32,
     "w": 8,
     "h": 8
    },
@@ -409,7 +449,7 @@
      "range": false
     }
    ],
-   "id": 10
+   "id": 11
   },
   {
    "type": "bargauge",
@@ -420,8 +460,8 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 0,
-    "y": 25,
+    "x": 8,
+    "y": 32,
     "w": 12,
     "h": 8
    },
@@ -447,13 +487,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (phase, kind) (agentpoc_tokens_total{kind=~\"input|output\"})",
+     "expr": "sum by (phase, kind) (agentpoc_tokens_total{experiment=~\"$experiment\",kind=~\"input|output\"})",
      "legendFormat": "{{phase}} {{kind}}",
      "instant": true,
      "range": false
     }
    ],
-   "id": 11
+   "id": 12
   },
   {
    "type": "stat",
@@ -464,8 +504,8 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 12,
-    "y": 25,
+    "x": 0,
+    "y": 40,
     "w": 6,
     "h": 8
    },
@@ -488,13 +528,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_cost_usd_estimate_total)",
+     "expr": "sum(agentpoc_cost_usd_estimate_total{experiment=~\"$experiment\"})",
      "legendFormat": "",
      "instant": true,
      "range": false
     }
    ],
-   "id": 12
+   "id": 13
   },
   {
    "type": "stat",
@@ -505,8 +545,8 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 18,
-    "y": 25,
+    "x": 6,
+    "y": 40,
     "w": 6,
     "h": 8
    },
@@ -528,13 +568,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(agentpoc_tests_total{result=\"failed\"})",
+     "expr": "sum(agentpoc_tests_total{experiment=~\"$experiment\",result=\"failed\"})",
      "legendFormat": "",
      "instant": true,
      "range": false
     }
    ],
-   "id": 13
+   "id": 14
   },
   {
    "type": "table",
@@ -546,7 +586,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 33,
+    "y": 48,
     "w": 24,
     "h": 9
    },
@@ -573,14 +613,14 @@
      "limit": 20
     }
    ],
-   "id": 14
+   "id": 15
   },
   {
    "type": "text",
    "title": "",
    "gridPos": {
     "x": 0,
-    "y": 42,
+    "y": 57,
     "w": 24,
     "h": 3
    },
@@ -588,7 +628,7 @@
     "mode": "markdown",
     "content": "**패널 ↔ Grafana 연결**: 패널의 실행 상세에 같은 `trace_id`가 표시되고 'trace 보기'가 이 Tempo trace를 연다. Grafana에서 trace의 루트 span 속성 `agentpoc.run_id`를 패널 주소 `http://127.0.0.1:8765/#run=<run_id>`에 넣으면 같은 실행 타임라인이 열린다. 목적(purpose)이 `scoring-check`인 실행은 LLM을 부르지 않은 채점 경로 검증이며 Before/After 표본이 아니다."
    },
-   "id": 15
+   "id": 16
   }
  ],
  "templating": {

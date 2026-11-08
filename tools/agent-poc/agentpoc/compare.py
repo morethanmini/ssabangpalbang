@@ -7,6 +7,8 @@ Rules (fixed before any run, see experiment/protocol.md):
    If After is worse on any quality metric, efficiency gains are not reported as improvement.
 4. Ratios are printed only when both sides are measured; unmeasured stays "미측정".
 5. The Before arm is a control reproduced now, not a pre-harness historical baseline.
+6. A task whose samples mix model ids, or whose After samples mix harness versions, is
+   "비교 불가": the difference could come from the model or harness change, not the arm.
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ def sample(run: dict, evaluation: dict | None) -> dict | None:
     return {
         "run_id": run["run_id"], "arm": run["arm"], "task_id": run["task_id"],
         "experiment_id": run.get("experiment_id"),
+        "model_id": run.get("model_id"), "harness_version": run.get("harness_version"),
         "hidden_pass": eval_attempt["status"] == "SUCCEEDED",
         "work_ms": _work_ms(run),
         "input_tokens": _sum_tokens(run, "input"), "output_tokens": _sum_tokens(run, "output"),
@@ -77,6 +80,7 @@ def sample(run: dict, evaluation: dict | None) -> dict | None:
         "gate_passed": next((p["attempts"][-1]["status"] == "SUCCEEDED" for p in run["phases"]
                              if p["key"] == "gate" and p["attempts"]), None),
         "human_minutes": (evaluation or {}).get("human_minutes"),
+        "human_interventions": (evaluation or {}).get("human_interventions"),
         "ac_rate": (evaluation["ac_met"] / evaluation["ac_total"]
                     if evaluation and evaluation.get("ac_total") else None),
         "regressions": (evaluation or {}).get("regressions"),
@@ -118,8 +122,13 @@ def build(store: Store) -> dict:
                                         for s in group], statistics.mean)[0] if arm == "after" else None,
                 "median_human_minutes": _agg([s["human_minutes"] for s in group],
                                              statistics.median)[0],
+                "median_human_interventions": _agg([s["human_interventions"] for s in group],
+                                                   statistics.median)[0],
+                "models": sorted({s["model_id"] or "unknown" for s in group}),
+                "harness_versions": sorted({s["harness_version"] or "unknown" for s in group}),
             }
-        rows.append({"experiment_id": experiment, "task_id": task, **arms, "verdict": verdict(arms["before"], arms["after"])})
+        rows.append({"experiment_id": experiment, "task_id": task, **arms,
+                     "verdict": verdict(arms["before"], arms["after"])})
     return {"min_samples": MIN_SAMPLES, "before_label": BEFORE_LABEL, "samples": len(samples),
             "tasks": rows}
 
@@ -127,6 +136,10 @@ def build(store: Store) -> dict:
 def verdict(before: dict, after: dict) -> str:
     if before["n"] < MIN_SAMPLES or after["n"] < MIN_SAMPLES:
         return "비교 불가(표본 부족)"
+    if len(set(before["models"]) | set(after["models"])) > 1:
+        return "비교 불가(모델 혼재)"
+    if len(after["harness_versions"]) > 1:
+        return "비교 불가(After 하네스 버전 혼재)"
     quality = []
     for key, higher_is_better in (("hidden_pass_rate", True), ("ac_rate", True),
                                   ("regressions", False)):
@@ -163,12 +176,12 @@ def to_markdown(report: dict) -> str:
         "- 비용은 Claude Code CLI 단가표 추정이며 실제 청구액이 아님",
         "",
         "| 실험 | 과제 | 조건 | n | 숨긴 테스트 통과 | AC 충족 | 회귀 | 작업 시간(중앙) | 입력 토큰 | 출력 토큰 "
-        "| 비용 | 재시도 | 게이트 통과 | 사람 개입(분) | 판정 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| 비용 | 재시도 | 게이트 통과 | 사람 개입(분) | 사람 개입(횟수) | 모델 | 하네스 버전 | 판정 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     if not report["tasks"]:
         lines.append("| — | — | — | 0 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | 미측정 | — | — "
-                     "| 미측정 | 비교 불가(실행 없음) |")
+                     "| 미측정 | 미측정 | — | — | 비교 불가(실행 없음) |")
     for row in report["tasks"]:
         for arm in ("before", "after"):
             data = row[arm]
@@ -178,5 +191,7 @@ def to_markdown(report: dict) -> str:
                 f"| {_fmt(data['median_work_ms'], 'ms')} | {_fmt(data['median_input_tokens'])} "
                 f"| {_fmt(data['median_output_tokens'])} | {_fmt(data['median_cost_usd_estimate'], 'usd')} "
                 f"| {data['retries']} | {_fmt(data['gate_pass_rate'], 'rate') if arm == 'after' else '—'} "
-                f"| {_fmt(data['median_human_minutes'])} | {row['verdict'] if arm == 'after' else ''} |")
+                f"| {_fmt(data['median_human_minutes'])} | {_fmt(data['median_human_interventions'])} "
+                f"| {', '.join(data['models']) or '—'} | {', '.join(data['harness_versions']) or '—'} "
+                f"| {row['verdict'] if arm == 'after' else ''} |")
     return "\n".join(lines) + "\n"

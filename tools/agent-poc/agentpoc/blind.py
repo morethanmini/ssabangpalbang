@@ -16,6 +16,32 @@ from .pipeline import git
 from .store import Store
 
 EXCLUDE = (":(exclude)AGENTPOC_*",)
+EVALUATION_KEYS = ("human_minutes", "human_interventions", "ac_met", "ac_total", "regressions")
+EVALUATION_MAX = 100_000
+
+
+def validate_evaluation(values: dict) -> dict:
+    """Human scores shared by blind-score and the panel. Omitted = unmeasured (None), never 0.
+
+    Raises ValueError(<code>) for bool, non-numbers, NaN/inf, negatives, values over the cap and
+    a non-integer intervention count. The cap is compared before float conversion so a huge
+    integer is refused instead of overflowing.
+    """
+    out = {}
+    for key in EVALUATION_KEYS:
+        value = values.get(key)
+        if value is not None:
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or value < 0 or value > EVALUATION_MAX or not math.isfinite(value)):
+                raise ValueError(f"INVALID_{key.upper()}")
+            if key == "human_interventions":
+                if value != int(value):
+                    raise ValueError("INVALID_HUMAN_INTERVENTIONS")  # a count: 0, 1, 2 ...
+                value = int(value)
+        out[key] = value
+    if out["ac_met"] is not None and out["ac_total"] is not None and out["ac_met"] > out["ac_total"]:
+        raise ValueError("AC_MET_GT_TOTAL")
+    return out
 
 
 def _work_commit(run: dict) -> str | None:
@@ -57,7 +83,7 @@ def pack(store: Store, out_dir: Path, poc_root: Path, experiment_id: str) -> dic
             f"blind code {code} / task {run['task_id']}\n"
             "변경 diff와 기준표만 보고 채점한다. 조건(Before/After)·시간·토큰은 의도적으로 뺐다.\n"
             f"입력: python -X utf8 -m agentpoc blind-score {code} --ac-met N --ac-total M "
-            "--regressions R --human-minutes T\n", encoding="utf-8")
+            "--regressions R --human-minutes T --human-interventions K\n", encoding="utf-8")
         mapping[code] = run["run_id"]
         created.append(code)
     mapping_path.write_text(json.dumps(mapping, indent=1), encoding="utf-8")
@@ -73,13 +99,6 @@ def score(store: Store, out_dir: Path, code: str, values: dict) -> dict:
     row = {"schema": "agentpoc.evaluation.v1", "run_id": run_id, "arm": run["arm"],
            "task_id": run["task_id"], "experiment_id": run.get("experiment_id"),
            "blind": True, "blind_code": code}
-    for key in ("human_minutes", "ac_met", "ac_total", "regressions"):
-        value = values.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
-                                  or not math.isfinite(value) or value < 0):
-            raise ValueError(f"INVALID_{key.upper()}")
-        row[key] = value
-    if row["ac_met"] is not None and row["ac_total"] is not None and row["ac_met"] > row["ac_total"]:
-        raise ValueError("AC_MET_GT_TOTAL")
+    row.update(validate_evaluation(values))
     store.append("evaluations.jsonl", row)
     return {"blind_code": code, "recorded": True}

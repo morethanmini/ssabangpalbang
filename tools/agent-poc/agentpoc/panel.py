@@ -7,7 +7,7 @@ Internal API (not part of the service API in docs/API.md):
   GET  /api/runs/<run_id>          run detail with phase attempts
   POST /api/runs                   {task_id, arm, mode}  -> starts a run
   POST /api/runs/<run_id>/resume   resume the failed phase (execute mode, attempt limit)
-  POST /api/runs/<run_id>/evaluation {human_minutes, ac_met, ac_total, regressions}
+  POST /api/runs/<run_id>/evaluation {human_minutes, human_interventions, ac_met, ac_total, regressions}
   GET  /api/compare                Before/After table (JSON + markdown)
 
 POST needs the per-process token embedded in the page (X-AgentPoc-Token) and a loopback
@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import http.server
 import json
-import math
 import secrets
 import threading
 from pathlib import Path
 
 from . import compare
+from .blind import validate_evaluation
 from .pipeline import AFTER_PHASES, BEFORE_PHASES, EVALUATION, SETUP, RunConfig, Runner
 from .redact import UnsafeTelemetry
 
@@ -193,14 +193,10 @@ def make_handler(ctx: PanelContext):
             row = {"schema": "agentpoc.evaluation.v1", "run_id": run_id, "arm": run["arm"],
                    "experiment_id": run.get("experiment_id"),
                    "task_id": run["task_id"], "blind": True}
-            for key in ("human_minutes", "ac_met", "ac_total", "regressions"):
-                value = body.get(key)
-                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
-                                          or not math.isfinite(value) or value < 0 or value > 100_000):
-                    return self._send(400, {"error": f"INVALID_{key.upper()}"})
-                row[key] = value
-            if row["ac_met"] is not None and row["ac_total"] is not None and row["ac_met"] > row["ac_total"]:
-                return self._send(400, {"error": "AC_MET_GT_TOTAL"})
+            try:
+                row.update(validate_evaluation(body))
+            except ValueError as error:
+                return self._send(400, {"error": str(error)})
             ctx.store.append("evaluations.jsonl", row)
             return self._send(201, row)
 

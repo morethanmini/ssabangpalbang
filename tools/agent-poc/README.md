@@ -16,9 +16,9 @@
 |---|---|
 | `agentpoc/pipeline.py` | 단계 러너(검증·실행 모드, 명령 허용 목록·거부 목록, 자동 재시도 상한 2, 실패 단계 재개, 숨긴 채점 테스트) |
 | `agentpoc/history.py` | 기존 하네스 기록 수집: Claude 세션 기록(토큰 실측, 응답당 1회), `cost-state`(CLI 추정 비용), merge-gate 파일(플래그만) |
-| `agentpoc/metrics.py` | 저장소 → Prometheus `/metrics`(라벨은 arm·phase·status·task_id·model·kind·day만) |
+| `agentpoc/metrics.py` | 저장소 → Prometheus `/metrics`(라벨은 arm·phase·status·task_id·purpose·model·harness_version·kind와 운영 이력의 day만. run_id·실행 날짜는 라벨로 두지 않음) |
 | `agentpoc/otlp.py` | 실행 1건 = trace 1개, 단계 시도 = span(OTLP/HTTP JSON, 127.0.0.1만) |
-| `agentpoc/compare.py` | Before/After 표(품질 우선 판정, 표본 부족 시 "비교 불가") |
+| `agentpoc/compare.py` | Before/After 표(품질 우선 판정, 표본 부족·모델 혼재·After 하네스 버전 혼재 시 "비교 불가") |
 | `agentpoc/panel.py`·`panel.html` | 개발팀 전용 컨트롤 패널(127.0.0.1) |
 | `experiment/` | 과제 카탈로그·조건 설정·역할 프롬프트·실험 규약 |
 | `observability/` | OTel Collector·Prometheus·Tempo·Grafana compose(포트는 모두 127.0.0.1), 대시보드 3종 |
@@ -43,6 +43,9 @@ python -X utf8 -m agentpoc compare
 - 실행 목적(`purpose`): `experiment`만 Before/After 표본이다. `scoring-check`는 LLM 없이 채점 경로만 확인한 실행이며, 에이전트 단계가 `SKIPPED`로 남고 비교표에서 빠진다. 검증 모드(`mode=verify`)는 명령을 실행하지 않는 정의 점검이다.
 - 패널 ↔ Grafana: 실행마다 `trace_id = sha256(run_id)` 앞 32자다. 패널 상세의 "trace 보기"가 같은 trace를 Grafana(Tempo)에서 연다. Grafana의 루트 span 속성 `agentpoc.run_id`로 `http://127.0.0.1:8765/#run=<run_id>`를 열면 같은 실행이 선택된다.
 - 관측 스택: `observability/.env.example`을 `.env`로 복사해 로컬 전용 비밀번호를 넣고 `docker compose -f observability/docker-compose.yml --env-file observability/.env up -d`. 이미지는 2026-11-02 승인 뒤 이 PC에 받아 두었으므로 다시 띄울 때는 `--pull never`로 추가 다운로드를 막는다. 대시보드 JSON은 `python observability/build_dashboards.py`로 다시 만든다.
+- 대시보드 필터: 모든 실행 패널은 `실험` 변수로 걸러진다. Before/After 화면은 `하네스 버전`(실행 시점 `.claude` 마지막 커밋의 짧은 해시)·`모델` 변수가 있고, 채점 경로 검증(`purpose=scoring-check`)은 빼고 실험 실행만 센다.
+- 기간 비교: 실행 날짜를 라벨로 두지 않고 Grafana 시간 범위를 쓴다. "선택 기간" 패널은 범위 시작 전 30일(Prometheus 보존 기간) 안의 마지막 값과 현재 값의 차이로, 그 기간에 Prometheus가 처음 수집한 실행만 센다. 관측 스택이 꺼져 있던 동안 기록된 실행은 다시 켠 뒤 처음 수집한 시각에 잡히고, 스택을 다시 켜도 이미 수집한 실행을 다시 세지 않는다. 지표 라벨이 바뀐 직후(예: 라벨 추가 배포)에는 기존 실행이 새 시계열로 한 번 다시 잡힌다.
+- 사람 개입 횟수: 블라인드 채점 때 `blind-score <code> --human-interventions K`(또는 패널 채점 `human_interventions`)로 0 이상의 정수를 기록한다. 기록하지 않은 실행은 0이 아니라 미측정이고, Grafana 평균의 분모에서도 빠진다.
 
 ## 역할 표시
 
@@ -70,7 +73,7 @@ POST는 페이지에 심긴 프로세스별 토큰(`X-AgentPoc-Token`)이 필요
 | GET | `/api/runs/{runId}` | 실행 상세(단계별 시도, 토큰·비용·테스트·원인 코드) | 404 `RUN_NOT_FOUND` |
 | POST | `/api/runs` | `{task_id, arm: before\|after, mode: verify\|execute}`. 검증 모드는 201과 결과, 실행 모드는 202 | 400 `INVALID_TASK_OR_ARM`, 403 `MODE_NOT_ALLOWED`, 409 `RUN_IN_PROGRESS` |
 | POST | `/api/runs/{runId}/resume` | 실행 모드에서 실패·차단 단계부터 새 복제본으로 재개(단계당 최대 3회 시도) | 404 `RUN_NOT_FOUND`, 403 `MODE_NOT_ALLOWED`, 409 `RUN_IN_PROGRESS`·`RETRY_LIMIT`·`NOTHING_TO_RESUME`·`RESUME_ONLY_EXECUTE_MODE` |
-| POST | `/api/runs/{runId}/evaluation` | 사람 블라인드 채점 `{human_minutes, ac_met, ac_total, regressions}`. 각 값은 생략하거나 0~100000의 유한한 숫자(불리언 불가). 기록에는 실행의 실험 ID·조건이 함께 남는다 | 404 `RUN_NOT_FOUND`, 400 `INVALID_HUMAN_MINUTES`·`INVALID_AC_MET`·`INVALID_AC_TOTAL`·`INVALID_REGRESSIONS`·`AC_MET_GT_TOTAL` |
+| POST | `/api/runs/{runId}/evaluation` | 사람 블라인드 채점 `{human_minutes, human_interventions, ac_met, ac_total, regressions}`. 각 값은 생략하거나 0~100000의 유한한 숫자(불리언 불가), `human_interventions`는 정수. 기록에는 실행의 실험 ID·조건이 함께 남는다 | 404 `RUN_NOT_FOUND`, 400 `INVALID_HUMAN_MINUTES`·`INVALID_HUMAN_INTERVENTIONS`·`INVALID_AC_MET`·`INVALID_AC_TOTAL`·`INVALID_REGRESSIONS`·`AC_MET_GT_TOTAL` |
 | GET | `/api/compare` | Before/After 표(JSON + markdown) | — |
 
 공통: 토큰 누락·불일치 403 `TOKEN_REQUIRED`, 루프백이 아닌 Host 403 `HOST_NOT_ALLOWED`, `Content-Length`가 음수이거나 10KB 초과·JSON 오류·객체가 아닌 본문 400 `INVALID_BODY`, 텍스트로 보이는 값 400 `UNSAFE_VALUE`, 형식이 다른 `runId`(예: `a1102115652-6672ea`가 아닌 값) 404 `RUN_NOT_FOUND`, 정의되지 않은 경로 404 `NOT_FOUND`. GET 응답의 실행 상세에는 작업 폴더의 로컬 절대 경로(`workspace`)가 들어 있으므로 이 패널을 외부에 노출하지 않는다.

@@ -1,7 +1,11 @@
 """Prometheus text exposition rendered from the store on every scrape.
 
-Labels are bounded (arm, phase, status, task_id, model, kind, day). run_id / attempt_id
-never become labels; they stay in the store and in Tempo traces.
+Labels are bounded (arm, phase, status, task_id, model, harness_version, kind, day). run_id /
+attempt_id / run dates never become run labels; they stay in the store and in Tempo traces.
+Period comparisons use Prometheus' own time axis (the scrape where a run first appears).
+harness_version (short git hash of .claude) and model change only when the harness or the
+model is changed on purpose, so each stays a handful of values. (`day` is used only by the
+harness-history series, which describe past sessions rather than runs.)
 Unmeasured tokens or costs are not added as zero: they only increase the *_unmeasured
 counters so dashboards can show the missing ratio.
 """
@@ -19,7 +23,7 @@ EXECUTED = ("SUCCEEDED", "FAILED")
 
 
 def _esc(value) -> str:
-    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
 
 
 def _labels(labels: tuple) -> str:
@@ -81,14 +85,18 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
     for run in store.list_runs():
         arm, task = run["arm"], run["task_id"]
         exp = run.get("experiment_id") or "unknown"
+        version = {"harness_version": run.get("harness_version") or "unknown",
+                   "model": run.get("model_id") or "unknown"}
         reg.add("agentpoc_runs_total", "counter", "Runs by final status",
                 {"experiment": exp, "arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"],
-                 "purpose": run.get("purpose", "experiment")})
+                 "purpose": run.get("purpose", "experiment"), **version})
         reg.add("agentpoc_guard_violations_total", "counter", "Commands refused by the guard",
                 {"experiment": exp, "arm": arm}, run.get("guard_violations", 0))
+        purpose = run.get("purpose", "experiment")  # experiment | scoring-check: two values
         if run["mode"] == "execute" and run.get("duration_ms") is not None:
             reg.observe("agentpoc_run_duration_seconds", "Wall-clock run duration (execute mode)",
-                        {"experiment": exp, "arm": arm, "task_id": task}, run["duration_ms"] / 1000)
+                        {"experiment": exp, "arm": arm, "task_id": task, "purpose": purpose},
+                        run["duration_ms"] / 1000)
         for phase in run["phases"]:
             for attempt in phase["attempts"]:
                 labels = {"experiment": exp, "arm": arm, "phase": phase["key"], "status": attempt["status"]}
@@ -130,18 +138,26 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
                             {"experiment": exp, "arm": arm, "result": attempt["status"]})
                 if phase["key"] == "evaluation":
                     reg.add("agentpoc_eval_total", "counter", "Hidden-test evaluation per run",
-                            {"experiment": exp, "arm": arm, "task_id": task, "result": attempt["status"]})
+                            {"experiment": exp, "arm": arm, "task_id": task, "result": attempt["status"],
+                             "purpose": purpose, **version})
 
-    for row in store.read("evaluations.jsonl"):
+    # A run graded twice keeps its latest grade (same rule as compare.build), so re-posting a
+    # score does not double the counters.
+    latest = {row["run_id"]: row for row in store.read("evaluations.jsonl")}
+    for row in latest.values():
         arm = row["arm"]
         exp = row.get("experiment_id") or "unknown"
         reg.add("agentpoc_human_evaluated_runs_total", "counter", "Runs scored by a person", {"experiment": exp, "arm": arm})
         for key, metric in (("human_minutes", "agentpoc_human_minutes_total"),
+                            ("human_interventions", "agentpoc_human_interventions_total"),
                             ("ac_met", "agentpoc_ac_met_total"), ("ac_total", "agentpoc_ac_total"),
                             ("regressions", "agentpoc_regressions_total")):
             value = row.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value:
                 reg.add(metric, "counter", f"Human evaluation: {key}", {"experiment": exp, "arm": arm}, value)
+                if key == "human_interventions":  # denominator: only runs where a count was recorded
+                    reg.add("agentpoc_human_interventions_recorded_runs_total", "counter",
+                            "Runs with a recorded human intervention count", {"experiment": exp, "arm": arm})
 
     for row in store.read("history.jsonl"):
         if row["schema"] == "agentpoc.history.session.v1":

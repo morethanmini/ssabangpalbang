@@ -107,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     bsc.add_argument("--ac-total", type=float)
     bsc.add_argument("--regressions", type=float)
     bsc.add_argument("--human-minutes", type=float)
+    bsc.add_argument("--human-interventions", type=int,
+                     help="times a person stepped in (fixed a file, re-prompted, unblocked the run)")
 
     args = parser.parse_args(argv)
     store = Store(args.data)
@@ -117,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "blind-score":
         print(json.dumps(blind.score(store, Path(args.data) / "blind", args.code, {
             "ac_met": args.ac_met, "ac_total": args.ac_total,
-            "regressions": args.regressions, "human_minutes": args.human_minutes})))
+            "regressions": args.regressions, "human_minutes": args.human_minutes,
+            "human_interventions": args.human_interventions})))
         return 0
 
     if args.command == "import-history":
