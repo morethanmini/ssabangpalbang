@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "DROP TABLE IF EXISTS follow",
         "DROP TABLE IF EXISTS member_preference",
         "CREATE TABLE member_preference (member_id BIGINT PRIMARY KEY)",
-        "CREATE TABLE study (id BIGINT PRIMARY KEY, leader_id BIGINT NOT NULL, deleted_at TIMESTAMP WITH TIME ZONE)",
+        "CREATE TABLE study (id BIGINT PRIMARY KEY, leader_id BIGINT NOT NULL, deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS')",
         "CREATE TABLE study_member (id BIGINT PRIMARY KEY, study_id BIGINT NOT NULL, member_id BIGINT NOT NULL, status VARCHAR(20) NOT NULL)",
         "CREATE TABLE report (id BIGINT PRIMARY KEY, study_id BIGINT NOT NULL, status VARCHAR(20) NOT NULL)",
         "CREATE TABLE follow (id BIGINT PRIMARY KEY, follower_id BIGINT NOT NULL, following_id BIGINT NOT NULL)"

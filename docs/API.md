@@ -2908,7 +2908,7 @@ Authorization: Bearer {accessToken}
 - `fieldVisitCompletedCount`는 로그인 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
 - `ageGroupPublicAgreed`는 공개 프로필에서 연령대를 공개할지 나타낸다.
 - `studyCount`는 로그인 회원이 스터디장이거나 현재 `ACTIVE` 멤버인 삭제되지 않은 스터디 수다.
-- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다.
+- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다. 취소된 스터디(`status=CANCELED`)의 리포트는 세지 않는다(`GET /api/v1/members/me/reports`와 같은 기준, BE-033).
 - `followingCount`는 로그인 회원이 팔로우한 회원 수다.
 - `reviewSummary`는 로그인 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
@@ -6182,6 +6182,7 @@ GET /api/v1/members/me/reports?page=0&size=20
 
 - 로그인 회원 ID는 Access Token에서 확인한다.
 - 로그인 회원이 스터디장이거나 현재 `ACTIVE` 스터디원인 삭제되지 않은 스터디를 대상으로 한다.
+- 취소된 스터디(`status=CANCELED`)의 리포트는 빼고 건수에도 넣지 않는다. 리포트 상세가 막히는 리포트를 목록에 두지 않는다(BE-033). `GET /api/v1/members/me`의 `summary.reportCount`도 같은 기준이다.
 - `DONE` 상태 리포트만 최근 완료 순으로 반환한다.
 - `PROCESSING`, `FAILED` 등 완료되지 않은 리포트는 목록에 포함하지 않는다.
 - 실제 임장 참여 여부는 리포트 요약 목록 접근을 제한하지 않는다.
@@ -11104,6 +11105,7 @@ PATCH /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt IS NULL`인지 확인한다.
+- 운영자가 숨긴 댓글(BE-027)은 없는 댓글로 보고 `404 COMMENT_NOT_FOUND`를 반환한다.
 - 댓글이 속한 게시글이 `ACTIVE`이고 삭제되지 않았는지 확인한다.
 - 원문 게시글이 삭제 또는 운영 숨김 상태면 댓글도 수정할 수 없다.
 
@@ -11400,7 +11402,7 @@ DELETE /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt` 상태를 확인한다.
-- 존재하지 않는 댓글은 `COMMENT_NOT_FOUND`로 처리한다.
+- 존재하지 않거나 운영자가 숨긴 댓글(BE-027)은 `COMMENT_NOT_FOUND`로 처리한다.
 - 이미 삭제된 댓글은 `COMMENT_ALREADY_DELETED`로 처리한다.
 
 #### 2. 작성자 권한
@@ -33266,8 +33268,10 @@ GET /api/v1/media/{fileId}
 ### 처리 기준
 
 - 파일 소유자 또는 파일이 연결된 스터디의 `ACTIVE` 멤버만 조회한다.
+- 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -33322,8 +33326,10 @@ GET /api/v1/media/{fileId}
 ### Exception
 
 - `401 AUTH_ACCESS_TOKEN_INVALID`
-- `403 MEDIA_FORBIDDEN`
+- `403 MEDIA_FORBIDDEN`: 소유자·스터디 멤버가 아니거나, 현장 원본인데 임장 참여자·스터디장이 아님
+- `403 MEDIA_ACCESS_DENIED`: 완료 상태가 아니거나 삭제된 파일, 지운 채팅의 이미지
 - `404 MEDIA_FILE_NOT_FOUND`
+- `404 STUDY_NOT_FOUND`: 현장 원본의 스터디가 삭제됨(소유자 본인은 제외)
 - `500 COMMON_INTERNAL_SERVER_ERROR`
 
 ---
@@ -35917,7 +35923,7 @@ category 코드: `PERSON`(사람·협업), `VISIT`(임장·활동).
 - 프론트는 스터디 멤버 목록의 `reviewedByMe=true` 대상을 선택할 수 없게 표시한다.
 - 등록 성공 후 멤버 목록과 내 스터디 목록의 남은 평가 인원을 다시 조회한다.
 - 작성자 ID는 관리자 감사와 중복 검증을 위해 DB에 보존하지만 일반 API 응답에는 노출하지 않는다.
-- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구 조치 API는 BE-022·BE-027 범위이며 아직 없다.
+- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구는 관리자 신고 판정 API(`contentAction` `HIDE`·`RESTORE`, BE-022)가 맡는다.
 
 ### Response
 
@@ -37162,7 +37168,8 @@ POST 요청:
 담당: 이상민(S15P31F104-34 생성, S15P31F104-36 철회). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
-단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회됐으면 `null`, S15P31F104-146).
+단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
+운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
 
 | Method | URI | 누가 | 설명 |
@@ -37181,6 +37188,7 @@ POST 요청:
 공개 조건(POST):
 
 - 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
+- 운영자가 숨긴 공개본이 없다. 있으면 운영자가 복구할 때까지 `409 REPORT_PUBLICATION_UNAVAILABLE`이다. 숨긴 공개본을 철회한 뒤 다시 공개해도 같다.
 - 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
 - 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
@@ -37242,7 +37250,7 @@ POST 요청:
 
 ### POST /publication, GET /report-publications/{publicationId}
 
-`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
+`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 운영자가 숨겼거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
 
 ```json
 {
@@ -37738,10 +37746,10 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 
 ---
 
-## 관리자 신고 판정·회원 제재 (BE-022·BE-026)
+## 관리자 신고 판정·회원 제재 (BE-022·BE-026·BE-027)
 
 담당자: 이상민. BE-021과 같은 관리자 세션·권한 경로 규칙이고, 변경 요청이라 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 응답은 `Cache-Control: no-store`. 기준은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md).
-판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 조기 해제는 BE-026(아래 "제재 조기 해제"), 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027이다.
+판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 조기 해제는 BE-026(아래 "제재 조기 해제"), 댓글·공개본 숨김과 파생물 반영은 BE-027(아래 "파생물 반영")이다.
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
@@ -37777,15 +37785,17 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 | 대상 | 허용 | 바뀌는 것 |
 | --- | --- | --- |
 | `POST` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `status=HIDDEN`(앱 목록·상세·댓글 작성에서 빠짐), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
-| `COMMENT` | `DELETE` | `deleted_at`(댓글 수에서 빠짐) |
+| `COMMENT` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `hidden_at`(목록·댓글 수에서 빠지고 작성자 수정·삭제도 `404 COMMENT_NOT_FOUND`), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
 | `CHAT_MESSAGE` | `DELETE` | 본인 삭제와 같은 톰스톤. 커밋 뒤 열린 채팅방에 `deleted=true`를 보낸다 |
 | `APARTMENT_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(공개 목록·별점 집계에서 빠짐). 삭제는 없다. 거주 인증 배지와 무관 |
 | `MEMBER_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(목록·요약에서 빠짐) |
-| 그 밖(`AI_REPORT`·`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
+| `AI_REPORT` | `HIDE`·`RESTORE` | 원본 리포트가 아니라 살아 있는 공개본의 `hidden_at`(PM-001 D7, 위 "리포트 공개본" 절). 숨긴 동안 스터디장이 다시 공개할 수 없다. 복구는 숨김만 되돌리고, 그사이 철회됐으면 철회 상태 그대로다 |
+| 그 밖(`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
 
 - `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
-- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다).
-- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
+- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다). 살아 있는 공개본이 없는 AI 리포트 숨김도 같다.
+- 채팅은 삭제가 이미 톰스톤(원문은 DB에 남음)이라 숨김을 두지 않는다. 지운 채팅의 이미지는 파일 ID로 새 URL을 받을 수 없다(`403 MEDIA_ACCESS_DENIED`, 파일은 증거라 지우지 않는다).
+- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). AI 리포트는 작성자 대신 공개본을 공개한 스터디장이 받는다. 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
 
 ```json
 {
@@ -37803,6 +37813,15 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
   }
 }
 ```
+
+### 파생물 반영 (BE-027)
+
+숨김·삭제·복구는 다음 조회부터 모든 앱 경로에 반영된다. 따로 갱신하거나 비울 저장본이 없다.
+
+- HOT·검색·목록 카드·댓글 수·좋아요 수: 조회 때마다 `post`·`post_comment`를 상태 조건으로 다시 센다(HOT은 일반 VIEW `post_hot_metric`, 서버 캐시 없음). 숨긴 글은 직접 URL·딥링크도 `404 POST_NOT_FOUND`.
+- 아파트 리뷰 별점·개수, 스터디원 평가 요약: 저장하지 않고 `PUBLISHED`만 매번 센다. 상태 변경은 지금 상태일 때만 바꾸는 조건부 UPDATE라 같은 조치를 두 번·동시에 보내도 한 번만 반영되고 나머지는 `409`다. 거주 인증 만료·배지 회수는 리뷰를 바꾸지 않는다.
+- RAG·챗봇: 색인은 아파트와 원본 리포트뿐이라 글·댓글·리뷰는 들어가지 않는다. 챗봇 공개 사진은 숨긴 공개본에서 빠진다. 원본 리포트 요약·자동 게시글·RAG는 공개본 숨김과 무관하다(BE-013). 자동 게시글은 `POST` 숨김으로 따로 조치한다.
+- 남는 것: HOT 점수(`post_hot_metric`)의 댓글 수에는 숨긴 댓글이 들어간다. VIEW 교체는 CD Flyway 게이트(추가형 DDL만)를 통과하지 못해서다. 이미 발급한 사본·첨부 URL은 만료(수 분)까지 열린다(PM-001 후속 확정 항목).
 
 ### 회원 제재
 

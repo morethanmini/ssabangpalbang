@@ -113,6 +113,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
              AND rf.member_id = :memberId
             WHERE r.status = 'DONE'
               AND s.deleted_at IS NULL
+              AND s.status <> 'CANCELED'
               AND (
                   s.leader_id = :memberId
                   OR EXISTS (
@@ -131,6 +132,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
             JOIN study s ON s.id = r.study_id
             WHERE r.status = 'DONE'
               AND s.deleted_at IS NULL
+              AND s.status <> 'CANCELED'
               AND (
                   s.leader_id = :memberId
                   OR EXISTS (
