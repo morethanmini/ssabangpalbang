@@ -87,6 +87,7 @@ class ChatSanctionStompPostgresE2ETest {
 
     private static final long TIMEOUT_MILLIS = 10_000;
     private static final long QUIET_MILLIS = 400;
+    private static final String INTERNAL_MEMO = "운영자만 보는 내부 메모 148";
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = buildContainer();
@@ -239,7 +240,9 @@ class ChatSanctionStompPostgresE2ETest {
     void 제한_중_이미_연결된_세션의_TEXT와_IMAGE는_오류_큐로_거절되고_연결은_유지되며_저장_전달되지_않는다() throws Exception {
         Client restricted = connect(restrictedId);
         Client other = connect(otherId);
-        MemberSanctionResponse sanction = restrict();
+        MemberSanctionResponse sanction = sanctionService.impose(admin, restrictedId, new MemberSanctionRequest(
+                MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE,
+                "회원에게 보이는 사유", INTERNAL_MEMO, null));
 
         String textId = sendText(restricted, "제한 중 보낸 글");
         String imageId = sendImage(restricted, 999_999L);
@@ -249,6 +252,10 @@ class ChatSanctionStompPostgresE2ETest {
         for (JsonNode error : List.of(textError, imageError)) {
             assertThat(error.path("code").asText()).isEqualTo("COMMUNICATION_RESTRICTED");
             assertThat(instant(error.path("data").path("restrictedUntil"))).isEqualTo(sanction.endsAt());
+            // 오류 큐에는 종료 시각만 나간다. 관리자 메모·관리자 계정·사유 코드는 싣지 않는다.
+            assertThat(error.path("data").properties()).extracting(Map.Entry::getKey)
+                    .containsExactly("restrictedUntil");
+            assertThat(error.toString()).doesNotContain(INTERNAL_MEMO, admin.loginId(), "ABUSE");
         }
         assertThat(restricted.session.isConnected()).isTrue();
         assertThat(savedCount(textId, imageId)).isZero();
@@ -279,8 +286,11 @@ class ChatSanctionStompPostgresE2ETest {
         assertThat(history.statusCode()).isEqualTo(200);
         assertThat(history.body()).contains(before);
 
-        chatMessageWriter.saveSystem(studyId, "일정이 변경되었어요.");
-        restricted.topic.await(frame -> frame.path("messageType").asText().equals("SYSTEM"));
+        // 구독 확인용 SYSTEM 탐침과 섞이지 않도록 고유 문구로 확인한다.
+        String system = "일정이 변경되었어요 " + UUID.randomUUID();
+        chatMessageWriter.saveSystem(studyId, system);
+        JsonNode systemFrame = restricted.topic.await(withContent(system));
+        assertThat(systemFrame.path("messageType").asText()).isEqualTo("SYSTEM");
 
         HttpResponse<String> edit = rest("PATCH", "/api/v1/studies/" + studyId + "/chat/messages/" + messageId,
                 restrictedId, "{\"content\":\"고친 내용\"}");
@@ -298,11 +308,33 @@ class ChatSanctionStompPostgresE2ETest {
     }
 
     @Test
+    void 제한_회원이_구독_토픽으로_직접_SEND해도_저장_전달되지_않는다() throws Exception {
+        Client restricted = connect(restrictedId);
+        Client other = connect(otherId);
+        restrict();
+
+        StompHeaders headers = new StompHeaders();
+        headers.setDestination("/sub/studies/" + studyId + "/chat");
+        headers.setContentType(org.springframework.util.MimeTypeUtils.APPLICATION_JSON);
+        restricted.session.send(headers, objectMapper.writeValueAsBytes(Map.of(
+                "messageType", "TEXT", "content", "토픽 직접 발행", "clientMessageId", UUID.randomUUID().toString())));
+
+        String marker = "표지 " + UUID.randomUUID();
+        sendText(other, marker);
+        other.topic.await(withContent(marker));
+        Thread.sleep(QUIET_MILLIS);
+        assertThat(other.topic.any(withContent("토픽 직접 발행"))).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM chat_message WHERE content = '토픽 직접 발행'", Long.class)).isZero();
+    }
+
+    @Test
     void 종료_1초_전에는_거절하고_종료_시각부터는_같은_세션에서_바로_보낼_수_있다() throws Exception {
         Client restricted = connect(restrictedId);
         Client other = connect(otherId);
         MemberSanctionResponse sanction = restrict();
 
+        // 시계를 고정한 뒤에는 이미 연결된 세션으로만 보낸다. SEND는 CONNECT 때의 인증 주체를 쓰고 JWT를 다시 검증하지 않는다.
         clock.pin(sanction.endsAt().minusSeconds(1));
         String rejected = sendText(restricted, "종료 1초 전");
         assertThat(restricted.errors.await(withClientMessageId(rejected)).path("code").asText())
