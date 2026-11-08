@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import contextvars
 import logging
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
@@ -26,7 +27,9 @@ from app.providers.llm_provider import LlmJsonResult, LlmProvider, LlmProviderEr
 from app.providers.web_search_provider import (
     WebSearchProvider,
     WebSearchResult,
+    WebSearchStatus,
     create_web_search_provider,
+    is_timeout,
     strip_html,
 )
 from app.rag.search import (
@@ -62,6 +65,7 @@ from app.schemas.chatbot import (
     ChatbotAnswerResponse,
     ChatbotAnswerSource,
     ChatbotGeneration,
+    ChatbotRetrieval,
     LlmAnswerPayload,
     SearchQueryPayload,
     TransactionFilter,
@@ -72,6 +76,52 @@ from app.schemas.chatbot import (
 logger = logging.getLogger(__name__)
 
 _WEB_FILTER_CANDIDATE_LIMIT = 50
+
+
+class _AnswerTrace:
+    """Per-request record of evidence lookups (BE-001 stage 5).
+
+    Kept in a ContextVar so concurrent requests on the shared service never mix,
+    and so helpers that tests replace (``_retrieve``/``_search_web``) need no
+    extra parameters.
+    """
+
+    def __init__(self) -> None:
+        self.report: str | None = None
+        self.transaction: str | None = None
+        self.web_raw: list[str] = []
+        self.web_usable = False
+        self.profile_used = False
+
+    def web_status(self) -> str | None:
+        if self.web_usable:
+            return WebSearchStatus.OK
+        if WebSearchStatus.TIMEOUT in self.web_raw:
+            return WebSearchStatus.TIMEOUT
+        if WebSearchStatus.ERROR in self.web_raw:
+            return WebSearchStatus.ERROR
+        if any(status in (WebSearchStatus.OK, WebSearchStatus.EMPTY) for status in self.web_raw):
+            return WebSearchStatus.EMPTY
+        return None  # not attempted, or the provider is switched off
+
+    def retrievals(self) -> list[ChatbotRetrieval]:
+        found = [("REPORT", self.report), ("WEB", self.web_status()), ("TRANSACTION", self.transaction)]
+        return [ChatbotRetrieval(kind=kind, status=status) for kind, status in found if status is not None]
+
+
+_TRACE: contextvars.ContextVar[_AnswerTrace | None] = contextvars.ContextVar(
+    "chatbot_answer_trace", default=None
+)
+
+
+def _trace() -> _AnswerTrace:
+    trace = _TRACE.get()
+    # Direct calls to helpers (tests) run without answer(); give them a scratch trace.
+    return trace if trace is not None else _AnswerTrace()
+
+
+def _found(items: Sequence[Any]) -> str:
+    return WebSearchStatus.OK if items else WebSearchStatus.EMPTY
 
 
 class ChatbotAnswerError(Exception):
@@ -108,6 +158,17 @@ class ChatbotAnswerService:
     async def answer(
         self, request: ChatbotAnswerRequest
     ) -> ChatbotAnswerResponse:
+        trace = _AnswerTrace()
+        token = _TRACE.set(trace)
+        try:
+            response = await self._answer(request)
+        finally:
+            _TRACE.reset(token)
+        return _finish(response, trace)
+
+    async def _answer(
+        self, request: ChatbotAnswerRequest
+    ) -> ChatbotAnswerResponse:
         profile, has_report_documents = await asyncio.to_thread(
             self._fetch_profile, request
         )
@@ -134,6 +195,7 @@ class ChatbotAnswerService:
         condition, summary = await asyncio.to_thread(
             self._summarize_transactions, request, query, now
         )
+        _trace().transaction = _found(range(summary.count))
         name = profile.name if profile is not None else request.apartmentName
         return build_transaction_response(
             name, query, condition, summary, now
@@ -192,6 +254,7 @@ class ChatbotAnswerService:
             request, profile, fallback_query
         )
         hits, web_results = await asyncio.gather(report_task, web_task)
+        _trace().report = _found(hits)
 
         top_similarity = hits[0].similarity if hits else None
         used_hits = truncate_to_char_limit(
@@ -227,6 +290,7 @@ class ChatbotAnswerService:
             request.question,
         )
         if not has_report_documents:
+            _trace().report = WebSearchStatus.EMPTY
             web_results = await self._rewrite_search_and_filter(
                 request, profile, fallback_query
             )
@@ -246,6 +310,7 @@ class ChatbotAnswerService:
             )
 
         hits = await asyncio.to_thread(self._retrieve, request)
+        _trace().report = _found(hits)
         top_similarity = hits[0].similarity if hits else None
         used_hits = truncate_to_char_limit(
             hits, self.settings.max_context_chars
@@ -266,6 +331,8 @@ class ChatbotAnswerService:
         used_profile = _valid_unique_profile_fields(
             first_payload.usedProfile, profile
         )
+        if used_profile:
+            _trace().profile_used = True
         if used_profile:
             logger.info(
                 "Chatbot answer used profile fields: %s",
@@ -331,7 +398,9 @@ class ChatbotAnswerService:
             len(results) - len(recent_results),
         )
         if not filter_enabled:
-            return recent_results[: self.web_settings.top_k]
+            usable = recent_results[: self.web_settings.top_k]
+            _trace().web_usable = _trace().web_usable or bool(usable)
+            return usable
 
         apartment_name = (
             profile.name if profile is not None else request.apartmentName
@@ -346,7 +415,9 @@ class ChatbotAnswerService:
             "Chatbot web results filtered: %d",
             len(recent_results) - len(filtered),
         )
-        return filtered[: self.web_settings.top_k]
+        usable = filtered[: self.web_settings.top_k]
+        _trace().web_usable = _trace().web_usable or bool(usable)
+        return usable
 
     async def _rewrite_query(
         self,
@@ -384,14 +455,24 @@ class ChatbotAnswerService:
     async def _search_web(
         self, query: str, top_k: int | None = None
     ) -> list[WebSearchResult]:
+        limit = _WEB_FILTER_CANDIDATE_LIMIT if top_k is None else top_k
+        with_status = getattr(self.web_search_provider, "search_with_status", None)
         try:
-            return await self.web_search_provider.search(
-                query,
-                _WEB_FILTER_CANDIDATE_LIMIT if top_k is None else top_k,
-            )
+            if with_status is not None:
+                outcome = await with_status(query, limit)
+                results, status = outcome.results, outcome.status
+            else:  # adapters that only implement search()
+                results = await self.web_search_provider.search(query, limit)
+                status = _found(results)
         except Exception as exc:
             logger.warning("Web search failed: %s", type(exc).__name__)
-            return []
+            results = []
+            status = WebSearchStatus.TIMEOUT if is_timeout(exc) else WebSearchStatus.ERROR
+        if status != WebSearchStatus.DISABLED:
+            _trace().web_raw.append(status)
+        if status in WebSearchStatus.FAILURES:
+            logger.warning("Chatbot web search could not be completed: %s", status)
+        return results
 
     def _fetch_profile(
         self, request: ChatbotAnswerRequest
@@ -537,6 +618,8 @@ class ChatbotAnswerService:
                 fallbackToWeb=False,
             )
 
+        if _valid_unique_profile_fields(payload.usedProfile, profile):
+            _trace().profile_used = True
         return ChatbotAnswerResponse(
             basisType=NONE_BASIS_TYPE,
             basisLabel=None,
@@ -567,6 +650,39 @@ class ChatbotAnswerService:
             topSimilarity=top_similarity,
             fallbackToWeb=False,
         )
+
+
+WEB_SEARCH_TIMEOUT = "WEB_SEARCH_TIMEOUT"
+WEB_SEARCH_UNAVAILABLE = "WEB_SEARCH_UNAVAILABLE"
+
+
+def _finish(
+    response: ChatbotAnswerResponse, trace: _AnswerTrace
+) -> ChatbotAnswerResponse:
+    """Attach lookup outcomes and refuse to call an outage "no evidence".
+
+    A ``NONE`` answer that cites nothing and used no apartment profile only says
+    "we found nothing". When the web lookup itself failed we do not know that,
+    so it becomes a retryable failure (Spring stores FAILED, evidenceStatus
+    UPSTREAM_ERROR) instead of a misleading NO_EVIDENCE answer. Grounded or
+    profile-based answers are kept; the failed lookup is listed in retrievals.
+    """
+    web = trace.web_status()
+    if (
+        response.basisType == NONE_BASIS_TYPE
+        and not response.sources
+        and not trace.profile_used
+        and web in WebSearchStatus.FAILURES
+    ):
+        code = WEB_SEARCH_TIMEOUT if web == WebSearchStatus.TIMEOUT else WEB_SEARCH_UNAVAILABLE
+        raise ChatbotAnswerError(code, f"web search {web.lower()} and no other evidence")
+    retrievals = trace.retrievals()
+    if any(item.status in WebSearchStatus.FAILURES for item in retrievals):
+        logger.warning(
+            "Chatbot answer kept with a failed lookup: %s",
+            ",".join(f"{item.kind}={item.status}" for item in retrievals),
+        )
+    return response.model_copy(update={"retrievals": retrievals})
 
 
 def _valid_unique_numbers(numbers: Sequence[int], maximum: int) -> list[int]:
@@ -642,7 +758,11 @@ def _to_web_source(result: WebSearchResult) -> ChatbotAnswerSource:
         title=result.title,
         sectionLabel=None,
         url=result.url,
-        sourceAt=(result.published_at or result.retrieved_at).isoformat(),
+        # Basis time only: an unknown publish date stays null instead of
+        # pretending the retrieval time is the data date (BE-001).
+        sourceAt=(
+            None if result.published_at is None else result.published_at.isoformat()
+        ),
     )
 
 

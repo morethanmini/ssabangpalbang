@@ -280,6 +280,46 @@ class ChatbotAnswerWriterTest {
                 .isEqualTo(ChatbotAnswerWriter.UNAVAILABLE_FAIL_REASON);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
+    void 웹_검색_장애는_근거_없음이_아니라_재시도_안내_실패로_끝난다(String code) {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 502(" + code + ")를 반환했습니다.",
+                null,
+                true,
+                code
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason())
+                .isEqualTo(ChatbotAnswerWriter.WEB_SEARCH_FAIL_REASON)
+                .doesNotContain("502")
+                .doesNotContain("WEB_SEARCH");
+        assertThat(message.getBasisType()).isNull();
+        assertThat(conversation.getLastMessageAt()).isEqualTo(message.getCompletedAt());
+    }
+
+    @Test
+    void 일부_조회가_실패해도_근거_있는_답변은_그대로_저장한다() {
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "REPORT", "리포트 기반", ANSWER, List.of(reportSource()), 0.72, false, null,
+                List.of(
+                        new ChatbotAiAnswerResponse.Retrieval("REPORT", "OK"),
+                        new ChatbotAiAnswerResponse.Retrieval("WEB", "TIMEOUT")
+                )
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        assertThat(message.getBasisType()).isEqualTo("REPORT");
+        // 저장 필드가 없어 조회 결과는 sources_json·generation_json에 섞지 않는다.
+        assertThat(message.getSourcesJson()).doesNotContain("retrievals").doesNotContain("TIMEOUT");
+        assertThat(message.getGenerationJson()).isNull();
+    }
+
     @Test
     void 코드가_있는_일시_장애는_기존_일반_문구를_쓴다() {
         when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(

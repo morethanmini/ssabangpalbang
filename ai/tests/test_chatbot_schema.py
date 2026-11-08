@@ -24,6 +24,8 @@ FIXTURE_NAMES = (
     "chatbot_answer_response_report.json",
     "chatbot_answer_response_web.json",
     "chatbot_answer_response_generation.json",
+    "chatbot_answer_response_retrievals.json",
+    "chatbot_answer_error_web_search_timeout.json",
 )
 
 
@@ -191,3 +193,18 @@ def test_response_keeps_compatibility_fields() -> None:
     fields = ChatbotAnswerResponse.model_fields
     assert "fallbackToWeb" in fields
     assert "topSimilarity" in fields
+
+
+def test_retrievals_fixture_parses_and_error_fixture_uses_service_code() -> None:
+    """BE-001 stage 5: additive retrievals, and the web outage error body."""
+    from app.services.chatbot_answer_service import WEB_SEARCH_TIMEOUT
+
+    response = ChatbotAnswerResponse.model_validate(
+        _load("chatbot_answer_response_retrievals.json")
+    )
+    assert [(item.kind, item.status) for item in response.retrievals] == [
+        ("REPORT", "OK"),
+        ("WEB", "TIMEOUT"),
+    ]
+    error = _load("chatbot_answer_error_web_search_timeout.json")
+    assert error["detail"]["code"] == WEB_SEARCH_TIMEOUT

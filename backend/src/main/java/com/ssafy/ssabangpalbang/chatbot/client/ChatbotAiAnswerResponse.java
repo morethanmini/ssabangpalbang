@@ -16,13 +16,35 @@ public record ChatbotAiAnswerResponse(
         List<Source> sources,
         Double topSimilarity,
         Boolean fallbackToWeb,
-        Generation generation
+        Generation generation,
+        List<Retrieval> retrievals
 ) {
 
     /** 기존 AI 응답·테스트 및 순차 배포와 호환한다. 정보 없음은 추정하지 않고 null이다. */
     public ChatbotAiAnswerResponse(String basisType, String basisLabel, String answer,
                                    List<Source> sources, Double topSimilarity, Boolean fallbackToWeb) {
-        this(basisType, basisLabel, answer, sources, topSimilarity, fallbackToWeb, null);
+        this(basisType, basisLabel, answer, sources, topSimilarity, fallbackToWeb, null, null);
+    }
+
+    public ChatbotAiAnswerResponse(String basisType, String basisLabel, String answer,
+                                   List<Source> sources, Double topSimilarity, Boolean fallbackToWeb,
+                                   Generation generation) {
+        this(basisType, basisLabel, answer, sources, topSimilarity, fallbackToWeb, generation, null);
+    }
+
+    /**
+     * 답변에 쓴 근거 조회 결과(BE-001 5단계, AI가 줄 때만). {@code kind}는 REPORT·WEB·TRANSACTION,
+     * {@code status}는 OK·EMPTY·TIMEOUT·ERROR다. 저장하지 않는다: 이력에 보이려면 별도 저장 필드가 필요하다.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Retrieval(String kind, String status) {
+        public boolean failed() {
+            return "TIMEOUT".equals(status) || "ERROR".equals(status);
+        }
+    }
+
+    public List<Retrieval> retrievalsOrEmpty() {
+        return retrievals == null ? List.of() : retrievals.stream().filter(java.util.Objects::nonNull).toList();
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
