@@ -92,9 +92,12 @@ public class ChatbotAnswerWriter {
                     aiException != null && aiException.isRetryable(),
                     exception
             );
+            // 웹 검색 장애(키·쿼터 소진 포함)는 몇 분 안에 풀린다는 보장이 없다. 유실 복구가 PENDING으로
+            // 되돌려 계속 다시 부르면 LLM·외부 검색 호출만 반복되므로 바로 FAILED로 끝내고 사용자가 다시 묻게 한다.
             if (deferRetryableFailure
                     && aiException != null
-                    && aiException.isRetryable()) {
+                    && aiException.isRetryable()
+                    && !aiException.isWebSearchFailure()) {
                 message.deferRetry(Instant.now());
                 return;
             }
@@ -209,6 +212,7 @@ public class ChatbotAnswerWriter {
     private void logFailedRetrievals(ChatbotAnswerRequestedEvent event, ChatbotAiAnswerResponse response) {
         List<ChatbotAiAnswerResponse.Retrieval> failed = response.retrievalsOrEmpty().stream()
                 .filter(ChatbotAiAnswerResponse.Retrieval::failed)
+                .filter(ChatbotAiAnswerResponse.Retrieval::knownKind)
                 .toList();
         if (!failed.isEmpty()) {
             log.warn(

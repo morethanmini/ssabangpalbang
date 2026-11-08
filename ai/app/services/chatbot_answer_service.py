@@ -458,18 +458,25 @@ class ChatbotAnswerService:
         limit = _WEB_FILTER_CANDIDATE_LIMIT if top_k is None else top_k
         with_status = getattr(self.web_search_provider, "search_with_status", None)
         try:
+            partial_failure = None
             if with_status is not None:
                 outcome = await with_status(query, limit)
                 results, status = outcome.results, outcome.status
+                partial_failure = getattr(outcome, "partial_failure", None)
             else:  # adapters that only implement search()
                 results = await self.web_search_provider.search(query, limit)
                 status = _found(results)
         except Exception as exc:
             logger.warning("Web search failed: %s", type(exc).__name__)
             results = []
+            partial_failure = None
             status = WebSearchStatus.TIMEOUT if is_timeout(exc) else WebSearchStatus.ERROR
         if status != WebSearchStatus.DISABLED:
             _trace().web_raw.append(status)
+        if partial_failure in WebSearchStatus.FAILURES:
+            # Results came from another collection; if filtering drops them all,
+            # web_status() reports this failure instead of EMPTY.
+            _trace().web_raw.append(partial_failure)
         if status in WebSearchStatus.FAILURES:
             logger.warning("Chatbot web search could not be completed: %s", status)
         return results

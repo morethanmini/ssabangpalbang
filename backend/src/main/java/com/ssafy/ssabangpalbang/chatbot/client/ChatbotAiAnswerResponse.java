@@ -41,6 +41,11 @@ public record ChatbotAiAnswerResponse(
         public boolean failed() {
             return "TIMEOUT".equals(status) || "ERROR".equals(status);
         }
+
+        /** 로그에는 계약에 있는 종류만 남긴다(AI 응답의 임의 문자열을 그대로 남기지 않는다). */
+        public boolean knownKind() {
+            return "REPORT".equals(kind) || "WEB".equals(kind) || "TRANSACTION".equals(kind);
+        }
     }
 
     public List<Retrieval> retrievalsOrEmpty() {

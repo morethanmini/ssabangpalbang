@@ -67,6 +67,9 @@ def strip_html(text: str) -> str:
 class WebSearchOutcome:
     results: list[WebSearchResult]
     status: str
+    # A collection that failed although another one returned results. If the
+    # service later filters every result out, absence is still unconfirmed.
+    partial_failure: str | None = None
 
 
 def is_timeout(exc: BaseException) -> bool:
@@ -151,8 +154,13 @@ class KakaoWebSearchProvider(WebSearchProvider):
         )
         results = _round_robin_unique([found for found, _ in outcomes], top_k)
         statuses = [status for _, status in outcomes]
+        worst_failure = (
+            WebSearchStatus.TIMEOUT if WebSearchStatus.TIMEOUT in statuses
+            else WebSearchStatus.ERROR if WebSearchStatus.ERROR in statuses
+            else None
+        )
         if results:
-            return WebSearchOutcome(results, WebSearchStatus.OK)
+            return WebSearchOutcome(results, WebSearchStatus.OK, worst_failure)
         # Nothing found: only call it EMPTY when every collection really answered.
         # A failed collection means absence was not confirmed.
         if WebSearchStatus.TIMEOUT in statuses:

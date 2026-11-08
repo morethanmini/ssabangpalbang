@@ -282,6 +282,23 @@ class ChatbotAnswerWriterTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
+    void 복구_중_웹_검색_장애는_PENDING으로_되돌려_반복_호출하지_않고_FAILED로_끝낸다(String code) {
+        when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
+                "AI 서비스가 HTTP 502(" + code + ")를 반환했습니다.",
+                null,
+                true,
+                code
+        ));
+
+        writer.recover(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        assertThat(message.getFailReason()).isEqualTo(ChatbotAnswerWriter.WEB_SEARCH_FAIL_REASON);
+        verify(aiClient, org.mockito.Mockito.times(1)).generateAnswer(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
     void 웹_검색_장애는_근거_없음이_아니라_재시도_안내_실패로_끝난다(String code) {
         when(aiClient.generateAnswer(any())).thenThrow(new ChatbotAiException(
                 "AI 서비스가 HTTP 502(" + code + ")를 반환했습니다.",

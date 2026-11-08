@@ -187,6 +187,18 @@ async def test_empty_plus_failed_collection_is_a_failure_not_empty() -> None:
 
 
 @pytest.mark.asyncio
+async def test_results_with_a_failed_collection_keep_the_failure() -> None:
+    provider = KakaoWebSearchProvider(
+        _settings(collections=("web", "blog")),
+        client_factory=_per_collection(
+            {"web": _Response(200, _documents(1)), "blog": httpx.TimeoutException("t")}
+        ),
+    )
+    outcome = await provider.search_with_status("q", 5)
+    assert (outcome.status, outcome.partial_failure) == (WebSearchStatus.OK, WebSearchStatus.TIMEOUT)
+
+
+@pytest.mark.asyncio
 async def test_switched_off_provider_is_disabled_not_an_outage() -> None:
     unconfigured = KakaoWebSearchProvider(_settings(api_key=""))
     assert (await unconfigured.search_with_status("q", 5)).status == WebSearchStatus.DISABLED
@@ -356,6 +368,45 @@ async def test_llm_none_without_profile_and_failed_web_is_an_error() -> None:
     payload = {"answer": "잘 모르겠어요.", "usedSources": [], "usedProfile": []}
     service = _service(
         web=_Web(error=RuntimeError("down")), has_reports=False, profile=PROFILE, payload=payload
+    )
+
+    with pytest.raises(ChatbotAnswerError) as raised:
+        await service.answer(_request())
+
+    assert raised.value.code == WEB_SEARCH_UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_partial_outage_filtered_to_nothing_is_an_outage_not_no_evidence() -> None:
+    # One collection timed out; the other's results are all dropped by the age
+    # filter. Absence was never confirmed, so this is not NO_EVIDENCE.
+    from app.providers.web_search_provider import WebSearchOutcome
+
+    class PartlyDown(WebSearchProvider):
+        async def search(self, query, top_k):
+            return []
+
+        async def search_with_status(self, query, top_k):
+            stale = WebSearchResult("무관한 문서", "다른 지역", "https://x.example.com", "x.example.com", SOURCE_AT, SOURCE_AT)
+            return WebSearchOutcome([stale], WebSearchStatus.OK, WebSearchStatus.TIMEOUT)
+
+    service = _service(web=PartlyDown(), has_reports=False)
+    service.web_settings = WebSearchSettings(max_age_days=1)  # SOURCE_AT is older: filtered out
+
+    with pytest.raises(ChatbotAnswerError) as raised:
+        await service.answer(_request())
+
+    assert raised.value.code == WEB_SEARCH_TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_lazy_uncited_report_hits_and_failed_web_is_an_error() -> None:
+    # Lazy path: reports exist but the first answer cites none and uses no
+    # profile, then the web lookup fails. Returning the first (NONE) answer
+    # would hide the outage.
+    payload = {"answer": "잘 모르겠어요.", "usedSources": [], "usedProfile": []}
+    service = _service(
+        web=_Web(error=RuntimeError("down")), hits=[HIT], has_reports=True, lazy=True, payload=payload
     )
 
     with pytest.raises(ChatbotAnswerError) as raised:
