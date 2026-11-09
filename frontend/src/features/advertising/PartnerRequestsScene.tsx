@@ -3,7 +3,6 @@ import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   AppState,
   FlatList,
   Pressable,
@@ -26,7 +25,6 @@ import {
   createPartnerRequestsSession,
   partnerRequestStatus,
   partnerRequestDetail,
-  type PartnerRequest,
   type PartnerRequestsSession,
   type PartnerRequestsSnapshot,
 } from './partnerRequests';
@@ -36,11 +34,13 @@ export function PartnerRequestsScene({
   transport,
   isCurrent,
   onBack,
+  onOpenRequest,
 }: {
   sessionVersion: number;
   transport: PresaleFeedTransport;
   isCurrent: () => boolean;
   onBack: () => void;
+  onOpenRequest: (id: string) => void;
 }) {
   const insets = useSafeAreaInsets(),
     session = useRef<PartnerRequestsSession | null>(null);
@@ -73,23 +73,6 @@ export function PartnerRequestsScene({
   }, [sessionVersion, transport, isCurrent]);
   const busy = ['WORKING', 'LOADING'].includes(state.phase),
     uncertain = state.phase === 'UNCERTAIN';
-  const withdraw = (item: PartnerRequest) =>
-    Alert.alert(
-      '정보 제공 동의를 철회할까요?',
-      item.deliveryStatus === 'DELIVERED'
-        ? '이미 전달된 정보는 즉시 회수되지 않아요. 업체의 삭제 확인이 별도로 필요해요.'
-        : '아직 전달되지 않은 신청 정보가 삭제돼요.',
-      [
-        { text: '돌아가기', style: 'cancel' },
-        {
-          text: '동의 철회',
-          style: 'destructive',
-          onPress: () => {
-            if (isCurrent()) void session.current?.withdraw(item.id, true);
-          },
-        },
-      ],
-    );
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
@@ -169,7 +152,17 @@ export function PartnerRequestsScene({
           ) : null
         }
         renderItem={({ item }) => (
-          <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${item.recipientName}, ${item.kind === 'MOVING' ? '이사' : '인테리어'} 상담, ${new Date(item.receivedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 접수, ${partnerRequestStatus(item)}, 상담 요청 상세 보기`}
+            accessibilityHint="상담 내역과 정보 제공 동의 상태를 확인해요"
+            disabled={state.phase !== 'READY'}
+            accessibilityState={{ disabled: state.phase !== 'READY' }}
+            onPress={() => {
+              if (isCurrent()) onOpenRequest(item.id);
+            }}
+            style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+          >
             <View style={styles.top}>
               <Text style={styles.kind}>{item.kind === 'MOVING' ? '이사' : '인테리어'}</Text>
               <Text style={styles.status}>{partnerRequestStatus(item)}</Text>
@@ -187,29 +180,11 @@ export function PartnerRequestsScene({
             ) : item.deletionFollowUp === 'CONFIRMED' ? (
               <Text style={styles.description}>업체 정보 삭제 확인 완료</Text>
             ) : null}
-            {item.lifecycle === 'ACTIVE' ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${item.recipientName} 정보 제공 동의 철회`}
-                disabled={state.phase !== 'READY'}
-                accessibilityState={{ disabled: state.phase !== 'READY' }}
-                onPress={() => withdraw(item)}
-                style={({ pressed }) => [styles.withdraw, pressed && styles.pressed]}
-              >
-                <Text style={styles.withdrawText}>정보 제공 동의 철회</Text>
-                {state.pendingId === item.id && busy ? (
-                  <ActivityIndicator color={LABEL_COLOR} />
-                ) : (
-                  <Ionicons
-                    accessible={false}
-                    name="chevron-forward"
-                    size={16}
-                    color={LABEL_COLOR}
-                  />
-                )}
-              </Pressable>
-            ) : null}
-          </View>
+            <View style={styles.more}>
+              <Text style={styles.moreText}>더보기</Text>
+              <Ionicons accessible={false} name="chevron-forward" size={16} color={LABEL_COLOR} />
+            </View>
+          </Pressable>
         )}
         ListFooterComponent={
           state.hasMore && state.phase === 'READY' ? (
@@ -295,7 +270,7 @@ const styles = StyleSheet.create({
     color: DARK_GREEN_COLOR,
     fontFamily: TAB_LABEL_FONT_BOLD,
   },
-  withdraw: {
+  more: {
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
@@ -306,7 +281,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     marginTop: 4,
   },
-  withdrawText: { fontSize: 13, lineHeight: 21, color: LABEL_COLOR },
+  moreText: { fontSize: 13, lineHeight: 21, color: LABEL_COLOR },
   secondary: {
     minHeight: 52,
     alignItems: 'center',

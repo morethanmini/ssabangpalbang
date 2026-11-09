@@ -85,13 +85,23 @@ export function partnerRequestDetail(item: PartnerRequest): string | null {
     return '업체가 상담 요청을 수락했어요. 상담·견적 수락이나 계약 완료는 아니에요.';
   return '신청 정보가 업체에 전달되었어요. 업체 확인을 기다리고 있어요.';
 }
-/** Per-screen, memory-only history. No global query/store persistence. */
-export function createPartnerRequestsSession(deps: {
+type SessionDependencies = {
   sessionVersion: number;
   transport: PresaleFeedTransport;
   isCurrent: () => boolean;
   id: () => string;
-}) {
+};
+/** Per-screen, memory-only history. No global query/store persistence. */
+export function createPartnerRequestsSession(deps: SessionDependencies) {
+  return createSession(deps);
+}
+/** Same consent engine, but with an owner-scoped single-request read. */
+export function createPartnerRequestDetailSession(
+  deps: SessionDependencies & { inquiryId: string },
+) {
+  return createSession(deps, uuid(deps.inquiryId) ? deps.inquiryId.toLowerCase() : null);
+}
+function createSession(deps: SessionDependencies, detailId?: string | null) {
   let state: PartnerRequestsSnapshot = {
     phase: 'LOADING',
     items: [],
@@ -171,25 +181,30 @@ export function createPartnerRequestsSession(deps: {
       pendingId: null,
     });
     try {
+      if (detailId === null) throw Error('Invalid inquiry ID');
       const { response, envelope } = await request(
-        `/api/v1/advertising/inquiries?partnerOnly=true&page=${nextPage}&size=20`,
+        detailId === undefined
+          ? `/api/v1/advertising/inquiries?partnerOnly=true&page=${nextPage}&size=20`
+          : `/api/v1/advertising/inquiries/${detailId}`,
         { method: 'GET', headers: { Accept: 'application/json' } },
       );
-      if (
-        !response.ok ||
-        envelope?.success !== true ||
-        envelope.code !== 'INQUIRY_SUCCESS' ||
-        !Array.isArray(envelope.data) ||
-        envelope.data.length > 20
-      )
+      if (!response.ok || envelope?.success !== true || envelope.code !== 'INQUIRY_SUCCESS')
         throw Error('Invalid response');
-      const rows = envelope.data.map(parse);
+      let rows: PartnerRequest[];
+      if (detailId === undefined) {
+        if (!Array.isArray(envelope.data) || envelope.data.length > 20) throw Error('Invalid list');
+        rows = envelope.data.map(parse);
+      } else {
+        const item = parse(envelope.data);
+        if (item.id.toLowerCase() !== detailId) throw Error('Wrong inquiry');
+        rows = [item];
+      }
       const items = nextPage === 0 ? rows : [...state.items, ...rows];
       page = nextPage;
       publish({
         phase: 'READY',
         items: [...new Map(items.map((r) => [r.id, r])).values()],
-        hasMore: rows.length === 20,
+        hasMore: detailId === undefined && rows.length === 20,
         message: null,
         pendingId: null,
       });
@@ -197,6 +212,7 @@ export function createPartnerRequestsSession(deps: {
       if (active())
         publish({
           ...state,
+          ...(detailId !== undefined ? { items: [], hasMore: false } : {}),
           phase: 'ERROR',
           message: '요청 내역을 불러오지 못했어요. 새로고침해 주세요.',
           pendingId: null,
@@ -277,7 +293,7 @@ export function createPartnerRequestsSession(deps: {
         ? Promise.resolve()
         : single(() => read(0)),
     more: () =>
-      !active() || state.phase !== 'READY' || !state.hasMore
+      !active() || detailId !== undefined || state.phase !== 'READY' || !state.hasMore
         ? Promise.resolve()
         : single(() => read(page + 1)),
     withdraw: (id: string, confirmed: boolean) => {

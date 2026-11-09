@@ -8,6 +8,7 @@ import { useListingScreenActivity } from './useListingFeedStatus';
 import { isSeoulDistrict } from './partnerInquiry';
 import { PresaleInquirySheet } from './PresaleInquirySheet';
 import { PartnerRequestsScene } from './PartnerRequestsScene';
+import { PartnerRequestDetailScene } from './PartnerRequestDetailScene';
 
 function useAccess() {
   const router = useRouter(),
@@ -86,7 +87,8 @@ export function PartnerInquiryScreen() {
   );
 }
 export function PartnerRequestsScreen() {
-  const access = useAccess();
+  const access = useAccess(),
+    router = useRouter();
   if (isCoreTrack) return <Redirect href={APP_HOME_ROUTE} />;
   if (!access.authenticated) return <Redirect href="/(auth)/login" />;
   return (
@@ -99,6 +101,47 @@ export function PartnerRequestsScreen() {
           transport={authenticatedFetch}
           isCurrent={access.isCurrent}
           onBack={access.back}
+          onOpenRequest={(id) => {
+            if (access.isCurrent())
+              router.push({ pathname: '/(app)/partner-inquiries/[id]', params: { id } });
+          }}
+        />
+      ) : (
+        <View />
+      )}
+    </>
+  );
+}
+export function PartnerRequestDetailScreen() {
+  const params = useLocalSearchParams<{ id?: string | string[] }>(),
+    access = useAccess(),
+    router = useRouter();
+  if (isCoreTrack) return <Redirect href={APP_HOME_ROUTE} />;
+  if (!access.authenticated) return <Redirect href="/(auth)/login" />;
+  const id =
+    typeof params.id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.id)
+      ? params.id.toLowerCase()
+      : null;
+  if (!id) return <Redirect href={APP_HOME_ROUTE} />;
+  return (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      {access.active ? (
+        <PartnerRequestDetailScene
+          key={`${access.version}:${id}`}
+          inquiryId={id}
+          sessionVersion={access.version}
+          transport={authenticatedFetch}
+          isCurrent={access.isCurrent}
+          onBack={access.back}
+          onNewRequest={(item) => {
+            if (access.isCurrent())
+              router.push({
+                pathname: '/(app)/partner-inquiry/[id]',
+                params: { id: String(item.resourceId), kind: item.kind },
+              });
+          }}
         />
       ) : (
         <View />
