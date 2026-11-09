@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.report.repository;
 
 import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationTextOverride;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -330,6 +331,56 @@ public class ReportPublicationRepository {
 
     private static Long nullableLong(Object value) {
         return value == null ? null : ((Number) value).longValue();
+    }
+
+    /** BE-010 2단계: 스터디장이 가리거나 고친 공개 문장. */
+    public List<ReportPublicationTextOverride> findTextOverrides(Long reportId) {
+        return jdbc.sql("""
+                        SELECT field_key, action, replacement_text, source_text_sha256
+                        FROM report_publication_text_override
+                        WHERE report_id = :reportId
+                        ORDER BY field_key
+                        """)
+                .param("reportId", reportId)
+                .query((rs, row) -> new ReportPublicationTextOverride(
+                        rs.getString("field_key"),
+                        ReportPublicationTextOverride.Action.valueOf(rs.getString("action")),
+                        rs.getString("replacement_text"),
+                        rs.getString("source_text_sha256")
+                ))
+                .list();
+    }
+
+    /** 같은 필드는 덮어쓴다. */
+    public void upsertTextOverride(Long reportId, ReportPublicationTextOverride override, Long updatedBy) {
+        jdbc.sql("""
+                        INSERT INTO report_publication_text_override
+                            (report_id, field_key, action, replacement_text, source_text_sha256, updated_by)
+                        VALUES (:reportId, :fieldKey, :action, :text, :sha, :updatedBy)
+                        ON CONFLICT (report_id, field_key) DO UPDATE
+                        SET action = EXCLUDED.action,
+                            replacement_text = EXCLUDED.replacement_text,
+                            source_text_sha256 = EXCLUDED.source_text_sha256,
+                            updated_by = EXCLUDED.updated_by,
+                            updated_at = now()
+                        """)
+                .param("reportId", reportId)
+                .param("fieldKey", override.fieldKey())
+                .param("action", override.action().name())
+                .param("text", override.replacementText())
+                .param("sha", override.sourceTextSha256())
+                .param("updatedBy", updatedBy)
+                .update();
+    }
+
+    public int deleteTextOverride(Long reportId, String fieldKey) {
+        return jdbc.sql("""
+                        DELETE FROM report_publication_text_override
+                        WHERE report_id = :reportId AND field_key = :fieldKey
+                        """)
+                .param("reportId", reportId)
+                .param("fieldKey", fieldKey)
+                .update();
     }
 
     public record SourceRow(

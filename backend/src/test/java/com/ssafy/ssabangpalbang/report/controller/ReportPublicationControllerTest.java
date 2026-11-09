@@ -5,6 +5,8 @@ import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationTextOverride;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationTextOverrideRequest;
 import com.ssafy.ssabangpalbang.report.service.ReportPublicationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,6 +87,37 @@ class ReportPublicationControllerTest {
         verify(service).withdraw(7L, 5L);
         verify(service).revokeConsent(7L, 5L);
         verify(service).revokePhotoApproval(7L, 5L, 9L);
+    }
+
+    @Test
+    void 문장_가림은_본문을_그대로_넘기고_되돌리기는_fieldKey_쿼리로_받는다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/text-overrides").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fieldKey\":\"categories.0.participantOpinions.1.summary\",\"action\":\"HIDE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS"));
+        mockMvc.perform(delete("/api/v1/reports/5/publication/text-overrides")
+                        .param("fieldKey", "summary").header("Authorization", "Bearer tok"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS"));
+
+        verify(service).saveTextOverride(7L, 5L, new ReportPublicationTextOverrideRequest(
+                "categories.0.participantOpinions.1.summary", ReportPublicationTextOverride.Action.HIDE, null));
+        verify(service).deleteTextOverride(7L, 5L, "summary");
+    }
+
+    @Test
+    void 문장_가림에_필드나_동작이_없으면_400이다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/text-overrides").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"HIDE\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/v1/reports/5/publication/text-overrides").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fieldKey\":\"summary\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(delete("/api/v1/reports/5/publication/text-overrides").header("Authorization", "Bearer tok"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(service);
     }
 
     @Test

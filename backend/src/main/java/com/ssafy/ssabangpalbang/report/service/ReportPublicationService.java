@@ -16,11 +16,15 @@ import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExcludedPhoto;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ExclusionReason;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationTextFields;
+import com.ssafy.ssabangpalbang.report.domain.ReportPublicationTextOverride;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationWithdrawReason;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationTextOverrideRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse.Blocker;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse.TextRisk;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
 import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository;
 import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.ContributorRow;
@@ -34,9 +38,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -138,6 +145,7 @@ public class ReportPublicationService {
                         contributors.stream().anyMatch(c -> c.memberId().equals(memberId) && c.consented())
                 ),
                 assessment.textRiskCount(),
+                assessment.textRisks(),
                 assessment.included().size(),
                 assessment.excluded(),
                 myPhotos.stream()
@@ -207,6 +215,74 @@ public class ReportPublicationService {
                 assessment.excluded()
         );
         return find(repository.insertPublication(reportId, memberId, write(content)));
+    }
+
+    /**
+     * BE-010 2단계: 스터디장이 원본 문장 기준으로 개인정보 확인이 필요한 필드를 가리거나 고친다.
+     * 원본 result_json은 바꾸지 않고 다음 공개 버전부터 반영한다. 위험이 없는 필드는 고칠 수 없다(일반 편집 기능이 아님).
+     */
+    @Transactional
+    public void saveTextOverride(Long memberId, Long reportId, ReportPublicationTextOverrideRequest request) {
+        validateActiveMember(memberId);
+        SourceRow source = lockedSource(reportId);
+        if (!memberId.equals(source.leaderId())) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        ReportGenerationResultRequest result = readResult(source);
+        if (result == null) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        }
+        ugcRulesAgreementService.requireWritable(memberId);
+        ReportPublicationTextFields.Field field = ReportPublicationTextFields
+                .list(ReportPublicationContent.Text.from(result)).stream()
+                .filter(candidate -> candidate.key().equals(request.fieldKey()))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.INVALID_INPUT_VALUE,
+                        Map.of("field", "fieldKey", "reason", "공개본에 없는 필드입니다.")
+                ));
+        if (riskReasons(field.value()).isEmpty()) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED);
+        }
+        String replacement = null;
+        if (request.action() == ReportPublicationTextOverride.Action.REPLACE) {
+            replacement = request.text() == null ? "" : request.text().strip();
+            if (replacement.isEmpty() || replacement.length() > field.maxLength()) {
+                throw new BusinessException(
+                        ErrorCode.INVALID_INPUT_VALUE,
+                        Map.of("field", "text", "maxLength", field.maxLength())
+                );
+            }
+            if (!riskReasons(replacement).isEmpty()) {
+                throw new BusinessException(ErrorCode.REPORT_PUBLICATION_TEXT_RISK, Map.of("textRiskCount", 1));
+            }
+        } else if (request.text() != null) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT_VALUE,
+                    Map.of("field", "text", "reason", "HIDE에는 text를 보내지 않습니다.")
+            );
+        }
+        repository.upsertTextOverride(
+                reportId,
+                new ReportPublicationTextOverride(
+                        field.key(),
+                        request.action(),
+                        replacement,
+                        ReportPublicationTextFields.sha256(field.value())
+                ),
+                memberId
+        );
+    }
+
+    /** 가림·수정을 되돌린다. 없어도 성공한다. */
+    @Transactional
+    public void deleteTextOverride(Long memberId, Long reportId, String fieldKey) {
+        validateActiveMember(memberId);
+        SourceRow source = source(reportId);
+        if (!memberId.equals(source.leaderId())) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        repository.deleteTextOverride(reportId, fieldKey);
     }
 
     /** 스터디장이 살아 있는 공개본 전체를 철회한다(D3). 공개본이 없어도 성공한다. */
@@ -350,10 +426,11 @@ public class ReportPublicationService {
 
     private Assessment assess(SourceRow source) {
         ReportGenerationResultRequest result = readResult(source);
-        ReportPublicationContent.Text text = result == null ? null : ReportPublicationContent.Text.from(result);
-        int textRiskCount = text == null
-                ? 0
-                : (int) text.freeTexts().stream().filter(this::hasPrivacyRisk).count();
+        ReportPublicationContent.Text text = result == null
+                ? null
+                : applyTextOverrides(source.reportId(), ReportPublicationContent.Text.from(result));
+        List<TextRisk> textRisks = text == null ? List.of() : textRisks(text);
+        int textRiskCount = textRisks.size();
         List<ContributorRow> contributors = repository.findContributors(source.reportId(), source.sessionId());
         List<PhotoRow> photos = repository.findSessionPhotos(source.sessionId());
 
@@ -381,6 +458,7 @@ public class ReportPublicationService {
         return new Assessment(
                 text,
                 textRiskCount,
+                textRisks,
                 contributors,
                 photos,
                 List.copyOf(included),
@@ -403,17 +481,56 @@ public class ReportPublicationService {
         };
     }
 
-    /** 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다. */
-    private boolean hasPrivacyRisk(String value) {
+    /** 원본 문장의 해시가 같은 가림·수정만 적용한다. 리포트가 다시 생성돼 문장이 바뀌었으면 무시해 다시 위험으로 보이게 한다. */
+    private ReportPublicationContent.Text applyTextOverrides(Long reportId, ReportPublicationContent.Text original) {
+        List<ReportPublicationTextOverride> overrides = repository.findTextOverrides(reportId);
+        if (overrides.isEmpty()) {
+            return original;
+        }
+        Map<String, String> currentHashes = new HashMap<>();
+        for (ReportPublicationTextFields.Field field : ReportPublicationTextFields.list(original)) {
+            currentHashes.put(field.key(), ReportPublicationTextFields.sha256(field.value()));
+        }
+        Map<String, String> replacements = new HashMap<>();
+        for (ReportPublicationTextOverride override : overrides) {
+            if (override.sourceTextSha256().equals(currentHashes.get(override.fieldKey()))) {
+                replacements.put(override.fieldKey(), override.resolvedText());
+            }
+        }
+        return ReportPublicationTextFields.apply(original, replacements);
+    }
+
+    private List<TextRisk> textRisks(ReportPublicationContent.Text text) {
+        List<TextRisk> risks = new ArrayList<>();
+        for (ReportPublicationTextFields.Field field : ReportPublicationTextFields.list(text)) {
+            List<String> reasons = riskReasons(field.value());
+            if (!reasons.isEmpty()) {
+                risks.add(new TextRisk(field.key(), reasons));
+            }
+        }
+        return List.copyOf(risks);
+    }
+
+    /**
+     * 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다.
+     * 빈 목록이면 위험이 없다.
+     */
+    private List<String> riskReasons(String value) {
         if (value == null || value.isBlank()) {
-            return false;
+            return List.of();
         }
         try {
-            return value.contains(PublicTextResidualRiskDetector.HELD_PLACEHOLDER)
-                    || !inspector.inspect(value).isEmpty()
-                    || residualRiskDetector.hasRisk(value);
+            Set<String> reasons = new LinkedHashSet<>();
+            if (value.contains(PublicTextResidualRiskDetector.HELD_PLACEHOLDER)) {
+                reasons.add("HELD");
+            }
+            inspector.inspect(value).forEach(finding -> reasons.add(finding.type().name()));
+            if (residualRiskDetector.hasRisk(value)) {
+                reasons.add("RESIDUAL");
+            }
+            return List.copyOf(reasons);
         } catch (RuntimeException | StackOverflowError exception) {
-            return true;
+            return List.of("CHECK_FAILED");
         }
     }
 
@@ -467,6 +584,7 @@ public class ReportPublicationService {
     private record Assessment(
             ReportPublicationContent.Text text,
             int textRiskCount,
+            List<TextRisk> textRisks,
             List<ContributorRow> contributors,
             List<PhotoRow> photos,
             List<PhotoRow> included,
