@@ -113,7 +113,11 @@ public class ChatbotPlaceAnswerService {
         double latitude;
         double longitude;
         ReferencePointKind kind;
-        if (currentLocation != null) {
+        // 사용자 위치(격자 중심)를 외부 검색에 쓰기 직전에 원장을 남긴다(BE-032). 원장을 남기지 못하면
+        // 홈 날씨와 같이 사용자 위치를 버리고 단지 중심으로 찾는다(기록 없는 위치 이용을 만들지 않는다).
+        boolean useCurrentLocation = currentLocation != null
+                && recordLedger(currentLocation, LocationUsageOutcome.USED);
+        if (useCurrentLocation) {
             double[] cell = gridCenter(currentLocation.latitude(), currentLocation.longitude());
             latitude = cell[0];
             longitude = cell[1];
@@ -129,10 +133,6 @@ public class ChatbotPlaceAnswerService {
             kind = ReferencePointKind.COMPLEX_CENTER;
         }
 
-        if (currentLocation != null) {
-            // 서버가 사용자 위치(격자 중심)를 실제로 외부 검색에 쓰는 시점이다(BE-032 원장).
-            recordLedger(currentLocation, LocationUsageOutcome.USED);
-        }
         PlaceSearchResult result;
         try {
             result = placeSearchService.search(facility, latitude, longitude, kind, null, null);
@@ -167,7 +167,8 @@ public class ChatbotPlaceAnswerService {
         return (int) (Math.round(distanceMeters / (double) DISTANCE_ROUNDING_METERS) * DISTANCE_ROUNDING_METERS);
     }
 
-    private void recordLedger(PlaceSearchOrigin origin, LocationUsageOutcome outcome) {
+    /** 원장을 남겼으면 true다. 실패하면 false(실패 로그는 기록기가 남긴다). */
+    private boolean recordLedger(PlaceSearchOrigin origin, LocationUsageOutcome outcome) {
         try {
             locationUsageRecorder.record(
                     origin.memberId(),
@@ -176,8 +177,10 @@ public class ChatbotPlaceAnswerService {
                     null,
                     null
             );
+            return true;
         } catch (LocationLedgerUnavailableException ignored) {
             // 답변 처리에는 영향이 없다(실패 로그는 기록기가 남긴다).
+            return false;
         }
     }
 

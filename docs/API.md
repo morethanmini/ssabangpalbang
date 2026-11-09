@@ -15139,7 +15139,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 장소 값은 LLM이 만들지 않는다. 답변 문장(AI)은 장소 검색 결과를 받지 않으므로 카드와 별개로 생성된다(AI 프롬프트 연결은 후속).
 - **내 위치 보호**: 장소 좌표와 정밀 거리를 여러 곳 함께 남기면 원점을 되찾을 수 있어서, 내 위치 기준이면 서버가 원점을 약 500m 격자의 중심으로 바꾼 뒤 그 좌표만 카카오 Local로 보내고(외부 전송, 회원 식별자 없음), 거리는 격자 중심 기준 100m 단위로 반올림해 저장·응답한다. 같은 격자 안의 사용자는 같은 결과를 받는다. 단지 중심 기준(공개 좌표)은 그대로다.
 - 사용자 원좌표는 저장·로그·AI 전달하지 않는다. 결과는 `chatbot_message.places_json`(V111)에 장소 원본(카카오 장소 좌표 포함)·상태·기준점 종류·근사 거리만 저장한다(위치에서 파생된 값이라 챗봇 대화와 함께 탈퇴 파기 때 지운다). 검색 실패는 답변을 실패시키지 않는다.
-- 위치 이용 원장(`CHATBOT_LOCATION`)은 실제로 카카오에 검색할 때 `USED`, 받기만 하거나 답변 실패로 버린 위치는 `RECEIVED_UNUSED`로 남긴다.
+- 위치 이용 원장(`CHATBOT_LOCATION`)은 카카오 검색에 쓰기 직전 `USED`, 받기만 하거나 답변 실패로 버린 위치는 `RECEIVED_UNUSED`로 남긴다. `USED`를 남기지 못하면 사용자 위치를 버리고 단지 중심으로 찾는다(`locationBasis = APARTMENT_CENTER`). 질문 저장 뒤 답변 생성 이벤트가 유실되면(프로세스 중단) 원장 행이 남지 않는다.
 
 #### 답변 생성 실패 메시지 예시
 
@@ -36866,7 +36866,7 @@ URI: /api/v1/admin/auth/logout
 | `FIELD_VISIT_START_CHECK` | 임장 시작의 거리 계산 직후 | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED` | `503 LOCATION_LEDGER_UNAVAILABLE`, 세션·참여 생성 없음 |
 | `HOME_WEATHER` | 홈 좌표 파싱 성공 뒤 | `USED` | 좌표를 버리고 다음 임장/기본 위치로 응답 |
 | `APARTMENT_NEARBY_SEARCH` | 아파트 주변 검색(위치 지정) | `USED` | `503 LOCATION_LEDGER_UNAVAILABLE` |
-| `CHATBOT_LOCATION` | 장소 질문의 유효한 `location`을 카카오 장소 검색(약 500m 격자 중심)에 실제로 쓸 때 / 그 밖에 `location`을 받았지만 쓰지 않을 때(장소 질문 아님·검증 실패·답변 실패로 폐기) | `USED` / `RECEIVED_UNUSED` | 질문·답변은 그대로 처리 |
+| `CHATBOT_LOCATION` | 장소 질문의 유효한 `location`을 카카오 장소 검색(약 500m 격자 중심)에 쓰기 직전(캐시 적중·키 미설정 포함) / 그 밖에 `location`을 받았지만 쓰지 않을 때(장소 질문 아님·검증 실패·답변 실패로 폐기) | `USED` / `RECEIVED_UNUSED` | `USED` 기록 실패: 사용자 위치를 버리고 단지 중심(`APARTMENT_CENTER`)으로 검색. `RECEIVED_UNUSED` 기록 실패: 질문·답변은 그대로 처리 |
 
 - 처리 유형 `processingType`은 지금 항상 `USE`이고 `recipient`는 `null`이다. 홈 날씨가 Open-Meteo·Kakao 로컬로 좌표를 보내는 것은 목적 정의 문서(`docs/GPS_LOCATION_DECLARATION.md`)에만 적는다. `PROVIDE`·`recipient`는 144(사업자 지위) 결과에 대비해 스키마에만 둔다.
 - 좌표를 쓰기 전에 다른 이유(권한·없는 스터디·시간·입력 형식)로 거부된 요청은 기록하지 않는다. 단지 중심 좌표, 지도 화면 범위(bounds), 관리자 지오코딩은 사용자 위치가 아니라 기록하지 않는다. 데모 모드 앱이 보낸 가상 좌표는 서버가 구분할 수 없어 실제 좌표와 같이 기록한다.

@@ -214,16 +214,25 @@ class ChatbotPlaceAnswerServiceTest {
     }
 
     @Test
-    void 원장_기록이_실패해도_장소_검색은_계속한다() {
+    void 원장_기록이_실패하면_내_위치를_버리고_단지_중심으로_찾는다() {
+        givenApartmentCenter();
         doThrow(new LocationLedgerUnavailableException(LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()))
                 .when(locationUsageRecorder).record(any(), any(), any(), any(), any());
-        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
-                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION, place("1", "편의점", 37.5, 127.1, 80)));
+        when(placeSearchService.search(eq(FacilityType.CONVENIENCE_STORE), eq(37.0), eq(127.0),
+                eq(ReferencePointKind.COMPLEX_CENTER), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("1", "단지앞 편의점", 37.001, 127.0, 80)));
 
         String json = service.searchJson(APARTMENT_ID, "근처 편의점 있어?",
                 new PlaceSearchOrigin(MEMBER_ID, 37.5, 127.1), NOW);
 
-        assertThat(service.parse(1L, json).status()).isEqualTo("FOUND");
+        PlaceSearchBody body = service.parse(1L, json);
+        assertThat(body.status()).isEqualTo("FOUND");
+        assertThat(body.locationBasis()).isEqualTo("APARTMENT_CENTER");
+        assertThat(body.distanceRoundingMeters()).isNull();
+        // 사용자 위치(격자 중심)는 카카오로 보내지 않는다.
+        verify(placeSearchService, times(1)).search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull());
+        verify(placeSearchService, org.mockito.Mockito.never()).search(any(), anyDouble(), anyDouble(),
+                eq(ReferencePointKind.CURRENT_LOCATION), isNull(), isNull());
     }
 
     @Test
