@@ -49,6 +49,7 @@ public class ChatbotAnswerWriter {
     private final ObjectMapper objectMapper;
     private final ChatbotPublicPhotoService publicPhotoService;
     private final ChatbotSourceValidator sourceValidator;
+    private final ChatbotPlaceAnswerService placeAnswerService;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -94,6 +95,8 @@ public class ChatbotAnswerWriter {
             );
             // 웹 검색 장애(키·쿼터 소진 포함)는 몇 분 안에 풀린다는 보장이 없다. 유실 복구가 PENDING으로
             // 되돌려 계속 다시 부르면 LLM·외부 검색 호출만 반복되므로 바로 FAILED로 끝내고 사용자가 다시 묻게 한다.
+            // 장소 검색에 넘긴 내 위치는 이 답변에서 쓰지 못하고 버린다(재시도는 단지 중심 기준).
+            placeAnswerService.recordDiscardedLocation(event.currentLocation());
             if (deferRetryableFailure
                     && aiException != null
                     && aiException.isRetryable()
@@ -115,6 +118,7 @@ public class ChatbotAnswerWriter {
                     "AI가 빈 답변을 반환했습니다. messageId={}",
                     event.assistantMessageId()
             );
+            placeAnswerService.recordDiscardedLocation(event.currentLocation());
             failAndTouch(message, event.conversationId(), GENERIC_FAIL_REASON);
             return;
         }
@@ -135,6 +139,13 @@ public class ChatbotAnswerWriter {
                 event.apartmentId(),
                 event.question(),
                 validated.reportIds()
+        ));
+        // 장소 질문이면 실제 카카오 검색 결과만 붙인다(BE-002). 검색 실패는 답변을 실패시키지 않는다.
+        message.attachPlaces(placeAnswerService.searchJson(
+                event.apartmentId(),
+                event.question(),
+                event.currentLocation(),
+                completedAt
         ));
         message.attachGeneration(serializeGeneration(response));
         logFailedRetrievals(event, response);
