@@ -68,6 +68,20 @@ class RestChatbotAiClientTest {
         assertThat(exception.getMessage()).contains("503").contains("RAG_DISABLED");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WEB_SEARCH_TIMEOUT", "WEB_SEARCH_UNAVAILABLE"})
+    void 웹_검색_장애_502는_재시도_가능한_웹_검색_실패다(String code) {
+        ChatbotAiException exception = failWith(
+                HttpStatus.BAD_GATEWAY,
+                "{\"detail\":{\"code\":\"" + code + "\",\"message\":\"Chatbot answer generation failed\"}}"
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(code);
+        assertThat(exception.isWebSearchFailure()).isTrue();
+        assertThat(exception.isRetryable()).isTrue();
+        assertThat(exception.isDisabled()).isFalse();
+    }
+
     @Test
     void 코드가_있는_502는_재시도_가능하고_본문_메시지는_남기지_않는다() {
         ChatbotAiException exception = failWith(
