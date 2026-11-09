@@ -697,6 +697,30 @@ export default function SettingsScreen() {
           </Pressable>
         )}
 
+        {!isCoreTrack ? (
+          <>
+            <SectionTitle>상담 요청</SectionTitle>
+            <View style={styles.card}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="내 제휴 상담 요청 보기"
+                onPress={() => router.push('/(app)/partner-inquiries')}
+                style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              >
+                <View style={styles.settingIcon}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={20} color={DARK_GREEN_COLOR} />
+                </View>
+                <View style={styles.settingDescription}>
+                  <Text style={styles.settingTitle}>내 제휴 상담 요청</Text>
+                  <Text style={styles.settingCaption}>
+                    이사·인테리어 상담 상태와 정보 제공 동의를 관리해요.
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={LABEL_COLOR} />
+              </Pressable>
+            </View>
+          </>
+        ) : null}
         <SectionTitle>고객 지원</SectionTitle>
         <View style={styles.card}>
           <AccountRow
@@ -849,23 +873,25 @@ export default function SettingsScreen() {
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
                         탈퇴 후 14일 동안은 다시 로그인하면 복구할 수 있고, 그 뒤에는 개인정보를
-                        파기해요.
-                          상담 문의의 연락처 열람·추가 전달도 중지하며, 원본 연락처는 14일 뒤 파기해요.
-                          이미 전달한 업체 사본의 삭제 필요·요청·확인과 고지된 기간의 동의 증빙은 별도로 관리해요.
+                        파기해요. 상담 문의의 연락처 열람·추가 전달도 중지하며, 원본 연락처는 14일
+                        뒤 파기해요. 이미 전달한 업체 사본의 삭제 필요·요청·확인과 고지된 기간의
+                        동의 증빙은 별도로 관리해요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가는 지워요. 게시글·댓글·채팅·쪽지와
-                        쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한 회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
+                        챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가는 지워요.
+                        게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
+                        회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
                         차단 목록도 함께 지워요. 신고 기록은 처리 후 1년 동안 보관하고, 신고한
-                        사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
+                        사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업
+                        1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
                       </Text>
                     </View>
                     {!isCoreTrack && (
@@ -893,7 +919,9 @@ export default function SettingsScreen() {
                   </View>
 
                   <View style={styles.deleteContentsRow}>
-                    <Text style={styles.deleteContentsText}>작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제</Text>
+                    <Text style={styles.deleteContentsText}>
+                      작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제
+                    </Text>
                     <Switch
                       accessibilityLabel="작성한 게시글, 댓글, 채팅, 쪽지, 스터디원 평가, 아파트 리뷰도 함께 삭제"
                       disabled={isWithdrawing}

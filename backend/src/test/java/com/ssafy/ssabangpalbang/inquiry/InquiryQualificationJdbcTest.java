@@ -24,7 +24,7 @@ class InquiryQualificationJdbcTest {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1","sa","");
         jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
         jdbc.execute("CREATE TABLE member(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
-        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
+        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,business_name VARCHAR DEFAULT 'synthetic partner',status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("""
             CREATE TABLE bm_inquiry(id UUID PRIMARY KEY,member_id BIGINT,recipient_business_id BIGINT,
              kind VARCHAR,resource_id BIGINT,lifecycle VARCHAR DEFAULT 'ACTIVE',contact_status VARCHAR DEFAULT 'REACHABLE',
@@ -32,7 +32,9 @@ class InquiryQualificationJdbcTest {
              row_version BIGINT DEFAULT 0,deletion_follow_up VARCHAR DEFAULT 'NONE',fingerprint VARCHAR,contact_ciphertext VARCHAR,
              updated_at TIMESTAMP WITH TIME ZONE,acceptance_status VARCHAR DEFAULT 'PENDING',accepted_at TIMESTAMP WITH TIME ZONE,
              rejected_at TIMESTAMP WITH TIME ZONE,validity_status VARCHAR DEFAULT 'PENDING',validity_reason VARCHAR,
-             qualification_policy_version VARCHAR,reviewed_at TIMESTAMP WITH TIME ZONE,qualified_at TIMESTAMP WITH TIME ZONE)
+             qualification_policy_version VARCHAR,reviewed_at TIMESTAMP WITH TIME ZONE,qualified_at TIMESTAMP WITH TIME ZONE,
+             partner_review_status VARCHAR DEFAULT 'PENDING',partner_member_confirmation VARCHAR DEFAULT 'PENDING',
+             partner_recipient_confirmation VARCHAR DEFAULT 'PENDING')
             """);
         jdbc.execute("CREATE TABLE bm_inquiry_action(inquiry_id UUID,request_id UUID,actor_member_id BIGINT,actor_admin_id BIGINT,action VARCHAR,fingerprint VARCHAR,created_at TIMESTAMP WITH TIME ZONE,reason_code VARCHAR,policy_version VARCHAR,duplicate_checked BOOLEAN,exclusions_checked BOOLEAN,UNIQUE(inquiry_id,request_id))");
         jdbc.update("INSERT INTO member(id) VALUES (1)");jdbc.update("INSERT INTO business_account(id) VALUES (2)");
@@ -43,7 +45,7 @@ class InquiryQualificationJdbcTest {
         var p=new Binder(new MapConfigurationPropertySource(values)).bind("",Bindable.of(InquiryPolicy.class)).get();
         var access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(7L);
         var metrics=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,0,null,false));
-        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,new InquiryMetricRecorder(jdbc,metrics));
+        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,new InquiryMetricRecorder(jdbc,metrics));
     }
     InquiryAction action(long version,String action,String reason) {
         var mapper=new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,false);

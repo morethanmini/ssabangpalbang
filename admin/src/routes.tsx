@@ -33,6 +33,7 @@ import { RelinkHistoryListPage } from '@/pages/transactions/matches/RelinkHistor
 import { RelinkPage } from '@/pages/transactions/matches/RelinkPage';
 import { ExclusionListPage } from '@/pages/transactions/unmatched/ExclusionListPage';
 import { UnmatchedPage } from '@/pages/transactions/unmatched/UnmatchedPage';
+import { VerificationsPage } from '@/pages/verifications/VerificationsPage';
 
 /**
  * 관리자 웹 화면 목록표 (앤테나 routes 패턴).
@@ -258,7 +259,7 @@ export const ADMIN_ROUTES: AdminRoute[] = [
     title: '거주 증빙 심사',
     access: 'REVIEW',
     menu: 'review',
-    element: placeholder('거주 증빙 심사·임장 인증 보정', '이상민', 'FE-039'),
+    element: <VerificationsPage />,
   },
 
   // AI 운영

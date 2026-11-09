@@ -33,6 +33,8 @@ public class MemberDataPurgeRepository {
         // BE-074: remove encrypted verified names and member-bound requests at the existing account purge point.
         // Reviewer access evidence has no member FK/name and retains its independent one-year lifecycle.
         jdbcTemplate.update("DELETE FROM identity_verification_request WHERE member_id = ?", memberId);
+        // BE-075: 거주 인증 심사 결과·이력은 탈퇴 시 파기(PM-010). 증빙 파일 연결·이력은 FK CASCADE로 같이 지워진다.
+        jdbcTemplate.update("DELETE FROM residence_application WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_performance_event WHERE member_id = ?", memberId);
         jdbcTemplate.update("DELETE FROM business_metric_viewer WHERE member_id = ?", memberId);
         jdbcTemplate.update("UPDATE business_metric_grant_audit SET member_id = NULL WHERE member_id = ?", memberId);

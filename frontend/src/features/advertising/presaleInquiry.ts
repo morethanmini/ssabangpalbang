@@ -1,6 +1,13 @@
 import type { PresaleFeedTransport } from './presaleFeed';
+import {
+  isSeoulDistrict,
+  validatePartnerFields,
+  type PartnerFields,
+  type PartnerFieldErrors,
+  type PartnerInquiryKind,
+} from './partnerInquiry';
 
-export type AppInquiryKind = 'PRESALE' | 'BROKER_LISTING';
+export type AppInquiryKind = 'PRESALE' | 'BROKER_LISTING' | PartnerInquiryKind;
 export type InquiryTerms = {
   kind: AppInquiryKind;
   resourceId: number;
@@ -12,6 +19,7 @@ export type InquiryTerms = {
   fields: string[];
   unprocessedMaxDays: number;
   evidenceRetentionDays: number;
+  allowedDistrictCodes?: string[];
 };
 export type InquiryReceipt = {
   id: string;
@@ -28,7 +36,7 @@ export type InquiryPhase =
   | 'UNAVAILABLE'
   | 'ERROR'
   | 'CLOSED';
-export type InquirySnapshot = {
+export type InquirySnapshot = PartnerFields & {
   phase: InquiryPhase;
   terms: InquiryTerms | null;
   displayName: string;
@@ -37,8 +45,10 @@ export type InquirySnapshot = {
   contactConfirmed: boolean;
   message: string | null;
   result: InquiryReceipt | null;
+  fieldErrors: PartnerFieldErrors;
 };
-type Fields = Pick<InquirySnapshot, 'displayName' | 'phone' | 'agreed' | 'contactConfirmed'>;
+type Fields = Pick<InquirySnapshot, 'displayName' | 'phone' | 'agreed' | 'contactConfirmed'> &
+  PartnerFields;
 type Payload = {
   requestId: string;
   kind: AppInquiryKind;
@@ -49,6 +59,10 @@ type Payload = {
   contactConfirmed: true;
   displayName: string;
   phone: string;
+  desiredDistrict?: string;
+  desiredDate?: string | null;
+  housingAreaSqm?: number | null;
+  requestNote?: string | null;
 };
 const empty = (phase: InquiryPhase): InquirySnapshot => ({
   phase,
@@ -59,6 +73,11 @@ const empty = (phase: InquiryPhase): InquirySnapshot => ({
   contactConfirmed: false,
   message: null,
   result: null,
+  desiredDistrict: '',
+  desiredDate: '',
+  housingAreaSqm: '',
+  requestNote: '',
+  fieldErrors: {},
 });
 const object = (v: unknown): Record<string, unknown> | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -94,6 +113,15 @@ function parseTerms(v: unknown, resourceId: number, kind: AppInquiryKind): Inqui
     t.evidenceRetentionDays > 3650
   )
     throw new TermsFailure(false);
+  const partner = kind === 'MOVING' || kind === 'INTERIOR';
+  if (
+    partner &&
+    (!Array.isArray(t.allowedDistrictCodes) ||
+      t.allowedDistrictCodes.length < 1 ||
+      t.allowedDistrictCodes.length > 25 ||
+      !t.allowedDistrictCodes.every(isSeoulDistrict))
+  )
+    throw new TermsFailure(false);
   return {
     kind,
     resourceId,
@@ -105,6 +133,7 @@ function parseTerms(v: unknown, resourceId: number, kind: AppInquiryKind): Inqui
     fields: [...t.fields] as string[],
     unprocessedMaxDays: t.unprocessedMaxDays,
     evidenceRetentionDays: t.evidenceRetentionDays,
+    ...(partner ? { allowedDistrictCodes: [...(t.allowedDistrictCodes as string[])] } : {}),
   };
 }
 function parseReceipt(v: unknown, p: Payload): InquiryReceipt | null {
@@ -135,6 +164,7 @@ type SessionDependencies = {
   transport: PresaleFeedTransport;
   id: () => string;
   isCurrent: () => boolean;
+  now?: () => number;
 };
 export function createPresaleInquirySession(deps: SessionDependencies & { campaignId: number }) {
   return createInquirySession({ ...deps, kind: 'PRESALE', resourceId: deps.campaignId });
@@ -142,9 +172,23 @@ export function createPresaleInquirySession(deps: SessionDependencies & { campai
 export function createListingInquirySession(deps: SessionDependencies & { listingId: number }) {
   return createInquirySession({ ...deps, kind: 'BROKER_LISTING', resourceId: deps.listingId });
 }
-function createInquirySession(
-  deps: SessionDependencies & { kind: AppInquiryKind; resourceId: number },
+export function createPartnerInquirySession(
+  deps: SessionDependencies & {
+    profileId: number;
+    kind: PartnerInquiryKind;
+    initialDistrict?: string;
+  },
 ) {
+  return createInquirySession({ ...deps, resourceId: deps.profileId });
+}
+function createInquirySession(
+  deps: SessionDependencies & {
+    kind: AppInquiryKind;
+    resourceId: number;
+    initialDistrict?: string;
+  },
+) {
+  const partner = deps.kind === 'MOVING' || deps.kind === 'INTERIOR';
   let state = empty('LOADING'),
     alive = true,
     inFlight: Promise<void> | null = null,
@@ -198,7 +242,7 @@ function createInquirySession(
     )
       throw new TermsFailure(true);
     const { response, envelope } = await request(
-      `/api/v1/advertising/inquiries/${deps.kind === 'PRESALE' ? 'presale' : 'listing'}/${deps.resourceId}/terms`,
+      `/api/v1/advertising/inquiries/${partner ? 'partner' : deps.kind === 'PRESALE' ? 'presale' : 'listing'}/${deps.resourceId}/terms`,
       { method: 'GET', headers: { Accept: 'application/json' } },
     );
     if (!response.ok || envelope?.success !== true || envelope.code !== 'INQUIRY_SUCCESS')
@@ -280,7 +324,13 @@ function createInquirySession(
         publish(empty('LOADING'));
         try {
           const terms = await readTerms();
-          publish({ ...empty('EDITING'), terms });
+          publish({
+            ...empty('EDITING'),
+            terms,
+            desiredDistrict: terms.allowedDistrictCodes?.includes(deps.initialDistrict ?? '')
+              ? deps.initialDistrict!
+              : '',
+          });
         } catch (e) {
           failedTerms(e);
         }
@@ -288,7 +338,7 @@ function createInquirySession(
     },
     update: (patch: Partial<Fields>) => {
       if (!active() || state.phase !== 'EDITING') return;
-      publish({ ...state, ...patch, message: null });
+      publish({ ...state, ...patch, message: null, fieldErrors: {} });
     },
     submit: () => {
       if (!active()) return Promise.resolve();
@@ -307,6 +357,17 @@ function createInquirySession(
         !/^01[016789][0-9]{7,8}$/.test(phone)
       ) {
         publish({ ...state, message: '표시 이름과 휴대전화 번호를 확인해 주세요.' });
+        return Promise.resolve();
+      }
+      const fieldErrors = partner
+        ? validatePartnerFields(
+            state,
+            state.terms.allowedDistrictCodes ?? [],
+            deps.now?.() ?? Date.now(),
+          )
+        : {};
+      if (Object.keys(fieldErrors).length) {
+        publish({ ...state, fieldErrors, message: '입력한 상담 정보를 확인해 주세요.' });
         return Promise.resolve();
       }
       const accepted = state.terms;
@@ -330,6 +391,13 @@ function createInquirySession(
             contactConfirmed: false,
             displayName: ownerChanged ? '' : state.displayName,
             phone: ownerChanged ? '' : state.phone,
+            desiredDistrict:
+              ownerChanged || !latest.allowedDistrictCodes?.includes(state.desiredDistrict)
+                ? ''
+                : state.desiredDistrict,
+            desiredDate: ownerChanged ? '' : state.desiredDate,
+            housingAreaSqm: ownerChanged ? '' : state.housingAreaSqm,
+            requestNote: ownerChanged ? '' : state.requestNote,
             message: '상담 안내가 변경되었어요. 내용을 확인한 뒤 다시 동의해 주세요.',
           });
           return;
@@ -353,6 +421,14 @@ function createInquirySession(
           contactConfirmed: true,
           displayName,
           phone,
+          ...(partner
+            ? {
+                desiredDistrict: state.desiredDistrict,
+                desiredDate: state.desiredDate.trim() || null,
+                housingAreaSqm: state.housingAreaSqm.trim() ? Number(state.housingAreaSqm) : null,
+                requestNote: state.requestNote.trim().replace(/\r\n?/g, '\n') || null,
+              }
+            : {}),
         };
         await send(frozen, false);
       });

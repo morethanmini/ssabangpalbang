@@ -29,10 +29,12 @@ import type { PresaleFeedTransport } from './presaleFeed';
 import {
   createPresaleInquirySession,
   createListingInquirySession,
+  createPartnerInquirySession,
   type AppInquiryKind,
   type InquirySnapshot,
   type PresaleInquirySession,
 } from './presaleInquiry';
+import { PartnerInquiryFields } from './PartnerInquiryFields';
 
 export function PresaleInquirySheet({
   campaignId,
@@ -43,6 +45,8 @@ export function PresaleInquirySheet({
   onClose,
   campaignUnavailable = false,
   kind = 'PRESALE',
+  initialDistrict,
+  onViewRequests,
 }: {
   campaignId: number;
   sessionVersion: number;
@@ -52,6 +56,8 @@ export function PresaleInquirySheet({
   onClose: () => void;
   campaignUnavailable?: boolean;
   kind?: AppInquiryKind;
+  initialDistrict?: string;
+  onViewRequests?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const session = useRef<PresaleInquirySession | null>(null);
@@ -69,6 +75,11 @@ export function PresaleInquirySheet({
     contactConfirmed: false,
     message: null,
     result: null,
+    desiredDistrict: '',
+    desiredDate: '',
+    housingAreaSqm: '',
+    requestNote: '',
+    fieldErrors: {},
   });
   useEffect(() => {
     // Create inside the effect so StrictMode replay never reuses a disposed session.
@@ -81,7 +92,9 @@ export function PresaleInquirySheet({
     const current =
       kind === 'BROKER_LISTING'
         ? createListingInquirySession({ ...common, listingId: campaignId })
-        : createPresaleInquirySession({ ...common, campaignId });
+        : kind === 'MOVING' || kind === 'INTERIOR'
+          ? createPartnerInquirySession({ ...common, profileId: campaignId, kind, initialDistrict })
+          : createPresaleInquirySession({ ...common, campaignId });
     session.current = current;
     const unsubscribe = current.subscribe(() => setState(current.getSnapshot()));
     if (!campaignState.current && !invalidated.current) void current.load();
@@ -97,7 +110,7 @@ export function PresaleInquirySheet({
       activity.remove();
       session.current = null;
     };
-  }, [campaignId, kind, sessionVersion, transport, isCurrent, onClose]);
+  }, [campaignId, kind, initialDistrict, sessionVersion, transport, isCurrent, onClose]);
   useEffect(() => {
     if (!campaignUnavailable || invalidated.current) return;
     invalidated.current = true;
@@ -160,7 +173,14 @@ export function PresaleInquirySheet({
           <View style={styles.header}>
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>
-                {kind === 'BROKER_LISTING' ? '매물 상담 신청' : '분양 상담 신청'}
+                {
+                  {
+                    BROKER_LISTING: '매물 상담 신청',
+                    PRESALE: '분양 상담 신청',
+                    MOVING: '이사 상담 신청',
+                    INTERIOR: '인테리어 상담 신청',
+                  }[kind]
+                }
               </Text>
               <Text numberOfLines={2} style={styles.subtitle}>
                 {siteName}
@@ -243,6 +263,15 @@ export function PresaleInquirySheet({
                     style={styles.input}
                   />
                 </View>
+                {kind === 'MOVING' || kind === 'INTERIOR' ? (
+                  <PartnerInquiryFields
+                    value={state}
+                    errors={state.fieldErrors}
+                    allowedDistrictCodes={state.terms!.allowedDistrictCodes ?? []}
+                    editable={editable}
+                    onChange={(patch) => session.current?.update(patch)}
+                  />
+                ) : null}
                 <View style={styles.terms}>
                   <Text style={styles.label}>정보 제공 안내</Text>
                   <Text style={styles.body}>{state.terms!.notice}</Text>
@@ -271,7 +300,9 @@ export function PresaleInquirySheet({
                 <Text style={styles.detail}>
                   {kind === 'BROKER_LISTING'
                     ? '동의하지 않으면 상담을 신청할 수 없어요. 매물 정보는 동의 없이 볼 수 있어요.'
-                    : '동의하지 않으면 상담을 신청할 수 없어요. 공식 분양 안내는 동의 없이 볼 수 있어요.'}
+                    : kind === 'MOVING' || kind === 'INTERIOR'
+                      ? '동의하지 않으면 상담을 신청할 수 없어요. 다른 앱 기능은 그대로 이용할 수 있어요.'
+                      : '동의하지 않으면 상담을 신청할 수 없어요. 공식 분양 안내는 동의 없이 볼 수 있어요.'}
                 </Text>
               </>
             ) : null}
@@ -326,13 +357,27 @@ export function PresaleInquirySheet({
               </Pressable>
             ) : null}
             {state.phase === 'RECEIVED' ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={close}
-                style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-              >
-                <Text style={styles.buttonText}>확인</Text>
-              </Pressable>
+              onViewRequests ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="내 제휴 상담 요청 보기"
+                  onPress={() => {
+                    session.current?.dispose();
+                    onViewRequests();
+                  }}
+                  style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+                >
+                  <Text style={styles.buttonText}>내 상담 요청 보기</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={close}
+                  style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+                >
+                  <Text style={styles.buttonText}>확인</Text>
+                </Pressable>
+              )
             ) : null}
           </ScrollView>
         </View>

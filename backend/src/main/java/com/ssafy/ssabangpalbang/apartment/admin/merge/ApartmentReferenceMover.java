@@ -50,7 +50,9 @@ public class ApartmentReferenceMover {
             "apartment_match_rule",
             "apartment_kapt_link_decision",
             "property_listing",
-            "apartment_review"
+            "apartment_review",
+            // BE-075 거주 인증(V109): 회원당 유효 인증 1개라 아파트 단위 UNIQUE가 없다(PM-025 #9: 대표 아파트로 옮긴다)
+            "residence_application"
     );
 
     /**
