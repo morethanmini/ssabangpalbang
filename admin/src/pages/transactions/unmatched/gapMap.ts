@@ -19,10 +19,10 @@ export interface PickedDetail extends MapPosition {
 /**
  * 미매칭 작업 화면 지도 마커(순수 함수).
  * - 실거래 대표 위치: 추천 응답 geocode 좌표(라벨 "실거래 위치")
- * - 거리 추천 행: 응답 candidates 좌표(표 순서 번호 + 단지명, 둘째 줄 거리)
+ * - 거리 추천 행: 응답 candidates 좌표(단지명, 둘째 줄 거리)
  * - 검색으로 고름·방금 등록 행: 단지 상세에 좌표가 있을 때만(둘째 줄 출처)
  * 좌표가 같은 단지는 마커 하나로 묶고(이름 " · "), targetId 단지가 들어 있는 마커를 강조합니다.
- * 순서 번호는 표의 "순서" 열(entries 순서 + 1)과 같습니다.
+ * 표에 순서 열이 없어서 마커에도 순서 번호 배지를 붙이지 않습니다(order null).
  */
 export function gapMapMarkers(input: {
   geocode: Pick<GapRecommendationGeocode, 'latitude' | 'longitude'> | null | undefined;
@@ -45,15 +45,14 @@ export function gapMapMarkers(input: {
       apartmentId: null,
     });
   }
-  input.entries.forEach((entry, index) => {
-    const order = index + 1;
+  input.entries.forEach((entry) => {
     if (entry.geo) {
       points.push({
         key: `apt-${entry.apartmentId}`,
         kind: 'candidate',
         latitude: entry.geo.latitude,
         longitude: entry.geo.longitude,
-        order,
+        order: null,
         name: entry.geo.name,
         caption: distanceTag(entry.geo.distanceMeters),
         apartmentId: entry.apartmentId,
@@ -68,7 +67,7 @@ export function gapMapMarkers(input: {
       kind: 'picked',
       latitude: detail.latitude,
       longitude: detail.longitude,
-      order,
+      order: null,
       name: detail.name?.trim() || `#${entry.apartmentId}`,
       caption: origin ? CANDIDATE_ORIGIN_LABELS[origin] : null,
       apartmentId: entry.apartmentId,

@@ -320,7 +320,8 @@ async def test_filtered_web_source_metadata_matches_used_result() -> None:
     assert response.basisType == "WEB"
     assert response.sources[0].title == relevant.title
     assert response.sources[0].url == relevant.url
-    assert response.sources[0].sourceAt == SOURCE_AT.isoformat()
+    # No publish date on the result: the basis time stays unknown (BE-001).
+    assert response.sources[0].sourceAt is None
 
 
 @pytest.mark.asyncio
