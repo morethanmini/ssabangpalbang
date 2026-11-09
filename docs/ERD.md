@@ -37,6 +37,14 @@
 | `residence_application_event` | CHECK | `ck_residence_application_event_action` | `SUBMITTED`, `RESUBMITTED`, `REVIEW_STARTED`, `SUPPLEMENT_REQUESTED`, `APPROVED`, `REJECTED`, `CANCELED`, `REVOKED`, `EXPIRED` |
 | `residence_application_event` | INDEX | `idx_residence_application_event_application` | `(application_id, id)` |
 
+## BE-047 제휴 진행·양측 확인 (V110, 2026-11-09)
+
+기존 `bm_inquiry`(회원/수신 사업자 FK)와 `bm_inquiry_action`(문의 FK, 부모 삭제 CASCADE)을 확장한다. 별도 원장/TTL/연락처 사본은 없다. `partner_stage`(PENDING/CONSULTING/CONTRACTED/COMPLETED), `partner_member_confirmation`/`partner_recipient_confirmation`(PENDING/CONFIRMED/REJECTED), `partner_review_status`(PENDING/APPROVED/ON_HOLD/DISPUTED), `partner_hold_reason`(정형 사유), `partner_service_date`, `partner_evidence_reference`(증빙 대장 UUID), `partner_completed_at`(최종 승인 이력 시각)을 추가한다. 기존 lifecycle 종료가 조회 단계보다 우선하며 기존 COMPLETED 행도 서비스 단계는 PENDING으로 시작한다.
+
+action에는 `partner_subject`(MEMBER/RECIPIENT/OPERATOR), `evidence_reference` UUID, `scheduled_date`를 추가한다. 실제 변경자는 기존 actor_member_id/actor_admin_id 둘 중 하나, 보고 주체와 분리한다. 문의+id DESC 부분 인덱스로 최신50건 keyset 페이지를 읽는다. 같은 문의/request UUID 고유 제약·회원→사업자→문의 잠금·기존 row_version 하나를 재사용한다.
+
+CHECK로 한쪽 확인만 있는 서비스 완료, 승인 없는 완료, 정형 사유 없는 보류, 비제휴 종류에 진행 정보 설정을 거절한다. 연락처 원문·계약금/수수료·파일은 추가하지 않는다. 부모의 기존 보존/업체 사본 삭제 확인 후 cascade 파기를 그대로 적용한다. 트리거/함수 없음. 거주 인증의 V109 뒤에 V110을 사용한다. 2026-11-09 발행 준비에서 V109가 develop b3f4650c에 반영된 것을 확인하고 해당 develop을 작업 브랜치에 합쳤다. 배포 순서는 V109→V110이며 운영 이력 수정/repair/drop/번호 재사용 금지, 롤백 시 새 API·청구를 비활성화하고 열을 보존한다.
+
 ## FE-025 제휴 문의 선택 상세 (2026-11-06, 스키마 무변경)
 
 기존 bm_inquiry와 partner_profile/partner_profile_region/business_account 관계를 사용한다. 선택 전용면적/요청 사항은 contact_ciphertext 내부의 확장 payload이며 별도 평문 열/인덱스/테이블이 없다. 미입력 구4필드 payload와 기존 fingerprint는 유지한다. 철회·취소·만료·목적 달성 시 기존 연락처와 함께 파기한다. 상태/목록 recipientName은 현재 공개 사업자명을 조회한 DTO이며 저장 스냅샷이 아니다. Flyway 추가·기존 파일 수정·운영 이력 변경 없음. [FE-025 계약](requirements/FE-025.md) 참조.

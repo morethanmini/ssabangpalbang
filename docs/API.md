@@ -1,11 +1,19 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-11-07
+> 최종 갱신: 2026-11-09
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
+
+### BE-047 제휴 진행·완료 증빙 (2026-11-09)
+
+앱 본인 JWT `GET/POST /api/v1/advertising/inquiries/{id}/partner-progress[/actions]`, 관리자 BM 쿠키+CSRF `GET/POST /api/v1/admin/bm/inquiries/{id}/partner-progress[/actions]`. 제휴 MOVING/INTERIOR만 허용하고 다른 회원/종류는404, 역할 위반403, stale version/변경 본문 UUID 재사용409, 접수 설정 미준비의 긍정적 진행503. 모두 no-store. 기존 InquiryView/row_version를 재사용하며 응답의 최신 version으로 다음 행동을 보낸다.
+
+상담·계약 진행, 이용자 완료 확인, 관리자가 수동 기록한 업체 완료/반박 보고, 운영 승인/보류/분쟁을 분리한다. 양측 확인+증빙 UUID+운영 명시 승인 전 서비스 완료 실적이 되지 않는다. 기존 PURPOSE_COMPLETED는 서비스 완료로 바꾸지 않는다. 문의 취소/철회/만료 뒤 새 완료 주장은 거절, 완료 뒤 반박은 보류·재확인으로 연결한다. 취소·완료 승인은 기존 연락처 파기/업체 삭제 후속과 원자적으로 저장한다.
+
+정형 사유·증빙 대장의 UUID·일정만 받으며 원문 파일/연락처/가격은 받지 않는다. 본인 이력에는 변경자 역할과 보고 주체만, 관리자 이력에만 실제 계정 ID를 제공한다. 이력은50개 cursor 페이지, 기존 원장 증빙 보존/연쇄 파기를 따른다. 보류/분쟁/반박은 공통 유효 문의 후보와 기존 청구 소스 재검증에서도 제외한다. 운영 gate/외부 전송/실청구는 활성화하지 않으며 단가·기간 정책은 팀 합의 필요 유지. [행동·응답 전체 계약](requirements/BE-047.md), [검증 기록](review/BE-047_VERIFICATION.md).
 
 ### FE-025 제휴 상담 신청·내 요청 연결 (2026-11-06)
 

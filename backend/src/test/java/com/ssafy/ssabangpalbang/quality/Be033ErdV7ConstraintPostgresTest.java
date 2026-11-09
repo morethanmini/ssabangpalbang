@@ -697,7 +697,9 @@ class Be033ErdV7ConstraintPostgresTest {
             // V109 residence_application(218)
             "uq_residence_application_open_member",
             "uq_residence_application_approved_member",
-            "idx_residence_application_apartment_member"
+            "idx_residence_application_apartment_member",
+            // V110 partner inquiry progress(184)
+            "idx_bm_inquiry_partner_history"
     );
 
     private static final Map<String, List<String>> EXPECTED_CHECK_FRAGMENTS = Map.ofEntries(
@@ -903,6 +905,8 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("field_photo_draft.ck_field_photo_draft_applied",List.of("status","applied","applied_at is not null","apply_request_id is not null","apply_fingerprint is not null"));
         m.put("field_photo_draft.ck_field_photo_draft_canceled",List.of("status","canceled","canceled_at is not null"));
         m.put("field_photo_draft_suggestion.ck_field_photo_draft_suggestion_uncertainty",List.of("uncertainty","low","medium","high"));
+        // V107 already enforces exactly one selected/catalog checklist target.
+        m.put("field_photo_draft_suggestion.ck_field_photo_draft_suggestion_target",List.of("checklist_item_id is null","<>","item_code is null"));
         m.put("field_record.ck_field_record_photo_draft_source",List.of("source_photo_draft_id is not null","source_observation_id is null","source_photo_draft_id is null","source_type","text","photo"));
         m.put("photo_job.ck_photo_job_target",List.of("field_record_id is null","<>","draft_id is null"));
         m.put("photo_job.ck_photo_job_draft_stage",List.of("draft_id is not null","stage","observation","item_suggestion"));
@@ -923,6 +927,13 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("bm_inquiry_action.bm_inquiry_action_check",List.of("actor_member_id is null","<>","actor_admin_id is null"));
         m.put("bm_inquiry.ck_inquiry_acceptance",List.of("acceptance_status","pending","accepted","rejected","accepted_at is null","accepted_at is not null","rejected_at is null","rejected_at is not null","delivery_status","delivered"));
         m.put("bm_inquiry.ck_inquiry_validity",List.of("validity_status","pending","valid","invalid","disputed","validity_reason","accepted","reachable","qualified_at is not null","reviewed_at is not null","qualification_policy_version is not null"));
+        // V110: explicit catalog definitions; never ignore added inquiry guards.
+        m.put("bm_inquiry.ck_partner_progress_stage",List.of("partner_stage","pending","consulting","contracted","completed"));
+        m.put("bm_inquiry.ck_partner_progress_confirmation",List.of("partner_member_confirmation","partner_recipient_confirmation","pending","confirmed","rejected"));
+        m.put("bm_inquiry.ck_partner_progress_review",List.of("partner_review_status","partner_hold_reason is null","partner_hold_reason is not null","pending","approved","on_hold","disputed","evidence_pending","duplicate","contact_unreachable","schedule_changed","completion_mismatch","contract_mismatch","service_cancelled"));
+        m.put("bm_inquiry.ck_partner_progress_completion",List.of("partner_stage","completed","partner_member_confirmation","partner_recipient_confirmation","confirmed","partner_completed_at is not null","partner_review_status","approved","on_hold"));
+        m.put("bm_inquiry.ck_partner_progress_kind",List.of("kind","moving","interior","partner_stage","pending","partner_member_confirmation","partner_recipient_confirmation","partner_review_status","partner_service_date is null","partner_evidence_reference is null","partner_completed_at is null"));
+        m.put("bm_inquiry_action.ck_inquiry_action_partner_subject",List.of("partner_subject is null","member","recipient","operator"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));
@@ -1199,7 +1210,8 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("idx_member_sanction_member", index("member_sanction", false, "btree", List.of("member_id", "starts_at"), List.of())),
             Map.entry("uq_residence_application_open_member", index("residence_application", true, "btree", List.of("member_id"), List.of("submitted", "in_review", "supplement_requested"))),
             Map.entry("uq_residence_application_approved_member", index("residence_application", true, "btree", List.of("member_id"), List.of("status", "approved"))),
-            Map.entry("idx_residence_application_apartment_member", index("residence_application", false, "btree", List.of("apartment_id", "member_id"), List.of("approved_at is not null")))
+            Map.entry("idx_residence_application_apartment_member", index("residence_application", false, "btree", List.of("apartment_id", "member_id"), List.of("approved_at is not null"))),
+            Map.entry("idx_bm_inquiry_partner_history", index("bm_inquiry_action", false, "btree", List.of("inquiry_id", "id desc"), List.of("partner_subject is not null")))
     );
 
     private static final List<String> EXPECTED_HOT_VIEW_FRAGMENTS = List.of(
