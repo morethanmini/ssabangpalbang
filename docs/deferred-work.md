@@ -177,3 +177,15 @@
 - source_spec: `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md`
   summary: 운영 `.env.prod`의 KAKAO_CLIENT_SECRET·KAKAO_REST_API_KEY·NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 사본을 정리한다(실제 적용 값은 oauth.override.yml). 지우거나 "override가 정본" 주석을 단다.
   evidence: 2026-11-09 두 파일 모두에 같은 키 이름이 있고 oauth.override.yml 쪽이 리터럴 값이라 컨테이너에는 override 값이 들어간다. `.env.prod`만 고치면 반영되지 않아 교체 실수 위험이 있다(값 일치 여부는 확인하지 않음, INF-006 문서 2-2·R11).
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: S15P31F104-98 core 완료 뒤 남은 범위 — gps·후속 기능별 운영 회귀(장부 4-2절 F표의 임장·미디어·리포트·광고·문의·매물·사업자 행을 운영 활성 시점마다 채움), 계약/청구 운영 활성 시 기록(174).
+  evidence: 2026-11-09 사용자 결정으로 98은 core 기준 완료. 저장소 회귀는 로컬 138/138 PASS(Jenkins Linux NOT_VERIFIED)이고 운영 회귀 기록은 없다(`docs/review/INF-002_VERIFICATION.md` 2-1 AC2·4-3절).
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 운영 postgres 컨테이너에 로그 크기 제한(`logging: json-file max-size/max-file`)을 둔다. compose 변경 + postgres 재생성(DB 재시작)이라 유지보수 창에 Dani가 실행한다.
+  evidence: 2026-11-09 `docker inspect` 결과 postgres·restore-check·jenkins만 `json-file {}`(제한 없음), 나머지 앱 컨테이너는 10m×5. postgres 로그 2주 216,135 bytes(장부 E21).
+
+- source_spec: `docs/review/spec-s15p31f104-98.md`
+  summary: 운영 서버의 격리 복원 잔여물 `ssabang-f104-restore-check` 컨테이너와 볼륨 `ssabang-f104-restore-check-pgdata`를 Dani 확인 뒤 지운다(운영 데이터 사본).
+  evidence: 2026-10-22 01:28Z 생성, `--network none`, 2026-11-09까지 2주째 실행 중. 98 완료 댓글에서 Dani에게 확인 요청(장부 4-3절).
