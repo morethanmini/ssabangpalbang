@@ -7,7 +7,7 @@ import { makeDeungchonGroup, makeGeoCandidate, makeRecommendation } from './test
 const noDetail = () => null;
 
 describe('미매칭 작업 화면 지도 마커', () => {
-  it('실거래 위치 + 거리 추천 단지(표 순서 번호·이름·거리)', () => {
+  it('실거래 위치 + 거리 추천 단지(이름·거리, 순서 배지 없음)', () => {
     const data = makeRecommendation({
       candidates: [
         makeGeoCandidate(),
@@ -35,8 +35,8 @@ describe('미매칭 작업 화면 지도 마커', () => {
     });
     expect(markers.map((m) => [m.kind, m.badge, m.title, m.caption])).toEqual([
       ['origin', null, '실거래 위치', null],
-      ['candidate', '1', '등촌주공2단지', '55m'],
-      ['candidate', '2', '등촌주공1단지', '140m'],
+      ['candidate', null, '등촌주공2단지', '55m'],
+      ['candidate', null, '등촌주공1단지', '140m'],
     ]);
     expect(markers[0]).toMatchObject({ latitude: 37.5535, longitude: 126.8615 });
   });
@@ -61,7 +61,7 @@ describe('미매칭 작업 화면 지도 마커', () => {
     });
     expect(markers).toHaveLength(2);
     expect(markers[1]).toMatchObject({
-      badge: '1·2',
+      badge: null,
       title: '등촌8단지주공아파트 · 등촌주공7단지',
       caption: '66m',
       highlighted: true,
@@ -87,8 +87,8 @@ describe('미매칭 작업 화면 지도 마커', () => {
     });
     expect(markers.map((m) => [m.kind, m.badge, m.title, m.caption, m.highlighted])).toEqual([
       ['origin', null, '실거래 위치', null, false],
-      ['candidate', '1', '등촌주공2단지', '55m', false],
-      ['picked', '2', '검색단지', '검색으로 고름', true],
+      ['candidate', null, '등촌주공2단지', '55m', false],
+      ['picked', null, '검색단지', '검색으로 고름', true],
     ]);
   });
 

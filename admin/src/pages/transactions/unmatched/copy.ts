@@ -85,7 +85,6 @@ export const COMPARE_COPY = {
   title: '연결할 단지 찾기',
   currentTitle: '현재 아파트',
   candidatesTitle: '추천 아파트',
-  currentTag: '현재',
   noCandidates: '추천할 아파트가 없어요. 아래에서 다른 단지를 찾거나 새로 등록해 주세요.',
   distanceColumn: '거리',
   searchTitle: '다른 단지 찾기',

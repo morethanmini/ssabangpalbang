@@ -151,6 +151,7 @@ class ApartmentMergeServicePostgresTest {
                 entry("apartment_kapt_link_decision", 1),
                 entry("property_listing", 0),
                 entry("apartment_review", 0),
+                entry("residence_application", 0),
                 entry("apartment_review_pending", 0),
                 entry("apartment_visit_certification_override", 0),
                 entry("apartment_favorite", 2),

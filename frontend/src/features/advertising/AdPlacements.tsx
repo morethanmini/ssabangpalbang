@@ -31,6 +31,7 @@ import { AdDisclosure, SponsoredCard } from './SponsoredCard';
 import { isCoreTrack } from '@/lib/releaseTrack';
 import { filterPartnerCards } from './partnerCards';
 import { PartnerServiceSection } from './PartnerServiceSection';
+import { partnerInquiryTarget } from './partnerInquiry';
 import { ListingSection } from './ListingSection';
 import { AdActionButton } from './AdRetryState';
 import { listingModelsFromSponsored, listingNavigationTargets } from './listingModel';
@@ -196,7 +197,7 @@ export function ContextualDetailAds({
             <ScrollView style={styles.scroll} contentContainerStyle={styles.cards}>
               {hasListings ? (
                 <ListingSection
-                  measurementLive={liveListings?.mode==='READY'}
+                  measurementLive={liveListings?.mode === 'READY'}
                   items={listingModels}
                   sponsoredAds={ads}
                   context={{ placement: 'DETAIL', apartmentId }}
@@ -250,7 +251,20 @@ export function ContextualDetailAds({
                   ads={partnerAds}
                   onHide={source!.hide}
                   onReport={source!.report}
-                  onOpen={source!.open}
+                  onOpen={(ad) => {
+                    const target = partnerInquiryTarget(ad, { placement: 'detail', districtCode });
+                    if (target) {
+                      setOpen(false);
+                      router.push({
+                        pathname: '/(app)/partner-inquiry/[id]',
+                        params: {
+                          id: String(target.profileId),
+                          kind: target.kind,
+                          district: target.initialDistrict,
+                        },
+                      });
+                    } else source?.open(ad);
+                  }}
                 />
               )}
             </ScrollView>

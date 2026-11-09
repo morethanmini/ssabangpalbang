@@ -10,8 +10,20 @@ export type ChatbotMessageStatus =
   | 'COMPLETED'
   | 'FAILED';
 
-/** 답변 근거 모드. USER 메시지는 항상 NONE. */
-export type ChatbotBasisType = 'REPORT' | 'WEB' | 'NONE';
+/**
+ * 답변 근거 모드. USER 메시지는 항상 NONE. PUBLIC_DATA는 실거래 질문 답변(공공데이터 기반)이다.
+ * 서버 근거 계약 v2(docs/API.md 「근거 계약 v2」)와 같다. 모르는 값이 오면 라벨을 숨기고
+ * 출처를 title·url 기준으로 표시한다(MIXED는 계약상 예약 값).
+ */
+export type ChatbotBasisType = 'REPORT' | 'WEB' | 'PUBLIC_DATA' | 'NONE';
+
+/**
+ * 답변 근거 상태(이력 조회 응답에만 있다). 진행 중 메시지는 null.
+ *  - GROUNDED: 근거와 함께 완료
+ *  - NO_EVIDENCE: 근거 없이 완료(장애 아님)
+ *  - UPSTREAM_ERROR: 외부 장애·시간 초과로 확인하지 못함(FAILED, retryable로 재시도 안내)
+ */
+export type ChatbotEvidenceStatus = 'GROUNDED' | 'NO_EVIDENCE' | 'UPSTREAM_ERROR';
 
 export interface ApiEnvelope<T> {
   success: boolean;
@@ -48,16 +60,26 @@ export interface ChatbotAvailableReport {
 
 /**
  * 답변 출처. sourceType에 따라 채워지는 필드가 다르다.
- *  - REPORT: sourceId, publicId, sectionLabel (url=null)
- *  - APARTMENT_TRANSACTION / WEB_PAGE: observedAt, url
+ *  - REPORT: sourceId·reportId, sectionLabel (url=null)
+ *  - WEB: url, observedAt(게시일, 모르면 null)
+ *  - REAL_ESTATE_TRANSACTION: observedAt(보유 데이터 중 최근 거래일), transactionFilter (ID·url=null)
+ * 이력 조회 응답 공통: retrievedAt(서버가 근거를 받은 시각, 2026-11-05 이전 답변은 null),
+ * apartmentId(대화 단지), referenceId(sourceId·reportId 중 있는 값을 문자열로).
+ * 모르는 sourceType은 title·url로만 표시한다.
  */
 export interface ChatbotSource {
   sourceType: string;
   sourceId: number | null;
+  reportId?: number | null;
   publicId?: string | null;
   title: string;
   sectionLabel?: string | null;
+  /** 근거의 기준 시점(거래일·게시일). ISO 날짜 또는 일시. */
   observedAt?: string | null;
+  /** 근거를 조회한 시점. ISO 일시. */
+  retrievedAt?: string | null;
+  apartmentId?: number | null;
+  referenceId?: string | null;
   url: string | null;
   /** 실거래 출처(REAL_ESTATE_TRANSACTION)에만 있다. 상세 실거래 목록을 같은 조건으로 연다. */
   transactionFilter?: { exclusiveArea: number | null; fromDate: string } | null;
@@ -87,6 +109,10 @@ export interface ChatbotMessage {
   status: ChatbotMessageStatus;
   basisType: ChatbotBasisType;
   basisLabel: string | null;
+  /** 이력 조회 응답에만 있다. */
+  evidenceStatus?: ChatbotEvidenceStatus | null;
+  /** 이력 조회의 ASSISTANT 메시지는 "2", USER 메시지는 null. 없으면 기존(v1) 형식으로 해석한다. */
+  contractVersion?: string | null;
   sources: ChatbotSource[];
   /** 사진 질문 답변에만 있다. 없으면 undefined. */
   photos?: ChatbotPhoto[];
