@@ -18,6 +18,9 @@ import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
+import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationRepository;
+import com.ssafy.ssabangpalbang.residenceverification.ResidenceCertificationBadge;
+import com.ssafy.ssabangpalbang.residenceverification.ResidenceCertificationService;
 import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingService;
 import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationBadge;
 import com.ssafy.ssabangpalbang.visitreview.certification.VisitCertificationRepository;
@@ -38,12 +41,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -99,7 +104,9 @@ class ApartmentReviewPostgresTest {
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 mock(UgcRulesAgreementService.class),
                 new VisitCertificationService(
-                        new VisitCertificationRepository(jdbcClient), Clock.fixed(NOW, ZoneOffset.UTC))
+                        new VisitCertificationRepository(jdbcClient), Clock.fixed(NOW, ZoneOffset.UTC)),
+                new ResidenceCertificationService(
+                        new ResidenceApplicationRepository(jdbcTemplate, jdbcClient), Clock.fixed(NOW, ZoneOffset.UTC))
         );
     }
 
@@ -281,6 +288,33 @@ class ApartmentReviewPostgresTest {
     }
 
     @Test
+    void 거주_인증_기간에_쓴_리뷰에만_거주_인증이_붙고_심사자_회수는_없앤다_218() {
+        long apartment = apartment();
+        long resident = member();
+        long movedOut = member();
+        long revoked = member();
+        long plain = member();
+        Instant written = Instant.now();
+        residence(resident, apartment, "APPROVED", NOW.minus(Duration.ofDays(30)), null, null);
+        residence(movedOut, apartment, "REVOKED", NOW.plus(Duration.ofDays(1)), written.plus(Duration.ofDays(1)), "MOVED_OUT");
+        residence(revoked, apartment, "REVOKED", NOW.minus(Duration.ofDays(30)), written.plus(Duration.ofDays(1)), "ADMIN_REVOKED");
+
+        ApartmentReviewMyResponse mine = service.upsert(resident, apartment, request("4.0", "조용함"));
+        service.upsert(movedOut, apartment, request("3.0", "이사 감"));
+        service.upsert(revoked, apartment, request("5.0", "회수됨"));
+        service.upsert(plain, apartment, request("2.0", "그냥 봄"));
+
+        assertThat(mine.residenceCertification()).isEqualTo(new ResidenceCertificationBadge(true, true));
+        Map<Long, ResidenceCertificationBadge> badges = service.list(member(), apartment, null, null, 10).content().stream()
+                .collect(Collectors.toMap(item -> item.author().memberId(), ApartmentReviewListResponse.Item::residenceCertification));
+        assertThat(badges).containsExactlyInAnyOrderEntriesOf(Map.of(
+                resident, new ResidenceCertificationBadge(true, true),
+                movedOut, new ResidenceCertificationBadge(true, false),
+                revoked, ResidenceCertificationBadge.NONE,
+                plain, ResidenceCertificationBadge.NONE));
+    }
+
+    @Test
     void 단지를_병합하면_같은_회원의_리뷰는_최근_수정본만_남고_모두_대표로_옮겨진다() {
         long representative = apartment();
         long absorbed = apartment();
@@ -365,6 +399,18 @@ class ApartmentReviewPostgresTest {
                 "INSERT INTO member (email, nickname) VALUES (?, ?) RETURNING id", Long.class,
                 "t214-" + sequence + "-" + UUID.randomUUID() + "@test.local", "t214-" + UUID.randomUUID().toString().substring(0, 8)
         );
+    }
+
+    /** 승인 기간 [approvedAt, endedAt 또는 approvedAt+1년). 지금 시각은 NOW 고정 시계, 리뷰 작성 시각은 DB now()다. */
+    private void residence(long member, long apartment, String status, Instant approvedAt, Instant endedAt, String endReason) {
+        jdbcTemplate.update("""
+                INSERT INTO residence_application (
+                    id, member_id, apartment_id, document_type, status, submitted_at, decided_at, approved_at, valid_until,
+                    ended_at, end_reason, name_matched, address_matched, recent_issued, issuer_verified
+                ) VALUES (?, ?, ?, 'MAIL', ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE, TRUE, TRUE)
+                """, UUID.randomUUID(), member, apartment, status, Timestamp.from(approvedAt), Timestamp.from(approvedAt),
+                Timestamp.from(approvedAt), Timestamp.from(approvedAt.plus(Duration.ofDays(365))),
+                endedAt == null ? null : Timestamp.from(endedAt), endReason);
     }
 
     private long endedFieldSession(long apartment, long leader) {
