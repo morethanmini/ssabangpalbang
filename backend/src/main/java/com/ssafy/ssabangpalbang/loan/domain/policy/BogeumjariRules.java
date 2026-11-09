@@ -18,6 +18,7 @@ public record BogeumjariRules(
         long oneChildIncomeCapWon,
         long multiChildIncomeCapWon,
         String limitDescription,
+        String temporaryTwoHomesNotice,
         List<String> institutionReviews,
         String finalReviewNotice
 ) {

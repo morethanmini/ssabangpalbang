@@ -7,9 +7,9 @@
 
 - **2026-11-09 갱신(BE-008):** 공식 페이지 원문을 직접 열어 보금자리론(한국주택금융공사 상품소개)과 내집마련 디딤돌대출(마이홈포털 상품 안내)의 대상·소득·자산·주택·한도 기준을 확인했습니다. 확인한 값만 규칙표에 넣었고(§1.6), 원문에서 확인하지 못한 것(조건별 시행일, 디딤돌 신혼가구 정의, 보금자리론 비신혼 자녀 가구 소득 상한 해석)은 판정에 쓰지 않습니다. 아래 10-26 기록은 BE-006(금리) 부분에 그대로 유효합니다.
 
-- **공식 규칙값은 이 문서에 없습니다.** 2026-10-26 웹 검색으로 주택도시기금·마이홈 등 공식 기준 페이지, 금융감독원 금융상품한눈에 개발가이드, 한국은행 ECOS 개발가이드를 가져오지 못했습니다. 검색에 나온 블로그 자료는 소득 기준·한도 수치가 서로 달라(같은 상품의 생애최초 한도·소득 기준이 자료마다 다름) **규칙값으로 쓰지 않았습니다.**
+- (2026-10-26 기록, 정책대출 규칙값 부분은 위 11-09 갱신으로 대체) 2026-10-26 웹 검색으로 주택도시기금·마이홈 등 공식 기준 페이지, 금융감독원 금융상품한눈에 개발가이드, 한국은행 ECOS 개발가이드를 가져오지 못했습니다. 검색에 나온 블로그 자료는 소득 기준·한도 수치가 서로 달라(같은 상품의 생애최초 한도·소득 기준이 자료마다 다름) **규칙값으로 쓰지 않았습니다.**
 - 외부 API의 요청 변수·응답 필드·쿼터는 **공식 명세와 응답 표본으로 확인하지 못했습니다**(인증키 발급 후 확인 필요, 사용자 조치). 아래 필드 이름은 내부 계약 제안이며 외부 응답 이름이 아닙니다.
-- 위 두 가지가 해소되기 전에는 규칙·수집 코드를 구현하지 않습니다(추측 구현 금지).
+- 현재 상태: 정책대출 규칙(BE-008)은 공식 원문으로 확인한 값만으로 구현했습니다(§1.6). 금리 수집(BE-006)은 외부 API 공식 명세·응답 표본을 확인하기 전까지 구현하지 않습니다(추측 구현 금지).
 
 ## 1. 정책대출 규칙표 설계 (BE-008)
 
@@ -56,8 +56,10 @@
 - 요청(모두 선택, 없으면 "모름"): `purpose`(`OWNER_OCCUPANCY`/`INVESTMENT`), `age`, `householder`, `singleHousehold`(미혼 단독세대주), `newlywed`, `firstTimeBuyer`, `minorChildren`, `householdIncomeWon`(부부 합산), `borrowerIncomeWon`(보금자리 신혼소득특례), `netAssetWon`, `ownedHomeCount`(이번 주택 제외 보유 수), `housePriceWon`, `exclusiveAreaM2`, `regionType`(`METROPOLITAN`/`NON_METRO_URBAN`/`NON_METRO_EUP_MYEON`), `contractDate`. 저장·로그·LLM 전달 없음, 응답에 입력 값 없음.
 - 응답 `data`: `evaluatedOn`, `products[]`(고정 순서 BOGEUMJARI, DIDIMDOL — 추천 순위 아님), `notices`(`approvalNotGuaranteed`·`notRecommendationRanking`·`noApplicationService`=true, `summary`).
   - `products[]`: `productKey`, `productName`, `operator`, `verdict`(`REFERENCE_POSSIBLE` 참고 가능 / `NEEDS_CHECK` 추가 확인 필요 / `CONDITIONS_NOT_MET` 조건 불충족), `ruleVersion`, `ruleBasisDate`(공식 원문 확인일), `effectiveFrom`(원문에 없으면 null), `ruleStale`, `officialUrl`, `conditions[]`(`key`·`label`·`result`(`MET`/`NOT_MET`/`UNKNOWN_INPUT`/`REVIEW_REQUIRED`/`NOT_APPLICABLE`)·`detail`), `limitGuide`(공식 안내 최대 한도 문구, 산출값 아님: `available`·`reason`(`CONTRACT_DATE_REQUIRED`)·`ruleVersion`·`maxAmountWon`(구분 확정 시만)·`description`), `institutionReviews[]`, `finalReviewNotice`.
-- 판정: `NOT_MET`이 하나라도 있으면 조건 불충족, 아니면 모름·기관 확인·규칙 오래됨이 있으면 추가 확인 필요. 경계값은 공식 문구("이하")대로 포함. 두 상품 모두 실거주 요건이 있어 투자 목적은 조건 불충족.
-- 규칙 갱신: 공식 원문을 다시 확인해 새 버전 상수를 추가합니다(확인 기록 `privateDocs/dev-loop/S15P31F104-27/official-rules-YYYYMMDD.md`).
+- 응답 코드: 성공 200 `POLICY_LOAN_CHECK_SUCCESS`, 범위·형식 오류 400 `COMMON_INVALID_REQUEST`(`ErrorCode.INVALID_INPUT_VALUE`), 미인증 401.
+- 입력 범위(기술 안전 한계, 공식 정책값 아님): `age` 0~150, `minorChildren` 0~30, `ownedHomeCount` 0~1000, `householdIncomeWon`·`borrowerIncomeWon`·`housePriceWon` 0~10조, `netAssetWon` -10조~10조, `exclusiveAreaM2` 0~10000(소수 2자리). 정수 항목에 소수·문자열이 오면 잘라 받지 않고 400입니다. 알 수 없는 enum 값·날짜 형식 오류도 400.
+- 판정: 규칙 확인일이 기준 기간을 넘으면(오래됨) 다른 결과보다 먼저 `NEEDS_CHECK`(오래된 결과를 최신처럼 보이지 않게). 그 외 `NOT_MET`이 하나라도 있으면 조건 불충족, 모름·기관 확인이 있으면 추가 확인 필요. 경계값은 공식 문구("이하")대로 포함. 두 상품 모두 실거주 요건이 있어 투자 목적은 조건 불충족. 보금자리론에서 이번 주택 외 1주택은 일시적 2주택 처분 조건 확인이 필요해 `REVIEW_REQUIRED`.
+- 규칙 갱신·버전 보관: 매매계약일로 갈리는 디딤돌 한도는 모든 버전을 상수로 둡니다. 그 밖의 규칙은 현재 버전 하나로 판정하고 이전 값은 git 이력으로 보관합니다. 개정 시 공식 원문을 다시 확인해 (1) 이전 버전 상수를 남기고 (2) 새 버전 상수(새 version id·확인일·시행일)를 추가하며 (3) 개정 전 신청·계약에 이전 기준이 적용되면 날짜로 버전을 고르는 선택 로직과 개정 전후 테스트를 추가합니다(확인 기록 `privateDocs/dev-loop/S15P31F104-27/official-rules-YYYYMMDD.md`).
 - 활성화 전 합의: FE-002(25)·FE-003(28) 화면 모양, 금융 안내 문구의 팀 검토.
 
 ## 2. 금리 스냅샷 내부 계약 (BE-006)

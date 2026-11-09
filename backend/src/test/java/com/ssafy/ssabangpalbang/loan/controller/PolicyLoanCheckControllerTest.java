@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.loan.controller;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.loan.dto.PolicyLoanCheckRequest;
 import com.ssafy.ssabangpalbang.loan.service.PolicyLoanCheckService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -118,8 +119,37 @@ class PolicyLoanCheckControllerTest {
                 "{\"contractDate\":\"2026-13-01\"}",
         };
         for (String body : bad) {
-            mockMvc.perform(call(body)).andExpect(status().isBadRequest());
+            mockMvc.perform(call(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
         }
+    }
+
+    @Test
+    void 정수_항목에_소수나_문자열이_오면_잘라_받지_않고_400이다() throws Exception {
+        String[] bad = {
+                "{\"age\":35.9}",
+                "{\"age\":\"35\"}",
+                "{\"minorChildren\":1.5}",
+                "{\"ownedHomeCount\":0.5}",
+                "{\"householdIncomeWon\":50000000.5}",
+                "{\"housePriceWon\":\"400000000\"}",
+                "{\"age\":3000000000}",
+        };
+        for (String body : bad) {
+            mockMvc.perform(call(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
+        }
+        mockMvc.perform(call("{\"age\":35,\"householdIncomeWon\":50000000,\"minorChildren\":null}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 요청_문자열은_입력_값을_노출하지_않는다() {
+        PolicyLoanCheckRequest request = new PolicyLoanCheckRequest(null, 35, true, false, false, false, 0,
+                50_000_000L, null, 300_000_000L, 0, 400_000_000L, null, null, null);
+        assertThat(request.toString()).isEqualTo("PolicyLoanCheckRequest[redacted]");
     }
 
     @Test

@@ -115,8 +115,36 @@ class PolicyLoanEvaluatorTest {
 
     @Test
     void 보금자리론은_이번_주택_제외_1주택까지_가능하고_2주택은_불충족이다() {
-        assertThat(result(bogeumjari(eligible().homes(1)), "OTHER_HOMES")).isEqualTo(MET);
+        assertThat(result(bogeumjari(eligible().homes(0)), "OTHER_HOMES")).isEqualTo(MET);
         assertThat(result(bogeumjari(eligible().homes(2)), "OTHER_HOMES")).isEqualTo(NOT_MET);
+    }
+
+    @Test
+    void 보금자리론_이번_주택_외_1주택은_일시적_2주택_처분_조건이_있어_기관_확인이다() {
+        ProductEvaluation e = bogeumjari(eligible().homes(1));
+        ConditionOutcome homes = e.conditions().stream().filter(c -> c.key().equals("OTHER_HOMES")).findFirst().orElseThrow();
+
+        assertThat(homes.result()).isEqualTo(REVIEW_REQUIRED);
+        assertThat(homes.detail()).contains("일시적 2주택").contains("3년 이내 처분");
+        assertThat(e.verdict()).isEqualTo(ProductVerdict.NEEDS_CHECK);
+        assertThat(e.institutionReviews()).anyMatch(r -> r.contains("일시적 2주택") && r.contains("3년"));
+    }
+
+    @Test
+    void 보금자리론_신혼부부가_자녀_수를_모르고_소득이_8천5백만원_초과_1억원_이하면_모름이다() {
+        assertThat(result(bogeumjari(eligible().newlywed(true).children(null).income(85_000_000L)), "INCOME")).isEqualTo(MET);
+        assertThat(result(bogeumjari(eligible().newlywed(true).children(null).income(85_000_001L)), "INCOME"))
+                .isEqualTo(UNKNOWN_INPUT);
+        assertThat(result(bogeumjari(eligible().newlywed(true).children(null).income(100_000_000L)), "INCOME"))
+                .isEqualTo(UNKNOWN_INPUT);
+    }
+
+    @Test
+    void 보금자리론_비신혼이_자녀_수를_모르면_1억원까지는_모름이고_넘으면_불충족이다() {
+        assertThat(result(bogeumjari(eligible().newlywed(false).children(null).income(80_000_000L)), "INCOME"))
+                .isEqualTo(UNKNOWN_INPUT);
+        assertThat(result(bogeumjari(eligible().newlywed(false).children(null).income(100_000_001L)), "INCOME"))
+                .isEqualTo(NOT_MET);
     }
 
     @Test
@@ -222,6 +250,13 @@ class PolicyLoanEvaluatorTest {
     }
 
     @Test
+    void 만_30세_이상_미혼_단독세대주는_읍면_지역에서_70제곱미터까지다() {
+        Builder single = eligible().single(true).newlywed(false).age(31).region(RegionType.NON_METRO_EUP_MYEON);
+        assertThat(result(didimdol(single.copy().area("70")), "HOUSE_AREA")).isEqualTo(MET);
+        assertThat(result(didimdol(single.copy().area("70.01")), "HOUSE_AREA")).isEqualTo(NOT_MET);
+    }
+
+    @Test
     void 미혼_단독세대주_여부를_모르면_두_기준_결과가_다를_때_확정하지_않는다() {
         ProductEvaluation e = didimdol(eligible().single(null).area("70").housePrice(400_000_000L));
         assertThat(result(e, "HOUSE_AREA")).isEqualTo(UNKNOWN_INPUT);
@@ -273,6 +308,36 @@ class PolicyLoanEvaluatorTest {
     }
 
     @Test
+    void 이자녀_가구는_신혼이_아니어도_신혼_2자녀_한도_구분을_쓴다() {
+        Builder twoChildren = eligible().newlywed(false).firstTime(false).children(2);
+        assertThat(didimdol(twoChildren.copy().contract(LocalDate.of(2025, 6, 27))).limitGuide().maxAmountWon())
+                .isEqualTo(400_000_000L);
+        assertThat(didimdol(twoChildren.copy().contract(LocalDate.of(2025, 6, 28))).limitGuide().maxAmountWon())
+                .isEqualTo(320_000_000L);
+    }
+
+    @Test
+    void 미혼_단독세대주_여부를_모르면_호당_한도가_달라질_수_있어_한도_숫자를_주지_않는다() {
+        LimitGuide guide = didimdol(eligible().single(null)).limitGuide();
+        assertThat(guide.available()).isTrue();
+        assertThat(guide.maxAmountWon()).isNull();
+
+        LimitGuide single = didimdol(eligible().single(true).age(31)).limitGuide();
+        assertThat(single.maxAmountWon()).isNull();
+        assertThat(single.description()).contains("호당 1.5억원");
+    }
+
+    @Test
+    void 계약일_없음_안내의_개정_경계일은_규칙표_버전에서_만든다() {
+        LimitGuide guide = didimdol(eligible().contract(null)).limitGuide();
+        LocalDate boundary = PolicyLoanRuleCatalog.DIDIMDOL.limitVersions().get(0).contractedTo();
+
+        assertThat(guide.description()).contains(boundary + " 이전 계약은 이전 기준");
+        assertThat(PolicyLoanEvaluator.boundaryText(PolicyLoanRuleCatalog.DIDIMDOL))
+                .isEqualTo("2025-06-27 이전 계약은 이전 기준");
+    }
+
+    @Test
     void 이전_한도_버전도_규칙표에_보관된다() {
         assertThat(PolicyLoanRuleCatalog.DIDIMDOL.limitVersions()).hasSize(2);
     }
@@ -305,6 +370,16 @@ class PolicyLoanEvaluatorTest {
         LocalDate boundary = LocalDate.of(2026, 11, 9).plusDays(STALE_AFTER);
         assertThat(evaluator.evaluate(eligible().build(), boundary, STALE_AFTER))
                 .extracting(ProductEvaluation::ruleStale).containsOnly(false);
+    }
+
+    @Test
+    void 규칙이_오래되면_불충족_조건이_있어도_최신처럼_보이지_않게_추가_확인_필요다() {
+        LocalDate later = LocalDate.of(2026, 11, 9).plusDays(STALE_AFTER + 1);
+        for (ProductEvaluation e : evaluator.evaluate(eligible().purpose(LoanPurpose.INVESTMENT).build(), later, STALE_AFTER)) {
+            assertThat(result(e, "PURPOSE")).isEqualTo(NOT_MET);
+            assertThat(e.ruleStale()).isTrue();
+            assertThat(e.verdict()).isEqualTo(ProductVerdict.NEEDS_CHECK);
+        }
     }
 
     @Test

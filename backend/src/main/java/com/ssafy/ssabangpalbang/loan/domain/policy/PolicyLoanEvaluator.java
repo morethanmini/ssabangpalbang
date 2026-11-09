@@ -48,12 +48,31 @@ public class PolicyLoanEvaluator {
         conditions.add(atLeast("ADULT", "민법상 성년(만 " + r.adultAge() + "세 이상)", a.age(), r.adultAge()));
         conditions.add(atMost("HOUSE_PRICE", "담보주택 가격 " + won(r.maxHousePriceWon()) + " 이하",
                 a.housePriceWon(), r.maxHousePriceWon()));
-        conditions.add(atMostInt("OTHER_HOMES", "이번 주택 제외 부부 보유 주택 " + r.maxOtherHomes() + "채 이하(무주택 또는 1주택)",
-                a.ownedHomeCount(), r.maxOtherHomes()));
+        conditions.add(bogeumjariOtherHomes(a, r));
         conditions.add(bogeumjariIncome(a, r));
         return product(PolicyLoanProduct.BOGEUMJARI, r.source(), conditions,
                 new LimitGuide(true, null, r.source().version(), null, r.limitDescription()),
                 r.institutionReviews(), r.finalReviewNotice(), today, staleAfterDays);
+    }
+
+    /**
+     * 본건 제외 무주택은 충족. 본건 제외 1주택은 공식 요건 안이지만 대체취득 일시적 2주택(구입용도, 기존주택 처분 조건)
+     * 여부를 기관이 확인하므로 REVIEW_REQUIRED로 둔다.
+     */
+    private ConditionOutcome bogeumjariOtherHomes(PolicyLoanApplicant a, BogeumjariRules r) {
+        String key = "OTHER_HOMES";
+        String label = "이번 주택 제외 부부 보유 주택 " + r.maxOtherHomes() + "채 이하(무주택 또는 1주택)";
+        Integer homes = a.ownedHomeCount();
+        if (homes == null) {
+            return new ConditionOutcome(key, label, UNKNOWN_INPUT, "보유 주택 수를 입력하면 확인할 수 있습니다.");
+        }
+        if (homes == 0) {
+            return new ConditionOutcome(key, label, MET, "이번 주택 외 보유 주택이 없습니다.");
+        }
+        if (homes <= r.maxOtherHomes()) {
+            return new ConditionOutcome(key, label, REVIEW_REQUIRED, r.temporaryTwoHomesNotice());
+        }
+        return new ConditionOutcome(key, label, NOT_MET, "보유 주택 수 기준을 넘습니다.");
     }
 
     private ConditionOutcome bogeumjariIncome(PolicyLoanApplicant a, BogeumjariRules r) {
@@ -289,7 +308,7 @@ public class PolicyLoanEvaluator {
         }
         if (a.contractDate() == null) {
             return LimitGuide.unavailable(LimitGuide.CONTRACT_DATE_REQUIRED,
-                    "매매계약일에 따라 적용 한도가 다릅니다(2025-06-27 이전 계약은 이전 기준). " + common);
+                    "매매계약일에 따라 적용 한도가 다릅니다(" + boundaryText(r) + "). " + common);
         }
         Optional<LimitVersion> found = r.limitVersionFor(a.contractDate());
         if (found.isEmpty()) {
@@ -311,6 +330,15 @@ public class PolicyLoanEvaluator {
         return new LimitGuide(true, null, v.version(), max, description);
     }
 
+    /** 규칙표의 한도 버전 경계에서 안내 문구를 만든다(날짜를 코드에 따로 적지 않는다). */
+    static String boundaryText(DidimdolRules r) {
+        return r.limitVersions().stream()
+                .filter(v -> v.contractedTo() != null)
+                .map(v -> v.contractedTo() + " 이전 계약은 이전 기준")
+                .reduce((x, y) -> x + ", " + y)
+                .orElse("계약일 기준");
+    }
+
     // ---------------------------------------------------------------- 공통
 
     private ProductEvaluation product(PolicyLoanProduct product, RuleSource source, List<ConditionOutcome> conditions,
@@ -318,9 +346,12 @@ public class PolicyLoanEvaluator {
                                       LocalDate today, int staleAfterDays) {
         boolean stale = source.sourceCheckedOn().plusDays(staleAfterDays).isBefore(today);
         ProductVerdict verdict;
-        if (conditions.stream().anyMatch(c -> c.result() == NOT_MET)) {
+        if (stale) {
+            // 오래된 규칙으로 낸 결과(불충족 포함)를 최신처럼 보이지 않게 한다.
+            verdict = ProductVerdict.NEEDS_CHECK;
+        } else if (conditions.stream().anyMatch(c -> c.result() == NOT_MET)) {
             verdict = ProductVerdict.CONDITIONS_NOT_MET;
-        } else if (stale || conditions.stream().anyMatch(c -> c.result() == UNKNOWN_INPUT || c.result() == REVIEW_REQUIRED)) {
+        } else if (conditions.stream().anyMatch(c -> c.result() == UNKNOWN_INPUT || c.result() == REVIEW_REQUIRED)) {
             verdict = ProductVerdict.NEEDS_CHECK;
         } else {
             verdict = ProductVerdict.REFERENCE_POSSIBLE;
