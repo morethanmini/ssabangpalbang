@@ -46,7 +46,6 @@ type Cell = ReactNode;
 
 interface CompareTableRow {
   key: string;
-  order: ReactNode;
   name: Cell;
   roadAddress: Cell;
   legalDong: Cell;
@@ -65,7 +64,6 @@ const WRAP_CELL = { style: { wordBreak: 'keep-all', overflowWrap: 'anywhere' } }
  * 단지명·도로명 주소는 남는 너비를 나눠 가지며 줄바꿈합니다.
  */
 const COLUMNS: TableColumnsType<CompareTableRow> = [
-  { title: '순서', dataIndex: 'order', width: 64, align: 'center' },
   { title: KEY_FIELD_LABELS.name, dataIndex: 'name', onCell: () => WRAP_CELL },
   { title: KEY_FIELD_LABELS.roadAddress, dataIndex: 'roadAddress', onCell: () => WRAP_CELL },
   {
@@ -144,7 +142,6 @@ export function CandidateComparePanel({
   const source = sourceCompareValues(group);
   const sourceRow: CompareTableRow = {
     key: 'source',
-    order: <ToneTag tone="success">{COMPARE_COPY.currentTag}</ToneTag>,
     name: <Typography.Text strong>{source.name}</Typography.Text>,
     roadAddress: source.roadAddress,
     legalDong: source.legalDong,
@@ -155,12 +152,11 @@ export function CandidateComparePanel({
     selected: false,
   };
 
-  const candidateRows = entries.map((entry, index) => {
+  const candidateRows = entries.map((entry) => {
     const query = detailOf(entry.apartmentId);
     return candidateRow({
       group,
       entry,
-      order: index + 1,
       detail: query?.data,
       loading: query?.isLoading ?? false,
       gone: isNotFoundError(query?.error),
@@ -313,7 +309,6 @@ function SubTitle({ children }: { children: ReactNode }) {
 function candidateRow({
   group,
   entry,
-  order,
   detail,
   loading,
   gone,
@@ -323,7 +318,6 @@ function candidateRow({
 }: {
   group: TransactionGapGroup;
   entry: CandidateEntry;
-  order: number;
   detail: AdminApartmentDetail | undefined;
   loading: boolean;
   gone: boolean;
@@ -334,7 +328,6 @@ function candidateRow({
   const id = entry.apartmentId;
   const base = {
     key: String(id),
-    order,
     selected,
     distance: entry.geo ? (
       <ToneTag tone="success">{distanceTag(entry.geo.distanceMeters)}</ToneTag>
