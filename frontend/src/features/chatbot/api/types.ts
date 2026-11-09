@@ -109,7 +109,26 @@ export interface ChatbotPlace {
   distanceMeters: number;
   /** 카카오맵 장소 페이지(https://place.map.kakao.com/...). 없으면 null. */
   placeUrl?: string | null;
+  /**
+   * 도보 경로 상태(BE-003): OK·NO_ROUTE·QUOTA_EXCEEDED·ROUTE_UNAVAILABLE·NOT_PROVIDED(내 위치 기준)·
+   * NOT_REQUESTED(가까운 3곳 밖). 도보 기능 이전 결과는 없음.
+   */
+  walkingStatus?: ChatbotWalkingStatus | string | null;
+  /** 카카오 보행 경로 거리(m). OK일 때만. 직선거리(distanceMeters)와 다르다. */
+  walkingDistanceMeters?: number | null;
+  /** 카카오 보행 경로 시간(초, 원본). OK일 때만. */
+  walkingDurationSeconds?: number | null;
+  /** 표시용 분(초 올림). OK일 때만. */
+  walkingMinutes?: number | null;
 }
+
+export type ChatbotWalkingStatus =
+  | 'OK'
+  | 'NO_ROUTE'
+  | 'QUOTA_EXCEEDED'
+  | 'ROUTE_UNAVAILABLE'
+  | 'NOT_PROVIDED'
+  | 'NOT_REQUESTED';
 
 export type ChatbotPlaceSearchStatus = 'FOUND' | 'NO_RESULT' | 'UNAVAILABLE';
 export type ChatbotLocationBasis = 'CURRENT_LOCATION' | 'APARTMENT_CENTER';

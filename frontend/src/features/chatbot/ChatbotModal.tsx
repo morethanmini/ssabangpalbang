@@ -572,6 +572,7 @@ function PlaceCards({ message }: { message: ChatbotMessage }) {
                 {place.name}
               </Text>
               {meta.length > 0 && <Text style={styles.placeMeta}>{meta}</Text>}
+              {place.walkingLabel !== null && <Text style={styles.placeMeta}>{place.walkingLabel}</Text>}
               {place.address !== null && (
                 <Text numberOfLines={1} style={styles.placeMeta}>
                   {place.address}
@@ -605,6 +606,7 @@ function PlaceCards({ message }: { message: ChatbotMessage }) {
           <Text style={styles.placeMore}>{`${display.hiddenCount}곳 더 보기`}</Text>
         </Pressable>
       )}
+      {display.walkingNote !== null && <Text style={styles.placeNotice}>{display.walkingNote}</Text>}
       {display.notice !== null && <Text style={styles.placeNotice}>{display.notice}</Text>}
     </View>
   );
