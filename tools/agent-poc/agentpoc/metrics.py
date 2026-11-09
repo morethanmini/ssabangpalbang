@@ -3,7 +3,8 @@
 Labels are bounded (arm, phase, status, task_id, model, harness_version, kind, day). run_id /
 attempt_id / run dates never become run labels; they stay in the store and in Tempo traces.
 Period comparisons use Prometheus' own time axis (the scrape where a run first appears).
-harness_version (short git hash of .claude) and model change only when the harness or the
+harness_version (first 7 characters of the .claude commit hash, see store.version_label) and
+model change only when the harness or the
 model is changed on purpose, so each stays a handful of values. (`day` is used only by the
 harness-history series, which describe past sessions rather than runs.)
 Unmeasured tokens or costs are not added as zero: they only increase the *_unmeasured
@@ -16,7 +17,7 @@ import collections
 import http.server
 import threading
 
-from .store import Store
+from .store import Store, version_label
 
 BUCKETS = (1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200)
 EXECUTED = ("SUCCEEDED", "FAILED")
@@ -85,7 +86,7 @@ def render(store: Store, implemented_roles: dict[str, bool]) -> str:
     for run in store.list_runs():
         arm, task = run["arm"], run["task_id"]
         exp = run.get("experiment_id") or "unknown"
-        version = {"harness_version": run.get("harness_version") or "unknown",
+        version = {"harness_version": version_label(run.get("harness_version")),
                    "model": run.get("model_id") or "unknown"}
         reg.add("agentpoc_runs_total", "counter", "Runs by final status",
                 {"experiment": exp, "arm": arm, "task_id": task, "mode": run["mode"], "status": run["status"],

@@ -19,6 +19,22 @@ from .redact import assert_safe
 
 _LOCK = threading.Lock()
 RUN_ID = re.compile(r"[ab]\d{10}-[0-9a-f]{6}")
+_GIT_HASH = re.compile(r"[0-9a-f]{7,40}")
+VERSION_LABEL_LENGTH = 7
+
+
+def version_label(value) -> str:
+    """Fixed-length harness version for labels and grouping.
+
+    Runs store the .claude commit hash as recorded: older records hold git's short hash, whose
+    length grows with the repository (563891d, later 563891df for the same commit); new records
+    hold the full hash. Every git hash is shown by its first 7 characters so the same commit is
+    one value across old and new records. A non-hash label set in arms.json is kept as is.
+    """
+    if not value:
+        return "unknown"
+    text = str(value)
+    return text[:VERSION_LABEL_LENGTH] if _GIT_HASH.fullmatch(text) else text
 
 
 class Store:

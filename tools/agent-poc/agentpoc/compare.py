@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import statistics
 
-from .store import Store
+from .store import Store, version_label
 
 MIN_SAMPLES = 2
 BEFORE_LABEL = "Before(현재 재현 비교군, 과거 기준선 아님)"
@@ -72,7 +72,7 @@ def sample(run: dict, evaluation: dict | None) -> dict | None:
     return {
         "run_id": run["run_id"], "arm": run["arm"], "task_id": run["task_id"],
         "experiment_id": run.get("experiment_id"),
-        "model_id": run.get("model_id"), "harness_version": run.get("harness_version"),
+        "model_id": run.get("model_id"), "harness_version": version_label(run.get("harness_version")),
         "hidden_pass": eval_attempt["status"] == "SUCCEEDED",
         "work_ms": _work_ms(run),
         "input_tokens": _sum_tokens(run, "input"), "output_tokens": _sum_tokens(run, "output"),

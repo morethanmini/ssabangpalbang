@@ -10,6 +10,7 @@ from pathlib import Path
 import tests.test_views as views  # module import: a bare PanelTest name here would be collected again
 from agentpoc import blind, compare, metrics
 from agentpoc.pipeline import Runner
+from agentpoc.store import version_label
 from tests.support import ARMS, FakeAgent, Fixture
 
 ROLES = {"implement": True}
@@ -56,6 +57,42 @@ class VersionLabelTest(unittest.TestCase):
         Runner(dataclasses.replace(cfg, arms={**ARMS, "harness_version": "h2"})).start()
         text = metrics.render(self.fx.store, ROLES)
         self.assertEqual(len(re.findall(r"^agentpoc_runs_total\{", text, re.M)), 2)
+
+
+class FixedVersionLabelTest(unittest.TestCase):
+    """git's short hash grew from 7 to 8 characters between S1 attempts (563891d -> 563891df)."""
+
+    FULL = "563891df" + "0" * 32
+
+    def setUp(self):
+        self.fx = Fixture()
+
+    def tearDown(self):
+        self.fx.close()
+
+    def test_label_is_fixed_length_for_old_short_and_new_full_hashes(self):
+        for value in ("563891d", "563891df", self.FULL):
+            self.assertEqual(version_label(value), "563891d")
+        self.assertEqual(version_label(None), "unknown")
+        self.assertEqual(version_label("h1"), "h1", "a non-hash label is kept as set in arms.json")
+
+    def test_old_and_new_records_of_one_commit_are_one_series_and_comparable(self):
+        cfg = self.fx.config(executor=FakeAgent())
+        Runner(dataclasses.replace(cfg, arm="before", arms={**ARMS, "harness_version": "563891df"})).start()
+        Runner(dataclasses.replace(cfg, arm="before", arms={**ARMS, "harness_version": "563891d"})).start()
+        for _ in range(2):
+            Runner(dataclasses.replace(cfg, arms={**ARMS, "harness_version": self.FULL})).start()
+        text = metrics.render(self.fx.store, ROLES)
+        versions = set(re.findall(r'^agentpoc_runs_total\{[^}]*harness_version="([^"]+)"', text, re.M))
+        self.assertEqual(versions, {"563891d"})
+        row = compare.build(self.fx.store)["tasks"][0]
+        self.assertEqual(row["before"]["harness_versions"], ["563891d"])
+        self.assertEqual(row["after"]["harness_versions"], ["563891d"])
+        self.assertFalse(row["verdict"].startswith("비교 불가"), row["verdict"])
+
+    def test_new_records_store_the_full_hash(self):
+        from agentpoc import cli
+        self.assertRegex(cli.load_arms()["harness_version"] or "", r"^[0-9a-f]{40}$")
 
 
 class InterventionMetricTest(unittest.TestCase):

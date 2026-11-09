@@ -33,7 +33,8 @@ def load_arms() -> dict:
             if value == "--mcp-config":
                 args[i + 1] = str(POC_ROOT / args[i + 1])
     if not arms.get("harness_version"):
-        result = subprocess.run(["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%h", "--", ".claude"],
+        # Full hash: git's short hash grows with the repository, so its length is not stable.
+        result = subprocess.run(["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%H", "--", ".claude"],
                                 capture_output=True, text=True)
         arms["harness_version"] = result.stdout.strip() or None
     return arms

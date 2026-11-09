@@ -43,7 +43,7 @@ python -X utf8 -m agentpoc compare
 - 실행 목적(`purpose`): `experiment`만 Before/After 표본이다. `scoring-check`는 LLM 없이 채점 경로만 확인한 실행이며, 에이전트 단계가 `SKIPPED`로 남고 비교표에서 빠진다. 검증 모드(`mode=verify`)는 명령을 실행하지 않는 정의 점검이다.
 - 패널 ↔ Grafana: 실행마다 `trace_id = sha256(run_id)` 앞 32자다. 패널 상세의 "trace 보기"가 같은 trace를 Grafana(Tempo)에서 연다. Grafana의 루트 span 속성 `agentpoc.run_id`로 `http://127.0.0.1:8765/#run=<run_id>`를 열면 같은 실행이 선택된다.
 - 관측 스택: `observability/.env.example`을 `.env`로 복사해 로컬 전용 비밀번호를 넣고 `docker compose -f observability/docker-compose.yml --env-file observability/.env up -d`. 이미지는 2026-11-02 승인 뒤 이 PC에 받아 두었으므로 다시 띄울 때는 `--pull never`로 추가 다운로드를 막는다. 대시보드 JSON은 `python observability/build_dashboards.py`로 다시 만든다.
-- 대시보드 필터: 모든 실행 패널은 `실험` 변수로 걸러진다. Before/After 화면은 `하네스 버전`(실행 시점 `.claude` 마지막 커밋의 짧은 해시)·`모델` 변수가 있고, 채점 경로 검증(`purpose=scoring-check`)은 빼고 실험 실행만 센다.
+- 대시보드 필터: 모든 실행 패널은 `실험` 변수로 걸러진다. Before/After 화면은 `하네스 버전`(실행 시점 `.claude` 마지막 커밋 해시의 앞 7자리. 실행 기록에는 전체 해시를 저장하고, git 짧은 해시로 남은 이전 기록도 같은 7자리로 묶는다)·`모델` 변수가 있고, 채점 경로 검증(`purpose=scoring-check`)은 빼고 실험 실행만 센다.
 - 기간 비교: 실행 날짜를 라벨로 두지 않고 Grafana 시간 범위를 쓴다. "선택 기간" 패널은 범위 시작 전 30일(Prometheus 보존 기간) 안의 마지막 값과 현재 값의 차이로, 그 기간에 Prometheus가 처음 수집한 실행만 센다. 관측 스택이 꺼져 있던 동안 기록된 실행은 다시 켠 뒤 처음 수집한 시각에 잡히고, 스택을 다시 켜도 이미 수집한 실행을 다시 세지 않는다. 지표 라벨이 바뀐 직후(예: 라벨 추가 배포)에는 기존 실행이 새 시계열로 한 번 다시 잡힌다.
 - 사람 개입 횟수: 블라인드 채점 때 `blind-score <code> --human-interventions K`(또는 패널 채점 `human_interventions`)로 0 이상의 정수를 기록한다. 기록하지 않은 실행은 0이 아니라 미측정이고, Grafana 평균의 분모에서도 빠진다.
 
