@@ -166,8 +166,8 @@ S15P31F104-218. 증빙 저장소(`ssabangpalbang.residence-evidence.enabled`)와
 | SMTP(`MAIL_HOST`) | 이메일 주소, 비밀번호 재설정 코드 | core | on | 수탁자명·국외 여부 확인 필요 |
 | AWS(S3·Lambda, ap-northeast-2) | 사진·음성·채팅 이미지·게시 첨부 원본 | gps / 후속 | on | 수탁. 버전 관리·복제 확인 필요(2-2절) |
 | AWS(같은 게이트웨이, `residence-evidence/` prefix) | 거주 증빙 원본(S15P31F104-221·218) | 후속 | **off**(운영 비활성) | 수탁. 전용 토큰·SSE-KMS·버전 만료 확인 필요([계약](../../contracts/residence-evidence-storage-v1.md)) |
-| OpenAI Whisper(`STT_PROVIDER=openai`, `.env.prod.example:176~178`) | 음성 원본 | gps | on | 국외 이전(미국) 여부·수탁자 보존 기간 확인 필요 |
-| SSAFY GMS → Google Gemini(`GMS_GEMINI_ENDPOINT_URL`, `.env.prod.example:45`) | 체크리스트 개인화 입력, 챗봇 질문, 리포트 입력(현장 기록 텍스트) | 후속(AI) | 일부 on | 국외 이전·수탁 관계(SSAFY 경유) 확인 필요 |
+| OpenAI Whisper(`STT_PROVIDER=openai`, `.env.prod.example:209~211`) | 음성 원본 | gps | on | 국외 이전(미국) 여부·수탁자 보존 기간 확인 필요 |
+| SSAFY GMS → Google Gemini(`GMS_GEMINI_ENDPOINT_URL`, `.env.prod.example:63`) | 체크리스트 개인화 입력, 챗봇 질문, 리포트 입력(현장 기록 텍스트) | 후속(AI) | 일부 on | 국외 이전·수탁 관계(SSAFY 경유) 확인 필요 |
 | Firebase FCM | 알림 제목·본문(채팅 미리보기 포함 `ChatMessagePushListener.java:112~120`), 토큰 | gps | 확인 필요 | 국외 이전 확인 필요 |
 | Open-Meteo·Kakao 로컬·기상청 | 홈 위치 좌표(`HomeController.java:65~77`) | gps | on | 회원 식별자 없이 좌표만. 위치정보 제공 해당 여부는 127·144 결과 |
 | Kakao 웹 검색(AI) | 챗봇 재작성 질의 | 후속 | off(`WEB_SEARCH_PROVIDER=none`, example) | 켤 때 다시 검토 |
