@@ -35,7 +35,7 @@ class InquiryWorkflowPostgresTest {
         org.mockito.Mockito.when(access.requireActiveBmAdmin()).thenReturn(admin);
         var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
         recorder=new InquiryMetricRecorder(jdbc,metrics);
-        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),policy,new InquiryCipher(policy),(kind,resource,recipient)->{},access,recorder);
+        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),policy,new InquiryCipher(policy),(kind,resource,recipient,district)->{},access,recorder);
     }
     InquiryCreateRequest request(UUID id,boolean agreed){return new InquiryCreateRequest(id,InquiryKind.MOVING,1L,business,"test-v1",agreed,true,"synthetic","01012345678","11680",null);}
     @Test void recipientAcceptanceRequiresDeliveryAndRetryIsOneStoredFact() {
@@ -81,7 +81,7 @@ class InquiryWorkflowPostgresTest {
             .bind("app.inquiry",org.springframework.boot.context.properties.bind.Bindable.of(InquiryPolicy.class)).get();
         var metrics=new com.ssafy.ssabangpalbang.metrics.ServiceMetricsService(jdbc,Clock.fixed(at,ZoneOffset.UTC),
             new com.ssafy.ssabangpalbang.metrics.MetricsPolicy(true,7,"test-metrics",true));
-        return new InquiryWorkflowService(jdbc,Clock.fixed(at,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,new InquiryMetricRecorder(jdbc,metrics));
+        return new InquiryWorkflowService(jdbc,Clock.fixed(at,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,new InquiryMetricRecorder(jdbc,metrics));
     }
     private InquiryAction review(long version,String action,String reason,String policyVersion,boolean duplicateChecked,boolean exclusionsChecked) {
         var mapper=new com.fasterxml.jackson.databind.ObjectMapper().configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,false);
@@ -286,7 +286,7 @@ class InquiryWorkflowPostgresTest {
         var r=new InquiryCreateRequest(original.requestId(),original.kind(),original.resourceId(),business,"test-v1",true,true,"synthetic","01012345678","11680",LocalDate.parse("2026-10-30"));
         var id=tx.execute(s->service.create(member,r)).id();
         var nextPolicy=new InquiryPolicy(true,30,"test-v2","synthetic next notice",Base64.getEncoder().encodeToString(new byte[32]),true);
-        var next=new InquiryWorkflowService(jdbc,Clock.fixed(now.plus(Duration.ofDays(1)),ZoneOffset.UTC),nextPolicy,new InquiryCipher(nextPolicy),(k,s,b)->{},access,recorder);
+        var next=new InquiryWorkflowService(jdbc,Clock.fixed(now.plus(Duration.ofDays(1)),ZoneOffset.UTC),nextPolicy,new InquiryCipher(nextPolicy),(k,s,b,district)->{},access,recorder);
         assertThat(tx.execute(s->next.create(member,r)).id()).isEqualTo(id);
     }
     @Test void validOtherMemberAndChangedPayloadCannotReuseInquiry() {

@@ -43,7 +43,7 @@ class BillingPostgresTest {
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
         service=new BillingService(jdbc,Clock.fixed(billingNow,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,
             new BillingPolicy(true),source(p));
-        workflow=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
+        workflow=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
     }
     BillingSourceService source(InquiryPolicy policy) {
@@ -287,7 +287,7 @@ class BillingPostgresTest {
         UUID source=inquiry();var i=act(invoice(contract().id()),"ISSUE");action(source,4,"DISPUTE");i=act(i,"HOLD");
         Instant later=billingNow.plusSeconds(60);
         var p=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
-        workflow=new InquiryWorkflowService(jdbc,Clock.fixed(later,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,
+        workflow=new InquiryWorkflowService(jdbc,Clock.fixed(later,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,
             new InquiryMetricRecorder(jdbc,new ServiceMetricsService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new MetricsPolicy(false,7,"synthetic",true))));
         tx.executeWithoutResult(s->workflow.adminAction(source,new InquiryAction(UUID.randomUUID(),5,"REVIEW_VALID",business,true,null,"synthetic-q1",true,true)));
         service=new BillingService(jdbc,Clock.fixed(later,ZoneOffset.UTC),new ObjectMapper().findAndRegisterModules(),access,new BillingPolicy(true),source(p));

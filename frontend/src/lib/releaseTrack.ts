@@ -27,6 +27,8 @@ export const APP_HOME_ROUTE = isCoreTrack ? '/(app)/(tabs)/map' : '/(app)/(tabs)
  */
 const CORE_BLOCKED_SEGMENTS = new Set([
   'listing',
+  'partner-inquiry',
+  'partner-inquiries',
   'ads-preview',
   'home',
   'community',

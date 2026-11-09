@@ -24,7 +24,7 @@ class InquiryQualificationJdbcTest {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1","sa","");
         jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
         jdbc.execute("CREATE TABLE member(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
-        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
+        jdbc.execute("CREATE TABLE business_account(id BIGINT PRIMARY KEY,business_name VARCHAR DEFAULT 'synthetic partner',status VARCHAR DEFAULT 'ACTIVE',deleted_at TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("""
             CREATE TABLE bm_inquiry(id UUID PRIMARY KEY,member_id BIGINT,recipient_business_id BIGINT,
              kind VARCHAR,resource_id BIGINT,lifecycle VARCHAR DEFAULT 'ACTIVE',contact_status VARCHAR DEFAULT 'REACHABLE',
@@ -43,7 +43,7 @@ class InquiryQualificationJdbcTest {
         var p=new Binder(new MapConfigurationPropertySource(values)).bind("",Bindable.of(InquiryPolicy.class)).get();
         var access=mock(AdminBmAccessService.class);when(access.requireActiveBmAdmin()).thenReturn(7L);
         var metrics=new ServiceMetricsService(jdbc,Clock.fixed(now,ZoneOffset.UTC),new MetricsPolicy(false,0,null,false));
-        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b)->{},access,new InquiryMetricRecorder(jdbc,metrics));
+        service=new InquiryWorkflowService(jdbc,Clock.fixed(now,ZoneOffset.UTC),p,new InquiryCipher(p),(k,r,b,district)->{},access,new InquiryMetricRecorder(jdbc,metrics));
     }
     InquiryAction action(long version,String action,String reason) {
         var mapper=new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,false);

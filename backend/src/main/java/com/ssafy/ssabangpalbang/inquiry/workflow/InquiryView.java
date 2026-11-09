@@ -5,4 +5,4 @@ import java.util.UUID;
 public record InquiryView(UUID id,long businessId,String kind,long resourceId,String lifecycle,String contactStatus,
         String deliveryStatus,Instant receivedAt,Instant deliveredAt,long version,String deletionFollowUp,boolean billingCandidate,
         String acceptanceStatus,Instant acceptedAt,Instant rejectedAt,String validityStatus,String validityReason,
-        String qualificationPolicyVersion,Instant reviewedAt,Instant qualifiedAt) {}
+        String qualificationPolicyVersion,Instant reviewedAt,Instant qualifiedAt,String recipientName) {}

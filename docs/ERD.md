@@ -37,6 +37,10 @@
 | `residence_application_event` | CHECK | `ck_residence_application_event_action` | `SUBMITTED`, `RESUBMITTED`, `REVIEW_STARTED`, `SUPPLEMENT_REQUESTED`, `APPROVED`, `REJECTED`, `CANCELED`, `REVOKED`, `EXPIRED` |
 | `residence_application_event` | INDEX | `idx_residence_application_event_application` | `(application_id, id)` |
 
+## FE-025 제휴 문의 선택 상세 (2026-11-06, 스키마 무변경)
+
+기존 bm_inquiry와 partner_profile/partner_profile_region/business_account 관계를 사용한다. 선택 전용면적/요청 사항은 contact_ciphertext 내부의 확장 payload이며 별도 평문 열/인덱스/테이블이 없다. 미입력 구4필드 payload와 기존 fingerprint는 유지한다. 철회·취소·만료·목적 달성 시 기존 연락처와 함께 파기한다. 상태/목록 recipientName은 현재 공개 사업자명을 조회한 DTO이며 저장 스냅샷이 아니다. Flyway 추가·기존 파일 수정·운영 이력 변경 없음. [FE-025 계약](requirements/FE-025.md) 참조.
+
 ## BE-074 영속 본인확인 요청·실명 접근 기록 (V106, 2026-11-06)
 
 `member 1:N identity_verification_request`, `admin_account 1:N identity_verification_access`. 기존 V1~V105는 수정하지 않는다. 위치 원장 V103·미매칭 거리 추천 V104·신고/제재 V105가 develop `5b32a8b7`에 반영되어, 이 MR의 미병합 본인확인 SQL만 V106으로 옮겼다. 기존 V105 DB에서 업그레이드할 때 이력/checksum/자료를 보존하는지 검증한다. 운영 적용 이력 확인·배포는 별도이며 이 작업은 운영 DB를 변경하지 않았다.

@@ -7,6 +7,14 @@
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
 
+### FE-025 제휴 상담 신청·내 요청 연결 (2026-11-06)
+
+앱 JWT `GET /api/v1/advertising/inquiries/partner/{profileId}/terms`가 프로필의 현재 업종/수신 사업자/취급 서울 자치구를 서버에서 결정한다. `INQUIRY_SUCCESS`/no-store, 기존 terms + kind(MOVING/INTERIOR), resourceId, allowedDistrictCodes. query의 사업자/업종 값으로 수신자를 바꾸지 않는다. 미준비503, 미인증401, 없거나 현재 부적격404/409.
+
+기존 문의 POST에 선택 `housingAreaSqm`(0초과1000이하·소수2자리), `requestNote`(500자·줄바꿈 외 제어문자 금지)를 추가한다. 제휴만 허용하고 기존 desiredDistrict는 업체 현재 취급 지역과 대조한다. 상세는 기존 암호문에 함께 저장/파기하며 기존 미입력 본문·지문과 구 암호문을 유지한다. 내 목록은 `?partnerOnly=true&page=0&size=20`, 상태 DTO에 현재 공개 recipientName만 추가한다. 취소/동의 철회는 기존 `/{id}/end`의 버전·UUID·수신 사업자 확인 계약을 그대로 쓴다. [전체 계약](requirements/FE-025.md), [검증](review/FE-025_VERIFICATION.md). 운영 피드/문의 기본 차단·기존 관리자 권한 유지, 외부 전달/계약/과금 API 없음.
+
+2026-11-07 UI 연결: 내 요청 카드 전체/더보기 → `/(app)/partner-inquiries/[id]`. 기존 앱 JWT `GET /api/v1/advertising/inquiries/{id}`로 본인 요청의 최소 상태를 다시 확인하며 앱은 UUID/제휴 업종을 검증한다. 상세에서 비동의 확인 → 기존 WITHDRAW 종료 API, 성공 후에만 상태 반영. 철회 후 같은 요청의 재동의나 연락처 복구는 없으며 새 신청으로 연결한다. 이 UI 개선으로 조회 응답 필드·권한·DB 계약을 확대하지 않는다.
+
 ### BE-029 권한 축 분리 (2026-11-06)
 
 앱 회원 JWT, 관리자 전용 세션/현재 메뉴 권한, 회원 소통 제재, 계약 사업자 운영 상태는 별도로 판정한다. 앱 JWT·X-Admin-Id·사업자 번호로 관리자 권한을 얻을 수 없다. 관리자 권한 회수/정지는 다음 요청에 반영하지만 별도 ACTIVE 앱 회원의 필수 경로를 막지 않는다. 소통 제한/개인 차단 중에도 기존 소유권·가시성·횟수 제한을 유지한 신고·본인 문의 조회/철회는 가능하다.
