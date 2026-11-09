@@ -48,6 +48,21 @@ public class ChatbotAskService {
             Long memberId,
             String rawContent
     ) {
+        return ask(apartmentId, conversationId, memberId, rawContent, null);
+    }
+
+    /**
+     * {@code currentLocation}은 검증을 통과한 「내 위치 기준」 좌표다(없으면 null, 단지 중심 기준).
+     * 장소 질문일 때만 답변 생성 이벤트로 넘기고(BE-002), 저장·로그하지 않는다.
+     */
+    @Transactional
+    public ChatbotMessageCreateResponse ask(
+            Long apartmentId,
+            Long conversationId,
+            Long memberId,
+            String rawContent,
+            ChatbotAnswerRequestedEvent.SearchPoint currentLocation
+    ) {
         String content = normalize(rawContent);
 
         memberRepository.findById(memberId)
@@ -99,7 +114,8 @@ public class ChatbotAskService {
                 assistantMessage.getId(),
                 apartmentId,
                 apartment.getName(),
-                content
+                content,
+                usesLocation(content, currentLocation) ? currentLocation : null
         ));
 
         return ChatbotMessageCreateResponse.of(
@@ -109,6 +125,15 @@ public class ChatbotAskService {
                 userMessage,
                 assistantMessage
         );
+    }
+
+    /** 좌표가 있고 장소 질문일 때만 그 좌표로 장소를 찾는다. 컨트롤러의 위치 원장 기록도 같은 판정을 쓴다. */
+    public static boolean usesLocation(
+            String content,
+            ChatbotAnswerRequestedEvent.SearchPoint currentLocation
+    ) {
+        return currentLocation != null
+                && ChatbotPlaceQuestionMatcher.facilityOf(content).isPresent();
     }
 
     /**

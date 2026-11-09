@@ -49,6 +49,7 @@ public class ChatbotAnswerWriter {
     private final ObjectMapper objectMapper;
     private final ChatbotPublicPhotoService publicPhotoService;
     private final ChatbotSourceValidator sourceValidator;
+    private final ChatbotPlaceAnswerService placeAnswerService;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -135,6 +136,13 @@ public class ChatbotAnswerWriter {
                 event.apartmentId(),
                 event.question(),
                 validated.reportIds()
+        ));
+        // 장소 질문이면 실제 카카오 검색 결과만 붙인다(BE-002). 검색 실패는 답변을 실패시키지 않는다.
+        message.attachPlaces(placeAnswerService.searchJson(
+                event.apartmentId(),
+                event.question(),
+                event.currentLocation(),
+                completedAt
         ));
         message.attachGeneration(serializeGeneration(response));
         logFailedRetrievals(event, response);

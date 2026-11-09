@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.chatbot.controller;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse;
+import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.BasisPolicyBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.MessageBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.PollingBody;
@@ -78,7 +79,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void w1_정상_요청은_202와_성공_코드를_반환한다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
@@ -89,7 +90,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void w2_응답은_정본의_필드를_모두_포함한다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
@@ -108,7 +109,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void w3_assistantMessage의_content는_null이다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
@@ -141,7 +142,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void w6_이전_답변_진행_중이면_409다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenThrow(new BusinessException(
                         ErrorCode.CHATBOT_RESPONSE_IN_PROGRESS
                 ));
@@ -154,7 +155,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void w7_응답에_retryable_필드가_없다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\"}"))
@@ -166,7 +167,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void 대화가_없으면_404다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenThrow(new BusinessException(
                         ErrorCode.CHATBOT_CONVERSATION_NOT_FOUND
                 ));
@@ -198,8 +199,8 @@ class ChatbotAskControllerTest {
     }
 
     @Test
-    void l1_유효한_위치가_있어도_202이고_서비스에는_질문만_넘긴다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘")))
+    void l1_장소_질문의_유효한_위치는_기준_좌표로_넘기고_원장에_USED로_남긴다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘"), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask(locationBody(
@@ -209,7 +210,28 @@ class ChatbotAskControllerTest {
                 .andExpect(jsonPath("$.code")
                         .value("CHATBOT_MESSAGE_ACCEPTED"));
 
-        // 서버는 위치를 쓰지 않지만 받은 사실은 원장에 남긴다(Q3a=A).
+        org.mockito.Mockito.verify(askService).ask(15L, 41L, 7L, "근처 마트 알려줘",
+                new ChatbotAnswerRequestedEvent.SearchPoint(37.50123, 127.03912));
+        // 장소 검색 기준 좌표로 쓰므로 USED로 남긴다(BE-002). 좌표는 원장에 넘기지 않는다.
+        org.mockito.Mockito.verify(locationUsageRecorder).record(
+                7L,
+                LocationUsagePurpose.CHATBOT_LOCATION,
+                LocationUsageOutcome.USED,
+                null,
+                null
+        );
+    }
+
+    @Test
+    void l1_장소_질문이_아니면_위치를_받기만_하고_RECEIVED_UNUSED로_남긴다() throws Exception {
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
+                .thenReturn(response());
+
+        mockMvc.perform(ask("{\"content\":\"관리비 어때?\",\"location\":{"
+                        + "\"latitude\":37.50123,\"longitude\":127.03912,\"accuracy\":25.5,"
+                        + "\"capturedAt\":\"" + OffsetDateTime.now().minusSeconds(30) + "\"}}"))
+                .andExpect(status().isAccepted());
+
         org.mockito.Mockito.verify(locationUsageRecorder).record(
                 7L,
                 LocationUsagePurpose.CHATBOT_LOCATION,
@@ -221,12 +243,12 @@ class ChatbotAskControllerTest {
 
     @Test
     void l1_원장_기록이_실패해도_질문은_202로_처리한다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘")))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘"), any()))
                 .thenReturn(response());
         org.mockito.Mockito.doThrow(new LocationLedgerUnavailableException(
                 LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()
         )).when(locationUsageRecorder).record(7L, LocationUsagePurpose.CHATBOT_LOCATION,
-                LocationUsageOutcome.RECEIVED_UNUSED, null, null);
+                LocationUsageOutcome.USED, null, null);
 
         mockMvc.perform(ask(locationBody(
                         "37.50123", "127.03912", "25.5",
@@ -238,7 +260,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void l2_위치가_null이거나_없어도_202이다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
 
         mockMvc.perform(ask("{\"content\":\"교통 어때요?\",\"location\":null}"))
@@ -250,7 +272,7 @@ class ChatbotAskControllerTest {
 
     @Test
     void l3_잘못된_위치는_질문을_막지_않고_202로_무시한다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
         String now = OffsetDateTime.now().toString();
 
@@ -269,6 +291,9 @@ class ChatbotAskControllerTest {
             mockMvc.perform(ask(body))
                     .andExpect(status().isAccepted());
         }
+        // 버린 위치는 장소 검색 기준 좌표로 넘기지 않는다(단지 중심 기준).
+        org.mockito.Mockito.verify(askService, org.mockito.Mockito.never()).ask(
+                any(), any(), any(), any(), org.mockito.ArgumentMatchers.notNull());
     }
 
     @Test

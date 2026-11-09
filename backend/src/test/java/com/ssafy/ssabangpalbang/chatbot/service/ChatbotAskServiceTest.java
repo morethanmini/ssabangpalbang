@@ -182,6 +182,24 @@ class ChatbotAskServiceTest {
     }
 
     @Test
+    void a5_장소_질문의_내_위치는_이벤트로만_넘기고_다른_질문에는_넘기지_않는다() {
+        ChatbotAnswerRequestedEvent.SearchPoint point =
+                new ChatbotAnswerRequestedEvent.SearchPoint(37.51, 127.02);
+
+        service.ask(APARTMENT_ID, CONVERSATION_ID, MEMBER_ID, "근처 편의점 있어?", point);
+        service.ask(APARTMENT_ID, CONVERSATION_ID, MEMBER_ID, "관리비 어때요?", point);
+        service.ask(APARTMENT_ID, CONVERSATION_ID, MEMBER_ID, "근처 편의점 있어?", null);
+
+        ArgumentCaptor<ChatbotAnswerRequestedEvent> captor =
+                ArgumentCaptor.forClass(ChatbotAnswerRequestedEvent.class);
+        verify(eventPublisher, times(3)).publishEvent(captor.capture());
+        assertThat(captor.getAllValues()).extracting(ChatbotAnswerRequestedEvent::currentLocation)
+                .containsExactly(point, null, null);
+        // 이벤트 문자열(로그)에 좌표가 남지 않는다.
+        assertThat(captor.getAllValues().get(0).toString()).doesNotContain("37.51", "127.02");
+    }
+
+    @Test
     void a6_DONE_리포트가_있으면_basisPolicy가_REPORT다() {
         when(reportRepository.findDoneByApartmentId(
                 eq(APARTMENT_ID), any(Pageable.class)

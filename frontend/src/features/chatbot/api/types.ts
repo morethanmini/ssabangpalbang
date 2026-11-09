@@ -97,6 +97,46 @@ export interface ChatbotPhoto {
   caption?: string | null;
 }
 
+/** 주변 장소 한 곳(BE-002). 카카오 Local 원본 값이며 LLM이 만든 장소가 아니다. */
+export interface ChatbotPlace {
+  placeId: string;
+  name: string;
+  category?: string | null;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  /** 기준점에서의 직선거리(m). 도보 거리가 아니다. */
+  distanceMeters: number;
+  /** 카카오맵 장소 페이지(https://place.map.kakao.com/...). 없으면 null. */
+  placeUrl?: string | null;
+}
+
+export type ChatbotPlaceSearchStatus = 'FOUND' | 'NO_RESULT' | 'UNAVAILABLE';
+export type ChatbotLocationBasis = 'CURRENT_LOCATION' | 'APARTMENT_CENTER';
+
+/**
+ * 장소 질문 답변의 주변 장소 검색 결과(이력 조회 ASSISTANT 메시지, 장소 질문일 때만).
+ * NO_RESULT(반경 안에 없음)와 UNAVAILABLE(외부 실패·쿼터 초과, retryable)을 다르게 안내한다.
+ */
+export interface ChatbotPlaceSearch {
+  status: ChatbotPlaceSearchStatus | string;
+  /** UNAVAILABLE일 때 QUOTA_EXCEEDED·PROVIDER_UNAVAILABLE. */
+  reason?: string | null;
+  retryable?: boolean;
+  facilityType?: string | null;
+  /** 화면에 보일 시설 이름(예: "편의점", "초등학교"). */
+  facilityLabel?: string | null;
+  locationBasis?: ChatbotLocationBasis | string | null;
+  radiusMeters?: number | null;
+  /** 장소 출처. 현재 "KAKAO_LOCAL". */
+  provider?: string | null;
+  /** 검색 시각(ISO 일시). 장소 데이터에는 별도 기준 시점이 없다. */
+  retrievedAt?: string | null;
+  /** 학교 검색이면 배정학교 단정 금지 안내. */
+  notice?: string | null;
+  places: ChatbotPlace[];
+}
+
 /**
  * 대화 메시지 한 건. 이력 조회(content[])는 failReason·retryable을 항상 포함하고,
  * 질문 전송 응답의 userMessage/assistantMessage는 일부를 생략하므로 optional로 둔다.
@@ -116,6 +156,8 @@ export interface ChatbotMessage {
   sources: ChatbotSource[];
   /** 사진 질문 답변에만 있다. 없으면 undefined. */
   photos?: ChatbotPhoto[];
+  /** 장소 질문 답변에만 있다. 그 밖에는 null 또는 undefined. */
+  placeSearch?: ChatbotPlaceSearch | null;
   failReason?: string | null;
   retryable?: boolean;
   createdAt: string;
