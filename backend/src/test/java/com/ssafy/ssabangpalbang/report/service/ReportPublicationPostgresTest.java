@@ -12,6 +12,9 @@ import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
+import com.ssafy.ssabangpalbang.moderation.repository.ModerationDecisionRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
@@ -544,6 +547,42 @@ class ReportPublicationPostgresTest {
         service.revokeConsent(silent, reportId);
 
         assertThat(service.get(outsider, publicationId).publicationId()).isEqualTo(publicationId);
+    }
+
+    /** BE-027(PM-001 D7): 운영자가 숨긴 공개본은 공개 경로에서 빠지고, 철회 후 다시 공개해도 복구 전까지 막힌다. */
+    @Test
+    void 운영자가_숨긴_공개본은_공개_경로에서_빠지고_복구_전까지_다시_공개할_수_없다() {
+        ModerationDecisionRepository moderation = new ModerationDecisionRepository(jdbcClient);
+        ChatbotPublicPhotoRepository chatbotPhotos = new ChatbotPublicPhotoRepository(jdbcClient);
+        long approved = photo(participant, "READY");
+        consentAll();
+        service.approvePhoto(participant, reportId, approved, latestDerivative(approved));
+        long first = service.publish(leader, reportId).publicationId();
+        long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).hasSize(1);
+
+        assertThat(moderation.applyContentAction(ContentReportTargetType.AI_REPORT, reportId, ModerationContentAction.HIDE))
+                .isTrue();
+
+        assertError(() -> service.get(outsider, first), ErrorCode.REPORT_NOT_FOUND);
+        assertThat(service.findLiveForReport(reportId)).isEmpty();
+        assertThat(service.preview(leader, reportId).publicationId()).isNull();
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        assertThat(moderation.applyContentAction(ContentReportTargetType.AI_REPORT, reportId, ModerationContentAction.HIDE))
+                .isFalse();
+
+        service.withdraw(leader, reportId);
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+
+        assertThat(moderation.applyContentAction(ContentReportTargetType.AI_REPORT, reportId, ModerationContentAction.RESTORE))
+                .isTrue();
+
+        assertError(() -> service.get(outsider, first), ErrorCode.REPORT_NOT_FOUND);
+        ReportPublicationResponse second = service.publish(leader, reportId);
+        assertThat(second.version()).isEqualTo(2);
+        assertThat(service.get(outsider, second.publicationId()).publicationId()).isEqualTo(second.publicationId());
+        assertThat(chatbotPhotos.findServableByApartment(apartmentId)).hasSize(1);
     }
 
     @Test

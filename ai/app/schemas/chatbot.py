@@ -101,6 +101,20 @@ class ChatbotAnswerSource(BaseModel):
     transactionFilter: TransactionFilter | None = None
 
 
+class ChatbotRetrieval(BaseModel):
+    """One evidence lookup made for this answer (BE-001, S15P31F104-17).
+
+    ``EMPTY`` = the lookup worked and found nothing usable; ``TIMEOUT``/``ERROR``
+    = the lookup could not be completed, so absence is unknown. Lookups that
+    were not attempted (or are switched off) are not listed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["REPORT", "WEB", "TRANSACTION"]
+    status: Literal["OK", "EMPTY", "TIMEOUT", "ERROR"]
+
+
 class ChatbotGeneration(BaseModel):
     """Server-owned trace of the selected final answer; nulls mean unknown."""
 
@@ -130,6 +144,8 @@ class ChatbotAnswerResponse(BaseModel):
     topSimilarity: float | None = None
     fallbackToWeb: bool = False
     generation: ChatbotGeneration | None = None
+    # Added in BE-001 stage 5. Additive: older consumers ignore it.
+    retrievals: list[ChatbotRetrieval] = Field(default_factory=list)
 
     @field_validator("fallbackToWeb")
     @classmethod

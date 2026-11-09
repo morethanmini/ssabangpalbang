@@ -18,6 +18,9 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
     Optional<ChatMessage> findByIdAndStudyId(Long id, Long studyId);
 
+    // ponytail: image_file_id에 인덱스가 없어 스터디 채팅이 아주 커지면 느려진다. 그때 부분 인덱스를 추가한다.
+    boolean existsByImageFileIdAndDeletedAtIsNotNull(Long imageFileId);
+
     /**
      * cursor가 없으면 최신 메시지부터, 있으면 해당 id보다 작은(더 과거) 메시지를
      * id DESC로 조회한다. 조회자(viewerId)가 차단한 회원의 메시지는 제외하고 SYSTEM 메시지

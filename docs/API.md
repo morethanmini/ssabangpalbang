@@ -2908,7 +2908,7 @@ Authorization: Bearer {accessToken}
 - `fieldVisitCompletedCount`는 로그인 회원의 `field_participant` 중 `status='ENDED'`인 참여 수다.
 - `ageGroupPublicAgreed`는 공개 프로필에서 연령대를 공개할지 나타낸다.
 - `studyCount`는 로그인 회원이 스터디장이거나 현재 `ACTIVE` 멤버인 삭제되지 않은 스터디 수다.
-- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다.
+- `reportCount`는 위 조회 범위에 포함되는 스터디의 `DONE` 리포트 수다. 취소된 스터디(`status=CANCELED`)의 리포트는 세지 않는다(`GET /api/v1/members/me/reports`와 같은 기준, BE-033).
 - `followingCount`는 로그인 회원이 팔로우한 회원 수다.
 - `reviewSummary`는 로그인 회원이 받은 공개(`status=PUBLISHED`) 익명 평가의 태그 집계(`topTags`), 받은 좋아요 수(`likeReceivedCount`), 평가 수(`reviewCount`)다. 운영자가 숨긴 평가는 빠지며 `GET /api/v1/members/{memberId}/reviews`의 `summary`와 같은 값이다.
 - `topTags`는 `count` 내림차순, 동점이면 `code` 오름차순으로 정렬하며 각 항목은 `code`/`label`/`emoji`/`category`/`count`를 가진다.
@@ -6182,6 +6182,7 @@ GET /api/v1/members/me/reports?page=0&size=20
 
 - 로그인 회원 ID는 Access Token에서 확인한다.
 - 로그인 회원이 스터디장이거나 현재 `ACTIVE` 스터디원인 삭제되지 않은 스터디를 대상으로 한다.
+- 취소된 스터디(`status=CANCELED`)의 리포트는 빼고 건수에도 넣지 않는다. 리포트 상세가 막히는 리포트를 목록에 두지 않는다(BE-033). `GET /api/v1/members/me`의 `summary.reportCount`도 같은 기준이다.
 - `DONE` 상태 리포트만 최근 완료 순으로 반환한다.
 - `PROCESSING`, `FAILED` 등 완료되지 않은 리포트는 목록에 포함하지 않는다.
 - 실제 임장 참여 여부는 리포트 요약 목록 접근을 제한하지 않는다.
@@ -11104,6 +11105,7 @@ PATCH /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt IS NULL`인지 확인한다.
+- 운영자가 숨긴 댓글(BE-027)은 없는 댓글로 보고 `404 COMMENT_NOT_FOUND`를 반환한다.
 - 댓글이 속한 게시글이 `ACTIVE`이고 삭제되지 않았는지 확인한다.
 - 원문 게시글이 삭제 또는 운영 숨김 상태면 댓글도 수정할 수 없다.
 
@@ -11400,7 +11402,7 @@ DELETE /api/v1/comments/36
 - 로그인한 회원 ID는 Access Token에서 확인한다.
 - `commentId`에 해당하는 댓글이 존재하는지 확인한다.
 - 댓글의 `deletedAt` 상태를 확인한다.
-- 존재하지 않는 댓글은 `COMMENT_NOT_FOUND`로 처리한다.
+- 존재하지 않거나 운영자가 숨긴 댓글(BE-027)은 `COMMENT_NOT_FOUND`로 처리한다.
 - 이미 삭제된 댓글은 `COMMENT_ALREADY_DELETED`로 처리한다.
 
 #### 2. 작성자 권한
@@ -14878,7 +14880,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 확인 시점과 출처를 명시하고, 변동 가능한 시세·교통 정보는 단정하지 않는다.
 - 검색 결과의 제목과 URL이 실제 참조한 문서와 일치해야 한다.
 - 리포트와 웹 모두에서 신뢰할 수 있는 근거를 확보하지 못하면 `basisType = NONE`을 사용한다.
-- 하나의 답변에서 `REPORT`와 `WEB` 출처를 혼합하지 않는다. (현재 동작이며, 계약 v2에서 `MIXED`로 혼합을 허용할 예정이다.)
+- 하나의 답변에서 `REPORT`와 `WEB` 출처를 혼합하지 않는다. (현재 동작이다. 계약 v2의 `MIXED`는 혼합을 표현할 예약 값이며 아직 쓰지 않는다.)
 
 #### 6. 스터디 문맥
 
@@ -15081,7 +15083,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `role` | String | `USER`, `ASSISTANT` |
 | `content` | String | null | 질문 또는 답변 내용 |
 | `status` | String | 메시지 처리 상태 |
-| `basisType` | String | 현재 구현 값은 `REPORT`, `WEB`, `NONE`. 계약 v2에서 `PUBLIC_DATA`, `MIXED`가 추가될 예정이다(아래 「근거 계약 v2」). 클라이언트는 모르는 값을 만나면 라벨을 숨기고 출처를 `title`·`url` 기준으로 표시한다 |
+| `basisType` | String | 현재 구현 값은 `REPORT`, `WEB`, `PUBLIC_DATA`(실거래 답변, 2026-10-24), `NONE`. `MIXED`는 예약 값이다(아래 「근거 계약 v2」). 클라이언트는 모르는 값을 만나면 라벨을 숨기고 출처를 `title`·`url` 기준으로 표시한다 |
 | `basisLabel` | String | null | `리포트 기반`, `웹 기반` 등 표시 문구 |
 | `sources` | Array | 실제 답변 출처. 항목 필드는 아래 표 |
 | `failReason` | String | null | 사용자 표시용 실패 사유 |
@@ -15109,22 +15111,24 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 
 #### 근거 계약 v2 (2026-10-23) — 구현 상태 구분
 
-챗봇 근거 응답을 확장하는 계약이다. 기획 정합성 검토의 기존 값을 그대로 쓰고, 기존 응답과의 하위 호환을 유지한다. **아래 표의 "구현" 열이 "예정"인 항목은 아직 동작하지 않는다.**
+챗봇 근거 응답을 확장하는 계약이다. 기획 정합성 검토의 기존 값을 그대로 쓰고, 기존 응답과의 하위 호환을 유지한다. **아래 표에서 "구현"이 아닌 항목은 아직 동작하지 않는다.** "예약"은 계약에 이름만 정해 둔 값으로, 실제 데이터·화면이 필요해질 때 그 기능 이슈에서 추가한다(정책 P2-2). 앱 타입은 `frontend/src/features/chatbot/api/types.ts`가 이 표와 같다(2026-11-09).
 
 | 항목 | 값 | 구현 |
 | --- | --- | --- |
 | `basisType` | `REPORT`, `WEB`, `NONE` | 구현 |
 | `basisType` | `PUBLIC_DATA`(공공데이터 기반 — 실거래 질문에만 사용, 2026-10-24 S15P31F104-23) | **구현**. 라벨은 `공공데이터 기반`. 가격·거래 질문은 LLM 없이 `apartment_transaction` 조회 결과만으로 답한다(해제 거래 제외, 최근 N개월·전용면적 조건은 질문에서 추출, 기본 12개월). 거래가 없으면 `NONE`과 면적·기간 재선택 안내, DB 조회 실패는 답변 실패(재시도)로 구분한다 |
-| `basisType` | `MIXED`(복합) | 예정. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
-| `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 이름 정리는 예정. 기존 값 `REPORT`·`WEB`은 호환을 위해 유지 |
+| `basisType` | `MIXED`(복합) | 예약. 현재 AI는 리포트와 웹이 섞이면 `REPORT`로 정리하고, 실거래 질문은 리포트를 섞지 않는다 |
+| `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 예약(이름만). 저장된 이력과의 호환을 위해 응답은 기존 값 `REPORT`·`WEB`을 계속 쓴다 |
 | `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
-| `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예정 |
+| `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예약. 아파트 기본 정보로 한 답변은 지금 출처 없이 `NONE`으로 저장된다(아래 근거 상태 표). 관리비 데이터는 아직 없다 |
+| `sourceType` | 장소(주변 장소 검색 결과) | 장소 검색 답변 기능(S15P31F104-19)에서 추가한다. 장소 ID·좌표·명칭은 검색 API 원본만 쓰고, 빈 결과와 외부 실패를 구분한다(정책 P3) |
+| 답변 사진 | `photos[]`의 `reportId`(출처 리포트)·`visitedOn`(방문일) | **구현**(사진 카드). 사진 질문 검색·권한 범위는 S15P31F104-51 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 2026-11-05부터 서버가 기록. 그 전 답변은 null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
-| 응답 | `basis.retrievals[]` | 예정 |
-| 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 예정 |
-| 요청 | `contractVersion` | 예정 |
+| 응답 | `basis.retrievals[]` | AI 응답(AI-009)에만 있다(2026-11-08, 아래 「근거 조회 결과와 웹 검색 장애」). 앱 응답·대화 이력 노출은 저장 필드(스키마 변경, 승인 필요)가 있어야 하는 선택 개선이며 현재 계획에 없다 |
+| 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 S15P31F104-19에서 한다 |
+| 요청 | `contractVersion` | 예약. 계약 버전은 응답(`contractVersion`)으로 구분하고, 요청 버전은 하위 호환이 깨지는 변경이 생길 때 정한다 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | **구현**(2026-11-05 S15P31F104-17). AI는 검색 결과로 출처를 만들고 LLM은 번호만 고른다. 서버는 저장 전에 아래 「서버 출처 검증」 규칙으로 한 번 더 거른다 |
 
 ##### 서버 출처 검증 (2026-11-05, S15P31F104-17)
@@ -15146,14 +15150,34 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 리포트 출처 공개 범위: DONE 리포트 상세는 열람 조건을 만족하면 활성 회원 누구나 볼 수 있으므로(리포트 상세 API와 같은 기준) 그 범위의 리포트만 출처로 남긴다. 리포트 공개본(커뮤니티 공개) 게시·철회와 스터디 참여 여부는 리포트 상세와 마찬가지로 출처 조건이 아니다. 답변 사진(AI-012)은 공개본·사진 승인 조건을 따로 확인한다.
 - 확인하는 것과 못 하는 것(웹): 서버는 웹 주소의 **형식과 안전성**만 확인한다. 그 주소가 실제 검색 결과에서 왔는지는 서버가 웹 검색을 하지 않아 대조할 수 없고, AI 서버가 검색 결과로만 출처를 만들고 LLM은 결과 번호만 고르게 해서 보장한다. 페이지 내용이 답변과 맞는지는 검증하지 않는다.
 
-근거 상태 구분 원칙(예정):
+##### 근거 조회 결과와 웹 검색 장애 (2026-11-08, S15P31F104-17 5단계)
 
-| 상태 | 의미 | 사용자 처리 |
-| --- | --- | --- |
-| `GROUNDED` | 필요한 근거를 모두 확보 | 근거와 함께 표시 |
-| `PARTIAL` | 일부 조회만 성공(예: 실거래는 되고 장소 API는 장애) | 성공한 범위만 답하고 실패한 조회를 알림 |
-| `NO_EVIDENCE` | 조회는 정상이었지만 근거가 없음 | "확인된 근거가 없어요" 안내(장애 아님) |
-| `UPSTREAM_ERROR` | 외부 API 장애·쿼터 초과로 확인하지 못함 | "지금 확인하지 못했어요" 안내와 재시도 |
+웹 검색이 "결과 없음"인지 "장애·시간 초과로 확인하지 못함"인지를 AI 서버가 구분한다. 이전에는 둘 다 빈 결과로 처리되어, 리포트 근거도 없으면 장애가 "근거 없음" 답변(`NONE`, `evidenceStatus=NO_EVIDENCE`)으로 저장됐다.
+
+- AI 응답(AI-009)의 `retrievals[]`(추가형, 없으면 빈 배열): 이번 답변에 쓴 근거 조회와 결과다.
+  - `kind`: `REPORT`, `WEB`, `TRANSACTION`
+  - `status`
+    - `OK`(쓸 수 있는 결과 있음)
+    - `EMPTY`(조회는 정상, 결과 없음)
+    - `TIMEOUT`(시간 초과)
+    - `ERROR`(HTTP 4xx(키·쿼터)·5xx, 연결 실패, 응답 형식 오류)
+  - 시도하지 않았거나 꺼진 조회(웹 검색 공급자 `none`·키 미설정)는 넣지 않는다.
+  - 웹은 여러 수집 대상 중 하나라도 결과가 있으면 `OK`다. 결과가 없는데 실패한 수집 대상이 있으면, 없음을 확인하지 못한 것이므로 `TIMEOUT`·`ERROR`다.
+- 근거 없음 대신 실패로 처리하는 경우: 답이 근거 없음(출처 없음, 아파트 기본 정보도 쓰지 않음)인데 웹 조회가 `TIMEOUT`·`ERROR`이면, AI 서버는 답변 대신 HTTP 502를 준다.
+  - `detail.code`는 `WEB_SEARCH_TIMEOUT` 또는 `WEB_SEARCH_UNAVAILABLE`이다.
+  - 백엔드는 5xx를 재시도 가능 실패로 받아 메시지를 `FAILED`로 저장한다. `evidenceStatus=UPSTREAM_ERROR`, `retryable=true`, `failReason=지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.`
+- 답을 유지하는 경우: 리포트·웹 근거가 있거나 아파트 기본 정보로 답했으면 답변을 그대로 저장한다. 실패한 조회는 AI 응답 `retrievals`와 서버 로그(종류·상태만)에 남는다.
+- 웹 출처의 `observedAt`(AI `sourceAt`)은 문서 게시일만 쓴다. 게시일을 모르면 null이다. 이전에는 조회 시각을 대신 넣었는데, 조회 시각은 `retrievedAt`이 따로 담는다.
+- 하위 호환: 앱 메시지 응답 형식은 바뀌지 않는다. `retrievals`를 모르는 이전 백엔드도 무시한다(`ignoreUnknown`). 이미 저장된 답변은 그대로다.
+
+근거 상태 구분 원칙:
+
+| 상태 | 의미 | 사용자 처리 | 구현 |
+| --- | --- | --- | --- |
+| `GROUNDED` | 필요한 근거를 모두 확보 | 근거와 함께 표시 | 구현(완료 답변 + 근거 있음) |
+| `PARTIAL` | 근거로 답했지만 일부 조회가 실패(예: 리포트는 있고 웹은 장애, 실거래는 되고 장소 API는 장애) | 성공한 범위만 답하고 실패한 조회를 알림 | **미구현(선택 개선)**. 실패한 조회는 AI 응답 `retrievals`로 알 수 있지만 저장 필드가 없어 지금은 `GROUNDED`로 보인다. 저장·노출에는 스키마 변경(승인 필요)이 있어야 한다 |
+| `NO_EVIDENCE` | 근거(출처) 없이 완료된 답변 | "확인된 근거가 없어요" 안내(장애 아님) | 구현. 2026-11-08부터 출처도 없고 아파트 기본 정보도 쓰지 않은 답변에서 웹 장애·시간 초과는 여기에 들어가지 않고 `UPSTREAM_ERROR`가 된다. 다음 경우는 웹 장애가 있었어도 `NO_EVIDENCE`일 수 있다: 아파트 기본 정보로 답한 경우(기본 정보는 출처 유형이 없음), AI 출처가 서버 출처 검증에서 모두 버려진 경우. 웹 수집 대상 중 일부만 실패하고 다른 대상의 결과가 남으면 웹 조회는 `OK`다 |
+| `UPSTREAM_ERROR` | 외부 API 장애·쿼터 초과로 확인하지 못함 | "지금 확인하지 못했어요" 안내와 재시도 | 구현(`FAILED` 메시지). 웹 장애로 근거를 확인하지 못한 경우 포함 |
 
 하위 호환: `contractVersion`이 없는 응답과 이미 저장된 답변은 기존 형식으로 그대로 해석한다. 새 필드는 모두 추가형이다. 소득 등 민감정보와 불필요하게 정밀한 위치는 LLM에 전달하지 않는다.
 
@@ -24590,6 +24614,9 @@ basisType = NONE
   `현재 챗봇 답변 기능을 사용할 수 없습니다.`이다. 그 밖의 AI 실패(연결·타임아웃·5xx·빈 답변)는 기존 문구
   `답변을 생성하지 못했습니다. 잠시 후 다시 질문해 주세요.`를 쓴다. 유실 이벤트 복구도 `RAG_DISABLED`는
   `PENDING`으로 되돌리지 않는다.
+- 웹 검색 장애(2026-11-08, S15P31F104-17): `detail.code = WEB_SEARCH_TIMEOUT`·`WEB_SEARCH_UNAVAILABLE`(HTTP 502)은
+  근거 없음이 아니라 근거를 확인하지 못한 것이므로 재시도 가능 `FAILED`로 저장하고 `failReason`은
+  `지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.`이다.
 - 서버 로그에는 AI 오류 코드(`aiErrorCode`)만 남기고 AI 응답 본문은 남기지 않는다. AI 서버도 실패 코드와
   원인 예외 클래스·제공자 HTTP 상태만 기록하고, 5xx 본문의 `detail.message`는 고정 문구다(질문·DB·제공자 오류
   문자열 미포함). `detail.code`는 기존 값 그대로다.
@@ -33266,8 +33293,10 @@ GET /api/v1/media/{fileId}
 ### 처리 기준
 
 - 파일 소유자 또는 파일이 연결된 스터디의 `ACTIVE` 멤버만 조회한다.
+- 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -33322,8 +33351,10 @@ GET /api/v1/media/{fileId}
 ### Exception
 
 - `401 AUTH_ACCESS_TOKEN_INVALID`
-- `403 MEDIA_FORBIDDEN`
+- `403 MEDIA_FORBIDDEN`: 소유자·스터디 멤버가 아니거나, 현장 원본인데 임장 참여자·스터디장이 아님
+- `403 MEDIA_ACCESS_DENIED`: 완료 상태가 아니거나 삭제된 파일, 지운 채팅의 이미지
 - `404 MEDIA_FILE_NOT_FOUND`
+- `404 STUDY_NOT_FOUND`: 현장 원본의 스터디가 삭제됨(소유자 본인은 제외)
 - `500 COMMON_INTERNAL_SERVER_ERROR`
 
 ---
@@ -35917,7 +35948,7 @@ category 코드: `PERSON`(사람·협업), `VISIT`(임장·활동).
 - 프론트는 스터디 멤버 목록의 `reviewedByMe=true` 대상을 선택할 수 없게 표시한다.
 - 등록 성공 후 멤버 목록과 내 스터디 목록의 남은 평가 인원을 다시 조회한다.
 - 작성자 ID는 관리자 감사와 중복 검증을 위해 DB에 보존하지만 일반 API 응답에는 노출하지 않는다.
-- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구 조치 API는 BE-022·BE-027 범위이며 아직 없다.
+- 작성자 수정·삭제 API는 없다. 받은 평가 조회는 아래 평가 목록 API, 신고는 콘텐츠 신고 API(`targetType=MEMBER_REVIEW`), 관리자 열람은 관리자 신고 대상 상세 API가 맡는다. 운영자 숨김·복구는 관리자 신고 판정 API(`contentAction` `HIDE`·`RESTORE`, BE-022)가 맡는다.
 
 ### Response
 
@@ -37162,7 +37193,8 @@ POST 요청:
 담당: 이상민(S15P31F104-34 생성, S15P31F104-36 철회). 정책: PM-001(S15P31F104-33) 권한표·D1~D7.
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
-단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회됐으면 `null`, S15P31F104-146).
+단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
+운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
 
 | Method | URI | 누가 | 설명 |
@@ -37181,6 +37213,7 @@ POST 요청:
 공개 조건(POST):
 
 - 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
+- 운영자가 숨긴 공개본이 없다. 있으면 운영자가 복구할 때까지 `409 REPORT_PUBLICATION_UNAVAILABLE`이다. 숨긴 공개본을 철회한 뒤 다시 공개해도 같다.
 - 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
 - 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
@@ -37242,7 +37275,7 @@ POST 요청:
 
 ### POST /publication, GET /report-publications/{publicationId}
 
-`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
+`REPORT_PUBLICATION_PUBLISH_SUCCESS` / `REPORT_PUBLICATION_GET_SUCCESS`. 조회는 철회됐거나 운영자가 숨겼거나 원본 스터디가 삭제·취소된 공개본이면 `404`.
 
 ```json
 {
@@ -37738,16 +37771,17 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 
 ---
 
-## 관리자 신고 판정·회원 제재 (BE-022)
+## 관리자 신고 판정·회원 제재 (BE-022·BE-026·BE-027)
 
 담당자: 이상민. BE-021과 같은 관리자 세션·권한 경로 규칙이고, 변경 요청이라 `XSRF-TOKEN` 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보내야 한다. 응답은 `Cache-Control: no-store`. 기준은 [PM-009](requirements/PM-009.md)·[PM-010](requirements/PM-010.md).
-판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 해제·연장은 BE-026, 댓글·채팅 숨김과 HOT·RAG 같은 파생물 반영은 BE-027이다.
+판정·제재 기록 자체에 처리한 관리자(`admin_login_id`)와 시각이 남고 고치지 않으므로 관리자 감사 기록 역할을 한다(`admin_audit_log`는 바꾸지 않는다). 쓰기 차단은 BE-025, 제재 조기 해제는 BE-026(아래 "제재 조기 해제"), 댓글·공개본 숨김과 파생물 반영은 BE-027(아래 "파생물 반영")이다.
 
 | Method | URI | 권한 | 설명 |
 | --- | --- | --- | --- |
 | POST | `/api/v1/admin/{community\|review\|ai-ops\|bm}/reports/targets/{targetType}/{targetId}/decision` | 경로와 같음 | 신고 판정과 콘텐츠 조치 |
 | POST | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 부과(경고·소통 제한) |
 | GET | `/api/v1/admin/community/members/{memberId}/sanctions` | `COMMUNITY` | 회원 제재 이력 |
+| POST | `/api/v1/admin/community/members/{memberId}/sanctions/{sanctionId}/release` | `COMMUNITY` | 회원 제재 조기 해제(BE-026) |
 
 ### 신고 판정
 
@@ -37776,15 +37810,17 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 | 대상 | 허용 | 바뀌는 것 |
 | --- | --- | --- |
 | `POST` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `status=HIDDEN`(앱 목록·상세·댓글 작성에서 빠짐), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
-| `COMMENT` | `DELETE` | `deleted_at`(댓글 수에서 빠짐) |
+| `COMMENT` | `HIDE`·`DELETE`·`RESTORE` | 숨김은 `hidden_at`(목록·댓글 수에서 빠지고 작성자 수정·삭제도 `404 COMMENT_NOT_FOUND`), 삭제는 `deleted_at`, 복구는 숨김만 되돌린다 |
 | `CHAT_MESSAGE` | `DELETE` | 본인 삭제와 같은 톰스톤. 커밋 뒤 열린 채팅방에 `deleted=true`를 보낸다 |
 | `APARTMENT_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(공개 목록·별점 집계에서 빠짐). 삭제는 없다. 거주 인증 배지와 무관 |
 | `MEMBER_REVIEW` | `HIDE`·`RESTORE` | `status=HIDDEN`(목록·요약에서 빠짐) |
-| 그 밖(`AI_REPORT`·`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
+| `AI_REPORT` | `HIDE`·`RESTORE` | 원본 리포트가 아니라 살아 있는 공개본의 `hidden_at`(PM-001 D7, 위 "리포트 공개본" 절). 숨긴 동안 스터디장이 다시 공개할 수 없다. 복구는 숨김만 되돌리고, 그사이 철회됐으면 철회 상태 그대로다 |
+| 그 밖(`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
 
 - `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
-- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다).
-- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
+- 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다). 살아 있는 공개본이 없는 AI 리포트 숨김도 같다.
+- 채팅은 삭제가 이미 톰스톤(원문은 DB에 남음)이라 숨김을 두지 않는다. 지운 채팅의 이미지는 파일 ID로 새 URL을 받을 수 없다(`403 MEDIA_ACCESS_DENIED`, 파일은 증거라 지우지 않는다).
+- 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). AI 리포트는 작성자 대신 공개본을 공개한 스터디장이 받는다. 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
 
 ```json
 {
@@ -37802,6 +37838,15 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
   }
 }
 ```
+
+### 파생물 반영 (BE-027)
+
+숨김·삭제·복구는 다음 조회부터 모든 앱 경로에 반영된다. 따로 갱신하거나 비울 저장본이 없다.
+
+- HOT·검색·목록 카드·댓글 수·좋아요 수: 조회 때마다 `post`·`post_comment`를 상태 조건으로 다시 센다(HOT은 일반 VIEW `post_hot_metric`, 서버 캐시 없음). 숨긴 글은 직접 URL·딥링크도 `404 POST_NOT_FOUND`.
+- 아파트 리뷰 별점·개수, 스터디원 평가 요약: 저장하지 않고 `PUBLISHED`만 매번 센다. 상태 변경은 지금 상태일 때만 바꾸는 조건부 UPDATE라 같은 조치를 두 번·동시에 보내도 한 번만 반영되고 나머지는 `409`다. 거주 인증 만료·배지 회수는 리뷰를 바꾸지 않는다.
+- RAG·챗봇: 색인은 아파트와 원본 리포트뿐이라 글·댓글·리뷰는 들어가지 않는다. 챗봇 공개 사진은 숨긴 공개본에서 빠진다. 원본 리포트 요약·자동 게시글·RAG는 공개본 숨김과 무관하다(BE-013). 자동 게시글은 `POST` 숨김으로 따로 조치한다.
+- 남는 것: HOT 점수(`post_hot_metric`)의 댓글 수에는 숨긴 댓글이 들어간다. VIEW 교체는 CD Flyway 게이트(추가형 DDL만)를 통과하지 못해서다. 이미 발급한 사본·첨부 URL은 만료(수 분)까지 열린다(PM-001 후속 확정 항목).
 
 ### 회원 제재
 
@@ -37823,6 +37868,25 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 - 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
 - 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.
 
+### 제재 조기 해제 (BE-026)
+
+PM-009 "조기 해제"대로 제재 1건을 해제한다. 만료는 따로 처리하지 않는다(쓰기 요청마다 종료 시각으로 판정, BE-025 절). 연장은 위 부과 API가 새 행으로 이어 붙인다.
+
+```json
+{
+  "reason": "재검토 결과 비방으로 보기 어려움",
+  "appealAccepted": true
+}
+```
+
+- `reason` 필수, 190자 이하. `appealAccepted`(기본 `false`)가 `true`면 `releaseReason`에 `"이의 인용: "`을 붙여 저장한다(PM-009 이의제기 "이의 인용" 기록).
+- 해제 시각(`releasedAt`)·해제한 관리자(`released_by_admin_id`)·사유(`releaseReason`)를 그 제재 행에 남긴다. 이 행이 감사 기록 역할을 한다.
+- 경고·이미 끝난 제한도 해제할 수 있다(이의 인용을 남기려는 용도). 해제 직후 다음 쓰기 요청부터 풀린다.
+- 이어 붙은 다른 제한은 고치지 않는다. 앞 제한만 풀면 뒤 제한은 원래 시작 시각(앞 제한의 처음 종료 시각)에 시작하므로 그 사이엔 쓸 수 있다. 뒤 제한도 풀려면 따로 해제한다.
+- 아직 해제 안 된 행만 바꾸므로 두 관리자가 같은 제재를 동시에 해제하면 한 명만 성공하고 나머지는 `409 MEMBER_SANCTION_ALREADY_RELEASED`다. 경로의 회원 것이 아닌 `sanctionId`는 `404 MEMBER_SANCTION_NOT_FOUND`.
+- 대상 회원에게 `MEMBER_SANCTION_RELEASED` 알림(`SYSTEM`, 제목 "제재 해제 안내"): 해제 사실, 이의 인용이면 그 사실, 남은 소통 제한이 있으면 그 기간(한국 시간), 없으면 다시 쓸 수 있다는 안내. `reason`은 관리자 기록이라 넣지 않는다.
+- 응답은 이력 조회 항목과 같다(`releasedAt`·`releaseReason` 채워짐). 성공 code `ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS`.
+
 ### Exception
 
 | HTTP | code | 상황 |
@@ -37833,8 +37897,10 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 | `403` | `COMMON_FORBIDDEN` | 그 경로 권한 없음, XSRF 헤더 없음 |
 | `404` | `CONTENT_REPORT_NOT_FOUND` | 그 대상에 신고가 없음 |
 | `404` | `MEMBER_NOT_FOUND` | 제재 대상 회원이 없거나 탈퇴(유예 포함) |
+| `404` | `MEMBER_SANCTION_NOT_FOUND` | 해제할 제재가 없거나 경로의 회원 것이 아님 |
 | `409` | `CONTENT_REPORT_ALREADY_DECIDED` | 열린 신고가 없음(다른 관리자가 먼저 판정) |
 | `409` | `MODERATION_CONTENT_STATE_CONFLICT` | 콘텐츠가 이미 지워졌거나 조치할 상태가 아님 |
+| `409` | `MEMBER_SANCTION_ALREADY_RELEASED` | 이미 해제된 제재(다른 관리자가 먼저 해제) |
 
 ---
 
@@ -38182,7 +38248,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 - STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.
 - 같은 요청 재전송: 쪽지·채팅의 같은 `clientMessageId`가 제한 전에 이미 저장된 요청이면 검사 전에 기존 결과를 그대로 돌려준다. 막힌 요청은 저장되지 않았으므로 다시 보내도 같은 403이다.
 - 막지 않는 것: 열람, 로그인, 신고, 차단, 문의하기, 계정 삭제, 내 글 삭제, 좋아요, 팔로우, 즐겨찾기, 스터디 참여 신청·나가기, 임장 일정, 임장 기록, 리포트 재시도·공개 동의·사진 승인·공개 철회, 챗봇, 서버 시스템 메시지.
-- 만료·조기 해제·연장 운영 API는 BE-026이다.
+- 조기 해제는 관리자 API("관리자 신고 판정·회원 제재"의 "제재 조기 해제", BE-026)다. 해제 직후 다음 요청부터 쓸 수 있다. 만료는 위 판정 그대로이고 연장은 부과 API가 새 행으로 이어 붙인다.
 
 ### 내 제재 조회
 

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `QUALITY_CHECK` | 현장 기록(`field_record_id`) | schemaVersion 1 | AI-003 품질 점검 |
 | `OBSERVATION` | 사진 초안(`draft_id`) | Kafka 없음, GPU 워커 폴링 | AI-004 사진 관찰문 (BE-076) |
-| `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 또는 3 | AI-005 관찰문 → 후보 항목 연결 (BE-076). 3이면 1차(내 체크리스트)에서 못 찾은 관찰문만 2차로 전체 목록(최대 300개)에서 찾는다 |
+| `ITEM_SUGGESTION` | 사진 초안(`draft_id`) | schemaVersion 2 또는 3 | AI-005 관찰문 → 후보 항목 연결 (BE-076). 3이면 1차(내 체크리스트)에서 못 찾은 관찰문만 2차로 전체 목록에서 찾는다. 전체 목록 후보는 사진으로 기록할 수 있는 항목(`evidenceTypes`에 `PHOTO`, v3 목록 300개 중 226개) 중 내 체크리스트에 없는 것 |
 
 작업은 기록·초안 중 하나에만 연결한다(`ck_photo_job_target`). 분석 단계 계약·배포 순서는 `docs/contracts/be-076-photo-draft-apply-DRAFT.md` 4장(전체 목록 추천은 4-2장)을 따른다.
 AI는 받은 schemaVersion 그대로 결과를 보낸다. 2차는 작업 시간 제한의 40%까지만 쓰고(제한 1초 전에는 끝냄), 넘기거나 실패하면 1차 결과만 보낸다. 단계별 소요 시간은 AI 로그 `Photo item suggestion timing`(`checklist_ms`·`catalog_ms`·`total_ms`)으로 본다.

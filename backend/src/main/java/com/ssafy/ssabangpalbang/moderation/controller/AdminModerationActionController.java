@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.moderation.controller;
 import com.ssafy.ssabangpalbang.admin.security.AdminPrincipal;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.response.AdminModerationResponseCode;
@@ -73,6 +74,23 @@ public class AdminModerationActionController {
         return noStore(
                 AdminModerationResponseCode.ADMIN_MEMBER_SANCTION_CREATE_SUCCESS,
                 sanctionService.impose(admin, memberId, request)
+        );
+    }
+
+    @PostMapping("/community/members/{memberId}/sanctions/{sanctionId}/release")
+    @Operation(summary = "회원 제재 조기 해제",
+            description = "BE-026. 제재 1건을 해제한다. 경고·이미 끝난 제한도 해제해 이의 인용을 남길 수 있다. appealAccepted면 해제 사유 앞에 "
+                    + "\"이의 인용: \"을 붙인다. 이어 붙은 다른 제한은 그대로다. 해제 직후 다음 쓰기 요청부터 풀린다. 대상 회원에게 SYSTEM 알림. "
+                    + "404 이 회원의 제재가 아님, 409 이미 해제됨.")
+    public ResponseEntity<ApiResponse<MemberSanctionResponse>> release(
+            @PathVariable @Positive Long memberId,
+            @PathVariable @Positive Long sanctionId,
+            @AuthenticationPrincipal AdminPrincipal admin,
+            @Valid @RequestBody MemberSanctionReleaseRequest request
+    ) {
+        return noStore(
+                AdminModerationResponseCode.ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS,
+                sanctionService.release(admin, memberId, sanctionId, request)
         );
     }
 

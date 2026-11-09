@@ -67,6 +67,8 @@ public class PhotoDraftAnalysisService {
 
     private static final Logger log = LoggerFactory.getLogger(PhotoDraftAnalysisService.class);
     private static final Set<String> UNCERTAINTIES = Set.of("LOW", "MEDIUM", "HIGH");
+    /** 전체 목록 항목의 evidenceTypes 값 중 "사진으로 기록할 수 있음". */
+    private static final String PHOTO_EVIDENCE = "PHOTO";
     /** 전체 목록 추천은 새 항목 추가로 이어지므로 더 엄격하게: 최대 3개, 근거가 약한 HIGH는 버린다(AI 규칙과 같음). */
     static final int MAX_CATALOG_SUGGESTIONS = 3;
 
@@ -332,7 +334,13 @@ public class PhotoDraftAnalysisService {
                 .orElse(List.of());
     }
 
-    /** 전체 목록의 활성 항목 중 내 체크리스트에 같은 제목이 없는 것. 목록을 못 읽으면 빈 목록(1차 추천만 동작). */
+    /**
+     * 전체 목록의 활성 항목 중 사진으로 기록할 수 있고(evidenceTypes에 PHOTO) 내 체크리스트에 같은 제목이 없는 것.
+     * 보낼 후보와 돌아온 제안 검증에 같이 쓴다. 목록을 못 읽으면 빈 목록(1차 추천만 동작).
+     *
+     * <p>거리·시간·소리처럼 사진으로 답할 수 없는 항목(v3 목록 300개 중 74개)은 사진 추천 후보에서 뺀다.
+     * 2026-11-06 실험에서 "조용할 것 같음" → '학교·놀이터 소음' 같은 엉뚱한 연결이 이 항목들에서 나왔다.
+     */
     private List<ChecklistCatalogItem> catalogCandidates(List<ChecklistItem> myItems) {
         Set<String> myTitles = myItems.stream().map(item -> item.getTitle().trim()).collect(Collectors.toSet());
         return catalogLoader.get()
@@ -340,6 +348,7 @@ public class PhotoDraftAnalysisService {
                 .orElse(List.of())
                 .stream()
                 .filter(ChecklistCatalogItem::isActiveFlag)
+                .filter(item -> item.evidenceTypesOrEmpty().contains(PHOTO_EVIDENCE))
                 .filter(item -> item.title() != null && !myTitles.contains(item.title().trim()))
                 .toList();
     }

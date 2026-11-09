@@ -27,6 +27,10 @@ public enum AdminModerationResponseCode implements ResponseCode {
             "ADMIN_MEMBER_SANCTION_CREATE_SUCCESS",
             "회원 제재를 부과했습니다."
     ),
+    ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS(
+            "ADMIN_MEMBER_SANCTION_RELEASE_SUCCESS",
+            "회원 제재를 해제했습니다."
+    ),
     ADMIN_MEMBER_SANCTION_LIST_SUCCESS(
             "ADMIN_MEMBER_SANCTION_LIST_SUCCESS",
             "회원 제재 이력 조회에 성공했습니다."

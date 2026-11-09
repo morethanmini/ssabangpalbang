@@ -4,8 +4,9 @@ Runs one ITEM_SUGGESTION v3 request through PhotoItemSuggestionService with the 
 providers the worker builds (PHOTO_SUGGESTION_AI_*, falling back to AI_*), then checks
 the result against the contract rules and prints the stage timings.
 
-The member's checklist is 25 items taken from the real catalog; the other 275 go to
-catalogCandidates, like the server does (titles the member has are left out). The
+The member's checklist is 25 items taken from the real catalog; the rest that a photo can
+record (213) go to catalogCandidates, like the server does (titles the member has and items
+without PHOTO evidence are left out). The
 observations are synthetic, written so each one has an expected outcome.
 
 Each run calls the model at most twice (stage 1 + stage 2). The GMS key is a shared
@@ -146,7 +147,8 @@ def build_request(catalog: list[dict[str, Any]], *, job_id: str = "smoke-1") -> 
                 }
                 for index, item in enumerate(checklist, start=1)
             ],
-            # Like the server: active items whose title is not in the member's checklist.
+            # Like the server (PhotoDraftAnalysisService.catalogCandidates): active items a photo
+            # can record (evidenceTypes has PHOTO) whose title is not in the member's checklist.
             "catalogCandidates": [
                 {
                     "itemCode": item["itemCode"],
@@ -154,7 +156,8 @@ def build_request(catalog: list[dict[str, Any]], *, job_id: str = "smoke-1") -> 
                     "question": item["title"],
                 }
                 for item in catalog
-                if item["title"].strip() not in titles
+                if "PHOTO" in item.get("evidenceTypes", [])
+                and item["title"].strip() not in titles
             ],
         }
     )
