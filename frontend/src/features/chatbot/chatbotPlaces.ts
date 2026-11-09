@@ -10,6 +10,10 @@ export interface PlaceCardInput {
   address?: unknown;
   distanceMeters?: unknown;
   placeUrl?: unknown;
+  /** 도보 경로 상태(BE-003). OK일 때만 도보 거리·분이 있다. */
+  walkingStatus?: unknown;
+  walkingDistanceMeters?: unknown;
+  walkingMinutes?: unknown;
 }
 
 export interface PlaceSearchInput {
@@ -30,6 +34,8 @@ export interface DisplayPlace {
   category: string | null;
   address: string | null;
   distanceLabel: string;
+  /** 도보 경로 표시. 예: "도보 약 4분 · 경로 320m", "도보 시간 조회 불가". 조회 대상이 아니면 null. */
+  walkingLabel: string | null;
   /** 카카오맵 장소 페이지만. 없으면 null(누를 수 없음). */
   mapUrl: string | null;
 }
@@ -40,6 +46,8 @@ export interface DisplayPlaceSearch {
   /** 결과 없음·외부 실패 안내. 결과가 있으면 null. */
   message: string | null;
   notice: string | null;
+  /** 내 위치 기준이라 도보 시간을 제공하지 않을 때의 안내. 아니면 null. */
+  walkingNote: string | null;
   places: DisplayPlace[];
   /** 접어 둔 장소 수(처음에는 MAX_VISIBLE_PLACES까지만 보여 줌). */
   hiddenCount: number;
@@ -66,6 +74,41 @@ export function formatStraightDistance(value: unknown, approximate = false): str
   if (approximate && value < 100) return '직선 100m 이내';
   if (value < 1000) return `${prefix}${Math.round(value)}m`;
   return `${prefix}${(value / 1000).toFixed(1)}km`;
+}
+
+function formatMeters(value: number): string {
+  return value < 1000 ? `${Math.round(value)}m` : `${(value / 1000).toFixed(1)}km`;
+}
+
+export const WALKING_NOT_PROVIDED_NOTE = '내 위치 기준 답변은 도보 시간을 제공하지 않아요(단지 중심 기준에서 제공).';
+
+/**
+ * 도보 경로 표시. 직선거리와 섞지 않고 서버의 도보 값(카카오 보행 경로)만 씁니다.
+ * 경로를 못 구했으면 "조회 불가"로 두고 직선거리로 시간을 추정하지 않습니다.
+ */
+export function formatWalking(place: PlaceCardInput): string | null {
+  switch (place.walkingStatus) {
+    case 'OK': {
+      const minutes = place.walkingMinutes;
+      const meters = place.walkingDistanceMeters;
+      if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes < 0) {
+        return '도보 시간 조회 불가';
+      }
+      const route =
+        typeof meters === 'number' && Number.isFinite(meters) && meters >= 0 ? ` · 경로 ${formatMeters(meters)}` : '';
+      // 서버 walkingMinutes(초 올림)를 그대로 쓴다. 0분은 출발·도착이 거의 같은 경우뿐이다.
+      const rounded = Math.round(minutes);
+      return rounded === 0 ? `도보 1분 미만${route}` : `도보 약 ${rounded}분${route}`;
+    }
+    case 'NO_ROUTE':
+      return '도보 경로를 찾지 못했어요';
+    case 'QUOTA_EXCEEDED':
+    case 'ROUTE_UNAVAILABLE':
+      return '도보 시간 조회 불가';
+    default:
+      // NOT_PROVIDED·NOT_REQUESTED·예전 결과(null)는 장소마다 표시하지 않는다.
+      return null;
+  }
 }
 
 function text(value: unknown): string | null {
@@ -98,6 +141,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
       title,
       message: `${radiusLabel(search.radiusMeters)} ${facility} 검색 결과가 없어요.`,
       notice,
+      walkingNote: null,
       places: [],
       hiddenCount: 0,
     };
@@ -107,6 +151,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
       title,
       message: '지금은 주변 장소를 확인하지 못했어요. 잠시 후 다시 질문해 주세요.',
       notice: null,
+      walkingNote: null,
       places: [],
       hiddenCount: 0,
     };
@@ -116,6 +161,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
     typeof search.distanceRoundingMeters === 'number' && search.distanceRoundingMeters > 1;
   const seen = new Set<string>();
   const places: DisplayPlace[] = [];
+  let walkingNotProvided = false;
   const list = Array.isArray(search.places) ? (search.places as PlaceCardInput[]) : [];
   for (const place of list) {
     if (!place || typeof place !== 'object') continue;
@@ -123,12 +169,14 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
     const name = text(place.name);
     if (placeId === null || name === null || seen.has(placeId)) continue;
     seen.add(placeId);
+    if (place.walkingStatus === 'NOT_PROVIDED') walkingNotProvided = true;
     places.push({
       placeId,
       name,
       category: text(place.category),
       address: text(place.address),
       distanceLabel: formatStraightDistance(place.distanceMeters, approximate),
+      walkingLabel: formatWalking(place),
       mapUrl: kakaoMapUrlOrNull(place.placeUrl),
     });
   }
@@ -137,6 +185,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
       title,
       message: `${radiusLabel(search.radiusMeters)} ${facility} 검색 결과가 없어요.`,
       notice,
+      walkingNote: null,
       places: [],
       hiddenCount: 0,
     };
@@ -145,6 +194,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
     title,
     message: null,
     notice,
+    walkingNote: walkingNotProvided ? WALKING_NOT_PROVIDED_NOTE : null,
     places,
     hiddenCount: Math.max(0, places.length - MAX_VISIBLE_PLACES),
   };

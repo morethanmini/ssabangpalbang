@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPlaceProperties;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind;
+import com.ssafy.ssabangpalbang.chatbot.dto.WalkingEstimate;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceSearchBody;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FacilityType;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
@@ -32,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -50,6 +52,8 @@ class ChatbotPlaceAnswerServiceTest {
     private ApartmentRepository apartmentRepository;
     @Mock
     private LocationUsageRecorder locationUsageRecorder;
+    @Mock
+    private PlaceWalkingEstimateService walkingEstimateService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ChatbotPlaceAnswerService service;
@@ -61,7 +65,8 @@ class ChatbotPlaceAnswerServiceTest {
                 new ChatbotPlaceProperties(2000, 2000, 10),
                 apartmentRepository,
                 objectMapper,
-                locationUsageRecorder
+                locationUsageRecorder,
+                walkingEstimateService
         );
     }
 
@@ -293,5 +298,156 @@ class ChatbotPlaceAnswerServiceTest {
         assertThat(ChatbotPlaceAnswerService.kakaoPlaceUrlOrNull("https://place.map.kakao.com:8443/1")).isNull();
         assertThat(ChatbotPlaceAnswerService.kakaoPlaceUrlOrNull("not a url")).isNull();
         assertThat(ChatbotPlaceAnswerService.kakaoPlaceUrlOrNull(null)).isNull();
+    }
+
+    @Test
+    void 단지_중심_기준은_가까운_3곳만_도보_경로를_조회하고_직선거리와_따로_남긴다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "편의점 A", 37.001, 127.0, 110),
+                        place("2", "편의점 B", 37.002, 127.0, 220),
+                        place("3", "편의점 C", 37.003, 127.0, 330),
+                        place("4", "편의점 D", 37.004, 127.0, 440)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.ok(180, 61));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.002, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.NO_ROUTE));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.003, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.QUOTA_EXCEEDED));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        var first = body.places().get(0);
+        assertThat(first.distanceMeters()).isEqualTo(110);
+        assertThat(first.walkingStatus()).isEqualTo("OK");
+        assertThat(first.walkingDistanceMeters()).isEqualTo(180);
+        assertThat(first.walkingDurationSeconds()).isEqualTo(61);
+        assertThat(first.walkingMinutes()).isEqualTo(2);
+        assertThat(body.places()).extracting(p -> p.walkingStatus())
+                .containsExactly("OK", "NO_ROUTE", "QUOTA_EXCEEDED", "NOT_REQUESTED");
+        // 실패·미조회 장소는 도보 값이 없고, 직선거리로 채우지 않는다.
+        assertThat(body.places().subList(1, 4)).allSatisfy(p -> {
+            assertThat(p.walkingDistanceMeters()).isNull();
+            assertThat(p.walkingDurationSeconds()).isNull();
+            assertThat(p.walkingMinutes()).isNull();
+        });
+        assertThat(body.places().get(1).distanceMeters()).isEqualTo(220);
+        verify(walkingEstimateService, times(3)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 내_위치_기준은_도보_경로를_조회하지_않고_NOT_PROVIDED로_남긴다() {
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION, place("1", "편의점 A", 37.6, 127.2, 123)));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE,
+                new PlaceSearchOrigin(MEMBER_ID, 37.5987654, 127.1987654), NOW).toBody();
+
+        assertThat(body.places()).singleElement().satisfies(p -> {
+            assertThat(p.walkingStatus()).isEqualTo("NOT_PROVIDED");
+            assertThat(p.walkingDurationSeconds()).isNull();
+        });
+        verify(walkingEstimateService, never()).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 원장_기록에_실패해_단지_중심으로_찾으면_단지_좌표로만_도보_경로를_조회한다() {
+        givenApartmentCenter();
+        doThrow(new LocationLedgerUnavailableException(LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()))
+                .when(locationUsageRecorder).record(any(), any(), any(), any(), any());
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("1", "편의점 A", 37.001, 127.0, 110)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.ok(150, 120));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE,
+                new PlaceSearchOrigin(MEMBER_ID, 37.5, 127.1), NOW).toBody();
+
+        assertThat(body.locationBasis()).isEqualTo("APARTMENT_CENTER");
+        assertThat(body.places().get(0).walkingStatus()).isEqualTo("OK");
+        // 사용자 좌표(37.5, 127.1)로는 도보 경로를 조회하지 않는다.
+        verify(walkingEstimateService).estimate(37.0, 127.0, 37.001, 127.0);
+        verify(walkingEstimateService, never()).estimate(eq(37.5), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 쿼터_초과나_장애가_나면_남은_장소는_호출하지_않고_같은_상태로_둔다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "편의점 A", 37.001, 127.0, 110),
+                        place("2", "편의점 B", 37.002, 127.0, 220),
+                        place("3", "편의점 C", 37.003, 127.0, 330)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.QUOTA_EXCEEDED));
+
+        PlaceSearchBody quota = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(quota.places()).extracting(p -> p.walkingStatus())
+                .containsExactly("QUOTA_EXCEEDED", "QUOTA_EXCEEDED", "QUOTA_EXCEEDED");
+        verify(walkingEstimateService, times(1)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.unavailable());
+
+        PlaceSearchBody unavailable = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(unavailable.places()).extracting(p -> p.walkingStatus())
+                .containsExactly("ROUTE_UNAVAILABLE", "ROUTE_UNAVAILABLE", "ROUTE_UNAVAILABLE");
+        verify(walkingEstimateService, times(2)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 서비스가_돌려준_경로_없음과_쿼터_초과는_장소_상태로_그대로_남는다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "편의점 A", 37.001, 127.0, 110),
+                        place("2", "편의점 B", 37.002, 127.0, 220)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.NO_ROUTE));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.002, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.QUOTA_EXCEEDED));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        // 경로 없음은 다음 장소 조회를 막지 않는다.
+        assertThat(body.places()).extracting(p -> p.walkingStatus()).containsExactly("NO_ROUTE", "QUOTA_EXCEEDED");
+        assertThat(body.places()).allSatisfy(p -> assertThat(p.walkingMinutes()).isNull());
+        verify(walkingEstimateService, times(2)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 도보_계산이_예외를_던져도_장소_카드는_남고_ROUTE_UNAVAILABLE이다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("1", "편의점 A", 37.001, 127.0, 110)));
+        when(walkingEstimateService.estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble()))
+                .thenThrow(new IllegalStateException("boom"));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(body.status()).isEqualTo("FOUND");
+        assertThat(body.places().get(0).walkingStatus()).isEqualTo("ROUTE_UNAVAILABLE");
+    }
+
+    @Test
+    void 도보_필드가_없는_예전_저장_결과도_읽는다() {
+        String legacy = """
+                {"status":"FOUND","reason":null,"retryable":false,"facilityType":"CONVENIENCE_STORE",
+                 "facilityLabel":"편의점","locationBasis":"APARTMENT_CENTER","radiusMeters":2000,
+                 "distanceRoundingMeters":null,"provider":"KAKAO_LOCAL","retrievedAt":"2026-11-09T16:00:00+09:00",
+                 "notice":null,"places":[{"placeId":"1","name":"A","category":"c","address":"a",
+                 "latitude":37.0,"longitude":127.0,"distanceMeters":100,"placeUrl":"https://place.map.kakao.com/1"}]}
+                """;
+
+        PlaceSearchBody body = service.parse(1L, legacy);
+
+        assertThat(body.places()).singleElement().satisfies(p -> {
+            assertThat(p.walkingStatus()).isNull();
+            assertThat(p.walkingMinutes()).isNull();
+            assertThat(p.distanceMeters()).isEqualTo(100);
+        });
     }
 }
