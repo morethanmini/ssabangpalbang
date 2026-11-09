@@ -28161,12 +28161,13 @@ averageCompletionRate
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
-| `state` | String | `AI_GENERATED`(AI로 생성) / `DEFAULT_FORM`(기본 양식으로 제공) / `REUSED`(이전 결과 재사용) / `FAILED` / `IN_PROGRESS` / `UNKNOWN`(이력 확인 불가) |
+| `state` | String | `AI_GENERATED`(AI로 생성) / `DEFAULT_FORM`(기본 양식으로 제공) / `FAILED` / `IN_PROGRESS` / `UNKNOWN`(이력 확인 불가). 열거형에는 `REUSED`도 있지만 이 두 응답에서는 나오지 않습니다: 체크리스트를 다시 요청해 기존 결과를 돌려받아도 처음 만든 실행의 상태를 보여 주고, 리포트 실행에는 재사용 기록 경로가 없습니다 |
 | `aiCall` | String | `CALLED` / `NOT_CALLED` / `UNKNOWN`. `DEFAULT_FORM`이어도 `CALLED`면 AI를 호출한 뒤 결과를 쓰지 않은 것이므로 "AI 미호출·무료"로 표시하지 않습니다 |
 
 - 리포트: 가장 최근 생성 실행으로 판정합니다. Worker가 모델로 쓴 결과(`generation.mode=LLM`)는 `AI_GENERATED`·`CALLED`, 근거가 없어 모델 없이 만든 고정 결과(`STATIC`)는 `DEFAULT_FORM`·`NOT_CALLED`입니다. 생성 방식 기록이 없는 과거 리포트, 실행 기록이 없거나 리포트 상태와 어긋나는 경우는 `UNKNOWN`입니다.
 - 체크리스트: 이 체크리스트를 만든 실행(성공·결과 채택·재사용 아님)으로 판정합니다. AI 결과는 `AI_GENERATED`, 기본 목록(`CATALOG`·`HARDCODED`·`DETERMINISTIC`)은 `DEFAULT_FORM`이고 AI 호출 여부는 기록대로입니다. 그 실행이 없거나 `isFallback`과 어긋나면 `UNKNOWN`입니다.
 - "일부 항목만 기본값"(부분 폴백)은 현재 생성 경로에 없어 상태로 만들지 않습니다.
+- 리포트 상세의 `aiGeneration`은 비참여자에게도 같은 값을 줍니다(의도). 공개 요약·카테고리로 이미 알 수 있는 "AI로 썼는지/기본 양식인지" 수준이며 개인·실행 세부 정보는 없습니다.
 - 실행 기록 조회가 실패해도 상세 조회는 성공하고 `state=UNKNOWN`입니다. 생성 실패 뒤 재시도·재생성 노출 조건은 팀 합의 전이라 이 값만으로 버튼을 만들지 않습니다.
 
 #### `publication`

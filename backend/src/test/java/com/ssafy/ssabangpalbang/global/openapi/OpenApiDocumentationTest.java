@@ -27,6 +27,34 @@ class OpenApiDocumentationTest {
     private ObjectMapper objectMapper;
 
     @Test
+    void AiGenerationDisplayExposesOnlyStateAndAiCall() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        JsonNode aiGeneration = schemas.at("/AiGeneration/properties");
+        List<String> names = new java.util.ArrayList<>();
+        aiGeneration.fieldNames().forEachRemaining(names::add);
+        assertThat(names).containsExactlyInAnyOrder("state", "aiCall");
+        assertThat(aiGeneration.toString())
+                .doesNotContain("modelName", "modelVersion", "prompt", "cost",
+                        "reasonCode", "runKey");
+
+        List<String> holders = new java.util.ArrayList<>();
+        schemas.fields().forEachRemaining(schema -> {
+            JsonNode property = schema.getValue().at("/properties/aiGeneration");
+            if (!property.isMissingNode()
+                    && property.toString().contains("#/components/schemas/AiGeneration")) {
+                holders.add(schema.getKey());
+            }
+        });
+        assertThat(holders).contains("ReportDetailResponse", "ChecklistDetailBody");
+    }
+
+    @Test
     void FcmTokenOperationsArePublished() throws Exception {
         String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

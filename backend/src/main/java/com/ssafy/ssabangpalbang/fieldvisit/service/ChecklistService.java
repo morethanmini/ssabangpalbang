@@ -220,7 +220,8 @@ public class ChecklistService {
                 .countByAuthorAndItemIds(memberId, itemIds);
         Map<Long, FieldRecordCountRepository.RecordSummaryCount> summaries =
                 fieldRecordCountRepository.summarizeByAuthorAndItemIds(memberId, itemIds);
-        // 마지막에 조회한다: 기록 조회가 실패해도 앞선 조회에 영향을 주지 않고 UNKNOWN이 된다.
+        // 반드시 이 트랜잭션의 마지막 DB 접근이어야 한다(PG는 실패한 문장 뒤 트랜잭션을 중단시킨다).
+        // 이 아래에 조회를 추가하지 않는다.
         AiGenerationResponse aiGeneration = aiGenerationDisplayService.forChecklist(
                 status.sessionId(), memberId, checklist.isFallback());
 

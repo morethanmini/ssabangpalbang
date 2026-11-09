@@ -11,8 +11,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 @Schema(name = "AiGeneration", description = "AI 생성 표시 상태(AI-014). 성공 상태는 품질·사실을 보증하지 않는다")
 public record AiGenerationResponse(
-        @Schema(description = "AI_GENERATED(AI로 생성) / DEFAULT_FORM(기본 양식) / REUSED(이전 결과 재사용) / "
-                + "FAILED(생성 실패) / IN_PROGRESS(생성 중) / UNKNOWN(이력 확인 불가)",
+        @Schema(description = "AI_GENERATED(AI로 생성) / DEFAULT_FORM(기본 양식) / FAILED(생성 실패) / "
+                + "IN_PROGRESS(생성 중) / UNKNOWN(이력 확인 불가). REUSED는 리포트 상세·체크리스트 조회에서는 "
+                + "나오지 않는다(처음 만든 실행의 상태를 보여 준다)",
                 example = "AI_GENERATED")
         AiGenerationDisplayState state,
         @Schema(description = "AI 호출 여부. CALLED / NOT_CALLED / UNKNOWN. "

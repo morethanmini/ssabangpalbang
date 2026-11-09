@@ -17,8 +17,13 @@ import java.util.Set;
  *   <li>업무 데이터와 기록이 어긋나면(리포트 상태와 Run 상태, 체크리스트 기본 양식 여부와 Run 판정)
  *       추측하지 않고 UNKNOWN이다.</li>
  *   <li>기록 조회가 실패해도 상세 조회는 막지 않고 UNKNOWN이다. 호출 쪽 트랜잭션을 롤백 전용으로
- *       만들지 않도록 조회 메서드는 트랜잭션 프록시를 거치지 않는다(호출부는 마지막에 부른다).</li>
+ *       만들지 않도록 조회 메서드는 트랜잭션 프록시를 거치지 않는다.</li>
  * </ul>
+ *
+ * <p><b>호출 전제:</b> PostgreSQL은 문장 하나가 실패하면 그 트랜잭션의 이후 문장을 모두 거부한다.
+ * 그래서 이 서비스는 <b>호출 쪽 트랜잭션의 마지막 DB 접근</b>으로 불러야 한다(이 호출 뒤에 같은
+ * 트랜잭션에서 다른 조회·저장을 하지 않는다). 현재 호출부: {@code ReportDetailService.getDetail},
+ * {@code ChecklistService.getChecklist}.</p>
  */
 @Slf4j
 @Service

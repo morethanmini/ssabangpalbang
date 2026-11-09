@@ -19,7 +19,6 @@ import static com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState.AI_G
 import static com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState.DEFAULT_FORM;
 import static com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState.FAILED;
 import static com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState.IN_PROGRESS;
-import static com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState.REUSED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -163,14 +162,14 @@ class AiGenerationDisplayServiceTest {
     }
 
     @Test
-    void 재사용_기록은_재사용으로_보여_주고_호출_여부를_단정하지_않는다() {
-        when(queryService.findLatestReportRun(REPORT_ID))
-                .thenReturn(Optional.of(run("REPORT", "SUCCEEDED", "EXISTING_RESULT", null, false,
-                        null)));
+    void 체크리스트는_결과를_만든_Run만_조회하고_최신_Run을_쓰지_않는다() {
+        when(queryService.findChecklistResultRun(SESSION_ID, MEMBER_ID))
+                .thenReturn(Optional.of(run("CHECKLIST", "SUCCEEDED", null, true, true, "NONE")));
 
-        assertThat(service.forReport(REPORT_ID, "DONE"))
-                .isEqualTo(new AiGenerationResponse(REUSED, AiCallDisclosure.UNKNOWN));
-        verify(queryService, never()).findReportGenerationMode(REPORT_ID);
+        assertThat(service.forChecklist(SESSION_ID, MEMBER_ID, false).state())
+                .isEqualTo(AI_GENERATED);
+        verify(queryService, never()).findLatestReportRun(org.mockito.ArgumentMatchers.anyLong());
+        // 재사용 Run을 건너뛰는 실제 선택은 AiExecutionWriterPostgresTest가 DB로 확인한다.
     }
 
     private static Run run(String feature, String status, String reuseType, Boolean aiCalled,

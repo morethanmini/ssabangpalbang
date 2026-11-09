@@ -34,7 +34,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Tag("postgres")
 @DataJpaTest
-@Import({AiExecutionWriter.class, AiExecutionQueryService.class, AiExecutionConfiguration.class})
+@Import({AiExecutionWriter.class, AiExecutionQueryService.class, AiExecutionConfiguration.class,
+        AiGenerationDisplayService.class})
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
@@ -67,6 +68,7 @@ class AiExecutionWriterPostgresTest {
 
     @Autowired AiExecutionWriter writer;
     @Autowired AiExecutionQueryService query;
+    @Autowired AiGenerationDisplayService display;
     @Autowired JdbcClient jdbc;
 
     @BeforeEach
@@ -365,6 +367,7 @@ class AiExecutionWriterPostgresTest {
                 .isEqualTo(AiGenerationDisplayState.AI_GENERATED);
         var fixed = query.findLatestReportRun(22L).orElseThrow();
         assertThat(fixed.aiCalled()).isFalse();
+        assertThat(fixed.resultAdopted()).isTrue();
         assertThat(fixed.fallbackTier()).isEqualTo("DETERMINISTIC");
         assertThat(AiGenerationDisplay.of(fixed))
                 .isEqualTo(new AiGenerationDisplay.Result(
@@ -403,6 +406,11 @@ class AiExecutionWriterPostgresTest {
         assertThat(AiGenerationDisplay.of(result).state())
                 .isEqualTo(AiGenerationDisplayState.AI_GENERATED);
         assertThat(query.findChecklistResultRun(2L, 4L)).isEmpty();
+        // A newer EXISTING_RESULT reuse run exists, yet the response shows how the checklist was
+        // made, never REUSED.
+        assertThat(display.forChecklist(2L, 3L, false))
+                .isEqualTo(new com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse(
+                        AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED));
     }
 
     private AiExecutionWriter.ChecklistStart begin(String attemptId, boolean existing) {

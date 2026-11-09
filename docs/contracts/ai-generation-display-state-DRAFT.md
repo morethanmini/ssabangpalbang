@@ -10,9 +10,11 @@ AI가 만든 결과와 기본 양식으로 제공된 결과를 사용자가 구�
 구현(1단계): `AiGenerationDisplay.of(...)`(`backend/.../aiexecution`) — 순수 판정 함수와 단위 테스트.
 
 구현(2단계): `AiGenerationDisplayService`가 리포트·체크리스트 응답에 붙입니다.
-- 리포트: 완료 때 Worker의 `generation.mode`를 Run에 기록합니다(`LLM` → `ai_called=true`·`result_adopted=true`·`fallback_tier=NONE`, `STATIC` → `ai_called=false`·`result_adopted=false`·`fallback_tier=DETERMINISTIC`, 없음 → 비워 둠). 기록 보강 전에 끝난 Run은 `report.generation_json.mode`로 같은 매핑을 적용하고, 그것도 없으면 `UNKNOWN`입니다. 리포트 상태와 최신 Run 상태가 어긋나면(DONE↔SUCCEEDED, FAILED↔FAILED, PENDING·IN_PROGRESS↔PENDING·IN_PROGRESS) `UNKNOWN`입니다.
+- 리포트: 완료 때 Worker의 `generation.mode`를 Run에 기록합니다(`LLM` → `ai_called=true`·`result_adopted=true`·`fallback_tier=NONE`, `STATIC` → `ai_called=false`·`result_adopted=true`·`fallback_tier=DETERMINISTIC`, 없음 → 비워 둠). `result_adopted`는 "이 실행의 결과가 저장·표시됐다"는 뜻으로 체크리스트 기본 양식(adopted=true, tier≠NONE)과 같게 맞췄습니다(관리자 집계에서 같은 의미). 기록 보강 전에 끝난 Run은 `report.generation_json.mode`로 같은 매핑을 적용하고, 그것도 없으면 `UNKNOWN`입니다. 리포트 상태와 최신 Run 상태가 어긋나면(DONE↔SUCCEEDED, FAILED↔FAILED, PENDING·IN_PROGRESS↔PENDING·IN_PROGRESS) `UNKNOWN`입니다.
 - 체크리스트: 그 체크리스트를 만든 Run(SUCCEEDED·결과 채택·재사용 아님 중 최신)으로 판정하고, `isFallback`과 어긋나면 `UNKNOWN`입니다.
-- 기록 조회 실패는 상세 조회를 막지 않고 `UNKNOWN`입니다.
+- 기록 조회 실패는 상세 조회를 막지 않고 `UNKNOWN`입니다. PostgreSQL은 실패한 문장 뒤 트랜잭션을 중단시키므로 호출부는 이 조회를 트랜잭션의 마지막 DB 접근으로 둡니다.
+- 두 응답에서는 `REUSED`가 나오지 않습니다. 체크리스트는 재사용 실행을 건너뛰고 처음 만든 실행을, 리포트는 재사용 기록 경로가 없어 생성 실행을 씁니다. `REUSED`는 챗봇 등 재사용을 기록하는 응답(3단계)을 위해 남겨 둡니다.
+- 리포트 상세의 `aiGeneration`은 비참여자에게도 노출합니다(의도). 공개 요약·카테고리로 추론 가능한 "AI 생성/기본 양식" 수준이고, 모델·비용·사유 코드·실행 키는 응답에 없습니다.
 
 ## 2. 표시 상태 `AiGenerationDisplayState`
 

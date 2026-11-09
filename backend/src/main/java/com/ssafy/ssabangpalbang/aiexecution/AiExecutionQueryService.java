@@ -66,6 +66,8 @@ public class AiExecutionQueryService {
 
     // The three lookups below run inside the caller's read transaction without their own
     // transactional proxy, so a failed lookup cannot mark the caller's transaction rollback-only.
+    // PRECONDITION: a failed statement aborts the whole PostgreSQL transaction, so callers must
+    // make these the LAST database access of their transaction (see AiGenerationDisplayService).
 
     /** The newest run of a report (a retry opens a new run, so the newest one is current). */
     public Optional<Run> findLatestReportRun(long reportId) {
