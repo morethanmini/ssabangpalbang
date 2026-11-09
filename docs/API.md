@@ -37335,6 +37335,8 @@ POST 요청:
 | DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
 | GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
 | POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
+| PUT | `/api/v1/reports/{reportId}/publication/text-overrides` | 스터디장 | 개인정보 확인이 필요한 공개 문장 가리기(BE-010) |
+| DELETE | `/api/v1/reports/{reportId}/publication/text-overrides?fieldKey=` | 스터디장 | 문장 가리기 되돌리기(BE-010) |
 | GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 본인 | 리포트 생성 전 내 사진·공개 승인 상태 |
 | PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 사진 공개 미리 승인 |
 | DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 미리 승인 철회 |
@@ -37354,7 +37356,7 @@ POST 요청:
 - 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
 - 운영자가 숨긴 공개본이 없다. 있으면 운영자가 복구할 때까지 `409 REPORT_PUBLICATION_UNAVAILABLE`이다. 숨긴 공개본을 철회한 뒤 다시 공개해도 같다.
 - 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
-- 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
+- 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`. 스터디장이 그 문장을 가리면(아래 「공개 문장 가리기」) 가린 문구로 다시 검사한다.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
 - 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`. 이미 공개 중이면 새로 만들지 않고 그 공개본을 돌려준다(리포트당 살아 있는 공개본 1개).
 
@@ -37380,6 +37382,7 @@ POST 요청:
   "blockers": ["CONSENT_MISSING"],
   "consent": { "requiredCount": 3, "consentedCount": 2, "requiredOfMe": true, "consentedByMe": false },
   "textRiskCount": 0,
+  "textRisks": [],
   "includedPhotoCount": 1,
   "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }],
   "myPhotos": [
@@ -37395,6 +37398,8 @@ POST 요청:
   ]
 }
 ```
+
+`textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `CHECK_FAILED`(검사 실패). `textRiskCount`는 `textRisks` 개수와 같다.
 
 `blockers`: `REPORT_NOT_READY`, `CONSENT_MISSING`, `TEXT_RISK`. `myPhotos`는 내가 찍은 사진과 최신 비식별 사본이며 `previewUrl`은 `READY` 사본일 때만 있다(원본 URL은 주지 않는다).
 
@@ -37458,6 +37463,33 @@ POST 요청:
 - 철회된 공개본은 `GET /report-publications/{publicationId}`가 `404`이고, 공개 전 점검의 `publicationId`는 `null`이다. 새 사진 URL은 그 순간부터 발급하지 않는다.
 - 이미 발급된 사진 URL은 응답의 `expiresAt`(미디어 게이트웨이가 정한 만료 시각)까지 유효하다. 내려받은 파일의 회수는 보장하지 않는다(PM-001 정책 7).
 - 스터디장이 다시 공개하면 새 `publicationId`·`version`이 생긴다(D3: 숨긴 뒤 재검토하고 재공개). 승인을 철회한 사진은 `NOT_APPROVED`로 빠진다.
+
+### 공개 문장 가리기 (BE-010, S15P31F104-32)
+
+공개 전 점검 `textRisks`에 나온 문장을 스터디장이 가려 공개를 막는 문장을 해소한다. 가린 문장은 공개본에서 고정 문구 `[비공개 처리됨]`으로 바뀐다.
+
+적용 범위와 한계:
+
+- **공개본(`content_json`)에만** 적용한다. 원본 리포트(`result_json`)·리포트 상세·목록·자동 게시글·RAG 색인·신고 열람은 원본 경로(1단계 자동 가림·보류가 적용된 결과)를 그대로 쓴다.
+- 다음에 만드는 공개 버전부터 반영된다. 이미 공개 중이면 살아 있는 공개본은 바뀌지 않으며, 철회 후 다시 공개해야 반영된다.
+- **문장 고치기(REPLACE)는 지원하지 않는다.** 스터디장이 쓴 문장이 기록 작성자 동의 없이 공개되므로, 기록 작성자 재동의 정책을 팀이 정한 뒤에 연다.
+
+`PUT /api/v1/reports/{reportId}/publication/text-overrides` → `REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS`, `data` 없음
+
+```json
+{ "fieldKey": "summary", "action": "HIDE" }
+```
+
+- `fieldKey`: `title`, `summary`, `topPositiveFeatures.{i}.label|summary`, `topCautionFeatures.{i}.label|summary`, `commonOpinions.{i}.label|summary`, `conflictingOpinions.{i}.label|summary`, `categories.{i}.summary`, `categories.{i}.participantOpinions.{j}.summary`(공개본 배열 순서, 0부터). 없거나 100자를 넘으면 `400`.
+- `action`: `HIDE`만 받는다. 없거나 다른 값(`REPLACE` 포함)은 `400 COMMON_INVALID_REQUEST`.
+- **원본 문장이 지금 위험으로 판정된 필드만** 가릴 수 있다(일반 편집 기능이 아니다). 아니면 `409 REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED`. 공개본에 없는 키는 `400 COMMON_INVALID_REQUEST`.
+- 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`, 없는 리포트는 `404 REPORT_NOT_FOUND`, 생성 완료 리포트가 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`.
+- 공개 요청과 같은 쓰기 검사: 7일 소통 제한 중이면 `COMMUNICATION_RESTRICTED`, 이용 규칙 미동의면 `UGC_RULES_AGREEMENT_REQUIRED`(`data.currentVersion`).
+- 같은 필드를 다시 보내면 덮어쓴다(필드당 1행). 저장할 때 원본 문장의 해시를 함께 남기고, 리포트가 다시 생성돼 원본 문장이 바뀌면 적용하지 않는다(다시 `textRisks`에 나온다). 공개 요청과 같은 리포트 행 잠금으로 직렬화한다.
+
+`DELETE /api/v1/reports/{reportId}/publication/text-overrides?fieldKey=summary` → `REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS`. 스터디장만(아니면 `403`). 없어도 성공. `fieldKey`가 없으면 `400`. 살아 있는 공개본은 바뀌지 않는다.
+
+미정(팀 결정 전에는 구현하지 않음): 문장 고치기와 기록 작성자 재동의, 성명 후보 탐지, 기존 공개 데이터 재처리, 사진 속 글자 자동 탐지.
 
 ### 공개 전 마스킹 수동 보완 (FE-004)
 
