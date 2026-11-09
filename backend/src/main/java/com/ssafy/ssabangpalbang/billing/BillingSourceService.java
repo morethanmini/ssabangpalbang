@@ -68,6 +68,7 @@ public class BillingSourceService {
         if(!t.perLead())return true;
         if(!policy.qualificationReady()||!Objects.equals(policy.qualificationPolicyVersion(),t.qualificationPolicyVersion()))return false;
         for(var source:sources) {
+            if(!Objects.equals(source.policyVersion(),t.qualificationPolicyVersion()))return false;
             var valid=jdbc.query("""
                 SELECT i.id FROM bm_inquiry i WHERE i.id=? AND i.recipient_business_id=? AND i.kind=? AND i.resource_id=?
                 AND i.validity_status='VALID' AND i.qualification_policy_version=? AND i.qualified_at IS NOT NULL
