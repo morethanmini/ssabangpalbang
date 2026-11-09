@@ -14,7 +14,7 @@ import java.util.*;
 
 @Service @RequiredArgsConstructor @Transactional
 public class InquiryWorkflowService {
-    private static final String SELECT="SELECT i.*,EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL) AS owner_active FROM bm_inquiry i";
+    private static final String SELECT="SELECT i.*,(SELECT b.business_name FROM business_account b WHERE b.id=i.recipient_business_id) AS recipient_name,EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL) AS owner_active FROM bm_inquiry i";
     private static final Set<String> REVIEW_ACTIONS=Set.of("REVIEW_VALID","REVIEW_INVALID","DISPUTE");
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -23,6 +23,22 @@ public class InquiryWorkflowService {
     private final InquiryRecipientAccess recipients;
     private final AdminBmAccessService access;
     private final InquiryMetricRecorder metricRecorder;
+
+    /** FE-025: resolve recipient/type from the stored profile, never a URL-supplied business. */
+    public Map<String,Object> partnerTerms(long profileId) {
+        ready();if(profileId<=0)invalid();
+        var profiles=jdbc.query("SELECT business_id,service_type FROM partner_profile WHERE id=? AND deleted_at IS NULL",
+            (rs,n)->new Object[]{rs.getLong(1),rs.getString(2)},profileId);
+        if(profiles.isEmpty())throw new BusinessException(ErrorCode.PARTNER_NOT_FOUND);
+        var profile=profiles.get(0);
+        InquiryKind kind=switch((String)profile[1]) {
+            case "MOVING_PARTNER" -> InquiryKind.MOVING;
+            case "INTERIOR_PARTNER" -> InquiryKind.INTERIOR;
+            default -> throw new BusinessException(ErrorCode.INQUIRY_RECIPIENT_UNAVAILABLE);
+        };
+        var result=new LinkedHashMap<>(terms(kind,profileId,(Long)profile[0]));
+        result.put("kind",kind.name());result.put("resourceId",profileId);return Map.copyOf(result);
+    }
 
     /** Resolve the recipient from the campaign, never a guessed/client-provided business ID. */
     public Map<String,Object> presaleTerms(long campaignId) {
@@ -49,9 +65,17 @@ public class InquiryWorkflowService {
         ready();if(kind==null||resource<=0||business<=0)invalid();lockBusiness(business);
         recipients.requireEligible(kind,resource,business);
         String name=jdbc.queryForObject("SELECT business_name FROM business_account WHERE id=?",String.class,business);
-        return Map.of("version",policy.consentVersion(),"notice",policy.consentNotice(),"recipientBusinessId",business,
+        var result=new LinkedHashMap<String,Object>(Map.of("version",policy.consentVersion(),"notice",policy.consentNotice(),"recipientBusinessId",business,
             "recipientName",name,"purpose","선택 업체에 상담 연결","fields",List.of("표시 이름","휴대전화","상담 종류","선택 광고·매물 또는 구 단위 희망 지역·일정"),
-            "unprocessedMaxDays",30,"evidenceRetentionDays",policy.evidenceRetentionDays());
+            "unprocessedMaxDays",30,"evidenceRetentionDays",policy.evidenceRetentionDays()));
+        if(partner(kind)) {
+            var regions=jdbc.query("SELECT region_code FROM partner_profile_region WHERE partner_id=? ORDER BY region_code",(rs,n)->rs.getString(1),resource);
+            var allowed=regions.contains("11")?com.ssafy.ssabangpalbang.batch.BatchIngestProperties.SEOUL_LAWD_CODES.stream().sorted().toList():regions;
+            if(allowed.isEmpty())throw new BusinessException(ErrorCode.INQUIRY_RECIPIENT_UNAVAILABLE);
+            result.put("allowedDistrictCodes",allowed);
+            result.put("fields",List.of("표시 이름","휴대전화","상담 종류","희망 자치구","희망 일정(선택)","전용면적(선택)","요청 사항(선택)"));
+        }
+        return Map.copyOf(result);
     }
 
     public InquiryView create(long member,InquiryCreateRequest r) {
@@ -64,7 +88,7 @@ public class InquiryWorkflowService {
         }
         validateNew(r);
         lockBusiness(r.recipientBusinessId());
-        recipients.requireEligible(r.kind(),r.resourceId(),r.recipientBusinessId());
+        recipients.requireEligible(r.kind(),r.resourceId(),r.recipientBusinessId(),r.desiredDistrict());
         UUID id=UUID.randomUUID();Instant now=clock.instant();
         String encrypted=cipher.encrypt(contact(r),aad(id,member,r.recipientBusinessId()));
         jdbc.update("""
@@ -79,8 +103,11 @@ public class InquiryWorkflowService {
         lockMember(member);var r=required(id);if(r.member()!=member)notFound();return r.view();
     }
     public List<InquiryView> list(long member,int page,int size) {
+        return list(member,page,size,false);
+    }
+    public List<InquiryView> list(long member,int page,int size,boolean partnerOnly) {
         lockMember(member);page(page,size);
-        return jdbc.query(SELECT+" WHERE member_id=? ORDER BY received_at DESC,id LIMIT ? OFFSET ?",
+        return jdbc.query(SELECT+" WHERE member_id=?"+(partnerOnly?" AND kind IN ('MOVING','INTERIOR')":"")+" ORDER BY received_at DESC,id LIMIT ? OFFSET ?",
                 this::row,member,size,page*size).stream().map(Row::view).toList();
     }
     public InquiryView end(long member,UUID id,InquiryAction a) {
@@ -160,9 +187,11 @@ public class InquiryWorkflowService {
         String value=cipher.decrypt(r.encrypted(),aad(id,r.member(),r.view().businessId()));
         audit(id,new InquiryAction(UUID.randomUUID(),r.view().version(),"READ_CONTACT",r.view().businessId(),true),null,admin);
         try {
-            var parts=value.split("\\.",-1);if(parts.length!=4)throw new IllegalArgumentException();
+            var parts=value.split("\\.",-1);if(parts.length!=4&&parts.length!=6)throw new IllegalArgumentException();
             String name=decoded(parts[0]),phone=decoded(parts[1]),district=decoded(parts[2]),date=decoded(parts[3]);
-            return new InquiryContact(name,phone,district.isEmpty()?null:district,date.isEmpty()?null:LocalDate.parse(date));
+            String area=parts.length==6?decoded(parts[4]):"",note=parts.length==6?decoded(parts[5]):"";
+            return new InquiryContact(name,phone,district.isEmpty()?null:district,date.isEmpty()?null:LocalDate.parse(date),
+                area.isEmpty()?null:new java.math.BigDecimal(area),note.isEmpty()?null:note);
         } catch(RuntimeException e){throw new BusinessException(ErrorCode.INQUIRY_UNAVAILABLE);}
     }
     public int expire() {
@@ -247,7 +276,7 @@ public class InquiryWorkflowService {
                 rs.getString("lifecycle"),rs.getString("contact_status"),rs.getString("delivery_status"),rs.getTimestamp("received_at").toInstant(),
                 instant(rs,"delivered_at"),rs.getLong("row_version"),rs.getString("deletion_follow_up"),candidate,
                 rs.getString("acceptance_status"),instant(rs,"accepted_at"),instant(rs,"rejected_at"),rs.getString("validity_status"),rs.getString("validity_reason"),
-                rs.getString("qualification_policy_version"),instant(rs,"reviewed_at"),instant(rs,"qualified_at")));
+                rs.getString("qualification_policy_version"),instant(rs,"reviewed_at"),instant(rs,"qualified_at"),rs.getString("recipient_name")));
     }
     private static Instant instant(ResultSet rs,String name)throws SQLException{return rs.getTimestamp(name)==null?null:rs.getTimestamp(name).toInstant();}
     private record Row(long member,String fingerprint,String encrypted,InquiryView view){}
@@ -260,9 +289,12 @@ public class InquiryWorkflowService {
                 ||r.consentVersion()==null||r.consentVersion().isBlank()||r.consentVersion().length()>100||r.displayName()==null||r.displayName().isBlank()
                 ||r.displayName().length()>40||r.displayName().codePoints().anyMatch(Character::isISOControl)
                 ||r.phone()==null||!r.phone().matches("01[016789][0-9]{7,8}"))invalid();
-        boolean local=r.kind()==InquiryKind.MOVING||r.kind()==InquiryKind.INTERIOR;
+        boolean local=partner(r.kind());
         if(local&&(r.desiredDistrict()==null||!com.ssafy.ssabangpalbang.batch.BatchIngestProperties.SEOUL_LAWD_CODES.contains(r.desiredDistrict())))invalid();
-        if(!local&&(r.desiredDistrict()!=null||r.desiredDate()!=null))invalid();
+        if(r.housingAreaSqm()!=null&&(r.housingAreaSqm().signum()<=0||r.housingAreaSqm().compareTo(new java.math.BigDecimal("1000"))>0
+                ||r.housingAreaSqm().scale()>2))invalid();
+        if(r.requestNote()!=null&&(r.requestNote().length()>500||r.requestNote().codePoints().anyMatch(c->Character.isISOControl(c)&&c!='\n'&&c!='\r')))invalid();
+        if(!local&&(r.desiredDistrict()!=null||r.desiredDate()!=null||r.housingAreaSqm()!=null||note(r)!=null))invalid();
     }
     private void validateNew(InquiryCreateRequest r) {
         if(!Objects.equals(policy.consentVersion(),r.consentVersion()))invalid();
@@ -272,8 +304,13 @@ public class InquiryWorkflowService {
         return r.kind()+"|"+r.resourceId()+"|"+r.recipientBusinessId()+"|"+r.consentVersion()+"|"+contact(r);
     }
     private String contact(InquiryCreateRequest r) {
-        return encoded(r.displayName())+"."+encoded(r.phone())+"."+encoded(r.desiredDistrict())+"."+encoded(r.desiredDate()==null?null:r.desiredDate().toString());
+        String legacy=encoded(r.displayName())+"."+encoded(r.phone())+"."+encoded(r.desiredDistrict())+"."+encoded(r.desiredDate()==null?null:r.desiredDate().toString());
+        String note=note(r);
+        if(r.housingAreaSqm()==null&&note==null)return legacy;
+        return legacy+"."+encoded(r.housingAreaSqm()==null?null:r.housingAreaSqm().stripTrailingZeros().toPlainString())+"."+encoded(note);
     }
+    private static String note(InquiryCreateRequest r){return r.requestNote()==null||r.requestNote().isBlank()?null:r.requestNote().strip().replace("\r\n","\n").replace('\r','\n');}
+    private static boolean partner(InquiryKind kind){return kind==InquiryKind.MOVING||kind==InquiryKind.INTERIOR;}
     private static String encoded(String s){return Base64.getUrlEncoder().withoutPadding().encodeToString(Objects.toString(s,"").getBytes(StandardCharsets.UTF_8));}
     private static String decoded(String s){return new String(Base64.getUrlDecoder().decode(s),StandardCharsets.UTF_8);}
     private static String aad(UUID id,long member,long business){return "bm-inquiry-v1:"+id+":"+member+":"+business;}

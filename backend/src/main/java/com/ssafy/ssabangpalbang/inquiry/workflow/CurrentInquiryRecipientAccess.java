@@ -14,7 +14,7 @@ public class CurrentInquiryRecipientAccess implements InquiryRecipientAccess {
     private final CampaignAppService campaigns;
     private final ListingAppService listings;
     private final PartnerReadinessService partners;
-    public void requireEligible(InquiryKind kind,long resource,long business) {
+    public void requireEligible(InquiryKind kind,long resource,long business,String desiredDistrict) {
         String sql;
         switch(kind){
             case PRESALE -> {campaigns.detail(resource);sql="SELECT business_id FROM presale_campaign WHERE id=?";}
@@ -27,6 +27,9 @@ public class CurrentInquiryRecipientAccess implements InquiryRecipientAccess {
         }
         var ids=jdbc.query(sql,(rs,n)->rs.getLong(1),resource);
         if(ids.isEmpty()||ids.get(0)!=business)deny();
+        if((kind==InquiryKind.MOVING||kind==InquiryKind.INTERIOR)&&desiredDistrict!=null
+                &&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM partner_profile_region WHERE partner_id=? AND region_code IN ('11',?))",
+                    Boolean.class,resource,desiredDistrict)))deny();
     }
     private static void deny(){throw new BusinessException(ErrorCode.INQUIRY_RECIPIENT_UNAVAILABLE);}
 }

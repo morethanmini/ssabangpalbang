@@ -40,7 +40,7 @@ class BusinessPerformancePostgresTest {
     com.ssafy.ssabangpalbang.inquiry.workflow.InquiryWorkflowService workflow(Instant at) {
         var p=inquiryPolicy("synthetic-q1");
         return new com.ssafy.ssabangpalbang.inquiry.workflow.InquiryWorkflowService(jdbc,Clock.fixed(at,ZoneOffset.UTC),p,
-            new com.ssafy.ssabangpalbang.inquiry.workflow.InquiryCipher(p),(k,r,b)->{},access,
+            new com.ssafy.ssabangpalbang.inquiry.workflow.InquiryCipher(p),(k,r,b,district)->{},access,
             new com.ssafy.ssabangpalbang.inquiry.workflow.InquiryMetricRecorder(jdbc,
                 new ServiceMetricsService(jdbc,Clock.fixed(at,ZoneOffset.UTC),new MetricsPolicy(true,7,"synthetic-v1",true))));
     }
