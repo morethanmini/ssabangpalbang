@@ -63,8 +63,14 @@ public class AiExecutionRecorder {
 
     public void reportCompleted(Long reportId, int attemptNo,
                                 int sufficient, int insufficient) {
+        reportCompleted(reportId, attemptNo, sufficient, insufficient, null);
+    }
+
+    /** {@code generationMode}: the worker's {@code generation.mode} (LLM/STATIC), or null. */
+    public void reportCompleted(Long reportId, int attemptNo,
+                                int sufficient, int insufficient, String generationMode) {
         recordInReportTransaction("REPORT_COMPLETE_FAILED", () -> writer.completeReport(
-                reportId, attemptNo, sufficient, insufficient));
+                reportId, attemptNo, sufficient, insufficient, generationMode));
     }
 
     public void reportFailed(Long reportId, int attemptNo, String stage,

@@ -236,6 +236,16 @@ public class AiExecutionWriter {
     }
 
     public void completeReport(Long reportId, int processingAttempt, int sufficient, int insufficient) {
+        completeReport(reportId, processingAttempt, sufficient, insufficient, null);
+    }
+
+    /**
+     * Closes the run with how the result text was made (AI-014). {@code LLM}: the model wrote the
+     * adopted result. {@code STATIC}: the worker skipped the model and returned its fixed
+     * insufficient-data result. {@code null} (older worker): call, adoption and tier stay unknown.
+     */
+    public void completeReport(Long reportId, int processingAttempt, int sufficient,
+                               int insufficient, String generationMode) {
         RunAttempt current = currentReportAttempt(reportId, processingAttempt);
         if (current == null) return;
         if (current.tracked()) {
@@ -246,6 +256,7 @@ public class AiExecutionWriter {
                     .update();
             if (finished > 0) {
                 closeReportRun(current, "SUCCEEDED");
+                recordReportGeneration(current, generationMode);
             }
         }
         jdbc.sql("""
@@ -279,6 +290,18 @@ public class AiExecutionWriter {
         insertEvents(List.of(new EventRow(current.runId(), current.eventAttemptNo(), "FAILED",
                 stage, errorCode, null, null, null,
                 "report:" + reportId + ":" + processingAttempt + ":failed")));
+    }
+
+    private void recordReportGeneration(RunAttempt current, String generationMode) {
+        ReportGenerationOutcome outcome = ReportGenerationOutcome.of(generationMode);
+        if (outcome == null) return;
+        jdbc.sql("""
+                UPDATE ai_execution_run SET ai_called=:called, result_adopted=:adopted,
+                    fallback_tier=:tier
+                WHERE id=:id AND attempt_count=:attempt AND status='SUCCEEDED'
+                """).param("called", outcome.aiCalled()).param("adopted", outcome.resultAdopted())
+                .param("tier", outcome.fallbackTier()).param("id", current.runId())
+                .param("attempt", current.attemptNo()).update();
     }
 
     private void closeReportRun(RunAttempt current, String status) {

@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
@@ -39,6 +40,7 @@ public class ReportDetailService {
     private final ObjectMapper objectMapper;
     private final Validator validator;
     private final ReportPublicationService reportPublicationService;
+    private final AiGenerationDisplayService aiGenerationDisplayService;
 
     @Transactional(readOnly = true)
     public ReportDetailResponse getDetail(Long memberId, Long reportId) {
@@ -146,7 +148,10 @@ public class ReportDetailService {
                 row.postId(),
                 row.completedAt(),
                 row.updatedAt(),
-                findPublication(reportId)
+                findPublication(reportId),
+                // 반드시 이 트랜잭션의 마지막 DB 접근이어야 한다(PG는 실패한 문장 뒤 트랜잭션을
+                // 중단시킨다). 인자는 왼쪽부터 평가되므로 findPublication 뒤에 둔다.
+                aiGenerationDisplayService.forReport(reportId, row.status().name())
         );
     }
 
