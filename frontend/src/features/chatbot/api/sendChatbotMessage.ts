@@ -10,8 +10,9 @@ import { ChatbotApiError, type SendChatbotMessageResult } from './types';
  * 반환된 assistantMessage.messageId를 로딩 버블로 두고, polling 정보로 이력을 폴링한다.
  * 답변 생성 중 재전송 시 409 CHATBOT_RESPONSE_IN_PROGRESS가 난다.
  *
- * location은 사용자가 "내 위치 기준"을 고른 질문에만 붙인다(FE-001). 근거 계약 v2 요청
- * `location`은 BE-002와 함께 서버에 들어올 예정이라, 그 전까지 서버는 이 필드를 무시한다.
+ * location은 사용자가 "내 위치 기준"을 고른 질문에만 붙인다(FE-001). 서버는 근거 계약 v2 요청
+ * `location`을 받아 검증하고(잘못된 위치는 질문을 막지 않고 무시), 장소 검색 연결(BE-002) 전까지는
+ * 답변에 쓰지 않는다.
  */
 export async function sendChatbotMessage(
   apartmentId: number,
