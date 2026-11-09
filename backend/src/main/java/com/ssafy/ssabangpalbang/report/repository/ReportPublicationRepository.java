@@ -333,19 +333,22 @@ public class ReportPublicationRepository {
         return value == null ? null : ((Number) value).longValue();
     }
 
-    /** BE-010 2단계: 스터디장이 가리거나 고친 공개 문장. */
+    /**
+     * BE-010 2단계: 스터디장이 가린 공개 문장. 지금은 HIDE만 읽는다(문장 고치기는 재동의 정책 결정 전까지 쓰지 않음,
+     * replacement_text 열은 그때를 위해 비워 둔다).
+     */
     public List<ReportPublicationTextOverride> findTextOverrides(Long reportId) {
         return jdbc.sql("""
-                        SELECT field_key, action, replacement_text, source_text_sha256
+                        SELECT field_key, source_text_sha256
                         FROM report_publication_text_override
                         WHERE report_id = :reportId
+                          AND action = 'HIDE'
                         ORDER BY field_key
                         """)
                 .param("reportId", reportId)
                 .query((rs, row) -> new ReportPublicationTextOverride(
                         rs.getString("field_key"),
-                        ReportPublicationTextOverride.Action.valueOf(rs.getString("action")),
-                        rs.getString("replacement_text"),
+                        ReportPublicationTextOverride.Action.HIDE,
                         rs.getString("source_text_sha256")
                 ))
                 .list();
@@ -356,10 +359,10 @@ public class ReportPublicationRepository {
         jdbc.sql("""
                         INSERT INTO report_publication_text_override
                             (report_id, field_key, action, replacement_text, source_text_sha256, updated_by)
-                        VALUES (:reportId, :fieldKey, :action, :text, :sha, :updatedBy)
+                        VALUES (:reportId, :fieldKey, :action, NULL, :sha, :updatedBy)
                         ON CONFLICT (report_id, field_key) DO UPDATE
                         SET action = EXCLUDED.action,
-                            replacement_text = EXCLUDED.replacement_text,
+                            replacement_text = NULL,
                             source_text_sha256 = EXCLUDED.source_text_sha256,
                             updated_by = EXCLUDED.updated_by,
                             updated_at = now()
@@ -367,7 +370,6 @@ public class ReportPublicationRepository {
                 .param("reportId", reportId)
                 .param("fieldKey", override.fieldKey())
                 .param("action", override.action().name())
-                .param("text", override.replacementText())
                 .param("sha", override.sourceTextSha256())
                 .param("updatedBy", updatedBy)
                 .update();

@@ -129,10 +129,10 @@ public class ReportPublicationController {
 
     @PutMapping("/api/v1/reports/{reportId}/publication/text-overrides")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "공개 전 위험 문장 가리기·고치기",
+    @Operation(summary = "공개 전 위험 문장 가리기",
             description = "스터디장만. 공개 전 점검 textRisks에 있는 필드만 가능합니다(아니면 409 REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED). "
-                    + "HIDE는 고정 문구로 가리고, REPLACE는 text로 고칩니다(같은 개인정보 검사를 통과해야 하며 아니면 409 REPORT_PUBLICATION_TEXT_RISK). "
-                    + "원본 리포트는 바뀌지 않고 다음 공개 버전부터 반영됩니다. 같은 필드를 다시 보내면 덮어씁니다.")
+                    + "action은 HIDE만 받으며 공개본에서 고정 문구 [비공개 처리됨]으로 바뀝니다. 문장 고치기는 기록 작성자 재동의 정책 결정 후 지원합니다. "
+                    + "원본 리포트·상세·자동 게시글·RAG는 바뀌지 않고 다음 공개 버전부터 반영됩니다. 같은 필드를 다시 보내면 덮어씁니다.")
     public ApiResponse<Void> saveTextOverride(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long reportId,
@@ -144,8 +144,8 @@ public class ReportPublicationController {
 
     @DeleteMapping("/api/v1/reports/{reportId}/publication/text-overrides")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "문장 가리기·고치기 되돌리기",
-            description = "스터디장만. 해당 필드의 가림·수정을 지웁니다. 없어도 성공합니다.")
+    @Operation(summary = "문장 가리기 되돌리기",
+            description = "스터디장만. 해당 필드의 가림을 지웁니다. 없어도 성공합니다. 살아 있는 공개본은 바뀌지 않습니다.")
     public ApiResponse<Void> deleteTextOverride(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long reportId,
@@ -176,8 +176,8 @@ public class ReportPublicationController {
         WITHDRAW_SUCCESS("REPORT_PUBLICATION_WITHDRAW_SUCCESS", "공개본을 철회했습니다."),
         CONSENT_REVOKE_SUCCESS("REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS", "공개 동의를 철회했습니다."),
         PHOTO_REVOKE_SUCCESS("REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS", "사진 공개 사본 승인을 철회했습니다."),
-        TEXT_OVERRIDE_SAVE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS", "공개 문장을 가리거나 고쳤습니다."),
-        TEXT_OVERRIDE_DELETE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS", "공개 문장 가림·수정을 되돌렸습니다.");
+        TEXT_OVERRIDE_SAVE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS", "공개 문장을 가렸습니다."),
+        TEXT_OVERRIDE_DELETE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS", "공개 문장 가림을 되돌렸습니다.");
 
         private final String code;
         private final String message;

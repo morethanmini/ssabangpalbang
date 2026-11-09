@@ -53,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -91,6 +92,8 @@ class ReportPublicationPostgresTest {
     private static JdbcClient jdbcClient;
 
     private ReportPublicationService service;
+    private MemberRepository members;
+    private UgcRulesAgreementService ugcRules;
     private long leader;
     private long participant;
     private long outsider;
@@ -116,7 +119,8 @@ class ReportPublicationPostgresTest {
 
     @BeforeEach
     void setUp() {
-        MemberRepository members = mock(MemberRepository.class);
+        members = mock(MemberRepository.class);
+        ugcRules = mock(UgcRulesAgreementService.class);
         Member active = mock(Member.class);
         when(active.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(members.findById(anyLong())).thenReturn(Optional.of(active));
@@ -132,7 +136,7 @@ class ReportPublicationPostgresTest {
                 new PublicTextPrivacyInspector(),
                 new PublicTextResidualRiskDetector(),
                 urls,
-                mock(UgcRulesAgreementService.class)
+                ugcRules
         );
         seed("임장 리포트", "단지 동선이 편합니다");
     }
@@ -215,14 +219,14 @@ class ReportPublicationPostgresTest {
         assertThat(before.textRisks().get(1).reasons()).contains("PHONE");
         assertThat(before.textRisks().toString()).doesNotContain("010-1234-5678");
 
-        service.saveTextOverride(leader, reportId, new ReportPublicationTextOverrideRequest("title", Action.HIDE, null));
-        service.saveTextOverride(leader, reportId,
-                new ReportPublicationTextOverrideRequest("summary", Action.REPLACE, "  관리실로 문의하면 됩니다 "));
+        hide("title");
+        hide("summary");
         assertThat(service.preview(leader, reportId).textRiskCount()).isZero();
         ReportPublicationResponse published = service.publish(leader, reportId);
 
         assertThat(published.content().title()).isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
-        assertThat(published.content().summary()).isEqualTo("관리실로 문의하면 됩니다");
+        assertThat(published.content().summary()).isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
+        assertThat(published.content().topPositiveFeatures().get(0).summary()).isEqualTo("밤에도 조용합니다");
         String stored = jdbc.queryForObject(
                 "SELECT CAST(content_json AS TEXT) FROM report_publication WHERE id = ?", String.class,
                 published.publicationId());
@@ -232,42 +236,111 @@ class ReportPublicationPostgresTest {
     }
 
     @Test
-    void BE010_위험이_아닌_필드나_위험한_대체_문장은_저장하지_않고_스터디장만_고친다() {
+    void BE010_위험이_아닌_필드와_스터디장이_아닌_회원은_가리지_못한다() {
         seed("임장 리포트", "관리실 010-1234-5678로 연락");
         consentAll();
+        long otherLeader = leader;
+        long otherReport = reportId;
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
 
-        assertError(() -> service.saveTextOverride(leader, reportId,
-                        new ReportPublicationTextOverrideRequest("title", Action.HIDE, null)),
-                ErrorCode.REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED);
-        assertError(() -> service.saveTextOverride(leader, reportId,
-                        new ReportPublicationTextOverrideRequest("summary", Action.REPLACE, "관리실 02-123-4567")),
-                ErrorCode.REPORT_PUBLICATION_TEXT_RISK);
-        assertError(() -> service.saveTextOverride(leader, reportId,
-                        new ReportPublicationTextOverrideRequest("summary", Action.REPLACE, "   ")),
-                ErrorCode.INVALID_INPUT_VALUE);
-        assertError(() -> service.saveTextOverride(leader, reportId,
-                        new ReportPublicationTextOverrideRequest("summary", Action.HIDE, "같이 보냄")),
-                ErrorCode.INVALID_INPUT_VALUE);
-        assertError(() -> service.saveTextOverride(leader, reportId,
-                        new ReportPublicationTextOverrideRequest("categories.9.summary", Action.HIDE, null)),
-                ErrorCode.INVALID_INPUT_VALUE);
+        assertError(() -> hide("title"), ErrorCode.REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED);
+        assertError(() -> hide("categories.9.summary"), ErrorCode.INVALID_INPUT_VALUE);
         assertError(() -> service.saveTextOverride(participant, reportId,
-                        new ReportPublicationTextOverrideRequest("summary", Action.HIDE, null)),
+                        new ReportPublicationTextOverrideRequest("summary", Action.HIDE)),
+                ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        // 다른 스터디의 스터디장은 이 리포트를 가리거나 되돌리지 못한다(IDOR).
+        assertError(() -> service.saveTextOverride(otherLeader, reportId,
+                        new ReportPublicationTextOverrideRequest("summary", Action.HIDE)),
+                ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        assertError(() -> service.deleteTextOverride(otherLeader, reportId, "summary"),
                 ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         assertError(() -> service.deleteTextOverride(participant, reportId, "summary"),
                 ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        assertError(() -> service.saveTextOverride(leader, 999_999_999L,
+                        new ReportPublicationTextOverrideRequest("summary", Action.HIDE)),
+                ErrorCode.REPORT_NOT_FOUND);
         assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM report_publication_text_override WHERE report_id = ?", Long.class, reportId))
-                .isZero();
+                "SELECT count(*) FROM report_publication_text_override WHERE report_id IN (?, ?)",
+                Long.class, reportId, otherReport)).isZero();
+    }
+
+    @Test
+    void BE010_비활성_회원_제재_회원_생성_미완료_리포트는_가리지_못한다() {
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        Member withdrawn = mock(Member.class);
+        when(withdrawn.getStatus()).thenReturn(MemberStatus.WITHDRAWN);
+        when(members.findById(leader)).thenReturn(Optional.of(withdrawn));
+        assertError(() -> hide("summary"), ErrorCode.MEMBER_NOT_FOUND);
+        assertError(() -> service.deleteTextOverride(leader, reportId, "summary"), ErrorCode.MEMBER_NOT_FOUND);
+        long withdrawnReport = reportId;
+
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED)).when(ugcRules).requireWritable(leader);
+        assertError(() -> hide("summary"), ErrorCode.UGC_RULES_AGREEMENT_REQUIRED);
+        long sanctionedReport = reportId;
+
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        jdbc.update("UPDATE report SET status = 'FAILED', progress_stage = NULL, completed_at = NULL, "
+                + "result_json = NULL WHERE id = ?", reportId);
+        assertError(() -> hide("summary"), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM report_publication_text_override WHERE report_id IN (?, ?, ?)",
+                Long.class, withdrawnReport, sanctionedReport, reportId)).isZero();
+    }
+
+    @Test
+    void BE010_라벨과_참여자_의견도_키로_가리고_공개본_나머지는_그대로다() {
+        seed("임장 리포트", "요약");
+        jdbc.update("UPDATE report SET result_json = ?::jsonb WHERE id = ?",
+                RESULT_JSON.formatted("임장 리포트", "요약")
+                        .replace("\"label\": \"조용함\"", "\"label\": \"101동 1203호 조용함\"")
+                        .replace("\"summary\": \"조용해요\"", "\"summary\": \"010-2222-3333로 연락 주세요\""),
+                reportId);
+        consentAll();
+        assertThat(service.preview(leader, reportId).textRisks())
+                .extracting(ReportPublicationPreviewResponse.TextRisk::fieldKey)
+                .containsExactly("topPositiveFeatures.0.label", "categories.0.participantOpinions.0.summary");
+
+        hide("topPositiveFeatures.0.label");
+        hide("categories.0.participantOpinions.0.summary");
+        ReportPublicationResponse published = service.publish(leader, reportId);
+
+        assertThat(published.content().topPositiveFeatures().get(0).label())
+                .isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
+        assertThat(published.content().topPositiveFeatures().get(0).summary()).isEqualTo("밤에도 조용합니다");
+        assertThat(published.content().categories().get(0).participantOpinions().get(0).summary())
+                .isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
+        assertThat(published.content().categories().get(0).participantOpinions().get(0).participantLabel())
+                .isEqualTo("참여자 1");
+        assertThat(published.content().categories().get(0).summary()).isEqualTo("소음이 적습니다");
+    }
+
+    @Test
+    void BE010_공개_중에_가림을_바꿔도_살아_있는_공개본은_그대로고_철회_후_재공개에_반영된다() {
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        consentAll();
+        hide("summary");
+        ReportPublicationResponse first = service.publish(leader, reportId);
+
+        service.deleteTextOverride(leader, reportId, "summary");
+        assertThat(service.get(outsider, first.publicationId()).content().summary())
+                .isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
+        assertThat(service.publish(leader, reportId).publicationId()).isEqualTo(first.publicationId());
+
+        service.withdraw(leader, reportId);
+        assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_TEXT_RISK);
+        hide("summary");
+        ReportPublicationResponse second = service.publish(leader, reportId);
+        assertThat(second.version()).isEqualTo(2);
+        assertThat(second.content().summary()).isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
     }
 
     @Test
     void BE010_가림은_덮어쓰고_되돌릴_수_있으며_원본_문장이_바뀌면_적용하지_않는다() {
         seed("임장 리포트", "관리실 010-1234-5678로 연락");
         consentAll();
-        service.saveTextOverride(leader, reportId,
-                new ReportPublicationTextOverrideRequest("summary", Action.REPLACE, "관리실 문의"));
-        service.saveTextOverride(leader, reportId, new ReportPublicationTextOverrideRequest("summary", Action.HIDE, null));
+        hide("summary");
+        hide("summary");
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM report_publication_text_override WHERE report_id = ?", Long.class, reportId))
                 .isEqualTo(1L);
@@ -277,7 +350,7 @@ class ReportPublicationPostgresTest {
         service.deleteTextOverride(leader, reportId, "summary");
         assertThat(service.preview(leader, reportId).textRiskCount()).isEqualTo(1);
 
-        service.saveTextOverride(leader, reportId, new ReportPublicationTextOverrideRequest("summary", Action.HIDE, null));
+        hide("summary");
         jdbc.update("UPDATE report SET result_json = ?::jsonb WHERE id = ?",
                 RESULT_JSON.formatted("임장 리포트", "관리실 010-9999-0000로 연락"), reportId);
         assertThat(service.preview(leader, reportId).textRisks())
@@ -677,6 +750,10 @@ class ReportPublicationPostgresTest {
 
         assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
         assertThat(service.preview(leader, reportId).publicationId()).isNull();
+    }
+
+    private void hide(String fieldKey) {
+        service.saveTextOverride(leader, reportId, new ReportPublicationTextOverrideRequest(fieldKey, Action.HIDE));
     }
 
     private void consentAll() {

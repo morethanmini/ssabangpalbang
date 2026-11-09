@@ -297,7 +297,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "residence_application_evidence(evidence_file_id)->residence_evidence_file(id)",
             "residence_application_evidence(application_id)->residence_application(id)",
             "residence_application_event(application_id)->residence_application(id)",
-            "residence_application_event(admin_id)->admin_account(id)"
+            "residence_application_event(admin_id)->admin_account(id)",
+            // V112 report_publication_text_override(32 BE-010)
+            "report_publication_text_override(report_id)->report(id)",
+            "report_publication_text_override(updated_by)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -427,7 +430,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "bm_billing_invoice(contract_id,period_from,period_to)",
             "bm_billing_source(source_id)",
             "bm_billing_payment(reversal_of)",
-            "bm_billing_operation(business_id,request_id)"
+            "bm_billing_operation(business_id,request_id)",
+            // V112 report_publication_text_override(32 BE-010)
+            "report_publication_text_override(report_id,field_key)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -934,6 +939,9 @@ class Be033ErdV7ConstraintPostgresTest {
         m.put("bm_inquiry.ck_partner_progress_completion",List.of("partner_stage","completed","partner_member_confirmation","partner_recipient_confirmation","confirmed","partner_completed_at is not null","partner_review_status","approved","on_hold"));
         m.put("bm_inquiry.ck_partner_progress_kind",List.of("kind","moving","interior","partner_stage","pending","partner_member_confirmation","partner_recipient_confirmation","partner_review_status","partner_service_date is null","partner_evidence_reference is null","partner_completed_at is null"));
         m.put("bm_inquiry_action.ck_inquiry_action_partner_subject",List.of("partner_subject is null","member","recipient","operator"));
+        // V112 report_publication_text_override(32 BE-010): 앱은 HIDE만 쓴다(REPLACE는 재동의 정책 결정 후).
+        m.put("report_publication_text_override.ck_report_publication_text_override_action",
+                List.of("action","hide","replace","replacement_text is null","replacement_text is not null"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));

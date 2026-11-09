@@ -218,8 +218,9 @@ public class ReportPublicationService {
     }
 
     /**
-     * BE-010 2단계: 스터디장이 원본 문장 기준으로 개인정보 확인이 필요한 필드를 가리거나 고친다.
-     * 원본 result_json은 바꾸지 않고 다음 공개 버전부터 반영한다. 위험이 없는 필드는 고칠 수 없다(일반 편집 기능이 아님).
+     * BE-010 2단계: 스터디장이 원본 문장 기준으로 개인정보 확인이 필요한 필드를 가린다.
+     * 원본 result_json은 바꾸지 않고 다음 공개 버전부터 반영한다. 위험이 없는 필드는 가릴 수 없다(일반 편집 기능이 아님).
+     * 문장 고치기는 스터디장이 쓴 문장이 기록 작성자 동의 없이 공개되므로 재동의 정책이 정해질 때까지 열지 않는다.
      */
     @Transactional
     public void saveTextOverride(Long memberId, Long reportId, ReportPublicationTextOverrideRequest request) {
@@ -244,41 +245,22 @@ public class ReportPublicationService {
         if (riskReasons(field.value()).isEmpty()) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED);
         }
-        String replacement = null;
-        if (request.action() == ReportPublicationTextOverride.Action.REPLACE) {
-            replacement = request.text() == null ? "" : request.text().strip();
-            if (replacement.isEmpty() || replacement.length() > field.maxLength()) {
-                throw new BusinessException(
-                        ErrorCode.INVALID_INPUT_VALUE,
-                        Map.of("field", "text", "maxLength", field.maxLength())
-                );
-            }
-            if (!riskReasons(replacement).isEmpty()) {
-                throw new BusinessException(ErrorCode.REPORT_PUBLICATION_TEXT_RISK, Map.of("textRiskCount", 1));
-            }
-        } else if (request.text() != null) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_INPUT_VALUE,
-                    Map.of("field", "text", "reason", "HIDE에는 text를 보내지 않습니다.")
-            );
-        }
         repository.upsertTextOverride(
                 reportId,
                 new ReportPublicationTextOverride(
                         field.key(),
                         request.action(),
-                        replacement,
                         ReportPublicationTextFields.sha256(field.value())
                 ),
                 memberId
         );
     }
 
-    /** 가림·수정을 되돌린다. 없어도 성공한다. */
+    /** 가림을 되돌린다. 없어도 성공한다. 저장·공개와 같은 리포트 행 잠금으로 직렬화한다. */
     @Transactional
     public void deleteTextOverride(Long memberId, Long reportId, String fieldKey) {
         validateActiveMember(memberId);
-        SourceRow source = source(reportId);
+        SourceRow source = lockedSource(reportId);
         if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
@@ -481,7 +463,7 @@ public class ReportPublicationService {
         };
     }
 
-    /** 원본 문장의 해시가 같은 가림·수정만 적용한다. 리포트가 다시 생성돼 문장이 바뀌었으면 무시해 다시 위험으로 보이게 한다. */
+    /** 원본 문장의 해시가 같은 가림만 적용한다. 리포트가 다시 생성돼 문장이 바뀌었으면 무시해 다시 위험으로 보이게 한다. */
     private ReportPublicationContent.Text applyTextOverrides(Long reportId, ReportPublicationContent.Text original) {
         List<ReportPublicationTextOverride> overrides = repository.findTextOverrides(reportId);
         if (overrides.isEmpty()) {

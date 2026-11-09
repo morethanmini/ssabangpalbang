@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.Metrics;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.ParticipantOpinion;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationContent.Text;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest.OpinionType;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -76,6 +77,17 @@ class ReportPublicationTextFieldsTest {
         assertThat(new PublicTextPrivacyInspector().inspect(ReportPublicationTextFields.HIDDEN_TEXT)).isEmpty();
         assertThat(new PublicTextResidualRiskDetector().hasRisk(ReportPublicationTextFields.HIDDEN_TEXT)).isFalse();
         assertThat(ReportPublicationTextFields.HIDDEN_TEXT).isNotEqualTo(PublicTextResidualRiskDetector.HELD_PLACEHOLDER);
+    }
+
+    @Test
+    void 미리보기_위험_항목에는_문장_원문이나_해시가_없고_가림만_있다() {
+        assertThat(java.util.Arrays.stream(ReportPublicationPreviewResponse.TextRisk.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName))
+                .containsExactly("fieldKey", "reasons");
+        assertThat(ReportPublicationTextOverride.Action.values())
+                .containsExactly(ReportPublicationTextOverride.Action.HIDE);
+        assertThat(new ReportPublicationTextOverride("summary", ReportPublicationTextOverride.Action.HIDE, "x")
+                .resolvedText()).isEqualTo("[비공개 처리됨]");
     }
 
     @Test

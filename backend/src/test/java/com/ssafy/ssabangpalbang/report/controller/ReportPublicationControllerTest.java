@@ -102,8 +102,30 @@ class ReportPublicationControllerTest {
                 .andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS"));
 
         verify(service).saveTextOverride(7L, 5L, new ReportPublicationTextOverrideRequest(
-                "categories.0.participantOpinions.1.summary", ReportPublicationTextOverride.Action.HIDE, null));
+                "categories.0.participantOpinions.1.summary", ReportPublicationTextOverride.Action.HIDE));
         verify(service).deleteTextOverride(7L, 5L, "summary");
+    }
+
+    @Test
+    void 문장_고치기_REPLACE는_재동의_정책_결정_전이라_400이다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/text-overrides").header("Authorization", "Bearer tok")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fieldKey\":\"summary\",\"action\":\"REPLACE\",\"text\":\"새 문장\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 로그인하지_않으면_문장을_가리거나_되돌리지_못한다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/text-overrides")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fieldKey\":\"summary\",\"action\":\"HIDE\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/v1/reports/5/publication/text-overrides").param("fieldKey", "summary"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(service);
     }
 
     @Test

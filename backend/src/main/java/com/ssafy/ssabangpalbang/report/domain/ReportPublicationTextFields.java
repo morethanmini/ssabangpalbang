@@ -25,8 +25,8 @@ import java.util.Map;
  */
 public final class ReportPublicationTextFields {
 
-    /** 가린 문장 대신 공개본에 들어가는 고정 문구. 숫자가 없어 개인정보 검사에 걸리지 않는다. */
-    public static final String HIDDEN_TEXT = "[작성자가 비공개 처리함]";
+    /** 스터디장이 가린 문장 대신 공개본에 들어가는 고정 문구. 숫자가 없어 개인정보 검사에 걸리지 않는다. */
+    public static final String HIDDEN_TEXT = "[비공개 처리됨]";
 
     static final int TITLE_MAX_LENGTH = 120;
     static final int SUMMARY_MAX_LENGTH = 2000;
