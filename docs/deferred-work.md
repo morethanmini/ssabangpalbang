@@ -161,3 +161,19 @@
 - source_spec: `docs/review/spec-geo-candidate-recommend.md`
   summary: Be033ErdV7ConstraintPostgresTest 제약 매니페스트에 BM·사진 기능 테이블 제약을 추가한다.
   evidence: V83·V89·V93~V95·V97(field_photo_draft, business_performance, bm_billing 등 18개 테이블) 제약 104개가 실제 스키마에만 있어 제약 목록 일치 테스트가 실패한다(geo-candidate-recommend 검증 중 확인, 이번 변경과 무관).
+
+- source_spec: `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md`
+  summary: 운영 비밀값(내부 토큰·DB·Redis 비밀번호·외부 키)을 범용으로 교체하는 ops 단계를 만든다(CD 락, 파일 백업, 짝 서비스 동시 f104-compose 재생성, 실패 시 복원, 보호 환경변수 기준 갱신).
+  evidence: 현재 envapply.sh는 SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL·PUBLIC_BASE_URL 두 키만 다루고 app만 재생성하며, GMS_KEY는 lib.sh PROTECTED_ENV라 교체 뒤 watch가 PROTECTED_SETTINGS_CHANGED로 실패한다. 그래서 INF-006 3-4는 수동 절차로 적었다.
+
+- source_spec: `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md`
+  summary: 운영 compose app environment에 KMA_WEATHER_ALERT_SERVICE_KEY를 연결할지 정하고, 연결하면 .env.prod.example에도 추가한다.
+  evidence: application.yaml은 ${KMA_WEATHER_ALERT_SERVICE_KEY:}를 읽지만 infra/docker-compose.prod.yml app environment에는 이 키가 없어 .env.prod에 넣어도 컨테이너에 전달되지 않는다(로컬 infra/.env.example에만 있음).
+
+- source_spec: `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md`
+  summary: 운영 SMTP를 설정한다(제공자·발신 계정 결정 → `.env.prod` `MAIL_*` → app 재생성). 비밀번호 재설정 코드 메일(BE-002)이 지금 운영에서 발송되지 않는다.
+  evidence: 2026-11-09 운영 app 컨테이너의 MAIL_HOST·MAIL_USERNAME·MAIL_PASSWORD가 모두 빈 값이고 `.env.prod`에도 MAIL_* 키가 없다. `SmtpEmailSender`는 `spring.mail.host`가 있을 때만 등록돼 운영은 `NoOpEmailSender`로 동작한다(INF-006 문서 A11·R9).
+
+- source_spec: `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md`
+  summary: 운영 `.env.prod`의 KAKAO_CLIENT_SECRET·KAKAO_REST_API_KEY·NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 사본을 정리한다(실제 적용 값은 oauth.override.yml). 지우거나 "override가 정본" 주석을 단다.
+  evidence: 2026-11-09 두 파일 모두에 같은 키 이름이 있고 oauth.override.yml 쪽이 리터럴 값이라 컨테이너에는 override 값이 들어간다. `.env.prod`만 고치면 반영되지 않아 교체 실수 위험이 있다(값 일치 여부는 확인하지 않음, INF-006 문서 2-2·R11).
