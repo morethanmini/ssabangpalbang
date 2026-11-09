@@ -516,8 +516,8 @@ class ChatbotAnswerWriterTest {
 
     @Test
     void p1_장소_질문_답변에는_내_위치_기준_검색_결과를_붙인다() {
-        ChatbotAnswerRequestedEvent.SearchPoint point =
-                new ChatbotAnswerRequestedEvent.SearchPoint(37.5, 127.0);
+        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin point =
+                new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin(7L, 37.5, 127.0);
         ChatbotAnswerRequestedEvent placeEvent = new ChatbotAnswerRequestedEvent(
                 CONVERSATION_ID, MESSAGE_ID, 15L, "래미안 옥수 리버젠", "근처 편의점 있어?", point
         );
@@ -537,15 +537,33 @@ class ChatbotAnswerWriterTest {
     }
 
     @Test
-    void p2_AI_답변이_실패하면_장소를_검색하지_않는다() {
+    void p2_AI_답변이_실패하면_장소를_검색하지_않고_넘겨받은_위치는_버린_것으로_남긴다() {
+        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin point =
+                new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin(7L, 37.5, 127.0);
         when(aiClient.generateAnswer(any())).thenThrow(new IllegalStateException("down"));
 
         writer.generate(new ChatbotAnswerRequestedEvent(
-                CONVERSATION_ID, MESSAGE_ID, 15L, "래미안 옥수 리버젠", "근처 편의점 있어?"
+                CONVERSATION_ID, MESSAGE_ID, 15L, "래미안 옥수 리버젠", "근처 편의점 있어?", point
         ));
 
         assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
         assertThat(message.getPlacesJson()).isNull();
-        org.mockito.Mockito.verifyNoInteractions(placeAnswerService);
+        verify(placeAnswerService).recordDiscardedLocation(point);
+        verify(placeAnswerService, org.mockito.Mockito.never()).searchJson(any(), any(), any(), any());
+    }
+
+    @Test
+    void p3_빈_답변으로_실패해도_넘겨받은_위치는_버린_것으로_남긴다() {
+        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin point =
+                new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin(7L, 37.5, 127.0);
+        when(aiClient.generateAnswer(any()))
+                .thenReturn(aiResponse("WEB", "웹 기반", " ", List.of()));
+
+        writer.generate(new ChatbotAnswerRequestedEvent(
+                CONVERSATION_ID, MESSAGE_ID, 15L, "래미안 옥수 리버젠", "근처 편의점 있어?", point
+        ));
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
+        verify(placeAnswerService).recordDiscardedLocation(point);
     }
 }

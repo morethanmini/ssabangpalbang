@@ -2,8 +2,8 @@ package com.ssafy.ssabangpalbang.chatbot.controller;
 
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse;
-import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.BasisPolicyBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.MessageBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.PollingBody;
@@ -199,7 +199,7 @@ class ChatbotAskControllerTest {
     }
 
     @Test
-    void l1_장소_질문의_유효한_위치는_기준_좌표로_넘기고_원장에_USED로_남긴다() throws Exception {
+    void l1_장소_질문의_유효한_위치는_검색_원점으로_넘기고_원장은_실제_검색_때_남긴다() throws Exception {
         when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘"), any()))
                 .thenReturn(response());
 
@@ -211,15 +211,9 @@ class ChatbotAskControllerTest {
                         .value("CHATBOT_MESSAGE_ACCEPTED"));
 
         org.mockito.Mockito.verify(askService).ask(15L, 41L, 7L, "근처 마트 알려줘",
-                new ChatbotAnswerRequestedEvent.SearchPoint(37.50123, 127.03912));
-        // 장소 검색 기준 좌표로 쓰므로 USED로 남긴다(BE-002). 좌표는 원장에 넘기지 않는다.
-        org.mockito.Mockito.verify(locationUsageRecorder).record(
-                7L,
-                LocationUsagePurpose.CHATBOT_LOCATION,
-                LocationUsageOutcome.USED,
-                null,
-                null
-        );
+                new PlaceSearchOrigin(7L, 37.50123, 127.03912));
+        // USED는 실제 카카오 검색 때 ChatbotPlaceAnswerService가 남긴다. 질문 접수 시점에는 남기지 않는다.
+        verifyNoInteractions(locationUsageRecorder);
     }
 
     @Test
@@ -243,16 +237,16 @@ class ChatbotAskControllerTest {
 
     @Test
     void l1_원장_기록이_실패해도_질문은_202로_처리한다() throws Exception {
-        when(askService.ask(eq(15L), eq(41L), eq(7L), eq("근처 마트 알려줘"), any()))
+        when(askService.ask(eq(15L), eq(41L), eq(7L), any(), any()))
                 .thenReturn(response());
         org.mockito.Mockito.doThrow(new LocationLedgerUnavailableException(
                 LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()
         )).when(locationUsageRecorder).record(7L, LocationUsagePurpose.CHATBOT_LOCATION,
-                LocationUsageOutcome.USED, null, null);
+                LocationUsageOutcome.RECEIVED_UNUSED, null, null);
 
-        mockMvc.perform(ask(locationBody(
-                        "37.50123", "127.03912", "25.5",
-                        OffsetDateTime.now().minusSeconds(30).toString())))
+        mockMvc.perform(ask("{\"content\":\"관리비 어때?\",\"location\":{"
+                        + "\"latitude\":37.50123,\"longitude\":127.03912,\"accuracy\":25.5,"
+                        + "\"capturedAt\":\"" + OffsetDateTime.now().minusSeconds(30) + "\"}}"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.code")
                         .value("CHATBOT_MESSAGE_ACCEPTED"));

@@ -15090,7 +15090,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 
 #### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
 
-주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
+주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 장소 질문이어도 검색 기준이 없으면(유효한 내 위치가 없고 단지 좌표도 없을 때) `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
 
 ```json
 "placeSearch": {
@@ -15101,6 +15101,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
   "facilityLabel": "편의점",
   "locationBasis": "CURRENT_LOCATION",
   "radiusMeters": 2000,
+  "distanceRoundingMeters": 100,
   "provider": "KAKAO_LOCAL",
   "retrievedAt": "2026-11-09T16:00:00+09:00",
   "notice": null,
@@ -15112,7 +15113,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
       "address": "서울 성동구 독서당로 1",
       "latitude": 37.54321,
       "longitude": 127.01234,
-      "distanceMeters": 120,
+      "distanceMeters": 100,
       "placeUrl": "https://place.map.kakao.com/26338954"
     }
   ]
@@ -15127,15 +15128,18 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `facilityType`·`facilityLabel` | 검색한 시설 종류와 화면 이름. 일반 "학교" 질문은 초등학교로 찾는다 |
 | `locationBasis` | `CURRENT_LOCATION`(질문 때 보낸 유효한 `location`) / `APARTMENT_CENTER`(단지 좌표). 유실 복구로 다시 생성된 답변은 좌표가 없어 단지 중심 기준이다 |
 | `radiusMeters` | 검색 반경(서버 설정 `ssabangpalbang.chatbot.place.default-radius-meters`, 기본 2000) |
+| `distanceRoundingMeters` | 내 위치 기준이면 `100`(거리를 100m 단위로 반올림한 근사값, 앱은 "약"으로 표시), 단지 중심 기준이면 `null`(1m 단위) |
 | `provider`·`retrievedAt` | 장소 출처(`KAKAO_LOCAL`)와 검색 시각. 장소 데이터에 별도 기준일이 없어 기준 시점(`observedAt`)은 없다 |
 | `notice` | 학교 검색이면 "가까운 학교가 배정학교는 아닙니다…" 안내 |
 | `places[]` | 카카오 Local 결과 원본(장소 ID·이름·분류·주소·좌표). 반경 밖·중복은 빼고 가까운 순 최대 `max-results`(기본 10)개 |
-| `places[].distanceMeters` | 기준점에서의 **직선거리**. 도보 거리·시간이 아니다(도보는 S15P31F104-20) |
+| `places[].distanceMeters` | 기준점에서의 **직선거리**. 도보 거리·시간이 아니다(도보는 S15P31F104-20). 내 위치 기준이면 격자 중심 기준 100m 단위 근사값 |
 | `places[].placeUrl` | 카카오맵 장소 페이지(`https://place.map.kakao.com/…`)만. 앱은 이 주소로 같은 장소를 지도에서 연다. 그 밖의 주소는 null |
 
 - 장소 질문 판정: 시설 말(초·중·고등학교, 학교, 어린이집, 지하철·전철, 대형마트·마트, 편의점, 은행, 공영주차장, 병원·응급실, 주민센터, 영화관 등)과 근접 표현(근처·주변·가까·어디·거리·걸어·있어 등)이 함께 있을 때만. 사진을 달라는 질문은 사진 카드(`photos`)만 붙인다.
 - 장소 값은 LLM이 만들지 않는다. 답변 문장(AI)은 장소 검색 결과를 받지 않으므로 카드와 별개로 생성된다(AI 프롬프트 연결은 후속).
-- 사용자 좌표는 저장·로그·AI 전달하지 않는다. 결과는 `chatbot_message.places_json`(V111)에 장소 원본·상태·기준점 종류만 저장한다. 검색 실패는 답변을 실패시키지 않는다.
+- **내 위치 보호**: 장소 좌표와 정밀 거리를 여러 곳 함께 남기면 원점을 되찾을 수 있어서, 내 위치 기준이면 서버가 원점을 약 500m 격자의 중심으로 바꾼 뒤 그 좌표만 카카오 Local로 보내고(외부 전송, 회원 식별자 없음), 거리는 격자 중심 기준 100m 단위로 반올림해 저장·응답한다. 같은 격자 안의 사용자는 같은 결과를 받는다. 단지 중심 기준(공개 좌표)은 그대로다.
+- 사용자 원좌표는 저장·로그·AI 전달하지 않는다. 결과는 `chatbot_message.places_json`(V111)에 장소 원본(카카오 장소 좌표 포함)·상태·기준점 종류·근사 거리만 저장한다(위치에서 파생된 값이라 챗봇 대화와 함께 탈퇴 파기 때 지운다). 검색 실패는 답변을 실패시키지 않는다.
+- 위치 이용 원장(`CHATBOT_LOCATION`)은 실제로 카카오에 검색할 때 `USED`, 받기만 하거나 답변 실패로 버린 위치는 `RECEIVED_UNUSED`로 남긴다.
 
 #### 답변 생성 실패 메시지 예시
 
@@ -15246,7 +15250,7 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 2026-11-05부터 서버가 기록. 그 전 답변은 null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | AI 응답(AI-009)에만 있다(2026-11-08, 아래 「근거 조회 결과와 웹 검색 장애」). 앱 응답·대화 이력 노출은 저장 필드(스키마 변경, 승인 필요)가 있어야 하는 선택 개선이며 현재 계획에 없다 |
-| 요청 | 선택 위치 `location` | **구현**(수신·검증 2026-10-26, 장소 검색 연결 2026-11-09 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 장소 질문이면 검색 기준 좌표로만 쓰고 응답 `placeSearch.locationBasis`로 표시한다. 저장·로그·AI 전달은 하지 않는다 |
+| 요청 | 선택 위치 `location` | **구현**(수신·검증 2026-10-26, 장소 검색 연결 2026-11-09 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 장소 질문이면 약 500m 격자 중심으로 바꿔 카카오 장소 검색에만 쓰고 응답 `placeSearch.locationBasis`로 표시한다. 원좌표 저장·로그·AI 전달은 하지 않는다 |
 | 요청 | `contractVersion` | 예약. 계약 버전은 응답(`contractVersion`)으로 구분하고, 요청 버전은 하위 호환이 깨지는 변경이 생길 때 정한다 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | **구현**(2026-11-05 S15P31F104-17). AI는 검색 결과로 출처를 만들고 LLM은 번호만 고른다. 서버는 저장 전에 아래 「서버 출처 검증」 규칙으로 한 번 더 거른다 |
 
@@ -24614,7 +24618,7 @@ POST /api/v1/apartments/15/chatbot/conversations/41/messages
 | `location.accuracy` | Number | Y | 측정 오차 반경(m) 0~1000. FE는 100m 이하만 보낸다 |
 | `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함, UTC `Z` 가능). 서버는 1분보다 미래이거나 10분보다 오래된 위치를 쓰지 않는다(FE는 2분 이내만 보낸다) |
 
-**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인한다. 유효한 위치이고 **주변 장소 질문**이면 그 좌표를 장소 검색 기준으로만 쓰고(이력 조회 `placeSearch.locationBasis = CURRENT_LOCATION`), 위치 이용 원장에 `USED`로 남긴다. 장소 질문이 아니면 받기만 하고 쓰지 않는다(원장 `RECEIVED_UNUSED`). 좌표는 **저장·로그·AI 전달하지 않는다**. **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 질문은 단지 중심 기준(`APARTMENT_CENTER`)으로 찾는다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다.
+**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인한다. 유효한 위치이고 **주변 장소 질문**이면 답변 생성 때 그 좌표를 약 500m 격자 중심으로 바꿔 카카오 장소 검색에만 쓰고(이력 조회 `placeSearch.locationBasis = CURRENT_LOCATION`, 거리는 100m 단위 근사), 실제로 검색할 때 위치 이용 원장에 `USED`로 남긴다. 장소 질문이 아니거나 답변이 실패해 쓰지 못하면 원장에 `RECEIVED_UNUSED`로 남긴다. 원좌표는 **저장·로그·AI 전달하지 않는다**. **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 질문은 단지 중심 기준(`APARTMENT_CENTER`)으로 찾는다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다.
 
 ---
 
@@ -36862,7 +36866,7 @@ URI: /api/v1/admin/auth/logout
 | `FIELD_VISIT_START_CHECK` | 임장 시작의 거리 계산 직후 | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED` | `503 LOCATION_LEDGER_UNAVAILABLE`, 세션·참여 생성 없음 |
 | `HOME_WEATHER` | 홈 좌표 파싱 성공 뒤 | `USED` | 좌표를 버리고 다음 임장/기본 위치로 응답 |
 | `APARTMENT_NEARBY_SEARCH` | 아파트 주변 검색(위치 지정) | `USED` | `503 LOCATION_LEDGER_UNAVAILABLE` |
-| `CHATBOT_LOCATION` | 챗봇 질문 본문에 `location`이 있을 때(유효 여부 무관, 서버는 쓰지 않음) | `RECEIVED_UNUSED` | 질문은 그대로 처리 |
+| `CHATBOT_LOCATION` | 장소 질문의 유효한 `location`을 카카오 장소 검색(약 500m 격자 중심)에 실제로 쓸 때 / 그 밖에 `location`을 받았지만 쓰지 않을 때(장소 질문 아님·검증 실패·답변 실패로 폐기) | `USED` / `RECEIVED_UNUSED` | 질문·답변은 그대로 처리 |
 
 - 처리 유형 `processingType`은 지금 항상 `USE`이고 `recipient`는 `null`이다. 홈 날씨가 Open-Meteo·Kakao 로컬로 좌표를 보내는 것은 목적 정의 문서(`docs/GPS_LOCATION_DECLARATION.md`)에만 적는다. `PROVIDE`·`recipient`는 144(사업자 지위) 결과에 대비해 스키마에만 둔다.
 - 좌표를 쓰기 전에 다른 이유(권한·없는 스터디·시간·입력 형식)로 거부된 요청은 기록하지 않는다. 단지 중심 좌표, 지도 화면 범위(bounds), 관리자 지오코딩은 사용자 위치가 아니라 기록하지 않는다. 데모 모드 앱이 보낸 가상 좌표는 서버가 구분할 수 없어 실제 좌표와 같이 기록한다.

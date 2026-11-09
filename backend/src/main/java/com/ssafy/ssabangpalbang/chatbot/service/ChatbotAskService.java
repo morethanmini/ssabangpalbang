@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.repository.ApartmentRepository;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse.BasisPolicyBody;
 import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
@@ -52,8 +53,9 @@ public class ChatbotAskService {
     }
 
     /**
-     * {@code currentLocation}은 검증을 통과한 「내 위치 기준」 좌표다(없으면 null, 단지 중심 기준).
-     * 장소 질문일 때만 답변 생성 이벤트로 넘기고(BE-002), 저장·로그하지 않는다.
+     * {@code currentLocation}은 검증을 통과한 「내 위치 기준」 원점이다(없으면 null, 단지 중심 기준).
+     * 장소 질문일 때만 답변 생성 이벤트로 넘기고(BE-002), 저장·로그하지 않는다. 위치 이용 원장 USED는
+     * 실제로 카카오에 검색할 때 {@code ChatbotPlaceAnswerService}가 남긴다.
      */
     @Transactional
     public ChatbotMessageCreateResponse ask(
@@ -61,7 +63,7 @@ public class ChatbotAskService {
             Long conversationId,
             Long memberId,
             String rawContent,
-            ChatbotAnswerRequestedEvent.SearchPoint currentLocation
+            PlaceSearchOrigin currentLocation
     ) {
         String content = normalize(rawContent);
 
@@ -127,10 +129,10 @@ public class ChatbotAskService {
         );
     }
 
-    /** 좌표가 있고 장소 질문일 때만 그 좌표로 장소를 찾는다. 컨트롤러의 위치 원장 기록도 같은 판정을 쓴다. */
+    /** 좌표가 있고 장소 질문일 때만 그 좌표로 장소를 찾는다. 컨트롤러는 넘기지 않는 위치만 원장에 RECEIVED_UNUSED로 남긴다. */
     public static boolean usesLocation(
             String content,
-            ChatbotAnswerRequestedEvent.SearchPoint currentLocation
+            PlaceSearchOrigin currentLocation
     ) {
         return currentLocation != null
                 && ChatbotPlaceQuestionMatcher.facilityOf(content).isPresent();

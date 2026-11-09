@@ -18,6 +18,8 @@ export interface PlaceSearchInput {
   facilityLabel?: unknown;
   locationBasis?: unknown;
   radiusMeters?: unknown;
+  /** 내 위치 기준이면 100(거리를 100m 단위로 반올림). 있으면 "약"을 붙인다. */
+  distanceRoundingMeters?: unknown;
   notice?: unknown;
   places?: unknown;
 }
@@ -54,11 +56,16 @@ export function kakaoMapUrlOrNull(value: unknown): string | null {
   return KAKAO_PLACE_URL.test(trimmed) ? trimmed : null;
 }
 
-/** 기준점에서의 직선거리. 도보 거리로 오해하지 않게 "직선"을 붙입니다. */
-export function formatStraightDistance(value: unknown): string {
+/**
+ * 기준점에서의 직선거리. 도보 거리로 오해하지 않게 "직선"을 붙입니다.
+ * 내 위치 기준(서버가 100m 단위로 반올림)이면 "약"을 붙이고, 0m는 "100m 이내"로 씁니다.
+ */
+export function formatStraightDistance(value: unknown, approximate = false): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '';
-  if (value < 1000) return `직선 ${Math.round(value)}m`;
-  return `직선 ${(value / 1000).toFixed(1)}km`;
+  const prefix = approximate ? '직선 약 ' : '직선 ';
+  if (approximate && value < 100) return '직선 100m 이내';
+  if (value < 1000) return `${prefix}${Math.round(value)}m`;
+  return `${prefix}${(value / 1000).toFixed(1)}km`;
 }
 
 function text(value: unknown): string | null {
@@ -105,6 +112,8 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
     };
   }
 
+  const approximate =
+    typeof search.distanceRoundingMeters === 'number' && search.distanceRoundingMeters > 1;
   const seen = new Set<string>();
   const places: DisplayPlace[] = [];
   const list = Array.isArray(search.places) ? (search.places as PlaceCardInput[]) : [];
@@ -119,7 +128,7 @@ export function buildPlaceSearchDisplay(search: PlaceSearchInput | null | undefi
       name,
       category: text(place.category),
       address: text(place.address),
-      distanceLabel: formatStraightDistance(place.distanceMeters),
+      distanceLabel: formatStraightDistance(place.distanceMeters, approximate),
       mapUrl: kakaoMapUrlOrNull(place.placeUrl),
     });
   }

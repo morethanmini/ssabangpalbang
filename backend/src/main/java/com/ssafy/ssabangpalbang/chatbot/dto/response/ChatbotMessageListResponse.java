@@ -206,6 +206,8 @@ public record ChatbotMessageListResponse(
      * {@code locationBasis}: CURRENT_LOCATION(질문 때 보낸 내 위치)·APARTMENT_CENTER(단지 좌표).
      * {@code retrievedAt}은 검색 시각(장소 데이터에 별도 기준일이 없어 기준 시점은 없다).
      * {@code distanceMeters}는 기준점에서의 <b>직선거리</b>이며 도보 거리가 아니다.
+     * 내 위치 기준이면 원점을 약 500m 격자 중심으로 바꿔 검색하고 거리를 100m 단위로 반올림한다
+     * ({@code distanceRoundingMeters}=100, 앱은 "약"으로 표시). 단지 중심 기준이면 null(1m 단위).
      */
     public record PlaceSearchBody(
             String status,
@@ -215,6 +217,7 @@ public record ChatbotMessageListResponse(
             String facilityLabel,
             String locationBasis,
             Integer radiusMeters,
+            Integer distanceRoundingMeters,
             String provider,
             String retrievedAt,
             String notice,

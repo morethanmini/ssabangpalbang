@@ -2,8 +2,8 @@ package com.ssafy.ssabangpalbang.chatbot.controller;
 
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.chatbot.dto.ChatbotResponseCode;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.request.ChatbotMessageCreateRequest;
-import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.service.ChatbotAskService;
@@ -217,9 +217,9 @@ public class ChatbotMessageController {
             @AuthenticationPrincipal AuthenticatedMember authenticatedMember
     ) {
         ChatbotMessageCreateRequest.Location location = request.validLocation();
-        ChatbotAnswerRequestedEvent.SearchPoint currentLocation = location == null
+        PlaceSearchOrigin currentLocation = location == null
                 ? null
-                : new ChatbotAnswerRequestedEvent.SearchPoint(location.latitude(), location.longitude());
+                : new PlaceSearchOrigin(authenticatedMember.memberId(), location.latitude(), location.longitude());
         ChatbotMessageCreateResponse response = askService.ask(
                 apartmentId,
                 conversationId,
@@ -227,11 +227,11 @@ public class ChatbotMessageController {
                 request.content(),
                 currentLocation
         );
-        if (request.location() != null) {
-            recordReceivedLocation(
-                    authenticatedMember.memberId(),
-                    ChatbotAskService.usesLocation(request.content(), currentLocation)
-            );
+        // 장소 검색에 넘긴 위치는 실제 카카오 호출 때 USED로 남긴다(ChatbotPlaceAnswerService).
+        // 여기서는 넘기지 않는 위치(장소 질문 아님·검증 실패)만 RECEIVED_UNUSED로 남긴다.
+        if (request.location() != null
+                && !ChatbotAskService.usesLocation(request.content(), currentLocation)) {
+            recordUnusedLocation(authenticatedMember.memberId());
         }
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.success(
@@ -241,16 +241,15 @@ public class ChatbotMessageController {
     }
 
     /**
-     * 서버가 받은 위치는 원장에 남긴다(Q3a=A). 장소 질문의 기준 좌표로 쓰면 USED,
-     * 받기만 하고 쓰지 않으면(장소 질문이 아니거나 검증 실패) RECEIVED_UNUSED다(BE-002).
+     * 받기만 하고 쓰지 않는 위치도 원장에 남긴다(Q3a=A).
      * 기록하지 못해도 질문은 처리한다(실패 로그는 기록기가 남긴다).
      */
-    private void recordReceivedLocation(Long memberId, boolean used) {
+    private void recordUnusedLocation(Long memberId) {
         try {
             locationUsageRecorder.record(
                     memberId,
                     LocationUsagePurpose.CHATBOT_LOCATION,
-                    used ? LocationUsageOutcome.USED : LocationUsageOutcome.RECEIVED_UNUSED,
+                    LocationUsageOutcome.RECEIVED_UNUSED,
                     null,
                     null
             );

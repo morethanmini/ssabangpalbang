@@ -183,8 +183,8 @@ class ChatbotAskServiceTest {
 
     @Test
     void a5_장소_질문의_내_위치는_이벤트로만_넘기고_다른_질문에는_넘기지_않는다() {
-        ChatbotAnswerRequestedEvent.SearchPoint point =
-                new ChatbotAnswerRequestedEvent.SearchPoint(37.51, 127.02);
+        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin point =
+                new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin(MEMBER_ID, 37.51, 127.02);
 
         service.ask(APARTMENT_ID, CONVERSATION_ID, MEMBER_ID, "근처 편의점 있어?", point);
         service.ask(APARTMENT_ID, CONVERSATION_ID, MEMBER_ID, "관리비 어때요?", point);

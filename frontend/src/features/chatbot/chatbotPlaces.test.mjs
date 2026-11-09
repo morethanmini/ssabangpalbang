@@ -95,6 +95,17 @@ test('거리는 직선거리로 표기한다(도보 거리가 아니다)', () =>
   assert.equal(formatStraightDistance('120'), '');
 });
 
+test('내 위치 기준(100m 반올림) 거리는 "약"으로 표기한다', () => {
+  assert.equal(formatStraightDistance(300, true), '직선 약 300m');
+  assert.equal(formatStraightDistance(0, true), '직선 100m 이내');
+  assert.equal(formatStraightDistance(1500, true), '직선 약 1.5km');
+  const display = buildPlaceSearchDisplay(
+    found([place(1, { distanceMeters: 300 })], { locationBasis: 'CURRENT_LOCATION', distanceRoundingMeters: 100 }),
+  );
+  assert.equal(display.places[0].distanceLabel, '직선 약 300m');
+  assert.equal(buildPlaceSearchDisplay(found([place(1)])).places[0].distanceLabel, '직선 120m');
+});
+
 test('지도 주소 허용 목록과 분류 표기', () => {
   assert.equal(kakaoMapUrlOrNull('https://place.map.kakao.com/123'), 'https://place.map.kakao.com/123');
   assert.equal(kakaoMapUrlOrNull('http://place.map.kakao.com/123'), null);

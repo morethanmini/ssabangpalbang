@@ -51,4 +51,24 @@ class ChatbotPlaceQuestionMatcherTest {
         assertThat(ChatbotPlaceQuestionMatcher.isSchool(FacilityType.HIGH_SCHOOL)).isTrue();
         assertThat(ChatbotPlaceQuestionMatcher.isSchool(FacilityType.DAYCARE)).isFalse();
     }
+
+    @Test
+    void 시설_말을_포함한_다른_낱말은_장소_질문이_아니다() {
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("스마트홈 있어?")).isEmpty();
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("은행나무 있어?")).isEmpty();
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("단지에 은행잎 많이 떨어져 있어?")).isEmpty();
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("대학교 근처야?")).isEmpty();
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("동물병원 근처에 있어?")).isEmpty();
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("이 지역까지 얼마나 걸려?")).isEmpty();
+    }
+
+    @Test
+    void 흔한_합성어와_조사가_붙은_시설_말은_찾는다() {
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("근처 이마트 있어?")).contains(FacilityType.MART);
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("가까운 대학병원 어디야?")).contains(FacilityType.HOSPITAL);
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("은행은 근처에 있어?")).contains(FacilityType.BANK);
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("마트가 가까워?")).contains(FacilityType.MART);
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("주변에 학교가 있나요?")).contains(FacilityType.ELEMENTARY_SCHOOL);
+        assertThat(ChatbotPlaceQuestionMatcher.facilityOf("은행나무 말고 근처 은행 있어?")).contains(FacilityType.BANK);
+    }
 }

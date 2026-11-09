@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.chatbot.integration;
 
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
+
 /**
  * 질문 저장 트랜잭션이 커밋된 뒤 답변 생성을 시작하라는 신호다.
  *
@@ -16,7 +18,7 @@ public record ChatbotAnswerRequestedEvent(
         Long apartmentId,
         String apartmentName,
         String question,
-        SearchPoint currentLocation
+        PlaceSearchOrigin currentLocation
 ) {
 
     public ChatbotAnswerRequestedEvent(
@@ -27,14 +29,5 @@ public record ChatbotAnswerRequestedEvent(
             String question
     ) {
         this(conversationId, assistantMessageId, apartmentId, apartmentName, question, null);
-    }
-
-    /** 장소 검색 기준 좌표다. 로그·예외 메시지에 남지 않도록 {@code toString}을 가린다. */
-    public record SearchPoint(double latitude, double longitude) {
-
-        @Override
-        public String toString() {
-            return "SearchPoint[redacted]";
-        }
     }
 }

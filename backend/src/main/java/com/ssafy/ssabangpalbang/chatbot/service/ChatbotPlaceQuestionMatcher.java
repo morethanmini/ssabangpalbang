@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 질문이 "주변 장소" 질문인지 보고 검색할 시설 종류를 고른다(BE-002).
@@ -28,11 +29,16 @@ public final class ChatbotPlaceQuestionMatcher {
             Map.entry("전철", FacilityType.SUBWAY_STATION),
             Map.entry("역까지", FacilityType.SUBWAY_STATION),
             Map.entry("대형마트", FacilityType.MART),
+            Map.entry("이마트", FacilityType.MART),
+            Map.entry("롯데마트", FacilityType.MART),
+            Map.entry("홈플러스", FacilityType.MART),
             Map.entry("편의점", FacilityType.CONVENIENCE_STORE),
             Map.entry("마트", FacilityType.MART),
             Map.entry("은행", FacilityType.BANK),
             Map.entry("공영주차장", FacilityType.PARKING_LOT),
             Map.entry("응급실", FacilityType.HOSPITAL),
+            Map.entry("대학병원", FacilityType.HOSPITAL),
+            Map.entry("종합병원", FacilityType.HOSPITAL),
             Map.entry("병원", FacilityType.HOSPITAL),
             Map.entry("행정복지센터", FacilityType.PUBLIC_OFFICE),
             Map.entry("주민센터", FacilityType.PUBLIC_OFFICE),
@@ -41,6 +47,19 @@ public final class ChatbotPlaceQuestionMatcher {
             Map.entry("미술관", FacilityType.CULTURAL_FACILITY),
             Map.entry("공연장", FacilityType.CULTURAL_FACILITY)
     );
+
+    /**
+     * 시설 말이 들어 있지만 시설이 아닌 낱말이다. 판정 전에 질문에서 지운다(예: "스마트홈"의 마트, "은행나무"의 은행).
+     */
+    private static final List<String> NOT_FACILITY_WORDS = List.of(
+            "스마트", "은행나무", "은행잎", "은행알", "은행 열매", "마트료시카", "병원비", "학교폭력"
+    );
+
+    /**
+     * 짧은 시설 말은 앞 글자가 한글이면 다른 낱말의 일부로 본다(예: 대학교, 동물병원, 국민은행, 지역까지).
+     * 흔한 합성어는 위 시설 말 목록에 따로 둔다(이마트·대학병원 등).
+     */
+    private static final Set<String> BOUNDARY_WORDS = Set.of("학교", "마트", "은행", "병원", "전철", "역까지");
 
     private static final List<String> NEARBY_WORDS = List.of(
             "근처", "주변", "인근", "가까", "가장 가", "어디", "몇 개", "몇개", "몇 곳", "몇곳",
@@ -78,13 +97,40 @@ public final class ChatbotPlaceQuestionMatcher {
         if (PHOTO_WORDS.stream().anyMatch(lowered::contains)) {
             return Optional.empty();
         }
-        if (NEARBY_WORDS.stream().noneMatch(lowered::contains)) {
+        String cleaned = lowered;
+        for (String word : NOT_FACILITY_WORDS) {
+            cleaned = cleaned.replace(word, " ");
+        }
+        if (NEARBY_WORDS.stream().noneMatch(cleaned::contains)) {
             return Optional.empty();
         }
+        String text = cleaned;
         return FACILITY_WORDS.stream()
-                .filter(entry -> lowered.contains(entry.getKey()))
+                .filter(entry -> containsAsWord(text, entry.getKey()))
                 .map(Map.Entry::getValue)
                 .findFirst();
+    }
+
+    /** 짧은 시설 말은 앞 글자가 한글 음절이 아닌 자리에서만 인정한다. */
+    private static boolean containsAsWord(String text, String word) {
+        if (!BOUNDARY_WORDS.contains(word)) {
+            return text.contains(word);
+        }
+        int from = 0;
+        while (true) {
+            int index = text.indexOf(word, from);
+            if (index < 0) {
+                return false;
+            }
+            if (index == 0 || !isHangulSyllable(text.charAt(index - 1))) {
+                return true;
+            }
+            from = index + 1;
+        }
+    }
+
+    private static boolean isHangulSyllable(char value) {
+        return value >= '가' && value <= '힣'; // 가~힣
     }
 
     /** 화면에 보일 시설 이름이다. */

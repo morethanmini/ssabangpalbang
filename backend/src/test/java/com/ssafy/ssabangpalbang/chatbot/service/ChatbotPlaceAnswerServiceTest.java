@@ -1,17 +1,23 @@
 package com.ssafy.ssabangpalbang.chatbot.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.repository.ApartmentRepository;
 import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPlaceProperties;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceSearchBody;
-import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent.SearchPoint;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FacilityType;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -25,6 +31,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,12 +41,15 @@ import static org.mockito.Mockito.when;
 class ChatbotPlaceAnswerServiceTest {
 
     private static final Long APARTMENT_ID = 15L;
+    private static final Long MEMBER_ID = 7L;
     private static final Instant NOW = Instant.parse("2026-11-09T07:00:00Z");
 
     @Mock
     private ChatbotPlaceSearchService placeSearchService;
     @Mock
     private ApartmentRepository apartmentRepository;
+    @Mock
+    private LocationUsageRecorder locationUsageRecorder;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ChatbotPlaceAnswerService service;
@@ -49,13 +60,18 @@ class ChatbotPlaceAnswerServiceTest {
                 placeSearchService,
                 new ChatbotPlaceProperties(2000, 2000, 10),
                 apartmentRepository,
-                objectMapper
+                objectMapper,
+                locationUsageRecorder
         );
     }
 
     private static PlaceSearchResult.Place place(String id, String name, double lat, double lng, int distance) {
         return new PlaceSearchResult.Place(id, name, "가정,생활 > 편의점", "서울 성동구 " + name,
                 lat, lng, distance, "http://place.map.kakao.com/" + id);
+    }
+
+    private static PlaceSearchResult found(ReferencePointKind kind, PlaceSearchResult.Place... places) {
+        return new PlaceSearchResult(PlaceSearchResult.Status.FOUND, kind, List.of(places));
     }
 
     private void givenApartmentCenter() {
@@ -68,20 +84,19 @@ class ChatbotPlaceAnswerServiceTest {
     }
 
     @Test
-    void 기준_좌표가_바뀌면_그_좌표로_검색하고_기준점_종류를_표시한다() {
+    void 기준점이_바뀌면_그_기준으로_검색하고_기준점_종류를_표시한다() {
         givenApartmentCenter();
+        double[] cell = ChatbotPlaceAnswerService.gridCenter(37.5, 127.1);
         when(placeSearchService.search(eq(FacilityType.CONVENIENCE_STORE), eq(37.0), eq(127.0),
                 eq(ReferencePointKind.COMPLEX_CENTER), isNull(), isNull()))
-                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.FOUND,
-                        ReferencePointKind.COMPLEX_CENTER, List.of(place("1", "단지앞 편의점", 37.001, 127.0, 110))));
-        when(placeSearchService.search(eq(FacilityType.CONVENIENCE_STORE), eq(37.5), eq(127.1),
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("1", "단지앞 편의점", 37.001, 127.0, 110)));
+        when(placeSearchService.search(eq(FacilityType.CONVENIENCE_STORE), eq(cell[0]), eq(cell[1]),
                 eq(ReferencePointKind.CURRENT_LOCATION), isNull(), isNull()))
-                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.FOUND,
-                        ReferencePointKind.CURRENT_LOCATION, List.of(place("2", "내 근처 편의점", 37.501, 127.1, 90))));
+                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION, place("2", "내 근처 편의점", 37.501, 127.1, 90)));
 
-        PlaceSearchBody center = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW);
-        PlaceSearchBody current = service.search(
-                APARTMENT_ID, FacilityType.CONVENIENCE_STORE, new SearchPoint(37.5, 127.1), NOW);
+        var center = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+        var current = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE,
+                new PlaceSearchOrigin(MEMBER_ID, 37.5, 127.1), NOW).toBody();
 
         assertThat(center.locationBasis()).isEqualTo("APARTMENT_CENTER");
         assertThat(center.places()).extracting(p -> p.placeId()).containsExactly("1");
@@ -90,28 +105,125 @@ class ChatbotPlaceAnswerServiceTest {
     }
 
     @Test
-    void 장소_ID_좌표_명칭은_검색_원본_그대로이고_검색_시각과_출처를_남긴다() {
+    void 단지_중심_기준은_장소_원본과_1m_거리를_그대로_두고_검색_시각과_출처를_남긴다() {
         givenApartmentCenter();
         when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
-                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.FOUND,
-                        ReferencePointKind.COMPLEX_CENTER, List.of(place("26338954", "GS25 옥수점", 37.54321, 127.01234, 120))));
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("26338954", "GS25 옥수점", 37.54321, 127.01234, 123)));
 
-        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW);
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
 
         assertThat(body.status()).isEqualTo("FOUND");
         assertThat(body.retryable()).isFalse();
         assertThat(body.provider()).isEqualTo("KAKAO_LOCAL");
         assertThat(body.retrievedAt()).isEqualTo("2026-11-09T16:00:00+09:00");
         assertThat(body.radiusMeters()).isEqualTo(2000);
+        assertThat(body.distanceRoundingMeters()).isNull();
         assertThat(body.facilityLabel()).isEqualTo("편의점");
-        assertThat(body.notice()).isNull();
         var place = body.places().get(0);
         assertThat(place.placeId()).isEqualTo("26338954");
         assertThat(place.name()).isEqualTo("GS25 옥수점");
         assertThat(place.latitude()).isEqualTo(37.54321);
         assertThat(place.longitude()).isEqualTo(127.01234);
-        assertThat(place.distanceMeters()).isEqualTo(120);
+        assertThat(place.distanceMeters()).isEqualTo(123);
         assertThat(place.placeUrl()).isEqualTo("https://place.map.kakao.com/26338954");
+        // 단지 중심은 사용자 위치가 아니라 원장에 남기지 않는다.
+        verifyNoInteractions(locationUsageRecorder);
+    }
+
+    @Test
+    void 내_위치_기준이면_카카오에는_격자_중심만_보내고_거리는_100m_단위로_저장한다() throws Exception {
+        double[] cell = ChatbotPlaceAnswerService.gridCenter(37.5987654, 127.1987654);
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION,
+                        place("1", "편의점 A", 37.6, 127.2, 123),
+                        place("2", "편의점 B", 37.601, 127.201, 349),
+                        place("3", "편의점 C", 37.602, 127.202, 1951)));
+
+        String json = service.searchJson(APARTMENT_ID, "근처 편의점 있어?",
+                new PlaceSearchOrigin(MEMBER_ID, 37.5987654, 127.1987654), NOW);
+
+        ArgumentCaptor<Double> lat = ArgumentCaptor.forClass(Double.class);
+        ArgumentCaptor<Double> lng = ArgumentCaptor.forClass(Double.class);
+        verify(placeSearchService).search(eq(FacilityType.CONVENIENCE_STORE), lat.capture(), lng.capture(),
+                eq(ReferencePointKind.CURRENT_LOCATION), isNull(), isNull());
+        assertThat(lat.getValue()).isEqualTo(cell[0]);
+        assertThat(lng.getValue()).isEqualTo(cell[1]);
+        assertThat(lat.getValue()).isNotEqualTo(37.5987654);
+
+        JsonNode node = objectMapper.readTree(json);
+        assertThat(node.get("distanceRoundingMeters").asInt()).isEqualTo(100);
+        List<Integer> distances = new java.util.ArrayList<>();
+        node.get("places").forEach(p -> distances.add(p.get("distanceMeters").asInt()));
+        assertThat(distances).containsExactly(100, 300, 2000);
+        assertThat(json).doesNotContain("37.5987654", "127.1987654", "37.598", "127.198");
+        assertThat(service.parse(1L, json).distanceRoundingMeters()).isEqualTo(100);
+    }
+
+    @Test
+    void 같은_격자_안의_다른_두_사용자는_같은_저장_결과를_받아_원점을_되찾을_수_없다() {
+        double[] cell = ChatbotPlaceAnswerService.gridCenter(37.5, 127.1);
+        // 격자 반 칸(약 250m)보다 훨씬 작게 떨어진 두 사용자.
+        PlaceSearchOrigin first = new PlaceSearchOrigin(MEMBER_ID, cell[0] + 0.0005, cell[1] - 0.0005);
+        PlaceSearchOrigin second = new PlaceSearchOrigin(8L, cell[0] - 0.0004, cell[1] + 0.0006);
+        when(placeSearchService.search(eq(FacilityType.HOSPITAL), eq(cell[0]), eq(cell[1]),
+                eq(ReferencePointKind.CURRENT_LOCATION), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION,
+                        place("10", "병원 A", 37.501, 127.101, 412),
+                        place("11", "병원 B", 37.502, 127.099, 777)));
+
+        String a = service.searchJson(APARTMENT_ID, "근처 병원 있어?", first, NOW);
+        String b = service.searchJson(APARTMENT_ID, "근처 병원 있어?", second, NOW);
+
+        assertThat(a).isNotNull().isEqualTo(b);
+        verify(placeSearchService, times(2)).search(FacilityType.HOSPITAL, cell[0], cell[1],
+                ReferencePointKind.CURRENT_LOCATION, null, null);
+    }
+
+    @Test
+    void 격자는_약_500m_간격이고_같은_칸은_같은_중심이_된다() {
+        double[] a = ChatbotPlaceAnswerService.gridCenter(37.50001, 127.00001);
+        double[] b = ChatbotPlaceAnswerService.gridCenter(37.50002, 127.00002);
+        double[] far = ChatbotPlaceAnswerService.gridCenter(37.51, 127.01);
+        assertThat(a).containsExactly(b);
+        assertThat(far).isNotEqualTo(a);
+        double latStepMeters = 500.0;
+        // 원점과 중심의 거리는 반 칸 대각선(약 354m)을 넘지 않는다.
+        double dLat = (a[0] - 37.50001) * 111_320.0;
+        double dLng = (a[1] - 127.00001) * 111_320.0 * Math.cos(Math.toRadians(a[0]));
+        assertThat(Math.hypot(dLat, dLng)).isLessThanOrEqualTo(Math.hypot(latStepMeters / 2, latStepMeters / 2) + 1);
+        assertThat(ChatbotPlaceAnswerService.roundDistance(149)).isEqualTo(100);
+        assertThat(ChatbotPlaceAnswerService.roundDistance(150)).isEqualTo(200);
+        assertThat(ChatbotPlaceAnswerService.roundDistance(40)).isZero();
+    }
+
+    @Test
+    void 내_위치를_실제로_검색에_쓸_때만_원장에_USED를_남기고_버린_위치는_RECEIVED_UNUSED다() {
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.NO_RESULT, ReferencePointKind.CURRENT_LOCATION, List.of()));
+        PlaceSearchOrigin origin = new PlaceSearchOrigin(MEMBER_ID, 37.5, 127.1);
+
+        service.searchJson(APARTMENT_ID, "근처 편의점 있어?", origin, NOW);
+        service.recordDiscardedLocation(origin);
+        service.recordDiscardedLocation(null);
+
+        verify(locationUsageRecorder).record(MEMBER_ID, LocationUsagePurpose.CHATBOT_LOCATION,
+                LocationUsageOutcome.USED, null, null);
+        verify(locationUsageRecorder).record(MEMBER_ID, LocationUsagePurpose.CHATBOT_LOCATION,
+                LocationUsageOutcome.RECEIVED_UNUSED, null, null);
+        org.mockito.Mockito.verifyNoMoreInteractions(locationUsageRecorder);
+    }
+
+    @Test
+    void 원장_기록이_실패해도_장소_검색은_계속한다() {
+        doThrow(new LocationLedgerUnavailableException(LocationUsagePurpose.CHATBOT_LOCATION, new IllegalStateException()))
+                .when(locationUsageRecorder).record(any(), any(), any(), any(), any());
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.CURRENT_LOCATION, place("1", "편의점", 37.5, 127.1, 80)));
+
+        String json = service.searchJson(APARTMENT_ID, "근처 편의점 있어?",
+                new PlaceSearchOrigin(MEMBER_ID, 37.5, 127.1), NOW);
+
+        assertThat(service.parse(1L, json).status()).isEqualTo("FOUND");
     }
 
     @Test
@@ -123,10 +235,10 @@ class ChatbotPlaceAnswerServiceTest {
                 .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.PROVIDER_UNAVAILABLE, ReferencePointKind.COMPLEX_CENTER, List.of()))
                 .thenThrow(new IllegalStateException("boom"));
 
-        PlaceSearchBody none = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW);
-        PlaceSearchBody quota = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW);
-        PlaceSearchBody down = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW);
-        PlaceSearchBody thrown = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW);
+        PlaceSearchBody none = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW).toBody();
+        PlaceSearchBody quota = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW).toBody();
+        PlaceSearchBody down = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW).toBody();
+        PlaceSearchBody thrown = service.search(APARTMENT_ID, FacilityType.HOSPITAL, null, NOW).toBody();
 
         assertThat(none.status()).isEqualTo("NO_RESULT");
         assertThat(none.retryable()).isFalse();
@@ -143,37 +255,21 @@ class ChatbotPlaceAnswerServiceTest {
     void 학교_결과에는_배정학교가_아니라는_안내를_붙인다() {
         givenApartmentCenter();
         when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
-                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.FOUND,
-                        ReferencePointKind.COMPLEX_CENTER, List.of(place("9", "옥수초등학교", 37.0, 127.0, 300))));
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER, place("9", "옥수초등학교", 37.0, 127.0, 300)));
 
-        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.ELEMENTARY_SCHOOL, null, NOW);
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.ELEMENTARY_SCHOOL, null, NOW).toBody();
 
         assertThat(body.notice()).isEqualTo(PlaceSearchResult.SCHOOL_ASSIGNMENT_NOTICE);
     }
 
     @Test
-    void 장소_질문이_아니면_검색하지_않고_단지_좌표가_없으면_결과를_붙이지_않는다() {
+    void 장소_질문이_아니면_검색하지_않고_단지_좌표도_내_위치도_없으면_결과를_붙이지_않는다() {
         assertThat(service.searchJson(APARTMENT_ID, "관리비 어때?", null, NOW)).isNull();
         verifyNoInteractions(placeSearchService);
 
         when(apartmentRepository.findById(APARTMENT_ID)).thenReturn(Optional.empty());
         assertThat(service.searchJson(APARTMENT_ID, "근처 편의점 있어?", null, NOW)).isNull();
         verifyNoInteractions(placeSearchService);
-    }
-
-    @Test
-    void 저장_JSON에는_사용자_좌표가_없다() throws Exception {
-        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
-                .thenReturn(new PlaceSearchResult(PlaceSearchResult.Status.FOUND,
-                        ReferencePointKind.CURRENT_LOCATION, List.of(place("2", "편의점", 37.6001, 127.2001, 90))));
-
-        String json = service.searchJson(APARTMENT_ID, "근처 편의점 있어?", new SearchPoint(37.5987654, 127.1987654), NOW);
-
-        verify(placeSearchService).search(FacilityType.CONVENIENCE_STORE, 37.5987654, 127.1987654,
-                ReferencePointKind.CURRENT_LOCATION, null, null);
-        assertThat(json).doesNotContain("37.5987654", "127.1987654");
-        assertThat(service.parse(1L, json).locationBasis()).isEqualTo("CURRENT_LOCATION");
-        assertThat(objectMapper.readTree(json).has("places")).isTrue();
     }
 
     @Test

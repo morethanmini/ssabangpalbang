@@ -105,7 +105,7 @@ export interface ChatbotPlace {
   address?: string | null;
   latitude: number;
   longitude: number;
-  /** 기준점에서의 직선거리(m). 도보 거리가 아니다. */
+  /** 기준점에서의 직선거리(m). 도보 거리가 아니다. 내 위치 기준이면 100m 단위 근사값. */
   distanceMeters: number;
   /** 카카오맵 장소 페이지(https://place.map.kakao.com/...). 없으면 null. */
   placeUrl?: string | null;
@@ -128,6 +128,8 @@ export interface ChatbotPlaceSearch {
   facilityLabel?: string | null;
   locationBasis?: ChatbotLocationBasis | string | null;
   radiusMeters?: number | null;
+  /** 내 위치 기준이면 100(원점을 약 500m 격자로 바꾸고 거리를 100m 단위로 반올림). 단지 중심 기준이면 null. */
+  distanceRoundingMeters?: number | null;
   /** 장소 출처. 현재 "KAKAO_LOCAL". */
   provider?: string | null;
   /** 검색 시각(ISO 일시). 장소 데이터에는 별도 기준 시점이 없다. */
