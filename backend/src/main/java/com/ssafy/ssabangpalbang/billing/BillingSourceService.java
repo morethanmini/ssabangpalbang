@@ -54,6 +54,8 @@ public class BillingSourceService {
               AND i.qualification_policy_version=? AND i.acceptance_status='ACCEPTED'
               AND i.contact_status='REACHABLE' AND i.delivery_status='DELIVERED'
               AND i.lifecycle IN ('ACTIVE','COMPLETED')
+              AND i.partner_review_status NOT IN ('ON_HOLD','DISPUTED')
+              AND i.partner_member_confirmation<>'REJECTED' AND i.partner_recipient_confirmation<>'REJECTED'
               AND EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL)
               AND NOT EXISTS(SELECT 1 FROM bm_billing_source s WHERE s.source_id=i.id)
             ORDER BY i.id LIMIT 1001 FOR UPDATE OF i
@@ -71,6 +73,8 @@ public class BillingSourceService {
                 AND i.validity_status='VALID' AND i.qualification_policy_version=? AND i.qualified_at IS NOT NULL
                 AND i.acceptance_status='ACCEPTED' AND i.delivery_status='DELIVERED' AND i.contact_status='REACHABLE'
                 AND i.lifecycle IN ('ACTIVE','COMPLETED')
+                AND i.partner_review_status NOT IN ('ON_HOLD','DISPUTED')
+                AND i.partner_member_confirmation<>'REJECTED' AND i.partner_recipient_confirmation<>'REJECTED'
                 AND EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL)
                 FOR UPDATE OF i
                 """,(rs,n)->rs.getObject(1,UUID.class),source.id(),business,t.kind(),t.resourceId(),source.policyVersion());

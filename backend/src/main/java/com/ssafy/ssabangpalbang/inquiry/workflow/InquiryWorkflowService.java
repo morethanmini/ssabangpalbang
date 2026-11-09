@@ -14,7 +14,7 @@ import java.util.*;
 
 @Service @RequiredArgsConstructor @Transactional
 public class InquiryWorkflowService {
-    private static final String SELECT="SELECT i.*,(SELECT b.business_name FROM business_account b WHERE b.id=i.recipient_business_id) AS recipient_name,EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL) AS owner_active FROM bm_inquiry i";
+    private static final String SELECT="SELECT i.*,(SELECT b.business_name FROM business_account b WHERE b.id=i.recipient_business_id) AS recipient_name,EXISTS(SELECT 1 FROM member m WHERE m.id=i.member_id AND m.status='ACTIVE' AND m.deleted_at IS NULL) AS owner_active,EXISTS(SELECT 1 FROM business_account b WHERE b.id=i.recipient_business_id AND b.status='ACTIVE' AND b.deleted_at IS NULL) AS recipient_active FROM bm_inquiry i";
     private static final Set<String> REVIEW_ACTIONS=Set.of("REVIEW_VALID","REVIEW_INVALID","DISPUTE");
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -204,6 +204,15 @@ public class InquiryWorkflowService {
         jdbc.update("DELETE FROM bm_inquiry WHERE evidence_expires_at<=? AND deletion_follow_up NOT IN ('REQUIRED','REQUESTED')",ts(now));
         return rows.size();
     }
+    /** Internal BE-047 transition; caller already owns the member/business/inquiry locks and validates both parties. */
+    void finishPartnerPurpose(UUID id,boolean cancelled) {
+        var r=required(id);
+        if(!Set.of("MOVING","INTERIOR").contains(r.view().kind()))state();
+        if(!cancelled&&"COMPLETED".equals(r.view().lifecycle()))return;
+        if(!"ACTIVE".equals(r.view().lifecycle()))state();
+        finish(r,cancelled?"CANCELLED":"COMPLETED");
+        if(!cancelled)metricRecorder.record(id,com.ssafy.ssabangpalbang.metrics.MetricType.INQUIRY_COMPLETED);
+    }
     private void finish(Row r,String lifecycle) {
         Instant now=clock.instant();
         // Evidence duration is approved config, never inferred from a legal claim.
@@ -268,9 +277,12 @@ public class InquiryWorkflowService {
     private Row row(ResultSet rs,int n)throws SQLException{
         boolean candidate=policy.qualificationReady()&&Objects.equals(policy.qualificationPolicyVersion(),rs.getString("qualification_policy_version"))
             &&Set.of("MOVING","INTERIOR").contains(rs.getString("kind"))
-            &&rs.getBoolean("owner_active")&&Set.of("ACTIVE","COMPLETED").contains(rs.getString("lifecycle"))
+            &&rs.getBoolean("owner_active")&&rs.getBoolean("recipient_active")&&Set.of("ACTIVE","COMPLETED").contains(rs.getString("lifecycle"))
             &&"VALID".equals(rs.getString("validity_status"))&&"ACCEPTED".equals(rs.getString("acceptance_status"))
-            &&"DELIVERED".equals(rs.getString("delivery_status"))&&"REACHABLE".equals(rs.getString("contact_status"));
+            &&"DELIVERED".equals(rs.getString("delivery_status"))&&"REACHABLE".equals(rs.getString("contact_status"))
+            &&!Set.of("ON_HOLD","DISPUTED").contains(rs.getString("partner_review_status"))
+            &&!"REJECTED".equals(rs.getString("partner_member_confirmation"))
+            &&!"REJECTED".equals(rs.getString("partner_recipient_confirmation"));
         return new Row(rs.getLong("member_id"),rs.getString("fingerprint"),rs.getString("contact_ciphertext"),
             new InquiryView(rs.getObject("id",UUID.class),rs.getLong("recipient_business_id"),rs.getString("kind"),rs.getLong("resource_id"),
                 rs.getString("lifecycle"),rs.getString("contact_status"),rs.getString("delivery_status"),rs.getTimestamp("received_at").toInstant(),
