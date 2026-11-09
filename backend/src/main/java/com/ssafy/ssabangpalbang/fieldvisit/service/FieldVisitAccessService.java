@@ -148,6 +148,32 @@ public class FieldVisitAccessService {
     }
 
     /**
+     * 사진 공개 선택은 개인 종료 후에도 세션 종료/리포트 생성 전까지 허용한다.
+     * 승인·철회는 종료 API와 같은 세션 락을 잡아 생성 이후에 뒤늦게 쓰지 않는다.
+     * 체크리스트와 원본 기록의 쓰기 권한은 변경하지 않는다.
+     */
+    public FieldVisitParticipation requirePhotoPreapprovalParticipation(
+            Long studyId, Long memberId, boolean forUpdate
+    ) {
+        requireStudy(studyId);
+        requireActiveStudyMember(studyId, memberId, ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        FieldSession session = (forUpdate
+                ? fieldSessionRepository.findByStudyIdForUpdate(studyId)
+                : fieldSessionRepository.findByStudyId(studyId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.FIELD_VISIT_NOT_STARTED));
+        if (session.getStatus() != FieldSessionStatus.IN_PROGRESS) {
+            throw new BusinessException(ErrorCode.FIELD_VISIT_ALREADY_ENDED);
+        }
+        FieldParticipant participant = fieldParticipantRepository
+                .findBySessionIdAndMemberId(session.getId(), memberId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN));
+        if (reportRepository.existsByStudyId(studyId)) {
+            throw new BusinessException(ErrorCode.FIELD_VISIT_REPORT_LOCKED);
+        }
+        return new FieldVisitParticipation(session, participant);
+    }
+
+    /**
      * GET checklist용 관대한 조회다. 세션·참여 미시작은 예외가 아니라
      * {@link FieldVisitReadStatus}로 담아 반환한다.
      */

@@ -37282,6 +37282,19 @@ POST 요청:
 | DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
 | GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
 | POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
+| GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 본인 | 리포트 생성 전 내 사진·공개 승인 상태 |
+| PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 사진 공개 미리 승인 |
+| DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 미리 승인 철회 |
+
+리포트 생성 전 사진 공개 미리 승인(2026-11-09, 박진우 님 요청 "리포트 생성 전에 사진 공개 여부 결정"):
+
+- 앱은 임장 끝내기 확인 직전에, 내가 찍은 사진이 있으면 이 화면을 먼저 보여 준다.
+- 세션이 진행 중이고 그 스터디에 리포트가 아직 없으면 참여자 본인만 사용할 수 있다. 개인 종료 후 다른 참여자를 기다리는 동안에도 사진 선택을 변경할 수 있다. 세션 종료·리포트 생성 후에는 `409 FIELD_VISIT_ALREADY_ENDED`·`FIELD_VISIT_REPORT_LOCKED`이며 위 리포트 공개 API를 쓴다. 승인·철회는 종료 API와 같은 세션 행을 잠가 종료 이후의 사전 승인 쓰기를 막는다.
+- `GET` 응답은 `{ sessionId, photos }`이고 `photos`는 공개 전 점검의 `myPhotos`와 같다(내가 찍은 사진의 최신 비식별 사본, `READY`일 때만 확인용 URL).
+- `PUT` 본문은 `{ "derivativeId": number }`. 최신 `READY` 사본만 승인한다(아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`, 남의 사진은 `403 REPORT_PUBLICATION_FORBIDDEN`). 다시 보내도 같다.
+- 승인은 리포트 공개와 같은 저장소(사진 기록·사본 단위)에 남는다. 그래서 리포트가 만들어지면 공개 전 점검에서 그 사진은 이미 승인된 상태다. **기록 공개 동의와 스터디장 공개는 그대로 따로 필요하다.**
+- 응답 코드: `FIELD_VISIT_PHOTO_PREAPPROVAL_LIST_SUCCESS`·`_APPROVE_SUCCESS`·`_REVOKE_SUCCESS`.
+- 앱은 조회 실패를 사진 없음으로 취급하지 않고 재시도 화면을 연다. 사본이 `READY`이고 실제 이미지 로드가 성공해야 승인 버튼을 활성화한다. 처리 중 사본은 주기적으로 갱신하고, 승인하지 않은 사진은 비공개로 유지한다. 과반 종료 투표 전에도 본인 사진 선택 화면을 거친다. 강제 종료는 다른 참여자의 사진을 자동 승인하지 않으며, 미승인 사진은 생성 후 공개 화면에서 작성자가 직접 승인할 수 있다.
 
 공개 조건(POST):
 

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -32,6 +33,7 @@ import {
   type PublicationFeature,
   type ReportPublication,
 } from '@/features/report/publication';
+import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 
 function formatKoreanDate(value: string | null): string | null {
   if (!value) return null;
@@ -45,7 +47,11 @@ function formatKoreanDate(value: string | null): string | null {
   }).format(parsed);
 }
 
-function FeatureList({ title, features, tone }: {
+function FeatureList({
+  title,
+  features,
+  tone,
+}: {
   title: string;
   features: PublicationFeature[];
   tone: 'positive' | 'caution';
@@ -103,6 +109,9 @@ function CategoryCard({ category }: { category: PublicationCategory }) {
 
 function PublicationBody({ publication }: { publication: ReportPublication }) {
   const { content, photos } = publication;
+  const [viewerStartIndex, setViewerStartIndex] = useState<number | null>(null);
+  const viewablePhotos = photos.filter((photo) => photo.url);
+  const viewableUrls = viewablePhotos.map((photo) => photo.url as string);
   const visitedOn = formatKoreanDate(publication.visitedOn);
   const publishedAt = formatKoreanDate(publication.publishedAt);
   const excludedLines = excludedPhotoLines(publication.excludedPhotos);
@@ -135,13 +144,18 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoStrip}>
             {photos.map((photo) =>
               photo.url ? (
-                <Image
-                  accessibilityLabel={`${photo.category} 사진`}
-                  contentFit="cover"
+                <Pressable
+                  accessibilityLabel={`${photo.category} 사진, 눌러서 크게 보기`}
+                  accessibilityRole="imagebutton"
                   key={photo.photoId}
-                  source={{ uri: photo.url }}
-                  style={styles.photo}
-                />
+                  onPress={() =>
+                    setViewerStartIndex(
+                      viewablePhotos.findIndex((item) => item.photoId === photo.photoId),
+                    )
+                  }
+                >
+                  <Image contentFit="cover" source={{ uri: photo.url }} style={styles.photo} />
+                </Pressable>
               ) : (
                 <View key={photo.photoId} style={[styles.photo, styles.photoMissing]}>
                   <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={22} />
@@ -159,6 +173,13 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
         <Text style={styles.mutedText}>
           얼굴·차량 번호판을 가린 사본이고, 찍은 사람이 공개를 승인한 사진만 보여요.
         </Text>
+        <FullscreenImageViewer
+          images={viewableUrls}
+          key={viewerStartIndex ?? 'closed'}
+          labelPrefix="공개 사진"
+          onClose={() => setViewerStartIndex(null)}
+          startIndex={viewerStartIndex}
+        />
       </View>
 
       <FeatureList features={content.topPositiveFeatures} title="좋았던 점" tone="positive" />
@@ -184,7 +205,9 @@ export default function ReportPublicationScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ publicationId?: string | string[] }>();
-  const rawId = Array.isArray(params.publicationId) ? params.publicationId[0] : params.publicationId;
+  const rawId = Array.isArray(params.publicationId)
+    ? params.publicationId[0]
+    : params.publicationId;
   const publicationId = Number(rawId);
   const query = useQuery({
     queryKey: reportPublicationQueryKey(publicationId),
@@ -239,7 +262,10 @@ export default function ReportPublicationScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 24 }]}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom, 20) + 24 },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <PublicationBody publication={query.data} />
@@ -307,7 +333,12 @@ const styles = StyleSheet.create({
     backgroundColor: SOFT_GREEN_COLOR,
   },
   photoMissing: { alignItems: 'center', justifyContent: 'center', gap: 6, padding: 10 },
-  photoMissingText: { color: MUTED_TEXT_COLOR, fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  photoMissingText: {
+    color: MUTED_TEXT_COLOR,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   mutedText: { color: MUTED_TEXT_COLOR, fontSize: 12, fontWeight: '600', lineHeight: 18 },
   featureRow: { flexDirection: 'row', gap: 10 },
   rankBadge: {
