@@ -348,6 +348,63 @@ class AiExecutionWriterPostgresTest {
         }
     }
 
+    @Test
+    void reportCompletionRecordsHowTheResultWasMadeForTheDisplayState() {
+        writer.acquireReport(1L, 2L, 21L, 1, false);
+        writer.completeReport(21L, 1, 2, 0, "LLM");
+        writer.acquireReport(1L, 2L, 22L, 1, false);
+        writer.completeReport(22L, 1, 0, 2, "STATIC");
+        writer.acquireReport(1L, 2L, 23L, 1, false);
+        writer.completeReport(23L, 1, 2, 0, null);
+
+        var llm = query.findLatestReportRun(21L).orElseThrow();
+        assertThat(llm.aiCalled()).isTrue();
+        assertThat(llm.resultAdopted()).isTrue();
+        assertThat(llm.fallbackTier()).isEqualTo("NONE");
+        assertThat(AiGenerationDisplay.of(llm).state())
+                .isEqualTo(AiGenerationDisplayState.AI_GENERATED);
+        var fixed = query.findLatestReportRun(22L).orElseThrow();
+        assertThat(fixed.aiCalled()).isFalse();
+        assertThat(fixed.fallbackTier()).isEqualTo("DETERMINISTIC");
+        assertThat(AiGenerationDisplay.of(fixed))
+                .isEqualTo(new AiGenerationDisplay.Result(
+                        AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.NOT_CALLED));
+        var oldWorker = query.findLatestReportRun(23L).orElseThrow();
+        assertThat(oldWorker.status()).isEqualTo("SUCCEEDED");
+        assertThat(oldWorker.fallbackTier()).isNull();
+        assertThat(AiGenerationDisplay.of(oldWorker).state())
+                .isEqualTo(AiGenerationDisplayState.UNKNOWN);
+    }
+
+    @Test
+    void latestReportRunIsTheRetryRunAndALateResultDoesNotTouchIt() {
+        writer.acquireReport(1L, 2L, 24L, 1, false);
+        writer.failReport(24L, 1, "REPORT_GENERATION", "AI_TIMEOUT", true);
+        writer.acquireReport(1L, 2L, 24L, 2, false);
+        writer.completeReport(24L, 1, 1, 0, "LLM");
+
+        var latest = query.findLatestReportRun(24L).orElseThrow();
+        assertThat(latest.runKey()).isEqualTo("REPORT:24:2");
+        assertThat(latest.status()).isEqualTo("IN_PROGRESS");
+        assertThat(latest.aiCalled()).isNull();
+        assertThat(query.findLatestReportRun(999L)).isEmpty();
+    }
+
+    @Test
+    void checklistResultRunIsTheAdoptedRunNotAReuseOrALostConcurrentResult() {
+        var produced = begin("produced", false);
+        writer.finishChecklist(produced, GeneratedChecklistContent.ai(null), true, false, 10);
+        begin("reuse", true);
+        var lost = begin("lost", false);
+        writer.finishChecklist(lost, timeoutToHardcoded(), false, true, 10);
+
+        var result = query.findChecklistResultRun(2L, 3L).orElseThrow();
+        assertThat(result.id()).isEqualTo(produced.runId());
+        assertThat(AiGenerationDisplay.of(result).state())
+                .isEqualTo(AiGenerationDisplayState.AI_GENERATED);
+        assertThat(query.findChecklistResultRun(2L, 4L)).isEmpty();
+    }
+
     private AiExecutionWriter.ChecklistStart begin(String attemptId, boolean existing) {
         return writer.beginChecklist(1L, 2L, 3L, attemptId, true, existing,
                 UUID.randomUUID().toString());

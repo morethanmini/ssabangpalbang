@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.fieldvisit.service;
 
 import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.aiexecution.AiExecutionWriter;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayService;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistAnswer;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
@@ -42,6 +44,7 @@ public class ChecklistService {
     private final FieldRecordCountRepository fieldRecordCountRepository;
     private final ChecklistGenerationProgressService generationProgressService;
     private final AiExecutionRecorder executionRecorder;
+    private final AiGenerationDisplayService aiGenerationDisplayService;
 
     public GenerateResult generate(
             Long studyId,
@@ -217,6 +220,9 @@ public class ChecklistService {
                 .countByAuthorAndItemIds(memberId, itemIds);
         Map<Long, FieldRecordCountRepository.RecordSummaryCount> summaries =
                 fieldRecordCountRepository.summarizeByAuthorAndItemIds(memberId, itemIds);
+        // 마지막에 조회한다: 기록 조회가 실패해도 앞선 조회에 영향을 주지 않고 UNKNOWN이 된다.
+        AiGenerationResponse aiGeneration = aiGenerationDisplayService.forChecklist(
+                status.sessionId(), memberId, checklist.isFallback());
 
         return new ChecklistDetailResponse(
                 studyId,
@@ -228,7 +234,8 @@ public class ChecklistService {
                         items,
                         answers,
                         recordCounts,
-                        summaries
+                        summaries,
+                        aiGeneration
                 )
         );
     }

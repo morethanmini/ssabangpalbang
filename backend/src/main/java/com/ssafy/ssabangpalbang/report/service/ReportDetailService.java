@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
@@ -39,6 +40,7 @@ public class ReportDetailService {
     private final ObjectMapper objectMapper;
     private final Validator validator;
     private final ReportPublicationService reportPublicationService;
+    private final AiGenerationDisplayService aiGenerationDisplayService;
 
     @Transactional(readOnly = true)
     public ReportDetailResponse getDetail(Long memberId, Long reportId) {
@@ -146,7 +148,9 @@ public class ReportDetailService {
                 row.postId(),
                 row.completedAt(),
                 row.updatedAt(),
-                findPublication(reportId)
+                findPublication(reportId),
+                // 마지막에 조회한다: 기록 조회가 실패해도 앞선 조회에 영향을 주지 않고 UNKNOWN이 된다.
+                aiGenerationDisplayService.forReport(reportId, row.status().name())
         );
     }
 

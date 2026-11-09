@@ -13179,6 +13179,7 @@ GET /api/v1/studies/7/field-visit/checklist
 | `completedCount` | Integer | 완료 항목 수 |
 | `totalCount` | Integer | 전체 항목 수 |
 | `categories` | Array | 동적 카테고리 목록 |
+| `aiGeneration` | Object | AI 생성 표시 상태 `{state, aiCall}`(AI-014). 형식과 판정은 「리포트 상세 조회」의 `aiGeneration` 절과 같다 |
 
 #### `categories[]`
 
@@ -28099,6 +28100,21 @@ averageCompletionRate
 | `completedAt` | String | 생성 완료 시각 |
 | `updatedAt` | String | 최종 갱신 시각 |
 | `publication` | Object | null | 살아 있는 공개본의 비식별 사진. 공개본이 없으면 null |
+| `aiGeneration` | Object | AI 생성 표시 상태(AI-014). 아래 `aiGeneration` 참고 |
+
+#### `aiGeneration` (리포트 상세·체크리스트 조회 공통, AI-014)
+
+실행 기록(`ai_execution_run`)이 보장하는 사실만 담습니다. 모델·프롬프트·비용·사유 코드는 넣지 않습니다. 성공 상태는 결과의 품질·사실을 보증하지 않습니다. 화면 문구·위치는 FE 합의 전 초안입니다(`docs/contracts/ai-generation-display-state-DRAFT.md`).
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `state` | String | `AI_GENERATED`(AI로 생성) / `DEFAULT_FORM`(기본 양식으로 제공) / `REUSED`(이전 결과 재사용) / `FAILED` / `IN_PROGRESS` / `UNKNOWN`(이력 확인 불가) |
+| `aiCall` | String | `CALLED` / `NOT_CALLED` / `UNKNOWN`. `DEFAULT_FORM`이어도 `CALLED`면 AI를 호출한 뒤 결과를 쓰지 않은 것이므로 "AI 미호출·무료"로 표시하지 않습니다 |
+
+- 리포트: 가장 최근 생성 실행으로 판정합니다. Worker가 모델로 쓴 결과(`generation.mode=LLM`)는 `AI_GENERATED`·`CALLED`, 근거가 없어 모델 없이 만든 고정 결과(`STATIC`)는 `DEFAULT_FORM`·`NOT_CALLED`입니다. 생성 방식 기록이 없는 과거 리포트, 실행 기록이 없거나 리포트 상태와 어긋나는 경우는 `UNKNOWN`입니다.
+- 체크리스트: 이 체크리스트를 만든 실행(성공·결과 채택·재사용 아님)으로 판정합니다. AI 결과는 `AI_GENERATED`, 기본 목록(`CATALOG`·`HARDCODED`·`DETERMINISTIC`)은 `DEFAULT_FORM`이고 AI 호출 여부는 기록대로입니다. 그 실행이 없거나 `isFallback`과 어긋나면 `UNKNOWN`입니다.
+- "일부 항목만 기본값"(부분 폴백)은 현재 생성 경로에 없어 상태로 만들지 않습니다.
+- 실행 기록 조회가 실패해도 상세 조회는 성공하고 `state=UNKNOWN`입니다. 생성 실패 뒤 재시도·재생성 노출 조건은 팀 합의 전이라 이 값만으로 버튼을 만들지 않습니다.
 
 #### `publication`
 
