@@ -1,9 +1,11 @@
 # 정책대출 규칙표·금리 스냅샷 설계 (DRAFT)
 
-> **상태: DRAFT — 설계 초안이며 확정 계약·구현이 아닙니다.** 코드·DB 변경은 없고 `docs/API.md`도 바꾸지 않았습니다. 작성: 윤다인, 2026-10-26.
+> **상태: DRAFT — 확정 계약이 아닙니다.** 작성: 윤다인, 2026-10-26. **2026-11-09 갱신: BE-008(§1) 공식 규칙을 확인해 구현했습니다(§1.6, API 기본 꺼짐, `docs/API.md` 미변경).** BE-006(§2)은 여전히 설계 초안입니다.
 > 대상: S15P31F104-27 [BE-008] 정책대출 조건 확인·공식 안내, S15P31F104-24 [BE-006] 주담대 공시 금리·통계 금리 수집. 연계 화면: FE-002(25)·FE-003(28)(박효정).
 
 ## 0. 확인하지 못한 것 (먼저 읽어 주세요)
+
+- **2026-11-09 갱신(BE-008):** 공식 페이지 원문을 직접 열어 보금자리론(한국주택금융공사 상품소개)과 내집마련 디딤돌대출(마이홈포털 상품 안내)의 대상·소득·자산·주택·한도 기준을 확인했습니다. 확인한 값만 규칙표에 넣었고(§1.6), 원문에서 확인하지 못한 것(조건별 시행일, 디딤돌 신혼가구 정의, 보금자리론 비신혼 자녀 가구 소득 상한 해석)은 판정에 쓰지 않습니다. 아래 10-26 기록은 BE-006(금리) 부분에 그대로 유효합니다.
 
 - **공식 규칙값은 이 문서에 없습니다.** 2026-10-26 웹 검색으로 주택도시기금·마이홈 등 공식 기준 페이지, 금융감독원 금융상품한눈에 개발가이드, 한국은행 ECOS 개발가이드를 가져오지 못했습니다. 검색에 나온 블로그 자료는 소득 기준·한도 수치가 서로 달라(같은 상품의 생애최초 한도·소득 기준이 자료마다 다름) **규칙값으로 쓰지 않았습니다.**
 - 외부 API의 요청 변수·응답 필드·쿼터는 **공식 명세와 응답 표본으로 확인하지 못했습니다**(인증키 발급 후 확인 필요, 사용자 조치). 아래 필드 이름은 내부 계약 제안이며 외부 응답 이름이 아닙니다.
@@ -45,6 +47,18 @@
 4. 사용자 입력(소득 등)의 서버 저장 여부와 보존 기간
 5. FE-002·003이 필요로 하는 응답 모양(조건별 상태 목록이면 충분한지)
 6. 법적·정책 문구(자문이 필요한지) — 사람의 판단이 필요한 부분
+
+### 1.6 구현 계약 (2026-11-09, S15P31F104-27)
+
+설계(§1.1~1.5)와 달라진 점: 관리자 등록 API가 아직 없어 규칙표는 DB가 아니라 **코드 상수(불변 record, 버전 id·공식 URL·확인일·시행일)**로 둡니다(`loan/domain/policy/PolicyLoanRuleCatalog`). 이력은 git에 남고, 매매계약일로 갈리는 디딤돌 한도는 이전 버전(2025-06-27 이전 계약)을 함께 보관합니다. 공식 확인을 못 한 조건은 규칙표에 넣지 않으므로 `UNVERIFIED_RULE` 대신 **기관 심사 항목 목록**으로 안내하고, 공식 예외가 있는 조건은 `REVIEW_REQUIRED`로 둡니다.
+
+- 경로: `POST /api/v1/loan/policy-loan-checks`(Bearer 필요). `loan.policy-loan-api.enabled=true`일 때만 경로가 생깁니다(기본 꺼짐). 오래됨 기준 `loan.policy-loan-api.stale-after-days`(기본 90).
+- 요청(모두 선택, 없으면 "모름"): `purpose`(`OWNER_OCCUPANCY`/`INVESTMENT`), `age`, `householder`, `singleHousehold`(미혼 단독세대주), `newlywed`, `firstTimeBuyer`, `minorChildren`, `householdIncomeWon`(부부 합산), `borrowerIncomeWon`(보금자리 신혼소득특례), `netAssetWon`, `ownedHomeCount`(이번 주택 제외 보유 수), `housePriceWon`, `exclusiveAreaM2`, `regionType`(`METROPOLITAN`/`NON_METRO_URBAN`/`NON_METRO_EUP_MYEON`), `contractDate`. 저장·로그·LLM 전달 없음, 응답에 입력 값 없음.
+- 응답 `data`: `evaluatedOn`, `products[]`(고정 순서 BOGEUMJARI, DIDIMDOL — 추천 순위 아님), `notices`(`approvalNotGuaranteed`·`notRecommendationRanking`·`noApplicationService`=true, `summary`).
+  - `products[]`: `productKey`, `productName`, `operator`, `verdict`(`REFERENCE_POSSIBLE` 참고 가능 / `NEEDS_CHECK` 추가 확인 필요 / `CONDITIONS_NOT_MET` 조건 불충족), `ruleVersion`, `ruleBasisDate`(공식 원문 확인일), `effectiveFrom`(원문에 없으면 null), `ruleStale`, `officialUrl`, `conditions[]`(`key`·`label`·`result`(`MET`/`NOT_MET`/`UNKNOWN_INPUT`/`REVIEW_REQUIRED`/`NOT_APPLICABLE`)·`detail`), `limitGuide`(공식 안내 최대 한도 문구, 산출값 아님: `available`·`reason`(`CONTRACT_DATE_REQUIRED`)·`ruleVersion`·`maxAmountWon`(구분 확정 시만)·`description`), `institutionReviews[]`, `finalReviewNotice`.
+- 판정: `NOT_MET`이 하나라도 있으면 조건 불충족, 아니면 모름·기관 확인·규칙 오래됨이 있으면 추가 확인 필요. 경계값은 공식 문구("이하")대로 포함. 두 상품 모두 실거주 요건이 있어 투자 목적은 조건 불충족.
+- 규칙 갱신: 공식 원문을 다시 확인해 새 버전 상수를 추가합니다(확인 기록 `privateDocs/dev-loop/S15P31F104-27/official-rules-YYYYMMDD.md`).
+- 활성화 전 합의: FE-002(25)·FE-003(28) 화면 모양, 금융 안내 문구의 팀 검토.
 
 ## 2. 금리 스냅샷 내부 계약 (BE-006)
 
