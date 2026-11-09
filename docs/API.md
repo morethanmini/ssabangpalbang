@@ -1,11 +1,29 @@
 # 싸방팔방 API 명세서
 
-> 최종 갱신: 2026-11-07
+> 최종 갱신: 2026-11-09
 > 관리 방식: GitLab Merge Request
 > 원본: Notion Markdown export `9d041b88-a44c-4a30-842a-90b092f3e30b_ExportBlock-007cbcb7-3b0c-4f9a-a970-9998e335980c.zip`
 > 원본 SHA-256: `92D51D4339A9BDD6FDE49339E120CA8B0208B7D6D7AC13A792F13DE5CF85F935`
 
 이 문서는 싸방팔방 API의 Git 정본이다. API 계약을 변경할 때는 구현 코드, 테스트, Swagger/OpenAPI와 이 문서를 같은 MR에서 함께 수정한다.
+
+### BE-048 제휴 연결비·문의 증빙 대조 (2026-11-09)
+
+`GET /api/v1/admin/bm/businesses/{businessId}/billing/invoices/{id}/partner-reconciliation?after=0` — 현재 BM 관리자 웹 쿠키/공통 billing gate 전용, no-store. 앱 JWT/타 메뉴/권한 회수403 또는401, 타 사업자404, 비제휴 청구·음수 커서400, 동시 변경409. 기본 비활성·TEST_ONLY·실청구 경로 없음.
+
+응답은 `mode=TEST_ONLY`, `liveBillingEnabled=false`, `billingBasis=VALID_INQUIRY`, `serviceCompletionAffectsPrice=false`, `adjustmentPolicy=ADMIN_EVIDENCED_MANUAL`, `asOf`, `contract`, `invoice`, `checks{expectedOriginal,mismatches}`, `summary{reserved,retained,currentCollectible,approvedServiceCompleted,unavailable}`, `sources[]`, `history{items,nextAfter}`, `reviewReasons`다. `sources[].snapshot`은 청구 당시 문의 UUID/버전/유효 판정 시각/정책 버전, `current`는 현재 버전/유효성/lifecycle/서비스 단계/양측 확인/운영 검토/정형 사유/불투명 증빙 UUID/최종 승인 시각이다. 소실·대상 불일치는 `current=null`로 반환한다. 회원 ID·연락처·암호문·요청 원문은 포함하지 않는다.
+
+유효 문의당 연결비를 기존 계약 단가로 재현하며 완료 건수를 별도 과금하지 않는다. 목적 종료와 양측 확인·운영 검토로 승인된 실제 서비스 완료는 다르다. 소스 최대1,000건, 원장 이력 최대100건 및 `nextAfter` 커서. 같은 정책의 재판정 시각이 바뀌어도 청구 원본의 KST `[from,to)` 귀속은 유지한다. 현재 소스 조건 충족 표시는 전체 청구서 holdReasons/운영 승인을 대체하지 않는다. 보류/분쟁·수동 감액·수기 입금/전액 취소는 기존 공통 API로 처리하며 조회가 금액/원장/감사 기록을 변경하지 않는다. 실제 가격·중복/이의제기 기간은 팀 합의 필요. 새 Flyway/UI 없음. [전체 계약](requirements/BE-048.md), [검증 기록](review/BE-048_VERIFICATION.md).
+
+`invoiceTarget{kind,resourceId}`는 청구서 자체의 저장 대상이다. 계약과 다르면 `INVOICE_CONTRACT_MISMATCH` 및 현재 증빙 비노출. 활성/계약/원본 스냅샷/현재 문의 정책 버전 불일치는 현재 조건 충족·승인 완료 집계에서 제외한다. 이러한 과거 원장 불일치는 기존 청구의 SOURCE_CHANGED로도 반영되어 발행/보류 해제/양수 수납을 차단한다. 승인된 완료는 증빙 UUID와 미래가 아닌 최종 승인 시각까지 확인한다.
+
+### BE-047 제휴 진행·완료 증빙 (2026-11-09)
+
+앱 본인 JWT `GET/POST /api/v1/advertising/inquiries/{id}/partner-progress[/actions]`, 관리자 BM 쿠키+CSRF `GET/POST /api/v1/admin/bm/inquiries/{id}/partner-progress[/actions]`. 제휴 MOVING/INTERIOR만 허용하고 다른 회원/종류는404, 역할 위반403, stale version/변경 본문 UUID 재사용409, 접수 설정 미준비의 긍정적 진행503. 모두 no-store. 기존 InquiryView/row_version를 재사용하며 응답의 최신 version으로 다음 행동을 보낸다.
+
+상담·계약 진행, 이용자 완료 확인, 관리자가 수동 기록한 업체 완료/반박 보고, 운영 승인/보류/분쟁을 분리한다. 양측 확인+증빙 UUID+운영 명시 승인 전 서비스 완료 실적이 되지 않는다. 기존 PURPOSE_COMPLETED는 서비스 완료로 바꾸지 않는다. 문의 취소/철회/만료 뒤 새 완료 주장은 거절, 완료 뒤 반박은 보류·재확인으로 연결한다. 취소·완료 승인은 기존 연락처 파기/업체 삭제 후속과 원자적으로 저장한다.
+
+정형 사유·증빙 대장의 UUID·일정만 받으며 원문 파일/연락처/가격은 받지 않는다. 본인 이력에는 변경자 역할과 보고 주체만, 관리자 이력에만 실제 계정 ID를 제공한다. 이력은50개 cursor 페이지, 기존 원장 증빙 보존/연쇄 파기를 따른다. 보류/분쟁/반박은 공통 유효 문의 후보와 기존 청구 소스 재검증에서도 제외한다. 운영 gate/외부 전송/실청구는 활성화하지 않으며 단가·기간 정책은 팀 합의 필요 유지. [행동·응답 전체 계약](requirements/BE-047.md), [검증 기록](review/BE-047_VERIFICATION.md).
 
 ### FE-025 제휴 상담 신청·내 요청 연결 (2026-11-06)
 

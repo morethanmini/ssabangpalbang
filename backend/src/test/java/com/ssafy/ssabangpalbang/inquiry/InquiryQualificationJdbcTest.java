@@ -32,7 +32,9 @@ class InquiryQualificationJdbcTest {
              row_version BIGINT DEFAULT 0,deletion_follow_up VARCHAR DEFAULT 'NONE',fingerprint VARCHAR,contact_ciphertext VARCHAR,
              updated_at TIMESTAMP WITH TIME ZONE,acceptance_status VARCHAR DEFAULT 'PENDING',accepted_at TIMESTAMP WITH TIME ZONE,
              rejected_at TIMESTAMP WITH TIME ZONE,validity_status VARCHAR DEFAULT 'PENDING',validity_reason VARCHAR,
-             qualification_policy_version VARCHAR,reviewed_at TIMESTAMP WITH TIME ZONE,qualified_at TIMESTAMP WITH TIME ZONE)
+             qualification_policy_version VARCHAR,reviewed_at TIMESTAMP WITH TIME ZONE,qualified_at TIMESTAMP WITH TIME ZONE,
+             partner_review_status VARCHAR DEFAULT 'PENDING',partner_member_confirmation VARCHAR DEFAULT 'PENDING',
+             partner_recipient_confirmation VARCHAR DEFAULT 'PENDING')
             """);
         jdbc.execute("CREATE TABLE bm_inquiry_action(inquiry_id UUID,request_id UUID,actor_member_id BIGINT,actor_admin_id BIGINT,action VARCHAR,fingerprint VARCHAR,created_at TIMESTAMP WITH TIME ZONE,reason_code VARCHAR,policy_version VARCHAR,duplicate_checked BOOLEAN,exclusions_checked BOOLEAN,UNIQUE(inquiry_id,request_id))");
         jdbc.update("INSERT INTO member(id) VALUES (1)");jdbc.update("INSERT INTO business_account(id) VALUES (2)");
