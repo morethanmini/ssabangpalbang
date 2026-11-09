@@ -27,6 +27,8 @@ import { finishFieldVisit, FieldVisitApiError } from '@/features/checklist/api/f
 import { RecordComposerView } from '@/features/checklist/RecordComposerView';
 import { PhotoDraftReviewView } from '@/features/checklist/PhotoDraftReviewView';
 import { createPhotoDraft, PhotoDraftApiError } from '@/features/checklist/api/photoDrafts';
+import { PhotoPublicationPreapprovalModal } from '@/features/checklist/PhotoPublicationPreapprovalModal';
+import { usePhotoPreapprovalGate } from '@/features/checklist/usePhotoPreapprovalGate';
 import { uploadFieldPhoto } from '@/features/checklist/fieldPhotoUpload';
 import { createTextRecord, FieldRecordApiError } from '@/features/checklist/api/fieldRecords';
 import { savePendingTextDrafts } from '@/features/checklist/savePendingTextDrafts';
@@ -424,7 +426,7 @@ export function ChecklistSheet({
 
   // 종료는 되돌리기 어려운 동작이라(개인 종료 후 쓰기 차단) 먼저 확인을 받습니다.
   // 성공하면 오늘 걸은 경로 요약(FE-018)을 거쳐 리포트 또는 대기 화면으로 이어집니다.
-  const handleFinishVisit = useCallback(() => {
+  const confirmFinishVisit = useCallback(() => {
     appAlert(
       '임장을 종료할까요?',
       totalCount > 0
@@ -500,6 +502,9 @@ export function ChecklistSheet({
     );
   }, [apartmentName, completedCount, router, saveDraftsBeforeFinish, studyId, totalCount]);
 
+  const photoPreapproval = usePhotoPreapprovalGate(studyId, confirmFinishVisit);
+  const handleFinishVisit = () => { void photoPreapproval.reviewPhotos(); };
+
   // 시트 손잡이(드래그 핸들). 그립뿐 아니라 '팔방이가 추천하는 체크리스트' 헤더까지 이 안에
   // 넣어, 헤더 아무 곳이나 잡고 시트를 올리고 내릴 수 있게 한다(handleComponent는
   // enableContentPanningGesture 와 무관하게 항상 드래그된다). 탭하면 스냅을 토글한다.
@@ -538,6 +543,12 @@ export function ChecklistSheet({
       style={[styles.sheetWindow, { top: windowTop }, keyboardAwareSheetStyle]}
     >
       <View pointerEvents="box-none" style={styles.sheetWindowClip}>
+        <PhotoPublicationPreapprovalModal
+          onCancel={photoPreapproval.cancel}
+          onContinue={photoPreapproval.continueVisit}
+          studyId={studyId}
+          visible={photoPreapproval.visible}
+        />
         <Modal
           animationType="fade"
           onRequestClose={() => router.back()}
@@ -670,6 +681,7 @@ export function ChecklistSheet({
                 isGeneratingRoute={isGeneratingRoute}
                 onCloseFocusedWaypoint={() => onFocusedWaypointChange(null)}
                 onFinishVisit={handleFinishVisit}
+                isCheckingPhotos={photoPreapproval.isChecking}
                 onGenerateRoute={onGenerateRoute}
                 onOpenRecord={handleOpenRecord}
                 onStartPhotoDraft={handleStartPhotoDraft}
