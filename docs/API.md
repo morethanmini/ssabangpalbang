@@ -21,6 +21,37 @@
 
 사업자 중지/만료/논리 삭제는 새 노출·문의 접수/전달을 차단하되 기존 문의의 최소 이력·철회와 전달처 삭제 후속 처리는 유지한다. 금융 작업은 별도 원장/계약 적격 판정이며 정상 기간 종료와 사업자 정지를 혼동하지 않는다. 새 API·역할·스키마·활성 플래그는 없다. 세부 매트릭스와 검증 경계는 [BE-029](requirements/BE-029.md), 실행 근거는 [검증 기록](review/BE-029_VERIFICATION.md)을 따른다.
 
+### BE-075 거주 인증 신청·심사·배지 (2026-11-07)
+
+정책은 [PM-010](requirements/PM-010.md) "거주 증빙 심사"와 [PM-025](requirements/PM-025.md) #3, 본인확인 연결은 [연결 계약](contracts/identity-residence-binding.md)을 따른다. 증빙 저장소(`ssabangpalbang.residence-evidence.enabled`)가 꺼져 있거나 본인확인 저장소(`identity-verification.storage-enabled`)가 없으면 `GET /residence-applications/me` 말고는 모두 `503 RESIDENCE_EVIDENCE_UNAVAILABLE`이다. 기본값은 둘 다 꺼짐이고 운영에서 켜지 않는다. 본인확인 결과는 LIVE만 소비되므로(BE-074) LIVE 계약 전에는 실제 제출이 되지 않는다.
+
+앱 순서: 거주 인증 동의, 본인확인(BE-074, 요청 10분), 증빙 업로드 예약·PUT, 제출. 제출은 본인확인 요청 10분 안에 해야 한다. 업로드 확인(게이트웨이 verify)은 제출·재제출 때 서버가 한다.
+
+| 경로 | 인증·입력 | 결과 |
+| --- | --- | --- |
+| POST `/api/v1/residence-evidence-files` | 앱 JWT. `{contentType, sizeBytes}`(JPEG·PNG, 10MiB 이하) | `201` `{fileId, uploadUrl, method, requiredHeaders, expiresAt}`, no-store. 주소는 저장·공유하지 않는다 |
+| POST `/api/v1/residence-applications` | 앱 JWT. `{apartmentId, documentType(MAIL·BILL_CAPTURE), evidenceFileIds(1~3, 중복 불가), identityVerificationRequestId}` | `201` 신청(`ApplicationView`). 본인확인 결과를 같은 트랜잭션에서 이 신청에 소비한다 |
+| GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개), latest는 가장 최근 신청. 없으면 각각 null |
+| POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`만. `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
+| POST `.../residence-applications/{id}/cancel` | 앱 JWT, 본인 신청, 열린 상태만(다시 보내면 그대로) | `CANCELED`. 증빙 원본 파기 예약을 지금으로, 본인확인 이름 즉시 파기 |
+| POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`만 ("이사했어요") | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다 |
+| GET `/api/v1/admin/review/residence-applications` | 관리자 세션·REVIEW·지정 심사자. `status?`, `page`(0~), `size`(1~50) | `PageResponse`. status가 없으면 열린 신청, 오래 기다린 순 |
+| GET `/api/v1/admin/review/residence-applications/{id}` | 같음 | 상세: 신청·회원 닉네임·단지 주소·`identityVerificationRequestId`·`identityLinked`·대조 4항목·파일(`fileId`,`round`,`viewable`)·이력 |
+| POST `.../{id}/start-review` | 같음 + CSRF | `IN_REVIEW`, 담당 심사자를 나로 |
+| POST `.../{id}/request-supplement` | 같음. `{reasonCode, message?(200자)}` | `SUPPLEMENT_REQUESTED`, 기한 14일. 넘기면 자동 `CANCELED` |
+| POST `.../{id}/approve` | 같음. `{nameMatched, addressMatched, recentIssued, issuerVerified}` 모두 true | `APPROVED`, 유효 1년. 회원의 기존 인증은 `REVOKED`(`REPLACED`). 원본·이름 확정 +30일 파기 예약 |
+| POST `.../{id}/reject` | 같음. `{reasonCode, message?, 대조 4항목?}` | `REJECTED`. 원본·이름 확정 +30일 파기 예약 |
+| POST `.../{id}/revoke` | 같음. `{reasonCode, message?}` | `REVOKED`(`ADMIN_REVOKED`). 승인된 적 있는 신청만. 리뷰의 작성 당시 표시까지 없앤다 |
+
+- 상태: `SUBMITTED`, `IN_REVIEW`, `SUPPLEMENT_REQUESTED`(재제출하면 `SUBMITTED`), `APPROVED`, `REJECTED`, `CANCELED`, `EXPIRED`(유효 기간 끝, 주기 작업), `REVOKED`. 결정(보완·승인·반려)은 `SUBMITTED`·`IN_REVIEW`에서만 한다.
+- 보완 사유 `UNREADABLE`·`UNMASKED_SENSITIVE`·`MISSING_INFO`·`IDENTITY_REVERIFY`·`OTHER`, 반려·회수 사유 `NAME_MISMATCH`·`NAME_MISSING`·`FAMILY_NAME`·`ADDRESS_MISMATCH`·`OUTDATED`·`ISSUER_INVALID`·`REUSE_SUSPECTED`·`OTHER`(PM-010 대조 기준: 이름·주소·최근 3개월·발행기관, 가족 명의·이름 누락 불가).
+- `identityLinked`가 false(DB 복원으로 본인확인 행이 없음)면 승인은 `409`다. 보완 사유 `IDENTITY_REVERIFY`로 새 본인확인을 받는다. 누락을 인증 성공으로 보지 않는다.
+- 원본은 `POST /api/v1/admin/review/residence-evidence-files/{fileId}/view-url`, 이름은 `POST /api/v1/admin/review/identity-verifications/{identityVerificationRequestId}/verified-name`으로 따로 연다(각각 열람 기록). 신청자에게는 결과·사유만 주고 원본 재열람 경로는 없다.
+- 알림(앱 `SYSTEM`): `RESIDENCE_SUPPLEMENT_REQUESTED`, `RESIDENCE_APPROVED`, `RESIDENCE_REJECTED`, `RESIDENCE_REVOKED`(심사자 회수), `RESIDENCE_EXPIRING`(만료 14일 전, 한 번).
+- 오류: 다른 회원·없는 신청 `404 RESIDENCE_APPLICATION_NOT_FOUND`, 열린 신청이 이미 있음·상태가 맞지 않음·파일이 내 것이 아니거나 이미 쓴 파일·탈퇴 유예 회원 결정·본인확인 연결 없음 승인 `409 RESIDENCE_APPLICATION_STATE_CONFLICT`, 본인확인 결과 만료·재사용 `409 IDENTITY_VERIFICATION_STATE_CONFLICT`, 다른 회원 본인확인 `404 IDENTITY_VERIFICATION_NOT_FOUND`, 지정 심사자 아님 `403 RESIDENCE_EVIDENCE_REVIEWER_REQUIRED`, 대조 항목 하나라도 false로 승인 `400 INVALID_INPUT_VALUE`.
+- 주기 작업(증빙 기능이 켜졌을 때 10분마다): 만료 처리, 만료 14일 전 안내, 보완 기한 초과 취소, 업로드만 하고 신청에 안 쓴 원본의 파기 예약(업로드 만료 +24시간). 리뷰 배지는 이 작업과 상관없이 기간으로 계산한다.
+- 탈퇴: 유예 중에는 리뷰의 거주 인증 표시를 내리고(활성 회원만), 심사 결정은 `409`다. 유예가 끝나 회원 파기 때 신청·이력 행을 지운다. 심사 결과 +1년 정리 작업은 아직 없다(운영 비활성, 2027-10 전 추가).
+
 ### BE-074 영속 본인확인 흐름 (2026-11-05 후속, 현행)
 
 기본은 비활성이다. `ssabangpalbang.identity-verification.storage-enabled=false`이면 아래 새 경로는 등록하지 않는다. storage를 켜고 api-enabled만 끈 경우 상태/취소·심사/파기는 남고 새 요청/서버 재조회/소비는503으로 차단한다. 실제 운영 설정·계약·실사용자 인증·배포는 실행하지 않았다.
@@ -678,6 +709,19 @@ Authorization: Bearer {accessToken}
 | `GET` | `/api/v1/admin/auth/me` | 관리자 세션 확인 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/auth/logout` | 관리자 로그아웃 | 진행 중 | 이상민 |
 | `POST` | `/api/v1/admin/review/residence-evidence-files/{fileId}/view-url` | 관리자 거주 증빙 열람 URL 발급(기본 비활성) | 진행 중 | 최태선 |
+| `POST` | `/api/v1/residence-evidence-files` | 거주 증빙 업로드 예약 (BE-075, 기본 비활성) | 구현 | 이상민 |
+| `POST` | `/api/v1/residence-applications` | 거주 인증 신청 (BE-075, 기본 비활성) | 구현 | 이상민 |
+| `GET` | `/api/v1/residence-applications/me` | 내 거주 인증 상태 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/residence-applications/{applicationId}/resubmit` | 거주 인증 보완 재제출 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/residence-applications/{applicationId}/cancel` | 거주 인증 신청 취소 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/residence-applications/{applicationId}/revoke` | 거주 인증 내리기(이사) (BE-075) | 구현 | 이상민 |
+| `GET` | `/api/v1/admin/review/residence-applications` | 관리자 거주 인증 심사 목록 (BE-075) | 구현 | 이상민 |
+| `GET` | `/api/v1/admin/review/residence-applications/{applicationId}` | 관리자 거주 인증 심사 상세 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-applications/{applicationId}/start-review` | 관리자 거주 인증 심사 시작 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-applications/{applicationId}/request-supplement` | 관리자 거주 인증 보완 요청 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-applications/{applicationId}/approve` | 관리자 거주 인증 승인 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-applications/{applicationId}/reject` | 관리자 거주 인증 반려 (BE-075) | 구현 | 이상민 |
+| `POST` | `/api/v1/admin/review/residence-applications/{applicationId}/revoke` | 관리자 거주 인증 회수 (BE-075) | 구현 | 이상민 |
 | `GET` | `/api/v1/members/me/location-usage` | 내 위치정보 이용 기록 조회 (BE-032) | 구현 | 최태선 |
 | `GET` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 상태 조회 (BE-032) | 구현 | 최태선 |
 | `PUT` | `/api/v1/members/me/location-consent` | 위치정보 이용 동의 (BE-032) | 구현 | 최태선 |
@@ -37102,7 +37146,7 @@ POST 요청:
 
 담당: 이상민(S15P31F104-214). 정책: [PM-025](requirements/PM-025.md) #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
 모든 API는 앱 로그인이 필요하다(`Authorization: Bearer {accessToken}`, 미인증 `401`). 없는 아파트는 `404 APARTMENT_NOT_FOUND`.
-목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 내 리뷰·목록 항목에는 스터디 임장 인증 표시 `visitCertification`(BE-073 2단계, 위 "스터디 임장 인증")이 붙는다. 거주 인증 배지와 "인증 리뷰만 보기" 필터는 218 이후에 더한다.
+목록·집계는 경험 유형(`experienceType`)으로 거를 수 있다. 내 리뷰·목록 항목에는 스터디 임장 인증 표시 `visitCertification`(BE-073 2단계, 위 "스터디 임장 인증")과 거주 인증 표시 `residenceCertification`(BE-075, 위 "BE-075 거주 인증")이 붙는다. "인증 리뷰만 보기" 필터는 아직 없다.
 
 | Method | URI | 설명 |
 | --- | --- | --- |
@@ -37143,12 +37187,14 @@ POST 요청:
   "status": "PUBLISHED",
   "edited": false,
   "createdAt": "2026-10-29T01:00:00Z",
-  "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
+  "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true },
+  "residenceCertification": { "certifiedWhenWritten": true, "certifiedNow": false }
 }
 ```
 
 `status`는 `PUBLISHED` 또는 `HIDDEN`(관리자가 숨김, 본인에게만 보임).
 `visitCertification`(BE-073): `certifiedWhenWritten`은 리뷰 내용을 쓴 시각(수정했으면 마지막 수정 시각)에 스터디 임장 인증이었는지, `certifiedNow`는 지금 인증인지다. 목록 항목에도 같은 필드가 있다. 경험 유형(`experienceType`)은 본인 선택일 뿐 인증이 아니다.
+`residenceCertification`(BE-075): 같은 모양으로 이 단지 거주 인증 기간(승인부터 만료·회수·교체 전까지)을 본다. 만료·이사·다른 단지 승인 뒤에도 작성 당시 값은 남고(PM-025 #3), 심사자 회수(`ADMIN_REVOKED`)만 작성 당시까지 없앤다. 탈퇴(유예 포함) 회원은 둘 다 false다.
 
 ### DELETE /reviews/me
 
@@ -37176,7 +37222,8 @@ POST 요청:
       "createdAt": "2026-10-29T01:00:00Z",
       "author": { "memberId": 7, "nickname": "팔방", "profileImageUrl": null, "selectedCharacterId": "PALBANG" },
       "mine": false,
-      "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true }
+      "visitCertification": { "certifiedWhenWritten": true, "certifiedNow": true },
+      "residenceCertification": { "certifiedWhenWritten": false, "certifiedNow": false }
     }
   ],
   "nextCursor": 31,
@@ -39151,6 +39198,7 @@ URI: /api/v1/admin/apartment/apartments/{manualApartmentId}/transfer/preview
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
@@ -39309,7 +39357,7 @@ Exception은 위 "관리자 아파트 기준정보 API 공통 정책"과 같다.
   다시 보내면 흡수 대상이 이미 없어 `404 APARTMENT_NOT_FOUND`다.
 - **이전 대상(스키마의 `REFERENCES apartment` 전수):**
   - 그대로 이전: `apartment_transaction`, `study`, `report`, `post`, `chatbot_conversation`, `apartment_rag_document`,
-    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물)
+    `apartment_match_rule`(지운 규칙 포함), `apartment_kapt_link_decision`, `property_listing`(V60 호가 매물), `residence_application`(V109 거주 인증, BE-075)
   - FK 없이 아파트 id를 저장하는 `apartment_review_pending`(V68 리뷰 작성 대기)·`apartment_visit_certification_override`(V102 임장 인증 보정 이력, BE-073)도 그대로 이전한다.
   - `apartment_review`(V78, 회원당 지우지 않은 리뷰 1개): 대표·흡수 아파트에 같은 회원의 지우지 않은 리뷰가 겹치면 가장 최근에 고친
     것(`updated_at`, 같으면 `id`가 큰 것)만 남기고 나머지는 `status=DELETED`(`deleted_reason=MERGE`)로 바꾼 뒤(대표 쪽 리뷰도
@@ -39395,6 +39443,7 @@ URI: /api/v1/admin/apartment/apartments/merge/preview
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,
@@ -39479,6 +39528,7 @@ URI: /api/v1/admin/apartment/apartments/merge
       "apartment_kapt_link_decision": 0,
       "property_listing": 0,
       "apartment_review": 0,
+      "residence_application": 0,
       "apartment_review_pending": 0,
       "apartment_visit_certification_override": 0,
       "apartment_favorite": 2,

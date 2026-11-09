@@ -1,5 +1,42 @@
 # 데이터베이스 ERD
 
+## BE-075 거주 인증 신청·심사·배지 (V109, 2026-11-07)
+
+`member 1:N residence_application`, `apartment 1:N residence_application`, `residence_application 1:N residence_application_evidence N:1 residence_evidence_file`, `residence_application 1:N residence_application_event`. 정책은 [PM-010](requirements/PM-010.md)·[PM-025](requirements/PM-025.md) #3, 본인확인 연결은 [연결 계약](contracts/identity-residence-binding.md). 테이블 생성만 하고 기존 V1~V108은 바꾸지 않는다.
+
+| 테이블 | 주요 칼럼 | 설명 |
+| --- | --- | --- |
+| `residence_application` | `id` UUID PK(BE-074 `claimForResidence`가 받는 신청 ID), `member_id`·`apartment_id` FK, `document_type`(MAIL/BILL_CAPTURE), `status`, `round`(보완 재제출 회차), `identity_request_id` UUID(FK 없음), `reviewer_admin_id` FK NULL, 대조 4항목 `name_matched`·`address_matched`·`recent_issued`·`issuer_verified` NULL, `reason_code`·`reason_message`(200자), `supplement_due_at`, `submitted_at`, `decided_at`, `approved_at`, `valid_until`, `ended_at`, `end_reason`, `created_at`, `updated_at` | 신청·심사 결과·배지를 한 행에 둔다. 이름·주소 원문은 없고 일치 여부만 남긴다. 배지 기간은 `[approved_at, COALESCE(ended_at, valid_until))`이고 리뷰의 "작성 당시·지금" 표시는 저장하지 않고 이 기간으로 계산한다. `end_reason='ADMIN_REVOKED'`(심사자 회수)는 기간 전체를 없앤다 |
+| `residence_application_evidence` | `evidence_file_id` PK·FK `residence_evidence_file`, `application_id` FK(CASCADE), `round` | 파일 하나는 신청 하나에만(PK). 증빙 원본 행은 파기 뒤에도 `DESTROYED`로 남는다 |
+| `residence_application_event` | `id` 자동 PK, `application_id` FK(CASCADE), `action`, `admin_id` FK NULL, `reason_code`, `created_at` | 상태 변경 이력. `admin_id`가 있으면 심사자 처리 기록(`admin_audit_log` CHECK는 V88 방침대로 바꾸지 않는다) |
+
+- `identity_request_id`는 FK가 없다. `identity_verification_request` 데이터는 DB 백업에서 빠지므로 복원 뒤 없을 수 있고, 그때 승인은 막고 새 본인확인을 받는다.
+- 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 `residence_application`을 지우고 연결·이력은 CASCADE로 같이 지워진다(PM-010 "심사 결과: 탈퇴 시 파기").
+
+### V109 제약 조건과 인덱스
+
+| 대상 | 종류 | 이름 | 내용 |
+| --- | --- | --- | --- |
+| `residence_application` | CHECK | `ck_residence_application_document_type` | `MAIL`, `BILL_CAPTURE` |
+| `residence_application` | CHECK | `ck_residence_application_status` | `SUBMITTED`, `IN_REVIEW`, `SUPPLEMENT_REQUESTED`, `APPROVED`, `REJECTED`, `EXPIRED`, `REVOKED`, `CANCELED` |
+| `residence_application` | CHECK | `ck_residence_application_round` | `round >= 1` |
+| `residence_application` | CHECK | `ck_residence_application_supplement` | `SUPPLEMENT_REQUESTED`일 때만 `supplement_due_at`이 있다 |
+| `residence_application` | CHECK | `ck_residence_application_decided` | 승인·반려·만료·회수면 `decided_at` 필수 |
+| `residence_application` | CHECK | `ck_residence_application_approved` | `approved_at`이 있으면 `valid_until > approved_at`이고 대조 4항목이 모두 TRUE |
+| `residence_application` | CHECK | `ck_residence_application_badge` | 승인·만료·회수면 `approved_at` 필수 |
+| `residence_application` | CHECK | `ck_residence_application_ended` | 만료·회수일 때만 `ended_at`·`end_reason`이 있다 |
+| `residence_application` | CHECK | `ck_residence_application_end_reason` | `EXPIRED`, `MOVED_OUT`, `REPLACED`, `ADMIN_REVOKED` |
+| `residence_application` | CHECK | `ck_residence_application_reason` | 보완 사유 5종 + 반려·회수 사유 8종(`OTHER` 공통) |
+| `residence_application` | UNIQUE INDEX | `uq_residence_application_open_member` | `(member_id) WHERE status IN (SUBMITTED, IN_REVIEW, SUPPLEMENT_REQUESTED)`: 회원당 열린 신청 1개 |
+| `residence_application` | UNIQUE INDEX | `uq_residence_application_approved_member` | `(member_id) WHERE status = 'APPROVED'`: 회원당 유효 인증 1개(PM-025 #3) |
+| `residence_application` | INDEX | `idx_residence_application_apartment_member` | `(apartment_id, member_id) WHERE approved_at IS NOT NULL`: 리뷰 거주 인증 표시 |
+| `residence_application` | INDEX | `idx_residence_application_status` | `(status, submitted_at)`: 심사 목록·주기 작업 |
+| `residence_application` | INDEX | `idx_residence_application_member` | `(member_id, created_at)`: 내 최근 신청 |
+| `residence_application_evidence` | CHECK | `ck_residence_application_evidence_round` | `round >= 1` |
+| `residence_application_evidence` | INDEX | `idx_residence_application_evidence_application` | `(application_id, round)` |
+| `residence_application_event` | CHECK | `ck_residence_application_event_action` | `SUBMITTED`, `RESUBMITTED`, `REVIEW_STARTED`, `SUPPLEMENT_REQUESTED`, `APPROVED`, `REJECTED`, `CANCELED`, `REVOKED`, `EXPIRED` |
+| `residence_application_event` | INDEX | `idx_residence_application_event_application` | `(application_id, id)` |
+
 ## FE-025 제휴 문의 선택 상세 (2026-11-06, 스키마 무변경)
 
 기존 bm_inquiry와 partner_profile/partner_profile_region/business_account 관계를 사용한다. 선택 전용면적/요청 사항은 contact_ciphertext 내부의 확장 payload이며 별도 평문 열/인덱스/테이블이 없다. 미입력 구4필드 payload와 기존 fingerprint는 유지한다. 철회·취소·만료·목적 달성 시 기존 연락처와 함께 파기한다. 상태/목록 recipientName은 현재 공개 사업자명을 조회한 DTO이며 저장 스냅샷이 아니다. Flyway 추가·기존 파일 수정·운영 이력 변경 없음. [FE-025 계약](requirements/FE-025.md) 참조.
@@ -10,7 +47,7 @@
 
 - request: UUID PK, member FK, mode(TEST/LIVE), 상태, 동의 버전/서버 생성·만료·검증 시각, application UUID(unique), name_ciphertext, destroy_after/decided_at/destroyed_at. 참조는 UUID에서 계산하며 원 PG 응답/CI·DI/전화/평문 이름은 열이 없다.
 - 한 회원의 PENDING/VERIFIED 요청 부분 unique, 신청 UUID unique, 회원 FK 인덱스, 만료/이름 파기 부분 인덱스. CHECK로 상태/모드/검증 시각·이름/소비/파기 조합을 제한. AES-GCM AAD는 요청 UUID+회원 ID다.
-- 신청(application_id)은 아직 BE-075 테이블이 없어 FK를 임의 생성하지 않는다. 일반 HTTP로 채우지 않고, BE-075가 소유권·상태를 검증한 같은 트랜잭션에서만 소비한다. TEST의 CLAIMED는 DB도 거부한다.
+- 신청(application_id)에는 FK를 두지 않는다(BE-075 `residence_application`, V109. 백업에서 이 행이 빠지기 때문). 일반 HTTP로 채우지 않고, BE-075가 소유권·상태를 검증한 같은 트랜잭션에서만 소비한다. TEST의 CLAIMED는 DB도 거부한다.
 - access: 자동 PK, request UUID, admin FK, VIEWED/DENIED, 서버 시각. 이름/회원 ID/외부 참조 없음. 요청 FK는 없어 회원 파기 후에도1년 감사가 유지된다. 이름은 미소비 만료/확정30일/취소/탈퇴 정책으로 지우며, 회원 파기는 요청 행을 삭제한다.
 - 기본 비활성. storage 활성과 신규 API 활성을 분리한다. 실거주 배지·리뷰 관계는 BE-075 범위다. 아래 BE-078의 DB 없음/TTL미정은 당시 준비 단계만 설명한다.
 
@@ -81,7 +118,7 @@ S15P31F104-269는 BE-074/217의 독립 준비 Task다. 제공자 조회 포트�
 
 - 원본 바이트는 저장소(게이트웨이 purpose `RESIDENCE_EVIDENCE`, prefix `residence-evidence/`)에만 있고 DB와 DB 백업에는 키·메타데이터만 남는다(PM-010 #10). 회원 미디어(`file_meta`·`FileUsage`)와 분리해 회원이 증빙을 다시 내려받는 경로가 없다. 계약: [residence-evidence-storage-v1.md](../contracts/residence-evidence-storage-v1.md).
 - 기능 스위치 `SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED`는 기본 false이고 운영에서 켜지 않았다. 운영 DB에는 V88이 적용돼도 행이 없다.
-- 218이 제출·심사 테이블을 만들 때 `residence_evidence_file(id)`를 참조한다.
+- 218(V109) `residence_application_evidence.evidence_file_id`가 `residence_evidence_file(id)`를 참조한다.
 
 | 테이블 | 핵심 컬럼 | 설명 |
 | --- | --- | --- |
