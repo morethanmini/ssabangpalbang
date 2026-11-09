@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPlaceProperties;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind;
+import com.ssafy.ssabangpalbang.chatbot.dto.WalkingEstimate;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceSearchBody;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FacilityType;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -40,6 +42,11 @@ import java.util.Set;
  * 거리는 그 격자 중심 기준 {@value #DISTANCE_ROUNDING_METERS}m 단위로 반올림한다. 같은 격자 안의 사용자는 같은
  * 결과를 받으므로 저장값으로는 격자보다 작게 위치를 좁힐 수 없다. 단지 중심 기준(공개 좌표)은 그대로 둔다.
  * 사용자 원좌표는 결과·로그 어디에도 넣지 않는다.
+ *
+ * <p><b>도보 거리·시간(BE-003)</b>: 단지 중심 기준일 때만 가까운 {@value #WALKING_TOP_N}곳에 카카오 도보 경로를
+ * 조회해 {@code walking*} 필드로 따로 남긴다. 직선거리({@code distanceMeters})는 도보 값으로 쓰지 않는다.
+ * 내 위치 기준은 원점이 격자 중심이라 도보 시간 오차가 커서 제공하지 않는다({@code NOT_PROVIDED}).
+ * 경로 폴리라인은 저장하지 않는다.
  */
 @Slf4j
 @Service
@@ -54,6 +61,9 @@ public class ChatbotPlaceAnswerService {
     static final String PROVIDER = "KAKAO_LOCAL";
     static final int GRID_METERS = 500;
     static final int DISTANCE_ROUNDING_METERS = 100;
+    static final int WALKING_TOP_N = 3;
+    static final String WALKING_NOT_PROVIDED = "NOT_PROVIDED";
+    static final String WALKING_NOT_REQUESTED = "NOT_REQUESTED";
 
     private static final double METERS_PER_LATITUDE_DEGREE = 111_320.0;
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -64,6 +74,7 @@ public class ChatbotPlaceAnswerService {
     private final ApartmentRepository apartmentRepository;
     private final ObjectMapper objectMapper;
     private final LocationUsageRecorder locationUsageRecorder;
+    private final PlaceWalkingEstimateService walkingEstimateService;
 
     /**
      * 장소 질문이면 검색 결과 JSON, 아니면 null이다. 단지 좌표도 내 위치도 없으면 검색할 기준이 없어 null이다.
@@ -146,7 +157,7 @@ public class ChatbotPlaceAnswerService {
             );
             result = new PlaceSearchResult(PlaceSearchResult.Status.PROVIDER_UNAVAILABLE, kind, List.of());
         }
-        return toStored(facility, result, kind, now);
+        return toStored(facility, result, kind, latitude, longitude, now);
     }
 
     /**
@@ -188,6 +199,8 @@ public class ChatbotPlaceAnswerService {
             FacilityType facility,
             PlaceSearchResult result,
             ReferencePointKind kind,
+            double originLatitude,
+            double originLongitude,
             Instant now
     ) {
         String status;
@@ -201,9 +214,22 @@ public class ChatbotPlaceAnswerService {
             }
         }
         boolean current = kind == ReferencePointKind.CURRENT_LOCATION;
-        List<StoredPlace> places = STATUS_FOUND.equals(status)
-                ? result.places().stream().map(place -> toStoredPlace(place, current)).toList()
-                : List.of();
+        List<StoredPlace> places = new ArrayList<>();
+        if (STATUS_FOUND.equals(status)) {
+            for (PlaceSearchResult.Place place : result.places()) {
+                WalkingEstimate walking = null;
+                String walkingStatus;
+                if (current) {
+                    walkingStatus = WALKING_NOT_PROVIDED;
+                } else if (places.size() >= WALKING_TOP_N) {
+                    walkingStatus = WALKING_NOT_REQUESTED;
+                } else {
+                    walking = walkingOf(originLatitude, originLongitude, place);
+                    walkingStatus = walking.status().name();
+                }
+                places.add(toStoredPlace(place, current, walkingStatus, walking));
+            }
+        }
         return new StoredSearch(
                 status,
                 reason,
@@ -222,7 +248,28 @@ public class ChatbotPlaceAnswerService {
         );
     }
 
-    private static StoredPlace toStoredPlace(PlaceSearchResult.Place place, boolean roundDistance) {
+    /** 단지 좌표(공개 정보)에서 장소까지의 도보 경로다. 실패해도 장소 카드는 그대로 남긴다. */
+    private WalkingEstimate walkingOf(
+            double originLatitude, double originLongitude, PlaceSearchResult.Place place
+    ) {
+        try {
+            WalkingEstimate estimate = walkingEstimateService.estimate(
+                    originLatitude, originLongitude, place.latitude(), place.longitude()
+            );
+            return estimate == null ? WalkingEstimate.unavailable() : estimate;
+        } catch (RuntimeException exception) {
+            log.warn("도보 경로 계산에 실패했습니다. exception={}", exception.getClass().getSimpleName());
+            return WalkingEstimate.unavailable();
+        }
+    }
+
+    private static StoredPlace toStoredPlace(
+            PlaceSearchResult.Place place,
+            boolean roundDistance,
+            String walkingStatus,
+            WalkingEstimate walking
+    ) {
+        boolean ok = walking != null && walking.status() == WalkingEstimate.Status.OK;
         return new StoredPlace(
                 place.placeId(),
                 place.name(),
@@ -231,7 +278,11 @@ public class ChatbotPlaceAnswerService {
                 place.latitude(),
                 place.longitude(),
                 roundDistance ? roundDistance(place.distanceMeters()) : place.distanceMeters(),
-                kakaoPlaceUrlOrNull(place.placeUrl())
+                kakaoPlaceUrlOrNull(place.placeUrl()),
+                walkingStatus,
+                ok ? walking.distanceMeters() : null,
+                ok ? walking.durationSeconds() : null,
+                ok ? walking.displayMinutes() : null
         );
     }
 
@@ -288,7 +339,9 @@ public class ChatbotPlaceAnswerService {
                             .map(place -> new PlaceBody(
                                     place.placeId(), place.name(), place.category(), place.address(),
                                     place.latitude(), place.longitude(), place.distanceMeters(),
-                                    kakaoPlaceUrlOrNull(place.placeUrl())
+                                    kakaoPlaceUrlOrNull(place.placeUrl()),
+                                    place.walkingStatus(), place.walkingDistanceMeters(),
+                                    place.walkingDurationSeconds(), place.walkingMinutes()
                             ))
                             .toList()
             );
@@ -303,7 +356,11 @@ public class ChatbotPlaceAnswerService {
             double latitude,
             double longitude,
             int distanceMeters,
-            String placeUrl
+            String placeUrl,
+            String walkingStatus,
+            Integer walkingDistanceMeters,
+            Integer walkingDurationSeconds,
+            Integer walkingMinutes
     ) {
     }
 }

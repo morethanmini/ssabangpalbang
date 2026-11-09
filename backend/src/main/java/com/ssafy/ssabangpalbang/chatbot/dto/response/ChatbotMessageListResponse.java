@@ -228,7 +228,13 @@ public record ChatbotMessageListResponse(
         }
     }
 
-    /** 장소 한 곳. {@code placeUrl}은 카카오맵 장소 페이지(https://place.map.kakao.com/...)만 담는다. */
+    /**
+     * 장소 한 곳. {@code placeUrl}은 카카오맵 장소 페이지(https://place.map.kakao.com/...)만 담는다.
+     * {@code distanceMeters}는 직선거리다. 도보 값은 {@code walking*}에 따로 담는다(BE-003).
+     * {@code walkingStatus}: OK(도보 경로 있음)·NO_ROUTE(경로 없음)·QUOTA_EXCEEDED(조회 한도 초과)·
+     * ROUTE_UNAVAILABLE(일시 장애)·NOT_PROVIDED(내 위치 기준은 미제공)·NOT_REQUESTED(가까운 3곳 밖),
+     * 도보 기능 이전에 저장된 결과는 null. 도보 거리·초·분은 OK일 때만 있다(분은 초 올림).
+     */
     public record PlaceBody(
             String placeId,
             String name,
@@ -237,7 +243,11 @@ public record ChatbotMessageListResponse(
             double latitude,
             double longitude,
             int distanceMeters,
-            String placeUrl
+            String placeUrl,
+            String walkingStatus,
+            Integer walkingDistanceMeters,
+            Integer walkingDurationSeconds,
+            Integer walkingMinutes
     ) {
     }
 

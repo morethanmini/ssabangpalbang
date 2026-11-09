@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import {
   buildPlaceSearchDisplay,
   formatStraightDistance,
+  formatWalking,
   kakaoMapUrlOrNull,
+  WALKING_NOT_PROVIDED_NOTE,
   MAX_VISIBLE_PLACES,
   shortCategory,
 } from './chatbotPlaces.ts';
@@ -113,4 +115,40 @@ test('지도 주소 허용 목록과 분류 표기', () => {
   assert.equal(kakaoMapUrlOrNull('javascript:alert(1)'), null);
   assert.equal(shortCategory('가정,생활 > 편의점 > GS25'), 'GS25');
   assert.equal(shortCategory(null), null);
+});
+
+test('도보 시간은 서버 도보 값만 쓰고 직선거리와 따로 표시한다', () => {
+  const display = buildPlaceSearchDisplay(
+    found([
+      place(1, { distanceMeters: 120, walkingStatus: 'OK', walkingDistanceMeters: 180, walkingDurationSeconds: 61, walkingMinutes: 2 }),
+      place(2, { distanceMeters: 220, walkingStatus: 'NO_ROUTE' }),
+      place(3, { distanceMeters: 330, walkingStatus: 'QUOTA_EXCEEDED' }),
+      place(4, { distanceMeters: 440, walkingStatus: 'NOT_REQUESTED' }),
+      place(5, { distanceMeters: 550 }),
+    ]),
+  );
+  assert.deepEqual(
+    display.places.map((p) => p.walkingLabel),
+    ['도보 약 2분 · 경로 180m', '도보 경로를 찾지 못했어요', '도보 시간 조회 불가', null, null],
+  );
+  assert.equal(display.places[0].distanceLabel, '직선 120m');
+  assert.equal(display.walkingNote, null);
+});
+
+test('도보 경로 실패는 직선거리로 시간을 추정하지 않는다', () => {
+  assert.equal(formatWalking({ walkingStatus: 'ROUTE_UNAVAILABLE', distanceMeters: 300 }), '도보 시간 조회 불가');
+  assert.equal(formatWalking({ walkingStatus: 'OK' }), '도보 시간 조회 불가');
+  assert.equal(formatWalking({ walkingStatus: 'OK', walkingMinutes: 12, walkingDistanceMeters: 1530 }), '도보 약 12분 · 경로 1.5km');
+  assert.equal(formatWalking({ distanceMeters: 300 }), null);
+});
+
+test('내 위치 기준은 도보 시간을 제공하지 않는다는 안내를 한 번만 보인다', () => {
+  const display = buildPlaceSearchDisplay(
+    found(
+      [place(1, { walkingStatus: 'NOT_PROVIDED' }), place(2, { walkingStatus: 'NOT_PROVIDED' })],
+      { locationBasis: 'CURRENT_LOCATION', distanceRoundingMeters: 100 },
+    ),
+  );
+  assert.equal(display.walkingNote, WALKING_NOT_PROVIDED_NOTE);
+  assert.deepEqual(display.places.map((p) => p.walkingLabel), [null, null]);
 });

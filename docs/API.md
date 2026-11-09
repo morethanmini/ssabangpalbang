@@ -15114,11 +15114,17 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
       "latitude": 37.54321,
       "longitude": 127.01234,
       "distanceMeters": 100,
-      "placeUrl": "https://place.map.kakao.com/26338954"
+      "placeUrl": "https://place.map.kakao.com/26338954",
+      "walkingStatus": "NOT_PROVIDED",
+      "walkingDistanceMeters": null,
+      "walkingDurationSeconds": null,
+      "walkingMinutes": null
     }
   ]
 }
 ```
+
+단지 중심 기준(`APARTMENT_CENTER`)이면 가까운 3곳에 도보 경로 값이 붙는다(예: `"walkingStatus": "OK", "walkingDistanceMeters": 180, "walkingDurationSeconds": 61, "walkingMinutes": 2`).
 
 | 필드 | 설명 |
 | --- | --- |
@@ -15132,13 +15138,16 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `provider`·`retrievedAt` | 장소 출처(`KAKAO_LOCAL`)와 검색 시각. 장소 데이터에 별도 기준일이 없어 기준 시점(`observedAt`)은 없다 |
 | `notice` | 학교 검색이면 "가까운 학교가 배정학교는 아닙니다…" 안내 |
 | `places[]` | 카카오 Local 결과 원본(장소 ID·이름·분류·주소·좌표). 반경 밖·중복은 빼고 가까운 순 최대 `max-results`(기본 10)개 |
-| `places[].distanceMeters` | 기준점에서의 **직선거리**. 도보 거리·시간이 아니다(도보는 S15P31F104-20). 내 위치 기준이면 격자 중심 기준 100m 단위 근사값 |
+| `places[].distanceMeters` | 기준점에서의 **직선거리**. 도보 거리·시간이 아니다(도보 값은 아래 `walking*`). 내 위치 기준이면 격자 중심 기준 100m 단위 근사값 |
+| `places[].walkingStatus` | 도보 경로 상태(S15P31F104-20 · BE-003): `OK`(카카오 보행 경로 있음) / `NO_ROUTE`(카카오가 경로 없음 응답: 너무 멂·도로 없음·같은 지점 등) / `QUOTA_EXCEEDED`(카카오 쿼터 초과 또는 챗봇 일일 호출 예산 소진) / `ROUTE_UNAVAILABLE`(키 없음·통신 실패·불완전 응답) / `NOT_PROVIDED`(내 위치 기준은 제공 안 함) / `NOT_REQUESTED`(가까운 3곳 밖이라 조회 안 함). 도보 기능 이전에 저장된 답변은 `null` |
+| `places[].walkingDistanceMeters`·`walkingDurationSeconds`·`walkingMinutes` | `OK`일 때만 값이 있다. 카카오 보행 경로의 거리(m)·시간(초, 원본)과 표시용 분(초를 올림: 59초→1분, 61초→2분). 그 밖에는 `null`이며 직선거리로 시간을 추정하지 않는다 |
 | `places[].placeUrl` | 카카오맵 장소 페이지(`https://place.map.kakao.com/…`)만. 앱은 이 주소로 같은 장소를 지도에서 연다. 그 밖의 주소는 null |
 
 - 장소 질문 판정: 시설 말(초·중·고등학교, 학교, 어린이집, 지하철·전철, 대형마트·마트, 편의점, 은행, 공영주차장, 병원·응급실, 주민센터, 영화관 등)과 근접 표현(근처·주변·가까·어디·거리·걸어·있어 등)이 함께 있을 때만. 사진을 달라는 질문은 사진 카드(`photos`)만 붙인다.
 - 장소 값은 LLM이 만들지 않는다. 답변 문장(AI)은 장소 검색 결과를 받지 않으므로 카드와 별개로 생성된다(AI 프롬프트 연결은 후속).
 - **내 위치 보호**: 장소 좌표와 정밀 거리를 여러 곳 함께 남기면 원점을 되찾을 수 있어서, 내 위치 기준이면 서버가 원점을 약 500m 격자의 중심으로 바꾼 뒤 그 좌표만 카카오 Local로 보내고(외부 전송, 회원 식별자 없음), 거리는 격자 중심 기준 100m 단위로 반올림해 저장·응답한다. 같은 격자 안의 사용자는 같은 결과를 받는다. 단지 중심 기준(공개 좌표)은 그대로다.
 - 사용자 원좌표는 저장·로그·AI 전달하지 않는다. 결과는 `chatbot_message.places_json`(V111)에 장소 원본(카카오 장소 좌표 포함)·상태·기준점 종류·근사 거리만 저장한다(위치에서 파생된 값이라 챗봇 대화와 함께 탈퇴 파기 때 지운다). 검색 실패는 답변을 실패시키지 않는다.
+- **도보 경로(S15P31F104-20)**: 카카오맵 도보 경로 조회(`GET https://dapi.kakao.com/v2/routing/walk`, 단일 목적지)를 **단지 중심 기준일 때만** 가까운 3곳에 호출한다. 출발점은 단지 좌표(공개 정보), 도착점은 카카오 장소 좌표다. 내 위치 기준은 원점이 약 500m 격자 중심이라 도보 시간 오차가 커서 제공하지 않는다(`NOT_PROVIDED`, 사용자 좌표는 도보 경로에 쓰지 않음). 원장 기록 실패로 단지 중심으로 바뀐 검색은 단지 좌표로만 도보 경로를 조회한다. 경로 폴리라인은 저장하지 않는다. 도보 경로 무료 쿼터(앱 기준 일 1,000건)를 임장 경로 생성과 함께 쓰므로 챗봇은 일일 호출 예산(`ssabangpalbang.chatbot.place-walking.daily-budget`, 기본 300, 서울 자정 초기화)을 넘으면 호출하지 않고 `QUOTA_EXCEEDED`로 둔다. 같은 출발·도착 좌표의 성공·경로 없음 결과는 7일 캐시한다. 도보 경로 실패는 장소 카드와 답변을 실패시키지 않는다.
 - 위치 이용 원장(`CHATBOT_LOCATION`)은 카카오 검색에 쓰기 직전 `USED`, 받기만 하거나 답변 실패로 버린 위치는 `RECEIVED_UNUSED`로 남긴다. `USED`를 남기지 못하면 사용자 위치를 버리고 단지 중심으로 찾는다(`locationBasis = APARTMENT_CENTER`). 질문 저장 뒤 답변 생성 이벤트가 유실되면(프로세스 중단) 원장 행이 남지 않는다.
 
 #### 답변 생성 실패 메시지 예시
