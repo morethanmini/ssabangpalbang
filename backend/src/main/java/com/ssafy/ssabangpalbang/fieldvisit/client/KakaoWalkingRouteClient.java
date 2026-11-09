@@ -16,7 +16,12 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 선택된 시설 순서를 카카오 보행 경로 한 번으로 확정한다. */
+/**
+ * 선택된 시설 순서를 카카오 보행 경로 한 번으로 확정한다.
+ *
+ * <p>실패는 {@link KakaoWalkingRouteUnavailableException}으로 던진다. 그 cause(RestClient 예외)에는 요청 URL의
+ * 출발·도착 좌표와 응답 본문이 담길 수 있으므로 호출처는 예외 객체·스택을 로그에 남기지 말고 {@code reason}만 쓴다.</p>
+ */
 @Component
 public class KakaoWalkingRouteClient {
 

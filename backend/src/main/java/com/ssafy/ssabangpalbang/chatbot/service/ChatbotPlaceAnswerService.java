@@ -216,6 +216,9 @@ public class ChatbotPlaceAnswerService {
         boolean current = kind == ReferencePointKind.CURRENT_LOCATION;
         List<StoredPlace> places = new ArrayList<>();
         if (STATUS_FOUND.equals(status)) {
+            // 장애·쿼터 초과가 한 번 나면 남은 장소는 호출하지 않고 같은 상태로 둔다. 답변 생성 트랜잭션
+            // (메시지 행 잠금·커넥션) 안에서 실패할 호출을 연달아 기다리지 않기 위해서다.
+            WalkingEstimate.Status stopStatus = null;
             for (PlaceSearchResult.Place place : result.places()) {
                 WalkingEstimate walking = null;
                 String walkingStatus;
@@ -223,9 +226,15 @@ public class ChatbotPlaceAnswerService {
                     walkingStatus = WALKING_NOT_PROVIDED;
                 } else if (places.size() >= WALKING_TOP_N) {
                     walkingStatus = WALKING_NOT_REQUESTED;
+                } else if (stopStatus != null) {
+                    walkingStatus = stopStatus.name();
                 } else {
                     walking = walkingOf(originLatitude, originLongitude, place);
                     walkingStatus = walking.status().name();
+                    if (walking.status() == WalkingEstimate.Status.ROUTE_UNAVAILABLE
+                            || walking.status() == WalkingEstimate.Status.QUOTA_EXCEEDED) {
+                        stopStatus = walking.status();
+                    }
                 }
                 places.add(toStoredPlace(place, current, walkingStatus, walking));
             }

@@ -141,6 +141,53 @@ class PlaceWalkingEstimateServiceTest {
         verify(client, never()).findSingleRoute(any(), any());
     }
 
+    @Test
+    void 카카오가_쿼터_초과를_알리면_서울_자정까지_더_호출하지_않는다() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-09T14:00:00Z"));
+        PlaceWalkingEstimateService budgeted = new PlaceWalkingEstimateService(client, clock, 100);
+        when(client.findSingleRoute(any(), any()))
+                .thenThrow(new KakaoWalkingRouteUnavailableException(
+                        "429", KakaoWalkingRouteUnavailableException.Reason.QUOTA_EXCEEDED
+                ))
+                .thenReturn(route(100, 60));
+
+        assertThat(budgeted.estimate(37.0, 127.0, 37.1, 127.1).status())
+                .isEqualTo(WalkingEstimate.Status.QUOTA_EXCEEDED);
+        assertThat(budgeted.estimate(37.0, 127.0, 37.2, 127.2).status())
+                .isEqualTo(WalkingEstimate.Status.QUOTA_EXCEEDED);
+        verify(client, times(1)).findSingleRoute(any(), any());
+
+        clock.set(Instant.parse("2026-11-09T15:00:00Z"));
+        assertThat(budgeted.estimate(37.0, 127.0, 37.2, 127.2).status())
+                .isEqualTo(WalkingEstimate.Status.OK);
+        verify(client, times(2)).findSingleRoute(any(), any());
+    }
+
+    @Test
+    void 같은_좌표_쌍을_동시에_물으면_외부_호출은_한_번이다() throws Exception {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        when(client.findSingleRoute(any(), any())).thenAnswer(invocation -> {
+            entered.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return route(300, 240);
+        });
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> service.estimate(37.0, 127.0, 37.1, 127.1));
+            assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() -> service.estimate(37.0, 127.0, 37.1, 127.1));
+            Thread.sleep(100);
+            release.countDown();
+
+            assertThat(first.get(5, java.util.concurrent.TimeUnit.SECONDS).durationSeconds()).isEqualTo(240);
+            assertThat(second.get(5, java.util.concurrent.TimeUnit.SECONDS).durationSeconds()).isEqualTo(240);
+            verify(client, times(1)).findSingleRoute(any(), any());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private Instant instant;
 

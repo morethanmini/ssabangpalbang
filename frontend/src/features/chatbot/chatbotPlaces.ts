@@ -96,7 +96,9 @@ export function formatWalking(place: PlaceCardInput): string | null {
       }
       const route =
         typeof meters === 'number' && Number.isFinite(meters) && meters >= 0 ? ` · 경로 ${formatMeters(meters)}` : '';
-      return `도보 약 ${Math.max(1, Math.round(minutes))}분${route}`;
+      // 서버 walkingMinutes(초 올림)를 그대로 쓴다. 0분은 출발·도착이 거의 같은 경우뿐이다.
+      const rounded = Math.round(minutes);
+      return rounded === 0 ? `도보 1분 미만${route}` : `도보 약 ${rounded}분${route}`;
     }
     case 'NO_ROUTE':
       return '도보 경로를 찾지 못했어요';

@@ -152,3 +152,9 @@ test('내 위치 기준은 도보 시간을 제공하지 않는다는 안내를 
   assert.equal(display.walkingNote, WALKING_NOT_PROVIDED_NOTE);
   assert.deepEqual(display.places.map((p) => p.walkingLabel), [null, null]);
 });
+
+test('도보 분은 서버 walkingMinutes를 그대로 쓰고 0분은 1분 미만으로 표기한다', () => {
+  assert.equal(formatWalking({ walkingStatus: 'OK', walkingMinutes: 0, walkingDistanceMeters: 0 }), '도보 1분 미만 · 경로 0m');
+  assert.equal(formatWalking({ walkingStatus: 'OK', walkingMinutes: 1, walkingDistanceMeters: 40 }), '도보 약 1분 · 경로 40m');
+  assert.equal(formatWalking({ walkingStatus: 'OK', walkingMinutes: 2 }), '도보 약 2분');
+});

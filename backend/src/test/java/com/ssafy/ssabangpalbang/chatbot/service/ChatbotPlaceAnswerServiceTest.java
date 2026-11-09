@@ -372,6 +372,53 @@ class ChatbotPlaceAnswerServiceTest {
     }
 
     @Test
+    void 쿼터_초과나_장애가_나면_남은_장소는_호출하지_않고_같은_상태로_둔다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "편의점 A", 37.001, 127.0, 110),
+                        place("2", "편의점 B", 37.002, 127.0, 220),
+                        place("3", "편의점 C", 37.003, 127.0, 330)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.QUOTA_EXCEEDED));
+
+        PlaceSearchBody quota = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(quota.places()).extracting(p -> p.walkingStatus())
+                .containsExactly("QUOTA_EXCEEDED", "QUOTA_EXCEEDED", "QUOTA_EXCEEDED");
+        verify(walkingEstimateService, times(1)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.unavailable());
+
+        PlaceSearchBody unavailable = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(unavailable.places()).extracting(p -> p.walkingStatus())
+                .containsExactly("ROUTE_UNAVAILABLE", "ROUTE_UNAVAILABLE", "ROUTE_UNAVAILABLE");
+        verify(walkingEstimateService, times(2)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void 서비스가_돌려준_경로_없음과_쿼터_초과는_장소_상태로_그대로_남는다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "편의점 A", 37.001, 127.0, 110),
+                        place("2", "편의점 B", 37.002, 127.0, 220)));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.001, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.NO_ROUTE));
+        when(walkingEstimateService.estimate(37.0, 127.0, 37.002, 127.0))
+                .thenReturn(WalkingEstimate.failed(WalkingEstimate.Status.QUOTA_EXCEEDED));
+
+        PlaceSearchBody body = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        // 경로 없음은 다음 장소 조회를 막지 않는다.
+        assertThat(body.places()).extracting(p -> p.walkingStatus()).containsExactly("NO_ROUTE", "QUOTA_EXCEEDED");
+        assertThat(body.places()).allSatisfy(p -> assertThat(p.walkingMinutes()).isNull());
+        verify(walkingEstimateService, times(2)).estimate(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+    }
+
+    @Test
     void 도보_계산이_예외를_던져도_장소_카드는_남고_ROUTE_UNAVAILABLE이다() {
         givenApartmentCenter();
         when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
