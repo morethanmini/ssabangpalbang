@@ -33461,7 +33461,7 @@ GET /api/v1/media/{fileId}
 - 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
-- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
