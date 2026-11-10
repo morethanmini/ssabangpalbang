@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.dto.response;
 
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -30,8 +31,27 @@ public record ReportDetailResponse(
         @Schema(description = "살아 있는 공개본(BE-011)의 비식별 사진. 참여자 전원 동의·사진 작성자 승인·"
                 + "스터디장 공개를 마친 리포트만 있고, 없거나 철회됐으면 null. 비참여자에게도 같은 값을 준다",
                 nullable = true)
-        DetailPublication publication
+        DetailPublication publication,
+        @Schema(description = "AI 생성 표시 상태(AI-014). 실행 기록과 리포트 상태가 맞지 않거나 기록이 없으면 "
+                + "state=UNKNOWN. 리포트 생성 실패 뒤 재시도 노출 조건은 팀 합의 전이라 이 값만으로 버튼을 만들지 않는다")
+        AiGenerationResponse aiGeneration
 ) {
+
+    /** AI 표시 상태 없이 만드는 기존 생성자(테스트·호환용). aiGeneration은 null이다. */
+    public ReportDetailResponse(
+            Long reportId, ReportStatus status, String progressStage, String title,
+            String summary, ReportApartmentSummary apartment, ReportStudySummary study,
+            DetailMetrics metrics, List<DetailFeature> topPositiveFeatures,
+            List<DetailFeature> topCautionFeatures, List<DetailCommonOpinion> commonOpinions,
+            List<DetailConflictingOpinion> conflictingOpinions, List<DetailCategory> categories,
+            ViewerPermissions viewer, boolean favoritedByMe, long favoriteCount, Long postId,
+            OffsetDateTime completedAt, OffsetDateTime updatedAt, DetailPublication publication
+    ) {
+        this(reportId, status, progressStage, title, summary, apartment, study, metrics,
+                topPositiveFeatures, topCautionFeatures, commonOpinions, conflictingOpinions,
+                categories, viewer, favoritedByMe, favoriteCount, postId, completedAt, updatedAt,
+                publication, null);
+    }
 
     @Schema(name = "ReportDetailPublication")
     public record DetailPublication(

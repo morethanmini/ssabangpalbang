@@ -62,7 +62,7 @@ export const REJECT_REASON_LABEL: Record<RejectReason, string> = {
 export const END_REASON_LABEL: Record<EndReason, string> = {
   EXPIRED: '유효 기간 끝',
   MOVED_OUT: '이사(본인)',
-  REPLACED: '다른 단지 승인',
+  REPLACED: '새 승인으로 교체',
   ADMIN_REVOKED: '심사자 회수',
 };
 

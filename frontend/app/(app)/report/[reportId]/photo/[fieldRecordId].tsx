@@ -33,9 +33,12 @@ import {
   photoReviewQueryKey,
   publicationPreviewQueryKey,
   redactPhoto,
+  releasePhotoBoxes,
   ReportPublicationFlowError,
 } from '@/features/report/api/reportPublicationFlow';
 import {
+  boxKey,
+  type BoxRef,
   canAddBox,
   canConfirmNoMasking,
   dragToImageBox,
@@ -45,7 +48,10 @@ import {
   MAX_REDACTION_BOXES,
   type Point,
   redactionResultMessage,
+  releasableBoxes,
+  releaseResultMessage,
   reviewStatusMessage,
+  toImageBox,
 } from '@/features/report/photoRedaction';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 import { publicationFlowErrorMessage } from '@/features/report/publicationFlow';
@@ -85,14 +91,22 @@ export default function ReportPhotoRedactionScreen() {
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const [dragStart, setDragStart] = useState<Point | null>(null);
   const [dragEnd, setDragEnd] = useState<Point | null>(null);
+  // 가리기 취소: 자동으로 가린 상자를 눌러 고른다. 켜 있으면 네모 그리기는 쉰다.
+  const [releaseMode, setReleaseMode] = useState(false);
+  const [releasePicks, setReleasePicks] = useState<BoxRef[]>([]);
 
   const reviewQuery = useQuery({
     queryKey: photoReviewQueryKey(reportId, fieldRecordId),
     enabled: isValid,
     queryFn: () => getPhotoReview(reportId, fieldRecordId),
+    // 가리는 중(가리기 취소 포함)이면 끝날 때까지 몇 초마다 다시 본다.
+    refetchInterval: (query) => (query.state.data?.derivativeStatus === 'PENDING' ? 3000 : false),
   });
   const review = reviewQuery.data;
-  const drawable = mode === 'copy' && review?.redactable === true && review.copyUrl !== null;
+  const drawable =
+    mode === 'copy' && review?.redactable === true && review.copyUrl !== null && !releaseMode;
+  const releaseCandidates = review ? releasableBoxes(review) : [];
+  const releaseMessage = releaseResultMessage(review?.release);
 
   const frame: ImageFrame = {
     frameWidth: frameSize.width,
@@ -167,6 +181,46 @@ export default function ReportPhotoRedactionScreen() {
     },
   });
 
+  const releaseMutation = useMutation({
+    mutationFn: (picks: BoxRef[]) =>
+      releasePhotoBoxes(reportId, fieldRecordId, review?.derivativeId as number, picks),
+    onSuccess: async () => {
+      setReleasePicks([]);
+      setReleaseMode(false);
+      await queryClient.invalidateQueries({ queryKey: publicationPreviewQueryKey(reportId) });
+      await queryClient.invalidateQueries({
+        queryKey: photoReviewQueryKey(reportId, fieldRecordId),
+      });
+    },
+    onError: (error) => {
+      const code = error instanceof ReportPublicationFlowError ? error.code : undefined;
+      appAlert('처리하지 못했어요', publicationFlowErrorMessage(code));
+      setReleasePicks([]);
+      void queryClient.invalidateQueries({
+        queryKey: photoReviewQueryKey(reportId, fieldRecordId),
+      });
+    },
+  });
+
+  const togglePick = (pick: BoxRef) => {
+    setReleasePicks((current) =>
+      current.some((item) => boxKey(item) === boxKey(pick))
+        ? current.filter((item) => boxKey(item) !== boxKey(pick))
+        : [...current, { kind: pick.kind, index: pick.index }],
+    );
+  };
+
+  const submitRelease = () => {
+    appAlert(
+      '고른 곳의 가리기를 풀까요?',
+      `${releasePicks.length}곳을 원본에서 다시 확인해 풀어요. 사람 얼굴·번호판으로 보이면 계속 가려요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '가리기 풀기', onPress: () => releaseMutation.mutate(releasePicks) },
+      ],
+    );
+  };
+
   function goBack() {
     if (router.canGoBack()) {
       router.back();
@@ -204,7 +258,7 @@ export default function ReportPhotoRedactionScreen() {
 
   const errorCode =
     reviewQuery.error instanceof ReportPublicationFlowError ? reviewQuery.error.code : undefined;
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || releaseMutation.isPending;
   const liveBox = dragStart && dragEnd ? dragToImageBox(dragStart, dragEnd, frame) : null;
   const imageUrl = mode === 'copy' ? review?.copyUrl : review?.originalUrl;
 
@@ -258,6 +312,7 @@ export default function ReportPhotoRedactionScreen() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>{category}</Text>
             <Text style={styles.bodyText}>{reviewStatusMessage(review)}</Text>
+            {releaseMessage ? <Text style={styles.mutedText}>{releaseMessage}</Text> : null}
           </View>
 
           <View style={styles.segment} accessibilityRole="tablist">
@@ -314,6 +369,30 @@ export default function ReportPhotoRedactionScreen() {
                       />
                     ) : null;
                   })}
+                  {releaseMode
+                    ? releaseCandidates.map((candidate) => {
+                        const imageBox = toImageBox(candidate.box);
+                        const rect = imageBox ? imageBoxToView(imageBox, frame) : null;
+                        const picked = releasePicks.some(
+                          (item) => boxKey(item) === boxKey(candidate),
+                        );
+                        return rect ? (
+                          <Pressable
+                            key={boxKey(candidate)}
+                            accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판' : '얼굴'}으로 가린 곳 ${candidate.index + 1}`}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: picked }}
+                            hitSlop={8}
+                            onPress={() => togglePick(candidate)}
+                            style={[
+                              styles.releaseBox,
+                              picked && styles.releaseBoxPicked,
+                              { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
+                            ]}
+                          />
+                        ) : null;
+                      })
+                    : null}
                   {liveBox
                     ? (() => {
                         const rect = imageBoxToView(liveBox, frame);
@@ -402,6 +481,59 @@ export default function ReportPhotoRedactionScreen() {
             </View>
           ) : null}
 
+          {mode === 'copy' && releaseCandidates.length > 0 ? (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>잘못 가린 곳 풀기</Text>
+              <Text style={styles.mutedText}>
+                {releaseMode
+                  ? `간판·포스터처럼 사람이 아닌데 가려진 곳을 눌러 고르세요. (${releasePicks.length}곳 고름)`
+                  : '얼굴·번호판이 아닌데 가려진 곳이 있으면 풀어 달라고 할 수 있어요. 리포트를 공개하기 전에만 돼요.'}
+              </Text>
+              {releaseMode ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: releasePicks.length === 0 || busy }}
+                    disabled={releasePicks.length === 0 || busy}
+                    onPress={submitRelease}
+                    style={({ pressed }) => [
+                      styles.primaryButton,
+                      releasePicks.length === 0 && styles.disabledButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.primaryButtonText}>고른 곳 가리기 풀기</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => {
+                      setReleaseMode(false);
+                      setReleasePicks([]);
+                    }}
+                    style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.secondaryButtonText}>그만두기</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: boxes.length > 0 || busy }}
+                  disabled={boxes.length > 0 || busy}
+                  onPress={() => setReleaseMode(true)}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    boxes.length > 0 && styles.disabledButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.secondaryButtonText}>가린 곳 골라서 풀기</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : null}
+
           {busy ? <ActivityIndicator color={PRIMARY_COLOR} /> : null}
         </ScrollView>
       )}
@@ -470,6 +602,17 @@ const styles = StyleSheet.create({
     borderColor: SOFT_GREEN_COLOR,
   },
   liveBox: { backgroundColor: 'rgba(0, 0, 0, 0.45)', borderStyle: 'dashed' },
+  releaseBox: {
+    position: 'absolute',
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: '#FFFFFF',
+  },
+  releaseBoxPicked: {
+    borderStyle: 'solid',
+    borderColor: SOFT_GREEN_COLOR,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+  },
   row: { flexDirection: 'row', gap: 8 },
   primaryButton: {
     minHeight: 46,

@@ -872,6 +872,11 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_PUBLICATION_UNAVAILABLE",
             "지금은 공개본을 만들거나 승인할 수 없는 상태입니다."
     ),
+    REPORT_PHOTO_RELEASE_PUBLISHED(
+            HttpStatus.CONFLICT,
+            "REPORT_PHOTO_RELEASE_PUBLISHED",
+            "공개 중인 사진은 가리기를 취소할 수 없습니다. 공개를 철회한 뒤 다시 시도해 주세요."
+    ),
     REPORT_PUBLICATION_CONSENT_MISSING(
             HttpStatus.CONFLICT,
             "REPORT_PUBLICATION_CONSENT_MISSING",
@@ -881,6 +886,11 @@ public enum ErrorCode implements ResponseCode {
             HttpStatus.CONFLICT,
             "REPORT_PUBLICATION_TEXT_RISK",
             "개인정보 확인이 필요한 문장이 있어 공개할 수 없습니다."
+    ),
+    REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED(
+            HttpStatus.CONFLICT,
+            "REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED",
+            "개인정보 확인이 필요한 문장만 가리거나 고칠 수 있습니다."
     ),
     REPORT_INTERNAL_AUTHENTICATION_FAILED(
             HttpStatus.UNAUTHORIZED,

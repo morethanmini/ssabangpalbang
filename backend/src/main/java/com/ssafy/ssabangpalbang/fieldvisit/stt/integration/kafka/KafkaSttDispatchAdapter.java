@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchCommand;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.integration.SttDispatchPort;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -15,10 +15,10 @@ import java.util.concurrent.TimeoutException;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(
-        prefix = "ssabangpalbang.fieldvisit.stt.kafka",
-        name = "enabled",
-        havingValue = "true"
+// GPU 워커 모드에서는 요청을 Kafka로 보내지 않는다. 결과 수신(SttKafkaResultListener)은 남겨 전환 중 결과를 받는다.
+@ConditionalOnExpression(
+        "${ssabangpalbang.fieldvisit.stt.kafka.enabled:false} "
+                + "and !${ssabangpalbang.fieldvisit.stt.gpu-worker.enabled:false}"
 )
 public class KafkaSttDispatchAdapter implements SttDispatchPort {
 

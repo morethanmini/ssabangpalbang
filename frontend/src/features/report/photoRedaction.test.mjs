@@ -9,7 +9,10 @@ import {
   imageBoxToView,
   MAX_REDACTION_BOXES,
   redactionResultMessage,
+  releasableBoxes,
+  releaseResultMessage,
   reviewStatusMessage,
+  toImageBox,
 } from './photoRedaction.ts';
 
 // 가로 4000 x 세로 3000 사진을 300 x 300 틀에 contain: 배율 0.075, 위아래 여백 37.5
@@ -71,4 +74,34 @@ test('사본 상태와 결과 안내 문구', () => {
   assert.match(redactionResultMessage({ publicationWithdrawn: true }, false), /공개를 내렸어요/);
   assert.match(redactionResultMessage({ publicationWithdrawn: false }, false), /다시 승인/);
   assert.match(redactionResultMessage({ publicationWithdrawn: false }, true), /확인했어요/);
+});
+
+test('가리기 취소는 사본을 볼 수 있을 때 releasable 상자만 고를 수 있다', () => {
+  const review = {
+    redactable: true,
+    copyUrl: 'https://copy',
+    detectedBoxes: [
+      { kind: 'FACE', index: 0, box: [10, 10, 30, 20], releasable: true },
+      { kind: 'FACE', index: 1, box: [50, 10, 30, 20], releasable: false },
+      { kind: 'PLATE', index: 0, box: [1, 2, 0, 4], releasable: true },
+    ],
+  };
+  assert.deepEqual(releasableBoxes(review).map((box) => `${box.kind}:${box.index}`), ['FACE:0']);
+  assert.deepEqual(releasableBoxes({ ...review, copyUrl: null }), []);
+  assert.deepEqual(releasableBoxes({ redactable: true, copyUrl: 'x' }), []);
+  assert.deepEqual(toImageBox([1, 2, 3, 4]), { x: 1, y: 2, width: 3, height: 4 });
+  assert.equal(toImageBox([1, 2, 3]), null);
+});
+
+test('가리기 취소 결과 문구', () => {
+  const result = (released) => ({ kind: 'FACE', box: [0, 0, 1, 1], released, reason: null });
+  assert.equal(releaseResultMessage(null), null);
+  assert.match(releaseResultMessage({ pending: true, failed: false, results: [] }), /푸는 중/);
+  assert.match(releaseResultMessage({ pending: false, failed: true, results: [] }), /다시 가렸어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(true)] }), /1곳의 가리기를 풀었어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(false)] }), /풀 수 없었어요/);
+  assert.match(
+    releaseResultMessage({ pending: false, failed: false, results: [result(true), result(false)] }),
+    /1곳은 풀었고, 1곳은/,
+  );
 });

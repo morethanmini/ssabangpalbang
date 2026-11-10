@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -21,33 +22,22 @@ public class AiExecutionQueryService {
     private final JdbcClient jdbc;
     private final AiExecutionProperties properties;
 
+    private static final String RUN_SELECT = """
+            SELECT id, run_key, feature_type, trigger_type, study_id, field_session_id,
+                member_id, report_id, status, reuse_type, ai_called, result_adopted,
+                fallback_tier, first_reason_code, final_reason_code, attempt_count,
+                requested_at, started_at, finished_at,
+                CASE WHEN status IN ('SUCCEEDED', 'FAILED') THEN 'COMPLETE'
+                    WHEN updated_at < now() - make_interval(secs => CASE feature_type
+                        WHEN 'REPORT' THEN :reportStale ELSE :checklistStale END)
+                        THEN 'INCOMPLETE'
+                    ELSE 'IN_PROGRESS' END AS record_state
+            FROM ai_execution_run
+            """;
+
     @Transactional(readOnly = true)
     public Optional<Timeline> getTimeline(long runId) {
-        Optional<Run> run = jdbc.sql("""
-                SELECT id, run_key, feature_type, trigger_type, study_id, field_session_id,
-                    member_id, report_id, status, reuse_type, ai_called, result_adopted,
-                    fallback_tier, first_reason_code, final_reason_code, attempt_count,
-                    requested_at, started_at, finished_at,
-                    CASE WHEN status IN ('SUCCEEDED', 'FAILED') THEN 'COMPLETE'
-                        WHEN updated_at < now() - make_interval(secs => CASE feature_type
-                            WHEN 'REPORT' THEN :reportStale ELSE :checklistStale END)
-                            THEN 'INCOMPLETE'
-                        ELSE 'IN_PROGRESS' END AS record_state
-                FROM ai_execution_run WHERE id=:id
-                """).param("id", runId)
-                .param("reportStale", (double) properties.reportStaleAfter().toSeconds())
-                .param("checklistStale", (double) properties.checklistStaleAfter().toSeconds())
-                .query((rs, row) -> new Run(
-                rs.getLong("id"), rs.getString("run_key"), rs.getString("feature_type"),
-                rs.getString("trigger_type"), rs.getLong("study_id"),
-                rs.getLong("field_session_id"), (Long) rs.getObject("member_id"),
-                (Long) rs.getObject("report_id"), rs.getString("status"),
-                rs.getString("reuse_type"), (Boolean) rs.getObject("ai_called"),
-                (Boolean) rs.getObject("result_adopted"), rs.getString("fallback_tier"),
-                rs.getString("first_reason_code"), rs.getString("final_reason_code"),
-                rs.getInt("attempt_count"), rs.getTimestamp("requested_at").toInstant(),
-                instant(rs, "started_at"), instant(rs, "finished_at"),
-                RecordState.valueOf(rs.getString("record_state")))).optional();
+        Optional<Run> run = findRun("WHERE id=:id", Map.of("id", runId));
         if (run.isEmpty()) return Optional.empty();
         List<Attempt> attempts = jdbc.sql("""
                 SELECT attempt_no, attempt_kind, status, started_at, finished_at,
@@ -72,6 +62,58 @@ public class AiExecutionQueryService {
                 rs.getString("fallback_tier"), (Boolean) rs.getObject("ai_called"),
                 rs.getString("detail_json"), rs.getTimestamp("occurred_at").toInstant())).list();
         return Optional.of(new Timeline(run.get(), attempts, events));
+    }
+
+    // The three lookups below run inside the caller's read transaction without their own
+    // transactional proxy, so a failed lookup cannot mark the caller's transaction rollback-only.
+    // PRECONDITION: a failed statement aborts the whole PostgreSQL transaction, so callers must
+    // make these the LAST database access of their transaction (see AiGenerationDisplayService).
+
+    /** The newest run of a report (a retry opens a new run, so the newest one is current). */
+    public Optional<Run> findLatestReportRun(long reportId) {
+        return findRun("""
+                WHERE feature_type='REPORT' AND report_id=:report
+                ORDER BY id DESC LIMIT 1
+                """, Map.of("report", reportId));
+    }
+
+    /**
+     * The run that produced the member's saved checklist: succeeded, its result adopted and not a
+     * reuse of an existing or concurrent result. Reuse runs only point at a result made earlier.
+     */
+    public Optional<Run> findChecklistResultRun(long sessionId, long memberId) {
+        return findRun("""
+                WHERE feature_type='CHECKLIST' AND field_session_id=:session
+                    AND member_id=:member AND status='SUCCEEDED'
+                    AND result_adopted IS TRUE AND reuse_type IS NULL
+                ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1
+                """, Map.of("session", sessionId, "member", memberId));
+    }
+
+    /** {@code report.generation_json.mode} sent by the worker on completion (null for old reports). */
+    public Optional<String> findReportGenerationMode(long reportId) {
+        return jdbc.sql("SELECT generation_json ->> 'mode' FROM report WHERE id=:id")
+                .param("id", reportId).query(String.class).optional();
+    }
+
+    private Optional<Run> findRun(String condition, Map<String, Object> params) {
+        JdbcClient.StatementSpec spec = jdbc.sql(RUN_SELECT + condition)
+                .param("reportStale", (double) properties.reportStaleAfter().toSeconds())
+                .param("checklistStale", (double) properties.checklistStaleAfter().toSeconds());
+        for (Map.Entry<String, Object> param : params.entrySet()) {
+            spec = spec.param(param.getKey(), param.getValue());
+        }
+        return spec.query((rs, row) -> new Run(
+                rs.getLong("id"), rs.getString("run_key"), rs.getString("feature_type"),
+                rs.getString("trigger_type"), rs.getLong("study_id"),
+                rs.getLong("field_session_id"), (Long) rs.getObject("member_id"),
+                (Long) rs.getObject("report_id"), rs.getString("status"),
+                rs.getString("reuse_type"), (Boolean) rs.getObject("ai_called"),
+                (Boolean) rs.getObject("result_adopted"), rs.getString("fallback_tier"),
+                rs.getString("first_reason_code"), rs.getString("final_reason_code"),
+                rs.getInt("attempt_count"), rs.getTimestamp("requested_at").toInstant(),
+                instant(rs, "started_at"), instant(rs, "finished_at"),
+                RecordState.valueOf(rs.getString("record_state")))).optional();
     }
 
     private static Instant instant(java.sql.ResultSet rs, String name)

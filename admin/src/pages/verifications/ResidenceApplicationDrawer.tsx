@@ -19,7 +19,7 @@ import {
 } from 'antd';
 import { useState } from 'react';
 
-import { describeApiError, hasErrorCode } from '@/api/apiErrors';
+import { describeApiError, hasErrorCode, isForbiddenError } from '@/api/apiErrors';
 import { useAuth } from '@/auth/context';
 import { QueryErrorResult } from '@/components/QueryErrorResult';
 import {
@@ -169,7 +169,10 @@ function ResidenceDetailView({
     mutationFn: () => revealVerifiedName(detail.identityVerificationRequestId as string),
     gcTime: 0,
     onError: (error) => {
-      const text = describeApiError(error, VERIFICATION_ERROR_COPY);
+      // 서버(BE-074)는 지정 심사자가 아니면 전용 코드 없이 공용 403(COMMON_FORBIDDEN)을 내므로 403은 모두 지정 심사자 안내로 본다.
+      const text = isForbiddenError(error)
+        ? VERIFICATION_ERROR_COPY.RESIDENCE_EVIDENCE_REVIEWER_REQUIRED
+        : describeApiError(error, VERIFICATION_ERROR_COPY);
       if (text) message.error(text);
     },
   });

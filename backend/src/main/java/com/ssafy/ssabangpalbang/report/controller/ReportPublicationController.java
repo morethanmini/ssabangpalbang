@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationPhotoApprovalRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationTextOverrideRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationResponse;
 import com.ssafy.ssabangpalbang.report.service.ReportPublicationService;
@@ -11,8 +12,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -21,6 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** BE-011·BE-012 리포트 공개본. 원본 리포트와 공개 버전 ID를 분리하고, 동의·사본 승인·텍스트 점검을 통과한 내용만 공개하며, 철회하면 바로 내린다. */
@@ -123,16 +129,47 @@ public class ReportPublicationController {
         return ApiResponse.success(Code.PHOTO_REVOKE_SUCCESS);
     }
 
+    @PutMapping("/api/v1/reports/{reportId}/publication/text-overrides")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "공개 전 위험 문장 가리기",
+            description = "스터디장만. 공개 전 점검 textRisks에 있는 필드만 가능합니다(아니면 409 REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED). "
+                    + "action은 HIDE만 받으며 공개본에서 고정 문구 [비공개 처리됨]으로 바뀝니다. 문장 고치기는 기록 작성자 재동의 정책 결정 후 지원합니다. "
+                    + "원본 리포트·상세·자동 게시글·RAG는 바뀌지 않고 다음 공개 버전부터 반영됩니다. 같은 필드를 다시 보내면 덮어씁니다.")
+    public ApiResponse<Void> saveTextOverride(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId,
+            @Valid @RequestBody ReportPublicationTextOverrideRequest request
+    ) {
+        service.saveTextOverride(member.memberId(), reportId, request);
+        return ApiResponse.success(Code.TEXT_OVERRIDE_SAVE_SUCCESS);
+    }
+
+    @DeleteMapping("/api/v1/reports/{reportId}/publication/text-overrides")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "문장 가리기 되돌리기",
+            description = "스터디장만. 해당 필드의 가림을 지웁니다. 없어도 성공합니다. 살아 있는 공개본은 바뀌지 않습니다.")
+    public ApiResponse<Void> deleteTextOverride(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId,
+            @RequestParam @NotBlank @Size(max = 100) String fieldKey
+    ) {
+        service.deleteTextOverride(member.memberId(), reportId, fieldKey);
+        return ApiResponse.success(Code.TEXT_OVERRIDE_DELETE_SUCCESS);
+    }
+
     @GetMapping("/api/v1/report-publications/{publicationId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "공개본 조회",
             description = "로그인 회원 누구나. 공개 전용 필드만 있고 원본 메모·STT·원본 사진·작성자 계정은 없습니다. "
                     + "공개 뒤 사본이 내려가면 그 사진은 빠지고 excludedPhotos에 UNAVAILABLE로 셉니다.")
-    public ApiResponse<ReportPublicationResponse> get(
+    public ResponseEntity<ApiResponse<ReportPublicationResponse>> get(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long publicationId
     ) {
-        return ApiResponse.success(Code.GET_SUCCESS, service.get(member.memberId(), publicationId));
+        // 사본 서명 URL이 들어 있어 근거 원문 조회와 같이 캐시에 남기지 않는다.
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(Code.GET_SUCCESS, service.get(member.memberId(), publicationId)));
     }
 
     private enum Code implements ResponseCode {
@@ -143,7 +180,9 @@ public class ReportPublicationController {
         GET_SUCCESS("REPORT_PUBLICATION_GET_SUCCESS", "공개 리포트를 조회했습니다."),
         WITHDRAW_SUCCESS("REPORT_PUBLICATION_WITHDRAW_SUCCESS", "공개본을 철회했습니다."),
         CONSENT_REVOKE_SUCCESS("REPORT_PUBLICATION_CONSENT_REVOKE_SUCCESS", "공개 동의를 철회했습니다."),
-        PHOTO_REVOKE_SUCCESS("REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS", "사진 공개 사본 승인을 철회했습니다.");
+        PHOTO_REVOKE_SUCCESS("REPORT_PUBLICATION_PHOTO_REVOKE_SUCCESS", "사진 공개 사본 승인을 철회했습니다."),
+        TEXT_OVERRIDE_SAVE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS", "공개 문장을 가렸습니다."),
+        TEXT_OVERRIDE_DELETE_SUCCESS("REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS", "공개 문장 가림을 되돌렸습니다.");
 
         private final String code;
         private final String message;

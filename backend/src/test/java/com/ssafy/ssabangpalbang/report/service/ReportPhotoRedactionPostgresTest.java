@@ -5,9 +5,12 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
 import com.ssafy.ssabangpalbang.media.domain.FileUsage;
+import com.ssafy.ssabangpalbang.media.deidentification.DeidentificationTaskService;
+import com.ssafy.ssabangpalbang.media.deidentification.dto.DeidentificationDtos;
 import com.ssafy.ssabangpalbang.media.gateway.MediaGatewayClient;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoRedactionRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
 import com.ssafy.ssabangpalbang.study.service.port.StudyNotificationPort;
@@ -81,6 +84,7 @@ class ReportPhotoRedactionPostgresTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired ReportPhotoRedactionService service;
+    @Autowired DeidentificationTaskService deidTasks;
 
     @MockitoBean MediaGatewayClient gatewayClient;
     @MockitoBean PhotoRedactionStorageClient storage;
@@ -190,6 +194,139 @@ class ReportPhotoRedactionPostgresTest {
         assertThatThrownBy(() -> service.review(author, reportId, recordId))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+    }
+
+    @Test
+    void 가리기_취소는_풀_수_있는_상자만_받아_원본에서_다시_가리는_GPU_작업을_만든다() {
+        autoRedactedBase();
+        withdrawPublication();
+
+        ReportPhotoReviewResponse review = service.review(author, reportId, recordId);
+        assertThat(review.detectedBoxes()).hasSize(3);
+        assertThat(review.detectedBoxes().get(0).releasable()).isTrue();
+        assertThat(review.detectedBoxes().get(1).releasable()).isFalse();
+        assertThat(review.release()).isNull();
+
+        assertThatThrownBy(() -> service.release(author, reportId, recordId, release(baseDerivativeId, "FACE", 1)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThatThrownBy(() -> service.release(other, reportId, recordId, release(baseDerivativeId, "FACE", 0)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+
+        ReportPhotoRedactionResponse response = service.release(author, reportId, recordId,
+                release(baseDerivativeId, "FACE", 0));
+
+        assertThat(response.derivativeVersion()).isEqualTo(2);
+        assertThat(response.derivativeStatus()).isEqualTo(FileDerivativeStatus.PENDING);
+        String detections = jdbc.queryForObject(
+                "SELECT detections::text FROM file_derivative WHERE id = ?", String.class, response.derivativeId());
+        assertThat(detections).contains("\"requestedBy\": " + author).contains("\"baseDerivativeId\": " + baseDerivativeId)
+                .contains("\"kind\": \"FACE\"").contains("[10, 10, 30, 20]").doesNotContain("[50, 10, 30, 20]");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM report_publication_photo_approval WHERE field_record_id = ?",
+                Long.class, recordId)).isZero();
+        ReportPhotoReviewResponse pending = service.review(author, reportId, recordId);
+        assertThat(pending.release().pending()).isTrue();
+        assertThat(pending.detectedBoxes()).isEmpty();
+    }
+
+    @Test
+    void 공개_중인_사진은_가리기_취소를_막는다() {
+        autoRedactedBase();
+
+        assertThatThrownBy(() -> service.release(author, reportId, recordId, release(baseDerivativeId, "FACE", 0)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PHOTO_RELEASE_PUBLISHED);
+    }
+
+    @Test
+    void 추가_가림으로_만든_사본은_가리기_취소_대상이_아니다() {
+        withdrawPublication();
+        ReportPhotoRedactionResponse manual = service.redact(author, reportId, recordId, boxes(baseDerivativeId));
+
+        assertThat(service.review(author, reportId, recordId).detectedBoxes()).isEmpty();
+        assertThatThrownBy(() -> service.release(author, reportId, recordId, release(manual.derivativeId(), "FACE", 0)))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.MEDIA_DERIVATIVE_STATE_CONFLICT);
+    }
+
+    @Test
+    void GPU가_상자별_결과를_돌려주면_작성자가_결과를_보고_다음_취소에도_풀린_상자가_이어진다() {
+        autoRedactedBase();
+        withdrawPublication();
+        long taskId = service.release(author, reportId, recordId, release(baseDerivativeId, "FACE", 0)).derivativeId();
+
+        DeidentificationDtos.ClaimResponse claim = claimOwn(taskId);
+        assertThat(claim.release()).singleElement().satisfies(box -> {
+            assertThat(box.kind()).isEqualTo("FACE");
+            assertThat(box.box()).containsExactly(10, 10, 30, 20);
+            assertThat(box.carried()).isFalse();
+        });
+        long upload = deidTasks.issueUpload(taskId,
+                new DeidentificationDtos.UploadRequest(claim.leaseToken(), "image/jpeg", 2048)).uploadFileId();
+        deidTasks.complete(taskId, new DeidentificationDtos.CompleteRequest(claim.leaseToken(), upload, false, "deid-v1",
+                List.of(new DeidentificationDtos.Detection(List.of(50, 10, 30, 20), 0.95, "both", false, "none")),
+                List.of(new DeidentificationDtos.Detection(List.of(90, 40, 20, 10), 0.5, "egoblur", true, "recheck")),
+                List.of(),
+                List.of(new DeidentificationDtos.ReleaseResult("FACE", List.of(10, 10, 30, 20), true, null))));
+
+        ReportPhotoReviewResponse done = service.review(author, reportId, recordId);
+        assertThat(done.derivativeStatus()).isEqualTo(FileDerivativeStatus.READY);
+        assertThat(done.release().pending()).isFalse();
+        assertThat(done.release().results()).singleElement().satisfies(result -> assertThat(result.released()).isTrue());
+        assertThat(done.detectedBoxes()).hasSize(2);
+
+        long next = service.release(author, reportId, recordId, release(taskId, "PLATE", 0)).derivativeId();
+        DeidentificationDtos.ClaimResponse second = claimOwn(next);
+        assertThat(second.release()).hasSize(2);
+        assertThat(second.release().get(0).carried()).isTrue();
+        assertThat(second.release().get(1).kind()).isEqualTo("PLATE");
+    }
+
+    @Test
+    void 가리기_취소_작업이_끝내_실패하면_일반_가리기를_다시_만들고_실패를_알린다() {
+        autoRedactedBase();
+        withdrawPublication();
+        long taskId = service.release(author, reportId, recordId, release(baseDerivativeId, "FACE", 0)).derivativeId();
+        DeidentificationDtos.ClaimResponse claim = claimOwn(taskId);
+
+        deidTasks.fail(taskId, new DeidentificationDtos.FailRequest(claim.leaseToken(), "MODEL_ERROR", false));
+
+        ReportPhotoReviewResponse review = service.review(author, reportId, recordId);
+        assertThat(review.derivativeVersion()).isEqualTo(3);
+        assertThat(review.derivativeStatus()).isEqualTo(FileDerivativeStatus.PENDING);
+        assertThat(review.release().failed()).isTrue();
+        DeidentificationDtos.ClaimResponse retry = claimOwn(review.derivativeId());
+        assertThat(retry.release()).isNull();
+    }
+
+    private void autoRedactedBase() {
+        jdbc.update("""
+                UPDATE file_derivative SET pipeline_version = 'deid-v1', detections = ?::jsonb WHERE id = ?
+                """, """
+                {"faces":[{"box":[10,10,30,20],"score":0.6,"detector":"yunet","releasable":true,"releaseCheck":"none"},
+                          {"box":[50,10,30,20],"score":0.95,"detector":"both","releasable":false,"releaseCheck":"none"}],
+                 "plates":[{"box":[90,40,20,10],"score":0.5,"detector":"egoblur","releasable":true,"releaseCheck":"recheck"}],
+                 "reviewReasons":[]}
+                """, baseDerivativeId);
+    }
+
+    private void withdrawPublication() {
+        jdbc.update("UPDATE report_publication SET status = 'WITHDRAWN', withdrawn_at = now(), withdrawn_by = published_by, withdraw_reason = 'LEADER' WHERE report_id = ?",
+                reportId);
+    }
+
+    /** 다른 시험이 남긴 대기 작업을 치우고 이 작업을 맡는다. */
+    private DeidentificationDtos.ClaimResponse claimOwn(long taskId) {
+        jdbc.update("UPDATE file_derivative SET status = 'FAILED' WHERE status = 'PENDING' AND id <> ?", taskId);
+        DeidentificationDtos.ClaimResponse claim = deidTasks.claim("test-worker").orElseThrow();
+        assertThat(claim.taskId()).isEqualTo(taskId);
+        return claim;
+    }
+
+    private static ReportPhotoReleaseRequest release(long base, String kind, int index) {
+        return new ReportPhotoReleaseRequest(base, List.of(new ReportPhotoReleaseRequest.BoxRef(kind, index)));
     }
 
     private static ReportPhotoRedactionRequest boxes(long base) {

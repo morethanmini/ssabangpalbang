@@ -1,11 +1,13 @@
 package com.ssafy.ssabangpalbang.chatbot.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageRole;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -60,6 +62,30 @@ public record ChatbotMessageListResponse(
             Long apartmentId,
             List<PhotoBody> photos
     ) {
+        return messageFrom(message, sources, apartmentId, photos, null);
+    }
+
+    public static MessageBody messageFrom(
+            ChatbotMessage message,
+            List<SourceBody> sources,
+            Long apartmentId,
+            List<PhotoBody> photos,
+            PlaceSearchBody placeSearch
+    ) {
+        return messageFrom(message, sources, apartmentId, photos, placeSearch, null);
+    }
+
+    /**
+     * {@code aiGeneration}은 assistant 메시지의 AI 생성 표시(AI-014)다. 사용자 질문에는 싣지 않는다.
+     */
+    public static MessageBody messageFrom(
+            ChatbotMessage message,
+            List<SourceBody> sources,
+            Long apartmentId,
+            List<PhotoBody> photos,
+            PlaceSearchBody placeSearch,
+            AiGenerationResponse aiGeneration
+    ) {
         List<SourceBody> enriched = sources.stream()
                 .map(source -> source.withContext(apartmentId))
                 .toList();
@@ -81,7 +107,9 @@ public record ChatbotMessageListResponse(
                 message.getStatus() == ChatbotMessageStatus.FAILED,
                 toSeoul(message.getCreatedAt()),
                 toSeoul(message.getCompletedAt()),
-                photos == null ? List.of() : List.copyOf(photos)
+                photos == null ? List.of() : List.copyOf(photos),
+                message.getStatus() == ChatbotMessageStatus.COMPLETED ? placeSearch : null,
+                message.getRole() == ChatbotMessageRole.ASSISTANT ? aiGeneration : null
         );
     }
 
@@ -111,6 +139,11 @@ public record ChatbotMessageListResponse(
     public record ApartmentBody(Long apartmentId, String name) {
     }
 
+    /**
+     * 질문 전송 응답의 {@code ChatbotMessageCreateResponse.MessageBody}와 이름이 같아 OpenAPI에서 한쪽만
+     * 남던 문제를 막으려고 스키마 이름을 따로 둔다(이력 메시지의 사진·장소·AI 생성 표시가 문서에 보이도록).
+     */
+    @Schema(name = "ChatbotHistoryMessage")
     public record MessageBody(
             Long messageId,
             String role,
@@ -125,8 +158,56 @@ public record ChatbotMessageListResponse(
             boolean retryable,
             OffsetDateTime createdAt,
             OffsetDateTime completedAt,
-            List<PhotoBody> photos
+            List<PhotoBody> photos,
+            PlaceSearchBody placeSearch,
+            @Schema(description = "assistant 메시지의 AI 생성 표시(AI-014). 사용자 질문은 null. "
+                    + "저장된 답변 생성 방식만으로 판정하며 기록이 없으면 UNKNOWN")
+            AiGenerationResponse aiGeneration
     ) {
+
+        /** AI 생성 표시가 없는 메시지(과거 호환)용이다. */
+        public MessageBody(
+                Long messageId,
+                String role,
+                String content,
+                String status,
+                String basisType,
+                String basisLabel,
+                String evidenceStatus,
+                String contractVersion,
+                List<SourceBody> sources,
+                String failReason,
+                boolean retryable,
+                OffsetDateTime createdAt,
+                OffsetDateTime completedAt,
+                List<PhotoBody> photos,
+                PlaceSearchBody placeSearch
+        ) {
+            this(messageId, role, content, status, basisType, basisLabel, evidenceStatus,
+                    contractVersion, sources, failReason, retryable, createdAt, completedAt, photos,
+                    placeSearch, null);
+        }
+
+        /** 장소 검색 결과가 없는 메시지(장소 질문이 아닌 답변)용이다. */
+        public MessageBody(
+                Long messageId,
+                String role,
+                String content,
+                String status,
+                String basisType,
+                String basisLabel,
+                String evidenceStatus,
+                String contractVersion,
+                List<SourceBody> sources,
+                String failReason,
+                boolean retryable,
+                OffsetDateTime createdAt,
+                OffsetDateTime completedAt,
+                List<PhotoBody> photos
+        ) {
+            this(messageId, role, content, status, basisType, basisLabel, evidenceStatus,
+                    contractVersion, sources, failReason, retryable, createdAt, completedAt, photos, null);
+        }
 
         /** 사진 없는 메시지(사용자 질문·v1 호환)용이다. */
         public MessageBody(
@@ -162,6 +243,59 @@ public record ChatbotMessageListResponse(
             Long apartmentId,
             LocalDate visitedOn,
             String caption
+    ) {
+    }
+
+    /**
+     * 장소 질문 답변의 주변 장소 검색 결과(BE-002). {@code places_json}에 같은 키로 저장한다.
+     * 장소 값은 카카오 Local 원본이며 LLM이 만든 값이 아니다. 사용자 좌표는 없다.
+     * {@code status}: FOUND(결과 있음)·NO_RESULT(반경 안에 없음)·UNAVAILABLE(외부 실패·쿼터 초과, 다시 물으면
+     * 될 수 있어 {@code retryable=true}). {@code reason}은 UNAVAILABLE일 때 QUOTA_EXCEEDED·PROVIDER_UNAVAILABLE.
+     * {@code locationBasis}: CURRENT_LOCATION(질문 때 보낸 내 위치)·APARTMENT_CENTER(단지 좌표).
+     * {@code retrievedAt}은 검색 시각(장소 데이터에 별도 기준일이 없어 기준 시점은 없다).
+     * {@code distanceMeters}는 기준점에서의 <b>직선거리</b>이며 도보 거리가 아니다.
+     * 내 위치 기준이면 원점을 약 500m 격자 중심으로 바꿔 검색하고 거리를 100m 단위로 반올림한다
+     * ({@code distanceRoundingMeters}=100, 앱은 "약"으로 표시). 단지 중심 기준이면 null(1m 단위).
+     */
+    public record PlaceSearchBody(
+            String status,
+            String reason,
+            boolean retryable,
+            String facilityType,
+            String facilityLabel,
+            String locationBasis,
+            Integer radiusMeters,
+            Integer distanceRoundingMeters,
+            String provider,
+            String retrievedAt,
+            String notice,
+            List<PlaceBody> places
+    ) {
+        public PlaceSearchBody {
+            places = places == null ? List.of() : List.copyOf(places);
+        }
+    }
+
+    /**
+     * 장소 한 곳. {@code placeUrl}은 카카오맵 장소 페이지(https://place.map.kakao.com/...)만 담는다.
+     * {@code distanceMeters}는 직선거리다. 도보 값은 {@code walking*}에 따로 담는다(BE-003).
+     * {@code walkingStatus}: OK(도보 경로 있음)·NO_ROUTE(경로 없음)·QUOTA_EXCEEDED(조회 한도 초과)·
+     * ROUTE_UNAVAILABLE(일시 장애)·NOT_PROVIDED(내 위치 기준은 미제공)·NOT_REQUESTED(가까운 3곳 밖),
+     * 도보 기능 이전에 저장된 결과는 null. 도보 거리·초·분은 OK일 때만 있다(분은 초 올림).
+     */
+    public record PlaceBody(
+            String placeId,
+            String name,
+            String category,
+            String address,
+            double latitude,
+            double longitude,
+            int distanceMeters,
+            String placeUrl,
+            String walkingStatus,
+            Integer walkingDistanceMeters,
+            Integer walkingDurationSeconds,
+            Integer walkingMinutes
     ) {
     }
 
