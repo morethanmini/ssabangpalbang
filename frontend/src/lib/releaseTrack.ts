@@ -44,6 +44,7 @@ const CORE_BLOCKED_SEGMENTS = new Set([
   'report-generating',
   'report-publication',
   'blocked-members',
+  'residence-verification',
   'open',
   'chatbot',
   'onboarding',
