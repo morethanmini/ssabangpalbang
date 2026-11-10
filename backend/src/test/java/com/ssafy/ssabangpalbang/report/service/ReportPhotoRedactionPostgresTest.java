@@ -237,6 +237,9 @@ class ReportPhotoRedactionPostgresTest {
         ReportPhotoReviewResponse pending = service.review(author, reportId, recordId);
         assertThat(pending.release().pending()).isTrue();
         assertThat(pending.detectedBoxes()).isEmpty();
+        assertThat(pending.redactable()).isFalse();
+        // 처리 중에는 원본이 아니라 요청할 때 보던 1차 가린 사본을 보여 준다.
+        assertThat(pending.copyUrl()).contains("copy.jpg").doesNotContain("source");
     }
 
     @Test

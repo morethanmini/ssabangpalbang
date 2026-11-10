@@ -118,8 +118,10 @@ public class ReportPhotoRedactionService {
     public ReportPhotoReviewResponse reviewTarget(PhotoTarget target) {
         MediaAccessUrl original = accessUrlProvider.issue(target.photoFileId());
         boolean viewable = isRedactable(target);
-        MediaAccessUrl copy = viewable ? accessUrlProvider.issue(target.derivativeFileId()) : null;
         DerivativeDetections detections = redactionRepository.findDetections(target.derivativeId()).orElse(null);
+        MediaAccessUrl copy = viewable
+                ? accessUrlProvider.issue(target.derivativeFileId())
+                : pendingReleaseBaseCopy(target, detections);
         return new ReportPhotoReviewResponse(
                 target.fieldRecordId(),
                 target.derivativeId(),
@@ -221,6 +223,22 @@ public class ReportPhotoRedactionService {
                     false
             );
         });
+    }
+
+    /**
+     * 가리기 취소를 처리하는 동안에는 새 사본이 없으므로, 요청할 때 보던 1차 가린 사본을 계속 보여 준다
+     * (원본이나 빈 화면이 나오지 않게). 그 외 처리 중·실패면 null.
+     */
+    private MediaAccessUrl pendingReleaseBaseCopy(PhotoTarget target, DerivativeDetections detections) {
+        if (target.derivativeStatus() != FileDerivativeStatus.PENDING
+                || detections == null
+                || !releaseCodec.hasRelease(detections.detections())) {
+            return null;
+        }
+        Long baseId = releaseCodec.releaseBaseDerivativeId(detections.detections());
+        return baseId == null
+                ? null
+                : redactionRepository.findDerivativeFileId(baseId).map(accessUrlProvider::issue).orElse(null);
     }
 
     private static boolean isAutoRedacted(DerivativeDetections detections) {
