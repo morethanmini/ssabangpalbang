@@ -24,6 +24,7 @@ import {
   shouldShowTextRiskCard,
   textFieldLabel,
   textOverrideErrorMessage,
+  textRiskCardCopy,
   textRiskReasonLine,
   textRisksOf,
 } from './publicationText';
@@ -67,6 +68,7 @@ export function PublicationTextRiskCard({ reportId, isLeader, preview, disabled 
   if (!shouldShowTextRiskCard(isLeader, risks, hiddenKeys)) return null;
 
   const busy = disabled || mutation.isPending;
+  const copy = textRiskCardCopy(risks.length);
   const confirmHide = (fieldKey: string) => {
     appAlert(
       `${textFieldLabel(fieldKey)}을 가릴까요?`,
@@ -80,11 +82,8 @@ export function PublicationTextRiskCard({ reportId, isLeader, preview, disabled 
 
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>개인정보 확인이 필요한 문장</Text>
-      <Text style={styles.mutedText}>
-        전화번호·동호수처럼 보이는 문장은 그대로 공개할 수 없어요. 문장 내용은 리포트 상세에서
-        확인하고, 공개본에서 가려 주세요.
-      </Text>
+      <Text style={styles.cardTitle}>{copy.title}</Text>
+      <Text style={styles.mutedText}>{copy.description}</Text>
       {preview.publicationId !== null ? (
         <Text style={styles.mutedText}>
           지금 공개 중인 리포트는 바뀌지 않아요. 공개를 내린 뒤 다시 공개해야 반영돼요.

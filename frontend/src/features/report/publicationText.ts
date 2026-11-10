@@ -111,11 +111,34 @@ export function shouldShowTextRiskCard(
   return isLeader && (risks.length > 0 || hiddenKeys.length > 0);
 }
 
+/**
+ * 카드 제목·안내. 가릴 문장이 남아 있으면 공개를 막는다는 안내를, 가린 문장만 남았으면
+ * 공개를 막지 않는다는 안내를 보여 준다(공개 가능 상태와 모순되지 않게).
+ */
+export function textRiskCardCopy(riskCount: number): { title: string; description: string } {
+  if (riskCount > 0) {
+    return {
+      title: '개인정보 확인이 필요한 문장',
+      description:
+        '전화번호·동호수처럼 보이는 문장은 그대로 공개할 수 없어요. 문장 내용은 리포트 상세에서 확인하고, 공개본에서 가려 주세요.',
+    };
+  }
+  return {
+    title: '공개본에서 가린 문장',
+    description:
+      '가린 문장은 공개본에서 ‘[비공개 처리됨]’으로 보여요. 되돌리면 다시 공개를 막는 문장이 될 수 있어요.',
+  };
+}
+
 /** 가리기·되돌리기 오류 문구. 여기 없는 코드는 null(공개 흐름 공통 문구를 쓴다). */
 export function textOverrideErrorMessage(code: string | undefined): string | null {
   switch (code) {
     case 'REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED':
       return '이미 해결됐거나 가릴 수 없는 문장이에요. 화면을 새로 고쳐 주세요.';
+    // 공개본에 없는 필드 키 등. 공통 문구('가릴 영역을 다시 골라 주세요')는 사진용이라 쓰지 않는다.
+    case 'COMMON_INVALID_REQUEST':
+    case 'INVALID_INPUT_VALUE':
+      return '리포트 내용이 바뀌었어요. 화면을 새로 고친 뒤 다시 시도해 주세요.';
     case 'COMMUNICATION_RESTRICTED':
       return '소통 제한 기간에는 문장을 가릴 수 없어요.';
     case 'UGC_RULES_AGREEMENT_REQUIRED':
@@ -123,4 +146,30 @@ export function textOverrideErrorMessage(code: string | undefined): string | nul
     default:
       return null;
   }
+}
+
+/** 가리기(PUT)·되돌리기(DELETE) 요청. 문장 고치기(REPLACE)는 정책 미정이라 만들지 않는다. */
+export function textOverrideRequest(
+  reportId: number,
+  kind: 'hide' | 'unhide',
+  fieldKey: string,
+): { path: string; init: { method: 'PUT' | 'DELETE'; body?: string } } {
+  const path = `/api/v1/reports/${reportId}/publication/text-overrides`;
+  if (kind === 'hide') {
+    return {
+      path,
+      init: { method: 'PUT', body: JSON.stringify({ fieldKey, action: 'HIDE' }) },
+    };
+  }
+  return { path: `${path}?fieldKey=${encodeURIComponent(fieldKey)}`, init: { method: 'DELETE' } };
+}
+
+/** 응답이 실패면 오류 코드, 성공이면 null. 본문이 없거나 깨졌으면 'UNKNOWN'. */
+export function textOverrideFailureCode(ok: boolean, body: unknown): string | null {
+  const envelope =
+    typeof body === 'object' && body !== null
+      ? (body as { success?: unknown; code?: unknown })
+      : null;
+  if (ok && envelope?.success === true) return null;
+  return typeof envelope?.code === 'string' && envelope.code ? envelope.code : 'UNKNOWN';
 }

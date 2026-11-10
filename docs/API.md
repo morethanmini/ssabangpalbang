@@ -37429,7 +37429,7 @@ POST 요청:
 
 `textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `CHECK_FAILED`(검사 실패). `textRiskCount`는 `textRisks` 개수와 같다.
 
-`hiddenTextFieldKeys`(BE-010, 2026-11-10 추가): 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). 가린 필드는 위험이 해소돼 `textRisks`에서 빠지므로, 앱은 이 목록으로 되돌리기를 보여 준다. 리포트가 다시 생성돼 원본 문장이 바뀐 가림은 적용되지 않으므로 넣지 않는다(그 필드는 다시 `textRisks`에 나온다). 필드 키만 담고 원문·해시는 넣지 않는다.
+`hiddenTextFieldKeys`(BE-010, 2026-11-10 추가): 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). 가린 필드는 위험이 해소돼 `textRisks`에서 빠지므로, 앱은 이 목록으로 되돌리기를 보여 준다. 리포트가 다시 생성돼 원본 문장이 바뀐 가림은 적용되지 않으므로 넣지 않는다(그 필드는 다시 `textRisks`에 나온다). 필드 키만 담고 원문·해시는 넣지 않는다. 공개 전 점검을 볼 수 있는 참여자에게도 키만 내려가며(원문 추정 위험 없음), 가리기·되돌리기 화면과 API는 스터디장만 쓴다.
 
 `blockers`: `REPORT_NOT_READY`, `CONSENT_MISSING`, `TEXT_RISK`. `myPhotos`는 내가 찍은 사진과 최신 비식별 사본이며 `previewUrl`은 `READY` 사본일 때만 있다(원본 URL은 주지 않는다).
 

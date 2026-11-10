@@ -6,9 +6,63 @@ import {
   shouldShowTextRiskCard,
   textFieldLabel,
   textOverrideErrorMessage,
+  textOverrideFailureCode,
+  textOverrideRequest,
+  textRiskCardCopy,
   textRiskReasonLine,
   textRisksOf,
 } from './publicationText.ts';
+import { publicationFlowErrorMessage } from './publicationFlow.ts';
+
+test('가리기는 HIDE 본문의 PUT, 되돌리기는 필드 키를 인코딩한 DELETE 쿼리다', () => {
+  const hide = textOverrideRequest(12, 'hide', 'categories.0.participantOpinions.1.summary');
+  assert.equal(hide.path, '/api/v1/reports/12/publication/text-overrides');
+  assert.equal(hide.init.method, 'PUT');
+  assert.deepEqual(JSON.parse(hide.init.body), {
+    fieldKey: 'categories.0.participantOpinions.1.summary',
+    action: 'HIDE',
+  });
+
+  const unhide = textOverrideRequest(12, 'unhide', 'summary&x=1 #');
+  assert.equal(unhide.init.method, 'DELETE');
+  assert.equal(unhide.init.body, undefined);
+  assert.equal(
+    unhide.path,
+    '/api/v1/reports/12/publication/text-overrides?fieldKey=summary%26x%3D1%20%23',
+  );
+});
+
+test('응답 해석: 성공이면 null, 실패면 서버 코드, 본문이 없거나 깨졌으면 UNKNOWN', () => {
+  assert.equal(textOverrideFailureCode(true, { success: true, code: 'X_SUCCESS' }), null);
+  assert.equal(
+    textOverrideFailureCode(false, {
+      success: false,
+      code: 'REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED',
+    }),
+    'REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED',
+  );
+  assert.equal(textOverrideFailureCode(true, { success: false, code: 'FAIL' }), 'FAIL');
+  assert.equal(textOverrideFailureCode(false, null), 'UNKNOWN');
+  assert.equal(textOverrideFailureCode(false, { success: false }), 'UNKNOWN');
+  assert.equal(textOverrideFailureCode(true, 'not json'), 'UNKNOWN');
+});
+
+test('잘못된 필드 키 오류는 사진용 공통 문구가 아니라 문장용 새로 고침 안내다', () => {
+  const message = textOverrideErrorMessage('COMMON_INVALID_REQUEST');
+  assert.match(message, /새로 고친/);
+  assert.notEqual(message, publicationFlowErrorMessage('COMMON_INVALID_REQUEST'));
+  assert.equal(textOverrideErrorMessage('INVALID_INPUT_VALUE'), message);
+});
+
+test('가릴 문장이 남았을 때와 가린 문장만 남았을 때 카드 문구가 다르다', () => {
+  const blocking = textRiskCardCopy(2);
+  assert.equal(blocking.title, '개인정보 확인이 필요한 문장');
+  assert.match(blocking.description, /공개할 수 없어요/);
+  const resolved = textRiskCardCopy(0);
+  assert.equal(resolved.title, '공개본에서 가린 문장');
+  assert.doesNotMatch(resolved.description, /공개할 수 없어요/);
+  assert.match(resolved.description, /비공개 처리됨/);
+});
 
 test('서버 필드 키를 1부터 세는 위치 문구로 바꾼다', () => {
   assert.equal(textFieldLabel('title'), '제목');
