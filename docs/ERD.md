@@ -1,6 +1,6 @@
 # 데이터베이스 ERD
 
-## MENTOR-06 스터디 모집글 (V115, 2026-11-10)
+## MENTOR-06 스터디 모집글 (V116, 2026-11-10)
 
 `study 1:N post`(살아 있는 글은 스터디당 하나). 스터디 모집·홍보 게시판(S15P31F104-249)은 새 테이블 없이 `post`에 `study_id`를 더했다. 모집글은 `board_type = 'FREE'` + `study_id`로 저장하고 API에서 게시판 `RECRUIT`로 보인다. `ck_post_board_type`을 넓히려면 `DROP CONSTRAINT`가 필요한데 CD 마이그레이션 가드가 추가형 DDL만 받기 때문이다. 기존 행은 바꾸지 않는다.
 
