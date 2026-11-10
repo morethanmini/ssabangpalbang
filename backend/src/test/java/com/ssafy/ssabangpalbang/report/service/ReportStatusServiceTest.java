@@ -183,6 +183,25 @@ class ReportStatusServiceTest {
                 "AI 분석 결과를 처리하는 중 일시적인 오류가 발생했습니다."
         );
         assertThat(response.completedAt()).isNull();
+        // AI-014 P11-D1: 스터디장은 재생성을 요청할 수 있다(횟수 상한 없음, 기록만).
+        assertThat(response.canRequestRetry()).isTrue();
+    }
+
+    @Test
+    void AI014_실패_리포트라도_스터디장이_아닌_스터디원에게는_재생성_요청을_열지_않는다() {
+        Report report = report(ReportStatus.FAILED, "REPORT_GENERATION", true, null);
+        when(reportRepository.findById(REPORT_ID)).thenReturn(Optional.of(report));
+        Study study = study(99L);
+        lenient().when(study.getId()).thenReturn(STUDY_ID);
+        when(studyRepository.findByIdAndDeletedAtIsNull(STUDY_ID)).thenReturn(Optional.of(study));
+        StudyMember member = mock(StudyMember.class);
+        lenient().when(member.getStatus()).thenReturn(StudyMemberStatus.ACTIVE);
+        when(studyMemberRepository.findByStudyIdAndMemberId(STUDY_ID, MEMBER_ID)).thenReturn(Optional.of(member));
+
+        ReportStatusResponse response = service.getStatus(MEMBER_ID, REPORT_ID);
+
+        assertThat(response.retryAvailable()).isTrue();
+        assertThat(response.canRequestRetry()).isFalse();
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
@@ -72,6 +73,7 @@ public class ReportPublicationService {
     private final PublicTextResidualRiskDetector residualRiskDetector;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
     private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final AiOutputModerationPolicy aiOutputModerationPolicy;
 
     /** 기록 작성자 본인의 공개 동의. 기록이 없는 참여자는 동의 대상이 아니라 403이다. 다시 보내도 같다. */
     @Transactional
@@ -493,8 +495,11 @@ public class ReportPublicationService {
         return List.copyOf(risks);
     }
 
+    /** AI 출력 금칙어 사유 코드. 원문 조각이나 세부 사유는 응답에 넣지 않는다. */
+    static final String HARMFUL_REASON = "HARMFUL";
+
     /**
-     * 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다.
+     * 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있거나, AI 출력 금칙어가 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다.
      * 빈 목록이면 위험이 없다.
      */
     private List<String> riskReasons(String value) {
@@ -509,6 +514,10 @@ public class ReportPublicationService {
             inspector.inspect(value).forEach(finding -> reasons.add(finding.type().name()));
             if (residualRiskDetector.hasRisk(value)) {
                 reasons.add("RESIDUAL");
+            }
+            // AI 문장에 커뮤니티 금칙어(욕설·불법 홍보·메신저 링크 등)가 있으면 그 문장만 공개 보류한다(AI-014 P11-D3).
+            if (aiOutputModerationPolicy.isHarmful(value)) {
+                reasons.add(HARMFUL_REASON);
             }
             return List.copyOf(reasons);
         } catch (RuntimeException | StackOverflowError exception) {

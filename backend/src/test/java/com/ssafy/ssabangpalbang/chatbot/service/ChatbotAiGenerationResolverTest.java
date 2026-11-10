@@ -27,6 +27,11 @@ class ChatbotAiGenerationResolverTest {
             "'{\"mode\":\"TRANSACTION\"}', DEFAULT_FORM, NOT_CALLED",
             // 근거 부족 안내는 그 전에 질의 재작성 LLM이 돌았을 수 있어 '미호출'로 단정하지 않는다.
             "'{\"mode\":\"STATIC\"}', DEFAULT_FORM, UNKNOWN",
+            // 금칙어 점검으로 고정 안내로 바꾼 답변은 AI 결과를 쓰지 않았으므로 AI로 생성됨이 아니다(AI-014 P11-D3).
+            "'{\"mode\":\"FILTERED\",\"filteredFrom\":\"LLM\"}', DEFAULT_FORM, CALLED",
+            "'{\"mode\":\"FILTERED\",\"filteredFrom\":\"TRANSACTION\"}', DEFAULT_FORM, NOT_CALLED",
+            "'{\"mode\":\"FILTERED\",\"filteredFrom\":\"STATIC\"}', DEFAULT_FORM, UNKNOWN",
+            "'{\"mode\":\"FILTERED\"}', DEFAULT_FORM, UNKNOWN",
             "'{\"mode\":\"CACHED\"}', UNKNOWN, UNKNOWN",
             "'{\"provider\":\"p\"}', UNKNOWN, UNKNOWN",
             "'{\"mode\":1}', UNKNOWN, UNKNOWN",

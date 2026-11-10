@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.fieldvisit.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -57,6 +59,11 @@ public class ChecklistItem {
     @Column(name = "selection_reason", length = SELECTION_REASON_MAX_LENGTH)
     private String selectionReason;
 
+    /** AI-014 AC2: 항목 출처(원문/AI 구분). 출처를 기록하기 전에 만든 행은 null(알 수 없음)이다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "item_source", length = 20)
+    private ChecklistItemSource itemSource;
+
     public static ChecklistItem create(
             Long checklistId,
             String category,
@@ -66,6 +73,22 @@ public class ChecklistItem {
             String example
     ) {
         return create(checklistId, category, title, subtitle, displayOrder, example, null);
+    }
+
+    /** 출처를 함께 남긴다(AI-014 AC2). */
+    public static ChecklistItem create(
+            Long checklistId,
+            String category,
+            String title,
+            String subtitle,
+            int displayOrder,
+            String example,
+            String selectionReason,
+            ChecklistItemSource itemSource
+    ) {
+        ChecklistItem item = create(checklistId, category, title, subtitle, displayOrder, example, selectionReason);
+        item.itemSource = itemSource;
+        return item;
     }
 
     public static ChecklistItem create(

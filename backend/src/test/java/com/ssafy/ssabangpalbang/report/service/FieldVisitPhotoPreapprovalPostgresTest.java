@@ -13,6 +13,8 @@ import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -133,7 +135,8 @@ class FieldVisitPhotoPreapprovalPostgresTest {
                 new PublicTextPrivacyInspector(),
                 new PublicTextResidualRiskDetector(),
                 urls,
-                mock(UgcRulesAgreementService.class)
+                mock(UgcRulesAgreementService.class),
+                new AiOutputModerationPolicy(new CommunityTextModerator(new PublicTextPrivacyInspector()))
         );
     }
 

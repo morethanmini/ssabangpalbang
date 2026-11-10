@@ -9,6 +9,8 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
 import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.TextModerationReason;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -16,7 +18,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -43,6 +47,16 @@ public class ChatbotAnswerWriter {
     static final String WEB_SEARCH_FAIL_REASON =
             "지금 웹 자료를 확인하지 못했습니다. 잠시 후 다시 질문해 주세요.";
 
+    /**
+     * AI 답변이 금칙어 점검(AI-014 P11-D3)에 걸렸을 때 원문 대신 보여 주는 고정 안내다.
+     * 걸린 표현이나 사유는 사용자에게 보이지 않는다.
+     */
+    static final String FILTERED_ANSWER =
+            "이 답변에는 안내할 수 없는 표현이 있어 보여 드리지 않았어요. 질문을 바꿔 다시 물어봐 주세요.";
+
+    /** 금칙어 점검으로 대체한 답변의 generation_json.mode. 원래 생성 방식은 filteredFrom에 남긴다. */
+    static final String FILTERED_MODE = "FILTERED";
+
     private final ChatbotAiClient aiClient;
     private final ChatbotMessageRepository messageRepository;
     private final ChatbotConversationRepository conversationRepository;
@@ -50,6 +64,7 @@ public class ChatbotAnswerWriter {
     private final ChatbotPublicPhotoService publicPhotoService;
     private final ChatbotSourceValidator sourceValidator;
     private final ChatbotPlaceAnswerService placeAnswerService;
+    private final AiOutputModerationPolicy aiOutputModerationPolicy;
 
     @Transactional
     public void generate(ChatbotAnswerRequestedEvent event) {
@@ -124,6 +139,18 @@ public class ChatbotAnswerWriter {
         }
 
         Instant completedAt = Instant.now();
+        // AI가 만든 문장에 커뮤니티 금칙어(욕설·불법 홍보·메신저 링크 등)가 있으면 원문을 저장하지 않고
+        // 고정 안내로 바꾼다(AI-014 P11-D3). 사유 코드만 남기고 원문은 남기지 않는다.
+        List<TextModerationReason> harmful = aiOutputModerationPolicy.harmfulReasons(response.answer());
+        if (!harmful.isEmpty()) {
+            log.info(
+                    "AI 답변이 금칙어 점검에 걸려 기본 안내로 대체했습니다. messageId={}, reasons={}",
+                    event.assistantMessageId(),
+                    harmful
+            );
+            completeFiltered(message, event, response, completedAt);
+            return;
+        }
         // 근거 판정은 AI-009 결과를 따른다. 단, 서버 검증에서 출처가 모두 버려지면 근거 없음(NONE)으로 저장한다(BE-001).
         ChatbotSourceValidator.Result validated =
                 sourceValidator.validate(event.apartmentId(), response, completedAt);
@@ -150,6 +177,50 @@ public class ChatbotAnswerWriter {
         message.attachGeneration(serializeGeneration(response));
         logFailedRetrievals(event, response);
         touchConversation(event.conversationId(), completedAt);
+    }
+
+    /**
+     * 걸린 답변은 출처·사진 없이(근거 없음) 고정 안내로 완료한다. 장소 카드는 AI 문장이 아니라 카카오 원본이라 그대로 붙인다.
+     * 생성 정보는 mode=FILTERED와 원래 생성 방식(filteredFrom)으로 남겨, AI 결과를 쓰지 않았음을 표시가 알 수 있게 한다.
+     */
+    private void completeFiltered(
+            ChatbotMessage message,
+            ChatbotAnswerRequestedEvent event,
+            ChatbotAiAnswerResponse response,
+            Instant completedAt
+    ) {
+        message.complete(
+                FILTERED_ANSWER,
+                ChatbotSourceValidator.NONE_BASIS_TYPE,
+                null,
+                serializeSources(List.of()),
+                completedAt
+        );
+        message.attachPlaces(placeAnswerService.searchJson(
+                event.apartmentId(),
+                event.question(),
+                event.currentLocation(),
+                completedAt
+        ));
+        message.attachGeneration(serializeFilteredGeneration(response.generation()));
+        touchConversation(event.conversationId(), completedAt);
+    }
+
+    private String serializeFilteredGeneration(ChatbotAiAnswerResponse.Generation generation) {
+        Map<String, String> filtered = new LinkedHashMap<>();
+        filtered.put("mode", FILTERED_MODE);
+        filtered.put("filteredFrom", generation == null ? null : generation.mode());
+        if (generation != null) {
+            filtered.put("provider", generation.provider());
+            filtered.put("modelName", generation.modelName());
+            filtered.put("modelVersion", generation.modelVersion());
+            filtered.put("promptVersion", generation.promptVersion());
+        }
+        try {
+            return objectMapper.writeValueAsString(filtered);
+        } catch (Exception exception) {
+            throw new IllegalStateException("답변 생성 정보 직렬화에 실패했습니다.", exception);
+        }
     }
 
     private static String failReasonOf(ChatbotAiException aiException) {

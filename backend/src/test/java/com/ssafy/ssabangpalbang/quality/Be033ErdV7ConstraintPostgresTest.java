@@ -942,6 +942,9 @@ class Be033ErdV7ConstraintPostgresTest {
         // V112 report_publication_text_override(32 BE-010): 앱은 HIDE만 쓴다(REPLACE는 재동의 정책 결정 후).
         m.put("report_publication_text_override.ck_report_publication_text_override_action",
                 List.of("action","hide","replace","replacement_text is null","replacement_text is not null"));
+        // V113 checklist_item.item_source(121 AI-014 AC2): 항목 출처, NULL은 기록 없음.
+        m.put("checklist_item.ck_checklist_item_source",
+                List.of("item_source is null","ai_selected","default_template","user_added"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));

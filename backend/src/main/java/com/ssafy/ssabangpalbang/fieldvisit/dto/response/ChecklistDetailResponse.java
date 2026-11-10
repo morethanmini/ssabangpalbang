@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.fieldvisit.dto.response;
 
 import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -58,8 +59,17 @@ public record ChecklistDetailResponse(
             OffsetDateTime completedAt,
             int recordCount,
             RecordSummaryResponse recordSummary,
-            String selectionReason
+            String selectionReason,
+            ChecklistItemSource itemSource
     ) {
+
+        /** 출처를 모르는 기존 호출부와 호환한다. */
+        public DetailItemResponse(Long checklistItemId, String title, String subtitle, String example,
+                                  int displayOrder, boolean isCompleted, OffsetDateTime completedAt,
+                                  int recordCount, RecordSummaryResponse recordSummary, String selectionReason) {
+            this(checklistItemId, title, subtitle, example, displayOrder, isCompleted, completedAt,
+                    recordCount, recordSummary, selectionReason, null);
+        }
     }
 
     public record RecordSummaryResponse(

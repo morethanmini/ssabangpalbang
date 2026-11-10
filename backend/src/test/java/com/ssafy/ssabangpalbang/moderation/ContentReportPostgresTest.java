@@ -377,6 +377,10 @@ class ContentReportPostgresTest {
         report(ContentReportTargetType.CHATBOT_ANSWER, message, ContentReportReason.OTHER, null);
         assertThat(adminReports.findReports(ContentReportTargetType.CHATBOT_ANSWER, message)
                 .get(0).report().generation()).isNull();
+        // AI-014 AC2: 챗봇 답변 스냅샷도 AI 문장임을 밝힌다(사용자 질문은 넣지 않는다).
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT snapshot FROM content_report WHERE target_type = 'CHATBOT_ANSWER' AND target_id = ?",
+                String.class, message)).isEqualTo("[AI 생성 답변]\n과거 답변");
         Long pending = jdbcTemplate.queryForObject("""
                 INSERT INTO chatbot_message (conversation_id, role, status)
                 VALUES (?, 'ASSISTANT', 'PENDING') RETURNING id
@@ -418,9 +422,11 @@ class ContentReportPostgresTest {
                 rs -> { snapshots.put(rs.getString("target_part"), rs.getString("snapshot")); }, reportId);
         assertThat(snapshots)
                 .hasSize(4)
-                .containsEntry("", "리포트 제목\n\n전체 요약")
-                .containsEntry("SUMMARY", "전체 요약")
-                .containsEntry("CATEGORY:교통", "교통 요약\n참여자 1: 역이 가깝다\n참여자 2: 버스가 적다")
+                // AI-014 AC2: AI 문장임을 밝히고, 참여자 의견도 원문이 아닌 AI 요약임을 표시한다.
+                .containsEntry("", "[AI 생성 리포트]\n리포트 제목\n\n전체 요약")
+                .containsEntry("SUMMARY", "[AI 생성 리포트]\n전체 요약")
+                .containsEntry("CATEGORY:교통",
+                        "[AI 생성 리포트]\n교통 요약\n참여자 1 의견(AI 요약): 역이 가깝다\n참여자 2 의견(AI 요약): 버스가 적다")
                 .containsEntry("CATEGORY:없는분야", null);
         assertThat(adminReports.findReports(ContentReportTargetType.AI_REPORT, reportId))
                 .hasSize(4)

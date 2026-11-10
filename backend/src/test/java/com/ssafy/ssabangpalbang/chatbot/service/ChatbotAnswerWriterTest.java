@@ -11,6 +11,9 @@ import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +29,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,7 +67,8 @@ class ChatbotAnswerWriterTest {
                 new ObjectMapper(),
                 publicPhotoService,
                 new ChatbotSourceValidator(referenceRepository),
-                placeAnswerService
+                placeAnswerService,
+                new AiOutputModerationPolicy(new CommunityTextModerator(new PublicTextPrivacyInspector()))
         );
         // 기본: 단지 15의 완료 리포트는 48뿐이다(BE-001 서버 출처 검증).
         when(referenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
@@ -565,5 +570,40 @@ class ChatbotAnswerWriterTest {
 
         assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
         verify(placeAnswerService).recordDiscardedLocation(point);
+    }
+
+    @Test
+    void AI014_금칙어가_있는_AI_답변은_원문을_저장하지_않고_기본_안내로_대체하며_FILTERED로_남긴다() {
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "REPORT", "리포트 기반", "자세한 건 https://open.kakao.com/o/abc 방에서", List.of(reportSource()),
+                0.72, false,
+                new ChatbotAiAnswerResponse.Generation("LLM", "gms", "alias", "v1", "p1")
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        assertThat(message.getContent()).isEqualTo(ChatbotAnswerWriter.FILTERED_ANSWER)
+                .doesNotContain("open.kakao.com");
+        assertThat(message.getBasisType()).isEqualTo("NONE");
+        assertThat(message.getSourcesJson()).isEqualTo("[]");
+        assertThat(message.getGenerationJson())
+                .contains("\"mode\":\"FILTERED\"")
+                .contains("\"filteredFrom\":\"LLM\"");
+        verify(publicPhotoService, never()).selectRefsJson(any(), any(), any());
+        verify(placeAnswerService).searchJson(any(), any(), any(), any());
+        assertThat(conversation.getLastMessageAt()).isEqualTo(message.getCompletedAt());
+    }
+
+    @Test
+    void AI014_금칙어가_없는_AI_답변은_그대로_저장한다() {
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("REPORT", "리포트 기반", ANSWER, List.of(reportSource()))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getContent()).isEqualTo(ANSWER);
+        assertThat(message.getBasisType()).isEqualTo("REPORT");
     }
 }

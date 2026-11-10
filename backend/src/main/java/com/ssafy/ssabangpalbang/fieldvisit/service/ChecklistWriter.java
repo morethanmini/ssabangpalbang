@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.fieldvisit.service;
 import com.ssafy.ssabangpalbang.fieldvisit.client.ChecklistAiGenerateResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistRepository;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,10 @@ public class ChecklistWriter {
         );
 
         List<ChecklistItem> items = new ArrayList<>();
+        // AI-014 AC2: AI 결과를 쓰지 않은 기본 양식이면 모든 항목이 기본 양식 출처다.
+        ChecklistItemSource source = content.fallback()
+                ? ChecklistItemSource.DEFAULT_TEMPLATE
+                : ChecklistItemSource.AI_SELECTED;
         for (ChecklistAiGenerateResponse.Item item : content.response().items()) {
             items.add(ChecklistItem.create(
                     checklist.getId(),
@@ -47,7 +52,8 @@ public class ChecklistWriter {
                     item.subtitle(),
                     item.displayOrder(),
                     item.example(),
-                    item.selectionReason()
+                    item.selectionReason(),
+                    source
             ));
         }
         List<ChecklistItem> savedItems = checklistItemRepository.saveAll(items);
