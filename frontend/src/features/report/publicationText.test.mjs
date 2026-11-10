@@ -100,6 +100,7 @@ test('모르는 키 형식은 키를 그대로 보여 주지 않고 기타 문�
 test('사유 코드는 문구로 바꾸고 중복·모르는 값을 정리한다', () => {
   assert.equal(textRiskReasonLine(['PHONE', 'UNIT_NUMBER']), '전화번호, 동·호수');
   assert.equal(textRiskReasonLine(['HELD']), '개인정보 확인이 필요해 보류된 문장');
+  assert.equal(textRiskReasonLine(['HARMFUL']), '공개하기 어려운 홍보·링크 표현');
   assert.equal(textRiskReasonLine(['NEW_CODE', 'OTHER']), '확인 필요');
   assert.equal(textRiskReasonLine(['toString', 'constructor']), '확인 필요');
   assert.equal(textRiskReasonLine([]), '확인 필요');

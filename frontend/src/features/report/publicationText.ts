@@ -76,6 +76,8 @@ const REASON_LABELS: Record<string, string> = {
   UNIT_NUMBER: '동·호수',
   RESIDUAL: '개인정보로 보이는 표현',
   CHECK_FAILED: '자동 검사 실패',
+  // S15P31F104-121 AC2: AI 문장의 홍보·초대 링크 등 공개 부적합 표현(서버가 주기 전에도 무해)
+  HARMFUL: '공개하기 어려운 홍보·링크 표현',
 };
 
 /** 위험 사유 코드를 한 줄로. 같은 문구는 한 번만, 모르는 값은 '확인 필요'. */
