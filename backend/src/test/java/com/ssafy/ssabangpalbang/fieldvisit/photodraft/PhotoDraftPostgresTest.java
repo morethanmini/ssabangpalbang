@@ -295,6 +295,56 @@ class PhotoDraftPostgresTest {
     }
 
     @Test
+    void 리포트_입력은_적용한_기록에만_사진_관찰_출처를_붙이고_수정_여부를_원문과_비교한다() throws Exception {
+        jdbcTemplate.update("""
+                INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type, text_content,
+                                          client_request_id)
+                VALUES (?, ?, ?, 'TEXT', '직접 쓴 메모', ?)
+                """, sessionId, itemA, memberId, UUID.randomUUID().toString());
+        Long draftId = createDraft();
+        jdbcTemplate.update("UPDATE field_photo_draft SET suggestion_version = 'v-now', analysis_state = 'SUCCEEDED' "
+                + "WHERE id = ?", draftId);
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_observation (draft_id, observation_id, observation_text, display_order)
+                VALUES (?, 'obs-1', '주차장 입구에 물이 고여 있음', 1)
+                """, draftId);
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_suggestion (draft_id, observation_id, checklist_item_id, observation_text,
+                                                          reason, uncertainty, display_order)
+                VALUES (?, 'obs-1', ?, '주차장 입구에 물이 고여 있음', '이유', 'LOW', 1),
+                       (?, 'obs-1', ?, '주차장 입구에 물이 고여 있음', '이유', 'LOW', 2)
+                """, draftId, itemA, draftId, itemB);
+
+        photoDraftApplyService.apply(studyId, memberId, draftId, new PhotoDraftApplyRequest(
+                UUID.randomUUID().toString(), "v-now", List.of(
+                        new PhotoDraftApplyRequest.Entry(itemA, "주차장 입구에 물이 고여 있음", "obs-1", false),
+                        new PhotoDraftApplyRequest.Entry(itemB, "입구 바닥에 물웅덩이, 배수 확인 필요", "obs-1", false),
+                        new PhotoDraftApplyRequest.Entry(itemUntouched, "직접 고른 항목", null, false))));
+
+        List<java.util.Map<String, Object>> rows = new org.springframework.jdbc.core.namedparam
+                .NamedParameterJdbcTemplate(jdbcTemplate)
+                .queryForList(reportFieldRecordsSql(), java.util.Map.of("sessionId", sessionId));
+
+        java.util.Map<String, Object> memo = rows.stream()
+                .filter(row -> "직접 쓴 메모".equals(row.get("text_content"))).findFirst().orElseThrow();
+        assertThat(memo.get("source_photo_draft_id")).isNull();
+
+        List<java.util.Map<String, Object>> applied = rows.stream()
+                .filter(row -> row.get("source_photo_draft_id") instanceof Number id && id.longValue() == draftId)
+                .toList();
+        // 항목 3개 × (PHOTO + TEXT)
+        assertThat(applied).hasSize(6).allSatisfy(row -> {
+            assertThat(row.get("photo_draft_suggestion_version")).isEqualTo("v-now");
+            assertThat(((Number) row.get("photo_draft_photo_file_id")).longValue()).isEqualTo(photoFileId);
+        });
+        assertThat(applied.stream().filter(row -> "obs-1".equals(row.get("source_observation_id")))).hasSize(4)
+                .allSatisfy(row -> assertThat(row.get("photo_draft_observation_text"))
+                        .isEqualTo("주차장 입구에 물이 고여 있음"));
+        assertThat(applied.stream().filter(row -> row.get("source_observation_id") == null)).hasSize(2)
+                .allSatisfy(row -> assertThat(row.get("photo_draft_observation_text")).isNull());
+    }
+
+    @Test
     void 접수는_같은_키_같은_사진이면_기존_초안이고_다른_사진이면_막는다() {
         String key = UUID.randomUUID().toString();
         PhotoDraftService.CreateResult first = photoDraftService.create(studyId, memberId,
@@ -530,6 +580,14 @@ class PhotoDraftPostgresTest {
         var canceled = photoJobService.cancel(studyId, memberId, others.get(1));
         assertThat(canceled.response().recordId()).isEqualTo(others.get(1));
         assertThat(photoJobService.get(studyId, memberId, owner).status().name()).isEqualTo("CANCELED");
+    }
+
+    /** 리포트 입력 SQL(AI-006)은 report 패키지 전용이라 실제 Postgres 검증을 위해 읽어 온다. */
+    private static String reportFieldRecordsSql() throws ReflectiveOperationException {
+        java.lang.reflect.Field field = com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.class
+                .getDeclaredField("FIELD_RECORDS_SQL");
+        field.setAccessible(true);
+        return (String) field.get(null);
     }
 
     private Long createDraft() {

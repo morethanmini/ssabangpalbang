@@ -1832,7 +1832,7 @@ class OpenApiDocumentationTest {
                 document,
                 response.at("/fieldRecords/items")
         ).path("properties");
-        assertThat(fieldRecord.size()).isEqualTo(11);
+        assertThat(fieldRecord.size()).isEqualTo(12);
         for (String property : List.of(
                 "sourceId",
                 "sessionId",
@@ -1844,9 +1844,26 @@ class OpenApiDocumentationTest {
                 "photoFile",
                 "deletedAt",
                 "recordedAt",
-                "updatedAt"
+                "updatedAt",
+                "photoObservation"
         )) {
             assertThat(fieldRecord.has(property)).isTrue();
+        }
+
+        // AI-006: 사진 초안 적용 기록의 출처. AI 관찰 원문은 싣지 않는다.
+        JsonNode photoObservation = resolveReferencedSchema(
+                document,
+                fieldRecord.path("photoObservation")
+        ).path("properties");
+        assertThat(photoObservation.size()).isEqualTo(5);
+        for (String property : List.of(
+                "draftId",
+                "observationId",
+                "suggestionVersion",
+                "photoFileId",
+                "userEdited"
+        )) {
+            assertThat(photoObservation.has(property)).isTrue();
         }
 
         JsonNode photoFile = resolveReferencedSchema(

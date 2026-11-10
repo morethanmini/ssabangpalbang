@@ -41,6 +41,10 @@ from app.schemas.report_input import (
     NormalizedReportSource,
     ReportSourceType,
 )
+from app.services.report_photo_evidence import (
+    is_duplicate_photo_observation,
+    photo_observation_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +75,7 @@ class _UsableSource:
     category: str
     source_type: ReportSourceType
     semantic_text: str
+    photo_observation: dict[str, Any] | None = None
 
 
 @dataclass
@@ -187,6 +192,11 @@ class ReportGenerationService:
                 "checklistItemId": item.checklist_item_id,
                 "category": item.category,
                 "semanticText": item.semantic_text,
+                **(
+                    {"photoObservation": item.photo_observation}
+                    if item.photo_observation is not None
+                    else {}
+                ),
             }
             for item in usable
         ]
@@ -423,6 +433,7 @@ def collect_usable_sources(
         item.checklistItemId: item.category for item in normalized_input.checklistItems
     }
     usable: list[_UsableSource] = []
+    seen_observations: set[tuple[int, str, str]] = set()
     index = 0
     for source in normalized_input.sources:
         if not _is_opinion_source(source):
@@ -430,15 +441,20 @@ def collect_usable_sources(
         semantic = getattr(source, "semanticText", None)
         if not isinstance(semantic, str) or not semantic.strip():
             continue
+        category = checklist_category[source.checklistItemId]
+        # AI-006: 같은 사진 관찰을 같은 category의 여러 항목에 적용했으면 근거는 하나다.
+        if is_duplicate_photo_observation(source, category, seen_observations):
+            continue
         usable.append(
             _UsableSource(
                 index=index,
                 source_id=source.sourceId,
                 participant_ref=source.participantRef,
                 checklist_item_id=source.checklistItemId,
-                category=checklist_category[source.checklistItemId],
+                category=category,
                 source_type=source.sourceType,
                 semantic_text=semantic.strip(),
+                photo_observation=photo_observation_payload(source),
             )
         )
         index += 1
