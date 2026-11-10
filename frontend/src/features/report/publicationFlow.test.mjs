@@ -4,12 +4,16 @@ import { test } from 'node:test';
 import {
   blockerMessage,
   canApprovePhoto,
+  consentWithPhotosMessage,
+  excludedPhotoTotal,
   photoPreviewKey,
   photoPreapprovalNeedsRefresh,
   photoStatusLabel,
+  photosNotReadyCount,
   preapprovalSummary,
   publicationFlowErrorMessage,
   publicationStatusLine,
+  publishPhotoWarning,
   shouldAskPhotoPreapproval,
   bulkApprovablePhotos,
 } from './publicationFlow.ts';
@@ -164,4 +168,33 @@ test('일괄 승인은 아직 승인 안 했고 사본을 불러온 READY 사진
   });
   const photos = [photo(1), photo(2, { approved: true }), photo(3, { derivativeStatus: 'PENDING' }), photo(4)];
   assert.deepEqual(bulkApprovablePhotos(photos, (p) => p.fieldRecordId !== 4).map((p) => p.fieldRecordId), [1]);
+});
+
+test('가리는 중·확인 필요·실패인 내 사진은 아직 승인할 수 없는 사진으로 센다', () => {
+  const photos = [
+    photo({ fieldRecordId: 1 }),
+    photo({ fieldRecordId: 2, approved: true }),
+    photo({ fieldRecordId: 3, derivativeStatus: 'PENDING', derivativeId: null, previewUrl: null }),
+    photo({ fieldRecordId: 4, derivativeStatus: 'REVIEW_REQUIRED' }),
+    photo({ fieldRecordId: 5, derivativeStatus: 'FAILED', previewUrl: null }),
+  ];
+  assert.equal(photosNotReadyCount(photos), 3);
+});
+
+test('동의 안내는 가리는 중인 사진이 있을 때만 따로 승인하라고 덧붙인다', () => {
+  assert.doesNotMatch(consentWithPhotosMessage(2, 0), /가리는 중/);
+  assert.match(consentWithPhotosMessage(2, 1), /가리는 중인 사진 1장/);
+});
+
+test('공개 전에 빠질 사진이 있으면 스터디장에게 개수를 알린다', () => {
+  assert.equal(publishPhotoWarning(basePreview), null);
+  const preview = {
+    ...basePreview,
+    excludedPhotos: [
+      { reason: 'NOT_APPROVED', count: 2 },
+      { reason: 'MASKING_PENDING', count: 1 },
+    ],
+  };
+  assert.equal(excludedPhotoTotal(preview), 3);
+  assert.match(publishPhotoWarning(preview), /사진 3장은/);
 });
