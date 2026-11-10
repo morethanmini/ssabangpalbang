@@ -37635,6 +37635,58 @@ PUT 본문 `{ "score": 4 }`(1~5 정수, 아니면 `400`). 세 API 모두 같은 
 - `title`은 공개본 스냅샷의 제목이며 가린 문장이면 `[비공개 처리됨]`, 없으면 `null`. `districtName`은 `null`일 수 있다.
 - 평가 기간·단지 필터는 아직 없다(정책 합의 전).
 
+## 스터디 모집·홍보 게시판 (MENTOR-06, S15P31F104-249)
+
+담당: 이상민. 새 API 없이 커뮤니티 게시글 API(`/api/v1/posts`)에 게시판 `RECRUIT`을 더했다. 모집글은 스터디 하나를 가리키고, 가입은 기존 `POST /api/v1/studies/{studyId}/applications`로 한다. 스터디·채팅방을 새로 만들지 않는다(채팅방은 `studyId` 그 자체). 컬럼은 V115 `post.study_id`([ERD](ERD.md)).
+신고(`targetType = POST`)·운영 숨김·차단한 작성자 제외·금칙어와 외부 초대 링크 검열·탈퇴 파기는 일반 게시글과 같다.
+
+### 등록·수정·종료
+
+| 동작 | API | 규칙 |
+| --- | --- | --- |
+| 등록 | `POST /api/v1/posts` | `boardType = "RECRUIT"`, `studyId` 필수. `apartmentId`는 보내도 쓰지 않고 스터디의 단지를 붙인다 |
+| 수정 | `PATCH /api/v1/posts/{postId}` | `title`·`content`·`fileIds`만. `boardType`(다른 게시판으로)·`apartmentId`를 보내면 `400 COMMON_INVALID_REQUEST`. 일반 글을 `RECRUIT`으로 바꾸는 것도 `400` |
+| 종료 | `DELETE /api/v1/posts/{postId}` | 글만 내린다. 스터디와 가입 신청은 그대로다. 내린 뒤에는 같은 스터디로 다시 올릴 수 있다 |
+
+```json
+{ "boardType": "RECRUIT", "studyId": 12, "title": "성동 임장 같이 가요", "content": "주말 오전 임장" }
+```
+
+| 등록 거절 | 코드 |
+| --- | --- |
+| `RECRUIT`인데 `studyId` 없음, 다른 게시판인데 `studyId` 있음 | `400 COMMON_INVALID_REQUEST` |
+| 없는(삭제된) 스터디 | `404 STUDY_NOT_FOUND` |
+| 그 스터디의 스터디장이 아님 | `403 POST_RECRUIT_FORBIDDEN` |
+| 스터디가 모집 중(`RECRUITING`)이 아님 | `409 POST_RECRUIT_STUDY_NOT_RECRUITING` |
+| 그 스터디의 모집글이 이미 있음(운영 숨김 글 포함) | `409 POST_RECRUIT_ALREADY_EXISTS` |
+
+수정·삭제 권한은 일반 글과 같이 작성자(= 스터디장)다.
+
+### 목록 (`GET /api/v1/posts`)
+
+| 파라미터 | 형식 | 설명 |
+| --- | --- | --- |
+| `boardType` | `RECRUIT` | 생략(전체)하면 모집글은 **나오지 않는다**. 모집글은 이 값으로만 조회한다 |
+| `cityCode` | 숫자 2자리, 선택 | 단지의 시도(`apartment.district_code` 앞 2자리). 다른 게시판에도 쓸 수 있다 |
+| `districtCode` | 숫자 5자리, 선택 | 단지의 시군구. `cityCode`와 같이 보내면 그 시도에 속해야 한다 |
+| `apartmentId` | 양수, 선택 | 단지 하나 |
+| `recruitmentStatus` | `RECRUITING`(기본) \| `ALL` | `RECRUIT`에서만 뜻이 있다. 기본은 지금 신청받는 스터디(모집 중, 스터디장이 활동 회원)의 글만. `ALL`은 마감·진행·완료된 스터디의 글까지 |
+
+`keyword`·`sort`·`cursor`·`size`는 그대로다. 필터가 다르면 커서를 다시 받아야 한다(`400 INVALID_CURSOR`). 형식이 틀리면 `400 COMMON_INVALID_REQUEST`.
+삭제·취소된 스터디의 글은 `ALL`에서도 목록에 나오지 않는다. 상세(`GET /api/v1/posts/{postId}`)는 열리고 `study.recruiting = false`다.
+
+### 응답의 `study`
+
+목록 항목과 상세에 `study`가 붙는다(모집글이 아니면 `null`). 글에 저장한 값이 아니라 조회 때 스터디에서 읽으므로 모집 마감·재개·취소·일정 변경이 바로 반영된다.
+
+```json
+{ "studyId": 12, "title": "성동 주말 임장", "status": "RECRUITING", "capacity": 5,
+  "currentMemberCount": 2, "scheduleStartAt": "2026-11-15T10:00:00+09:00", "recruiting": true }
+```
+
+- `recruiting`은 모집 중이고 자리가 남았는지다. 내가 신청할 수 있는지(이미 신청·참여 중인지)는 스터디 상세 `GET /api/v1/studies/{studyId}`의 `canApply`를 본다.
+- `scheduleStartAt`은 일정이 없으면 `null`.
+
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
 Base URI: `/api/v1/admin/bm/broker-offices`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + BM 권한 필요.
