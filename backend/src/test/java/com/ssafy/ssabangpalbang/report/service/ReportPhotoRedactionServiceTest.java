@@ -1,5 +1,9 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.media.deidentification.DeidReleaseCodec;
+import java.time.Clock;
+
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivative;
@@ -81,7 +85,8 @@ class ReportPhotoRedactionServiceTest {
         when(urls.issue(anyLong())).thenAnswer(invocation -> new MediaAccessUrl(
                 "https://media.test/" + invocation.getArgument(0), Instant.parse("2026-11-05T01:00:00Z")));
         service = new ReportPhotoRedactionService(members, publications, redactions, files, derivatives,
-                mutations, urls, renderer, storage, mock(PlatformTransactionManager.class));
+                mutations, urls, renderer, storage, mock(PlatformTransactionManager.class),
+                new DeidReleaseCodec(new ObjectMapper()), Clock.systemUTC());
     }
 
     @Test

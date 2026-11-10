@@ -55,6 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -96,6 +97,7 @@ class ReportPublicationPostgresTest {
     private ReportPublicationService service;
     private MemberRepository members;
     private UgcRulesAgreementService ugcRules;
+    private MediaAccessUrlProvider urls;
     private long leader;
     private long participant;
     private long outsider;
@@ -126,7 +128,7 @@ class ReportPublicationPostgresTest {
         Member active = mock(Member.class);
         when(active.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(members.findById(anyLong())).thenReturn(Optional.of(active));
-        MediaAccessUrlProvider urls = mock(MediaAccessUrlProvider.class);
+        urls = mock(MediaAccessUrlProvider.class);
         when(urls.issueAll(any())).thenAnswer(invocation -> ((Collection<Long>) invocation.getArgument(0)).stream()
                 .collect(Collectors.toMap(Function.identity(),
                         id -> new MediaAccessUrl("https://media.test/" + id, Instant.parse("2026-10-29T02:00:00Z")))));
@@ -546,6 +548,22 @@ class ReportPublicationPostgresTest {
         long publicationId = service.publish(leader, reportId).publicationId();
 
         jdbc.update("UPDATE file_derivative SET status = 'FAILED' WHERE id = ?", copy);
+        ReportPublicationResponse after = service.get(outsider, publicationId);
+
+        assertThat(after.photos()).isEmpty();
+        assertThat(after.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.UNAVAILABLE, 1));
+    }
+
+    /** 사본 파일이 만료돼(작성자 파기 등) URL이 안 나오면 url null 사진을 내보내지 않고 UNAVAILABLE로 센다. */
+    @Test
+    void 사본_URL을_발급하지_못한_사진은_빠지고_UNAVAILABLE로_센다() {
+        long record = photo(participant, "READY");
+        consentAll();
+        long copy = latestDerivative(record);
+        service.approvePhoto(participant, reportId, record, copy);
+        long publicationId = service.publish(leader, reportId).publicationId();
+
+        doReturn(java.util.Map.of()).when(urls).issueAll(any());
         ReportPublicationResponse after = service.get(outsider, publicationId);
 
         assertThat(after.photos()).isEmpty();
