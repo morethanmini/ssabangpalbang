@@ -11,6 +11,7 @@ import {
   publicationFlowErrorMessage,
   publicationStatusLine,
   shouldAskPhotoPreapproval,
+  bulkApprovablePhotos,
 } from './publicationFlow.ts';
 
 const basePreview = {
@@ -154,4 +155,13 @@ test('자동 갱신은 10초 간격이며 12회 또는 오류 뒤 중단한다',
   assert.equal(photoRefreshInterval(pending, 12), false);
   assert.equal(photoRefreshInterval(pending, 1, true), false);
   assert.equal(photoRefreshInterval([], 1), false);
+});
+
+test('일괄 승인은 아직 승인 안 했고 사본을 불러온 READY 사진만 고른다', () => {
+  const photo = (id, extra) => ({
+    fieldRecordId: id, category: '소음', derivativeId: id, derivativeStatus: 'READY',
+    approved: false, previewUrl: 'https://p', previewUrlExpiresAt: null, ...extra,
+  });
+  const photos = [photo(1), photo(2, { approved: true }), photo(3, { derivativeStatus: 'PENDING' }), photo(4)];
+  assert.deepEqual(bulkApprovablePhotos(photos, (p) => p.fieldRecordId !== 4).map((p) => p.fieldRecordId), [1]);
 });

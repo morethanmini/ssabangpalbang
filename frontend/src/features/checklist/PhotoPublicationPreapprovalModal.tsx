@@ -27,12 +27,17 @@ import {
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 import {
   getPhotoPreapproval,
+  getPreapprovalPhotoReview,
   photoPreapprovalQueryKey,
+  preapprovalPhotoReviewQueryKey,
   preapprovePhoto,
+  releasePreapprovalPhoto,
   ReportPublicationFlowError,
   revokePhotoPreapproval,
 } from '@/features/report/api/reportPublicationFlow';
+import { PhotoReleaseSheet } from '@/features/report/PhotoReleaseSheet';
 import {
+  bulkApprovablePhotos,
   canApprovePhoto,
   photoRefreshInterval,
   photoPreviewKey,
@@ -43,7 +48,9 @@ import {
 } from '@/features/report/publicationFlow';
 import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 
-type Action = { kind: 'approve' | 'revoke'; photo: PublicationMyPhoto };
+type Action =
+  | { kind: 'approve' | 'revoke'; photo: PublicationMyPhoto }
+  | { kind: 'approveAll'; photos: PublicationMyPhoto[] };
 
 /**
  * 임장을 끝내기 직전(리포트 생성 전)에 내 사진의 공개 여부를 미리 정한다.
@@ -64,6 +71,7 @@ export function PhotoPublicationPreapprovalModal({
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [viewerStartIndex, setViewerStartIndex] = useState<number | null>(null);
+  const [releaseTarget, setReleaseTarget] = useState<PublicationMyPhoto | null>(null);
   const previews = useLoadedPhotoPreviews();
   const query = useQuery({
     queryKey: photoPreapprovalQueryKey(studyId),
@@ -81,10 +89,19 @@ export function PhotoPublicationPreapprovalModal({
         : false,
   });
   const mutation = useMutation({
-    mutationFn: ({ kind, photo }: Action) =>
-      kind === 'approve'
+    mutationFn: async (action: Action) => {
+      if (action.kind === 'approveAll') {
+        // 서버는 사진마다 승인하므로 차례로 보낸다(한 장 실패하면 거기서 멈추고 알림).
+        for (const photo of action.photos) {
+          await preapprovePhoto(studyId, photo.fieldRecordId, photo.derivativeId as number);
+        }
+        return;
+      }
+      const { photo } = action;
+      return action.kind === 'approve'
         ? preapprovePhoto(studyId, photo.fieldRecordId, photo.derivativeId as number)
-        : revokePhotoPreapproval(studyId, photo.fieldRecordId),
+        : revokePhotoPreapproval(studyId, photo.fieldRecordId);
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) }),
     onError: (error) =>
       appAlert(
@@ -99,6 +116,7 @@ export function PhotoPublicationPreapprovalModal({
   const viewablePhotos = photos.filter((photo) => photo.previewUrl);
   const viewableUrls = viewablePhotos.map((photo) => photo.previewUrl as string);
   const busy = mutation.isPending;
+  const bulkPhotos = bulkApprovablePhotos(photos, previews.isLoaded);
   const canContinue = !query.isPending && !query.isFetching && !busy;
 
   return (
@@ -170,6 +188,18 @@ export function PhotoPublicationPreapprovalModal({
                         {photo.category}
                       </Text>
                       <Text style={styles.rowStatus}>{photoStatusLabel(photo)}</Text>
+                      {photo.derivativeStatus === 'READY' ||
+                      photo.derivativeStatus === 'REVIEW_REQUIRED' ? (
+                        <Pressable
+                          accessibilityLabel={`${photo.category} 사진 가린 곳 풀기`}
+                          accessibilityRole="button"
+                          disabled={busy}
+                          hitSlop={6}
+                          onPress={() => setReleaseTarget(photo)}
+                        >
+                          <Text style={styles.linkText}>잘못 가린 곳 풀기</Text>
+                        </Pressable>
+                      ) : null}
                       {!photo.approved && photo.derivativeStatus === 'READY' && !approvable ? (
                         <Text style={styles.rowStatus}>
                           사진을 불러와 확인한 뒤 승인할 수 있어요.
@@ -208,6 +238,17 @@ export function PhotoPublicationPreapprovalModal({
             </ScrollView>
           )}
 
+          {bulkPhotos.length > 0 ? (
+            <Pressable
+              accessibilityLabel={`사진 ${bulkPhotos.length}장 한 번에 공개 승인`}
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => mutation.mutate({ kind: 'approveAll', photos: bulkPhotos })}
+              style={({ pressed }) => [styles.bulkButton, busy && styles.disabled, pressed && styles.pressed]}
+            >
+              <Text style={styles.primaryButtonText}>{`보이는 사진 모두 승인 (${bulkPhotos.length}장)`}</Text>
+            </Pressable>
+          ) : null}
           {photos.length > 0 ? (
             <Text style={styles.summary}>{preapprovalSummary(photos)}</Text>
           ) : null}
@@ -280,6 +321,24 @@ export function PhotoPublicationPreapprovalModal({
           </View>
         </View>
       </View>
+      {releaseTarget ? (
+        <PhotoReleaseSheet
+          category={releaseTarget.category}
+          load={() => getPreapprovalPhotoReview(studyId, releaseTarget.fieldRecordId)}
+          onClose={() => {
+            setReleaseTarget(null);
+            void queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) });
+          }}
+          onReleased={() =>
+            void queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) })
+          }
+          queryKey={preapprovalPhotoReviewQueryKey(studyId, releaseTarget.fieldRecordId)}
+          release={(base, picks) =>
+            releasePreapprovalPhoto(studyId, releaseTarget.fieldRecordId, base, picks)
+          }
+          visible
+        />
+      ) : null}
       <FullscreenImageViewer
         images={viewableUrls}
         key={viewerStartIndex ?? 'closed'}
@@ -346,4 +405,12 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.45 },
   retryButton: { alignSelf: 'flex-start', paddingVertical: 10 },
+  linkText: { color: PRIMARY_COLOR, fontSize: 12, fontWeight: '800' },
+  bulkButton: {
+    marginTop: 14,
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: PRIMARY_COLOR,
+  },
 });
