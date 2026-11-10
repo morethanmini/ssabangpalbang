@@ -93,6 +93,12 @@ test('가리기 취소는 사본을 볼 수 있을 때 releasable 상자만 고�
   assert.equal(toImageBox([1, 2, 3]), null);
 });
 
+test('가리기 취소 시트 사진은 줄여 불러오지 않아 점선 상자가 사본 픽셀과 맞다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('./PhotoReleaseSheet.tsx', import.meta.url), 'utf8');
+  assert.match(source, /allowDownscaling=\{false\}/);
+});
+
 test('가리기 취소 결과 문구', () => {
   const result = (released) => ({ kind: 'FACE', box: [0, 0, 1, 1], released, reason: null });
   assert.equal(releaseResultMessage(null), null);
