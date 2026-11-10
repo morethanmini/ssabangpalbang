@@ -72,7 +72,13 @@ export function PhotoPublicationPreapprovalModal({
     retry: false,
     refetchOnMount: 'always',
     refetchInterval: (current) =>
-      visible ? photoRefreshInterval(current.state.data?.photos ?? [], current.state.dataUpdateCount, current.state.status === 'error') : false,
+      visible
+        ? photoRefreshInterval(
+            current.state.data?.photos ?? [],
+            current.state.dataUpdateCount,
+            current.state.status === 'error',
+          )
+        : false,
   });
   const mutation = useMutation({
     mutationFn: ({ kind, photo }: Action) =>
@@ -123,7 +129,8 @@ export function PhotoPublicationPreapprovalModal({
                   : publicationFlowErrorMessage(undefined)}
               </Text>
               <Text style={styles.hint}>
-                새로운 사진 승인은 하지 않아요. 이전에 저장된 공개 선택은 유지되며, 리포트 생성 후 다시 확인할 수 있어요.
+                새로운 사진 승인은 하지 않아요. 이전에 저장된 공개 선택은 유지되며, 리포트 생성 후
+                다시 확인할 수 있어요.
               </Text>
             </View>
           ) : (
@@ -208,7 +215,8 @@ export function PhotoPublicationPreapprovalModal({
             승인하지 않은 사진은 비공개로 유지해요. 기록 공개 동의와 스터디장 공개도 필요해요.
           </Text>
           <Text style={styles.hint}>
-            사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요. 리포트 생성 뒤에도 승인할 수 있어요.
+            사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요. 리포트 생성
+            뒤에도 승인할 수 있어요.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -244,10 +252,14 @@ export function PhotoPublicationPreapprovalModal({
               onPress={() => {
                 if (!canContinue) return;
                 if (query.isError) {
-                  appAlert('사진 확인 없이 계속할까요?', '새로운 사진 승인은 하지 않아요. 이전에 승인한 사진은 승인 상태가 유지돼요. 리포트 생성 후 공개 설정에서 확인해 주세요.', [
-                    { text: '취소', style: 'cancel' },
-                    { text: '기존 선택으로 계속', onPress: onContinue },
-                  ]);
+                  appAlert(
+                    '사진 확인 없이 계속할까요?',
+                    '새로운 사진 승인은 하지 않아요. 이전에 승인한 사진은 승인 상태가 유지돼요. 리포트 생성 후 공개 설정에서 확인해 주세요.',
+                    [
+                      { text: '취소', style: 'cancel' },
+                      { text: '기존 선택으로 계속', onPress: onContinue },
+                    ],
+                  );
                 } else onContinue();
               }}
               style={({ pressed }) => [
@@ -258,7 +270,11 @@ export function PhotoPublicationPreapprovalModal({
               ]}
             >
               <Text style={styles.nextButtonText}>
-                {query.isError ? '기존 선택으로 계속' : photos.some((photo) => photo.approved) ? '선택 완료' : '사진 비공개로 계속'}
+                {query.isError
+                  ? '기존 선택으로 계속'
+                  : photos.some((photo) => photo.approved)
+                    ? '선택 완료'
+                    : '사진 비공개로 계속'}
               </Text>
             </Pressable>
           </View>

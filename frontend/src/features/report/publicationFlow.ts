@@ -106,7 +106,11 @@ export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto
 }
 
 /** Limit automatic URL issuance; users can still refresh manually. */
-export function photoRefreshInterval(photos: readonly PublicationMyPhoto[], updates: number, failed = false): number | false {
+export function photoRefreshInterval(
+  photos: readonly PublicationMyPhoto[],
+  updates: number,
+  failed = false,
+): number | false {
   return !failed && updates < 12 && photoPreapprovalNeedsRefresh(photos) ? 10000 : false;
 }
 

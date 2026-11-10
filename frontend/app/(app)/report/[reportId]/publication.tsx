@@ -104,7 +104,11 @@ export default function ReportPublicationSettingsScreen() {
     enabled: isValidReportId,
     queryFn: () => getPublicationPreview(reportId),
     refetchInterval: (query) =>
-      photoRefreshInterval(query.state.data?.myPhotos ?? [], query.state.dataUpdateCount, query.state.status === 'error'),
+      photoRefreshInterval(
+        query.state.data?.myPhotos ?? [],
+        query.state.dataUpdateCount,
+        query.state.status === 'error',
+      ),
   });
 
   const mutation = useMutation({
