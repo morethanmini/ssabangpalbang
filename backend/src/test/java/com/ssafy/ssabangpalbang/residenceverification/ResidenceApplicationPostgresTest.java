@@ -380,6 +380,8 @@ class ResidenceApplicationPostgresTest {
         assertThat(service.notifyExpiring()).isEqualTo(1);
         assertThat(service.notifyExpiring()).isEqualTo(1);
         assertThat(notifications(resident)).containsExactly("RESIDENCE_APPROVED", "RESIDENCE_EXPIRING");
+        fails(ErrorCode.RESIDENCE_APPLICATION_STATE_CONFLICT, () -> service.resubmit(waiting, supplement,
+                new Resubmit(List.of(file(waiting)), null)));
         assertThat(service.cancelOverdueSupplements()).isEqualTo(1);
         assertThat(service.me(waiting).latest().status()).isEqualTo(Status.CANCELED);
         assertThat(evidenceRow(waitingFile)).containsEntry("destroy_reason", "CANCELED");
@@ -388,6 +390,7 @@ class ResidenceApplicationPostgresTest {
                 .containsEntry("destroy_after", Timestamp.from(clock.instant()));
 
         clock.set(NOW.plus(Duration.ofDays(365)));
+        assertThat(service.me(resident).badge()).as("만료 작업 전이라도 기간이 지나면 배지가 없다").isNull();
         assertThat(service.expireDue()).isEqualTo(1);
         assertThat(service.me(resident).badge()).isNull();
         assertThat(service.me(resident).latest())

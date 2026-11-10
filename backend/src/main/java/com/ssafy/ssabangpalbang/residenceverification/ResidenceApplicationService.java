@@ -129,7 +129,8 @@ public class ResidenceApplicationService {
             Instant now = clock.instant();
             requireActive(memberId);
             Row row = owned(memberId, id);
-            if (row.status() != Status.SUPPLEMENT_REQUESTED) {
+            // 보완 기한이 지났으면 취소 작업(10분 주기)이 돌기 전이라도 받지 않는다.
+            if (row.status() != Status.SUPPLEMENT_REQUESTED || !now.isBefore(row.supplementDueAt())) {
                 throw conflict();
             }
             requireFiles(memberId, fileIds, now);
@@ -184,7 +185,7 @@ public class ResidenceApplicationService {
     }
 
     public MyView me(long memberId) {
-        BadgeView badge = repository.findApproved(memberId)
+        BadgeView badge = repository.findApproved(memberId, clock.instant())
                 .map(row -> new BadgeView(row.id(), row.apartmentId(), row.apartmentName(), row.approvedAt(),
                         row.validUntil()))
                 .orElse(null);

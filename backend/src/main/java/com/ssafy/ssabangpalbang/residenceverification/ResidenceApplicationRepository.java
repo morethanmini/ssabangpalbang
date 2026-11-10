@@ -86,8 +86,10 @@ public class ResidenceApplicationRepository {
                 .stream().findFirst();
     }
 
-    public Optional<Row> findApproved(long memberId) {
-        return jdbc.query(SELECT + " WHERE a.member_id = ? AND a.status = 'APPROVED'", this::map, memberId)
+    /** 지금 유효한 배지. 만료 작업(10분 주기)이 돌기 전이라도 valid_until이 지났으면 없는 것으로 본다. */
+    public Optional<Row> findApproved(long memberId, Instant now) {
+        return jdbc.query(SELECT + " WHERE a.member_id = ? AND a.status = 'APPROVED' AND a.valid_until > ?", this::map,
+                        memberId, Timestamp.from(now))
                 .stream().findFirst();
     }
 
