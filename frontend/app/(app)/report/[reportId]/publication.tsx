@@ -33,11 +33,14 @@ import {
   blockerMessage,
   canApprovePhoto,
   canReviewPhoto,
+  photoPreviewKey,
+  photoPreapprovalNeedsRefresh,
   photoStatusLabel,
   publicationFlowErrorMessage,
   publicationStatusLine,
   type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
+import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 import { useStudyDetail } from '@/features/study/useStudyDetail';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 
@@ -83,6 +86,7 @@ export default function ReportPublicationSettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
+  const previews = useLoadedPhotoPreviews();
   const params = useLocalSearchParams<{
     reportId?: string | string[];
     studyId?: string | string[];
@@ -99,6 +103,8 @@ export default function ReportPublicationSettingsScreen() {
     queryKey: publicationPreviewQueryKey(reportId),
     enabled: isValidReportId,
     queryFn: () => getPublicationPreview(reportId),
+    refetchInterval: (query) =>
+      photoPreapprovalNeedsRefresh(query.state.data?.myPhotos ?? []) ? 2000 : false,
   });
 
   const mutation = useMutation({
@@ -278,8 +284,11 @@ export default function ReportPublicationSettingsScreen() {
                   {photo.previewUrl ? (
                     <Image
                       accessibilityLabel={`${photo.category} 사진 가린 사본`}
+                      key={photoPreviewKey(photo)}
                       contentFit="cover"
-                      source={{ uri: photo.previewUrl }}
+                      source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
+                      onLoad={() => previews.onLoad(photo)}
+                      onError={() => previews.onError(photo)}
                       style={styles.photo}
                     />
                   ) : (
@@ -336,7 +345,7 @@ export default function ReportPublicationSettingsScreen() {
                     >
                       <Text style={styles.secondaryButtonText}>철회</Text>
                     </Pressable>
-                  ) : canApprovePhoto(photo) ? (
+                  ) : canApprovePhoto(photo, previews.isLoaded(photo)) ? (
                     <Pressable
                       accessibilityLabel={`${photo.category} 사진 공개 승인`}
                       accessibilityRole="button"

@@ -173,9 +173,9 @@ public class BillingService {
             var t=parseTerms(rs.getString("terms"));return new BillingViews.Contract(id,business,true,t,t.complete(),instant(rs,"signed_at"),rs.getString("signature_evidence"),instant(rs,"created_at"));
         },business,id);if(rows.isEmpty())notFound();return rows.get(0);
     }
-    private record InvoiceRow(UUID contract,LocalDate from,LocalDate to,long quantity,long net,long tax,String state,long version,Instant issuedAt,Instant createdAt) {}
+    private record InvoiceRow(UUID contract,String kind,long resource,LocalDate from,LocalDate to,long quantity,long net,long tax,String state,long version,Instant issuedAt,Instant createdAt) {}
     private BillingViews.Invoice invoiceRow(long business,UUID id) {
-        if(id==null)invalid();var rows=jdbc.query("SELECT * FROM bm_billing_invoice WHERE business_id=? AND id=? FOR UPDATE",(rs,n)->new InvoiceRow(rs.getObject("contract_id",UUID.class),rs.getDate("period_from").toLocalDate(),rs.getDate("period_to").toLocalDate(),
+        if(id==null)invalid();var rows=jdbc.query("SELECT * FROM bm_billing_invoice WHERE business_id=? AND id=? FOR UPDATE",(rs,n)->new InvoiceRow(rs.getObject("contract_id",UUID.class),rs.getString("kind"),rs.getLong("resource_id"),rs.getDate("period_from").toLocalDate(),rs.getDate("period_to").toLocalDate(),
             rs.getLong("quantity"),rs.getLong("net"),rs.getLong("tax"),rs.getString("state"),rs.getLong("row_version"),instant(rs,"issued_at"),instant(rs,"created_at")),business,id);
         if(rows.isEmpty())notFound();var row=rows.get(0);var contract=contractRow(business,row.contract());
         var sourceRows=jdbc.query("SELECT * FROM bm_billing_source WHERE invoice_id=? ORDER BY source_id",(rs,n)->new BillingViews.Source(rs.getObject("source_id",UUID.class),rs.getLong("source_version"),instant(rs,"qualified_at"),rs.getString("policy_version")),id);
@@ -185,7 +185,8 @@ public class BillingService {
         for(var a:adjustments){net=Math.addExact(net,a.netDelta());tax=Math.addExact(tax,a.taxDelta());}
         for(var p:payments)paid=Math.addExact(paid,p.reversalOf()==null?p.amount():-p.amount());
         var reasons=new ArrayList<String>();if(!isActive(business))reasons.add("BUSINESS_INACTIVE");
-        if(!sources.unchanged(business,contract.terms(),sourceRows,clock.instant()))reasons.add("SOURCE_CHANGED");
+        if(!Objects.equals(row.kind(),contract.terms().kind())||row.resource()!=contract.terms().resourceId()
+                ||!sources.unchanged(business,contract.terms(),sourceRows,clock.instant()))reasons.add("SOURCE_CHANGED");
         long total=Math.addExact(net,tax);
         try {sources.requireInvoiceBudget(business,contract.terms(),total);}
         catch(BusinessException e){reasons.add(e.getErrorCode()==ErrorCode.BILLING_BUDGET_EXCEEDED?"BUDGET_EXCEEDED":"SOURCE_CHANGED");}

@@ -1,0 +1,67 @@
+# S15P31F104-277 local observability stack (development PC only).
+# Every published port is bound to 127.0.0.1. No production host, volume or credential is used.
+# Start:  docker compose -f tools/agent-poc/observability/docker-compose.yml --env-file tools/agent-poc/observability/.env up -d
+name: f104-agentpoc
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.109.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP from the runner on this PC
+    depends_on: [tempo]
+
+  tempo:
+    image: grafana/tempo:2.6.0
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  agentpoc-exporter:
+    image: python:3.13-slim
+    working_dir: /app
+    command: ["python", "-m", "agentpoc", "--data", "/data", "serve-metrics", "--bind", "0.0.0.0"]
+    # 0.0.0.0 is the compose network only; this service publishes no host port
+    volumes:
+      - ../agentpoc:/app/agentpoc:ro   # code only; observability/.env is not mounted
+      - ../data:/data:ro
+    environment:
+      PYTHONPATH: /app
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on: [agentpoc-exporter, otel-collector]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus, tempo]
+
+volumes:
+  tempo-data:
+  prometheus-data:
+  grafana-data:

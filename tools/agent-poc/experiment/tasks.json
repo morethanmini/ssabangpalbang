@@ -1,0 +1,389 @@
+{
+  "_comment": "실험 과제 후보. 모두 이미 develop에 병합된 MR이며 base_commit=병합 전 develop, hidden_tests=그 MR이 추가·수정한 테스트(에이전트에게 보이지 않음). spec_text는 Jira 인수 조건을 정리해 고정한 뒤 채운다(그 전에는 실행 모드에서 SPEC_NOT_FROZEN으로 막힘). protected_paths=채점 직전 base_commit 내용으로 되돌리는 빌드·테스트 설정(에이전트가 고쳐 통과를 꾸미지 못하게).",
+  "tasks": [
+    {
+      "task_id": "T1-be-nearby-broker",
+      "title": "주변 중개사무소 검색 서비스",
+      "area": "backend",
+      "difficulty": "S",
+      "status": "SPEC_FROZEN_V1",
+      "spec_ref": "S15P31F104-251",
+      "source_mr": "merge b1908800",
+      "base_commit": "ea3c1bf7c23e",
+      "spec_text": "## 작업: 단지 주변 중개사무소 검색 서비스(백엔드 내부 서비스만)\n\nJira S15P31F104-251의 인수 조건 중 서버 측 첫 단계만 구현한다. 컨트롤러·공개 API·화면·전화 연결·거리 계산은 이번 범위가 아니다.\n\n### 필요한 공개 형태(이름을 그대로 맞출 것)\n- DTO: `com.ssafy.ssabangpalbang.broker.dto.NearbyBrokerOffice` record. 구성 요소는 정확히 `officeId`(Long), `officeName`(String), `regionMatch` 세 개.\n  - 중첩 enum `NearbyBrokerOffice.RegionMatch { DISTRICT, CITY }`\n  - 전화번호·담당자·대표자·사업자번호·주소·좌표는 담지 않는다(공개 범위 정책 미정).\n- 서비스: `com.ssafy.ssabangpalbang.broker.service.NearbyBrokerOfficeService` (Spring `@Service`)\n  - 생성자 의존성: 기존 `BrokerOfficeRepository`, `java.time.Clock` (이 순서)\n  - 메서드: `List<NearbyBrokerOffice> findByDistrictCode(String districtCode)`, 읽기 전용 트랜잭션\n\n### 동작 규칙\n1. `districtCode`가 null이거나 숫자 5자리가 아니면 저장소를 조회하지 않고 빈 목록을 돌려준다.\n2. 삭제되지 않은 사무소는 기존 `BrokerOfficeRepository.findByDeletedAtIsNull(Pageable)`로 페이지를 넘기며 모두 읽는다.\n3. 공개 가능한 사무소만 포함한다. 판정은 기존 `BrokerReadinessService`의 매물 노출 준비 판정(검증 상태·검증 유효기간·사업자 노출 적격)을 현재 시각(`Clock`) 기준으로 재사용한다. 미검증·검증 만료·사업자 부적격은 제외.\n4. 사무소의 서비스 지역 코드(`BrokerDetails.serviceRegionCodes`)에 요청한 구 코드가 있으면 `DISTRICT`, 없고 서울 전체 코드 `\"11\"`이 있으면 `CITY`, 둘 다 없으면 제외.\n5. 정렬: `DISTRICT`가 `CITY`보다 먼저, 그다음 사무소 이름(이름 없는 것은 뒤), 그다음 `officeId` 오름차순. 결과는 수정할 수 없는 목록.\n\n### 인수 조건\n- 위 규칙 1~5가 단위 테스트로 검증된다.\n- 응답 DTO에 연락처·주소·대표자·사업자번호가 없다.\n- 기존 broker 패키지 테스트가 깨지지 않는다.\n",
+      "check_commands": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.broker.*",
+            "--console=plain"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "b1908800647b",
+        "paths": [
+          "backend/src/test/java/com/ssafy/ssabangpalbang/broker/NearbyBrokerOfficeServiceTest.java"
+        ],
+        "commands": [
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.broker.NearbyBrokerOfficeServiceTest",
+              "--console=plain"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties"
+      ],
+      "spec_note": "원래 MR b1908800의 공개 형태(클래스·메서드·DTO 이름)와 동작 규칙만 명시하고 구현 코드는 보여 주지 않음. 숨긴 테스트가 컴파일되려면 이름 일치가 필요해 두 조건에 같은 문장으로 제공.",
+      "agent_timeout_seconds": 1800
+    },
+    {
+      "task_id": "T2-admin-ai-runs",
+      "title": "관리자 웹 AI 실행 모니터링 화면",
+      "area": "admin",
+      "difficulty": "M",
+      "status": "SPEC_FROZEN_V1",
+      "spec_ref": "S15P31F104-208",
+      "source_mr": "merge 738e6aad (!170)",
+      "base_commit": "9cb2dbe426a7",
+      "spec_text": "## 작업: 관리자 웹 AI 실행 조회 — 데이터 계층과 표시 규칙(admin/src/features/aiRuns)\n\nJira S15P31F104-208(ADMIN-002)의 관리자 웹 부분 중, 기존 백엔드 API(`GET /api/v1/admin/ai-ops/executions`, `/summary`, `/{runId}`) 응답을 안전하게 파싱·조회하고 화면 표기 규칙을 정하는 모듈만 구현한다. 백엔드·Grafana·페이지 UI 상세는 범위가 아니다. 기존 `@/api/client`의 `request`·`ApiError`·`SessionExpiredError`·`ForbiddenError`를 재사용한다.\n\n### 필요한 공개 형태(이름을 그대로 맞출 것)\n- `admin/src/features/aiRuns/aiRunsModel.ts` 내보내기: `resultSource, label, formatMs, formatNumber, ratio, failureCount, fallbackCount, previousPeriod, delta, shortDetail, STATUS_LABEL`\n- `admin/src/features/aiRuns/api.ts` 내보내기: `parseRun, parseSummary, parseDetail, parseRunPage, loadRuns(filter, cursor, signal?), loadSummary(filter, signal?), loadRunDetail(runId, signal?)`\n- 테스트 지원 파일 `admin/src/features/aiRuns/aiRunsFixtures.ts`는 채점 때 원래 MR의 것으로 복원되므로 작성하지 않아도 된다. 이 파일은 `./types`에서 `RunItem`, `RunDetail`, `Summary` 타입을 가져오므로 `types.ts`가 이 이름들을 export해야 한다.\n\n### 동작 규칙\n1. 결과 출처(`resultSource`)는 기록된 필드만으로 정한다: 종료 상태가 아니면 `결과 알 수 없음`, 최종 실패는 `최종 실패`, 채택 또는 폴백 기록이 null이면 `unknown`. 채택+폴백 없음 `AI`, 채택+폴백 있음 `일부 AI+기본`, 미채택은 AI 미호출 시 `기본만(AI 미호출)`, 호출했으면 `기본만(AI 호출 후 폴백)`.\n2. 미측정 표기: null 지연·숫자는 `미측정`(0이 아님). 지연은 1초 미만 `Nms`, 이상은 소수 첫째 자리 `초`. `label`은 모르는 코드는 원문, null은 `unknown`. 상태 라벨 맵은 성공 등 한국어.\n3. `ratio`는 소수 1자리 퍼센트, 분모 0이면 `-`. `failureCount`/`fallbackCount`는 요약에서 계산한다.\n4. `previousPeriod`: 같은 길이의 바로 앞 기간, 양끝 포함이라 이번 기간과 겹치지 않는다(ISO 문자열 반환). 끝이 시작보다 빠르거나 해석 불가면 예외.\n5. `delta`: 비교값 null이면 `비교 불가`, 같으면 `변화 없음`, 아니면 부호 붙은 차이. `shortDetail`: 길이 제한 초과 시 잘라 `…`를 붙이고 null은 빈 문자열.\n6. 파서: 허용되지 않은 기록 상태·음수 건수는 `ApiError`로 거부. 미측정 null은 0으로 바꾸지 않는다. 음수 소요 시간은 오류가 아니라 미측정. 응답에 회원 ID가 섞여도 결과에 옮기지 않는다.\n7. 조회: 필터·커서·크기(20)를 쿼리로 보내되 빈 값은 보내지 않는다. 요약·상세는 각각 `/ai-ops/executions/summary`, `/ai-ops/executions/{runId}` 경로. 401은 세션 만료, 403은 권한 오류로 끝난다.\n\n### 인수 조건\n- 규칙 1~7이 단위 테스트로 검증된다.\n- 응답 객체에 회원 식별자가 없고 미측정 값이 0으로 둔갑하지 않는다.\n- `npm run typecheck`·`vitest`가 통과한다.",
+      "notes": "복제본마다 admin npm ci를 setup 단계에서 실행한다(작업 시간에서 제외)",
+      "check_commands": [
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "run",
+            "typecheck"
+          ]
+        },
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npx",
+            "vitest",
+            "run",
+            "src/features/aiRuns"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "738e6aad2ed1",
+        "paths": [
+          "admin/src/features/aiRuns/aiRunsModel.test.ts",
+          "admin/src/features/aiRuns/api.test.ts",
+          "admin/src/features/aiRuns/aiRunsFixtures.ts"
+        ],
+        "commands": [
+          {
+            "cwd": "admin",
+            "argv": [
+              "cmd",
+              "/c",
+              "npx",
+              "vitest",
+              "run",
+              "src/features/aiRuns"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "admin/package.json",
+        "admin/package-lock.json",
+        "admin/vite.config.ts",
+        "admin/tsconfig.json"
+      ],
+      "setup_commands": [
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "ci"
+          ]
+        }
+      ],
+      "spec_note": "원래 MR의 공개 형태와 동작 규칙만 명시(구현 코드·테스트 본문 없음). 숨긴 테스트 19건(원래 MR 기준). 초안은 서브에이전트, 검토·수정은 Claude",
+      "agent_timeout_seconds": 1800
+    },
+    {
+      "task_id": "T3-admin-listing-tab",
+      "title": "관리자 웹 매물 탭",
+      "area": "admin",
+      "difficulty": "M",
+      "status": "SPEC_FROZEN_V1",
+      "spec_ref": "S15P31F104-213",
+      "source_mr": "merge 10a5a317",
+      "base_commit": "b78ab882edd3",
+      "spec_text": "## 작업: 관리자 웹 매물 탭의 데이터 모델 로직(순수 함수·타입)\n\nJira S15P31F104-213(FE-036)의 매물 관리 화면 중, 폼 값과 서버 요청 본문 사이의 변환, 검수 요청 전 누락 항목 점검, 호가 표시, 상태 전이 후보 계산만 구현한다. 화면 컴포넌트(탭·드로어·폼 UI)와 API 호출 코드는 이번 평가 범위가 아니다(`ListingDetails` 등 타입만 필요).\n\n### 필요한 공개 형태(이름을 그대로 맞출 것)\n- `admin/src/api/listings.ts`에서 타입 export: `ListingDetails`, `ListingContent`, `ListingStatus`, `TradeType`, `ListingDecision`.\n  - `TradeType`: `'SALE' | 'JEONSE' | 'MONTHLY_RENT'`\n  - `ListingStatus`: `'DRAFT' | 'PENDING_REVIEW' | 'ACTIVE' | 'NEEDS_CORRECTION' | 'REJECTED' | 'SUSPENDED'`\n  - `ListingDetails`: `{ apartmentId: number; content: ListingContent }`\n  - `ListingContent`: `title`, `tradeType`(null 가능), `exclusiveArea`, `floorDescription`, `price`(`{saleWon, depositWon, monthlyRentWon}` 각 number|null, 전체 null 가능), `moveInDescription`, `confirmedOn`, `publicContact`, `photos`(`{materialReference, rightsEvidence}[]`), `sourceEvidence`, `advertisingInformation` (title·photos 외에는 null 가능)\n- `admin/src/pages/bm/listings/listingModel.ts`에서 export:\n  - `toListingFormValues(officeId: number, sourceReference: string, d: ListingDetails)` → 폼 값. 폼 값은 평평한 필드(`apartmentId`, `title`, `tradeType`, `exclusiveArea`, `floorDescription`, `saleWon`, `depositWon`, `monthlyRentWon`, `moveInDescription`, `confirmedOn`, `publicContact`, `photos`, `sourceEvidence`, `advertisingInformation`, `officeId`, `sourceReference`)이며 모두 선택 값이다.\n  - `toListingDetails(values)` → `ListingDetails`\n  - `missingForSubmission(content: ListingContent): string[]`\n  - `formatWonKorean(won: number): string`\n  - `priceText(content: ListingContent): string`\n  - `nextListingStatuses(from: ListingStatus): ListingStatus[]`\n\n### 동작 규칙\n1. 상세 → 폼 값 → 상세 변환을 거쳐도 원래 값이 그대로 돌아온다. 보증금 0원은 빈 값으로 취급하지 않는다.\n2. 폼 → 상세 변환에서 공백뿐인 문자열은 null(제목·사진 항목 문자열은 빈 문자열)로, NaN·undefined 숫자는 null로 만든다.\n3. 가격은 거래 유형에 해당하는 칸만 담고 나머지 칸은 null이다(매매=매매가, 전세=보증금, 월세=보증금+월세). 해당 칸이 모두 비면 가격 전체가 null이다. 거래 유형이 없으면 null이다.\n4. 누락 점검은 검수 요청에 필요한 항목(거래 유형, 전용면적, 층, 가격, 입주 가능 시기, 확인일, 공개 연락처, 사진 근거 1개 이상, 원본 근거, 광고 표시 정보)의 한국어 이름을 이 순서로 돌려준다. 다 차면 빈 배열. 사진 누락 이름은 `사진 근거(1개 이상)`, 가격 누락 이름은 `가격`.\n5. 금액 표시: 억·만 단위(`12억 5,000만원`, `120만원`), 만 미만 잔액이 있으면 원 단위 전체 표기, 0은 `0원`. 호가 한 줄은 `매매 …`/`전세 …`/`월세 보증금 / 월세` 형식이고 표시할 수 없으면 `—`.\n6. 상태 전이 후보: 검수 대기 외 모든 상태에서 `PENDING_REVIEW`, 검수 대기·승인 상태에서는 `SUSPENDED`도 가능. 승인(`ACTIVE`)으로의 직접 전이는 없다.\n\n### 인수 조건\n- 위 규칙이 단위 테스트(vitest)로 검증된다.\n- 기존 admin 테스트가 깨지지 않고 타입 검사가 통과한다.\n- 화면 컴포넌트는 없어도 되나, 있다면 위 함수를 재사용한다.",
+      "notes": "복제본마다 admin npm ci를 setup 단계에서 실행한다(작업 시간에서 제외)",
+      "check_commands": [
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "run",
+            "typecheck"
+          ]
+        },
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npx",
+            "vitest",
+            "run",
+            "src/pages/bm/listings"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "10a5a317dc98",
+        "paths": [
+          "admin/src/pages/bm/listings/listingModel.test.ts"
+        ],
+        "commands": [
+          {
+            "cwd": "admin",
+            "argv": [
+              "cmd",
+              "/c",
+              "npx",
+              "vitest",
+              "run",
+              "src/pages/bm/listings"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "admin/package.json",
+        "admin/package-lock.json",
+        "admin/vite.config.ts",
+        "admin/tsconfig.json"
+      ],
+      "setup_commands": [
+        {
+          "cwd": "admin",
+          "argv": [
+            "cmd",
+            "/c",
+            "npm",
+            "ci"
+          ]
+        }
+      ],
+      "spec_note": "원래 MR의 공개 형태와 동작 규칙만 명시(구현 코드·테스트 본문 없음). 숨긴 테스트 6건(원래 MR 기준). 초안은 서브에이전트, 검토·수정은 Claude",
+      "agent_timeout_seconds": 1800
+    },
+    {
+      "task_id": "T4-mixed-chatbot-error-code",
+      "title": "챗봇 AI 오류 코드 구분(백엔드+AI)",
+      "area": "backend+ai",
+      "difficulty": "M",
+      "status": "SPEC_FROZEN_V1",
+      "spec_ref": "S15P31F104-23",
+      "source_mr": "merge 95db2555",
+      "base_commit": "5c11c2bea367",
+      "spec_text": "## 작업: 챗봇 AI 오류 코드 전달·구분 및 로그 정제 (Spring + FastAPI)\n\nJira S15P31F104-23 범위로, FastAPI가 돌려주는 오류 코드(`detail.code`)를 Spring이 읽어 \"기능 비활성\"과 일시 장애를 구분해 저장하고, 두 서버의 로그·응답에 질문·DB·제공자 오류 문자열이 새지 않게 한다. 공개 API 스펙 변경, 화면, 새 오류 코드 추가, 재시도 정책 전반 개편은 범위가 아니다.\n\n### 필요한 공개 형태(이름을 그대로 맞출 것)\n- `com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiException`\n  - 상수 `String RAG_DISABLED = \"RAG_DISABLED\"`\n  - 생성자 `(String message, Throwable cause, boolean retryable, String errorCode)` 추가(기존 생성자는 유지)\n  - 메서드 `String getErrorCode()`, `boolean isDisabled()`, 기존 `isRetryable()`\n- `RestChatbotAiClient.generateAnswer(...)`(생성자 `(RestClient, ChatbotAiProperties)` 그대로)가 위 예외를 던진다.\n- `com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriter`에 패키지 공개 상수 `UNAVAILABLE_FAIL_REASON`(기존 `GENERIC_FAIL_REASON`과 같은 방식). `generate(event)`, `recover(event)` 동작을 따른다.\n- `ai/app/api/chatbot.py`: 모듈 변수 `logger`(logging.getLogger), 기존 `_build_service`·`create_llm_provider`를 모듈 속성으로 유지.\n\n### 동작 규칙\n1. AI가 오류 응답을 주면 본문의 `detail.code`가 문자열이고 `[A-Z][A-Z0-9_]{2,39}` 형식일 때만 오류 코드로 쓴다. JSON이 아니거나 형식·타입이 다르면 코드는 null이고 상태 코드만 쓴다.\n2. 예외 메시지는 상태 코드를 담고 코드가 있으면 그 코드도 담는다. 응답 본문의 다른 내용은 메시지에도 원인 예외(cause)에도 넣지 않는다(cause는 null).\n3. `RAG_DISABLED`는 재시도 불가다. 그 외 재시도 분류는 기존 그대로다(5xx·408·429 재시도 가능, 그 밖의 4xx 불가). 연결 실패는 재시도 가능, 코드 null, cause는 기존 연결 예외를 유지한다.\n4. 답변 작성기는 `RAG_DISABLED`로 실패하면 최초 처리·복구 모두 PENDING으로 되돌리지 않고 즉시 FAILED로 저장하며, 실패 사유는 \"현재 챗봇 답변 기능을 사용할 수 없습니다.\"(내부 코드·상태 번호 미포함)이고 대화 마지막 메시지 시각도 갱신한다. 다른 실패는 기존 일반 문구를 쓰고 기존 재시도·복구 흐름은 바뀌지 않는다.\n5. FastAPI 라우트는 실패할 때마다 경고 로그 한 줄을 `code=<코드> messageId=<id>`로 시작해 남긴다. 서비스 실패·준비 실패는 뒤에 `cause=<원인 예외 클래스명> providerStatus=<제공자 HTTP 상태 또는 None>`을 붙인다. 원인은 `__cause__`가 있으면 그것을 쓴다. 질문 원문·예외 메시지는 로그에 쓰지 않는다.\n6. 응답은 기존 상태·`detail.code`를 유지한다(RAG 비활성 503 `RAG_DISABLED`, 서비스 준비 실패 502 `RAG_DB_FAILED`, 서비스 오류 502 + 해당 코드). 5xx의 `detail.message`는 예외 문구를 포함하지 않는 고정 문구다.\n\n### 인수 조건\n- 규칙 1~6이 단위 테스트로 검증된다(Spring은 MockRestServiceServer·Mockito, FastAPI는 TestClient).\n- 로그·실패 사유·응답 메시지에 DB 계정·제공자 오류·질문이 없다.\n- 기존 챗봇 테스트(정상 응답·기타 실패 처리)가 깨지지 않는다.\n- `docs/API.md` 챗봇 실패 처리 설명에 변경을 반영한다.",
+      "notes": "자동 채점은 백엔드 숨긴 테스트(RestChatbotAiClientTest·ChatbotAnswerWriterTest)만 실행한다. AI 서비스 pytest는 이 PC에서 의존성 설치가 실패해(Jira 228) 실행하지 않고, 규칙 5·6은 사람 채점 기준으로 본다",
+      "check_commands": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.chatbot.*",
+            "--console=plain"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "95db255579fb",
+        "paths": [
+          "backend/src/test/java/com/ssafy/ssabangpalbang/chatbot/client/RestChatbotAiClientTest.java",
+          "backend/src/test/java/com/ssafy/ssabangpalbang/chatbot/service/ChatbotAnswerWriterTest.java",
+          "ai/tests/test_chatbot_route_failures.py"
+        ],
+        "commands": [
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.chatbot.client.RestChatbotAiClientTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.chatbot.service.ChatbotAnswerWriterTest",
+              "--console=plain"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 2400,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties",
+        "ai/requirements.txt"
+      ],
+      "spec_note": "원래 MR의 공개 형태와 동작 규칙만 명시(구현 코드·테스트 본문 없음). 숨긴 테스트 39건(원래 MR 기준). 초안은 서브에이전트, 검토·수정은 Claude",
+      "agent_timeout_seconds": 1800
+    },
+    {
+      "task_id": "T5-be-past-report-caution",
+      "title": "체크리스트 선별에 과거 리포트 주의 항목 반영",
+      "area": "backend",
+      "difficulty": "M",
+      "status": "SPEC_FROZEN_V1",
+      "spec_ref": "S15P31F104-47",
+      "source_mr": "merge 0d507513",
+      "base_commit": "c9b549eee3dc",
+      "spec_text": "## 작업: 체크리스트 생성에 같은 단지 과거 리포트 주의 분류 반영(백엔드만)\n\nJira S15P31F104-47(AI-010)의 백엔드 범위만 구현한다. 같은 단지의 열람 가능한 과거 임장 리포트에서 주의 의견이 나온 카탈로그 분류를 찾아, 이번 체크리스트의 해당 분류 항목 점수를 올리고 재확인 이유를 붙인다. 화면, FastAPI, 새 DB 마이그레이션, 유료 리포트 정책은 범위가 아니다. 과거 의견은 사실이 아니라 \"다시 확인할 이유\"로만 쓴다.\n\n### 필요한 공개 형태(이름을 그대로 맞출 것)\n- `com.ssafy.ssabangpalbang.fieldvisit.catalog.PastReportCaution` record: `categoryCode`(String), `reportCount`(int), `lastVisitedOn`(LocalDate), `positiveAlsoSeen`(boolean). 메서드 `String reason()`. `reportCount < 1`이면 `IllegalArgumentException`.\n- `com.ssafy.ssabangpalbang.fieldvisit.catalog.PastReportCautionReader` 함수형 인터페이스: `Map<String, PastReportCaution> read(Long apartmentId, Long excludeStudyId, ChecklistCatalog catalog)` (키는 카탈로그 분류 코드).\n- `ChecklistCatalogSelectionService`: 기존 생성자 인자 맨 끝(`FallbackChecklistProvider` 다음)에 `PastReportCautionReader`를 추가한다. 기존 인자 순서는 유지한다.\n- `com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReader` (Spring 빈, `PastReportCautionReader` 구현). 같은 패키지 테스트가 쓰는 정적 메서드 `Map<String, PastReportCaution> aggregate(List<Row> rows, Map<String, String> codesByTitle)`와 중첩 record `Row(long reportId, LocalDate visitedOn, String category, int cautionCount, int positiveCount)`는 패키지 공개 이상으로 둔다.\n\n### 동작 규칙\n1. `aggregate`: 분류 제목을 카탈로그 제목 매핑으로 코드로 바꾼다. 예전 리포트 이름(주차환경→PRK, 소음환경→ENV, 교통→TRN 등)은 별칭으로 맞춘다. 코드가 SUM(현장 총평)이거나 맞출 수 없는 이름은 버린다.\n2. 주의 의견 수가 0 이하인 행은 주의로 세지 않는다. 같은 분류가 한 리포트에 여러 행이어도 그 리포트는 1번이다. `reportCount`는 리포트 수, `lastVisitedOn`은 그중 가장 최근 방문일이다. 같은 분류에 좋다는 의견이 있었던 리포트가(주의 여부와 무관하게) 하나라도 있으면 `positiveAlsoSeen`이다.\n3. `reason()` 문구: 1번이면 \"지난 임장(2026년 10월 20일)에서 주의 의견이 나온 분야라 지금도 그런지 다시 확인해요.\", 2번 이상이면 \"지난 임장 3번(최근 2026년 10월 20일)에서 …\" 형태(날짜는 `yyyy년 M월 d일`). 좋다는 의견도 있었으면 끝에 \" 좋다는 의견도 함께 있었어요.\"를 붙인다.\n4. `read`(DB 조회): 같은 단지의 리포트 중 생성 완료(DONE)이고, 스터디가 삭제·취소(상태·취소시각 어느 쪽이든)되지 않았고, 지금 스터디(`excludeStudyId`)가 아닌 것만 대상으로 한다. 최근 완료 순 10개까지만 본다. 방문일은 임장 세션 시작 시각의 Asia/Seoul 날짜다. 리포트 JSON의 `categories[]`에서 `category`, `cautionOpinionCount`, `positiveOpinionCount`만 읽는다. 숫자가 아닌 의견 수는 0으로 보고 그 행만 무시한다. 참여자 의견 문장은 읽지 않는다. 신호가 없으면 빈 맵이다.\n5. 선택 서비스: 과거 주의 분류의 항목은 점수에 가산한다(회원 우선순위 가산보다 작고 단지 특성 가산보다 크게). 그 분류에서 뽑힌 항목은 모두 해당 `reason()`을 `selectionReason`으로 가진다. 과거 주의가 없는 경우의 기존 결과(이유 null 포함)는 바뀌지 않는다. 이유가 겹치면 과거 리포트 이유를 쓴다.\n6. 단지 ID가 없으면 조회하지 않는다. 조회 중 `RuntimeException`이 나도 체크리스트는 기존 방식으로 만들고 폴백 단계(CATALOG)를 유지한다.\n\n### 인수 조건\n- 위 규칙이 단위 테스트와 PostgreSQL 통합 테스트(Flyway 적용)로 검증된다.\n- 기존 체크리스트·AI 실행 이력 테스트가 새 생성자 인자만 맞추면 통과한다.\n- `docs/API.md`에 체크리스트 생성 설명으로 이 동작을 짧게 추가한다.",
+      "notes": "PostgreSQL 테스트 포함: 실행 전 lock.py pgtests로 다른 실행 확인",
+      "check_commands": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "cmd",
+            "/c",
+            "gradlew.bat",
+            "test",
+            "--tests",
+            "com.ssafy.ssabangpalbang.fieldvisit.*",
+            "--console=plain"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "0d5075133c69",
+        "paths": [
+          "backend/src/test/java/com/ssafy/ssabangpalbang/fieldvisit/catalog/ChecklistCatalogSelectionUnitTest.java",
+          "backend/src/test/java/com/ssafy/ssabangpalbang/fieldvisit/repository/JdbcPastReportCautionReaderTest.java",
+          "backend/src/test/java/com/ssafy/ssabangpalbang/fieldvisit/repository/JdbcPastReportCautionReaderPostgresTest.java"
+        ],
+        "commands": [
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "test",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogSelectionUnitTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderTest",
+              "--console=plain"
+            ]
+          },
+          {
+            "cwd": "backend",
+            "argv": [
+              "cmd",
+              "/c",
+              "gradlew.bat",
+              "postgresTest",
+              "--tests",
+              "com.ssafy.ssabangpalbang.fieldvisit.repository.JdbcPastReportCautionReaderPostgresTest",
+              "--console=plain"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 2400,
+      "protected_paths": [
+        "backend/build.gradle",
+        "backend/settings.gradle",
+        "backend/gradlew.bat",
+        "backend/gradle/wrapper/gradle-wrapper.properties"
+      ],
+      "spec_note": "원래 MR의 공개 형태와 동작 규칙만 명시(구현 코드·테스트 본문 없음). 숨긴 테스트 43건(원래 MR 기준). 초안은 서브에이전트, 검토·수정은 Claude",
+      "agent_timeout_seconds": 1800
+    },
+    {
+      "task_id": "T6-ai-photo-item-suggestion",
+      "title": "사진 기반 체크 항목 제안(AI)",
+      "area": "ai",
+      "difficulty": "M",
+      "status": "RESERVE",
+      "spec_ref": "S15P31F104-41",
+      "source_mr": "merge ae64542a",
+      "base_commit": "3848d85095fc",
+      "spec_text": "",
+      "notes": "예비 과제. ai 가상환경 의존성 필요",
+      "check_commands": [
+        {
+          "cwd": "ai",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q",
+            "-k",
+            "photo"
+          ]
+        }
+      ],
+      "hidden_tests": {
+        "solution_commit": "ae64542a5653",
+        "paths": [
+          "ai/tests/test_photo_item_suggestion.py"
+        ],
+        "commands": [
+          {
+            "cwd": "ai",
+            "argv": [
+              "python",
+              "-m",
+              "pytest",
+              "tests/test_photo_item_suggestion.py",
+              "-q"
+            ]
+          }
+        ]
+      },
+      "timeout_seconds": 1800,
+      "protected_paths": [
+        "ai/requirements.txt"
+      ],
+      "agent_timeout_seconds": 1800
+    }
+  ]
+}

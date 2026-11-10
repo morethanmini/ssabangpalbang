@@ -1,6 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 
 import type { ReportDetailPublication } from './publication';
 
@@ -21,6 +24,10 @@ export function ReportPublicPhotos({
   publication: ReportDetailPublication;
 }) {
   const { photos } = publication;
+  const [viewerStartIndex, setViewerStartIndex] = useState<number | null>(null);
+  // 크게 보기는 주소가 있는 사진만 넘겨 본다(불러오지 못한 사진은 건너뜀).
+  const viewablePhotos = photos.filter((photo) => photo.url);
+  const viewableUrls = viewablePhotos.map((photo) => photo.url as string);
 
   return (
     <View style={styles.section}>
@@ -35,13 +42,19 @@ export function ReportPublicPhotos({
       >
         {photos.map((photo) =>
           photo.url ? (
-            <Image
-              accessibilityLabel={`${photo.category} 사진`}
-              contentFit="cover"
+            <Pressable
+              accessibilityLabel={`${photo.category} 사진, 눌러서 크게 보기`}
+              accessibilityRole="imagebutton"
               key={photo.photoId}
-              source={{ uri: photo.url }}
-              style={styles.photo}
-            />
+              onPress={() =>
+                setViewerStartIndex(
+                  viewablePhotos.findIndex((item) => item.photoId === photo.photoId),
+                )
+              }
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <Image contentFit="cover" source={{ uri: photo.url }} style={styles.photo} />
+            </Pressable>
           ) : (
             <View key={photo.photoId} style={[styles.photo, styles.photoMissing]}>
               <Ionicons color={MUTED} name="image-outline" size={22} />
@@ -63,6 +76,14 @@ export function ReportPublicPhotos({
         <Text style={styles.linkText}>공개 리포트 전체 보기</Text>
         <Ionicons color={DEEP_MINT} name="chevron-forward" size={15} />
       </Pressable>
+      {/* 열 때마다 remount 해서 탭한 사진부터 보이게 한다(PostImageGallery 와 같은 방식). */}
+      <FullscreenImageViewer
+        images={viewableUrls}
+        key={viewerStartIndex ?? 'closed'}
+        labelPrefix="임장 사진"
+        onClose={() => setViewerStartIndex(null)}
+        startIndex={viewerStartIndex}
+      />
     </View>
   );
 }

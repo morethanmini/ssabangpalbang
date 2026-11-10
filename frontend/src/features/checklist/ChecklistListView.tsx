@@ -103,6 +103,7 @@ interface ChecklistListViewProps {
   onToggleItem: (checklistItemId: number, isCompleted: boolean) => void;
   onOpenRecord: (checklistItemId: number) => void;
   onFinishVisit: () => void;
+  isCheckingPhotos?: boolean;
   /** 과반수 종료 투표 현황. 조회 실패·비참여 상태면 null 이고 그 줄을 감춥니다.
    * 강제 종료는 이 목록이 아니라 전용 대기 화면(field-visit-waiting/[studyId].tsx)에서
    * 하므로, 여기서는 동의 인원만 정보로 보여주고 투표 버튼은 없습니다. */
@@ -131,6 +132,7 @@ export function ChecklistListView({
   onToggleItem,
   onOpenRecord,
   onFinishVisit,
+  isCheckingPhotos = false,
   closeVote,
   route,
   focusedWaypointId,
@@ -281,6 +283,8 @@ export function ChecklistListView({
           <Pressable
             accessibilityLabel="임장 끝내기"
             accessibilityRole="button"
+            accessibilityState={{ disabled: isCheckingPhotos }}
+            disabled={isCheckingPhotos}
             onPress={onFinishVisit}
             style={({ pressed }) => [styles.finishButton, pressed && styles.pressed]}
           >
@@ -288,7 +292,7 @@ export function ChecklistListView({
                 진하게 튀지 않도록 살짝 밝혔습니다. */}
             <GlossyFill base="#DE7D67" glossOpacity={0.45} light="#F2AC9A" radius={999} />
             <Ionicons color="#FFFFFF" name="flag-outline" size={12} />
-            <Text style={styles.finishButtonText}>임장 끝내기</Text>
+            <Text style={styles.finishButtonText}>{isCheckingPhotos ? '사진 확인 중…' : '임장 끝내기'}</Text>
           </Pressable>
         )}
       </View>
