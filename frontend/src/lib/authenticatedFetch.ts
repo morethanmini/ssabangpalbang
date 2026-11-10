@@ -2,6 +2,11 @@ import { env } from '@/lib/env';
 import { promptRulesConsent } from '@/features/communityRules/consentPrompt';
 import { RULES_AGREEMENT_REQUIRED } from '@/features/communityRules/agreement';
 import {
+  readRestrictedUntil,
+  reportCommunicationRestricted,
+} from '@/features/sanction/restrictionNotice';
+import { COMMUNICATION_RESTRICTED } from '@/features/sanction/sanction';
+import {
   DEFAULT_FETCH_TIMEOUT_MS,
   fetchWithTimeout,
 } from '@/lib/fetchWithTimeout';
@@ -229,6 +234,11 @@ export async function authenticatedFetch(
   const handleConsent = async (response: Response, token: string): Promise<Response> => {
     if (response.status !== 403) return response;
     const payload = await readEnvelope<unknown>(response.clone());
+    // 소통 제한 거절(FE-011)은 어느 화면에서 났든 같은 안내를 띄운다. 응답은 그대로 돌려줘 화면 흐름은 바꾸지 않는다.
+    if (payload?.code === COMMUNICATION_RESTRICTED) {
+      reportCommunicationRestricted(readRestrictedUntil(payload.data));
+      return response;
+    }
     if (payload?.code !== RULES_AGREEMENT_REQUIRED) return response;
     if (!(await promptRulesConsent(expectedSessionVersion))) return response;
     assertCurrentSession(expectedSessionVersion);

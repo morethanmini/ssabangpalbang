@@ -155,6 +155,8 @@ export function PhotoReleaseSheet({
                   {review.copyUrl ? (
                     <Image
                       accessibilityLabel={`${category} 가린 사본`}
+                      // 줄여서 불러오면 onLoad 크기가 줄어든 비트맵 크기라 점선 상자가 사본 픽셀과 어긋난다.
+                      allowDownscaling={false}
                       contentFit="contain"
                       onLoad={(event: ImageLoadEventData) =>
                         setNatural({ width: event.source.width, height: event.source.height })

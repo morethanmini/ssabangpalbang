@@ -52,6 +52,13 @@ export interface PhotoPreapproval {
   photos: PublicationMyPhoto[];
 }
 
+/**
+ * 사진 공개 승인 화면 두 곳(리포트 생성 전 미리 정하기, 공개 전 점검)에 항상 보이는 안내(FE-048).
+ * BE-010 결정대로 얼굴·번호판 외 글자는 자동으로 가리지 않으므로 알리기만 하고 승인은 막지 않는다.
+ */
+export const PHOTO_PRIVACY_NOTICE =
+  '동·호수 표지, 택배 송장, 전화번호처럼 개인정보가 보이는 사진은 공개하지 마세요. 얼굴·번호판 외의 글자는 자동으로 가려지지 않아요.';
+
 /** 임장을 끝내기 전에 사진 공개를 물어볼지. 내가 찍은 사진이 하나라도 있을 때만 묻는다. */
 export function shouldAskPhotoPreapproval(preapproval: PhotoPreapproval | null): boolean {
   return preapproval !== null && preapproval.photos.length > 0;

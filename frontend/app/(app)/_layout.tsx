@@ -85,6 +85,7 @@ function renderAppStack() {
         <Stack.Screen name="profile-edit" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ headerShown: false }} />
         <Stack.Screen name="blocked-members" options={{ headerShown: false }} />
+        <Stack.Screen name="sanctions" options={{ headerShown: false }} />
         <Stack.Screen name="residence-verification/index" options={{ headerShown: false }} />
         <Stack.Screen name="residence-verification/apply" options={{ headerShown: false }} />
         <Stack.Screen name="ads-preview" options={{ headerShown: false }} />

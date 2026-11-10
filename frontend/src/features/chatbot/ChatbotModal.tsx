@@ -35,6 +35,7 @@ import {
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
 import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
+import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
 import { isCoreTrack } from '@/lib/releaseTrack';
@@ -522,33 +523,47 @@ function LocationNotice({
 function PhotoStrip({ message }: { message: ChatbotMessage }) {
   // 만료 판정 기준 시각은 카드를 처음 그릴 때 한 번만 잡습니다(렌더마다 바뀌지 않게).
   const [now] = useState(() => Date.now());
+  // 크게 보기(FE-048). null 이면 닫힘. 챗봇 화면 위에 따로 뜨는 모달이라 닫아도 대화·스크롤은 그대로다.
+  const [viewerStartIndex, setViewerStartIndex] = useState<number | null>(null);
   const photos = selectDisplayPhotos(message.photos, now);
   if (photos.length === 0) {
     return null;
   }
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.photoStrip}
-      contentContainerStyle={styles.photoStripContent}
-    >
-      {photos.map((photo) => (
-        <View key={photo.photoId} style={styles.photoItem}>
-          <Image
+    <>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.photoStrip}
+        contentContainerStyle={styles.photoStripContent}
+      >
+        {photos.map((photo, index) => (
+          <Pressable
+            key={photo.photoId}
+            accessibilityHint="사진을 크게 봐요"
             accessibilityLabel={photo.caption || '임장 사진'}
-            resizeMode="cover"
-            source={{ uri: photo.url }}
-            style={styles.photoImage}
-          />
-          {photo.caption.length > 0 && (
-            <Text numberOfLines={2} style={styles.photoCaption}>
-              {photo.caption}
-            </Text>
-          )}
-        </View>
-      ))}
-    </ScrollView>
+            accessibilityRole="imagebutton"
+            onPress={() => setViewerStartIndex(index)}
+            style={({ pressed }) => [styles.photoItem, pressed && styles.photoItemPressed]}
+          >
+            <Image resizeMode="cover" source={{ uri: photo.url }} style={styles.photoImage} />
+            {photo.caption.length > 0 && (
+              <Text numberOfLines={2} style={styles.photoCaption}>
+                {photo.caption}
+              </Text>
+            )}
+          </Pressable>
+        ))}
+      </ScrollView>
+      {/* 만료된 사진은 selectDisplayPhotos 가 이미 뺐다. 화면에 보인 사본 주소만 넘긴다. */}
+      <FullscreenImageViewer
+        images={photos.map((photo) => photo.url)}
+        key={viewerStartIndex ?? 'closed'}
+        labelPrefix="임장 사진"
+        onClose={() => setViewerStartIndex(null)}
+        startIndex={viewerStartIndex}
+      />
+    </>
   );
 }
 
@@ -832,6 +847,7 @@ const styles = StyleSheet.create({
   photoStrip: { marginTop: 8 },
   photoStripContent: { gap: 8 },
   photoItem: { width: 132 },
+  photoItemPressed: { opacity: 0.75 },
   photoImage: {
     width: 132,
     height: 99,
