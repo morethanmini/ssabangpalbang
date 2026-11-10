@@ -12,6 +12,8 @@ final class MediaFilePolicy {
     private static final long PHOTO_MAX_BYTES = 10L * 1024 * 1024;
     private static final long POST_MAX_BYTES = 20L * 1024 * 1024;
     private static final long AUDIO_MAX_BYTES = 50L * 1024 * 1024;
+    private static final long TTS_MAX_BYTES = 10L * 1024 * 1024;
+    private static final Set<String> TTS_TYPES = Set.of("audio/wav", "audio/mpeg");
     private static final Set<String> IMAGE_TYPES = Set.of(
             "image/jpeg",
             "image/png",
@@ -49,6 +51,7 @@ final class MediaFilePolicy {
         }
         Set<String> allowedTypes = switch (usage) {
             case STT_AUDIO -> AUDIO_TYPES;
+            case TTS_AUDIO -> TTS_TYPES;
             case POST_ATTACHMENT -> POST_TYPES;
             case FIELD_PHOTO, CHAT_IMAGE -> IMAGE_TYPES;
         };
@@ -65,6 +68,7 @@ final class MediaFilePolicy {
         }
         long maxBytes = switch (usage) {
             case STT_AUDIO -> AUDIO_MAX_BYTES;
+            case TTS_AUDIO -> TTS_MAX_BYTES;
             case POST_ATTACHMENT -> POST_MAX_BYTES;
             case FIELD_PHOTO, CHAT_IMAGE -> PHOTO_MAX_BYTES;
         };
@@ -77,6 +81,6 @@ final class MediaFilePolicy {
     }
 
     static boolean requiresStudy(FileUsage usage) {
-        return usage != FileUsage.POST_ATTACHMENT;
+        return usage != FileUsage.POST_ATTACHMENT && usage != FileUsage.TTS_AUDIO;
     }
 }

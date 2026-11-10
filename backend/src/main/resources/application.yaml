@@ -141,6 +141,11 @@ ssabangpalbang:
     token: ${DEIDENTIFICATION_INTERNAL_TOKEN:}
     lease-duration: ${DEIDENTIFICATION_LEASE_DURATION:10m}
     max-attempts: ${DEIDENTIFICATION_MAX_ATTEMPTS:3}
+  # AI-019 팔방이 음성. 켜면 GPU 워커가 /internal/v1/deidentification/tts-tasks로 가져간다(가리기 창구 토큰 공유).
+  tts:
+    enabled: ${TTS_GPU_WORKER_ENABLED:false}
+    lease-duration: ${TTS_LEASE_DURATION:2m}
+    max-attempts: ${TTS_MAX_ATTEMPTS:3}
   report:
     internal:
       token: ${REPORT_INTERNAL_TOKEN:}
