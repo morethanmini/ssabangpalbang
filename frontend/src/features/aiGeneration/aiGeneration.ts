@@ -53,24 +53,30 @@ export function aiGenerationDisplay(
   return { label: base.label, tone: base.tone, detail };
 }
 
-/** 표시 문구를 고르는 화면. 체크리스트만 기본 체크리스트 대체를 알린다. */
+/** 표시 문구를 고르는 화면. 지정하지 않으면 리포트 상세 문구를 쓴다. */
 export type AiGenerationCaptionContext = 'checklist' | 'report';
 
+/** 회원이 고른 우선순위와 목적(selectedPriorities, mappedPurpose)으로 AI가 항목을 고른 체크리스트. */
+export const CHECKLIST_AI_CAPTION = '선택한 조건을 바탕으로 AI가 체크리스트를 구성했어요.';
+/** 스터디원의 체크리스트 응답과 기록을 입력으로 AI가 만든 리포트 요약. */
+export const REPORT_AI_CAPTION = '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.';
 export const CHECKLIST_DEFAULT_CAPTION = '기본 체크리스트예요';
 
 /**
  * 화면에 작은 회색 글자로 보일 문구(2026-11-10 사용자 결정). 서버 상태 판정은 그대로 쓴다.
- * - AI 결과: 기존 문구 'AI로 생성됨'
+ * - AI 결과: 화면별 문구(체크리스트, 리포트)
  * - 체크리스트가 맞춤 생성 대신 기본 체크리스트로 바뀐 경우: 그 사실만 알린다(AI 미호출로 단정하지 않음)
  * - 그 밖의 내부 상태(이전 결과, 실패, 이력 확인 불가, 생성 중, 값 없음): 보이지 않는다
  */
 export function aiGenerationCaption(
   value: AiGeneration | null | undefined,
-  context?: AiGenerationCaptionContext,
+  context: AiGenerationCaptionContext = 'report',
 ): string | null {
   const display = aiGenerationDisplay(value);
   if (!display) return null;
-  if (display.tone === 'ai') return display.label;
+  if (display.tone === 'ai') {
+    return context === 'checklist' ? CHECKLIST_AI_CAPTION : REPORT_AI_CAPTION;
+  }
   if (context === 'checklist' && value?.state === 'DEFAULT_FORM') return CHECKLIST_DEFAULT_CAPTION;
   return null;
 }

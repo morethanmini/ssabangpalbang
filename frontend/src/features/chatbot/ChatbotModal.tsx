@@ -455,6 +455,8 @@ function GreetingBubble() {
         <Text style={styles.botText}>
           안녕하세요! 팔방이에요.{'\n'}궁금한 아파트나 임장 정보가 있다면{'\n'}편하게 물어보세요.
         </Text>
+        {/* AI 사용 안내는 여기 한 번만 둔다(답변마다 붙이지 않음, 2026-11-10 사용자 결정). */}
+        <Text style={styles.greetingNote}>팔방이는 AI를 활용해 임장 정보에 관한 질문에 답해요.</Text>
       </View>
     </View>
   );
@@ -855,6 +857,14 @@ const styles = StyleSheet.create({
   photoCaption: {
     marginTop: 4,
     color: MUTED,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
+  // 사진 설명과 같은 크기·서체. 색만 민트 말풍선 위에서 읽히도록 체크리스트·리포트 안내와 같은 회색.
+  greetingNote: {
+    marginTop: 6,
+    color: '#6B7280',
     fontSize: 11,
     lineHeight: 15,
     fontFamily: 'IBMPlexSansKR_400Regular',

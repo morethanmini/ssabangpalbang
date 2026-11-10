@@ -8,7 +8,7 @@ import {
 
 interface AiGenerationBadgeProps {
   value: AiGeneration | null | undefined;
-  /** 체크리스트면 기본 체크리스트 대체를 알린다. 지정하지 않으면 AI 결과만 표시한다. */
+  /** 문구를 고를 화면. 지정하지 않으면 리포트 상세 문구를 쓴다. 체크리스트면 기본 체크리스트 대체도 알린다. */
   context?: AiGenerationCaptionContext;
   /**
    * 더 이상 쓰지 않는다(정확성 안내 문장을 없앴다). 호출부를 고치지 않아도 되도록 받기만 한다.

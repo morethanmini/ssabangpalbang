@@ -118,11 +118,22 @@ test('재생성 요청 중에는 라벨을 유지하고 버튼만 비활성화�
   );
 });
 
-test('화면 표시: AI 결과는 기존 문구 그대로 작은 글자로 보인다', () => {
+test('화면 표시: AI 결과는 화면마다 기록을 어떻게 썼는지 알리는 문구로 보인다', () => {
   const value = { state: 'AI_GENERATED', aiCall: 'CALLED' };
-  assert.equal(aiGenerationCaption(value), 'AI로 생성됨');
-  assert.equal(aiGenerationCaption(value, 'checklist'), 'AI로 생성됨');
-  assert.equal(aiGenerationCaption(value, 'report'), 'AI로 생성됨');
+  assert.equal(
+    aiGenerationCaption(value, 'checklist'),
+    '선택한 조건을 바탕으로 AI가 체크리스트를 구성했어요.',
+  );
+  assert.equal(aiGenerationCaption(value, 'report'), '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
+  // 리포트 상세 호출부는 화면을 지정하지 않는다(리포트 파일은 이 변경에서 고치지 않음).
+  assert.equal(aiGenerationCaption(value), '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
+});
+
+test('화면 표시: 기본 체크리스트에는 AI가 구성했다는 문구가 나오지 않는다', () => {
+  for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
+    const caption = aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }, 'checklist');
+    assert.ok(!caption.includes('AI'), caption);
+  }
 });
 
 test('화면 표시: 체크리스트가 기본 체크리스트로 바뀐 경우만 알리고 AI 미호출로 단정하지 않는다', () => {
@@ -147,7 +158,7 @@ test('화면 표시: 이전 결과·실패·이력 확인 불가·생성 중·�
 });
 
 test('화면 표시: 내부 처리 설명 문구는 화면에 나오지 않는다', () => {
-  const banned = ['AI 결과를 쓰지 않았어요', 'AI를 쓰지 않았어요', '기본 양식으로 제공됨', '이력을 확인할 수 없어요', '이전에 만든 결과', '생성에 실패했어요', '정확성'];
+  const banned = ['AI 결과를 쓰지 않았어요', 'AI를 쓰지 않았어요', '기본 양식으로 제공됨', '이력을 확인할 수 없어요', '이전에 만든 결과', '생성에 실패했어요', '정확성', 'AI로 생성됨', '·'];
   const states = ['AI_GENERATED', 'DEFAULT_FORM', 'REUSED', 'FAILED', 'UNKNOWN', 'IN_PROGRESS'];
   for (const state of states) {
     for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
