@@ -35,6 +35,7 @@ import {
   ReportPublicationFlowError,
   revokePhotoPreapproval,
 } from '@/features/report/api/reportPublicationFlow';
+import { PhotoPrivacyNotice } from '@/features/report/PhotoPrivacyNotice';
 import { PhotoReleaseSheet } from '@/features/report/PhotoReleaseSheet';
 import {
   bulkApprovablePhotos,
@@ -136,6 +137,7 @@ export function PhotoPublicationPreapprovalModal({
             임장을 끝내면 리포트가 만들어져요. 여기서 공개해도 된다고 한 사진만, 리포트를 다른
             회원에게 공개할 때 함께 보여요. 얼굴·차량 번호판을 가린 사본이 보여요.
           </Text>
+          <PhotoPrivacyNotice style={styles.privacyNotice} />
 
           {query.isPending ? (
             <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
@@ -362,6 +364,7 @@ const styles = StyleSheet.create({
   },
   title: { color: TEXT_COLOR, fontSize: 20, fontWeight: '800', lineHeight: 28 },
   body: { marginTop: 10, color: MUTED_TEXT_COLOR, fontSize: 13, lineHeight: 20 },
+  privacyNotice: { marginTop: 10 },
   loading: { marginVertical: 32 },
   errorText: { marginVertical: 24, color: TEXT_COLOR, fontSize: 14, lineHeight: 20 },
   listScroll: { marginTop: 16 },

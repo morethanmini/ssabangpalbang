@@ -44,6 +44,7 @@ import {
   publishPhotoWarning,
   type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
+import { PhotoPrivacyNotice } from '@/features/report/PhotoPrivacyNotice';
 import { PublicationTextRiskCard } from '@/features/report/PublicationTextRiskCard';
 import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 import { useStudyDetail } from '@/features/study/useStudyDetail';
@@ -330,6 +331,7 @@ export default function ReportPublicationSettingsScreen() {
               <Text style={styles.mutedText}>
                 얼굴·차량 번호판을 가린 사본만 공개돼요. 승인한 사진만 공개 리포트에 들어가요.
               </Text>
+              <PhotoPrivacyNotice />
               {(() => {
                 const bulk = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
                 return bulk.length > 0 ? (
