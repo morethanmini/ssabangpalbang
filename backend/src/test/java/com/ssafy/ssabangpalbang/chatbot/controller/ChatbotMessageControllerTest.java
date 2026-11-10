@@ -1,5 +1,8 @@
 package com.ssafy.ssabangpalbang.chatbot.controller;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiCallDisclosure;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
@@ -69,6 +72,31 @@ class ChatbotMessageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code")
                         .value("CHATBOT_MESSAGE_LIST_SUCCESS"));
+    }
+
+    @Test
+    void assistant_메시지는_AI_생성_표시를_state와_aiCall만으로_내보내고_사용자_질문은_null이다() throws Exception {
+        OffsetDateTime now = OffsetDateTime.parse("2026-07-25T16:05:00+09:00");
+        ChatbotMessageListResponse.MessageBody question = new ChatbotMessageListResponse.MessageBody(
+                51L, "USER", "교통 어때요?", "COMPLETED", "NONE", null, "NO_EVIDENCE", null,
+                List.of(), null, false, now, now, List.of(), null, null);
+        ChatbotMessageListResponse.MessageBody answer = new ChatbotMessageListResponse.MessageBody(
+                52L, "ASSISTANT", "버스가 많아요.", "COMPLETED", "NONE", null, "NO_EVIDENCE", "2",
+                List.of(), null, false, now, now, List.of(), null,
+                new AiGenerationResponse(AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED));
+        when(messageService.getMessages(15L, 41L, 7L, null, 20))
+                .thenReturn(new ChatbotMessageListResponse(
+                        41L, new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
+                        List.of(question, answer), null, false, now, false));
+
+        mockMvc.perform(authenticatedGet(URI))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].aiGeneration").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.state").value("AI_GENERATED"))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.aiCall").value("CALLED"))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.length()").value(2))
+                .andExpect(jsonPath("$.data.content[1].generation").doesNotExist())
+                .andExpect(jsonPath("$.data.content[1].generationJson").doesNotExist());
     }
 
     @Test
