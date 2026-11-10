@@ -56,6 +56,7 @@ import {
   favoriteReport as favoriteReportApi,
   unfavoriteReport as unfavoriteReportApi,
 } from '@/features/report/api/reportFavorite';
+import { RecruitBoardSection } from '@/features/community/RecruitBoardSection';
 import { ReportRankingSection } from '@/features/report/ReportRankingSection';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
@@ -73,6 +74,8 @@ const CATEGORIES = [
   { key: 'FREE', label: '자유게시판' },
   { key: 'INFORMATION', label: '정보게시판' },
   { key: 'REPORT', label: '리포트' },
+  // MENTOR-06: 모집글은 전체 목록에 섞이지 않고 이 탭에서만 따로 받아온다(RecruitBoardSection).
+  { key: 'RECRUIT', label: '스터디 모집' },
 ] as const;
 type CategoryKey = (typeof CATEGORIES)[number]['key'];
 
@@ -939,6 +942,19 @@ export default function CommunityScreen() {
     [router],
   );
 
+  const openStudy = useCallback(
+    (studyId: number) => {
+      if (isNavigatingRef.current) return;
+
+      isNavigatingRef.current = true;
+      router.push({
+        pathname: '/(app)/study/[id]',
+        params: { id: String(studyId) },
+      });
+    },
+    [router],
+  );
+
   const openPublication = useCallback(
     (publicationId: number) => {
       if (isNavigatingRef.current) return;
@@ -1106,7 +1122,9 @@ export default function CommunityScreen() {
             <ReportRankingSection onOpenPublication={openPublication} />
           )}
 
-          {isLoading ? (
+          {selectedCategory === 'RECRUIT' ? (
+            <RecruitBoardSection onOpenPost={openPost} onOpenStudy={openStudy} />
+          ) : isLoading ? (
             <View style={styles.loadingState}>
               <ActivityIndicator color={PRIMARY_COLOR} size="small" />
             </View>
