@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 
+import { canShowReportRetry } from '@/features/aiGeneration/aiGeneration';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
 import { homeSummaryQueryRoot } from '@/features/home/useHomeSummary';
 import {
@@ -9,6 +10,7 @@ import {
   reportStatusQueryKey,
   ReportStatusApiError,
 } from '@/features/report/api/reportStatus';
+import { requestReportRetry, ReportRetryApiError } from '@/features/report/api/reportRetry';
 
 const FALLBACK_STAGE_MESSAGES: Record<string, string> = {
   RECORD_COLLECTION: '임장 기록을 수집하는 중…',
@@ -46,7 +48,19 @@ export default function ReportGeneratingScreen() {
     }
   }, [queryClient, reportId, router, statusQuery.data]);
 
+  // AI-014 P11-D1: 재시도 가능한 실패면 스터디장이 다시 만들 수 있다(횟수 상한 없음, 서버가 기록).
+  const retryMutation = useMutation({
+    mutationFn: () => requestReportRetry(reportId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: reportStatusQueryKey(reportId) }),
+  });
+
   const status = statusQuery.data;
+  const canRetry = canShowReportRetry(status);
+  const retryErrorMessage = retryMutation.isError
+    ? retryMutation.error instanceof ReportRetryApiError
+      ? retryMutation.error.message
+      : '리포트를 다시 만들지 못했어요. 잠시 후 다시 시도해 주세요.'
+    : null;
   const failedMessage =
     status?.status === 'FAILED'
       ? (status.failReason ?? '리포트를 생성하지 못했어요.')
@@ -62,16 +76,22 @@ export default function ReportGeneratingScreen() {
     ? status.progressMessage || FALLBACK_STAGE_MESSAGES[status.progressStage]
     : null;
 
+  const retryAction = canRetry && !retryMutation.isPending ? () => retryMutation.mutate() : null;
+
   return (
     <GenerationSpinnerScreen
-      actionLabel={isGenerationFailure ? '돌아가기' : '다시 확인'}
-      errorMessage={failedMessage}
+      actionLabel={
+        retryAction ? '리포트 다시 만들기' : isGenerationFailure ? '돌아가기' : '다시 확인'
+      }
+      errorMessage={retryErrorMessage ?? failedMessage}
       message={stageMessage}
       onAction={
         failedMessage
-          ? isGenerationFailure
-            ? () => router.back()
-            : () => void statusQuery.refetch()
+          ? retryAction
+            ? retryAction
+            : isGenerationFailure
+              ? () => router.back()
+              : () => void statusQuery.refetch()
           : undefined
       }
       onBack={() => router.back()}

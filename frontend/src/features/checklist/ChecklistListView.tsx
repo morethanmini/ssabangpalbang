@@ -15,6 +15,8 @@ import {
   PRIMARY_COLOR,
   SOFT_GREEN_COLOR,
 } from '@/constants/colors';
+import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
+import { type AiGeneration, checklistItemSourceLabel } from '@/features/aiGeneration/aiGeneration';
 import type { ChecklistCategory, ChecklistItem } from '@/features/checklist/api/checklist';
 import type { FieldVisitCloseVoteStatus } from '@/features/checklist/api/fieldVisit';
 import type { FieldVisitRoute } from '@/features/checklist/api/fieldVisitRoute';
@@ -41,7 +43,10 @@ interface ChecklistGroup {
  * 경유지에 배정되지 않은 항목은 경로 응답에 아예 없으므로, 체크리스트 전체와 비교해
  * 남은 항목을 맨 아래 "기타"로 모읍니다.
  */
-function buildGroups(categories: ChecklistCategory[], route: FieldVisitRoute | null): ChecklistGroup[] {
+function buildGroups(
+  categories: ChecklistCategory[],
+  route: FieldVisitRoute | null,
+): ChecklistGroup[] {
   const categoryGroups = categories.map((category) => ({
     key: `category:${category.category}`,
     sequence: null,
@@ -121,6 +126,8 @@ interface ChecklistListViewProps {
   /** FE-006: 사진 한 장으로 여러 항목을 기록하는 공통 카메라. 없으면 버튼을 감춥니다. */
   onStartPhotoDraft?: () => void;
   isPreparingPhotoDraft?: boolean;
+  /** AI-014: 이 체크리스트의 AI 생성 표시(서버 판정). 없으면 배지를 감춥니다. */
+  aiGeneration?: AiGeneration | null;
 }
 
 export function ChecklistListView({
@@ -139,6 +146,7 @@ export function ChecklistListView({
   onCloseFocusedWaypoint,
   onStartPhotoDraft,
   isPreparingPhotoDraft = false,
+  aiGeneration = null,
 }: ChecklistListViewProps) {
   const progress = totalCount === 0 ? 0 : completedCount / totalCount;
   const groups = useMemo(() => buildGroups(categories, route), [categories, route]);
@@ -173,6 +181,10 @@ export function ChecklistListView({
         <View style={styles.itemTextColumn}>
           <View style={styles.itemTitleRow}>
             <Text style={styles.itemTitle}>{item.title}</Text>
+            {/* AI-014: 참여자가 직접 추가한 항목은 AI·기본 양식 항목과 구분합니다. */}
+            {checklistItemSourceLabel(item.itemSource) ? (
+              <Text style={styles.itemSourceTag}>{checklistItemSourceLabel(item.itemSource)}</Text>
+            ) : null}
             {/* 서버 저장이 네트워크 문제로 아직 못 나간 항목. 오프라인 처리(FE-015). */}
             {isPending && (
               <Ionicons
@@ -292,13 +304,16 @@ export function ChecklistListView({
                 진하게 튀지 않도록 살짝 밝혔습니다. */}
             <GlossyFill base="#DE7D67" glossOpacity={0.45} light="#F2AC9A" radius={999} />
             <Ionicons color="#FFFFFF" name="flag-outline" size={12} />
-            <Text style={styles.finishButtonText}>{isCheckingPhotos ? '사진 확인 중…' : '임장 끝내기'}</Text>
+            <Text style={styles.finishButtonText}>
+              {isCheckingPhotos ? '사진 확인 중…' : '임장 끝내기'}
+            </Text>
           </Pressable>
         )}
       </View>
       <View style={styles.progressTrack}>
         <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
       </View>
+      <AiGenerationBadge showNotice value={aiGeneration} />
 
       {/* 강제 종료 "동의 인원"만 정보로 보여줍니다 — 투표 버튼은 내 임장을 끝내고
           다른 참여자를 기다릴 때 보이는 전용 화면(field-visit-waiting)에 있습니다. */}
@@ -505,6 +520,17 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   selectionReasonRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginTop: 2 },
+  itemSourceTag: {
+    marginLeft: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+    backgroundColor: '#EEF1F4',
+    color: '#3D4752',
+    fontSize: 10,
+    fontWeight: '700',
+    overflow: 'hidden',
+  },
   selectionReason: { flex: 1, fontSize: 11, color: PRIMARY_COLOR, lineHeight: 16 },
   // 배경은 GlossyFill(파스텔 파랑 구슬 질감)이 그림.
   recordButton: {

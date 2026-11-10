@@ -34,6 +34,7 @@ import {
   isReportableChatbotAnswer,
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
+import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
 import { isCoreTrack } from '@/lib/releaseTrack';
@@ -667,6 +668,7 @@ function MessageBubble({
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
               </View>
             )}
+            {!isFailed && <AiGenerationBadge value={message.aiGeneration} />}
             {transactionLink !== null && onOpenTransactions && (
               <Pressable
                 accessibilityLabel="이 조건의 실거래 목록 보기"

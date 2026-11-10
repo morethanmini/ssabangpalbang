@@ -149,6 +149,7 @@ export function ChecklistSheet({
     totalCount,
     readOnly,
     pendingItemIds,
+    aiGeneration,
     reload,
     refreshItemRecordCount,
     toggleItem,
@@ -674,6 +675,7 @@ export function ChecklistSheet({
               />
             ) : (
               <ChecklistListView
+                aiGeneration={aiGeneration}
                 categories={categoriesWithOverrides}
                 closeVote={closeVote}
                 completedCount={completedCount}
