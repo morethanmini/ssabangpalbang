@@ -109,15 +109,16 @@ describe('calls', () => {
     expect((await issueEvidenceViewUrl(41)).viewUrl).toBe('https://storage.test/a?sig=1');
   });
 
-  it('지정 심사자가 아니면 403 코드를 그대로 올린다', async () => {
+  it('지정 심사자가 아니면 서버의 공용 403 코드를 ForbiddenError로 그대로 올린다', async () => {
+    // BE-074 verified-name은 전용 코드 없이 COMMON_FORBIDDEN을 낸다(view-url의 RESIDENCE_EVIDENCE_REVIEWER_REQUIRED와 다름).
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         response(
           {
             success: false,
-            code: 'RESIDENCE_EVIDENCE_REVIEWER_REQUIRED',
-            message: '지정된 심사 관리자만',
+            code: 'COMMON_FORBIDDEN',
+            message: '접근 권한이 없습니다.',
           },
           403,
         ),
@@ -125,7 +126,7 @@ describe('calls', () => {
     );
     const error = await revealVerifiedName('6a1c0f7e').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ForbiddenError);
-    expect((error as ForbiddenError).code).toBe('RESIDENCE_EVIDENCE_REVIEWER_REQUIRED');
+    expect((error as ForbiddenError).code).toBe('COMMON_FORBIDDEN');
   });
 
   it('임장 인증 보정은 회원·아파트·동작·사유를 보낸다', async () => {
