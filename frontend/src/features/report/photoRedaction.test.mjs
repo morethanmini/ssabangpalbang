@@ -105,3 +105,15 @@ test('가리기 취소 결과 문구', () => {
     /1곳은 풀었고, 1곳은/,
   );
 });
+
+test('가림 편집 사진은 줄여 불러오지 않아 onLoad 크기가 사본 실제 픽셀이다', async () => {
+  // 줄여 불러오면 onLoad 가 줄어든 비트맵 크기(예: 731x975)를 줘서 고른 네모가
+  // 실제 사본(1600x2133)에서 절반 크기·엉뚱한 위치에 칠해졌다(11-10 운영 확인).
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(
+    new URL('../../../app/(app)/report/[reportId]/photo/[fieldRecordId].tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /allowDownscaling=\{false\}/);
+  assert.match(source, /setNatural\(\{ width: event\.source\.width, height: event\.source\.height \}\)/);
+});

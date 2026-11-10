@@ -337,6 +337,8 @@ export default function ReportPhotoRedactionScreen() {
                 accessibilityLabel={
                   mode === 'copy' ? `${category} 공개용 사본` : `${category} 원본`
                 }
+                // 줄여서 불러오면 onLoad 크기가 줄어든 비트맵 크기라 고른 영역이 사본 픽셀과 어긋난다.
+                allowDownscaling={false}
                 contentFit="contain"
                 onLoad={mode === 'copy' ? onCopyLoad : undefined}
                 source={{ uri: imageUrl }}
