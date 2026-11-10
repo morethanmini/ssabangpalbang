@@ -87,6 +87,7 @@ POST /internal/v1/deidentification/tasks/{taskId}/complete
 ```
 
 - `box`: **원본 픽셀 기준** `[x, y, w, h]` 정수, `score`: 0~1
+- (선택, 2026-11-10~) 상자마다 "가리기 취소" 판단 정보: `detector`(`egoblur`/`yunet`/`both`), `releasable`(true/false), `releaseCheck`(`none`/`recheck`). 예전 워커처럼 빼도 된다. 다른 값이면 400.
 - `reviewRequired=true`면 공개하지 않고 사람 확인 대기. `reviewReasons` 예: `LOW_CONFIDENCE_FACE`, `LOW_CONFIDENCE_PLATE`, `DARK_IMAGE` (대문자·숫자·_ 50자 이내)
 - 같은 내용을 다시 보내도 안전하다(멱등).
 - 응답 `data.status`: `READY`(공개 가능) 또는 `REVIEW_REQUIRED`
