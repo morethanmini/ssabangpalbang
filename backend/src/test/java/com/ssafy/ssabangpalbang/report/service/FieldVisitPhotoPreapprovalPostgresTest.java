@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.report.repository.ReportPhotoRedactionRepository;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
@@ -126,7 +128,8 @@ class FieldVisitPhotoPreapprovalPostgresTest {
         when(access.requirePhotoPreapprovalParticipation(eq(studyId), anyLong(), anyBoolean()))
                 .thenReturn(new FieldVisitParticipation(session, null));
 
-        preapproval = new FieldVisitPhotoPreapprovalService(members, access, repository, urls);
+        preapproval = new FieldVisitPhotoPreapprovalService(members, access, repository, urls,
+                new ReportPhotoRedactionRepository(jdbcClient), mock(ReportPhotoRedactionService.class));
         publication = new ReportPublicationService(
                 members,
                 repository,

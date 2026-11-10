@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * FE-004 공개 전 마스킹 수동 보완(작성자 본인).
@@ -110,6 +111,11 @@ public class ReportPhotoRedactionService {
     /** 작성자 본인의 원본·최신 사본 확인용 URL. */
     public ReportPhotoReviewResponse review(Long memberId, Long reportId, Long fieldRecordId) {
         PhotoTarget target = readOnly.execute(status -> authorTarget(memberId, reportId, fieldRecordId, false));
+        return reviewTarget(target);
+    }
+
+    /** 작성자 확인이 끝난 사진 1장의 원본·최신 사본·자동으로 가린 상자. 리포트 생성 전 화면도 같이 쓴다. */
+    public ReportPhotoReviewResponse reviewTarget(PhotoTarget target) {
         MediaAccessUrl original = accessUrlProvider.issue(target.photoFileId());
         boolean viewable = isRedactable(target);
         MediaAccessUrl copy = viewable ? accessUrlProvider.issue(target.derivativeFileId()) : null;
@@ -139,8 +145,26 @@ public class ReportPhotoRedactionService {
             Long fieldRecordId,
             ReportPhotoReleaseRequest request
     ) {
+        return releaseTarget(() -> authorTarget(memberId, reportId, fieldRecordId, true), memberId, reportId, request);
+    }
+
+    /**
+     * 가리기 취소 공통 처리. lockedTarget은 트랜잭션 안에서 작성자 확인까지 마친 사진을 돌려준다.
+     * reportId가 null이면 리포트 생성 전(임장 진행 중)이라 공개본 검사를 하지 않는다.
+     */
+    public ReportPhotoRedactionResponse releaseTarget(
+            Supplier<PhotoTarget> lockedTarget,
+            Long memberId,
+            Long reportId,
+            ReportPhotoReleaseRequest request
+    ) {
         return writable.execute(status -> {
-            PhotoTarget locked = authorTarget(memberId, reportId, fieldRecordId, true);
+            PhotoTarget first = lockedTarget.get();
+            // 다음 사본 버전을 매기는 동안 같은 원본에 다른 사본이 끼어들지 않게 원본 행을 잠그고 다시 읽는다.
+            fileMetaRepository.findByIdForUpdate(first.photoFileId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_PUBLICATION_UNAVAILABLE));
+            PhotoTarget locked = lockedTarget.get();
+            Long fieldRecordId = locked.fieldRecordId();
             requireBase(locked, request.baseDerivativeId());
             DerivativeDetections detections = redactionRepository.findDetections(locked.derivativeId())
                     .filter(ReportPhotoRedactionService::isAutoRedacted)
@@ -148,7 +172,8 @@ public class ReportPhotoRedactionService {
                             ErrorCode.MEDIA_DERIVATIVE_STATE_CONFLICT,
                             Map.of("reason", "NOT_AUTO_REDACTED")
                     ));
-            if (publicationRepository.livePublicationHasPhoto(reportId, List.of(locked.derivativeId()))) {
+            if (reportId != null
+                    && publicationRepository.livePublicationHasPhoto(reportId, List.of(locked.derivativeId()))) {
                 throw new BusinessException(ErrorCode.REPORT_PHOTO_RELEASE_PUBLISHED);
             }
 

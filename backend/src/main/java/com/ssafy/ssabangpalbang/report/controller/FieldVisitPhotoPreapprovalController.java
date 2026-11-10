@@ -1,5 +1,13 @@
 package com.ssafy.ssabangpalbang.report.controller;
 
+import org.springframework.web.bind.annotation.PostMapping;
+
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
+
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
+
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
+
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
@@ -71,10 +79,43 @@ public class FieldVisitPhotoPreapprovalController {
         return ApiResponse.success(Code.REVOKE_SUCCESS);
     }
 
+    @GetMapping("/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}/review")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "리포트 생성 전 내 사진 가린 곳 확인",
+            description = "사진 작성자 본인만. 원본·최신 가린 사본 URL과 자동으로 가린 상자(detectedBoxes), "
+                    + "가리기 취소 결과(release)를 돌려줍니다. 리포트 공개 화면의 review와 같은 모양입니다.")
+    public ApiResponse<ReportPhotoReviewResponse> review(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long studyId,
+            @PathVariable @Positive Long fieldRecordId
+    ) {
+        return ApiResponse.success(Code.REVIEW_SUCCESS, service.review(member.memberId(), studyId, fieldRecordId));
+    }
+
+    @PostMapping("/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}/releases")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "리포트 생성 전 잘못 가린 부분 가리기 취소",
+            description = "사진 작성자 본인만. detectedBoxes 중 releasable=true인 상자(kind·index)를 고르면 원본에서 다시 가리는 "
+                    + "작업을 만들고, GPU가 그 상자만 가리지 않습니다(사람 얼굴·번호판으로 보이면 계속 가림). 이전 승인은 지우므로 새 사본을 "
+                    + "다시 승인해야 합니다. 최신 사본이 아니면 409, 풀 수 없는 상자면 400입니다.")
+    public ApiResponse<ReportPhotoRedactionResponse> release(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long studyId,
+            @PathVariable @Positive Long fieldRecordId,
+            @Valid @RequestBody ReportPhotoReleaseRequest request
+    ) {
+        return ApiResponse.success(
+                Code.RELEASE_SUCCESS,
+                service.release(member.memberId(), studyId, fieldRecordId, request)
+        );
+    }
+
     private enum Code implements ResponseCode {
         LIST_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_LIST_SUCCESS", "내 사진 공개 여부를 조회했습니다."),
         APPROVE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_APPROVE_SUCCESS", "사진 공개를 미리 승인했습니다."),
-        REVOKE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVOKE_SUCCESS", "사진 공개 미리 승인을 철회했습니다.");
+        REVOKE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVOKE_SUCCESS", "사진 공개 미리 승인을 철회했습니다."),
+        REVIEW_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVIEW_SUCCESS", "사진 원본과 가린 사본을 조회했습니다."),
+        RELEASE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_RELEASE_REQUESTED", "가리기 취소를 요청했습니다.");
 
         private final String code;
         private final String message;

@@ -1,6 +1,9 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.ssafy.ssabangpalbang.auth.token.RefreshTokenStore;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
+import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
+import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitParticipation;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
@@ -44,9 +47,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -85,6 +90,8 @@ class ReportPhotoRedactionPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReportPhotoRedactionService service;
     @Autowired DeidentificationTaskService deidTasks;
+    @Autowired FieldVisitPhotoPreapprovalService preapproval;
+    @MockitoBean FieldVisitAccessService fieldVisitAccess;
 
     @MockitoBean MediaGatewayClient gatewayClient;
     @MockitoBean PhotoRedactionStorageClient storage;
@@ -99,6 +106,7 @@ class ReportPhotoRedactionPostgresTest {
     private long recordId;
     private long sourceFileId;
     private long baseDerivativeId;
+    private long sessionId;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -301,6 +309,31 @@ class ReportPhotoRedactionPostgresTest {
         assertThat(retry.release()).isNull();
     }
 
+    @Test
+    void 리포트_생성_전에도_가린_곳을_확인하고_고른_상자만_풀어_달라고_할_수_있다() {
+        autoRedactedBase();
+        jdbc.update("DELETE FROM report_publication WHERE report_id = ?", reportId);
+        jdbc.update("DELETE FROM report WHERE id = ?", reportId);
+        FieldSession session = mock(FieldSession.class);
+        when(session.getId()).thenReturn(sessionId);
+        when(fieldVisitAccess.requirePhotoPreapprovalParticipation(eq(studyId), anyLong(), anyBoolean()))
+                .thenReturn(new FieldVisitParticipation(session, null));
+
+        ReportPhotoReviewResponse review = preapproval.review(author, studyId, recordId);
+        assertThat(review.detectedBoxes()).hasSize(3);
+        assertThatThrownBy(() -> preapproval.review(other, studyId, recordId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+
+        ReportPhotoRedactionResponse response = preapproval.release(author, studyId, recordId,
+                release(baseDerivativeId, "PLATE", 0));
+
+        assertThat(response.derivativeStatus()).isEqualTo(FileDerivativeStatus.PENDING);
+        assertThat(jdbc.queryForObject("SELECT detections::text FROM file_derivative WHERE id = ?",
+                String.class, response.derivativeId())).contains("\"kind\": \"PLATE\"").contains("[90, 40, 20, 10]");
+        assertThat(preapproval.review(author, studyId, recordId).release().pending()).isTrue();
+    }
+
     private void autoRedactedBase() {
         jdbc.update("""
                 UPDATE file_derivative SET pipeline_version = 'deid-v1', detections = ?::jsonb WHERE id = ?
@@ -345,7 +378,7 @@ class ReportPhotoRedactionPostgresTest {
                 INSERT INTO study (apartment_id, leader_id, goal, capacity, title, status)
                 VALUES (?, ?, 'FE004', 3, ?, 'IN_PROGRESS') RETURNING id
                 """, Long.class, apartmentId, author, "fe004-" + key);
-        long sessionId = jdbc.queryForObject("""
+        sessionId = jdbc.queryForObject("""
                 INSERT INTO field_session (study_id, status) VALUES (?, 'IN_PROGRESS') RETURNING id
                 """, Long.class, studyId);
         long checklistId = jdbc.queryForObject("""
