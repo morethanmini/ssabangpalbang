@@ -6,8 +6,8 @@ import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.repository.ApartmentRepository;
 import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPlaceProperties;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
-import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.WalkingEstimate;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceSearchBody;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FacilityType;
@@ -15,6 +15,9 @@ import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,7 +69,8 @@ class ChatbotPlaceAnswerServiceTest {
                 apartmentRepository,
                 objectMapper,
                 locationUsageRecorder,
-                walkingEstimateService
+                walkingEstimateService,
+                new AiOutputModerationPolicy(new CommunityTextModerator(new PublicTextPrivacyInspector()))
         );
     }
 
@@ -107,6 +111,25 @@ class ChatbotPlaceAnswerServiceTest {
         assertThat(center.places()).extracting(p -> p.placeId()).containsExactly("1");
         assertThat(current.locationBasis()).isEqualTo("CURRENT_LOCATION");
         assertThat(current.places()).extracting(p -> p.placeId()).containsExactly("2");
+    }
+
+    @Test
+    void AI014_이름에_금칙어가_있는_장소_카드만_빼고_모두_걸리면_결과_없음이다() {
+        givenApartmentCenter();
+        when(placeSearchService.search(any(), anyDouble(), anyDouble(), any(), isNull(), isNull()))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("1", "토토사이트 홍보 편의점", 37.001, 127.0, 100),
+                        place("2", "GS25 옥수점", 37.002, 127.0, 200)))
+                .thenReturn(found(ReferencePointKind.COMPLEX_CENTER,
+                        place("3", "사설토토 안내소", 37.003, 127.0, 300)));
+
+        PlaceSearchBody partial = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+        PlaceSearchBody allFiltered = service.search(APARTMENT_ID, FacilityType.CONVENIENCE_STORE, null, NOW).toBody();
+
+        assertThat(partial.status()).isEqualTo("FOUND");
+        assertThat(partial.places()).extracting(p -> p.placeId()).containsExactly("2");
+        assertThat(allFiltered.status()).isEqualTo("NO_RESULT");
+        assertThat(allFiltered.places()).isEmpty();
     }
 
     @Test

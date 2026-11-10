@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 
-import { canShowReportRetry } from '@/features/aiGeneration/aiGeneration';
+import { canShowReportRetry, reportFailureAction } from '@/features/aiGeneration/aiGeneration';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
 import { homeSummaryQueryRoot } from '@/features/home/useHomeSummary';
 import {
@@ -76,20 +76,24 @@ export default function ReportGeneratingScreen() {
     ? status.progressMessage || FALLBACK_STAGE_MESSAGES[status.progressStage]
     : null;
 
-  const retryAction = canRetry && !retryMutation.isPending ? () => retryMutation.mutate() : null;
+  // 요청 중에도 "리포트 다시 만들기"를 유지하고 비활성화한다(돌아가기로 바뀌지 않게).
+  const action = reportFailureAction({
+    canRetry,
+    isRetrying: retryMutation.isPending,
+    isGenerationFailure,
+  });
 
   return (
     <GenerationSpinnerScreen
-      actionLabel={
-        retryAction ? '리포트 다시 만들기' : isGenerationFailure ? '돌아가기' : '다시 확인'
-      }
+      actionDisabled={action.disabled}
+      actionLabel={action.label}
       errorMessage={retryErrorMessage ?? failedMessage}
       message={stageMessage}
       onAction={
         failedMessage
-          ? retryAction
-            ? retryAction
-            : isGenerationFailure
+          ? action.kind === 'retry'
+            ? () => retryMutation.mutate()
+            : action.kind === 'back'
               ? () => router.back()
               : () => void statusQuery.refetch()
           : undefined

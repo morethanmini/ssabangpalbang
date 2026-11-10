@@ -204,6 +204,26 @@ class ReportStatusServiceTest {
         assertThat(response.canRequestRetry()).isFalse();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void AI014_취소된_스터디의_스터디장에게는_재생성_요청을_열지_않는다(boolean byCanceledAt) {
+        // ReportRetryService.validateSourceData와 같은 기준: 취소 시각이 있거나 상태가 CANCELED면 재생성할 수 없다.
+        Report report = report(ReportStatus.FAILED, "REPORT_GENERATION", true, null);
+        when(reportRepository.findById(REPORT_ID)).thenReturn(Optional.of(report));
+        Study study = study(MEMBER_ID);
+        if (byCanceledAt) {
+            lenient().when(study.getCanceledAt()).thenReturn(Instant.parse("2026-07-25T05:00:00Z"));
+        } else {
+            lenient().when(study.getStatus()).thenReturn(com.ssafy.ssabangpalbang.study.domain.StudyStatus.CANCELED);
+        }
+        when(studyRepository.findByIdAndDeletedAtIsNull(STUDY_ID)).thenReturn(Optional.of(study));
+
+        ReportStatusResponse response = service.getStatus(MEMBER_ID, REPORT_ID);
+
+        assertThat(response.retryAvailable()).isTrue();
+        assertThat(response.canRequestRetry()).isFalse();
+    }
+
     @Test
     void 내부_예외_정보가_포함된_실패_사유는_일반_문구로_대체한다() {
         Report report = report(

@@ -67,6 +67,35 @@ class OpenApiDocumentationTest {
     }
 
     @Test
+    void Ai014Ac2FieldsExposeOnlyDisplayValues() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        // 금칙어 점검 결과의 내부 값(원래 생성 방식·사유)은 챗봇 이력 메시지에 나가지 않는다.
+        List<String> historyFields = new java.util.ArrayList<>();
+        schemas.at("/ChatbotHistoryMessage/properties").fieldNames().forEachRemaining(historyFields::add);
+        assertThat(historyFields).isNotEmpty();
+        assertThat(String.join(",", historyFields).toLowerCase())
+                .doesNotContain("filteredfrom", "reasons", "harmful");
+
+        // 재생성 요청 가능 여부는 boolean 하나다.
+        assertThat(schemas.at("/ReportStatusResponse/properties/canRequestRetry/type").asText()).isEqualTo("boolean");
+
+        // 체크리스트 항목 출처는 정해진 enum 값만 나간다.
+        for (String holder : List.of("DetailItemResponse", "GenerateItemResponse", "ChecklistItemAddResponse")) {
+            JsonNode itemSource = schemas.at("/" + holder + "/properties/itemSource");
+            assertThat(itemSource.isMissingNode()).as(holder).isFalse();
+            List<String> values = new java.util.ArrayList<>();
+            itemSource.path("enum").forEach(value -> values.add(value.asText()));
+            assertThat(values).as(holder).containsExactlyInAnyOrder("AI_SELECTED", "DEFAULT_TEMPLATE", "USER_ADDED");
+        }
+    }
+
+    @Test
     void FcmTokenOperationsArePublished() throws Exception {
         String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

@@ -5,6 +5,7 @@ import {
   aiGenerationDisplay,
   canShowReportRetry,
   checklistItemSourceLabel,
+  reportFailureAction,
   reportRetryErrorMessage,
 } from './aiGeneration.ts';
 
@@ -93,5 +94,25 @@ test('재생성 오류 코드를 안내 문구로 바꾼다', () => {
   assert.equal(
     reportRetryErrorMessage('UNKNOWN'),
     '리포트를 다시 만들지 못했어요. 잠시 후 다시 시도해 주세요.',
+  );
+});
+
+test('재생성 요청 중에는 라벨을 유지하고 버튼만 비활성화한다', () => {
+  assert.deepEqual(
+    reportFailureAction({ canRetry: true, isRetrying: false, isGenerationFailure: true }),
+    { label: '리포트 다시 만들기', kind: 'retry', disabled: false },
+  );
+  // 요청 중 상태 응답이 바뀌어 canRetry가 false가 돼도 돌아가기로 바뀌지 않는다.
+  assert.deepEqual(
+    reportFailureAction({ canRetry: false, isRetrying: true, isGenerationFailure: true }),
+    { label: '리포트 다시 만들기', kind: 'retry', disabled: true },
+  );
+  assert.deepEqual(
+    reportFailureAction({ canRetry: false, isRetrying: false, isGenerationFailure: true }),
+    { label: '돌아가기', kind: 'back', disabled: false },
+  );
+  assert.deepEqual(
+    reportFailureAction({ canRetry: false, isRetrying: false, isGenerationFailure: false }),
+    { label: '다시 확인', kind: 'refresh', disabled: false },
   );
 });

@@ -152,8 +152,10 @@ public class ChatbotAnswerWriter {
             return;
         }
         // 근거 판정은 AI-009 결과를 따른다. 단, 서버 검증에서 출처가 모두 버려지면 근거 없음(NONE)으로 저장한다(BE-001).
-        ChatbotSourceValidator.Result validated =
-                sourceValidator.validate(event.apartmentId(), response, completedAt);
+        ChatbotSourceValidator.Result validated = withoutHarmfulWebTitles(
+                event.assistantMessageId(),
+                sourceValidator.validate(event.apartmentId(), response, completedAt)
+        );
         message.complete(
                 response.answer(),
                 validated.basisType(),
@@ -204,6 +206,28 @@ public class ChatbotAnswerWriter {
         ));
         message.attachGeneration(serializeFilteredGeneration(response.generation()));
         touchConversation(event.conversationId(), completedAt);
+    }
+
+    /**
+     * AI-014 P11-D3: 웹 출처 제목에 금칙어(메신저 초대 링크·불법 홍보)가 있으면 그 출처만 뺀다. 답변은 그대로다.
+     * 출처가 모두 빠지면 서버 출처 검증과 같이 근거 없음(NONE)으로 저장한다. 로그에는 개수만 남긴다.
+     */
+    private ChatbotSourceValidator.Result withoutHarmfulWebTitles(Long messageId, ChatbotSourceValidator.Result validated) {
+        List<ChatbotSourceValidator.StoredSource> kept = validated.sources().stream()
+                .filter(source -> !("WEB".equals(source.sourceType())
+                        && aiOutputModerationPolicy.isHarmful(source.title())))
+                .toList();
+        int dropped = validated.sources().size() - kept.size();
+        if (dropped == 0) {
+            return validated;
+        }
+        log.info("금칙어가 있는 웹 출처를 뺐습니다. messageId={}, dropped={}", messageId, dropped);
+        if (kept.isEmpty()) {
+            return new ChatbotSourceValidator.Result(
+                    ChatbotSourceValidator.NONE_BASIS_TYPE, null, List.of(), validated.reportIds());
+        }
+        return new ChatbotSourceValidator.Result(
+                validated.basisType(), validated.basisLabel(), kept, validated.reportIds());
     }
 
     private String serializeFilteredGeneration(ChatbotAiAnswerResponse.Generation generation) {

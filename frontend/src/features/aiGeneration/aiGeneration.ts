@@ -95,3 +95,27 @@ export function reportRetryErrorMessage(code: string | null | undefined): string
       return '리포트를 다시 만들지 못했어요. 잠시 후 다시 시도해 주세요.';
   }
 }
+
+export interface ReportFailureAction {
+  label: string;
+  kind: 'retry' | 'back' | 'refresh';
+  disabled: boolean;
+}
+
+/**
+ * 리포트 생성 화면 하단 버튼. 재생성 가능하면(또는 요청 중이면) "리포트 다시 만들기"를 유지하고,
+ * 요청 중에는 비활성화한다(돌아가기로 바뀌지 않게).
+ */
+export function reportFailureAction(input: {
+  canRetry: boolean;
+  isRetrying: boolean;
+  isGenerationFailure: boolean;
+}): ReportFailureAction {
+  if (input.canRetry || input.isRetrying) {
+    return { label: '리포트 다시 만들기', kind: 'retry', disabled: input.isRetrying };
+  }
+  if (input.isGenerationFailure) {
+    return { label: '돌아가기', kind: 'back', disabled: false };
+  }
+  return { label: '다시 확인', kind: 'refresh', disabled: false };
+}
