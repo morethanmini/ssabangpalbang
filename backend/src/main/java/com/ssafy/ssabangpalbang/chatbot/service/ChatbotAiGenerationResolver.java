@@ -53,7 +53,11 @@ public class ChatbotAiGenerationResolver {
             case "LLM" -> of(AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED);
             case "TRANSACTION" -> of(AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.NOT_CALLED);
             case "STATIC" -> of(AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.UNKNOWN);
-            default -> AiGenerationResponse.unknown();
+            default -> {
+                // 새 생성 방식이 생기면 판정표를 갱신해야 한다. 생성 방식 이름만 남긴다.
+                log.debug("알 수 없는 챗봇 답변 생성 방식입니다. messageId={}, mode={}", messageId, mode);
+                yield AiGenerationResponse.unknown();
+            }
         };
     }
 

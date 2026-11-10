@@ -15100,7 +15100,7 @@ assistant 메시지에는 선택 필드 `aiGeneration: {state, aiCall}`이 붙�
 | `COMPLETED`, 생성 방식 `LLM` | `AI_GENERATED` | `CALLED` |
 | `COMPLETED`, 생성 방식 `TRANSACTION`(실거래 집계 답변) | `DEFAULT_FORM` | `NOT_CALLED` |
 | `COMPLETED`, 생성 방식 `STATIC`(근거 부족 안내 문구) | `DEFAULT_FORM` | `UNKNOWN`(그 전에 질의 재작성 LLM이 호출됐을 수 있어 '미호출'로 표시하지 않음) |
-| `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값 | `UNKNOWN` | `UNKNOWN` |
+| `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값·저장값 읽기 실패 | `UNKNOWN` | `UNKNOWN` |
 
 챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
 
