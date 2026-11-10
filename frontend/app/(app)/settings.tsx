@@ -157,6 +157,7 @@ function AccountRow({
     | 'people-outline'
     | 'reader-outline'
     | 'ban-outline'
+    | 'alert-circle-outline'
     | 'shield-checkmark-outline';
   onPress: () => void;
   title: string;
@@ -788,6 +789,17 @@ export default function SettingsScreen() {
                 icon="ban-outline"
                 onPress={() => router.push('/(app)/blocked-members')}
                 title="차단한 사용자"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="운영자가 내린 경고·소통 제한과 이의제기 방법을 확인해요."
+                icon="alert-circle-outline"
+                onPress={() => router.push('/(app)/sanctions')}
+                title="내 제재"
               />
               <View style={styles.divider} />
             </>

@@ -42,6 +42,10 @@ public class MediaMutationService {
             Long memberId,
             MediaPrepareRequest request
     ) {
+        if (request.fileUsage() == FileUsage.TTS_AUDIO) {
+            // 팔방이 음성은 GPU 워커만 서버 경로(prepareSystemUpload)로 올린다.
+            throw new BusinessException(ErrorCode.MEDIA_FILE_USAGE_INVALID);
+        }
         String contentType = request.contentType()
                 .trim()
                 .toLowerCase();

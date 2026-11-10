@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { appAlert } from '@/components/AppDialog';
+import { palbangiPaths } from '@/features/palbangi/palbangiSpeechModel';
+import { usePalbangiSpeech } from '@/features/palbangi/usePalbangiSpeech';
 import { GlossyFill } from '@/components/GlossyFill';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
@@ -152,6 +154,12 @@ export function PhotoDraftReviewView({
       controller.abort();
     };
   }, [shouldPoll, loadState, load]);
+
+  // AI-019: 추천이 나오면 팔방이가 읽어 줍니다(추천이 없으면 "추천 없음"). 분석 실패·대체 결과면 말하지 않습니다.
+  usePalbangiSpeech(palbangiPaths.photoSuggestions(studyId, draftId), {
+    enabled: loadState.kind === 'ready' && loadState.draft.analysis.state === 'SUCCEEDED',
+    autoPlay: true,
+  });
 
   const plan = useMemo(() => buildPhotoDraftApply(cards), [cards]);
   const invalidIds = useMemo(() => new Set(plan.invalidItemIds), [plan.invalidItemIds]);

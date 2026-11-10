@@ -11,6 +11,11 @@ import { getChatMessages } from '@/features/chat/api/getChatMessages';
 import { markChatRead } from '@/features/chat/api/markChatRead';
 import { promptRulesConsent } from '@/features/communityRules/consentPrompt';
 import { RULES_AGREEMENT_REQUIRED } from '@/features/communityRules/agreement';
+import {
+  readRestrictedUntil,
+  reportCommunicationRestricted,
+} from '@/features/sanction/restrictionNotice';
+import { COMMUNICATION_RESTRICTED, restrictionNoticeMessage } from '@/features/sanction/sanction';
 import { ChatApiError, type ChatMessage } from '@/features/chat/types';
 
 interface ChatFatalError {
@@ -18,6 +23,8 @@ interface ChatFatalError {
   message: string;
   /** 특정 전송이 거절됐을 때만 온다(BE-028). */
   clientMessageId?: string;
+  /** 거절 추가 정보. 소통 제한이면 restrictedUntil(FE-011). */
+  data?: unknown;
 }
 
 /** 거절 응답과 맞춰 볼 최근 전송 수. 더 오래된 전송은 막혀도 안내만 하고 글은 되돌리지 않는다. */
@@ -283,6 +290,19 @@ export function useChatRoom(studyId: number, options: UseChatRoomOptions = {}) {
         const payload = parseErrorPayload(frame.body);
         if (payload?.code === 'CHAT_STUDY_COMPLETED') {
           setIsStudyCompleted(true);
+        } else if (payload?.code === COMMUNICATION_RESTRICTED) {
+          // FE-011: 소통 제한 중 전송은 저장되지 않았다. 채팅 화면의 '보내지 못했어요' 창이 글을 입력칸에 돌려주므로
+          // 그 창에 공통 제한 문구(종료 시각 포함)를 넣고, 공통 안내창은 띄우지 않는다(덮으면 복구 버튼이 사라진다).
+          const id = payload.clientMessageId;
+          const sent = id === undefined ? undefined : recentSendsRef.current.get(id);
+          if (id !== undefined) recentSendsRef.current.delete(id);
+          const restrictedUntil = readRestrictedUntil(payload.data);
+          setBlockedSend({
+            message: restrictionNoticeMessage(restrictedUntil),
+            text: sent?.body.content ?? null,
+            image: sent?.image ?? null,
+          });
+          reportCommunicationRestricted(restrictedUntil, { notify: false });
         } else if (payload?.code === 'CONTENT_MODERATION_BLOCKED') {
           const id = payload.clientMessageId;
           const text = id === undefined ? null : (recentSendsRef.current.get(id)?.body.content ?? null);

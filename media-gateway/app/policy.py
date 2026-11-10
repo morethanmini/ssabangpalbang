@@ -35,6 +35,8 @@ POLICIES: dict[str, UsagePolicy] = {
         "post-attachment/", IMAGE_TYPES | {"application/pdf"}, 20 * MB
     ),
     "STT_AUDIO": UsagePolicy("stt-audio/", AUDIO_TYPES, 50 * MB),
+    # AI-019 팔방이 음성(GPU가 만든 안내 음성). 녹음(stt-audio/) 만료·삭제 규칙과 섞이지 않게 따로 둔다.
+    "TTS_AUDIO": UsagePolicy("tts-audio/", frozenset({"audio/wav", "audio/mpeg"}), 10 * MB),
     # contracts/bm-ad-image-storage-v1.md: 관리자 BM 사진은 bm-images/ 아래, PNG/JPEG 10MiB 이하.
     "BM_AD_IMAGE": UsagePolicy(
         "bm-images/", frozenset({"image/jpeg", "image/png"}), 10 * MB
