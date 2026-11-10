@@ -152,7 +152,7 @@ public class ContentReportTargetReader {
         return jdbc.sql("""
                         SELECT author_id, title, content
                         FROM post
-                        WHERE id = :id AND deleted_at IS NULL
+                        WHERE id = :id AND deleted_at IS NULL AND status = 'ACTIVE'
                         """)
                 .param("id", postId)
                 .query((rs, row) -> new Target(
@@ -171,7 +171,9 @@ public class ContentReportTargetReader {
                         JOIN post p ON p.id = c.post_id
                         WHERE c.id = :id
                           AND c.deleted_at IS NULL
+                          AND c.hidden_at IS NULL
                           AND p.deleted_at IS NULL
+                          AND p.status = 'ACTIVE'
                         """)
                 .param("id", commentId)
                 .query((rs, row) -> new Target(

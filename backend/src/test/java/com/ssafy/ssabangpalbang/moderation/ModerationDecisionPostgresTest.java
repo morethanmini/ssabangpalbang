@@ -18,6 +18,7 @@ import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
+import com.ssafy.ssabangpalbang.moderation.dto.request.ContentReportCreateRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
@@ -28,6 +29,7 @@ import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsRespons
 import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
 import com.ssafy.ssabangpalbang.moderation.service.AdminModerationQueryService;
+import com.ssafy.ssabangpalbang.moderation.service.ContentReportService;
 import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.moderation.service.ModerationDecisionService;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -119,6 +121,7 @@ class ModerationDecisionPostgresTest {
     @Autowired CommentCommandService commentCommandService;
     @Autowired MediaService mediaService;
     @Autowired AdminModerationQueryService adminQueryService;
+    @Autowired ContentReportService contentReportService;
 
     private Long authorId;
     private Long reporterId;
@@ -213,6 +216,42 @@ class ModerationDecisionPostgresTest {
         assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
                         new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null)),
                 ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+    }
+
+    @Test
+    void 숨긴_글과_댓글은_신고할_수_없고_복구_판정은_그_사이_들어온_열린_신고를_닫지_않는다() {
+        Long postId = insertPost();
+        Long commentId = insertComment(insertPost(), "숨길 댓글");
+        insertReport(reporterId, "POST", postId, "RECEIVED");
+        insertReport(reporterId, "COMMENT", commentId, "RECEIVED");
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null));
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, commentId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null));
+
+        assertBusiness(() -> contentReportService.create(otherReporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.POST, postId, null, ContentReportReason.ABUSE, null)),
+                ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND);
+        assertBusiness(() -> contentReportService.create(otherReporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.COMMENT, commentId, null, ContentReportReason.ABUSE, null)),
+                ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND);
+
+        // 숨긴 뒤 직접 들어온 열린 신고(과거 데이터·경쟁 조건)는 복구 판정이 닫지 않고 다음 판정이 처리한다.
+        Long lateReport = insertReport(otherReporterId, "POST", postId, "RECEIVED");
+        ModerationDecisionResponse restored = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null));
+
+        assertThat(restored.closedReportCount()).isZero();
+        assertThat(jdbcTemplate.queryForMap("SELECT status, decision_id FROM content_report WHERE id = ?", lateReport))
+                .containsEntry("status", "RECEIVED").containsEntry("decision_id", null);
+        assertThat(notifications(otherReporterId)).isEmpty();
+
+        ModerationDecisionResponse dismissed = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId,
+                new ModerationDecisionRequest(ModerationResult.DISMISSED, ModerationContentAction.NONE, null, null, "위반 아님"));
+        assertThat(dismissed.closedReportCount()).isEqualTo(1);
+        assertThat(notifications(otherReporterId)).hasSize(1);
     }
 
     @Test
