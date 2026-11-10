@@ -159,6 +159,35 @@ export function preapprovePhoto(
   );
 }
 
+export const preapprovalPhotoReviewQueryKey = (studyId: number, fieldRecordId: number) =>
+  ['field-visit', studyId, 'publication-photo', fieldRecordId] as const;
+
+/** 리포트 생성 전 내 사진의 가린 사본과 자동으로 가린 상자(S15P31F104-289). */
+export function getPreapprovalPhotoReview(
+  studyId: number,
+  fieldRecordId: number,
+): Promise<PhotoReview> {
+  return request<PhotoReview>(
+    `${preapprovalBase(studyId)}/${fieldRecordId}/review`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+/** 리포트 생성 전 잘못 가린 상자의 가리기 취소. 결과는 getPreapprovalPhotoReview 의 release 로 본다. */
+export function releasePreapprovalPhoto(
+  studyId: number,
+  fieldRecordId: number,
+  baseDerivativeId: number,
+  boxes: readonly BoxRef[],
+): Promise<RedactionResult> {
+  return request<RedactionResult>(
+    `${preapprovalBase(studyId)}/${fieldRecordId}/releases`,
+    { method: 'POST', body: JSON.stringify({ baseDerivativeId, boxes }) },
+    true,
+  );
+}
+
 /** 리포트 생성 전 미리 승인 철회. */
 export function revokePhotoPreapproval(studyId: number, fieldRecordId: number): Promise<void> {
   return request<void>(`${preapprovalBase(studyId)}/${fieldRecordId}`, { method: 'DELETE' }, false);

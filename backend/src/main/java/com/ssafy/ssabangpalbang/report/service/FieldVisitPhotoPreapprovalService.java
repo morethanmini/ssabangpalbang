@@ -1,5 +1,10 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
+import com.ssafy.ssabangpalbang.report.repository.ReportPhotoRedactionRepository;
+
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitAccessService;
 import com.ssafy.ssabangpalbang.fieldvisit.service.FieldVisitParticipation;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
@@ -37,6 +42,8 @@ public class FieldVisitPhotoPreapprovalService {
     private final FieldVisitAccessService fieldVisitAccessService;
     private final ReportPublicationRepository repository;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
+    private final ReportPhotoRedactionRepository redactionRepository;
+    private final ReportPhotoRedactionService redactionService;
 
     @Transactional(readOnly = true)
     public FieldVisitPhotoPreapprovalResponse myPhotos(Long memberId, Long studyId) {
@@ -88,6 +95,45 @@ public class FieldVisitPhotoPreapprovalService {
     public void revoke(Long memberId, Long studyId, Long fieldRecordId) {
         myPhoto(memberId, studyId, fieldRecordId);
         repository.deletePhotoApprovals(fieldRecordId);
+    }
+
+    /** S15P31F104-289 리포트 생성 전 내 사진 1장의 원본·가린 사본·자동으로 가린 상자. */
+    @Transactional(readOnly = true)
+    public ReportPhotoReviewResponse review(Long memberId, Long studyId, Long fieldRecordId) {
+        return redactionService.reviewTarget(myTarget(memberId, studyId, fieldRecordId, false));
+    }
+
+    /** S15P31F104-289 리포트 생성 전 자동으로 잘못 가린 상자의 가리기를 풀어 달라고 한다. 결과는 review로 본다. */
+    public ReportPhotoRedactionResponse release(
+            Long memberId,
+            Long studyId,
+            Long fieldRecordId,
+            ReportPhotoReleaseRequest request
+    ) {
+        return redactionService.releaseTarget(
+                () -> myTarget(memberId, studyId, fieldRecordId, true),
+                memberId,
+                null,
+                request
+        );
+    }
+
+    private ReportPhotoRedactionRepository.PhotoTarget myTarget(
+            Long memberId,
+            Long studyId,
+            Long fieldRecordId,
+            boolean forUpdate
+    ) {
+        Long sessionId = participation(memberId, studyId, forUpdate).session().getId();
+        ReportPhotoRedactionRepository.PhotoTarget target = redactionRepository.findTarget(sessionId, fieldRecordId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
+                        Map.of("fieldRecordId", fieldRecordId)
+                ));
+        if (!target.authorId().equals(memberId)) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        return target;
     }
 
     private PhotoRow myPhoto(Long memberId, Long studyId, Long fieldRecordId) {

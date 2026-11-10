@@ -100,6 +100,14 @@ export function canApprovePhoto(photo: PublicationMyPhoto, previewLoaded: boolea
   );
 }
 
+/** 한 번에 승인할 사진: 아직 승인 안 했고, 지금 승인할 수 있는(사본을 불러온) 사진. */
+export function bulkApprovablePhotos(
+  photos: readonly PublicationMyPhoto[],
+  isLoaded: (photo: PublicationMyPhoto) => boolean,
+): PublicationMyPhoto[] {
+  return photos.filter((photo) => !photo.approved && canApprovePhoto(photo, isLoaded(photo)));
+}
+
 export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto[]): boolean {
   return photos.some(
     (photo) =>

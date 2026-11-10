@@ -31,6 +31,7 @@ import {
 } from '@/features/report/api/reportPublicationFlow';
 import {
   blockerMessage,
+  bulkApprovablePhotos,
   canApprovePhoto,
   canReviewPhoto,
   photoPreviewKey,
@@ -49,12 +50,22 @@ type FlowAction =
   | { kind: 'consent' }
   | { kind: 'revokeConsent' }
   | { kind: 'approvePhoto'; photo: PublicationMyPhoto }
+  | { kind: 'approveAllPhotos'; photos: PublicationMyPhoto[] }
   | { kind: 'revokePhoto'; photo: PublicationMyPhoto }
   | { kind: 'publish' }
   | { kind: 'withdraw' };
 
+async function approveAll(reportId: number, photos: PublicationMyPhoto[]): Promise<void> {
+  // 서버는 사진마다 승인하므로 차례로 보낸다(한 장 실패하면 거기서 멈추고 알림).
+  for (const photo of photos) {
+    await approvePublicationPhoto(reportId, photo.fieldRecordId, photo.derivativeId as number);
+  }
+}
+
 function runAction(reportId: number, action: FlowAction): Promise<unknown> {
   switch (action.kind) {
+    case 'approveAllPhotos':
+      return approveAll(reportId, action.photos);
     case 'consent':
       return consentToPublication(reportId);
     case 'revokeConsent':
@@ -284,6 +295,21 @@ export default function ReportPublicationSettingsScreen() {
               <Text style={styles.mutedText}>
                 얼굴·차량 번호판을 가린 사본만 공개돼요. 승인한 사진만 공개 리포트에 들어가요.
               </Text>
+              {(() => {
+                const bulk = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
+                return bulk.length > 0 ? (
+                  <Pressable
+                    accessibilityLabel={`사진 ${bulk.length}장 한 번에 공개 승인`}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={() => mutation.mutate({ kind: 'approveAllPhotos', photos: bulk })}
+                    style={({ pressed }) => [styles.smallPrimaryButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.primaryButtonText}>{`보이는 사진 모두 승인 (${bulk.length}장)`}</Text>
+                  </Pressable>
+                ) : null;
+              })()}
               {preview.myPhotos.map((photo) => (
                 <View key={photo.fieldRecordId} style={styles.photoRow}>
                   {photo.previewUrl ? (

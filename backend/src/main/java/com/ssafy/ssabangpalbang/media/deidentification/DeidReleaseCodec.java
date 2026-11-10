@@ -63,6 +63,12 @@ public class DeidReleaseCodec {
         return read(detections).path(FAILED).asBoolean(false);
     }
 
+    /** 가리기 취소를 요청할 때 작성자가 보고 있던 사본 ID. 요청이 아니면 null. */
+    public Long releaseBaseDerivativeId(String detections) {
+        JsonNode base = read(detections).path(RELEASE).path("baseDerivativeId");
+        return base.canConvertToLong() ? base.asLong() : null;
+    }
+
     public List<ReleaseBox> releaseBoxes(String detections) {
         List<ReleaseBox> boxes = new ArrayList<>();
         for (JsonNode node : read(detections).path(RELEASE).path("boxes")) {
