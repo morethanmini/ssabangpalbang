@@ -80,23 +80,33 @@ public class MemberSanctionRepository {
 
     /**
      * 지금 소통 제한 중이면 이어 붙인 연장까지 포함한 마지막 종료 시각(BE-025, PM-009 #2).
-     * 끝나지 않은 행 중 가장 이른 시작이 지금 이전이어야 제한 중이다. 아직 시작 안 한 연장만 있으면 제한이 아니다.
+     * 끝나지 않은 행을 시작 순으로 걸으며 지금(또는 앞 행의 끝)보다 늦게 시작하는 행에서 멈춘다.
+     * 아직 시작 안 한 연장만 있거나, 가운데 행이 해제돼 공백이 생기면 그 앞까지만 센다.
      */
     public Optional<Instant> findRestrictedUntil(Long memberId, Instant now) {
-        return jdbc.sql("""
-                        SELECT max(ends_at)
+        List<Instant[]> ranges = jdbc.sql("""
+                        SELECT starts_at, ends_at
                         FROM member_sanction
                         WHERE member_id = :memberId
                           AND sanction_type = 'COMMUNICATION_RESTRICTION'
                           AND released_at IS NULL
                           AND ends_at > :now
-                        HAVING min(starts_at) <= :now
+                        ORDER BY starts_at, ends_at
                         """)
                 .param("memberId", memberId)
                 .param("now", Timestamp.from(now))
-                .query(Timestamp.class)
-                .optional()
-                .map(Timestamp::toInstant);
+                .query((rs, row) -> new Instant[]{instant(rs.getTimestamp("starts_at")), instant(rs.getTimestamp("ends_at"))})
+                .list();
+        Instant until = null;
+        for (Instant[] range : ranges) {
+            if (range[0].isAfter(until == null ? now : until)) {
+                break;
+            }
+            if (until == null || range[1].isAfter(until)) {
+                until = range[1];
+            }
+        }
+        return Optional.ofNullable(until);
     }
 
     public Row insert(NewSanction sanction) {

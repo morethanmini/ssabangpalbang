@@ -522,6 +522,25 @@ class ModerationDecisionPostgresTest {
     }
 
     @Test
+    void 이어_붙은_제한_중_가운데_것만_풀면_종료_시각은_공백_앞까지만_센다() {
+        Instant t0 = Instant.parse("2026-11-06T01:00:00Z");
+        Instant t1 = t0.plus(Duration.ofHours(168));
+        Instant t2 = t1.plus(Duration.ofHours(168));
+        Instant t3 = t2.plus(Duration.ofHours(168));
+        insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t0, t1);
+        Long middle = insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t1, t2);
+        insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t2, t3);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0)).contains(t3);
+
+        jdbcTemplate.update("UPDATE member_sanction SET released_at = ?, released_by_admin_id = ?, release_reason = '조기 해제' WHERE id = ?",
+                Timestamp.from(t0.plusSeconds(60)), community.adminId(), middle);
+
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0.plusSeconds(120))).as("풀린 가운데 구간 앞까지만").contains(t1);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t1)).as("공백 구간은 제한이 아니다").isEmpty();
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t2)).contains(t3);
+    }
+
+    @Test
     void 제한_중인_회원의_글_작성은_403과_종료_시각으로_막고_저장하지_않으며_내_제재에서_보인다() {
         MemberSanctionResponse first = sanctionService.impose(community, authorId,
                 new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, "비방", "내부 메모", null));
