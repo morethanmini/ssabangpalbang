@@ -81,9 +81,16 @@ function categoryForBoard(boardType: CommunityBoardType): Category {
 }
 
 export default function CreatePostScreen() {
-  const { postId: postIdParam } = useLocalSearchParams<{
+  const { postId: postIdParam, recruitStudyId: recruitStudyIdParam } = useLocalSearchParams<{
     postId?: string | string[];
+    recruitStudyId?: string | string[];
   }>();
+  // MENTOR-06: 스터디 관리 화면에서 넘어오면 그 스터디의 모집글을 쓴다. 게시판·단지는 고르지 않는다.
+  const rawRecruitStudyId = Array.isArray(recruitStudyIdParam)
+    ? recruitStudyIdParam[0]
+    : recruitStudyIdParam;
+  const recruitStudyId =
+    rawRecruitStudyId && /^\d+$/.test(rawRecruitStudyId) ? Number(rawRecruitStudyId) : undefined;
   const rawPostId = Array.isArray(postIdParam) ? postIdParam[0] : postIdParam;
   const parsedPostId =
     rawPostId && /^\d+$/.test(rawPostId) ? Number(rawPostId) : undefined;
@@ -154,10 +161,12 @@ export default function CreatePostScreen() {
   const canRenderEditor =
     !isEditRequested ||
     (editPost !== undefined && editPost.permissions.canEdit);
+  // 모집글은 새로 쓸 때도 고칠 때도 게시판·단지가 스터디에 묶여 있다.
+  const isRecruit = recruitStudyId !== undefined || editPost?.boardType === 'RECRUIT';
   const isUploadingPhoto = photos.some((photo) => photo.status === 'uploading');
   const canSubmit = Boolean(
     canRenderEditor &&
-      category &&
+      (category || isRecruit) &&
       hasVisibleText(title) &&
       hasVisibleText(body) &&
       !isUploadingPhoto &&
@@ -365,7 +374,7 @@ export default function CreatePostScreen() {
     const selectedCategory = CATEGORIES.find(
       (item) => item.label === category,
     );
-    if (!selectedCategory) {
+    if (!selectedCategory && !isRecruit) {
       isSubmittingRef.current = false;
       return;
     }
@@ -376,7 +385,29 @@ export default function CreatePostScreen() {
 
     try {
       let result;
-      if (isEditRequested && editPostId !== undefined) {
+      if (isRecruit) {
+        // 모집글은 제목·본문·사진만 보낸다. 게시판·단지를 보내면 서버가 거절한다.
+        const initial = initialFileIdsRef.current;
+        const unchanged =
+          readyFileIds.length === initial.length &&
+          readyFileIds.every((id, index) => id === initial[index]);
+        result =
+          isEditRequested && editPostId !== undefined
+            ? await updateMutation.mutateAsync({
+                title: title.trim(),
+                content: body.trim(),
+                ...(unchanged ? {} : { fileIds: readyFileIds }),
+              })
+            : await createMutation.mutateAsync({
+                boardType: 'RECRUIT',
+                studyId: recruitStudyId,
+                title: title.trim(),
+                content: body.trim(),
+                ...(readyFileIds.length > 0 ? { fileIds: readyFileIds } : {}),
+              });
+      } else if (!selectedCategory) {
+        return;
+      } else if (isEditRequested && editPostId !== undefined) {
         // 사진을 하나도 안 바꿨으면 fileIds를 생략해 기존 첨부를 그대로 유지시킵니다.
         const initial = initialFileIdsRef.current;
         const unchanged =
@@ -502,6 +533,9 @@ export default function CreatePostScreen() {
 
                 <View style={styles.section}>
                   <Text style={styles.label}>카테고리</Text>
+                  {isRecruit ? (
+                    <Text style={styles.label}>스터디 모집글 (단지는 스터디를 따라가요)</Text>
+                  ) : (
                   <View style={styles.categoryList}>
                     {CATEGORIES.map((item) => {
                       const isSelected = category === item.label;
@@ -536,9 +570,10 @@ export default function CreatePostScreen() {
                       );
                     })}
                   </View>
+                  )}
                 </View>
 
-                {isInformationBoard ? (
+                {isInformationBoard && !isRecruit ? (
                   <View style={styles.section}>
                     <Text style={styles.label}>어떤 단지 이야기예요? (선택)</Text>
                     {selectedApartment ? (

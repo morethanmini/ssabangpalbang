@@ -1,4 +1,16 @@
-export type CommunityBoardType = 'INFORMATION' | 'FREE';
+export type CommunityBoardType = 'INFORMATION' | 'FREE' | 'RECRUIT';
+
+// MENTOR-06 모집글(RECRUIT)이 가리키는 스터디 요약. 글에 저장된 값이 아니라 조회 때 스터디에서 읽은 값이다.
+// recruiting은 지금 신청을 받는지. 내가 신청할 수 있는지는 스터디 상세의 canApply를 본다.
+export interface CommunityRecruitStudy {
+  studyId: number;
+  title: string;
+  status: string;
+  capacity: number;
+  currentMemberCount: number;
+  scheduleStartAt: string | null;
+  recruiting: boolean;
+}
 export type CommunityPostSort = 'HOT' | 'LATEST';
 
 export interface ApiEnvelope<T> {
@@ -53,6 +65,7 @@ export interface CommunityPostListItem {
   hotRank: number | null;
   createdAt: string;
   updatedAt: string;
+  study?: CommunityRecruitStudy | null;
 }
 
 export interface CommunityPostList {
@@ -111,6 +124,7 @@ export interface CommunityPostDetail {
   };
   createdAt: string;
   updatedAt: string;
+  study?: CommunityRecruitStudy | null;
 }
 
 export interface CreateCommunityPostInput {
@@ -118,6 +132,8 @@ export interface CreateCommunityPostInput {
   title: string;
   content: string;
   apartmentId?: number;
+  // 모집글(RECRUIT)에만. 단지는 서버가 스터디의 단지로 채운다.
+  studyId?: number;
   fileIds?: number[];
 }
 

@@ -980,6 +980,18 @@ export default function StudyManageScreen() {
           <Text style={styles.closeRowText}>
             현재 {study.currentMemberCount}/{study.capacity}명 모집 중
           </Text>
+          {/* MENTOR-06: 커뮤니티 스터디 모집 게시판에 이 스터디의 홍보글을 올린다. 이미 있으면 서버가 알려준다. */}
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/(app)/post/create',
+                params: { recruitStudyId: String(studyId) },
+              })
+            }
+            style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.closeButtonText}>모집글 쓰기</Text>
+          </Pressable>
           <Pressable
             disabled={closeMutation.isPending}
             onPress={handleCloseRecruitment}

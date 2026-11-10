@@ -69,6 +69,7 @@ import static org.mockito.Mockito.when;
                 + "is_auto_report BOOLEAN NOT NULL, "
                 + "report_id BIGINT, "
                 + "apartment_id BIGINT, "
+                + "study_id BIGINT, "
                 + "view_count BIGINT NOT NULL, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL "
