@@ -84,7 +84,8 @@ public class ModerationDecisionService {
             throw new BusinessException(ErrorCode.MODERATION_ACTION_NOT_ALLOWED);
         }
 
-        List<OpenReport> open = repository.lockOpenReports(type, targetId);
+        // 복구는 숨김을 되돌리는 판정이라 그 사이 들어온 열린 신고를 "조치함"으로 닫지 않는다. 그 신고는 다음 판정이 처리한다.
+        List<OpenReport> open = action == RESTORE ? List.of() : repository.lockOpenReports(type, targetId);
         if (open.isEmpty()) {
             if (!repository.hasReport(type, targetId)) {
                 throw new BusinessException(ErrorCode.CONTENT_REPORT_NOT_FOUND);

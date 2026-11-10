@@ -37872,7 +37872,7 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 | `AI_REPORT` | `HIDE`·`RESTORE` | 원본 리포트가 아니라 살아 있는 공개본의 `hidden_at`(PM-001 D7, 위 "리포트 공개본" 절). 숨긴 동안 스터디장이 다시 공개할 수 없다. 복구는 숨김만 되돌리고, 그사이 철회됐으면 철회 상태 그대로다 |
 | 그 밖(`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
 
-- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
+- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다. 그 사이 들어온 열린 신고는 닫지 않고(`closedReportCount=0`) 다음 판정이 처리한다. 숨긴 글·댓글은 앱에서 신고할 수 없다(`404 CONTENT_REPORT_TARGET_NOT_FOUND`).
 - 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다). 살아 있는 공개본이 없는 AI 리포트 숨김도 같다.
 - 채팅은 삭제가 이미 톰스톤(원문은 DB에 남음)이라 숨김을 두지 않는다. 지운 채팅의 이미지는 파일 ID로 새 URL을 받을 수 없다(`403 MEDIA_ACCESS_DENIED`, 파일은 증거라 지우지 않는다).
 - 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). AI 리포트는 작성자 대신 공개본을 공개한 스터디장이 받는다. 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
