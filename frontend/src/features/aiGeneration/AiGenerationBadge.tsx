@@ -30,7 +30,8 @@ export function AiGenerationBadge({
   if (!display) return null;
   const { label, icon, colors } = aiGenerationBadgeAppearance(display, context);
   return (
-    <View accessibilityLabel={`생성 방식: ${label}`} style={styles.container}>
+    // 스크린리더는 화면 문구('AI 추천' 등) 대신 만든 방식 원문('AI로 생성됨' 등)을 읽는다.
+    <View accessibilityLabel={`생성 방식: ${display.label}`} style={styles.container}>
       <View style={styles.row}>
         <View
           style={[styles.badge, { backgroundColor: colors.background, borderColor: colors.border }]}

@@ -41,12 +41,15 @@ const ICONS: Record<AiGenerationTone, AiGenerationBadgeIcon> = {
   unknown: 'help-circle-outline',
 };
 
-/** 차분한 네이비·블루 계열. 실패만 구분되도록 낮은 채도의 적색을 쓴다. */
+/**
+ * 차분한 네이비·블루 계열. 실패만 구분되도록 낮은 채도의 적색을 쓰고,
+ * 이력 확인 불가는 기본 양식과 색으로도 구분되게 흰 바탕 테두리형으로 둔다.
+ */
 export const AI_BADGE_COLORS: Record<AiGenerationTone, AiGenerationBadgeColors> = {
   ai: { background: '#EAF0FB', border: '#C9D6EE', text: '#1E3A6E' },
-  default: { background: '#F1F4F8', border: '#DCE3EC', text: '#3E4C63' },
+  default: { background: '#EDF1F7', border: '#D5DEEA', text: '#3E4C63' },
   failed: { background: '#FDF1F0', border: '#F4D3CF', text: '#A6332A' },
-  unknown: { background: '#F3F4F6', border: '#E2E5EA', text: '#5B6472' },
+  unknown: { background: '#FFFFFF', border: '#C4CAD3', text: '#5B6472' },
 };
 
 export function aiGenerationBadgeAppearance(
