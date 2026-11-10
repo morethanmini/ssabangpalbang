@@ -53,6 +53,12 @@ export function aiGenerationDisplay(
   return { label: base.label, tone: base.tone, detail };
 }
 
+/**
+ * AI 안내 회색 글자 색. 흰 바탕 5.3:1, 리포트 상단(#EEF2F8) 4.7:1, 챗봇 민트 말풍선(#E4F4EA) 4.7:1로
+ * 작은 글자 WCAG AA(4.5:1)를 넘기면서 보조 글자 톤을 유지한다.
+ */
+export const AI_CAPTION_COLOR = '#646C77';
+
 /** 표시 문구를 고르는 화면. 지정하지 않으면 리포트 상세 문구를 쓴다. */
 export type AiGenerationCaptionContext = 'checklist' | 'report';
 

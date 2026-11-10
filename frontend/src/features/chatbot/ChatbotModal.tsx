@@ -34,6 +34,7 @@ import {
   isReportableChatbotAnswer,
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
+import { AI_CAPTION_COLOR } from '@/features/aiGeneration/aiGeneration';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
@@ -864,7 +865,7 @@ const styles = StyleSheet.create({
   // 사진 설명과 같은 크기·서체. 색만 민트 말풍선 위에서 읽히도록 체크리스트·리포트 안내와 같은 회색.
   greetingNote: {
     marginTop: 6,
-    color: '#6B7280',
+    color: AI_CAPTION_COLOR,
     fontSize: 11,
     lineHeight: 15,
     fontFamily: 'IBMPlexSansKR_400Regular',

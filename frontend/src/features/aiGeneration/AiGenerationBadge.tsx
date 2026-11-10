@@ -1,6 +1,7 @@
 import { StyleSheet, Text } from 'react-native';
 
 import {
+  AI_CAPTION_COLOR,
   type AiGeneration,
   aiGenerationCaption,
   type AiGenerationCaptionContext,
@@ -30,6 +31,6 @@ export function AiGenerationBadge({ value, context, onDark = false }: AiGenerati
 }
 
 const styles = StyleSheet.create({
-  caption: { marginTop: 4, fontSize: 11, lineHeight: 15, color: '#6B7280' },
+  caption: { marginTop: 4, fontSize: 11, lineHeight: 15, color: AI_CAPTION_COLOR },
   onDarkText: { color: '#FFFFFF' },
 });
