@@ -72,7 +72,8 @@ class ChatbotMessageServiceTest {
                 new ObjectMapper(),
                 publicPhotoService,
                 sourceReferenceRepository,
-                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null)
+                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null),
+                new ChatbotAiGenerationResolver(new ObjectMapper())
         );
         // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.
         lenient().when(sourceReferenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
@@ -103,6 +104,27 @@ class ChatbotMessageServiceTest {
                 .containsExactly("임장 리포트", "정상", "실거래");
         // 답변 본문과 근거 판정은 저장된 그대로다.
         assertThat(getMessages(null, 20).content().get(0).basisType()).isEqualTo("REPORT");
+    }
+
+    @Test
+    void 이력의_assistant_메시지에는_저장된_생성_방식으로_AI_생성_표시를_싣고_사용자_질문에는_싣지_않는다() {
+        ChatbotMessage question = message(
+                1L, ChatbotMessageRole.USER,
+                ChatbotMessageStatus.COMPLETED, "질문", null
+        );
+        ChatbotMessage answer = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "NONE"
+        );
+        ReflectionTestUtils.setField(answer, "generationJson",
+                "{\"mode\":\"LLM\",\"provider\":\"p\",\"modelName\":\"m\",\"promptVersion\":\"v\"}");
+        givenPage(List.of(question, answer), false, null);
+
+        List<ChatbotMessageListResponse.MessageBody> content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).aiGeneration()).isNull();
+        assertThat(content.get(1).aiGeneration().state().name()).isEqualTo("AI_GENERATED");
+        assertThat(content.get(1).aiGeneration().aiCall().name()).isEqualTo("CALLED");
     }
 
     @Test

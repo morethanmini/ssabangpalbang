@@ -52,6 +52,11 @@ class OpenApiDocumentationTest {
             }
         });
         assertThat(holders).contains("ReportDetailResponse", "ChecklistDetailBody");
+        // 챗봇 대화 이력의 메시지(AI-014 3단계)도 같은 AiGeneration 스키마만 참조한다.
+        // 질문 전송 응답의 MessageBody와 이름이 겹쳐 이력 메시지 스키마가 가려지지 않게 따로 이름을 둔다.
+        assertThat(holders).contains("ChatbotHistoryMessage");
+        assertThat(schemas.at("/ChatbotHistoryMessage/properties/placeSearch").isMissingNode()).isFalse();
+        assertThat(schemas.at("/MessageBody/properties/aiGeneration").isMissingNode()).isTrue();
     }
 
     @Test

@@ -15089,6 +15089,21 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
 - `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
 
+#### AI 생성 표시 (`aiGeneration`, S15P31F104-121 · AI-014 3단계)
+
+assistant 메시지에는 선택 필드 `aiGeneration: {state, aiCall}`이 붙는다(리포트 상세·체크리스트 조회와 같은 `AiGeneration` 스키마). 사용자 질문 메시지는 `null`이다. 챗봇에는 별도 실행 기록이 없어 **메시지 상태와 AI가 돌려준 답변 생성 방식(`generation.mode`, 서버 저장값)만으로** 정하고, 기록이 보장하지 않는 것은 `UNKNOWN`이다. 모델명·provider·프롬프트 버전은 응답에 없다. 성공 상태는 답변의 품질·사실을 보증하지 않는다.
+
+| 메시지 | `state` | `aiCall` |
+| --- | --- | --- |
+| `PENDING`·`PROCESSING` | `IN_PROGRESS` | `UNKNOWN` |
+| `FAILED` | `FAILED` | `UNKNOWN`(호출 전·후 실패를 구분하는 기록 없음) |
+| `COMPLETED`, 생성 방식 `LLM` | `AI_GENERATED` | `CALLED` |
+| `COMPLETED`, 생성 방식 `TRANSACTION`(실거래 집계 답변) | `DEFAULT_FORM` | `NOT_CALLED` |
+| `COMPLETED`, 생성 방식 `STATIC`(근거 부족 안내 문구) | `DEFAULT_FORM` | `UNKNOWN`(그 전에 질의 재작성 LLM이 호출됐을 수 있어 '미호출'로 표시하지 않음) |
+| `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값 | `UNKNOWN` | `UNKNOWN` |
+
+챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
+
 #### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
 
 주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 장소 질문이어도 검색 기준이 없으면(유효한 내 위치가 없고 단지 좌표도 없을 때) `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
