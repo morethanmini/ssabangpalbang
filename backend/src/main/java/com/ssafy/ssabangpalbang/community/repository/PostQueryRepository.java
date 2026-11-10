@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.community.repository;
 
+import com.querydsl.core.types.dsl.EnumExpression;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.Projections;
@@ -64,7 +65,7 @@ public class PostQueryRepository {
                 .select(Projections.constructor(
                         PostDetailRow.class,
                         post.id,
-                        post.boardType,
+                        visibleBoardType(post),
                         post.title,
                         post.content,
                         post.status,
@@ -224,7 +225,7 @@ public class PostQueryRepository {
                 .select(Projections.constructor(
                         PostListCardRow.class,
                         post.id,
-                        post.boardType,
+                        visibleBoardType(post),
                         post.title,
                         post.content,
                         post.autoReport,
@@ -432,13 +433,31 @@ public class PostQueryRepository {
                         .or(post.authorId.notIn(excludedAuthorIds));
     }
 
+    /** 앱에 보이는 게시판({@link com.ssafy.ssabangpalbang.community.domain.Post#getBoardType()}과 같은 규칙). */
+    private EnumExpression<BoardType> visibleBoardType(QPost post) {
+        // 바인드 파라미터로 넣으면 H2에서 cast(? as varchar(null))로 렌더돼 깨진다. HQL enum 리터럴로 둔다.
+        return Expressions.enumTemplate(
+                BoardType.class,
+                "case when {0} is not null then "
+                        + BoardType.class.getName() + "." + BoardType.RECRUIT.name()
+                        + " else {1} end",
+                post.studyId,
+                post.boardType
+        );
+    }
+
     private BooleanExpression boardTypeEquals(
             QPost post,
             BoardType boardType
     ) {
-        return boardType == null
-                ? post.boardType.ne(BoardType.RECRUIT)
-                : post.boardType.eq(boardType);
+        // 모집글은 FREE + study_id로 저장된다(V115). 전체·FREE에서는 빼고 RECRUIT에서만 낸다.
+        if (boardType == null) {
+            return post.studyId.isNull();
+        }
+        if (boardType == BoardType.RECRUIT) {
+            return post.studyId.isNotNull();
+        }
+        return post.boardType.eq(boardType).and(post.studyId.isNull());
     }
 
     /**

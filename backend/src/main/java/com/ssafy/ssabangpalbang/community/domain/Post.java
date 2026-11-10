@@ -99,7 +99,10 @@ public class Post {
         return post;
     }
 
-    /** MENTOR-06 모집글. 단지는 스터디의 단지를 그대로 쓴다. */
+    /**
+     * MENTOR-06 모집글. 단지는 스터디의 단지를 그대로 쓴다.
+     * DB에는 board_type FREE + study_id로 저장한다(V115: ck_post_board_type을 넓히지 않음).
+     */
     public static Post createRecruitPost(
             Long authorId,
             Long studyId,
@@ -109,7 +112,7 @@ public class Post {
     ) {
         Post post = createMemberPost(
                 authorId,
-                BoardType.RECRUIT,
+                BoardType.FREE,
                 title,
                 content,
                 Objects.requireNonNull(apartmentId)
@@ -171,6 +174,11 @@ public class Post {
                 AUTO_REPORT_SUMMARY_MAX_CODE_POINTS
         );
         return normalized.substring(0, end) + "…";
+    }
+
+    /** 앱에 보이는 게시판. 모집글(study_id 있음)은 저장값 FREE 대신 RECRUIT. 영속은 필드 접근이라 저장값은 그대로다. */
+    public BoardType getBoardType() {
+        return studyId != null ? BoardType.RECRUIT : boardType;
     }
 
     public void updateBoardType(BoardType boardType) {

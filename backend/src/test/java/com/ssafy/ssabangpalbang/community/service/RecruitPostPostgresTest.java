@@ -239,20 +239,43 @@ class RecruitPostPostgresTest {
 
     @Test
     void V115_제약이_모집글과_스터디_연결을_지킨다() {
+        // 게시판 CHECK는 넓히지 않았다(CD 가드는 DROP CONSTRAINT를 받지 않음). 모집글은 FREE로 저장한다.
+        long postId = createRecruit(seongdongStudy);
+        assertThat(jdbc.queryForObject("SELECT board_type FROM post WHERE id = ?", String.class, postId))
+                .isEqualTo("FREE");
+
         assertThatThrownBy(() -> jdbc.update(
                 "INSERT INTO post (board_type, author_id, title, content) VALUES ('RECRUIT', ?, '제목', '본문')",
                 leader
+        )).hasMessageContaining("ck_post_board_type");
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO post (board_type, author_id, title, content, study_id) VALUES ('INFORMATION', ?, '제목', '본문', ?)",
+                leader, study(gangnamApartment, leader)
         )).hasMessageContaining("ck_post_recruit_study");
         assertThatThrownBy(() -> jdbc.update(
                 "INSERT INTO post (board_type, author_id, title, content, study_id) VALUES ('FREE', ?, '제목', '본문', ?)",
                 leader, seongdongStudy
-        )).hasMessageContaining("ck_post_recruit_study");
-
-        createRecruit(seongdongStudy);
-        assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO post (board_type, author_id, title, content, study_id) VALUES ('RECRUIT', ?, '제목', '본문', ?)",
-                leader, seongdongStudy
         )).hasMessageContaining("uq_post_recruit_study");
+    }
+
+    @Test
+    void 자유게시판과_인기글에는_모집글이_섞이지_않는다() {
+        createRecruit(seongdongStudy);
+        long freePost = postCommandService.create(leader, new PostCreateRequest(
+                "FREE", "자유글", "본문", null, List.of()
+        )).postId();
+
+        List<PostListItemResponse> free = postQueryService.getPosts(
+                viewer, new PostListCondition("FREE", null, null, null, 20)
+        ).content();
+        assertThat(ids(free)).containsExactly(freePost);
+        assertThat(free.get(0).boardType()).isEqualTo(BoardType.FREE);
+
+        // 수정 응답도 상세처럼 RECRUIT로 보인다(저장값 FREE가 새지 않는다).
+        long recruitPost = recruitList(null, null, null, null).get(0).postId();
+        PostUpdateRequest retitle = new PostUpdateRequest();
+        retitle.setTitle("제목 바꿈");
+        assertThat(postCommandService.update(leader, recruitPost, retitle).boardType()).isEqualTo("RECRUIT");
     }
 
     private void assertRejected(long memberId, Long studyId, ErrorCode expected) {
