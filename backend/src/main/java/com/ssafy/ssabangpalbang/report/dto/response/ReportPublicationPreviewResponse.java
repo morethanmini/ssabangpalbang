@@ -18,6 +18,8 @@ public record ReportPublicationPreviewResponse(
         @Schema(description = "BE-010 개인정보 확인이 필요하거나 AI 출력 금칙어(HARMFUL, AI-014)가 있는 문장 필드의 키와 사유. "
                 + "문장 원문은 넣지 않는다. 걸린 필드(문장 단위 필드)만 공개를 보류하고 스터디장이 가림으로 해소한다")
         List<TextRisk> textRisks,
+        @Schema(description = "BE-010 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). "
+                + "원본 문장이 바뀌어 적용되지 않는 가림은 넣지 않는다. 되돌리기 대상이다") List<String> hiddenTextFieldKeys,
         int includedPhotoCount,
         List<ReportPublicationContent.ExcludedPhoto> excludedPhotos,
         @Schema(description = "내가 찍은 사진과 최신 비식별 사본. previewUrl은 READY 사본만") List<MyPhoto> myPhotos

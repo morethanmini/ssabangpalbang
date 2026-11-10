@@ -40,6 +40,7 @@ import {
   publicationStatusLine,
   type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
+import { PublicationTextRiskCard } from '@/features/report/PublicationTextRiskCard';
 import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 import { useStudyDetail } from '@/features/study/useStudyDetail';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
@@ -368,6 +369,13 @@ export default function ReportPublicationSettingsScreen() {
               ))}
             </View>
           ) : null}
+
+          <PublicationTextRiskCard
+            reportId={reportId}
+            isLeader={isLeader}
+            preview={preview}
+            disabled={busy}
+          />
 
           {isLeader ? (
             <View style={styles.card}>

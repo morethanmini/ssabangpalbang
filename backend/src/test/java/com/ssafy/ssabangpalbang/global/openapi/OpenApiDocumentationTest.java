@@ -96,6 +96,31 @@ class OpenApiDocumentationTest {
     }
 
     @Test
+    void ReportPublicationPreviewExposesTextFieldKeysWithoutTextOrHashes() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        JsonNode preview = schemas.at("/ReportPublicationPreviewResponse/properties");
+        assertThat(preview.has("textRisks")).isTrue();
+        assertThat(preview.at("/hiddenTextFieldKeys/type").asText()).isEqualTo("array");
+        assertThat(preview.at("/hiddenTextFieldKeys/items/type").asText()).isEqualTo("string");
+
+        JsonNode textRisk = schemas.at("/TextRisk/properties");
+        List<String> riskFields = new java.util.ArrayList<>();
+        textRisk.fieldNames().forEachRemaining(riskFields::add);
+        assertThat(riskFields).containsExactlyInAnyOrder("fieldKey", "reasons");
+
+        // BE-010: 공개 전 점검은 필드 키·사유만 준다. 원문·치환문·원본 해시는 응답 스키마에 없어야 한다.
+        assertThat(preview.toString() + textRisk)
+                .doesNotContain("resolvedText", "originalHash", "sourceTextSha256",
+                        "replacementText", "originalText");
+    }
+
+    @Test
     void FcmTokenOperationsArePublished() throws Exception {
         String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

@@ -37431,6 +37431,7 @@ POST 요청:
   "consent": { "requiredCount": 3, "consentedCount": 2, "requiredOfMe": true, "consentedByMe": false },
   "textRiskCount": 0,
   "textRisks": [],
+  "hiddenTextFieldKeys": [],
   "includedPhotoCount": 1,
   "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }],
   "myPhotos": [
@@ -37448,6 +37449,8 @@ POST 요청:
 ```
 
 `textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `HARMFUL`(AI 문장의 커뮤니티 금칙어 — BE-028이 즉시 차단하는 사유 중 개인정보가 아닌 메신저·오픈채팅 초대 링크와 불법 도박·조건만남 홍보, AI-014 AC2·P11-D3, 2026-11-10 추가), `CHECK_FAILED`(검사 실패). `HARMFUL`이 걸린 필드(문장 단위 필드)는 다른 위험 필드처럼 공개가 보류되고 스터디장이 가림으로 해소한다. 원본 리포트와 기존 가림은 바뀌지 않으며, 스터디 참여자는 리포트 상세에서 원래 AI 문장을 계속 본다(공개본에만 적용). `textRiskCount`는 `textRisks` 개수와 같다.
+
+`hiddenTextFieldKeys`(BE-010, 2026-11-10 추가): 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). 가린 필드는 위험이 해소돼 `textRisks`에서 빠지므로, 앱은 이 목록으로 되돌리기를 보여 준다. 리포트가 다시 생성돼 원본 문장이 바뀐 가림은 적용되지 않으므로 넣지 않는다(그 필드는 다시 `textRisks`에 나온다). 필드 키만 담고 원문·해시는 넣지 않는다. 공개 전 점검을 볼 수 있는 참여자에게도 키만 내려가며(원문 추정 위험 없음), 가리기·되돌리기 화면과 API는 스터디장만 쓴다.
 
 `blockers`: `REPORT_NOT_READY`, `CONSENT_MISSING`, `TEXT_RISK`. `myPhotos`는 내가 찍은 사진과 최신 비식별 사본이며 `previewUrl`은 `READY` 사본일 때만 있다(원본 URL은 주지 않는다).
 

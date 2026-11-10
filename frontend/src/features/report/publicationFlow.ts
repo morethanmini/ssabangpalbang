@@ -34,6 +34,10 @@ export interface PublicationPreview {
     consentedByMe: boolean;
   };
   textRiskCount: number;
+  /** BE-010 위험 문장 위치·사유(원문 없음). 구버전 서버에는 없다. publicationText.ts 참고. */
+  textRisks?: { fieldKey: string; reasons: string[] }[];
+  /** BE-010 지금 적용 중인 스터디장 가림 필드 키. 구버전 서버에는 없다. */
+  hiddenTextFieldKeys?: string[];
   includedPhotoCount: number;
   excludedPhotos: { reason: string; count: number }[];
   myPhotos: PublicationMyPhoto[];
