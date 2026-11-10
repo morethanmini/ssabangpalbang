@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.report.service;
 
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.media.deidentification.DeidReleaseCodec;
+import com.ssafy.ssabangpalbang.media.deidentification.DeidentificationTaskService;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivative;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivativeKind;
 import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
@@ -17,19 +19,26 @@ import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.report.domain.ReportPublicationWithdrawReason;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoRedactionRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
 import com.ssafy.ssabangpalbang.report.repository.ReportPhotoRedactionRepository;
+import com.ssafy.ssabangpalbang.report.repository.ReportPhotoRedactionRepository.DerivativeDetections;
 import com.ssafy.ssabangpalbang.report.repository.ReportPhotoRedactionRepository.PhotoTarget;
 import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository;
 import com.ssafy.ssabangpalbang.report.repository.ReportPublicationRepository.SourceRow;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * FE-004 공개 전 마스킹 수동 보완(작성자 본인).
@@ -43,8 +52,11 @@ import java.util.Objects;
  *       그 사본이 살아 있는 공개본에 들어 있으면 공개본을 내린다(사진 승인 철회와 같은 규칙).</li>
  *   <li>작성자가 본 사본보다 새 사본이 생겼으면(다른 기기·재처리) 409로 막는다.</li>
  *   <li>REVIEW_REQUIRED 사본은 가릴 곳이 없다고 확인(boxes 비움)하면 그대로 READY가 된다. 자동 승인은 하지 않는다.</li>
+ *   <li>S15P31F104-289 가리기 취소: 자동 가리기가 잘못 가린 상자(releasable)를 골라 풀어 달라고 하면, 원본에서 다시 가리도록
+ *       GPU 작업(PENDING)을 만든다. 공개 중인 사진은 막고(공개 전까지만), GPU가 진짜 얼굴·번호판으로 보면 계속 가린다.</li>
  * </ul>
  */
+@Slf4j
 @Service
 public class ReportPhotoRedactionService {
 
@@ -60,6 +72,8 @@ public class ReportPhotoRedactionService {
     private final MediaAccessUrlProvider accessUrlProvider;
     private final PhotoRedactionImageRenderer renderer;
     private final PhotoRedactionStorageClient storage;
+    private final DeidReleaseCodec releaseCodec;
+    private final Clock clock;
     private final TransactionTemplate readOnly;
     private final TransactionTemplate writable;
 
@@ -73,7 +87,9 @@ public class ReportPhotoRedactionService {
             MediaAccessUrlProvider accessUrlProvider,
             PhotoRedactionImageRenderer renderer,
             PhotoRedactionStorageClient storage,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            DeidReleaseCodec releaseCodec,
+            Clock clock
     ) {
         this.memberRepository = memberRepository;
         this.publicationRepository = publicationRepository;
@@ -84,6 +100,8 @@ public class ReportPhotoRedactionService {
         this.accessUrlProvider = accessUrlProvider;
         this.renderer = renderer;
         this.storage = storage;
+        this.releaseCodec = releaseCodec;
+        this.clock = clock;
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
         this.writable = new TransactionTemplate(transactionManager);
@@ -95,6 +113,7 @@ public class ReportPhotoRedactionService {
         MediaAccessUrl original = accessUrlProvider.issue(target.photoFileId());
         boolean viewable = isRedactable(target);
         MediaAccessUrl copy = viewable ? accessUrlProvider.issue(target.derivativeFileId()) : null;
+        DerivativeDetections detections = redactionRepository.findDetections(target.derivativeId()).orElse(null);
         return new ReportPhotoReviewResponse(
                 target.fieldRecordId(),
                 target.derivativeId(),
@@ -104,7 +123,132 @@ public class ReportPhotoRedactionService {
                 original.expiresAt(),
                 copy == null ? null : copy.url(),
                 copy == null ? null : copy.expiresAt(),
-                viewable
+                viewable,
+                viewable && isAutoRedacted(detections) ? detectedBoxes(detections) : List.of(),
+                releaseState(target, detections)
+        );
+    }
+
+    /**
+     * S15P31F104-289 자동으로 가린 상자 중 작성자가 고른 것을 풀도록 원본에서 다시 가리는 GPU 작업을 만든다.
+     * 이전에 풀린 상자도 함께 보내야 새 사본에서 다시 가려지지 않는다. 결과는 review의 release로 확인한다.
+     */
+    public ReportPhotoRedactionResponse release(
+            Long memberId,
+            Long reportId,
+            Long fieldRecordId,
+            ReportPhotoReleaseRequest request
+    ) {
+        return writable.execute(status -> {
+            PhotoTarget locked = authorTarget(memberId, reportId, fieldRecordId, true);
+            requireBase(locked, request.baseDerivativeId());
+            DerivativeDetections detections = redactionRepository.findDetections(locked.derivativeId())
+                    .filter(ReportPhotoRedactionService::isAutoRedacted)
+                    .orElseThrow(() -> new BusinessException(
+                            ErrorCode.MEDIA_DERIVATIVE_STATE_CONFLICT,
+                            Map.of("reason", "NOT_AUTO_REDACTED")
+                    ));
+            if (publicationRepository.livePublicationHasPhoto(reportId, List.of(locked.derivativeId()))) {
+                throw new BusinessException(ErrorCode.REPORT_PHOTO_RELEASE_PUBLISHED);
+            }
+
+            List<DeidReleaseCodec.ReleaseBox> boxes = new ArrayList<>();
+            for (DeidReleaseCodec.ReleaseResult previous : releaseCodec.releaseResults(detections.detections())) {
+                if (previous.released()) {
+                    boxes.add(new DeidReleaseCodec.ReleaseBox(
+                            previous.kind(), previous.box(), null, null, null, true));
+                }
+            }
+            List<DeidReleaseCodec.DetectedBox> detected = releaseCodec.detectedBoxes(detections.detections());
+            Set<String> picked = new HashSet<>();
+            for (ReportPhotoReleaseRequest.BoxRef ref : request.boxes()) {
+                DeidReleaseCodec.DetectedBox box = detected.stream()
+                        .filter(candidate -> candidate.kind().equals(ref.kind()))
+                        .filter(candidate -> candidate.index() == ref.index())
+                        .filter(DeidReleaseCodec.DetectedBox::releasable)
+                        .findFirst()
+                        .orElseThrow(() -> invalidReleaseBox(ref));
+                if (!picked.add(ref.kind() + ":" + ref.index())) {
+                    throw invalidReleaseBox(ref);
+                }
+                boxes.add(new DeidReleaseCodec.ReleaseBox(
+                        box.kind(), box.box(), box.score(), box.detector(), box.releaseCheck(), false));
+            }
+
+            publicationRepository.deletePhotoApprovals(fieldRecordId);
+            FileDerivative created = derivativeService.request(
+                    locked.photoFileId(),
+                    FileDerivativeKind.PUBLIC_REDACTED,
+                    DeidentificationTaskService.PROCESSOR
+            );
+            created.recordDetections(
+                    null,
+                    releaseCodec.releaseRequest(memberId, clock.instant().toString(), locked.derivativeId(), boxes),
+                    clock.instant()
+            );
+            log.info("가리기 취소를 요청했습니다. memberId={}, reportId={}, fieldRecordId={}, baseDerivativeId={}, "
+                            + "derivativeId={}, requestedBoxes={}",
+                    memberId, reportId, fieldRecordId, locked.derivativeId(), created.getId(), request.boxes().size());
+            return new ReportPhotoRedactionResponse(
+                    created.getId(),
+                    created.getVersion(),
+                    created.getStatus(),
+                    false
+            );
+        });
+    }
+
+    private static boolean isAutoRedacted(DerivativeDetections detections) {
+        return detections != null
+                && DeidentificationTaskService.PROCESSOR.equals(detections.processor())
+                && detections.detections() != null;
+    }
+
+    private List<ReportPhotoReviewResponse.DetectedBox> detectedBoxes(DerivativeDetections detections) {
+        return releaseCodec.detectedBoxes(detections.detections()).stream()
+                .map(box -> new ReportPhotoReviewResponse.DetectedBox(
+                        box.kind(), box.index(), box.box(), box.releasable()))
+                .toList();
+    }
+
+    private ReportPhotoReviewResponse.ReleaseState releaseState(
+            PhotoTarget target,
+            DerivativeDetections detections
+    ) {
+        if (detections == null || detections.detections() == null) {
+            return null;
+        }
+        boolean pending = target.derivativeStatus() == FileDerivativeStatus.PENDING;
+        if (releaseCodec.releaseFailed(detections.detections())) {
+            return new ReportPhotoReviewResponse.ReleaseState(pending, true, List.of());
+        }
+        if (!releaseCodec.hasRelease(detections.detections())) {
+            return null;
+        }
+        if (pending || target.derivativeStatus() == FileDerivativeStatus.FAILED) {
+            return new ReportPhotoReviewResponse.ReleaseState(pending, !pending, List.of());
+        }
+        List<DeidReleaseCodec.ReleaseResult> results = releaseCodec.releaseResults(detections.detections());
+        if (results.isEmpty()) {
+            // 가리기 취소를 모르는 처리기가 만든 사본이면 모든 상자를 그대로 가렸다.
+            results = releaseCodec.releaseBoxes(detections.detections()).stream()
+                    .map(box -> new DeidReleaseCodec.ReleaseResult(box.kind(), box.box(), false, "NOT_SUPPORTED"))
+                    .toList();
+        }
+        return new ReportPhotoReviewResponse.ReleaseState(
+                false,
+                false,
+                results.stream()
+                        .map(result -> new ReportPhotoReviewResponse.ReleaseResult(
+                                result.kind(), result.box(), result.released(), result.reason()))
+                        .toList()
+        );
+    }
+
+    private static BusinessException invalidReleaseBox(ReportPhotoReleaseRequest.BoxRef ref) {
+        return new BusinessException(
+                ErrorCode.INVALID_INPUT_VALUE,
+                Map.of("field", "boxes", "kind", ref.kind(), "index", ref.index())
         );
     }
 

@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoRedactionRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoReviewResponse;
 import com.ssafy.ssabangpalbang.report.service.ReportPhotoRedactionService;
@@ -62,9 +63,30 @@ public class ReportPhotoRedactionController {
         );
     }
 
+    @PostMapping("/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/releases")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "잘못 가린 부분 가리기 취소",
+            description = "사진 작성자 본인만. review의 detectedBoxes 중 releasable=true인 상자(kind·index, 최대 20개)를 고르면 "
+                    + "원본에서 다시 가리는 작업(PENDING 사본)을 만듭니다. GPU가 사람 얼굴·번호판일 수 있다고 보면 그 상자는 계속 가립니다. "
+                    + "결과는 review의 release로 확인합니다(처리 중 pending=true). 이전 사본 승인은 지우므로 새 사본을 다시 승인해야 공개됩니다. "
+                    + "baseDerivativeId가 최신이 아니거나 자동 가리기 사본이 아니면 409 MEDIA_DERIVATIVE_STATE_CONFLICT, "
+                    + "공개 중인 사진이면 409 REPORT_PHOTO_RELEASE_PUBLISHED, 풀 수 없는 상자면 400입니다.")
+    public ApiResponse<ReportPhotoRedactionResponse> release(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId,
+            @PathVariable @Positive Long fieldRecordId,
+            @Valid @RequestBody ReportPhotoReleaseRequest request
+    ) {
+        return ApiResponse.success(
+                Code.RELEASE_SUCCESS,
+                service.release(member.memberId(), reportId, fieldRecordId, request)
+        );
+    }
+
     private enum Code implements ResponseCode {
         REVIEW_SUCCESS("REPORT_PUBLICATION_PHOTO_REVIEW_SUCCESS", "사진 원본과 공개 사본을 조회했습니다."),
-        REDACT_SUCCESS("REPORT_PUBLICATION_PHOTO_REDACT_SUCCESS", "사진 공개 사본을 다시 만들었습니다.");
+        REDACT_SUCCESS("REPORT_PUBLICATION_PHOTO_REDACT_SUCCESS", "사진 공개 사본을 다시 만들었습니다."),
+        RELEASE_SUCCESS("REPORT_PUBLICATION_PHOTO_RELEASE_REQUESTED", "가리기 취소를 요청했습니다.");
 
         private final String code;
         private final String message;

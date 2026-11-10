@@ -23,6 +23,32 @@ export interface PhotoReview {
   copyUrl: string | null;
   copyUrlExpiresAt: string | null;
   redactable: boolean;
+  /** 자동으로 가린 상자(사본 픽셀). 자동 가리기 사본이 아니면 빈 목록. 예전 서버는 안 줄 수 있다. */
+  detectedBoxes?: DetectedBox[];
+  /** 최신 사본이 가리기 취소로 만든 것이면 그 결과. */
+  release?: ReleaseState | null;
+}
+
+/** S15P31F104-289 가리기 취소. */
+export type BoxKind = 'FACE' | 'PLATE';
+
+export interface DetectedBox {
+  kind: BoxKind | string;
+  index: number;
+  /** [x, y, width, height] */
+  box: number[];
+  releasable: boolean;
+}
+
+export interface ReleaseState {
+  pending: boolean;
+  failed: boolean;
+  results: { kind: string; box: number[]; released: boolean; reason: string | null }[];
+}
+
+export interface BoxRef {
+  kind: string;
+  index: number;
 }
 
 export interface RedactionResult {
@@ -113,6 +139,38 @@ export function imageBoxToView(box: ImageBox, frame: ImageFrame): ImageBox | nul
     width: box.width * fitted.scale,
     height: box.height * fitted.scale,
   };
+}
+
+/** 서버 상자 [x, y, w, h]를 화면 계산용 영역으로. 모양이 틀리면 null. */
+export function toImageBox(box: readonly number[]): ImageBox | null {
+  const [x, y, width, height] = box;
+  if (box.length !== 4 || !box.every(Number.isFinite)) return null;
+  if (x === undefined || y === undefined || width === undefined || height === undefined) return null;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+/** 가리기 취소를 요청할 수 있는 상자. 사본을 볼 수 있을 때만. */
+export function releasableBoxes(review: PhotoReview): DetectedBox[] {
+  if (!review.redactable || review.copyUrl === null) return [];
+  return (review.detectedBoxes ?? []).filter((box) => box.releasable && toImageBox(box.box));
+}
+
+export const boxKey = (box: BoxRef) => `${box.kind}:${box.index}`;
+
+/** 가리기 취소 결과 안내. 보여 줄 게 없으면 null. */
+export function releaseResultMessage(release: ReleaseState | null | undefined): string | null {
+  if (!release) return null;
+  if (release.failed) {
+    return release.pending
+      ? '가리기 취소를 처리하지 못해 원래대로 다시 가리는 중이에요.'
+      : '가리기 취소를 처리하지 못해 원래대로 다시 가렸어요.';
+  }
+  if (release.pending) return '고른 곳의 가리기를 푸는 중이에요. 잠시만 기다려 주세요.';
+  const released = release.results.filter((result) => result.released).length;
+  const kept = release.results.length - released;
+  if (released > 0 && kept === 0) return `${released}곳의 가리기를 풀었어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
+  if (released === 0) return '사람 얼굴·번호판으로 보여서 가리기를 풀 수 없었어요.';
+  return `${released}곳은 풀었고, ${kept}곳은 사람 얼굴·번호판으로 보여 계속 가렸어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
 }
 
 /** 영역을 더 그릴 수 있는지(서버 최대 개수). */

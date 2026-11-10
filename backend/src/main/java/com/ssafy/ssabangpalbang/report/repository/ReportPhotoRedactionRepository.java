@@ -62,6 +62,24 @@ public class ReportPhotoRedactionRepository {
                 .optional();
     }
 
+    /** S15P31F104-289 가리기 취소. 사본을 만든 처리기와 상자 기록(detections jsonb 문자열). */
+    public Optional<DerivativeDetections> findDetections(Long derivativeId) {
+        if (derivativeId == null) {
+            return Optional.empty();
+        }
+        return jdbc.sql("""
+                        SELECT processor, detections::text AS detections
+                        FROM file_derivative
+                        WHERE id = :derivativeId
+                        """)
+                .param("derivativeId", derivativeId)
+                .query((rs, row) -> new DerivativeDetections(rs.getString("processor"), rs.getString("detections")))
+                .optional();
+    }
+
+    public record DerivativeDetections(String processor, String detections) {
+    }
+
     public record PhotoTarget(
             Long fieldRecordId,
             Long authorId,
