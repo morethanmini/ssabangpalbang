@@ -375,16 +375,17 @@ public class ReportPublicationService {
         int unavailable = 0;
         for (ReportPublicationContent.Photo photo : content.photos()) {
             Long fileId = servableFileIds.get(photo.derivativeId());
-            if (fileId == null) {
+            // 사본 파일이 만료(작성자 파기 등)돼 URL이 안 나오면 사본이 내려간 것과 같게 센다. url null인 사진은 내보내지 않는다.
+            MediaAccessUrl url = fileId == null ? null : urls.get(fileId);
+            if (url == null) {
                 unavailable++;
                 continue;
             }
-            MediaAccessUrl url = urls.get(fileId);
             photos.add(new ReportPublicationResponse.PhotoView(
                     photo.derivativeId(),
                     photo.category(),
-                    url == null ? null : url.url(),
-                    url == null ? null : url.expiresAt()
+                    url.url(),
+                    url.expiresAt()
             ));
         }
         List<ExcludedPhoto> excluded = new ArrayList<>(content.excludedPhotos());
