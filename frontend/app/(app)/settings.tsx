@@ -156,7 +156,8 @@ function AccountRow({
     | 'person-remove-outline'
     | 'people-outline'
     | 'reader-outline'
-    | 'ban-outline';
+    | 'ban-outline'
+    | 'shield-checkmark-outline';
   onPress: () => void;
   title: string;
   tone?: 'default' | 'danger';
@@ -769,6 +770,17 @@ export default function SettingsScreen() {
 
         <SectionTitle>계정</SectionTitle>
         <View style={styles.card}>
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="리뷰에 붙는 거주 인증 상태를 확인해요. 선택 사항이에요."
+                icon="shield-checkmark-outline"
+                onPress={() => router.push('/(app)/residence-verification')}
+                title="거주 인증"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
           {MEMBER_BLOCK_ENABLED && !isCoreTrack && (
             <>
               <AccountRow

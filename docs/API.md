@@ -49,8 +49,8 @@
 | --- | --- | --- |
 | POST `/api/v1/residence-evidence-files` | 앱 JWT. `{contentType, sizeBytes}`(JPEG·PNG, 10MiB 이하) | `201` `{fileId, uploadUrl, method, requiredHeaders, expiresAt}`, no-store. 주소는 저장·공유하지 않는다 |
 | POST `/api/v1/residence-applications` | 앱 JWT. `{apartmentId, documentType(MAIL·BILL_CAPTURE), evidenceFileIds(1~3, 중복 불가), identityVerificationRequestId}` | `201` 신청(`ApplicationView`). 본인확인 결과를 같은 트랜잭션에서 이 신청에 소비한다 |
-| GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개), latest는 가장 최근 신청. 없으면 각각 null |
-| POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`만. `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
+| GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개, `validUntil`이 지났으면 만료 작업 전이라도 null), latest는 가장 최근 신청. 없으면 각각 null |
+| POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`이고 `supplementDueAt` 전만(지났으면 `409`). `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
 | POST `.../residence-applications/{id}/cancel` | 앱 JWT, 본인 신청, 열린 상태만(다시 보내면 그대로) | `CANCELED`. 증빙 원본 파기 예약을 지금으로, 본인확인 이름 즉시 파기 |
 | POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`만 ("이사했어요") | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다 |
 | GET `/api/v1/admin/review/residence-applications` | 관리자 세션·REVIEW·지정 심사자. `status?`, `page`(0~), `size`(1~50) | `PageResponse`. status가 없으면 열린 신청, 오래 기다린 순 |

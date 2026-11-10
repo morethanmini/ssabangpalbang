@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Href, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -56,6 +57,7 @@ import {
 import { ReviewStarInput } from '@/features/apartmentReview/ReviewStars';
 import { useMyProfile } from '@/features/member/api/useMyProfile';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 /** 입력이 멈춘 뒤 이만큼 지나면 임시 입력을 기기에 쓴다. */
 const DRAFT_SAVE_DELAY_MS = 600;
@@ -84,6 +86,7 @@ export function ApartmentReviewFormSheet({
   onSaved,
 }: ApartmentReviewFormSheetProps) {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const profileQuery = useMyProfile();
   const memberKey =
@@ -296,6 +299,28 @@ export function ApartmentReviewFormSheet({
               <Text style={styles.hint}>
                 본인이 고르는 값이에요. 실제 거주·임장 인증 배지는 따로 표시돼요.
               </Text>
+              {form.experienceType === 'RESIDENT' && !isCoreTrack ? (
+                <Pressable
+                  accessibilityHint="리뷰 작성을 닫고 거주 인증 화면으로 가요. 쓰던 내용은 남아요."
+                  accessibilityRole="link"
+                  disabled={pending}
+                  onPress={() => {
+                    close();
+                    router.push(
+                      `/(app)/residence-verification?${new URLSearchParams({
+                        apartmentId: String(apartmentId),
+                        ...(apartmentName ? { apartmentName } : {}),
+                      }).toString()}` as Href,
+                    );
+                  }}
+                  style={styles.residenceLink}
+                >
+                  <Ionicons color={DARK_GREEN_COLOR} name="shield-checkmark-outline" size={16} />
+                  <Text style={styles.residenceLinkText}>
+                    거주 인증 받기 (선택) · 인증 없이도 리뷰는 남길 수 있어요
+                  </Text>
+                </Pressable>
+              ) : null}
 
               <Text style={styles.label}>후기 (선택)</Text>
               <TextInput
@@ -409,6 +434,18 @@ const styles = StyleSheet.create({
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 },
   ratingValue: { color: LABEL_COLOR, fontSize: 14, fontWeight: '700' },
   hint: { color: MUTED_TEXT_COLOR, fontSize: 12, lineHeight: 18, marginTop: 6 },
+  residenceLink: {
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: BORDER_COLOR,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  residenceLinkText: { flex: 1, color: DARK_GREEN_COLOR, fontSize: 12, fontWeight: '700' },
   experienceRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   experience: {
     flex: 1,
