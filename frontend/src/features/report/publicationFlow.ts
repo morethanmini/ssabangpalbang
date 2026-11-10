@@ -105,6 +105,15 @@ export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto
   );
 }
 
+/** Limit automatic URL issuance; users can still refresh manually. */
+export function photoRefreshInterval(
+  photos: readonly PublicationMyPhoto[],
+  updates: number,
+  failed = false,
+): number | false {
+  return !failed && updates < 12 && photoPreapprovalNeedsRefresh(photos) ? 10000 : false;
+}
+
 /** 원본·사본 비교와 추가 가림 화면으로 들어갈 수 있는지(READY·REVIEW_REQUIRED 사본). */
 export function canReviewPhoto(photo: PublicationMyPhoto): boolean {
   return (

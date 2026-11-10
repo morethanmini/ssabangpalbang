@@ -145,3 +145,13 @@ test('임장이 끝난 뒤 미리 정하기를 하면 리포트 공개 화면으
     );
   }
 });
+
+test('자동 갱신은 10초 간격이며 12회 또는 오류 뒤 중단한다', async () => {
+  const { photoRefreshInterval } = await import('./publicationFlow.ts');
+  const pending = [photo({ derivativeStatus: 'PENDING' })];
+  assert.equal(photoRefreshInterval(pending, 1), 10000);
+  assert.equal(photoRefreshInterval(pending, 11), 10000);
+  assert.equal(photoRefreshInterval(pending, 12), false);
+  assert.equal(photoRefreshInterval(pending, 1, true), false);
+  assert.equal(photoRefreshInterval([], 1), false);
+});

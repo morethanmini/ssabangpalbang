@@ -34,7 +34,7 @@ import {
   canApprovePhoto,
   canReviewPhoto,
   photoPreviewKey,
-  photoPreapprovalNeedsRefresh,
+  photoRefreshInterval,
   photoStatusLabel,
   publicationFlowErrorMessage,
   publicationStatusLine,
@@ -104,7 +104,11 @@ export default function ReportPublicationSettingsScreen() {
     enabled: isValidReportId,
     queryFn: () => getPublicationPreview(reportId),
     refetchInterval: (query) =>
-      photoPreapprovalNeedsRefresh(query.state.data?.myPhotos ?? []) ? 2000 : false,
+      photoRefreshInterval(
+        query.state.data?.myPhotos ?? [],
+        query.state.dataUpdateCount,
+        query.state.status === 'error',
+      ),
   });
 
   const mutation = useMutation({
