@@ -53,12 +53,12 @@ class TtsScriptsTest {
     void 마무리는_개수와_못_본_항목을_말한다() {
         assertThat(TtsScripts.visitWrapUp(20, 17, 12, 3, 3, List.of("주차장", "관리비")))
                 .isEqualTo("오늘 임장 수고 많았어요. 체크리스트 스무 개 중 열일곱 개를 확인했어요. "
-                        + "사진 열두 장과 녹음 세 개를 남겼어요. 아직 '주차장', '관리비' 등 항목은 확인하지 않았어요. "
-                        + "리포트가 완성되면 알려 드릴게요.");
+                        + "사진 열두 장과 녹음 세 개를 남겼어요. 어라, 아직 '주차장', '관리비' 등 항목은 확인하지 않았네요? "
+                        + "임장 리포트를 만들고 있어요. 리포트가 생성될 때까지 잠시만 기다려 주세요.");
         assertThat(TtsScripts.visitWrapUp(5, 5, 0, 0, 0, List.of()))
-                .isEqualTo("오늘 임장 수고 많았어요. 체크리스트 다섯 개를 모두 확인했어요. 리포트가 완성되면 알려 드릴게요.");
+                .isEqualTo("오늘 임장 수고 많았어요. 체크리스트 다섯 개를 모두 확인했어요. " + TtsScripts.WRAP_UP_CLOSING);
         assertThat(TtsScripts.visitWrapUp(5, 4, 1, 0, 1, List.of()))
-                .contains("사진 한 장을 남겼어요.", "아직 확인하지 않은 항목이 한 개 있어요.");
+                .contains("사진 한 장을 남겼어요.", "어라, 아직 확인하지 않은 항목이 한 개 있네요?");
     }
 
     @Test

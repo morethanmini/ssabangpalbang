@@ -144,7 +144,7 @@ class TtsPostgresTest {
         JsonNode claim = data(worker("/claim", WORKER).andExpect(status().isOk()));
         long taskId = claim.path("taskId").asLong();
         String lease = claim.path("leaseToken").asText();
-        assertThat(claim.path("voice").asText()).isEqualTo("BASIC");
+        assertThat(claim.path("voice").asText()).isEqualTo("PLAYFUL");
         assertThat(claim.path("attemptNo").asInt()).isEqualTo(1);
         assertThat(claim.path("text").asText()).startsWith("오늘 임장 수고 많았어요.");
         worker("/claim", WORKER).andExpect(status().isNoContent());
@@ -185,13 +185,22 @@ class TtsPostgresTest {
     @Test
     void 사진_분석이_성공했는데_추천이_없으면_추천_없음을_말하고_실패면_말하지_않는다() throws Exception {
         Long succeeded = draft("SUCCEEDED");
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_observation (draft_id, observation_id, observation_text, display_order)
+                VALUES (?, 'obs-1', '하늘이 보입니다.', 0)
+                """, succeeded);
         JsonNode speech = data(photo(succeeded).andExpect(status().isOk()));
         assertThat(speech.path("state").asText()).isEqualTo("PREPARING");
         assertThat(speech.path("text").asText()).isEqualTo(TtsScripts.NO_SUGGESTION);
+        assertThat(jdbcTemplate.queryForObject("SELECT voice FROM tts_job", String.class)).isEqualTo("CALM");
+
+        // 관찰문이 0개면(어둡거나 흐린 사진) 다시 찍으라고 말한다.
+        assertThat(data(photo(draft("SUCCEEDED")).andExpect(status().isOk())).path("text").asText())
+                .isEqualTo(TtsScripts.UNREADABLE_PHOTO);
 
         JsonNode silent = data(photo(draft("FAILED")).andExpect(status().isOk()));
         assertThat(silent.path("state").asText()).isEqualTo("NONE");
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tts_job", Integer.class)).isOne();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tts_job", Integer.class)).isEqualTo(2);
     }
 
     @Test
@@ -214,15 +223,16 @@ class TtsPostgresTest {
     }
 
     private Long draft(String analysisState) {
+        String key = analysisState + "-" + System.nanoTime();
         Long fileId = jdbcTemplate.queryForObject("""
                 INSERT INTO file_meta (owner_id, study_id, file_usage, s3_key, content_type, size_bytes, upload_status)
                 VALUES (?, ?, 'FIELD_PHOTO', ?, 'image/jpeg', 4096, 'COMPLETED') RETURNING id
-                """, Long.class, memberId, studyId, "field-photo/ai019/" + analysisState + ".jpg");
+                """, Long.class, memberId, studyId, "field-photo/ai019/" + key + ".jpg");
         return jdbcTemplate.queryForObject("""
                 INSERT INTO field_photo_draft (session_id, member_id, photo_file_id, client_request_id,
                     status, analysis_state)
                 VALUES (?, ?, ?, ?, 'READY', ?) RETURNING id
-                """, Long.class, sessionId, memberId, fileId, "ai019-draft-" + analysisState, analysisState);
+                """, Long.class, sessionId, memberId, fileId, "ai019-draft-" + key, analysisState);
     }
 
     private ResultActions worker(String path, String body) throws Exception {
@@ -289,6 +299,7 @@ class TtsPostgresTest {
 
     private void cleanup() {
         jdbcTemplate.update("DELETE FROM tts_job");
+        jdbcTemplate.update("DELETE FROM field_photo_draft_observation WHERE draft_id IN (SELECT id FROM field_photo_draft WHERE client_request_id LIKE 'ai019-%')");
         jdbcTemplate.update("DELETE FROM field_photo_draft WHERE client_request_id LIKE 'ai019-%'");
         jdbcTemplate.update("DELETE FROM report WHERE study_id IN (SELECT id FROM study WHERE title = 'ai019-tts')");
         jdbcTemplate.update("DELETE FROM field_record WHERE client_request_id LIKE 'ai019-%'");

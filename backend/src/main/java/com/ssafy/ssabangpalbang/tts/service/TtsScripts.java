@@ -16,6 +16,8 @@ public final class TtsScripts {
     static final int MAX_LENGTH = 400;
     public static final String NO_SUGGESTION =
             "이 사진에서는 체크리스트와 관련된 부분을 찾지 못했어요. 시설이나 안내문이 잘 보이게 다시 찍어 보세요.";
+    public static final String UNREADABLE_PHOTO = "사진이 어둡거나 흐려서 살펴보지 못했어요. 밝은 곳에서 다시 찍어 보세요.";
+    static final String WRAP_UP_CLOSING = "임장 리포트를 만들고 있어요. 리포트가 생성될 때까지 잠시만 기다려 주세요.";
     private static final String CLOSING = "체크리스트에서 확인해 보세요.";
     private static final int MAX_TITLES = 3;
     private static final int MAX_REASON_LENGTH = 45;
@@ -119,11 +121,11 @@ public final class TtsScripts {
             List<String> readable = uncheckedTitles.stream().map(TtsScripts::normalize)
                     .filter(t -> !t.isEmpty()).limit(MAX_TITLES).toList();
             text.append(readable.isEmpty()
-                    ? "아직 확인하지 않은 항목이 " + count(unchecked) + " 있어요. "
-                    : "아직 " + quoted(readable) + (readable.size() < unchecked ? " 등 " : " ")
-                            + "항목은 확인하지 않았어요. ");
+                    ? "어라, 아직 확인하지 않은 항목이 " + count(unchecked) + " 있네요? "
+                    : "어라, 아직 " + quoted(readable) + (readable.size() < unchecked ? " 등 " : " ")
+                            + "항목은 확인하지 않았네요? ");
         }
-        text.append("리포트가 완성되면 알려 드릴게요.");
+        text.append(WRAP_UP_CLOSING);
         return cut(text.toString().strip(), MAX_LENGTH);
     }
 

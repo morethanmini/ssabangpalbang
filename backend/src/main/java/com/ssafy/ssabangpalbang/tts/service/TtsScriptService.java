@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.tts.service;
 
 import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftService;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldPhotoDraftObservationRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.service.ReportDetailService;
@@ -28,6 +29,7 @@ public class TtsScriptService {
     private final ReportDetailService reportDetailService;
     private final PhotoDraftService photoDraftService;
     private final TtsScriptQueryRepository queryRepository;
+    private final FieldPhotoDraftObservationRepository observationRepository;
     private final TtsSpeechService speechService;
 
     /** 리포트 요약 듣기. 리포트를 볼 수 있는 사람만. */
@@ -51,7 +53,7 @@ public class TtsScriptService {
                 unchecked.stream().filter(TtsScriptQueryRepository.ChecklistLine::readable)
                         .map(TtsScriptQueryRepository.ChecklistLine::title).toList()
         );
-        return speechService.request(memberId, TtsVoice.BASIC, text);
+        return speechService.request(memberId, TtsVoice.PLAYFUL, text);
     }
 
     /** 사진 분석 결과. 분석이 성공했을 때만 말하고(실패·대체 결과는 조용히), 추천이 없으면 "추천 없음"을 말한다. */
@@ -61,6 +63,10 @@ public class TtsScriptService {
             return TtsSpeechService.Speech.none();
         }
         List<PhotoDraftResponse.Suggestion> suggestions = draft.suggestions() == null ? List.of() : draft.suggestions();
+        if (suggestions.isEmpty() && !observationRepository.existsByDraftId(draftId)) {
+            // 관찰문이 0개면 사진이 어둡거나 흐려 GPU가 살펴보지 못한 경우다(imageUsable=false).
+            return speechService.request(memberId, TtsVoice.CALM, TtsScripts.UNREADABLE_PHOTO);
+        }
         Map<Long, String> checklistTitles = queryRepository.findReadableTitles(suggestions.stream()
                 .filter(PhotoDraftResponse.Suggestion::inChecklist)
                 .map(PhotoDraftResponse.Suggestion::checklistItemId)
@@ -72,6 +78,6 @@ public class TtsScriptService {
             String title = suggestion.inChecklist() ? checklistTitles.get(suggestion.checklistItemId()) : suggestion.itemTitle();
             lines.add(new TtsScripts.PhotoLine(title, suggestion.observationText()));
         }
-        return speechService.request(memberId, TtsVoice.BASIC, TtsScripts.photoSuggestions(lines));
+        return speechService.request(memberId, TtsVoice.CALM, TtsScripts.photoSuggestions(lines));
     }
 }

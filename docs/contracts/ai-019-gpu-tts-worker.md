@@ -23,7 +23,7 @@ GPU 워커 ─ claim ─→ 문장·목소리 받기 → 로컬 GPT-SoVITS(127.0
 ```
 POST /internal/v1/deidentification/tts-tasks/claim               {"workerId":"gpu-1"}
   204 → 일 없음(1초 뒤 다시)
-  200 → data: {taskId, leaseToken, attemptNo, leaseExpiresAt, voice: "BASIC"|"CALM", text}
+  200 → data: {taskId, leaseToken, attemptNo, leaseExpiresAt, voice: "CALM"|"PLAYFUL", text}
 
 POST /internal/v1/deidentification/tts-tasks/{taskId}/upload
   {"leaseToken":"…", "contentType":"audio/wav", "sizeBytes": 123456}
@@ -55,15 +55,17 @@ POST /internal/v1/deidentification/tts-tasks/{taskId}/fail
 
 | voice | 감정 | ref_audio | prompt_text | temperature / top_k / top_p / speed |
 |---|---|---|---|---|
-| `BASIC` | 기본 | `starty_221.wav` | 와, 대박! 오늘 알고리즘 문제 한 번에 통과한 거야? 진짜 대단하다! | 0.95 / 10 / 0.95 / 1.0 |
 | `CALM` | 차분 | `starty_001.wav` | 가을 하늘이 유난히 높고 푸르러서 산책하기에 참 좋은 날씨입니다. | 0.70 / 3 / 0.85 / 0.95 |
+| `PLAYFUL` | 장난 | GPU 워커 설정(`~/tts_worker`) 기준 | GPU 워커 설정 기준 | GPU 워커 설정 기준 |
 
-모르는 voice가 오면 `BASIC`으로 읽는다.
+`BASIC`은 2026-11-10부터 쓰지 않는다.
+
+모르는 voice(빈 값 포함)가 오면 `CALM`으로 읽는다. 같은 문장이라도 voice가 다르면 다른 음성이라 캐시 키(`text_hash`)에 voice가 들어간다.
 
 GPT-SoVITS `/tts` 요청(바탕화면 `sp/ttstest.py`와 같은 값):
 
 ```json
-{"text": "<text>", "text_lang": "ko", "ref_audio_path": "<절대 경로>", "prompt_text": "<위 표>",
+{"text": "<text>", "text_lang": "all_ko", "ref_audio_path": "<절대 경로>", "prompt_text": "<위 표>",
  "prompt_lang": "ko", "top_k": 10, "top_p": 0.95, "temperature": 0.95, "text_split_method": "cut2",
  "fragment_interval": 0.12, "batch_size": 1, "speed_factor": 1.0, "media_type": "wav", "streaming_mode": false}
 ```
@@ -73,8 +75,8 @@ GPT-SoVITS `/tts` 요청(바탕화면 `sp/ttstest.py`와 같은 값):
 | 시점 | API | 목소리 |
 |---|---|---|
 | 리포트 요약 듣기(화면 열 때 미리 준비, 누르면 재생) | `POST /api/v1/reports/{reportId}/speech/summary` | CALM |
-| 사진 분석 성공 후 추천이 나올 때(없으면 "추천 없음", 실패·대체면 말하지 않음) | `POST /api/v1/studies/{studyId}/field-visit/photo-drafts/{draftId}/speech` | BASIC |
-| 임장 종료 → "리포트 보러가기"로 리포트 생성 화면에 들어갈 때 | `POST /api/v1/reports/{reportId}/speech/wrap-up` | BASIC |
+| 사진 분석 성공 후 추천이 나올 때(없으면 "추천 없음", 실패·대체면 말하지 않음) | `POST /api/v1/studies/{studyId}/field-visit/photo-drafts/{draftId}/speech` | CALM |
+| 임장 종료 → "리포트 보러가기"로 리포트 생성 화면에 들어갈 때 | `POST /api/v1/reports/{reportId}/speech/wrap-up` | PLAYFUL |
 
 응답 `data.state`: `DISABLED`(기능 꺼짐, 문장만) · `NONE`(말할 것 없음) · `PREPARING` · `READY`(+`audioUrl`) · `FAILED`.
 앱은 2초 간격으로 최대 60초 다시 묻는다.
