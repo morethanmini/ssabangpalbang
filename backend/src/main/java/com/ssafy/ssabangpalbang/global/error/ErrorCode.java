@@ -882,6 +882,11 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_PUBLICATION_TEXT_RISK",
             "개인정보 확인이 필요한 문장이 있어 공개할 수 없습니다."
     ),
+    REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED(
+            HttpStatus.CONFLICT,
+            "REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED",
+            "개인정보 확인이 필요한 문장만 가리거나 고칠 수 있습니다."
+    ),
     REPORT_INTERNAL_AUTHENTICATION_FAILED(
             HttpStatus.UNAUTHORIZED,
             "REPORT_INTERNAL_AUTHENTICATION_FAILED",

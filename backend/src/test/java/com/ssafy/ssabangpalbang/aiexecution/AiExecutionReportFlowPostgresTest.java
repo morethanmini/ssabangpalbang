@@ -107,6 +107,8 @@ class AiExecutionReportFlowPostgresTest {
     @Autowired ReportCompleteService completeService;
     @Autowired ReportFailService failService;
     @Autowired ReportRetryService retryService;
+    @Autowired AiExecutionQueryService queryService;
+    @Autowired AiGenerationDisplayService displayService;
     @Autowired ChecklistService checklistService;
     @Autowired ApplicationEventPublisher eventPublisher;
     @Autowired TransactionTemplate transactionTemplate;
@@ -160,6 +162,63 @@ class AiExecutionReportFlowPostgresTest {
                 """, String.class, runId))
                 .contains("\"sufficient_categories\": 0", "\"insufficient_categories\": 1");
         assertThat(AiExecutionConsistencyChecker.run(jdbc)).isEmpty();
+    }
+
+    @Test
+    void 모델로_만든_완료는_실행_기록과_리포트에_생성_방식이_남고_AI로_생성됨으로_보인다() {
+        seed("IN_PROGRESS");
+        ReportAcquireResponse acquired = acquire();
+        ReportCompleteRequest base = completeRequest(acquired);
+
+        completeService.complete(acquired.reportId(), withGeneration(base,
+                new ReportCompleteRequest.Generation("LLM", "test-provider", "test-model",
+                        null, "report-v1")));
+
+        Long runId = onlyRunId(acquired.reportId());
+        assertThat(jdbc.queryForObject("""
+                SELECT ai_called || '/' || result_adopted || '/' || fallback_tier
+                FROM ai_execution_run WHERE id = ?
+                """, String.class, runId)).isEqualTo("true/true/NONE");
+        assertThat(queryService.findReportGenerationMode(acquired.reportId())).contains("LLM");
+        assertThat(displayService.forReport(acquired.reportId(), "DONE"))
+                .isEqualTo(new com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse(
+                        AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED));
+    }
+
+    @Test
+    void 근거가_없어_고정_결과로_만든_완료는_기본_양식이고_AI를_부르지_않았다() {
+        seed("IN_PROGRESS");
+        ReportAcquireResponse acquired = acquire();
+        ReportCompleteRequest base = completeRequest(acquired);
+
+        completeService.complete(acquired.reportId(), withGeneration(base,
+                new ReportCompleteRequest.Generation("STATIC", null, null, null, null)));
+
+        Long runId = onlyRunId(acquired.reportId());
+        assertThat(jdbc.queryForObject("""
+                SELECT ai_called || '/' || result_adopted || '/' || fallback_tier
+                FROM ai_execution_run WHERE id = ?
+                """, String.class, runId)).isEqualTo("false/true/DETERMINISTIC");
+        assertThat(queryService.findReportGenerationMode(acquired.reportId())).contains("STATIC");
+        assertThat(displayService.forReport(acquired.reportId(), "DONE"))
+                .isEqualTo(new com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse(
+                        AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.NOT_CALLED));
+    }
+
+    @Test
+    void 생성_방식이_없는_완료는_실행_기록을_비워_두고_이력_확인_불가로_보인다() {
+        seed("IN_PROGRESS");
+        ReportAcquireResponse acquired = acquire();
+
+        completeService.complete(acquired.reportId(), completeRequest(acquired));
+
+        Long runId = onlyRunId(acquired.reportId());
+        assertThat(jdbc.queryForObject(
+                "SELECT fallback_tier FROM ai_execution_run WHERE id = ?", String.class, runId))
+                .isNull();
+        assertThat(queryService.findReportGenerationMode(acquired.reportId())).isEmpty();
+        assertThat(displayService.forReport(acquired.reportId(), "DONE").state())
+                .isEqualTo(AiGenerationDisplayState.UNKNOWN);
     }
 
     @Test
@@ -433,6 +492,12 @@ class AiExecutionReportFlowPostgresTest {
                         1)));
         return new ReportCompleteRequest(acquired.processingToken(),
                 acquired.processingAttempt(), generationResult, evidenceResult);
+    }
+
+    private static ReportCompleteRequest withGeneration(ReportCompleteRequest base,
+            ReportCompleteRequest.Generation generation) {
+        return new ReportCompleteRequest(base.processingToken(), base.processingAttempt(),
+                base.generationResult(), base.evidenceResult(), generation);
     }
 
     private void createRejectTrigger(String table, String condition) {

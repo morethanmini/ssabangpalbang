@@ -1,7 +1,11 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
 import type { ImageBox, PhotoReview, RedactionResult } from '../photoRedaction';
-import { publicationFlowErrorMessage, type PublicationPreview } from '../publicationFlow';
+import {
+  publicationFlowErrorMessage,
+  type PhotoPreapproval,
+  type PublicationPreview,
+} from '../publicationFlow';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -112,6 +116,35 @@ export function redactPhoto(
 /** 공개본 만들기(스터디장). 이미 공개 중이면 그 공개본을 돌려준다. */
 export function publishReport(reportId: number): Promise<{ publicationId: number }> {
   return request<{ publicationId: number }>(base(reportId), { method: 'POST' }, true);
+}
+
+export const photoPreapprovalQueryKey = (studyId: number) =>
+  ['field-visit', studyId, 'publication-photos'] as const;
+
+const preapprovalBase = (studyId: number) =>
+  `/api/v1/studies/${studyId}/field-visit/publication-photos`;
+
+/** 리포트 생성 전(임장 진행 중) 내 사진과 공개 승인 상태. 진행 중인 참여자 본인만. */
+export function getPhotoPreapproval(studyId: number): Promise<PhotoPreapproval> {
+  return request<PhotoPreapproval>(preapprovalBase(studyId), { method: 'GET' }, true);
+}
+
+/** 리포트 생성 전 내 사진 공개 미리 승인. 승인은 리포트 공개 전 점검에 그대로 이어진다. */
+export function preapprovePhoto(
+  studyId: number,
+  fieldRecordId: number,
+  derivativeId: number,
+): Promise<void> {
+  return request<void>(
+    `${preapprovalBase(studyId)}/${fieldRecordId}`,
+    { method: 'PUT', body: JSON.stringify({ derivativeId }) },
+    false,
+  );
+}
+
+/** 리포트 생성 전 미리 승인 철회. */
+export function revokePhotoPreapproval(studyId: number, fieldRecordId: number): Promise<void> {
+  return request<void>(`${preapprovalBase(studyId)}/${fieldRecordId}`, { method: 'DELETE' }, false);
 }
 
 /** 공개본 내리기(스터디장). 없어도 성공. */

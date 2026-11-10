@@ -71,7 +71,8 @@ class ChatbotMessageServiceTest {
                 apartmentRepository,
                 new ObjectMapper(),
                 publicPhotoService,
-                sourceReferenceRepository
+                sourceReferenceRepository,
+                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null)
         );
         // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.
         lenient().when(sourceReferenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
@@ -133,6 +134,50 @@ class ChatbotMessageServiceTest {
         assertThat(sources.get(2).reportId()).isNull();
         assertThat(sources.get(2).url()).isNull();
         assertThat(sources.get(2).transactionFilter().exclusiveArea()).isEqualTo(84.97);
+    }
+
+    @Test
+    void 장소_질문_답변은_저장된_카카오_장소와_기준점을_그대로_돌려주고_지도_주소는_카카오맵만_남긴다() {
+        ChatbotMessage answer = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(answer, "placesJson", """
+                {"status":"FOUND","reason":null,"retryable":false,"facilityType":"CONVENIENCE_STORE",
+                 "facilityLabel":"편의점","locationBasis":"CURRENT_LOCATION","radiusMeters":2000,
+                 "provider":"KAKAO_LOCAL","retrievedAt":"2026-11-09T16:00:00+09:00","notice":null,
+                 "places":[{"placeId":"26338954","name":"GS25 옥수점","category":"가정,생활 > 편의점 > GS25",
+                   "address":"서울 성동구 독서당로 1","latitude":37.54,"longitude":127.01,"distanceMeters":120,
+                   "placeUrl":"http://place.map.kakao.com/26338954"},
+                  {"placeId":"2","name":"다른 곳","category":"편의점","address":null,"latitude":37.5,
+                   "longitude":127.0,"distanceMeters":300,"placeUrl":"https://evil.example.com/2"}]}
+                """);
+        ChatbotMessage failed = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.FAILED, null, null
+        );
+        ReflectionTestUtils.setField(failed, "placesJson", "{\"status\":\"FOUND\",\"places\":[]}");
+        ChatbotMessage broken = message(
+                3L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(broken, "placesJson", "{not json");
+        givenPage(List.of(answer, failed, broken), false, null);
+
+        List<ChatbotMessageListResponse.MessageBody> content = getMessages(null, 20).content();
+        ChatbotMessageListResponse.PlaceSearchBody places = content.get(0).placeSearch();
+
+        assertThat(places.status()).isEqualTo("FOUND");
+        assertThat(places.locationBasis()).isEqualTo("CURRENT_LOCATION");
+        assertThat(places.retrievedAt()).isEqualTo("2026-11-09T16:00:00+09:00");
+        assertThat(places.places()).extracting(ChatbotMessageListResponse.PlaceBody::placeId)
+                .containsExactly("26338954", "2");
+        assertThat(places.places().get(0).name()).isEqualTo("GS25 옥수점");
+        assertThat(places.places().get(0).latitude()).isEqualTo(37.54);
+        assertThat(places.places().get(0).placeUrl()).isEqualTo("https://place.map.kakao.com/26338954");
+        assertThat(places.places().get(1).placeUrl()).isNull();
+        assertThat(content.get(1).placeSearch()).isNull();
+        assertThat(content.get(2).placeSearch()).isNull();
     }
 
     @Test

@@ -85,7 +85,8 @@ public class ReportCompleteService {
         int sufficient = (int) request.generationResult().categories().stream()
                 .filter(category -> Boolean.TRUE.equals(category.dataSufficient())).count();
         executionRecorder.reportCompleted(reportId, request.processingAttempt(),
-                sufficient, request.generationResult().categories().size() - sufficient);
+                sufficient, request.generationResult().categories().size() - sufficient,
+                request.generation() == null ? null : request.generation().mode());
         eventPublisher.publishEvent(new ReportCompletedEvent(
                 reportId,
                 report.getStudyId(),

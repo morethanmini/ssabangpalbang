@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.chatbot.controller;
 
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.chatbot.dto.ChatbotResponseCode;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
 import com.ssafy.ssabangpalbang.chatbot.dto.request.ChatbotMessageCreateRequest;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageCreateResponse;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
@@ -215,14 +216,22 @@ public class ChatbotMessageController {
             @Valid @RequestBody ChatbotMessageCreateRequest request,
             @AuthenticationPrincipal AuthenticatedMember authenticatedMember
     ) {
+        ChatbotMessageCreateRequest.Location location = request.validLocation();
+        PlaceSearchOrigin currentLocation = location == null
+                ? null
+                : new PlaceSearchOrigin(authenticatedMember.memberId(), location.latitude(), location.longitude());
         ChatbotMessageCreateResponse response = askService.ask(
                 apartmentId,
                 conversationId,
                 authenticatedMember.memberId(),
-                request.content()
+                request.content(),
+                currentLocation
         );
-        if (request.location() != null) {
-            recordReceivedLocation(authenticatedMember.memberId());
+        // 장소 검색에 넘긴 위치는 실제 카카오 호출 때 USED로 남긴다(ChatbotPlaceAnswerService).
+        // 여기서는 넘기지 않는 위치(장소 질문 아님·검증 실패)만 RECEIVED_UNUSED로 남긴다.
+        if (request.location() != null
+                && !ChatbotAskService.usesLocation(request.content(), currentLocation)) {
+            recordUnusedLocation(authenticatedMember.memberId());
         }
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.success(
@@ -232,10 +241,10 @@ public class ChatbotMessageController {
     }
 
     /**
-     * 위치는 받기만 하고 답변에 쓰지 않지만, 서버가 받은 위치는 원장에 남긴다(Q3a=A).
+     * 받기만 하고 쓰지 않는 위치도 원장에 남긴다(Q3a=A).
      * 기록하지 못해도 질문은 처리한다(실패 로그는 기록기가 남긴다).
      */
-    private void recordReceivedLocation(Long memberId) {
+    private void recordUnusedLocation(Long memberId) {
         try {
             locationUsageRecorder.record(
                     memberId,

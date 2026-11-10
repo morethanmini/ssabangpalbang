@@ -39,6 +39,27 @@ export interface PublicationPreview {
   myPhotos: PublicationMyPhoto[];
 }
 
+/**
+ * 리포트 생성 전(임장 진행 중) 내 사진 공개 미리 정하기.
+ * GET /api/v1/studies/{studyId}/field-visit/publication-photos. photos 는 공개 전 점검의 myPhotos 와 같다.
+ */
+export interface PhotoPreapproval {
+  sessionId: number;
+  photos: PublicationMyPhoto[];
+}
+
+/** 임장을 끝내기 전에 사진 공개를 물어볼지. 내가 찍은 사진이 하나라도 있을 때만 묻는다. */
+export function shouldAskPhotoPreapproval(preapproval: PhotoPreapproval | null): boolean {
+  return preapproval !== null && preapproval.photos.length > 0;
+}
+
+/** 미리 정하기 화면 아래 한 줄 요약. */
+export function preapprovalSummary(photos: readonly PublicationMyPhoto[]): string {
+  const approved = photos.filter((photo) => photo.approved).length;
+  if (approved === 0) return '승인한 사진이 없으면 리포트를 공개해도 사진은 보이지 않아요.';
+  return `사진 ${photos.length}장 중 ${approved}장을 공개해도 된다고 했어요.`;
+}
+
 /** 공개를 막는 이유 안내. 모르는 값은 일반 문구로 바꾼다. */
 export function blockerMessage(blocker: string, preview: PublicationPreview): string {
   switch (blocker) {
@@ -60,9 +81,28 @@ export function publicationStatusLine(preview: PublicationPreview): string {
   return '아직 공개할 수 없어요.';
 }
 
-/** 사진 승인 버튼을 보여 줄지. 최신 사본이 READY 이고 사본 id 가 있어야 승인할 수 있다. */
-export function canApprovePhoto(photo: PublicationMyPhoto): boolean {
-  return photo.derivativeStatus === 'READY' && photo.derivativeId !== null;
+/** Signed URL refreshes do not change the reviewed copy; a new derivative always does. */
+export function photoPreviewKey(photo: PublicationMyPhoto): string {
+  return `${photo.fieldRecordId}:${photo.derivativeId}:${photo.previewUrl?.split('?')[0] ?? ''}`;
+}
+
+/** Only approve a current READY copy after the image has actually loaded. */
+export function canApprovePhoto(photo: PublicationMyPhoto, previewLoaded: boolean): boolean {
+  return (
+    photo.derivativeStatus === 'READY' &&
+    photo.derivativeId !== null &&
+    Boolean(photo.previewUrl) &&
+    previewLoaded
+  );
+}
+
+export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto[]): boolean {
+  return photos.some(
+    (photo) =>
+      photo.derivativeStatus === null ||
+      photo.derivativeStatus === 'PENDING' ||
+      (photo.derivativeStatus === 'READY' && !photo.previewUrl),
+  );
 }
 
 /** 원본·사본 비교와 추가 가림 화면으로 들어갈 수 있는지(READY·REVIEW_REQUIRED 사본). */
@@ -111,6 +151,11 @@ export function publicationFlowErrorMessage(code: string | undefined): string {
       return '가릴 영역을 다시 골라 주세요.';
     case 'COMMON_NETWORK_ERROR':
       return '네트워크 연결을 확인해 주세요.';
+    // 리포트 생성 전 미리 정하기는 임장·내 참여가 진행 중이고 리포트가 없을 때만 된다.
+    case 'FIELD_VISIT_REPORT_LOCKED':
+    case 'FIELD_VISIT_ALREADY_ENDED':
+    case 'FIELD_PARTICIPANT_ALREADY_ENDED':
+      return '임장이 이미 끝났어요. 리포트가 만들어진 뒤 공개 화면에서 사진 공개를 정해 주세요.';
     default:
       return '처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
   }

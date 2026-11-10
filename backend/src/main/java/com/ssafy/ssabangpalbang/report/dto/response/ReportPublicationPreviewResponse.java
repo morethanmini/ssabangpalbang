@@ -15,6 +15,8 @@ public record ReportPublicationPreviewResponse(
         List<Blocker> blockers,
         Consent consent,
         @Schema(description = "개인정보 확인이 필요한 문장 수") int textRiskCount,
+        @Schema(description = "BE-010 개인정보 확인이 필요한 문장의 필드 키와 사유. 문장 원문은 넣지 않는다. "
+                + "스터디장은 이 필드를 가리거나 고칠 수 있다") List<TextRisk> textRisks,
         int includedPhotoCount,
         List<ReportPublicationContent.ExcludedPhoto> excludedPhotos,
         @Schema(description = "내가 찍은 사진과 최신 비식별 사본. previewUrl은 READY 사본만") List<MyPhoto> myPhotos
@@ -24,6 +26,13 @@ public record ReportPublicationPreviewResponse(
         REPORT_NOT_READY,
         CONSENT_MISSING,
         TEXT_RISK
+    }
+
+    /**
+     * reasons: HELD(1단계 보류 문구), PHONE·EMAIL·RESIDENT_NUMBER·UNIT_NUMBER(가리지 않은 형식),
+     * RESIDUAL(잔여 위험), CHECK_FAILED(검사 실패).
+     */
+    public record TextRisk(String fieldKey, List<String> reasons) {
     }
 
     public record Consent(
