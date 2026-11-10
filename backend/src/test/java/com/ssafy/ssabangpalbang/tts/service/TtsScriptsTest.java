@@ -21,15 +21,32 @@ class TtsScriptsTest {
 
     @Test
     void 추천이_없으면_고정_문장() {
-        assertThat(TtsScripts.photoSuggestions(null, List.of(), 0)).isEqualTo(TtsScripts.NO_SUGGESTION);
+        assertThat(TtsScripts.photoSuggestions(List.of())).isEqualTo(TtsScripts.NO_SUGGESTION);
     }
 
     @Test
-    void 추천은_관찰문과_읽을_수_있는_제목으로_말하고_못_읽는_항목은_개수로() {
-        assertThat(TtsScripts.photoSuggestions("외벽에 균열이 보임", List.of("외벽 상태", "외벽 상태"), 2))
-                .isEqualTo("사진을 살펴봤어요. 외벽에 균열이 보임. '외벽 상태' 등 항목을 추천해요.");
-        assertThat(TtsScripts.photoSuggestions(null, List.of(), 2))
-                .isEqualTo("사진을 살펴봤어요. 추천할 체크리스트 항목이 두 개 있어요.");
+    void 추천은_본_것과_항목을_한_문장으로_묶는다() {
+        assertThat(TtsScripts.photoSuggestions(List.of(
+                new TtsScripts.PhotoLine("외벽 상태", "외벽에 금이 간 곳이 보입니다."),
+                new TtsScripts.PhotoLine("외벽 상태", "외벽 아래가 젖어 있습니다."),
+                new TtsScripts.PhotoLine("방범 시설", "입구 기둥에 CCTV가 있음"))))
+                .isEqualTo("사진을 살펴봤어요. 외벽에 금이 간 곳이 보여서 '외벽 상태' 항목을 추천해요. "
+                        + "입구 기둥에 CCTV가 있어서 '방범 시설' 항목도 추천해요. 체크리스트에서 확인해 보세요.");
+    }
+
+    @Test
+    void 근거를_못_이으면_제목만_읽고_넷째부터는_개수로_묶는다() {
+        assertThat(TtsScripts.photoSuggestions(List.of(
+                new TtsScripts.PhotoLine("주차 공간", "주차장이 넓다"),
+                new TtsScripts.PhotoLine("관리비", null),
+                new TtsScripts.PhotoLine("놀이터", "놀이터가 보입니다. 그네도 있습니다."),
+                new TtsScripts.PhotoLine("조명", "가로등이 보입니다."),
+                new TtsScripts.PhotoLine(null, "내가 쓴 항목"))))
+                .isEqualTo("사진을 살펴봤어요. '주차 공간' 항목을 추천해요. '관리비' 항목도 추천해요. "
+                        + "'놀이터' 항목도 추천해요. 그 밖에 두 개 항목도 추천해요. 체크리스트에서 확인해 보세요.");
+        assertThat(TtsScripts.photoSuggestions(List.of(new TtsScripts.PhotoLine(null, null),
+                new TtsScripts.PhotoLine(" ", null))))
+                .isEqualTo("사진을 살펴봤어요. 추천할 체크리스트 항목이 두 개 있어요. 체크리스트에서 확인해 보세요.");
     }
 
     @Test

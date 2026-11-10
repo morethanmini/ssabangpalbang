@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.tts;
 
+import com.ssafy.ssabangpalbang.tts.service.TtsScripts;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
@@ -186,7 +187,7 @@ class TtsPostgresTest {
         Long succeeded = draft("SUCCEEDED");
         JsonNode speech = data(photo(succeeded).andExpect(status().isOk()));
         assertThat(speech.path("state").asText()).isEqualTo("PREPARING");
-        assertThat(speech.path("text").asText()).isEqualTo("이 사진으로 추천할 체크리스트 항목이 없어요.");
+        assertThat(speech.path("text").asText()).isEqualTo(TtsScripts.NO_SUGGESTION);
 
         JsonNode silent = data(photo(draft("FAILED")).andExpect(status().isOk()));
         assertThat(silent.path("state").asText()).isEqualTo("NONE");

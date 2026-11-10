@@ -1,6 +1,8 @@
 package com.ssafy.ssabangpalbang.tts.service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -12,9 +14,13 @@ import java.util.regex.Pattern;
 public final class TtsScripts {
 
     static final int MAX_LENGTH = 400;
-    static final String NO_SUGGESTION = "이 사진으로 추천할 체크리스트 항목이 없어요.";
+    public static final String NO_SUGGESTION =
+            "이 사진에서는 체크리스트와 관련된 부분을 찾지 못했어요. 시설이나 안내문이 잘 보이게 다시 찍어 보세요.";
+    private static final String CLOSING = "체크리스트에서 확인해 보세요.";
     private static final int MAX_TITLES = 3;
-    private static final int MAX_OBSERVATION_LENGTH = 120;
+    private static final int MAX_REASON_LENGTH = 45;
+    private static final String[][] REASON_ENDINGS = {
+            {"보입니다", "보여서"}, {"있습니다", "있어서"}, {"보임", "보여서"}, {"있음", "있어서"}};
     private static final Pattern UNSPEAKABLE = Pattern.compile("[^\\p{IsHangul}\\p{IsLatin}0-9\\s.,!?'\"·()\\-]");
     private static final Pattern SPACES = Pattern.compile("\\s+");
     private static final String[] NATIVE_ONES = {"", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"};
@@ -28,31 +34,64 @@ public final class TtsScripts {
         return "팔방이가 리포트를 요약해 드릴게요. " + cut(normalize(summary), MAX_LENGTH - 25);
     }
 
+    /** 사진 분석 추천 한 줄. title이 null이면 제목을 못 읽는 항목(사용자가 직접 추가한 항목). */
+    public record PhotoLine(String title, String observation) {
+    }
+
     /**
-     * 사진 분석 결과. 추천이 없으면 고정 문장.
-     *
-     * @param observation 첫 추천의 AI 관찰문(없으면 null)
-     * @param titles      읽어도 되는 항목 제목(사용자가 직접 추가한 항목은 호출자가 뺀다)
-     * @param count       추천 개수(제목을 못 읽는 항목 포함)
+     * 사진 분석 결과. 항목마다 "본 것 → 항목"을 한 문장으로 묶고, 3개 넘는 항목은 개수로 묶는다.
+     * 근거는 그 항목을 고를 때 쓴 AI 관찰문에서만 가져오고, 이을 수 없으면 이유 없이 제목만 읽는다.
      */
-    public static String photoSuggestions(String observation, List<String> titles, int count) {
-        if (count <= 0) {
+    public static String photoSuggestions(List<PhotoLine> lines) {
+        Map<String, PhotoLine> byTitle = new LinkedHashMap<>();
+        int unreadable = 0;
+        for (PhotoLine line : lines) {
+            String title = normalize(line.title());
+            if (title.isEmpty()) {
+                unreadable++;
+            } else {
+                byTitle.putIfAbsent(title, line);
+            }
+        }
+        int total = byTitle.size() + unreadable;
+        if (total == 0) {
             return NO_SUGGESTION;
         }
         StringBuilder text = new StringBuilder("사진을 살펴봤어요. ");
-        String seen = observation == null ? "" : cut(normalize(observation), MAX_OBSERVATION_LENGTH);
-        if (!seen.isEmpty()) {
-            text.append(endSentence(seen)).append(' ');
+        if (byTitle.isEmpty()) {
+            return text.append("추천할 체크리스트 항목이 ").append(count(total)).append(" 있어요. ")
+                    .append(CLOSING).toString();
         }
-        List<String> readable = titles.stream().map(TtsScripts::normalize).filter(t -> !t.isEmpty())
-                .distinct().limit(MAX_TITLES).toList();
-        if (readable.isEmpty()) {
-            text.append("추천할 체크리스트 항목이 ").append(count(count)).append(" 있어요.");
-        } else {
-            text.append(quoted(readable)).append(readable.size() < count ? " 등 " : " ")
-                    .append("항목을 추천해요.");
+        int spoken = 0;
+        for (Map.Entry<String, PhotoLine> entry : byTitle.entrySet()) {
+            if (spoken == MAX_TITLES) {
+                break;
+            }
+            String reason = reason(entry.getValue().observation());
+            if (!reason.isEmpty()) {
+                text.append(reason).append(' ');
+            }
+            text.append("'").append(entry.getKey()).append(spoken == 0 ? "' 항목을 추천해요. " : "' 항목도 추천해요. ");
+            spoken++;
         }
-        return cut(text.toString(), MAX_LENGTH);
+        if (total > spoken) {
+            text.append("그 밖에 ").append(count(total - spoken)).append(" 항목도 추천해요. ");
+        }
+        return cut(text.append(CLOSING).toString(), MAX_LENGTH);
+    }
+
+    /** "입구에 CCTV가 보입니다." → "입구에 CCTV가 보여서". 한 문장이 아니거나 끝맺음을 못 바꾸면 빈 문자열(지어내지 않는다). */
+    static String reason(String observation) {
+        String seen = normalize(observation).replaceAll("[.!?]+$", "").strip();
+        if (seen.isEmpty() || seen.length() > MAX_REASON_LENGTH || seen.matches(".*[.!?].*")) {
+            return "";
+        }
+        for (String[] ending : REASON_ENDINGS) {
+            if (seen.endsWith(ending[0])) {
+                return seen.substring(0, seen.length() - ending[0].length()) + ending[1];
+            }
+        }
+        return "";
     }
 
     /**
@@ -133,10 +172,5 @@ public final class TtsScripts {
 
     private static String quoted(List<String> titles) {
         return String.join(", ", titles.stream().map(t -> "'" + t + "'").toList());
-    }
-
-    private static String endSentence(String text) {
-        char last = text.charAt(text.length() - 1);
-        return last == '.' || last == '!' || last == '?' ? text : text + ".";
     }
 }

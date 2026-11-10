@@ -66,16 +66,12 @@ public class TtsScriptService {
                 .map(PhotoDraftResponse.Suggestion::checklistItemId)
                 .filter(Objects::nonNull)
                 .toList());
-        List<String> titles = new ArrayList<>();
+        List<TtsScripts.PhotoLine> lines = new ArrayList<>();
         for (PhotoDraftResponse.Suggestion suggestion : suggestions) {
-            // 전체 목록(카탈로그) 항목 제목은 서비스가 만든 글이다.
+            // 전체 목록(카탈로그) 항목 제목과 관찰문은 서비스가 만든 글이다.
             String title = suggestion.inChecklist() ? checklistTitles.get(suggestion.checklistItemId()) : suggestion.itemTitle();
-            if (title != null) {
-                titles.add(title);
-            }
+            lines.add(new TtsScripts.PhotoLine(title, suggestion.observationText()));
         }
-        String observation = suggestions.isEmpty() ? null : suggestions.get(0).observationText();
-        return speechService.request(memberId, TtsVoice.BASIC,
-                TtsScripts.photoSuggestions(observation, titles, suggestions.size()));
+        return speechService.request(memberId, TtsVoice.BASIC, TtsScripts.photoSuggestions(lines));
     }
 }
