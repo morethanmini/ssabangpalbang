@@ -24,7 +24,7 @@ function room() {
   const slots = [];
   let cursor = 0, dirty = false, effects = [], value, studyId = 26, nextId = 0;
   const auth = { accessToken: 'old-token', sessionVersion: 1 };
-  const clients = [], prompts = [];
+  const clients = [], prompts = [], restricted = [];
   class Client {
     connected = false;
     handlers = new Map();
@@ -45,6 +45,10 @@ function room() {
     exports: {}, console, Client, useAuthStore,
     env: { wsUrl: 'ws://test' }, Crypto: { randomUUID: () => `send-${++nextId}` },
     RULES_AGREEMENT_REQUIRED: 'UGC_RULES_AGREEMENT_REQUIRED',
+    COMMUNICATION_RESTRICTED: 'COMMUNICATION_RESTRICTED',
+    readRestrictedUntil: (data) => data?.restrictedUntil ?? null,
+    reportCommunicationRestricted: (until, options) => restricted.push({ until, options }),
+    restrictionNoticeMessage: (until) => `notice until ${until}`,
     decodeMemberIdFromAccessToken: () => 10,
     ChatApiError: class extends Error {},
     getChatMessages: async () => ({ content: [], hasNext: false, nextCursor: null }),
@@ -87,7 +91,7 @@ function room() {
   async function flush() { for (let i = 0; i < 8; i++) { await Promise.resolve(); if (dirty) render(); } }
   render();
   return {
-    auth, clients, prompts, render, flush,
+    auth, clients, prompts, restricted, render, flush,
     get value() { return value; },
     async start() { await flush(); clients.at(-1).connect(); await flush(); },
     reject(client = clients.at(-1), id = client.published.at(-1).clientMessageId) {
@@ -97,6 +101,24 @@ function room() {
     unmount() { slots.forEach((slot) => slot?.cleanup?.()); },
   };
 }
+
+test('소통 제한 거절이면 동의창 없이 채팅 창에 제한 문구로 글을 돌려주고 공통 창은 띄우지 않는다(FE-011)', async () => {
+  const h = room(); await h.start(); h.value.sendText('blocked text');
+  const client = h.clients.at(-1), id = client.published[0].clientMessageId;
+  client.handlers.get('/user/queue/errors')({ body: JSON.stringify({
+    code: 'COMMUNICATION_RESTRICTED', message: '소통 제한 기간에는 글·댓글·채팅·쪽지·리뷰를 쓸 수 없어요.',
+    clientMessageId: id, data: { restrictedUntil: '2026-11-16T06:00:00Z' },
+  }) });
+  await h.flush();
+  assert.equal(h.prompts.length, 0);
+  assert.equal(h.value.blockedSend?.text, 'blocked text');
+  assert.equal(h.value.blockedSend?.message, 'notice until 2026-11-16T06:00:00Z');
+  // vm 안에서 만든 객체라 프로토타입이 달라 값만 비교한다.
+  assert.equal(h.restricted.length, 1);
+  assert.equal(h.restricted[0].until, '2026-11-16T06:00:00Z');
+  assert.equal(h.restricted[0].options.notify, false);
+  assert.equal(client.published.length, 1);
+});
 
 test('토큰 갱신으로 소켓이 교체돼도 동의 후 현재 소켓에서 같은 전송 ID로 재전송한다', async () => {
   const h = room(); await h.start(); h.value.sendText('keep this');

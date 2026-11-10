@@ -94,6 +94,7 @@ import {
   type StudyQuickEditTarget,
 } from '@/features/study/StudyQuickEditSheet';
 import { useCancelStudy } from '@/features/study/useStudyManagement';
+import { SanctionBanner } from '@/features/sanction/SanctionBanner';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 
@@ -2318,6 +2319,8 @@ export default function MyScreen() {
               />
             </GlassIconButton>
           </View>
+          {/* FE-011: 소통 제한 중일 때만 보인다. 누르면 내 제재로. */}
+          <SanctionBanner style={styles.sanctionBanner} />
 
           <View style={styles.profileCard}>
             <View style={styles.profileMainRow}>
@@ -2520,6 +2523,7 @@ export default function MyScreen() {
 }
 
 const styles = StyleSheet.create({
+  sanctionBanner: { marginTop: 10 },
   screen: {
     flex: 1,
     backgroundColor: SCREEN_BACKGROUND_COLOR,
