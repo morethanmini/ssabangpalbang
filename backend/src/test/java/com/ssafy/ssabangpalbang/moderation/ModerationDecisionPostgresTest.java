@@ -438,6 +438,7 @@ class ModerationDecisionPostgresTest {
                 request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null));
 
         assertBusiness(() -> mediaService.get(authorId, fileId), ErrorCode.MEDIA_ACCESS_DENIED);
+        assertBusiness(() -> mediaService.complete(authorId, fileId), ErrorCode.MEDIA_ACCESS_DENIED);
         assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NULL FROM file_meta WHERE id = ?", Boolean.class, fileId))
                 .isTrue();
     }
