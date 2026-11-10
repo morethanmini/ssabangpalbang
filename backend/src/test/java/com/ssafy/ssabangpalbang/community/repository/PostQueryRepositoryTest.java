@@ -63,6 +63,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "is_auto_report BOOLEAN NOT NULL, "
                 + "report_id BIGINT, "
                 + "apartment_id BIGINT, "
+                + "study_id BIGINT, "
                 + "view_count BIGINT NOT NULL DEFAULT 0, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "

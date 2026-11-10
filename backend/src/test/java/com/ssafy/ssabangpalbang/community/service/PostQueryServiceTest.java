@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.community.dto.response.PostListItemResponse;
 import com.ssafy.ssabangpalbang.community.dto.response.PostListResponse;
 import com.ssafy.ssabangpalbang.community.repository.PostAttachmentRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostCommandRepository;
+import com.ssafy.ssabangpalbang.community.repository.PostListFilter;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostDetailRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionRow;
@@ -97,7 +98,8 @@ class PostQueryServiceTest {
         when(postCursorCodec.filterHash(
                 null,
                 PostSort.LATEST,
-                null
+                null,
+                ""
         )).thenReturn("filter-hash");
         Instant createdAt = Instant.parse("2026-07-29T07:30:00Z");
         List<PostListKeyRow> fetchedKeys = IntStream.range(0, 21)
@@ -113,7 +115,8 @@ class PostQueryServiceTest {
                 null,
                 null,
                 21,
-                List.of()
+                List.of(),
+                PostListFilter.NONE
         )).thenReturn(fetchedKeys);
         List<PostListKeyRow> pageKeys =
                 fetchedKeys.subList(0, 20);
@@ -180,7 +183,8 @@ class PostQueryServiceTest {
         when(postCursorCodec.filterHash(
                 BoardType.FREE,
                 PostSort.LATEST,
-                "없는 검색어"
+                "없는 검색어",
+                ""
         )).thenReturn("filter-hash");
         when(postQueryRepository.findListKeys(
                 BoardType.FREE,
@@ -188,7 +192,8 @@ class PostQueryServiceTest {
                 "없는 검색어",
                 null,
                 21,
-                List.of()
+                List.of(),
+                PostListFilter.NONE
         )).thenReturn(List.of());
         when(postQueryRepository.findListCards(List.of()))
                 .thenReturn(List.of());

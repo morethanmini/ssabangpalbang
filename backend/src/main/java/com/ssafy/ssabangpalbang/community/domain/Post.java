@@ -60,6 +60,9 @@ public class Post {
     @Column(name = "apartment_id")
     private Long apartmentId;
 
+    @Column(name = "study_id")
+    private Long studyId;
+
     @Column(name = "view_count", nullable = false)
     private long viewCount;
 
@@ -93,6 +96,25 @@ public class Post {
         post.reportId = null;
         post.viewCount = 0L;
         post.deletedAt = null;
+        return post;
+    }
+
+    /** MENTOR-06 모집글. 단지는 스터디의 단지를 그대로 쓴다. */
+    public static Post createRecruitPost(
+            Long authorId,
+            Long studyId,
+            String title,
+            String content,
+            Long apartmentId
+    ) {
+        Post post = createMemberPost(
+                authorId,
+                BoardType.RECRUIT,
+                title,
+                content,
+                Objects.requireNonNull(apartmentId)
+        );
+        post.studyId = Objects.requireNonNull(studyId);
         return post;
     }
 

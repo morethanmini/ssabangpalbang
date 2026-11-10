@@ -303,7 +303,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication_text_override(updated_by)->member(id)",
             // V114 report_rating(243 MENTOR-02)
             "report_rating(report_id)->report(id)",
-            "report_rating(member_id)->member(id)"
+            "report_rating(member_id)->member(id)",
+            // V115 post.study_id(249 MENTOR-06)
+            "post(study_id)->study(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -454,6 +456,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "post.post_view_count_check",
             "post.post_check",
             "post.ck_post_board_type",
+            "post.ck_post_recruit_study",
             "post.ck_post_status",
             "post.ck_post_title_not_blank",
             "post.ck_post_content_length",
@@ -725,7 +728,7 @@ class Be033ErdV7ConstraintPostgresTest {
             Map.entry("checklist_item.checklist_item_title_check", List.of("btrim", "title", "<>")),
             Map.entry("post.post_view_count_check", List.of("view_count", ">= 0")),
             Map.entry("post.post_check", List.of("is_auto_report", "report_id", "information")),
-            Map.entry("post.ck_post_board_type", List.of("board_type", "information", "free")),
+            Map.entry("post.ck_post_board_type", List.of("board_type", "information", "free", "recruit")),
             Map.entry("post.ck_post_status", List.of("status", "active", "hidden")),
             Map.entry("post.ck_post_title_not_blank", List.of("char_length", "btrim", "title", ">= 1", "<= 200")),
             Map.entry("post.ck_post_content_length", List.of("content is not null", "char_length", "btrim", ">= 1", "<= 5000")),
@@ -952,6 +955,8 @@ class Be033ErdV7ConstraintPostgresTest {
                 List.of("item_source is null","ai_selected","default_template","user_added"));
         // V114 report_rating(243 MENTOR-02): 별점 1~5.
         m.put("report_rating.ck_report_rating_score",List.of("score",">= 1","<= 5"));
+        // V115 post.study_id(249 MENTOR-06): 모집글만 스터디를 가리킨다.
+        m.put("post.ck_post_recruit_study",List.of("board_type","recruit","study_id is not null"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));

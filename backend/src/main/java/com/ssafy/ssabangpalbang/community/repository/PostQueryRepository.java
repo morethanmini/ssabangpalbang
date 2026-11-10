@@ -11,12 +11,14 @@ import com.ssafy.ssabangpalbang.community.domain.PostStatus;
 import com.ssafy.ssabangpalbang.community.domain.QPost;
 import com.ssafy.ssabangpalbang.community.domain.QPostHotMetric;
 import com.ssafy.ssabangpalbang.community.dto.request.PostSort;
+import com.ssafy.ssabangpalbang.community.dto.response.PostRecruitStudyResponse;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostDetailRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostListCardRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostListKeyRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostReactionCountRow;
 import com.ssafy.ssabangpalbang.community.support.PostCursor;
+import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.domain.QMember;
 import com.ssafy.ssabangpalbang.report.domain.QReport;
 import com.ssafy.ssabangpalbang.study.domain.QStudy;
@@ -25,14 +27,21 @@ import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
 public class PostQueryRepository {
+
+    private static final ZoneId SEOUL_ZONE_ID = ZoneId.of("Asia/Seoul");
 
     private final JPAQueryFactory queryFactory;
     private final JdbcTemplate jdbcTemplate;
@@ -158,13 +167,34 @@ public class PostQueryRepository {
             int limit,
             Collection<Long> excludedAuthorIds
     ) {
+        return findListKeys(
+                boardType,
+                sort,
+                keyword,
+                cursor,
+                limit,
+                excludedAuthorIds,
+                PostListFilter.NONE
+        );
+    }
+
+    public List<PostListKeyRow> findListKeys(
+            BoardType boardType,
+            PostSort sort,
+            String keyword,
+            PostCursor cursor,
+            int limit,
+            Collection<Long> excludedAuthorIds,
+            PostListFilter filter
+    ) {
         if (sort == PostSort.HOT) {
             return findHotKeys(
                     boardType,
                     keyword,
                     cursor,
                     limit,
-                    excludedAuthorIds
+                    excludedAuthorIds,
+                    filter
             );
         }
         return findLatestKeys(
@@ -172,7 +202,8 @@ public class PostQueryRepository {
                 keyword,
                 cursor,
                 limit,
-                excludedAuthorIds
+                excludedAuthorIds,
+                filter
         );
     }
 
@@ -291,7 +322,8 @@ public class PostQueryRepository {
             String keyword,
             PostCursor cursor,
             int limit,
-            Collection<Long> excludedAuthorIds
+            Collection<Long> excludedAuthorIds,
+            PostListFilter filter
     ) {
         QPost post = QPost.post;
 
@@ -310,6 +342,9 @@ public class PostQueryRepository {
                         boardTypeEquals(post, boardType),
                         keywordContains(post, keyword),
                         authorNotIn(post, excludedAuthorIds),
+                        recruitStudyListed(post, boardType, filter),
+                        regionStartsWith(post, filter.regionPrefix()),
+                        apartmentEquals(post, filter.apartmentId()),
                         latestAfter(post, cursor)
                 )
                 .orderBy(
@@ -325,7 +360,8 @@ public class PostQueryRepository {
             String keyword,
             PostCursor cursor,
             int limit,
-            Collection<Long> excludedAuthorIds
+            Collection<Long> excludedAuthorIds,
+            PostListFilter filter
     ) {
         QPost post = QPost.post;
         QPostHotMetric metric = QPostHotMetric.postHotMetric;
@@ -345,6 +381,9 @@ public class PostQueryRepository {
                         boardTypeEquals(post, boardType),
                         keywordContains(post, keyword),
                         authorNotIn(post, excludedAuthorIds),
+                        recruitStudyListed(post, boardType, filter),
+                        regionStartsWith(post, filter.regionPrefix()),
+                        apartmentEquals(post, filter.apartmentId()),
                         hotAfter(metric, cursor)
                 )
                 .orderBy(
@@ -398,8 +437,136 @@ public class PostQueryRepository {
             BoardType boardType
     ) {
         return boardType == null
-                ? null
+                ? post.boardType.ne(BoardType.RECRUIT)
                 : post.boardType.eq(boardType);
+    }
+
+    /**
+     * MENTOR-06: 모집 게시판은 스터디가 살아 있는 글만 낸다(삭제·취소된 스터디의 글은 목록에서 빠진다).
+     * recruitingOnly면 지금 신청할 수 있는 스터디만: 모집 중이고 스터디장이 활동 회원(탈퇴 유예 중이면 신청이 막힌다).
+     * 모집 상태·일정을 글에 복사하지 않고 여기서 읽으므로 마감·재개·취소가 바로 반영된다.
+     */
+    private BooleanExpression recruitStudyListed(
+            QPost post,
+            BoardType boardType,
+            PostListFilter filter
+    ) {
+        if (boardType != BoardType.RECRUIT) {
+            return null;
+        }
+        QStudy study = new QStudy("recruitStudy");
+        QMember leader = new QMember("recruitLeader");
+        BooleanExpression alive = study.id.eq(post.studyId)
+                .and(study.deletedAt.isNull())
+                .and(study.canceledAt.isNull())
+                .and(study.status.ne(StudyStatus.CANCELED));
+        if (!filter.recruitingOnly()) {
+            return JPAExpressions.selectOne()
+                    .from(study)
+                    .where(alive)
+                    .exists();
+        }
+        return JPAExpressions.selectOne()
+                .from(study)
+                .join(leader).on(leader.id.eq(study.leaderId))
+                .where(
+                        alive,
+                        study.status.eq(StudyStatus.RECRUITING),
+                        leader.status.eq(MemberStatus.ACTIVE),
+                        leader.deletedAt.isNull()
+                )
+                .exists();
+    }
+
+    private BooleanExpression regionStartsWith(
+            QPost post,
+            String regionPrefix
+    ) {
+        if (regionPrefix == null) {
+            return null;
+        }
+        QApartment apartment = new QApartment("regionApartment");
+        return JPAExpressions.selectOne()
+                .from(apartment)
+                .where(
+                        apartment.id.eq(post.apartmentId),
+                        apartment.districtCode.startsWith(regionPrefix)
+                )
+                .exists();
+    }
+
+    private BooleanExpression apartmentEquals(
+            QPost post,
+            Long apartmentId
+    ) {
+        return apartmentId == null
+                ? null
+                : post.apartmentId.eq(apartmentId);
+    }
+
+    /** 목록·상세 카드에 붙는 모집글의 스터디 요약. 모집글이 아닌 글은 결과에 없다. */
+    public Map<Long, PostRecruitStudyResponse> findRecruitStudies(
+            Collection<Long> postIds
+    ) {
+        if (postIds.isEmpty()) {
+            return Map.of();
+        }
+        String sql = """
+                SELECT
+                    p.id AS post_id,
+                    s.id AS study_id,
+                    s.title,
+                    s.status,
+                    s.capacity,
+                    (
+                        SELECT COUNT(*)
+                        FROM study_member sm
+                        WHERE sm.study_id = s.id
+                          AND sm.status = 'ACTIVE'
+                    ) AS member_count,
+                    sch.start_at,
+                    (
+                        s.deleted_at IS NULL
+                        AND s.canceled_at IS NULL
+                        AND s.status = 'RECRUITING'
+                    ) AS recruiting
+                FROM post p
+                JOIN study s ON s.id = p.study_id
+                LEFT JOIN schedule sch ON sch.study_id = s.id
+                WHERE p.id IN (%s)
+                """.formatted(String.join(
+                ", ",
+                Collections.nCopies(postIds.size(), "?")
+        ));
+        Map<Long, PostRecruitStudyResponse> studies = new HashMap<>();
+        jdbcTemplate.query(
+                sql,
+                resultSet -> {
+                    long memberCount = resultSet.getLong("member_count");
+                    int capacity = resultSet.getInt("capacity");
+                    Timestamp startAt = resultSet.getTimestamp("start_at");
+                    studies.put(
+                            resultSet.getLong("post_id"),
+                            new PostRecruitStudyResponse(
+                                    resultSet.getLong("study_id"),
+                                    resultSet.getString("title"),
+                                    resultSet.getString("status"),
+                                    capacity,
+                                    memberCount,
+                                    startAt == null
+                                            ? null
+                                            : OffsetDateTime.ofInstant(
+                                                    startAt.toInstant(),
+                                                    SEOUL_ZONE_ID
+                                            ),
+                                    resultSet.getBoolean("recruiting")
+                                            && memberCount < capacity
+                            )
+                    );
+                },
+                postIds.toArray()
+        );
+        return studies;
     }
 
     private BooleanExpression keywordContains(
