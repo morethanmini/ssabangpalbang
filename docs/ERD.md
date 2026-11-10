@@ -1,5 +1,17 @@
 # 데이터베이스 ERD
 
+## MENTOR-02 공개 리포트 별점 (V114, 2026-11-10)
+
+`report 1:N report_rating N:1 member`. 공개 리포트 TOP10(S15P31F104-243)의 점수 원천이다. 테이블 생성만 하고 기존 V1~V113은 바꾸지 않는다.
+
+| 테이블 | 주요 칼럼 | 설명 |
+| --- | --- | --- |
+| `report_rating` | `id` 자동 PK, `report_id` FK `report`, `member_id` FK `member`, `score` SMALLINT, `created_at`, `updated_at` | 회원당 리포트 하나에 별점 하나. 공개본은 다시 공개하면 버전이 바뀌므로 `report` 기준으로 두어 철회 뒤 재공개해도 평가가 남는다. 랭킹은 살아 있는 공개본(`report_publication` PUBLISHED·숨김 아님·원본 스터디 삭제·취소 아님)만 본다 |
+
+- 제약: `uk_report_rating UNIQUE (report_id, member_id)`(리포트별 집계도 이 인덱스를 탄다), `ck_report_rating_score CHECK (score BETWEEN 1 AND 5)`. 인덱스 `idx_report_rating_member (member_id)`는 탈퇴 파기용.
+- 탈퇴 최종 파기 때 `MemberDataPurgeRepository`가 그 회원의 행을 지운다(`report_favorite`와 같음).
+- 그 스터디의 스터디장·스터디원·임장 참여자는 자기 리포트를 평가할 수 없다. DB 제약이 아니라 서비스에서 막는다.
+
 ## BE-048 제휴 연결비 대조 (스키마 변경 없음, 2026-11-09)
 
 기존 `bm_billing_contract → bm_billing_invoice → bm_billing_source`의 불변 청구 근거와 `bm_inquiry`의 현재 유효성·BE-047 진행 증빙을 대조한다. `bm_billing_source.source_id`는 개인정보 원본 소실 후에도 금융 증거를 보존하기 위해 문의 FK가 아니며, 조회는 source_id+수신 사업자+업종+프로필을 모두 맞춘 LEFT JOIN을 사용한다. 현재 문의가 없거나 대상이 다르면 스냅샷만 유지하고 현재 상태/증빙을 노출하지 않는다.

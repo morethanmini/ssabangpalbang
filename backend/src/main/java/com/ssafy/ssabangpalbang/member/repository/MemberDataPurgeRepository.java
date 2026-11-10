@@ -65,6 +65,10 @@ public class MemberDataPurgeRepository {
                 memberId
         );
         jdbcTemplate.update(
+                "DELETE FROM report_rating WHERE member_id = ?",
+                memberId
+        );
+        jdbcTemplate.update(
                 "DELETE FROM follow WHERE follower_id = ? OR following_id = ?",
                 memberId,
                 memberId
