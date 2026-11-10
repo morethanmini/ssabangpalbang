@@ -12,6 +12,8 @@ public interface FieldPhotoDraftObservationRepository extends JpaRepository<Fiel
 
     List<FieldPhotoDraftObservation> findByDraftIdOrderByDisplayOrderAsc(Long draftId);
 
+    boolean existsByDraftId(Long draftId);
+
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM FieldPhotoDraftObservation o WHERE o.draftId = :draftId")
     void deleteByDraftId(@Param("draftId") Long draftId);

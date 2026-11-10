@@ -293,7 +293,8 @@ export default function FieldSummaryScreen() {
     if (reportId) {
       router.replace({
         pathname: '/(app)/report-generating/[reportId]',
-        params: { reportId },
+        // AI-019: "리포트 보러가기"로 들어갈 때만 팔방이가 임장 마무리 요약을 읽습니다.
+        params: { reportId, wrapUp: '1' },
       } as never);
       return;
     }

@@ -215,3 +215,24 @@ def test_BM_사진은_bm_images_아래에_둔다(env):
     result = verify(client, body["uploadKey"], usage="BM_AD_IMAGE", content_type="image/png", size=len(PNG)).json()
 
     assert result["s3Key"].startswith("bm-images/") and result["s3Key"] != body["uploadKey"]
+
+
+WAV = b"RIFF\x00\x00\x00\x00WAVEfmt " + b"\x00" * 48
+
+
+def test_팔방이_음성은_tts_audio_아래에_두고_형식과_크기를_지킨다(env):
+    client, s3 = env
+    body = prepare(client, usage="TTS_AUDIO", content_type="audio/wav", size=len(WAV))
+    assert body["uploadKey"].startswith("tts-audio/pending/")
+    s3.put_object(Bucket=BUCKET, Key=body["uploadKey"], Body=WAV, ContentType="audio/wav")
+
+    result = verify(client, body["uploadKey"], usage="TTS_AUDIO", content_type="audio/wav", size=len(WAV)).json()
+
+    assert result["s3Key"].startswith("tts-audio/") and result["s3Key"] != body["uploadKey"]
+    for content_type, size in (("audio/webm", 10), ("audio/wav", 10 * 1024 * 1024 + 1)):
+        response = client.post(
+            "/media/upload-url",
+            headers=AUTH,
+            json={"fileUsage": "TTS_AUDIO", "contentType": content_type, "sizeBytes": size},
+        )
+        assert response.status_code == 422

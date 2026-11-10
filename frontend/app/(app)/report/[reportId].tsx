@@ -32,6 +32,7 @@ import {
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
 import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
+import { PalbangiListenButton } from '@/features/palbangi/PalbangiListenButton';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import type { ContentReportResult } from '@/features/contentReport/api/createContentReport';
 import {
@@ -698,6 +699,7 @@ export default function ReportDetailScreen() {
           </Text>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
             <ExpandableSummary key={report.reportId} summary={report.summary} />
+            <PalbangiListenButton key={`listen-${report.reportId}`} reportId={report.reportId} />
             {CONTENT_REPORT_ENABLED ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}

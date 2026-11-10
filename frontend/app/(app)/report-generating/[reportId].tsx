@@ -4,6 +4,8 @@ import { useEffect } from 'react';
 
 import { canShowReportRetry, reportFailureAction } from '@/features/aiGeneration/aiGeneration';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
+import { palbangiPaths } from '@/features/palbangi/palbangiSpeechModel';
+import { usePalbangiSpeech } from '@/features/palbangi/usePalbangiSpeech';
 import { homeSummaryQueryRoot } from '@/features/home/useHomeSummary';
 import {
   getReportStatus,
@@ -23,11 +25,16 @@ const FALLBACK_STAGE_MESSAGES: Record<string, string> = {
 };
 
 export default function ReportGeneratingScreen() {
-  const { reportId: rawReportId } = useLocalSearchParams<{ reportId: string }>();
+  const { reportId: rawReportId, wrapUp } = useLocalSearchParams<{ reportId: string; wrapUp?: string }>();
   const reportId = Number(rawReportId);
   const isValidReportId = Number.isSafeInteger(reportId) && reportId >= 1;
   const router = useRouter();
   const queryClient = useQueryClient();
+  // AI-019: 임장을 마치고 리포트를 만드는 동안 팔방이가 오늘 기록을 짧게 정리해 읽어 줍니다.
+  usePalbangiSpeech(isValidReportId ? palbangiPaths.visitWrapUp(reportId) : null, {
+    enabled: wrapUp === '1',
+    autoPlay: true,
+  });
 
   const statusQuery = useQuery({
     queryKey: reportStatusQueryKey(reportId),

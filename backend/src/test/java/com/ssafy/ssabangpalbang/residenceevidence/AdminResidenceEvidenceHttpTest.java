@@ -262,7 +262,9 @@ class AdminResidenceEvidenceHttpTest {
                 FileUsage.FIELD_PHOTO,
                 FileUsage.STT_AUDIO,
                 FileUsage.CHAT_IMAGE,
-                FileUsage.POST_ATTACHMENT
+                FileUsage.POST_ATTACHMENT,
+                // AI-019 팔방이 음성: 회원 업로드는 MediaMutationService.prepare에서 거절(GPU 워커 서버 경로만)
+                FileUsage.TTS_AUDIO
         );
     }
 
