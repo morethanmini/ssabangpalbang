@@ -183,7 +183,9 @@ class DeidentificationTaskPostgresTest {
         assertThat(row.get("status")).isEqualTo("READY");
         assertThat(row.get("lease_token")).isNull();
         assertThat(row.get("pipeline_version")).isEqualTo("deid-v1");
-        assertThat((String) row.get("detections")).contains("\"faces\"").contains("0.93");
+        assertThat((String) row.get("detections")).contains("\"faces\"").contains("0.93")
+                .contains("\"detector\": \"yunet\"").contains("\"releasable\": true")
+                .doesNotContain("null");
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT upload_status FROM file_meta WHERE id = ?", String.class, uploadFileId
         )).isEqualTo("COMPLETED");
@@ -433,8 +435,9 @@ class DeidentificationTaskPostgresTest {
                         .content("""
                                 {"leaseToken":"%s","uploadFileId":%d,"reviewRequired":%s,
                                  "pipelineVersion":"deid-v1",
-                                 "faces":[{"box":[410,2614,75,99],"score":0.93}],
-                                 "plates":[],"reviewReasons":%s}
+                                 "faces":[{"box":[410,2614,75,99],"score":0.93,
+                                           "detector":"yunet","releasable":true,"releaseCheck":"none"}],
+                                 "plates":[{"box":[1200,3010,220,60],"score":0.88}],"reviewReasons":%s}
                                 """.formatted(
                                 lease,
                                 uploadFileId,
