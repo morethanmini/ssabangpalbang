@@ -34,7 +34,6 @@ import {
   isReportableChatbotAnswer,
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
-import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { openAppSettings } from '@/lib/permissions';
@@ -70,7 +69,10 @@ interface ChatbotModalProps {
   open: boolean;
   onClose: () => void;
   apartmentId: number;
-  /** 인사말에 넣을 아파트 이름. 없으면 이름 없이 안내한다. */
+  /**
+   * 예전 인사말에 넣던 아파트 이름. 지금 인사말은 이름을 쓰지 않는다. 호출부 호환을 위해 받기만 한다.
+   * @deprecated
+   */
   apartmentName?: string;
   /** 넘기면 실거래 답변에 '실거래 보기'를 보인다(AI-001). 상세 화면만 넘긴다. */
   onOpenTransactions?: (filter: TransactionLinkFilter) => void;
@@ -80,7 +82,6 @@ export function ChatbotModal({
   open,
   onClose,
   apartmentId,
-  apartmentName,
   onOpenTransactions,
 }: ChatbotModalProps) {
   const insets = useSafeAreaInsets();
@@ -244,7 +245,7 @@ export function ChatbotModal({
                 source={MASCOT_SPRITE}
               />
             </View>
-            <Text style={styles.headerTitle}>임장 도우미</Text>
+            <Text style={styles.headerTitle}>팔방이</Text>
             <Pressable
               accessibilityLabel="챗봇 닫기"
               accessibilityRole="button"
@@ -267,7 +268,7 @@ export function ChatbotModal({
             showsVerticalScrollIndicator={false}
             style={styles.messageScroll}
           >
-            <GreetingBubble apartmentName={apartmentName} />
+            <GreetingBubble />
             {messages.map((message) => (
               <MessageBubble
                 key={message.messageId}
@@ -447,14 +448,12 @@ function SendIcon() {
   );
 }
 
-function GreetingBubble({ apartmentName }: { apartmentName?: string }) {
-  const name = apartmentName?.trim();
+function GreetingBubble() {
   return (
     <View style={[styles.bubbleRow, styles.rowLeft]}>
       <View style={[styles.bubble, styles.bubbleBot]}>
         <Text style={styles.botText}>
-          안녕하세요! 임장 도우미{'\n'}팔방이에요🏠{'\n'}
-          {name ? `지금 보고계시는 ${name}에 대해\n무엇이든 물어보세요!` : '무엇이든 물어보세요!'}
+          안녕하세요! 팔방이에요.{'\n'}궁금한 아파트나 임장 정보가 있다면{'\n'}편하게 물어보세요.
         </Text>
       </View>
     </View>
@@ -683,7 +682,6 @@ function MessageBubble({
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
               </View>
             )}
-            {!isFailed && <AiGenerationBadge value={message.aiGeneration} />}
             {transactionLink !== null && onOpenTransactions && (
               <Pressable
                 accessibilityLabel="이 조건의 실거래 목록 보기"

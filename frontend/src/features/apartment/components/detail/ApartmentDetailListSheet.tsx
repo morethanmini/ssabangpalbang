@@ -133,11 +133,6 @@ function ReportCard({
               <Text style={[styles.badgeText, styles.greenBadgeText]}>공개본</Text>
             </View>
           ) : null}
-          {report.isAiGenerated ? (
-            <View style={[styles.badge, styles.greenBadge]}>
-              <Text style={[styles.badgeText, styles.greenBadgeText]}>AI 생성</Text>
-            </View>
-          ) : null}
           {report.analysisTags.slice(0, 2).map((tag) => (
             <View key={tag} style={[styles.badge, styles.neutralBadge]}>
               <Text numberOfLines={1} style={[styles.badgeText, styles.neutralBadgeText]}>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  aiGenerationCaption,
   aiGenerationDisplay,
   canShowReportRetry,
   checklistItemSourceLabel,
@@ -115,4 +116,45 @@ test('재생성 요청 중에는 라벨을 유지하고 버튼만 비활성화�
     reportFailureAction({ canRetry: false, isRetrying: false, isGenerationFailure: false }),
     { label: '다시 확인', kind: 'refresh', disabled: false },
   );
+});
+
+test('화면 표시: AI 결과는 기존 문구 그대로 작은 글자로 보인다', () => {
+  const value = { state: 'AI_GENERATED', aiCall: 'CALLED' };
+  assert.equal(aiGenerationCaption(value), 'AI로 생성됨');
+  assert.equal(aiGenerationCaption(value, 'checklist'), 'AI로 생성됨');
+  assert.equal(aiGenerationCaption(value, 'report'), 'AI로 생성됨');
+});
+
+test('화면 표시: 체크리스트가 기본 체크리스트로 바뀐 경우만 알리고 AI 미호출로 단정하지 않는다', () => {
+  for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
+    assert.equal(
+      aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }, 'checklist'),
+      '기본 체크리스트예요',
+    );
+    assert.equal(aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }, 'report'), null);
+    assert.equal(aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }), null);
+  }
+});
+
+test('화면 표시: 이전 결과·실패·이력 확인 불가·생성 중·모르는 값·값 없음은 보이지 않는다', () => {
+  for (const state of ['REUSED', 'FAILED', 'UNKNOWN', 'IN_PROGRESS', 'SOMETHING_NEW', 'toString']) {
+    for (const context of [undefined, 'checklist', 'report']) {
+      assert.equal(aiGenerationCaption({ state, aiCall: 'UNKNOWN' }, context), null, state);
+    }
+  }
+  assert.equal(aiGenerationCaption(null, 'checklist'), null);
+  assert.equal(aiGenerationCaption(undefined), null);
+});
+
+test('화면 표시: 내부 처리 설명 문구는 화면에 나오지 않는다', () => {
+  const banned = ['AI 결과를 쓰지 않았어요', 'AI를 쓰지 않았어요', '기본 양식으로 제공됨', '이력을 확인할 수 없어요', '이전에 만든 결과', '생성에 실패했어요', '정확성'];
+  const states = ['AI_GENERATED', 'DEFAULT_FORM', 'REUSED', 'FAILED', 'UNKNOWN', 'IN_PROGRESS'];
+  for (const state of states) {
+    for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
+      for (const context of [undefined, 'checklist', 'report']) {
+        const caption = aiGenerationCaption({ state, aiCall }, context) ?? '';
+        for (const word of banned) assert.ok(!caption.includes(word), `${state}/${aiCall}/${context}: ${word}`);
+      }
+    }
+  }
 });

@@ -21,10 +21,6 @@ export interface AiGenerationDisplay {
   detail: string | null;
 }
 
-/** 성공 배지가 품질·사실을 보증하지 않는다는 안내(AI-014 처리 조건). */
-export const AI_GENERATION_NOTICE =
-  'AI 표시는 만든 방식을 알려 줄 뿐, 내용의 정확성을 보증하지 않아요.';
-
 const LABELS: Record<
   Exclude<AiGenerationState, 'IN_PROGRESS'>,
   { label: string; tone: AiGenerationTone }
@@ -37,7 +33,8 @@ const LABELS: Record<
 };
 
 /**
- * 배지 표시값. 생성 중이거나 값이 없으면 null(배지 없음).
+ * 상태별 원래 문구(문서·진단 기준). 화면에는 직접 그리지 않고 aiGenerationCaption이 골라 쓴다.
+ * 생성 중이거나 값이 없으면 null.
  * AI를 호출했지만 결과를 쓰지 않은 기본 양식은 '미호출'로 보이지 않게 보조 문구를 붙인다.
  */
 export function aiGenerationDisplay(
@@ -54,6 +51,28 @@ export function aiGenerationDisplay(
     else if (value.aiCall === 'NOT_CALLED') detail = 'AI를 쓰지 않았어요';
   }
   return { label: base.label, tone: base.tone, detail };
+}
+
+/** 표시 문구를 고르는 화면. 체크리스트만 기본 체크리스트 대체를 알린다. */
+export type AiGenerationCaptionContext = 'checklist' | 'report';
+
+export const CHECKLIST_DEFAULT_CAPTION = '기본 체크리스트예요';
+
+/**
+ * 화면에 작은 회색 글자로 보일 문구(2026-11-10 사용자 결정). 서버 상태 판정은 그대로 쓴다.
+ * - AI 결과: 기존 문구 'AI로 생성됨'
+ * - 체크리스트가 맞춤 생성 대신 기본 체크리스트로 바뀐 경우: 그 사실만 알린다(AI 미호출로 단정하지 않음)
+ * - 그 밖의 내부 상태(이전 결과, 실패, 이력 확인 불가, 생성 중, 값 없음): 보이지 않는다
+ */
+export function aiGenerationCaption(
+  value: AiGeneration | null | undefined,
+  context?: AiGenerationCaptionContext,
+): string | null {
+  const display = aiGenerationDisplay(value);
+  if (!display) return null;
+  if (display.tone === 'ai') return display.label;
+  if (context === 'checklist' && value?.state === 'DEFAULT_FORM') return CHECKLIST_DEFAULT_CAPTION;
+  return null;
 }
 
 export type ChecklistItemSource = 'AI_SELECTED' | 'DEFAULT_TEMPLATE' | 'USER_ADDED';
