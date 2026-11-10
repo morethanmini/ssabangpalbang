@@ -38440,7 +38440,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 담당자: 이상민. 기준은 [PM-009](requirements/PM-009.md). 운영자가 부과한 소통 제한(BE-022 `member_sanction`) 동안 남에게 보이는 글을 새로 쓰거나 고치는 요청을 서버가 저장 전에 막는다.
 
 - 판정: 해제되지 않은 `COMMUNICATION_RESTRICTION` 중 `starts_at <= 지금 < ends_at`인 것이 있으면 제한 중이다. 요청마다 DB로 판정하므로 정리 작업 없이 종료 시각이 지나면 바로 풀린다. 경고는 막지 않는다.
-- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 아무것도 저장하지 않는다.
+- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 가운데 연장이 조기 해제돼 공백이 생기면 그 앞까지만 센다(공백 뒤 제한은 그 시작 시각부터 다시 막힌다). 아무것도 저장하지 않는다.
 - 막는 쓰기: "커뮤니티 이용 규칙 동의" 절의 작성 검사 표에서 임장 일정 등록·수정을 뺀 전부 + 닉네임 변경(`PATCH /api/v1/members/me`에서 닉네임이 실제로 바뀔 때만. 다른 항목만 바꾸거나 같은 닉네임을 보내면 통과하고, 바뀐 닉네임과 다른 항목을 함께 보내면 요청 전체가 403이다).
 - 순서: 제한을 규칙 동의보다 먼저 본다. 제한 중이면 동의하지 않았어도 `COMMUNICATION_RESTRICTED`다. 존재·권한·입력 검사의 기존 응답은 그대로다.
 - STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.
