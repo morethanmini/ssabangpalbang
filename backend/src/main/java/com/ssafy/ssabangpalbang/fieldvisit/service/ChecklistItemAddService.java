@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogItem;
 import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogLoader;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.ChecklistResponseCode;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.response.ChecklistItemAddResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
@@ -68,7 +69,9 @@ public class ChecklistItemAddService {
                 catalogItem.title(),
                 catalogItem.subtitle(),
                 nextOrder,
-                catalogItem.example()
+                catalogItem.example(),
+                null,
+                ChecklistItemSource.USER_ADDED
         ));
         return new AddResult(HttpStatus.CREATED, ChecklistResponseCode.CHECKLIST_ITEM_ADD_SUCCESS, toResponse(saved, true));
     }
@@ -81,7 +84,8 @@ public class ChecklistItemAddService {
                 item.getSubtitle(),
                 item.getDisplayOrder(),
                 item.getExample(),
-                added
+                added,
+                item.getItemSource()
         );
     }
 

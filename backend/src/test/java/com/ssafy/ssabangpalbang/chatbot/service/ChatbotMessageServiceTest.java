@@ -72,7 +72,7 @@ class ChatbotMessageServiceTest {
                 new ObjectMapper(),
                 publicPhotoService,
                 sourceReferenceRepository,
-                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null),
+                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null, null),
                 new ChatbotAiGenerationResolver(new ObjectMapper())
         );
         // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.

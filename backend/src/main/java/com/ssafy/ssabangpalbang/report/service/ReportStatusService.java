@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.report.dto.response.ReportStatusResponse;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
+import com.ssafy.ssabangpalbang.study.domain.StudyStatus;
 import com.ssafy.ssabangpalbang.study.repository.StudyMemberRepository;
 import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +56,7 @@ public class ReportStatusService {
 
         ReportProgressStage stage = normalizedStage(report);
         ReportStatus status = report.getStatus();
+        boolean retryAvailable = status == ReportStatus.FAILED && report.isRetryable();
         return new ReportStatusResponse(
                 report.getId(),
                 status,
@@ -62,14 +64,27 @@ public class ReportStatusService {
                 stage.name(),
                 progressMessage(status, stage),
                 status == ReportStatus.DONE,
-                status == ReportStatus.FAILED && report.isRetryable(),
+                retryAvailable,
                 safeFailReason(report),
                 toSeoul(report.getCreatedAt()),
                 status == ReportStatus.DONE
                         ? toSeoul(report.getCompletedAt())
                         : null,
-                toSeoul(report.getUpdatedAt())
+                toSeoul(report.getUpdatedAt()),
+                retryAvailable && canLeaderRetry(memberId, report)
         );
+    }
+
+    /**
+     * AI-014 P11-D1: 재생성 버튼은 스터디장에게만, 재생성 API가 받는 스터디 상태에서만 보인다.
+     * ReportRetryService와 같은 기준(삭제·취소된 스터디는 재생성 불가)이며, 실제 권한은 재생성 API가 다시 확인한다.
+     */
+    private boolean canLeaderRetry(Long memberId, Report report) {
+        return studyRepository.findByIdAndDeletedAtIsNull(report.getStudyId())
+                .filter(study -> memberId.equals(study.getLeaderId()))
+                .filter(study -> study.getCanceledAt() == null)
+                .filter(study -> study.getStatus() != StudyStatus.CANCELED)
+                .isPresent();
     }
 
     private void validateActiveMember(Long memberId) {

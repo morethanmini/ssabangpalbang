@@ -138,7 +138,7 @@ class ModerationDecisionPostgresTest {
                 "notification", "content_report", "member_sanction", "moderation_decision",
                 "admin_audit_log", "admin_account_permission", "admin_account",
                 "apartment_review", "chat_message", "file_meta", "post_comment", "post",
-                "report_publication", "report", "field_session",
+                "report_publication", "report_publication_text_override", "report", "field_session",
                 "study_member", "study", "apartment", "member"
         )) {
             jdbcTemplate.update("DELETE FROM " + table);
@@ -406,6 +406,43 @@ class ModerationDecisionPostgresTest {
         assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, hiddenId,
                         new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null)),
                 ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+    }
+
+    @Test
+    void AI014_AI_리포트_신고_조치는_원본_결과와_스터디장_가림을_건드리지_않는다() {
+        Long reportId = insertDoneReport();
+        jdbcTemplate.update("UPDATE report SET result_json = '{\"title\": \"원본 제목\", \"summary\": \"원본 요약\"}'::jsonb "
+                + "WHERE id = ?", reportId);
+        jdbcTemplate.update("""
+                INSERT INTO report_publication (report_id, version, content_json, published_by)
+                VALUES (?, 1, '{}'::jsonb, ?)
+                """, reportId, authorId);
+        jdbcTemplate.update("""
+                INSERT INTO report_publication_text_override
+                    (report_id, field_key, action, source_text_sha256, updated_by)
+                VALUES (?, 'summary', 'HIDE', repeat('a', 64), ?)
+                """, reportId, authorId);
+        jdbcTemplate.update("""
+                INSERT INTO content_report (reporter_id, target_type, target_id, reason, description, snapshot, status)
+                VALUES (?, 'AI_REPORT', ?, 'MISINFORMATION', '설명', '스냅샷', 'RECEIVED')
+                """, reporterId, reportId);
+        String resultBefore = jdbcTemplate.queryForObject(
+                "SELECT CAST(result_json AS TEXT) FROM report WHERE id = ?", String.class, reportId);
+
+        decisionService.decide(aiOps, AdminPermission.AI_OPS, ContentReportTargetType.AI_REPORT, reportId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, "사실과 다른 분석"));
+        decisionService.decide(aiOps, AdminPermission.AI_OPS, ContentReportTargetType.AI_REPORT, reportId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT CAST(result_json AS TEXT) FROM report WHERE id = ?", String.class, reportId))
+                .isEqualTo(resultBefore);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT field_key, action, source_text_sha256 FROM report_publication_text_override WHERE report_id = ?
+                """, reportId))
+                .containsEntry("field_key", "summary")
+                .containsEntry("action", "HIDE")
+                .containsEntry("source_text_sha256", "a".repeat(64));
     }
 
     @Test

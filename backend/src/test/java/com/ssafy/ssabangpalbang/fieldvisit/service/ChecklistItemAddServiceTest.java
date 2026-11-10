@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogItem;
 import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogLoader;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.ChecklistResponseCode;
@@ -77,6 +78,9 @@ class ChecklistItemAddServiceTest {
         assertThat(result.responseCode()).isEqualTo(ChecklistResponseCode.CHECKLIST_ITEM_ADD_SUCCESS);
         assertThat(result.body().title()).isEqualTo("차량 출입 혼잡");
         assertThat(result.body().added()).isTrue();
+        // AI-014 AC2: 참여자가 직접 추가한 항목임을 남긴다(원문/AI 구분).
+        assertThat(saved.getValue().getItemSource()).isEqualTo(ChecklistItemSource.USER_ADDED);
+        assertThat(result.body().itemSource()).isEqualTo(ChecklistItemSource.USER_ADDED);
     }
 
     @Test

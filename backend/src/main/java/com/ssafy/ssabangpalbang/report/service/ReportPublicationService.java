@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaAccessUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.report.domain.ReportProgressStage;
@@ -39,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +74,7 @@ public class ReportPublicationService {
     private final PublicTextResidualRiskDetector residualRiskDetector;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
     private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final AiOutputModerationPolicy aiOutputModerationPolicy;
 
     /** 기록 작성자 본인의 공개 동의. 기록이 없는 참여자는 동의 대상이 아니라 403이다. 다시 보내도 같다. */
     @Transactional
@@ -146,6 +149,7 @@ public class ReportPublicationService {
                 ),
                 assessment.textRiskCount(),
                 assessment.textRisks(),
+                assessment.hiddenTextFieldKeys(),
                 assessment.included().size(),
                 assessment.excluded(),
                 myPhotos.stream()
@@ -409,9 +413,11 @@ public class ReportPublicationService {
 
     private Assessment assess(SourceRow source) {
         ReportGenerationResultRequest result = readResult(source);
-        ReportPublicationContent.Text text = result == null
+        AppliedOverrides applied = result == null
                 ? null
                 : applyTextOverrides(source.reportId(), ReportPublicationContent.Text.from(result));
+        ReportPublicationContent.Text text = applied == null ? null : applied.text();
+        List<String> hiddenTextFieldKeys = applied == null ? List.of() : applied.fieldKeys();
         List<TextRisk> textRisks = text == null ? List.of() : textRisks(text);
         int textRiskCount = textRisks.size();
         List<ContributorRow> contributors = repository.findContributors(source.reportId(), source.sessionId());
@@ -442,6 +448,7 @@ public class ReportPublicationService {
                 text,
                 textRiskCount,
                 textRisks,
+                hiddenTextFieldKeys,
                 contributors,
                 photos,
                 List.copyOf(included),
@@ -465,12 +472,12 @@ public class ReportPublicationService {
     }
 
     /** 원본 문장의 해시가 같은 가림만 적용한다. 리포트가 다시 생성돼 문장이 바뀌었으면 무시해 다시 위험으로 보이게 한다. */
-    private ReportPublicationContent.Text applyTextOverrides(Long reportId, ReportPublicationContent.Text original) {
+    private AppliedOverrides applyTextOverrides(Long reportId, ReportPublicationContent.Text original) {
         List<ReportPublicationTextOverride> overrides = repository.findTextOverrides(reportId);
         if (overrides.isEmpty()) {
-            return original;
+            return new AppliedOverrides(original, List.of());
         }
-        Map<String, String> currentHashes = new HashMap<>();
+        Map<String, String> currentHashes = new LinkedHashMap<>();
         for (ReportPublicationTextFields.Field field : ReportPublicationTextFields.list(original)) {
             currentHashes.put(field.key(), ReportPublicationTextFields.sha256(field.value()));
         }
@@ -480,7 +487,15 @@ public class ReportPublicationService {
                 replacements.put(override.fieldKey(), override.resolvedText());
             }
         }
-        return ReportPublicationTextFields.apply(original, replacements);
+        // 화면이 공개본 순서대로 보여 주도록 필드 순서를 따른다.
+        List<String> appliedKeys = currentHashes.keySet().stream()
+                .filter(replacements::containsKey)
+                .toList();
+        return new AppliedOverrides(ReportPublicationTextFields.apply(original, replacements), appliedKeys);
+    }
+
+    /** 가림을 적용한 문장과, 지금 실제로 적용된 가림의 필드 키. */
+    private record AppliedOverrides(ReportPublicationContent.Text text, List<String> fieldKeys) {
     }
 
     private List<TextRisk> textRisks(ReportPublicationContent.Text text) {
@@ -494,8 +509,11 @@ public class ReportPublicationService {
         return List.copyOf(risks);
     }
 
+    /** AI 출력 금칙어 사유 코드. 원문 조각이나 세부 사유는 응답에 넣지 않는다. */
+    static final String HARMFUL_REASON = "HARMFUL";
+
     /**
-     * 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다.
+     * 보류 문구가 남았거나, 가림 전 개인정보 형식이 있거나, 잔여 위험이 있거나, AI 출력 금칙어가 있으면 위험이다. 검사 자체가 실패해도 위험으로 본다.
      * 빈 목록이면 위험이 없다.
      */
     private List<String> riskReasons(String value) {
@@ -510,6 +528,10 @@ public class ReportPublicationService {
             inspector.inspect(value).forEach(finding -> reasons.add(finding.type().name()));
             if (residualRiskDetector.hasRisk(value)) {
                 reasons.add("RESIDUAL");
+            }
+            // AI 문장에 커뮤니티 금칙어(욕설·불법 홍보·메신저 링크 등)가 있으면 그 문장만 공개 보류한다(AI-014 P11-D3).
+            if (aiOutputModerationPolicy.isHarmful(value)) {
+                reasons.add(HARMFUL_REASON);
             }
             return List.copyOf(reasons);
         } catch (RuntimeException | StackOverflowError exception) {
@@ -568,6 +590,7 @@ public class ReportPublicationService {
             ReportPublicationContent.Text text,
             int textRiskCount,
             List<TextRisk> textRisks,
+            List<String> hiddenTextFieldKeys,
             List<ContributorRow> contributors,
             List<PhotoRow> photos,
             List<PhotoRow> included,

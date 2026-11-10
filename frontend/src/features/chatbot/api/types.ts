@@ -2,6 +2,8 @@
 // 엔드포인트: /api/v1/apartments/{apartmentId}/chatbot/conversations[...]
 // 답변은 SSE 스트리밍이 아니라 "질문 접수(202) → 이력 조회 폴링" 방식이다.
 
+import type { AiGeneration } from '@/features/aiGeneration/aiGeneration';
+
 export type ChatbotRole = 'USER' | 'ASSISTANT';
 
 export type ChatbotMessageStatus =
@@ -181,6 +183,11 @@ export interface ChatbotMessage {
   placeSearch?: ChatbotPlaceSearch | null;
   failReason?: string | null;
   retryable?: boolean;
+  /**
+   * AI-014: 이력 조회 ASSISTANT 메시지의 AI 생성 표시(저장된 생성 방식으로 서버가 판정). USER 메시지는 null,
+   * 질문 전송 응답·구버전 서버는 없음. 금칙어 점검으로 바꾼 답변은 '기본 양식'으로 온다.
+   */
+  aiGeneration?: AiGeneration | null;
   createdAt: string;
   completedAt: string | null;
 }
