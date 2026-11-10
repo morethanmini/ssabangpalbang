@@ -34,6 +34,7 @@ import {
   type ReportPublication,
 } from '@/features/report/publication';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
+import { publicationSummaryCaption } from '@/features/report/publicationText';
 import { ReportRatingCard } from '@/features/report/ReportRatingCard';
 
 function formatKoreanDate(value: string | null): string | null {
@@ -114,7 +115,7 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
   const viewablePhotos = photos.filter((photo) => photo.url);
   const viewableUrls = viewablePhotos.map((photo) => photo.url as string);
   const visitedOn = formatKoreanDate(publication.visitedOn);
-  const publishedAt = formatKoreanDate(publication.publishedAt);
+  const summaryCaption = publicationSummaryCaption(content.summary);
   const excludedLines = excludedPhotoLines(publication.excludedPhotos);
 
   return (
@@ -127,12 +128,9 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
           <Text style={styles.cardMeta}>{publication.apartmentName}</Text>
         </View>
         <Text style={styles.heroTitle}>{content.title ?? '임장 리포트'}</Text>
-        <Text style={styles.cardMeta}>
-          {[visitedOn ? `${visitedOn} 임장` : null, publishedAt ? `${publishedAt} 공개` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
+        <Text style={styles.cardMeta}>{visitedOn ? `${visitedOn} 임장` : null}</Text>
         {content.summary ? <Text style={styles.heroSummary}>{content.summary}</Text> : null}
+        {summaryCaption ? <Text style={styles.summaryCaption}>{summaryCaption}</Text> : null}
         <Text style={styles.notice}>
           함께 임장한 참여자 모두가 공개에 동의한 내용이에요. 참여자 이름과 원본 메모·녹음·사진은
           보여 주지 않아요.
@@ -314,6 +312,8 @@ const styles = StyleSheet.create({
   publicBadgeText: { color: PRIMARY_COLOR, fontSize: 11, fontWeight: '800' },
   heroTitle: { color: TEXT_COLOR, fontSize: 20, fontWeight: '900', letterSpacing: -0.4 },
   heroSummary: { color: TEXT_COLOR, fontSize: 14, fontWeight: '500', lineHeight: 21 },
+  // 리포트 상세 AI 요약 안내와 같은 작은 회색 글자(AI_CAPTION_COLOR, 흰 바탕 5.3:1).
+  summaryCaption: { color: '#646C77', fontSize: 11, lineHeight: 15 },
   notice: {
     marginTop: 4,
     padding: 10,

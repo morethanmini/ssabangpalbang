@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { readFileSync } from 'node:fs';
+
 import {
   hiddenTextFieldKeysOf,
+  PUBLICATION_AI_CAPTION,
+  publicationSummaryCaption,
   shouldShowTextRiskCard,
   textFieldLabel,
   textOverrideErrorMessage,
@@ -136,4 +140,36 @@ test('가리기 전용 오류만 문구를 정하고 나머지는 공통 문구�
   assert.match(textOverrideErrorMessage('UGC_RULES_AGREEMENT_REQUIRED'), /이용 규칙/);
   assert.equal(textOverrideErrorMessage('REPORT_PUBLICATION_FORBIDDEN'), null);
   assert.equal(textOverrideErrorMessage(undefined), null);
+});
+
+/** AI 서버의 고정 요약 원문(두 줄 문자열 이어 붙이기)을 읽는다. 상수가 바뀌면 이 테스트가 알린다. */
+function staticReportSummaryFromAiService() {
+  const source = readFileSync(
+    new URL('../../../../ai/app/services/report_generation.py', import.meta.url),
+    'utf8',
+  );
+  const block = source.match(/INSUFFICIENT_REPORT_SUMMARY = \(([\s\S]*?)\n\)/);
+  assert.ok(block, 'INSUFFICIENT_REPORT_SUMMARY 를 찾지 못함');
+  return [...block[1].matchAll(/"([^"]*)"/g)].map((part) => part[1]).join('');
+}
+
+test('공개 리포트 요약 아래에는 리포트 상세와 같은 AI 요약 안내가 한 번 붙는다', () => {
+  assert.equal(PUBLICATION_AI_CAPTION, '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
+  assert.equal(
+    publicationSummaryCaption('주차가 편하고 소음은 적다는 의견이 많았어요.'),
+    PUBLICATION_AI_CAPTION,
+  );
+});
+
+test('요약이 없거나 가려졌으면 안내를 붙이지 않는다', () => {
+  for (const summary of [null, undefined, '', '   ']) {
+    assert.equal(publicationSummaryCaption(summary), null);
+  }
+});
+
+test('AI 없이 만든 고정 요약 리포트에는 AI가 요약했다고 쓰지 않는다', () => {
+  const staticSummary = staticReportSummaryFromAiService();
+  assert.ok(staticSummary.length > 20);
+  assert.equal(publicationSummaryCaption(staticSummary), null);
+  assert.equal(publicationSummaryCaption(`  ${staticSummary}  `), null);
 });
