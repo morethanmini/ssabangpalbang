@@ -31,13 +31,17 @@ import {
 } from '@/features/report/api/reportPublicationFlow';
 import {
   blockerMessage,
+  bulkApprovablePhotos,
   canApprovePhoto,
   canReviewPhoto,
+  consentWithPhotosMessage,
   photoPreviewKey,
   photoRefreshInterval,
   photoStatusLabel,
+  photosNotReadyCount,
   publicationFlowErrorMessage,
   publicationStatusLine,
+  publishPhotoWarning,
   type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
 import { PublicationTextRiskCard } from '@/features/report/PublicationTextRiskCard';
@@ -46,17 +50,28 @@ import { useStudyDetail } from '@/features/study/useStudyDetail';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 
 type FlowAction =
-  | { kind: 'consent' }
+  | { kind: 'consent'; photos: PublicationMyPhoto[] }
   | { kind: 'revokeConsent' }
   | { kind: 'approvePhoto'; photo: PublicationMyPhoto }
+  | { kind: 'approveAllPhotos'; photos: PublicationMyPhoto[] }
   | { kind: 'revokePhoto'; photo: PublicationMyPhoto }
   | { kind: 'publish' }
   | { kind: 'withdraw' };
 
+async function approveAll(reportId: number, photos: PublicationMyPhoto[]): Promise<void> {
+  // 서버는 사진마다 승인하므로 차례로 보낸다(한 장 실패하면 거기서 멈추고 알림).
+  for (const photo of photos) {
+    await approvePublicationPhoto(reportId, photo.fieldRecordId, photo.derivativeId as number);
+  }
+}
+
 function runAction(reportId: number, action: FlowAction): Promise<unknown> {
   switch (action.kind) {
+    case 'approveAllPhotos':
+      return approveAll(reportId, action.photos);
     case 'consent':
-      return consentToPublication(reportId);
+      // 내 기록 동의 뒤에 고른 내 사진 사본을 차례로 승인한다(작성자 본인 승인, 서버가 최신 READY인지 다시 확인).
+      return consentToPublication(reportId).then(() => approveAll(reportId, action.photos));
     case 'revokeConsent':
       return revokePublicationConsent(reportId);
     case 'approvePhoto':
@@ -125,6 +140,8 @@ export default function ReportPublicationSettingsScreen() {
       }
       if (action.kind === 'publish')
         appAlert('공개했어요', '다른 회원이 단지 상세에서 볼 수 있어요.');
+      if (action.kind === 'consent' && action.photos.length > 0)
+        appAlert('동의했어요', `내 사진 ${action.photos.length}장도 공개 승인했어요.`);
       if (action.kind === 'withdraw')
         appAlert('공개를 내렸어요', '다른 회원에게 더 이상 보이지 않아요.');
     },
@@ -267,10 +284,39 @@ export default function ReportPublicationSettingsScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={() => mutation.mutate({ kind: 'consent' })}
+                  onPress={() => {
+                    // 아래 '보이는 사진 모두 승인'과 같은 기준: 사본을 실제로 불러온 승인 전 READY 사진만.
+                    const photos = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
+                    if (photos.length === 0) {
+                      mutation.mutate({ kind: 'consent', photos: [] });
+                      return;
+                    }
+                    appAlert(
+                      `내 사진 ${photos.length}장도 함께 공개할까요?`,
+                      consentWithPhotosMessage(
+                        photos.length,
+                        photosNotReadyCount(preview.myPhotos),
+                      ),
+                      [
+                        { text: '취소', style: 'cancel' },
+                        {
+                          text: '글만 동의',
+                          onPress: () => mutation.mutate({ kind: 'consent', photos: [] }),
+                        },
+                        {
+                          text: '사진도 함께 공개',
+                          onPress: () => mutation.mutate({ kind: 'consent', photos }),
+                        },
+                      ],
+                    );
+                  }}
                   style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
                 >
-                  <Text style={styles.primaryButtonText}>내 기록 공개에 동의하기</Text>
+                  <Text style={styles.primaryButtonText}>
+                    {preview.myPhotos.length > 0
+                      ? '내 기록·사진 공개에 동의하기'
+                      : '내 기록 공개에 동의하기'}
+                  </Text>
                 </Pressable>
               )
             ) : (
@@ -284,6 +330,21 @@ export default function ReportPublicationSettingsScreen() {
               <Text style={styles.mutedText}>
                 얼굴·차량 번호판을 가린 사본만 공개돼요. 승인한 사진만 공개 리포트에 들어가요.
               </Text>
+              {(() => {
+                const bulk = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
+                return bulk.length > 0 ? (
+                  <Pressable
+                    accessibilityLabel={`사진 ${bulk.length}장 한 번에 공개 승인`}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={() => mutation.mutate({ kind: 'approveAllPhotos', photos: bulk })}
+                    style={({ pressed }) => [styles.smallPrimaryButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.primaryButtonText}>{`보이는 사진 모두 승인 (${bulk.length}장)`}</Text>
+                  </Pressable>
+                ) : null;
+              })()}
               {preview.myPhotos.map((photo) => (
                 <View key={photo.fieldRecordId} style={styles.photoRow}>
                   {photo.previewUrl ? (
@@ -397,6 +458,12 @@ export default function ReportPublicationSettingsScreen() {
                 >
                   <Text style={[styles.secondaryButtonText, styles.dangerText]}>공개 내리기</Text>
                 </Pressable>
+              ) : null}
+              {preview.publicationId !== null ? (
+                <Text style={styles.mutedText}>
+                  공개한 뒤에 승인된 사진은 지금 공개본에 들어가지 않아요. 공개를 내리고 다시
+                  공개하면 새 버전에 함께 올라가요.
+                </Text>
               ) : (
                 <>
                   <Text style={styles.mutedText}>
@@ -406,7 +473,20 @@ export default function ReportPublicationSettingsScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ disabled: busy || !preview.publishable }}
                     disabled={busy || !preview.publishable}
-                    onPress={() => mutation.mutate({ kind: 'publish' })}
+                    onPress={() => {
+                      const warning = publishPhotoWarning(preview);
+                      if (warning === null) {
+                        mutation.mutate({ kind: 'publish' });
+                        return;
+                      }
+                      appAlert('사진 일부가 빠져요', warning, [
+                        { text: '취소', style: 'cancel' },
+                        {
+                          text: '그래도 공개',
+                          onPress: () => mutation.mutate({ kind: 'publish' }),
+                        },
+                      ]);
+                    }}
                     style={({ pressed }) => [
                       styles.primaryButton,
                       !preview.publishable && styles.disabledButton,

@@ -90,6 +90,30 @@ export function photoPreviewKey(photo: PublicationMyPhoto): string {
   return `${photo.fieldRecordId}:${photo.derivativeId}:${photo.previewUrl?.split('?')[0] ?? ''}`;
 }
 
+/** 가린 사본이 아직 준비되지 않아 지금은 승인할 수 없는 내 사진 수(가리는 중·확인 필요·실패). */
+export function photosNotReadyCount(photos: readonly PublicationMyPhoto[]): number {
+  return photos.filter((photo) => !photo.approved && photo.derivativeStatus !== 'READY').length;
+}
+
+/** 동의할 때 내 사진도 함께 승인할지 묻는 문구. */
+export function consentWithPhotosMessage(approvable: number, notReady: number): string {
+  const base = `얼굴·차량 번호판을 가린 사본만 공개돼요. 사진은 아래 '내 사진 공개 승인'에서 확인하고 언제든 뺄 수 있어요.`;
+  if (notReady === 0) return base;
+  return `${base} 아직 가리는 중인 사진 ${notReady}장은 준비되면 따로 승인해 주세요.`;
+}
+
+/** 공개본에서 빠질 사진 수(승인 전·가리는 중·실패 등 모든 사유). */
+export function excludedPhotoTotal(preview: PublicationPreview): number {
+  return preview.excludedPhotos.reduce((sum, item) => sum + Math.max(0, item.count), 0);
+}
+
+/** 스터디장이 공개하기 전에 빠질 사진을 알리는 문구. 빠질 사진이 없으면 null. */
+export function publishPhotoWarning(preview: PublicationPreview): string | null {
+  const excluded = excludedPhotoTotal(preview);
+  if (excluded === 0) return null;
+  return `사진 ${excluded}장은 작성자 승인 전이거나 아직 가리는 중이라 빠진 채 공개돼요. 승인되면 다시 공개해야 들어가요.`;
+}
+
 /** Only approve a current READY copy after the image has actually loaded. */
 export function canApprovePhoto(photo: PublicationMyPhoto, previewLoaded: boolean): boolean {
   return (
@@ -98,6 +122,14 @@ export function canApprovePhoto(photo: PublicationMyPhoto, previewLoaded: boolea
     Boolean(photo.previewUrl) &&
     previewLoaded
   );
+}
+
+/** 한 번에 승인할 사진: 아직 승인 안 했고, 지금 승인할 수 있는(사본을 불러온) 사진. */
+export function bulkApprovablePhotos(
+  photos: readonly PublicationMyPhoto[],
+  isLoaded: (photo: PublicationMyPhoto) => boolean,
+): PublicationMyPhoto[] {
+  return photos.filter((photo) => !photo.approved && canApprovePhoto(photo, isLoaded(photo)));
 }
 
 export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto[]): boolean {

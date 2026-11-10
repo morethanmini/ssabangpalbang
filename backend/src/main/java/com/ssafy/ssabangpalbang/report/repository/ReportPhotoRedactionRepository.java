@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.util.Objects;
 import java.util.Optional;
 
 /** FE-004 작성자 추가 가림에 필요한 사진 기록 1건과 최신 공개 사본(버전 최댓값). */
@@ -78,6 +79,15 @@ public class ReportPhotoRedactionRepository {
     }
 
     public record DerivativeDetections(String processor, String detections) {
+    }
+
+    /** 사본에 연결된 파일 ID. 아직 연결 전이면 비어 있다. */
+    public Optional<Long> findDerivativeFileId(Long derivativeId) {
+        return jdbc.sql("SELECT derivative_file_id FROM file_derivative WHERE id = :derivativeId")
+                .param("derivativeId", derivativeId)
+                .query((rs, row) -> (Long) rs.getObject("derivative_file_id", Long.class))
+                .optional()
+                .filter(Objects::nonNull);
     }
 
     public record PhotoTarget(
