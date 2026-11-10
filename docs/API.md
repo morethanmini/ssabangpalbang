@@ -15089,6 +15089,21 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
 - `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
 
+#### AI 생성 표시 (`aiGeneration`, S15P31F104-121 · AI-014 3단계)
+
+assistant 메시지에는 선택 필드 `aiGeneration: {state, aiCall}`이 붙는다(리포트 상세·체크리스트 조회와 같은 `AiGeneration` 스키마). 사용자 질문 메시지는 `null`이다. 챗봇에는 별도 실행 기록이 없어 **메시지 상태와 AI가 돌려준 답변 생성 방식(`generation.mode`, 서버 저장값)만으로** 정하고, 기록이 보장하지 않는 것은 `UNKNOWN`이다. 모델명·provider·프롬프트 버전은 응답에 없다. 성공 상태는 답변의 품질·사실을 보증하지 않는다.
+
+| 메시지 | `state` | `aiCall` |
+| --- | --- | --- |
+| `PENDING`·`PROCESSING` | `IN_PROGRESS` | `UNKNOWN` |
+| `FAILED` | `FAILED` | `UNKNOWN`(호출 전·후 실패를 구분하는 기록 없음) |
+| `COMPLETED`, 생성 방식 `LLM` | `AI_GENERATED` | `CALLED` |
+| `COMPLETED`, 생성 방식 `TRANSACTION`(실거래 집계 답변) | `DEFAULT_FORM` | `NOT_CALLED` |
+| `COMPLETED`, 생성 방식 `STATIC`(근거 부족 안내 문구) | `DEFAULT_FORM` | `UNKNOWN`(그 전에 질의 재작성 LLM이 호출됐을 수 있어 '미호출'로 표시하지 않음) |
+| `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값·저장값 읽기 실패 | `UNKNOWN` | `UNKNOWN` |
+
+챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
+
 #### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
 
 주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 장소 질문이어도 검색 기준이 없으면(유효한 내 위치가 없고 단지 좌표도 없을 때) `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
@@ -19297,7 +19312,7 @@ GET /api/v1/apartments/25/reports
 - 리포트 카드에는 분석 태그·제목·작성일·AI 생성 여부·요약과 찜 여부를 제공한다.
 - 기존 근거 유형별 개수 중심 카드 구조는 사용하지 않는다.
 - 동일 `reportId`는 한 번만 반환한다.
-- `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐으면 `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
+- `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐거나 운영자가 숨겼으면(BE-027) `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
 - 목록·건수는 공개본 유무로 거르지 않는다. 기존 완료 리포트의 공개 요약·분석은 활성 로그인 회원이 계속 본다(PM-001 기존 정책 2·권한표, BE-013).
 
 ### 추가 상세 처리 기준
@@ -33446,7 +33461,7 @@ GET /api/v1/media/{fileId}
 - 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
-- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -37348,7 +37363,7 @@ POST 요청:
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
 단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
-모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
+모든 API는 앱 로그인이 필요하다(미인증 `401`, 탈퇴·비활성 회원은 공통 필터가 `403 AUTH_MEMBER_WITHDRAWN`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`. 공개본 조회 응답은 사본 서명 URL이 있어 `Cache-Control: no-store`다.
 
 | Method | URI | 누가 | 설명 |
 | --- | --- | --- | --- |
@@ -38015,7 +38030,7 @@ BM 대상의 `state`는 그 대상 자신의 상태만 본다. 사업자·중개
 | `AI_REPORT` | `HIDE`·`RESTORE` | 원본 리포트가 아니라 살아 있는 공개본의 `hidden_at`(PM-001 D7, 위 "리포트 공개본" 절). 숨긴 동안 스터디장이 다시 공개할 수 없다. 복구는 숨김만 되돌리고, 그사이 철회됐으면 철회 상태 그대로다 |
 | 그 밖(`CHATBOT_ANSWER`·`MESSAGE`·BM 3종) | `NONE`만 | BM 광고는 BE-021 절의 BM 상태 변경 API로 조치한다 |
 
-- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다.
+- `RESTORE`는 이의제기 인용처럼 열린 신고가 없어도 할 수 있다(신고가 한 번도 없던 대상은 `404`). 숨김 상태가 아니면 `409 MODERATION_CONTENT_STATE_CONFLICT`. 삭제는 되돌리지 않는다. 그 사이 들어온 열린 신고는 닫지 않고(`closedReportCount=0`) 다음 판정이 처리한다. 숨긴 글·댓글은 앱에서 신고할 수 없다(`404 CONTENT_REPORT_TARGET_NOT_FOUND`).
 - 이미 지워졌거나 상태가 바뀐 콘텐츠에 조치하면 `409 MODERATION_CONTENT_STATE_CONFLICT`이고 신고는 그대로 열려 있다(`NONE`으로 다시 판정할 수 있다). 살아 있는 공개본이 없는 AI 리포트 숨김도 같다.
 - 채팅은 삭제가 이미 톰스톤(원문은 DB에 남음)이라 숨김을 두지 않는다. 지운 채팅의 이미지는 파일 ID로 새 URL을 받을 수 없다(`403 MEDIA_ACCESS_DENIED`, 파일은 증거라 지우지 않는다).
 - 알림(`category=SYSTEM`, `targetScreen` 없음, 커밋 뒤 FCM): 신고자에게 `REPORT_RESULT`(조치함 또는 위반 아님, `RESTORE`는 보내지 않음), 콘텐츠 조치가 있으면 작성자에게 `CONTENT_ACTION`(조치 내용·사유 분류·`publicReason`·14일 이의제기 안내). AI 리포트는 작성자 대신 공개본을 공개한 스터디장이 받는다. 신고자 신원·신고 설명·`internalMemo`는 작성자 알림에 넣지 않는다. 자동 점검(`AUTO_MODERATION`) 신고·탈퇴한 신고자에게는 보내지 않는다.
@@ -38440,7 +38455,7 @@ URI: /api/v1/members/me/ugc-rules-agreement
 담당자: 이상민. 기준은 [PM-009](requirements/PM-009.md). 운영자가 부과한 소통 제한(BE-022 `member_sanction`) 동안 남에게 보이는 글을 새로 쓰거나 고치는 요청을 서버가 저장 전에 막는다.
 
 - 판정: 해제되지 않은 `COMMUNICATION_RESTRICTION` 중 `starts_at <= 지금 < ends_at`인 것이 있으면 제한 중이다. 요청마다 DB로 판정하므로 정리 작업 없이 종료 시각이 지나면 바로 풀린다. 경고는 막지 않는다.
-- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 아무것도 저장하지 않는다.
+- 거부: `403 COMMUNICATION_RESTRICTED`, `data.restrictedUntil`에 제한 종료 시각(UTC ISO-8601). 제한 중에 연장했으면 이어 붙인 마지막 종료 시각이다. 가운데 연장이 조기 해제돼 공백이 생기면 그 앞까지만 센다(공백 뒤 제한은 그 시작 시각부터 다시 막힌다). 아무것도 저장하지 않는다.
 - 막는 쓰기: "커뮤니티 이용 규칙 동의" 절의 작성 검사 표에서 임장 일정 등록·수정을 뺀 전부 + 닉네임 변경(`PATCH /api/v1/members/me`에서 닉네임이 실제로 바뀔 때만. 다른 항목만 바꾸거나 같은 닉네임을 보내면 통과하고, 바뀐 닉네임과 다른 항목을 함께 보내면 요청 전체가 403이다).
 - 순서: 제한을 규칙 동의보다 먼저 본다. 제한 중이면 동의하지 않았어도 `COMMUNICATION_RESTRICTED`다. 존재·권한·입력 검사의 기존 응답은 그대로다.
 - STOMP 채팅 전송은 연결을 끊지 않고 `/user/queue/errors`로 `{ "code": "COMMUNICATION_RESTRICTED", "message": "...", "clientMessageId": "...", "data": { "restrictedUntil": "..." } }`를 보낸다. 이미 연결된 세션도 전송마다 검사한다.

@@ -16,6 +16,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -160,11 +162,14 @@ public class ReportPublicationController {
     @Operation(summary = "공개본 조회",
             description = "로그인 회원 누구나. 공개 전용 필드만 있고 원본 메모·STT·원본 사진·작성자 계정은 없습니다. "
                     + "공개 뒤 사본이 내려가면 그 사진은 빠지고 excludedPhotos에 UNAVAILABLE로 셉니다.")
-    public ApiResponse<ReportPublicationResponse> get(
+    public ResponseEntity<ApiResponse<ReportPublicationResponse>> get(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long publicationId
     ) {
-        return ApiResponse.success(Code.GET_SUCCESS, service.get(member.memberId(), publicationId));
+        // 사본 서명 URL이 들어 있어 근거 원문 조회와 같이 캐시에 남기지 않는다.
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(Code.GET_SUCCESS, service.get(member.memberId(), publicationId)));
     }
 
     private enum Code implements ResponseCode {

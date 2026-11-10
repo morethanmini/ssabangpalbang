@@ -1,5 +1,8 @@
 package com.ssafy.ssabangpalbang.media.deidentification.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.ssafy.ssabangpalbang.media.deidentification.DeidReleaseCodec;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -40,7 +43,9 @@ public final class DeidentificationDtos {
             String contentType,
             Long sizeBytes,
             String downloadUrl,
-            Instant downloadUrlExpiresAt
+            Instant downloadUrlExpiresAt,
+            @Schema(description = "가리기 취소 작업이면 풀어 달라는 상자 목록(원본 픽셀). 일반 작업이면 null")
+            List<DeidReleaseCodec.ReleaseBox> release
     ) {
     }
 
@@ -61,9 +66,14 @@ public final class DeidentificationDtos {
     ) {
     }
 
+    /** detector·releasable·releaseCheck는 "가리기 취소" 판단용(선택, 예전 워커는 안 보냄). 없으면 저장하지 않는다. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Detection(
             @NotNull @Size(min = 4, max = 4) List<@NotNull @PositiveOrZero Integer> box,
-            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double score
+            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double score,
+            @Pattern(regexp = "^(egoblur|yunet|both)$") String detector,
+            Boolean releasable,
+            @Pattern(regexp = "^(none|recheck)$") String releaseCheck
     ) {
     }
 
@@ -74,7 +84,17 @@ public final class DeidentificationDtos {
             @NotBlank @Size(max = 50) String pipelineVersion,
             @NotNull @Size(max = 200) List<@Valid @NotNull Detection> faces,
             @NotNull @Size(max = 200) List<@Valid @NotNull Detection> plates,
-            @Size(max = 20) List<@NotNull @Pattern(regexp = CODE) String> reviewReasons
+            @Size(max = 20) List<@NotNull @Pattern(regexp = CODE) String> reviewReasons,
+            @Size(max = 40) List<@Valid @NotNull ReleaseResult> releaseResults
+    ) {
+    }
+
+    /** 가리기 취소 작업에서 claim의 release 상자마다 돌려주는 결과. released=false면 그 상자는 계속 가렸다. */
+    public record ReleaseResult(
+            @NotNull @Pattern(regexp = "^(FACE|PLATE)$") String kind,
+            @NotNull @Size(min = 4, max = 4) List<@NotNull @PositiveOrZero Integer> box,
+            @NotNull Boolean released,
+            @Pattern(regexp = CODE) String reason
     ) {
     }
 

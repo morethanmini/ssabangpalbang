@@ -1,7 +1,5 @@
 package com.ssafy.ssabangpalbang.media.deidentification;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.deidentification.config.DeidentificationProperties;
@@ -47,7 +45,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DeidentificationTaskService {
 
-    static final String PROCESSOR = "ai-002/gpu";
+    public static final String PROCESSOR = "ai-002/gpu";
     static final String RETRY_EXHAUSTED = "DEID_RETRY_EXHAUSTED";
     static final String SOURCE_UNAVAILABLE = "DEID_SOURCE_UNAVAILABLE";
     private static final int MAX_SKIPS_PER_CLAIM = 5;
@@ -58,7 +56,7 @@ public class DeidentificationTaskService {
     private final MediaMutationService mediaMutationService;
     private final MediaAccessUrlProvider accessUrlProvider;
     private final DeidentificationProperties properties;
-    private final ObjectMapper objectMapper;
+    private final DeidReleaseCodec releaseCodec;
     private final Clock clock;
 
     @Transactional
@@ -71,6 +69,7 @@ public class DeidentificationTaskService {
             }
             if (task.getAttemptCount() >= properties.maxAttempts()) {
                 task.fail(RETRY_EXHAUSTED, now);
+                recoverFailedRelease(task);
                 continue;
             }
             FileMeta source = fileMetaRepository.findById(task.getSourceFileId())
@@ -95,7 +94,10 @@ public class DeidentificationTaskService {
                     source.getContentType(),
                     source.getSizeBytes(),
                     download.url(),
-                    download.expiresAt()
+                    download.expiresAt(),
+                    releaseCodec.hasRelease(task.getDetections())
+                            ? releaseCodec.releaseBoxes(task.getDetections())
+                            : null
             ));
         }
         return Optional.empty();
@@ -147,7 +149,11 @@ public class DeidentificationTaskService {
         }
 
         mediaMutationService.completeSystemUpload(request.uploadFileId());
-        task.recordDetections(request.pipelineVersion(), detectionsJson(request), now);
+        task.recordDetections(
+                request.pipelineVersion(),
+                releaseCodec.mergeResult(task.getDetections(), detections(request)),
+                now
+        );
         FileDerivative completed = derivativeService.complete(
                 task.getId(),
                 request.uploadFileId(),
@@ -172,7 +178,33 @@ public class DeidentificationTaskService {
             task.releaseLease(request.failCode(), now);
             return toStatus(task);
         }
-        return toStatus(derivativeService.fail(task.getId(), request.failCode()));
+        FileDerivative failed = derivativeService.fail(task.getId(), request.failCode());
+        recoverFailedRelease(failed);
+        return toStatus(failed);
+    }
+
+    /**
+     * 가리기 취소 작업이 끝내 실패하면 그 버전이 최신이 되어 사진에 쓸 사본이 없어진다.
+     * 원본에서 일반 가리기를 다시 하도록 다음 버전 작업을 만들고, 앱이 실패를 알 수 있게 표시해 둔다.
+     */
+    private void recoverFailedRelease(FileDerivative failed) {
+        if (!releaseCodec.hasRelease(failed.getDetections())) {
+            return;
+        }
+        // 원본이 지워졌으면 다시 만들 수 없다. request()가 던지면 트랜잭션 전체가 롤백되므로 먼저 거른다.
+        boolean sourceUsable = fileMetaRepository.findById(failed.getSourceFileId())
+                .filter(file -> file.getUploadStatus() == UploadStatus.COMPLETED)
+                .filter(file -> file.getDeletedAt() == null)
+                .isPresent();
+        if (!sourceUsable) {
+            return;
+        }
+        FileDerivative retry = derivativeService.request(
+                failed.getSourceFileId(),
+                FileDerivativeKind.PUBLIC_REDACTED,
+                PROCESSOR
+        );
+        retry.recordDetections(null, releaseCodec.releaseFailedMarker(), clock.instant());
     }
 
     private Optional<FileDerivative> nextClaimable(Instant now) {
@@ -234,7 +266,7 @@ public class DeidentificationTaskService {
         }
     }
 
-    private String detectionsJson(CompleteRequest request) {
+    private static Map<String, Object> detections(CompleteRequest request) {
         Map<String, Object> detections = new LinkedHashMap<>();
         detections.put("faces", request.faces());
         detections.put("plates", request.plates());
@@ -242,11 +274,10 @@ public class DeidentificationTaskService {
                 "reviewReasons",
                 request.reviewReasons() == null ? List.of() : request.reviewReasons()
         );
-        try {
-            return objectMapper.writeValueAsString(detections);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("detections could not be serialized", exception);
+        if (request.releaseResults() != null) {
+            detections.put("releaseResults", request.releaseResults());
         }
+        return detections;
     }
 
     private static TaskStatusResponse toStatus(FileDerivative task) {

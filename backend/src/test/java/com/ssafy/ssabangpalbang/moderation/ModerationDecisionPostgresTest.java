@@ -18,6 +18,7 @@ import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.domain.MemberSanctionType;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationResult;
+import com.ssafy.ssabangpalbang.moderation.dto.request.ContentReportCreateRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionReleaseRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.MemberSanctionRequest;
 import com.ssafy.ssabangpalbang.moderation.dto.request.ModerationDecisionRequest;
@@ -28,6 +29,7 @@ import com.ssafy.ssabangpalbang.moderation.dto.response.MyMemberSanctionsRespons
 import com.ssafy.ssabangpalbang.moderation.repository.AdminModerationQueryRepository;
 import com.ssafy.ssabangpalbang.moderation.repository.MemberSanctionRepository;
 import com.ssafy.ssabangpalbang.moderation.service.AdminModerationQueryService;
+import com.ssafy.ssabangpalbang.moderation.service.ContentReportService;
 import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.moderation.service.ModerationDecisionService;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -119,6 +121,7 @@ class ModerationDecisionPostgresTest {
     @Autowired CommentCommandService commentCommandService;
     @Autowired MediaService mediaService;
     @Autowired AdminModerationQueryService adminQueryService;
+    @Autowired ContentReportService contentReportService;
 
     private Long authorId;
     private Long reporterId;
@@ -213,6 +216,42 @@ class ModerationDecisionPostgresTest {
         assertBusiness(() -> decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
                         new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null)),
                 ErrorCode.MODERATION_CONTENT_STATE_CONFLICT);
+    }
+
+    @Test
+    void 숨긴_글과_댓글은_신고할_수_없고_복구_판정은_그_사이_들어온_열린_신고를_닫지_않는다() {
+        Long postId = insertPost();
+        Long commentId = insertComment(insertPost(), "숨길 댓글");
+        insertReport(reporterId, "POST", postId, "RECEIVED");
+        insertReport(reporterId, "COMMENT", commentId, "RECEIVED");
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.POST, postId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null));
+        decisionService.decide(community, AdminPermission.COMMUNITY, ContentReportTargetType.COMMENT, commentId,
+                request(ModerationResult.ACTIONED, ModerationContentAction.HIDE, null));
+
+        assertBusiness(() -> contentReportService.create(otherReporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.POST, postId, null, ContentReportReason.ABUSE, null)),
+                ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND);
+        assertBusiness(() -> contentReportService.create(otherReporterId,
+                new ContentReportCreateRequest(ContentReportTargetType.COMMENT, commentId, null, ContentReportReason.ABUSE, null)),
+                ErrorCode.CONTENT_REPORT_TARGET_NOT_FOUND);
+
+        // 숨긴 뒤 직접 들어온 열린 신고(과거 데이터·경쟁 조건)는 복구 판정이 닫지 않고 다음 판정이 처리한다.
+        Long lateReport = insertReport(otherReporterId, "POST", postId, "RECEIVED");
+        ModerationDecisionResponse restored = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId,
+                new ModerationDecisionRequest(ModerationResult.ACTIONED, ModerationContentAction.RESTORE, null, null, null));
+
+        assertThat(restored.closedReportCount()).isZero();
+        assertThat(jdbcTemplate.queryForMap("SELECT status, decision_id FROM content_report WHERE id = ?", lateReport))
+                .containsEntry("status", "RECEIVED").containsEntry("decision_id", null);
+        assertThat(notifications(otherReporterId)).isEmpty();
+
+        ModerationDecisionResponse dismissed = decisionService.decide(community, AdminPermission.COMMUNITY,
+                ContentReportTargetType.POST, postId,
+                new ModerationDecisionRequest(ModerationResult.DISMISSED, ModerationContentAction.NONE, null, null, "위반 아님"));
+        assertThat(dismissed.closedReportCount()).isEqualTo(1);
+        assertThat(notifications(otherReporterId)).hasSize(1);
     }
 
     @Test
@@ -438,6 +477,7 @@ class ModerationDecisionPostgresTest {
                 request(ModerationResult.ACTIONED, ModerationContentAction.DELETE, null));
 
         assertBusiness(() -> mediaService.get(authorId, fileId), ErrorCode.MEDIA_ACCESS_DENIED);
+        assertBusiness(() -> mediaService.complete(authorId, fileId), ErrorCode.MEDIA_ACCESS_DENIED);
         assertThat(jdbcTemplate.queryForObject("SELECT deleted_at IS NULL FROM file_meta WHERE id = ?", Boolean.class, fileId))
                 .isTrue();
     }
@@ -519,6 +559,25 @@ class ModerationDecisionPostgresTest {
                 Timestamp.from(t0.plusSeconds(60)), community.adminId(), first);
         assertThat(sanctionRepository.findRestrictedUntil(authorId, t0.plusSeconds(120))).as("아직 시작 안 한 연장만 남으면 제한이 아니다").isEmpty();
         assertThat(sanctionRepository.findRestrictedUntil(authorId, t1)).contains(t2);
+    }
+
+    @Test
+    void 이어_붙은_제한_중_가운데_것만_풀면_종료_시각은_공백_앞까지만_센다() {
+        Instant t0 = Instant.parse("2026-11-06T01:00:00Z");
+        Instant t1 = t0.plus(Duration.ofHours(168));
+        Instant t2 = t1.plus(Duration.ofHours(168));
+        Instant t3 = t2.plus(Duration.ofHours(168));
+        insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t0, t1);
+        Long middle = insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t1, t2);
+        insertSanction(MemberSanctionType.COMMUNICATION_RESTRICTION, t2, t3);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0)).contains(t3);
+
+        jdbcTemplate.update("UPDATE member_sanction SET released_at = ?, released_by_admin_id = ?, release_reason = '조기 해제' WHERE id = ?",
+                Timestamp.from(t0.plusSeconds(60)), community.adminId(), middle);
+
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t0.plusSeconds(120))).as("풀린 가운데 구간 앞까지만").contains(t1);
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t1)).as("공백 구간은 제한이 아니다").isEmpty();
+        assertThat(sanctionRepository.findRestrictedUntil(authorId, t2)).contains(t3);
     }
 
     @Test

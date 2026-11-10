@@ -87,6 +87,7 @@ POST /internal/v1/deidentification/tasks/{taskId}/complete
 ```
 
 - `box`: **원본 픽셀 기준** `[x, y, w, h]` 정수, `score`: 0~1
+- (선택, 2026-11-10~) 상자마다 "가리기 취소" 판단 정보: `detector`(`egoblur`/`yunet`/`both`), `releasable`(true/false), `releaseCheck`(`none`/`recheck`). 예전 워커처럼 빼도 된다. 다른 값이면 400.
 - `reviewRequired=true`면 공개하지 않고 사람 확인 대기. `reviewReasons` 예: `LOW_CONFIDENCE_FACE`, `LOW_CONFIDENCE_PLATE`, `DARK_IMAGE` (대문자·숫자·_ 50자 이내)
 - 같은 내용을 다시 보내도 안전하다(멱등).
 - 응답 `data.status`: `READY`(공개 가능) 또는 `REVIEW_REQUIRED`
@@ -101,6 +102,40 @@ POST /internal/v1/deidentification/tasks/{taskId}/fail
 - `retryable=true`: 백엔드가 다시 맡을 수 있게 둔다(최대 시도 횟수 3회, 넘으면 실패 확정).
 - `retryable=false`: 사진 자체 문제(디코딩 불가 등). 다시 시도하지 않는다.
 - failCode 예: `DOWNLOAD_FAILED`(재시도 O), `GPU_OOM`(O), `TIMEOUT`(O), `INVALID_IMAGE`(X), `UPLOAD_FAILED`(O)
+
+### 3-5. 가리기 취소 작업 (S15P31F104-289, 2026-11-10~)
+
+사진 작성자가 잘못 가린 상자를 골라 "가리기 취소"를 요청하면, 백엔드는 같은 큐에 **가리기 취소 작업**을 넣는다.
+API는 3-1~3-4 그대로이고, 아래 두 필드만 더해진다.
+
+**claim 응답 `release`** (일반 작업이면 `null`)
+
+```json
+"release": [
+  {"kind": "FACE",  "box": [410, 2614, 75, 99], "score": 0.61, "detector": "yunet",   "releaseCheck": "none",    "carried": false},
+  {"kind": "PLATE", "box": [1200, 3010, 220, 60], "score": 0.4, "detector": "egoblur", "releaseCheck": "recheck", "carried": false},
+  {"kind": "FACE",  "box": [90, 40, 60, 60], "score": null, "detector": null, "releaseCheck": null, "carried": true}
+]
+```
+
+- `box`는 이전 사본의 complete에서 받은 원본 픽셀 좌표 그대로다. GPU는 다시 탐지한 상자와 겹침(IoU)으로 맞춘다.
+- `carried=true`: 이전 가리기 취소에서 이미 풀린 상자다. 새 사본에서도 풀려야 하므로 같이 보낸다(안전 검사는 다시 해도 된다).
+- GPU 처리: 원본을 평소처럼 다시 가리되, `release` 상자는 **안전 검사**(제안서 5장 기준)를 통과한 것만 가리지 않는다. 통과 못 한 상자는 계속 가린다.
+
+**complete 요청 `releaseResults`** (가리기 취소 작업일 때 `release` 상자마다 하나, 최대 40개)
+
+```json
+"releaseResults": [
+  {"kind": "FACE",  "box": [410, 2614, 75, 99], "released": true},
+  {"kind": "PLATE", "box": [1200, 3010, 220, 60], "released": false, "reason": "LIKELY_PLATE"}
+]
+```
+
+- `kind`: `FACE`/`PLATE`, `box`: claim에서 받은 값 그대로, `released`: 가리지 않았으면 true.
+- `reason`(선택): 풀지 못한 이유 코드(대문자·숫자·_ 50자). 예: `LIKELY_FACE`, `LIKELY_PLATE`, `NOT_MATCHED`.
+- `faces`/`plates`에는 **새 사본에서 실제로 가린 상자만** 넣는다(풀린 상자는 빼기). 다음 가리기 취소의 기준이 된다.
+- `releaseResults`를 빼면 백엔드는 모든 상자를 "풀지 않음(`NOT_SUPPORTED`)"으로 본다.
+- 가리기 취소 작업이 끝내 실패하면(재시도 불가 fail 또는 시도 횟수 초과) 백엔드가 같은 사진의 **일반 가리기 작업**을 새로 넣는다. GPU는 평소처럼 처리하면 된다.
 
 ## GPU 워커 동작 (의사 코드)
 

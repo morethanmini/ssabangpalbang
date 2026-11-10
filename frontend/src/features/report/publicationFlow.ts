@@ -152,6 +152,8 @@ export function publicationFlowErrorMessage(code: string | undefined): string {
       return '리포트를 찾을 수 없어요.';
     case 'MEDIA_DERIVATIVE_STATE_CONFLICT':
       return '그사이 사진 사본이 바뀌었어요. 새 사본을 다시 확인해 주세요.';
+    case 'REPORT_PHOTO_RELEASE_PUBLISHED':
+      return '공개 중인 사진은 가리기를 취소할 수 없어요. 공개를 내린 뒤 다시 시도해 주세요.';
     case 'MEDIA_DERIVATIVE_SOURCE_INVALID':
       return '이 사본은 앱에서 더 가릴 수 없어요. 공개하지 않으려면 승인하지 않으면 돼요.';
     case 'MEDIA_GATEWAY_UNAVAILABLE':

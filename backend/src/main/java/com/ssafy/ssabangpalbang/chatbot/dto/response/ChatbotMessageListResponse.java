@@ -1,11 +1,13 @@
 package com.ssafy.ssabangpalbang.chatbot.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotConversation;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessage;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageRole;
 import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -70,6 +72,20 @@ public record ChatbotMessageListResponse(
             List<PhotoBody> photos,
             PlaceSearchBody placeSearch
     ) {
+        return messageFrom(message, sources, apartmentId, photos, placeSearch, null);
+    }
+
+    /**
+     * {@code aiGeneration}은 assistant 메시지의 AI 생성 표시(AI-014)다. 사용자 질문에는 싣지 않는다.
+     */
+    public static MessageBody messageFrom(
+            ChatbotMessage message,
+            List<SourceBody> sources,
+            Long apartmentId,
+            List<PhotoBody> photos,
+            PlaceSearchBody placeSearch,
+            AiGenerationResponse aiGeneration
+    ) {
         List<SourceBody> enriched = sources.stream()
                 .map(source -> source.withContext(apartmentId))
                 .toList();
@@ -92,7 +108,8 @@ public record ChatbotMessageListResponse(
                 toSeoul(message.getCreatedAt()),
                 toSeoul(message.getCompletedAt()),
                 photos == null ? List.of() : List.copyOf(photos),
-                message.getStatus() == ChatbotMessageStatus.COMPLETED ? placeSearch : null
+                message.getStatus() == ChatbotMessageStatus.COMPLETED ? placeSearch : null,
+                message.getRole() == ChatbotMessageRole.ASSISTANT ? aiGeneration : null
         );
     }
 
@@ -122,6 +139,11 @@ public record ChatbotMessageListResponse(
     public record ApartmentBody(Long apartmentId, String name) {
     }
 
+    /**
+     * 질문 전송 응답의 {@code ChatbotMessageCreateResponse.MessageBody}와 이름이 같아 OpenAPI에서 한쪽만
+     * 남던 문제를 막으려고 스키마 이름을 따로 둔다(이력 메시지의 사진·장소·AI 생성 표시가 문서에 보이도록).
+     */
+    @Schema(name = "ChatbotHistoryMessage")
     public record MessageBody(
             Long messageId,
             String role,
@@ -137,8 +159,34 @@ public record ChatbotMessageListResponse(
             OffsetDateTime createdAt,
             OffsetDateTime completedAt,
             List<PhotoBody> photos,
-            PlaceSearchBody placeSearch
+            PlaceSearchBody placeSearch,
+            @Schema(description = "assistant 메시지의 AI 생성 표시(AI-014). 사용자 질문은 null. "
+                    + "저장된 답변 생성 방식만으로 판정하며 기록이 없으면 UNKNOWN")
+            AiGenerationResponse aiGeneration
     ) {
+
+        /** AI 생성 표시가 없는 메시지(과거 호환)용이다. */
+        public MessageBody(
+                Long messageId,
+                String role,
+                String content,
+                String status,
+                String basisType,
+                String basisLabel,
+                String evidenceStatus,
+                String contractVersion,
+                List<SourceBody> sources,
+                String failReason,
+                boolean retryable,
+                OffsetDateTime createdAt,
+                OffsetDateTime completedAt,
+                List<PhotoBody> photos,
+                PlaceSearchBody placeSearch
+        ) {
+            this(messageId, role, content, status, basisType, basisLabel, evidenceStatus,
+                    contractVersion, sources, failReason, retryable, createdAt, completedAt, photos,
+                    placeSearch, null);
+        }
 
         /** 장소 검색 결과가 없는 메시지(장소 질문이 아닌 답변)용이다. */
         public MessageBody(
