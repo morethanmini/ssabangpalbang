@@ -87,7 +87,8 @@ public class MediaService {
         FileMeta file = find(fileId);
         if (!file.getOwnerId().equals(memberId)
                 || file.getUploadStatus() != UploadStatus.COMPLETED
-                || file.getDeletedAt() != null) {
+                || file.getDeletedAt() != null
+                || isDeletedChatImage(file)) {
             throw new BusinessException(ErrorCode.MEDIA_ACCESS_DENIED);
         }
         if (file.getFileUsage() == FileUsage.STT_AUDIO) {

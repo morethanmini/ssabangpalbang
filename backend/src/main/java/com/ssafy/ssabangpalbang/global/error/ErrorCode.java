@@ -872,6 +872,11 @@ public enum ErrorCode implements ResponseCode {
             "REPORT_PUBLICATION_UNAVAILABLE",
             "지금은 공개본을 만들거나 승인할 수 없는 상태입니다."
     ),
+    REPORT_PHOTO_RELEASE_PUBLISHED(
+            HttpStatus.CONFLICT,
+            "REPORT_PHOTO_RELEASE_PUBLISHED",
+            "공개 중인 사진은 가리기를 취소할 수 없습니다. 공개를 철회한 뒤 다시 시도해 주세요."
+    ),
     REPORT_PUBLICATION_CONSENT_MISSING(
             HttpStatus.CONFLICT,
             "REPORT_PUBLICATION_CONSENT_MISSING",

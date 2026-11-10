@@ -49,8 +49,8 @@
 | --- | --- | --- |
 | POST `/api/v1/residence-evidence-files` | 앱 JWT. `{contentType, sizeBytes}`(JPEG·PNG, 10MiB 이하) | `201` `{fileId, uploadUrl, method, requiredHeaders, expiresAt}`, no-store. 주소는 저장·공유하지 않는다 |
 | POST `/api/v1/residence-applications` | 앱 JWT. `{apartmentId, documentType(MAIL·BILL_CAPTURE), evidenceFileIds(1~3, 중복 불가), identityVerificationRequestId}` | `201` 신청(`ApplicationView`). 본인확인 결과를 같은 트랜잭션에서 이 신청에 소비한다 |
-| GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개), latest는 가장 최근 신청. 없으면 각각 null |
-| POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`만. `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
+| GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개, `validUntil`이 지났으면 만료 작업 전이라도 null), latest는 가장 최근 신청. 없으면 각각 null |
+| POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`이고 `supplementDueAt` 전만(지났으면 `409`). `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
 | POST `.../residence-applications/{id}/cancel` | 앱 JWT, 본인 신청, 열린 상태만(다시 보내면 그대로) | `CANCELED`. 증빙 원본 파기 예약을 지금으로, 본인확인 이름 즉시 파기 |
 | POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`만 ("이사했어요") | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다 |
 | GET `/api/v1/admin/review/residence-applications` | 관리자 세션·REVIEW·지정 심사자. `status?`, `page`(0~), `size`(1~50) | `PageResponse`. status가 없으면 열린 신청, 오래 기다린 순 |
@@ -15089,6 +15089,21 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
 - `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
 
+#### AI 생성 표시 (`aiGeneration`, S15P31F104-121 · AI-014 3단계)
+
+assistant 메시지에는 선택 필드 `aiGeneration: {state, aiCall}`이 붙는다(리포트 상세·체크리스트 조회와 같은 `AiGeneration` 스키마). 사용자 질문 메시지는 `null`이다. 챗봇에는 별도 실행 기록이 없어 **메시지 상태와 AI가 돌려준 답변 생성 방식(`generation.mode`, 서버 저장값)만으로** 정하고, 기록이 보장하지 않는 것은 `UNKNOWN`이다. 모델명·provider·프롬프트 버전은 응답에 없다. 성공 상태는 답변의 품질·사실을 보증하지 않는다.
+
+| 메시지 | `state` | `aiCall` |
+| --- | --- | --- |
+| `PENDING`·`PROCESSING` | `IN_PROGRESS` | `UNKNOWN` |
+| `FAILED` | `FAILED` | `UNKNOWN`(호출 전·후 실패를 구분하는 기록 없음) |
+| `COMPLETED`, 생성 방식 `LLM` | `AI_GENERATED` | `CALLED` |
+| `COMPLETED`, 생성 방식 `TRANSACTION`(실거래 집계 답변) | `DEFAULT_FORM` | `NOT_CALLED` |
+| `COMPLETED`, 생성 방식 `STATIC`(근거 부족 안내 문구) | `DEFAULT_FORM` | `UNKNOWN`(그 전에 질의 재작성 LLM이 호출됐을 수 있어 '미호출'로 표시하지 않음) |
+| `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값·저장값 읽기 실패 | `UNKNOWN` | `UNKNOWN` |
+
+챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
+
 #### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
 
 주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 장소 질문이어도 검색 기준이 없으면(유효한 내 위치가 없고 단지 좌표도 없을 때) `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
@@ -19297,7 +19312,7 @@ GET /api/v1/apartments/25/reports
 - 리포트 카드에는 분석 태그·제목·작성일·AI 생성 여부·요약과 찜 여부를 제공한다.
 - 기존 근거 유형별 개수 중심 카드 구조는 사용하지 않는다.
 - 동일 `reportId`는 한 번만 반환한다.
-- `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐으면 `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
+- `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐거나 운영자가 숨겼으면(BE-027) `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
 - 목록·건수는 공개본 유무로 거르지 않는다. 기존 완료 리포트의 공개 요약·분석은 활성 로그인 회원이 계속 본다(PM-001 기존 정책 2·권한표, BE-013).
 
 ### 추가 상세 처리 기준
@@ -33446,7 +33461,7 @@ GET /api/v1/media/{fileId}
 - 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
-- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 파일은 신고 증거라 지우지 않는다(BE-027).
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -37348,7 +37363,7 @@ POST 요청:
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
 단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
-모든 API는 앱 로그인이 필요하다(미인증 `401`, 비활성 회원 `404 MEMBER_NOT_FOUND`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`.
+모든 API는 앱 로그인이 필요하다(미인증 `401`, 탈퇴·비활성 회원은 공통 필터가 `403 AUTH_MEMBER_WITHDRAWN`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`. 공개본 조회 응답은 사본 서명 URL이 있어 `Cache-Control: no-store`다.
 
 | Method | URI | 누가 | 설명 |
 | --- | --- | --- | --- |

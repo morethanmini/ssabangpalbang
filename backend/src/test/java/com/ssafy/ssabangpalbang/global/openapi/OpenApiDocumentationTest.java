@@ -52,6 +52,18 @@ class OpenApiDocumentationTest {
             }
         });
         assertThat(holders).contains("ReportDetailResponse", "ChecklistDetailBody");
+        // 챗봇 대화 이력의 메시지(AI-014 3단계)도 같은 AiGeneration 스키마만 참조한다.
+        // 질문 전송 응답의 MessageBody와 이름이 겹쳐 이력 메시지 스키마가 가려지지 않게 따로 이름을 둔다.
+        assertThat(holders).contains("ChatbotHistoryMessage");
+        assertThat(schemas.at("/ChatbotHistoryMessage/properties/placeSearch").isMissingNode()).isFalse();
+        assertThat(schemas.at("/MessageBody/properties/aiGeneration").isMissingNode()).isTrue();
+        // 이력 메시지는 저장된 생성 정보(모델·provider·프롬프트)를 그대로 내보내지 않는다.
+        List<String> historyFields = new java.util.ArrayList<>();
+        schemas.at("/ChatbotHistoryMessage/properties").fieldNames().forEachRemaining(historyFields::add);
+        assertThat(historyFields).isNotEmpty();
+        assertThat(String.join(",", historyFields).toLowerCase())
+                .doesNotContain("generationjson", "model", "provider", "prompt");
+        assertThat(historyFields).doesNotContain("generation", "generationJson");
     }
 
     @Test

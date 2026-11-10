@@ -43,6 +43,7 @@ public class ChatbotMessageService {
     private final ChatbotPublicPhotoService publicPhotoService;
     private final ChatbotSourceReferenceRepository sourceReferenceRepository;
     private final ChatbotPlaceAnswerService placeAnswerService;
+    private final ChatbotAiGenerationResolver aiGenerationResolver;
 
     @Transactional(readOnly = true)
     public ChatbotMessageListResponse getMessages(
@@ -99,7 +100,8 @@ public class ChatbotMessageService {
                         sources.getOrDefault(message.getId(), List.of()),
                         apartmentId,
                         photos.getOrDefault(message.getId(), List.of()),
-                        placeAnswerService.parse(message.getId(), message.getPlacesJson())
+                        placeAnswerService.parse(message.getId(), message.getPlacesJson()),
+                        aiGenerationResolver.resolve(message)
                 ))
                 .toList();
         boolean hasResponseInProgress =
