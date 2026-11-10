@@ -37588,6 +37588,53 @@ POST 요청:
 - 사본이 JPEG·PNG가 아니거나 읽을 수 없으면 `409 MEDIA_DERIVATIVE_SOURCE_INVALID`. 미디어 게이트웨이·저장소에 연결하지 못하면 `503 MEDIA_GATEWAY_UNAVAILABLE`.
 - 서버는 게이트웨이가 발급한 서명 URL로만 사본을 받고 올리며, 저장소 호스트는 BM 사진과 같은 허용 목록(`SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS`)만 쓴다.
 
+## 공개 리포트 별점·TOP10 (MENTOR-02, S15P31F104-243)
+
+담당: 이상민. 살아 있는 공개본(철회·운영자 숨김·원본 스터디 삭제·취소 아님)에만 별점을 남기고, 별점으로 전체·시도·시군구 TOP10을 만든다. 광고·제휴 노출과 섞지 않는다. 테이블은 V114 `report_rating`([ERD](ERD.md)).
+모든 API는 앱 로그인이 필요하다(미인증 `401`). 없거나 내려간 공개본은 `404 REPORT_NOT_FOUND`.
+
+| Method | URI | 누가 | 설명 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/report-publications/rankings` | 로그인 회원 누구나 | TOP10 |
+| GET | `/api/v1/report-publications/{publicationId}/rating` | 로그인 회원 누구나 | 별점 요약 |
+| PUT | `/api/v1/report-publications/{publicationId}/rating` | 그 스터디 사람이 아닌 회원 | 별점 남기기(덮어쓰기) |
+| DELETE | `/api/v1/report-publications/{publicationId}/rating` | 로그인 회원 누구나 | 내 별점 지우기(없어도 성공) |
+
+### 별점 (`REPORT_RATING_GET_SUCCESS`·`REPORT_RATING_SAVE_SUCCESS`·`REPORT_RATING_DELETE_SUCCESS`)
+
+PUT 본문 `{ "score": 4 }`(1~5 정수, 아니면 `400`). 세 API 모두 같은 요약을 돌려준다.
+
+```json
+{ "averageScore": 4.3, "ratingCount": 4, "myScore": 4, "canRate": true }
+```
+
+- `averageScore`는 소수 첫째 자리 반올림, 평가가 없으면 `null`. `myScore`는 없으면 `null`.
+- 그 스터디의 스터디장·스터디원(나간 사람 포함)·임장 참여자는 `canRate = false`이고 PUT은 `403 REPORT_PUBLICATION_FORBIDDEN`.
+- 평가는 리포트 기준이라 철회 뒤 다시 공개해도 남는다. 내려가 있는 동안은 조회·평가가 `404`.
+
+### GET /report-publications/rankings (`REPORT_RANKING_SUCCESS`)
+
+| 파라미터 | 형식 | 설명 |
+| --- | --- | --- |
+| `cityCode` | 숫자 2자리, 선택 | 시도(`apartment.district_code` 앞 2자리) |
+| `districtCode` | 숫자 5자리, 선택 | 시군구. `cityCode`와 같이 보내면 그 시도에 속해야 한다(아니면 `400 COMMON_INVALID_REQUEST`) |
+
+둘 다 비우면 전체. 형식이 틀리면 `400`.
+
+```json
+{
+  "cityCode": "11", "districtCode": null, "minRatingCount": 3, "insufficient": false,
+  "items": [{ "rank": 1, "publicationId": 1, "reportId": 1, "title": "대치동 저녁 소음·주차 점검",
+              "apartmentId": 1, "apartmentName": "래미안 대치팰리스", "districtCode": "11680", "districtName": "강남구",
+              "visitedOn": "2026-11-09", "publishedAt": "2026-11-10T13:15:03+09:00", "averageScore": 4.8, "ratingCount": 10 }]
+}
+```
+
+- 평가 `minRatingCount`(3)건 미만은 넣지 않는다. 남은 리포트가 없으면 `items = []`, `insufficient = true`이고 앱은 "충분한 평가 없음"을 보인다.
+- 순서: 보정 점수 `(평가 수 × 평균 + 3 × 범위 전체 평균) / (평가 수 + 3)` 내림차순, 같으면 평가 수, 공개 시각, `publicationId` 내림차순. 평가가 적은 5점보다 평가가 많은 4.8점이 앞설 수 있다.
+- `title`은 공개본 스냅샷의 제목이며 가린 문장이면 `[비공개 처리됨]`, 없으면 `null`. `districtName`은 `null`일 수 있다.
+- 평가 기간·단지 필터는 아직 없다(정책 합의 전).
+
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
 Base URI: `/api/v1/admin/bm/broker-offices`. BE-071 관리자 웹 쿠키(`SSBP_ADMIN_SESSION`) + ACTIVE 관리자 + BM 권한 필요.

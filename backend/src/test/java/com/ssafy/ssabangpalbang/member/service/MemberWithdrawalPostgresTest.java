@@ -203,6 +203,20 @@ class MemberWithdrawalPostgresTest {
                 INSERT INTO post_comment (post_id, author_id, content)
                 VALUES (?, ?, '떠나는 댓글')
                 """, otherPostId, memberId);
+        // MENTOR-02: 남의 공개 리포트에 남긴 별점도 지운다.
+        Long ratedStudyId = insertStudy(apartmentId, otherId, "COMPLETED");
+        Long ratedSessionId = jdbcTemplate.queryForObject("""
+                INSERT INTO field_session (study_id, status, ended_at)
+                VALUES (?, 'ENDED', now()) RETURNING id
+                """, Long.class, ratedStudyId);
+        Long ratedReportId = jdbcTemplate.queryForObject("""
+                INSERT INTO report (study_id, apartment_id, field_session_id, status)
+                VALUES (?, ?, ?, 'DONE') RETURNING id
+                """, Long.class, ratedStudyId, apartmentId, ratedSessionId);
+        jdbcTemplate.update(
+                "INSERT INTO report_rating (report_id, member_id, score) VALUES (?, ?, 4), (?, ?, 5)",
+                ratedReportId, memberId, ratedReportId, otherId
+        );
         Long withdrawalId = insertWithdrawal(
                 memberId,
                 true,
@@ -217,13 +231,15 @@ class MemberWithdrawalPostgresTest {
                 "social_account",
                 "member_preference",
                 "apartment_favorite",
-                "fcm_token"
+                "fcm_token",
+                "report_rating"
         }) {
             assertThat(count(table + " WHERE member_id = ?", memberId))
                     .as(table)
                     .isZero();
         }
         assertThat(count("follow WHERE following_id = ?", memberId)).isZero();
+        assertThat(count("report_rating WHERE member_id = ?", otherId)).isOne();
         assertThat(count("notification WHERE recipient_id = ?", memberId))
                 .isZero();
 

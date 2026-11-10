@@ -34,6 +34,7 @@ import {
   type ReportPublication,
 } from '@/features/report/publication';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
+import { ReportRatingCard } from '@/features/report/ReportRatingCard';
 
 function formatKoreanDate(value: string | null): string | null {
   if (!value) return null;
@@ -269,6 +270,7 @@ export default function ReportPublicationScreen() {
           showsVerticalScrollIndicator={false}
         >
           <PublicationBody publication={query.data} />
+          <ReportRatingCard publicationId={query.data.publicationId} />
         </ScrollView>
       )}
     </View>

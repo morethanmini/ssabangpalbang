@@ -56,6 +56,7 @@ import {
   favoriteReport as favoriteReportApi,
   unfavoriteReport as unfavoriteReportApi,
 } from '@/features/report/api/reportFavorite';
+import { ReportRankingSection } from '@/features/report/ReportRankingSection';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
@@ -938,6 +939,19 @@ export default function CommunityScreen() {
     [router],
   );
 
+  const openPublication = useCallback(
+    (publicationId: number) => {
+      if (isNavigatingRef.current) return;
+
+      isNavigatingRef.current = true;
+      router.push({
+        pathname: '/(app)/report-publication/[publicationId]',
+        params: { publicationId: String(publicationId) },
+      });
+    },
+    [router],
+  );
+
   const openMemberProfile = useCallback(
     (memberId: number) => {
       if (isNavigatingRef.current) return;
@@ -1087,6 +1101,10 @@ export default function CommunityScreen() {
               />
             ))}
           </ScrollView>
+
+          {selectedCategory === 'REPORT' && (
+            <ReportRankingSection onOpenPublication={openPublication} />
+          )}
 
           {isLoading ? (
             <View style={styles.loadingState}>
