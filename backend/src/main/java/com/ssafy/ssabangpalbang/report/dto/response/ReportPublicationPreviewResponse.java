@@ -16,7 +16,9 @@ public record ReportPublicationPreviewResponse(
         Consent consent,
         @Schema(description = "개인정보 확인이 필요한 문장 수") int textRiskCount,
         @Schema(description = "BE-010 개인정보 확인이 필요한 문장의 필드 키와 사유. 문장 원문은 넣지 않는다. "
-                + "스터디장은 이 필드를 가리거나 고칠 수 있다") List<TextRisk> textRisks,
+                + "스터디장은 이 필드를 가릴 수 있다") List<TextRisk> textRisks,
+        @Schema(description = "BE-010 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). "
+                + "원본 문장이 바뀌어 적용되지 않는 가림은 넣지 않는다. 되돌리기 대상이다") List<String> hiddenTextFieldKeys,
         int includedPhotoCount,
         List<ReportPublicationContent.ExcludedPhoto> excludedPhotos,
         @Schema(description = "내가 찍은 사진과 최신 비식별 사본. previewUrl은 READY 사본만") List<MyPhoto> myPhotos
