@@ -37637,7 +37637,7 @@ PUT 본문 `{ "score": 4 }`(1~5 정수, 아니면 `400`). 세 API 모두 같은 
 
 ## 스터디 모집·홍보 게시판 (MENTOR-06, S15P31F104-249)
 
-담당: 이상민. 새 API 없이 커뮤니티 게시글 API(`/api/v1/posts`)에 게시판 `RECRUIT`을 더했다. 모집글은 스터디 하나를 가리키고, 가입은 기존 `POST /api/v1/studies/{studyId}/applications`로 한다. 스터디·채팅방을 새로 만들지 않는다(채팅방은 `studyId` 그 자체). 컬럼은 V115 `post.study_id`([ERD](ERD.md)).
+담당: 이상민. 새 API 없이 커뮤니티 게시글 API(`/api/v1/posts`)에 게시판 `RECRUIT`을 더했다(DB에는 `FREE` + `study_id`로 저장, 응답의 `boardType`은 `RECRUIT`). 모집글은 스터디 하나를 가리키고, 가입은 기존 `POST /api/v1/studies/{studyId}/applications`로 한다. 스터디·채팅방을 새로 만들지 않는다(채팅방은 `studyId` 그 자체). 컬럼은 V115 `post.study_id`([ERD](ERD.md)).
 신고(`targetType = POST`)·운영 숨김·차단한 작성자 제외·금칙어와 외부 초대 링크 검열·탈퇴 파기는 일반 게시글과 같다.
 
 ### 등록·수정·종료
