@@ -1,6 +1,6 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
-import type { ImageBox, PhotoReview, RedactionResult } from '../photoRedaction';
+import type { BoxRef, ImageBox, PhotoReview, RedactionResult } from '../photoRedaction';
 import {
   publicationFlowErrorMessage,
   type PhotoPreapproval,
@@ -108,6 +108,23 @@ export function redactPhoto(
 ): Promise<RedactionResult> {
   return request<RedactionResult>(
     `${base(reportId)}/photos/${fieldRecordId}/redactions`,
+    { method: 'POST', body: JSON.stringify({ baseDerivativeId, boxes }) },
+    true,
+  );
+}
+
+/**
+ * 자동으로 가린 상자 중 잘못 가린 것(releasable)을 골라 가리기를 풀어 달라고 한다(S15P31F104-289).
+ * 서버가 원본에서 다시 가리는 작업을 만들며, 결과는 getPhotoReview 의 release 로 확인한다.
+ */
+export function releasePhotoBoxes(
+  reportId: number,
+  fieldRecordId: number,
+  baseDerivativeId: number,
+  boxes: readonly BoxRef[],
+): Promise<RedactionResult> {
+  return request<RedactionResult>(
+    `${base(reportId)}/photos/${fieldRecordId}/releases`,
     { method: 'POST', body: JSON.stringify({ baseDerivativeId, boxes }) },
     true,
   );
