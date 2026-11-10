@@ -58,6 +58,7 @@ import {
 } from '@/features/report/api/reportFavorite';
 import { RecruitBoardSection } from '@/features/community/RecruitBoardSection';
 import { ReportRankingSection } from '@/features/report/ReportRankingSection';
+import { SanctionBanner } from '@/features/sanction/SanctionBanner';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
@@ -1063,6 +1064,8 @@ export default function CommunityScreen() {
           scrollEventThrottle={100}
           showsVerticalScrollIndicator={false}
         >
+          {/* FE-011: 소통 제한 중일 때만 보인다. 글·댓글을 쓰기 전에 남은 시간을 알 수 있게. */}
+          <SanctionBanner style={styles.sanctionBanner} />
           {/* 검색·글쓰기 버튼은 상단에, 타이틀은 그 아래로 내림. 검색 열면 왼쪽에 입력칸 확장. */}
           <View style={styles.headerActions}>
             {searchOpen && (
@@ -1221,6 +1224,7 @@ export default function CommunityScreen() {
 }
 
 const styles = StyleSheet.create({
+  sanctionBanner: { marginBottom: 10 },
   safeArea: {
     flex: 1,
     backgroundColor: '#FFFFFF',

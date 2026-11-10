@@ -198,3 +198,15 @@ test('공개 전에 빠질 사진이 있으면 스터디장에게 개수를 알�
   assert.equal(excludedPhotoTotal(preview), 3);
   assert.match(publishPhotoWarning(preview), /사진 3장은/);
 });
+
+test('사진 공개 승인 화면 개인정보 안내는 지라 FE-048 문구 그대로이고 두 화면이 같이 쓴다', async () => {
+  const { PHOTO_PRIVACY_NOTICE } = await import('./publicationFlow.ts');
+  assert.equal(
+    PHOTO_PRIVACY_NOTICE,
+    '동·호수 표지, 택배 송장, 전화번호처럼 개인정보가 보이는 사진은 공개하지 마세요. 얼굴·번호판 외의 글자는 자동으로 가려지지 않아요.',
+  );
+  const { readFileSync } = await import('node:fs');
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.match(read('../../../app/(app)/report/[reportId]/publication.tsx'), /<PhotoPrivacyNotice/);
+  assert.match(read('../checklist/PhotoPublicationPreapprovalModal.tsx'), /<PhotoPrivacyNotice/);
+});
