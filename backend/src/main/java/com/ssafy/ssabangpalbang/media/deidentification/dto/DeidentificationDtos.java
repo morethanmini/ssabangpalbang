@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.media.deidentification.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -61,9 +62,14 @@ public final class DeidentificationDtos {
     ) {
     }
 
+    /** detector·releasable·releaseCheck는 "가리기 취소" 판단용(선택, 예전 워커는 안 보냄). 없으면 저장하지 않는다. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Detection(
             @NotNull @Size(min = 4, max = 4) List<@NotNull @PositiveOrZero Integer> box,
-            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double score
+            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double score,
+            @Pattern(regexp = "^(egoblur|yunet|both)$") String detector,
+            Boolean releasable,
+            @Pattern(regexp = "^(none|recheck)$") String releaseCheck
     ) {
     }
 
