@@ -1,5 +1,11 @@
 # 데이터베이스 ERD
 
+## BE-048 제휴 연결비 대조 (스키마 변경 없음, 2026-11-09)
+
+기존 `bm_billing_contract → bm_billing_invoice → bm_billing_source`의 불변 청구 근거와 `bm_inquiry`의 현재 유효성·BE-047 진행 증빙을 대조한다. `bm_billing_source.source_id`는 개인정보 원본 소실 후에도 금융 증거를 보존하기 위해 문의 FK가 아니며, 조회는 source_id+수신 사업자+업종+프로필을 모두 맞춘 LEFT JOIN을 사용한다. 현재 문의가 없거나 대상이 다르면 스냅샷만 유지하고 현재 상태/증빙을 노출하지 않는다.
+
+조정·수납·수납 취소·감사 이력은 기존 V97 원장을 재사용한다. 완료 실적을 새 청구 소스로 복제하거나 추가 금액을 만들지 않는다. 새로운 테이블/컬럼/인덱스/관계·Flyway 변경 없음. [BE-048 계약](requirements/BE-048.md).
+
 ## BE-075 거주 인증 신청·심사·배지 (V109, 2026-11-07)
 
 `member 1:N residence_application`, `apartment 1:N residence_application`, `residence_application 1:N residence_application_evidence N:1 residence_evidence_file`, `residence_application 1:N residence_application_event`. 정책은 [PM-010](requirements/PM-010.md)·[PM-025](requirements/PM-025.md) #3, 본인확인 연결은 [연결 계약](contracts/identity-residence-binding.md). 테이블 생성만 하고 기존 V1~V108은 바꾸지 않는다.
@@ -36,6 +42,14 @@
 | `residence_application_evidence` | INDEX | `idx_residence_application_evidence_application` | `(application_id, round)` |
 | `residence_application_event` | CHECK | `ck_residence_application_event_action` | `SUBMITTED`, `RESUBMITTED`, `REVIEW_STARTED`, `SUPPLEMENT_REQUESTED`, `APPROVED`, `REJECTED`, `CANCELED`, `REVOKED`, `EXPIRED` |
 | `residence_application_event` | INDEX | `idx_residence_application_event_application` | `(application_id, id)` |
+
+## BE-047 제휴 진행·양측 확인 (V110, 2026-11-09)
+
+기존 `bm_inquiry`(회원/수신 사업자 FK)와 `bm_inquiry_action`(문의 FK, 부모 삭제 CASCADE)을 확장한다. 별도 원장/TTL/연락처 사본은 없다. `partner_stage`(PENDING/CONSULTING/CONTRACTED/COMPLETED), `partner_member_confirmation`/`partner_recipient_confirmation`(PENDING/CONFIRMED/REJECTED), `partner_review_status`(PENDING/APPROVED/ON_HOLD/DISPUTED), `partner_hold_reason`(정형 사유), `partner_service_date`, `partner_evidence_reference`(증빙 대장 UUID), `partner_completed_at`(최종 승인 이력 시각)을 추가한다. 기존 lifecycle 종료가 조회 단계보다 우선하며 기존 COMPLETED 행도 서비스 단계는 PENDING으로 시작한다.
+
+action에는 `partner_subject`(MEMBER/RECIPIENT/OPERATOR), `evidence_reference` UUID, `scheduled_date`를 추가한다. 실제 변경자는 기존 actor_member_id/actor_admin_id 둘 중 하나, 보고 주체와 분리한다. 문의+id DESC 부분 인덱스로 최신50건 keyset 페이지를 읽는다. 같은 문의/request UUID 고유 제약·회원→사업자→문의 잠금·기존 row_version 하나를 재사용한다.
+
+CHECK로 한쪽 확인만 있는 서비스 완료, 승인 없는 완료, 정형 사유 없는 보류, 비제휴 종류에 진행 정보 설정을 거절한다. 연락처 원문·계약금/수수료·파일은 추가하지 않는다. 부모의 기존 보존/업체 사본 삭제 확인 후 cascade 파기를 그대로 적용한다. 트리거/함수 없음. 거주 인증의 V109 뒤에 V110을 사용한다. 2026-11-09 발행 준비에서 V109가 develop b3f4650c에 반영된 것을 확인하고 해당 develop을 작업 브랜치에 합쳤다. 배포 순서는 V109→V110이며 운영 이력 수정/repair/drop/번호 재사용 금지, 롤백 시 새 API·청구를 비활성화하고 열을 보존한다.
 
 ## FE-025 제휴 문의 선택 상세 (2026-11-06, 스키마 무변경)
 

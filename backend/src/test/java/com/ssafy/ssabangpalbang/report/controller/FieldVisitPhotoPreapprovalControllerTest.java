@@ -1,0 +1,89 @@
+package com.ssafy.ssabangpalbang.report.controller;
+
+import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
+import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.report.dto.response.FieldVisitPhotoPreapprovalResponse;
+import com.ssafy.ssabangpalbang.report.service.FieldVisitPhotoPreapprovalService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(FieldVisitPhotoPreapprovalController.class)
+@Import({AuthSecurityConfiguration.class, GlobalExceptionHandler.class})
+class FieldVisitPhotoPreapprovalControllerTest {
+    private static final String BASE = "/api/v1/studies/31/field-visit/publication-photos";
+    @Autowired private MockMvc mvc;
+    @MockitoBean private FieldVisitPhotoPreapprovalService service;
+    @MockitoBean private JwtTokenProvider tokens;
+
+    @BeforeEach
+    void login() {
+        when(tokens.parseAccessToken("photo-test")).thenReturn(7L);
+    }
+
+    @Test
+    void 인증_없이_사진_목록을_조회할_수_없다() throws Exception {
+        mvc.perform(get(BASE)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 진행_중_세션의_본인_사진_선택_상태를_반환한다() throws Exception {
+        when(service.myPhotos(7L, 31L)).thenReturn(new FieldVisitPhotoPreapprovalResponse(16L, List.of()));
+        mvc.perform(get(BASE).header("Authorization", "Bearer photo-test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sessionId").value(16))
+                .andExpect(jsonPath("$.data.photos").isEmpty());
+    }
+
+    @Test
+    void 승인_사본_ID는_필수이고_양수여야_한다() throws Exception {
+        for (String body : List.of("{}", "{\"derivativeId\":0}")) {
+            mvc.perform(put(BASE + "/12").header("Authorization", "Bearer photo-test")
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 승인_및_철회는_인증된_사진_작성자_ID로_처리한다() throws Exception {
+        mvc.perform(put(BASE + "/12").header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":112}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("FIELD_VISIT_PHOTO_PREAPPROVAL_APPROVE_SUCCESS"));
+        mvc.perform(delete(BASE + "/12").header("Authorization", "Bearer photo-test"))
+                .andExpect(status().isOk());
+        verify(service).approve(7L, 31L, 12L, 112L);
+        verify(service).revoke(7L, 31L, 12L);
+    }
+
+    @Test
+    void 다른_작성자의_사진_승인은_403이다() throws Exception {
+        doThrow(new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN))
+                .when(service).approve(7L, 31L, 12L, 112L);
+        mvc.perform(put(BASE + "/12").header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":112}"))
+                .andExpect(status().isForbidden());
+    }
+}

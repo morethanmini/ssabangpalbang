@@ -107,6 +107,21 @@ class BillingPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_source WHERE invoice_id=?",Long.class,i.id())).isEqualTo(1);
         assertThat(act(i,"HOLD").state()).isEqualTo("HELD");
     }
+    @Test void partnerEvidenceHoldBlocksCandidatesAndExistingInvoiceCollection() {
+        UUID lead=inquiry();var i=invoice(contract().id());
+        var policy=new InquiryPolicy(true,30,"synthetic-v1","synthetic notice",Base64.getEncoder().encodeToString(new byte[32]),true,true,"synthetic-q1");
+        var progress=new PartnerProgressService(jdbc,Clock.fixed(now,ZoneOffset.UTC),policy,workflow,access);
+        tx.executeWithoutResult(s->progress.adminAction(lead,new PartnerProgressAction(UUID.randomUUID(),4L,business,"HOLD",true,"EVIDENCE_PENDING",null,null)));
+        assertThat(tx.execute(s->workflow.get(member,lead)).billingCandidate()).isFalse();
+        UUID unreserved=inquiry();
+        var before=tx.execute(s->source(policy).candidates(business,terms("v1"),from,to));
+        assertThat(before).extracting(BillingViews.Source::id).containsExactly(unreserved);
+        tx.executeWithoutResult(s->progress.adminAction(unreserved,new PartnerProgressAction(UUID.randomUUID(),4L,business,"HOLD",true,"EVIDENCE_PENDING",null,null)));
+        var candidates=tx.execute(s->source(policy).candidates(business,terms("v1"),from,to));assertThat(candidates).isEmpty();
+        assertThat(tx.execute(s->service.invoice(business,i.id())).holdReasons()).contains("SOURCE_CHANGED");
+        assertThatThrownBy(()->act(i,"ISSUE")).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bm_billing_source WHERE invoice_id=?",Long.class,i.id())).isEqualTo(1);
+    }
     @Test void draftCannotBePaidAndStaleVersionIsRejected() {
         inquiry();var i=invoice(contract().id());assertThatThrownBy(()->pay(i,11000,null)).isInstanceOf(BusinessException.class);
         var issued=act(i,"ISSUE");assertThatThrownBy(()->act(i,"HOLD")).isInstanceOf(BusinessException.class);

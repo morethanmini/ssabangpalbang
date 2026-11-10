@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   BackHandler,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -40,6 +41,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 import { SpriteSheetView } from './SpriteSheetView';
 import { locationBasisLabel } from './chatbotLocation';
 import { selectDisplayPhotos } from './chatbotPhotos';
+import { buildPlaceSearchDisplay, MAX_VISIBLE_PLACES, shortCategory } from './chatbotPlaces';
 import { findTransactionLink, type TransactionLinkFilter } from './chatbotTransactionLink';
 import { useChatbotConversation } from './useChatbotConversation';
 import { type ChatbotLocationStatus, useChatbotLocation } from './useChatbotLocation';
@@ -549,6 +551,67 @@ function PhotoStrip({ message }: { message: ChatbotMessage }) {
   );
 }
 
+function PlaceCards({ message }: { message: ChatbotMessage }) {
+  const [expanded, setExpanded] = useState(false);
+  const display = buildPlaceSearchDisplay(message.placeSearch);
+  if (display === null) {
+    return null;
+  }
+  const visible = expanded ? display.places : display.places.slice(0, MAX_VISIBLE_PLACES);
+  return (
+    <View style={styles.placeBox}>
+      <Text style={styles.placeTitle}>{display.title}</Text>
+      {display.message !== null && <Text style={styles.placeMessage}>{display.message}</Text>}
+      {visible.map((place) => {
+        const category = shortCategory(place.category);
+        const meta = [category, place.distanceLabel].filter((part) => part && part.length > 0).join(' · ');
+        const content = (
+          <>
+            <View style={styles.placeTextColumn}>
+              <Text numberOfLines={1} style={styles.placeName}>
+                {place.name}
+              </Text>
+              {meta.length > 0 && <Text style={styles.placeMeta}>{meta}</Text>}
+              {place.walkingLabel !== null && <Text style={styles.placeMeta}>{place.walkingLabel}</Text>}
+              {place.address !== null && (
+                <Text numberOfLines={1} style={styles.placeMeta}>
+                  {place.address}
+                </Text>
+              )}
+            </View>
+            {place.mapUrl !== null && <Feather color={DARK_GREEN_COLOR} name="map-pin" size={14} />}
+          </>
+        );
+        const mapUrl = place.mapUrl;
+        return mapUrl === null ? (
+          <View key={place.placeId} style={styles.placeRow}>
+            {content}
+          </View>
+        ) : (
+          <Pressable
+            key={place.placeId}
+            accessibilityLabel={`${place.name} 카카오맵에서 보기`}
+            accessibilityRole="link"
+            onPress={() => {
+              void Linking.openURL(mapUrl).catch(() => undefined);
+            }}
+            style={({ pressed }) => [styles.placeRow, pressed && styles.pressed]}
+          >
+            {content}
+          </Pressable>
+        );
+      })}
+      {!expanded && display.hiddenCount > 0 && (
+        <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setExpanded(true)}>
+          <Text style={styles.placeMore}>{`${display.hiddenCount}곳 더 보기`}</Text>
+        </Pressable>
+      )}
+      {display.walkingNote !== null && <Text style={styles.placeNotice}>{display.walkingNote}</Text>}
+      {display.notice !== null && <Text style={styles.placeNotice}>{display.notice}</Text>}
+    </View>
+  );
+}
+
 function MessageBubble({
   message,
   locationBasis,
@@ -598,6 +661,7 @@ function MessageBubble({
                 : message.content}
             </Text>
             {!isFailed && <PhotoStrip message={message} />}
+            {!isFailed && <PlaceCards message={message} />}
             {!isFailed && message.basisLabel !== null && (
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{message.basisLabel}</Text>
@@ -806,6 +870,53 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_400Regular',
   },
   // 답변 신고(FE-014). 근거 배지 아래 작은 회색 글자로 두어 답변 읽기를 방해하지 않는다.
+  placeBox: {
+    marginTop: 8,
+    gap: 6,
+  },
+  placeTitle: {
+    color: MUTED,
+    fontSize: 11,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  placeMessage: {
+    color: BOT_TEXT_COLOR,
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  placeTextColumn: { flex: 1, gap: 1 },
+  placeName: {
+    color: INK_COLOR,
+    fontSize: 13,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  placeMeta: {
+    color: MUTED,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
+  placeMore: {
+    color: DARK_GREEN_COLOR,
+    fontSize: 12,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+  },
+  placeNotice: {
+    color: MUTED,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: 'IBMPlexSansKR_400Regular',
+  },
   transactionLink: {
     flexDirection: 'row',
     alignItems: 'center',

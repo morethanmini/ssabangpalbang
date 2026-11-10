@@ -1,5 +1,8 @@
 # INF-006 Nginx HTTPS 배포·복구 Runbook
 
+> 이 문서의 INF-006은 예전 요구사항 번호다. 현재 Jira INF-006(S15P31F104-138, 운영 계정·비밀키·업로드 키 관리)은
+> [ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md](./ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md)를 본다.
+
 이 문서는 `i15a701.p.ssafy.io`의 EC2 호스트 Nginx가 Spring Boot 운영
 컨테이너를 HTTPS로 공개하는 절차를 설명한다. 모든 명령은 별도 표시가
 없으면 저장소 루트에서 실행한다.

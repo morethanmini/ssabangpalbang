@@ -89,6 +89,13 @@ class ChatbotAnswerWriterPostgresTest {
     @MockitoBean
     private ChatbotAiClient chatbotAiClient;
 
+    /** 장소 검색(카카오)은 외부 호출이라 결과만 정한다. 원장은 append-only라 테스트 정리를 위해 모의로 둔다. */
+    @MockitoBean
+    private ChatbotPlaceSearchService placeSearchService;
+
+    @MockitoBean
+    private com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder locationUsageRecorder;
+
     private Long conversationId;
     private Long assistantMessageId;
     private Long apartmentId;
@@ -154,6 +161,44 @@ class ChatbotAnswerWriterPostgresTest {
                 .contains("\"sourceType\"")
                 .contains("REPORT");
         assertThat(row.get("completed_at")).isNotNull();
+    }
+
+    @Test
+    void 내_위치_장소_질문의_검색_결과가_places_json에_jsonb로_왕복되고_사용자_좌표는_없다() {
+        when(chatbotAiClient.generateAnswer(any())).thenReturn(
+                new ChatbotAiAnswerResponse("WEB", "웹 기반", "근처 편의점 정보입니다.", List.of(), 0.5, false)
+        );
+        when(placeSearchService.search(any(), org.mockito.ArgumentMatchers.anyDouble(),
+                org.mockito.ArgumentMatchers.anyDouble(), any(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult(
+                        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.Status.FOUND,
+                        com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind.CURRENT_LOCATION,
+                        List.of(new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.Place(
+                                "26338954", "GS25 테스트점", "가정,생활 > 편의점", "서울 성동구 1",
+                                37.6001, 127.2001, 237, "http://place.map.kakao.com/26338954"))
+                ));
+
+        writer.generate(new ChatbotAnswerRequestedEvent(
+                conversationId, assistantMessageId, apartmentId, "테스트 아파트", "근처 편의점 있어?",
+                new com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin(memberId, 37.5987654, 127.1987654)
+        ));
+
+        String places = jdbcTemplate.queryForObject(
+                "SELECT places_json::text FROM chatbot_message WHERE id = ?", String.class, assistantMessageId);
+        assertThat(places)
+                .contains("\"26338954\"")
+                .contains("\"CURRENT_LOCATION\"")
+                .contains("\"distanceRoundingMeters\": 100")
+                .contains("\"distanceMeters\": 200")
+                .contains("https://place.map.kakao.com/26338954")
+                .doesNotContain("37.5987654", "127.1987654");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT jsonb_typeof(places_json) FROM chatbot_message WHERE id = ?", String.class, assistantMessageId))
+                .isEqualTo("object");
+        org.mockito.Mockito.verify(locationUsageRecorder).record(memberId,
+                com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose.CHATBOT_LOCATION,
+                com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome.USED, null, null);
     }
 
     @Test
