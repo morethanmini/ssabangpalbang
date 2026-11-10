@@ -701,7 +701,7 @@ export default function ReportDetailScreen() {
             {CONTENT_REPORT_ENABLED ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}
-            <AiGenerationBadge showNotice value={report.aiGeneration} />
+            <AiGenerationBadge context="report" showNotice value={report.aiGeneration} />
           </View>
         </LinearGradient>
 

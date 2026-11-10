@@ -313,7 +313,7 @@ export function ChecklistListView({
       <View style={styles.progressTrack}>
         <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
       </View>
-      <AiGenerationBadge showNotice value={aiGeneration} />
+      <AiGenerationBadge context="checklist" showNotice value={aiGeneration} />
 
       {/* 강제 종료 "동의 인원"만 정보로 보여줍니다 — 투표 버튼은 내 임장을 끝내고
           다른 참여자를 기다릴 때 보이는 전용 화면(field-visit-waiting)에 있습니다. */}

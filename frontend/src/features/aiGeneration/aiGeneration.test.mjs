@@ -8,6 +8,54 @@ import {
   reportFailureAction,
   reportRetryErrorMessage,
 } from './aiGeneration.ts';
+import { AI_BADGE_COLORS, aiGenerationBadgeAppearance } from './aiGenerationBadgeStyle.ts';
+
+// --- 배지 겉모양(AI-014 디자인 개선): 상태 판정은 그대로, 문구·아이콘·색만 ---
+const AI = aiGenerationDisplay({ state: 'AI_GENERATED', aiCall: 'CALLED' });
+
+test('AI로 만든 결과는 화면에 맞는 짧은 문구와 sparkles 아이콘을 쓴다', () => {
+  assert.equal(aiGenerationBadgeAppearance(AI, 'checklist').label, 'AI 추천');
+  assert.equal(aiGenerationBadgeAppearance(AI, 'report').label, 'AI 요약');
+  assert.equal(aiGenerationBadgeAppearance(AI).label, 'AI 작성');
+  assert.equal(aiGenerationBadgeAppearance(AI, 'report').icon, 'sparkles');
+  assert.deepEqual(aiGenerationBadgeAppearance(AI).colors, AI_BADGE_COLORS.ai);
+});
+
+test('AI가 아닌 상태는 기존 문구를 그대로 쓰고 아이콘으로 구분한다', () => {
+  const cases = [
+    [{ state: 'DEFAULT_FORM', aiCall: 'CALLED' }, '기본 양식으로 제공됨', 'document-text-outline'],
+    [{ state: 'REUSED', aiCall: 'UNKNOWN' }, '이전에 만든 결과', 'document-text-outline'],
+    [{ state: 'FAILED', aiCall: 'UNKNOWN' }, '생성에 실패했어요', 'alert-circle-outline'],
+    [{ state: 'UNKNOWN', aiCall: 'UNKNOWN' }, '이력을 확인할 수 없어요', 'help-circle-outline'],
+  ];
+  for (const [value, label, icon] of cases) {
+    for (const context of [undefined, 'checklist', 'report']) {
+      const look = aiGenerationBadgeAppearance(aiGenerationDisplay(value), context);
+      assert.equal(look.label, label);
+      assert.equal(look.icon, icon);
+    }
+  }
+});
+
+test('상태마다 색이 다르고, 모르는 톤은 이력 확인 불가 모양으로 둔다', () => {
+  const backgrounds = new Set(Object.values(AI_BADGE_COLORS).map((c) => c.background));
+  assert.equal(backgrounds.size, 4);
+  const odd = aiGenerationBadgeAppearance({ label: 'x', tone: 'weird', detail: null });
+  assert.equal(odd.icon, 'help-circle-outline');
+  assert.deepEqual(odd.colors, AI_BADGE_COLORS.unknown);
+});
+
+test('배지 문구는 사실 확인·검증·보증으로 읽히지 않는다', () => {
+  for (const state of ['AI_GENERATED', 'DEFAULT_FORM', 'REUSED', 'FAILED', 'UNKNOWN']) {
+    for (const context of [undefined, 'checklist', 'report']) {
+      const { label } = aiGenerationBadgeAppearance(
+        aiGenerationDisplay({ state, aiCall: 'CALLED' }),
+        context,
+      );
+      assert.doesNotMatch(label, /검증|확인됨|보증|정확|사실|신뢰/);
+    }
+  }
+});
 
 test('AI로 생성된 결과는 AI 배지를 보여 준다', () => {
   assert.deepEqual(aiGenerationDisplay({ state: 'AI_GENERATED', aiCall: 'CALLED' }), {
