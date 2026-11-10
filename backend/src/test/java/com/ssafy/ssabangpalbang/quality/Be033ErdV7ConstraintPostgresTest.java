@@ -300,7 +300,10 @@ class Be033ErdV7ConstraintPostgresTest {
             "residence_application_event(admin_id)->admin_account(id)",
             // V112 report_publication_text_override(32 BE-010)
             "report_publication_text_override(report_id)->report(id)",
-            "report_publication_text_override(updated_by)->member(id)"
+            "report_publication_text_override(updated_by)->member(id)",
+            // V114 report_rating(243 MENTOR-02)
+            "report_rating(report_id)->report(id)",
+            "report_rating(member_id)->member(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -432,7 +435,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "bm_billing_payment(reversal_of)",
             "bm_billing_operation(business_id,request_id)",
             // V112 report_publication_text_override(32 BE-010)
-            "report_publication_text_override(report_id,field_key)"
+            "report_publication_text_override(report_id,field_key)",
+            // V114 report_rating(243 MENTOR-02)
+            "report_rating(report_id,member_id)"
     );
 
     private static final Set<String> EXPECTED_CHECKS = Set.of(
@@ -945,6 +950,8 @@ class Be033ErdV7ConstraintPostgresTest {
         // V113 checklist_item.item_source(121 AI-014 AC2): 항목 출처, NULL은 기록 없음.
         m.put("checklist_item.ck_checklist_item_source",
                 List.of("item_source is null","ai_selected","default_template","user_added"));
+        // V114 report_rating(243 MENTOR-02): 별점 1~5.
+        m.put("report_rating.ck_report_rating_score",List.of("score",">= 1","<= 5"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));
