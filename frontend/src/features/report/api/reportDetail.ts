@@ -1,3 +1,4 @@
+import type { AiGeneration } from '@/features/aiGeneration/aiGeneration';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 import type { ReportDetailPublication } from '../publication';
@@ -113,6 +114,8 @@ export interface ReportDetail {
    * 스터디 비참여자에게도 같은 값이 온다. 원본 사진은 없다.
    */
   publication?: ReportDetailPublication | null;
+  /** AI-014: 실행 기록으로 정한 AI 생성 표시. 구버전 서버는 없음. */
+  aiGeneration?: AiGeneration | null;
 }
 
 export class ReportDetailApiError extends Error {

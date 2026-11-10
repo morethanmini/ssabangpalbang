@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { AppState } from 'react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { AiGeneration } from '@/features/aiGeneration/aiGeneration';
 import {
   ChecklistApiError,
   generateChecklist,
@@ -26,6 +27,8 @@ interface ChecklistState {
   totalCount: number;
   /** AI 생성이 실패해 기본 체크리스트로 대체됐는지. */
   isFallback: boolean;
+  /** AI-014: 서버가 실행 기록으로 정한 AI 생성 표시. 없으면 null(배지 없음). */
+  aiGeneration: AiGeneration | null;
   /** 이미 종료한 참여자는 체크·기록을 수정할 수 없습니다. */
   readOnly: boolean;
   /**
@@ -81,6 +84,7 @@ export function useChecklist(studyId: number, options: UseChecklistOptions = {})
     completedCount: 0,
     totalCount: 0,
     isFallback: false,
+    aiGeneration: null,
     readOnly: false,
     canRetry: true,
     pendingItemIds: [],
@@ -193,6 +197,7 @@ export function useChecklist(studyId: number, options: UseChecklistOptions = {})
             completedCount: 0,
             totalCount: 0,
             isFallback: false,
+            aiGeneration: null,
             readOnly: true,
             canRetry: true,
             pendingItemIds: [],
@@ -256,6 +261,7 @@ export function useChecklist(studyId: number, options: UseChecklistOptions = {})
         completedCount: body.completedCount,
         totalCount: body.totalCount,
         isFallback: body.isFallback,
+        aiGeneration: body.aiGeneration ?? null,
         readOnly,
         canRetry: true,
         pendingItemIds: [],

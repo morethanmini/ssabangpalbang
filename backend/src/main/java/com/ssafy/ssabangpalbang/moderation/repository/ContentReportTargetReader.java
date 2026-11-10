@@ -300,6 +300,19 @@ public class ContentReportTargetReader {
      * 결과가 없거나 위치를 찾지 못하면 null이다.
      */
     private static String aiReportPart(String resultJson, String targetPart) {
+        String text = aiReportText(resultJson, targetPart);
+        return text == null ? null : AI_REPORT_SNAPSHOT_LABEL + "\n" + text;
+    }
+
+    /**
+     * AI-014 AC2(P11-D4): 신고 스냅샷에서 AI가 만든 문장임을 밝힌다. 참여자 의견도 원문이 아니라 AI 요약이다.
+     * 사용자 원문(기록)은 스냅샷에 넣지 않는다.
+     */
+    static final String AI_REPORT_SNAPSHOT_LABEL = "[AI 생성 리포트]";
+    static final String CHATBOT_ANSWER_SNAPSHOT_LABEL = "[AI 생성 답변]";
+    private static final String OPINION_SUMMARY_SUFFIX = " 의견(AI 요약)";
+
+    private static String aiReportText(String resultJson, String targetPart) {
         if (resultJson == null) return null;
         JsonNode result;
         try {
@@ -321,6 +334,7 @@ public class ContentReportTargetReader {
             for (JsonNode opinion : category.path("participantOpinions")) {
                 text.append(text.isEmpty() ? "" : "\n")
                         .append(opinion.path("participantLabel").asText())
+                        .append(OPINION_SUMMARY_SUFFIX)
                         .append(": ")
                         .append(opinion.path("summary").asText());
             }
@@ -342,7 +356,11 @@ public class ContentReportTargetReader {
                         """)
                 .param("id", messageId)
                 .param("memberId", reporterId)
-                .query((rs, row) -> new Target(null, rs.getString("content"), rs.getString("generation_json")))
+                .query((rs, row) -> new Target(
+                        null,
+                        CHATBOT_ANSWER_SNAPSHOT_LABEL + "\n" + rs.getString("content"),
+                        rs.getString("generation_json")
+                ))
                 .optional();
     }
 

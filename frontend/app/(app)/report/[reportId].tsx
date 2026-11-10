@@ -31,6 +31,7 @@ import {
   type AiReportContentPart,
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
+import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import type { ContentReportResult } from '@/features/contentReport/api/createContentReport';
 import {
@@ -700,6 +701,7 @@ export default function ReportDetailScreen() {
             {CONTENT_REPORT_ENABLED ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}
+            <AiGenerationBadge showNotice value={report.aiGeneration} />
           </View>
         </LinearGradient>
 

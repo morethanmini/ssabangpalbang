@@ -11,6 +11,9 @@ import com.ssafy.ssabangpalbang.chatbot.integration.ChatbotAnswerRequestedEvent;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,6 +21,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
@@ -26,6 +31,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,7 +69,8 @@ class ChatbotAnswerWriterTest {
                 new ObjectMapper(),
                 publicPhotoService,
                 new ChatbotSourceValidator(referenceRepository),
-                placeAnswerService
+                placeAnswerService,
+                new AiOutputModerationPolicy(new CommunityTextModerator(new PublicTextPrivacyInspector()))
         );
         // 기본: 단지 15의 완료 리포트는 48뿐이다(BE-001 서버 출처 검증).
         when(referenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
@@ -565,5 +572,81 @@ class ChatbotAnswerWriterTest {
 
         assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.FAILED);
         verify(placeAnswerService).recordDiscardedLocation(point);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void AI014_금칙어가_있는_AI_답변은_원문을_저장하지_않고_기본_안내로_대체하며_FILTERED로_남긴다(CapturedOutput output) {
+        when(aiClient.generateAnswer(any())).thenReturn(new ChatbotAiAnswerResponse(
+                "REPORT", "리포트 기반", "자세한 건 https://open.kakao.com/o/abc 방에서", List.of(reportSource()),
+                0.72, false,
+                new ChatbotAiAnswerResponse.Generation("LLM", "gms", "alias", "v1", "p1")
+        ));
+
+        writer.generate(event());
+
+        assertThat(message.getStatus()).isEqualTo(ChatbotMessageStatus.COMPLETED);
+        assertThat(message.getContent()).isEqualTo(ChatbotAnswerWriter.FILTERED_ANSWER)
+                .doesNotContain("open.kakao.com");
+        assertThat(message.getBasisType()).isEqualTo("NONE");
+        assertThat(message.getSourcesJson()).isEqualTo("[]");
+        assertThat(message.getGenerationJson())
+                .contains("\"mode\":\"FILTERED\"")
+                .contains("\"filteredFrom\":\"LLM\"")
+                .doesNotContain("open.kakao.com", "방에서");
+        verify(publicPhotoService, never()).selectRefsJson(any(), any(), any());
+        verify(placeAnswerService).searchJson(any(), any(), any(), any());
+        assertThat(conversation.getLastMessageAt()).isEqualTo(message.getCompletedAt());
+        // 로그에는 메시지 ID와 사유 코드만 남고 답변 원문은 남지 않는다.
+        assertThat(output.getAll()).contains("SPAM_LINK").doesNotContain("open.kakao.com");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void AI014_웹_출처_제목에_금칙어가_있으면_그_출처만_빼고_답변은_그대로다(CapturedOutput output) {
+        ChatbotAiAnswerResponse.Source badWeb = new ChatbotAiAnswerResponse.Source(
+                "WEB", null, null, "토토사이트 추천 모음", null, "https://example.com/a", null, null
+        );
+        ChatbotAiAnswerResponse.Source goodWeb = new ChatbotAiAnswerResponse.Source(
+                "WEB", null, null, "옥수역 교통 안내", null, "https://example.com/b", null, null
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("MIXED", "혼합", ANSWER, List.of(reportSource(), badWeb, goodWeb))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getContent()).isEqualTo(ANSWER);
+        assertThat(message.getBasisType()).isEqualTo("MIXED");
+        assertThat(message.getSourcesJson()).contains("옥수역 교통 안내").doesNotContain("토토사이트");
+        assertThat(output.getAll()).doesNotContain("토토사이트");
+    }
+
+    @Test
+    void AI014_웹_출처가_모두_금칙어로_빠지면_근거_없음으로_저장한다() {
+        ChatbotAiAnswerResponse.Source badWeb = new ChatbotAiAnswerResponse.Source(
+                "WEB", null, null, "사설토토 정보", null, "https://example.com/a", null, null
+        );
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("WEB", "웹 기반", ANSWER, List.of(badWeb))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getContent()).isEqualTo(ANSWER);
+        assertThat(message.getBasisType()).isEqualTo("NONE");
+        assertThat(message.getSourcesJson()).isEqualTo("[]");
+    }
+
+    @Test
+    void AI014_금칙어가_없는_AI_답변은_그대로_저장한다() {
+        when(aiClient.generateAnswer(any())).thenReturn(
+                aiResponse("REPORT", "리포트 기반", ANSWER, List.of(reportSource()))
+        );
+
+        writer.generate(event());
+
+        assertThat(message.getContent()).isEqualTo(ANSWER);
+        assertThat(message.getBasisType()).isEqualTo("REPORT");
     }
 }

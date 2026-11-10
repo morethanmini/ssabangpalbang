@@ -5,8 +5,8 @@ import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.repository.ApartmentRepository;
 import com.ssafy.ssabangpalbang.chatbot.config.ChatbotPlaceProperties;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchOrigin;
-import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult.ReferencePointKind;
+import com.ssafy.ssabangpalbang.chatbot.dto.PlaceSearchResult;
 import com.ssafy.ssabangpalbang.chatbot.dto.WalkingEstimate;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceBody;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse.PlaceSearchBody;
@@ -15,6 +15,7 @@ import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
 import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
 import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,7 @@ public class ChatbotPlaceAnswerService {
     private final ObjectMapper objectMapper;
     private final LocationUsageRecorder locationUsageRecorder;
     private final PlaceWalkingEstimateService walkingEstimateService;
+    private final AiOutputModerationPolicy aiOutputModerationPolicy;
 
     /**
      * 장소 질문이면 검색 결과 JSON, 아니면 null이다. 단지 좌표도 내 위치도 없으면 검색할 기준이 없어 null이다.
@@ -215,11 +217,18 @@ public class ChatbotPlaceAnswerService {
         }
         boolean current = kind == ReferencePointKind.CURRENT_LOCATION;
         List<StoredPlace> places = new ArrayList<>();
+        // AI-014 P11-D3: 장소 이름에 금칙어(메신저 초대 링크·불법 홍보)가 있는 카드는 보여 주지 않는다. 다른 카드는 그대로다.
+        List<PlaceSearchResult.Place> shown = STATUS_FOUND.equals(status)
+                ? result.places().stream().filter(place -> !aiOutputModerationPolicy.isHarmful(place.name())).toList()
+                : List.of();
+        if (STATUS_FOUND.equals(status) && shown.isEmpty()) {
+            status = STATUS_NO_RESULT;
+        }
         if (STATUS_FOUND.equals(status)) {
             // 장애·쿼터 초과가 한 번 나면 남은 장소는 호출하지 않고 같은 상태로 둔다. 답변 생성 트랜잭션
             // (메시지 행 잠금·커넥션) 안에서 실패할 호출을 연달아 기다리지 않기 위해서다.
             WalkingEstimate.Status stopStatus = null;
-            for (PlaceSearchResult.Place place : result.places()) {
+            for (PlaceSearchResult.Place place : shown) {
                 WalkingEstimate walking = null;
                 String walkingStatus;
                 if (current) {

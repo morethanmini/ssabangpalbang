@@ -16,6 +16,8 @@ import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
 import com.ssafy.ssabangpalbang.moderation.domain.ModerationContentAction;
 import com.ssafy.ssabangpalbang.moderation.repository.ModerationDecisionRepository;
 import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.AiOutputModerationPolicy;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
 import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.privacy.PublicTextResidualRiskDetector;
 import com.ssafy.ssabangpalbang.quality.Be033PostgresContainerFactory;
@@ -138,7 +140,8 @@ class ReportPublicationPostgresTest {
                 new PublicTextPrivacyInspector(),
                 new PublicTextResidualRiskDetector(),
                 urls,
-                ugcRules
+                ugcRules,
+                new AiOutputModerationPolicy(new CommunityTextModerator(new PublicTextPrivacyInspector()))
         );
         seed("임장 리포트", "단지 동선이 편합니다");
     }
@@ -240,6 +243,29 @@ class ReportPublicationPostgresTest {
         assertThat(stored).doesNotContain("010-1234-5678", PublicTextResidualRiskDetector.HELD_PLACEHOLDER);
         assertThat(jdbc.queryForObject("SELECT CAST(result_json AS TEXT) FROM report WHERE id = ?", String.class,
                 reportId)).contains("010-1234-5678");
+    }
+
+    @Test
+    void AI014_AI_문장에_금칙어가_있으면_그_문장만_보류하고_가린_뒤_공개해도_원본과_가림은_그대로다() {
+        seed("임장 리포트", "자세한 건 https://open.kakao.com/o/sAbCdEf 방에서 이야기해요");
+        consentAll();
+        ReportPublicationPreviewResponse before = service.preview(leader, reportId);
+        assertThat(before.textRisks()).extracting(ReportPublicationPreviewResponse.TextRisk::fieldKey)
+                .containsExactly("summary");
+        assertThat(before.textRisks().get(0).reasons()).contains("HARMFUL");
+        assertThat(before.textRisks().toString()).doesNotContain("open.kakao.com");
+        assertThat(before.blockers()).contains(Blocker.TEXT_RISK);
+
+        hide("summary");
+        ReportPublicationResponse published = service.publish(leader, reportId);
+
+        assertThat(published.content().title()).isEqualTo("임장 리포트");
+        assertThat(published.content().summary()).isEqualTo(ReportPublicationTextFields.HIDDEN_TEXT);
+        assertThat(jdbc.queryForObject("SELECT CAST(result_json AS TEXT) FROM report WHERE id = ?", String.class,
+                reportId)).contains("open.kakao.com");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM report_publication_text_override WHERE report_id = ? AND field_key = 'summary'",
+                Integer.class, reportId)).isEqualTo(1);
     }
 
     @Test

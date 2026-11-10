@@ -12520,6 +12520,8 @@ URI: /api/v1/studies/{studyId}/field-visit/checklist/generate
 
 기준값 근거(2026-10-28 운영 단지 2,873개): 30년 이상 733개(26%), 세대당 1대 미만 872개(30%). 20년 기준은 69%가 해당돼 구분되지 않는다. 이유는 `checklist_item.selection_reason`에 저장되고 생성 응답·내 체크리스트 조회의 각 항목에 `selectionReason`(없으면 `null`)으로 나간다.
 
+**항목 출처(AI-014 AC2, 정책 P11-D4, 2026-11-10):** 생성 응답·내 체크리스트 조회·항목 추가 응답의 각 항목에 선택 필드 `itemSource`가 붙는다. `AI_SELECTED`(AI가 고른 항목) / `DEFAULT_TEMPLATE`(AI 결과를 쓰지 않은 기본 양식) / `USER_ADDED`(참여자가 전체 목록에서 직접 추가) / `null`(출처 기록 이전에 만든 항목, 추측해 채우지 않음). 저장 컬럼은 `checklist_item.item_source`(V113). 체크리스트에는 재생성 기능이 없어 체크·메모·직접 추가 항목이 AI 결과로 덮어써지지 않는다(P11-D2).
+
 **과거 리포트 주의 재확인(AI-010, S15P31F104-47, 카탈로그 경로):** 같은 단지의 열람 가능한 과거 리포트(생성 완료, 스터디 삭제·취소 아님, 지금 스터디 제외, 최근 10개)에서 `categories[].cautionOpinionCount > 0`인 분류를 찾아 그 분류 항목 점수를 올린다(+20, 실제 방문 관찰이라 단지 특성보다 크고 회원 우선순위 35보다 작다). 그 분류에서 뽑힌 항목에는 모두 출처 방문일이 담긴 이유를 붙인다(예: "지난 임장(2026년 10월 20일)에서 주의 의견이 나온 분야라 지금도 그런지 다시 확인해요."). 같은 분류에 좋다는 의견도 있었으면 "좋다는 의견도 함께 있었어요."를 덧붙인다.
 
 - 리포트 원문·참여자 문장은 읽지 않고 분류별 숫자만 쓴다. 한 리포트 안의 같은 분류는 1번으로 센다(같은 말 반복을 여러 사람으로 세지 않음).
@@ -15100,9 +15102,12 @@ assistant 메시지에는 선택 필드 `aiGeneration: {state, aiCall}`이 붙�
 | `COMPLETED`, 생성 방식 `LLM` | `AI_GENERATED` | `CALLED` |
 | `COMPLETED`, 생성 방식 `TRANSACTION`(실거래 집계 답변) | `DEFAULT_FORM` | `NOT_CALLED` |
 | `COMPLETED`, 생성 방식 `STATIC`(근거 부족 안내 문구) | `DEFAULT_FORM` | `UNKNOWN`(그 전에 질의 재작성 LLM이 호출됐을 수 있어 '미호출'로 표시하지 않음) |
+| `COMPLETED`, 생성 방식 `FILTERED`(AI 답변이 금칙어 점검에 걸려 고정 안내로 바꿈, AI-014 AC2) | `DEFAULT_FORM` | 원래 생성 방식(`filteredFrom`)이 `LLM`이면 `CALLED`, `TRANSACTION`이면 `NOT_CALLED`, 그 밖은 `UNKNOWN` |
 | `COMPLETED`, 생성 방식 없음(과거 메시지)·알 수 없는 값·저장값 읽기 실패 | `UNKNOWN` | `UNKNOWN` |
 
-챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
+챗봇에서는 `REUSED`가 나오지 않는다(메시지마다 새로 생성).
+
+**AI 답변 금칙어 점검(AI-014 AC2, 정책 P11-D3, 2026-11-10):** 서버는 AI 답변을 저장하기 전에 커뮤니티 금칙어 규칙(BE-028)으로 검사한다. BE-028이 즉시 차단하는 사유 중 개인정보가 아닌 것(오픈채팅·메신저 초대 링크, 불법 도박·조건만남 홍보)이 있으면 원문을 저장하지 않고 고정 안내("이 답변에는 안내할 수 없는 표현이 있어 보여 드리지 않았어요. 질문을 바꿔 다시 물어봐 주세요.")로 완료한다. 이때 `basisType=NONE`, 출처·사진은 없고, 장소 카드(카카오 원본)는 그대로 붙는다. 로그에는 메시지 ID와 사유 코드만 남는다. 이미 저장된 답변은 다시 검사하지 않는다. 웹 출처 제목과 장소 카드 이름에도 같은 사유를 적용해, 걸린 출처·카드만 뺀다(답변은 그대로, 출처가 모두 빠지면 `basisType=NONE`, 카드가 모두 빠지면 장소 검색 `NO_RESULT`). 개인정보 사유는 적용하지 않는다(공개 업체·기관 연락처 오탐 방지). 챗봇 답변 재생성 기능은 제공하지 않는다(P11-D2). 질문 전송(`POST`) 응답에는 싣지 않는다. 화면 문구는 FE에서 정한다(계약 DRAFT `docs/contracts/ai-generation-display-state-DRAFT.md`).
 
 #### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
 
@@ -26549,6 +26554,7 @@ GET /api/v1/reports/48/status
 | `progressMessage` | String | 사용자에게 표시할 진행 안내 문구 |
 | `detailAvailable` | Boolean | 리포트 상세 조회 가능 여부 |
 | `retryAvailable` | Boolean | 실패한 리포트 재생성 가능 여부 |
+| `canRequestRetry` | Boolean | 이 회원이 지금 재생성을 요청할 수 있는지(`retryAvailable`이고 스터디장, AI-014). 앱은 이 값이 `true`일 때만 "리포트 다시 만들기" 버튼을 보인다. 재요청 횟수·쿨다운 상한은 없고 모두 기록된다(2026-11-02 R1, 2026-11-10 P11-D1 유지). 실제 권한은 재생성 API가 다시 확인한다 |
 | `failReason` | String/null | 사용자 표시용 실패 사유 |
 | `createdAt` | String | 리포트 행 생성 시각 |
 | `completedAt` | String/null | 생성 완료 시각 |
@@ -37442,7 +37448,7 @@ POST 요청:
 }
 ```
 
-`textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `CHECK_FAILED`(검사 실패). `textRiskCount`는 `textRisks` 개수와 같다.
+`textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `HARMFUL`(AI 문장의 커뮤니티 금칙어 — BE-028이 즉시 차단하는 사유 중 개인정보가 아닌 메신저·오픈채팅 초대 링크와 불법 도박·조건만남 홍보, AI-014 AC2·P11-D3, 2026-11-10 추가), `CHECK_FAILED`(검사 실패). `HARMFUL`이 걸린 필드(문장 단위 필드)는 다른 위험 필드처럼 공개가 보류되고 스터디장이 가림으로 해소한다. 원본 리포트와 기존 가림은 바뀌지 않으며, 스터디 참여자는 리포트 상세에서 원래 AI 문장을 계속 본다(공개본에만 적용). `textRiskCount`는 `textRisks` 개수와 같다.
 
 `hiddenTextFieldKeys`(BE-010, 2026-11-10 추가): 지금 적용 중인 스터디장 가림의 필드 키(공개본 필드 순서). 가린 필드는 위험이 해소돼 `textRisks`에서 빠지므로, 앱은 이 목록으로 되돌리기를 보여 준다. 리포트가 다시 생성돼 원본 문장이 바뀐 가림은 적용되지 않으므로 넣지 않는다(그 필드는 다시 `textRisks`에 나온다). 필드 키만 담고 원문·해시는 넣지 않는다. 공개 전 점검을 볼 수 있는 참여자에게도 키만 내려가며(원문 추정 위험 없음), 가리기·되돌리기 화면과 API는 스터디장만 쓴다.
 

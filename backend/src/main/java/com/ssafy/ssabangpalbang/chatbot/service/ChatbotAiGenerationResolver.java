@@ -22,6 +22,9 @@ import org.springframework.stereotype.Component;
  *   <li>STATIC: 근거 부족 안내 고정 문구. 그 전에 질의 재작성 LLM이 호출됐을 수 있다 →
  *       DEFAULT_FORM·UNKNOWN('미호출'로 단정하지 않는다)</li>
  *   <li>FAILED: 호출 전·후 실패를 구분하는 기록이 없다 → FAILED·UNKNOWN</li>
+ *   <li>FILTERED: AI 답변이 금칙어 점검(AI-014 P11-D3)에 걸려 고정 안내로 바꿨다 → DEFAULT_FORM.
+ *       AI 결과를 쓰지 않았으므로 AI_GENERATED로 보이지 않는다. 호출 여부는 원래 생성 방식(filteredFrom)으로
+ *       정한다: LLM이면 CALLED, TRANSACTION이면 NOT_CALLED, 그 밖은 UNKNOWN</li>
  * </ul>
  * 모델명·provider·프롬프트 버전은 응답에 넣지 않는다.
  */
@@ -45,7 +48,7 @@ public class ChatbotAiGenerationResolver {
     }
 
     private AiGenerationResponse fromMode(Long messageId, String generationJson) {
-        String mode = modeOf(messageId, generationJson);
+        String mode = textOf(messageId, generationJson, "mode");
         if (mode == null) {
             return AiGenerationResponse.unknown();
         }
@@ -53,6 +56,8 @@ public class ChatbotAiGenerationResolver {
             case "LLM" -> of(AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED);
             case "TRANSACTION" -> of(AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.NOT_CALLED);
             case "STATIC" -> of(AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.UNKNOWN);
+            case "FILTERED" -> of(AiGenerationDisplayState.DEFAULT_FORM, filteredAiCall(
+                    textOf(messageId, generationJson, "filteredFrom")));
             default -> {
                 // 새 생성 방식이 생기면 판정표를 갱신해야 한다. 생성 방식 이름만 남긴다.
                 log.debug("알 수 없는 챗봇 답변 생성 방식입니다. messageId={}, mode={}", messageId, mode);
@@ -61,13 +66,24 @@ public class ChatbotAiGenerationResolver {
         };
     }
 
-    private String modeOf(Long messageId, String generationJson) {
+    /** 걸러진 답변의 AI 호출 공개. 원래 생성 방식이 보장하는 사실만 쓴다. */
+    private static AiCallDisclosure filteredAiCall(String filteredFrom) {
+        if ("LLM".equals(filteredFrom)) {
+            return AiCallDisclosure.CALLED;
+        }
+        if ("TRANSACTION".equals(filteredFrom)) {
+            return AiCallDisclosure.NOT_CALLED;
+        }
+        return AiCallDisclosure.UNKNOWN;
+    }
+
+    private String textOf(Long messageId, String generationJson, String field) {
         if (generationJson == null || generationJson.isBlank()) {
             return null;
         }
         try {
-            JsonNode mode = objectMapper.readTree(generationJson).path("mode");
-            return mode.isTextual() ? mode.asText() : null;
+            JsonNode value = objectMapper.readTree(generationJson).path(field);
+            return value.isTextual() ? value.asText() : null;
         } catch (Exception exception) {
             // 저장 값이 깨졌으면 표시를 추측하지 않는다. 원문·예외 메시지는 남기지 않는다.
             log.warn(
