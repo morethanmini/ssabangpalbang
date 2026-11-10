@@ -101,7 +101,7 @@ public class Post {
 
     /**
      * MENTOR-06 모집글. 단지는 스터디의 단지를 그대로 쓴다.
-     * DB에는 board_type FREE + study_id로 저장한다(V115: ck_post_board_type을 넓히지 않음).
+     * DB에는 board_type FREE + study_id로 저장한다(V116: ck_post_board_type을 넓히지 않음).
      */
     public static Post createRecruitPost(
             Long authorId,

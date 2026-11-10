@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * S15P31F104-249(MENTOR-06) 스터디 모집글을 실제 PostgreSQL(Flyway 전체)에서 검증한다: 스터디장만 등록, 스터디당 하나,
- * 지역·단지·모집 상태 필터, 마감·취소가 글에 바로 반영되는지, 전체 목록에 섞이지 않는지, V115 제약.
+ * 지역·단지·모집 상태 필터, 마감·취소가 글에 바로 반영되는지, 전체 목록에 섞이지 않는지, V116 제약.
  */
 @Tag("postgres")
 @SpringBootTest(properties = {
@@ -238,7 +238,7 @@ class RecruitPostPostgresTest {
     }
 
     @Test
-    void V115_제약이_모집글과_스터디_연결을_지킨다() {
+    void V116_제약이_모집글과_스터디_연결을_지킨다() {
         // 게시판 CHECK는 넓히지 않았다(CD 가드는 DROP CONSTRAINT를 받지 않음). 모집글은 FREE로 저장한다.
         long postId = createRecruit(seongdongStudy);
         assertThat(jdbc.queryForObject("SELECT board_type FROM post WHERE id = ?", String.class, postId))

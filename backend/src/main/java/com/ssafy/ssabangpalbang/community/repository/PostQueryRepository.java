@@ -450,7 +450,7 @@ public class PostQueryRepository {
             QPost post,
             BoardType boardType
     ) {
-        // 모집글은 FREE + study_id로 저장된다(V115). 전체·FREE에서는 빼고 RECRUIT에서만 낸다.
+        // 모집글은 FREE + study_id로 저장된다(V116). 전체·FREE에서는 빼고 RECRUIT에서만 낸다.
         if (boardType == null) {
             return post.studyId.isNull();
         }
