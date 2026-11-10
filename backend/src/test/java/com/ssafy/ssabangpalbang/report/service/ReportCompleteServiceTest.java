@@ -225,7 +225,7 @@ class ReportCompleteServiceTest {
         verify(eventPublisher).publishEvent(
                 new ReportCompletedEvent(REPORT_ID, 7L, true)
         );
-        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0);
+        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0, null);
         assertThat(output.getAll())
                 .contains("java.lang.IllegalStateException")
                 .doesNotContain("1203")
@@ -408,7 +408,28 @@ class ReportCompleteServiceTest {
 
         service.complete(REPORT_ID, request);
 
-        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0);
+        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0, null);
+    }
+
+    @Test
+    void 완료_기록에_Worker의_생성_방식을_넘긴다() {
+        ReportCompleteRequest base = request("완료 결과", 1, token.rawValue());
+        ReportCompleteRequest request = new ReportCompleteRequest(
+                base.processingToken(),
+                base.processingAttempt(),
+                base.generationResult(),
+                base.evidenceResult(),
+                new ReportCompleteRequest.Generation("STATIC", null, null, null, null)
+        );
+        ReportInputQueryRepository.Snapshot snapshot = validSnapshot();
+        when(evidenceWriteRepository.countByReportId(REPORT_ID)).thenReturn(0L);
+        when(reportInputQueryRepository.loadSnapshot(REPORT_ID))
+                .thenReturn(Optional.of(snapshot));
+        when(validator.validate(request, snapshot)).thenReturn(List.of());
+
+        service.complete(REPORT_ID, request);
+
+        verify(executionRecorder).reportCompleted(REPORT_ID, 1, 0, 0, "STATIC");
     }
 
     @Test

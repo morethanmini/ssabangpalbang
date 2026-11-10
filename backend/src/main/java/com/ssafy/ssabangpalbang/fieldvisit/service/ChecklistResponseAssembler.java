@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.Checklist;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistAnswer;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
@@ -59,6 +60,17 @@ final class ChecklistResponseAssembler {
             Map<Long, Integer> recordCounts,
             Map<Long, FieldRecordCountRepository.RecordSummaryCount> summaries
     ) {
+        return toDetailBody(checklist, items, answersByItemId, recordCounts, summaries, null);
+    }
+
+    static ChecklistDetailResponse.ChecklistBody toDetailBody(
+            Checklist checklist,
+            List<ChecklistItem> items,
+            Map<Long, ChecklistAnswer> answersByItemId,
+            Map<Long, Integer> recordCounts,
+            Map<Long, FieldRecordCountRepository.RecordSummaryCount> summaries,
+            AiGenerationResponse aiGeneration
+    ) {
         List<ChecklistDetailResponse.DetailCategoryResponse> categories =
                 groupDetailCategories(items, answersByItemId, recordCounts, summaries);
 
@@ -72,7 +84,8 @@ final class ChecklistResponseAssembler {
                 toOffset(checklist.getGeneratedAt()),
                 completedCount,
                 items.size(),
-                categories
+                categories,
+                aiGeneration
         );
     }
 

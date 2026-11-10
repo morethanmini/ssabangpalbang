@@ -3,6 +3,11 @@ package com.ssafy.ssabangpalbang.fieldvisit.service;
 import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.aiexecution.AiExecutionSavepoint;
 import com.ssafy.ssabangpalbang.aiexecution.AiExecutionWriter;
+import com.ssafy.ssabangpalbang.aiexecution.AiCallDisclosure;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayService;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
+import com.ssafy.ssabangpalbang.fieldvisit.dto.response.ChecklistDetailResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.catalog.ChecklistCatalogSelectionService;
 import com.ssafy.ssabangpalbang.fieldvisit.client.FakeChecklistAiClient;
 import com.ssafy.ssabangpalbang.fieldvisit.config.FieldVisitAiProperties;
@@ -70,6 +75,7 @@ class ChecklistServiceTest {
     @Mock FieldParticipant participant;
     @Mock Checklist existingChecklist;
     @Mock AiExecutionRecorder executionRecorder;
+    @Mock AiGenerationDisplayService aiGenerationDisplayService;
 
     private static final AiExecutionWriter.ChecklistStart START =
             new AiExecutionWriter.ChecklistStart(9L, 1, true, "delivery");
@@ -95,9 +101,31 @@ class ChecklistServiceTest {
                 checklistAnswerRepository,
                 fieldRecordCountRepository,
                 generationProgressService,
-                executionRecorder
+                executionRecorder,
+                aiGenerationDisplayService
         );
         lenient().when(session.getId()).thenReturn(100L);
+    }
+
+    @Test
+    void 조회는_세션_회원_기본_양식_여부로_AI_생성_표시를_판정해_응답에_싣는다() {
+        when(accessService.readStatus(7L, 1L, ErrorCode.CHECKLIST_ACCESS_DENIED))
+                .thenReturn(new FieldVisitReadStatus(session, participant, false));
+        when(participant.getStatus())
+                .thenReturn(com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus.IN_PROGRESS);
+        when(checklistRepository.findBySessionIdAndMemberId(100L, 1L))
+                .thenReturn(Optional.of(existingChecklist));
+        when(existingChecklist.getId()).thenReturn(55L);
+        when(existingChecklist.isFallback()).thenReturn(true);
+        AiGenerationResponse display = new AiGenerationResponse(
+                AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.CALLED);
+        when(aiGenerationDisplayService.forChecklist(100L, 1L, true)).thenReturn(display);
+
+        ChecklistDetailResponse response = service.getChecklist(7L, 1L);
+
+        assertThat(response.checklist().aiGeneration()).isEqualTo(display);
+        assertThat(response.checklist().isFallback()).isTrue();
+        verify(aiGenerationDisplayService).forChecklist(100L, 1L, true);
     }
 
     @Test
@@ -253,7 +281,8 @@ class ChecklistServiceTest {
                 checklistAnswerRepository,
                 fieldRecordCountRepository,
                 generationProgressService,
-                executionRecorder
+                executionRecorder,
+                aiGenerationDisplayService
         );
         when(accessService.requireChecklistGenerationParticipation(
                 eq(7L), eq(1L), eq(ErrorCode.CHECKLIST_GENERATE_FORBIDDEN)
@@ -364,7 +393,8 @@ class ChecklistServiceTest {
                 checklistAnswerRepository,
                 fieldRecordCountRepository,
                 generationProgressService,
-                executionRecorder
+                executionRecorder,
+                aiGenerationDisplayService
         );
         stubNewChecklist(false);
         stubGeneratedChecklist(true);
@@ -444,7 +474,8 @@ class ChecklistServiceTest {
                 fieldRecordCountRepository,
                 generationProgressService,
                 new AiExecutionRecorder(brokenWriter, new AiExecutionSavepoint(
-                        mock(DataSource.class), mock(PlatformTransactionManager.class)))
+                        mock(DataSource.class), mock(PlatformTransactionManager.class))),
+                aiGenerationDisplayService
         );
         when(accessService.requireChecklistGenerationParticipation(
                 eq(7L), eq(1L), eq(ErrorCode.CHECKLIST_GENERATE_FORBIDDEN)

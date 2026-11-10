@@ -1,6 +1,10 @@
 package com.ssafy.ssabangpalbang.report.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.aiexecution.AiCallDisclosure;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayService;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
@@ -59,6 +63,8 @@ class ReportDetailServiceTest {
     private Validator validator;
     @Mock
     private ReportPublicationService reportPublicationService;
+    @Mock
+    private AiGenerationDisplayService aiGenerationDisplayService;
 
     private ObjectMapper objectMapper;
     private ReportDetailService service;
@@ -71,7 +77,8 @@ class ReportDetailServiceTest {
                 reportDetailQueryRepository,
                 objectMapper,
                 validator,
-                reportPublicationService
+                reportPublicationService,
+                aiGenerationDisplayService
         );
         stubActiveMember();
         lenient().when(reportPublicationService.findLiveForReport(any()))
@@ -253,6 +260,27 @@ class ReportDetailServiceTest {
         );
 
         assertThat(response.publication()).isNull();
+    }
+
+    @Test
+    void 상세에_리포트_상태와_함께_판정한_AI_생성_표시를_붙인다() throws Exception {
+        when(reportDetailQueryRepository.findDetail(MEMBER_ID, REPORT_ID))
+                .thenReturn(Optional.of(detailRow(
+                        ReportStatus.DONE,
+                        false,
+                        true,
+                        false,
+                        resultJson()
+                )));
+        when(reportDetailQueryRepository.findEvidenceRows(REPORT_ID))
+                .thenReturn(evidenceRows());
+        AiGenerationResponse display = new AiGenerationResponse(
+                AiGenerationDisplayState.DEFAULT_FORM, AiCallDisclosure.NOT_CALLED);
+        when(aiGenerationDisplayService.forReport(REPORT_ID, "DONE")).thenReturn(display);
+
+        ReportDetailResponse response = service.getDetail(MEMBER_ID, REPORT_ID);
+
+        assertThat(response.aiGeneration()).isEqualTo(display);
     }
 
     @Test

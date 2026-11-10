@@ -13179,6 +13179,7 @@ GET /api/v1/studies/7/field-visit/checklist
 | `completedCount` | Integer | 완료 항목 수 |
 | `totalCount` | Integer | 전체 항목 수 |
 | `categories` | Array | 동적 카테고리 목록 |
+| `aiGeneration` | Object | AI 생성 표시 상태 `{state, aiCall}`(AI-014). 형식과 판정은 「리포트 상세 조회」의 `aiGeneration` 절과 같다 |
 
 #### `categories[]`
 
@@ -15088,6 +15089,69 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 - 최대 장수는 `ssabangpalbang.chatbot.photo.max-count`(기본 4, 1~10). `caption`은 서버가 범주·방문일로 만든 고정 문구다(LLM 문장 아님).
 - `urlExpiresAt` 전에 화면을 다시 열면 같은 조회로 새 URL이 발급된다.
 
+#### 주변 장소 검색 결과 (`placeSearch`, S15P31F104-19 · BE-002)
+
+주변 장소를 묻는 질문("근처 편의점 있어?", "지하철역까지 가까워?")의 완료된 AI 답변 메시지에는 `placeSearch`가 붙는다. 장소 질문이 아니거나 답변이 실패하면 `null`이다. 장소 질문이어도 검색 기준이 없으면(유효한 내 위치가 없고 단지 좌표도 없을 때) `null`이다. 기존 필드는 그대로이며 클라이언트는 무시해도 텍스트 답변이 동작한다.
+
+```json
+"placeSearch": {
+  "status": "FOUND",
+  "reason": null,
+  "retryable": false,
+  "facilityType": "CONVENIENCE_STORE",
+  "facilityLabel": "편의점",
+  "locationBasis": "CURRENT_LOCATION",
+  "radiusMeters": 2000,
+  "distanceRoundingMeters": 100,
+  "provider": "KAKAO_LOCAL",
+  "retrievedAt": "2026-11-09T16:00:00+09:00",
+  "notice": null,
+  "places": [
+    {
+      "placeId": "26338954",
+      "name": "GS25 옥수점",
+      "category": "가정,생활 > 편의점 > GS25",
+      "address": "서울 성동구 독서당로 1",
+      "latitude": 37.54321,
+      "longitude": 127.01234,
+      "distanceMeters": 100,
+      "placeUrl": "https://place.map.kakao.com/26338954",
+      "walkingStatus": "NOT_PROVIDED",
+      "walkingDistanceMeters": null,
+      "walkingDurationSeconds": null,
+      "walkingMinutes": null
+    }
+  ]
+}
+```
+
+단지 중심 기준(`APARTMENT_CENTER`)이면 가까운 3곳에 도보 경로 값이 붙는다(예: `"walkingStatus": "OK", "walkingDistanceMeters": 180, "walkingDurationSeconds": 61, "walkingMinutes": 2`).
+
+| 필드 | 설명 |
+| --- | --- |
+| `status` | `FOUND`(결과 있음) / `NO_RESULT`(반경 안에 없음) / `UNAVAILABLE`(카카오 장애·키 없음·쿼터 초과). 결과 없음과 외부 실패를 구분해 안내한다 |
+| `reason` | `UNAVAILABLE`일 때 `QUOTA_EXCEEDED` 또는 `PROVIDER_UNAVAILABLE`, 그 밖에는 null |
+| `retryable` | `UNAVAILABLE`이면 true(다시 물으면 될 수 있음). 근거를 확인하지 못한 것이지 "없음"이 아니다 |
+| `facilityType`·`facilityLabel` | 검색한 시설 종류와 화면 이름. 일반 "학교" 질문은 초등학교로 찾는다 |
+| `locationBasis` | `CURRENT_LOCATION`(질문 때 보낸 유효한 `location`) / `APARTMENT_CENTER`(단지 좌표). 유실 복구로 다시 생성된 답변은 좌표가 없어 단지 중심 기준이다 |
+| `radiusMeters` | 검색 반경(서버 설정 `ssabangpalbang.chatbot.place.default-radius-meters`, 기본 2000) |
+| `distanceRoundingMeters` | 내 위치 기준이면 `100`(거리를 100m 단위로 반올림한 근사값, 앱은 "약"으로 표시), 단지 중심 기준이면 `null`(1m 단위) |
+| `provider`·`retrievedAt` | 장소 출처(`KAKAO_LOCAL`)와 검색 시각. 장소 데이터에 별도 기준일이 없어 기준 시점(`observedAt`)은 없다 |
+| `notice` | 학교 검색이면 "가까운 학교가 배정학교는 아닙니다…" 안내 |
+| `places[]` | 카카오 Local 결과 원본(장소 ID·이름·분류·주소·좌표). 반경 밖·중복은 빼고 가까운 순 최대 `max-results`(기본 10)개 |
+| `places[].distanceMeters` | 기준점에서의 **직선거리**. 도보 거리·시간이 아니다(도보 값은 아래 `walking*`). 내 위치 기준이면 격자 중심 기준 100m 단위 근사값 |
+| `places[].walkingStatus` | 도보 경로 상태(S15P31F104-20 · BE-003): `OK`(카카오 보행 경로 있음) / `NO_ROUTE`(카카오가 경로 없음 응답: 너무 멂·도로 없음·같은 지점 등) / `QUOTA_EXCEEDED`(카카오 쿼터 초과 또는 챗봇 일일 호출 예산 소진) / `ROUTE_UNAVAILABLE`(키 없음·통신 실패·불완전 응답) / `NOT_PROVIDED`(내 위치 기준은 제공 안 함) / `NOT_REQUESTED`(가까운 3곳 밖이라 조회 안 함). 도보 기능 이전에 저장된 답변은 `null` |
+| `places[].walkingDistanceMeters`·`walkingDurationSeconds`·`walkingMinutes` | `OK`일 때만 값이 있다. 카카오 보행 경로의 거리(m)·시간(초, 원본)과 표시용 분(초를 올림: 59초→1분, 61초→2분). 그 밖에는 `null`이며 직선거리로 시간을 추정하지 않는다 |
+| `places[].placeUrl` | 카카오맵 장소 페이지(`https://place.map.kakao.com/…`)만. 앱은 이 주소로 같은 장소를 지도에서 연다. 그 밖의 주소는 null |
+
+- 장소 질문 판정: 시설 말(초·중·고등학교, 학교, 어린이집, 지하철·전철, 대형마트·마트, 편의점, 은행, 공영주차장, 병원·응급실, 주민센터, 영화관 등)과 근접 표현(근처·주변·가까·어디·거리·걸어·있어 등)이 함께 있을 때만. 사진을 달라는 질문은 사진 카드(`photos`)만 붙인다.
+- 장소 값은 LLM이 만들지 않는다. 답변 문장(AI)은 장소 검색 결과를 받지 않으므로 카드와 별개로 생성된다(AI 프롬프트 연결은 후속).
+- **내 위치 보호**: 장소 좌표와 정밀 거리를 여러 곳 함께 남기면 원점을 되찾을 수 있어서, 내 위치 기준이면 서버가 원점을 약 500m 격자의 중심으로 바꾼 뒤 그 좌표만 카카오 Local로 보내고(외부 전송, 회원 식별자 없음), 거리는 격자 중심 기준 100m 단위로 반올림해 저장·응답한다. 같은 격자 안의 사용자는 같은 결과를 받는다. 단지 중심 기준(공개 좌표)은 그대로다.
+- 사용자 원좌표는 저장·로그·AI 전달하지 않는다. 결과는 `chatbot_message.places_json`(V111)에 장소 원본(카카오 장소 좌표 포함)·상태·기준점 종류·근사 거리만 저장한다(위치에서 파생된 값이라 챗봇 대화와 함께 탈퇴 파기 때 지운다). 검색 실패는 답변을 실패시키지 않는다.
+- **도보 경로(S15P31F104-20)**: 카카오맵 도보 경로 조회(`GET https://dapi.kakao.com/v2/routing/walk`, 단일 목적지)를 **단지 중심 기준일 때만** 가까운 3곳에 호출한다. 출발점은 단지 좌표(공개 정보), 도착점은 카카오 장소 좌표다. 내 위치 기준은 원점이 약 500m 격자 중심이라 도보 시간 오차가 커서 제공하지 않는다(`NOT_PROVIDED`, 사용자 좌표는 도보 경로에 쓰지 않음). 원장 기록 실패로 단지 중심으로 바뀐 검색은 단지 좌표로만 도보 경로를 조회한다. 경로 폴리라인은 저장하지 않는다. 도보 경로 무료 쿼터(앱 기준 일 1,000건)를 임장 경로 생성과 함께 쓰므로 챗봇은 일일 호출 예산(`ssabangpalbang.chatbot.place-walking.daily-budget`, 기본 300, 서울 자정 초기화)을 넘으면 호출하지 않고 `QUOTA_EXCEEDED`로 둔다. 같은 출발·도착 좌표의 성공·경로 없음 결과는 7일 캐시하고, 같은 좌표 쌍을 동시에 물으면 외부 호출은 한 번만 한다. 카카오가 429(쿼터 초과)를 돌려주면 서울 자정까지 더 호출하지 않는다. 한 답변에서 장애·쿼터 초과가 나면 남은 장소는 호출하지 않고 같은 상태로 둔다. 도보 경로 실패는 장소 카드와 답변을 실패시키지 않는다.
+- **도보 예산·캐시의 한계**: 일일 예산과 캐시는 **인스턴스 메모리 기준**이라 서버를 재시작하면 초기화되고, 인스턴스가 여러 대면 합산되지 않는다(운영 인스턴스 수에 맞춰 `daily-budget`을 나눠 정해야 한다). 회원별 상한은 없다(후속: 회원별 상한·공유 카운터).
+- 위치 이용 원장(`CHATBOT_LOCATION`)은 카카오 검색에 쓰기 직전 `USED`, 받기만 하거나 답변 실패로 버린 위치는 `RECEIVED_UNUSED`로 남긴다. `USED`를 남기지 못하면 사용자 위치를 버리고 단지 중심으로 찾는다(`locationBasis = APARTMENT_CENTER`). 질문 저장 뒤 답변 생성 이벤트가 유실되면(프로세스 중단) 원장 행이 남지 않는다.
+
 #### 답변 생성 실패 메시지 예시
 
 ```
@@ -15191,13 +15255,13 @@ GET /api/v1/apartments/15/chatbot/conversations/41/messages?cursor=52&size=20
 | `sourceType` | `FIELD_REPORT`(현재 `REPORT`), `WEB_DOCUMENT`(현재 `WEB`) | 예약(이름만). 저장된 이력과의 호환을 위해 응답은 기존 값 `REPORT`·`WEB`을 계속 쓴다 |
 | `sourceType` | `REAL_ESTATE_TRANSACTION` | **구현**. 조건 요약 1건(`title`에 조건·건수, `sectionLabel`에 조건, `observedAt`=보유 데이터 중 최근 거래일). 단건 거래 ID는 없어 `sourceId`·`reportId`·`referenceId`는 null이다. 가격은 만 원 단위 문장으로만 제공하며 호가·시세·담보 평가액이 아님을 답변에 명시한다. 수집이 7일 넘게 오래되면 안내 문구를 덧붙인다. 2026-10-30부터 `transactionFilter`(상세 이동 조건)를 함께 준다: 조회 조건은 실거래 목록 API와 같다(해제 거래 제외, 질문의 면적은 ±1.5㎡ 안에서 가장 가까운 실제 전용면적 하나로 정한 뒤 ±0.05㎡, 기간은 서울 날짜 기준 N개월 전부터 오늘까지). 가격이 비어 있는 거래도 건수에는 들어가며 가격 통계에서만 빠진다 |
 | `sourceType` | `APARTMENT_INFO`, `MANAGEMENT_FEE` | 예약. 아파트 기본 정보로 한 답변은 지금 출처 없이 `NONE`으로 저장된다(아래 근거 상태 표). 관리비 데이터는 아직 없다 |
-| `sourceType` | 장소(주변 장소 검색 결과) | 장소 검색 답변 기능(S15P31F104-19)에서 추가한다. 장소 ID·좌표·명칭은 검색 API 원본만 쓰고, 빈 결과와 외부 실패를 구분한다(정책 P3) |
+| 장소 근거 | `placeSearch`(장소 원본·`provider`·`retrievedAt`·`locationBasis`·`status`) | **구현**(2026-11-09 S15P31F104-19). 장소는 `sources`가 아니라 별도 `placeSearch`로 준다. 장소 ID·좌표·명칭은 카카오 Local 원본만 쓰고, 결과 없음(`NO_RESULT`)과 외부 실패·쿼터 초과(`UNAVAILABLE`, `retryable`)를 구분한다(정책 P3) |
 | 답변 사진 | `photos[]`의 `reportId`(출처 리포트)·`visitedOn`(방문일) | **구현**(사진 카드). 사진 질문 검색·권한 범위는 S15P31F104-51 |
 | 근거 필드 | `observedAt`(기준 시점) | **구현** |
 | 근거 필드 | `retrievedAt`(조회 시점), `apartmentId`, 문자열 `referenceId` | **구현**(`retrievedAt`은 2026-11-05부터 서버가 기록. 그 전 답변은 null) |
 | 응답 | `contractVersion`(메시지 목록 assistant 메시지, 없으면 기존 형식으로 해석), `evidenceStatus` | **구현** |
 | 응답 | `basis.retrievals[]` | AI 응답(AI-009)에만 있다(2026-11-08, 아래 「근거 조회 결과와 웹 검색 장애」). 앱 응답·대화 이력 노출은 저장 필드(스키마 변경, 승인 필요)가 있어야 하는 선택 개선이며 현재 계획에 없다 |
-| 요청 | 선택 위치 `location` | **수신·검증 구현**(2026-10-26 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 서버는 아직 사용하지 않는다 — 장소 검색 연결·`locationBasis` 응답·AI 전달은 S15P31F104-19에서 한다 |
+| 요청 | 선택 위치 `location` | **구현**(수신·검증 2026-10-26, 장소 검색 연결 2026-11-09 S15P31F104-19). 잘못된 위치는 질문을 막지 않고 무시한다. 장소 질문이면 약 500m 격자 중심으로 바꿔 카카오 장소 검색에만 쓰고 응답 `placeSearch.locationBasis`로 표시한다. 원좌표 저장·로그·AI 전달은 하지 않는다 |
 | 요청 | `contractVersion` | 예약. 계약 버전은 응답(`contractVersion`)으로 구분하고, 요청 버전은 하위 호환이 깨지는 변경이 생길 때 정한다 |
 | 서버 검증 | LLM이 만든 출처 ID·URL·거래 데이터 폐기 | **구현**(2026-11-05 S15P31F104-17). AI는 검색 결과로 출처를 만들고 LLM은 번호만 고른다. 서버는 저장 전에 아래 「서버 출처 검증」 규칙으로 한 번 더 거른다 |
 
@@ -24565,7 +24629,7 @@ POST /api/v1/apartments/15/chatbot/conversations/41/messages
 | `location.accuracy` | Number | Y | 측정 오차 반경(m) 0~1000. FE는 100m 이하만 보낸다 |
 | `location.capturedAt` | String | Y | 측정 시각(ISO-8601 오프셋 포함, UTC `Z` 가능). 서버는 1분보다 미래이거나 10분보다 오래된 위치를 쓰지 않는다(FE는 2분 이내만 보낸다) |
 
-**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인하지만 **저장·로그·AI 전달에 쓰지 않는다**(장소 검색 연결은 후속 단계). **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 검색이 연결되면 단지 중심 기준으로 답한다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다. 어떤 기준으로 답했는지 응답에 표시하는 항목(`locationBasis`)은 예정이다.
+**현재 동작**: 서버는 `location`을 읽고 범위(위도·경도·오차 0~1000m)와 측정 시각을 확인한다. 유효한 위치이고 **주변 장소 질문**이면 답변 생성 때 그 좌표를 약 500m 격자 중심으로 바꿔 카카오 장소 검색에만 쓰고(이력 조회 `placeSearch.locationBasis = CURRENT_LOCATION`, 거리는 100m 단위 근사), 실제로 검색할 때 위치 이용 원장에 `USED`로 남긴다. 장소 질문이 아니거나 답변이 실패해 쓰지 못하면 원장에 `RECEIVED_UNUSED`로 남긴다. 원좌표는 **저장·로그·AI 전달하지 않는다**. **위치가 잘못돼도 질문은 막지 않는다**: 읽을 수 없거나 범위·시각이 맞지 않는 위치는 없는 것으로 보고 `202`로 처리하며, 장소 질문은 단지 중심 기준(`APARTMENT_CENTER`)으로 찾는다. 위치를 보내지 않거나 거부해도 일반 질문은 그대로 동작한다.
 
 ---
 
@@ -28099,6 +28163,22 @@ averageCompletionRate
 | `completedAt` | String | 생성 완료 시각 |
 | `updatedAt` | String | 최종 갱신 시각 |
 | `publication` | Object | null | 살아 있는 공개본의 비식별 사진. 공개본이 없으면 null |
+| `aiGeneration` | Object | AI 생성 표시 상태(AI-014). 아래 `aiGeneration` 참고 |
+
+#### `aiGeneration` (리포트 상세·체크리스트 조회 공통, AI-014)
+
+실행 기록(`ai_execution_run`)이 보장하는 사실만 담습니다. 모델·프롬프트·비용·사유 코드는 넣지 않습니다. 성공 상태는 결과의 품질·사실을 보증하지 않습니다. 화면 문구·위치는 FE 합의 전 초안입니다(`docs/contracts/ai-generation-display-state-DRAFT.md`).
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `state` | String | `AI_GENERATED`(AI로 생성) / `DEFAULT_FORM`(기본 양식으로 제공) / `FAILED` / `IN_PROGRESS` / `UNKNOWN`(이력 확인 불가). 열거형에는 `REUSED`도 있지만 이 두 응답에서는 나오지 않습니다: 체크리스트를 다시 요청해 기존 결과를 돌려받아도 처음 만든 실행의 상태를 보여 주고, 리포트 실행에는 재사용 기록 경로가 없습니다 |
+| `aiCall` | String | `CALLED` / `NOT_CALLED` / `UNKNOWN`. `DEFAULT_FORM`이어도 `CALLED`면 AI를 호출한 뒤 결과를 쓰지 않은 것이므로 "AI 미호출·무료"로 표시하지 않습니다 |
+
+- 리포트: 가장 최근 생성 실행으로 판정합니다. Worker가 모델로 쓴 결과(`generation.mode=LLM`)는 `AI_GENERATED`·`CALLED`, 근거가 없어 모델 없이 만든 고정 결과(`STATIC`)는 `DEFAULT_FORM`·`NOT_CALLED`입니다. 생성 방식 기록이 없는 과거 리포트, 실행 기록이 없거나 리포트 상태와 어긋나는 경우는 `UNKNOWN`입니다.
+- 체크리스트: 이 체크리스트를 만든 실행(성공·결과 채택·재사용 아님)으로 판정합니다. AI 결과는 `AI_GENERATED`, 기본 목록(`CATALOG`·`HARDCODED`·`DETERMINISTIC`)은 `DEFAULT_FORM`이고 AI 호출 여부는 기록대로입니다. 그 실행이 없거나 `isFallback`과 어긋나면 `UNKNOWN`입니다.
+- "일부 항목만 기본값"(부분 폴백)은 현재 생성 경로에 없어 상태로 만들지 않습니다.
+- 리포트 상세의 `aiGeneration`은 비참여자에게도 같은 값을 줍니다(의도). 공개 요약·카테고리로 이미 알 수 있는 "AI로 썼는지/기본 양식인지" 수준이며 개인·실행 세부 정보는 없습니다.
+- 실행 기록 조회가 실패해도 상세 조회는 성공하고 `state=UNKNOWN`입니다. 생성 실패 뒤 재시도·재생성 노출 조건은 팀 합의 전이라 이 값만으로 버튼을 만들지 않습니다.
 
 #### `publication`
 
@@ -36813,7 +36893,7 @@ URI: /api/v1/admin/auth/logout
 | `FIELD_VISIT_START_CHECK` | 임장 시작의 거리 계산 직후 | `WITHIN_RANGE`·`OUT_OF_RANGE`·`ALREADY_STARTED` | `503 LOCATION_LEDGER_UNAVAILABLE`, 세션·참여 생성 없음 |
 | `HOME_WEATHER` | 홈 좌표 파싱 성공 뒤 | `USED` | 좌표를 버리고 다음 임장/기본 위치로 응답 |
 | `APARTMENT_NEARBY_SEARCH` | 아파트 주변 검색(위치 지정) | `USED` | `503 LOCATION_LEDGER_UNAVAILABLE` |
-| `CHATBOT_LOCATION` | 챗봇 질문 본문에 `location`이 있을 때(유효 여부 무관, 서버는 쓰지 않음) | `RECEIVED_UNUSED` | 질문은 그대로 처리 |
+| `CHATBOT_LOCATION` | 장소 질문의 유효한 `location`을 카카오 장소 검색(약 500m 격자 중심)에 쓰기 직전(캐시 적중·키 미설정 포함) / 그 밖에 `location`을 받았지만 쓰지 않을 때(장소 질문 아님·검증 실패·답변 실패로 폐기) | `USED` / `RECEIVED_UNUSED` | `USED` 기록 실패: 사용자 위치를 버리고 단지 중심(`APARTMENT_CENTER`)으로 검색. `RECEIVED_UNUSED` 기록 실패: 질문·답변은 그대로 처리 |
 
 - 처리 유형 `processingType`은 지금 항상 `USE`이고 `recipient`는 `null`이다. 홈 날씨가 Open-Meteo·Kakao 로컬로 좌표를 보내는 것은 목적 정의 문서(`docs/GPS_LOCATION_DECLARATION.md`)에만 적는다. `PROVIDE`·`recipient`는 144(사업자 지위) 결과에 대비해 스키마에만 둔다.
 - 좌표를 쓰기 전에 다른 이유(권한·없는 스터디·시간·입력 형식)로 거부된 요청은 기록하지 않는다. 단지 중심 좌표, 지도 화면 범위(bounds), 관리자 지오코딩은 사용자 위치가 아니라 기록하지 않는다. 데모 모드 앱이 보낸 가상 좌표는 서버가 구분할 수 없어 실제 좌표와 같이 기록한다.
@@ -37282,6 +37362,8 @@ POST 요청:
 | DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
 | GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
 | POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
+| PUT | `/api/v1/reports/{reportId}/publication/text-overrides` | 스터디장 | 개인정보 확인이 필요한 공개 문장 가리기(BE-010) |
+| DELETE | `/api/v1/reports/{reportId}/publication/text-overrides?fieldKey=` | 스터디장 | 문장 가리기 되돌리기(BE-010) |
 | GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 본인 | 리포트 생성 전 내 사진·공개 승인 상태 |
 | PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 사진 공개 미리 승인 |
 | DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 미리 승인 철회 |
@@ -37301,7 +37383,7 @@ POST 요청:
 - 리포트가 생성 완료(`DONE`·`COMPLETED`)이고 스터디가 삭제·취소되지 않았다. 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`(이미 공개본이 있어도 같다).
 - 운영자가 숨긴 공개본이 없다. 있으면 운영자가 복구할 때까지 `409 REPORT_PUBLICATION_UNAVAILABLE`이다. 숨긴 공개본을 철회한 뒤 다시 공개해도 같다.
 - 그 임장에 기록을 남긴 작성자 **전원**이 동의했다(D2: 분석문은 여러 기록을 합쳐 기여자를 나눌 수 없다). 아니면 `409 REPORT_PUBLICATION_CONSENT_MISSING`, `data`에 `requiredCount`·`consentedCount`. 리포트 완료 뒤에 지운 기록(본인 삭제·탈퇴 파기)의 작성자도 동의 대상이다. 분석문에 이미 들어가 있어서다. 탈퇴한 작성자는 동의할 수 없으므로 그 리포트는 공개가 막힌다.
-- 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`.
+- 공개 텍스트에 BE-010 보류 문구(`[개인정보 확인 필요로 비공개]`), 가리지 않은 전화번호·이메일·주민등록번호·동호수 형식, 잔여 위험이 없다. 아니면 `409 REPORT_PUBLICATION_TEXT_RISK`, `data.textRiskCount`. 스터디장이 그 문장을 가리면(아래 「공개 문장 가리기」) 가린 문구로 다시 검사한다.
 - 사진은 공개를 막지 않는다. 작성자가 승인한 **최신 버전** `READY` 사본만 넣고 나머지는 `excludedPhotos`에 사유별 건수로 남긴다.
 - 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`. 이미 공개 중이면 새로 만들지 않고 그 공개본을 돌려준다(리포트당 살아 있는 공개본 1개).
 
@@ -37327,6 +37409,7 @@ POST 요청:
   "blockers": ["CONSENT_MISSING"],
   "consent": { "requiredCount": 3, "consentedCount": 2, "requiredOfMe": true, "consentedByMe": false },
   "textRiskCount": 0,
+  "textRisks": [],
   "includedPhotoCount": 1,
   "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }],
   "myPhotos": [
@@ -37342,6 +37425,8 @@ POST 요청:
   ]
 }
 ```
+
+`textRisks`(BE-010, 2026-11-09 추가): 개인정보 확인이 필요한 공개 문장마다 `{ "fieldKey": "summary", "reasons": ["PHONE"] }`. 문장 원문은 넣지 않는다(참여자는 리포트 상세에서 볼 수 있다). `reasons`는 `HELD`(BE-010 보류 문구), `PHONE`·`EMAIL`·`RESIDENT_NUMBER`·`UNIT_NUMBER`(가리지 않은 형식), `RESIDUAL`(잔여 위험), `CHECK_FAILED`(검사 실패). `textRiskCount`는 `textRisks` 개수와 같다.
 
 `blockers`: `REPORT_NOT_READY`, `CONSENT_MISSING`, `TEXT_RISK`. `myPhotos`는 내가 찍은 사진과 최신 비식별 사본이며 `previewUrl`은 `READY` 사본일 때만 있다(원본 URL은 주지 않는다).
 
@@ -37405,6 +37490,33 @@ POST 요청:
 - 철회된 공개본은 `GET /report-publications/{publicationId}`가 `404`이고, 공개 전 점검의 `publicationId`는 `null`이다. 새 사진 URL은 그 순간부터 발급하지 않는다.
 - 이미 발급된 사진 URL은 응답의 `expiresAt`(미디어 게이트웨이가 정한 만료 시각)까지 유효하다. 내려받은 파일의 회수는 보장하지 않는다(PM-001 정책 7).
 - 스터디장이 다시 공개하면 새 `publicationId`·`version`이 생긴다(D3: 숨긴 뒤 재검토하고 재공개). 승인을 철회한 사진은 `NOT_APPROVED`로 빠진다.
+
+### 공개 문장 가리기 (BE-010, S15P31F104-32)
+
+공개 전 점검 `textRisks`에 나온 문장을 스터디장이 가려 공개를 막는 문장을 해소한다. 가린 문장은 공개본에서 고정 문구 `[비공개 처리됨]`으로 바뀐다.
+
+적용 범위와 한계:
+
+- **공개본(`content_json`)에만** 적용한다. 원본 리포트(`result_json`)·리포트 상세·목록·자동 게시글·RAG 색인·신고 열람은 원본 경로(1단계 자동 가림·보류가 적용된 결과)를 그대로 쓴다.
+- 다음에 만드는 공개 버전부터 반영된다. 이미 공개 중이면 살아 있는 공개본은 바뀌지 않으며, 철회 후 다시 공개해야 반영된다.
+- **문장 고치기(REPLACE)는 지원하지 않는다.** 스터디장이 쓴 문장이 기록 작성자 동의 없이 공개되므로, 기록 작성자 재동의 정책을 팀이 정한 뒤에 연다.
+
+`PUT /api/v1/reports/{reportId}/publication/text-overrides` → `REPORT_PUBLICATION_TEXT_OVERRIDE_SAVE_SUCCESS`, `data` 없음
+
+```json
+{ "fieldKey": "summary", "action": "HIDE" }
+```
+
+- `fieldKey`: `title`, `summary`, `topPositiveFeatures.{i}.label|summary`, `topCautionFeatures.{i}.label|summary`, `commonOpinions.{i}.label|summary`, `conflictingOpinions.{i}.label|summary`, `categories.{i}.summary`, `categories.{i}.participantOpinions.{j}.summary`(공개본 배열 순서, 0부터). 없거나 100자를 넘으면 `400`.
+- `action`: `HIDE`만 받는다. 없거나 다른 값(`REPLACE` 포함)은 `400 COMMON_INVALID_REQUEST`.
+- **원본 문장이 지금 위험으로 판정된 필드만** 가릴 수 있다(일반 편집 기능이 아니다). 아니면 `409 REPORT_PUBLICATION_TEXT_OVERRIDE_NOT_ALLOWED`. 공개본에 없는 키는 `400 COMMON_INVALID_REQUEST`.
+- 스터디장이 아니면 `403 REPORT_PUBLICATION_FORBIDDEN`, 없는 리포트는 `404 REPORT_NOT_FOUND`, 생성 완료 리포트가 아니면 `409 REPORT_PUBLICATION_UNAVAILABLE`.
+- 공개 요청과 같은 쓰기 검사: 7일 소통 제한 중이면 `COMMUNICATION_RESTRICTED`, 이용 규칙 미동의면 `UGC_RULES_AGREEMENT_REQUIRED`(`data.currentVersion`).
+- 같은 필드를 다시 보내면 덮어쓴다(필드당 1행). 저장할 때 원본 문장의 해시를 함께 남기고, 리포트가 다시 생성돼 원본 문장이 바뀌면 적용하지 않는다(다시 `textRisks`에 나온다). 공개 요청과 같은 리포트 행 잠금으로 직렬화한다.
+
+`DELETE /api/v1/reports/{reportId}/publication/text-overrides?fieldKey=summary` → `REPORT_PUBLICATION_TEXT_OVERRIDE_DELETE_SUCCESS`. 스터디장만(아니면 `403`). 없어도 성공. `fieldKey`가 없으면 `400`. 살아 있는 공개본은 바뀌지 않는다.
+
+미정(팀 결정 전에는 구현하지 않음): 문장 고치기와 기록 작성자 재동의, 성명 후보 탐지, 기존 공개 데이터 재처리, 사진 속 글자 자동 탐지.
 
 ### 공개 전 마스킹 수동 보완 (FE-004)
 

@@ -226,6 +226,10 @@ ssabangpalbang:
         publish-timeout: ${STT_KAFKA_PUBLISH_TIMEOUT:10s}
         result-retry-backoff: ${STT_KAFKA_RESULT_RETRY_BACKOFF:1s}
         result-max-retries: ${STT_KAFKA_RESULT_MAX_RETRIES:2}
+      # AI-015 GPU 워커 모드: 켜면 요청을 Kafka로 보내지 않고 GPU 워커가 /internal/v1/deidentification/stt-tasks로 가져간다.
+      # Kafka를 켠 채로 켜면 전환 중 EC2 결과도 받는다. Kafka 없이 쓰면 STT_RELIABILITY_ENABLED=true가 필요하다.
+      gpu-worker:
+        enabled: ${STT_GPU_WORKER_ENABLED:false}
       reliability:
         enabled: ${STT_RELIABILITY_ENABLED:${STT_KAFKA_ENABLED:false}}
         outbox-poll-interval: ${STT_OUTBOX_POLL_INTERVAL:1s}
