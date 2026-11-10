@@ -196,6 +196,9 @@ class ReportInternalControllerTest {
                         .value(201L))
                 .andExpect(jsonPath("$.data.fieldRecords[0].sourceType")
                         .value("TEXT"))
+                // AI-006: 직접 쓴 기록에는 사진 관찰 출처 필드 자체를 보내지 않는다(이전 AI 스키마 호환).
+                .andExpect(jsonPath("$.data.fieldRecords[0].photoObservation")
+                        .doesNotExist())
                 .andExpect(jsonPath("$.data.incompleteSttJobs[0].status")
                         .value("PENDING"))
                 .andExpect(jsonPath("$.timestamp").exists());
@@ -751,7 +754,8 @@ class ReportInternalControllerTest {
                         null,
                         null,
                         dateTime(14, 30),
-                        dateTime(14, 31)
+                        dateTime(14, 31),
+                        null
                 )),
                 List.of(new ReportInputResponse.IncompleteSttJob(
                         "stt-pending-1",

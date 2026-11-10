@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecordSourceType;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
@@ -72,7 +73,25 @@ public record ReportInputResponse(
             PhotoFile photoFile,
             OffsetDateTime deletedAt,
             OffsetDateTime recordedAt,
-            OffsetDateTime updatedAt
+            OffsetDateTime updatedAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            PhotoObservation photoObservation
+    ) {
+    }
+
+    /**
+     * AI-006: 사진 초안 적용으로 만든 기록의 출처. 직접 쓴 기록에는 필드 자체가 없다.
+     * 같은 draftId·observationId는 한 관찰을 여러 항목에 적용한 것이라 근거 하나로 센다.
+     *
+     * @param observationId 사용자가 추천 없이 직접 고른 항목이면 null
+     * @param userEdited    TEXT 기록이 AI 관찰 원문과 다르면 true. PHOTO 기록·직접 고른 항목은 null
+     */
+    public record PhotoObservation(
+            Long draftId,
+            String observationId,
+            String suggestionVersion,
+            Long photoFileId,
+            Boolean userEdited
     ) {
     }
 

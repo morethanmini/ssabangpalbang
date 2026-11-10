@@ -48,6 +48,10 @@ from app.schemas.report_input import (
     NormalizedReportSource,
     ReportSourceType,
 )
+from app.services.report_photo_evidence import (
+    is_duplicate_photo_observation,
+    photo_observation_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +84,7 @@ class UsableEvidenceSource:
     source_type: ReportSourceType
     semantic_text: str
     recorded_at: datetime
+    photo_observation: dict[str, Any] | None = None
 
 
 @dataclass
@@ -224,6 +229,11 @@ class ReportEvidenceLinkService:
                 "checklistItemId": item.checklist_item_id,
                 "category": item.category,
                 "semanticText": item.semantic_text,
+                **(
+                    {"photoObservation": item.photo_observation}
+                    if item.photo_observation is not None
+                    else {}
+                ),
             }
             for item in usable
         ]
@@ -276,6 +286,7 @@ def collect_usable_evidence_sources(
         for item in normalized_input.checklistItems
     }
     usable: list[UsableEvidenceSource] = []
+    seen_observations: set[tuple[int, str, str]] = set()
     index = 0
     for source in normalized_input.sources:
         if not _is_text_or_stt(source):
@@ -291,6 +302,9 @@ def collect_usable_evidence_sources(
                 INVALID_REFERENCE_MESSAGE,
                 retryable=False,
             ) from None
+        # AI-006: 같은 사진 관찰은 같은 category에서 근거 하나로만 붙인다(증거 수 부풀림 방지).
+        if is_duplicate_photo_observation(source, category, seen_observations):
+            continue
         usable.append(
             UsableEvidenceSource(
                 index=index,
@@ -301,6 +315,7 @@ def collect_usable_evidence_sources(
                 source_type=source.sourceType,
                 semantic_text=semantic.strip(),
                 recorded_at=source.recordedAt,
+                photo_observation=photo_observation_payload(source),
             )
         )
         index += 1

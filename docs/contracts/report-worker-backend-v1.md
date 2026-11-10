@@ -152,6 +152,17 @@ AI-004 `ReportNormalizationSource` 전체. TEXT/STT 원문 **로그 금지**.
   Worker는 terminal fail 저장 후 Kafka offset을 COMMIT한다.
 - 권위 관계가 유효하면 삭제 기록, 빈 TEXT, 미완료 STT, 사용할 수 없는 PHOTO도
   `200` 원본에 포함한다. AI-004가 제외 사유와 품질 이슈를 판정한다.
+- AI-006(2026-11-10): 사진 초안을 적용해 만든 TEXT·PHOTO 기록에만
+  `fieldRecords[].photoObservation`을 붙인다. 직접 쓴 기록에는 **필드 자체가 없다**(null로 보내지 않음).
+  - `{ draftId, observationId, suggestionVersion, photoFileId, userEdited }`
+  - `observationId`: 적용할 때 쓴 추천 관찰 ID. 사용자가 추천 없이 직접 고른 항목이면 `null`
+  - `userEdited`: TEXT 기록이 AI 관찰 원문과 다르면 `true`. PHOTO 기록·직접 고른 항목은 `null`.
+    AI 관찰 원문 자체는 보내지 않는다.
+  - 적용하지 않은·취소한·폴백 초안은 `field_record`가 되지 않으므로 입력에 나오지 않는다.
+  - AI는 같은 `draftId`+`observationId`를 한 관찰로 보고, 같은 category에서 근거 하나로만 쓴다.
+    결과 evidence는 지금처럼 TEXT `sourceId`로 돌아오므로 `sourceId`→`field_record`→초안으로 역추적한다.
+  - `schemaVersion`은 1 그대로(선택 필드 추가). AI 입력 스키마가 모르는 필드를 거절하므로
+    **AI를 백엔드와 같이 또는 먼저 배포**해야 한다. 예시: `contracts/ai-004/report_normalization_photo_observation_*.json`.
 
 ### PATCH `/internal/v1/reports/{reportId}/progress`
 
