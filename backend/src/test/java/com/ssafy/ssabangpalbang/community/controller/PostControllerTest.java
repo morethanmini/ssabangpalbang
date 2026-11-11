@@ -455,7 +455,8 @@ class PostControllerTest {
                 null,
                 new PostPermissionsResponse(true, true, true, true),
                 createdAt,
-                createdAt
+                createdAt,
+                null
         );
     }
 }

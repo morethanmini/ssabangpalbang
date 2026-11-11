@@ -55,7 +55,9 @@ public class ModerationNotifier {
             case AI_REPORT -> "AI 리포트";
             case CHATBOT_ANSWER -> "챗봇 답변";
             case MESSAGE -> "쪽지";
-            case PRESALE_CAMPAIGN, PARTNER_PROFILE, PROPERTY_LISTING -> "광고";
+            case PRESALE_CAMPAIGN -> "광고";
+            case PARTNER_PROFILE -> "제휴 업체";
+            case PROPERTY_LISTING -> "매물";
         };
     }
 

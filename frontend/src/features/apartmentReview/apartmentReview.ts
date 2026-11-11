@@ -2,8 +2,8 @@
  * 아파트 리뷰(FE-037). 서버 계약은 docs/API.md "아파트 리뷰 (BE-072)"·"아파트 리뷰 작성 대기 조회".
  * 정책: docs/requirements/PM-025.md #4 1인 1리뷰, #5 재방문은 수정, #6 본문 500자.
  *
- * 1단계는 별점·경험 유형·본문과 작성 대기 연결까지다. 임장 인증·거주 인증 배지와
- * "인증 리뷰만 보기"는 서버 BE-073 2단계·거주 인증이 나온 뒤에 붙인다.
+ * 임장 인증·거주 인증 배지는 서버가 계산해 준 값(BE-073 2단계·BE-075)만 그린다.
+ * "인증 리뷰만 보기"는 서버 필터가 아직 없어 불러온 목록에서 거른다.
  * RN 모듈을 쓰지 않아 node --test 로 바로 검사할 수 있다.
  */
 
@@ -11,6 +11,15 @@
 export type ApartmentReviewExperienceType = 'VISITED' | 'RESIDENT';
 
 export type ApartmentReviewStatus = 'PUBLISHED' | 'HIDDEN';
+
+/**
+ * 리뷰에 붙는 인증 표시. 저장된 값이 아니라 서버가 매번 계산한다.
+ * certifiedWhenWritten 은 리뷰 내용을 쓴 시각(수정했으면 마지막 수정 시각) 기준, certifiedNow 는 지금 기준이다.
+ */
+export interface ReviewCertification {
+  certifiedWhenWritten: boolean;
+  certifiedNow: boolean;
+}
 
 export interface MyApartmentReview {
   reviewId: number;
@@ -22,6 +31,10 @@ export interface MyApartmentReview {
   status: ApartmentReviewStatus;
   edited: boolean;
   createdAt: string;
+  /** 스터디 임장 인증(BE-073). 옛 응답에는 없을 수 있다. */
+  visitCertification?: ReviewCertification | null;
+  /** 이 단지 거주 인증(BE-075). 옛 응답에는 없을 수 있다. */
+  residenceCertification?: ReviewCertification | null;
 }
 
 export interface ApartmentReviewAuthor {
@@ -41,6 +54,8 @@ export interface ApartmentReview {
   createdAt: string;
   author: ApartmentReviewAuthor;
   mine: boolean;
+  visitCertification?: ReviewCertification | null;
+  residenceCertification?: ReviewCertification | null;
 }
 
 export interface ApartmentReviewPage {
@@ -92,6 +107,83 @@ export const APARTMENT_REVIEW_EXPERIENCE_OPTIONS: {
 
 export function experienceTypeLabel(type: ApartmentReviewExperienceType): string {
   return type === 'RESIDENT' ? '거주 경험' : '방문 경험';
+}
+
+export type ReviewCertificationKind = 'VISIT' | 'RESIDENCE';
+
+/**
+ * CURRENT: 쓸 때도 지금도 인증. AT_WRITING: 쓸 때는 인증이었지만 지금은 아님(만료·이사 등).
+ * AFTER_WRITING: 리뷰를 쓴 뒤에 인증을 받음.
+ */
+export type ReviewCertificationTiming = 'CURRENT' | 'AT_WRITING' | 'AFTER_WRITING';
+
+export interface ReviewCertificationBadge {
+  kind: ReviewCertificationKind;
+  timing: ReviewCertificationTiming;
+  /** 배지에 적는 글. */
+  label: string;
+  /** 인증 근거와 시점을 풀어 쓴 설명(스크린리더·안내용). */
+  description: string;
+}
+
+type CertifiedReview = Pick<ApartmentReview, 'visitCertification' | 'residenceCertification'>;
+
+const CERTIFICATION_NAMES: Record<ReviewCertificationKind, string> = {
+  VISIT: '임장 인증',
+  RESIDENCE: '거주 인증',
+};
+
+const CERTIFICATION_BASIS: Record<ReviewCertificationKind, string> = {
+  VISIT: '이 단지 스터디 임장에 끝까지 참여한 기록',
+  RESIDENCE: '운영자가 심사한 이 단지 거주 인증',
+};
+
+function certificationBadge(
+  kind: ReviewCertificationKind,
+  certification: ReviewCertification | null | undefined,
+): ReviewCertificationBadge | null {
+  const whenWritten = certification?.certifiedWhenWritten === true;
+  const now = certification?.certifiedNow === true;
+  if (!whenWritten && !now) return null;
+
+  const name = CERTIFICATION_NAMES[kind];
+  const basis = CERTIFICATION_BASIS[kind];
+  if (whenWritten && now) {
+    return { kind, timing: 'CURRENT', label: name, description: `${basis}이 있을 때 쓴 리뷰예요.` };
+  }
+  if (whenWritten) {
+    return {
+      kind,
+      timing: 'AT_WRITING',
+      label: `작성 당시 ${name}`,
+      description: `${basis}이 있을 때 쓴 리뷰예요. 지금은 인증 기간이 아니에요.`,
+    };
+  }
+  return {
+    kind,
+    timing: 'AFTER_WRITING',
+    label: `작성 후 ${name}`,
+    description: `리뷰를 쓴 뒤에 ${basis}이 생겼어요.`,
+  };
+}
+
+/** 리뷰에 그릴 인증 배지. 임장 인증, 거주 인증 순서이고 둘 다 없으면 빈 배열(경험 유형만 보인다). */
+export function reviewCertificationBadges(review: CertifiedReview): ReviewCertificationBadge[] {
+  return [
+    certificationBadge('VISIT', review.visitCertification),
+    certificationBadge('RESIDENCE', review.residenceCertification),
+  ].filter((badge): badge is ReviewCertificationBadge => badge !== null);
+}
+
+/**
+ * "인증 리뷰만 보기"에 남길 리뷰인지. 리뷰를 쓸 때 인증이었던 것만 센다(PM-025 "작성 당시 인증").
+ * 쓴 뒤에 받은 인증은 그 리뷰 내용을 뒷받침하지 않아 뺀다.
+ */
+export function isCertifiedWhenWritten(review: CertifiedReview): boolean {
+  return (
+    review.visitCertification?.certifiedWhenWritten === true ||
+    review.residenceCertification?.certifiedWhenWritten === true
+  );
 }
 
 /** 서버가 받는 별점인지: 1.0~5.0, 0.5 단위. */

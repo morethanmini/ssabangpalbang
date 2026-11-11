@@ -52,11 +52,11 @@
 | GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개, `validUntil`이 지났으면 만료 작업 전이라도 null), latest는 가장 최근 신청. 없으면 각각 null |
 | POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`이고 `supplementDueAt` 전만(지났으면 `409`). `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
 | POST `.../residence-applications/{id}/cancel` | 앱 JWT, 본인 신청, 열린 상태만(다시 보내면 그대로) | `CANCELED`. 증빙 원본 파기 예약을 지금으로, 본인확인 이름 즉시 파기 |
-| POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`만 ("이사했어요") | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다 |
+| POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`이고 `validUntil` 전만 ("이사했어요", 기간이 지났으면 만료 작업 전이라도 `409`) | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다. 교체·회수로 끝난 인증의 `endedAt`은 `validUntil`을 넘지 않는다 |
 | GET `/api/v1/admin/review/residence-applications` | 관리자 세션·REVIEW·지정 심사자. `status?`, `page`(0~), `size`(1~50) | `PageResponse`. status가 없으면 열린 신청, 오래 기다린 순 |
 | GET `/api/v1/admin/review/residence-applications/{id}` | 같음 | 상세: 신청·회원 닉네임·단지 주소·`identityVerificationRequestId`·`identityLinked`·대조 4항목·파일(`fileId`,`round`,`viewable`)·이력 |
 | POST `.../{id}/start-review` | 같음 + CSRF | `IN_REVIEW`, 담당 심사자를 나로 |
-| POST `.../{id}/request-supplement` | 같음. `{reasonCode, message?(200자)}` | `SUPPLEMENT_REQUESTED`, 기한 14일. 넘기면 자동 `CANCELED` |
+| POST `.../{id}/request-supplement` | 같음. `{reasonCode, message?(200자)}` | `SUPPLEMENT_REQUESTED`, 기한 14일. 넘기면 자동 `CANCELED`. 본인확인이 붙어 있는(`identityLinked=true`) 신청에 `IDENTITY_REVERIFY`는 `409`(새 본인확인을 BE-074가 받지 않아 재제출이 막힌다) |
 | POST `.../{id}/approve` | 같음. `{nameMatched, addressMatched, recentIssued, issuerVerified}` 모두 true | `APPROVED`, 유효 1년. 회원의 기존 인증은 `REVOKED`(`REPLACED`). 원본·이름 확정 +30일 파기 예약 |
 | POST `.../{id}/reject` | 같음. `{reasonCode, message?, 대조 4항목?}` | `REJECTED`. 원본·이름 확정 +30일 파기 예약 |
 | POST `.../{id}/revoke` | 같음. `{reasonCode, message?}` | `REVOKED`(`ADMIN_REVOKED`). 승인된 적 있는 신청만. 리뷰의 작성 당시 표시까지 없앤다 |
@@ -29417,7 +29417,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
 | `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
 | `COMMUNICATION_RESTRICTED` | `/user/queue/errors` | BE-025: 보낸 회원이 7일 소통 제한 중. 이미 연결된 세션도 전송마다 막힌다. 저장·발행하지 않고 연결도 끊지 않는다. `clientMessageId`와 `data.restrictedUntil`(제한 종료 시각, UTC)을 함께 줌 |
-| `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
+| `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, 지운 채팅 메시지에 붙었던 이미지이거나(BE-027), S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
 
@@ -33467,7 +33467,7 @@ GET /api/v1/media/{fileId}
 - 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
-- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같다. 파일은 신고 증거라 지우지 않는다(BE-027).
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같고, 같은 `imageFileId`로 새 IMAGE 메시지를 보내면 `CHAT_IMAGE_INVALID`다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
@@ -37317,7 +37317,7 @@ POST 요청:
 
 ### DELETE /reviews/me
 
-`APARTMENT_REVIEW_DELETE_SUCCESS`, `data` 없음. 지울 리뷰가 없어도 성공한다. 지운 뒤 다시 쓰면 새 리뷰가 된다.
+`APARTMENT_REVIEW_DELETE_SUCCESS`, `data` 없음. 지울 리뷰가 없어도 성공한다. 지운 뒤 다시 쓰면 새 리뷰가 된다. 관리자가 숨긴 리뷰는 지울 수 없다: `409 APARTMENT_REVIEW_HIDDEN`(지우고 다시 쓰면 숨김을 우회하므로. 글·댓글도 숨긴 동안 작성자가 지울 수 없다).
 
 ### GET /reviews
 
@@ -37634,6 +37634,58 @@ PUT 본문 `{ "score": 4 }`(1~5 정수, 아니면 `400`). 세 API 모두 같은 
 - 순서: 보정 점수 `(평가 수 × 평균 + 3 × 범위 전체 평균) / (평가 수 + 3)` 내림차순, 같으면 평가 수, 공개 시각, `publicationId` 내림차순. 평가가 적은 5점보다 평가가 많은 4.8점이 앞설 수 있다.
 - `title`은 공개본 스냅샷의 제목이며 가린 문장이면 `[비공개 처리됨]`, 없으면 `null`. `districtName`은 `null`일 수 있다.
 - 평가 기간·단지 필터는 아직 없다(정책 합의 전).
+
+## 스터디 모집·홍보 게시판 (MENTOR-06, S15P31F104-249)
+
+담당: 이상민. 새 API 없이 커뮤니티 게시글 API(`/api/v1/posts`)에 게시판 `RECRUIT`을 더했다(DB에는 `FREE` + `study_id`로 저장, 응답의 `boardType`은 `RECRUIT`). 모집글은 스터디 하나를 가리키고, 가입은 기존 `POST /api/v1/studies/{studyId}/applications`로 한다. 스터디·채팅방을 새로 만들지 않는다(채팅방은 `studyId` 그 자체). 컬럼은 V116 `post.study_id`([ERD](ERD.md)).
+신고(`targetType = POST`)·운영 숨김·차단한 작성자 제외·금칙어와 외부 초대 링크 검열·탈퇴 파기는 일반 게시글과 같다.
+
+### 등록·수정·종료
+
+| 동작 | API | 규칙 |
+| --- | --- | --- |
+| 등록 | `POST /api/v1/posts` | `boardType = "RECRUIT"`, `studyId` 필수. `apartmentId`는 보내도 쓰지 않고 스터디의 단지를 붙인다 |
+| 수정 | `PATCH /api/v1/posts/{postId}` | `title`·`content`·`fileIds`만. `boardType`(다른 게시판으로)·`apartmentId`를 보내면 `400 COMMON_INVALID_REQUEST`. 일반 글을 `RECRUIT`으로 바꾸는 것도 `400` |
+| 종료 | `DELETE /api/v1/posts/{postId}` | 글만 내린다. 스터디와 가입 신청은 그대로다. 내린 뒤에는 같은 스터디로 다시 올릴 수 있다 |
+
+```json
+{ "boardType": "RECRUIT", "studyId": 12, "title": "성동 임장 같이 가요", "content": "주말 오전 임장" }
+```
+
+| 등록 거절 | 코드 |
+| --- | --- |
+| `RECRUIT`인데 `studyId` 없음, 다른 게시판인데 `studyId` 있음 | `400 COMMON_INVALID_REQUEST` |
+| 없는(삭제된) 스터디 | `404 STUDY_NOT_FOUND` |
+| 그 스터디의 스터디장이 아님 | `403 POST_RECRUIT_FORBIDDEN` |
+| 스터디가 모집 중(`RECRUITING`)이 아님 | `409 POST_RECRUIT_STUDY_NOT_RECRUITING` |
+| 그 스터디의 모집글이 이미 있음(운영 숨김 글 포함) | `409 POST_RECRUIT_ALREADY_EXISTS` |
+
+수정·삭제 권한은 일반 글과 같이 작성자(= 스터디장)다.
+
+### 목록 (`GET /api/v1/posts`)
+
+| 파라미터 | 형식 | 설명 |
+| --- | --- | --- |
+| `boardType` | `RECRUIT` | 생략(전체)하면 모집글은 **나오지 않는다**. 모집글은 이 값으로만 조회한다 |
+| `cityCode` | 숫자 2자리, 선택 | 단지의 시도(`apartment.district_code` 앞 2자리). 다른 게시판에도 쓸 수 있다 |
+| `districtCode` | 숫자 5자리, 선택 | 단지의 시군구. `cityCode`와 같이 보내면 그 시도에 속해야 한다 |
+| `apartmentId` | 양수, 선택 | 단지 하나 |
+| `recruitmentStatus` | `RECRUITING`(기본) \| `ALL` | `RECRUIT`에서만 뜻이 있다. 기본은 지금 신청받는 스터디(모집 중, 스터디장이 활동 회원)의 글만. `ALL`은 마감·진행·완료된 스터디의 글까지 |
+
+`keyword`·`sort`·`cursor`·`size`는 그대로다. 필터가 다르면 커서를 다시 받아야 한다(`400 INVALID_CURSOR`). 형식이 틀리면 `400 COMMON_INVALID_REQUEST`.
+삭제·취소된 스터디의 글은 `ALL`에서도 목록에 나오지 않는다. 상세(`GET /api/v1/posts/{postId}`)는 열리고 `study.recruiting = false`다.
+
+### 응답의 `study`
+
+목록 항목과 상세에 `study`가 붙는다(모집글이 아니면 `null`). 글에 저장한 값이 아니라 조회 때 스터디에서 읽으므로 모집 마감·재개·취소·일정 변경이 바로 반영된다.
+
+```json
+{ "studyId": 12, "title": "성동 주말 임장", "status": "RECRUITING", "capacity": 5,
+  "currentMemberCount": 2, "scheduleStartAt": "2026-11-15T10:00:00+09:00", "recruiting": true }
+```
+
+- `recruiting`은 모집 중이고 자리가 남았는지다. 내가 신청할 수 있는지(이미 신청·참여 중인지)는 스터디 상세 `GET /api/v1/studies/{studyId}`의 `canApply`를 본다.
+- `scheduleStartAt`은 일정이 없으면 `null`.
 
 ## 관리자 중개사무소 확인·노출 관리 (BE-049)
 
@@ -38132,7 +38184,7 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 ```
 
 - `type`: `WARNING`(경고, 기록·알림만) · `COMMUNICATION_RESTRICTION`(소통 제한). `reasonCode` 필수, `publicReason` 200자, `internalMemo` 1000자, `decisionId`는 선택(없는 판정이면 `400`).
-- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 이미 끝나지 않은 제한이 있으면 그 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 정책 버전 `PM-009 v1`이 함께 저장된다.
+- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 지금 제한 중이면 이어진 제한의 마지막 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 조기 해제로 공백이 생겨 아직 시작 안 한 제한만 남았으면 지금 시작한다(그 제한과 겹치는 구간은 하나로 센다). 정책 버전 `PM-009 v1`이 함께 저장된다.
 - 대상 회원에게 `MEMBER_SANCTION` 알림(`SYSTEM`): 사유 분류·`publicReason`, 소통 제한이면 시작·종료(한국 시간)와 막히는 기능, 14일 이의제기 안내.
 - 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
 - 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.

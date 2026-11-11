@@ -7,8 +7,10 @@ import { DETAIL } from './fixtures';
 import {
   initialChecks,
   reasonLabel,
+  rejectChecks,
   residenceActions,
   residenceWarnings,
+  supplementReasonsFor,
   waitingDays,
 } from './model';
 import type { MatchChecks } from './types';
@@ -124,6 +126,21 @@ describe('helpers', () => {
       ...NONE,
       nameMatched: true,
     });
+  });
+
+  it('반려 때 저장값도 체크도 없는 항목은 미확인으로 남기려고 보내지 않음', () => {
+    const d = detail({ nameMatched: true, addressMatched: false });
+    expect(rejectChecks(d, initialChecks(d))).toEqual({ nameMatched: true, addressMatched: false });
+    expect(rejectChecks(d, { ...initialChecks(d), recentIssued: true })).toEqual({
+      nameMatched: true,
+      addressMatched: false,
+      recentIssued: true,
+    });
+  });
+
+  it('본인확인이 붙어 있으면 본인확인 다시 받기 보완은 고를 수 없음', () => {
+    expect(supplementReasonsFor(detail())).not.toContain('IDENTITY_REVERIFY');
+    expect(supplementReasonsFor(detail({ identityLinked: false }))).toContain('IDENTITY_REVERIFY');
   });
 
   it('사유 코드는 보완·반려·끝난 이유 표에서 찾고 모르면 그대로', () => {

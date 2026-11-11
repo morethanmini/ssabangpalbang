@@ -21,6 +21,7 @@ import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationReques
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationRequests.Supplement;
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationTypes.EndReason;
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationTypes.Status;
+import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationTypes.SupplementReason;
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationViews.AdminDetail;
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationViews.AdminListItem;
 import com.ssafy.ssabangpalbang.residenceverification.ResidenceApplicationViews.ApplicationView;
@@ -175,7 +176,8 @@ public class ResidenceApplicationService {
             if (row.status() == Status.REVOKED && row.endReason() == EndReason.MOVED_OUT) {
                 return view(row);
             }
-            if (row.status() != Status.APPROVED) {
+            // 만료 작업(10분 주기) 전이라도 기간이 지난 인증은 내릴 게 없다(me()도 배지를 안 보여 준다).
+            if (row.status() != Status.APPROVED || !now.isBefore(row.validUntil())) {
                 throw conflict();
             }
             repository.revoke(id, EndReason.MOVED_OUT, null, null, now);
@@ -199,7 +201,7 @@ public class ResidenceApplicationService {
         requireReviewer(admin);
         Set<Status> statuses = status == null ? Status.OPEN : Set.of(status);
         long total = repository.count(statuses);
-        return new PageResponse<>(repository.page(statuses, page * size, size), total, page, size,
+        return new PageResponse<>(repository.page(statuses, (long) page * size, size), total, page, size,
                 (int) ((total + size - 1) / size));
     }
 
@@ -233,6 +235,10 @@ public class ResidenceApplicationService {
         tx(() -> {
             Instant now = clock.instant();
             Row row = lockDecidable(id);
+            // 본인확인이 아직 붙어 있으면 새 본인확인을 BE-074가 409로 막아 재제출할 길이 없다(복원으로 없어졌을 때만 쓴다).
+            if (request.reasonCode() == SupplementReason.IDENTITY_REVERIFY && repository.identityClaimed(id)) {
+                throw conflict();
+            }
             Instant dueAt = now.plus(properties.supplementDue());
             String reason = request.reasonCode().name();
             repository.requestSupplement(id, admin.adminId(), reason, trim(request.message()), dueAt, now);

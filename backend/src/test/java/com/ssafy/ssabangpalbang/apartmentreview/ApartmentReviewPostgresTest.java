@@ -146,7 +146,7 @@ class ApartmentReviewPostgresTest {
     }
 
     @Test
-    void 숨겨진_리뷰는_수정할_수_없고_내_리뷰로는_보인다() {
+    void 숨겨진_리뷰는_수정도_삭제도_할_수_없고_내_리뷰로는_보인다() {
         long apartment = apartment();
         long member = member();
         long id = service.upsert(member, apartment, request("1.0", "나쁨")).reviewId();
@@ -156,6 +156,13 @@ class ApartmentReviewPostgresTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.APARTMENT_REVIEW_HIDDEN);
+        // 지우고 다시 쓰면 새 PUBLISHED 행이 생겨 숨김을 우회한다.
+        assertThatThrownBy(() -> service.deleteMine(member, apartment))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.APARTMENT_REVIEW_HIDDEN);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM apartment_review WHERE id = ?", String.class, id))
+                .isEqualTo("HIDDEN");
         assertThat(service.findMine(member, apartment).status()).isEqualTo("HIDDEN");
         assertThat(service.findMine(member, apartment).content()).isEqualTo("나쁨");
     }

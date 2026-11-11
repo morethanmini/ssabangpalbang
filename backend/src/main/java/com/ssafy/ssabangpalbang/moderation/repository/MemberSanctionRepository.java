@@ -10,7 +10,6 @@ import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /** BE-022 회원 제재 기록(V105 member_sanction, PM-009). */
@@ -51,31 +50,19 @@ public class MemberSanctionRepository {
                 .isPresent();
     }
 
+    /** 해제도 부과와 같은 회원 행 잠금을 잡는다. 탈퇴 회원 제재도 풀 수 있어야 해서 상태는 보지 않는다. */
+    public void lockMember(Long memberId) {
+        jdbc.sql("SELECT id FROM member WHERE id = :id FOR UPDATE")
+                .param("id", memberId)
+                .query(Long.class)
+                .optional();
+    }
+
     public boolean memberExists(Long memberId) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM member WHERE id = :id)")
                 .param("id", memberId)
                 .query(Boolean.class)
                 .single();
-    }
-
-    /** 아직 끝나지 않았고 해제되지 않은 소통 제한 중 가장 늦은 종료 시각. 연장은 여기서 시작한다(PM-009 #5). */
-    public Optional<Instant> findLatestRestrictionEnd(Long memberId, Instant now) {
-        return jdbc.sql("""
-                        SELECT max(ends_at)
-                        FROM member_sanction
-                        WHERE member_id = :memberId
-                          AND sanction_type = 'COMMUNICATION_RESTRICTION'
-                          AND released_at IS NULL
-                          AND ends_at > :now
-                        """)
-                .param("memberId", memberId)
-                .param("now", Timestamp.from(now))
-                .query(Timestamp.class)
-                .list()
-                .stream()
-                .filter(Objects::nonNull)
-                .findFirst()
-                .map(Timestamp::toInstant);
     }
 
     /**

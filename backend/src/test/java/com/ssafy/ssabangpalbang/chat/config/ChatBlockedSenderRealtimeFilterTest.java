@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.stomp.StompFrameHandler;
 import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
@@ -32,6 +33,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -98,6 +100,9 @@ class ChatBlockedSenderRealtimeFilterTest {
     @Autowired
     private ChatMessageBroadcastListener broadcastListener;
 
+    @Autowired
+    private SimpMessagingTemplate messagingTemplate;
+
     @MockitoBean
     private StudyMembershipPort studyMembershipPort;
 
@@ -157,8 +162,31 @@ class ChatBlockedSenderRealtimeFilterTest {
         Frame frame = other.await(textId);
         assertThat(frame.headers().keySet())
                 .doesNotContain(ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER);
-        assertThat(frame.headers().toString()).doesNotContain(String.valueOf(BLOCKER_ID));
+        // 헤더 전체 문자열 검사는 무작위 message-id의 우연한 숫자로 실패했다(Jenkins #224).
+        // 이름 허용 목록·값별 독립 숫자·message-id 형식으로 나눠 실제 누출만 잡는다.
+        assertThat(StompFrameLeakAssertions.leaks(frame.headers(), Set.of(BLOCKER_ID))).isEmpty();
         assertThat(frame.body()).doesNotContain(ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER);
+    }
+
+    /**
+     * 음성 대조: 내부 헤더를 Map으로 넘기면 SimpMessagingTemplate이 native 헤더로 바꿔 STOMP 프레임에 싣고,
+     * 인터셉터(최상위 헤더만 읽음)도 지우지 못한다. 위 테스트의 판정이 이런 실제 누출 프레임을 반드시 잡는지 확인한다.
+     */
+    @Test
+    void 내부_헤더가_native_헤더로_새면_누출_판정이_잡아낸다() throws Exception {
+        Inbox other = connectAndSubscribe(OTHER_ID);
+        ChatMessageBroadcastResponse payload = text(SENDER_ID);
+
+        messagingTemplate.convertAndSend(
+                TOPIC,
+                payload,
+                Map.<String, Object>of(ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER, Set.of(BLOCKER_ID))
+        );
+
+        Frame leaked = other.await(payload.messageId());
+        assertThat(StompFrameLeakAssertions.leaks(leaked.headers(), Set.of(BLOCKER_ID)))
+                .anySatisfy(violation -> assertThat(violation)
+                        .contains(ChatMessageBroadcastListener.HIDDEN_FROM_MEMBER_IDS_HEADER));
     }
 
     @Test
