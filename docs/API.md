@@ -52,11 +52,11 @@
 | GET `/api/v1/residence-applications/me` | 앱 JWT | `{badge, latest}`. badge는 지금 유효한 인증(회원당 1개, `validUntil`이 지났으면 만료 작업 전이라도 null), latest는 가장 최근 신청. 없으면 각각 null |
 | POST `.../residence-applications/{id}/resubmit` | 앱 JWT, 본인 신청, `SUPPLEMENT_REQUESTED`이고 `supplementDueAt` 전만(지났으면 `409`). `{evidenceFileIds(1~3), identityVerificationRequestId?}` | `SUBMITTED`, `round`+1. 본인확인 ID는 보완 사유가 `IDENTITY_REVERIFY`일 때만 보낸다 |
 | POST `.../residence-applications/{id}/cancel` | 앱 JWT, 본인 신청, 열린 상태만(다시 보내면 그대로) | `CANCELED`. 증빙 원본 파기 예약을 지금으로, 본인확인 이름 즉시 파기 |
-| POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`만 ("이사했어요") | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다 |
+| POST `.../residence-applications/{id}/revoke` | 앱 JWT, 본인 `APPROVED`이고 `validUntil` 전만 ("이사했어요", 기간이 지났으면 만료 작업 전이라도 `409`) | `REVOKED`(`MOVED_OUT`). 이미 쓴 리뷰의 작성 당시 표시는 남는다. 교체·회수로 끝난 인증의 `endedAt`은 `validUntil`을 넘지 않는다 |
 | GET `/api/v1/admin/review/residence-applications` | 관리자 세션·REVIEW·지정 심사자. `status?`, `page`(0~), `size`(1~50) | `PageResponse`. status가 없으면 열린 신청, 오래 기다린 순 |
 | GET `/api/v1/admin/review/residence-applications/{id}` | 같음 | 상세: 신청·회원 닉네임·단지 주소·`identityVerificationRequestId`·`identityLinked`·대조 4항목·파일(`fileId`,`round`,`viewable`)·이력 |
 | POST `.../{id}/start-review` | 같음 + CSRF | `IN_REVIEW`, 담당 심사자를 나로 |
-| POST `.../{id}/request-supplement` | 같음. `{reasonCode, message?(200자)}` | `SUPPLEMENT_REQUESTED`, 기한 14일. 넘기면 자동 `CANCELED` |
+| POST `.../{id}/request-supplement` | 같음. `{reasonCode, message?(200자)}` | `SUPPLEMENT_REQUESTED`, 기한 14일. 넘기면 자동 `CANCELED`. 본인확인이 붙어 있는(`identityLinked=true`) 신청에 `IDENTITY_REVERIFY`는 `409`(새 본인확인을 BE-074가 받지 않아 재제출이 막힌다) |
 | POST `.../{id}/approve` | 같음. `{nameMatched, addressMatched, recentIssued, issuerVerified}` 모두 true | `APPROVED`, 유효 1년. 회원의 기존 인증은 `REVOKED`(`REPLACED`). 원본·이름 확정 +30일 파기 예약 |
 | POST `.../{id}/reject` | 같음. `{reasonCode, message?, 대조 4항목?}` | `REJECTED`. 원본·이름 확정 +30일 파기 예약 |
 | POST `.../{id}/revoke` | 같음. `{reasonCode, message?}` | `REVOKED`(`ADMIN_REVOKED`). 승인된 적 있는 신청만. 리뷰의 작성 당시 표시까지 없앤다 |
