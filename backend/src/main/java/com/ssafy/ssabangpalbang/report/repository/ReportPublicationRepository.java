@@ -9,7 +9,9 @@ import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** BE-011 리포트 공개본·작성자 동의·사진 사본 승인(V79). */
@@ -116,18 +118,28 @@ public class ReportPublicationRepository {
     /**
      * 그 임장의 사진 기록과 최신 비식별 사본(버전 최댓값) 상태. 업로드가 끝나지 않았거나 지운 원본은 사진으로 보지 않는다.
      * approved는 최신 사본을 작성자가 승인했는지다. 이전 버전 승인은 세지 않는다.
+     * 사진 한 장을 여러 체크리스트 항목에 적용하면 사진 기록이 항목 수만큼 생기지만 원본·사본은 하나다.
+     * 그래서 같은 임장·작성자·원본 파일의 살아 있는 기록 중 하나라도 승인돼 있으면 그 사진의 모든 행이 approved다.
+     * 한 장으로 세려면 {@link #onePerPhoto}로 묶는다.
      */
     public List<PhotoRow> findSessionPhotos(Long sessionId) {
         return jdbc.sql("""
                         SELECT fr.id AS field_record_id,
                                fr.author_id,
+                               fr.photo_file_id AS source_file_id,
                                ci.category,
                                d.id AS derivative_id,
                                d.status AS derivative_status,
                                d.derivative_file_id,
                                (d.id IS NOT NULL AND EXISTS (
-                                   SELECT 1 FROM report_publication_photo_approval pa
-                                   WHERE pa.field_record_id = fr.id AND pa.derivative_id = d.id
+                                   SELECT 1
+                                   FROM report_publication_photo_approval pa
+                                   JOIN field_record same ON same.id = pa.field_record_id
+                                   WHERE pa.derivative_id = d.id
+                                     AND same.session_id = fr.session_id
+                                     AND same.author_id = fr.author_id
+                                     AND same.photo_file_id = fr.photo_file_id
+                                     AND same.deleted_at IS NULL
                                )) AS approved
                         FROM field_record fr
                         JOIN checklist_item ci ON ci.id = fr.checklist_item_id
@@ -151,6 +163,7 @@ public class ReportPublicationRepository {
                 .query((rs, row) -> new PhotoRow(
                         rs.getLong("field_record_id"),
                         rs.getLong("author_id"),
+                        rs.getLong("source_file_id"),
                         rs.getString("category"),
                         nullableLong(rs.getObject("derivative_id")),
                         rs.getString("derivative_status") == null
@@ -180,16 +193,43 @@ public class ReportPublicationRepository {
                 .update();
     }
 
-    /** 그 사진 기록의 사본 승인을 모두 지우고, 지운 사본 ID를 돌려준다. */
+    /**
+     * 그 사진 기록과, 같은 임장에서 같은 작성자가 같은 원본 사진으로 만든 다른 기록의 사본 승인을 모두 지우고
+     * 지운 사본 ID를 돌려준다. 승인이 사진 단위로 보이므로 철회도 사진 단위여야 다른 기록의 승인으로 되살아나지 않는다.
+     */
     public List<Long> deletePhotoApprovals(Long fieldRecordId) {
         return jdbc.sql("""
                         DELETE FROM report_publication_photo_approval
                         WHERE field_record_id = :fieldRecordId
+                           OR field_record_id IN (
+                               SELECT same.id
+                               FROM field_record target
+                               JOIN field_record same
+                                 ON same.session_id = target.session_id
+                                AND same.author_id = target.author_id
+                                AND same.photo_file_id = target.photo_file_id
+                               WHERE target.id = :fieldRecordId
+                           )
                         RETURNING derivative_id
                         """)
                 .param("fieldRecordId", fieldRecordId)
                 .query(Long.class)
-                .list();
+                .list()
+                .stream()
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * 같은 원본 사진으로 만든 기록을 사진 한 장으로 묶는다. 기록 ID가 가장 작은 행이 대표다.
+     * 사본과 승인 여부는 묶음 안에서 같으므로({@link #findSessionPhotos}) 대표 하나로 충분하다.
+     */
+    public static List<PhotoRow> onePerPhoto(List<PhotoRow> rows) {
+        Map<List<Long>, PhotoRow> byPhoto = new LinkedHashMap<>();
+        for (PhotoRow row : rows) {
+            byPhoto.putIfAbsent(List.of(row.authorId(), row.sourceFileId()), row);
+        }
+        return List.copyOf(byPhoto.values());
     }
 
     /** 살아 있는 공개본 스냅샷에 이 사본 중 하나라도 들어 있는가. */
@@ -403,6 +443,7 @@ public class ReportPublicationRepository {
     public record PhotoRow(
             Long fieldRecordId,
             Long authorId,
+            Long sourceFileId,
             String category,
             Long derivativeId,
             FileDerivativeStatus derivativeStatus,
