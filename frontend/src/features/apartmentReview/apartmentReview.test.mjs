@@ -11,11 +11,13 @@ import {
   findApartmentReviewDraft,
   formFromMyReview,
   formatReviewRating,
+  isCertifiedWhenWritten,
   isValidReviewRating,
   parseApartmentReviewDrafts,
   pendingForFieldSession,
   ratingDistribution,
   ratingFromStarPress,
+  reviewCertificationBadges,
   starFills,
   upsertApartmentReviewDraft,
 } from './apartmentReview.ts';
@@ -173,4 +175,59 @@ test('분포는 5점부터 1점 순서이고 없는 점수는 0이다', () => {
       { score: 1, count: 1 },
     ],
   );
+});
+
+const CERT = (certifiedWhenWritten, certifiedNow) => ({ certifiedWhenWritten, certifiedNow });
+
+test('인증이 없거나 응답에 필드가 없으면 배지가 없다', () => {
+  assert.deepEqual(reviewCertificationBadges({}), []);
+  assert.deepEqual(
+    reviewCertificationBadges({ visitCertification: null, residenceCertification: null }),
+    [],
+  );
+  assert.deepEqual(
+    reviewCertificationBadges({
+      visitCertification: CERT(false, false),
+      residenceCertification: CERT(false, false),
+    }),
+    [],
+  );
+});
+
+test('배지는 임장·거주 순서로 하나 또는 둘이 붙는다', () => {
+  const visitOnly = reviewCertificationBadges({
+    visitCertification: CERT(true, true),
+    residenceCertification: CERT(false, false),
+  });
+  assert.deepEqual(
+    visitOnly.map((badge) => [badge.kind, badge.timing, badge.label]),
+    [['VISIT', 'CURRENT', '임장 인증']],
+  );
+
+  const both = reviewCertificationBadges({
+    visitCertification: CERT(true, true),
+    residenceCertification: CERT(true, true),
+  });
+  assert.deepEqual(
+    both.map((badge) => badge.label),
+    ['임장 인증', '거주 인증'],
+  );
+});
+
+test('만료된 인증은 작성 당시, 나중에 받은 인증은 작성 후로 구분한다', () => {
+  const [expired] = reviewCertificationBadges({ residenceCertification: CERT(true, false) });
+  assert.equal(expired.timing, 'AT_WRITING');
+  assert.equal(expired.label, '작성 당시 거주 인증');
+  assert.match(expired.description, /지금은 인증 기간이 아니에요/);
+
+  const [later] = reviewCertificationBadges({ visitCertification: CERT(false, true) });
+  assert.equal(later.timing, 'AFTER_WRITING');
+  assert.equal(later.label, '작성 후 임장 인증');
+});
+
+test('인증 리뷰만 보기는 쓸 때 인증이었던 리뷰만 남긴다', () => {
+  assert.equal(isCertifiedWhenWritten({}), false);
+  assert.equal(isCertifiedWhenWritten({ visitCertification: CERT(false, true) }), false);
+  assert.equal(isCertifiedWhenWritten({ visitCertification: CERT(true, true) }), true);
+  assert.equal(isCertifiedWhenWritten({ residenceCertification: CERT(true, false) }), true);
 });
