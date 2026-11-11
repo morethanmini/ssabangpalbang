@@ -100,6 +100,7 @@ class MemberWithdrawalPostgresTest {
     void setUp() {
         LocationLedgerTestSupport.deleteAll(jdbcTemplate);
         for (String table : new String[]{
+                "tts_job",
                 "chatbot_message",
                 "chatbot_conversation",
                 "field_visit_start_request",
@@ -347,6 +348,23 @@ class MemberWithdrawalPostgresTest {
                 String.class,
                 actorId
         );
+    }
+
+    @Test
+    void 파기하면_내가_요청한_팔방이_음성_작업을_지우고_음성_파일을_지울_대상에_올린다() {
+        GpsData data = insertGpsData("BE037T");
+        Long audioFileId = insertFile(data.memberId(), "TTS_AUDIO", "tts-audio/BE037T.wav");
+        jdbcTemplate.update("""
+                INSERT INTO tts_job (text_hash, voice, text_content, status, owner_id, audio_file_id, requested_at)
+                VALUES ('BE037T', 'PLAYFUL', '오늘 임장 수고 많았어요.', 'DONE', ?, ?, now())
+                """, data.memberId(), audioFileId);
+
+        assertThat(memberDataPurgeService.purge(data.withdrawalId(false))).isTrue();
+
+        assertThat(count("tts_job WHERE owner_id = ?", data.memberId())).isZero();
+        assertThat(memberDataPurgeService.findFilesToErase(100))
+                .extracting(file -> file.fileId())
+                .containsExactlyInAnyOrder(data.photoFileId(), audioFileId);
     }
 
     @Test

@@ -368,16 +368,20 @@ public class ReportPublicationService {
     private ReportPublicationResponse toResponse(ReportPublicationRepository.PublicationRow row) {
         ReportPublicationContent content = read(row.contentJson());
 
-        Map<Long, Long> servableFileIds = repository.findServablePhotos(content.photos().stream()
-                        .map(ReportPublicationContent.Photo::derivativeId)
-                        .toList())
+        // 예전 공개본에는 같은 사진이 기록 수만큼 들어 있을 수 있어 사본 기준으로 한 번만 내보낸다.
+        Map<Long, ReportPublicationContent.Photo> publishedPhotos = new LinkedHashMap<>();
+        for (ReportPublicationContent.Photo photo : content.photos()) {
+            publishedPhotos.putIfAbsent(photo.derivativeId(), photo);
+        }
+
+        Map<Long, Long> servableFileIds = repository.findServablePhotos(List.copyOf(publishedPhotos.keySet()))
                 .stream()
                 .collect(Collectors.toMap(ServablePhotoRow::derivativeId, ServablePhotoRow::derivativeFileId));
         Map<Long, MediaAccessUrl> urls = mediaAccessUrlProvider.issueAll(servableFileIds.values());
 
         List<ReportPublicationResponse.PhotoView> photos = new ArrayList<>();
         int unavailable = 0;
-        for (ReportPublicationContent.Photo photo : content.photos()) {
+        for (ReportPublicationContent.Photo photo : publishedPhotos.values()) {
             Long fileId = servableFileIds.get(photo.derivativeId());
             // 사본 파일이 만료(작성자 파기 등)돼 URL이 안 나오면 사본이 내려간 것과 같게 센다. url null인 사진은 내보내지 않는다.
             MediaAccessUrl url = fileId == null ? null : urls.get(fileId);
@@ -421,7 +425,9 @@ public class ReportPublicationService {
         List<TextRisk> textRisks = text == null ? List.of() : textRisks(text);
         int textRiskCount = textRisks.size();
         List<ContributorRow> contributors = repository.findContributors(source.reportId(), source.sessionId());
-        List<PhotoRow> photos = repository.findSessionPhotos(source.sessionId());
+        // 사진 한 장을 여러 항목에 적용해도 공개·집계·승인 목록에서는 한 장이다.
+        List<PhotoRow> photos = ReportPublicationRepository.onePerPhoto(
+                repository.findSessionPhotos(source.sessionId()));
 
         List<PhotoRow> included = new ArrayList<>();
         Map<ExclusionReason, Integer> excludedCounts = new EnumMap<>(ExclusionReason.class);

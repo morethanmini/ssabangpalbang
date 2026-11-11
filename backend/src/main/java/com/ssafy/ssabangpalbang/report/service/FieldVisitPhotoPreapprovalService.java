@@ -48,9 +48,11 @@ public class FieldVisitPhotoPreapprovalService {
     @Transactional(readOnly = true)
     public FieldVisitPhotoPreapprovalResponse myPhotos(Long memberId, Long studyId) {
         Long sessionId = participation(memberId, studyId, false).session().getId();
-        List<PhotoRow> photos = repository.findSessionPhotos(sessionId).stream()
-                .filter(photo -> photo.authorId().equals(memberId))
-                .toList();
+        // 사진 한 장을 여러 항목에 적용했어도 승인은 사진 단위라 한 번만 보여 준다.
+        List<PhotoRow> photos = ReportPublicationRepository.onePerPhoto(
+                repository.findSessionPhotos(sessionId).stream()
+                        .filter(photo -> photo.authorId().equals(memberId))
+                        .toList());
         Map<Long, MediaAccessUrl> previewUrls = mediaAccessUrlProvider.issueAll(photos.stream()
                 .filter(photo -> photo.derivativeStatus() == FileDerivativeStatus.READY)
                 .map(PhotoRow::derivativeFileId)

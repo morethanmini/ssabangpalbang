@@ -3454,7 +3454,7 @@ URI: /api/v1/members/me
 
 탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 기본으로 보존한다. 게시글·댓글·아파트 리뷰는 작성자를 `탈퇴한 회원`으로 표시하고, 채팅·보낸 쪽지의 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 표시한다(파기 전 유예 기간에는 원래 닉네임). 스터디원 평가는 원래 작성자를 보여 주지 않는다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제하고 게시글은 제목·본문, 댓글·아파트 리뷰는 본문까지 DB에서 비운다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가·내가 보낸 팔로우·스터디 신청 알림·스터디 신청 소개글은 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남긴다. 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워진다.
+회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 기본으로 보존한다. 게시글·댓글·아파트 리뷰는 작성자를 `탈퇴한 회원`으로 표시하고, 채팅·보낸 쪽지의 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 표시한다(파기 전 유예 기간에는 원래 닉네임). 스터디원 평가는 원래 작성자를 보여 주지 않는다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제하고 게시글은 제목·본문, 댓글·아파트 리뷰는 본문까지 DB에서 비운다. 챗봇 대화·임장 기록(메모·사진·음성)·리포트 음성 파일·받은 스터디원 평가·내가 보낸 팔로우·스터디 신청 알림·스터디 신청 소개글은 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남긴다. 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워진다.
 
 ### Request
 
@@ -3502,10 +3502,10 @@ Authorization: Bearer {accessToken}
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 탈퇴 회원 닉네임이 들어 있기 때문이다.
     - 탈퇴 회원의 `study_application.intro`(신청 소개글)를 `NULL`로 비운다. 신청 행과 `status`·`decidedAt`은 스터디 이력이라 남긴다.
-    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
+    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간, 내가 요청한 리포트 음성 작업(`tts_job`)을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)을 소프트 삭제하고 `title`을 고정 문구 `삭제된 글`, `content`를 고정 문구 `탈퇴한 회원이 삭제한 글입니다.`로 바꾸고(`ck_post_title_not_blank`·`ck_post_content_length`가 빈 값을 막는다), 작성 댓글을 소프트 삭제하고 `content`를 빈 문자열로 비운다(이미 소프트 삭제된 글·댓글도 제목·본문을 비운다). 작성 `apartment_review`는 `status=DELETED`(`deleted_reason=WITHDRAWAL`, 이미 삭제된 리뷰는 기존 사유 유지)로 바꾸고 `content`를 `NULL`로 비운다. 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`와 보낸 쪽지(`notification.type=MESSAGE`, `actor_id`=탈퇴 회원)를 삭제한다. 신고 대응에 필요한 내용은 `content_report.snapshot`이 따로 보관한다.
     - `deleteContents = false`면 보낸 쪽지는 받은 회원의 알림 목록에 남는다. 발신자(`actor`)는 파기로 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같은 규칙, `탈퇴한 회원` 문구로 바꾸지 않는다).
-    - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
+    - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`·`TTS_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
 - 위치정보 이용 기록 원장(`location_usage_ledger`, BE-032)은 탈퇴 파기에서 지우지 않는다. 좌표 없이 시각·목적·결과만 담고, 보존 기간(미정 Q9, 설정 기본 180일은 144 결과 전 잠정값)이 지나면 원장 파기 작업이 지운다. 회원 행이 익명화돼도 원장은 회원 ID로 남는다.

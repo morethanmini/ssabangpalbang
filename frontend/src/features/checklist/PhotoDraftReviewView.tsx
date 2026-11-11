@@ -155,8 +155,9 @@ export function PhotoDraftReviewView({
     };
   }, [shouldPoll, loadState, load]);
 
-  // AI-019: 추천이 나오면 팔방이가 읽어 줍니다(추천이 없으면 "추천 없음"). 분석 실패·대체 결과면 말하지 않습니다.
-  usePalbangiSpeech(palbangiPaths.photoSuggestions(studyId, draftId), {
+  // AI-019: 추천이 나오면 음성으로 읽어 줍니다(추천이 없으면 "추천 없음"). 분석 실패·대체 결과면 말하지 않습니다.
+  // 음성이 준비될 때까지(최대 PALBANGI_SYNC_HOLD_MS) 결과를 미뤄 체크리스트와 소리가 함께 나오게 합니다.
+  const voice = usePalbangiSpeech(palbangiPaths.photoSuggestions(studyId, draftId), {
     enabled: loadState.kind === 'ready' && loadState.draft.analysis.state === 'SUCCEEDED',
     autoPlay: true,
   });
@@ -277,6 +278,16 @@ export function PhotoDraftReviewView({
     }
   }, [draftId, dropFocus, load, loadState, onApplied, onClose, plan, selectedCount, studyId]);
 
+
+  const analyzingBox = (
+    <View accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.waitingBox}>
+      <ActivityIndicator color={PRIMARY_COLOR} size="large" />
+      <View style={styles.waitingTextColumn}>
+        <Text style={styles.waitingTitle}>사진을 분석하고 있어요. 잠시만 기다려 주세요</Text>
+        <Text style={styles.mutedText}>맞춤 체크리스트를 찾고 있어요. 잠시만 기다려주세요!</Text>
+      </View>
+    </View>
+  );
   return (
     <View style={styles.container}>
       <Pressable
@@ -342,17 +353,13 @@ export function PhotoDraftReviewView({
             <Text style={styles.pillButtonText}>닫기</Text>
           </Pressable>
         </View>
+      ) : voice.holding && loadState.draft.status !== 'ANALYZING' ? (
+        analyzingBox
       ) : (
         <>
           {loadState.draft.status === 'ANALYZING' && pollCount < ANALYSIS_POLL_MAX ? (
             // 분석 중에는 기다리는 중인 게 바로 보이도록 눈에 띄는 상자로 보여 줍니다.
-            <View accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.waitingBox}>
-              <ActivityIndicator color={PRIMARY_COLOR} size="large" />
-              <View style={styles.waitingTextColumn}>
-                <Text style={styles.waitingTitle}>사진을 분석하고 있어요. 잠시만 기다려 주세요</Text>
-                <Text style={styles.mutedText}>맞춤 체크리스트를 찾고 있어요. 잠시만 기다려주세요!</Text>
-              </View>
-            </View>
+            {analyzingBox}
           ) : (
             <Text style={styles.notice}>
               {loadState.draft.status === 'ANALYZING'

@@ -68,6 +68,7 @@ import { ACCOUNT_DELETION_URL } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 import { MetricsConsentSetting } from '@/features/metrics/MetricsConsentSetting';
+import { usePalbangiPreference } from '@/features/palbangi/palbangiPreference';
 
 // 문의 메일과 화면 하단 앱 정보에 쓰는 버전(app.config.ts version)
 const appVersion = Constants.expoConfig?.version ?? '';
@@ -97,7 +98,7 @@ function NotificationRow({
   value,
 }: {
   description: string;
-  icon: 'notifications-outline' | 'gift-outline';
+  icon: 'notifications-outline' | 'gift-outline' | 'volume-high-outline';
   isDisabled: boolean;
   isLoading: boolean;
   onPress: () => void;
@@ -214,6 +215,7 @@ function SheetHeader({
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const palbangiPreference = usePalbangiPreference();
   const insets = useSafeAreaInsets();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -687,6 +689,19 @@ export default function SettingsScreen() {
           </>
         )}
 
+        <SectionTitle>음성 안내</SectionTitle>
+        <View style={styles.card}>
+          <NotificationRow
+            description="리포트 요약, 사진 분석, 임장 마무리를 음성으로 들려줘요."
+            icon="volume-high-outline"
+            isDisabled={!palbangiPreference.loaded}
+            isLoading={false}
+            onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
+            title="음성 안내"
+            value={palbangiPreference.enabled}
+          />
+        </View>
+
         <MetricsConsentSetting />
         {__DEV__ && !isCoreTrack && (
           <Pressable
@@ -905,7 +920,7 @@ export default function SettingsScreen() {
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가는 지워요.
+                        챗봇 대화, 임장 기록(메모·사진·음성), 리포트 음성 파일, 받은 스터디원 평가는 지워요.
                         게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
                         회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>

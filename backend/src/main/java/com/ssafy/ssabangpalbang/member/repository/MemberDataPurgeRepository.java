@@ -167,7 +167,9 @@ public class MemberDataPurgeRepository {
                 "UPDATE file_meta SET original_name = NULL WHERE owner_id = ?",
                 memberId
         );
-        markFilesForErasure(memberId, now, "'FIELD_PHOTO', 'STT_AUDIO'");
+        // AI-019 팔방이 음성: 문장에 내 임장 통계·항목 제목이 들어 있다. 같은 문장을 쓰던 다른 회원은 다시 요청하면 새로 만든다.
+        jdbcTemplate.update("DELETE FROM tts_job WHERE owner_id = ?", memberId);
+        markFilesForErasure(memberId, now, "'FIELD_PHOTO', 'STT_AUDIO', 'TTS_AUDIO'");
         markResidenceEvidenceForDestruction(memberId, now);
     }
 
