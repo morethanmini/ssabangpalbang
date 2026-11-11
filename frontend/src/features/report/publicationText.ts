@@ -187,9 +187,15 @@ const STATIC_REPORT_SUMMARY =
   '현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. ' +
   '체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.';
 
-/** 공개 리포트 요약에 붙일 안내. 요약이 없거나(가림 포함) AI 없이 만든 고정 요약이면 null. */
+/**
+ * 스터디장이 가린 문장이 공개본에서 바뀌는 고정 문구.
+ * backend ReportPublicationTextFields.HIDDEN_TEXT 와 같아야 한다.
+ */
+const HIDDEN_PUBLICATION_TEXT = '[비공개 처리됨]';
+
+/** 공개 리포트 요약에 붙일 안내. 요약이 없거나 가렸거나 AI 없이 만든 고정 요약이면 null. */
 export function publicationSummaryCaption(summary: string | null | undefined): string | null {
   const text = typeof summary === 'string' ? summary.trim() : '';
-  if (!text) return null;
+  if (!text || text === HIDDEN_PUBLICATION_TEXT) return null;
   return text === STATIC_REPORT_SUMMARY ? null : PUBLICATION_AI_CAPTION;
 }

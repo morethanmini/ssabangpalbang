@@ -162,9 +162,27 @@ test('공개 리포트 요약 아래에는 리포트 상세와 같은 AI 요약 
 });
 
 test('요약이 없거나 가려졌으면 안내를 붙이지 않는다', () => {
-  for (const summary of [null, undefined, '', '   ']) {
+  for (const summary of [null, undefined, '', '   ', '[비공개 처리됨]', ' [비공개 처리됨] ']) {
     assert.equal(publicationSummaryCaption(summary), null);
   }
+});
+
+/** 서버가 가린 문장을 바꾸는 고정 문구(HIDDEN_TEXT)를 읽는다. 상수가 바뀌면 이 테스트가 알린다. */
+function hiddenTextFromBackend() {
+  const source = readFileSync(
+    new URL(
+      '../../../../backend/src/main/java/com/ssafy/ssabangpalbang/report/domain/ReportPublicationTextFields.java',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const match = source.match(/HIDDEN_TEXT = "([^"]*)"/);
+  assert.ok(match, 'HIDDEN_TEXT 를 찾지 못함');
+  return match[1];
+}
+
+test('서버가 가린 요약 고정 문구 아래에는 AI 요약 안내를 붙이지 않는다', () => {
+  assert.equal(publicationSummaryCaption(hiddenTextFromBackend()), null);
 });
 
 test('AI 없이 만든 고정 요약 리포트에는 AI가 요약했다고 쓰지 않는다', () => {
