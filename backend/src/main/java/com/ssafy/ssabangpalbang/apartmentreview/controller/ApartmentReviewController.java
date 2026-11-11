@@ -63,7 +63,7 @@ public class ApartmentReviewController {
 
     @DeleteMapping("/me")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "내 리뷰 삭제", description = "지울 리뷰가 없어도 성공합니다. 삭제 뒤 다시 쓰면 새 리뷰가 됩니다.")
+    @Operation(summary = "내 리뷰 삭제", description = "지울 리뷰가 없어도 성공합니다. 삭제 뒤 다시 쓰면 새 리뷰가 됩니다. 관리자가 숨긴 리뷰는 409 APARTMENT_REVIEW_HIDDEN.")
     public ApiResponse<Void> deleteMine(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long apartmentId

@@ -90,12 +90,12 @@ public class ApartmentReviewRepository {
                 .optional();
     }
 
-    /** 작성자 삭제. 숨겨진 리뷰도 지울 수 있다. 지운 행이 없으면 0. */
+    /** 작성자 삭제. 운영자가 숨긴 리뷰는 지우지 않는다(지우고 다시 쓰면 숨김을 우회한다). 지운 행이 없으면 0. */
     public int deleteMine(Long memberId, Long apartmentId) {
         return jdbc.sql("""
                         UPDATE apartment_review
                         SET status = 'DELETED', deleted_reason = 'AUTHOR', updated_at = now()
-                        WHERE member_id = :memberId AND apartment_id = :apartmentId AND status <> 'DELETED'
+                        WHERE member_id = :memberId AND apartment_id = :apartmentId AND status = 'PUBLISHED'
                         """)
                 .param("memberId", memberId)
                 .param("apartmentId", apartmentId)

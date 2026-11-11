@@ -265,8 +265,9 @@ export function ApartmentReviewSheet({
                   {myReview.content ? (
                     <Text style={styles.reviewContent}>{myReview.content}</Text>
                   ) : null}
-                  <View style={styles.myActions}>
-                    {myReview.status !== 'HIDDEN' ? (
+                  {/* 숨긴 리뷰는 서버가 수정·삭제 모두 409로 막는다(지우고 다시 쓰면 숨김 우회). */}
+                  {myReview.status !== 'HIDDEN' ? (
+                    <View style={styles.myActions}>
                       <Pressable
                         accessibilityRole="button"
                         onPress={onWrite}
@@ -274,16 +275,16 @@ export function ApartmentReviewSheet({
                       >
                         <Text style={styles.myActionText}>수정</Text>
                       </Pressable>
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={deleteMutation.isPending}
-                      onPress={confirmDelete}
-                      style={({ pressed }) => [styles.myAction, pressed && styles.pressed]}
-                    >
-                      <Text style={[styles.myActionText, styles.deleteText]}>삭제</Text>
-                    </Pressable>
-                  </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={deleteMutation.isPending}
+                        onPress={confirmDelete}
+                        style={({ pressed }) => [styles.myAction, pressed && styles.pressed]}
+                      >
+                        <Text style={[styles.myActionText, styles.deleteText]}>삭제</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
               )
             ) : null}
