@@ -71,7 +71,7 @@ class TtsScriptsTest {
     void 긴_요약은_문장_끝에서_자른다() {
         String sentence = "가".repeat(99) + ". ";
         String summary = TtsScripts.reportSummary(sentence.repeat(10));
-        assertThat(summary).startsWith("팔방이가 리포트를 요약해 드릴게요. ").endsWith(".");
+        assertThat(summary).startsWith("리포트를 요약해 드릴게요. ").endsWith(".");
         assertThat(summary.length()).isLessThanOrEqualTo(TtsScripts.MAX_LENGTH);
     }
 }
