@@ -905,7 +905,7 @@ export default function SettingsScreen() {
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        챗봇 대화, 임장 기록(메모·사진·음성), 받은 스터디원 평가는 지워요.
+                        챗봇 대화, 임장 기록(메모·사진·음성), 팔방이 안내 음성, 받은 스터디원 평가는 지워요.
                         게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
                         회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>
