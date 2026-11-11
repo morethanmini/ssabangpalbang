@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   isPlayable,
   palbangiPaths,
+  parseStoredFlag,
   PALBANGI_GIVE_UP_MS,
   shouldKeepWaiting,
 } from './palbangiSpeechModel.ts';
@@ -31,4 +32,11 @@ test('서버 경로', () => {
   assert.equal(palbangiPaths.reportSummary(3), '/api/v1/reports/3/speech/summary');
   assert.equal(palbangiPaths.visitWrapUp(3), '/api/v1/reports/3/speech/wrap-up');
   assert.equal(palbangiPaths.photoSuggestions(7, 9), '/api/v1/studies/7/field-visit/photo-drafts/9/speech');
+});
+
+test('음성 설정은 저장값이 없거나 이상하면 기본값을 쓴다', () => {
+  assert.equal(parseStoredFlag(null, true), true);
+  assert.equal(parseStoredFlag('false', true), false);
+  assert.equal(parseStoredFlag('true', false), true);
+  assert.equal(parseStoredFlag('yes', false), false);
 });

@@ -68,6 +68,7 @@ import { ACCOUNT_DELETION_URL } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
 import { MetricsConsentSetting } from '@/features/metrics/MetricsConsentSetting';
+import { usePalbangiPreference } from '@/features/palbangi/palbangiPreference';
 
 // 문의 메일과 화면 하단 앱 정보에 쓰는 버전(app.config.ts version)
 const appVersion = Constants.expoConfig?.version ?? '';
@@ -97,7 +98,7 @@ function NotificationRow({
   value,
 }: {
   description: string;
-  icon: 'notifications-outline' | 'gift-outline';
+  icon: 'notifications-outline' | 'gift-outline' | 'volume-high-outline';
   isDisabled: boolean;
   isLoading: boolean;
   onPress: () => void;
@@ -214,6 +215,7 @@ function SheetHeader({
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const palbangiPreference = usePalbangiPreference();
   const insets = useSafeAreaInsets();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -686,6 +688,19 @@ export default function SettingsScreen() {
             ) : null}
           </>
         )}
+
+        <SectionTitle>팔방이</SectionTitle>
+        <View style={styles.card}>
+          <NotificationRow
+            description="리포트 요약, 사진 분석, 임장 마무리를 팔방이 목소리로 들려줘요."
+            icon="volume-high-outline"
+            isDisabled={!palbangiPreference.loaded}
+            isLoading={false}
+            onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
+            title="팔방이 음성 안내"
+            value={palbangiPreference.enabled}
+          />
+        </View>
 
         <MetricsConsentSetting />
         {__DEV__ && !isCoreTrack && (

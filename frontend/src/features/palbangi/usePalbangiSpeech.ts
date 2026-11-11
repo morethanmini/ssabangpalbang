@@ -1,14 +1,17 @@
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, ToastAndroid } from 'react-native';
 
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
 import {
   isPlayable,
+  PALBANGI_OFF_NOTICE,
   PALBANGI_POLL_INTERVAL_MS,
   shouldKeepWaiting,
   type PalbangiSpeech,
 } from './palbangiSpeechModel';
+import { usePalbangiPreference } from './palbangiPreference';
 
 /**
  * AI-019 팔방이 음성. 플레이어는 앱에 하나만 두고 화면이 바뀌어도 끝까지 읽습니다
@@ -34,6 +37,12 @@ function playPalbangi(url: string) {
     if (status.didJustFinish && current === player) stopPalbangi();
   });
   player.play();
+  const { noticeShown, markNoticeShown } = usePalbangiPreference.getState();
+  if (!noticeShown) {
+    // shortcut: 안드로이드 토스트만 띄움(지금 배포는 안드로이드뿐), iOS 배포 시 앱 안 배너로 바꾸기
+    if (Platform.OS === 'android') ToastAndroid.show(PALBANGI_OFF_NOTICE, ToastAndroid.LONG);
+    markNoticeShown();
+  }
 }
 
 async function requestSpeech(path: string, signal: AbortSignal): Promise<PalbangiSpeech | null> {
@@ -67,7 +76,13 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
   const [wantsPlay, setWantsPlay] = useState(autoPlay);
   const [refresh, setRefresh] = useState(0);
   const playedRef = useRef(false);
-  const active = enabled && path !== null;
+  const voiceOn = usePalbangiPreference((s) => s.loaded && s.enabled);
+  const active = enabled && voiceOn && path !== null;
+
+  // 설정에서 끄면 읽던 음성도 멈춥니다.
+  useEffect(() => {
+    if (!voiceOn) stopPalbangi();
+  }, [voiceOn]);
 
   useEffect(() => {
     if (!active || path === null) return;
@@ -115,6 +130,6 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
     /** 버튼에 "준비 중" 표시용. */
     preparing: active && wantsPlay && (speech === null || speech.state === 'PREPARING'),
     /** 이 기능을 아예 쓸 수 없으면(꺼짐·말할 것 없음·실패) 버튼을 숨깁니다. */
-    available: speech === null ? active : speech.state === 'READY' || speech.state === 'PREPARING',
+    available: active && (speech === null || speech.state === 'READY' || speech.state === 'PREPARING'),
   };
 }
