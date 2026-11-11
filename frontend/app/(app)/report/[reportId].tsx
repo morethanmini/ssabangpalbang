@@ -73,6 +73,16 @@ const SUN_IMAGE = require('../../../assets/images/report/sun-emoji.png');
 const CRYING_EMOJI_IMAGE = require('../../../assets/images/report/crying-emoji.png');
 const AVATAR_COLORS = [PRIMARY_MINT, '#7C5CFF', '#4C8DFF', '#F0553B', '#37C99A'];
 
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, value));
+}
+
+function formatPercent(value: number): string {
+  const safeValue = clampPercent(value);
+  return Number.isInteger(safeValue) ? `${safeValue}` : safeValue.toFixed(1);
+}
+
 function formatVisitDate(value: string | null, fallback: string): string {
   const parsed = new Date(value ?? fallback);
   if (Number.isNaN(parsed.getTime())) return '임장 완료';
@@ -570,6 +580,8 @@ export default function ReportDetailScreen() {
     report.metrics.completedChecklistItemCount,
   );
   const visibleCategories = visibleReportCategories(report.categories);
+  const hasCompletedChecks = report.metrics.completedChecklistItemCount > 0;
+  const completionRate = clampPercent(report.metrics.averageCompletionRate);
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
     heroTitleLayout?.reportId === report.reportId
@@ -829,10 +841,35 @@ export default function ReportDetailScreen() {
             onPress={() => setOpinionsOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
-            {/* 평균 완료율·완료 개수는 위 체크 통계와 겹치고 산식과 이름이 맞지 않아 보이지 않는다. */}
-            <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+            {/* 완료 체크가 있을 때만 기존 큰 제목·막대를 둔다. 값은 완료 항목 수 ÷ 전체 항목 수라 '평균'이라 부르지 않는다.
+                완료 체크가 없으면 위 체크 통계 한 줄과 겹치므로 의견 보기 안내만 둔다. */}
+            {hasCompletedChecks ? (
+              <Text style={styles.storyTitle}>
+                체크리스트를{' '}
+                <Text style={styles.positiveText}>{formatPercent(completionRate)}%</Text>
+                {`\n`}
+                완료했어요
+              </Text>
+            ) : (
+              <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+            )}
             <Ionicons color={MUTED} name={opinionsOpen ? 'chevron-up' : 'chevron-down'} size={23} />
           </Pressable>
+          {hasCompletedChecks ? (
+            <>
+              <View style={styles.progressTrack}>
+                <LinearGradient
+                  colors={[MINT_END, PRIMARY_MINT]}
+                  end={{ x: 1, y: 0 }}
+                  start={{ x: 0, y: 0 }}
+                  style={[styles.progressFill, { width: `${completionRate}%` }]}
+                />
+              </View>
+              <View style={styles.progressMeta}>
+                <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+              </View>
+            </>
+          ) : null}
           {opinionsOpen ? (
             visibleCategories.length > 0 ? (
               <View style={styles.categoryList}>
@@ -1200,6 +1237,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 22,
     textAlign: 'center',
+  },
+  progressTrack: {
+    height: 12,
+    marginTop: 20,
+    borderRadius: 9,
+    backgroundColor: '#EEF2F0',
+    overflow: 'hidden',
+  },
+  progressFill: { height: '100%', borderRadius: 9 },
+  progressMeta: {
+    marginTop: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    rowGap: 4,
   },
   progressHint: {
     flexShrink: 1,
