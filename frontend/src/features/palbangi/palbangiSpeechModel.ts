@@ -21,6 +21,15 @@ export function shouldKeepWaiting(state: PalbangiState | undefined, waitedMs: nu
   return (state === undefined || state === 'PREPARING') && waitedMs < PALBANGI_GIVE_UP_MS;
 }
 
+/** 기기에 저장한 "true"/"false". 없거나 알 수 없는 값이면 기본값. */
+export function parseStoredFlag(stored: string | null, fallback: boolean): boolean {
+  if (stored === 'true') return true;
+  if (stored === 'false') return false;
+  return fallback;
+}
+
+export const PALBANGI_OFF_NOTICE = '설정에서 팔방이 음성을 끌 수 있어요.';
+
 /** 재생 주소가 곧 만료되면 새로 받아야 합니다(서명 주소). */
 export function isPlayable(speech: PalbangiSpeech | null | undefined, now = Date.now()): boolean {
   if (!speech || speech.state !== 'READY' || !speech.audioUrl) return false;
