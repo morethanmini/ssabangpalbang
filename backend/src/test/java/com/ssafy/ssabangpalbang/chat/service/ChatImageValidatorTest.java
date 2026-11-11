@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.chat.service;
 
+import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -36,11 +37,14 @@ class ChatImageValidatorTest {
     @Mock
     private MediaPresignedUrlProvider mediaPresignedUrlProvider;
 
+    @Mock
+    private ChatMessageRepository chatMessageRepository;
+
     private ChatImageValidator chatImageValidator;
 
     @BeforeEach
     void setUp() {
-        chatImageValidator = new ChatImageValidator(fileMetaRepository, mediaPresignedUrlProvider);
+        chatImageValidator = new ChatImageValidator(fileMetaRepository, mediaPresignedUrlProvider, chatMessageRepository);
         lenient().when(mediaPresignedUrlProvider.isEnabled()).thenReturn(true);
     }
 
@@ -127,6 +131,19 @@ class ChatImageValidatorTest {
     void studyId가_파일의_studyId와_다르면_CHAT_IMAGE_INVALID() {
         FileMeta fileMeta = fileMeta(FileUsage.CHAT_IMAGE, UploadStatus.COMPLETED, SENDER_ID, 999L, null);
         when(fileMetaRepository.findById(FILE_ID)).thenReturn(Optional.of(fileMeta));
+
+        assertThatThrownBy(() -> chatImageValidator.validate(STUDY_ID, SENDER_ID, FILE_ID))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode())
+                        .isEqualTo(ErrorCode.CHAT_IMAGE_INVALID));
+    }
+
+    @Test
+    void 지운_메시지에_붙었던_이미지면_CHAT_IMAGE_INVALID() {
+        FileMeta fileMeta = fileMeta(FileUsage.CHAT_IMAGE, UploadStatus.COMPLETED, SENDER_ID, STUDY_ID, null);
+        when(fileMetaRepository.findById(FILE_ID)).thenReturn(Optional.of(fileMeta));
+        when(chatMessageRepository.existsByImageFileIdAndDeletedAtIsNotNull(FILE_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> chatImageValidator.validate(STUDY_ID, SENDER_ID, FILE_ID))
                 .isInstanceOf(BusinessException.class)
