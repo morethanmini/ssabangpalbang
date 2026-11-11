@@ -122,7 +122,7 @@ test('화면 표시: AI 결과는 화면마다 기록을 어떻게 썼는지 알
   const value = { state: 'AI_GENERATED', aiCall: 'CALLED' };
   assert.equal(
     aiGenerationCaption(value, 'checklist'),
-    '선택한 조건을 바탕으로 AI가 체크리스트를 구성했어요.',
+    '선택한 조건에 맞춰 AI가 체크리스트를 만들었어요.',
   );
   assert.equal(aiGenerationCaption(value, 'report'), '스터디원의 임장 기록을 AI가 요약했어요.');
   // 리포트 상세 호출부는 화면을 지정하지 않는다.
@@ -140,7 +140,7 @@ test('화면 표시: 체크리스트가 기본 체크리스트로 바뀐 경우�
   for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
     assert.equal(
       aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }, 'checklist'),
-      '기본 체크리스트예요',
+      '기본 체크리스트예요.',
     );
     assert.equal(aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }, 'report'), null);
     assert.equal(aiGenerationCaption({ state: 'DEFAULT_FORM', aiCall }), null);
