@@ -158,7 +158,9 @@ AI-004 `ReportNormalizationSource` 전체. TEXT/STT 원문 **로그 금지**.
   - `observationId`: 적용할 때 쓴 추천 관찰 ID. 사용자가 추천 없이 직접 고른 항목이면 `null`
   - `userEdited`: TEXT 기록이 AI 관찰 원문과 다르면 `true`. PHOTO 기록·직접 고른 항목은 `null`.
     AI 관찰 원문 자체는 보내지 않는다.
-  - 적용하지 않은·취소한·폴백 초안은 `field_record`가 되지 않으므로 입력에 나오지 않는다.
+  - 고르지 않은 추천, 취소한 초안, 적용하지 않은 초안은 `field_record`가 되지 않으므로 입력에 나오지 않는다.
+    분석이 대체 결과(`FALLBACK`)로 끝난 초안도 적용하지 않으면 나오지 않는다. 사용자가 직접 문장을 써서
+    적용하면 사용자가 확정한 문장이므로 `observationId`가 `null`인 기록으로 나온다.
   - AI는 같은 `draftId`+`observationId`를 한 관찰로 보고, 같은 category에서 근거 하나로만 쓴다.
     결과 evidence는 지금처럼 TEXT `sourceId`로 돌아오므로 `sourceId`→`field_record`→초안으로 역추적한다.
   - `schemaVersion`은 1 그대로(선택 필드 추가). AI 입력 스키마가 모르는 필드를 거절하므로
