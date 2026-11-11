@@ -120,7 +120,7 @@ public class ReportPublicationRepository {
      * approved는 최신 사본을 작성자가 승인했는지다. 이전 버전 승인은 세지 않는다.
      * 사진 한 장을 여러 체크리스트 항목에 적용하면 사진 기록이 항목 수만큼 생기지만 원본·사본은 하나다.
      * 그래서 같은 임장·작성자·원본 파일의 살아 있는 기록 중 하나라도 승인돼 있으면 그 사진의 모든 행이 approved다.
-     * 한 장으로 세려면 {@link #onePerPhoto}로 묶는다.
+     * approvedDirectly는 그 행의 기록으로 직접 승인했는지다. 한 장으로 세려면 {@link #onePerPhoto}로 묶는다.
      */
     public List<PhotoRow> findSessionPhotos(Long sessionId) {
         return jdbc.sql("""
@@ -140,7 +140,11 @@ public class ReportPublicationRepository {
                                      AND same.author_id = fr.author_id
                                      AND same.photo_file_id = fr.photo_file_id
                                      AND same.deleted_at IS NULL
-                               )) AS approved
+                               )) AS approved,
+                               (d.id IS NOT NULL AND EXISTS (
+                                   SELECT 1 FROM report_publication_photo_approval own
+                                   WHERE own.field_record_id = fr.id AND own.derivative_id = d.id
+                               )) AS approved_directly
                         FROM field_record fr
                         JOIN checklist_item ci ON ci.id = fr.checklist_item_id
                         JOIN file_meta f ON f.id = fr.photo_file_id
@@ -170,7 +174,8 @@ public class ReportPublicationRepository {
                                 ? null
                                 : FileDerivativeStatus.valueOf(rs.getString("derivative_status")),
                         nullableLong(rs.getObject("derivative_file_id")),
-                        rs.getBoolean("approved")
+                        rs.getBoolean("approved"),
+                        rs.getBoolean("approved_directly")
                 ))
                 .list();
     }
@@ -221,13 +226,20 @@ public class ReportPublicationRepository {
     }
 
     /**
-     * 같은 원본 사진으로 만든 기록을 사진 한 장으로 묶는다. 기록 ID가 가장 작은 행이 대표다.
-     * 사본과 승인 여부는 묶음 안에서 같으므로({@link #findSessionPhotos}) 대표 하나로 충분하다.
+     * 같은 원본 사진으로 만든 기록을 사진 한 장으로 묶는다. 사본과 승인 여부는 묶음 안에서 같다
+     * ({@link #findSessionPhotos}).
+     *
+     * <p>대표는 직접 승인한 기록 중 기록 ID가 가장 작은 행이다. 그래야 공개본의 분류가 작성자가 승인한 기록의
+     * 분류가 된다. 승인한 기록이 없으면(공개되지 않는 사진) 기록 ID가 가장 작은 행이다. 입력은 기록 ID 순서다.
      */
     public static List<PhotoRow> onePerPhoto(List<PhotoRow> rows) {
         Map<List<Long>, PhotoRow> byPhoto = new LinkedHashMap<>();
         for (PhotoRow row : rows) {
-            byPhoto.putIfAbsent(List.of(row.authorId(), row.sourceFileId()), row);
+            byPhoto.merge(
+                    List.of(row.authorId(), row.sourceFileId()),
+                    row,
+                    (chosen, next) -> !chosen.approvedDirectly() && next.approvedDirectly() ? next : chosen
+            );
         }
         return List.copyOf(byPhoto.values());
     }
@@ -448,7 +460,8 @@ public class ReportPublicationRepository {
             Long derivativeId,
             FileDerivativeStatus derivativeStatus,
             Long derivativeFileId,
-            boolean approved
+            boolean approved,
+            boolean approvedDirectly
     ) {
     }
 

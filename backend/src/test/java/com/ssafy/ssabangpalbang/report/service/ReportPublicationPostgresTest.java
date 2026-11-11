@@ -722,8 +722,8 @@ class ReportPublicationPostgresTest {
     void 같은_사진을_여러_항목에_적용해도_한_번만_승인하면_한_장으로_공개되고_다른_기록의_메모는_나가지_않는다() {
         long sharedFile = file(participant);
         long first = record(participant, "PHOTO", null, sharedFile);
-        long second = record(participant, "PHOTO", null, sharedFile);
-        record(participant, "PHOTO", null, sharedFile);
+        long second = photoRecordOn(item("PARKING"), sharedFile);
+        photoRecordOn(item("SECURITY"), sharedFile);
         addDerivative(first, 1, "READY");
         record(participant, "TEXT", "승인하지 않은 기록에 붙은 메모", null);
         long otherPhoto = photo(participant, "READY");
@@ -736,11 +736,13 @@ class ReportPublicationPostgresTest {
         assertThat(before.includedPhotoCount()).isZero();
         assertThat(before.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 2));
 
-        // 대표가 아닌 기록으로 한 번만 승인해도 그 사진은 승인된 것이다.
+        // 첫 기록이 아닌 기록으로 한 번만 승인해도 그 사진은 승인된 것이고, 승인한 기록이 대표가 된다.
         service.approvePhoto(participant, reportId, second, copy);
 
         ReportPublicationPreviewResponse after = service.preview(participant, reportId);
-        assertThat(after.myPhotos()).hasSize(2);
+        assertThat(after.myPhotos()).extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
+                .containsExactly(second, otherPhoto);
+        assertThat(after.myPhotos().get(0).category()).isEqualTo("PARKING");
         assertThat(after.myPhotos().get(0).approved()).isTrue();
         assertThat(after.myPhotos().get(1).approved()).isFalse();
         assertThat(after.includedPhotoCount()).isEqualTo(1);
@@ -748,9 +750,10 @@ class ReportPublicationPostgresTest {
 
         ReportPublicationResponse published = service.publish(leader, reportId);
 
+        // 분류는 첫 기록(NOISE)이 아니라 작성자가 승인한 기록의 분류다.
         assertThat(published.photos()).singleElement().satisfies(view -> {
             assertThat(view.photoId()).isEqualTo(copy);
-            assertThat(view.category()).isEqualTo("NOISE");
+            assertThat(view.category()).isEqualTo("PARKING");
         });
         assertThat(published.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1));
         assertThat(jdbc.queryForObject(
@@ -791,6 +794,39 @@ class ReportPublicationPostgresTest {
         ReportPublicationResponse republished = service.publish(leader, reportId);
         assertThat(republished.photos()).isEmpty();
         assertThat(republished.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1));
+    }
+
+    @Test
+    void 여러_기록을_승인했으면_분류는_승인한_기록_중_가장_먼저_만든_것이고_하나를_지워도_남은_승인으로_공개된다() {
+        long sharedFile = file(participant);
+        long first = record(participant, "PHOTO", null, sharedFile);
+        long second = photoRecordOn(item("PARKING"), sharedFile);
+        long third = photoRecordOn(item("SECURITY"), sharedFile);
+        addDerivative(first, 1, "READY");
+        consentAll();
+        long copy = latestDerivative(first);
+        // 승인한 순서와 상관없이 승인한 기록 중 기록 ID가 가장 작은 것이 기준이다.
+        service.approvePhoto(participant, reportId, third, copy);
+        service.approvePhoto(participant, reportId, second, copy);
+
+        assertThat(service.preview(participant, reportId).myPhotos()).singleElement().satisfies(photo -> {
+            assertThat(photo.fieldRecordId()).isEqualTo(second);
+            assertThat(photo.category()).isEqualTo("PARKING");
+            assertThat(photo.approved()).isTrue();
+        });
+
+        // 승인한 기록 하나를 지워도 다른 승인한 기록이 살아 있으면 그 사진은 계속 승인 상태다.
+        jdbc.update("UPDATE field_record SET deleted_at = now() WHERE id = ?", second);
+
+        ReportPublicationPreviewResponse preview = service.preview(participant, reportId);
+        assertThat(preview.myPhotos()).singleElement().satisfies(photo -> {
+            assertThat(photo.fieldRecordId()).isEqualTo(third);
+            assertThat(photo.category()).isEqualTo("SECURITY");
+            assertThat(photo.approved()).isTrue();
+        });
+        assertThat(preview.includedPhotoCount()).isEqualTo(1);
+        assertThat(service.publish(leader, reportId).photos()).singleElement()
+                .satisfies(view -> assertThat(view.category()).isEqualTo("SECURITY"));
     }
 
     @Test
@@ -992,6 +1028,25 @@ class ReportPublicationPostgresTest {
                 VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """, Long.class, sessionId, itemId, author, sourceType, text, photoFileId,
                 UUID.randomUUID().toString());
+    }
+
+    /** 참여자 체크리스트에 그 분류의 항목을 하나 더 만든다. */
+    private long item(String category) {
+        return jdbc.queryForObject("""
+                INSERT INTO checklist_item (checklist_id, category, title, subtitle, display_order)
+                SELECT checklist_id, ?, ?, '부제', (SELECT max(display_order) + 1 FROM checklist_item)
+                FROM checklist_item WHERE id = ?
+                RETURNING id
+                """, Long.class, category, category + " 확인", itemId);
+    }
+
+    /** 참여자가 같은 사진 파일을 다른 항목에 적용해 만든 사진 기록. */
+    private long photoRecordOn(long checklistItemId, long photoFileId) {
+        return jdbc.queryForObject("""
+                INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type, photo_file_id,
+                                          client_request_id)
+                VALUES (?, ?, ?, 'PHOTO', ?, ?) RETURNING id
+                """, Long.class, sessionId, checklistItemId, participant, photoFileId, UUID.randomUUID().toString());
     }
 
     /** 사진 기록과 version 1 사본을 만든다. 반환값은 field_record ID. */
