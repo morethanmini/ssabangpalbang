@@ -91,6 +91,24 @@ class ApartmentReportServiceTest {
     }
 
     @Test
+    void publishedOnly면_공개본_전용_쿼리만_쓴다() {
+        when(reportRepository.findPublishedReports(10L, 1L, 0, 20))
+                .thenReturn(new PageImpl<>(
+                        List.of(new ApartmentReportRow(2L, "{\"title\":\"공개\"}", null, false, 7L)),
+                        PageRequest.of(0, 20), 1));
+
+        var response = service.getReports(
+                1L,
+                ApartmentReportSearchCondition.of(10L, 0, 20, true)
+        );
+
+        assertThat(response.totalElements()).isEqualTo(1);
+        assertThat(response.content().get(0).publicationId()).isEqualTo(7L);
+        verify(reportRepository, never())
+                .findPublicReports(anyLong(), anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
     void 회원과_아파트_오류를_구분하고_쿼리_순서를_지킨다() {
         when(memberRepository.findById(1L)).thenReturn(Optional.empty());
         assertError(ErrorCode.MEMBER_NOT_FOUND);

@@ -250,7 +250,9 @@ public class ApartmentController {
             @Parameter(description = "아파트 ID", example = "1")
             @PathVariable Long apartmentId,
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size
+            @RequestParam(required = false) Integer size,
+            @Parameter(description = "true면 살아 있는 공개본이 있는 리포트만", example = "true")
+            @RequestParam(required = false) Boolean publishedOnly
     ) {
         return ApiResponse.success(
                 ApartmentResponseCode.APARTMENT_REPORT_LIST_SUCCESS,
@@ -259,7 +261,8 @@ public class ApartmentController {
                         ApartmentReportSearchCondition.of(
                                 apartmentId,
                                 page,
-                                size
+                                size,
+                                publishedOnly
                         )
                 )
         );

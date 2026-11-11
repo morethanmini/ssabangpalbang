@@ -196,13 +196,19 @@ public class ApartmentService {
                     Map.of("apartmentId", condition.apartmentId())
             );
         }
-        Page<ApartmentReportItem> reports = apartmentReportQueryRepository
-                .findPublicReports(
+        Page<ApartmentReportItem> reports = (condition.publishedOnly()
+                ? apartmentReportQueryRepository.findPublishedReports(
                         condition.apartmentId(),
                         memberId,
                         condition.page(),
                         condition.size()
                 )
+                : apartmentReportQueryRepository.findPublicReports(
+                        condition.apartmentId(),
+                        memberId,
+                        condition.page(),
+                        condition.size()
+                ))
                 .map(row -> ApartmentReportItem.from(
                         row,
                         reportResultJsonParser.parse(
@@ -240,6 +246,9 @@ public class ApartmentService {
         Map<Long, Long> completedReportCounts = toCountMap(
                 apartmentReportQueryRepository.countByApartmentIds(apartmentIds)
         );
+        Map<Long, Long> publishedReportCounts = toCountMap(
+                apartmentReportQueryRepository.countPublishedByApartmentIds(apartmentIds)
+        );
         Set<Long> favorites = Set.copyOf(
                 apartmentFavoriteRepository.findFavoritedApartmentIds(memberId, apartmentIds)
         );
@@ -254,6 +263,7 @@ public class ApartmentService {
                                 ),
                         Math.toIntExact(recruitingStudyCounts.getOrDefault(row.apartmentId(), 0L)),
                         Math.toIntExact(completedReportCounts.getOrDefault(row.apartmentId(), 0L)),
+                        Math.toIntExact(publishedReportCounts.getOrDefault(row.apartmentId(), 0L)),
                         favorites.contains(row.apartmentId())
                 ))
                 .toList();
@@ -332,7 +342,10 @@ public class ApartmentService {
                 resolveImageUrl(apartmentId),
                 transactionDataStatusService == null
                         ? null
-                        : transactionDataStatusService.getStatus(apartment.getDistrictCode())
+                        : transactionDataStatusService.getStatus(apartment.getDistrictCode()),
+                Math.toIntExact(
+                        apartmentReportQueryRepository.countPublishedByApartmentId(apartmentId)
+                )
         );
     }
 

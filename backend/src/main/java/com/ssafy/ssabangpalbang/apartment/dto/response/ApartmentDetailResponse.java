@@ -25,7 +25,8 @@ public record ApartmentDetailResponse(
         Integer recruitingStudyCount,
         Integer completedReportCount,
         boolean favoritedByMe,
-        TransactionDataStatus transactionDataStatus
+        TransactionDataStatus transactionDataStatus,
+        Integer publishedReportCount
 ) {
 
     /** 실거래 자료 상태(BE-005)가 없던 기존 형태. {@code transactionDataStatus}는 null이다. */
@@ -40,7 +41,7 @@ public record ApartmentDetailResponse(
         this(apartmentId, name, address, districtCode, districtName, dongName, latitude, longitude,
                 householdCount, completionYearMonth, imageUrl, parkingSpaceCount, parkingSpacesPerHousehold,
                 latestTransaction, latestTransactionAvailable, recruitingStudyCount, completedReportCount,
-                favoritedByMe, null);
+                favoritedByMe, null, 0);
     }
 
     public static ApartmentDetailResponse of(
@@ -88,6 +89,28 @@ public record ApartmentDetailResponse(
             String imageUrl,
             TransactionDataStatus transactionDataStatus
     ) {
+        return of(
+                apartment,
+                latestTransaction,
+                recruitingStudyCount,
+                completedReportCount,
+                favoritedByMe,
+                imageUrl,
+                transactionDataStatus,
+                0
+        );
+    }
+
+    public static ApartmentDetailResponse of(
+            Apartment apartment,
+            ApartmentTransaction latestTransaction,
+            int recruitingStudyCount,
+            int completedReportCount,
+            boolean favoritedByMe,
+            String imageUrl,
+            TransactionDataStatus transactionDataStatus,
+            int publishedReportCount
+    ) {
         ApartmentDetailLatestTransaction transaction =
                 latestTransaction == null
                         ? null
@@ -111,7 +134,8 @@ public record ApartmentDetailResponse(
                 recruitingStudyCount,
                 completedReportCount,
                 favoritedByMe,
-                transactionDataStatus
+                transactionDataStatus,
+                publishedReportCount
         );
     }
 
