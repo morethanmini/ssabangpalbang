@@ -34,7 +34,12 @@ import {
   type ReportPublication,
 } from '@/features/report/publication';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
-import { publicationSummaryCaption } from '@/features/report/publicationText';
+import {
+  PUBLICATION_CATEGORY_EMPTY_MESSAGE,
+  publicationSummaryCaption,
+  publicationSummaryText,
+  visiblePublicationCategories,
+} from '@/features/report/publicationText';
 import { ReportRatingCard } from '@/features/report/ReportRatingCard';
 
 function formatKoreanDate(value: string | null): string | null {
@@ -88,10 +93,8 @@ function CategoryCard({ category }: { category: PublicationCategory }) {
           긍정 {category.positiveOpinionCount} · 주의 {category.cautionOpinionCount}
         </Text>
       </View>
-      <Text style={styles.bodyText}>{category.summary}</Text>
-      {!category.dataSufficient ? (
-        <Text style={styles.insufficient}>참고할 기록이 조금 더 필요해요</Text>
-      ) : null}
+      {/* 의견이 부족하면 요약 문장(서버 대체 문장일 수 있음)을 보이지 않고 참여자 의견만 둔다. */}
+      {category.dataSufficient ? <Text style={styles.bodyText}>{category.summary}</Text> : null}
       {category.participantOpinions.map((opinion, index) => (
         <View key={`${opinion.participantLabel}-${index}`} style={styles.opinionRow}>
           <View
@@ -116,6 +119,8 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
   const viewableUrls = viewablePhotos.map((photo) => photo.url as string);
   const visitedOn = formatKoreanDate(publication.visitedOn);
   const summaryCaption = publicationSummaryCaption(content.summary);
+  const summaryText = publicationSummaryText(content.summary);
+  const visibleCategories = visiblePublicationCategories(content.categories);
   const excludedLines = excludedPhotoLines(publication.excludedPhotos);
 
   return (
@@ -129,7 +134,7 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
         </View>
         <Text style={styles.heroTitle}>{content.title ?? '임장 리포트'}</Text>
         <Text style={styles.cardMeta}>{visitedOn ? `${visitedOn} 임장` : null}</Text>
-        {content.summary ? <Text style={styles.heroSummary}>{content.summary}</Text> : null}
+        {summaryText ? <Text style={styles.heroSummary}>{summaryText}</Text> : null}
         {summaryCaption ? <Text style={styles.summaryCaption}>{summaryCaption}</Text> : null}
         <Text style={styles.notice}>
           함께 임장한 참여자 모두가 공개에 동의한 내용이에요. 참여자 이름과 원본 메모·녹음·사진은
@@ -187,9 +192,13 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
       {content.categories.length > 0 ? (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>분야별 분석</Text>
-          {content.categories.map((category) => (
-            <CategoryCard category={category} key={category.category} />
-          ))}
+          {visibleCategories.length > 0 ? (
+            visibleCategories.map((category) => (
+              <CategoryCard category={category} key={category.category} />
+            ))
+          ) : (
+            <Text style={styles.bodyText}>{PUBLICATION_CATEGORY_EMPTY_MESSAGE}</Text>
+          )}
         </View>
       ) : null}
     </>
@@ -368,7 +377,6 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTitle: { color: TEXT_COLOR, fontSize: 15, fontWeight: '900' },
   cardMeta: { color: MUTED_TEXT_COLOR, fontSize: 12, fontWeight: '700' },
-  insufficient: { color: MUTED_TEXT_COLOR, fontSize: 12, fontWeight: '700' },
   opinionRow: { flexDirection: 'row', gap: 10, paddingTop: 6 },
   opinionLabel: { color: MUTED_TEXT_COLOR, fontSize: 12, fontWeight: '800' },
   toneDot: { width: 8, height: 8, marginTop: 5, borderRadius: 4, backgroundColor: PRIMARY_COLOR },

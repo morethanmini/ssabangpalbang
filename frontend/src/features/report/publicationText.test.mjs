@@ -6,8 +6,12 @@ import { readFileSync } from 'node:fs';
 import {
   hiddenTextFieldKeysOf,
   PUBLICATION_AI_CAPTION,
+  PUBLICATION_CATEGORY_EMPTY_MESSAGE,
+  PUBLICATION_FALLBACK_SUMMARY,
   publicationSummaryCaption,
+  publicationSummaryText,
   shouldShowTextRiskCard,
+  visiblePublicationCategories,
   textFieldLabel,
   textOverrideErrorMessage,
   textOverrideFailureCode,
@@ -190,4 +194,40 @@ test('AI 없이 만든 고정 요약 리포트에는 AI가 요약했다고 쓰�
   assert.ok(staticSummary.length > 20);
   assert.equal(publicationSummaryCaption(staticSummary), null);
   assert.equal(publicationSummaryCaption(`  ${staticSummary}  `), null);
+});
+
+test('공개 리포트 요약: AI 없이 만든 고정 요약은 짧은 문구로 바꾸고 AI 안내는 붙이지 않는다', () => {
+  const staticSummary = staticReportSummaryFromAiService();
+  assert.equal(PUBLICATION_FALLBACK_SUMMARY, '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.');
+  assert.equal(publicationSummaryText(staticSummary), PUBLICATION_FALLBACK_SUMMARY);
+  assert.equal(publicationSummaryText(`  ${staticSummary}  `), PUBLICATION_FALLBACK_SUMMARY);
+  assert.equal(publicationSummaryCaption(staticSummary), null);
+  for (const word of ['TEXT', 'STT', '분석 가능한', '체크리스트 통계']) {
+    assert.ok(!PUBLICATION_FALLBACK_SUMMARY.includes(word), word);
+  }
+});
+
+test('공개 리포트 요약: 일반 요약과 가린 요약은 그대로 두고, 요약이 없으면 보이지 않는다', () => {
+  const summary = '주차가 편하고 소음은 적다는 의견이 많았어요.';
+  assert.equal(publicationSummaryText(summary), summary);
+  assert.equal(publicationSummaryText('[비공개 처리됨]'), '[비공개 처리됨]');
+  for (const empty of [null, undefined, '', '   ']) {
+    assert.equal(publicationSummaryText(empty), null);
+  }
+});
+
+test('공개 리포트 분야별 카드: 참여자 의견이 없는 분야만 숨기고 순서는 그대로 둔다', () => {
+  const categories = [
+    { category: '주차', dataSufficient: false, participantOpinions: [] },
+    { category: '생활', dataSufficient: true, participantOpinions: [{ summary: '편리' }] },
+    { category: '소음', dataSufficient: false, participantOpinions: [{ summary: '조용' }] },
+  ];
+  assert.deepEqual(
+    visiblePublicationCategories(categories).map((category) => category.category),
+    ['생활', '소음'],
+  );
+  assert.equal(
+    PUBLICATION_CATEGORY_EMPTY_MESSAGE,
+    '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.',
+  );
 });

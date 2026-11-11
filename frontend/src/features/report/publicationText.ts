@@ -199,3 +199,33 @@ export function publicationSummaryCaption(summary: string | null | undefined): s
   if (!text || text === HIDDEN_PUBLICATION_TEXT) return null;
   return text === STATIC_REPORT_SUMMARY ? null : PUBLICATION_AI_CAPTION;
 }
+
+/** AI 요약 없이 만든 리포트의 요약 자리 문구(리포트 상세와 같음, 2026-11-11 사용자 확정). */
+export const PUBLICATION_FALLBACK_SUMMARY = '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.';
+
+/**
+ * 공개 리포트 요약 자리에 보일 문장. 공개본 응답에는 생성 방식 값이 없어, AI 없이 만든 고정 요약은
+ * 위 STATIC_REPORT_SUMMARY(AI 서버 상수와 같은 값)로 알아보고 짧은 문구로 바꾼다. 요약이 없으면 null.
+ */
+export function publicationSummaryText(summary: string | null | undefined): string | null {
+  const text = typeof summary === 'string' ? summary.trim() : '';
+  if (!text) return null;
+  return text === STATIC_REPORT_SUMMARY ? PUBLICATION_FALLBACK_SUMMARY : summary ?? null;
+}
+
+/** 공개 리포트 분야별 카드 판단에 필요한 공개본 값. */
+export interface PublicationCategoryState {
+  dataSufficient: boolean;
+  participantOpinions: readonly unknown[];
+}
+
+/** 보일 분야별 카드. 참여자 의견이 하나도 없는 분야는 숨긴다(순서 유지). */
+export function visiblePublicationCategories<T extends PublicationCategoryState>(
+  categories: readonly T[],
+): T[] {
+  return categories.filter((category) => category.participantOpinions.length > 0);
+}
+
+/** 보일 분야별 카드가 하나도 없을 때 섹션에 한 번만 보이는 문구(2026-11-11 사용자 확정). */
+export const PUBLICATION_CATEGORY_EMPTY_MESSAGE =
+  '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.';
