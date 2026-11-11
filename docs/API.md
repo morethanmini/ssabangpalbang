@@ -37317,7 +37317,7 @@ POST 요청:
 
 ### DELETE /reviews/me
 
-`APARTMENT_REVIEW_DELETE_SUCCESS`, `data` 없음. 지울 리뷰가 없어도 성공한다. 지운 뒤 다시 쓰면 새 리뷰가 된다.
+`APARTMENT_REVIEW_DELETE_SUCCESS`, `data` 없음. 지울 리뷰가 없어도 성공한다. 지운 뒤 다시 쓰면 새 리뷰가 된다. 관리자가 숨긴 리뷰는 지울 수 없다: `409 APARTMENT_REVIEW_HIDDEN`(지우고 다시 쓰면 숨김을 우회하므로. 글·댓글도 숨긴 동안 작성자가 지울 수 없다).
 
 ### GET /reviews
 
