@@ -23,6 +23,8 @@ export interface ApartmentBoundsItem {
   latestTransactionAvailable: boolean;
   recruitingStudyCount: number;
   completedReportCount: number;
+  /** 살아 있는 공개본이 있는 리포트 수(MENTOR-05). */
+  publishedReportCount: number;
   favoritedByMe: boolean;
 }
 

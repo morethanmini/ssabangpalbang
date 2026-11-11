@@ -66,7 +66,7 @@ class ApartmentBoundsControllerTest {
         when(service.getBounds(eq(1L), any())).thenReturn(ApartmentBoundsResponse.of(List.of(
                 new ApartmentBoundsItem(
                         10L, "아파트", "주소", 37.5, 127.0,
-                        null, false, 2, 1, true
+                        null, false, 2, 1, 1, true
                 )
         )));
 
@@ -81,6 +81,7 @@ class ApartmentBoundsControllerTest {
                 .andExpect(jsonPath("$.data.apartments[0].favoritedByMe").value(true))
                 .andExpect(jsonPath("$.data.apartments[0].recruitingStudyCount").value(2))
                 .andExpect(jsonPath("$.data.apartments[0].completedReportCount").value(1))
+                .andExpect(jsonPath("$.data.apartments[0].publishedReportCount").value(1))
                 .andExpect(jsonPath("$.data.page").doesNotExist())
                 .andExpect(jsonPath("$.data.mode").doesNotExist());
     }
