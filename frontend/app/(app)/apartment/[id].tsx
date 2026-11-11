@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -170,6 +170,27 @@ export default function ApartmentDetailScreen() {
     queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE),
   });
 
+  // MENTOR-05: 살아 있는 공개본이 있는 리포트만. 총 건수는 상세의 publishedReportCount와 같은 조건이다.
+  const publishedReportsQuery = useQuery({
+    queryKey: ['apartment', apartmentId, 'reports', 'published', LIST_SIZE] as const,
+    enabled: isValidId && activePanel === 'publishedReports',
+    queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE, true),
+  });
+
+  // 공개본·리포트 화면에서 돌아오면 철회·숨김·삭제가 개수와 목록에 바로 보이게 다시 읽는다.
+  const hasFocusedOnce = useRef(false);
+  const refetchDetail = detailQuery.refetch;
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnce.current) {
+        hasFocusedOnce.current = true;
+        return;
+      }
+      void refetchDetail();
+      void queryClient.invalidateQueries({ queryKey: ['apartment', apartmentId, 'reports'] });
+    }, [apartmentId, queryClient, refetchDetail]),
+  );
+
   // AI-011: 방문 리포트가 2개 이상일 때만 누적 요약을 읽는다. 실패하면 카드만 숨기고 목록은 그대로 보인다.
   const cumulativeQuery = useQuery({
     queryKey: ['apartment', apartmentId, 'reports', 'cumulative'] as const,
@@ -289,11 +310,20 @@ export default function ApartmentDetailScreen() {
     );
   } else {
     const isStudiesPanel = activePanel === 'studies';
-    const activeQuery = isStudiesPanel ? studiesQuery : reportsQuery;
+    const isPublishedPanel = activePanel === 'publishedReports';
+    const activeQuery = isStudiesPanel
+      ? studiesQuery
+      : isPublishedPanel
+        ? publishedReportsQuery
+        : reportsQuery;
     const activeItems = activeQuery.data?.content ?? [];
     const totalElements =
       activeQuery.data?.totalElements ??
-      (isStudiesPanel ? (detail.recruitingStudyCount ?? 0) : (detail.completedReportCount ?? 0));
+      (isStudiesPanel
+        ? (detail.recruitingStudyCount ?? 0)
+        : isPublishedPanel
+          ? (detail.publishedReportCount ?? 0)
+          : (detail.completedReportCount ?? 0));
 
     content = (
       <>
@@ -305,6 +335,9 @@ export default function ApartmentDetailScreen() {
           // core 빌드는 AI 챗봇·스터디·리포트가 없어 해당 진입점을 넘기지 않습니다.
           onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
           onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
+          onOpenPublishedReports={
+            isCoreTrack ? undefined : () => setActivePanel('publishedReports')
+          }
           onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
           onOpenTransactions={() => {
             setTransactionLinkFilter(null);

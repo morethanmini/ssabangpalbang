@@ -29,7 +29,8 @@ import type { CumulativeHighlights } from '@/features/apartment/cumulativeReport
 import { formatDate, formatDDay, formatDateTime, formatPurpose } from '@/features/apartment/format';
 import { hasPublication } from '@/features/report/publication';
 
-export type ApartmentDetailPanel = 'studies' | 'reports';
+/** 'publishedReports'는 살아 있는 공개본이 있는 리포트만 보여 준다(MENTOR-05). */
+export type ApartmentDetailPanel = 'studies' | 'reports' | 'publishedReports';
 
 type ApartmentDetailListSheetProps = {
   apartmentName: string;
@@ -246,10 +247,17 @@ export function ApartmentDetailListSheet({
 }: ApartmentDetailListSheetProps) {
   const insets = useSafeAreaInsets();
   const isStudies = panel === 'studies';
-  const title = isStudies ? '함께 임장할 스터디' : '완료된 현장 리포트';
+  const isPublishedReports = panel === 'publishedReports';
+  const title = isStudies
+    ? '함께 임장할 스터디'
+    : isPublishedReports
+      ? '공개 리포트'
+      : '완료된 현장 리포트';
   const emptyMessage = isStudies
     ? '현재 모집 중인 임장 스터디가 없습니다.'
-    : '아직 공개된 완료 리포트가 없습니다.';
+    : isPublishedReports
+      ? '지금 볼 수 있는 공개 리포트가 없습니다.'
+      : '아직 공개된 완료 리포트가 없습니다.';
 
   return (
     <Modal
@@ -318,7 +326,7 @@ export function ApartmentDetailListSheet({
               showsVerticalScrollIndicator={false}
               style={styles.list}
             >
-              {!isStudies && cumulative !== null ? (
+              {panel === 'reports' && cumulative !== null ? (
                 <CumulativeCard cumulative={cumulative} onReportPress={onReportPress} />
               ) : null}
               {isStudies
