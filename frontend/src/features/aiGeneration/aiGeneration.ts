@@ -87,6 +87,64 @@ export function aiGenerationCaption(
   return null;
 }
 
+/** 쓸 만한 의견이 없어 AI 요약 없이 만든 리포트의 요약 자리 문구(2026-11-11 사용자 확정). */
+export const REPORT_FALLBACK_SUMMARY = '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.';
+
+/**
+ * AI 요약 없이 만든 리포트인지. 서버 상태값(리포트는 LLM이 아니면 STATIC → DEFAULT_FORM)으로만 판단하고
+ * 요약 문장은 보지 않는다. 이때 요약 자리는 REPORT_FALLBACK_SUMMARY로 바꾸고 AI 안내·요약 신고를 숨긴다.
+ */
+export function isFallbackReportSummary(value: AiGeneration | null | undefined): boolean {
+  return !!value && typeof value === 'object' && value.state === 'DEFAULT_FORM';
+}
+
+/** 카테고리 카드 판단에 필요한 서버 값(리포트 상세 응답의 categories 항목). */
+export interface ReportCategoryState {
+  dataSufficient: boolean;
+  participantOpinions: readonly unknown[];
+}
+
+/** 보일 카테고리 카드. 참여자 의견이 하나도 없는 카테고리는 숨긴다(순서 유지). */
+export function visibleReportCategories<T extends ReportCategoryState>(categories: readonly T[]): T[] {
+  return categories.filter((category) => category.participantOpinions.length > 0);
+}
+
+/** 카테고리 요약 문장을 보일지. 의견이 충분하다고 서버가 판단한 경우만(부족하면 의견 목록만 보인다). */
+export function showReportCategorySummary(category: ReportCategoryState): boolean {
+  return category.dataSufficient === true;
+}
+
+/** 보일 카테고리 카드가 하나도 없을 때 섹션에 한 번만 보이는 문구(2026-11-11 사용자 확정). */
+export const REPORT_CATEGORY_EMPTY_MESSAGE =
+  '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.';
+
+/** 체크 통계 한 줄의 조각. emphasis 조각(인원·개수)은 강조색으로 보인다. */
+export interface ChecklistSummarySegment {
+  text: string;
+  emphasis: boolean;
+}
+
+/**
+ * 체크 통계 한 줄(2026-11-11 사용자 확정).
+ * participantCount = 임장 참여자 수(field_participant), completedCount = 참여자 개인 체크리스트에서
+ * 완료로 체크한 항목 수의 합(metrics.completedChecklistItemCount). 체크리스트에 있는 전체 항목 수는 쓰지 않는다.
+ */
+export function checklistSummarySegments(
+  participantCount: number,
+  completedCount: number,
+): ChecklistSummarySegment[] {
+  if (!Number.isFinite(completedCount) || completedCount <= 0 || participantCount <= 0) {
+    return [{ text: '아직 체크된 항목이 없어요.', emphasis: false }];
+  }
+  return [
+    { text: '총 ', emphasis: false },
+    { text: `${participantCount}명`, emphasis: true },
+    { text: '이 ', emphasis: false },
+    { text: `${completedCount}개 항목`, emphasis: true },
+    { text: '을 체크했어요.', emphasis: false },
+  ];
+}
+
 export type ChecklistItemSource = 'AI_SELECTED' | 'DEFAULT_TEMPLATE' | 'USER_ADDED';
 
 /** 체크리스트 항목 출처 표시. 사용자가 직접 추가한 항목만 따로 표시하고, 나머지는 체크리스트 배지로 충분하다. */

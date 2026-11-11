@@ -32,6 +32,14 @@ import {
   type ContentReportTarget,
 } from '@/features/contentReport/contentReport';
 import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
+import {
+  checklistSummarySegments,
+  isFallbackReportSummary,
+  REPORT_CATEGORY_EMPTY_MESSAGE,
+  REPORT_FALLBACK_SUMMARY,
+  showReportCategorySummary,
+  visibleReportCategories,
+} from '@/features/aiGeneration/aiGeneration';
 import { PalbangiListenButton } from '@/features/palbangi/PalbangiListenButton';
 import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import type { ContentReportResult } from '@/features/contentReport/api/createContentReport';
@@ -42,7 +50,6 @@ import {
   type ReportCategory,
   type ReportFeature,
 } from '@/features/report/api/reportDetail';
-import { checklistChipNote, checklistTotalNote } from '@/features/report/checklistCountLabel';
 import { ReportMascotSprite } from '@/features/report/ReportMascotSprite';
 import { ReportPublicPhotos } from '@/features/report/ReportPublicPhotos';
 import { detailPublicPhotos } from '@/features/report/publication';
@@ -65,16 +72,6 @@ const HERO_ART_CLEARANCE = 8;
 const SUN_IMAGE = require('../../../assets/images/report/sun-emoji.png');
 const CRYING_EMOJI_IMAGE = require('../../../assets/images/report/crying-emoji.png');
 const AVATAR_COLORS = [PRIMARY_MINT, '#7C5CFF', '#4C8DFF', '#F0553B', '#37C99A'];
-
-function clampPercent(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(100, Math.max(0, value));
-}
-
-function formatPercent(value: number): string {
-  const safeValue = clampPercent(value);
-  return Number.isInteger(safeValue) ? `${safeValue}` : safeValue.toFixed(1);
-}
 
 function formatVisitDate(value: string | null, fallback: string): string {
   const parsed = new Date(value ?? fallback);
@@ -376,11 +373,9 @@ function CategoryCard({
           긍정 {category.positiveOpinionCount} · 주의 {category.cautionOpinionCount}
         </Text>
       </View>
-      <BalancedText style={styles.categorySummary} text={category.summary} />
-      {!category.dataSufficient ? (
-        <View style={styles.insufficientBadge}>
-          <Text style={styles.insufficientText}>참고할 기록이 조금 더 필요해요</Text>
-        </View>
+      {/* 의견이 부족하면 요약 문장(서버 대체 문장일 수 있음)을 보이지 않고 참여자 의견만 둔다. */}
+      {showReportCategorySummary(category) ? (
+        <BalancedText style={styles.categorySummary} text={category.summary} />
       ) : null}
       {category.participantOpinions.length > 0 ? (
         <View style={styles.opinionList}>
@@ -415,9 +410,7 @@ function CategoryCard({
             </View>
           ))}
         </View>
-      ) : (
-        <Text style={styles.noOpinionText}>이 카테고리에는 익명 의견 요약이 없어요.</Text>
-      )}
+      ) : null}
       {onReport ? <AiContentReportLink onReport={onReport} reported={reported} /> : null}
     </View>
   );
@@ -571,11 +564,12 @@ export default function ReportDetailScreen() {
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
   const publicPhotos = detailPublicPhotos(report.publication);
-  const completionRate = clampPercent(report.metrics.averageCompletionRate);
-  const totalChecklistNote = checklistTotalNote(
-    report.metrics.totalChecklistItemCount,
+  const summaryIsFallback = isFallbackReportSummary(report.aiGeneration);
+  const checklistSummary = checklistSummarySegments(
     report.study.participantCount,
+    report.metrics.completedChecklistItemCount,
   );
+  const visibleCategories = visibleReportCategories(report.categories);
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
     heroTitleLayout?.reportId === report.reportId
@@ -701,9 +695,13 @@ export default function ReportDetailScreen() {
             {report.summary?.trim() ? <AiGenerationBadge value={report.aiGeneration} /> : null}
           </View>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
-            <ExpandableSummary key={report.reportId} summary={report.summary} />
+            <ExpandableSummary
+              key={report.reportId}
+              summary={summaryIsFallback ? REPORT_FALLBACK_SUMMARY : report.summary}
+            />
             <PalbangiListenButton key={`listen-${report.reportId}`} reportId={report.reportId} />
-            {CONTENT_REPORT_ENABLED ? (
+            {/* AI 요약이 없는 리포트에는 신고할 AI 요약이 없다. */}
+            {CONTENT_REPORT_ENABLED && !summaryIsFallback ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}
           </View>
@@ -791,13 +789,13 @@ export default function ReportDetailScreen() {
             onPress={() => setChecklistOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
+            {/* 참여 인원과 실제로 완료 체크한 항목 수만 말한다(체크리스트에 있는 전체 항목 수는 쓰지 않음). */}
             <Text style={styles.storyTitle}>
-              총{' '}
-              <Text style={styles.positiveText}>
-                {report.metrics.totalChecklistItemCount}개의 체크 항목
-              </Text>
-              을{`\n`}
-              확인했어요
+              {checklistSummary.map((segment, index) => (
+                <Text key={index} style={segment.emphasis ? styles.positiveText : undefined}>
+                  {segment.text}
+                </Text>
+              ))}
             </Text>
             <Ionicons
               color={MUTED}
@@ -805,33 +803,11 @@ export default function ReportDetailScreen() {
               size={23}
             />
           </Pressable>
-          {totalChecklistNote !== null ? (
-            <View style={styles.checkNoteBox}>
-              {totalChecklistNote.map((line, lineIndex) => (
-                <Text key={lineIndex} style={styles.checkNote}>
-                  {line.map((segment, segmentIndex) => (
-                    <Text
-                      key={segmentIndex}
-                      style={segment.emphasis ? styles.checkNoteEmphasis : undefined}
-                    >
-                      {segment.text}
-                    </Text>
-                  ))}
-                </Text>
-              ))}
-            </View>
-          ) : null}
           {checklistOpen ? (
             report.categories.length > 0 ? (
               <View style={styles.checkGrid}>
-                <Text style={styles.checkChipNote}>
-                  {checklistChipNote(report.study.participantCount)}
-                </Text>
                 {report.categories.map((category) => (
                   <View key={category.category} style={styles.checkChip}>
-                    <View style={styles.checkCountBadge}>
-                      <Text style={styles.checkCountText}>{category.checklistItemCount}</Text>
-                    </View>
                     <Text numberOfLines={1} style={styles.checkText}>
                       {category.category}
                     </Text>
@@ -853,32 +829,14 @@ export default function ReportDetailScreen() {
             onPress={() => setOpinionsOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
-            <Text style={styles.storyTitle}>
-              체크리스트를{' '}
-              <Text style={styles.positiveText}>평균 {formatPercent(completionRate)}%</Text>
-              {`\n`}
-              완료했어요
-            </Text>
+            {/* 평균 완료율·완료 개수는 위 체크 통계와 겹치고 산식과 이름이 맞지 않아 보이지 않는다. */}
+            <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
             <Ionicons color={MUTED} name={opinionsOpen ? 'chevron-up' : 'chevron-down'} size={23} />
           </Pressable>
-          <View style={styles.progressTrack}>
-            <LinearGradient
-              colors={[MINT_END, PRIMARY_MINT]}
-              end={{ x: 1, y: 0 }}
-              start={{ x: 0, y: 0 }}
-              style={[styles.progressFill, { width: `${completionRate}%` }]}
-            />
-          </View>
-          <View style={styles.progressMeta}>
-            <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
-            <Text style={styles.progressBest}>
-              {report.metrics.completedChecklistItemCount}개 완료
-            </Text>
-          </View>
           {opinionsOpen ? (
-            report.categories.length > 0 ? (
+            visibleCategories.length > 0 ? (
               <View style={styles.categoryList}>
-                {report.categories.map((category) => (
+                {visibleCategories.map((category) => (
                   <CategoryCard
                     category={category}
                     key={category.category}
@@ -889,7 +847,7 @@ export default function ReportDetailScreen() {
                 ))}
               </View>
             ) : (
-              <Text style={styles.accordionEmpty}>함께 살펴볼 익명 의견이 아직 없어요.</Text>
+              <Text style={styles.accordionEmpty}>{REPORT_CATEGORY_EMPTY_MESSAGE}</Text>
             )
           ) : null}
         </View>
@@ -1214,21 +1172,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  checkNoteBox: { marginTop: 8, gap: 2 },
-  checkNote: {
-    color: MUTED,
-    fontFamily: 'IBMPlexSansKR_600SemiBold',
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  checkNoteEmphasis: { color: DEEP_MINT, fontFamily: 'IBMPlexSansKR_700Bold' },
-  checkChipNote: {
-    width: '100%',
-    color: MUTED,
-    fontFamily: 'IBMPlexSansKR_600SemiBold',
-    fontSize: 13,
-    lineHeight: 18,
-  },
   checkGrid: { marginTop: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   checkChip: {
     width: '48.5%',
@@ -1239,21 +1182,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  checkCountBadge: {
-    minWidth: 22,
-    height: 22,
-    paddingHorizontal: 6,
-    borderRadius: 11,
-    backgroundColor: DEEP_MINT,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCountText: {
-    color: '#FFFFFF',
-    fontFamily: 'IBMPlexSansKR_700Bold',
-    fontSize: 12,
-    lineHeight: 15,
   },
   checkText: {
     flex: 1,
@@ -1273,23 +1201,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     textAlign: 'center',
   },
-  progressTrack: {
-    height: 12,
-    marginTop: 20,
-    borderRadius: 9,
-    backgroundColor: '#EEF2F0',
-    overflow: 'hidden',
-  },
-  progressFill: { height: '100%', borderRadius: 9 },
-  progressMeta: {
-    marginTop: 10,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-    rowGap: 4,
-  },
   progressHint: {
     flexShrink: 1,
     minWidth: 0,
@@ -1297,12 +1208,6 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     fontSize: 16,
     lineHeight: 22,
-  },
-  progressBest: {
-    flexShrink: 0,
-    color: DEEP_MINT,
-    fontFamily: 'IBMPlexSansKR_700Bold',
-    fontSize: 14,
   },
   categoryList: { marginTop: 18, gap: 10 },
   categoryCard: { padding: 16, borderRadius: 16, backgroundColor: SOFT_BACKGROUND },
@@ -1331,19 +1236,6 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     fontSize: 16,
     lineHeight: 24,
-  },
-  insufficientBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 10,
-    backgroundColor: '#FFF0EC',
-  },
-  insufficientText: {
-    color: CORAL_END,
-    fontFamily: 'IBMPlexSansKR_600SemiBold',
-    fontSize: 12,
   },
   opinionList: { marginTop: 14, gap: 11 },
   opinionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
@@ -1381,13 +1273,6 @@ const styles = StyleSheet.create({
     backgroundColor: DEEP_MINT,
   },
   opinionToneDotCaution: { backgroundColor: CORAL_END },
-  noOpinionText: {
-    marginTop: 12,
-    color: MUTED,
-    fontFamily: 'IBMPlexSansKR_600SemiBold',
-    fontSize: 16,
-    lineHeight: 22,
-  },
   participantRow: { marginTop: 20, flexDirection: 'row' },
   participantAvatar: {
     width: 40,

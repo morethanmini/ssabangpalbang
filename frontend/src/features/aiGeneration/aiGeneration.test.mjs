@@ -6,9 +6,67 @@ import {
   aiGenerationDisplay,
   canShowReportRetry,
   checklistItemSourceLabel,
+  checklistSummarySegments,
+  isFallbackReportSummary,
+  REPORT_CATEGORY_EMPTY_MESSAGE,
+  REPORT_FALLBACK_SUMMARY,
   reportFailureAction,
   reportRetryErrorMessage,
+  showReportCategorySummary,
+  visibleReportCategories,
 } from './aiGeneration.ts';
+
+const joinSegments = (segments) => segments.map((segment) => segment.text).join('');
+
+test('리포트 요약: AI 요약 없이 만든 리포트(DEFAULT_FORM)만 고정 요약 자리 문구로 바꾼다', () => {
+  assert.equal(REPORT_FALLBACK_SUMMARY, '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.');
+  for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
+    assert.equal(isFallbackReportSummary({ state: 'DEFAULT_FORM', aiCall }), true);
+  }
+  for (const state of ['AI_GENERATED', 'REUSED', 'FAILED', 'UNKNOWN', 'IN_PROGRESS']) {
+    assert.equal(isFallbackReportSummary({ state, aiCall: 'CALLED' }), false, state);
+  }
+  assert.equal(isFallbackReportSummary(null), false);
+  assert.equal(isFallbackReportSummary(undefined), false);
+  // 고정 요약 자리 문구에는 기술 용어·부정 표현이 없다.
+  for (const word of ['TEXT', 'STT', '분석 가능한', '단정적', '체크리스트 통계']) {
+    assert.ok(!REPORT_FALLBACK_SUMMARY.includes(word), word);
+  }
+});
+
+test('카테고리 카드: 참여자 의견이 없는 카테고리만 숨기고 순서는 그대로 둔다', () => {
+  const categories = [
+    { category: '주차', dataSufficient: false, participantOpinions: [] },
+    { category: '생활', dataSufficient: true, participantOpinions: [{ summary: '편리' }] },
+    { category: '소음', dataSufficient: false, participantOpinions: [{ summary: '조용' }] },
+    { category: '교육', dataSufficient: true, participantOpinions: [] },
+  ];
+  assert.deepEqual(
+    visibleReportCategories(categories).map((category) => category.category),
+    ['생활', '소음'],
+  );
+  assert.deepEqual(visibleReportCategories([]), []);
+});
+
+test('카테고리 카드: 요약 문장은 서버가 의견이 충분하다고 본 경우만 보인다', () => {
+  assert.equal(showReportCategorySummary({ dataSufficient: true, participantOpinions: [1] }), true);
+  assert.equal(showReportCategorySummary({ dataSufficient: false, participantOpinions: [1] }), false);
+  assert.equal(
+    REPORT_CATEGORY_EMPTY_MESSAGE,
+    '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.',
+  );
+});
+
+test('체크 통계: 참여 인원과 완료 체크 수로 한 줄을 만들고, 체크가 없으면 없다고만 한다', () => {
+  assert.equal(joinSegments(checklistSummarySegments(3, 8)), '총 3명이 8개 항목을 체크했어요.');
+  assert.deepEqual(
+    checklistSummarySegments(3, 8).filter((segment) => segment.emphasis).map((s) => s.text),
+    ['3명', '8개 항목'],
+  );
+  assert.equal(joinSegments(checklistSummarySegments(1, 0)), '아직 체크된 항목이 없어요.');
+  assert.equal(joinSegments(checklistSummarySegments(0, 0)), '아직 체크된 항목이 없어요.');
+  assert.equal(joinSegments(checklistSummarySegments(2, Number.NaN)), '아직 체크된 항목이 없어요.');
+});
 
 test('AI로 생성된 결과는 AI 배지를 보여 준다', () => {
   assert.deepEqual(aiGenerationDisplay({ state: 'AI_GENERATED', aiCall: 'CALLED' }), {
