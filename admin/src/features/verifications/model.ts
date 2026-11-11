@@ -1,5 +1,6 @@
 import { EMPTY_LABEL } from '@/utils/format';
 
+import { SUPPLEMENT_REASONS } from './types';
 import type {
   DocumentType,
   EndReason,
@@ -166,6 +167,23 @@ export function initialChecks(detail: ResidenceDetail): MatchChecks {
     recentIssued: detail.checks.recentIssued === true,
     issuerVerified: detail.checks.issuerVerified === true,
   };
+}
+
+/** 반려 때 보낼 대조 결과. 저장된 값이 없고(null) 체크도 안 한 항목은 빼서 "불일치"가 아니라 미확인으로 남겨요. */
+export function rejectChecks(detail: ResidenceDetail, checks: MatchChecks): Partial<MatchChecks> {
+  return Object.fromEntries(
+    MATCH_KEYS.filter((key) => checks[key] || detail.checks[key] !== null).map((key) => [
+      key,
+      checks[key],
+    ]),
+  );
+}
+
+/** 본인확인이 붙어 있으면 "본인확인 다시 받기" 보완은 서버가 409로 막아요(새 본인확인을 받을 수 없어 재제출이 막힘). */
+export function supplementReasonsFor(detail: ResidenceDetail): SupplementReason[] {
+  return SUPPLEMENT_REASONS.filter(
+    (reason) => !(detail.identityLinked && reason === 'IDENTITY_REVERIFY'),
+  );
 }
 
 /** 심사자가 먼저 봐야 할 것(누락·의심·막힘). */
