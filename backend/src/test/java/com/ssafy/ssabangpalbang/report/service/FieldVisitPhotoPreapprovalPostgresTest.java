@@ -236,6 +236,45 @@ class FieldVisitPhotoPreapprovalPostgresTest {
                 .satisfies(photo -> assertThat(photo.approved()).isFalse());
     }
 
+    /** AI-006: 사진 한 장을 여러 항목에 적용해도 승인 목록에는 한 번만 나오고, 승인·철회는 사진 단위다. */
+    @Test
+    void 같은_사진을_여러_항목에_적용해도_승인_목록에는_한_번만_나오고_한_번_승인_한_번_철회로_끝난다() {
+        long sharedFile = file(participant);
+        long first = record(participant, "PHOTO", null, sharedFile);
+        long second = record(participant, "PHOTO", null, sharedFile);
+        long third = record(participant, "PHOTO", null, sharedFile);
+        addDerivative(first, 1, "READY");
+        long other = photo(participant, "READY");
+        long copy = latestDerivative(first);
+
+        assertThat(preapproval.myPhotos(participant, studyId).photos())
+                .extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
+                .containsExactly(first, other);
+
+        preapproval.approve(participant, studyId, first, copy);
+
+        assertThat(preapproval.myPhotos(participant, studyId).photos())
+                .extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
+                .containsExactly(true, false);
+        // 같은 사진의 다른 기록으로 다시 승인해도 되고(중복 요청), 어느 기록으로 철회해도 사진 전체가 철회된다.
+        preapproval.approve(participant, studyId, second, copy);
+        preapproval.revoke(participant, studyId, third);
+
+        assertThat(preapproval.myPhotos(participant, studyId).photos())
+                .extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
+                .containsExactly(false, false);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM report_publication_photo_approval WHERE derivative_id = ?", Long.class, copy))
+                .isZero();
+
+        preapproval.approve(participant, studyId, third, copy);
+        long reportId = endAndCreateReport();
+
+        ReportPublicationPreviewResponse preview = publication.preview(participant, reportId);
+        assertThat(preview.myPhotos()).hasSize(2);
+        assertThat(preview.includedPhotoCount()).isEqualTo(1);
+    }
+
     @Test
     void 남의_사진은_철회할_수_없고_참여_조건이_안_되면_막힌다() {
         long leadersPhoto = photo(leader, "READY");
