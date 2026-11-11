@@ -38184,7 +38184,7 @@ PM-009대로 콘텐츠 조치와 따로 부과한다. 대상은 활성 회원만
 ```
 
 - `type`: `WARNING`(경고, 기록·알림만) · `COMMUNICATION_RESTRICTION`(소통 제한). `reasonCode` 필수, `publicReason` 200자, `internalMemo` 1000자, `decisionId`는 선택(없는 판정이면 `400`).
-- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 이미 끝나지 않은 제한이 있으면 그 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 정책 버전 `PM-009 v1`이 함께 저장된다.
+- 소통 제한은 부과 시각부터 168시간(설정 `ssabangpalbang.moderation.restriction-hours`). 지금 제한 중이면 이어진 제한의 마지막 종료 시각에 이어 붙인다(새 행, 기존 행은 고치지 않음). 조기 해제로 공백이 생겨 아직 시작 안 한 제한만 남았으면 지금 시작한다(그 제한과 겹치는 구간은 하나로 센다). 정책 버전 `PM-009 v1`이 함께 저장된다.
 - 대상 회원에게 `MEMBER_SANCTION` 알림(`SYSTEM`): 사유 분류·`publicReason`, 소통 제한이면 시작·종료(한국 시간)와 막히는 기능, 14일 이의제기 안내.
 - 이력 조회는 최근 시작 순. 응답 항목: `sanctionId`, `memberId`, `type`, `reasonCode`, `publicReason`, `internalMemo`, `decisionId`, `startsAt`, `endsAt`(경고는 null), `active`(지금 효력이 있는 소통 제한), `adminLoginId`, `releasedAt`, `releaseReason`(BE-026), `policyVersion`, `createdAt`. 성공 code `ADMIN_MEMBER_SANCTION_CREATE_SUCCESS`·`ADMIN_MEMBER_SANCTION_LIST_SUCCESS`.
 - 탈퇴 유예가 끝나 회원을 파기할 때 제재 기록도 지운다.

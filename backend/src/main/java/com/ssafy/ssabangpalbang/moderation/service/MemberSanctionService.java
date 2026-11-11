@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 회원 제재 부과·조기 해제·이력 조회(BE-022·BE-026, PM-009). COMMUNITY 관리자만 부른다(경로 규칙). 판정과 별개로 부른다.
@@ -57,7 +58,8 @@ public class MemberSanctionService {
         }
         Instant now = clock.instant();
         boolean restriction = request.type() == MemberSanctionType.COMMUNICATION_RESTRICTION;
-        Instant startsAt = restriction ? repository.findLatestRestrictionEnd(memberId, now).orElse(now) : now;
+        // 지금 이어진 제한의 끝에 붙인다. 조기 해제로 공백이 생겨 시작 전 제한만 남았으면 지금 시작한다(PM-009 #5 "제한 중 재위반").
+        Instant startsAt = restriction ? repository.findRestrictedUntil(memberId, now).orElse(now) : now;
         Row row = repository.insert(new NewSanction(
                 memberId,
                 request.type(),
@@ -81,6 +83,8 @@ public class MemberSanctionService {
      */
     @Transactional
     public MemberSanctionResponse release(AdminPrincipal admin, Long memberId, Long sanctionId, MemberSanctionReleaseRequest request) {
+        // 부과와 같은 회원 행 잠금으로 한 줄로 세운다. 안 그러면 동시 부과가 커밋 전 종료 시각에 이어 붙어 공백이 생긴다.
+        repository.lockMember(memberId);
         Instant now = clock.instant();
         Row row = repository.release(memberId, sanctionId, now, admin.adminId(), request.releaseReason())
                 .orElseThrow(() -> new BusinessException(repository.exists(memberId, sanctionId)
@@ -147,11 +151,19 @@ public class MemberSanctionService {
                 .filter(row -> row.endsAt() != null && row.releasedAt() == null && now.isBefore(row.endsAt()))
                 .toList();
         if (!remaining.isEmpty()) {
-            Instant from = remaining.stream().map(Row::startsAt).min(Instant::compareTo).orElseThrow();
-            Instant until = remaining.stream().map(Row::endsAt).max(Instant::compareTo).orElseThrow();
-            body += from.isAfter(now)
-                    ? " 예정된 다른 소통 제한은 그대로라 " + KST.format(from) + "부터 " + KST.format(until) + "까지(한국 시간) 쓰기가 제한돼요."
-                    : " 다른 소통 제한은 그대로라 " + KST.format(until) + "까지(한국 시간) 쓰기 제한이 이어져요.";
+            // 이어진 구간 단위로 안내한다. 가운데가 풀려 공백이 생기면 지금 구간과 다음 구간을 따로 적는다.
+            Optional<Instant> current = repository.findRestrictedUntil(released.memberId(), now);
+            Instant after = current.orElse(now);
+            Optional<Instant> next = remaining.stream().map(Row::startsAt).filter(start -> start.isAfter(after))
+                    .min(Instant::compareTo);
+            if (current.isPresent()) {
+                body += " 다른 소통 제한은 그대로라 " + KST.format(current.get()) + "까지(한국 시간) 쓰기 제한이 이어져요.";
+            }
+            if (next.isPresent()) {
+                Instant until = repository.findRestrictedUntil(released.memberId(), next.get()).orElseThrow();
+                body += (current.isPresent() ? " 그 뒤 " : " 예정된 다른 소통 제한은 그대로라 ")
+                        + KST.format(next.get()) + "부터 " + KST.format(until) + "까지(한국 시간) 쓰기가 제한돼요.";
+            }
         } else if (released.type() == MemberSanctionType.COMMUNICATION_RESTRICTION) {
             body += " 지금부터 글·댓글·채팅·쪽지·리뷰를 다시 쓸 수 있어요.";
         }

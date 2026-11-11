@@ -709,6 +709,52 @@ class ModerationDecisionPostgresTest {
     }
 
     @Test
+    void 앞_제한을_풀어_시작_전_제한만_남았을_때_다시_부과하면_지금_시작하고_해제_알림은_구간을_나눠_안내한다() {
+        MemberSanctionResponse first = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse second = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        sanctionService.release(community, authorId, first.sanctionId(), new MemberSanctionReleaseRequest("운영 검토", false));
+
+        Instant before = Instant.now();
+        MemberSanctionResponse third = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+
+        assertThat(third.startsAt()).as("시작 전인 second 끝으로 밀리지 않는다").isBetween(before.minusSeconds(1), Instant.now());
+        assertThat(third.active()).isTrue();
+        assertThat(sanctionService.listMine(authorId).restrictedUntil()).as("third와 겹치는 second까지 하나로 센다")
+                .isEqualTo(second.endsAt());
+
+        sanctionService.release(community, authorId, second.sanctionId(), new MemberSanctionReleaseRequest("재검토", true));
+        DateTimeFormatter kst = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Seoul"));
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION_RELEASED".equals(row.get("type")))
+                .extracting(row -> (String) row.get("body"))
+                .last()
+                .satisfies(body -> assertThat(body)
+                        .contains("다른 소통 제한은 그대로라 " + kst.format(third.endsAt()) + "까지")
+                        .doesNotContain("그 뒤"));
+    }
+
+    @Test
+    void 가운데_제한을_풀면_해제_알림은_지금_구간과_다음_구간을_따로_안내한다() {
+        MemberSanctionResponse first = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse second = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+        MemberSanctionResponse third = sanctionService.impose(community, authorId,
+                new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null));
+
+        sanctionService.release(community, authorId, second.sanctionId(), new MemberSanctionReleaseRequest("운영 검토", false));
+
+        DateTimeFormatter kst = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Seoul"));
+        assertThat(notifications(authorId)).filteredOn(row -> "MEMBER_SANCTION_RELEASED".equals(row.get("type")))
+                .singleElement()
+                .satisfies(row -> assertThat((String) row.get("body"))
+                        .contains("다른 소통 제한은 그대로라 " + kst.format(first.endsAt()) + "까지")
+                        .contains("그 뒤 " + kst.format(third.startsAt()) + "부터 " + kst.format(third.endsAt()) + "까지"));
+    }
+
+    @Test
     void 같은_제재를_동시에_해제하면_한_명만_성공하고_다른_한_명은_409다() throws Exception {
         Long sanctionId = sanctionService.impose(community, authorId,
                 new MemberSanctionRequest(MemberSanctionType.COMMUNICATION_RESTRICTION, ContentReportReason.ABUSE, null, null, null))
