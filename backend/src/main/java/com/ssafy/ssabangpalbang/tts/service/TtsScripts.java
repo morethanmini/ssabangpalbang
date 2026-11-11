@@ -33,7 +33,7 @@ public final class TtsScripts {
 
     /** 리포트 요약 듣기: AI가 만든 요약을 문장 경계에서 잘라 읽는다. */
     public static String reportSummary(String summary) {
-        return "팔방이가 리포트를 요약해 드릴게요. " + cut(normalize(summary), MAX_LENGTH - 25);
+        return "리포트를 요약해 드릴게요. " + cut(normalize(summary), MAX_LENGTH - 25);
     }
 
     /** 사진 분석 추천 한 줄. title이 null이면 제목을 못 읽는 항목(사용자가 직접 추가한 항목). */

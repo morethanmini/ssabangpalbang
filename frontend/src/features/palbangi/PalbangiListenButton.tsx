@@ -19,7 +19,7 @@ export function PalbangiListenButton({ reportId }: { reportId: number }) {
 
   return (
     <Pressable
-      accessibilityLabel="팔방이 목소리로 리포트 요약 듣기"
+      accessibilityLabel="음성으로 리포트 요약 듣기"
       accessibilityRole="button"
       accessibilityState={{ busy: preparing }}
       disabled={preparing}
@@ -32,7 +32,7 @@ export function PalbangiListenButton({ reportId }: { reportId: number }) {
       ) : (
         <Ionicons color={DARK_GREEN_COLOR} name="volume-high" size={16} />
       )}
-      <Text style={styles.text}>{preparing ? '팔방이 준비 중…' : '요약 듣기'}</Text>
+      <Text style={styles.text}>{preparing ? '음성 준비 중…' : '요약 듣기'}</Text>
     </Pressable>
   );
 }
