@@ -19294,7 +19294,12 @@ URI: /api/v1/apartments/{apartmentId}/reports
 
 ```
 GET /api/v1/apartments/15/reports?page=0&size=20
+GET /api/v1/apartments/15/reports?page=0&size=20&publishedOnly=true
 ```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `publishedOnly` | Boolean | N | `true`면 살아 있는 공개본이 있는 리포트만 반환한다(MENTOR-05, S15P31F104-246). 생략·`false`면 기존과 같다 |
 
 #### Request Header
 
@@ -19319,6 +19324,7 @@ GET /api/v1/apartments/25/reports
 - 동일 `reportId`는 한 번만 반환한다.
 - `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐거나 운영자가 숨겼으면(BE-027) `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
 - 목록·건수는 공개본 유무로 거르지 않는다. 기존 완료 리포트의 공개 요약·분석은 활성 로그인 회원이 계속 본다(PM-001 기존 정책 2·권한표, BE-013).
+- `publishedOnly=true`일 때만 공개본으로 거른다. 조건은 공개본 조회(`GET /api/v1/report-publications/{publicationId}`)와 같다: 공개본 `PUBLISHED`·운영자 숨김 아님, 리포트 `DONE`, 스터디 미삭제·미취소(`canceled_at` 포함). `totalElements`는 아파트 상세·지도의 `publishedReportCount`와 일치한다. 철회·숨김·스터디 삭제는 다음 조회부터 바로 빠진다(서버 캐시 없음).
 
 ### 추가 상세 처리 기준
 
@@ -22622,6 +22628,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
         "latestTransactionAvailable": true,
         "recruitingStudyCount": 2,
         "completedReportCount": 1,
+        "publishedReportCount": 1,
         "favoritedByMe": true
       },
       {
@@ -22634,6 +22641,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
         "latestTransactionAvailable": false,
         "recruitingStudyCount": 0,
         "completedReportCount": 0,
+        "publishedReportCount": 0,
         "favoritedByMe": false
       }
     ],
@@ -22661,6 +22669,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
 | `apartments[].latestTransactionAvailable` | Boolean | 최근 정상 실거래 존재 여부 |
 | `apartments[].recruitingStudyCount` | Integer | 모집 중인 스터디 수 |
 | `apartments[].completedReportCount` | Integer | 완료된 완료 리포트 수 |
+| `apartments[].publishedReportCount` | Integer | 살아 있는 공개본이 있는 리포트 수(MENTOR-05). 조건은 `GET /api/v1/apartments/{apartmentId}/reports?publishedOnly=true`와 같다 |
 | `apartments[].favoritedByMe` | Boolean | 로그인 회원의 아파트 찜 여부 |
 | `count` | Integer | 반환된 아파트 수 |
 
@@ -23586,6 +23595,7 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
 
 - `recruitingStudyCount`는 실제 아파트별 모집 스터디 목록의 개수와 일치해야 한다.
 - `completedReportCount`는 실제 공개 완료 리포트 목록의 개수와 일치해야 한다.
+- `publishedReportCount`(MENTOR-05, S15P31F104-246)는 살아 있는 공개본이 있는 리포트 수로, `GET /api/v1/apartments/{apartmentId}/reports?publishedOnly=true`의 `totalElements`와 일치해야 한다. 공개본이 없는 완료 리포트, 철회·운영자 숨김 공개본, 삭제·취소된 스터디의 리포트는 세지 않는다.
 - `favoritedByMe`는 현재 로그인한 회원의 찜 관계와 일치해야 한다.
 - 리포트 개수와 챗봇의 `basisType`은 같은 트랜잭션 시점 또는 일관된 조회 시점을 기준으로 계산한다.
 - 각 집계값을 별도 반복 조회하지 않고 집계 쿼리 또는 배치 조회를 사용한다.
@@ -23669,6 +23679,7 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
     "latestTransactionAvailable": true,
     "recruitingStudyCount": 3,
     "completedReportCount": 5,
+    "publishedReportCount": 2,
     "favoritedByMe": true,
     "transactionDataStatus": {
       "status": "UP_TO_DATE",
@@ -37368,6 +37379,7 @@ POST 요청:
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
 단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
+단지별 공개본 수는 아파트 상세·지도 가시 영역 응답의 `publishedReportCount`, 공개본만 모은 목록은 같은 API의 `publishedOnly=true`다(MENTOR-05, S15P31F104-246).
 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 탈퇴·비활성 회원은 공통 필터가 `403 AUTH_MEMBER_WITHDRAWN`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`. 공개본 조회 응답은 사본 서명 URL이 있어 `Cache-Control: no-store`다.
 
