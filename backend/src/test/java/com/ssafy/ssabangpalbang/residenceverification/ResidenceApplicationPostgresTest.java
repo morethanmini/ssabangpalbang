@@ -438,6 +438,42 @@ class ResidenceApplicationPostgresTest {
         assertThat(service.approve(REVIEWER, id, ALL_MATCHED).identityVerificationRequestId()).isEqualTo(renewed);
     }
 
+    @Test
+    void 본인확인이_붙어_있으면_본인확인_재요청_보완은_409라_재제출이_막히지_않는다() {
+        long member = member();
+        UUID id = service.submit(member, new Submit(apartment(), DocumentType.MAIL, List.of(file(member)), verified(member)))
+                .applicationId();
+        assertThat(service.detail(REVIEWER, id).identityLinked()).isTrue();
+
+        fails(ErrorCode.RESIDENCE_APPLICATION_STATE_CONFLICT,
+                () -> service.requestSupplement(REVIEWER, id, new Supplement(SupplementReason.IDENTITY_REVERIFY, null)));
+
+        assertThat(service.me(member).latest().status()).isEqualTo(Status.SUBMITTED);
+        assertThat(notifications(member)).isEmpty();
+    }
+
+    @Test
+    void 만료_작업_전이라도_기간이_지난_인증은_이사로_내릴_수_없고_교체되면_끝_시각은_유효기간에서_멈춘다() {
+        long member = member();
+        UUID oldId = approved(member, apartment());
+        Instant validUntil = service.detail(REVIEWER, oldId).application().validUntil();
+
+        clock.set(validUntil.plus(Duration.ofMinutes(5)));
+        fails(ErrorCode.RESIDENCE_APPLICATION_STATE_CONFLICT, () -> service.moveOut(member, oldId));
+        approved(member, apartment());
+
+        assertThat(service.detail(REVIEWER, oldId).application())
+                .satisfies(old -> {
+                    assertThat(old.endReason()).isEqualTo(ResidenceApplicationTypes.EndReason.REPLACED);
+                    assertThat(old.endedAt()).isEqualTo(validUntil);
+                });
+    }
+
+    @Test
+    void 심사_목록은_큰_페이지_번호에도_빈_페이지를_준다() {
+        assertThat(service.list(REVIEWER, null, 200_000_000, 50).content()).isEmpty();
+    }
+
     private UUID approved(long member, long apartment) {
         UUID id = service.submit(member, new Submit(apartment, DocumentType.MAIL, List.of(file(member)), verified(member)))
                 .applicationId();
