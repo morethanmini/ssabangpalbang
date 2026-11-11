@@ -230,8 +230,8 @@ export async function authenticatedFetch(
     return response;
   };
 
-  // 이용 규칙 동의가 필요하다는 거절(FE-012)이면 규칙을 보여 주고, 동의하면 같은 요청을 한 번 더 보낸다.
-  const handleConsent = async (response: Response, token: string): Promise<Response> => {
+  // 403 거절 처리: 소통 제한(FE-011)은 공통 안내, 이용 규칙 동의 필요(FE-012)는 규칙을 보여 주고 동의하면 같은 요청을 한 번 더 보낸다.
+  const handleForbidden = async (response: Response, token: string): Promise<Response> => {
     if (response.status !== 403) return response;
     const payload = await readEnvelope<unknown>(response.clone());
     // 소통 제한 거절(FE-011)은 어느 화면에서 났든 같은 안내를 띄운다. 응답은 그대로 돌려줘 화면 흐름은 바꾸지 않는다.
@@ -255,7 +255,7 @@ export async function authenticatedFetch(
     return expireSession(expectedSessionVersion, authenticationFailure.message);
   }
   if (authenticationFailure?.code !== 'AUTH_ACCESS_TOKEN_EXPIRED') {
-    return handleConsent(firstResponse, accessToken);
+    return handleForbidden(firstResponse, accessToken);
   }
 
   const latestAccessToken = useAuthStore.getState().accessToken;
@@ -282,5 +282,5 @@ export async function authenticatedFetch(
       retryAuthenticationFailure.message,
     );
   }
-  return handleConsent(retryResponse, retryAccessToken);
+  return handleForbidden(retryResponse, retryAccessToken);
 }
