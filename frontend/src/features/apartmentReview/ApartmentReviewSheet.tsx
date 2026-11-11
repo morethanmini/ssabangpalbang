@@ -29,9 +29,12 @@ import {
 import {
   experienceTypeLabel,
   formatReviewRating,
+  isCertifiedWhenWritten,
   ratingDistribution,
+  reviewCertificationBadges,
   type ApartmentReview,
   type ApartmentReviewExperienceType,
+  type ReviewCertificationBadge,
 } from '@/features/apartmentReview/apartmentReview';
 import {
   apartmentReviewQueryKeys,
@@ -67,6 +70,33 @@ function isSessionTransition(error: unknown): boolean {
   return error instanceof AuthSessionExpiredError || error instanceof AuthSessionChangedError;
 }
 
+/** 임장 인증·거주 인증 배지 줄. 인증이 없으면 아무것도 그리지 않는다(경험 유형만 보인다). */
+function CertificationBadges({ badges }: { badges: ReviewCertificationBadge[] }) {
+  if (badges.length === 0) return null;
+  return (
+    <View style={styles.badges}>
+      {badges.map((badge) => {
+        const current = badge.timing === 'CURRENT';
+        return (
+          <View
+            key={badge.kind}
+            accessibilityLabel={`${badge.label}. ${badge.description}`}
+            accessible
+            style={[styles.badge, !current && styles.badgeMuted]}
+          >
+            <Ionicons
+              color={current ? PRIMARY_COLOR : MUTED_TEXT_COLOR}
+              name={badge.kind === 'VISIT' ? 'walk-outline' : 'home-outline'}
+              size={13}
+            />
+            <Text style={[styles.badgeText, !current && styles.badgeTextMuted]}>{badge.label}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 interface ApartmentReviewSheetProps {
   visible: boolean;
   apartmentId: number;
@@ -78,7 +108,8 @@ interface ApartmentReviewSheetProps {
 
 /**
  * 아파트 리뷰 목록 시트(FE-037): 평균·개수·분포, 경험 유형 필터, 내 리뷰 수정·삭제, 남의 리뷰 신고.
- * 임장 인증·거주 인증 배지와 "인증 리뷰만 보기"는 서버 2단계가 나오면 붙인다.
+ * 임장 인증·거주 인증 배지는 서버 값 그대로 그린다. "인증 리뷰만 보기"는 서버 필터가 없어
+ * 불러온 목록에서만 거르고, 평균·개수는 전체 기준 그대로다.
  */
 export function ApartmentReviewSheet({
   visible,
@@ -90,6 +121,7 @@ export function ApartmentReviewSheet({
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ApartmentReviewExperienceType | null>(null);
+  const [certifiedOnly, setCertifiedOnly] = useState(false);
   const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   const summaryQuery = useQuery({
@@ -136,6 +168,7 @@ export function ApartmentReviewSheet({
   const summary = summaryQuery.data;
   const reviews: ApartmentReview[] = listQuery.data?.pages.flatMap((page) => page.content) ?? [];
   const otherReviews = reviews.filter((review) => !review.mine);
+  const shownReviews = certifiedOnly ? otherReviews.filter(isCertifiedWhenWritten) : otherReviews;
   const loadError = summaryQuery.isError || listQuery.isError;
   const loadErrorMessage =
     (summaryQuery.error ?? listQuery.error) instanceof Error
@@ -238,6 +271,21 @@ export function ApartmentReviewSheet({
               })}
             </View>
 
+            <Pressable
+              accessibilityHint="쓸 때 임장 인증이나 거주 인증이 있던 리뷰만 보여요"
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: certifiedOnly }}
+              onPress={() => setCertifiedOnly((value) => !value)}
+              style={({ pressed }) => [styles.certifiedToggle, pressed && styles.pressed]}
+            >
+              <Ionicons
+                color={certifiedOnly ? PRIMARY_COLOR : MUTED_TEXT_COLOR}
+                name={certifiedOnly ? 'checkbox' : 'square-outline'}
+                size={20}
+              />
+              <Text style={styles.certifiedToggleText}>인증 리뷰만 보기</Text>
+            </Pressable>
+
             {myReviewQuery.isSuccess ? (
               myReview === null ? (
                 <Pressable
@@ -257,6 +305,7 @@ export function ApartmentReviewSheet({
                       {experienceTypeLabel(myReview.experienceType)}
                     </Text>
                   </View>
+                  <CertificationBadges badges={reviewCertificationBadges(myReview)} />
                   {myReview.status === 'HIDDEN' ? (
                     <Text style={styles.hiddenNotice}>
                       운영 정책에 따라 숨겨진 리뷰예요. 나에게만 보여요.
@@ -307,17 +356,21 @@ export function ApartmentReviewSheet({
               <View style={styles.state}>
                 <ActivityIndicator color={PRIMARY_COLOR} />
               </View>
-            ) : otherReviews.length === 0 ? (
+            ) : shownReviews.length === 0 ? (
               <View style={styles.state}>
                 <Ionicons color={MUTED_TEXT_COLOR} name="chatbubble-ellipses-outline" size={28} />
                 <Text style={styles.stateText}>
-                  {myReview === null
-                    ? '아직 리뷰가 없어요. 첫 리뷰를 남겨 주세요.'
-                    : '아직 다른 사람의 리뷰가 없어요.'}
+                  {certifiedOnly && otherReviews.length > 0
+                    ? listQuery.hasNextPage
+                      ? '지금까지 불러온 리뷰에는 인증 리뷰가 없어요. 더 불러와 보세요.'
+                      : '다른 사람의 인증 리뷰는 아직 없어요.'
+                    : myReview === null
+                      ? '아직 리뷰가 없어요. 첫 리뷰를 남겨 주세요.'
+                      : '아직 다른 사람의 리뷰가 없어요.'}
                 </Text>
               </View>
             ) : (
-              otherReviews.map((review) => (
+              shownReviews.map((review) => (
                 <View key={review.reviewId} style={styles.review}>
                   <View style={styles.reviewHead}>
                     <Text numberOfLines={1} style={styles.nickname}>
@@ -351,6 +404,7 @@ export function ApartmentReviewSheet({
                     ) : null}
                   </View>
                   <ReviewStars rating={review.rating} />
+                  <CertificationBadges badges={reviewCertificationBadges(review)} />
                   {review.content ? (
                     <Text style={styles.reviewContent}>{review.content}</Text>
                   ) : null}
@@ -374,7 +428,9 @@ export function ApartmentReviewSheet({
             ) : null}
 
             <Text style={styles.footnote}>
-              경험 유형은 작성자가 고른 값이에요. 이름·동호수 같은 개인정보는 공개되지 않아요.
+              경험 유형은 작성자가 고른 값이에요. 임장 인증은 이 단지 스터디 임장에 끝까지 참여한
+              기록, 거주 인증은 운영자 심사를 거친 표시예요. 이름·동호수 같은 개인정보는 공개되지
+              않아요.
             </Text>
           </ScrollView>
         </View>
@@ -467,6 +523,29 @@ const styles = StyleSheet.create({
   chipSelected: { borderColor: DARK_GREEN_COLOR, backgroundColor: DARK_GREEN_COLOR },
   chipText: { color: LABEL_COLOR, fontSize: 13, fontWeight: '700' },
   chipTextSelected: { color: SURFACE_COLOR },
+  certifiedToggle: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 8,
+  },
+  certifiedToggleText: { color: LABEL_COLOR, fontSize: 13, fontWeight: '700' },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  badge: {
+    minHeight: 26,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: PRIMARY_COLOR,
+    backgroundColor: SURFACE_COLOR,
+  },
+  badgeMuted: { borderColor: BORDER_COLOR, backgroundColor: SOFT_BACKGROUND_COLOR },
+  badgeText: { color: DARK_GREEN_COLOR, fontSize: 12, fontWeight: '800' },
+  badgeTextMuted: { color: MUTED_TEXT_COLOR },
   writeButton: {
     minHeight: 48,
     flexDirection: 'row',
