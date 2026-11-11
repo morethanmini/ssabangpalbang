@@ -42,11 +42,13 @@ import {
   MATCH_LABEL,
   reasonLabel,
   REJECT_REASON_LABEL,
+  rejectChecks,
   residenceActions,
   residenceWarnings,
   STATUS_COLOR,
   STATUS_LABEL,
   SUPPLEMENT_REASON_LABEL,
+  supplementReasonsFor,
   VERIFICATION_ERROR_COPY,
 } from '@/features/verifications/model';
 import {
@@ -55,6 +57,7 @@ import {
   type EvidenceViewUrl,
   type MatchChecks,
   type ResidenceDetail,
+  type SupplementReason,
 } from '@/features/verifications/types';
 import { EMPTY_LABEL, formatAdminId, formatDateTime } from '@/utils/format';
 
@@ -371,6 +374,7 @@ function ResidenceDetailView({
       {decision && (
         <DecisionModal
           kind={decision}
+          supplementReasons={supplementReasonsFor(detail)}
           pending={change.isPending}
           onCancel={() => setDecision(null)}
           onSubmit={(reasonCode, text) => {
@@ -388,7 +392,7 @@ function ResidenceDetailView({
                       rejectApplication(id, {
                         reasonCode: reasonCode as (typeof REJECT_REASONS)[number],
                         message: note,
-                        ...checks,
+                        ...rejectChecks(detail, checks),
                       })
                   : () =>
                       revokeApplication(id, {
@@ -435,11 +439,13 @@ function ResidenceDetailView({
 
 function DecisionModal({
   kind,
+  supplementReasons,
   pending,
   onCancel,
   onSubmit,
 }: {
   kind: DecisionKind;
+  supplementReasons: readonly SupplementReason[];
   pending: boolean;
   onCancel: () => void;
   onSubmit: (reasonCode: string, message: string | undefined) => void;
@@ -448,7 +454,7 @@ function DecisionModal({
   const copy = DECISION_COPY[kind];
   const options: { value: string; label: string }[] =
     kind === 'supplement'
-      ? SUPPLEMENT_REASONS.map((value) => ({ value, label: SUPPLEMENT_REASON_LABEL[value] }))
+      ? supplementReasons.map((value) => ({ value, label: SUPPLEMENT_REASON_LABEL[value] }))
       : REJECT_REASONS.map((value) => ({ value, label: REJECT_REASON_LABEL[value] }));
   return (
     <Modal

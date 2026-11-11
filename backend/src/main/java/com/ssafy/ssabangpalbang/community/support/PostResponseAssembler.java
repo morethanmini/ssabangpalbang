@@ -150,7 +150,8 @@ public class PostResponseAssembler {
                         true
                 ),
                 toSeoulDateTime(row.createdAt()),
-                toSeoulDateTime(row.updatedAt())
+                toSeoulDateTime(row.updatedAt()),
+                null
         );
     }
 
@@ -230,7 +231,8 @@ public class PostResponseAssembler {
                     row.hotScore(),
                     isHot ? row.hotRank() : null,
                     toSeoulDateTime(row.createdAt()),
-                    toSeoulDateTime(row.updatedAt())
+                    toSeoulDateTime(row.updatedAt()),
+                    null
             ));
         }
         return List.copyOf(responses);

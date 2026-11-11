@@ -227,7 +227,7 @@ public class ResidenceApplicationRepository {
     public void revoke(UUID id, EndReason endReason, String reasonCode, String message, Instant now) {
         jdbc.update("""
                 UPDATE residence_application
-                SET status = 'REVOKED', ended_at = COALESCE(ended_at, ?), end_reason = ?, reason_code = ?,
+                SET status = 'REVOKED', ended_at = COALESCE(ended_at, LEAST(?, valid_until)), end_reason = ?, reason_code = ?,
                     reason_message = ?, updated_at = ?
                 WHERE id = ?
                 """, ts(now), endReason.name(), reasonCode, message, ts(now), id);
@@ -241,7 +241,7 @@ public class ResidenceApplicationRepository {
     }
 
     /** 심사 대기열. 오래 기다린 신청부터. */
-    public List<AdminListItem> page(Collection<Status> statuses, int offset, int size) {
+    public List<AdminListItem> page(Collection<Status> statuses, long offset, int size) {
         return client.sql(SELECT + " WHERE a.status IN (:statuses) ORDER BY a.submitted_at, a.id OFFSET :offset LIMIT :size")
                 .param("statuses", names(statuses))
                 .param("offset", offset)

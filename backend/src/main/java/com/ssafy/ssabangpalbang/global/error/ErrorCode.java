@@ -426,6 +426,21 @@ public enum ErrorCode implements ResponseCode {
             "POST_NOT_FOUND",
             "게시글을 찾을 수 없습니다."
     ),
+    POST_RECRUIT_FORBIDDEN(
+            HttpStatus.FORBIDDEN,
+            "POST_RECRUIT_FORBIDDEN",
+            "스터디장만 모집글을 올릴 수 있습니다."
+    ),
+    POST_RECRUIT_STUDY_NOT_RECRUITING(
+            HttpStatus.CONFLICT,
+            "POST_RECRUIT_STUDY_NOT_RECRUITING",
+            "모집 중인 스터디만 모집글을 올릴 수 있습니다."
+    ),
+    POST_RECRUIT_ALREADY_EXISTS(
+            HttpStatus.CONFLICT,
+            "POST_RECRUIT_ALREADY_EXISTS",
+            "이 스터디의 모집글이 이미 있습니다."
+    ),
     COMMENT_DELETE_FORBIDDEN(
             HttpStatus.FORBIDDEN,
             "COMMENT_DELETE_FORBIDDEN",

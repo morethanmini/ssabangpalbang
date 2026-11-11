@@ -21,6 +21,7 @@ public final class PostCreateRequestDeserializer
             "title",
             "content",
             "apartmentId",
+            "studyId",
             "fileIds"
     );
 
@@ -51,6 +52,7 @@ public final class PostCreateRequestDeserializer
                         "apartmentId",
                         context
                 ),
+                nullableLong(object.get("studyId"), "studyId", context),
                 nullableLongList(object.get("fileIds"), context)
         );
     }

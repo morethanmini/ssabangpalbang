@@ -54,6 +54,7 @@ import {
 } from '@/features/community/api/useCommunityPostMutations';
 import { isDummyPostId } from '@/features/community/dummyCommunityData';
 import { PostDetailRedesign } from '@/features/community/PostDetailRedesign';
+import { recruitStudyLine } from '@/features/community/recruitStudyLine';
 import { PostImageGallery } from '@/features/community/PostImageGallery';
 import {
   CONTENT_REPORT_ENABLED,
@@ -655,7 +656,9 @@ function PostDetailContent({
                 ? '리포트'
                 : postQuery.data.boardType === 'FREE'
                   ? '자유게시판'
-                  : '정보게시판'
+                  : postQuery.data.boardType === 'RECRUIT'
+                    ? '스터디 모집'
+                    : '정보게시판'
               : '게시글'}
           </Text>
           {managementActions}
@@ -960,6 +963,35 @@ function LoadedPostDetail({
               <Text style={styles.aptLabel}>이 기록이 연결된 아파트</Text>
               <Text numberOfLines={1} style={styles.aptName}>
                 {post.apartment.name}
+              </Text>
+            </View>
+            <Feather color={MUTED_TEXT_COLOR} name="chevron-right" size={20} />
+          </Pressable>
+        ) : null}
+
+        {/* MENTOR-06 모집글이 가리키는 스터디. 누르면 스터디 상세(신청 화면)로. */}
+        {post.study ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={` 스터디 보기`}
+            onPress={() => {
+              if (!post.study) {
+                return;
+              }
+              router.push({
+                pathname: '/(app)/study/[id]',
+                params: { id: String(post.study.studyId) },
+              });
+            }}
+            style={({ pressed }) => [styles.aptCard, pressed && styles.pressed]}
+          >
+            <View style={styles.aptPin}>
+              <Feather color={PRIMARY_COLOR} name="users" size={17} />
+            </View>
+            <View style={styles.aptInfo}>
+              <Text style={styles.aptLabel}>{recruitStudyLine(post.study)}</Text>
+              <Text numberOfLines={1} style={styles.aptName}>
+                {post.study.title}
               </Text>
             </View>
             <Feather color={MUTED_TEXT_COLOR} name="chevron-right" size={20} />

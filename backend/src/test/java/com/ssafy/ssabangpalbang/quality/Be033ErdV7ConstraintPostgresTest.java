@@ -303,7 +303,9 @@ class Be033ErdV7ConstraintPostgresTest {
             "report_publication_text_override(updated_by)->member(id)",
             // V114 report_rating(243 MENTOR-02)
             "report_rating(report_id)->report(id)",
-            "report_rating(member_id)->member(id)"
+            "report_rating(member_id)->member(id)",
+            // V116 post.study_id(249 MENTOR-06)
+            "post(study_id)->study(id)"
     );
 
     private static final Set<String> EXPECTED_CASCADE_FOREIGN_KEYS = Set.of(
@@ -454,6 +456,7 @@ class Be033ErdV7ConstraintPostgresTest {
             "post.post_view_count_check",
             "post.post_check",
             "post.ck_post_board_type",
+            "post.ck_post_recruit_study",
             "post.ck_post_status",
             "post.ck_post_title_not_blank",
             "post.ck_post_content_length",
@@ -952,6 +955,8 @@ class Be033ErdV7ConstraintPostgresTest {
                 List.of("item_source is null","ai_selected","default_template","user_added"));
         // V114 report_rating(243 MENTOR-02): 별점 1~5.
         m.put("report_rating.ck_report_rating_score",List.of("score",">= 1","<= 5"));
+        // V116 post.study_id(249 MENTOR-06): 모집글은 FREE로 저장한다(board_type CHECK는 넓히지 않음).
+        m.put("post.ck_post_recruit_study",List.of("study_id is null","board_type","free"));
         m.put("business_metric_grant_audit.business_metric_grant_audit_action_check",List.of("action","grant","revoke"));
         m.put("business_performance_event.business_performance_event_kind_check",List.of("kind","presale","moving","interior","broker_listing"));
         m.put("business_performance_event.business_performance_event_resource_id_check",List.of("resource_id > 0"));

@@ -1,5 +1,17 @@
 # 데이터베이스 ERD
 
+## MENTOR-06 스터디 모집글 (V116, 2026-11-10)
+
+`study 1:N post`(살아 있는 글은 스터디당 하나). 스터디 모집·홍보 게시판(S15P31F104-249)은 새 테이블 없이 `post`에 `study_id`를 더했다. 모집글은 `board_type = 'FREE'` + `study_id`로 저장하고 API에서 게시판 `RECRUIT`로 보인다. `ck_post_board_type`을 넓히려면 `DROP CONSTRAINT`가 필요한데 CD 마이그레이션 가드가 추가형 DDL만 받기 때문이다. 기존 행은 바꾸지 않는다.
+
+| 테이블 | 바뀐 칼럼 | 설명 |
+| --- | --- | --- |
+| `post` | `study_id` BIGINT NULL FK `study` | 모집글이 가리키는 스터디. 있으면 그 글은 모집글이다(저장 `board_type`은 `FREE`). 지역·단지·일정·모집 상태는 복사하지 않고 조회 때 `study`·`apartment`·`schedule`에서 읽는다(`apartment_id`만 등록 때 스터디의 단지로 채운다) |
+
+- 제약: `ck_post_recruit_study CHECK (study_id IS NULL OR board_type = 'FREE')`. `ck_post_board_type`은 그대로(`INFORMATION`·`FREE`).
+- 인덱스: `uq_post_recruit_study UNIQUE (study_id) WHERE deleted_at IS NULL`. 운영 숨김(`HIDDEN`) 글도 자리를 차지한다.
+- 신고·숨김·탈퇴 파기는 `post` 기준 그대로다(새 신고 대상 유형 없음). 인기글 뷰 `post_hot_metric`과 관리자 게시글 검색에서는 모집글이 `FREE`로 잡힌다(앱 목록은 `study_id`로 걸러 자유게시판·전체에 섞지 않는다).
+
 ## MENTOR-02 공개 리포트 별점 (V114, 2026-11-10)
 
 `report 1:N report_rating N:1 member`. 공개 리포트 TOP10(S15P31F104-243)의 점수 원천이다. 테이블 생성만 하고 기존 V1~V113은 바꾸지 않는다.

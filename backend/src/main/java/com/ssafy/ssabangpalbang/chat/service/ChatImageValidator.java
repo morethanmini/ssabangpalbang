@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.chat.service;
 
+import com.ssafy.ssabangpalbang.chat.repository.ChatMessageRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -22,6 +23,7 @@ public class ChatImageValidator {
 
     private final FileMetaRepository fileMetaRepository;
     private final MediaPresignedUrlProvider mediaPresignedUrlProvider;
+    private final ChatMessageRepository chatMessageRepository;
 
     public FileMeta validate(Long studyId, Long senderId, Long imageFileId) {
         if (imageFileId == null) {
@@ -47,6 +49,10 @@ public class ChatImageValidator {
             throw new BusinessException(ErrorCode.CHAT_IMAGE_INVALID);
         }
         if (!studyId.equals(fileMeta.getStudyId())) {
+            throw new BusinessException(ErrorCode.CHAT_IMAGE_INVALID);
+        }
+        // 지운 메시지(본인·운영자)의 이미지는 증거로 남지만 새 메시지로 다시 보내면 새 URL로 다시 퍼진다(BE-027).
+        if (chatMessageRepository.existsByImageFileIdAndDeletedAtIsNotNull(imageFileId)) {
             throw new BusinessException(ErrorCode.CHAT_IMAGE_INVALID);
         }
 

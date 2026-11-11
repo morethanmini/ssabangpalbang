@@ -82,11 +82,13 @@ public class ApartmentReviewService {
                 .orElse(null);
     }
 
-    /** 지울 리뷰가 없어도 성공으로 본다(재전송). 작성 대기는 다시 만들지 않는다. */
+    /** 지울 리뷰가 없어도 성공으로 본다(재전송). 숨긴 리뷰는 409(수정과 같다). 작성 대기는 다시 만들지 않는다. */
     @Transactional
     public void deleteMine(Long memberId, Long apartmentId) {
         requireApartment(apartmentId);
-        repository.deleteMine(memberId, apartmentId);
+        if (repository.deleteMine(memberId, apartmentId) == 0 && repository.findMine(memberId, apartmentId).isPresent()) {
+            throw new BusinessException(ErrorCode.APARTMENT_REVIEW_HIDDEN);
+        }
     }
 
     @Transactional(readOnly = true)
