@@ -5,6 +5,9 @@ import {
   isPlayable,
   palbangiPaths,
   parseStoredFlag,
+  formatClock,
+  progressRatio,
+  shouldHoldForVoice,
   PALBANGI_GIVE_UP_MS,
   shouldKeepWaiting,
 } from './palbangiSpeechModel.ts';
@@ -39,4 +42,28 @@ test('음성 설정은 저장값이 없거나 이상하면 기본값을 쓴다',
   assert.equal(parseStoredFlag('false', true), false);
   assert.equal(parseStoredFlag('true', false), true);
   assert.equal(parseStoredFlag('yes', false), false);
+});
+
+test('사진 분석 화면은 음성이 준비될 때까지만 결과를 미룬다', () => {
+  const base = { active: true, autoPlay: true, played: false, state: 'PREPARING', holdExpired: false };
+  assert.equal(shouldHoldForVoice(base), true);
+  assert.equal(shouldHoldForVoice({ ...base, state: undefined }), true);
+  // READY인데 아직 재생 전(같은 렌더에서 재생이 시작됨)도 잠깐 미룬다.
+  assert.equal(shouldHoldForVoice({ ...base, state: 'READY' }), true);
+  assert.equal(shouldHoldForVoice({ ...base, played: true }), false);
+  assert.equal(shouldHoldForVoice({ ...base, holdExpired: true }), false);
+  for (const state of ['DISABLED', 'NONE', 'FAILED']) {
+    assert.equal(shouldHoldForVoice({ ...base, state }), false, state);
+  }
+  assert.equal(shouldHoldForVoice({ ...base, active: false }), false);
+  assert.equal(shouldHoldForVoice({ ...base, autoPlay: false }), false);
+});
+
+test('재생바 진행률과 시간 표시', () => {
+  assert.equal(progressRatio(0, 0), 0);
+  assert.equal(progressRatio(5, 20), 0.25);
+  assert.equal(progressRatio(30, 20), 1);
+  assert.equal(formatClock(0), '0:00');
+  assert.equal(formatClock(65.9), '1:05');
+  assert.equal(formatClock(Number.NaN), '0:00');
 });
