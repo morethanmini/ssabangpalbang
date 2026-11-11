@@ -65,7 +65,7 @@ export type AiGenerationCaptionContext = 'checklist' | 'report';
 /** 회원이 고른 우선순위와 목적(selectedPriorities, mappedPurpose)으로 AI가 항목을 고른 체크리스트. */
 export const CHECKLIST_AI_CAPTION = '선택한 조건을 바탕으로 AI가 체크리스트를 구성했어요.';
 /** 스터디원의 체크리스트 응답과 기록을 입력으로 AI가 만든 리포트 요약. */
-export const REPORT_AI_CAPTION = '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.';
+export const REPORT_AI_CAPTION = '스터디원의 임장 기록을 AI가 요약했어요.';
 export const CHECKLIST_DEFAULT_CAPTION = '기본 체크리스트예요';
 
 /**

@@ -683,8 +683,8 @@ export default function ReportDetailScreen() {
           <Text style={styles.heroDate}>
             {formatVisitDate(report.study.visitedAt, report.completedAt)}
           </Text>
-          <Text
-            numberOfLines={2}
+          {/* 제목과 AI 안내를 함께 재서 요약 시작 위치(마스코트 아래)를 그대로 유지한다. */}
+          <View
             onLayout={({ nativeEvent }) => {
               const nextBottom = nativeEvent.layout.y + nativeEvent.layout.height;
               setHeroTitleLayout((current) =>
@@ -693,17 +693,19 @@ export default function ReportDetailScreen() {
                   : { reportId: report.reportId, bottom: nextBottom },
               );
             }}
-            style={[styles.heroTitle, { maxWidth: Math.max(126, width - mascotSize - 48) }]}
+            style={{ maxWidth: Math.max(126, width - mascotSize - 48) }}
           >
-            {report.apartment.name}
-          </Text>
+            <Text numberOfLines={2} style={styles.heroTitle}>
+              {report.apartment.name}
+            </Text>
+            {report.summary?.trim() ? <AiGenerationBadge value={report.aiGeneration} /> : null}
+          </View>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
             <ExpandableSummary key={report.reportId} summary={report.summary} />
             <PalbangiListenButton key={`listen-${report.reportId}`} reportId={report.reportId} />
             {CONTENT_REPORT_ENABLED ? (
               <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
             ) : null}
-            <AiGenerationBadge showNotice value={report.aiGeneration} />
           </View>
         </LinearGradient>
 

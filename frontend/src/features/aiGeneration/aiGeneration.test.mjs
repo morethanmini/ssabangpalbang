@@ -124,9 +124,9 @@ test('화면 표시: AI 결과는 화면마다 기록을 어떻게 썼는지 알
     aiGenerationCaption(value, 'checklist'),
     '선택한 조건을 바탕으로 AI가 체크리스트를 구성했어요.',
   );
-  assert.equal(aiGenerationCaption(value, 'report'), '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
-  // 리포트 상세 호출부는 화면을 지정하지 않는다(리포트 파일은 이 변경에서 고치지 않음).
-  assert.equal(aiGenerationCaption(value), '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
+  assert.equal(aiGenerationCaption(value, 'report'), '스터디원의 임장 기록을 AI가 요약했어요.');
+  // 리포트 상세 호출부는 화면을 지정하지 않는다.
+  assert.equal(aiGenerationCaption(value), '스터디원의 임장 기록을 AI가 요약했어요.');
 });
 
 test('화면 표시: 기본 체크리스트에는 AI가 구성했다는 문구가 나오지 않는다', () => {

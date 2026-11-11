@@ -110,7 +110,7 @@ export function ChatbotFab({
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
-        accessibilityLabel="팔방이에게 물어보기"
+        accessibilityLabel="임장 도우미에게 물어보기"
         accessibilityRole="button"
         style={[
           styles.fab,

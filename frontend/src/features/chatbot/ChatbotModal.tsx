@@ -246,7 +246,7 @@ export function ChatbotModal({
                 source={MASCOT_SPRITE}
               />
             </View>
-            <Text style={styles.headerTitle}>팔방이</Text>
+            <Text style={styles.headerTitle}>임장 도우미</Text>
             <Pressable
               accessibilityLabel="챗봇 닫기"
               accessibilityRole="button"
@@ -451,14 +451,19 @@ function SendIcon() {
 
 function GreetingBubble() {
   return (
-    <View style={[styles.bubbleRow, styles.rowLeft]}>
-      <View style={[styles.bubble, styles.bubbleBot]}>
-        <Text style={styles.botText}>
-          안녕하세요! 팔방이에요.{'\n'}궁금한 아파트나 임장 정보가 있다면{'\n'}편하게 물어보세요.
-        </Text>
-        {/* AI 사용 안내는 여기 한 번만 둔다(답변마다 붙이지 않음, 2026-11-10 사용자 결정). */}
-        <Text style={styles.greetingNote}>팔방이는 AI를 활용해 임장 정보에 관한 질문에 답해요.</Text>
+    <View>
+      <View style={[styles.bubbleRow, styles.rowLeft]}>
+        <View style={[styles.bubble, styles.bubbleBot]}>
+          <Text style={styles.botText}>
+            안녕하세요! 임장 도우미예요.{'\n'}궁금한 아파트나 임장 정보가 있다면 편하게
+            물어보세요.
+          </Text>
+        </View>
       </View>
+      {/* AI 사용 안내는 첫 인사말 말풍선 바로 아래 한 번만 둔다(답변마다 붙이지 않음, 2026-11-11 사용자 결정). */}
+      <Text style={styles.greetingNote}>
+        답변은 AI가 작성해요. 중요한 정보는 한 번 더 확인해 주세요.
+      </Text>
     </View>
   );
 }
@@ -865,6 +870,7 @@ const styles = StyleSheet.create({
   // 사진 설명과 같은 크기·서체. 색만 민트 말풍선 위에서 읽히도록 체크리스트·리포트 안내와 같은 회색.
   greetingNote: {
     marginTop: 6,
+    paddingHorizontal: 4,
     color: AI_CAPTION_COLOR,
     fontSize: 11,
     lineHeight: 15,
