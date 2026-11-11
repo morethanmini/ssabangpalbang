@@ -154,7 +154,7 @@ function staticReportSummaryFromAiService() {
 }
 
 test('공개 리포트 요약 아래에는 리포트 상세와 같은 AI 요약 안내가 한 번 붙는다', () => {
-  assert.equal(PUBLICATION_AI_CAPTION, '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.');
+  assert.equal(PUBLICATION_AI_CAPTION, '스터디원의 임장 기록을 AI가 요약했어요.');
   assert.equal(
     publicationSummaryCaption('주차가 편하고 소음은 적다는 의견이 많았어요.'),
     PUBLICATION_AI_CAPTION,

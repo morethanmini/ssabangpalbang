@@ -177,7 +177,7 @@ export function textOverrideFailureCode(ok: boolean, body: unknown): string | nu
 }
 
 /** 공개 리포트 요약 아래 작은 회색 글자(리포트 상세와 같은 문구, 2026-11-10 사용자 결정). */
-export const PUBLICATION_AI_CAPTION = '스터디원의 임장 기록을 바탕으로 AI가 요약했어요.';
+export const PUBLICATION_AI_CAPTION = '스터디원의 임장 기록을 AI가 요약했어요.';
 
 /**
  * 쓸 만한 기록이 없어 AI를 부르지 않고 만든 리포트의 고정 요약.
