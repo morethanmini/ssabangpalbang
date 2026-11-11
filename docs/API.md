@@ -29417,7 +29417,7 @@ TEXT / IMAGE / SYSTEM
 | `CHAT_CONTENT_REQUIRED` | `/user/queue/errors` | `TEXT` 메시지의 `content`가 비어 있음 |
 | `CONTENT_MODERATION_BLOCKED` | `/user/queue/errors` | BE-028: `TEXT` 메시지에 주민등록번호 형식이나 불법 도박·조건만남 홍보 표현이 있음. 저장·발행하지 않으며 같은 `clientMessageId`로 고쳐 다시 보낼 수 있음. 이 오류만 `message`에 사유 문구, `clientMessageId`에 막힌 전송 ID를 함께 줌(원문은 담지 않음) |
 | `COMMUNICATION_RESTRICTED` | `/user/queue/errors` | BE-025: 보낸 회원이 7일 소통 제한 중. 이미 연결된 세션도 전송마다 막힌다. 저장·발행하지 않고 연결도 끊지 않는다. `clientMessageId`와 `data.restrictedUntil`(제한 종료 시각, UTC)을 함께 줌 |
-| `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, S3 기능이 비활성화 상태임 |
+| `CHAT_IMAGE_INVALID` | `/user/queue/errors` | `IMAGE` 메시지의 `imageFileId`가 없거나, 해당 파일이 `CHAT_IMAGE`·`COMPLETED`·발신자 소유·같은 스터디가 아니거나, 지운 채팅 메시지에 붙었던 이미지이거나(BE-027), S3 기능이 비활성화 상태임 |
 
 ### 상세 연결·권한 기준
 
@@ -33467,7 +33467,7 @@ GET /api/v1/media/{fileId}
 - 현장 원본(`FIELD_PHOTO`·`STT_AUDIO`)은 현장 기록 조회와 같은 기준이다. 소유자가 아니면 그 스터디의 `ACTIVE` 멤버이면서 임장 참여자이거나 스터디장이어야 하고, 아니면 `403 MEDIA_FORBIDDEN`이다. 스터디에 가입만 하고 임장에 참여하지 않은 회원은 원본을 받지 못한다(PM-001 권한표, BE-033). 스터디가 삭제됐으면 `404 STUDY_NOT_FOUND`다.
 - 게시글 첨부는 해당 게시글을 조회할 수 있는 사용자에게 접근을 허용한다.
 - `uploadStatus=COMPLETED`이고 `deletedAt=null`인 파일만 접근 URL을 반환한다.
-- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같다. 파일은 신고 증거라 지우지 않는다(BE-027).
+- `CHAT_IMAGE`가 지운 채팅 메시지(본인 삭제·운영자 삭제)에 붙어 있으면 `403 MEDIA_ACCESS_DENIED`다. 소유자가 `POST /api/v1/media/{fileId}/complete`를 다시 불러도 같고, 같은 `imageFileId`로 새 IMAGE 메시지를 보내면 `CHAT_IMAGE_INVALID`다. 파일은 신고 증거라 지우지 않는다(BE-027).
 - `STT_AUDIO`가 STT 성공 후 삭제됐거나 만료 배치로 삭제된 경우 `uploadStatus=DELETED`, `accessUrl=null`로 반환한다.
 - STT 성공 후 음성 원본을 다시 열 수 있는 API를 제공하지 않는다.
 
