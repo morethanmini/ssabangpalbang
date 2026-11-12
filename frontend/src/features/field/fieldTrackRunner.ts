@@ -122,6 +122,9 @@ function startLocationService(sessionId: string): Promise<boolean> {
         // 샘플로 JS 브리지를 깨우지 않게 합니다.
         timeInterval: MIN_POINT_INTERVAL_MS,
         distanceInterval: MIN_POINT_DISTANCE_METERS,
+        // iOS: 앱이 뒤로 가 있는 동안 상태 표시줄에 위치 사용 표시를 띄웁니다.
+        // Android 의 "임장 기록 중" 알림과 같은 역할입니다.
+        showsBackgroundLocationIndicator: true,
         foregroundService: {
           notificationTitle: '임장 기록 중',
           notificationBody: '이동 경로를 기록하고 있어요',

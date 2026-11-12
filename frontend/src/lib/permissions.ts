@@ -1,4 +1,4 @@
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { appAlert } from '@/components/AppDialog';
 import { locationPermissionMessage } from '@/lib/locationPermissionCopy';
@@ -9,7 +9,7 @@ export type PermissionKind = 'location' | 'camera' | 'photo' | 'notification' | 
 const BEFORE_REQUEST_COPY: Record<PermissionKind, { title: string; message: string }> = {
   location: {
     title: '위치 권한이 필요해요',
-    message: locationPermissionMessage(releaseTrack),
+    message: locationPermissionMessage(releaseTrack, Platform.OS),
   },
   camera: {
     title: '카메라 권한이 필요해요',

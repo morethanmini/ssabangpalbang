@@ -55,12 +55,15 @@ const CATEGORY_FACILITY_MAKI: Record<Exclude<FacilityCategory, 'transport'>, rea
  */
 const TRACKED_POI_MAKI = [...new Set(Object.values(CATEGORY_FACILITY_MAKI).flat())];
 
+/**
+ * 값이 목록 안에 있는지는 `in` 으로 봅니다. `match` 의 후보 자리에 `['literal', 배열]` 을
+ * 넣으면 Android 는 받아 주지만 iOS 는 "Branch labels must be numbers or strings" 로
+ * 그 속성 적용을 통째로 거부합니다(스펙상 match 후보는 literal 로 감싸지 않습니다).
+ */
 const IS_TRACKED_FACILITY: MapboxFilter = [
-  'match',
+  'in',
   ['coalesce', ['get', 'maki_beta'], ['get', 'maki']],
   ['literal', TRACKED_POI_MAKI],
-  true,
-  false,
 ];
 
 /**
@@ -168,13 +171,7 @@ export function buildPoiFilter(
 
     return [
       'all',
-      [
-        'match',
-        ['coalesce', ['get', 'maki_beta'], ['get', 'maki']],
-        ['literal', activeMaki],
-        true,
-        false,
-      ],
+      ['in', ['coalesce', ['get', 'maki_beta'], ['get', 'maki']], ['literal', activeMaki]],
       ['<=', ['get', 'filterrank'], ['step', ['zoom'], 2, 14, 3, 16, 4, 18, 5]],
     ];
   }
@@ -185,13 +182,7 @@ export function buildPoiFilter(
 
   return [
     'all',
-    [
-      'match',
-      ['coalesce', ['get', 'maki_beta'], ['get', 'maki']],
-      ['literal', CORE_POI_MAKI],
-      true,
-      false,
-    ],
+    ['in', ['coalesce', ['get', 'maki_beta'], ['get', 'maki']], ['literal', CORE_POI_MAKI]],
     ['<=', ['get', 'filterrank'], ['step', ['zoom'], 2, 14, 3, 16, 4, 18, 5]],
   ];
 }
@@ -224,7 +215,7 @@ export function buildTransitFilter(
 
   return [
     'all',
-    ['match', ['get', 'mode'], ['literal', modes], true, false],
+    ['in', ['get', 'mode'], ['literal', modes]],
     ['!=', ['get', 'stop_type'], 'entrance'],
     ['<=', ['get', 'filterrank'], ['step', ['zoom'], 3, 15, 5, 17, 8]],
   ];
