@@ -241,6 +241,21 @@ public class ReportPhotoRedactionService {
                 : redactionRepository.findDerivativeFileId(baseId).map(accessUrlProvider::issue).orElse(null);
     }
 
+    /**
+     * 목록에서 "가림 조정" 버튼을 보여 줄지. 조정할 수 있는 사본(READY·확인 필요) 중 자동으로 가린 곳에
+     * 다시 보이게 할 수 있는 곳이 있고, 아직 조정하지 않은 사본일 때만 true.
+     */
+    public boolean adjustable(Long derivativeId, FileDerivativeStatus status) {
+        if (status != FileDerivativeStatus.READY && status != FileDerivativeStatus.REVIEW_REQUIRED) {
+            return false;
+        }
+        DerivativeDetections detections = redactionRepository.findDetections(derivativeId).orElse(null);
+        return isAutoRedacted(detections)
+                && !releaseCodec.hasRelease(detections.detections())
+                && releaseCodec.detectedBoxes(detections.detections()).stream()
+                        .anyMatch(DeidReleaseCodec.DetectedBox::releasable);
+    }
+
     private static boolean isAutoRedacted(DerivativeDetections detections) {
         return detections != null
                 && DeidentificationTaskService.PROCESSOR.equals(detections.processor())

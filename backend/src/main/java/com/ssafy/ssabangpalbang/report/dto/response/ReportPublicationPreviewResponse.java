@@ -54,7 +54,13 @@ public record ReportPublicationPreviewResponse(
             FileDerivativeStatus derivativeStatus,
             boolean approved,
             String previewUrl,
-            Instant previewExpiresAt
+            Instant previewExpiresAt,
+            @Schema(description = "작성자 본인 원본. 가린 사본이 아직 없을 때 목록에 보여 주는 용도이며 공개되지 않는다")
+            String originalUrl,
+            Instant originalExpiresAt,
+            @Schema(description = "자동으로 가린 곳 중 작성자가 다시 보이게 할 수 있는 곳이 있는지. 이미 조정한 사본이면 false. "
+                    + "리포트 생성 전 사진 목록에서만 계산하고, 리포트 공개 화면은 false(사진 화면에서 확인)")
+            boolean adjustable
     ) {
     }
 }

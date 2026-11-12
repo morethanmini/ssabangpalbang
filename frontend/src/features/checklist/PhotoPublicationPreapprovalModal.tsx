@@ -186,6 +186,17 @@ export function PhotoPublicationPreapprovalModal({
                             style={styles.thumb}
                           />
                         </Pressable>
+                      ) : photo.originalUrl ? (
+                        // 가린 사본이 아직 없으면 본인 원본을 보여 준다. 승인은 사본이 준비된 뒤에만 된다.
+                        <Image
+                          accessibilityLabel={`${photo.category} 사진 원본, 공개되지 않음`}
+                          contentFit="cover"
+                          source={{
+                            uri: photo.originalUrl,
+                            cacheKey: `original:${photo.fieldRecordId}`,
+                          }}
+                          style={styles.thumb}
+                        />
                       ) : (
                         <View style={[styles.thumb, styles.thumbMissing]}>
                           <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={20} />
@@ -196,16 +207,20 @@ export function PhotoPublicationPreapprovalModal({
                           {photo.category}
                         </Text>
                         <Text style={styles.rowStatus}>{photoStatusLabel(photo)}</Text>
-                        {photo.derivativeStatus === 'READY' ||
-                        photo.derivativeStatus === 'REVIEW_REQUIRED' ? (
+                        {!photo.previewUrl && photo.originalUrl ? (
+                          <Text style={styles.rowStatus}>
+                            지금은 원본이 보여요. 공개되는 건 가린 사본이에요.
+                          </Text>
+                        ) : null}
+                        {photo.adjustable ? (
                           <Pressable
-                            accessibilityLabel={`${photo.category} 사진 가린 곳 풀기`}
+                            accessibilityLabel={`${photo.category} 사진 가림 조정`}
                             accessibilityRole="button"
                             disabled={busy}
                             hitSlop={6}
                             onPress={() => setReleaseTarget(photo)}
                           >
-                            <Text style={styles.linkText}>잘못 가린 곳 풀기</Text>
+                            <Text style={styles.linkText}>가림 조정</Text>
                           </Pressable>
                         ) : null}
                         {!photo.approved && photo.derivativeStatus === 'READY' && !approvable ? (

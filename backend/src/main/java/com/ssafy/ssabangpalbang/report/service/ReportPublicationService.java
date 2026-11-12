@@ -135,6 +135,9 @@ public class ReportPublicationService {
                 .filter(photo -> photo.derivativeStatus() == FileDerivativeStatus.READY)
                 .map(PhotoRow::derivativeFileId)
                 .toList());
+        Map<Long, MediaAccessUrl> originalUrls = mediaAccessUrlProvider.issueAll(myPhotos.stream()
+                .map(PhotoRow::sourceFileId)
+                .toList());
         List<ContributorRow> contributors = assessment.contributors();
         return new ReportPublicationPreviewResponse(
                 reportId,
@@ -157,6 +160,7 @@ public class ReportPublicationService {
                             MediaAccessUrl url = photo.derivativeStatus() == FileDerivativeStatus.READY
                                     ? previewUrls.get(photo.derivativeFileId())
                                     : null;
+                            MediaAccessUrl original = originalUrls.get(photo.sourceFileId());
                             return new ReportPublicationPreviewResponse.MyPhoto(
                                     photo.fieldRecordId(),
                                     photo.category(),
@@ -164,7 +168,10 @@ public class ReportPublicationService {
                                     photo.derivativeStatus(),
                                     photo.approved(),
                                     url == null ? null : url.url(),
-                                    url == null ? null : url.expiresAt()
+                                    url == null ? null : url.expiresAt(),
+                                    original == null ? null : original.url(),
+                                    original == null ? null : original.expiresAt(),
+                                    false
                             );
                         })
                         .toList()

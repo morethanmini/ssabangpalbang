@@ -212,11 +212,11 @@ export default function ReportPhotoRedactionScreen() {
 
   const submitRelease = () => {
     appAlert(
-      '고른 곳의 가리기를 풀까요?',
-      `${releasePicks.length}곳을 원본에서 다시 확인해 풀어요. 사람 얼굴·번호판으로 보이면 계속 가려요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      '선택한 부분을 다시 보이게 할까요?',
+      `선택한 ${releasePicks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
-        { text: '가리기 풀기', onPress: () => releaseMutation.mutate(releasePicks) },
+        { text: '보이게 하기', onPress: () => releaseMutation.mutate(releasePicks) },
       ],
     );
   };
@@ -485,11 +485,11 @@ export default function ReportPhotoRedactionScreen() {
 
           {mode === 'copy' && releaseCandidates.length > 0 ? (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>잘못 가린 곳 풀기</Text>
+              <Text style={styles.cardTitle}>가림 조정</Text>
               <Text style={styles.mutedText}>
                 {releaseMode
-                  ? `간판·포스터처럼 사람이 아닌데 가려진 곳을 눌러 고르세요. (${releasePicks.length}곳 고름)`
-                  : '얼굴·번호판이 아닌데 가려진 곳이 있으면 풀어 달라고 할 수 있어요. 리포트를 공개하기 전에만 돼요.'}
+                  ? `얼굴이나 번호판이 아닌데 가려진 부분을 눌러 선택해 주세요. (${releasePicks.length}곳 선택)`
+                  : '얼굴이나 번호판이 아닌데 가려진 부분이 있으면 다시 보이게 할 수 있어요. 리포트를 공개하기 전에만 할 수 있어요.'}
               </Text>
               {releaseMode ? (
                 <>
@@ -504,7 +504,7 @@ export default function ReportPhotoRedactionScreen() {
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.primaryButtonText}>고른 곳 가리기 풀기</Text>
+                    <Text style={styles.primaryButtonText}>선택한 곳 보이게 하기</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -530,7 +530,7 @@ export default function ReportPhotoRedactionScreen() {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text style={styles.secondaryButtonText}>가린 곳 골라서 풀기</Text>
+                  <Text style={styles.secondaryButtonText}>가림 조정</Text>
                 </Pressable>
               )}
             </View>

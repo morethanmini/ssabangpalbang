@@ -15,9 +15,14 @@ export interface PublicationMyPhoto {
   derivativeId: number | null;
   derivativeStatus: DerivativeStatus | string | null;
   approved: boolean;
-  /** READY 사본일 때만 있다. 원본 URL은 주지 않는다. */
+  /** READY 사본일 때만 있다. */
   previewUrl: string | null;
   previewExpiresAt: string | null;
+  /** 작성자 본인 원본. 사본이 아직 없을 때 목록 빈칸 대신 보여 준다(공개되지 않음). */
+  originalUrl?: string | null;
+  originalExpiresAt?: string | null;
+  /** 다시 보이게 할 수 있는 자동 가림이 있고 아직 조정하지 않은 사진(리포트 생성 전 목록에서만 계산). */
+  adjustable?: boolean;
 }
 
 export interface PublicationPreview {

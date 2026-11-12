@@ -102,13 +102,13 @@ test('가리기 취소 시트 사진은 줄여 불러오지 않아 점선 상자
 test('가리기 취소 결과 문구', () => {
   const result = (released) => ({ kind: 'FACE', box: [0, 0, 1, 1], released, reason: null });
   assert.equal(releaseResultMessage(null), null);
-  assert.match(releaseResultMessage({ pending: true, failed: false, results: [] }), /푸는 중/);
-  assert.match(releaseResultMessage({ pending: false, failed: true, results: [] }), /다시 가렸어요/);
-  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(true)] }), /1곳의 가리기를 풀었어요/);
-  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(false)] }), /풀 수 없었어요/);
+  assert.match(releaseResultMessage({ pending: true, failed: false, results: [] }), /다시 보이게 하는 중/);
+  assert.match(releaseResultMessage({ pending: false, failed: true, results: [] }), /원래대로 가려 두었어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(true)] }), /1곳을 다시 보이게 했어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(false)] }), /그대로 가려 두었어요/);
   assert.match(
     releaseResultMessage({ pending: false, failed: false, results: [result(true), result(false)] }),
-    /1곳은 풀었고, 1곳은/,
+    /1곳은 다시 보이게 했고, 1곳은/,
   );
 });
 

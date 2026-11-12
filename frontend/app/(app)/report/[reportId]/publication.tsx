@@ -343,7 +343,9 @@ export default function ReportPublicationSettingsScreen() {
                     onPress={() => mutation.mutate({ kind: 'approveAllPhotos', photos: bulk })}
                     style={({ pressed }) => [styles.smallPrimaryButton, pressed && styles.pressed]}
                   >
-                    <Text style={styles.primaryButtonText}>{`보이는 사진 모두 승인 (${bulk.length}장)`}</Text>
+                    <Text
+                      style={styles.primaryButtonText}
+                    >{`보이는 사진 모두 승인 (${bulk.length}장)`}</Text>
                   </Pressable>
                 ) : null;
               })()}
@@ -357,6 +359,17 @@ export default function ReportPublicationSettingsScreen() {
                       source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
                       onLoad={() => previews.onLoad(photo)}
                       onError={() => previews.onError(photo)}
+                      style={styles.photo}
+                    />
+                  ) : photo.originalUrl ? (
+                    // 가린 사본이 아직 없으면 본인 원본을 보여 준다(공개되는 건 사본).
+                    <Image
+                      accessibilityLabel={`${photo.category} 사진 원본, 공개되지 않음`}
+                      contentFit="cover"
+                      source={{
+                        uri: photo.originalUrl,
+                        cacheKey: `original:${photo.fieldRecordId}`,
+                      }}
                       style={styles.photo}
                     />
                   ) : (

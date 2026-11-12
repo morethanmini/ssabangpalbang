@@ -57,6 +57,10 @@ public class FieldVisitPhotoPreapprovalService {
                 .filter(photo -> photo.derivativeStatus() == FileDerivativeStatus.READY)
                 .map(PhotoRow::derivativeFileId)
                 .toList());
+        // 작성자 본인 사진만 있는 목록이라 원본을 보여 줘도 된다(사본이 아직 없을 때 빈칸 대신).
+        Map<Long, MediaAccessUrl> originalUrls = mediaAccessUrlProvider.issueAll(photos.stream()
+                .map(PhotoRow::sourceFileId)
+                .toList());
         return new FieldVisitPhotoPreapprovalResponse(
                 sessionId,
                 photos.stream()
@@ -64,6 +68,8 @@ public class FieldVisitPhotoPreapprovalService {
                             MediaAccessUrl url = photo.derivativeStatus() == FileDerivativeStatus.READY
                                     ? previewUrls.get(photo.derivativeFileId())
                                     : null;
+                            MediaAccessUrl original = originalUrls.get(photo.sourceFileId());
+                            // shortcut: 사진마다 사본 기록을 한 번씩 읽는다(임장 사진 수십 장 수준), 수백 장이면 한 번에 읽기로 바꾸기
                             return new ReportPublicationPreviewResponse.MyPhoto(
                                     photo.fieldRecordId(),
                                     photo.category(),
@@ -71,7 +77,10 @@ public class FieldVisitPhotoPreapprovalService {
                                     photo.derivativeStatus(),
                                     photo.approved(),
                                     url == null ? null : url.url(),
-                                    url == null ? null : url.expiresAt()
+                                    url == null ? null : url.expiresAt(),
+                                    original == null ? null : original.url(),
+                                    original == null ? null : original.expiresAt(),
+                                    redactionService.adjustable(photo.derivativeId(), photo.derivativeStatus())
                             );
                         })
                         .toList()
