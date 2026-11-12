@@ -67,6 +67,8 @@ export function PhotoPublicationPreapprovalModal({
   const queryClient = useQueryClient();
   const [viewerStartIndex, setViewerStartIndex] = useState<number | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<PublicationMyPhoto | null>(null);
+  // 가림 조정 화면에서 '잘 가려졌어요'로 확인한 사진은 이 화면에서 조정 버튼을 숨긴다.
+  const [confirmedIds, setConfirmedIds] = useState<ReadonlySet<number>>(new Set());
   const previews = useLoadedPhotoPreviews();
   const query = useQuery({
     queryKey: photoPreapprovalQueryKey(studyId),
@@ -199,7 +201,7 @@ export function PhotoPublicationPreapprovalModal({
                               지금은 원본이 보여요. 공개되는 건 가린 사본이에요.
                             </Text>
                           ) : null}
-                          {photo.adjustable ? (
+                          {photo.adjustable && !confirmedIds.has(photo.fieldRecordId) ? (
                             <Pressable
                               accessibilityLabel={`${photo.category} 사진 가림 조정`}
                               accessibilityRole="button"
@@ -292,6 +294,10 @@ export function PhotoPublicationPreapprovalModal({
         <PhotoReleaseSheet
           category={releaseTarget.category}
           load={() => getPreapprovalPhotoReview(studyId, releaseTarget.fieldRecordId)}
+          onApprove={() => {
+            setConfirmedIds((current) => new Set(current).add(releaseTarget.fieldRecordId));
+            setReleaseTarget(null);
+          }}
           onClose={() => {
             setReleaseTarget(null);
             void queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) });
