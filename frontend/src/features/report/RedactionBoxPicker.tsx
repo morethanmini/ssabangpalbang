@@ -93,7 +93,7 @@ export function RedactionBoxChips({ candidates, picks, onToggle }: Props) {
         return (
           <Pressable
             key={boxKey(candidate)}
-            accessibilityLabel={`${boxKindLabel(candidate.kind)}으로 가린 곳 ${order + 1}`}
+            accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판으로' : '얼굴로'} 가린 곳 ${order + 1}`}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: picked }}
             hitSlop={4}
