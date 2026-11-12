@@ -42,17 +42,8 @@ public class TtsScriptService {
     public TtsSpeechService.Speech visitWrapUp(Long memberId, Long reportId) {
         TtsScriptQueryRepository.VisitStats stats = queryRepository.findVisitStats(reportId, memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.REPORT_NOT_FOUND));
-        List<TtsScriptQueryRepository.ChecklistLine> unchecked = stats.items().stream()
-                .filter(line -> !line.checked()).toList();
-        String text = TtsScripts.visitWrapUp(
-                stats.items().size(),
-                stats.items().size() - unchecked.size(),
-                stats.photos(),
-                stats.recordings(),
-                unchecked.size(),
-                unchecked.stream().filter(TtsScriptQueryRepository.ChecklistLine::readable)
-                        .map(TtsScriptQueryRepository.ChecklistLine::title).toList()
-        );
+        int checked = (int) stats.items().stream().filter(TtsScriptQueryRepository.ChecklistLine::checked).count();
+        String text = TtsScripts.visitWrapUp(stats.items().size(), checked, stats.photos(), stats.recordings());
         return speechService.request(memberId, TtsVoice.PLAYFUL, text);
     }
 

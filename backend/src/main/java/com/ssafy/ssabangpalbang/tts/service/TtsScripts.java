@@ -17,7 +17,7 @@ public final class TtsScripts {
     public static final String NO_SUGGESTION =
             "이 사진에서는 체크리스트와 관련된 부분을 찾지 못했어요. 시설이나 안내문이 잘 보이게 다시 찍어 보세요.";
     public static final String UNREADABLE_PHOTO = "사진이 어둡거나 흐려서 살펴보지 못했어요. 밝은 곳에서 다시 찍어 보세요.";
-    static final String WRAP_UP_CLOSING = "임장 리포트를 만들고 있어요. 리포트가 생성될 때까지 잠시만 기다려 주세요.";
+    static final String WRAP_UP_CLOSING = "리포트를 생성 중이니, 잠시만 기다려 주세요!";
     private static final String CLOSING = "체크리스트에서 확인해 보세요.";
     private static final int MAX_TITLES = 3;
     private static final int MAX_REASON_LENGTH = 45;
@@ -97,36 +97,25 @@ public final class TtsScripts {
     }
 
     /**
-     * 임장 마무리 요약.
-     *
-     * @param uncheckedTitles 아직 확인하지 않은 항목 중 읽어도 되는 제목(표시 순서)
+     * 임장 마무리 요약(리포트를 만드는 동안 읽는다). 임장이 끝난 뒤라 확인하지 않은 항목은 말하지 않고,
+     * 0인 개수는 빼고 읽는다.
      */
-    public static String visitWrapUp(int total, int checked, int photos, int recordings,
-                                     int unchecked, List<String> uncheckedTitles) {
-        StringBuilder text = new StringBuilder("오늘 임장 수고 많았어요. ");
-        if (total > 0) {
-            text.append(checked >= total
-                    ? "체크리스트 " + count(total) + "를 모두 확인했어요. "
-                    : "체크리스트 " + count(total) + " 중 " + count(checked) + "를 확인했어요. ");
+    public static String visitWrapUp(int total, int checked, int photos, int recordings) {
+        StringBuilder text = new StringBuilder("오늘의 임장을 성공적으로 마쳤어요! ");
+        if (total > 0 && checked >= total) {
+            text.append("체크리스트 ").append(count(total)).append("를 모두 확인했어요. ");
+        } else if (total > 0 && checked > 0) {
+            text.append("체크리스트 ").append(count(total)).append(" 중 ").append(count(checked)).append("를 확인했어요. ");
         }
         if (photos > 0 && recordings > 0) {
-            text.append("사진 ").append(sheets(photos)).append("과 녹음 ").append(count(recordings))
+            text.append("사진은 ").append(sheets(photos)).append(", 녹음은 ").append(count(recordings))
                     .append("를 남겼어요. ");
         } else if (photos > 0) {
             text.append("사진 ").append(sheets(photos)).append("을 남겼어요. ");
         } else if (recordings > 0) {
             text.append("녹음 ").append(count(recordings)).append("를 남겼어요. ");
         }
-        if (unchecked > 0) {
-            List<String> readable = uncheckedTitles.stream().map(TtsScripts::normalize)
-                    .filter(t -> !t.isEmpty()).limit(MAX_TITLES).toList();
-            text.append(readable.isEmpty()
-                    ? "어라, 아직 확인하지 않은 항목이 " + count(unchecked) + " 있네요? "
-                    : "어라, 아직 " + quoted(readable) + (readable.size() < unchecked ? " 등 " : " ")
-                            + "항목은 확인하지 않았네요? ");
-        }
-        text.append(WRAP_UP_CLOSING);
-        return cut(text.toString().strip(), MAX_LENGTH);
+        return text.append(WRAP_UP_CLOSING).toString();
     }
 
     /** 읽기 어려운 기호를 말로 바꾸거나 지우고 공백을 하나로 줄인다. */
@@ -172,7 +161,4 @@ public final class TtsScripts {
         return Optional.of(tens + NATIVE_ONES[n % 10]);
     }
 
-    private static String quoted(List<String> titles) {
-        return String.join(", ", titles.stream().map(t -> "'" + t + "'").toList());
-    }
 }
