@@ -213,7 +213,7 @@ export default function ReportPhotoRedactionScreen() {
   const submitRelease = () => {
     appAlert(
       '선택한 부분을 다시 보이게 할까요?',
-      `선택한 ${releasePicks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      `선택한 ${releasePicks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
         { text: '보이게 하기', onPress: () => releaseMutation.mutate(releasePicks) },
@@ -241,7 +241,7 @@ export default function ReportPhotoRedactionScreen() {
   const submit = () => {
     appAlert(
       '고른 곳을 가린 사본을 만들까요?',
-      `${boxes.length}곳을 검은색으로 가려요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      `${boxes.length}곳을 검은색으로 가려요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
         { text: '가리기', onPress: () => mutation.mutate(boxes) },
@@ -316,19 +316,21 @@ export default function ReportPhotoRedactionScreen() {
           </View>
 
           <View style={styles.segment} accessibilityRole="tablist">
-            {(['copy', 'original'] as const).map((value) => (
-              <Pressable
-                key={value}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: mode === value }}
-                onPress={() => setMode(value)}
-                style={[styles.segmentItem, mode === value && styles.segmentItemActive]}
-              >
-                <Text style={[styles.segmentText, mode === value && styles.segmentTextActive]}>
-                  {value === 'copy' ? '공개용 사본' : '원본(나만 보기)'}
-                </Text>
-              </Pressable>
-            ))}
+            {(review?.originalUrl ? (['copy', 'original'] as const) : (['copy'] as const)).map(
+              (value) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: mode === value }}
+                  onPress={() => setMode(value)}
+                  style={[styles.segmentItem, mode === value && styles.segmentItemActive]}
+                >
+                  <Text style={[styles.segmentText, mode === value && styles.segmentTextActive]}>
+                    {value === 'copy' ? '공개용 사본' : '원본(나만 보기)'}
+                  </Text>
+                </Pressable>
+              ),
+            )}
           </View>
 
           <View onLayout={onFrameLayout} style={styles.frame}>

@@ -11,7 +11,9 @@ import java.util.List;
 public record FieldVisitPhotoPreapprovalResponse(
         @Schema(description = "진행 중인 임장 세션 ID")
         Long sessionId,
-        @Schema(description = "이 임장에서 내가 찍은 사진의 최신 비식별 사본과 승인 상태. READY일 때만 확인용 URL이 있습니다.")
-        List<ReportPublicationPreviewResponse.MyPhoto> photos
+        @Schema(description = "스터디장에게만 이 임장의 사진과 최신 비식별 사본(스터디원은 빈 목록). READY일 때만 확인용 URL이 있습니다.")
+        List<ReportPublicationPreviewResponse.MyPhoto> photos,
+        @Schema(description = "S15P31F104-289 스터디장이 정한 사진 공개 여부")
+        boolean photosPublic
 ) {
 }

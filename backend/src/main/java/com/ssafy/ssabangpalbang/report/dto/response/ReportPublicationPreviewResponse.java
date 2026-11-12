@@ -22,7 +22,10 @@ public record ReportPublicationPreviewResponse(
                 + "원본 문장이 바뀌어 적용되지 않는 가림은 넣지 않는다. 되돌리기 대상이다") List<String> hiddenTextFieldKeys,
         int includedPhotoCount,
         List<ReportPublicationContent.ExcludedPhoto> excludedPhotos,
-        @Schema(description = "내가 찍은 사진과 최신 비식별 사본. previewUrl은 READY 사본만") List<MyPhoto> myPhotos
+        @Schema(description = "스터디장에게만 이 임장의 사진과 최신 비식별 사본(스터디원은 빈 목록). previewUrl은 READY 사본만")
+        List<MyPhoto> myPhotos,
+        @Schema(description = "S15P31F104-289 스터디장이 정한 사진 공개 여부. true면 공개할 때 READY 최신 사본을 모두 넣는다")
+        boolean photosPublic
 ) {
 
     public enum Blocker {
@@ -52,7 +55,7 @@ public record ReportPublicationPreviewResponse(
             String category,
             Long derivativeId,
             FileDerivativeStatus derivativeStatus,
-            boolean approved,
+            @Schema(description = "공개 대상인지(사진 공개가 켜져 있고 READY 사본)") boolean approved,
             String previewUrl,
             Instant previewExpiresAt,
             @Schema(description = "작성자 본인 원본. 가린 사본이 아직 없을 때 목록에 보여 주는 용도이며 공개되지 않는다")

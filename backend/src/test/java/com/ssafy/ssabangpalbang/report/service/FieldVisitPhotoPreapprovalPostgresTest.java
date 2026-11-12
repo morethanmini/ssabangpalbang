@@ -143,142 +143,132 @@ class FieldVisitPhotoPreapprovalPostgresTest {
         );
     }
 
+    /** S15P31F104-289 사진 공개는 스터디장이 예/아니오 하나로 정한다. 사진 목록도 스터디장에게만 준다. */
     @Test
-    void 진행_중_임장에서는_내_사진만_보이고_최신_READY_사본만_미리_승인된다() {
-        long ready = photo(participant, "READY");
-        long pending = photo(participant, "PENDING");
-        long leadersPhoto = photo(leader, "READY");
-        long reprocessed = photo(participant, "READY");
-        long staleCopy = latestDerivative(reprocessed);
-        addDerivative(reprocessed, 2, "READY");
+    void 스터디장에게만_전체_사진이_보이고_원본은_본인_사진만이며_사진_공개는_스터디장만_정한다() {
+        long participantsReady = photo(participant, "READY");
+        long participantsPending = photo(participant, "PENDING");
+        long leadersReady = photo(leader, "READY");
 
-        FieldVisitPhotoPreapprovalResponse mine = preapproval.myPhotos(participant, studyId);
+        FieldVisitPhotoPreapprovalResponse forParticipant = preapproval.myPhotos(participant, studyId);
+        assertThat(forParticipant.sessionId()).isEqualTo(sessionId);
+        assertThat(forParticipant.photos()).isEmpty();
+        assertThat(forParticipant.photosPublic()).isFalse();
 
-        assertThat(mine.sessionId()).isEqualTo(sessionId);
-        assertThat(mine.photos()).extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
-                .containsExactly(ready, pending, reprocessed);
-        assertThat(mine.photos().get(0).previewUrl()).startsWith("https://media.test/");
-        assertThat(mine.photos().get(1).derivativeStatus()).isEqualTo(FileDerivativeStatus.PENDING);
-        assertThat(mine.photos().get(1).previewUrl()).isNull();
+        FieldVisitPhotoPreapprovalResponse forLeader = preapproval.myPhotos(leader, studyId);
+        assertThat(forLeader.photos()).extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
+                .containsExactly(participantsReady, participantsPending, leadersReady);
+        assertThat(forLeader.photos().get(0).previewUrl()).startsWith("https://media.test/");
+        assertThat(forLeader.photos().get(1).previewUrl()).isNull();
+        // 다른 사람 사진은 원본을 주지 않는다.
+        assertThat(forLeader.photos().get(0).originalUrl()).isNull();
+        assertThat(forLeader.photos().get(1).originalUrl()).isNull();
+        assertThat(forLeader.photos().get(2).originalUrl()).startsWith("https://media.test/");
+        assertThat(forLeader.photos()).extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
+                .containsOnly(false);
 
-        long readyCopy = latestDerivative(ready);
-        preapproval.approve(participant, studyId, ready, readyCopy);
-        preapproval.approve(participant, studyId, ready, readyCopy);
-
-        assertError(() -> preapproval.approve(participant, studyId, pending, latestDerivative(pending)),
-                ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
-        assertError(() -> preapproval.approve(participant, studyId, reprocessed, staleCopy),
-                ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
-        assertError(() -> preapproval.approve(participant, studyId, leadersPhoto, latestDerivative(leadersPhoto)),
+        assertError(() -> preapproval.setPhotosPublic(participant, studyId, true),
                 ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
-        assertThat(preapproval.myPhotos(participant, studyId).photos().get(0).approved()).isTrue();
+        preapproval.setPhotosPublic(leader, studyId, true);
+        preapproval.setPhotosPublic(leader, studyId, true);
+
+        FieldVisitPhotoPreapprovalResponse after = preapproval.myPhotos(leader, studyId);
+        assertThat(after.photosPublic()).isTrue();
+        assertThat(after.photos()).extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
+                .containsExactly(true, false, true);
+        assertThat(preapproval.myPhotos(participant, studyId).photosPublic()).isTrue();
     }
 
     @Test
-    void 미리_승인한_사진은_리포트가_생기면_승인된_상태로_보이고_공개에_들어간다() {
-        long approved = photo(participant, "READY");
-        long skipped = photo(participant, "READY");
-        long approvedCopy = latestDerivative(approved);
-        preapproval.approve(participant, studyId, approved, approvedCopy);
+    void 사진_공개를_켜면_공개하는_순간의_READY_사진이_모두_들어가고_끄면_공개본이_내려간다() {
+        long participantsPhoto = photo(participant, "READY");
+        long leadersPhoto = photo(leader, "READY");
+        photo(participant, "PENDING");
+        preapproval.setPhotosPublic(leader, studyId, true);
+        // 스터디장이 정한 뒤에 찍은 사진도 공개하는 순간 READY면 들어간다.
+        long laterPhoto = photo(participant, "READY");
 
         long reportId = endAndCreateReport();
 
-        ReportPublicationPreviewResponse preview = publication.preview(participant, reportId);
-        assertThat(preview.myPhotos()).extracting(
-                        ReportPublicationPreviewResponse.MyPhoto::fieldRecordId,
-                        ReportPublicationPreviewResponse.MyPhoto::approved)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(approved, true),
-                        org.assertj.core.groups.Tuple.tuple(skipped, false));
+        ReportPublicationPreviewResponse leaderPreview = publication.preview(leader, reportId);
+        assertThat(leaderPreview.photosPublic()).isTrue();
+        assertThat(leaderPreview.includedPhotoCount()).isEqualTo(3);
+        assertThat(publication.preview(participant, reportId).myPhotos()).isEmpty();
 
         publication.consent(leader, reportId);
         publication.consent(participant, reportId);
         ReportPublicationResponse published = publication.publish(leader, reportId);
-        assertThat(published.photos()).singleElement()
-                .satisfies(photo -> assertThat(photo.photoId()).isEqualTo(approvedCopy));
+        assertThat(published.photos()).extracting(ReportPublicationResponse.PhotoView::photoId)
+                .containsExactlyInAnyOrder(latestDerivative(participantsPhoto), latestDerivative(leadersPhoto),
+                        latestDerivative(laterPhoto));
         long outsider = member("outsider");
         assertThat(publication.get(outsider, published.publicationId()).photos())
                 .containsExactlyElementsOf(published.photos());
-        publication.revokePhotoApproval(participant, reportId, approved);
+
+        assertError(() -> publication.setPhotosPublic(participant, reportId, false),
+                ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        publication.setPhotosPublic(leader, reportId, false);
         assertError(() -> publication.get(outsider, published.publicationId()), ErrorCode.REPORT_NOT_FOUND);
+        assertThat(publication.preview(leader, reportId).includedPhotoCount()).isZero();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"ALL_ENDED", "LEADER_FORCED", "MAJORITY_FORCED"})
-    void 모든_종료_사유에서_미승인_사진은_비공개이고_기존_승인만_공개된다(String reason) {
-        long approved = photo(participant, "READY");
+    void 모든_종료_사유에서_사진_공개를_정하지_않으면_사진은_비공개다(String reason) {
+        photo(participant, "READY");
         photo(leader, "READY");
         photo(participant, "PENDING");
         photo(participant, "REVIEW_REQUIRED");
         photo(participant, "FAILED");
-        preapproval.approve(participant, studyId, approved, latestDerivative(approved));
         long reportId = endAndCreateReport();
         jdbc.update("UPDATE field_session SET end_reason = ? WHERE id = ?", reason, sessionId);
         publication.consent(leader, reportId);
         publication.consent(participant, reportId);
         ReportPublicationResponse published = publication.publish(leader, reportId);
-        assertThat(publication.get(member("outsider"), published.publicationId()).photos())
-                .singleElement().satisfies(photo -> assertThat(photo.photoId()).isEqualTo(latestDerivative(approved)));
-        assertThat(published.excludedPhotos().stream().mapToInt(photo -> photo.count()).sum()).isEqualTo(4);
+        assertThat(publication.get(member("outsider"), published.publicationId()).photos()).isEmpty();
+        assertThat(published.excludedPhotos().stream().mapToInt(photo -> photo.count()).sum()).isEqualTo(5);
     }
 
     @Test
-    void 미리_승인을_철회하면_리포트에서도_승인되지_않은_상태다() {
-        long recordId = photo(participant, "READY");
-        preapproval.approve(participant, studyId, recordId, latestDerivative(recordId));
-        preapproval.revoke(participant, studyId, recordId);
-        preapproval.revoke(participant, studyId, recordId);
+    void 사진_공개를_켰다가_끄면_리포트에서도_비공개다() {
+        photo(participant, "READY");
+        preapproval.setPhotosPublic(leader, studyId, true);
+        preapproval.setPhotosPublic(leader, studyId, false);
 
         long reportId = endAndCreateReport();
 
-        assertThat(publication.preview(participant, reportId).myPhotos())
-                .singleElement()
-                .satisfies(photo -> assertThat(photo.approved()).isFalse());
+        ReportPublicationPreviewResponse preview = publication.preview(leader, reportId);
+        assertThat(preview.photosPublic()).isFalse();
+        assertThat(preview.includedPhotoCount()).isZero();
+        assertThat(preview.myPhotos()).singleElement().satisfies(photo -> assertThat(photo.approved()).isFalse());
     }
 
-    /** AI-006: 사진 한 장을 여러 항목에 적용해도 승인 목록에는 한 번만 나오고, 승인·철회는 사진 단위다. */
+    /** AI-006: 사진 한 장을 여러 항목에 적용해도 목록과 공개본에는 한 장이다. */
     @Test
-    void 같은_사진을_여러_항목에_적용해도_승인_목록에는_한_번만_나오고_한_번_승인_한_번_철회로_끝난다() {
+    void 같은_사진을_여러_항목에_적용해도_목록과_공개에는_한_번만_나온다() {
         long sharedFile = file(participant);
         long first = record(participant, "PHOTO", null, sharedFile);
-        long second = record(participant, "PHOTO", null, sharedFile);
-        long third = record(participant, "PHOTO", null, sharedFile);
+        record(participant, "PHOTO", null, sharedFile);
+        record(participant, "PHOTO", null, sharedFile);
         addDerivative(first, 1, "READY");
         long other = photo(participant, "READY");
-        long copy = latestDerivative(first);
 
-        assertThat(preapproval.myPhotos(participant, studyId).photos())
+        assertThat(preapproval.myPhotos(leader, studyId).photos())
                 .extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
                 .containsExactly(first, other);
 
-        preapproval.approve(participant, studyId, first, copy);
-
-        assertThat(preapproval.myPhotos(participant, studyId).photos())
-                .extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
-                .containsExactly(true, false);
-        // 같은 사진의 다른 기록으로 다시 승인해도 되고(중복 요청), 어느 기록으로 철회해도 사진 전체가 철회된다.
-        preapproval.approve(participant, studyId, second, copy);
-        preapproval.revoke(participant, studyId, third);
-
-        assertThat(preapproval.myPhotos(participant, studyId).photos())
-                .extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
-                .containsExactly(false, false);
-        assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM report_publication_photo_approval WHERE derivative_id = ?", Long.class, copy))
-                .isZero();
-
-        preapproval.approve(participant, studyId, third, copy);
+        preapproval.setPhotosPublic(leader, studyId, true);
         long reportId = endAndCreateReport();
 
-        ReportPublicationPreviewResponse preview = publication.preview(participant, reportId);
+        ReportPublicationPreviewResponse preview = publication.preview(leader, reportId);
         assertThat(preview.myPhotos()).hasSize(2);
-        assertThat(preview.includedPhotoCount()).isEqualTo(1);
+        assertThat(preview.includedPhotoCount()).isEqualTo(2);
     }
 
     @Test
-    void 남의_사진은_철회할_수_없고_참여_조건이_안_되면_막힌다() {
+    void 스터디원은_사진을_확인하거나_조정할_수_없고_참여_조건이_안_되면_막힌다() {
         long leadersPhoto = photo(leader, "READY");
-        assertError(() -> preapproval.revoke(participant, studyId, leadersPhoto),
+        assertError(() -> preapproval.review(participant, studyId, leadersPhoto),
                 ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
 
         when(access.requirePhotoPreapprovalParticipation(eq(studyId), eq(participant), anyBoolean()))

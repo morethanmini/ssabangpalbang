@@ -53,7 +53,7 @@ export function PhotoReleaseSheet({
 }: {
   category: string;
   load: () => Promise<PhotoReview>;
-  /** 있으면, 고른 곳 없이 잘 가려졌다고 확인한 사본을 그대로 공개 승인할 수 있다. */
+  /** 있으면, 고른 곳 없이 잘 가려졌다고 확인하고 넘어갈 수 있다(사진 공개는 스터디장 설정이 정한다). */
   onApprove?: (derivativeId: number) => void;
   approving?: boolean;
   onClose: () => void;
@@ -120,7 +120,7 @@ export function PhotoReleaseSheet({
   const submit = () =>
     appAlert(
       '선택한 부분을 다시 보이게 할까요?',
-      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 새 사본은 다시 승인해야 공개돼요.`,
+      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
         { text: '보이게 하기', onPress: () => mutation.mutate(picks) },
@@ -225,7 +225,7 @@ export function PhotoReleaseSheet({
                   : action === 'release'
                     ? `선택한 ${picks.length}곳 보이게 하기`
                     : onApprove
-                      ? '이대로 공개 승인'
+                      ? '잘 가려졌어요'
                       : '보이게 할 곳을 선택해 주세요'}
               </Text>
             </Pressable>

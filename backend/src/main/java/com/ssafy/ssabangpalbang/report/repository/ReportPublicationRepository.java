@@ -122,6 +122,30 @@ public class ReportPublicationRepository {
      * 그래서 같은 임장·작성자·원본 파일의 살아 있는 기록 중 하나라도 승인돼 있으면 그 사진의 모든 행이 approved다.
      * approvedDirectly는 그 행의 기록으로 직접 승인했는지다. 한 장으로 세려면 {@link #onePerPhoto}로 묶는다.
      */
+    /** S15P31F104-289 스터디장이 정한 사진 공개 여부. 세션이 없으면 false. */
+    public boolean photosPublic(Long sessionId) {
+        return jdbc.sql("SELECT photos_public FROM field_session WHERE id = :sessionId")
+                .param("sessionId", sessionId)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
+
+    /** 스터디장 ID. 스터디가 없으면 비어 있다. */
+    public java.util.Optional<Long> findStudyLeaderId(Long studyId) {
+        return jdbc.sql("SELECT leader_id FROM study WHERE id = :studyId")
+                .param("studyId", studyId)
+                .query(Long.class)
+                .optional();
+    }
+
+    public void updatePhotosPublic(Long sessionId, boolean photosPublic) {
+        jdbc.sql("UPDATE field_session SET photos_public = :photosPublic WHERE id = :sessionId")
+                .param("photosPublic", photosPublic)
+                .param("sessionId", sessionId)
+                .update();
+    }
+
     public List<PhotoRow> findSessionPhotos(Long sessionId) {
         return jdbc.sql("""
                         SELECT fr.id AS field_record_id,

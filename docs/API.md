@@ -37387,19 +37387,23 @@ POST 요청:
 | --- | --- | --- | --- |
 | GET | `/api/v1/reports/{reportId}/publication/preview` | 임장 참여자·스터디장 | 공개 전 점검(저장 안 함) |
 | PUT | `/api/v1/reports/{reportId}/publication/consent` | 기록 작성자 본인 | 내 기록 공개 동의 |
-| PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 비식별 사본 승인 |
+| PUT | `/api/v1/reports/{reportId}/publication/photo-visibility` | 스터디장 | 사진 공개 예/아니오(S15P31F104-289). 끄면 사진이 든 공개본을 내림 |
+| PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 승인. 공개 기준 아님 |
 | POST | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 만들기 |
 | GET | `/api/v1/report-publications/{publicationId}` | 로그인 회원 누구나 | 공개본 조회 |
 | DELETE | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 철회 |
 | DELETE | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 철회 |
-| DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
-| GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
-| POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
+| DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 승인 철회 |
+| GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 스터디장 | 최신 사본 확인(원본은 스터디장 본인 사진만, FE-004) |
+| POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 스터디장 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
 | PUT | `/api/v1/reports/{reportId}/publication/text-overrides` | 스터디장 | 개인정보 확인이 필요한 공개 문장 가리기(BE-010) |
 | DELETE | `/api/v1/reports/{reportId}/publication/text-overrides?fieldKey=` | 스터디장 | 문장 가리기 되돌리기(BE-010) |
-| GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 본인 | 리포트 생성 전 내 사진·공개 승인 상태 |
-| PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 사진 공개 미리 승인 |
-| DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 미리 승인 철회 |
+| GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 | 리포트 생성 전 사진 목록(스터디장에게만, 스터디원은 빈 목록)·`photosPublic` |
+| PUT | `/api/v1/studies/{studyId}/field-visit/photo-publication` | 스터디장 | 리포트 생성 전 사진 공개 예/아니오 `{"photosPublic": true}`(S15P31F104-289) |
+| PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 미리 승인 |
+| DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 스터디장 | (사용 중단) 미리 승인 철회 |
+
+사진 공개 방식(2026-11-12, S15P31F104-289 진우 님 결정): 사진은 스터디장이 임장마다 **예/아니오 하나**(`field_session.photos_public`, V117)로 정한다. 예면 스터디장이 리포트를 공개하는 순간 가리기가 끝난(READY) 최신 사본이 모두 공개본에 들어가고, 가리는 중·확인 필요·실패 사진은 빠진다. 사진별 승인 기록은 공개 기준이 아니다. 사진 목록·가림 확인·조정은 스터디장만 하고, 다른 사람 사진의 원본 URL은 주지 않는다(`originalUrl: null`). 기록(글) 공개 동의는 지금처럼 작성자마다 한다.
 
 리포트 생성 전 사진 공개 미리 승인(2026-11-09, 박진우 님 요청 "리포트 생성 전에 사진 공개 여부 결정"):
 

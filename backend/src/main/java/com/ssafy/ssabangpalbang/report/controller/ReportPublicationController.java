@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.report.controller;
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
+import com.ssafy.ssabangpalbang.report.dto.request.PhotosPublicRequest;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationPhotoApprovalRequest;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationTextOverrideRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.ReportPublicationPreviewResponse;
@@ -62,10 +63,25 @@ public class ReportPublicationController {
         return ApiResponse.success(Code.CONSENT_SUCCESS);
     }
 
+    @PutMapping("/api/v1/reports/{reportId}/publication/photo-visibility")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "사진 공개 여부 정하기",
+            description = "S15P31F104-289 스터디장만. 예면 공개할 때 가리기가 끝난 최신 사본을 모두 넣습니다. "
+                    + "공개 중에 아니오로 바꾸면 사진이 든 공개본을 내립니다.")
+    public ApiResponse<Void> setPhotosPublic(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long reportId,
+            @Valid @RequestBody PhotosPublicRequest request
+    ) {
+        service.setPhotosPublic(member.memberId(), reportId, request.photosPublic());
+        return ApiResponse.success(Code.PHOTO_VISIBILITY_SUCCESS);
+    }
+
     @PutMapping("/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "내 사진 비식별 사본 승인",
-            description = "사진 작성자 본인만. 최신 READY 사본만 승인할 수 있고(아니면 409), 재처리로 새 사본이 생기면 다시 승인해야 합니다.")
+    @Operation(summary = "(사용 중단) 사진 한 장 비식별 사본 승인",
+            description = "S15P31F104-289부터 사진 공개는 photo-visibility(예/아니오)로 정하고 이 승인은 공개 기준이 아닙니다. "
+                    + "스터디장만 호출할 수 있고, 앱은 쓰지 않습니다.")
     public ApiResponse<Void> approvePhoto(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long reportId,
@@ -117,9 +133,8 @@ public class ReportPublicationController {
 
     @DeleteMapping("/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "내 사진 사본 승인 철회",
-            description = "사진 작성자 본인만. 그 사진이 공개본에 들어 있으면 공개본이 내려가고, "
-                    + "스터디장이 다시 공개하면 이 사진이 빠진 새 버전이 됩니다.")
+    @Operation(summary = "(사용 중단) 사진 한 장 사본 승인 철회",
+            description = "S15P31F104-289부터 사진 공개는 photo-visibility로 정합니다. 스터디장만, 앱은 쓰지 않습니다.")
     public ApiResponse<Void> revokePhotoApproval(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long reportId,
@@ -176,6 +191,7 @@ public class ReportPublicationController {
         PREVIEW_SUCCESS("REPORT_PUBLICATION_PREVIEW_SUCCESS", "공개 전 점검 결과를 조회했습니다."),
         CONSENT_SUCCESS("REPORT_PUBLICATION_CONSENT_SUCCESS", "공개에 동의했습니다."),
         PHOTO_APPROVE_SUCCESS("REPORT_PUBLICATION_PHOTO_APPROVE_SUCCESS", "사진 공개 사본을 승인했습니다."),
+        PHOTO_VISIBILITY_SUCCESS("REPORT_PUBLICATION_PHOTO_VISIBILITY_SUCCESS", "사진 공개 여부를 정했습니다."),
         PUBLISH_SUCCESS("REPORT_PUBLICATION_PUBLISH_SUCCESS", "리포트를 공개했습니다."),
         GET_SUCCESS("REPORT_PUBLICATION_GET_SUCCESS", "공개 리포트를 조회했습니다."),
         WITHDRAW_SUCCESS("REPORT_PUBLICATION_WITHDRAW_SUCCESS", "공개본을 철회했습니다."),

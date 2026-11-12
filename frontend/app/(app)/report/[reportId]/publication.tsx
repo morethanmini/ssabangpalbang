@@ -19,70 +19,48 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import {
-  approvePublicationPhoto,
   consentToPublication,
   getPublicationPreview,
   publicationPreviewQueryKey,
   publishReport,
+  setPublicationPhotosPublic,
   ReportPublicationFlowError,
   revokePublicationConsent,
-  revokePublicationPhoto,
   withdrawReportPublication,
 } from '@/features/report/api/reportPublicationFlow';
 import {
   blockerMessage,
-  bulkApprovablePhotos,
-  canApprovePhoto,
   canReviewPhoto,
-  consentWithPhotosMessage,
   photoPreviewKey,
+  photoPublicationSummary,
   photoRefreshInterval,
   photoStatusLabel,
-  photosNotReadyCount,
   publicationFlowErrorMessage,
   publicationStatusLine,
   publishPhotoWarning,
-  type PublicationMyPhoto,
 } from '@/features/report/publicationFlow';
 import { PhotoPrivacyNotice } from '@/features/report/PhotoPrivacyNotice';
+import { PhotosPublicSwitch } from '@/features/report/PhotosPublicSwitch';
 import { PublicationTextRiskCard } from '@/features/report/PublicationTextRiskCard';
 import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 import { useStudyDetail } from '@/features/study/useStudyDetail';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 
 type FlowAction =
-  | { kind: 'consent'; photos: PublicationMyPhoto[] }
+  | { kind: 'consent' }
   | { kind: 'revokeConsent' }
-  | { kind: 'approvePhoto'; photo: PublicationMyPhoto }
-  | { kind: 'approveAllPhotos'; photos: PublicationMyPhoto[] }
-  | { kind: 'revokePhoto'; photo: PublicationMyPhoto }
+  | { kind: 'photosPublic'; value: boolean }
   | { kind: 'publish' }
   | { kind: 'withdraw' };
 
-async function approveAll(reportId: number, photos: PublicationMyPhoto[]): Promise<void> {
-  // 서버는 사진마다 승인하므로 차례로 보낸다(한 장 실패하면 거기서 멈추고 알림).
-  for (const photo of photos) {
-    await approvePublicationPhoto(reportId, photo.fieldRecordId, photo.derivativeId as number);
-  }
-}
-
 function runAction(reportId: number, action: FlowAction): Promise<unknown> {
   switch (action.kind) {
-    case 'approveAllPhotos':
-      return approveAll(reportId, action.photos);
     case 'consent':
-      // 내 기록 동의 뒤에 고른 내 사진 사본을 차례로 승인한다(작성자 본인 승인, 서버가 최신 READY인지 다시 확인).
-      return consentToPublication(reportId).then(() => approveAll(reportId, action.photos));
+      return consentToPublication(reportId);
     case 'revokeConsent':
       return revokePublicationConsent(reportId);
-    case 'approvePhoto':
-      return approvePublicationPhoto(
-        reportId,
-        action.photo.fieldRecordId,
-        action.photo.derivativeId as number,
-      );
-    case 'revokePhoto':
-      return revokePublicationPhoto(reportId, action.photo.fieldRecordId);
+    case 'photosPublic':
+      return setPublicationPhotosPublic(reportId, action.value);
     case 'publish':
       return publishReport(reportId);
     case 'withdraw':
@@ -96,8 +74,8 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 
 /**
  * 리포트 공개 설정(FE-004 공개 전 흐름). 리포트 상세에서 임장 참여자만 들어온다.
- * 기록 작성자는 내 기록 공개에 동의하고, 사진 작성자는 얼굴·번호판을 가린 사본을 승인한다.
- * 작성자 전원이 동의하면 스터디장이 공개하거나 내린다. 판정은 모두 서버가 한다.
+ * 기록 작성자는 내 기록 공개에 동의하고, 사진 공개는 스터디장이 예/아니오로 정한다(S15P31F104-289).
+ * 작성자 전원이 동의하면 스터디장이 공개하거나 내린다. 공개하는 순간 가리기가 끝난 사진이 들어간다. 판정은 서버가 한다.
  */
 export default function ReportPublicationSettingsScreen() {
   const router = useRouter();
@@ -128,6 +106,7 @@ export default function ReportPublicationSettingsScreen() {
       ),
   });
 
+  const photosPublic = previewQuery.data?.photosPublic === true;
   const mutation = useMutation({
     mutationFn: (action: FlowAction) => runAction(reportId, action),
     onSuccess: async (_result, action) => {
@@ -141,8 +120,6 @@ export default function ReportPublicationSettingsScreen() {
       }
       if (action.kind === 'publish')
         appAlert('공개했어요', '다른 회원이 단지 상세에서 볼 수 있어요.');
-      if (action.kind === 'consent' && action.photos.length > 0)
-        appAlert('동의했어요', `내 사진 ${action.photos.length}장도 공개 승인했어요.`);
       if (action.kind === 'withdraw')
         appAlert('공개를 내렸어요', '다른 회원에게 더 이상 보이지 않아요.');
     },
@@ -233,7 +210,7 @@ export default function ReportPublicationSettingsScreen() {
               </View>
             ))}
             <Text style={styles.mutedText}>
-              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 승인된 사진을 볼 수 있어요.
+              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 얼굴·번호판을 가린 사진(사진 공개를 켠 경우)을 볼 수 있어요.
               참여자는 ‘참여자 N’으로만 보이고 원본 메모·녹음·사진은 공개되지 않아요.
             </Text>
             {preview.publicationId !== null ? (
@@ -285,39 +262,10 @@ export default function ReportPublicationSettingsScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={() => {
-                    // 아래 '보이는 사진 모두 승인'과 같은 기준: 사본을 실제로 불러온 승인 전 READY 사진만.
-                    const photos = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
-                    if (photos.length === 0) {
-                      mutation.mutate({ kind: 'consent', photos: [] });
-                      return;
-                    }
-                    appAlert(
-                      `내 사진 ${photos.length}장도 함께 공개할까요?`,
-                      consentWithPhotosMessage(
-                        photos.length,
-                        photosNotReadyCount(preview.myPhotos),
-                      ),
-                      [
-                        { text: '취소', style: 'cancel' },
-                        {
-                          text: '글만 동의',
-                          onPress: () => mutation.mutate({ kind: 'consent', photos: [] }),
-                        },
-                        {
-                          text: '사진도 함께 공개',
-                          onPress: () => mutation.mutate({ kind: 'consent', photos }),
-                        },
-                      ],
-                    );
-                  }}
+                  onPress={() => mutation.mutate({ kind: 'consent' })}
                   style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
                 >
-                  <Text style={styles.primaryButtonText}>
-                    {preview.myPhotos.length > 0
-                      ? '내 기록·사진 공개에 동의하기'
-                      : '내 기록 공개에 동의하기'}
-                  </Text>
+                  <Text style={styles.primaryButtonText}>내 기록 공개에 동의하기</Text>
                 </Pressable>
               )
             ) : (
@@ -325,126 +273,96 @@ export default function ReportPublicationSettingsScreen() {
             )}
           </View>
 
-          {preview.myPhotos.length > 0 ? (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>내 사진 공개 승인</Text>
-              <Text style={styles.mutedText}>
-                얼굴·차량 번호판을 가린 사본만 공개돼요. 승인한 사진만 공개 리포트에 들어가요.
-              </Text>
-              <PhotoPrivacyNotice />
-              {(() => {
-                const bulk = bulkApprovablePhotos(preview.myPhotos, previews.isLoaded);
-                return bulk.length > 0 ? (
-                  <Pressable
-                    accessibilityLabel={`사진 ${bulk.length}장 한 번에 공개 승인`}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: busy }}
-                    disabled={busy}
-                    onPress={() => mutation.mutate({ kind: 'approveAllPhotos', photos: bulk })}
-                    style={({ pressed }) => [styles.smallPrimaryButton, pressed && styles.pressed]}
-                  >
-                    <Text
-                      style={styles.primaryButtonText}
-                    >{`보이는 사진 모두 승인 (${bulk.length}장)`}</Text>
-                  </Pressable>
-                ) : null;
-              })()}
-              {preview.myPhotos.map((photo) => (
-                <View key={photo.fieldRecordId} style={styles.photoRow}>
-                  {photo.previewUrl ? (
-                    <Image
-                      accessibilityLabel={`${photo.category} 사진 가린 사본`}
-                      key={photoPreviewKey(photo)}
-                      contentFit="cover"
-                      source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
-                      onLoad={() => previews.onLoad(photo)}
-                      onError={() => previews.onError(photo)}
-                      style={styles.photo}
-                    />
-                  ) : photo.originalUrl ? (
-                    // 가린 사본이 아직 없으면 본인 원본을 보여 준다(공개되는 건 사본).
-                    <Image
-                      accessibilityLabel={`${photo.category} 사진 원본, 공개되지 않음`}
-                      contentFit="cover"
-                      source={{
-                        uri: photo.originalUrl,
-                        cacheKey: `original:${photo.fieldRecordId}`,
-                      }}
-                      style={styles.photo}
-                    />
-                  ) : (
-                    <View style={[styles.photo, styles.photoMissing]}>
-                      <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={20} />
-                    </View>
-                  )}
-                  <View style={styles.photoBody}>
-                    <Text style={styles.bodyText}>{photo.category}</Text>
-                    <Text style={styles.mutedText}>{photoStatusLabel(photo)}</Text>
-                    {canReviewPhoto(photo) ? (
-                      <Pressable
-                        accessibilityLabel={`${photo.category} 사진 원본과 사본 비교, 더 가리기`}
-                        accessibilityRole="button"
-                        disabled={busy}
-                        hitSlop={6}
-                        onPress={() =>
-                          router.push({
-                            pathname: '/(app)/report/[reportId]/photo/[fieldRecordId]',
-                            params: {
-                              reportId: String(reportId),
-                              fieldRecordId: String(photo.fieldRecordId),
-                              category: photo.category,
-                            },
-                          })
-                        }
-                        style={({ pressed }) => pressed && styles.pressed}
-                      >
-                        <Text style={styles.linkText}>
-                          {photo.derivativeStatus === 'REVIEW_REQUIRED'
-                            ? '가린 결과 확인하기'
-                            : '원본과 비교·더 가리기'}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {photo.approved ? (
-                    <Pressable
-                      accessibilityLabel={`${photo.category} 사진 승인 철회`}
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: busy }}
-                      disabled={busy}
-                      onPress={() =>
-                        confirm(
-                          '사진 공개 승인을 철회할까요?',
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>사진 공개</Text>
+            {isLeader ? (
+              <>
+                <PhotosPublicSwitch
+                  disabled={busy}
+                  onChange={(next) =>
+                    next
+                      ? mutation.mutate({ kind: 'photosPublic', value: true })
+                      : confirm(
+                          '사진 공개를 끌까요?',
                           preview.publicationId !== null
-                            ? '이 사진이 공개 리포트에 들어 있으면 공개가 바로 내려가요.'
-                            : '이 사진은 공개 리포트에서 빠져요.',
-                          { kind: 'revokePhoto', photo },
-                          '철회',
+                            ? '공개 중인 리포트에 사진이 있으면 공개가 바로 내려가요.'
+                            : '리포트를 공개해도 사진은 보이지 않아요.',
+                          { kind: 'photosPublic', value: false },
+                          '끄기',
                         )
-                      }
-                      style={({ pressed }) => [styles.smallButton, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.secondaryButtonText}>철회</Text>
-                    </Pressable>
-                  ) : canApprovePhoto(photo, previews.isLoaded(photo)) ? (
-                    <Pressable
-                      accessibilityLabel={`${photo.category} 사진 공개 승인`}
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: busy }}
-                      disabled={busy}
-                      onPress={() => mutation.mutate({ kind: 'approvePhoto', photo })}
-                      style={({ pressed }) => [
-                        styles.smallPrimaryButton,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <Text style={styles.primaryButtonText}>승인</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ))}
-            </View>
-          ) : null}
+                  }
+                  value={photosPublic}
+                />
+                <Text style={styles.mutedText}>
+                  {photoPublicationSummary(photosPublic, preview.myPhotos)}
+                </Text>
+                <PhotoPrivacyNotice />
+                {preview.myPhotos.map((photo) => (
+                  <View key={photo.fieldRecordId} style={styles.photoRow}>
+                    {photo.previewUrl ? (
+                      <Image
+                        accessibilityLabel={`${photo.category} 사진 가린 사본`}
+                        key={photoPreviewKey(photo)}
+                        contentFit="cover"
+                        source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
+                        onLoad={() => previews.onLoad(photo)}
+                        onError={() => previews.onError(photo)}
+                        style={styles.photo}
+                      />
+                    ) : photo.originalUrl ? (
+                      // 가린 사본이 아직 없으면 본인 원본을 보여 준다(공개되는 건 사본, 다른 사람 사진은 원본 없음).
+                      <Image
+                        accessibilityLabel={`${photo.category} 사진 원본, 공개되지 않음`}
+                        contentFit="cover"
+                        source={{
+                          uri: photo.originalUrl,
+                          cacheKey: `original:${photo.fieldRecordId}`,
+                        }}
+                        style={styles.photo}
+                      />
+                    ) : (
+                      <View style={[styles.photo, styles.photoMissing]}>
+                        <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={20} />
+                      </View>
+                    )}
+                    <View style={styles.photoBody}>
+                      <Text style={styles.bodyText}>{photo.category}</Text>
+                      <Text style={styles.mutedText}>{photoStatusLabel(photo)}</Text>
+                      {canReviewPhoto(photo) ? (
+                        <Pressable
+                          accessibilityLabel={`${photo.category} 가린 사진 확인, 더 가리기`}
+                          accessibilityRole="button"
+                          disabled={busy}
+                          hitSlop={6}
+                          onPress={() =>
+                            router.push({
+                              pathname: '/(app)/report/[reportId]/photo/[fieldRecordId]',
+                              params: {
+                                reportId: String(reportId),
+                                fieldRecordId: String(photo.fieldRecordId),
+                                category: photo.category,
+                              },
+                            })
+                          }
+                          style={({ pressed }) => pressed && styles.pressed}
+                        >
+                          <Text style={styles.linkText}>
+                            {photo.derivativeStatus === 'REVIEW_REQUIRED'
+                              ? '가린 결과 확인하기'
+                              : '가린 사진 확인·더 가리기'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </View>
+                ))}
+              </>
+            ) : (
+              <Text style={styles.bodyText}>
+                {`사진 공개는 스터디장이 정해요. 지금은 ${photosPublic ? '켜져' : '꺼져'} 있어요.`}
+              </Text>
+            )}
+          </View>
 
           <PublicationTextRiskCard
             reportId={reportId}
@@ -476,13 +394,13 @@ export default function ReportPublicationSettingsScreen() {
               ) : null}
               {preview.publicationId !== null ? (
                 <Text style={styles.mutedText}>
-                  공개한 뒤에 승인된 사진은 지금 공개본에 들어가지 않아요. 공개를 내리고 다시
-                  공개하면 새 버전에 함께 올라가요.
+                  공개한 뒤에 바뀐 사진은 지금 공개본에 들어가지 않아요. 공개를 내리고 다시
+                  공개하면 그때의 사진으로 새 버전이 올라가요.
                 </Text>
               ) : (
                 <>
                   <Text style={styles.mutedText}>
-                    {`승인된 사진 ${preview.includedPhotoCount}장이 함께 공개돼요.`}
+                    {`사진 ${preview.includedPhotoCount}장이 함께 공개돼요.`}
                   </Text>
                   <Pressable
                     accessibilityRole="button"
