@@ -19,7 +19,6 @@ import {
   MUTED_TEXT_COLOR,
   PRIMARY_COLOR,
   SOFT_BACKGROUND_COLOR,
-  SOFT_GREEN_COLOR,
   SURFACE_COLOR,
   TEXT_COLOR,
 } from '@/constants/colors';
@@ -29,12 +28,11 @@ import {
   boxKey,
   type BoxRef,
   type ImageFrame,
-  imageBoxToView,
   type PhotoReview,
   releasableBoxes,
   releaseResultMessage,
-  toImageBox,
 } from './photoRedaction';
+import { RedactionBoxChips, RedactionBoxMarkers } from './RedactionBoxPicker';
 import { publicationFlowErrorMessage } from './publicationFlow';
 
 /**
@@ -171,27 +169,14 @@ export function PhotoReleaseSheet({
                       style={StyleSheet.absoluteFill}
                     />
                   ) : null}
-                  {candidates.map((candidate) => {
-                    const imageBox = toImageBox(candidate.box);
-                    const rect = imageBox ? imageBoxToView(imageBox, frame) : null;
-                    const picked = picks.some((item) => boxKey(item) === boxKey(candidate));
-                    return rect ? (
-                      <Pressable
-                        key={boxKey(candidate)}
-                        accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판' : '얼굴'}으로 가린 곳 ${candidate.index + 1}`}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: picked }}
-                        hitSlop={8}
-                        onPress={() => toggle(candidate)}
-                        style={[
-                          styles.box,
-                          picked && styles.boxPicked,
-                          { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
-                        ]}
-                      />
-                    ) : null;
-                  })}
+                  <RedactionBoxMarkers
+                    candidates={candidates}
+                    frame={frame}
+                    onToggle={toggle}
+                    picks={picks}
+                  />
                 </View>
+                <RedactionBoxChips candidates={candidates} onToggle={toggle} picks={picks} />
               </>
             )}
           </ScrollView>
@@ -248,12 +233,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#111',
-  },
-  box: { position: 'absolute', borderWidth: 2, borderStyle: 'dashed', borderColor: '#FFFFFF' },
-  boxPicked: {
-    borderStyle: 'solid',
-    borderColor: SOFT_GREEN_COLOR,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
   },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   button: { flex: 1, alignItems: 'center', paddingVertical: 14, borderRadius: 14 },

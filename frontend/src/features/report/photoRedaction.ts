@@ -158,6 +158,20 @@ export function releasableBoxes(review: PhotoReview): DetectedBox[] {
 
 export const boxKey = (box: BoxRef) => `${box.kind}:${box.index}`;
 
+/** 화면에 그린 상자를 누르기 쉽게 가운데를 그대로 두고 최소 크기(기본 44)까지 넓힌 터치 영역. */
+export function touchTarget(rect: ImageBox, min = 44): ImageBox {
+  const width = Math.max(rect.width, min);
+  const height = Math.max(rect.height, min);
+  return {
+    x: rect.x - (width - rect.width) / 2,
+    y: rect.y - (height - rect.height) / 2,
+    width,
+    height,
+  };
+}
+
+export const boxKindLabel = (kind: string) => (kind === 'PLATE' ? '번호판' : '얼굴');
+
 /** 가리기 취소 결과 안내. 보여 줄 게 없으면 null. */
 export function releaseResultMessage(release: ReleaseState | null | undefined): string | null {
   if (!release) return null;

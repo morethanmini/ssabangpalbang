@@ -10,6 +10,7 @@ import {
   MAX_REDACTION_BOXES,
   redactionResultMessage,
   releasableBoxes,
+  touchTarget,
   releaseResultMessage,
   reviewStatusMessage,
   toImageBox,
@@ -122,4 +123,9 @@ test('가림 편집 사진은 줄여 불러오지 않아 onLoad 크기가 사본
   );
   assert.match(source, /allowDownscaling=\{false\}/);
   assert.match(source, /setNatural\(\{ width: event\.source\.width, height: event\.source\.height \}\)/);
+});
+
+test('작은 상자는 가운데를 두고 누르기 쉬운 크기까지 넓힌다', () => {
+  assert.deepEqual(touchTarget({ x: 100, y: 50, width: 10, height: 20 }), { x: 83, y: 38, width: 44, height: 44 });
+  assert.deepEqual(touchTarget({ x: 0, y: 0, width: 80, height: 60 }), { x: 0, y: 0, width: 80, height: 60 });
 });
