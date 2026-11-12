@@ -10,6 +10,7 @@ import {
   MAX_REDACTION_BOXES,
   redactionResultMessage,
   releasableBoxes,
+  releaseSheetAction,
   touchTarget,
   releaseResultMessage,
   reviewStatusMessage,
@@ -128,4 +129,17 @@ test('가림 편집 사진은 줄여 불러오지 않아 onLoad 크기가 사본
 test('작은 상자는 가운데를 두고 누르기 쉬운 크기까지 넓힌다', () => {
   assert.deepEqual(touchTarget({ x: 100, y: 50, width: 10, height: 20 }), { x: 83, y: 38, width: 44, height: 44 });
   assert.deepEqual(touchTarget({ x: 0, y: 0, width: 80, height: 60 }), { x: 0, y: 0, width: 80, height: 60 });
+});
+
+test('가림 조정 주 버튼: 고른 곳이 있으면 보이게 하기, 없으면 확인한 사본을 그대로 승인', () => {
+  const review = { derivativeId: 7, derivativeStatus: 'READY', copyUrl: 'https://copy' };
+  const base = { picks: 0, review, copyLoaded: true, canApprove: true };
+  assert.equal(releaseSheetAction({ ...base, picks: 2 }), 'release');
+  assert.equal(releaseSheetAction(base), 'approve');
+  // 사본을 다 불러와 보기 전, 승인할 수 없는 화면, 확인 필요·처리 중 사본은 승인하지 않는다.
+  assert.equal(releaseSheetAction({ ...base, copyLoaded: false }), 'none');
+  assert.equal(releaseSheetAction({ ...base, canApprove: false }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: { ...review, derivativeStatus: 'REVIEW_REQUIRED' } }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: { ...review, copyUrl: null } }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: null }), 'none');
 });

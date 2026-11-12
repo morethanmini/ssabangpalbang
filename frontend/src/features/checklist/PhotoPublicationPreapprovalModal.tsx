@@ -212,7 +212,7 @@ export function PhotoPublicationPreapprovalModal({
                             지금은 원본이 보여요. 공개되는 건 가린 사본이에요.
                           </Text>
                         ) : null}
-                        {photo.adjustable ? (
+                        {photo.adjustable && !photo.approved ? (
                           <Pressable
                             accessibilityLabel={`${photo.category} 사진 가림 조정`}
                             accessibilityRole="button"
@@ -357,7 +357,15 @@ export function PhotoPublicationPreapprovalModal({
       {releaseTarget ? (
         <PhotoReleaseSheet
           category={releaseTarget.category}
+          approving={busy}
           load={() => getPreapprovalPhotoReview(studyId, releaseTarget.fieldRecordId)}
+          // 잘 가려졌다고 확인하면 보고 있던 사본을 그대로 승인하고 닫는다.
+          onApprove={(derivativeId) =>
+            mutation.mutate(
+              { kind: 'approve', photo: { ...releaseTarget, derivativeId } },
+              { onSuccess: () => setReleaseTarget(null) },
+            )
+          }
           onClose={() => {
             setReleaseTarget(null);
             void queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) });
