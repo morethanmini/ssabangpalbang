@@ -127,7 +127,7 @@ class TtsPostgresTest {
 
         assertThat(speech.path("state").asText()).isEqualTo("PREPARING");
         assertThat(speech.path("text").asText())
-                .contains("체크리스트 세 개 중 한 개를 확인했어요", "사진 한 장을 남겼어요")
+                .contains("체크리스트 세 개 중 한 개를 확인하고", "사진 한 장도 남겼네요")
                 .doesNotContain("'관리비'", "우리집 비밀");
         wrapUp(memberId).andExpect(status().isOk());
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tts_job", Integer.class)).isOne();

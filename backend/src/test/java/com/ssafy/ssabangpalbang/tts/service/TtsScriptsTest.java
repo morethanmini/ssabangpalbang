@@ -50,16 +50,44 @@ class TtsScriptsTest {
     }
 
     @Test
-    void 마무리는_개수만_말하고_0인_것은_뺀다() {
+    void 마무리는_문장을_이어서_말하고_0인_것은_뺀다() {
         assertThat(TtsScripts.visitWrapUp(20, 17, 12, 3))
-                .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 체크리스트 스무 개 중 열일곱 개를 확인했어요. "
-                        + "사진은 열두 장, 녹음은 세 개를 남겼어요. 리포트를 생성 중이니, 잠시만 기다려 주세요!");
+                .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 체크리스트 스무 개 중 열일곱 개를 확인하고, "
+                        + "사진 열두 장과 녹음 세 개도 남겼네요. 지금 리포트를 만들고 있으니 잠시만 기다려 주세요!");
+        assertThat(TtsScripts.visitWrapUp(5, 5, 1, 0))
+                .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 체크리스트 다섯 개를 모두 확인하고, 사진 한 장도 남겼네요. "
+                        + TtsScripts.WRAP_UP_CLOSING);
         assertThat(TtsScripts.visitWrapUp(5, 5, 0, 0))
                 .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 체크리스트 다섯 개를 모두 확인했어요. " + TtsScripts.WRAP_UP_CLOSING);
         assertThat(TtsScripts.visitWrapUp(5, 0, 1, 0))
                 .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 사진 한 장을 남겼어요. " + TtsScripts.WRAP_UP_CLOSING);
         assertThat(TtsScripts.visitWrapUp(0, 0, 0, 2))
                 .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! 녹음 두 개를 남겼어요. " + TtsScripts.WRAP_UP_CLOSING);
+        assertThat(TtsScripts.visitWrapUp(0, 0, 0, 0))
+                .isEqualTo("오늘의 임장을 성공적으로 마쳤어요! " + TtsScripts.WRAP_UP_CLOSING);
+    }
+
+    @Test
+    void 리포트_요약은_좋은_점과_주의할_점_이름만_골라_브리핑한다() {
+        assertThat(TtsScripts.reportBriefing("래미안", List.of("넓은 주차장", "조용한 단지", "학교"), List.of("언덕길"), "요약"))
+                .isEqualTo("래미안 임장 리포트를 들려 드릴게요. 좋은 점은 넓은 주차장과 조용한 단지고, "
+                        + "주의할 점은 언덕길이에요. 자세한 내용은 리포트에서 확인해 보세요.");
+        assertThat(TtsScripts.reportBriefing(null, List.of("역세권"), List.of(), "요약"))
+                .isEqualTo("이번 임장 리포트를 들려 드릴게요. 좋은 점은 역세권이에요. 자세한 내용은 리포트에서 확인해 보세요.");
+        assertThat(TtsScripts.reportBriefing("단지", List.of(), List.of("관리비", "노후 배관"), "요약"))
+                .contains("주의할 점은 관리비와 노후 배관이에요.");
+        // 쓸 이름이 없으면(너무 길거나 비었으면) 예전처럼 요약을 읽는다.
+        assertThat(TtsScripts.reportBriefing("단지", List.of("가".repeat(31)), List.of(" "), "한 줄 요약."))
+                .isEqualTo("리포트를 요약해 드릴게요. 한 줄 요약.");
+    }
+
+    @Test
+    void 받침에_맞춰_조사를_고른다() {
+        assertThat(TtsScripts.hasBatchim("주차장")).isTrue();
+        assertThat(TtsScripts.hasBatchim("학교")).isFalse();
+        assertThat(TtsScripts.hasBatchim("GS25")).isFalse();
+        assertThat(TtsScripts.hasBatchim("3")).isTrue();
+        assertThat(TtsScripts.hasBatchim("")).isFalse();
     }
 
     @Test

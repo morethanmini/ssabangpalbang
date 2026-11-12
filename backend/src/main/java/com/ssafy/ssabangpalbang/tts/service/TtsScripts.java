@@ -17,9 +17,11 @@ public final class TtsScripts {
     public static final String NO_SUGGESTION =
             "이 사진에서는 체크리스트와 관련된 부분을 찾지 못했어요. 시설이나 안내문이 잘 보이게 다시 찍어 보세요.";
     public static final String UNREADABLE_PHOTO = "사진이 어둡거나 흐려서 살펴보지 못했어요. 밝은 곳에서 다시 찍어 보세요.";
-    static final String WRAP_UP_CLOSING = "리포트를 생성 중이니, 잠시만 기다려 주세요!";
+    static final String WRAP_UP_CLOSING = "지금 리포트를 만들고 있으니 잠시만 기다려 주세요!";
     private static final String CLOSING = "체크리스트에서 확인해 보세요.";
     private static final int MAX_TITLES = 3;
+    private static final int MAX_BRIEF_LABELS = 2;
+    private static final int MAX_LABEL_LENGTH = 30;
     private static final int MAX_REASON_LENGTH = 45;
     private static final String[][] REASON_ENDINGS = {
             {"보입니다", "보여서"}, {"있습니다", "있어서"}, {"보임", "보여서"}, {"있음", "있어서"}};
@@ -31,9 +33,35 @@ public final class TtsScripts {
     private TtsScripts() {
     }
 
-    /** 리포트 요약 듣기: AI가 만든 요약을 문장 경계에서 잘라 읽는다. */
+    /** 리포트 요약 듣기(옛 방식): AI가 만든 요약을 문장 경계에서 잘라 읽는다. 브리핑할 항목이 없을 때 쓴다. */
     public static String reportSummary(String summary) {
         return "리포트를 요약해 드릴게요. " + cut(normalize(summary), MAX_LENGTH - 25);
+    }
+
+    /**
+     * 리포트 요약 듣기: 화면 요약을 그대로 읽지 않고 좋은 점·주의할 점 이름만 골라 짧게 브리핑한다.
+     * 이름은 AI가 만든 항목 이름(label)이다. 둘 다 없으면 요약을 읽는다.
+     */
+    public static String reportBriefing(String apartmentName, List<String> positives, List<String> cautions,
+                                        String summary) {
+        List<String> good = briefLabels(positives);
+        List<String> careful = briefLabels(cautions);
+        if (good.isEmpty() && careful.isEmpty()) {
+            return reportSummary(summary);
+        }
+        String name = normalize(apartmentName);
+        StringBuilder text = new StringBuilder(name.isEmpty() || name.length() > MAX_LABEL_LENGTH
+                ? "이번 임장 리포트를 들려 드릴게요. "
+                : name + " 임장 리포트를 들려 드릴게요. ");
+        if (!good.isEmpty() && !careful.isEmpty()) {
+            text.append("좋은 점은 ").append(withJosa(listed(good), "이고", "고"))
+                    .append(", 주의할 점은 ").append(withJosa(listed(careful), "이에요", "예요")).append(". ");
+        } else if (!good.isEmpty()) {
+            text.append("좋은 점은 ").append(withJosa(listed(good), "이에요", "예요")).append(". ");
+        } else {
+            text.append("주의할 점은 ").append(withJosa(listed(careful), "이에요", "예요")).append(". ");
+        }
+        return text.append("자세한 내용은 리포트에서 확인해 보세요.").toString();
     }
 
     /** 사진 분석 추천 한 줄. title이 null이면 제목을 못 읽는 항목(사용자가 직접 추가한 항목). */
@@ -97,25 +125,53 @@ public final class TtsScripts {
     }
 
     /**
-     * 임장 마무리 요약(리포트를 만드는 동안 읽는다). 임장이 끝난 뒤라 확인하지 않은 항목은 말하지 않고,
-     * 0인 개수는 빼고 읽는다.
+     * 임장 마무리 요약(리포트를 만드는 동안 읽는다). 짧은 문장이 반복되지 않게 이어서 말한다.
+     * 임장이 끝난 뒤라 확인하지 않은 항목은 말하지 않고, 0인 개수는 빼고 읽는다.
      */
     public static String visitWrapUp(int total, int checked, int photos, int recordings) {
+        String checklist = total > 0 && checked >= total
+                ? "체크리스트 " + count(total) + "를 모두 확인"
+                : total > 0 && checked > 0 ? "체크리스트 " + count(total) + " 중 " + count(checked) + "를 확인" : null;
+        String records = photos > 0 && recordings > 0
+                ? "사진 " + sheets(photos) + "과 녹음 " + count(recordings)
+                : photos > 0 ? "사진 " + sheets(photos) : recordings > 0 ? "녹음 " + count(recordings) : null;
         StringBuilder text = new StringBuilder("오늘의 임장을 성공적으로 마쳤어요! ");
-        if (total > 0 && checked >= total) {
-            text.append("체크리스트 ").append(count(total)).append("를 모두 확인했어요. ");
-        } else if (total > 0 && checked > 0) {
-            text.append("체크리스트 ").append(count(total)).append(" 중 ").append(count(checked)).append("를 확인했어요. ");
-        }
-        if (photos > 0 && recordings > 0) {
-            text.append("사진은 ").append(sheets(photos)).append(", 녹음은 ").append(count(recordings))
-                    .append("를 남겼어요. ");
-        } else if (photos > 0) {
-            text.append("사진 ").append(sheets(photos)).append("을 남겼어요. ");
-        } else if (recordings > 0) {
-            text.append("녹음 ").append(count(recordings)).append("를 남겼어요. ");
+        if (checklist != null && records != null) {
+            text.append(checklist).append("하고, ").append(records).append("도 남겼네요. ");
+        } else if (checklist != null) {
+            text.append(checklist).append("했어요. ");
+        } else if (records != null) {
+            text.append(withJosa(records, "을", "를")).append(" 남겼어요. ");
         }
         return text.append(WRAP_UP_CLOSING).toString();
+    }
+
+    private static List<String> briefLabels(List<String> labels) {
+        return labels == null ? List.of() : labels.stream().map(TtsScripts::normalize)
+                .filter(label -> !label.isEmpty() && label.length() <= MAX_LABEL_LENGTH)
+                .distinct().limit(MAX_BRIEF_LABELS).toList();
+    }
+
+    /** "A", "A와 B" */
+    private static String listed(List<String> labels) {
+        return labels.size() == 1 ? labels.get(0) : withJosa(labels.get(0), "과", "와") + " " + labels.get(1);
+    }
+
+    /** 받침에 맞춰 조사·어미를 붙인다(이에요/예요, 과/와, 을/를). */
+    private static String withJosa(String word, String afterBatchim, String afterVowel) {
+        return word + (hasBatchim(word) ? afterBatchim : afterVowel);
+    }
+
+    /** 마지막 글자에 받침이 있는지. 한글이 아니면 숫자만 읽는 소리로 보고, 나머지는 받침 없음으로 둔다. */
+    static boolean hasBatchim(String word) {
+        if (word.isEmpty()) {
+            return false;
+        }
+        char last = word.charAt(word.length() - 1);
+        if (last >= '가' && last <= '힣') {
+            return (last - 0xAC00) % 28 != 0;
+        }
+        return "013678".indexOf(last) >= 0;
     }
 
     /** 읽기 어려운 기호를 말로 바꾸거나 지우고 공백을 하나로 줄인다. */

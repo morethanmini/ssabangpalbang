@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftService;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldPhotoDraftObservationRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportDetailResponse;
 import com.ssafy.ssabangpalbang.report.service.ReportDetailService;
 import com.ssafy.ssabangpalbang.tts.domain.TtsVoice;
 import com.ssafy.ssabangpalbang.tts.repository.TtsScriptQueryRepository;
@@ -34,8 +35,16 @@ public class TtsScriptService {
 
     /** 리포트 요약 듣기. 리포트를 볼 수 있는 사람만. */
     public TtsSpeechService.Speech reportSummary(Long memberId, Long reportId) {
-        String summary = reportDetailService.getDetail(memberId, reportId).summary();
-        return speechService.request(memberId, TtsVoice.CALM, TtsScripts.reportSummary(summary));
+        ReportDetailResponse detail = reportDetailService.getDetail(memberId, reportId);
+        return speechService.request(memberId, TtsVoice.CALM, TtsScripts.reportBriefing(
+                detail.apartment() == null ? null : detail.apartment().name(),
+                labels(detail.topPositiveFeatures()),
+                labels(detail.topCautionFeatures()),
+                detail.summary()));
+    }
+
+    private static List<String> labels(List<ReportDetailResponse.DetailFeature> features) {
+        return features == null ? List.of() : features.stream().map(ReportDetailResponse.DetailFeature::label).toList();
     }
 
     /** 임장 마무리 요약. 이 리포트의 임장에 참여한 사람만, 자기 기록으로. */
