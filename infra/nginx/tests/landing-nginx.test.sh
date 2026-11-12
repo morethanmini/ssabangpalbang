@@ -44,6 +44,12 @@ check "1 check: inline script FAIL" 'grep -q "^LANDING_CHECK_FAILED: inline-scri
 B=$(bad missing); rm -f "$B/landing.js"
 sh "$INSTALL" check --src "$B" > "$W/c2" 2>&1
 check "1 check: referenced file missing FAIL" 'grep -q "^LANDING_CHECK_FAILED: referenced-file-missing landing.js$" "$W/c2"'
+B=$(bad font); rm -f "$B/fonts/wanted-sans.woff2"
+sh "$INSTALL" check --src "$B" > "$W/c-font" 2>&1
+check "1 check: missing preloaded font FAIL" 'grep -q "^LANDING_CHECK_FAILED: referenced-file-missing fonts/wanted-sans.woff2$" "$W/c-font"'
+B=$(bad fontname); touch "$B/fonts/not-in-release.woff2"
+sh "$INSTALL" check --src "$B" > "$W/c-fontname" 2>&1
+check "1 check: unlisted font FAIL" 'grep -q "^LANDING_CHECK_FAILED: file-type-not-allowed fonts/not-in-release.woff2$" "$W/c-fontname"'
 B=$(bad external); sed -i 's|src="/landing/landing.js"|src="https://example.test/x.js"|' "$B/index.html"
 sh "$INSTALL" check --src "$B" > "$W/c3" 2>&1
 check "1 check: external script FAIL" 'grep -q "^LANDING_CHECK_FAILED: src-outside-landing index.html$" "$W/c3"'
@@ -145,6 +151,7 @@ check "after: / body is the repository index.html" 'cmp -s "$W/b" "$PAGE/index.h
 check "after: / headers (no-cache, nosniff, DENY, CSP script-src self)" \
     '[ "$(hdr Cache-Control)" = no-cache ] && [ "$(hdr X-Content-Type-Options)" = nosniff ] && [ "$(hdr X-Frame-Options)" = DENY ] && hdr Content-Security-Policy | grep -q "script-src .self.;"'
 check "after: /?utm=x is the landing page too" '[ "$(code "$K/?utm=x")" = 200 ]'
+check "after: font CSP is same-origin only" 'hdr Content-Security-Policy | grep -Fq "font-src '\''self'\'';" && ! hdr Content-Security-Policy | grep -Eq "googleapis|gstatic"'
 check "after: POST / is refused (403)" '[ "$(code -X POST "$K/")" = 403 ]'
 # every file the page references is served
 refs=$(grep -o -E '(src|href)="/landing/[^"]*"' "$PAGE/index.html" | sed -E 's/^(src|href)="//; s/"$//' | sort -u)
@@ -153,6 +160,10 @@ for ref in $refs; do [ "$(code "$K$ref")" = 200 ] || bad_refs="$bad_refs $ref"; 
 check "after: all $(echo "$refs" | wc -l | tr -d ' ') referenced /landing/ files are 200" '[ -n "$refs" ] && [ -z "$bad_refs" ]'
 fetch "$K/landing/landing.css"
 check "after: css is text/css, cached 1h" 'hdr Content-Type | grep -q "^text/css" && hdr Cache-Control | grep -q "max-age=3600"'
+for font in wanted-sans gmarket-sans-bold; do
+    fetch "$K/landing/fonts/$font.woff2"
+    check "after: $font served as WOFF2 with correct bytes" '[ "$CODE" = 200 ] && [ "$(hdr Content-Type)" = font/woff2 ] && [ "$(head -c 4 "$W/b")" = wOF2 ] && cmp -s "$W/b" "$PAGE/fonts/$font.woff2"'
+done
 fetch "$K/landing/img/palbang.png"
 check "after: image is image/png and identical to the repository file" 'hdr Content-Type | grep -q "^image/png" && cmp -s "$W/b" "$PAGE/img/palbang.png"'
 check "after: missing /landing file is 404, not the page" '[ "$(code "$K/landing/none.png")" = 404 ]'

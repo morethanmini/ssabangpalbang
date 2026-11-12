@@ -1,3 +1,15 @@
+@font-face {
+  font-family: "Wanted Sans";
+  src: url("/landing/fonts/wanted-sans.woff2") format("woff2");
+  font-weight: 400 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Gmarket Sans";
+  src: url("/landing/fonts/gmarket-sans-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
 body { margin: 0; }
 img { max-width: 100%; }
 [hidden] { display: none !important; }
@@ -32,7 +44,8 @@ img { max-width: 100%; }
   --phone: #17352A;
   --shadow: rgba(16, 39, 30, 0.16);
 
-  --font: "Gothic A1", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font: "Wanted Sans", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-display: "Gmarket Sans", var(--font);
   --wrap: 1200px;
   --gutter: clamp(16px, 4vw, 40px);
   --gap: clamp(64px, 9vw, 128px);
@@ -63,8 +76,9 @@ body { background: var(--paper); color: var(--ink); font: 500 1rem/1.7 var(--fon
 h1, h2, h3, p, ol, ul, figure { margin: 0; }
 ol, ul { padding: 0; list-style: none; }
 h1, h2, h3 { letter-spacing: -0.035em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
-h1 { font-size: clamp(2.5rem, 6vw, 5.25rem); font-weight: 900; line-height: 1.14; letter-spacing: -0.045em; }
-h2 { font-size: clamp(1.9rem, 3.8vw, 3.25rem); font-weight: 900; line-height: 1.22; }
+h1, h2 { font-family: var(--font-display); font-weight: 700; }
+h1 { font-size: clamp(2.5rem, 6vw, 5.25rem); line-height: 1.14; letter-spacing: -0.045em; }
+h2 { font-size: clamp(1.9rem, 3.8vw, 3.25rem); line-height: 1.22; }
 h3 { font-size: clamp(1.2rem, 1.7vw, 1.5rem); font-weight: 800; line-height: 1.35; }
 a { color: inherit; text-decoration: none; }
 img { display: block; height: auto; }
@@ -139,8 +153,8 @@ img { display: block; height: auto; }
 .demo-copy { position: relative; }
 .demo-hint { margin-top: 20px; display: inline-flex; padding: 8px 14px; border-radius: 999px; background: var(--leaf-soft); color: var(--leaf-text); font-size: .9rem; font-weight: 800; }
 .phones { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(14px, 2vw, 24px); align-items: start; padding: clamp(20px, 3vw, 40px); border-radius: 44px; background: var(--tint-mint); }
-.phone { position: relative; min-width: 0; background: var(--sheet); border: 9px solid var(--phone); border-radius: 40px; padding: 38px 16px 20px; font-size: .875rem; line-height: 1.5; box-shadow: 0 30px 50px -30px var(--shadow); }
-.phone::before { content: ""; position: absolute; top: 10px; left: 50%; translate: -50% 0; width: 72px; height: 16px; border-radius: 999px; background: var(--phone); }
+.phone { position: relative; min-width: 0; background: var(--sheet); border: 4px solid var(--phone); border-radius: 24px; padding: 30px 16px 20px; font-size: .875rem; line-height: 1.5; box-shadow: 0 30px 50px -30px var(--shadow); }
+.phone::before { content: ""; position: absolute; top: 9px; left: 50%; translate: -50% 0; width: 8px; height: 8px; border-radius: 50%; background: #101715; pointer-events: none; }
 .phone-report { margin-top: clamp(24px, 4vw, 56px); }
 .phone-title { font-size: 1.1rem; font-weight: 900; letter-spacing: -0.03em; }
 .phone-sub { color: var(--mute); }
