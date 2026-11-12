@@ -359,7 +359,7 @@ export function PhotoDraftReviewView({
         <>
           {loadState.draft.status === 'ANALYZING' && pollCount < ANALYSIS_POLL_MAX ? (
             // 분석 중에는 기다리는 중인 게 바로 보이도록 눈에 띄는 상자로 보여 줍니다.
-            {analyzingBox}
+            analyzingBox
           ) : (
             <Text style={styles.notice}>
               {loadState.draft.status === 'ANALYZING'

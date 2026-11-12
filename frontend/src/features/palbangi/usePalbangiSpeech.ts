@@ -117,14 +117,15 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
   const [holdExpired, setHoldExpired] = useState(false);
   const playedRef = useRef(false);
   const voiceOn = usePalbangiPreference((s) => s.loaded && s.enabled);
-  const active = enabled && voiceOn && path !== null;
+  // 설정은 자동 재생(사진 분석·임장 마무리)만 끈다. 직접 누르는 리포트 요약 듣기는 설정과 관계없이 쓸 수 있다.
+  const active = enabled && (!autoPlay || voiceOn) && path !== null;
   const shared = useSyncExternalStore(subscribe, getPlayback, getPlayback);
   const mine = path !== null && shared.owner === path ? shared : IDLE;
 
-  // 설정에서 끄면 읽던 음성도 멈춥니다.
+  // 설정에서 끄면 이 화면이 자동으로 읽던 음성도 멈춥니다.
   useEffect(() => {
-    if (!voiceOn) stopPalbangi();
-  }, [voiceOn]);
+    if (autoPlay && !voiceOn && path !== null) stopPalbangiFor(path);
+  }, [autoPlay, voiceOn, path]);
 
   useEffect(() => {
     if (!active || path === null) return;
