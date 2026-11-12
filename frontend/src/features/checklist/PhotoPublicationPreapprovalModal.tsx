@@ -132,147 +132,163 @@ export function PhotoPublicationPreapprovalModal({
     >
       <View style={styles.scrim}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <Text style={styles.title}>임장을 끝내기 전에{`\n`}사진 공개를 정해 주세요</Text>
-          <Text style={styles.body}>
-            임장을 끝내면 리포트가 만들어져요. 여기서 공개해도 된다고 한 사진만, 리포트를 다른
-            회원에게 공개할 때 함께 보여요. 얼굴·차량 번호판을 가린 사본이 보여요.
-          </Text>
-          <PhotoPrivacyNotice style={styles.privacyNotice} />
+          {/* 설명·안내는 시트 안에서 스크롤하고, 취소/계속 버튼은 아래에 고정한다. */}
+          <ScrollView nestedScrollEnabled style={styles.content}>
+            <Text style={styles.title}>임장을 끝내기 전에{`\n`}사진 공개를 정해 주세요</Text>
+            <Text style={styles.body}>
+              임장을 끝내면 리포트가 만들어져요. 여기서 공개해도 된다고 한 사진만, 리포트를 다른
+              회원에게 공개할 때 함께 보여요. 얼굴·차량 번호판을 가린 사본이 보여요.
+            </Text>
+            <PhotoPrivacyNotice style={styles.privacyNotice} />
 
-          {query.isPending ? (
-            <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
-          ) : query.isError ? (
-            <View>
-              <Text style={styles.errorText}>
-                {query.error instanceof ReportPublicationFlowError
-                  ? query.error.message
-                  : publicationFlowErrorMessage(undefined)}
-              </Text>
-              <Text style={styles.hint}>
-                새로운 사진 승인은 하지 않아요. 이전에 저장된 공개 선택은 유지되며, 리포트 생성 후
-                다시 확인할 수 있어요.
-              </Text>
-            </View>
-          ) : (
-            <ScrollView contentContainerStyle={styles.list} style={styles.listScroll}>
-              {photos.map((photo) => {
-                const approvable = canApprovePhoto(photo, previews.isLoaded(photo));
-                return (
-                  <View key={photo.fieldRecordId} style={styles.row}>
-                    {photo.previewUrl ? (
-                      <Pressable
-                        accessibilityLabel={`${photo.category} 사진 가린 사본, 눌러서 크게 보기`}
-                        accessibilityRole="imagebutton"
-                        onPress={() =>
-                          setViewerStartIndex(
-                            viewablePhotos.findIndex(
-                              (item) => item.fieldRecordId === photo.fieldRecordId,
-                            ),
-                          )
-                        }
-                      >
-                        <Image
-                          key={photoPreviewKey(photo)}
-                          contentFit="cover"
-                          source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
-                          onLoad={() => previews.onLoad(photo)}
-                          onError={() => previews.onError(photo)}
-                          style={styles.thumb}
-                        />
-                      </Pressable>
-                    ) : (
-                      <View style={[styles.thumb, styles.thumbMissing]}>
-                        <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={20} />
-                      </View>
-                    )}
-                    <View style={styles.rowBody}>
-                      <Text numberOfLines={1} style={styles.rowTitle}>
-                        {photo.category}
-                      </Text>
-                      <Text style={styles.rowStatus}>{photoStatusLabel(photo)}</Text>
-                      {photo.derivativeStatus === 'READY' ||
-                      photo.derivativeStatus === 'REVIEW_REQUIRED' ? (
+            {query.isPending ? (
+              <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
+            ) : query.isError ? (
+              <View>
+                <Text style={styles.errorText}>
+                  {query.error instanceof ReportPublicationFlowError
+                    ? query.error.message
+                    : publicationFlowErrorMessage(undefined)}
+                </Text>
+                <Text style={styles.hint}>
+                  새로운 사진 승인은 하지 않아요. 이전에 저장된 공개 선택은 유지되며, 리포트 생성 후
+                  다시 확인할 수 있어요.
+                </Text>
+              </View>
+            ) : (
+              <ScrollView
+                contentContainerStyle={styles.list}
+                nestedScrollEnabled
+                style={styles.listScroll}
+              >
+                {photos.map((photo) => {
+                  const approvable = canApprovePhoto(photo, previews.isLoaded(photo));
+                  return (
+                    <View key={photo.fieldRecordId} style={styles.row}>
+                      {photo.previewUrl ? (
                         <Pressable
-                          accessibilityLabel={`${photo.category} 사진 가린 곳 풀기`}
+                          accessibilityLabel={`${photo.category} 사진 가린 사본, 눌러서 크게 보기`}
+                          accessibilityRole="imagebutton"
+                          onPress={() =>
+                            setViewerStartIndex(
+                              viewablePhotos.findIndex(
+                                (item) => item.fieldRecordId === photo.fieldRecordId,
+                              ),
+                            )
+                          }
+                        >
+                          <Image
+                            key={photoPreviewKey(photo)}
+                            contentFit="cover"
+                            source={{ uri: photo.previewUrl, cacheKey: photoPreviewKey(photo) }}
+                            onLoad={() => previews.onLoad(photo)}
+                            onError={() => previews.onError(photo)}
+                            style={styles.thumb}
+                          />
+                        </Pressable>
+                      ) : (
+                        <View style={[styles.thumb, styles.thumbMissing]}>
+                          <Ionicons color={MUTED_TEXT_COLOR} name="image-outline" size={20} />
+                        </View>
+                      )}
+                      <View style={styles.rowBody}>
+                        <Text numberOfLines={1} style={styles.rowTitle}>
+                          {photo.category}
+                        </Text>
+                        <Text style={styles.rowStatus}>{photoStatusLabel(photo)}</Text>
+                        {photo.derivativeStatus === 'READY' ||
+                        photo.derivativeStatus === 'REVIEW_REQUIRED' ? (
+                          <Pressable
+                            accessibilityLabel={`${photo.category} 사진 가린 곳 풀기`}
+                            accessibilityRole="button"
+                            disabled={busy}
+                            hitSlop={6}
+                            onPress={() => setReleaseTarget(photo)}
+                          >
+                            <Text style={styles.linkText}>잘못 가린 곳 풀기</Text>
+                          </Pressable>
+                        ) : null}
+                        {!photo.approved && photo.derivativeStatus === 'READY' && !approvable ? (
+                          <Text style={styles.rowStatus}>
+                            사진을 불러와 확인한 뒤 승인할 수 있어요.
+                          </Text>
+                        ) : null}
+                      </View>
+                      {photo.approved ? (
+                        <Pressable
+                          accessibilityLabel={`${photo.category} 사진 공개 승인 취소`}
                           accessibilityRole="button"
                           disabled={busy}
-                          hitSlop={6}
-                          onPress={() => setReleaseTarget(photo)}
+                          onPress={() => mutation.mutate({ kind: 'revoke', photo })}
+                          style={({ pressed }) => [
+                            styles.secondaryButton,
+                            pressed && styles.pressed,
+                          ]}
                         >
-                          <Text style={styles.linkText}>잘못 가린 곳 풀기</Text>
+                          <Text style={styles.secondaryButtonText}>승인 취소</Text>
+                        </Pressable>
+                      ) : photo.derivativeStatus === 'READY' ? (
+                        <Pressable
+                          accessibilityLabel={`${photo.category} 사진 공개 승인`}
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: busy || !approvable }}
+                          disabled={busy || !approvable}
+                          onPress={() => mutation.mutate({ kind: 'approve', photo })}
+                          style={({ pressed }) => [
+                            styles.primaryButton,
+                            (busy || !approvable) && styles.disabled,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text style={styles.primaryButtonText}>공개 승인</Text>
                         </Pressable>
                       ) : null}
-                      {!photo.approved && photo.derivativeStatus === 'READY' && !approvable ? (
-                        <Text style={styles.rowStatus}>
-                          사진을 불러와 확인한 뒤 승인할 수 있어요.
-                        </Text>
-                      ) : null}
                     </View>
-                    {photo.approved ? (
-                      <Pressable
-                        accessibilityLabel={`${photo.category} 사진 공개 승인 취소`}
-                        accessibilityRole="button"
-                        disabled={busy}
-                        onPress={() => mutation.mutate({ kind: 'revoke', photo })}
-                        style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-                      >
-                        <Text style={styles.secondaryButtonText}>승인 취소</Text>
-                      </Pressable>
-                    ) : photo.derivativeStatus === 'READY' ? (
-                      <Pressable
-                        accessibilityLabel={`${photo.category} 사진 공개 승인`}
-                        accessibilityRole="button"
-                        accessibilityState={{ disabled: busy || !approvable }}
-                        disabled={busy || !approvable}
-                        onPress={() => mutation.mutate({ kind: 'approve', photo })}
-                        style={({ pressed }) => [
-                          styles.primaryButton,
-                          (busy || !approvable) && styles.disabled,
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <Text style={styles.primaryButtonText}>공개 승인</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </ScrollView>
-          )}
+                  );
+                })}
+              </ScrollView>
+            )}
 
-          {bulkPhotos.length > 0 ? (
-            <Pressable
-              accessibilityLabel={`사진 ${bulkPhotos.length}장 한 번에 공개 승인`}
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => mutation.mutate({ kind: 'approveAll', photos: bulkPhotos })}
-              style={({ pressed }) => [styles.bulkButton, busy && styles.disabled, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryButtonText}>{`보이는 사진 모두 승인 (${bulkPhotos.length}장)`}</Text>
-            </Pressable>
-          ) : null}
-          {photos.length > 0 ? (
-            <Text style={styles.summary}>{preapprovalSummary(photos)}</Text>
-          ) : null}
-          <Text style={styles.hint}>
-            승인하지 않은 사진은 비공개로 유지해요. 기록 공개 동의와 스터디장 공개도 필요해요.
-          </Text>
-          <Text style={styles.hint}>
-            사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요. 리포트 생성
-            뒤에도 승인할 수 있어요.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || query.isFetching}
-            onPress={() => {
-              void query.refetch();
-            }}
-            style={styles.retryButton}
-          >
-            <Text style={styles.secondaryButtonText}>
-              {query.isFetching ? '확인 중…' : '사진 상태 다시 확인'}
+            {bulkPhotos.length > 0 ? (
+              <Pressable
+                accessibilityLabel={`사진 ${bulkPhotos.length}장 한 번에 공개 승인`}
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => mutation.mutate({ kind: 'approveAll', photos: bulkPhotos })}
+                style={({ pressed }) => [
+                  styles.bulkButton,
+                  busy && styles.disabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={styles.primaryButtonText}
+                >{`보이는 사진 모두 승인 (${bulkPhotos.length}장)`}</Text>
+              </Pressable>
+            ) : null}
+            {photos.length > 0 ? (
+              <Text style={styles.summary}>{preapprovalSummary(photos)}</Text>
+            ) : null}
+            <Text style={styles.hint}>
+              승인하지 않은 사진은 비공개로 유지해요. 기록 공개 동의와 스터디장 공개도 필요해요.
             </Text>
-          </Pressable>
+            <Text style={styles.hint}>
+              사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요. 리포트
+              생성 뒤에도 승인할 수 있어요.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || query.isFetching}
+              onPress={() => {
+                void query.refetch();
+              }}
+              style={styles.retryButton}
+            >
+              <Text style={styles.secondaryButtonText}>
+                {query.isFetching ? '확인 중…' : '사진 상태 다시 확인'}
+              </Text>
+            </Pressable>
+          </ScrollView>
 
           <View style={styles.actions}>
             <Pressable
@@ -367,7 +383,9 @@ const styles = StyleSheet.create({
   privacyNotice: { marginTop: 10 },
   loading: { marginVertical: 32 },
   errorText: { marginVertical: 24, color: TEXT_COLOR, fontSize: 14, lineHeight: 20 },
-  listScroll: { marginTop: 16 },
+  // 사진이 많으면 2장 반(사진 줄 86px + 간격 10px 기준)까지 보여 아래에 더 있다는 걸 알 수 있게 한다.
+  listScroll: { marginTop: 16, maxHeight: 240 },
+  content: { flexShrink: 1 },
   list: { gap: 10 },
   row: {
     flexDirection: 'row',
