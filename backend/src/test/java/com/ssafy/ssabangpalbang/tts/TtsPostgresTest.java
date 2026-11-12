@@ -127,8 +127,8 @@ class TtsPostgresTest {
 
         assertThat(speech.path("state").asText()).isEqualTo("PREPARING");
         assertThat(speech.path("text").asText())
-                .contains("체크리스트 세 개 중 한 개를 확인했어요", "사진 한 장을 남겼어요", "'관리비'")
-                .doesNotContain("우리집 비밀");
+                .contains("체크리스트 세 개 중 한 개를 확인했어요", "사진 한 장을 남겼어요")
+                .doesNotContain("'관리비'", "우리집 비밀");
         wrapUp(memberId).andExpect(status().isOk());
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tts_job", Integer.class)).isOne();
 
@@ -146,7 +146,7 @@ class TtsPostgresTest {
         String lease = claim.path("leaseToken").asText();
         assertThat(claim.path("voice").asText()).isEqualTo("PLAYFUL");
         assertThat(claim.path("attemptNo").asInt()).isEqualTo(1);
-        assertThat(claim.path("text").asText()).startsWith("오늘 임장 수고 많았어요.");
+        assertThat(claim.path("text").asText()).startsWith("오늘의 임장을 성공적으로 마쳤어요!");
         worker("/claim", WORKER).andExpect(status().isNoContent());
 
         worker("/" + taskId + "/upload", "{\"leaseToken\":\"wrong\",\"contentType\":\"audio/wav\",\"sizeBytes\":2048}")
