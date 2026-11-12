@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.report.dto.request.ReportPhotoReleaseRequest;
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
+import com.ssafy.ssabangpalbang.report.dto.request.PhotosPublicRequest;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationPhotoApprovalRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.FieldVisitPhotoPreapprovalResponse;
 import com.ssafy.ssabangpalbang.report.service.FieldVisitPhotoPreapprovalService;
@@ -50,12 +51,25 @@ public class FieldVisitPhotoPreapprovalController {
         return ApiResponse.success(Code.LIST_SUCCESS, service.myPhotos(member.memberId(), studyId));
     }
 
+    @PutMapping("/api/v1/studies/{studyId}/field-visit/photo-publication")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "리포트 생성 전 사진 공개 여부 정하기",
+            description = "S15P31F104-289 스터디장만. 예/아니오 하나로 정하고, 예면 리포트를 공개할 때 가리기가 끝난 "
+                    + "최신 사본을 모두 넣습니다. 진행 중인 임장에서만 됩니다.")
+    public ApiResponse<Void> setPhotosPublic(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long studyId,
+            @Valid @RequestBody PhotosPublicRequest request
+    ) {
+        service.setPhotosPublic(member.memberId(), studyId, request.photosPublic());
+        return ApiResponse.success(Code.VISIBILITY_SUCCESS);
+    }
+
     @PutMapping("/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "리포트 생성 전 내 사진 공개 미리 승인",
-            description = "사진 작성자 본인만. 최신 READY 사본만 승인할 수 있습니다(아니면 409). "
-                    + "리포트가 생기면 공개 전 점검에서 이 사진은 승인된 상태로 보이고, 기록 공개 동의·스터디장 공개는 따로 필요합니다. "
-                    + "다시 보내도 같습니다.")
+    @Operation(summary = "(사용 중단) 리포트 생성 전 사진 한 장 미리 승인",
+            description = "S15P31F104-289부터 사진 공개는 photo-publication(예/아니오)으로 정하고 이 승인은 공개 기준이 아닙니다. "
+                    + "스터디장만 호출할 수 있고, 앱은 쓰지 않습니다.")
     public ApiResponse<Void> approve(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long studyId,
@@ -68,8 +82,8 @@ public class FieldVisitPhotoPreapprovalController {
 
     @DeleteMapping("/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "리포트 생성 전 내 사진 공개 미리 승인 철회",
-            description = "사진 작성자 본인만. 승인한 적이 없어도 성공합니다.")
+    @Operation(summary = "(사용 중단) 리포트 생성 전 사진 한 장 미리 승인 철회",
+            description = "S15P31F104-289부터 사진 공개는 photo-publication으로 정합니다. 스터디장만, 앱은 쓰지 않습니다.")
     public ApiResponse<Void> revoke(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long studyId,
@@ -115,7 +129,8 @@ public class FieldVisitPhotoPreapprovalController {
         APPROVE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_APPROVE_SUCCESS", "사진 공개를 미리 승인했습니다."),
         REVOKE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVOKE_SUCCESS", "사진 공개 미리 승인을 철회했습니다."),
         REVIEW_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVIEW_SUCCESS", "사진 원본과 가린 사본을 조회했습니다."),
-        RELEASE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_RELEASE_REQUESTED", "가리기 취소를 요청했습니다.");
+        RELEASE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_RELEASE_REQUESTED", "가리기 취소를 요청했습니다."),
+        VISIBILITY_SUCCESS("FIELD_VISIT_PHOTO_PUBLICATION_SET_SUCCESS", "사진 공개 여부를 정했습니다.");
 
         private final String code;
         private final String message;

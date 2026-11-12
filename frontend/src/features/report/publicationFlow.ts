@@ -45,7 +45,10 @@ export interface PublicationPreview {
   hiddenTextFieldKeys?: string[];
   includedPhotoCount: number;
   excludedPhotos: { reason: string; count: number }[];
+  /** 스터디장에게만 이 임장의 사진(스터디원은 빈 목록). */
   myPhotos: PublicationMyPhoto[];
+  /** S15P31F104-289 스터디장이 정한 사진 공개 여부. */
+  photosPublic?: boolean;
 }
 
 /**
@@ -54,7 +57,10 @@ export interface PublicationPreview {
  */
 export interface PhotoPreapproval {
   sessionId: number;
+  /** 스터디장에게만 온다(스터디원은 빈 목록). */
   photos: PublicationMyPhoto[];
+  /** S15P31F104-289 스터디장이 정한 사진 공개 여부. */
+  photosPublic?: boolean;
 }
 
 /**
@@ -69,11 +75,16 @@ export function shouldAskPhotoPreapproval(preapproval: PhotoPreapproval | null):
   return preapproval !== null && preapproval.photos.length > 0;
 }
 
-/** 미리 정하기 화면 아래 한 줄 요약. */
-export function preapprovalSummary(photos: readonly PublicationMyPhoto[]): string {
-  const approved = photos.filter((photo) => photo.approved).length;
-  if (approved === 0) return '승인한 사진이 없으면 리포트를 공개해도 사진은 보이지 않아요.';
-  return `사진 ${photos.length}장 중 ${approved}장을 공개해도 된다고 했어요.`;
+/** 사진 공개 스위치 아래 한 줄 요약. */
+export function photoPublicationSummary(
+  photosPublic: boolean,
+  photos: readonly PublicationMyPhoto[],
+): string {
+  if (!photosPublic) return '사진 공개를 꺼 두면 리포트를 공개해도 사진은 보이지 않아요.';
+  const ready = photos.filter((photo) => photo.derivativeStatus === 'READY').length;
+  const notReady = photos.length - ready;
+  const base = `지금 공개하면 가리기가 끝난 사진 ${ready}장이 함께 공개돼요.`;
+  return notReady > 0 ? `${base} 가리는 중인 사진 ${notReady}장은 끝나면 들어가요.` : base;
 }
 
 /** 공개를 막는 이유 안내. 모르는 값은 일반 문구로 바꾼다. */
@@ -102,18 +113,6 @@ export function photoPreviewKey(photo: PublicationMyPhoto): string {
   return `${photo.fieldRecordId}:${photo.derivativeId}:${photo.previewUrl?.split('?')[0] ?? ''}`;
 }
 
-/** 가린 사본이 아직 준비되지 않아 지금은 승인할 수 없는 내 사진 수(가리는 중·확인 필요·실패). */
-export function photosNotReadyCount(photos: readonly PublicationMyPhoto[]): number {
-  return photos.filter((photo) => !photo.approved && photo.derivativeStatus !== 'READY').length;
-}
-
-/** 동의할 때 내 사진도 함께 승인할지 묻는 문구. */
-export function consentWithPhotosMessage(approvable: number, notReady: number): string {
-  const base = `얼굴·차량 번호판을 가린 사본만 공개돼요. 사진은 아래 '내 사진 공개 승인'에서 확인하고 언제든 뺄 수 있어요.`;
-  if (notReady === 0) return base;
-  return `${base} 아직 가리는 중인 사진 ${notReady}장은 준비되면 따로 승인해 주세요.`;
-}
-
 /** 공개본에서 빠질 사진 수(승인 전·가리는 중·실패 등 모든 사유). */
 export function excludedPhotoTotal(preview: PublicationPreview): number {
   return preview.excludedPhotos.reduce((sum, item) => sum + Math.max(0, item.count), 0);
@@ -123,25 +122,7 @@ export function excludedPhotoTotal(preview: PublicationPreview): number {
 export function publishPhotoWarning(preview: PublicationPreview): string | null {
   const excluded = excludedPhotoTotal(preview);
   if (excluded === 0) return null;
-  return `사진 ${excluded}장은 작성자 승인 전이거나 아직 가리는 중이라 빠진 채 공개돼요. 승인되면 다시 공개해야 들어가요.`;
-}
-
-/** Only approve a current READY copy after the image has actually loaded. */
-export function canApprovePhoto(photo: PublicationMyPhoto, previewLoaded: boolean): boolean {
-  return (
-    photo.derivativeStatus === 'READY' &&
-    photo.derivativeId !== null &&
-    Boolean(photo.previewUrl) &&
-    previewLoaded
-  );
-}
-
-/** 한 번에 승인할 사진: 아직 승인 안 했고, 지금 승인할 수 있는(사본을 불러온) 사진. */
-export function bulkApprovablePhotos(
-  photos: readonly PublicationMyPhoto[],
-  isLoaded: (photo: PublicationMyPhoto) => boolean,
-): PublicationMyPhoto[] {
-  return photos.filter((photo) => !photo.approved && canApprovePhoto(photo, isLoaded(photo)));
+  return `사진 ${excluded}장은 사진 공개가 꺼져 있거나 아직 가리는 중이라 빠진 채 공개돼요. 다시 공개하면 그때의 사진이 들어가요.`;
 }
 
 export function photoPreapprovalNeedsRefresh(photos: readonly PublicationMyPhoto[]): boolean {
@@ -172,10 +153,10 @@ export function canReviewPhoto(photo: PublicationMyPhoto): boolean {
 
 /** 승인할 수 없는 사진의 안내. */
 export function photoStatusLabel(photo: PublicationMyPhoto): string {
-  if (photo.approved) return '공개 승인함';
+  if (photo.approved) return '공개 예정';
   switch (photo.derivativeStatus) {
     case 'READY':
-      return '승인 전';
+      return '가리기 완료';
     case 'REVIEW_REQUIRED':
       return '가린 결과 확인 필요';
     case 'FAILED':

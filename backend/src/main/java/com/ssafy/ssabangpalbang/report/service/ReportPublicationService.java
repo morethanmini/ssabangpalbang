@@ -90,7 +90,7 @@ public class ReportPublicationService {
         repository.saveConsent(reportId, memberId);
     }
 
-    /** 사진 작성자가 검토한 최신 READY 사본을 공개용으로 승인한다. 다시 보내도 같다. */
+    /** 스터디장이 검토한 최신 READY 사본을 공개용으로 승인한다. 다시 보내도 같다. */
     @Transactional
     public void approvePhoto(Long memberId, Long reportId, Long fieldRecordId, Long derivativeId) {
         validateActiveMember(memberId);
@@ -105,7 +105,7 @@ public class ReportPublicationService {
                         ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
                         Map.of("fieldRecordId", fieldRecordId)
                 ));
-        if (!photo.authorId().equals(memberId)) {
+        if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         if (!derivativeId.equals(photo.derivativeId())
@@ -128,14 +128,15 @@ public class ReportPublicationService {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         Assessment assessment = assess(source);
-        List<PhotoRow> myPhotos = assessment.photos().stream()
-                .filter(photo -> photo.authorId().equals(memberId))
-                .toList();
+        // 사진 공개는 스터디장이 전체 사진을 정한다. 스터디원에게는 정할 사진 목록을 주지 않는다.
+        List<PhotoRow> myPhotos = memberId.equals(source.leaderId()) ? assessment.photos() : List.of();
         Map<Long, MediaAccessUrl> previewUrls = mediaAccessUrlProvider.issueAll(myPhotos.stream()
                 .filter(photo -> photo.derivativeStatus() == FileDerivativeStatus.READY)
                 .map(PhotoRow::derivativeFileId)
                 .toList());
+        // 원본은 스터디장 본인이 찍은 사진만 준다.
         Map<Long, MediaAccessUrl> originalUrls = mediaAccessUrlProvider.issueAll(myPhotos.stream()
+                .filter(photo -> photo.authorId().equals(memberId))
                 .map(PhotoRow::sourceFileId)
                 .toList());
         List<ContributorRow> contributors = assessment.contributors();
@@ -166,7 +167,7 @@ public class ReportPublicationService {
                                     photo.category(),
                                     photo.derivativeId(),
                                     photo.derivativeStatus(),
-                                    photo.approved(),
+                                    assessment.photosPublic() && photo.derivativeStatus() == FileDerivativeStatus.READY,
                                     url == null ? null : url.url(),
                                     url == null ? null : url.expiresAt(),
                                     original == null ? null : original.url(),
@@ -174,8 +175,32 @@ public class ReportPublicationService {
                                     false
                             );
                         })
-                        .toList()
+                        .toList(),
+                assessment.photosPublic()
         );
+    }
+
+    /**
+     * S15P31F104-289 스터디장이 사진 공개 여부를 정한다. 끄면 공개 중인 공개본에 사진이 있을 때 공개를 내린다
+     * (사진 승인 철회와 같다). 켜면 다음 공개부터 READY 최신 사본이 모두 들어간다.
+     */
+    @Transactional
+    public void setPhotosPublic(Long memberId, Long reportId, boolean photosPublic) {
+        validateActiveMember(memberId);
+        SourceRow source = lockedSource(reportId);
+        if (!memberId.equals(source.leaderId())) {
+            throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        }
+        repository.updatePhotosPublic(source.sessionId(), photosPublic);
+        if (!photosPublic) {
+            List<Long> derivativeIds = repository.findSessionPhotos(source.sessionId()).stream()
+                    .map(PhotoRow::derivativeId)
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+            if (repository.livePublicationHasPhoto(reportId, derivativeIds)) {
+                withdrawLive(reportId, ReportPublicationWithdrawReason.PHOTO_REVOKED, memberId);
+            }
+        }
     }
 
     /** 스터디장의 공개 요청. 검사를 통과하면 새 공개 버전을 만들고, 이미 공개 중이면 그 공개본을 돌려준다. */
@@ -320,7 +345,7 @@ public class ReportPublicationService {
                         ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
                         Map.of("fieldRecordId", fieldRecordId)
                 ));
-        if (!photo.authorId().equals(memberId)) {
+        if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         List<Long> revoked = repository.deletePhotoApprovals(fieldRecordId);
@@ -435,11 +460,12 @@ public class ReportPublicationService {
         // 사진 한 장을 여러 항목에 적용해도 공개·집계·승인 목록에서는 한 장이다.
         List<PhotoRow> photos = ReportPublicationRepository.onePerPhoto(
                 repository.findSessionPhotos(source.sessionId()));
+        boolean photosPublic = repository.photosPublic(source.sessionId());
 
         List<PhotoRow> included = new ArrayList<>();
         Map<ExclusionReason, Integer> excludedCounts = new EnumMap<>(ExclusionReason.class);
         for (PhotoRow photo : photos) {
-            ExclusionReason reason = exclusionReason(photo);
+            ExclusionReason reason = exclusionReason(photo, photosPublic);
             if (reason == null) {
                 included.add(photo);
             } else {
@@ -464,6 +490,7 @@ public class ReportPublicationService {
                 hiddenTextFieldKeys,
                 contributors,
                 photos,
+                photosPublic,
                 List.copyOf(included),
                 excludedCounts.entrySet().stream()
                         .map(entry -> new ExcludedPhoto(entry.getKey(), entry.getValue()))
@@ -472,14 +499,15 @@ public class ReportPublicationService {
         );
     }
 
-    private static ExclusionReason exclusionReason(PhotoRow photo) {
+    /** 공개 시점의 최신 사본 기준. 사진 공개가 켜져 있으면 READY 사본은 모두 넣는다(S15P31F104-289). */
+    private static ExclusionReason exclusionReason(PhotoRow photo, boolean photosPublic) {
         if (photo.derivativeStatus() == null) {
             return ExclusionReason.MASKING_PENDING;
         }
         return switch (photo.derivativeStatus()) {
             case REVIEW_REQUIRED -> ExclusionReason.MASKING_REVIEW_REQUIRED;
             case FAILED -> ExclusionReason.MASKING_FAILED;
-            case READY -> photo.approved() ? null : ExclusionReason.NOT_APPROVED;
+            case READY -> photosPublic ? null : ExclusionReason.NOT_APPROVED;
             case PENDING -> ExclusionReason.MASKING_PENDING;
         };
     }
@@ -606,6 +634,7 @@ public class ReportPublicationService {
             List<String> hiddenTextFieldKeys,
             List<ContributorRow> contributors,
             List<PhotoRow> photos,
+            boolean photosPublic,
             List<PhotoRow> included,
             List<ExcludedPhoto> excluded,
             List<Blocker> blockers

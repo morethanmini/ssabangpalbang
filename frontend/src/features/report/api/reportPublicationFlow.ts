@@ -67,21 +67,13 @@ export function revokePublicationConsent(reportId: number): Promise<void> {
 }
 
 /** 내 사진의 최신 비식별 사본 승인(사진 작성자 본인). */
-export function approvePublicationPhoto(
-  reportId: number,
-  fieldRecordId: number,
-  derivativeId: number,
-): Promise<void> {
+/** S15P31F104-289 스터디장이 사진 공개 여부를 정한다. 공개 중에 끄면 사진이 든 공개본이 내려간다. */
+export function setPublicationPhotosPublic(reportId: number, photosPublic: boolean): Promise<void> {
   return request<void>(
-    `${base(reportId)}/photos/${fieldRecordId}`,
-    { method: 'PUT', body: JSON.stringify({ derivativeId }) },
+    `${base(reportId)}/photo-visibility`,
+    { method: 'PUT', body: JSON.stringify({ photosPublic }) },
     false,
   );
-}
-
-/** 내 사진 승인 철회. 살아 있는 공개본에 들어 있으면 공개본도 내려간다. */
-export function revokePublicationPhoto(reportId: number, fieldRecordId: number): Promise<void> {
-  return request<void>(`${base(reportId)}/photos/${fieldRecordId}`, { method: 'DELETE' }, false);
 }
 
 export const photoReviewQueryKey = (reportId: number, fieldRecordId: number) =>
@@ -141,20 +133,16 @@ export const photoPreapprovalQueryKey = (studyId: number) =>
 const preapprovalBase = (studyId: number) =>
   `/api/v1/studies/${studyId}/field-visit/publication-photos`;
 
-/** 리포트 생성 전(임장 진행 중) 내 사진과 공개 승인 상태. 진행 중인 참여자 본인만. */
+/** 리포트 생성 전(임장 진행 중) 사진 목록과 사진 공개 여부. 사진 목록은 스터디장에게만 온다. */
 export function getPhotoPreapproval(studyId: number): Promise<PhotoPreapproval> {
   return request<PhotoPreapproval>(preapprovalBase(studyId), { method: 'GET' }, true);
 }
 
-/** 리포트 생성 전 내 사진 공개 미리 승인. 승인은 리포트 공개 전 점검에 그대로 이어진다. */
-export function preapprovePhoto(
-  studyId: number,
-  fieldRecordId: number,
-  derivativeId: number,
-): Promise<void> {
+/** S15P31F104-289 리포트 생성 전 스터디장이 사진 공개 여부를 정한다. */
+export function setPreapprovalPhotosPublic(studyId: number, photosPublic: boolean): Promise<void> {
   return request<void>(
-    `${preapprovalBase(studyId)}/${fieldRecordId}`,
-    { method: 'PUT', body: JSON.stringify({ derivativeId }) },
+    `/api/v1/studies/${studyId}/field-visit/photo-publication`,
+    { method: 'PUT', body: JSON.stringify({ photosPublic }) },
     false,
   );
 }
@@ -186,11 +174,6 @@ export function releasePreapprovalPhoto(
     { method: 'POST', body: JSON.stringify({ baseDerivativeId, boxes }) },
     true,
   );
-}
-
-/** 리포트 생성 전 미리 승인 철회. */
-export function revokePhotoPreapproval(studyId: number, fieldRecordId: number): Promise<void> {
-  return request<void>(`${preapprovalBase(studyId)}/${fieldRecordId}`, { method: 'DELETE' }, false);
 }
 
 /** 공개본 내리기(스터디장). 없어도 성공. */

@@ -3,19 +3,15 @@ import { test } from 'node:test';
 
 import {
   blockerMessage,
-  canApprovePhoto,
-  consentWithPhotosMessage,
   excludedPhotoTotal,
   photoPreviewKey,
   photoPreapprovalNeedsRefresh,
   photoStatusLabel,
-  photosNotReadyCount,
-  preapprovalSummary,
+  photoPublicationSummary,
   publicationFlowErrorMessage,
   publicationStatusLine,
   publishPhotoWarning,
   shouldAskPhotoPreapproval,
-  bulkApprovablePhotos,
 } from './publicationFlow.ts';
 
 const basePreview = {
@@ -65,19 +61,6 @@ test('공개 상태 한 줄은 공개 중 > 준비됨 > 불가 순으로 정한�
   assert.equal(publicationStatusLine(basePreview), '아직 공개할 수 없어요.');
 });
 
-test('최신 READY 사본을 실제로 불러와 확인한 경우에만 승인할 수 있다', () => {
-  assert.equal(canApprovePhoto(photo({}), true), true);
-  assert.equal(canApprovePhoto(photo({}), false), false);
-  assert.equal(canApprovePhoto(photo({ previewUrl: null }), true), false);
-  assert.equal(canApprovePhoto(photo({ previewUrl: '' }), true), false);
-  assert.equal(
-    canApprovePhoto(photo({ derivativeStatus: 'PENDING', previewUrl: null }), true),
-    false,
-  );
-  assert.equal(canApprovePhoto(photo({ derivativeStatus: 'REVIEW_REQUIRED' }), true), false);
-  assert.equal(canApprovePhoto(photo({ derivativeId: null, derivativeStatus: null }), true), false);
-});
-
 test('서명 URL 갱신은 확인한 사본을 유지하고 사본 재처리는 다시 확인하게 한다', () => {
   assert.equal(
     photoPreviewKey(photo({ previewUrl: 'https://media.test/copy.jpg?sig=old' })),
@@ -96,8 +79,8 @@ test('가리는 중이거나 주소 발급 실패인 사진은 상태를 갱신�
 });
 
 test('사진 상태 안내', () => {
-  assert.equal(photoStatusLabel(photo({ approved: true })), '공개 승인함');
-  assert.equal(photoStatusLabel(photo({})), '승인 전');
+  assert.equal(photoStatusLabel(photo({ approved: true })), '공개 예정');
+  assert.equal(photoStatusLabel(photo({})), '가리기 완료');
   assert.equal(
     photoStatusLabel(photo({ derivativeStatus: 'REVIEW_REQUIRED' })),
     '가린 결과 확인 필요',
@@ -127,14 +110,20 @@ test('리포트 생성 전 사진 공개는 내가 찍은 사진이 있을 때�
   assert.equal(shouldAskPhotoPreapproval({ sessionId: 7, photos: [photo({})] }), true);
 });
 
-test('미리 정하기 요약은 승인한 사진 수를 알려 주고, 없으면 사진이 안 보인다고 안내한다', () => {
+test('사진 공개 요약은 켜져 있으면 함께 공개될 사진 수를, 꺼져 있으면 사진이 안 보인다고 알린다', () => {
+  const photos = [
+    photo({}),
+    photo({ fieldRecordId: 302 }),
+    photo({ fieldRecordId: 303, derivativeStatus: 'PENDING', previewUrl: null }),
+  ];
+  assert.match(photoPublicationSummary(false, photos), /사진은 보이지 않아요/);
   assert.equal(
-    preapprovalSummary([photo({}), photo({ fieldRecordId: 302 })]),
-    '승인한 사진이 없으면 리포트를 공개해도 사진은 보이지 않아요.',
+    photoPublicationSummary(true, photos),
+    '지금 공개하면 가리기가 끝난 사진 2장이 함께 공개돼요. 가리는 중인 사진 1장은 끝나면 들어가요.',
   );
   assert.equal(
-    preapprovalSummary([photo({ approved: true }), photo({ fieldRecordId: 302 })]),
-    '사진 2장 중 1장을 공개해도 된다고 했어요.',
+    photoPublicationSummary(true, photos.slice(0, 2)),
+    '지금 공개하면 가리기가 끝난 사진 2장이 함께 공개돼요.',
   );
 });
 
@@ -159,31 +148,6 @@ test('자동 갱신은 10초 간격이며 12회 또는 오류 뒤 중단한다',
   assert.equal(photoRefreshInterval(pending, 12), false);
   assert.equal(photoRefreshInterval(pending, 1, true), false);
   assert.equal(photoRefreshInterval([], 1), false);
-});
-
-test('일괄 승인은 아직 승인 안 했고 사본을 불러온 READY 사진만 고른다', () => {
-  const photo = (id, extra) => ({
-    fieldRecordId: id, category: '소음', derivativeId: id, derivativeStatus: 'READY',
-    approved: false, previewUrl: 'https://p', previewUrlExpiresAt: null, ...extra,
-  });
-  const photos = [photo(1), photo(2, { approved: true }), photo(3, { derivativeStatus: 'PENDING' }), photo(4)];
-  assert.deepEqual(bulkApprovablePhotos(photos, (p) => p.fieldRecordId !== 4).map((p) => p.fieldRecordId), [1]);
-});
-
-test('가리는 중·확인 필요·실패인 내 사진은 아직 승인할 수 없는 사진으로 센다', () => {
-  const photos = [
-    photo({ fieldRecordId: 1 }),
-    photo({ fieldRecordId: 2, approved: true }),
-    photo({ fieldRecordId: 3, derivativeStatus: 'PENDING', derivativeId: null, previewUrl: null }),
-    photo({ fieldRecordId: 4, derivativeStatus: 'REVIEW_REQUIRED' }),
-    photo({ fieldRecordId: 5, derivativeStatus: 'FAILED', previewUrl: null }),
-  ];
-  assert.equal(photosNotReadyCount(photos), 3);
-});
-
-test('동의 안내는 가리는 중인 사진이 있을 때만 따로 승인하라고 덧붙인다', () => {
-  assert.doesNotMatch(consentWithPhotosMessage(2, 0), /가리는 중/);
-  assert.match(consentWithPhotosMessage(2, 1), /가리는 중인 사진 1장/);
 });
 
 test('공개 전에 빠질 사진이 있으면 스터디장에게 개수를 알린다', () => {

@@ -110,13 +110,16 @@ public class ReportPhotoRedactionService {
 
     /** 작성자 본인의 원본·최신 사본 확인용 URL. */
     public ReportPhotoReviewResponse review(Long memberId, Long reportId, Long fieldRecordId) {
-        PhotoTarget target = readOnly.execute(status -> authorTarget(memberId, reportId, fieldRecordId, false));
-        return reviewTarget(target);
+        PhotoTarget target = readOnly.execute(status -> leaderTarget(memberId, reportId, fieldRecordId, false));
+        return reviewTarget(target, target.authorId().equals(memberId));
     }
 
-    /** 작성자 확인이 끝난 사진 1장의 원본·최신 사본·자동으로 가린 상자. 리포트 생성 전 화면도 같이 쓴다. */
-    public ReportPhotoReviewResponse reviewTarget(PhotoTarget target) {
-        MediaAccessUrl original = accessUrlProvider.issue(target.photoFileId());
+    /**
+     * 스터디장 확인이 끝난 사진 1장의 최신 사본·자동으로 가린 상자. 리포트 생성 전 화면도 같이 쓴다.
+     * 원본은 스터디장 본인이 찍은 사진일 때만 준다(다른 사람의 가리지 않은 얼굴을 보여 주지 않는다).
+     */
+    public ReportPhotoReviewResponse reviewTarget(PhotoTarget target, boolean includeOriginal) {
+        MediaAccessUrl original = includeOriginal ? accessUrlProvider.issue(target.photoFileId()) : null;
         boolean viewable = isRedactable(target);
         DerivativeDetections detections = redactionRepository.findDetections(target.derivativeId()).orElse(null);
         MediaAccessUrl copy = viewable
@@ -127,8 +130,8 @@ public class ReportPhotoRedactionService {
                 target.derivativeId(),
                 target.derivativeVersion(),
                 target.derivativeStatus(),
-                original.url(),
-                original.expiresAt(),
+                original == null ? null : original.url(),
+                original == null ? null : original.expiresAt(),
                 copy == null ? null : copy.url(),
                 copy == null ? null : copy.expiresAt(),
                 viewable,
@@ -147,7 +150,7 @@ public class ReportPhotoRedactionService {
             Long fieldRecordId,
             ReportPhotoReleaseRequest request
     ) {
-        return releaseTarget(() -> authorTarget(memberId, reportId, fieldRecordId, true), memberId, reportId, request);
+        return releaseTarget(() -> leaderTarget(memberId, reportId, fieldRecordId, true), memberId, reportId, request);
     }
 
     /**
@@ -321,7 +324,7 @@ public class ReportPhotoRedactionService {
             ReportPhotoRedactionRequest request
     ) {
         PhotoTarget target = readOnly.execute(status -> {
-            PhotoTarget found = authorTarget(memberId, reportId, fieldRecordId, false);
+            PhotoTarget found = leaderTarget(memberId, reportId, fieldRecordId, false);
             requireBase(found, request.baseDerivativeId());
             return found;
         });
@@ -347,7 +350,7 @@ public class ReportPhotoRedactionService {
         storage.upload(upload, bytes, OUTPUT_CONTENT_TYPE);
 
         return writable.execute(status -> {
-            PhotoTarget locked = authorTarget(memberId, reportId, fieldRecordId, true);
+            PhotoTarget locked = leaderTarget(memberId, reportId, fieldRecordId, true);
             requireBase(locked, request.baseDerivativeId());
             mediaMutationService.completeSystemUpload(upload.fileId());
             FileDerivative created = derivativeService.request(
@@ -383,7 +386,7 @@ public class ReportPhotoRedactionService {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE, Map.of("field", "boxes"));
         }
         return writable.execute(status -> {
-            PhotoTarget locked = authorTarget(memberId, reportId, fieldRecordId, true);
+            PhotoTarget locked = leaderTarget(memberId, reportId, fieldRecordId, true);
             requireBase(locked, target.derivativeId());
             FileDerivative approved = derivativeService.approve(locked.derivativeId());
             return new ReportPhotoRedactionResponse(
@@ -395,7 +398,7 @@ public class ReportPhotoRedactionService {
         });
     }
 
-    private PhotoTarget authorTarget(Long memberId, Long reportId, Long fieldRecordId, boolean lock) {
+    private PhotoTarget leaderTarget(Long memberId, Long reportId, Long fieldRecordId, boolean lock) {
         validateActiveMember(memberId);
         SourceRow source = (lock
                 ? publicationRepository.findSourceForUpdate(reportId)
@@ -409,7 +412,8 @@ public class ReportPhotoRedactionService {
                         ErrorCode.REPORT_PUBLICATION_UNAVAILABLE,
                         Map.of("fieldRecordId", fieldRecordId)
                 ));
-        if (!target.authorId().equals(memberId)) {
+        // 사진 공개·가림 조정은 스터디장이 스터디 전체 사진에 대해 한다.
+        if (!memberId.equals(source.leaderId())) {
             throw new BusinessException(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         }
         if (lock) {
