@@ -2,9 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox, { type MapState, type StandardStyleConfig } from '@rnmapbox/maps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
+import { File, Paths } from 'expo-file-system';
 import fieldStandardSessionMapStyle from '@/assets/mapStyles/fieldStandardSessionMapStyle.json';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
@@ -85,6 +86,25 @@ function goBackOrHome() {
 
 /** 렌더마다 재직렬화되지 않도록 모듈 스코프에서 한 번만 만듭니다 (map.tsx와 같은 이유). */
 const FIELD_MAP_STYLE_JSON = JSON.stringify(fieldStandardSessionMapStyle);
+
+/**
+ * iOS Mapbox SDK 는 JSON 문자열로 받은 스타일의 imports 를 불러오지 않습니다. 이 스타일은
+ * Standard 를 basemap 으로 import 하므로 문자열로 넘기면 바닥이 검게 나오고 라벨만 남습니다
+ * ("Import 'basemap' does not exist"). 같은 JSON 을 파일로 써서 file:// 주소로 넘기면
+ * import 까지 정상 처리됩니다. Android 는 문자열 그대로 잘 되므로 건드리지 않습니다.
+ * 쓰기에 실패하면 null 을 돌려 문자열 방식으로 내려갑니다.
+ */
+function writeFieldMapStyleFile(): string | null {
+  try {
+    const file = new File(Paths.cache, 'field-standard-session-map-style.json');
+    if (!file.exists) file.create({ intermediates: true, overwrite: true });
+    file.write(FIELD_MAP_STYLE_JSON);
+    return file.uri;
+  } catch {
+    return null;
+  }
+}
+const FIELD_MAP_STYLE_FILE_URL = Platform.OS === 'ios' ? writeFieldMapStyleFile() : null;
 
 // Metro가 GLB를 바이너리 에셋 ID로 등록하므로 React Native 정적 에셋 방식인 require를 사용합니다.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -674,7 +694,9 @@ export default function FieldSessionScreen() {
         style={styles.map}
         // Standard가 3D 건물·나무·조명을 그리고, 별도 Streets 레이어가 한글 라벨만
         // top 슬롯에 표시합니다. 생성 규칙은 scripts/build_field_map_style.py에 있습니다.
-        styleJSON={FIELD_MAP_STYLE_JSON}
+        {...(FIELD_MAP_STYLE_FILE_URL
+          ? { styleURL: FIELD_MAP_STYLE_FILE_URL }
+          : { styleJSON: FIELD_MAP_STYLE_JSON })}
         scaleBarEnabled={false}
         zoomEnabled
         scrollEnabled
@@ -755,6 +777,9 @@ export default function FieldSessionScreen() {
             visible={false}
             minDisplacement={0}
             onUpdate={({ coords, timestamp }) => {
+              // iOS 는 첫 위치를 잡기 전에 좌표가 비어 있는(null) 갱신을 먼저 보냅니다. 그대로
+              // 넘기면 카메라·캐릭터에 [null, null] 이 들어가 예외가 나고 지도 도형이 거부됩니다.
+              if (!Number.isFinite(coords.longitude) || !Number.isFinite(coords.latitude)) return;
               handleLocationSample({
                 coordinate: [coords.longitude, coords.latitude],
                 speed: coords.speed ?? null,
