@@ -170,6 +170,30 @@ export function touchTarget(rect: ImageBox, min = 44): ImageBox {
   };
 }
 
+/**
+ * 가림 조정 화면의 주 버튼. 고른 곳이 있으면 "보이게 하기", 없고 잘 가려진 사본을 다 불러와 봤으면
+ * "이대로 공개 승인", 그 밖에는 누를 수 없음.
+ */
+export function releaseSheetAction(input: {
+  picks: number;
+  review: Pick<PhotoReview, 'derivativeId' | 'derivativeStatus' | 'copyUrl'> | null | undefined;
+  copyLoaded: boolean;
+  canApprove: boolean;
+}): 'release' | 'approve' | 'none' {
+  const { picks, review, copyLoaded, canApprove } = input;
+  if (picks > 0) return 'release';
+  if (
+    canApprove &&
+    copyLoaded &&
+    review?.derivativeStatus === 'READY' &&
+    review.derivativeId !== null &&
+    Boolean(review.copyUrl)
+  ) {
+    return 'approve';
+  }
+  return 'none';
+}
+
 export const boxKindLabel = (kind: string) => (kind === 'PLATE' ? '번호판' : '얼굴');
 
 /** 가리기 취소 결과 안내. 보여 줄 게 없으면 null. */

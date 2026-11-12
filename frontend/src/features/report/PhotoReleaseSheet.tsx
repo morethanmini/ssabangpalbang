@@ -30,6 +30,7 @@ import {
   type ImageFrame,
   type PhotoReview,
   releasableBoxes,
+  releaseSheetAction,
   releaseResultMessage,
 } from './photoRedaction';
 import { RedactionBoxChips, RedactionBoxMarkers } from './RedactionBoxPicker';
@@ -42,6 +43,8 @@ import { publicationFlowErrorMessage } from './publicationFlow';
 export function PhotoReleaseSheet({
   category,
   load,
+  onApprove,
+  approving = false,
   onClose,
   onReleased,
   queryKey,
@@ -50,6 +53,9 @@ export function PhotoReleaseSheet({
 }: {
   category: string;
   load: () => Promise<PhotoReview>;
+  /** 있으면, 고른 곳 없이 잘 가려졌다고 확인한 사본을 그대로 공개 승인할 수 있다. */
+  onApprove?: (derivativeId: number) => void;
+  approving?: boolean;
   onClose: () => void;
   onReleased: () => void;
   queryKey: readonly unknown[];
@@ -96,6 +102,14 @@ export function PhotoReleaseSheet({
     },
   });
 
+  const action = releaseSheetAction({
+    picks: picks.length,
+    review,
+    // 사본을 다 불러와 본 뒤에만 승인한다(목록의 승인 규칙과 같음).
+    copyLoaded: natural.width > 0,
+    canApprove: onApprove !== undefined,
+  });
+  const busy = mutation.isPending || approving;
   const toggle = (pick: BoxRef) =>
     setPicks((current) =>
       current.some((item) => boxKey(item) === boxKey(pick))
@@ -191,18 +205,28 @@ export function PhotoReleaseSheet({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: picks.length === 0 || mutation.isPending }}
-              disabled={picks.length === 0 || mutation.isPending}
-              onPress={submit}
+              accessibilityState={{ disabled: action === 'none' || busy }}
+              disabled={action === 'none' || busy}
+              onPress={() => {
+                if (action === 'release') submit();
+                else if (action === 'approve' && review?.derivativeId != null)
+                  onApprove?.(review.derivativeId);
+              }}
               style={({ pressed }) => [
                 styles.button,
                 styles.primary,
-                (picks.length === 0 || mutation.isPending) && styles.disabled,
+                (action === 'none' || busy) && styles.disabled,
                 pressed && styles.pressed,
               ]}
             >
               <Text style={styles.primaryText}>
-                {mutation.isPending ? '요청 중…' : `선택한 ${picks.length}곳 보이게 하기`}
+                {busy
+                  ? '요청 중…'
+                  : action === 'release'
+                    ? `선택한 ${picks.length}곳 보이게 하기`
+                    : onApprove
+                      ? '이대로 공개 승인'
+                      : '보이게 할 곳을 선택해 주세요'}
               </Text>
             </Pressable>
           </View>
