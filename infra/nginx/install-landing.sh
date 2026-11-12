@@ -106,7 +106,9 @@ check_rules() (
     find . -mindepth 1 ! -type f ! -type d | sed 's|^\./||; s|^|not-regular-file |'
     find . -mindepth 1 -name '.*' | sed 's|^\./||; s|^|dotfile |'
     find . -type f ! -name '*.html' ! -name '*.css' ! -name '*.js' ! -name '*.png' \
+        ! -path './fonts/gmarket-sans-bold.woff2' ! -path './fonts/wanted-sans.woff2' ! -path './fonts/OFL.txt' \
         | sed 's|^\./||; s|^|file-type-not-allowed |'
+    [ -s fonts/OFL.txt ] || echo 'font-license-missing fonts/OFL.txt'
     find . -type f | sed 's|^\./||' | while read -r p; do
         [ -r "$p" ] || echo "unreadable-file $p"
     done
@@ -131,7 +133,7 @@ check_rules() (
         case "$tag" in *src=*) ;; *) echo 'inline-script index.html' ;; esac
     done
     printf '%s\n' "$html" | grep -q -E '[[:space:]]on[a-z]+="' && echo 'inline-handler index.html'
-    # Every src is a file of this release; every <link href> is one too or a Google Fonts URL.
+    # Every src and <link href>, including preloaded fonts, belongs to this release.
     printf '%s\n' "$html" | grep -o -E '[[:space:]]src="[^"]*"' | sed -E 's/^[[:space:]]src="//; s/"$//' | sort -u \
         | while read -r ref; do
             case "$ref" in
@@ -145,7 +147,6 @@ check_rules() (
         case "$href" in
             *..*|'') echo 'link-href-not-allowed index.html' ;;
             /landing/*) [ -f "${href#/landing/}" ] || echo "referenced-file-missing ${href#/landing/}" ;;
-            https://fonts.googleapis.com|https://fonts.googleapis.com/*|https://fonts.gstatic.com) ;;
             *) echo 'link-href-not-allowed index.html' ;;
         esac
     done
