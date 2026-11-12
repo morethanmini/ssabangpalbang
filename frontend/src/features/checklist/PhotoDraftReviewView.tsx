@@ -455,7 +455,7 @@ export function PhotoDraftReviewView({
                       )}
                       {card.observationId === null && (
                         <Pressable
-                          accessibilityLabel={`${title} 빼기`}
+                          accessibilityLabel={`${title} 제외`}
                           accessibilityRole="button"
                           hitSlop={6}
                           onPress={() => {
@@ -463,7 +463,7 @@ export function PhotoDraftReviewView({
                             editCards((current) => removeCard(current, key));
                           }}
                         >
-                          <Text style={styles.linkText}>빼기</Text>
+                          <Text style={styles.linkText}>제외</Text>
                         </Pressable>
                       )}
                     </View>

@@ -205,6 +205,28 @@ class ReportPhotoRedactionPostgresTest {
     }
 
     @Test
+    void 가림_조정_버튼은_자동으로_가린_READY_사본에_풀_수_있는_곳이_있고_아직_조정하지_않았을_때만_보인다() {
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.READY))
+                .as("직접 가린 사본(자동 가리기 기록 없음)").isFalse();
+
+        autoRedactedBase();
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.READY)).isTrue();
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.PENDING)).isFalse();
+
+        jdbc.update("UPDATE file_derivative SET detections = detections || '{\"release\":{}}'::jsonb WHERE id = ?",
+                baseDerivativeId);
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.READY)).as("이미 조정한 사본").isFalse();
+
+        jdbc.update("""
+                UPDATE file_derivative SET detections = ?::jsonb WHERE id = ?
+                """, """
+                {"faces":[{"box":[50,10,30,20],"score":0.95,"detector":"both","releasable":false,"releaseCheck":"none"}],
+                 "plates":[],"reviewReasons":[]}
+                """, baseDerivativeId);
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.READY)).as("모두 제대로 가린 사본").isFalse();
+    }
+
+    @Test
     void 가리기_취소는_풀_수_있는_상자만_받아_원본에서_다시_가리는_GPU_작업을_만든다() {
         autoRedactedBase();
         withdrawPublication();

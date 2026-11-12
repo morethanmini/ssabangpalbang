@@ -107,11 +107,11 @@ export function PhotoReleaseSheet({
 
   const submit = () =>
     appAlert(
-      '고른 곳의 가리기를 풀까요?',
-      `${picks.length}곳을 원본에서 다시 확인해 그 부분만 풀어요. 사람 얼굴·번호판으로 보이면 계속 가려요. 새 사본은 다시 승인해야 공개돼요.`,
+      '선택한 부분을 다시 보이게 할까요?',
+      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 새 사본은 다시 승인해야 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
-        { text: '가리기 풀기', onPress: () => mutation.mutate(picks) },
+        { text: '보이게 하기', onPress: () => mutation.mutate(picks) },
       ],
     );
 
@@ -122,10 +122,16 @@ export function PhotoReleaseSheet({
   };
 
   return (
-    <Modal animationType="slide" onRequestClose={close} statusBarTranslucent transparent visible={visible}>
+    <Modal
+      animationType="slide"
+      onRequestClose={close}
+      statusBarTranslucent
+      transparent
+      visible={visible}
+    >
       <View style={styles.scrim}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <Text style={styles.title}>{category} · 가린 곳 풀기</Text>
+          <Text style={styles.title}>{category} · 가림 조정</Text>
           <ScrollView contentContainerStyle={styles.content}>
             {query.isPending ? (
               <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
@@ -141,8 +147,8 @@ export function PhotoReleaseSheet({
                   {review.derivativeStatus === 'PENDING'
                     ? '다시 가리는 중이에요. 잠시만 기다려 주세요.'
                     : candidates.length > 0
-                      ? '얼굴·번호판이 아닌데 가려진 곳(점선)을 눌러 고르세요. 고른 곳만 가리기가 풀려요.'
-                      : '풀 수 있는 가린 곳이 없어요.'}
+                      ? '얼굴이나 번호판이 아닌데 가려진 부분을 눌러 선택해 주세요. 선택한 부분만 다시 보이게 할게요.'
+                      : '조정할 수 있는 부분이 없어요.'}
                 </Text>
                 {message ? <Text style={styles.result}>{message}</Text> : null}
                 <View
@@ -211,7 +217,7 @@ export function PhotoReleaseSheet({
               ]}
             >
               <Text style={styles.primaryText}>
-                {mutation.isPending ? '요청 중…' : `고른 곳 풀기 (${picks.length})`}
+                {mutation.isPending ? '요청 중…' : `선택한 ${picks.length}곳 보이게 하기`}
               </Text>
             </Pressable>
           </View>
