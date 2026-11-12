@@ -59,7 +59,7 @@ export function parseStoredFlag(stored: string | null, fallback: boolean): boole
   return fallback;
 }
 
-export const PALBANGI_OFF_NOTICE = '설정에서 음성 안내를 끌 수 있어요.';
+export const PALBANGI_OFF_NOTICE = '설정에서 자동 음성 안내를 끌 수 있어요.';
 
 /** 재생 주소가 곧 만료되면 새로 받아야 합니다(서명 주소). */
 export function isPlayable(speech: PalbangiSpeech | null | undefined, now = Date.now()): boolean {

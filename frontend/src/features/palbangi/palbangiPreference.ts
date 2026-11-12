@@ -38,6 +38,13 @@ export const usePalbangiPreference = create<PalbangiPreference>((set) => ({
   },
 }));
 
+// 일부 기기(에뮬레이터 등)에서는 보안 저장소 읽기가 끝나지 않는다. 그러면 음성이 영영 꺼진 것처럼 되므로
+// 잠깐만 기다리고 기본값(켜짐)으로 동작한다. 늦게 읽힌 저장값이 있으면 그때 반영한다.
+const LOAD_TIMEOUT_MS = 2_000;
+const fallback = setTimeout(() => {
+  if (!usePalbangiPreference.getState().loaded) usePalbangiPreference.setState({ loaded: true });
+}, LOAD_TIMEOUT_MS);
+
 Promise.all([SecureStore.getItemAsync(ENABLED_KEY), SecureStore.getItemAsync(NOTICE_KEY)])
   .then(([enabled, notice]) =>
     usePalbangiPreference.setState({
@@ -46,4 +53,5 @@ Promise.all([SecureStore.getItemAsync(ENABLED_KEY), SecureStore.getItemAsync(NOT
       noticeShown: parseStoredFlag(notice, false),
     }),
   )
-  .catch(() => usePalbangiPreference.setState({ loaded: true }));
+  .catch(() => usePalbangiPreference.setState({ loaded: true }))
+  .finally(() => clearTimeout(fallback));
