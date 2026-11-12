@@ -51,8 +51,8 @@ import {
   releasableBoxes,
   releaseResultMessage,
   reviewStatusMessage,
-  toImageBox,
 } from '@/features/report/photoRedaction';
+import { RedactionBoxChips, RedactionBoxMarkers } from '@/features/report/RedactionBoxPicker';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 import { publicationFlowErrorMessage } from '@/features/report/publicationFlow';
 
@@ -371,30 +371,14 @@ export default function ReportPhotoRedactionScreen() {
                       />
                     ) : null;
                   })}
-                  {releaseMode
-                    ? releaseCandidates.map((candidate) => {
-                        const imageBox = toImageBox(candidate.box);
-                        const rect = imageBox ? imageBoxToView(imageBox, frame) : null;
-                        const picked = releasePicks.some(
-                          (item) => boxKey(item) === boxKey(candidate),
-                        );
-                        return rect ? (
-                          <Pressable
-                            key={boxKey(candidate)}
-                            accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판' : '얼굴'}으로 가린 곳 ${candidate.index + 1}`}
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked: picked }}
-                            hitSlop={8}
-                            onPress={() => togglePick(candidate)}
-                            style={[
-                              styles.releaseBox,
-                              picked && styles.releaseBoxPicked,
-                              { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
-                            ]}
-                          />
-                        ) : null;
-                      })
-                    : null}
+                  {releaseMode ? (
+                    <RedactionBoxMarkers
+                      candidates={releaseCandidates}
+                      frame={frame}
+                      onToggle={togglePick}
+                      picks={releasePicks}
+                    />
+                  ) : null}
                   {liveBox
                     ? (() => {
                         const rect = imageBoxToView(liveBox, frame);
@@ -493,6 +477,11 @@ export default function ReportPhotoRedactionScreen() {
               </Text>
               {releaseMode ? (
                 <>
+                  <RedactionBoxChips
+                    candidates={releaseCandidates}
+                    onToggle={togglePick}
+                    picks={releasePicks}
+                  />
                   <Pressable
                     accessibilityRole="button"
                     accessibilityState={{ disabled: releasePicks.length === 0 || busy }}
@@ -604,17 +593,6 @@ const styles = StyleSheet.create({
     borderColor: SOFT_GREEN_COLOR,
   },
   liveBox: { backgroundColor: 'rgba(0, 0, 0, 0.45)', borderStyle: 'dashed' },
-  releaseBox: {
-    position: 'absolute',
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: '#FFFFFF',
-  },
-  releaseBoxPicked: {
-    borderStyle: 'solid',
-    borderColor: SOFT_GREEN_COLOR,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-  },
   row: { flexDirection: 'row', gap: 8 },
   primaryButton: {
     minHeight: 46,
