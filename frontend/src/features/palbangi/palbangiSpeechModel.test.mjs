@@ -7,6 +7,7 @@ import {
   parseStoredFlag,
   formatClock,
   progressRatio,
+  seekSecondsAt,
   shouldHoldForVoice,
   PALBANGI_GIVE_UP_MS,
   shouldKeepWaiting,
@@ -66,4 +67,12 @@ test('재생바 진행률과 시간 표시', () => {
   assert.equal(formatClock(0), '0:00');
   assert.equal(formatClock(65.9), '1:05');
   assert.equal(formatClock(Number.NaN), '0:00');
+});
+
+test('재생바 누른 위치를 재생 위치로 바꾼다', () => {
+  assert.equal(seekSecondsAt(50, 200, 40), 10);
+  assert.equal(seekSecondsAt(-10, 200, 40), 0);
+  assert.equal(seekSecondsAt(300, 200, 40), 40);
+  assert.equal(seekSecondsAt(50, 0, 40), 0);
+  assert.equal(seekSecondsAt(50, 200, 0), 0);
 });

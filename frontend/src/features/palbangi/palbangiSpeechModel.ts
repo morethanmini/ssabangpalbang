@@ -42,6 +42,12 @@ export function progressRatio(position: number, duration: number): number {
   return Math.min(1, position / duration);
 }
 
+/** 재생바에서 누른 x 위치를 재생 위치(초)로 바꾼다. 막대 밖은 처음·끝으로 맞춘다. */
+export function seekSecondsAt(x: number, width: number, duration: number): number {
+  if (!(width > 0) || !(duration > 0)) return 0;
+  return Math.min(1, Math.max(0, x / width)) * duration;
+}
+
 /** 1:05 같은 짧은 시간 표시. */
 export function formatClock(seconds: number): string {
   const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;

@@ -1,6 +1,5 @@
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, ToastAndroid } from 'react-native';
 
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
@@ -14,6 +13,7 @@ import {
   type PalbangiSpeech,
 } from './palbangiSpeechModel';
 import { usePalbangiPreference } from './palbangiPreference';
+import { showPalbangiNotice } from './PalbangiNoticeHost';
 
 /**
  * AI-019 음성 안내. 플레이어는 앱에 하나만 두고, 누가 틀었는지(owner = 요청 경로)를 기억합니다.
@@ -72,25 +72,42 @@ function playPalbangi(url: string, owner: string) {
       stopPalbangi();
       return;
     }
-    emit({ owner, playing: status.playing, position: status.currentTime, duration: status.duration });
+    emit({
+      owner,
+      playing: status.playing,
+      position: status.currentTime,
+      duration: status.duration,
+    });
   });
   player.play();
   const { noticeShown, markNoticeShown } = usePalbangiPreference.getState();
   if (!noticeShown) {
-    // shortcut: 안드로이드 토스트만 띄움(지금 배포는 안드로이드뿐), iOS 배포 시 앱 안 배너로 바꾸기
-    if (Platform.OS === 'android') ToastAndroid.show(PALBANGI_OFF_NOTICE, ToastAndroid.LONG);
+    showPalbangiNotice(PALBANGI_OFF_NOTICE);
     markNoticeShown();
   }
 }
 
-async function requestSpeech(path: string, signal: AbortSignal): Promise<PalbangiSpeech | null> {
+/** 같은 음성을 여러 화면이 동시에 물어도 서버에는 한 번만 묻습니다(리포트 화면이 여러 개 열려 있을 때). */
+const inflight = new Map<string, Promise<PalbangiSpeech | null>>();
+
+function requestSpeech(path: string): Promise<PalbangiSpeech | null> {
+  const pending = inflight.get(path);
+  if (pending) return pending;
+  const next = fetchSpeech(path).finally(() => inflight.delete(path));
+  inflight.set(path, next);
+  return next;
+}
+
+async function fetchSpeech(path: string): Promise<PalbangiSpeech | null> {
   try {
     const response = await authenticatedFetch(path, {
       method: 'POST',
       headers: { Accept: 'application/json' },
-      signal,
     });
-    const body = (await response.json().catch(() => null)) as { success?: boolean; data?: PalbangiSpeech } | null;
+    const body = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      data?: PalbangiSpeech;
+    } | null;
     return response.ok && body?.success && body.data ? body.data : null;
   } catch (error) {
     rethrowSessionFailure(error);
@@ -133,7 +150,7 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
     const startedAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = async () => {
-      const next = await requestSpeech(path, controller.signal);
+      const next = await requestSpeech(path);
       if (controller.signal.aborted) return;
       if (next) setSpeech(next);
       if (shouldKeepWaiting(next?.state, Date.now() - startedAt)) {
@@ -155,7 +172,14 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
   }, [active, autoPlay]);
 
   useEffect(() => {
-    if (!wantsPlay || playedRef.current || !isPlayable(speech) || !speech?.audioUrl || path === null) return;
+    if (
+      !wantsPlay ||
+      playedRef.current ||
+      !isPlayable(speech) ||
+      !speech?.audioUrl ||
+      path === null
+    )
+      return;
     playedRef.current = true;
     setPlayed(true);
     playPalbangi(speech.audioUrl, path);
@@ -180,15 +204,26 @@ export function usePalbangiSpeech(path: string | null, { enabled, autoPlay }: Op
     }
   }, [mine.owner, mine.playing, speech, path]);
 
+  /** 재생바에서 고른 위치(초)로 옮깁니다. 이 화면이 튼 음성일 때만. */
+  const seek = useCallback(
+    (seconds: number) => {
+      if (mine.owner === null || !current || !(mine.duration > 0)) return;
+      void current.seekTo(Math.min(Math.max(0, seconds), mine.duration));
+    },
+    [mine.owner, mine.duration],
+  );
+
   return {
     speech,
     toggle,
+    seek,
     /** 이 화면이 튼 음성의 재생 상태(다른 화면이 튼 음성이면 IDLE). */
     playback: mine,
     /** 버튼에 "준비 중" 표시용. */
     preparing: active && wantsPlay && (speech === null || speech.state === 'PREPARING'),
     /** 이 기능을 아예 쓸 수 없으면(꺼짐·말할 것 없음·실패) 버튼을 숨깁니다. */
-    available: active && (speech === null || speech.state === 'READY' || speech.state === 'PREPARING'),
+    available:
+      active && (speech === null || speech.state === 'READY' || speech.state === 'PREPARING'),
     /** 자동 재생 화면이 음성과 함께 결과를 보여 주려고 잠깐 기다리는 중인지. */
     holding: shouldHoldForVoice({ active, autoPlay, played, state: speech?.state, holdExpired }),
   };
