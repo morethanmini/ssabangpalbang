@@ -418,44 +418,39 @@ class ReportPublicationPostgresTest {
         assertError(() -> service.publish(leader, reportId), ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
     }
 
+    /** S15P31F104-289 사진 공개는 스터디장이 예/아니오로 정하고, 공개하는 순간의 READY 최신 사본이 모두 들어간다. */
     @Test
-    void 작성자가_승인한_최신_READY_사본만_공개하고_나머지는_사유별로_센다() {
-        long approved = photo(participant, "READY");
-        long notApproved = photo(participant, "READY");
+    void 사진_공개를_켜면_공개하는_순간의_READY_최신_사본을_모두_넣고_나머지는_사유별로_센다() {
+        long first = photo(participant, "READY");
+        long second = photo(participant, "READY");
         photo(participant, "REVIEW_REQUIRED");
         photo(leader, "FAILED");
         long reprocessed = photo(participant, "READY");
+        addDerivative(reprocessed, 2, "PENDING");
         consentAll();
 
-        long approvedCopy = latestDerivative(approved);
-        service.approvePhoto(participant, reportId, approved, approvedCopy);
-        service.approvePhoto(participant, reportId, approved, approvedCopy);
-        service.approvePhoto(participant, reportId, reprocessed, latestDerivative(reprocessed));
-        addDerivative(reprocessed, 2, "PENDING");
-
-        assertError(() -> service.approvePhoto(leader, reportId, notApproved, latestDerivative(notApproved)),
+        assertError(() -> service.setPhotosPublic(participant, reportId, true),
                 ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
-        long staleCopy = jdbc.queryForObject("SELECT id FROM file_derivative WHERE source_file_id = "
-                + "(SELECT photo_file_id FROM field_record WHERE id = ?) AND version = 1", Long.class, reprocessed);
-        assertError(() -> service.approvePhoto(participant, reportId, reprocessed, staleCopy),
-                ErrorCode.REPORT_PUBLICATION_UNAVAILABLE);
+        ReportPublicationPreviewResponse before = service.preview(leader, reportId);
+        assertThat(before.photosPublic()).isFalse();
+        assertThat(before.myPhotos()).hasSize(5);
+        assertThat(before.myPhotos().get(0).previewUrl()).startsWith("https://media.test/");
+        assertThat(before.includedPhotoCount()).isZero();
+        assertThat(service.preview(participant, reportId).myPhotos()).isEmpty();
 
-        ReportPublicationPreviewResponse preview = service.preview(participant, reportId);
-        assertThat(preview.myPhotos()).hasSize(4);
-        assertThat(preview.myPhotos().get(0).previewUrl()).startsWith("https://media.test/");
-
+        service.setPhotosPublic(leader, reportId, true);
         ReportPublicationResponse published = service.publish(leader, reportId);
 
-        assertThat(published.photos()).singleElement().satisfies(view -> {
-            assertThat(view.photoId()).isEqualTo(approvedCopy);
+        assertThat(published.photos()).extracting(ReportPublicationResponse.PhotoView::photoId)
+                .containsExactlyInAnyOrder(latestDerivative(first), latestDerivative(second));
+        assertThat(published.photos()).allSatisfy(view -> {
             assertThat(view.category()).isEqualTo("NOISE");
             assertThat(view.url()).startsWith("https://media.test/");
         });
         assertThat(published.excludedPhotos()).containsExactlyInAnyOrder(
                 new ExcludedPhoto(ExclusionReason.MASKING_PENDING, 1),
                 new ExcludedPhoto(ExclusionReason.MASKING_REVIEW_REQUIRED, 1),
-                new ExcludedPhoto(ExclusionReason.MASKING_FAILED, 1),
-                new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1)
+                new ExcludedPhoto(ExclusionReason.MASKING_FAILED, 1)
         );
     }
 
@@ -464,10 +459,9 @@ class ReportPublicationPostgresTest {
     void 챗봇_공개_사진은_살아_있는_공개본의_승인된_사본만_내보내고_철회되면_빠진다() {
         ChatbotPublicPhotoRepository chatbotPhotos = new ChatbotPublicPhotoRepository(jdbcClient);
         long approved = photo(participant, "READY");
-        photo(participant, "READY");
         consentAll();
         long copy = latestDerivative(approved);
-        service.approvePhoto(participant, reportId, approved, copy);
+        service.setPhotosPublic(leader, reportId, true);
         long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
 
         assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
@@ -488,7 +482,7 @@ class ReportPublicationPostgresTest {
         jdbc.update("UPDATE file_derivative SET status = 'READY' WHERE id = ?", copy);
         assertThat(chatbotPhotos.findServableByApartment(apartmentId)).hasSize(1);
 
-        service.revokePhotoApproval(participant, reportId, approved);
+        service.setPhotosPublic(leader, reportId, false);
 
         assertThat(chatbotPhotos.findServableByApartment(apartmentId)).isEmpty();
         assertThat(chatbotPhotos.findServableByDerivativeIds(apartmentId, java.util.List.of(copy))).isEmpty();
@@ -519,7 +513,7 @@ class ReportPublicationPostgresTest {
         long copy = latestDerivative(approved);
         long copyFileId = jdbc.queryForObject(
                 "SELECT derivative_file_id FROM file_derivative WHERE id = ?", Long.class, copy);
-        service.approvePhoto(participant, reportId, approved, copy);
+        service.setPhotosPublic(leader, reportId, true);
         service.publish(leader, reportId);
         long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
 
@@ -543,7 +537,7 @@ class ReportPublicationPostgresTest {
         });
         assertThat(photos.resolveAll(apartmentId + 9_999, java.util.Map.of(messageId, refs)).get(messageId)).isEmpty();
 
-        service.revokePhotoApproval(participant, reportId, approved);
+        service.setPhotosPublic(leader, reportId, false);
 
         assertThat(photos.resolveAll(apartmentId, java.util.Map.of(messageId, refs)).get(messageId)).isEmpty();
         assertThat(photos.selectRefsJson(apartmentId, "주차장 사진 보여줘")).isNull();
@@ -554,7 +548,7 @@ class ReportPublicationPostgresTest {
         long record = photo(participant, "READY");
         consentAll();
         long copy = latestDerivative(record);
-        service.approvePhoto(participant, reportId, record, copy);
+        service.setPhotosPublic(leader, reportId, true);
         long publicationId = service.publish(leader, reportId).publicationId();
 
         jdbc.update("UPDATE file_derivative SET status = 'FAILED' WHERE id = ?", copy);
@@ -570,7 +564,7 @@ class ReportPublicationPostgresTest {
         long record = photo(participant, "READY");
         consentAll();
         long copy = latestDerivative(record);
-        service.approvePhoto(participant, reportId, record, copy);
+        service.setPhotosPublic(leader, reportId, true);
         long publicationId = service.publish(leader, reportId).publicationId();
 
         doReturn(java.util.Map.of()).when(urls).issueAll(any());
@@ -584,10 +578,9 @@ class ReportPublicationPostgresTest {
     @Test
     void 리포트_상세용_공개본은_공개_뒤에만_있고_철회되거나_스터디가_삭제되면_비어_있다() {
         long approved = photo(participant, "READY");
-        photo(participant, "READY");
         consentAll();
         long approvedCopy = latestDerivative(approved);
-        service.approvePhoto(participant, reportId, approved, approvedCopy);
+        service.setPhotosPublic(leader, reportId, true);
 
         assertThat(service.findLiveForReport(reportId)).isEmpty();
 
@@ -694,20 +687,17 @@ class ReportPublicationPostgresTest {
     }
 
     @Test
-    void 공개본에_들어간_사진의_승인을_철회하면_내려가고_재공개하면_그_사진이_빠진다() {
-        long record = photo(participant, "READY");
-        long other = photo(participant, "READY");
+    void 사진_공개를_끄면_사진이_든_공개본이_내려가고_재공개하면_사진이_빠진다() {
+        photo(participant, "READY");
+        photo(participant, "READY");
         consentAll();
-        long copy = latestDerivative(record);
-        service.approvePhoto(participant, reportId, record, copy);
+        service.setPhotosPublic(leader, reportId, true);
         long first = service.publish(leader, reportId).publicationId();
+        assertThat(service.get(outsider, first).photos()).hasSize(2);
 
-        // 공개본에 없는 사진의 승인 철회는 공개본을 건드리지 않는다.
-        service.revokePhotoApproval(participant, reportId, other);
-        assertThat(service.get(outsider, first).photos()).hasSize(1);
-
-        assertError(() -> service.revokePhotoApproval(leader, reportId, record), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
-        service.revokePhotoApproval(participant, reportId, record);
+        assertError(() -> service.setPhotosPublic(participant, reportId, false),
+                ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        service.setPhotosPublic(leader, reportId, false);
 
         assertError(() -> service.get(outsider, first), ErrorCode.REPORT_NOT_FOUND);
         assertThat(jdbc.queryForObject("SELECT withdraw_reason FROM report_publication WHERE id = ?",
@@ -715,138 +705,81 @@ class ReportPublicationPostgresTest {
         ReportPublicationResponse republished = service.publish(leader, reportId);
         assertThat(republished.photos()).isEmpty();
         assertThat(republished.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 2));
+
+        // 사진이 없는 공개본이면 사진 공개를 다시 꺼도 내리지 않는다.
+        service.setPhotosPublic(leader, reportId, false);
+        assertThat(service.get(outsider, republished.publicationId()).photos()).isEmpty();
     }
 
-    /** AI-006: 사진 한 장을 여러 항목에 적용하면 사진 기록이 항목 수만큼 생기지만 공개·집계·승인은 한 장이다. */
+    /** AI-006: 사진 한 장을 여러 항목에 적용하면 사진 기록이 항목 수만큼 생기지만 공개·집계는 한 장이다. */
     @Test
-    void 같은_사진을_여러_항목에_적용해도_한_번만_승인하면_한_장으로_공개되고_다른_기록의_메모는_나가지_않는다() {
+    void 같은_사진을_여러_항목에_적용해도_한_장으로_공개되고_다른_기록의_메모는_나가지_않는다() {
         long sharedFile = file(participant);
         long first = record(participant, "PHOTO", null, sharedFile);
-        long second = photoRecordOn(item("PARKING"), sharedFile);
+        photoRecordOn(item("PARKING"), sharedFile);
         photoRecordOn(item("SECURITY"), sharedFile);
         addDerivative(first, 1, "READY");
-        record(participant, "TEXT", "승인하지 않은 기록에 붙은 메모", null);
+        record(participant, "TEXT", "사진과 따로 남긴 메모", null);
         long otherPhoto = photo(participant, "READY");
         consentAll();
         long copy = latestDerivative(first);
 
-        ReportPublicationPreviewResponse before = service.preview(participant, reportId);
+        ReportPublicationPreviewResponse before = service.preview(leader, reportId);
         assertThat(before.myPhotos()).extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
                 .containsExactly(first, otherPhoto);
         assertThat(before.includedPhotoCount()).isZero();
         assertThat(before.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 2));
 
-        // 첫 기록이 아닌 기록으로 한 번만 승인해도 그 사진은 승인된 것이고, 승인한 기록이 대표가 된다.
-        service.approvePhoto(participant, reportId, second, copy);
+        service.setPhotosPublic(leader, reportId, true);
 
-        ReportPublicationPreviewResponse after = service.preview(participant, reportId);
-        assertThat(after.myPhotos()).extracting(ReportPublicationPreviewResponse.MyPhoto::fieldRecordId)
-                .containsExactly(second, otherPhoto);
-        assertThat(after.myPhotos().get(0).category()).isEqualTo("PARKING");
-        assertThat(after.myPhotos().get(0).approved()).isTrue();
-        assertThat(after.myPhotos().get(1).approved()).isFalse();
-        assertThat(after.includedPhotoCount()).isEqualTo(1);
-        assertThat(after.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1));
+        ReportPublicationPreviewResponse after = service.preview(leader, reportId);
+        assertThat(after.myPhotos()).extracting(ReportPublicationPreviewResponse.MyPhoto::approved)
+                .containsExactly(true, true);
+        assertThat(after.includedPhotoCount()).isEqualTo(2);
+        assertThat(after.excludedPhotos()).isEmpty();
 
         ReportPublicationResponse published = service.publish(leader, reportId);
 
-        // 분류는 첫 기록(NOISE)이 아니라 작성자가 승인한 기록의 분류다.
-        assertThat(published.photos()).singleElement().satisfies(view -> {
-            assertThat(view.photoId()).isEqualTo(copy);
-            assertThat(view.category()).isEqualTo("PARKING");
-        });
-        assertThat(published.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1));
+        // 같은 사진은 한 장이고, 분류는 가장 먼저 만든 기록(NOISE)의 분류다.
+        assertThat(published.photos()).extracting(ReportPublicationResponse.PhotoView::photoId)
+                .containsExactlyInAnyOrder(copy, latestDerivative(otherPhoto));
+        assertThat(published.photos()).filteredOn(view -> view.photoId().equals(copy)).singleElement()
+                .satisfies(view -> assertThat(view.category()).isEqualTo("NOISE"));
         assertThat(jdbc.queryForObject(
                 "SELECT jsonb_array_length(content_json -> 'photos') FROM report_publication WHERE id = ?",
-                Integer.class, published.publicationId())).isEqualTo(1);
+                Integer.class, published.publicationId())).isEqualTo(2);
         String contentJson = jdbc.queryForObject(
                 "SELECT content_json::text FROM report_publication WHERE id = ?", String.class,
                 published.publicationId());
-        assertThat(contentJson).doesNotContain("승인하지 않은 기록에 붙은 메모", SECRET_MEMO, "fieldRecordId");
+        assertThat(contentJson).doesNotContain("사진과 따로 남긴 메모", SECRET_MEMO, "fieldRecordId");
     }
 
     @Test
-    void 같은_사진의_승인은_어느_기록으로_철회해도_사진_전체가_철회되고_공개본이_내려간다() {
-        long sharedFile = file(participant);
-        long first = record(participant, "PHOTO", null, sharedFile);
-        long second = record(participant, "PHOTO", null, sharedFile);
-        long third = record(participant, "PHOTO", null, sharedFile);
-        addDerivative(first, 1, "READY");
-        consentAll();
-        long copy = latestDerivative(first);
-        service.approvePhoto(participant, reportId, first, copy);
-        service.approvePhoto(participant, reportId, second, copy);
-        long live = service.publish(leader, reportId).publicationId();
-        assertThat(service.get(outsider, live).photos()).hasSize(1);
-
-        assertError(() -> service.revokePhotoApproval(leader, reportId, third), ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
-        // 승인한 적 없는 세 번째 기록으로 철회해도 같은 사진의 승인이 모두 지워진다.
-        service.revokePhotoApproval(participant, reportId, third);
-
-        assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM report_publication_photo_approval WHERE derivative_id = ?", Long.class, copy))
-                .isZero();
-        assertError(() -> service.get(outsider, live), ErrorCode.REPORT_NOT_FOUND);
-        assertThat(jdbc.queryForObject("SELECT withdraw_reason FROM report_publication WHERE id = ?",
-                String.class, live)).isEqualTo("PHOTO_REVOKED");
-        assertThat(service.preview(participant, reportId).myPhotos()).singleElement()
-                .satisfies(photo -> assertThat(photo.approved()).isFalse());
-        ReportPublicationResponse republished = service.publish(leader, reportId);
-        assertThat(republished.photos()).isEmpty();
-        assertThat(republished.excludedPhotos()).containsExactly(new ExcludedPhoto(ExclusionReason.NOT_APPROVED, 1));
-    }
-
-    @Test
-    void 여러_기록을_승인했으면_분류는_승인한_기록_중_가장_먼저_만든_것이고_하나를_지워도_남은_승인으로_공개된다() {
+    void 같은_사진의_분류는_가장_먼저_만든_기록이고_그_기록을_지우면_남은_기록으로_공개된다() {
         long sharedFile = file(participant);
         long first = record(participant, "PHOTO", null, sharedFile);
         long second = photoRecordOn(item("PARKING"), sharedFile);
-        long third = photoRecordOn(item("SECURITY"), sharedFile);
+        photoRecordOn(item("SECURITY"), sharedFile);
         addDerivative(first, 1, "READY");
         consentAll();
-        long copy = latestDerivative(first);
-        // 승인한 순서와 상관없이 승인한 기록 중 기록 ID가 가장 작은 것이 기준이다.
-        service.approvePhoto(participant, reportId, third, copy);
-        service.approvePhoto(participant, reportId, second, copy);
+        service.setPhotosPublic(leader, reportId, true);
 
-        assertThat(service.preview(participant, reportId).myPhotos()).singleElement().satisfies(photo -> {
-            assertThat(photo.fieldRecordId()).isEqualTo(second);
-            assertThat(photo.category()).isEqualTo("PARKING");
+        assertThat(service.preview(leader, reportId).myPhotos()).singleElement().satisfies(photo -> {
+            assertThat(photo.fieldRecordId()).isEqualTo(first);
+            assertThat(photo.category()).isEqualTo("NOISE");
             assertThat(photo.approved()).isTrue();
         });
 
-        // 승인한 기록 하나를 지워도 다른 승인한 기록이 살아 있으면 그 사진은 계속 승인 상태다.
-        jdbc.update("UPDATE field_record SET deleted_at = now() WHERE id = ?", second);
+        jdbc.update("UPDATE field_record SET deleted_at = now() WHERE id = ?", first);
 
-        ReportPublicationPreviewResponse preview = service.preview(participant, reportId);
+        ReportPublicationPreviewResponse preview = service.preview(leader, reportId);
         assertThat(preview.myPhotos()).singleElement().satisfies(photo -> {
-            assertThat(photo.fieldRecordId()).isEqualTo(third);
-            assertThat(photo.category()).isEqualTo("SECURITY");
-            assertThat(photo.approved()).isTrue();
+            assertThat(photo.fieldRecordId()).isEqualTo(second);
+            assertThat(photo.category()).isEqualTo("PARKING");
         });
         assertThat(preview.includedPhotoCount()).isEqualTo(1);
         assertThat(service.publish(leader, reportId).photos()).singleElement()
-                .satisfies(view -> assertThat(view.category()).isEqualTo("SECURITY"));
-    }
-
-    @Test
-    void 승인한_기록을_지우면_같은_사진의_남은_기록은_다시_승인해야_한다() {
-        long sharedFile = file(participant);
-        long first = record(participant, "PHOTO", null, sharedFile);
-        long second = record(participant, "PHOTO", null, sharedFile);
-        addDerivative(first, 1, "READY");
-        consentAll();
-        service.approvePhoto(participant, reportId, second, latestDerivative(first));
-        assertThat(service.preview(participant, reportId).includedPhotoCount()).isEqualTo(1);
-
-        jdbc.update("UPDATE field_record SET deleted_at = now() WHERE id = ?", second);
-
-        ReportPublicationPreviewResponse preview = service.preview(participant, reportId);
-        assertThat(preview.myPhotos()).singleElement().satisfies(photo -> {
-            assertThat(photo.fieldRecordId()).isEqualTo(first);
-            assertThat(photo.approved()).isFalse();
-        });
-        assertThat(preview.includedPhotoCount()).isZero();
+                .satisfies(view -> assertThat(view.category()).isEqualTo("PARKING"));
     }
 
     @Test
@@ -854,7 +787,7 @@ class ReportPublicationPostgresTest {
         long record = photo(participant, "READY");
         consentAll();
         long copy = latestDerivative(record);
-        service.approvePhoto(participant, reportId, record, copy);
+        service.setPhotosPublic(leader, reportId, true);
         long live = service.publish(leader, reportId).publicationId();
         jdbc.update("""
                 UPDATE report_publication
@@ -924,7 +857,7 @@ class ReportPublicationPostgresTest {
         ChatbotPublicPhotoRepository chatbotPhotos = new ChatbotPublicPhotoRepository(jdbcClient);
         long approved = photo(participant, "READY");
         consentAll();
-        service.approvePhoto(participant, reportId, approved, latestDerivative(approved));
+        service.setPhotosPublic(leader, reportId, true);
         long first = service.publish(leader, reportId).publicationId();
         long apartmentId = jdbc.queryForObject("SELECT apartment_id FROM report WHERE id = ?", Long.class, reportId);
         assertThat(chatbotPhotos.findServableByApartment(apartmentId)).hasSize(1);

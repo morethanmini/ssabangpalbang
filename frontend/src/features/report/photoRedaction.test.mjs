@@ -73,7 +73,7 @@ test('사본 상태와 결과 안내 문구', () => {
   assert.match(reviewStatusMessage({ derivativeStatus: 'FAILED' }), /공개 리포트에서 빠져요/);
   assert.match(reviewStatusMessage({ derivativeStatus: null }), /사본이 없어요/);
   assert.match(redactionResultMessage({ publicationWithdrawn: true }, false), /공개를 내렸어요/);
-  assert.match(redactionResultMessage({ publicationWithdrawn: false }, false), /다시 승인/);
+  assert.match(redactionResultMessage({ publicationWithdrawn: false }, false), /새 사본이 들어가요/);
   assert.match(redactionResultMessage({ publicationWithdrawn: false }, true), /확인했어요/);
 });
 

@@ -17,7 +17,8 @@ export interface PhotoReview {
   derivativeId: number | null;
   derivativeVersion: number | null;
   derivativeStatus: DerivativeStatus | string | null;
-  originalUrl: string;
+  /** 스터디장 본인이 찍은 사진일 때만 있다(다른 사람 사진은 null, S15P31F104-289). */
+  originalUrl: string | null;
   originalUrlExpiresAt: string | null;
   /** READY·REVIEW_REQUIRED 사본일 때만 있다. */
   copyUrl: string | null;
@@ -184,9 +185,9 @@ export function releaseResultMessage(release: ReleaseState | null | undefined): 
   const released = release.results.filter((result) => result.released).length;
   const kept = release.results.length - released;
   if (released > 0 && kept === 0)
-    return `${released}곳을 다시 보이게 했어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
+    return `${released}곳을 다시 보이게 했어요. 리포트를 공개하면 새 사본이 들어가요.`;
   if (released === 0) return '얼굴이나 번호판일 수 있어서 그대로 가려 두었어요.';
-  return `${released}곳은 다시 보이게 했고, ${kept}곳은 얼굴·번호판일 수 있어 그대로 두었어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
+  return `${released}곳은 다시 보이게 했고, ${kept}곳은 얼굴·번호판일 수 있어 그대로 두었어요. 리포트를 공개하면 새 사본이 들어가요.`;
 }
 
 /** 영역을 더 그릴 수 있는지(서버 최대 개수). */
@@ -217,8 +218,8 @@ export function reviewStatusMessage(review: PhotoReview): string {
 
 /** 추가 가림 결과 안내. */
 export function redactionResultMessage(result: RedactionResult, confirmedOnly: boolean): string {
-  if (confirmedOnly) return '확인했어요. 공개하려면 사진을 승인해 주세요.';
+  if (confirmedOnly) return '확인했어요. 사진 공개가 켜져 있으면 리포트를 공개할 때 함께 들어가요.';
   return result.publicationWithdrawn
-    ? '더 가린 사본을 만들었어요. 이전 사본이 공개 중이라 공개를 내렸어요. 새 사본을 승인한 뒤 스터디장이 다시 공개할 수 있어요.'
-    : '더 가린 사본을 만들었어요. 공개하려면 새 사본을 다시 승인해 주세요.';
+    ? '더 가린 사본을 만들었어요. 이전 사본이 공개 중이라 공개를 내렸어요. 스터디장이 다시 공개하면 새 사본이 들어가요.'
+    : '더 가린 사본을 만들었어요. 리포트를 공개하면 새 사본이 들어가요.';
 }

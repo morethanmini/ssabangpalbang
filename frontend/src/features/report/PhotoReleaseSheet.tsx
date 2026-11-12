@@ -106,7 +106,7 @@ export function PhotoReleaseSheet({
   const submit = () =>
     appAlert(
       '선택한 부분을 다시 보이게 할까요?',
-      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 새 사본은 다시 승인해야 공개돼요.`,
+      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
         { text: '보이게 하기', onPress: () => mutation.mutate(picks) },

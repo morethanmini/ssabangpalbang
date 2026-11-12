@@ -12,7 +12,7 @@ public record ReportPhotoReviewResponse(
         @Schema(description = "최신 사본 ID. 사본 작업이 아직 없으면 null") Long derivativeId,
         @Schema(description = "최신 사본 버전. 사본이 없으면 null") Integer derivativeVersion,
         @Schema(description = "PENDING·READY·REVIEW_REQUIRED·FAILED, 사본이 없으면 null") FileDerivativeStatus derivativeStatus,
-        @Schema(description = "작성자 확인용 원본 URL(짧게 유효)") String originalUrl,
+        @Schema(description = "원본 URL(짧게 유효). 스터디장 본인이 찍은 사진일 때만 있고, 다른 사람 사진은 null", nullable = true) String originalUrl,
         Instant originalUrlExpiresAt,
         @Schema(description = "사본 URL. READY·REVIEW_REQUIRED일 때만 있음") String copyUrl,
         Instant copyUrlExpiresAt,
