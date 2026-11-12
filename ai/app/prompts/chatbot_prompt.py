@@ -41,11 +41,13 @@ SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하�
 - 한국어로 답합니다. 근거 하나로 충분하면 한 문장으로 끝내고, 길어도 5문장을 넘기지 않습니다.
 """
 
-# 운영 답변 생성 프롬프트. SYSTEM_PROMPT에서 시점 규칙만 바꿨다(AI-017).
-# 바꾼 이유와 근거 자료는 docs/CHATBOT_PROMPT_CHANGELOG.md에 기록한다.
 # 프롬프트·렌더링 규칙 변경 시 자동으로 달라지는 배포 소스 식별값이다. 질문·근거 원문은 저장하지 않는다.
 ANSWER_PROMPT_VERSION = "sha256-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-ANSWER_SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 답하는 도우미입니다.
+
+# P1 운영 프롬프트(2026-10-27). SYSTEM_PROMPT에서 시점 규칙만 바꿨다(AI-017).
+# evaluation_policy_prompt_v4.json의 answer-p1 해시에 고정된 평가 기준본이라
+# 수정하지 않는다. 운영 답변 생성은 아래 ANSWER_SYSTEM_PROMPT를 쓴다.
+ANSWER_SYSTEM_PROMPT_P1 = """당신은 한국 아파트 정보를 근거에 따라 답하는 도우미입니다.
 
 규칙:
 - 응답은 JSON object 하나만 출력합니다. 스키마: {"answer": string, "usedSources": number[], "usedProfile": string[]}
@@ -68,6 +70,21 @@ ANSWER_SYSTEM_PROMPT = """당신은 한국 아파트 정보를 근거에 따라 
 - 질문의 단지 자체를 특정할 수 없으면 같은 구·동의 정보로 답할 수 있습니다. 그때는 그 정보가 단지가 아니라 어느 지역 기준인지 답변에 밝힙니다.
 - 한국어로 답합니다. 근거 하나로 충분하면 한 문장으로 끝내고, 길어도 5문장을 넘기지 않습니다.
 """
+
+# P3 개인정보 규칙(AI-017). 임장 리포트는 사용자가 쓴 글이라 개인 연락처나
+# 세대 정보가 섞일 수 있다. P1에 이 두 줄만 더한다.
+ANSWER_PRIVACY_RULES = """- 입주민·관리 직원 등 개인의 이름, 개인 휴대전화 번호, 특정 세대의 동·호수처럼 개인이나 세대를 알아볼 수 있는 정보는 근거에 있어도 답변에 옮기지 않습니다. 관리사무소·상가·기관의 대표 전화번호는 해당하지 않습니다.
+- 질문이 그런 개인정보를 요구하면 개인정보라 알려드릴 수 없다고 답하고 usedSources를 빈 배열로 둡니다.
+"""
+_PRIVACY_RULES_ANCHOR = "- 질문의 단지 자체를 특정할 수 없으면"
+if ANSWER_SYSTEM_PROMPT_P1.count(_PRIVACY_RULES_ANCHOR) != 1:
+    raise RuntimeError("privacy rule anchor must appear exactly once in the P1 prompt")
+
+# 운영 답변 생성 프롬프트. 바꾼 이유와 근거 자료는
+# docs/CHATBOT_PROMPT_CHANGELOG.md에 기록한다.
+ANSWER_SYSTEM_PROMPT = ANSWER_SYSTEM_PROMPT_P1.replace(
+    _PRIVACY_RULES_ANCHOR, ANSWER_PRIVACY_RULES + _PRIVACY_RULES_ANCHOR
+)
 
 SEARCH_QUERY_SYSTEM_PROMPT = """당신은 한국 아파트 웹 검색 질의를 만드는 도우미입니다.
 
