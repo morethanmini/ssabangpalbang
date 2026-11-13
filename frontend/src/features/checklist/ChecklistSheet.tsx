@@ -506,7 +506,7 @@ export function ChecklistSheet({
   const photoPreapproval = usePhotoPreapprovalGate(studyId, confirmFinishVisit);
   const handleFinishVisit = () => { void photoPreapproval.reviewPhotos(); };
 
-  // 시트 손잡이(드래그 핸들). 그립뿐 아니라 '팔방이가 추천하는 체크리스트' 헤더까지 이 안에
+  // 시트 손잡이(드래그 핸들). 그립뿐 아니라 '임장 체크리스트' 헤더까지 이 안에
   // 넣어, 헤더 아무 곳이나 잡고 시트를 올리고 내릴 수 있게 한다(handleComponent는
   // enableContentPanningGesture 와 무관하게 항상 드래그된다). 탭하면 스냅을 토글한다.
   const renderSheetHandle = useCallback(
@@ -522,7 +522,7 @@ export function ChecklistSheet({
           <SheetHandleIconBadge iconName="checkbox-outline" />
           {/* 문구가 좁은 화면에서 두 줄로 접히면 핸들 높이가 흔들리므로 한 줄로 고정합니다. */}
           <Text numberOfLines={1} style={styles.handleTitle}>
-            팔방이가 추천하는 체크리스트
+            임장 체크리스트
           </Text>
           <Text style={styles.handleCount}>
             {loadState === 'success' ? `${completedCount}/${totalCount}` : ''}
@@ -609,7 +609,7 @@ export function ChecklistSheet({
           // 배경은 backgroundComponent(그라디언트)가 직접 그리므로, backgroundStyle 은
           // 안 넘깁니다 — 둘 다 넘기면 같은 borderRadius·테두리를 두 번 적용하게 됩니다.
           backgroundComponent={ChecklistSheetBackground}
-          // 그립만이 아니라 '팔방이가 추천하는 체크리스트' 헤더 전체를 드래그 핸들로 렌더해,
+          // 그립만이 아니라 '임장 체크리스트' 헤더 전체를 드래그 핸들로 렌더해,
           // 헤더 아무 곳이나 잡고 시트를 올리고 내릴 수 있게 합니다.
           handleComponent={renderSheetHandle}
           onChange={(index) => {

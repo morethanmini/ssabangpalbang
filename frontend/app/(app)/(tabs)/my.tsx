@@ -82,6 +82,7 @@ import {
   REVIEW_TAG_CATEGORY_ORDER,
   getReviewTagsByCategory,
 } from '@/features/review/reviewTags';
+import { reportListSummaryText } from '@/features/aiGeneration/aiGeneration';
 import { createMemberReview } from '@/features/study/api/createMemberReview';
 import { getMembers } from '@/features/study/api/getMembers';
 import {
@@ -1250,9 +1251,10 @@ function ReportList({
           <Text numberOfLines={1} style={styles.reportTitle}>
             {report.title ?? `${report.apartment.name} 임장 리포트`}
           </Text>
-          {report.summary ? (
+          {/* AI 요약 없이 만든 리포트의 서버 고정 요약은 상세 화면과 같은 짧은 문구로 보여 준다. */}
+          {reportListSummaryText(report.summary) !== null ? (
             <Text numberOfLines={2} style={styles.reportSummary}>
-              {report.summary}
+              {reportListSummaryText(report.summary)}
             </Text>
           ) : null}
           <Text numberOfLines={1} style={styles.reportMeta}>

@@ -24,6 +24,7 @@ import {
   SURFACE_COLOR,
   TEXT_COLOR,
 } from '@/constants/colors';
+import { reportListSummaryText } from '@/features/aiGeneration/aiGeneration';
 import type { ApartmentReport, ApartmentStudy } from '@/features/apartment/api/apartmentDetail';
 import type { CumulativeHighlights } from '@/features/apartment/cumulativeReport';
 import { formatDate, formatDDay, formatDateTime, formatPurpose } from '@/features/apartment/format';
@@ -149,9 +150,10 @@ function ReportCard({
       <Text numberOfLines={1} style={styles.cardTitle}>
         {report.title ?? '임장 리포트'}
       </Text>
-      {report.summary !== null && report.summary.length > 0 ? (
+      {/* AI 요약 없이 만든 리포트의 서버 고정 요약은 리포트 상세와 같은 짧은 문구로 보여 준다. */}
+      {reportListSummaryText(report.summary) !== null ? (
         <Text numberOfLines={3} style={styles.cardBody}>
-          {report.summary}
+          {reportListSummaryText(report.summary)}
         </Text>
       ) : (
         <Text style={styles.cardBody}>공개된 요약 정보가 없습니다.</Text>

@@ -98,6 +98,53 @@ export function isFallbackReportSummary(value: AiGeneration | null | undefined):
   return !!value && typeof value === 'object' && value.state === 'DEFAULT_FORM';
 }
 
+/**
+ * AI 요약 없이 만든 리포트의 서버 요약 원문. ai/app/services/report_generation.py
+ * INSUFFICIENT_REPORT_SUMMARY 와 같아야 한다(테스트가 AI 서버 파일을 읽어 대조).
+ * 마이 리포트 목록·단지 상세 리포트 카드 응답에는 생성 방식 값이 없어 이 문장으로만 알아본다.
+ * 문장을 바꾸면 이전 리포트의 옛 문장도 계속 알아보도록 목록에 함께 둔다.
+ */
+const STATIC_REPORT_SUMMARIES: readonly string[] = [
+  '현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. ' +
+    '체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.',
+];
+
+/**
+ * 목록 카드의 요약 줄. 요약이 없으면 null(줄을 그리지 않음), AI 없이 만든 리포트의 서버 고정 요약이면
+ * 상세 화면과 같은 REPORT_FALLBACK_SUMMARY, 그 밖에는 서버 요약 그대로.
+ */
+export function reportListSummaryText(summary: string | null | undefined): string | null {
+  const text = typeof summary === 'string' ? summary.trim() : '';
+  if (text.length === 0) return null;
+  return STATIC_REPORT_SUMMARIES.includes(text) ? REPORT_FALLBACK_SUMMARY : text;
+}
+
+/** 참여자 아바타 줄: 보이는 자리(최대 3)와 '+N'으로 묶을 인원. */
+export interface ParticipantAvatarSlots {
+  /** 의견을 남긴 참여자 라벨. 앞에서부터 첫 글자로 그린다. */
+  labeled: string[];
+  /** 라벨이 없는(의견을 남기지 않은) 참여자 자리 수. 빈 아바타로 그린다. */
+  unlabeled: number;
+  /** 보이는 자리를 넘는 인원. 0이면 '+N'을 그리지 않는다. */
+  hidden: number;
+}
+
+/**
+ * 참여자 수와 의견을 남긴 참여자 라벨로 아바타 자리를 정한다. 라벨은 의견이 있어야 생기므로
+ * 의견 없는 참여자를 '+N'으로 세면 1명 참여·의견 0건에서 아바타 없이 '+1'만 보인다.
+ */
+export function participantAvatarSlots(
+  participantCount: number,
+  labels: readonly string[],
+  maxVisible = 3,
+): ParticipantAvatarSlots {
+  const count = Number.isFinite(participantCount) ? Math.max(0, Math.floor(participantCount)) : 0;
+  const total = Math.max(count, labels.length);
+  const visible = Math.min(maxVisible, total);
+  const labeled = labels.slice(0, visible);
+  return { labeled, unlabeled: visible - labeled.length, hidden: total - visible };
+}
+
 /** 카테고리 카드 판단에 필요한 서버 값(리포트 상세 응답의 categories 항목). */
 export interface ReportCategoryState {
   dataSufficient: boolean;
@@ -105,7 +152,9 @@ export interface ReportCategoryState {
 }
 
 /** 보일 카테고리 카드. 참여자 의견이 하나도 없는 카테고리는 숨긴다(순서 유지). */
-export function visibleReportCategories<T extends ReportCategoryState>(categories: readonly T[]): T[] {
+export function visibleReportCategories<T extends ReportCategoryState>(
+  categories: readonly T[],
+): T[] {
   return categories.filter((category) => category.participantOpinions.length > 0);
 }
 

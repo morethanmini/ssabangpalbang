@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -8,9 +9,11 @@ import {
   checklistItemSourceLabel,
   checklistSummarySegments,
   isFallbackReportSummary,
+  participantAvatarSlots,
   REPORT_CATEGORY_EMPTY_MESSAGE,
   REPORT_FALLBACK_SUMMARY,
   reportFailureAction,
+  reportListSummaryText,
   reportRetryErrorMessage,
   showReportCategorySummary,
   visibleReportCategories,
@@ -50,7 +53,10 @@ test('카테고리 카드: 참여자 의견이 없는 카테고리만 숨기고 
 
 test('카테고리 카드: 요약 문장은 서버가 의견이 충분하다고 본 경우만 보인다', () => {
   assert.equal(showReportCategorySummary({ dataSufficient: true, participantOpinions: [1] }), true);
-  assert.equal(showReportCategorySummary({ dataSufficient: false, participantOpinions: [1] }), false);
+  assert.equal(
+    showReportCategorySummary({ dataSufficient: false, participantOpinions: [1] }),
+    false,
+  );
   assert.equal(
     REPORT_CATEGORY_EMPTY_MESSAGE,
     '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.',
@@ -60,7 +66,9 @@ test('카테고리 카드: 요약 문장은 서버가 의견이 충분하다고 
 test('체크 통계: 참여 인원과 완료 체크 수로 한 줄을 만들고, 체크가 없으면 없다고만 한다', () => {
   assert.equal(joinSegments(checklistSummarySegments(3, 8)), '총 3명이 8개 항목을 체크했어요.');
   assert.deepEqual(
-    checklistSummarySegments(3, 8).filter((segment) => segment.emphasis).map((s) => s.text),
+    checklistSummarySegments(3, 8)
+      .filter((segment) => segment.emphasis)
+      .map((s) => s.text),
     ['3명', '8개 항목'],
   );
   assert.equal(joinSegments(checklistSummarySegments(1, 0)), '아직 체크된 항목이 없어요.');
@@ -216,14 +224,86 @@ test('화면 표시: 이전 결과·실패·이력 확인 불가·생성 중·�
 });
 
 test('화면 표시: 내부 처리 설명 문구는 화면에 나오지 않는다', () => {
-  const banned = ['AI 결과를 쓰지 않았어요', 'AI를 쓰지 않았어요', '기본 양식으로 제공됨', '이력을 확인할 수 없어요', '이전에 만든 결과', '생성에 실패했어요', '정확성', 'AI로 생성됨', '·'];
+  const banned = [
+    'AI 결과를 쓰지 않았어요',
+    'AI를 쓰지 않았어요',
+    '기본 양식으로 제공됨',
+    '이력을 확인할 수 없어요',
+    '이전에 만든 결과',
+    '생성에 실패했어요',
+    '정확성',
+    'AI로 생성됨',
+    '·',
+  ];
   const states = ['AI_GENERATED', 'DEFAULT_FORM', 'REUSED', 'FAILED', 'UNKNOWN', 'IN_PROGRESS'];
   for (const state of states) {
     for (const aiCall of ['CALLED', 'NOT_CALLED', 'UNKNOWN']) {
       for (const context of [undefined, 'checklist', 'report']) {
         const caption = aiGenerationCaption({ state, aiCall }, context) ?? '';
-        for (const word of banned) assert.ok(!caption.includes(word), `${state}/${aiCall}/${context}: ${word}`);
+        for (const word of banned)
+          assert.ok(!caption.includes(word), `${state}/${aiCall}/${context}: ${word}`);
       }
     }
   }
+});
+
+function aiServerStaticSummary() {
+  const source = readFileSync(
+    new URL('../../../../ai/app/services/report_generation.py', import.meta.url),
+    'utf8',
+  );
+  const block = source.match(/INSUFFICIENT_REPORT_SUMMARY = \(([\s\S]*?)\n\)/);
+  assert.ok(block, 'INSUFFICIENT_REPORT_SUMMARY 를 찾지 못함');
+  return [...block[1].matchAll(/"([^"]*)"/g)].map((part) => part[1]).join('');
+}
+
+test('목록 요약: AI 서버 고정 요약이면 상세와 같은 문구, 아니면 서버 요약 그대로, 없으면 null', () => {
+  const staticSummary = aiServerStaticSummary();
+  assert.equal(reportListSummaryText(staticSummary), REPORT_FALLBACK_SUMMARY);
+  assert.equal(reportListSummaryText(`  ${staticSummary}\n`), REPORT_FALLBACK_SUMMARY);
+  assert.equal(
+    reportListSummaryText('주차가 편하다는 의견이 많았어요.'),
+    '주차가 편하다는 의견이 많았어요.',
+  );
+  assert.equal(reportListSummaryText(''), null);
+  assert.equal(reportListSummaryText('   '), null);
+  assert.equal(reportListSummaryText(null), null);
+  assert.equal(reportListSummaryText(undefined), null);
+});
+
+test('참여자 아바타: 의견 없는 참여자는 빈 아바타로 채우고 +N은 3명 초과분만', () => {
+  // 1명 참여·의견 0건: 예전에는 아바타 없이 '+1'만 보였다.
+  assert.deepEqual(participantAvatarSlots(1, []), { labeled: [], unlabeled: 1, hidden: 0 });
+  assert.deepEqual(participantAvatarSlots(1, ['참여자 1']), {
+    labeled: ['참여자 1'],
+    unlabeled: 0,
+    hidden: 0,
+  });
+  assert.deepEqual(participantAvatarSlots(3, ['참여자 1']), {
+    labeled: ['참여자 1'],
+    unlabeled: 2,
+    hidden: 0,
+  });
+  assert.deepEqual(participantAvatarSlots(5, ['A', 'B']), {
+    labeled: ['A', 'B'],
+    unlabeled: 1,
+    hidden: 2,
+  });
+  assert.deepEqual(participantAvatarSlots(4, ['A', 'B', 'C', 'D']), {
+    labeled: ['A', 'B', 'C'],
+    unlabeled: 0,
+    hidden: 1,
+  });
+  assert.deepEqual(participantAvatarSlots(0, []), { labeled: [], unlabeled: 0, hidden: 0 });
+  // 서버 참여자 수가 라벨 수보다 작게 오더라도 라벨을 잃지 않는다.
+  assert.deepEqual(participantAvatarSlots(1, ['A', 'B']), {
+    labeled: ['A', 'B'],
+    unlabeled: 0,
+    hidden: 0,
+  });
+  assert.deepEqual(participantAvatarSlots(Number.NaN, ['A']), {
+    labeled: ['A'],
+    unlabeled: 0,
+    hidden: 0,
+  });
 });

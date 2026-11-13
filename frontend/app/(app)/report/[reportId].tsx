@@ -35,6 +35,7 @@ import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
 import {
   checklistSummarySegments,
   isFallbackReportSummary,
+  participantAvatarSlots,
   REPORT_CATEGORY_EMPTY_MESSAGE,
   REPORT_FALLBACK_SUMMARY,
   showReportCategorySummary,
@@ -580,7 +581,6 @@ export default function ReportDetailScreen() {
     report.metrics.completedChecklistItemCount,
   );
   const visibleCategories = visibleReportCategories(report.categories);
-  const hasCompletedChecks = report.metrics.completedChecklistItemCount > 0;
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
@@ -592,14 +592,13 @@ export default function ReportDetailScreen() {
     HERO_MASCOT_TOP + mascotSize + HERO_ART_CLEARANCE - heroTitleBottom,
   );
   const shareDockBottom = Math.max(18, insets.bottom + 8) + 70;
-  const visibleParticipants = participantLabels.slice(
-    0,
-    Math.min(3, report.study.participantCount),
+  // 라벨은 의견을 남긴 참여자에게만 있으므로, 의견 없는 참여자는 빈 아바타로 채우고 '+N'은 3명 초과분만 센다.
+  const participantSlots = participantAvatarSlots(
+    report.study.participantCount,
+    participantLabels,
   );
-  const hiddenParticipantCount = Math.max(
-    0,
-    report.study.participantCount - visibleParticipants.length,
-  );
+  const visibleParticipants = participantSlots.labeled;
+  const hiddenParticipantCount = participantSlots.hidden;
 
   const canFavorite = report.viewer.canFavorite;
   const favoritedByMe = report.favoritedByMe;
@@ -841,35 +840,27 @@ export default function ReportDetailScreen() {
             onPress={() => setOpinionsOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
-            {/* 완료 체크가 있을 때만 기존 큰 제목·막대를 둔다. 값은 완료 항목 수 ÷ 전체 항목 수라 '평균'이라 부르지 않는다.
-                완료 체크가 없으면 위 체크 통계 한 줄과 겹치므로 의견 보기 안내만 둔다. */}
-            {hasCompletedChecks ? (
-              <Text style={styles.storyTitle}>
-                체크리스트를{' '}
-                <Text style={styles.positiveText}>{formatPercent(completionRate)}%</Text>
-                {`\n`}
-                완료했어요
-              </Text>
-            ) : (
-              <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
-            )}
+            {/* develop과 같은 큰 제목·진행 막대(완료 0개도 0%로 그대로). 값은 완료 항목 수 ÷ 전체 항목 수라
+                '평균'이라 부르지 않는다. 완료 개수는 위 체크 통계 줄에 있어 막대 오른쪽에 다시 쓰지 않는다. */}
+            <Text style={styles.storyTitle}>
+              체크리스트를{' '}
+              <Text style={styles.positiveText}>{formatPercent(completionRate)}%</Text>
+              {`\n`}
+              완료했어요
+            </Text>
             <Ionicons color={MUTED} name={opinionsOpen ? 'chevron-up' : 'chevron-down'} size={23} />
           </Pressable>
-          {hasCompletedChecks ? (
-            <>
-              <View style={styles.progressTrack}>
-                <LinearGradient
-                  colors={[MINT_END, PRIMARY_MINT]}
-                  end={{ x: 1, y: 0 }}
-                  start={{ x: 0, y: 0 }}
-                  style={[styles.progressFill, { width: `${completionRate}%` }]}
-                />
-              </View>
-              <View style={styles.progressMeta}>
-                <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
-              </View>
-            </>
-          ) : null}
+          <View style={styles.progressTrack}>
+            <LinearGradient
+              colors={[MINT_END, PRIMARY_MINT]}
+              end={{ x: 1, y: 0 }}
+              start={{ x: 0, y: 0 }}
+              style={[styles.progressFill, { width: `${completionRate}%` }]}
+            />
+          </View>
+          <View style={styles.progressMeta}>
+            <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+          </View>
           {opinionsOpen ? (
             visibleCategories.length > 0 ? (
               <View style={styles.categoryList}>
@@ -914,6 +905,23 @@ export default function ReportDetailScreen() {
                 </Text>
               </View>
             ))}
+            {Array.from({ length: participantSlots.unlabeled }, (_, slot) => {
+              const index = visibleParticipants.length + slot;
+              return (
+                <View
+                  accessibilityLabel="참여자"
+                  accessible
+                  key={`participant-${index}`}
+                  style={[
+                    styles.participantAvatar,
+                    { backgroundColor: AVATAR_COLORS[index % AVATAR_COLORS.length] },
+                    index > 0 && styles.participantAvatarOverlap,
+                  ]}
+                >
+                  <Ionicons color="#15392C" name="person" size={18} />
+                </View>
+              );
+            })}
             {hiddenParticipantCount > 0 ? (
               <View
                 accessibilityLabel={`외 ${hiddenParticipantCount}명`}
