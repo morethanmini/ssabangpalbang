@@ -1,4 +1,6 @@
-import * as Location from 'expo-location';
+import { locationConsent } from '@/features/locationConsent/service';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
+import * as Location from '@/features/locationConsent/location';
 import { useEffect, useState } from 'react';
 
 import type { HomeLocation } from '@/features/home/api/getHomeSummary';
@@ -10,19 +12,24 @@ import type { HomeLocation } from '@/features/home/api/getHomeSummary';
  * 안내 화면으로 막지 않고 그냥 null을 반환합니다.
  */
 export function useHomeLocation(): HomeLocation | null {
+  const { allowed } = useLocationConsent();
   const [location, setLocation] = useState<HomeLocation | null>(null);
+
+  useEffect(
+    () =>
+      locationConsent.subscribe(() => {
+        if (!locationConsent.allowed()) setLocation(null);
+      }),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
 
     async function resolveLocation() {
       const measureStartedAt = Date.now();
-      let outcome:
-        | 'success'
-        | 'permission-denied'
-        | 'services-disabled'
-        | 'cancelled'
-        | 'error' = 'error';
+      let outcome: 'success' | 'permission-denied' | 'services-disabled' | 'cancelled' | 'error' =
+        'error';
 
       // 콜드 스타트 계측 로그. 개발 빌드에서만 남깁니다(운영 핫패스에서는 실행 자체를 안 함).
       if (__DEV__) {
@@ -81,7 +88,7 @@ export function useHomeLocation(): HomeLocation | null {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [allowed]);
 
-  return location;
+  return allowed ? location : null;
 }
