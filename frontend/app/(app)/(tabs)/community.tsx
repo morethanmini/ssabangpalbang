@@ -1312,7 +1312,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   emptyStateText: {
-    color: MUTED_TEXT_COLOR,
+    color: '#47584E',
     fontSize: 14,
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     letterSpacing: -0.3,
@@ -1326,7 +1326,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF7F0',
   },
   retryButtonText: {
-    color: PRIMARY_COLOR,
+    color: '#205B40',
     fontSize: 13,
     fontFamily: 'IBMPlexSansKR_700Bold',
   },
