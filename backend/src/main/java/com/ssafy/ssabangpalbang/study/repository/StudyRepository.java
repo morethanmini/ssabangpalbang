@@ -222,7 +222,11 @@ public interface StudyRepository extends JpaRepository<Study, Long> {
                                 AND fp.status IN ('IN_PROGRESS', 'ENDED')
                                WHERE fs.study_id = s.id
                                  AND fs.status = 'IN_PROGRESS'
-                           ) AS hasReturnableFieldVisit
+                           ) AS hasReturnableFieldVisit,
+                           EXISTS (
+                               SELECT 1 FROM field_session fs
+                               WHERE fs.study_id = s.id AND fs.status = 'ENDED'
+                           ) AS fieldVisitEnded
                     """
                     + MEMBER_STUDY_FROM
                     + """

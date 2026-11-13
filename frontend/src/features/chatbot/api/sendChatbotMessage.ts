@@ -1,3 +1,4 @@
+import { locationConsent } from '@/features/locationConsent/service';
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 import { useAuthStore } from '@/store/authStore';
 
@@ -26,10 +27,15 @@ export async function sendChatbotMessage(
   try {
     response = await authenticatedFetch(
       `/api/v1/apartments/${apartmentId}/chatbot/conversations/${conversationId}/messages`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(location === null ? { content } : { content, location }),
+      () => {
+        const permittedLocation = locationConsent.allowed() ? location : null;
+        return {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            permittedLocation === null ? { content } : { content, location: permittedLocation },
+          ),
+        };
       },
       {
         expectedSessionVersion: sessionVersion,
@@ -41,8 +47,5 @@ export async function sendChatbotMessage(
     throw new ChatbotApiError('NETWORK_ERROR', '네트워크 연결을 확인해주세요.');
   }
 
-  return parseChatbotResponse<SendChatbotMessageResult>(
-    response,
-    '질문을 전송하지 못했습니다.',
-  );
+  return parseChatbotResponse<SendChatbotMessageResult>(response, '질문을 전송하지 못했습니다.');
 }

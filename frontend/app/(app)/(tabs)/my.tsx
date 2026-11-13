@@ -1099,12 +1099,13 @@ function StudyList({
         const completed = study.status === 'COMPLETED';
         const reviewsComplete = completed && study.pendingReviewCount === 0;
         const isAwaitingFieldVisit =
-          study.status === 'IN_PROGRESS' && study.hasReturnableFieldVisit === false;
-        const statusLabel = isAwaitingFieldVisit
+          study.status === 'IN_PROGRESS' && study.fieldVisitEnded === false && !study.hasReturnableFieldVisit;
+        const visitEnded = study.fieldVisitEnded === true;
+        const statusLabel = visitEnded && !completed ? '임장 종료' : isAwaitingFieldVisit
           ? '임장 대기'
           : STUDY_STATUS_LABELS[study.status];
         const tone: 'green' | 'neutral' | 'red' =
-          completed || isAwaitingFieldVisit
+          completed || visitEnded || isAwaitingFieldVisit
             ? 'neutral'
             : study.status === 'CLOSED'
               ? 'red'
@@ -1149,7 +1150,7 @@ function StudyList({
                 </Text>
               </View>
               <View style={styles.nextVisitArea}>
-                <Text style={styles.nextVisitLabel}>{completed ? '임장 완료' : '다음 임장'}</Text>
+                <Text style={styles.nextVisitLabel}>{completed || visitEnded ? '임장 완료' : '다음 임장'}</Text>
                 <Text style={styles.nextVisitDate}>
                   {studyScheduleDate(study.nextSchedule?.startAt)}
                 </Text>

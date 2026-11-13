@@ -91,6 +91,20 @@ class MemberStudyServiceTest {
     }
 
     @Test
+    void 임장이_끝나도_진행중_스터디는_읽기_전용이_아니다() {
+        MemberStudyRow row = studyRow();
+        when(row.getStatus()).thenReturn("IN_PROGRESS");
+        when(row.getHasReturnableFieldVisit()).thenReturn(false);
+        when(row.getFieldVisitEnded()).thenReturn(true);
+
+        MemberStudyResponse result = MemberStudyResponse.from(row);
+
+        assertThat(result.fieldVisitEnded()).isTrue();
+        assertThat(result.hasReturnableFieldVisit()).isFalse();
+        assertThat(result.readOnly()).isFalse();
+    }
+
+    @Test
     void 완료_스터디는_읽기_전용으로_변환한다() {
         Member member = activeMember();
         when(memberRepository.findById(1L))

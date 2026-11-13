@@ -244,6 +244,7 @@ const GOOGLE_SERVICES_JSON = validateReleaseEnvironment();
 const KAKAO_APP_KEY = process.env.EXPO_PUBLIC_KAKAO_APP_KEY ?? '';
 // 공유 링크·앱 링크 도메인. 단일 지점은 appLinkOrigin.js 입니다 (FE-018).
 const APP_LINK_ORIGIN = resolveAppLinkOrigin(process.env.EXPO_PUBLIC_APP_LINK_ORIGIN);
+const IOS_TEAM_UPDATE = process.env.IOS_TEAM_UPDATE === '1';
 const EAS_PROJECT_ID = 'e93e1e1c-53c8-4005-a7f3-a881fd1efad5';
 const ANDROID_NOTIFICATION_CHANNEL_ID = 'ssabangpalbang-alerts';
 
@@ -261,6 +262,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
 
   ios: {
     bundleIdentifier: IOS_BUNDLE_IDENTIFIER,
+    ...(IOS_TEAM_UPDATE ? { runtimeVersion: 'ios-team-1' } : {}),
     // 아이패드 전용 화면을 만들지 않았습니다. 켜면 심사에서 아이패드 화면도 봅니다.
     supportsTablet: false,
     // HTTPS·표준 암호화만 써서 수출 규정 신고 대상이 아닙니다(제출 때마다 묻는 질문 생략).
@@ -314,6 +316,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
 
   plugins: [
+    './plugins/with-mapbox-location-lifecycle',
     'expo-router',
     ['./plugins/with-installed-related-apps', { origin: APP_LINK_ORIGIN }],
     'expo-secure-store',
@@ -450,6 +453,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   updates: {
     url: `https://u.expo.dev/${EAS_PROJECT_ID}`,
     ...(IS_INTERNAL_TEST_BUILD ? { enabled: false } : {}),
+    ...(IOS_TEAM_UPDATE ? { requestHeaders: { 'expo-channel-name': 'ios-team-test' } } : {}),
   },
   // 원격 secret Firebase 파일로 로컬/원격 fingerprint가 달라지는 것을 피한다.
   // OTA 미수신 테스트 변형만 고정 런타임을 쓰며 일반/운영 fingerprint는 유지한다.

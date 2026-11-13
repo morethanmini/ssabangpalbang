@@ -459,7 +459,7 @@ export default function WishlistScreen() {
     } else {
       router.push({
         pathname: '/(app)/report/[reportId]',
-        params: { reportId: String(card.favorite.id) },
+        params: { reportId: String(card.favorite.id), fromTab: 'wishlist' },
       });
     }
   };
@@ -814,7 +814,7 @@ function EmptyWishlist({
       </View>
       <Text style={styles.emptyTitle}>아직 찜한 {isPlaces ? '장소' : '리포트'}가 없어요</Text>
       <Text style={styles.emptyDescription}>
-        마음에 드는 곳을 저장해 한곳에서 이어보세요.
+        {isPlaces ? '마음에 드는 곳을 저장해 한곳에서 이어보세요.' : '관심 있는 리포트를 저장해 보세요.'}
       </Text>
       <View style={styles.emptyActions}>
         <Pressable
