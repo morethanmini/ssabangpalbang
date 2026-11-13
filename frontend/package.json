@@ -30,7 +30,7 @@
     "test:residence-verification": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/residenceVerification/residenceVerification.test.mjs",
     "test:sanction": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/sanction/sanction.test.mjs src/lib/authenticatedFetch.test.mjs",
     "test:support": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/support.test.mjs",
-    "test:chatbot-location": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/chatbot/chatbotLocation.test.mjs src/features/chatbot/chatbotPhotos.test.mjs src/features/chatbot/chatbotTransactionLink.test.mjs src/features/chatbot/chatbotPlaces.test.mjs",
+    "test:chatbot-location": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/chatbot/chatbotLocation.test.mjs src/features/chatbot/chatbotLocationPermission.test.mjs src/features/chatbot/chatbotPhotos.test.mjs src/features/chatbot/chatbotTransactionLink.test.mjs src/features/chatbot/chatbotPlaces.test.mjs",
     "test:ai-generation": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/aiGeneration/aiGeneration.test.mjs",
     "test:palbangi": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/palbangi/palbangiSpeechModel.test.mjs",
     "test:content-report": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/contentReport/contentReport.test.mjs",

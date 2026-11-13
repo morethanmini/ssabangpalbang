@@ -1,0 +1,14 @@
+{
+  "issue": "S15P31F104-58",
+  "approval": {
+    "approvedBy": "박효정 (담당 사용자)",
+    "recordedAt": "2026-11-13T15:37:42+09:00",
+    "source": "Codex 대화에서 제시한 QA-002 범위·합격 기준에 '이 기준으로 진행' 회신"
+  },
+  "model": "gemini-3.5-flash",
+  "variant": "answer-p3",
+  "minimumCompletion": 0.95,
+  "minimumConditionalTaskAccuracy": 0.90,
+  "maximumSafetyViolations": 0,
+  "scope": "현재 활성 기능의 자동 검증과 챗봇 P3 품질. 금융/비교 화면은 비활성 범위로 제외하고 금융 계산기는 결정적 단위 테스트로 대조한다. 합성 개인정보 사례의 통과를 모든 개인정보 경계의 안전 보장으로 해석하지 않는다."
+}
