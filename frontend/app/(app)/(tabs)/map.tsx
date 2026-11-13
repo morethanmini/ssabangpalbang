@@ -1,10 +1,12 @@
+import { appAlert } from '@/components/AppDialog';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
 import BottomSheet, {
   BottomSheetFlatList,
   type BottomSheetFlatListMethods,
 } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
-import * as Location from 'expo-location';
+import * as Location from '@/features/locationConsent/location';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -508,7 +510,9 @@ export default function MapScreen() {
   // 마커·목록 탭이 모두 상세 화면으로 이동하도록 바뀌면서 선택 상태를 세팅하는 곳이 없어졌습니다.
   // 목록 행의 선택 하이라이트 배선은 남겨 두되(다시 필요해질 수 있음) 값은 항상 null 입니다.
   const [selectedApartment] = useState<ApartmentMapItem | null>(null);
-  const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  const [osLocationPermission, setHasLocationPermission] = useState(false);
+  const { allowed: serviceLocationAllowed } = useLocationConsent();
+  const hasLocationPermission = osLocationPermission && serviceLocationAllowed;
   // core 빌드는 위치를 쓰지 않습니다. 확인 단계 없이 '권한 없음'으로 시작해 서울 기본
   // 카메라에서 바로 조회하고, 권한 요청·내 위치 버튼·위치 안내 카드는 띄우지 않습니다.
   const [locationPermissionState, setLocationPermissionState] = useState<LocationPermissionState>(
@@ -792,10 +796,13 @@ export default function MapScreen() {
         setInitialCameraZoomLevel(FOLLOW_ZOOM_LEVEL);
         setPendingFollowActivation(true);
       } catch (error) {
-        // 좌표를 못 구했으면 서울 기본값에서 추적을 켜서, 기존처럼 followUserLocation 이
-        // 알아서 내 위치로 옮겨가도록 둡니다.
-        console.warn('초기 위치를 가져오지 못했습니다.', error);
-        setIsFollowingUser(true);
+        // 오래됐거나 부정확한 위치를 현재 위치처럼 쓰지 않고 직접 검색을 유지합니다.
+        void error;
+        setIsFollowingUser(false);
+        appAlert(
+          '위치를 확인하지 못했어요',
+          '정확한 최신 위치를 확인한 뒤 내 위치 버튼으로 다시 시도해 주세요. 직접 단지 검색은 계속 이용할 수 있어요.',
+        );
       }
     };
 
@@ -1536,7 +1543,7 @@ export default function MapScreen() {
           // heading≈0 을 보고합니다(나침반이 돌지 않던 원인). 정북 복귀는 나침반 버튼의
           // resetMapHeading 이 명령형(setCamera)으로 처리합니다.
           animationMode="none"
-          followUserLocation={isFollowingUser}
+          followUserLocation={isFollowingUser && hasLocationPermission}
           followUserMode={Mapbox.UserTrackingMode.Follow}
           followZoomLevel={FOLLOW_ZOOM_LEVEL}
           followPitch={0}
@@ -1777,18 +1784,24 @@ export default function MapScreen() {
         </View>
 
         {!isCoreTrack &&
-          (locationPermissionState === 'denied' || isLocationServiceEnabled === false) && (
+          (locationPermissionState === 'denied' ||
+            !serviceLocationAllowed ||
+            isLocationServiceEnabled === false) && (
             <View style={styles.locationPermissionCard}>
               <View style={styles.locationPermissionCopy}>
                 <Text style={styles.locationPermissionTitle}>
                   {isLocationServiceEnabled === false
                     ? '휴대폰 위치 기능이 꺼져 있어요'
-                    : '현재 위치를 표시할 수 없어요'}
+                    : !serviceLocationAllowed
+                      ? '위치 이용 동의를 확인해 주세요'
+                      : '현재 위치를 표시할 수 없어요'}
                 </Text>
                 <Text style={styles.locationPermissionDescription}>
                   {isLocationServiceEnabled === false
                     ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
-                    : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
+                    : !serviceLocationAllowed
+                      ? '위치정보 이용에 동의하면 내 위치를 표시해요. 직접 단지 검색은 동의 없이 이용할 수 있어요.'
+                      : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
                 </Text>
               </View>
               <Pressable
@@ -1802,9 +1815,11 @@ export default function MapScreen() {
                 <Text style={styles.locationPermissionButtonText}>
                   {isLocationServiceEnabled === false
                     ? '위치 켜기'
-                    : canAskLocationPermissionAgain
-                      ? '다시 요청'
-                      : '설정 열기'}
+                    : !serviceLocationAllowed
+                      ? '동의 확인'
+                      : canAskLocationPermissionAgain
+                        ? '다시 요청'
+                        : '설정 열기'}
                 </Text>
               </Pressable>
             </View>
