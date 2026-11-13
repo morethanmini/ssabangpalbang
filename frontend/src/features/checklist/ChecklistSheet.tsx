@@ -4,7 +4,7 @@ import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   runOnJS,
   useAnimatedKeyboard,
@@ -118,7 +118,7 @@ export function ChecklistSheet({
   const [isInputFocused, setIsInputFocused] = useState(false);
   const keyboardAwareSheetStyle = useAnimatedStyle(() => ({
     bottom:
-      isInputFocused && keyboard.height.value > 0
+      Platform.OS === 'android' && isInputFocused && keyboard.height.value > 0
         ? keyboard.height.value + SHEET_KEYBOARD_GAP
         : windowBottom,
   }));

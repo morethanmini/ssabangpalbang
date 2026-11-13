@@ -105,7 +105,7 @@ function renderAppStack() {
         <Stack.Screen name="post/create" options={{ headerShown: false }} />
         <Stack.Screen name="post/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="study/create" options={{ headerShown: false }} />
-        <Stack.Screen name="study/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="study/[id]" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="study/[id]/overview" options={{ headerShown: false }} />
         <Stack.Screen name="study/[id]/records" options={{ headerShown: false }} />
         <Stack.Screen name="study/[id]/manage" options={{ headerShown: false }} />

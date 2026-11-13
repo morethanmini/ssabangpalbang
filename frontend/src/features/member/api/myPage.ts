@@ -132,6 +132,7 @@ export interface MyStudy {
   readOnly: boolean;
   /** 현재 사용자가 실제로 돌아갈 수 있는 진행 중 임장 세션 보유 여부(서버 계산). */
   hasReturnableFieldVisit: boolean;
+  fieldVisitEnded?: boolean;
 }
 
 export interface MyReport {
