@@ -47,6 +47,8 @@ const FIELD_TRACK_LOCATION_TASK = 'ssabangpalbang-field-track-location';
 let runningSessionId: string | null = null;
 let runningMode: RunnerMode | null = null;
 let developerUnsubscribe: (() => void) | null = null;
+let runGeneration = 0;
+let gpsStartInFlight: { generation: number; promise: Promise<void> } | null = null;
 
 /**
  * 위치 서비스 시작/중지를 한 줄로 세웁니다. 세션·모드가 바뀔 때 중지와 시작이 겹쳐
@@ -61,8 +63,8 @@ function enqueueLocationServiceAction(action: () => Promise<void>): Promise<void
   return locationServiceQueue;
 }
 
-function isStillRunning(sessionId: string, mode: RunnerMode): boolean {
-  return runningSessionId === sessionId && runningMode === mode;
+function isStillRunning(sessionId: string, mode: RunnerMode, generation = runGeneration): boolean {
+  return runningSessionId === sessionId && runningMode === mode && generation === runGeneration;
 }
 
 async function hasStartedLocationService(): Promise<boolean> {
@@ -91,12 +93,12 @@ function stopLocationService(): Promise<void> {
 }
 
 /** 시작에 성공했으면 true. 실패해도 임장 자체는 계속 진행되고 다음 호출에서 다시 시도합니다. */
-function startLocationService(sessionId: string): Promise<boolean> {
+function startLocationService(sessionId: string, generation: number): Promise<boolean> {
   let started = false;
 
   return enqueueLocationServiceAction(async () => {
     // 줄을 서서 기다리는 사이에 종료·세션 교체가 일어났으면 시작하지 않습니다.
-    if (!isStillRunning(sessionId, 'gps')) return;
+    if (!isStillRunning(sessionId, 'gps', generation)) return;
 
     // 태스크 등록 정보는 OS(SharedPreferences)에 남고, 앱이 강제 종료된 뒤 프로세스가 다시
     // 뜨면 TaskManager 가 그 등록을 복원합니다. 그래서 "등록돼 있다"는 "지금 수집 중이다"를
@@ -110,8 +112,8 @@ function startLocationService(sessionId: string): Promise<boolean> {
       } catch {
         // 이미 내려가 있으면 그대로 새로 시작하면 됩니다.
       }
-      if (!isStillRunning(sessionId, 'gps')) return;
     }
+    if (!isStillRunning(sessionId, 'gps', generation)) return;
 
     try {
       await Location.startLocationUpdatesAsync(FIELD_TRACK_LOCATION_TASK, {
@@ -184,8 +186,8 @@ function abortRun(sessionId: string, mode: RunnerMode): void {
 }
 
 /**
- * 궤적 수집을 시작합니다. 같은 세션·같은 모드로 다시 불러도 수집을 새로 만들지
- * 않습니다(임장 화면 재진입·리렌더로 여러 번 호출되는 것이 정상입니다).
+ * 궤적 수집을 시작합니다. 같은 세션의 경로와 저장 구독은 유지하되, GPS 서비스는
+ * 재진입 시 등록을 갱신합니다. OS에 태스크 등록만 남고 서비스가 종료됐을 수 있습니다.
  *
  * 앱이 완전히 종료됐다 같은 임장으로 돌아온 경우, 디스크에 남아 있던 궤적을 먼저
  * 되돌려 놓고 그 뒤에 이어서 기록합니다. 저장된 세션이 다르면 그 파일은 버립니다.
@@ -201,7 +203,10 @@ export async function startFieldTrackRunner(
   if (sessionId.length === 0) return;
 
   const mode: RunnerMode = useDeveloperLocation ? 'developer' : 'gps';
-  if (isStillRunning(sessionId, mode)) return;
+  if (isStillRunning(sessionId, mode)) {
+    if (mode === 'gps') await restartGpsForCurrentRun(sessionId);
+    return;
+  }
 
   stopFieldTrackRunner();
   runningSessionId = sessionId;
@@ -232,19 +237,32 @@ export async function startFieldTrackRunner(
     return;
   }
 
-  // 권한 요청은 임장 화면이 이미 안내 문구와 함께 처리합니다. 여기서는 허용 상태만
-  // 확인하고, 아직이면 조용히 물러나 다음 호출에서 다시 시도되게 둡니다.
-  const permission = await Location.getForegroundPermissionsAsync().catch(() => null);
-  if (permission === null || !permission.granted) {
-    abortRun(sessionId, mode);
-    return;
-  }
-  if (!isStillRunning(sessionId, mode)) return;
+  await restartGpsForCurrentRun(sessionId);
+}
 
-  const started = await startLocationService(sessionId);
-  if (!started) {
-    abortRun(sessionId, mode);
-  }
+/** 같은 실행의 동시 재진입은 합치고, 종료된 실행의 비동기 결과는 무시합니다. */
+function restartGpsForCurrentRun(sessionId: string): Promise<void> {
+  const generation = runGeneration;
+  if (gpsStartInFlight?.generation === generation) return gpsStartInFlight.promise;
+
+  const promise = (async () => {
+    // 권한 요청 UI는 화면에서 처리합니다. 철회됐으면 수집하지 않습니다.
+    const permission = await Location.getForegroundPermissionsAsync().catch(() => null);
+    if (!isStillRunning(sessionId, 'gps', generation)) return;
+    if (permission === null || !permission.granted) {
+      abortRun(sessionId, 'gps');
+      await stopLocationService();
+      return;
+    }
+    const started = await startLocationService(sessionId, generation);
+    if (!started && isStillRunning(sessionId, 'gps', generation)) abortRun(sessionId, 'gps');
+  })();
+  const pending = { generation, promise };
+  gpsStartInFlight = pending;
+  void promise.finally(() => {
+    if (gpsStartInFlight === pending) gpsStartInFlight = null;
+  });
+  return promise;
 }
 
 /**
@@ -252,6 +270,7 @@ export async function startFieldTrackRunner(
  * 디스크에 남겨, 요약 화면이 그대로 읽고 다시 들어와도 이어 쓸 수 있게 둡니다.
  */
 export function stopFieldTrackRunner(): void {
+  runGeneration += 1;
   runningSessionId = null;
   runningMode = null;
   developerUnsubscribe?.();
