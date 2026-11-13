@@ -1784,18 +1784,24 @@ export default function MapScreen() {
         </View>
 
         {!isCoreTrack &&
-          (locationPermissionState === 'denied' || isLocationServiceEnabled === false) && (
+          (locationPermissionState === 'denied' ||
+            !serviceLocationAllowed ||
+            isLocationServiceEnabled === false) && (
             <View style={styles.locationPermissionCard}>
               <View style={styles.locationPermissionCopy}>
                 <Text style={styles.locationPermissionTitle}>
                   {isLocationServiceEnabled === false
                     ? '휴대폰 위치 기능이 꺼져 있어요'
-                    : '현재 위치를 표시할 수 없어요'}
+                    : !serviceLocationAllowed
+                      ? '위치 이용 동의를 확인해 주세요'
+                      : '현재 위치를 표시할 수 없어요'}
                 </Text>
                 <Text style={styles.locationPermissionDescription}>
                   {isLocationServiceEnabled === false
                     ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
-                    : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
+                    : !serviceLocationAllowed
+                      ? '위치정보 이용에 동의하면 내 위치를 표시해요. 직접 단지 검색은 동의 없이 이용할 수 있어요.'
+                      : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
                 </Text>
               </View>
               <Pressable
@@ -1809,9 +1815,11 @@ export default function MapScreen() {
                 <Text style={styles.locationPermissionButtonText}>
                   {isLocationServiceEnabled === false
                     ? '위치 켜기'
-                    : canAskLocationPermissionAgain
-                      ? '다시 요청'
-                      : '설정 열기'}
+                    : !serviceLocationAllowed
+                      ? '동의 확인'
+                      : canAskLocationPermissionAgain
+                        ? '다시 요청'
+                        : '설정 열기'}
                 </Text>
               </Pressable>
             </View>

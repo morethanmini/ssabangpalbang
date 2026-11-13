@@ -402,3 +402,27 @@ test('진행 중 동의 PUT이 끝난 뒤 DELETE를 보내 서버의 마지막 �
   assert.deepEqual(calls, ['GET', 'PUT', 'DELETE']);
   assert.equal(c.getSnapshot().state, 'WITHDRAWN');
 });
+
+test('첫 위치 사용은 서비스 동의를 먼저 확인하고 core에서는 고지·동의를 요청하지 않는다', async () => {
+  for (const track of ['gps', 'core']) {
+    const calls = [];
+    const ctx = {
+      exports: {},
+      releaseTrack: track,
+      Platform: { OS: 'android' },
+      Linking: {},
+      locationPermissionMessage: () => 'OS purpose',
+      locationConsent: {
+        allowed: () => false,
+        ensure: async () => {
+          calls.push('service');
+          return false;
+        },
+      },
+      appAlert: () => calls.push('OS dialog'),
+    };
+    vm.runInNewContext(compile('../../lib/permissions.ts'), ctx);
+    assert.equal(await ctx.exports.explainBeforeRequest('location'), false);
+    assert.deepEqual(calls, track === 'gps' ? ['service'] : []);
+  }
+});
