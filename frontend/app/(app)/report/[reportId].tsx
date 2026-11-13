@@ -581,6 +581,7 @@ export default function ReportDetailScreen() {
     report.metrics.completedChecklistItemCount,
   );
   const visibleCategories = visibleReportCategories(report.categories);
+  const hasCompletedChecks = report.metrics.completedChecklistItemCount > 0;
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
@@ -840,27 +841,36 @@ export default function ReportDetailScreen() {
             onPress={() => setOpinionsOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
-            {/* develop과 같은 큰 제목·진행 막대(완료 0개도 0%로 그대로). 값은 완료 항목 수 ÷ 전체 항목 수라
-                '평균'이라 부르지 않는다. 완료 개수는 위 체크 통계 줄에 있어 막대 오른쪽에 다시 쓰지 않는다. */}
-            <Text style={styles.storyTitle}>
-              체크리스트를{' '}
-              <Text style={styles.positiveText}>{formatPercent(completionRate)}%</Text>
-              {`\n`}
-              완료했어요
-            </Text>
+            {/* 완료 체크가 있을 때만 develop과 같은 큰 제목·진행 막대를 둔다. 값은 완료 항목 수 ÷ 전체 항목 수라
+                '평균'이라 부르지 않고, 완료 개수는 위 체크 통계 줄에 있어 막대 오른쪽에 다시 쓰지 않는다.
+                완료 체크가 없으면 위 "아직 체크된 항목이 없어요."와 겹치는 0% 제목·빈 막대 없이 의견 보기 안내만 둔다. */}
+            {hasCompletedChecks ? (
+              <Text style={styles.storyTitle}>
+                체크리스트를{' '}
+                <Text style={styles.positiveText}>{formatPercent(completionRate)}%</Text>
+                {`\n`}
+                완료했어요
+              </Text>
+            ) : (
+              <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+            )}
             <Ionicons color={MUTED} name={opinionsOpen ? 'chevron-up' : 'chevron-down'} size={23} />
           </Pressable>
-          <View style={styles.progressTrack}>
-            <LinearGradient
-              colors={[MINT_END, PRIMARY_MINT]}
-              end={{ x: 1, y: 0 }}
-              start={{ x: 0, y: 0 }}
-              style={[styles.progressFill, { width: `${completionRate}%` }]}
-            />
-          </View>
-          <View style={styles.progressMeta}>
-            <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
-          </View>
+          {hasCompletedChecks ? (
+            <>
+              <View style={styles.progressTrack}>
+                <LinearGradient
+                  colors={[MINT_END, PRIMARY_MINT]}
+                  end={{ x: 1, y: 0 }}
+                  start={{ x: 0, y: 0 }}
+                  style={[styles.progressFill, { width: `${completionRate}%` }]}
+                />
+              </View>
+              <View style={styles.progressMeta}>
+                <Text style={styles.progressHint}>탭하여 항목별 의견 보기</Text>
+              </View>
+            </>
+          ) : null}
           {opinionsOpen ? (
             visibleCategories.length > 0 ? (
               <View style={styles.categoryList}>
