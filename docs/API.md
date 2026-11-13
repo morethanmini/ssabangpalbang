@@ -6012,6 +6012,8 @@ Authorization: Bearer {accessToken}
 - 완료 스터디의 `pendingReviewCount=0`이면 프론트는 리뷰 작성 버튼 대신 전체 작성 완료 상태를 표시한다.
 - `READY`, `REPORTING` 상태는 사용하지 않는다.
 
+- `fieldVisitEnded`는 해당 스터디에 종료된 임장 세션이 있으면 true다. 스터디의 완료 상태와 별도로 판단한다.
+
 ### Response
 
 #### 200 OK
@@ -6041,7 +6043,9 @@ Authorization: Bearer {accessToken}
         },
         "unreadChatCount": 3,
         "pendingReviewCount": 2,
-        "readOnly": false
+        "readOnly": false,
+        "hasReturnableFieldVisit": false,
+        "fieldVisitEnded": false
       }
     ],
     "totalElements": 3,
