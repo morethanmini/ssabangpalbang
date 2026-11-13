@@ -50,7 +50,8 @@ class ApartmentReportControllerTest {
                 List.of(new ApartmentReportItem(
                         48L, "제목", List.of("교통"), "요약",
                         OffsetDateTime.parse("2026-07-22T18:07:00+09:00"),
-                        true, false, 7L)),
+                        true, false, 7L,
+                        com.ssafy.ssabangpalbang.report.domain.ReportSummarySource.AI)),
                 1, 0, 20, 1
         ));
 
@@ -59,6 +60,7 @@ class ApartmentReportControllerTest {
                 .andExpect(jsonPath("$.code").value("APARTMENT_REPORT_LIST_SUCCESS"))
                 .andExpect(jsonPath("$.data.content[0].reportId").value(48))
                 .andExpect(jsonPath("$.data.content[0].publicationId").value(7))
+                .andExpect(jsonPath("$.data.content[0].summarySource").value("AI"))
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].isParticipant").doesNotExist())
                 .andExpect(jsonPath("$.data.content[0].evidenceCount").doesNotExist())

@@ -1252,10 +1252,10 @@ function ReportList({
           <Text numberOfLines={1} style={styles.reportTitle}>
             {report.title ?? `${report.apartment.name} 임장 리포트`}
           </Text>
-          {/* AI 요약 없이 만든 리포트의 서버 고정 요약은 상세 화면과 같은 짧은 문구로 보여 준다. */}
-          {reportListSummaryText(report.summary) !== null ? (
+          {/* 서버가 고정 요약(summarySource=STATIC)이라고 알려 주면 상세 화면과 같은 짧은 문구로 보여 준다. */}
+          {reportListSummaryText(report.summary, report.summarySource) !== null ? (
             <Text numberOfLines={2} style={styles.reportSummary}>
-              {reportListSummaryText(report.summary)}
+              {reportListSummaryText(report.summary, report.summarySource)}
             </Text>
           ) : null}
           <Text numberOfLines={1} style={styles.reportMeta}>

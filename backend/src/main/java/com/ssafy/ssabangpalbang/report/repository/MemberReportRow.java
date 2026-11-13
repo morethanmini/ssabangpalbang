@@ -8,6 +8,9 @@ public interface MemberReportRow {
 
     String getResultJson();
 
+    /** {@code report.generation_json ->> 'mode'}(LLM / STATIC). 옛 리포트는 null. */
+    String getGenerationMode();
+
     String getStatus();
 
     Boolean getFavoritedByMe();

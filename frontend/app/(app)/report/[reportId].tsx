@@ -575,11 +575,8 @@ export default function ReportDetailScreen() {
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
   const publicPhotos = detailPublicPhotos(report.publication);
-  const summaryIsFallback = isFallbackReportSummary(report.aiGeneration);
-  const checklistSummary = checklistSummarySegments(
-    report.study.participantCount,
-    report.metrics.completedChecklistItemCount,
-  );
+  const summaryIsFallback = isFallbackReportSummary(report.aiGeneration, report.summarySource);
+  const checklistSummary = checklistSummarySegments(report.metrics.completedChecklistItemCount);
   const visibleCategories = visibleReportCategories(report.categories);
   const hasCompletedChecks = report.metrics.completedChecklistItemCount > 0;
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
@@ -801,7 +798,7 @@ export default function ReportDetailScreen() {
             onPress={() => setChecklistOpen((open) => !open)}
             style={({ pressed }) => [styles.accordionHeader, pressed && styles.pressed]}
           >
-            {/* 참여 인원과 실제로 완료 체크한 항목 수만 말한다(체크리스트에 있는 전체 항목 수는 쓰지 않음). */}
+            {/* 완료 체크한 항목 수만 말한다(체크한 인원은 API에 없고, 전체 항목 수는 쓰지 않음). */}
             <Text style={styles.storyTitle}>
               {checklistSummary.map((segment, index) => (
                 <Text key={index} style={segment.emphasis ? styles.positiveText : undefined}>

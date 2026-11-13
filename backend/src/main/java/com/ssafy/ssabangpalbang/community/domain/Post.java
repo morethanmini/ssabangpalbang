@@ -142,8 +142,8 @@ public class Post {
                 + "\n임장일: "
                 + Objects.requireNonNull(fieldSessionStartedAt)
                 .atZone(SEOUL_ZONE_ID).toLocalDate()
-                + "\n요약: "
-                + summaryPortion(summary)
+                // summary가 null이면 AI 요약이 없는 리포트(고정 요약)라 요약 줄을 넣지 않는다.
+                + (summary == null ? "" : "\n요약: " + summaryPortion(summary))
                 + "\n\n리포트 상세: /api/v1/reports/"
                 + Objects.requireNonNull(reportId);
         post.status = PostStatus.ACTIVE;

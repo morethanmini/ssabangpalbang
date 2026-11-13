@@ -156,6 +156,35 @@ class CumulativeReportAssemblerTest {
     }
 
     @Test
+    void 의견이_부족한_분야의_요약과_AI_없이_만든_리포트_요약은_숨기고_의견_수는_남긴다() {
+        CumulativeReportResponse result = assembler.assemble(1L, List.of(
+                new SourceRow(10, LocalDate.of(2026, 9, 1), COMPLETED_AT, """
+                        {"title":"고정","summary":"현장 기록에서 분석 가능한 의견이 부족하여 ...","categories":[
+                          {"category":"주차·차량","summary":"해당 카테고리에서 분석 가능한 의견이 부족하여 단정적인 분석을 제공하기 어렵습니다.",
+                           "positiveOpinionCount":0,"cautionOpinionCount":0,"dataSufficient":false}
+                        ]}
+                        """, "STATIC"),
+                new SourceRow(20, LocalDate.of(2026, 10, 20), COMPLETED_AT, """
+                        {"title":"AI","summary":"주차가 편하다는 의견이 많았어요.","categories":[
+                          {"category":"주차·차량","summary":"주차 동선이 편해요.",
+                           "positiveOpinionCount":2,"cautionOpinionCount":0,"dataSufficient":true},
+                          {"category":"소음·환경","summary":"해당 카테고리에서 분석 가능한 의견이 부족하여 단정적인 분석을 제공하기 어렵습니다.",
+                           "positiveOpinionCount":0,"cautionOpinionCount":1,"dataSufficient":false}
+                        ]}
+                        """, "LLM")
+        ), Instant.parse("2026-10-29T01:00:00Z"), 0);
+
+        assertThat(result.visits()).extracting(CumulativeReportResponse.Visit::summary)
+                .containsExactly("주차가 편하다는 의견이 많았어요.", null);
+        CumulativeReportResponse.Category parking = category(result, "주차·차량");
+        assertThat(parking.entries()).extracting(CumulativeReportResponse.Entry::summary)
+                .containsExactly("주차 동선이 편해요.", null);
+        CumulativeReportResponse.Entry noise = category(result, "소음·환경").entries().get(0);
+        assertThat(noise.summary()).isNull();
+        assertThat(noise.cautionOpinionCount()).isEqualTo(1);
+    }
+
+    @Test
     void 출처_버전은_출처가_빠지거나_다시_생성되면_바뀌고_순서와는_무관하다() {
         ParsedVisit a = versioned(10, "2026-09-01", "2026-09-01T09:00:00Z");
         ParsedVisit b = versioned(20, "2026-10-20", "2026-10-20T09:00:00Z");

@@ -150,10 +150,10 @@ function ReportCard({
       <Text numberOfLines={1} style={styles.cardTitle}>
         {report.title ?? '임장 리포트'}
       </Text>
-      {/* AI 요약 없이 만든 리포트의 서버 고정 요약은 리포트 상세와 같은 짧은 문구로 보여 준다. */}
-      {reportListSummaryText(report.summary) !== null ? (
+      {/* 서버가 고정 요약(summarySource=STATIC)이라고 알려 주면 리포트 상세와 같은 짧은 문구로 보여 준다. */}
+      {reportListSummaryText(report.summary, report.summarySource) !== null ? (
         <Text numberOfLines={3} style={styles.cardBody}>
-          {reportListSummaryText(report.summary)}
+          {reportListSummaryText(report.summary, report.summarySource)}
         </Text>
       ) : (
         <Text style={styles.cardBody}>공개된 요약 정보가 없습니다.</Text>

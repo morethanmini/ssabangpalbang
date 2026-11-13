@@ -26,7 +26,8 @@ public class CumulativeReportQueryRepository {
             SELECT r.id AS report_id,
                    (fs.started_at AT TIME ZONE 'Asia/Seoul')::date AS visited_on,
                    r.completed_at,
-                   CAST(r.result_json AS TEXT) AS result_json
+                   CAST(r.result_json AS TEXT) AS result_json,
+                   r.generation_json ->> 'mode' AS generation_mode
             FROM report r
             JOIN study s ON s.id = r.study_id
             JOIN field_session fs ON fs.id = r.field_session_id
@@ -69,7 +70,8 @@ public class CumulativeReportQueryRepository {
                         rs.getLong("report_id"),
                         rs.getObject("visited_on", LocalDate.class),
                         toInstant(rs.getTimestamp("completed_at")),
-                        rs.getString("result_json")
+                        rs.getString("result_json"),
+                        rs.getString("generation_mode")
                 ))
                 .list();
     }
@@ -87,6 +89,15 @@ public class CumulativeReportQueryRepository {
     }
 
     /** @param completedAt 리포트 결과는 생성 완료 때만 바뀌고 그때마다 새로 찍히므로 원본 버전으로 쓴다(BE-014). */
-    public record SourceRow(long reportId, LocalDate visitedOn, Instant completedAt, String resultJson) {
+    /**
+     * @param generationMode {@code report.generation_json ->> 'mode'}(LLM / STATIC). 옛 리포트는 null
+     */
+    public record SourceRow(long reportId, LocalDate visitedOn, Instant completedAt, String resultJson,
+                            String generationMode) {
+
+        /** 생성 방식 기록이 없는 행(옛 리포트·테스트용). */
+        public SourceRow(long reportId, LocalDate visitedOn, Instant completedAt, String resultJson) {
+            this(reportId, visitedOn, completedAt, resultJson, null);
+        }
     }
 }

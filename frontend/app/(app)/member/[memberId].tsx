@@ -24,6 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
+import { reportListSummaryText } from '@/features/aiGeneration/aiGeneration';
 import {
   BORDER_COLOR,
   BUTTON_BACKGROUND_COLOR,
@@ -223,9 +224,10 @@ function ReportCard({ onPress, report }: { onPress: () => void; report: PublicPr
       <Text numberOfLines={1} style={styles.cardTitle}>
         {report.title ?? `${report.apartment.name} 임장 리포트`}
       </Text>
-      {report.summary ? (
+      {/* 서버가 고정 요약(summarySource=STATIC)이라고 알려 주면 상세 화면과 같은 짧은 문구로 보여 준다. */}
+      {reportListSummaryText(report.summary, report.summarySource) !== null ? (
         <Text numberOfLines={2} style={styles.reportSummary}>
-          {report.summary}
+          {reportListSummaryText(report.summary, report.summarySource)}
         </Text>
       ) : null}
       <Text numberOfLines={1} style={styles.reportMeta}>

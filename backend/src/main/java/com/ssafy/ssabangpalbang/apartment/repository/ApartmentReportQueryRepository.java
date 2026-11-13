@@ -75,7 +75,8 @@ public class ApartmentReportQueryRepository {
                                CAST(r.result_json AS TEXT),
                                r.completed_at,
                                CASE WHEN rf.id IS NULL THEN FALSE ELSE TRUE END,
-                               rp.id
+                               rp.id,
+                               r.generation_json ->> 'mode'
                         FROM report r
                         JOIN study s ON s.id = r.study_id
                         LEFT JOIN report_favorite rf
@@ -174,7 +175,8 @@ public class ApartmentReportQueryRepository {
                 (String) values[1],
                 toInstant(values[2]),
                 Boolean.TRUE.equals(values[3]),
-                values[4] == null ? null : ((Number) values[4]).longValue()
+                values[4] == null ? null : ((Number) values[4]).longValue(),
+                values.length > 5 ? (String) values[5] : null
         );
     }
 

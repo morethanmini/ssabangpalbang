@@ -6298,7 +6298,8 @@ GET /api/v1/members/me/reports?page=0&size=20
         "status": "DONE",
         "favoritedByMe": true,
         "canViewEvidence": false,
-        "completedAt": "2026-07-22T18:07:00+09:00"
+        "completedAt": "2026-07-22T18:07:00+09:00",
+        "summarySource": "AI"
       }
     ],
     "totalElements": 2,
@@ -19452,7 +19453,8 @@ GET /api/v1/reports/{reportId}/evidences/{sourceId}
         "completedAt": "2026-07-22T18:07:00+09:00",
         "isAiGenerated": true,
         "favoritedByMe": false,
-        "publicationId": 7
+        "publicationId": 7,
+        "summarySource": "AI"
       }
     ],
     "totalElements": 5,
@@ -28200,6 +28202,22 @@ averageCompletionRate
 | `updatedAt` | String | 최종 갱신 시각 |
 | `publication` | Object | null | 살아 있는 공개본의 비식별 사진. 공개본이 없으면 null |
 | `aiGeneration` | Object | AI 생성 표시 상태(AI-014). 아래 `aiGeneration` 참고 |
+| `summarySource` | String | 요약을 쓴 주체 `AI` / `STATIC` / `UNKNOWN`. 아래 `summarySource` 참고 |
+
+#### `summarySource` (리포트 요약 주체, S15P31F104-121 · AI-014)
+
+리포트 요약(`summary`)을 AI가 썼는지, 쓸 만한 의견이 없어 AI 없이 고정 요약을 저장했는지를 알려 줍니다. 화면은 요약 문장을 비교하지 않고 이 값만 봅니다.
+
+| 값 | 뜻 | 화면 처리(앱) |
+| --- | --- | --- |
+| `AI` | Worker가 모델로 쓴 결과(`report.generation_json.mode = LLM`) | 요약 그대로 |
+| `STATIC` | 쓸 만한 의견(TEXT·STT)이 없어 모델 없이 만든 고정 결과(`mode = STATIC`). `summary` 원문은 기술 문구다 | 원문 대신 "아직 의견이 충분하지 않아 요약은 제공하지 않았어요.", AI 안내·요약 신고 숨김 |
+| `UNKNOWN` | 생성 방식 기록이 없는 과거 리포트 | 요약 그대로 |
+
+- 생성 방식 기록이 없는 과거 리포트만 서버가 `summary`가 AI 서버 고정 요약 원문(`INSUFFICIENT_REPORT_SUMMARY`)과 같은지로 `STATIC`을 판정한다(서버 한 곳, `ReportSummarySource`).
+- 응답에 있는 곳: 리포트 상세, 내 리포트 목록(`GET /api/v1/members/me/reports`), 공개 프로필 리포트 목록, 단지 리포트 목록(`GET /api/v1/apartments/{id}/reports`), 리포트 공개본(`GET /api/v1/report-publications/{id}`, 원본 리포트 기준). 추가 필드라 이전 클라이언트는 무시해도 된다.
+- 단지 리포트 목록의 `isAiGenerated`는 `summarySource = AI`일 때만 `true`다(예전에는 결과 JSON에 없는 값을 읽어 늘 `true`였다).
+- 서버도 같은 값으로 고정 요약 원문을 내보내지 않는다: 누적 리포트의 방문 `summary`는 `STATIC`이면 `null`, 분야 항목 `summary`는 그 분야가 `dataSufficient=false`이면 `null`(의견 수는 그대로), 리포트 요약 듣기(TTS)는 브리핑할 항목이 없고 `STATIC`이면 원문 대신 안내 문장을 읽고, 리포트 완료 때 새로 만드는 커뮤니티 자동 정보글은 `STATIC`이면 `요약:` 줄을 넣지 않는다(이미 만든 글은 바꾸지 않는다).
 
 #### `aiGeneration` (리포트 상세·체크리스트 조회 공통, AI-014)
 
@@ -37515,9 +37533,12 @@ POST 요청:
     }]
   },
   "photos": [{ "photoId": 88, "category": "NOISE", "url": "https://...", "expiresAt": "2026-10-29T02:00:00Z" }],
-  "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }]
+  "excludedPhotos": [{ "reason": "NOT_APPROVED", "count": 2 }],
+  "summarySource": "AI"
 }
 ```
+
+`summarySource`는 원본 리포트의 요약 주체(`AI` / `STATIC` / `UNKNOWN`, 리포트 상세 「`summarySource`」 절)다. 스터디장이 요약을 가려 `content.summary`가 `[비공개 처리됨]`이어도 원본 기준 값이다.
 
 작성자는 "참여자 N"으로만 보인다(D5). 회원 ID·닉네임, 참여자 참조(`P1`), 근거 기록 ID, 원본 메모·STT·녹음·동선·원본 사진은 응답과 저장 스냅샷 어디에도 없다. `photos[].url`은 사본 URL 발급이 일시적으로 실패하면 `null`일 수 있다.
 

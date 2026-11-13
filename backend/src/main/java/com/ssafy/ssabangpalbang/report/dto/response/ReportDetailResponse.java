@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.dto.response;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.report.domain.ReportStatus;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportGenerationResultRequest;
@@ -34,8 +35,29 @@ public record ReportDetailResponse(
         DetailPublication publication,
         @Schema(description = "AI 생성 표시 상태(AI-014). 실행 기록과 리포트 상태가 맞지 않거나 기록이 없으면 "
                 + "state=UNKNOWN. 리포트 생성 실패 뒤 재시도 노출 조건은 팀 합의 전이라 이 값만으로 버튼을 만들지 않는다")
-        AiGenerationResponse aiGeneration
+        AiGenerationResponse aiGeneration,
+        @Schema(description = "요약을 쓴 주체(AI-014). 생성 방식 기록(generation_json.mode) 기준이라 실행 기록이 없는 "
+                + "옛 리포트도 판정한다. AI / STATIC(의견이 없어 AI 없이 만든 고정 요약, 화면은 원문 대신 안내) / UNKNOWN",
+                nullable = true)
+        ReportSummarySource summarySource
 ) {
+
+    /** 요약 주체 없이 만드는 생성자(테스트·호환용). summarySource는 null이다. */
+    public ReportDetailResponse(
+            Long reportId, ReportStatus status, String progressStage, String title,
+            String summary, ReportApartmentSummary apartment, ReportStudySummary study,
+            DetailMetrics metrics, List<DetailFeature> topPositiveFeatures,
+            List<DetailFeature> topCautionFeatures, List<DetailCommonOpinion> commonOpinions,
+            List<DetailConflictingOpinion> conflictingOpinions, List<DetailCategory> categories,
+            ViewerPermissions viewer, boolean favoritedByMe, long favoriteCount, Long postId,
+            OffsetDateTime completedAt, OffsetDateTime updatedAt, DetailPublication publication,
+            AiGenerationResponse aiGeneration
+    ) {
+        this(reportId, status, progressStage, title, summary, apartment, study, metrics,
+                topPositiveFeatures, topCautionFeatures, commonOpinions, conflictingOpinions,
+                categories, viewer, favoritedByMe, favoriteCount, postId, completedAt, updatedAt,
+                publication, aiGeneration, null);
+    }
 
     /** AI 표시 상태 없이 만드는 기존 생성자(테스트·호환용). aiGeneration은 null이다. */
     public ReportDetailResponse(
@@ -50,7 +72,7 @@ public record ReportDetailResponse(
         this(reportId, status, progressStage, title, summary, apartment, study, metrics,
                 topPositiveFeatures, topCautionFeatures, commonOpinions, conflictingOpinions,
                 categories, viewer, favoritedByMe, favoriteCount, postId, completedAt, updatedAt,
-                publication, null);
+                publication, null, null);
     }
 
     @Schema(name = "ReportDetailPublication")

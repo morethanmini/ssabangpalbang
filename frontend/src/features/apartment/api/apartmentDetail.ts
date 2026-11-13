@@ -1,3 +1,4 @@
+import type { ReportSummarySource } from '@/features/aiGeneration/aiGeneration';
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
 /**
@@ -139,6 +140,8 @@ export interface ApartmentReport {
   favoritedByMe: boolean;
   /** 살아 있는 공개본 ID(BE-011). 공개본이 없거나 철회됐으면 null. */
   publicationId: number | null;
+  /** 요약을 쓴 주체(서버 AI-014). STATIC이면 요약 원문 대신 안내 문구를 보인다. 옛 서버는 없음. */
+  summarySource?: ReportSummarySource | null;
 }
 
 /** AI-011 같은 단지 누적 리포트(GET /api/v1/apartments/{id}/reports/cumulative). */

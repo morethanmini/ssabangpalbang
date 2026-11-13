@@ -348,7 +348,8 @@ public class ReportPublicationRepository {
         return jdbc.sql("""
                         SELECT p.id, p.report_id, p.version, CAST(p.content_json AS TEXT) AS content_json, p.published_at,
                                a.id AS apartment_id, a.name AS apartment_name,
-                               CAST((fs.started_at AT TIME ZONE 'Asia/Seoul') AS DATE) AS visited_on
+                               CAST((fs.started_at AT TIME ZONE 'Asia/Seoul') AS DATE) AS visited_on,
+                               r.generation_json ->> 'mode' AS generation_mode
                         FROM report_publication p
                         JOIN report r ON r.id = p.report_id
                         JOIN study s ON s.id = r.study_id
@@ -371,7 +372,8 @@ public class ReportPublicationRepository {
                         rs.getObject("published_at", OffsetDateTime.class),
                         rs.getLong("apartment_id"),
                         rs.getString("apartment_name"),
-                        rs.getObject("visited_on", LocalDate.class)
+                        rs.getObject("visited_on", LocalDate.class),
+                        rs.getString("generation_mode")
                 ))
                 .optional();
     }
@@ -497,7 +499,9 @@ public class ReportPublicationRepository {
             OffsetDateTime publishedAt,
             Long apartmentId,
             String apartmentName,
-            LocalDate visitedOn
+            LocalDate visitedOn,
+            /** 원본 리포트의 {@code generation_json ->> 'mode'}. 옛 리포트는 null. */
+            String generationMode
     ) {
     }
 

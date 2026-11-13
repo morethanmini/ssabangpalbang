@@ -1,6 +1,8 @@
 package com.ssafy.ssabangpalbang.member.dto.response;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.ssafy.ssabangpalbang.report.repository.PublicProfileReportRow;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -14,7 +16,9 @@ public record PublicProfileReportResponse(
         ApartmentSummary apartment,
         StudySummary study,
         boolean favoritedByMe,
-        OffsetDateTime completedAt
+        OffsetDateTime completedAt,
+        @Schema(description = "요약을 쓴 주체(AI-014). AI / STATIC(의견이 없어 AI 없이 만든 고정 요약) / UNKNOWN")
+        ReportSummarySource summarySource
 ) {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -44,7 +48,8 @@ public record PublicProfileReportResponse(
                         ? null
                         : row.getCompletedAt()
                                 .atZone(SEOUL)
-                                .toOffsetDateTime()
+                                .toOffsetDateTime(),
+                ReportSummarySource.of(row.getGenerationMode(), summary)
         );
     }
 

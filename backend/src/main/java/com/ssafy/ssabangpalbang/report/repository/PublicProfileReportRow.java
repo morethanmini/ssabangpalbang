@@ -8,6 +8,9 @@ public interface PublicProfileReportRow {
 
     String getResultJson();
 
+    /** {@code report.generation_json ->> 'mode'}(LLM / STATIC). 옛 리포트는 null. */
+    String getGenerationMode();
+
     Boolean getFavoritedByMe();
 
     Long getApartmentId();

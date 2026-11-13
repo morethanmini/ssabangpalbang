@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.tts.service;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.photodraft.PhotoDraftService;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldPhotoDraftObservationRepository;
@@ -40,7 +41,8 @@ public class TtsScriptService {
                 detail.apartment() == null ? null : detail.apartment().name(),
                 labels(detail.topPositiveFeatures()),
                 labels(detail.topCautionFeatures()),
-                detail.summary()));
+                detail.summary(),
+                detail.summarySource() == ReportSummarySource.STATIC));
     }
 
     private static List<String> labels(List<ReportDetailResponse.DetailFeature> features) {

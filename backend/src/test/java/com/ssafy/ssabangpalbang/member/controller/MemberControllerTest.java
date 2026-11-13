@@ -954,6 +954,8 @@ class MemberControllerTest {
                         .value(false))
                 .andExpect(jsonPath("$.data.content[0].completedAt")
                         .value("2026-07-22T18:07:00+09:00"))
+                .andExpect(jsonPath("$.data.content[0].summarySource")
+                        .value("AI"))
                 .andExpect(jsonPath("$.data.totalElements").value(1L))
                 .andExpect(jsonPath("$.data.page").value(0))
                 .andExpect(jsonPath("$.data.size").value(20))
@@ -1513,7 +1515,8 @@ class MemberControllerTest {
                 "DONE",
                 true,
                 false,
-                OffsetDateTime.parse("2026-07-22T18:07:00+09:00")
+                OffsetDateTime.parse("2026-07-22T18:07:00+09:00"),
+                com.ssafy.ssabangpalbang.report.domain.ReportSummarySource.AI
         );
         return new PageResponse<>(List.of(report), 1L, 0, 20, 1);
     }

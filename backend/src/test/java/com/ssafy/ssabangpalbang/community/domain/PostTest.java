@@ -55,6 +55,22 @@ class PostTest {
     }
 
     @Test
+    void AI_요약이_없는_자동_게시글은_요약_줄을_넣지_않는다() {
+        Post post = Post.createAutomaticReportPost(
+                48L,
+                15L,
+                "래미안 옥수 리버젠",
+                Instant.parse("2026-08-02T03:30:00Z"),
+                "옥수 임장 리포트",
+                null
+        );
+
+        assertThat(post.getContent())
+                .contains("아파트: 래미안 옥수 리버젠", "임장일: 2026-08-02", "리포트 상세: /api/v1/reports/48")
+                .doesNotContain("요약:");
+    }
+
+    @Test
     void initializesCreatedAndUpdatedAtToSameInstant() {
         Post post = Post.createMemberPost(
                 7L,

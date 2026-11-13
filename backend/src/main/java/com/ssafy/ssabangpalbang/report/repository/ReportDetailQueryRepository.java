@@ -21,6 +21,7 @@ public class ReportDetailQueryRepository {
                    r.status AS report_status,
                    r.progress_stage,
                    CAST(r.result_json AS TEXT) AS result_json,
+                   r.generation_json ->> 'mode' AS generation_mode,
                    r.is_retryable,
                    r.completed_at,
                    r.updated_at,
@@ -183,7 +184,8 @@ public class ReportDetailQueryRepository {
                  resultSet.getBoolean("favorited_by_me"),
                 resultSet.getLong("favorite_count"),
                 nullableLong(resultSet, "post_id"),
-                resultSet.getBoolean("source_valid")
+                resultSet.getBoolean("source_valid"),
+                resultSet.getString("generation_mode")
         );
     }
 
@@ -231,8 +233,27 @@ public class ReportDetailQueryRepository {
              boolean favoritedByMe,
             long favoriteCount,
             Long postId,
-            boolean sourceValid
+            boolean sourceValid,
+            String generationMode
     ) {
+
+        /** 생성 방식 기록({@code generation_json.mode}) 없이 만드는 행(옛 리포트·테스트용). */
+        public DetailRow(
+                Long reportId, Long fieldSessionId, ReportStatus status, String progressStage,
+                String resultJson, boolean retryable, OffsetDateTime completedAt,
+                OffsetDateTime updatedAt, Long apartmentId, String apartmentName,
+                String apartmentAddress, Integer householdCount, String completionYearMonth,
+                Integer parkingSpaceCount, Long studyId, String studyTitle, String studyGoal,
+                OffsetDateTime visitedAt, int participantCount, boolean participant,
+                boolean canViewProcessingState, boolean favoritedByMe, long favoriteCount,
+                Long postId, boolean sourceValid
+        ) {
+            this(reportId, fieldSessionId, status, progressStage, resultJson, retryable,
+                    completedAt, updatedAt, apartmentId, apartmentName, apartmentAddress,
+                    householdCount, completionYearMonth, parkingSpaceCount, studyId, studyTitle,
+                    studyGoal, visitedAt, participantCount, participant, canViewProcessingState,
+                    favoritedByMe, favoriteCount, postId, sourceValid, null);
+        }
     }
 
     public record EvidenceRow(

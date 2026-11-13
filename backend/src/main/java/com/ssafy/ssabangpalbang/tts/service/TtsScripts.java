@@ -18,6 +18,9 @@ public final class TtsScripts {
             "이 사진에서는 체크리스트와 관련된 부분을 찾지 못했어요. 시설이나 안내문이 잘 보이게 다시 찍어 보세요.";
     public static final String UNREADABLE_PHOTO = "사진이 어둡거나 흐려서 살펴보지 못했어요. 밝은 곳에서 다시 찍어 보세요.";
     static final String WRAP_UP_CLOSING = "지금 리포트를 만들고 있으니 잠시만 기다려 주세요!";
+    /** AI 없이 만든 리포트(고정 요약)의 듣기 문장. 고정 요약 원문(기술 문구)은 읽지 않고 화면 안내와 같은 말을 한다. */
+    public static final String NO_REPORT_SUMMARY =
+            "아직 의견이 충분하지 않아 요약은 제공하지 않았어요. 체크리스트 기록은 리포트에서 확인해 보세요.";
     private static final String CLOSING = "체크리스트에서 확인해 보세요.";
     private static final int MAX_TITLES = 3;
     private static final int MAX_BRIEF_LABELS = 2;
@@ -44,10 +47,19 @@ public final class TtsScripts {
      */
     public static String reportBriefing(String apartmentName, List<String> positives, List<String> cautions,
                                         String summary) {
+        return reportBriefing(apartmentName, positives, cautions, summary, false);
+    }
+
+    /**
+     * @param staticSummary 요약이 AI 없이 만든 고정 요약이면 true. 이때 브리핑할 항목이 없으면 요약 원문 대신
+     *                      {@link #NO_REPORT_SUMMARY}를 읽는다.
+     */
+    public static String reportBriefing(String apartmentName, List<String> positives, List<String> cautions,
+                                        String summary, boolean staticSummary) {
         List<String> good = briefLabels(positives);
         List<String> careful = briefLabels(cautions);
         if (good.isEmpty() && careful.isEmpty()) {
-            return reportSummary(summary);
+            return staticSummary ? NO_REPORT_SUMMARY : reportSummary(summary);
         }
         String name = normalize(apartmentName);
         StringBuilder text = new StringBuilder(name.isEmpty() || name.length() > MAX_LABEL_LENGTH

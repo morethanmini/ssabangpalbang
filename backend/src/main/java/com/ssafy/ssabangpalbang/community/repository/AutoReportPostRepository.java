@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.community.repository;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.ssafy.ssabangpalbang.community.domain.Post;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,7 +30,8 @@ public class AutoReportPostRepository {
                                a.name AS apartment_name,
                                fs.started_at AS field_session_started_at,
                                r.result_json ->> 'title' AS report_title,
-                               r.result_json ->> 'summary' AS report_summary
+                               r.result_json ->> 'summary' AS report_summary,
+                               r.generation_json ->> 'mode' AS generation_mode
                         FROM report r
                         JOIN apartment a ON a.id = r.apartment_id
                         JOIN field_session fs ON fs.id = r.field_session_id
@@ -44,7 +46,8 @@ public class AutoReportPostRepository {
                                 "field_session_started_at"
                         ).toInstant(),
                         resultSet.getString("report_title"),
-                        resultSet.getString("report_summary")
+                        resultSet.getString("report_summary"),
+                        resultSet.getString("generation_mode")
                 ),
                 reportId
         ).stream().findFirst();
@@ -90,7 +93,14 @@ public class AutoReportPostRepository {
             String apartmentName,
             Instant fieldSessionStartedAt,
             String title,
-            String summary
+            String summary,
+            /** {@code report.generation_json ->> 'mode'}(LLM / STATIC). 옛 리포트는 null. */
+            String generationMode
     ) {
+
+        /** AI 없이 만든 리포트(고정 요약)면 게시글에 넣을 요약이 없다(null). */
+        public String publicSummary() {
+            return ReportSummarySource.of(generationMode, summary).isStatic() ? null : summary;
+        }
     }
 }

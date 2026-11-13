@@ -45,7 +45,8 @@ public class AutoReportPostListener {
                 source.apartmentName(),
                 source.fieldSessionStartedAt(),
                 source.title(),
-                source.summary()
+                // 고정 요약(기술 문구)은 게시글에 넣지 않는다. 이미 만들어진 글은 바꾸지 않는다.
+                source.publicSummary()
         );
         autoReportPostRepository.insertIfAbsent(post);
     }

@@ -80,6 +80,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     String MEMBER_REPORT_SELECT = """
             SELECT r.id AS reportId,
                    CAST(r.result_json AS TEXT) AS resultJson,
+                   r.generation_json ->> 'mode' AS generationMode,
                    r.status AS status,
                    CASE WHEN rf.id IS NULL THEN FALSE ELSE TRUE END
                        AS favoritedByMe,
@@ -181,6 +182,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
             value = """
                     SELECT r.id AS reportId,
                            CAST(r.result_json AS TEXT) AS resultJson,
+                           r.generation_json ->> 'mode' AS generationMode,
                            CASE WHEN rf.id IS NULL
                                THEN FALSE ELSE TRUE
                            END AS favoritedByMe,

@@ -1,4 +1,4 @@
-import type { AiGeneration } from '@/features/aiGeneration/aiGeneration';
+import type { AiGeneration, ReportSummarySource } from '@/features/aiGeneration/aiGeneration';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 import type { ReportDetailPublication } from '../publication';
@@ -116,6 +116,8 @@ export interface ReportDetail {
   publication?: ReportDetailPublication | null;
   /** AI-014: 실행 기록으로 정한 AI 생성 표시. 구버전 서버는 없음. */
   aiGeneration?: AiGeneration | null;
+  /** 요약을 쓴 주체(서버 AI-014). STATIC이면 요약 원문 대신 안내 문구를 보인다. 옛 서버는 없음. */
+  summarySource?: ReportSummarySource | null;
 }
 
 export class ReportDetailApiError extends Error {

@@ -1,4 +1,5 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
+import type { ReportSummarySource } from '@/features/aiGeneration/aiGeneration';
 import { useAuthStore } from '@/store/authStore';
 
 export type CharacterId = 'PALBANG' | 'PALBANG_RABBIT' | 'PALBANG_DOG';
@@ -154,6 +155,8 @@ export interface MyReport {
   favoritedByMe: boolean;
   canViewEvidence: boolean;
   completedAt: string | null;
+  /** 요약을 쓴 주체(서버 AI-014). STATIC이면 요약 원문 대신 안내 문구를 보인다. 옛 서버는 없음. */
+  summarySource?: ReportSummarySource | null;
 }
 
 export type PublicProfileSection = 'STUDIES' | 'REPORTS' | 'FOLLOWINGS';
@@ -186,6 +189,8 @@ export interface PublicProfileReport {
   };
   favoritedByMe: boolean;
   completedAt: string | null;
+  /** 요약을 쓴 주체(서버 AI-014). STATIC이면 요약 원문 대신 안내 문구를 보인다. 옛 서버는 없음. */
+  summarySource?: ReportSummarySource | null;
 }
 
 export interface PublicProfileFollowing {

@@ -91,32 +91,40 @@ export function aiGenerationCaption(
 export const REPORT_FALLBACK_SUMMARY = '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.';
 
 /**
- * AI 요약 없이 만든 리포트인지. 서버 상태값(리포트는 LLM이 아니면 STATIC → DEFAULT_FORM)으로만 판단하고
- * 요약 문장은 보지 않는다. 이때 요약 자리는 REPORT_FALLBACK_SUMMARY로 바꾸고 AI 안내·요약 신고를 숨긴다.
+ * 요약을 쓴 주체(서버 `summarySource`, AI-014). 서버가 `report.generation_json.mode`로 정한다.
+ * STATIC = 쓸 만한 의견이 없어 AI 없이 만든 고정 요약(원문은 기술 문구라 화면에 그대로 보이지 않는다).
+ * 화면은 요약 문장을 비교하지 않고 이 값만 본다. 값이 없으면(옛 서버) 고정 요약이 아니라고 본다.
  */
-export function isFallbackReportSummary(value: AiGeneration | null | undefined): boolean {
+export type ReportSummarySource = 'AI' | 'STATIC' | 'UNKNOWN';
+
+/** 서버가 고정 요약(STATIC)이라고 알려 준 요약인지. */
+export function isStaticReportSummary(source: ReportSummarySource | null | undefined): boolean {
+  return source === 'STATIC';
+}
+
+/**
+ * 상세 화면: AI 요약 없이 만든 리포트인지. 서버 요약 주체(STATIC) 또는 실행 기록 상태(DEFAULT_FORM)로만
+ * 판단하고 요약 문장은 보지 않는다. 이때 요약 자리는 REPORT_FALLBACK_SUMMARY로 바꾸고 AI 안내·요약 신고를 숨긴다.
+ */
+export function isFallbackReportSummary(
+  value: AiGeneration | null | undefined,
+  summarySource?: ReportSummarySource | null,
+): boolean {
+  if (isStaticReportSummary(summarySource)) return true;
   return !!value && typeof value === 'object' && value.state === 'DEFAULT_FORM';
 }
 
 /**
- * AI 요약 없이 만든 리포트의 서버 요약 원문. ai/app/services/report_generation.py
- * INSUFFICIENT_REPORT_SUMMARY 와 같아야 한다(테스트가 AI 서버 파일을 읽어 대조).
- * 마이 리포트 목록·단지 상세 리포트 카드 응답에는 생성 방식 값이 없어 이 문장으로만 알아본다.
- * 문장을 바꾸면 이전 리포트의 옛 문장도 계속 알아보도록 목록에 함께 둔다.
- */
-const STATIC_REPORT_SUMMARIES: readonly string[] = [
-  '현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. ' +
-    '체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.',
-];
-
-/**
- * 목록 카드의 요약 줄. 요약이 없으면 null(줄을 그리지 않음), AI 없이 만든 리포트의 서버 고정 요약이면
+ * 목록 카드의 요약 줄. 요약이 없으면 null(줄을 그리지 않음), 서버가 고정 요약(STATIC)이라고 알려 주면
  * 상세 화면과 같은 REPORT_FALLBACK_SUMMARY, 그 밖에는 서버 요약 그대로.
  */
-export function reportListSummaryText(summary: string | null | undefined): string | null {
+export function reportListSummaryText(
+  summary: string | null | undefined,
+  summarySource: ReportSummarySource | null | undefined,
+): string | null {
   const text = typeof summary === 'string' ? summary.trim() : '';
   if (text.length === 0) return null;
-  return STATIC_REPORT_SUMMARIES.includes(text) ? REPORT_FALLBACK_SUMMARY : text;
+  return isStaticReportSummary(summarySource) ? REPORT_FALLBACK_SUMMARY : text;
 }
 
 /** 참여자 아바타 줄: 보이는 자리(최대 3)와 '+N'으로 묶을 인원. */
@@ -167,29 +175,24 @@ export function showReportCategorySummary(category: ReportCategoryState): boolea
 export const REPORT_CATEGORY_EMPTY_MESSAGE =
   '아직 의견이 충분하지 않아 카테고리별 요약은 준비되지 않았어요.';
 
-/** 체크 통계 한 줄의 조각. emphasis 조각(인원·개수)은 강조색으로 보인다. */
+/** 체크 통계 한 줄의 조각. emphasis 조각(개수)은 강조색으로 보인다. */
 export interface ChecklistSummarySegment {
   text: string;
   emphasis: boolean;
 }
 
 /**
- * 체크 통계 한 줄(2026-11-11 사용자 확정).
- * participantCount = 임장 참여자 수(field_participant), completedCount = 참여자 개인 체크리스트에서
- * 완료로 체크한 항목 수의 합(metrics.completedChecklistItemCount). 체크리스트에 있는 전체 항목 수는 쓰지 않는다.
+ * 체크 통계 한 줄(2026-11-13 사용자 정정: 확인 가능한 정보만).
+ * completedCount = 참여자 개인 체크리스트에서 완료로 체크한 항목 수의 합(metrics.completedChecklistItemCount).
+ * 실제로 체크한 사람 수는 API에 없어 인원은 말하지 않는다(참여 인원은 아래 '스터디원 N명' 줄에 있다).
  */
-export function checklistSummarySegments(
-  participantCount: number,
-  completedCount: number,
-): ChecklistSummarySegment[] {
-  if (!Number.isFinite(completedCount) || completedCount <= 0 || participantCount <= 0) {
+export function checklistSummarySegments(completedCount: number): ChecklistSummarySegment[] {
+  if (!Number.isFinite(completedCount) || completedCount <= 0) {
     return [{ text: '아직 체크된 항목이 없어요.', emphasis: false }];
   }
   return [
     { text: '총 ', emphasis: false },
-    { text: `${participantCount}명`, emphasis: true },
-    { text: '이 ', emphasis: false },
-    { text: `${completedCount}개 항목`, emphasis: true },
+    { text: `${Math.floor(completedCount)}개 항목`, emphasis: true },
     { text: '을 체크했어요.', emphasis: false },
   ];
 }

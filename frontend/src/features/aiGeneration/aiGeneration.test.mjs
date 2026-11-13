@@ -9,6 +9,7 @@ import {
   checklistItemSourceLabel,
   checklistSummarySegments,
   isFallbackReportSummary,
+  isStaticReportSummary,
   participantAvatarSlots,
   REPORT_CATEGORY_EMPTY_MESSAGE,
   REPORT_FALLBACK_SUMMARY,
@@ -63,17 +64,18 @@ test('카테고리 카드: 요약 문장은 서버가 의견이 충분하다고 
   );
 });
 
-test('체크 통계: 참여 인원과 완료 체크 수로 한 줄을 만들고, 체크가 없으면 없다고만 한다', () => {
-  assert.equal(joinSegments(checklistSummarySegments(3, 8)), '총 3명이 8개 항목을 체크했어요.');
+test('체크 통계: 완료 체크 수만 말하고(체크한 인원은 API에 없어 말하지 않음), 체크가 없으면 없다고만 한다', () => {
+  assert.equal(joinSegments(checklistSummarySegments(8)), '총 8개 항목을 체크했어요.');
   assert.deepEqual(
-    checklistSummarySegments(3, 8)
+    checklistSummarySegments(8)
       .filter((segment) => segment.emphasis)
       .map((s) => s.text),
-    ['3명', '8개 항목'],
+    ['8개 항목'],
   );
-  assert.equal(joinSegments(checklistSummarySegments(1, 0)), '아직 체크된 항목이 없어요.');
-  assert.equal(joinSegments(checklistSummarySegments(0, 0)), '아직 체크된 항목이 없어요.');
-  assert.equal(joinSegments(checklistSummarySegments(2, Number.NaN)), '아직 체크된 항목이 없어요.');
+  assert.ok(!joinSegments(checklistSummarySegments(3)).includes('명'));
+  assert.equal(joinSegments(checklistSummarySegments(0)), '아직 체크된 항목이 없어요.');
+  assert.equal(joinSegments(checklistSummarySegments(-1)), '아직 체크된 항목이 없어요.');
+  assert.equal(joinSegments(checklistSummarySegments(Number.NaN)), '아직 체크된 항목이 없어요.');
 });
 
 test('AI로 생성된 결과는 AI 배지를 보여 준다', () => {
@@ -257,18 +259,38 @@ function aiServerStaticSummary() {
   return [...block[1].matchAll(/"([^"]*)"/g)].map((part) => part[1]).join('');
 }
 
-test('목록 요약: AI 서버 고정 요약이면 상세와 같은 문구, 아니면 서버 요약 그대로, 없으면 null', () => {
+test('목록 요약: 서버 summarySource가 STATIC이면 상세와 같은 문구, 아니면 서버 요약 그대로, 없으면 null', () => {
   const staticSummary = aiServerStaticSummary();
-  assert.equal(reportListSummaryText(staticSummary), REPORT_FALLBACK_SUMMARY);
-  assert.equal(reportListSummaryText(`  ${staticSummary}\n`), REPORT_FALLBACK_SUMMARY);
+  assert.equal(reportListSummaryText(staticSummary, 'STATIC'), REPORT_FALLBACK_SUMMARY);
+  // 판단은 서버 값으로만 한다(문장은 보지 않는다).
+  assert.equal(reportListSummaryText('아무 문장', 'STATIC'), REPORT_FALLBACK_SUMMARY);
+  assert.equal(reportListSummaryText(staticSummary, 'AI'), staticSummary);
+  assert.equal(reportListSummaryText(staticSummary, undefined), staticSummary);
+  for (const source of ['AI', 'UNKNOWN', null, undefined]) {
+    assert.equal(
+      reportListSummaryText('  주차가 편하다는 의견이 많았어요.\n', source),
+      '주차가 편하다는 의견이 많았어요.',
+    );
+  }
+  assert.equal(reportListSummaryText('', 'STATIC'), null);
+  assert.equal(reportListSummaryText('   ', 'AI'), null);
+  assert.equal(reportListSummaryText(null, 'STATIC'), null);
+  assert.equal(reportListSummaryText(undefined, undefined), null);
+});
+
+test('상세 요약: 서버 summarySource STATIC 또는 실행 기록 DEFAULT_FORM이면 고정 요약으로 본다', () => {
+  assert.equal(isStaticReportSummary('STATIC'), true);
+  for (const source of ['AI', 'UNKNOWN', null, undefined]) {
+    assert.equal(isStaticReportSummary(source), false, String(source));
+  }
+  // 실행 기록이 없는 옛 리포트(UNKNOWN)여도 서버가 STATIC이라고 알려 주면 고정 요약이다.
+  assert.equal(isFallbackReportSummary({ state: 'UNKNOWN', aiCall: 'UNKNOWN' }, 'STATIC'), true);
+  assert.equal(isFallbackReportSummary(null, 'STATIC'), true);
+  assert.equal(isFallbackReportSummary({ state: 'AI_GENERATED', aiCall: 'CALLED' }, 'AI'), false);
   assert.equal(
-    reportListSummaryText('주차가 편하다는 의견이 많았어요.'),
-    '주차가 편하다는 의견이 많았어요.',
+    isFallbackReportSummary({ state: 'DEFAULT_FORM', aiCall: 'NOT_CALLED' }, undefined),
+    true,
   );
-  assert.equal(reportListSummaryText(''), null);
-  assert.equal(reportListSummaryText('   '), null);
-  assert.equal(reportListSummaryText(null), null);
-  assert.equal(reportListSummaryText(undefined), null);
 });
 
 test('참여자 아바타: 의견 없는 참여자는 빈 아바타로 채우고 +N은 3명 초과분만', () => {

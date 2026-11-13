@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -314,7 +315,9 @@ public class CumulativeReportAssembler {
                     if (node.isObject()) {
                         categories.add(new ParsedCategory(
                                 text(node.get("category")),
-                                text(node.get("summary")),
+                                // 의견이 부족한 분야(dataSufficient=false)의 요약은 AI 서버 고정 문장이라 보이지 않는다.
+                                // 의견 수는 실제 기록이라 그대로 둔다.
+                                insufficient(node) ? null : text(node.get("summary")),
                                 count(node.get("positiveOpinionCount")),
                                 count(node.get("cautionOpinionCount"))
                         ));
@@ -326,13 +329,24 @@ public class CumulativeReportAssembler {
                     row.visitedOn(),
                     row.completedAt(),
                     text(root.get("title")),
-                    text(root.get("summary")),
+                    visitSummary(row, text(root.get("summary"))),
                     List.copyOf(categories)
             ));
         } catch (JsonProcessingException exception) {
             log.warn("누적 리포트 원본 JSON을 읽지 못했습니다. reportId={}", row.reportId());
             return Optional.empty();
         }
+    }
+
+    /** 리포트 결과 계약(ReportGenerationResultRequest.Category)에서 dataSufficient는 필수다. 없으면 숨기지 않는다. */
+    private static boolean insufficient(JsonNode category) {
+        JsonNode sufficient = category.get("dataSufficient");
+        return sufficient != null && sufficient.isBoolean() && !sufficient.booleanValue();
+    }
+
+    /** AI 없이 만든 리포트(STATIC)의 요약은 고정 문장이라 방문 요약으로 내보내지 않는다. */
+    private static String visitSummary(SourceRow row, String summary) {
+        return ReportSummarySource.of(row.generationMode(), summary).isStatic() ? null : summary;
     }
 
     private static String text(JsonNode node) {

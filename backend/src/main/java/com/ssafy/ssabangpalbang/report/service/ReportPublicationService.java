@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
@@ -443,7 +444,10 @@ public class ReportPublicationService {
                 row.publishedAt(),
                 content.text(),
                 List.copyOf(photos),
-                List.copyOf(excluded)
+                List.copyOf(excluded),
+                // 공개본 요약은 공개 시점 원본 요약(또는 가린 문구)이다. 판정은 원본 리포트 생성 방식으로 한다.
+                ReportSummarySource.of(row.generationMode(),
+                        content.text() == null ? null : content.text().summary())
         );
     }
 

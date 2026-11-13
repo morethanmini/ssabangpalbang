@@ -82,6 +82,21 @@ class TtsScriptsTest {
     }
 
     @Test
+    void AI_없이_만든_리포트는_고정_요약_원문을_읽지_않는다() {
+        String staticSummary = "현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. "
+                + "체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.";
+        String speech = TtsScripts.reportBriefing("단지", List.of(), List.of(), staticSummary, true);
+        assertThat(speech).isEqualTo(TtsScripts.NO_REPORT_SUMMARY);
+        assertThat(speech).doesNotContain("TEXT").doesNotContain("STT").doesNotContain("분석 가능한");
+        // 브리핑할 항목이 있으면 고정 요약 여부와 상관없이 항목 이름만 읽는다.
+        assertThat(TtsScripts.reportBriefing("단지", List.of("역세권"), List.of(), staticSummary, true))
+                .contains("좋은 점은 역세권이에요.").doesNotContain("TEXT");
+        // AI 요약이면 예전처럼 요약을 읽는다.
+        assertThat(TtsScripts.reportBriefing("단지", List.of(), List.of(), "한 줄 요약.", false))
+                .isEqualTo("리포트를 요약해 드릴게요. 한 줄 요약.");
+    }
+
+    @Test
     void 받침에_맞춰_조사를_고른다() {
         assertThat(TtsScripts.hasBatchim("주차장")).isTrue();
         assertThat(TtsScripts.hasBatchim("학교")).isFalse();

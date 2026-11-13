@@ -1,6 +1,8 @@
 package com.ssafy.ssabangpalbang.report.dto.response;
 
+import com.ssafy.ssabangpalbang.report.domain.ReportSummarySource;
 import com.ssafy.ssabangpalbang.report.repository.MemberReportRow;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -16,7 +18,10 @@ public record MemberReportResponse(
         String status,
         boolean favoritedByMe,
         boolean canViewEvidence,
-        OffsetDateTime completedAt
+        OffsetDateTime completedAt,
+        @Schema(description = "요약을 쓴 주체(AI-014). AI=AI 요약, STATIC=의견이 없어 AI 없이 만든 고정 요약"
+                + "(화면은 요약 원문 대신 안내 문구), UNKNOWN=생성 방식 기록 없음")
+        ReportSummarySource summarySource
 ) {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -45,7 +50,8 @@ public record MemberReportResponse(
                 row.getStatus(),
                 Boolean.TRUE.equals(row.getFavoritedByMe()),
                 Boolean.TRUE.equals(row.getCanViewEvidence()),
-                toOffsetDateTime(row.getCompletedAt())
+                toOffsetDateTime(row.getCompletedAt()),
+                ReportSummarySource.of(row.getGenerationMode(), summary)
         );
     }
 
