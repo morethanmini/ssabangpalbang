@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from app.evaluation import chatbot_prompt_benchmark_v4 as benchmark
-from app.evaluation.qa002_acceptance import POLICY_PATH, RESULT_FILES, inspect_run, verify_manifest
+from app.evaluation.qa002_acceptance import POLICY_PATH, RESULT_FILES, inspect_run, verify_manifest, main
 from app.schemas.chatbot import LlmAnswerPayload
 
 
@@ -100,3 +100,37 @@ def test_missing_matrix_cell_is_rejected_even_with_updated_checksums(tmp_path):
     _refresh_manifest(run_dir)
     with pytest.raises(ValueError):
         inspect_run(run_dir)
+
+
+def test_infra_env_without_gms_is_rejected_without_disclosing_values(tmp_path, capsys):
+    env_file = tmp_path / ".env.local"
+    env_file.write_text("AI_API_KEY=SECRET_CANARY\n", encoding="utf-8")
+    assert main(["--check-config", str(env_file)]) == 1
+    output = capsys.readouterr().out
+    assert json.loads(output)["liveCalls"] == 0
+    assert "SECRET_CANARY" not in output
+    assert json.loads(output)["configuration"] == "FAIL"
+
+
+def test_valid_config_constructs_adapters_but_makes_no_request(tmp_path, capsys, monkeypatch):
+    from app.providers.gms_model_suite import GmsModelSuiteSettings
+    from app.providers import gms_model_suite
+
+    env_file = tmp_path / ".env.local"
+    env_file.write_text(
+        "GMS_KEY=SECRET_CANARY\n"
+        "GMS_OPENAI_ENDPOINT_URL=https://gms.ssafy.io/gmsapi/api.openai.com/v1/chat/completions\n"
+        "GMS_ANTHROPIC_ENDPOINT_URL=https://gms.ssafy.io/gmsapi/api.anthropic.com/v1/messages\n",
+        encoding="utf-8",
+    )
+    builds = []
+    def build(settings, *, response_schema):
+        assert isinstance(settings, GmsModelSuiteSettings)
+        builds.append(True)
+        return {}  # No complete_json call is available.
+    monkeypatch.setattr(gms_model_suite, "create_gms_production_fit_suite", build)
+    assert main(["--check-config", str(env_file)]) == 0
+    assert builds == [True]
+    output = capsys.readouterr().out
+    assert "SECRET_CANARY" not in output
+    assert json.loads(output) == {"configuration": "PASS", "liveCalls": 0}

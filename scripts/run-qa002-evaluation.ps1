@@ -8,11 +8,15 @@ $qa002Python = (Resolve-Path -LiteralPath $PythonPath).Path
 $qa002Env = (Resolve-Path -LiteralPath $EnvFile).Path
 $qa002Output = [System.IO.Path]::GetFullPath($OutputRoot)
 $qa002Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-Write-Host 'QA-002: Gemini P3, 15 cases x 3 + 1 warmup = 46 GMS calls.'
-Write-Host 'Share the additional 46-call usage with Dani before running this command.'
-Write-Host 'The pinned runner requires you to type its confirmation in this terminal.'
 Push-Location (Join-Path $qa002Repo 'ai')
 try {
+    & $qa002Python -m app.evaluation.qa002_acceptance --check-config $qa002Env
+    if ($LASTEXITCODE -ne 0) {
+        throw 'GMS configuration check failed before any calls. Use the existing ai/.env.local evaluation settings.'
+    }
+    Write-Host 'QA-002: Gemini P3, 15 cases x 3 + 1 warmup = 46 GMS calls.'
+    Write-Host 'Share the additional 46-call usage with Dani before running this command.'
+    Write-Host 'The pinned runner requires you to type its confirmation in this terminal.'
     $qa002Previous = @()
     if (Test-Path -LiteralPath $qa002Output) {
         $qa002Previous = @(Get-ChildItem -LiteralPath $qa002Output -Directory | ForEach-Object FullName)

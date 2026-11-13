@@ -81,11 +81,46 @@ def inspect_run(run_dir: Path) -> dict:
             "remainingBeforeDone": "Review all automatic test results and this gate in Jira; this tool does not close issues."}
 
 
-def main() -> int:
+def check_configuration(env_file: Path) -> dict:
+    """Validate the explicit env and construct adapters without calling them."""
+    from dotenv import dotenv_values
+    from app.providers.gms_model_suite import (
+        GmsModelSuiteSettings, create_gms_production_fit_suite,
+    )
+    from app.schemas.chatbot import CHATBOT_ANSWER_RESPONSE_SCHEMA
+
+    if not env_file.is_file():
+        raise ValueError("configuration file missing")
+    dataset, dataset_hash = benchmark.load_dataset_v4()
+    policy, _ = benchmark.load_policy_v4(POLICY_PATH)
+    benchmark.validate_profile_v4(dataset=dataset, dataset_hash=dataset_hash, policy=policy)
+    settings = GmsModelSuiteSettings.from_mapping(dotenv_values(env_file))
+    if (settings.gemini_model, settings.openai_model) != benchmark.V4_MODELS:
+        raise ValueError("configured models differ from pinned models")
+    create_gms_production_fit_suite(settings, response_schema=CHATBOT_ANSWER_RESPONSE_SCHEMA)
+    return {"configuration": "PASS", "liveCalls": 0}
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("run_dir", type=Path, nargs="?")
+    parser.add_argument("--check-config", type=Path)
     parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.check_config:
+        if args.run_dir or args.output:
+            parser.error("--check-config must be used without run_dir/--output")
+        from app.providers.llm_provider import LlmProviderError
+        try:
+            result = check_configuration(args.check_config)
+        except (ValueError, OSError, LlmProviderError):
+            print(json.dumps({"configuration": "FAIL", "liveCalls": 0,
+                "hint": "Use the existing AI evaluation env file with GMS_KEY and all GMS endpoint settings; do not paste its contents."}))
+            return 1
+        print(json.dumps(result))
+        return 0
+    if args.run_dir is None:
+        parser.error("run_dir or --check-config is required")
     try:
         result = inspect_run(args.run_dir)
     except (ValueError, KeyError, TypeError, OSError):
