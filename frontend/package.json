@@ -24,7 +24,7 @@
     "test:build-config": "node --test scripts/gpsBuildConfig.test.mjs",
     "check:android-permissions": "node scripts/check-android-permissions.mjs",
     "test:release-track": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/lib/releaseTrack.test.mjs src/lib/locationPermissionCopy.test.mjs src/lib/settingsReleaseTrack.test.mjs",
-    "test:community-rules": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/communityRules/communityRules.test.mjs src/features/community/recruitStudyLine.test.mjs src/features/community/api/communityPostListCache.test.mjs src/features/chat/useChatRoom.test.mjs",
+    "test:community-rules": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/communityRules/communityRules.test.mjs src/features/community/recruitStudyLine.test.mjs src/features/community/api/communityPostListCache.test.mjs src/features/community/postDraftChanges.test.mjs src/features/chat/useChatRoom.test.mjs",
     "test:apartment-review": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/apartmentReview/apartmentReview.test.mjs",
     "test:residence-verification": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/residenceVerification/residenceVerification.test.mjs",
     "test:sanction": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/features/sanction/sanction.test.mjs src/lib/authenticatedFetch.test.mjs",
