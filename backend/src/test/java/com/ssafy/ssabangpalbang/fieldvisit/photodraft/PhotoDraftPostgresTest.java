@@ -344,6 +344,78 @@ class PhotoDraftPostgresTest {
                 .allSatisfy(row -> assertThat(row.get("photo_draft_observation_text")).isNull());
     }
 
+    /** AI-006 인수 조건: 추천 3개 중 2개만 적용하면 그 2개만 리포트 입력에 들어가고, 취소·미적용 초안은 빠진다. */
+    @Test
+    void 추천_3개_중_2개만_적용하면_리포트_입력에는_그_2개만_있고_취소하거나_적용하지_않은_초안은_없다() throws Exception {
+        Long draftId = createDraft();
+        jdbcTemplate.update("UPDATE field_photo_draft SET suggestion_version = 'v-now', analysis_state = 'SUCCEEDED' "
+                + "WHERE id = ?", draftId);
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_observation (draft_id, observation_id, observation_text, display_order)
+                VALUES (?, 'obs-1', '주차장 입구에 물이 고여 있음', 1),
+                       (?, 'obs-2', '외벽 도장이 벗겨져 있음', 2),
+                       (?, 'obs-3', '놀이터 바닥재가 들떠 있음', 3)
+                """, draftId, draftId, draftId);
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_suggestion (draft_id, observation_id, checklist_item_id, observation_text,
+                                                          reason, uncertainty, display_order)
+                VALUES (?, 'obs-1', ?, '주차장 입구에 물이 고여 있음', '이유', 'LOW', 1),
+                       (?, 'obs-2', ?, '외벽 도장이 벗겨져 있음', '이유', 'LOW', 2),
+                       (?, 'obs-3', ?, '놀이터 바닥재가 들떠 있음', '이유', 'MEDIUM', 3)
+                """, draftId, itemA, draftId, itemB, draftId, itemUntouched);
+
+        // 취소한 초안: 추천이 있어도 기록이 되지 않는다.
+        Long canceledDraftId = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), insertPhoto(memberId))).body().draftId();
+        jdbcTemplate.update("""
+                INSERT INTO field_photo_draft_observation (draft_id, observation_id, observation_text, display_order)
+                VALUES (?, 'obs-c', '취소한 초안의 관찰', 1)
+                """, canceledDraftId);
+        photoDraftService.cancel(studyId, memberId, canceledDraftId);
+
+        // 분석이 대체 결과로 끝났고 사용자가 적용하지 않은 초안: 미확인 기본값이라 기록이 되지 않는다.
+        Long fallbackDraftId = photoDraftService.create(studyId, memberId,
+                new PhotoDraftCreateRequest(UUID.randomUUID().toString(), insertPhoto(memberId))).body().draftId();
+        jdbcTemplate.update("UPDATE field_photo_draft SET analysis_state = 'FALLBACK' WHERE id = ?", fallbackDraftId);
+
+        // 세 추천 중 두 개만 적용한다. 두 번째는 사용자가 문장을 고쳤다.
+        photoDraftApplyService.apply(studyId, memberId, draftId, new PhotoDraftApplyRequest(
+                UUID.randomUUID().toString(), "v-now", List.of(
+                        new PhotoDraftApplyRequest.Entry(itemA, "주차장 입구에 물이 고여 있음", "obs-1", false),
+                        new PhotoDraftApplyRequest.Entry(itemB, "외벽 도장이 넓게 벗겨져 보수 필요", "obs-2", false))));
+
+        List<java.util.Map<String, Object>> rows = new org.springframework.jdbc.core.namedparam
+                .NamedParameterJdbcTemplate(jdbcTemplate)
+                .queryForList(reportFieldRecordsSql(), java.util.Map.of("sessionId", sessionId));
+
+        // 리포트 입력의 사진 출처는 전부 적용한 초안에서만 온다(취소·미적용 초안 없음).
+        assertThat(rows).isNotEmpty().allSatisfy(row ->
+                assertThat(((Number) row.get("source_photo_draft_id")).longValue()).isEqualTo(draftId));
+        // 고른 항목 2개 × (PHOTO + TEXT). 고르지 않은 세 번째 추천 항목에는 기록이 없다.
+        assertThat(rows).hasSize(4);
+        assertThat(rows).noneMatch(row -> ((Number) row.get("checklist_item_id")).longValue() == itemUntouched);
+        assertThat(rows).noneMatch(row -> "obs-3".equals(row.get("source_observation_id")));
+
+        List<java.util.Map<String, Object>> texts = rows.stream()
+                .filter(row -> "TEXT".equals(row.get("source_type"))).toList();
+        assertThat(texts).hasSize(2);
+        java.util.Map<String, Object> first = texts.stream()
+                .filter(row -> ((Number) row.get("checklist_item_id")).longValue() == itemA).findFirst().orElseThrow();
+        java.util.Map<String, Object> edited = texts.stream()
+                .filter(row -> ((Number) row.get("checklist_item_id")).longValue() == itemB).findFirst().orElseThrow();
+        // 사용자가 확정한 최종 문장이 근거이고, AI 원문은 수정 여부 비교용으로만 따라온다.
+        assertThat(first.get("source_observation_id")).isEqualTo("obs-1");
+        assertThat(first.get("text_content")).isEqualTo(first.get("photo_draft_observation_text"));
+        assertThat(edited.get("source_observation_id")).isEqualTo("obs-2");
+        assertThat(edited.get("text_content")).isEqualTo("외벽 도장이 넓게 벗겨져 보수 필요");
+        assertThat(edited.get("photo_draft_observation_text")).isEqualTo("외벽 도장이 벗겨져 있음");
+        // 출처 역추적: 기록 → 초안 → 사진·추천 버전.
+        assertThat(texts).allSatisfy(row -> {
+            assertThat(row.get("photo_draft_suggestion_version")).isEqualTo("v-now");
+            assertThat(((Number) row.get("photo_draft_photo_file_id")).longValue()).isEqualTo(photoFileId);
+        });
+    }
+
     @Test
     void 접수는_같은_키_같은_사진이면_기존_초안이고_다른_사진이면_막는다() {
         String key = UUID.randomUUID().toString();

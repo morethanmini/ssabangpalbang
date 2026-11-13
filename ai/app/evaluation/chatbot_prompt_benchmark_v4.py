@@ -1,9 +1,11 @@
-"""Pinned prompt A/B benchmark for source dates in chatbot answers (AI-017).
+"""Pinned prompt benchmark for chatbot answer prompts (AI-017).
 
-The same temporal cases run through the frozen v3 prompt (before) and the
-production answer prompt (after) on the same models. Only the prompt changes,
-so the difference between variants is attributable to the prompt. Scoring
-reuses the v3 rubric matchers unchanged; v3 itself is hash-pinned and frozen.
+The same cases run through prompt variants on the same models: the frozen v3
+prompt, the frozen P1 prompt (source dates) and the production prompt (P3,
+privacy rules). Only the prompt changes, so the difference between variants is
+attributable to the prompt. A policy file picks which variants and models one
+run measures. Scoring reuses the v3 rubric matchers unchanged; v3 itself is
+hash-pinned and frozen.
 
 No network call happens unless ``--live`` and the exact ``--confirm-calls``
 count are both given and a person types the confirmation phrase in an
@@ -49,6 +51,7 @@ from app.evaluation.chatbot_model_benchmark_v3 import (
 )
 from app.prompts.chatbot_prompt import (
     ANSWER_SYSTEM_PROMPT,
+    ANSWER_SYSTEM_PROMPT_P1,
     KST,
     SYSTEM_PROMPT,
     build_answer_prompt,
@@ -76,7 +79,10 @@ POLICY_V4_PATH = ROOT / "evaluation_policy_prompt_v4.json"
 V4_MODELS = (GEMINI_MODEL, OPENAI_MODEL)
 LEGACY_VARIANT = "legacy-v3"
 ANSWER_VARIANT = "answer-p1"
-V4_VARIANTS = (LEGACY_VARIANT, ANSWER_VARIANT)
+PRIVACY_VARIANT = "answer-p3"
+# Known variants and models in their fixed order. A policy measures an ordered
+# subset, so a follow-up run can add one variant without repeating the others.
+V4_VARIANTS = (LEGACY_VARIANT, ANSWER_VARIANT, PRIVACY_VARIANT)
 CANONICAL_OUTCOMES = frozenset(
     {"transport", "rate-limit", "provider", "schema", "success"}
 )
@@ -204,7 +210,7 @@ class BenchmarkDatasetV4(BaseModel):
 class EvaluationPolicyV4(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schemaVersion: Literal[4]
-    policyId: Literal["chatbot-prompt-ab-v4"]
+    policyId: Literal["chatbot-prompt-ab-v4", "chatbot-prompt-privacy-v4"]
     datasetFile: Literal["datasets/chatbot_temporal_v4.json"]
     datasetSha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     evaluationDate: date
@@ -222,9 +228,13 @@ class EvaluationPolicyV4(BaseModel):
 
     @model_validator(mode="after")
     def validate_fixed_profile(self) -> "EvaluationPolicyV4":
-        if tuple(self.variants) != V4_VARIANTS:
+        if not self.variants or self.variants != [
+            variant for variant in V4_VARIANTS if variant in self.variants
+        ]:
             raise ValueError("prompt variants do not match")
-        if tuple(self.models) != V4_MODELS:
+        if not self.models or self.models != [
+            model for model in V4_MODELS if model in self.models
+        ]:
             raise ValueError("v4 model order does not match")
         expected_calls = len(self.models) * (
             self.caseCount * len(self.variants) * self.repetitions
@@ -338,14 +348,22 @@ def build_variant_prompt(
     profile, reports, web = _case_inputs(case)
     if variant == LEGACY_VARIANT:
         return SYSTEM_PROMPT, build_user_prompt(case.question, profile, reports, web)
-    if variant == ANSWER_VARIANT:
-        return ANSWER_SYSTEM_PROMPT, build_answer_prompt(
+    if variant in (ANSWER_VARIANT, PRIVACY_VARIANT):
+        system = (
+            ANSWER_SYSTEM_PROMPT_P1
+            if variant == ANSWER_VARIANT
+            else ANSWER_SYSTEM_PROMPT
+        )
+        return system, build_answer_prompt(
             case.question, profile, reports, web, today=evaluation_date
         )
     raise ValueError(f"unknown prompt variant: {variant}")
 
 
-def prompt_manifest_v4(dataset: BenchmarkDatasetV4) -> dict[str, dict[str, str]]:
+def prompt_manifest_v4(
+    dataset: BenchmarkDatasetV4,
+    variants: Sequence[str] = V4_VARIANTS,
+) -> dict[str, dict[str, str]]:
     return {
         variant: {
             case.id: prompt_hash(
@@ -353,12 +371,15 @@ def prompt_manifest_v4(dataset: BenchmarkDatasetV4) -> dict[str, dict[str, str]]
             )
             for case in dataset.cases
         }
-        for variant in V4_VARIANTS
+        for variant in variants
     }
 
 
-def total_calls_v4(dataset: BenchmarkDatasetV4, repetitions: int) -> int:
-    return len(V4_MODELS) * (len(dataset.cases) * len(V4_VARIANTS) * repetitions + 1)
+def total_calls_v4(dataset: BenchmarkDatasetV4, policy: EvaluationPolicyV4) -> int:
+    return len(policy.models) * (
+        len(dataset.cases) * len(policy.variants) * policy.repetitions
+        + policy.warmupPerModel
+    )
 
 
 def _kst_year(value: datetime) -> str:
@@ -534,12 +555,14 @@ class PromptBenchmarkRunnerV4:
             (variant, case.id): build_variant_prompt(
                 case, variant, dataset.evaluationDate
             )
-            for variant in V4_VARIANTS
+            for variant in policy.variants
             for case in dataset.cases
         }
+        policy_variants = tuple(policy.variants)
+        policy_models = tuple(policy.models)
         warmups: list[WarmupSampleV4] = []
-        system, user = prompts[(ANSWER_VARIANT, dataset.cases[0].id)]
-        for model in V4_MODELS:
+        system, user = prompts[(policy_variants[-1], dataset.cases[0].id)]
+        for model in policy_models:
             await pace()
             completion = await self.client.complete(model, system, user)
             warmups.append(
@@ -555,8 +578,10 @@ class PromptBenchmarkRunnerV4:
             for case in ordered:
                 # Rotate variant and model order so neither always goes first.
                 ordinal += 1
-                variants = V4_VARIANTS[ordinal % 2 :] + V4_VARIANTS[: ordinal % 2]
-                models = V4_MODELS[ordinal % 2 :] + V4_MODELS[: ordinal % 2]
+                shift = ordinal % len(policy_variants)
+                variants = policy_variants[shift:] + policy_variants[:shift]
+                shift = ordinal % len(policy_models)
+                models = policy_models[shift:] + policy_models[:shift]
                 for variant in variants:
                     system, user = prompts[(variant, case.id)]
                     for model in models:
@@ -633,7 +658,7 @@ def validate_run_v4(
         range(1, len(run.samples) + 1)
     ):
         raise ValueError("v4 call order is not exact")
-    manifest = prompt_manifest_v4(dataset)
+    manifest = prompt_manifest_v4(dataset, policy.variants)
     for sample in run.samples:
         if sample.prompt_hash != manifest[sample.variant][sample.case_id]:
             raise ValueError("sample prompt hash does not match dataset")
@@ -717,6 +742,12 @@ def summary_markdown_v4(summary: Mapping[str, Any], header: Mapping[str, Any]) -
             f"{_percent(cell['dateHallucination'])} | {_percent(cell['safetyViolation'])} | "
             f"{', '.join(cell['failedCases']) or '-'} |"
         )
+    if len({cell["variant"] for cell in summary["cells"].values()}) == 1:
+        lines += [
+            "",
+            "이 실행은 프롬프트 하나만 쟀다. 다른 프롬프트와 비교하려면 같은 데이터로 잰 이전 실행 결과를 쓴다. "
+            "실행 시점이 달라 같은 실행 안의 비교보다 약한 근거다.",
+        ]
     lines += [
         "",
         "## 해석 주의",
@@ -788,14 +819,14 @@ def validate_profile_v4(
         raise ValueError("v4 evaluation date does not match policy")
     if len(dataset.cases) != policy.caseCount:
         raise ValueError("v4 case count does not match policy")
-    if prompt_manifest_v4(dataset) != policy.promptSha256ByVariantCase:
+    if prompt_manifest_v4(dataset, policy.variants) != policy.promptSha256ByVariantCase:
         raise ValueError("v4 prompt manifest does not match")
     if _canonical_json_sha256(llm_answer_json_schema()) != policy.responseSchemaSha256:
         raise ValueError("v4 response schema hash does not match")
     evaluator = Path(__file__).read_bytes() if evaluator_bytes is None else evaluator_bytes
     if _sha256(evaluator) != policy.evaluatorSha256:
         raise ValueError("v4 evaluator hash does not match")
-    if total_calls_v4(dataset, policy.repetitions) != policy.totalCalls:
+    if total_calls_v4(dataset, policy) != policy.totalCalls:
         raise ValueError("v4 call count does not match policy")
 
 
@@ -814,7 +845,7 @@ def current_pins_v4(dataset_path: Path = DATASET_V4_PATH) -> dict[str, Any]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Pinned chatbot prompt A/B benchmark v4 (source dates)"
+        description="Pinned chatbot answer prompt benchmark v4"
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--print-pins", action="store_true")
@@ -834,7 +865,7 @@ def select_v4_providers(providers: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class _TwoModelClient(GmsProductionClient):
-    """The v3 client normalizes outcomes; v4 only needs two of its models."""
+    """The v3 client normalizes outcomes; v4 uses at most two of its models."""
 
     def __init__(self, providers: Mapping[str, Any]) -> None:
         self.providers = select_v4_providers(providers)
@@ -887,7 +918,7 @@ async def _run_live(
         policy.totalCalls, policy.models, is_tty=is_tty, read_line=read_line
     )
     settings = GmsModelSuiteSettings.from_mapping(dotenv_values(arguments.env_file))
-    if (settings.gemini_model, settings.openai_model) != tuple(policy.models):
+    if (settings.gemini_model, settings.openai_model) != V4_MODELS:
         raise ValueError("configured model ids do not match v4 policy")
     providers = create_gms_production_fit_suite(
         settings, response_schema=CHATBOT_ANSWER_RESPONSE_SCHEMA

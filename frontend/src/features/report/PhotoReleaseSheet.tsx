@@ -19,7 +19,6 @@ import {
   MUTED_TEXT_COLOR,
   PRIMARY_COLOR,
   SOFT_BACKGROUND_COLOR,
-  SOFT_GREEN_COLOR,
   SURFACE_COLOR,
   TEXT_COLOR,
 } from '@/constants/colors';
@@ -29,12 +28,12 @@ import {
   boxKey,
   type BoxRef,
   type ImageFrame,
-  imageBoxToView,
   type PhotoReview,
   releasableBoxes,
+  releaseSheetAction,
   releaseResultMessage,
-  toImageBox,
 } from './photoRedaction';
+import { RedactionBoxChips, RedactionBoxMarkers } from './RedactionBoxPicker';
 import { publicationFlowErrorMessage } from './publicationFlow';
 
 /**
@@ -44,6 +43,8 @@ import { publicationFlowErrorMessage } from './publicationFlow';
 export function PhotoReleaseSheet({
   category,
   load,
+  onApprove,
+  approving = false,
   onClose,
   onReleased,
   queryKey,
@@ -52,6 +53,9 @@ export function PhotoReleaseSheet({
 }: {
   category: string;
   load: () => Promise<PhotoReview>;
+  /** 있으면, 고른 곳 없이 잘 가려졌다고 확인하고 넘어갈 수 있다(사진 공개는 스터디장 설정이 정한다). */
+  onApprove?: (derivativeId: number) => void;
+  approving?: boolean;
   onClose: () => void;
   onReleased: () => void;
   queryKey: readonly unknown[];
@@ -98,6 +102,14 @@ export function PhotoReleaseSheet({
     },
   });
 
+  const action = releaseSheetAction({
+    picks: picks.length,
+    review,
+    // 사본을 다 불러와 본 뒤에만 승인한다(목록의 승인 규칙과 같음).
+    copyLoaded: natural.width > 0,
+    canApprove: onApprove !== undefined,
+  });
+  const busy = mutation.isPending || approving;
   const toggle = (pick: BoxRef) =>
     setPicks((current) =>
       current.some((item) => boxKey(item) === boxKey(pick))
@@ -107,11 +119,11 @@ export function PhotoReleaseSheet({
 
   const submit = () =>
     appAlert(
-      '고른 곳의 가리기를 풀까요?',
-      `${picks.length}곳을 원본에서 다시 확인해 그 부분만 풀어요. 사람 얼굴·번호판으로 보이면 계속 가려요. 새 사본은 다시 승인해야 공개돼요.`,
+      '선택한 부분을 다시 보이게 할까요?',
+      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
-        { text: '가리기 풀기', onPress: () => mutation.mutate(picks) },
+        { text: '보이게 하기', onPress: () => mutation.mutate(picks) },
       ],
     );
 
@@ -122,10 +134,16 @@ export function PhotoReleaseSheet({
   };
 
   return (
-    <Modal animationType="slide" onRequestClose={close} statusBarTranslucent transparent visible={visible}>
+    <Modal
+      animationType="slide"
+      onRequestClose={close}
+      statusBarTranslucent
+      transparent
+      visible={visible}
+    >
       <View style={styles.scrim}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <Text style={styles.title}>{category} · 가린 곳 풀기</Text>
+          <Text style={styles.title}>{category} · 가림 조정</Text>
           <ScrollView contentContainerStyle={styles.content}>
             {query.isPending ? (
               <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
@@ -141,8 +159,8 @@ export function PhotoReleaseSheet({
                   {review.derivativeStatus === 'PENDING'
                     ? '다시 가리는 중이에요. 잠시만 기다려 주세요.'
                     : candidates.length > 0
-                      ? '얼굴·번호판이 아닌데 가려진 곳(점선)을 눌러 고르세요. 고른 곳만 가리기가 풀려요.'
-                      : '풀 수 있는 가린 곳이 없어요.'}
+                      ? '얼굴이나 번호판이 아닌데 가려진 부분을 눌러 선택해 주세요. 선택한 부분만 다시 보이게 할게요.'
+                      : '조정할 수 있는 부분이 없어요.'}
                 </Text>
                 {message ? <Text style={styles.result}>{message}</Text> : null}
                 <View
@@ -165,27 +183,14 @@ export function PhotoReleaseSheet({
                       style={StyleSheet.absoluteFill}
                     />
                   ) : null}
-                  {candidates.map((candidate) => {
-                    const imageBox = toImageBox(candidate.box);
-                    const rect = imageBox ? imageBoxToView(imageBox, frame) : null;
-                    const picked = picks.some((item) => boxKey(item) === boxKey(candidate));
-                    return rect ? (
-                      <Pressable
-                        key={boxKey(candidate)}
-                        accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판' : '얼굴'}으로 가린 곳 ${candidate.index + 1}`}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: picked }}
-                        hitSlop={8}
-                        onPress={() => toggle(candidate)}
-                        style={[
-                          styles.box,
-                          picked && styles.boxPicked,
-                          { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
-                        ]}
-                      />
-                    ) : null;
-                  })}
+                  <RedactionBoxMarkers
+                    candidates={candidates}
+                    frame={frame}
+                    onToggle={toggle}
+                    picks={picks}
+                  />
                 </View>
+                <RedactionBoxChips candidates={candidates} onToggle={toggle} picks={picks} />
               </>
             )}
           </ScrollView>
@@ -200,18 +205,28 @@ export function PhotoReleaseSheet({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: picks.length === 0 || mutation.isPending }}
-              disabled={picks.length === 0 || mutation.isPending}
-              onPress={submit}
+              accessibilityState={{ disabled: action === 'none' || busy }}
+              disabled={action === 'none' || busy}
+              onPress={() => {
+                if (action === 'release') submit();
+                else if (action === 'approve' && review?.derivativeId != null)
+                  onApprove?.(review.derivativeId);
+              }}
               style={({ pressed }) => [
                 styles.button,
                 styles.primary,
-                (picks.length === 0 || mutation.isPending) && styles.disabled,
+                (action === 'none' || busy) && styles.disabled,
                 pressed && styles.pressed,
               ]}
             >
               <Text style={styles.primaryText}>
-                {mutation.isPending ? '요청 중…' : `고른 곳 풀기 (${picks.length})`}
+                {busy
+                  ? '요청 중…'
+                  : action === 'release'
+                    ? `선택한 ${picks.length}곳 보이게 하기`
+                    : onApprove
+                      ? '잘 가려졌어요'
+                      : '보이게 할 곳을 선택해 주세요'}
               </Text>
             </Pressable>
           </View>
@@ -242,12 +257,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#111',
-  },
-  box: { position: 'absolute', borderWidth: 2, borderStyle: 'dashed', borderColor: '#FFFFFF' },
-  boxPicked: {
-    borderStyle: 'solid',
-    borderColor: SOFT_GREEN_COLOR,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
   },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   button: { flex: 1, alignItems: 'center', paddingVertical: 14, borderRadius: 14 },

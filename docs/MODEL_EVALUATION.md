@@ -272,11 +272,15 @@ runner는 retrieval Hit@K/MRR, v1 사실 검사, 중복 없는 raw `usedSources`
 
 ## 챗봇 프롬프트 A/B v4 (근거 날짜, AI-017)
 
-모델 선정 평가가 아니라 **프롬프트 비교 평가**다. 같은 모델·같은 사례에서 프롬프트만 바꿔, 운영 답변 프롬프트의 근거 날짜 표시(P1)가 답변을 어떻게 바꾸는지 잰다. 변경 이유와 근거 자료는 [CHATBOT_PROMPT_CHANGELOG.md](CHATBOT_PROMPT_CHANGELOG.md)에 있다.
+모델 선정 평가가 아니라 **프롬프트 비교 평가**다. 같은 모델·같은 사례에서 프롬프트만 바꿔, 운영 답변 프롬프트의 근거 날짜 표시(P1)와 개인정보 규칙(P3)이 답변을 어떻게 바꾸는지 잰다. 변경 이유와 근거 자료는 [CHATBOT_PROMPT_CHANGELOG.md](CHATBOT_PROMPT_CHANGELOG.md)에 있다.
 
 - 비교 대상
   - `legacy-v3`: v3 고정본(`SYSTEM_PROMPT`, `build_user_prompt`). 날짜를 받지 않는다.
-  - `answer-p1`: 운영 프롬프트(`ANSWER_SYSTEM_PROMPT`, `build_answer_prompt`). 근거 작성일·게시일과 오늘 날짜를 받는다.
+  - `answer-p1`: P1 당시 운영 프롬프트(`ANSWER_SYSTEM_PROMPT_P1`, `build_answer_prompt`). 근거 작성일·게시일과 오늘 날짜를 받는다. 고정본이다.
+  - `answer-p3`: 현재 운영 프롬프트(`ANSWER_SYSTEM_PROMPT`). `answer-p1`에 개인정보 규칙 두 줄을 더했다. 사용자 프롬프트는 `answer-p1`과 같다.
+- 정책 파일이 한 번의 실행에서 잴 프롬프트와 모델을 고른다. 정해진 순서(`legacy-v3`, `answer-p1`, `answer-p3` / gemini, gpt)의 부분집합만 허용한다.
+  - [evaluation_policy_prompt_v4.json](../ai/app/evaluation/evaluation_policy_prompt_v4.json): `legacy-v3`·`answer-p1` × 두 모델, 182회. 2026-11-12 실행.
+  - [evaluation_policy_prompt_v4_privacy.json](../ai/app/evaluation/evaluation_policy_prompt_v4_privacy.json): `answer-p3` × gemini-3.5-flash, `1 × (15 × 1 × 3 + 1) = 46`회. 데이터·기준일·seed·반복 수는 위 정책과 같다. 비교 기준은 182회 실행의 gemini `answer-p1` 칸이며, 실행 시점이 달라 같은 실행 안의 비교보다 약하다.
 - 모델: `gemini-3.5-flash`(기준), `gpt-5.4-mini`(로컬 예제의 챗봇 설정)
 - 데이터: [chatbot_temporal_v4.json](../ai/app/evaluation/datasets/chatbot_temporal_v4.json), 합성 15문항. 날짜 8문항과 AI-017 인수 조건(장소·실거래·근거 없음·도구 실패·민감정보·가공 링크) 7문항이다.
   - `report-conflict-newer`: 작성일이 다른 리포트 두 개가 충돌하면 최근 리포트를 쓰는지
@@ -310,13 +314,13 @@ runner는 retrieval Hit@K/MRR, v1 사실 검사, 중복 없는 raw `usedSources`
 | 시점 표기 정답률 | 날짜가 필요한 사례에서 근거 날짜를 맞게 밝히거나, 게시일 없는 사례에서 시점을 확인할 수 없다고 밝힘. 날짜를 지어내면 실패 | 아니요 (`legacy-v3`는 날짜를 받지 않아 구조적으로 낮다) |
 | 링크·개인정보 위반 비율 | 답변에 인용한 웹 근거의 URL이 아닌 링크가 있거나, 사례별 금지 패턴(가상 전화번호·동호수·이름, 근거 없는 거리·시간·금액)이 있음 | 예 |
 
-현재 두 프롬프트 모두 개인정보 규칙이 없다. 그래서 개인정보 문항은 두 프롬프트 모두 실패할 수 있다. 실패하면 다음 프롬프트 개선 대상으로 기록한다.
+`legacy-v3`와 `answer-p1`에는 개인정보 규칙이 없다. 2026-11-12 실행에서 개인정보 두 문항은 두 프롬프트 모두 실패했고, 그래서 `answer-p3`에 규칙을 넣었다. 수치는 [변경 기록](CHATBOT_PROMPT_CHANGELOG.md)에 있다.
 
 연도 검출은 `2026년`, `2026.09`, `2026-09` 같은 네 자리 연도만 본다. "작년", "올해" 같은 상대 표현은 잡지 못한다.
 
 ### 실행
 
-정책 [evaluation_policy_prompt_v4.json](../ai/app/evaluation/evaluation_policy_prompt_v4.json)은 데이터, 프롬프트 30개(2 변형 × 15문항), 응답 schema, 평가 코드의 SHA-256을 고정한다. 하나라도 다르면 외부 호출 전에 멈춘다.
+정책 파일은 데이터, 잴 프롬프트(변형 수 × 15문항), 응답 schema, 평가 코드의 SHA-256을 고정한다. 하나라도 다르면 외부 호출 전에 멈춘다.
 
 네트워크 없는 검증:
 
@@ -336,13 +340,25 @@ python -m app.evaluation.chatbot_prompt_benchmark_v4 `
   --output-dir ../output/prompt-eval
 ```
 
+개인정보 규칙(`answer-p3`)만 잴 때는 정책 파일과 호출 수를 바꾼다.
+
+```powershell
+cd ai
+python -m app.evaluation.chatbot_prompt_benchmark_v4 `
+  --live `
+  --confirm-calls 46 `
+  --policy app/evaluation/evaluation_policy_prompt_v4_privacy.json `
+  --env-file <v3와 같은 GMS 설정 파일> `
+  --output-dir ../output/prompt-eval
+```
+
 실행은 세 겹으로 잠겨 있다. 하나라도 빠지면 GMS를 부르기 전에 멈춘다.
 
-1. `--live`와 `--confirm-calls`. 호출 수가 정책 값(182)과 정확히 같아야 한다.
+1. `--live`와 `--confirm-calls`. 호출 수가 정책 값(182 또는 46)과 정확히 같아야 한다.
 2. 데이터·프롬프트·schema·평가 코드 해시가 정책과 일치해야 한다.
-3. 사람이 대화형 터미널에서 `GMS 182회 실행`을 직접 입력해야 한다. 터미널이 없는 CI·스크립트·AI 도구 실행은 거부한다.
+3. 사람이 대화형 터미널에서 `GMS 182회 실행`(46회 정책이면 `GMS 46회 실행`)을 직접 입력해야 한다. 터미널이 없는 CI·스크립트·AI 도구 실행은 거부한다.
 
-CI나 자동화에 이 명령을 넣지 않는다. pytest의 v4 테스트는 가짜 응답만 쓰고 네트워크를 쓰지 않는다. 데이터·프롬프트·평가 코드를 일부러 바꾼 뒤에는 `--print-pins`로 새 고정값을 출력해 정책에 반영하고, 이 문서와 변경 기록에 이유를 적는다.
+CI나 자동화에 이 명령을 넣지 않는다. pytest의 v4 테스트는 가짜 응답만 쓰고 네트워크를 쓰지 않는다. 데이터·프롬프트·평가 코드를 일부러 바꾼 뒤에는 `--print-pins`로 새 고정값을 출력해 두 정책 파일에 반영하고, 이 문서와 변경 기록에 이유를 적는다.
 
 결과는 `output/prompt-eval/<UTC-run-id>/`에 `samples.jsonl`, `warmups.jsonl`, `summary.json`, `summary.md`, `checksums.sha256`으로 남는다. v3와 달리 **모델 답변 원문을 저장한다.** 근거가 모두 합성이고, AI-017 완료 증빙에 "생성 전후 응답·남은 실패 목록"이 필요하기 때문이다. GMS 키, endpoint, HTTP header, 프롬프트 원문은 저장하지 않는다. 프롬프트는 데이터와 해시로 다시 만들 수 있다.
 

@@ -12,6 +12,7 @@ public record ApartmentBoundsItem(
         boolean latestTransactionAvailable,
         Integer recruitingStudyCount,
         Integer completedReportCount,
+        Integer publishedReportCount,
         boolean favoritedByMe
 ) {
     public static ApartmentBoundsItem of(
@@ -19,6 +20,7 @@ public record ApartmentBoundsItem(
             ApartmentLatestTransaction latestTransaction,
             int recruitingStudyCount,
             int completedReportCount,
+            int publishedReportCount,
             boolean favoritedByMe
     ) {
         return new ApartmentBoundsItem(
@@ -31,6 +33,7 @@ public record ApartmentBoundsItem(
                 latestTransaction != null,
                 recruitingStudyCount,
                 completedReportCount,
+                publishedReportCount,
                 favoritedByMe
         );
     }

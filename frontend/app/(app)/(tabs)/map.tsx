@@ -102,6 +102,8 @@ interface ApartmentMapItem {
   priceDetailLabel: string;
   /** 최근 정상 실거래가 있는지. 마커 라벨을 짧게 줄일지 판단하는 데 씁니다. */
   hasTransaction: boolean;
+  /** 공개 리포트 수(MENTOR-05). 검색 결과에는 없습니다. */
+  publishedReportCount?: number;
 }
 
 /**
@@ -121,6 +123,8 @@ interface ApartmentListRow {
   dongName: string | null;
   /** 검색 시 현재 위치를 함께 보냈을 때만. 예: 320m */
   distanceLabel: string | null;
+  /** 공개 리포트 수(MENTOR-05). 가시 영역 조회에만 있습니다. */
+  publishedReportCount?: number;
 }
 
 interface ViewportBounds {
@@ -348,6 +352,7 @@ function toApartmentMapItem(item: ApartmentBoundsItem): ApartmentMapItem {
     recentPriceLabel: transaction ? formatPriceLabel(transaction.price) : '최근 거래 없음',
     priceDetailLabel: transaction ? formatPriceDetail(transaction.price) : '최근 실거래 정보 없음',
     hasTransaction: transaction !== null,
+    publishedReportCount: item.publishedReportCount,
   };
 }
 
@@ -359,6 +364,7 @@ function toListRowFromMapItem(apartment: ApartmentMapItem): ApartmentListRow {
     priceDetailLabel: apartment.priceDetailLabel,
     dongName: null,
     distanceLabel: null,
+    publishedReportCount: apartment.publishedReportCount,
   };
 }
 

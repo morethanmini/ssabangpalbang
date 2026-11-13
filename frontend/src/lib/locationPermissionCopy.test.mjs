@@ -11,6 +11,15 @@ test('gps 안내는 임장 중 경로 기록과 서버 미전송을 알린다', 
   assert.match(message, /서버로 보내지 않아요/);
 });
 
+test('iOS gps 안내는 없는 알림 대신 위치 사용 표시를 말한다', () => {
+  const message = locationPermissionMessage('gps', 'ios');
+
+  assert.match(message, /이동 경로를 기록/);
+  assert.match(message, /위치 사용 표시/);
+  assert.doesNotMatch(message, /임장 기록 중/);
+  assert.match(message, /서버로 보내지 않아요/);
+});
+
 test('core 안내는 경로 기록을 말하지 않는다', () => {
   const message = locationPermissionMessage('core');
 

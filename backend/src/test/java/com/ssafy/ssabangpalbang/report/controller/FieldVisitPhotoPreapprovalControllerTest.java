@@ -48,12 +48,27 @@ class FieldVisitPhotoPreapprovalControllerTest {
     }
 
     @Test
-    void 진행_중_세션의_본인_사진_선택_상태를_반환한다() throws Exception {
-        when(service.myPhotos(7L, 31L)).thenReturn(new FieldVisitPhotoPreapprovalResponse(16L, List.of()));
+    void 진행_중_세션의_사진_목록과_사진_공개_여부를_반환한다() throws Exception {
+        when(service.myPhotos(7L, 31L)).thenReturn(new FieldVisitPhotoPreapprovalResponse(16L, List.of(), true));
         mvc.perform(get(BASE).header("Authorization", "Bearer photo-test"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.sessionId").value(16))
-                .andExpect(jsonPath("$.data.photos").isEmpty());
+                .andExpect(jsonPath("$.data.photos").isEmpty())
+                .andExpect(jsonPath("$.data.photosPublic").value(true));
+    }
+
+    @Test
+    void 사진_공개_여부는_필수이고_인증된_회원_ID로_처리한다() throws Exception {
+        String url = "/api/v1/studies/31/field-visit/photo-publication";
+        mvc.perform(put(url).header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+
+        mvc.perform(put(url).header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"photosPublic\":true}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(service).setPhotosPublic(7L, 31L, true);
     }
 
     @Test

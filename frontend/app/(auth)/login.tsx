@@ -91,6 +91,10 @@ function validate(email: string): FieldErrors {
 }
 
 /** 로그인 화면. POST /api/v1/auth/login 호출 후 온보딩 완료 여부로 분기 */
+// iOS 는 다른 회사 계정 로그인을 넣으면 Apple 로그인도 함께 제공해야 합니다(App Store
+// 심사 지침 4.8). Apple 로그인을 붙이기 전까지 iOS 에서는 이메일 로그인만 보여 줍니다.
+const SOCIAL_LOGIN_AVAILABLE = Platform.OS !== 'ios';
+
 export default function LoginScreen() {
   const params = useLocalSearchParams<{
     returnToReportId?: string | string[];
@@ -283,34 +287,38 @@ export default function LoginScreen() {
               </Text>
             </Link>
 
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>간편 로그인</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {SOCIAL_LOGIN_AVAILABLE && (
+              <>
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>간편 로그인</Text>
+                  <View style={styles.dividerLine} />
+                </View>
 
-            <View style={styles.socialButtons}>
-              <Pressable
-                onPress={() => handleSocialLogin('KAKAO')}
-                disabled={!!socialLoadingProvider || isSubmitting}
-                style={socialLoadingProvider === 'KAKAO' && styles.socialButtonLoading}
-              >
-                <SocialLoginButtonImage
-                  source={require('../../assets/images/login/kakao_login_large_wide.png')}
-                  aspectRatio={KAKAO_BUTTON_ASPECT_RATIO}
-                />
-              </Pressable>
-              <Pressable
-                onPress={() => handleSocialLogin('NAVER')}
-                disabled={!!socialLoadingProvider || isSubmitting}
-                style={socialLoadingProvider === 'NAVER' && styles.socialButtonLoading}
-              >
-                <SocialLoginButtonImage
-                  source={require('../../assets/images/login/NAVER_login_Light_KR_green_wide_H56.png')}
-                  aspectRatio={NAVER_BUTTON_ASPECT_RATIO}
-                />
-              </Pressable>
-            </View>
+                <View style={styles.socialButtons}>
+                  <Pressable
+                    onPress={() => handleSocialLogin('KAKAO')}
+                    disabled={!!socialLoadingProvider || isSubmitting}
+                    style={socialLoadingProvider === 'KAKAO' && styles.socialButtonLoading}
+                  >
+                    <SocialLoginButtonImage
+                      source={require('../../assets/images/login/kakao_login_large_wide.png')}
+                      aspectRatio={KAKAO_BUTTON_ASPECT_RATIO}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleSocialLogin('NAVER')}
+                    disabled={!!socialLoadingProvider || isSubmitting}
+                    style={socialLoadingProvider === 'NAVER' && styles.socialButtonLoading}
+                  >
+                    <SocialLoginButtonImage
+                      source={require('../../assets/images/login/NAVER_login_Light_KR_green_wide_H56.png')}
+                      aspectRatio={NAVER_BUTTON_ASPECT_RATIO}
+                    />
+                  </Pressable>
+                </View>
+              </>
+            )}
 
             {!!formError && (
               <View style={styles.formErrorBox}>

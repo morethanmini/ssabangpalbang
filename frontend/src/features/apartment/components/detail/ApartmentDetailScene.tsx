@@ -78,6 +78,8 @@ type ApartmentDetailSceneProps = {
   /** 둘 다 없으면 스터디·리포트 버튼 줄 대신 실거래 출처를 보여 줍니다 (core 빌드). */
   onOpenReports?: () => void;
   onOpenStudies?: () => void;
+  /** 공개 리포트만 모은 목록을 엽니다(MENTOR-05). 없으면 진입 버튼을 그리지 않습니다. */
+  onOpenPublishedReports?: () => void;
   /** 실거래 목록 시트를 엽니다. 없으면 진입 버튼을 그리지 않습니다(광고 미리보기 등). */
   onOpenTransactions?: () => void;
   /** 단지 리뷰 시트를 엽니다(FE-037). 없으면 진입 버튼을 그리지 않습니다(core 빌드). */
@@ -186,6 +188,7 @@ export function ApartmentDetailScene({
   onOpenChatbot,
   onOpenReports,
   onOpenStudies,
+  onOpenPublishedReports,
   onOpenTransactions,
   onOpenReviews,
   reviewSummary = null,
@@ -409,7 +412,12 @@ export function ApartmentDetailScene({
 
       {onOpenTransactions !== undefined || onOpenReviews !== undefined ? (
         <View
-          style={[styles.transactionEntryRow, { bottom: Math.max(98, insets.bottom + 88) + 76 }]}
+          style={[
+            styles.transactionEntryRow,
+            { bottom: Math.max(98, insets.bottom + 88) + 76 },
+            // 버튼이 셋이면 줄이 오른쪽 끝까지 차서 챗봇 FAB에 가린다. FAB 자리만큼 비워 다음 줄로 넘긴다.
+            onOpenChatbot !== undefined && styles.transactionEntryRowBesideFab,
+          ]}
         >
           {onOpenTransactions !== undefined ? (
             <Pressable
@@ -438,6 +446,25 @@ export function ApartmentDetailScene({
                 {reviewSummary === null || reviewSummary.reviewCount === 0
                   ? '리뷰 남기기'
                   : `${(reviewSummary.averageRating ?? 0).toFixed(1)} · 리뷰 ${reviewSummary.reviewCount}`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {onOpenPublishedReports !== undefined ? (
+            <Pressable
+              accessibilityLabel={`공개 리포트 보기, ${detail.publishedReportCount ?? 0}개`}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: (detail.publishedReportCount ?? 0) === 0 }}
+              disabled={(detail.publishedReportCount ?? 0) === 0}
+              onPress={onOpenPublishedReports}
+              style={({ pressed }) => [
+                styles.transactionEntry,
+                (detail.publishedReportCount ?? 0) === 0 && styles.entryDisabled,
+                pressed && styles.actionPressed,
+              ]}
+            >
+              <Ionicons color={SCENE_COLORS.report} name="images-outline" size={15} />
+              <Text style={styles.transactionEntryText}>
+                {`공개 리포트 ${detail.publishedReportCount ?? 0}개`}
               </Text>
             </Pressable>
           ) : null}
@@ -695,6 +722,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  transactionEntryRowBesideFab: { paddingRight: 64 },
   transactionEntry: {
     minHeight: 36,
     flexDirection: 'row',
@@ -706,6 +734,7 @@ const styles = StyleSheet.create({
   },
   transactionEntryText: { fontSize: 12, fontWeight: '800', color: DARK_GREEN_COLOR },
   transactionErrorText: { color: ERROR_COLOR },
+  entryDisabled: { opacity: 0.55 },
   actionsRow: {
     position: 'absolute',
     left: 14,

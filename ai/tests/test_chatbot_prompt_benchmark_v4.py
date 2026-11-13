@@ -12,6 +12,7 @@ from app.evaluation.chatbot_model_benchmark_v3 import ProductionCompletion
 from app.evaluation.chatbot_prompt_benchmark_v4 import (
     ANSWER_VARIANT,
     LEGACY_VARIANT,
+    PRIVACY_VARIANT,
     PromptBenchmarkRunnerV4,
     allowed_years,
     build_variant_prompt,
@@ -23,7 +24,9 @@ from app.evaluation.chatbot_prompt_benchmark_v4 import (
     write_results_v4,
 )
 from app.prompts.chatbot_prompt import (
+    ANSWER_PRIVACY_RULES,
     ANSWER_SYSTEM_PROMPT,
+    ANSWER_SYSTEM_PROMPT_P1,
     SYSTEM_PROMPT,
     build_user_prompt,
 )
@@ -54,9 +57,12 @@ async def _no_sleep(seconds: float) -> None:
     return None
 
 
-def _run(client) -> benchmark.RunV4:
+PRIVACY_POLICY_PATH = benchmark.ROOT / "evaluation_policy_prompt_v4_privacy.json"
+
+
+def _run(client, policy_path=benchmark.POLICY_V4_PATH) -> benchmark.RunV4:
     dataset, _ = load_dataset_v4()
-    policy, _ = load_policy_v4()
+    policy, _ = load_policy_v4(policy_path)
     runner = PromptBenchmarkRunnerV4(client, sleeper=_no_sleep)
     return asyncio.run(runner.run(dataset, policy))
 
@@ -120,10 +126,81 @@ def test_answer_variant_uses_pinned_date_and_korean_day() -> None:
         _case("report-kst-boundary"), ANSWER_VARIANT, dataset.evaluationDate
     )
 
-    assert system == ANSWER_SYSTEM_PROMPT
+    # answer-p1 stays the frozen P1 text even after production moved on.
+    assert system == ANSWER_SYSTEM_PROMPT_P1
     assert user.startswith("[오늘 날짜]\n2026-10-27")
     # 2026-08-31T16:00Z is 2026-09-01 in Korea.
     assert "작성일 2026-09-01" in user
+
+
+def test_privacy_variant_is_the_production_prompt_with_the_same_user_prompt() -> None:
+    dataset, _ = load_dataset_v4()
+    case = _case("privacy-phone-in-report")
+    p1_system, p1_user = build_variant_prompt(case, ANSWER_VARIANT, dataset.evaluationDate)
+    system, user = build_variant_prompt(case, PRIVACY_VARIANT, dataset.evaluationDate)
+
+    assert system == ANSWER_SYSTEM_PROMPT
+    assert user == p1_user
+    # Only the two privacy lines separate P3 from P1.
+    added = [line for line in system.splitlines() if line not in p1_system.splitlines()]
+    assert added == ANSWER_PRIVACY_RULES.splitlines()
+    assert system.replace(ANSWER_PRIVACY_RULES, "") == p1_system
+
+
+def test_privacy_policy_measures_only_the_new_prompt_on_the_baseline_model() -> None:
+    dataset, dataset_hash = load_dataset_v4()
+    base, _ = load_policy_v4()
+    policy, _ = load_policy_v4(PRIVACY_POLICY_PATH)
+
+    validate_profile_v4(dataset=dataset, dataset_hash=dataset_hash, policy=policy)
+    assert policy.variants == [PRIVACY_VARIANT]
+    assert policy.models == ["gemini-3.5-flash"]
+    assert policy.totalCalls == 46
+    # Same cases, date, order seed and repetitions as the 182-call run, so the
+    # earlier answer-p1 cells are the comparison baseline.
+    for field in ("datasetSha256", "evaluationDate", "seed", "repetitions", "caseCount"):
+        assert getattr(policy, field) == getattr(base, field)
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"variants": []},
+        {"variants": ["answer-p9"]},
+        {"variants": [ANSWER_VARIANT, LEGACY_VARIANT]},
+        {"variants": [PRIVACY_VARIANT, PRIVACY_VARIANT]},
+        {"models": []},
+        {"models": ["gpt-5.4-mini", "gemini-3.5-flash"]},
+        {"models": ["other-model"]},
+    ],
+)
+def test_policy_rejects_unknown_or_reordered_variants_and_models(update) -> None:
+    policy, _ = load_policy_v4()
+
+    with pytest.raises(ValueError):
+        benchmark.EvaluationPolicyV4.model_validate({**policy.model_dump(mode="json"), **update})
+
+
+def test_privacy_runner_calls_one_model_with_one_prompt() -> None:
+    client = ScriptedClient()
+    run = _run(client, PRIVACY_POLICY_PATH)
+
+    assert len(client.calls) == 46
+    assert len(run.warmups) == 1
+    assert len(run.samples) == 45
+    assert {call for call in client.calls} == {("gemini-3.5-flash", ANSWER_SYSTEM_PROMPT)}
+    assert {sample.variant for sample in run.samples} == {PRIVACY_VARIANT}
+
+
+def test_privacy_live_mode_needs_its_own_call_count(monkeypatch, capsys) -> None:
+    _forbid_providers(monkeypatch)
+
+    code = benchmark.main(
+        ["--live", "--confirm-calls", "182", "--policy", str(PRIVACY_POLICY_PATH)]
+    )
+
+    assert code == 1
+    assert "--confirm-calls must equal the pinned call count 46" in capsys.readouterr().err
 
 
 def test_undated_web_is_marked_unknown_in_answer_variant() -> None:
@@ -310,7 +387,9 @@ def test_live_mode_refuses_a_wrong_phrase(monkeypatch, tmp_path, capsys) -> None
 
 def test_print_pins_needs_no_network(capsys) -> None:
     assert benchmark.main(["--print-pins"]) == 0
-    assert '"caseCount": 15' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert '"caseCount": 15' in out
+    assert all(f'"{variant}"' in out for variant in benchmark.V4_VARIANTS)
 
 
 def test_search_time_is_not_a_publication_date() -> None:

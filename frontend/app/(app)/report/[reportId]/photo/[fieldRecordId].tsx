@@ -51,8 +51,8 @@ import {
   releasableBoxes,
   releaseResultMessage,
   reviewStatusMessage,
-  toImageBox,
 } from '@/features/report/photoRedaction';
+import { RedactionBoxChips, RedactionBoxMarkers } from '@/features/report/RedactionBoxPicker';
 import { reportDetailQueryKey } from '@/features/report/api/reportDetail';
 import { publicationFlowErrorMessage } from '@/features/report/publicationFlow';
 
@@ -212,11 +212,11 @@ export default function ReportPhotoRedactionScreen() {
 
   const submitRelease = () => {
     appAlert(
-      '고른 곳의 가리기를 풀까요?',
-      `${releasePicks.length}곳을 원본에서 다시 확인해 풀어요. 사람 얼굴·번호판으로 보이면 계속 가려요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      '선택한 부분을 다시 보이게 할까요?',
+      `선택한 ${releasePicks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
-        { text: '가리기 풀기', onPress: () => releaseMutation.mutate(releasePicks) },
+        { text: '보이게 하기', onPress: () => releaseMutation.mutate(releasePicks) },
       ],
     );
   };
@@ -241,7 +241,7 @@ export default function ReportPhotoRedactionScreen() {
   const submit = () => {
     appAlert(
       '고른 곳을 가린 사본을 만들까요?',
-      `${boxes.length}곳을 검은색으로 가려요. 새 사본은 공개 설정에서 다시 승인해야 공개돼요.`,
+      `${boxes.length}곳을 검은색으로 가려요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
       [
         { text: '취소', style: 'cancel' },
         { text: '가리기', onPress: () => mutation.mutate(boxes) },
@@ -316,19 +316,21 @@ export default function ReportPhotoRedactionScreen() {
           </View>
 
           <View style={styles.segment} accessibilityRole="tablist">
-            {(['copy', 'original'] as const).map((value) => (
-              <Pressable
-                key={value}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: mode === value }}
-                onPress={() => setMode(value)}
-                style={[styles.segmentItem, mode === value && styles.segmentItemActive]}
-              >
-                <Text style={[styles.segmentText, mode === value && styles.segmentTextActive]}>
-                  {value === 'copy' ? '공개용 사본' : '원본(나만 보기)'}
-                </Text>
-              </Pressable>
-            ))}
+            {(review?.originalUrl ? (['copy', 'original'] as const) : (['copy'] as const)).map(
+              (value) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: mode === value }}
+                  onPress={() => setMode(value)}
+                  style={[styles.segmentItem, mode === value && styles.segmentItemActive]}
+                >
+                  <Text style={[styles.segmentText, mode === value && styles.segmentTextActive]}>
+                    {value === 'copy' ? '공개용 사본' : '원본(나만 보기)'}
+                  </Text>
+                </Pressable>
+              ),
+            )}
           </View>
 
           <View onLayout={onFrameLayout} style={styles.frame}>
@@ -371,30 +373,14 @@ export default function ReportPhotoRedactionScreen() {
                       />
                     ) : null;
                   })}
-                  {releaseMode
-                    ? releaseCandidates.map((candidate) => {
-                        const imageBox = toImageBox(candidate.box);
-                        const rect = imageBox ? imageBoxToView(imageBox, frame) : null;
-                        const picked = releasePicks.some(
-                          (item) => boxKey(item) === boxKey(candidate),
-                        );
-                        return rect ? (
-                          <Pressable
-                            key={boxKey(candidate)}
-                            accessibilityLabel={`${candidate.kind === 'PLATE' ? '번호판' : '얼굴'}으로 가린 곳 ${candidate.index + 1}`}
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked: picked }}
-                            hitSlop={8}
-                            onPress={() => togglePick(candidate)}
-                            style={[
-                              styles.releaseBox,
-                              picked && styles.releaseBoxPicked,
-                              { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
-                            ]}
-                          />
-                        ) : null;
-                      })
-                    : null}
+                  {releaseMode ? (
+                    <RedactionBoxMarkers
+                      candidates={releaseCandidates}
+                      frame={frame}
+                      onToggle={togglePick}
+                      picks={releasePicks}
+                    />
+                  ) : null}
                   {liveBox
                     ? (() => {
                         const rect = imageBoxToView(liveBox, frame);
@@ -485,14 +471,19 @@ export default function ReportPhotoRedactionScreen() {
 
           {mode === 'copy' && releaseCandidates.length > 0 ? (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>잘못 가린 곳 풀기</Text>
+              <Text style={styles.cardTitle}>가림 조정</Text>
               <Text style={styles.mutedText}>
                 {releaseMode
-                  ? `간판·포스터처럼 사람이 아닌데 가려진 곳을 눌러 고르세요. (${releasePicks.length}곳 고름)`
-                  : '얼굴·번호판이 아닌데 가려진 곳이 있으면 풀어 달라고 할 수 있어요. 리포트를 공개하기 전에만 돼요.'}
+                  ? `얼굴이나 번호판이 아닌데 가려진 부분을 눌러 선택해 주세요. (${releasePicks.length}곳 선택)`
+                  : '얼굴이나 번호판이 아닌데 가려진 부분이 있으면 다시 보이게 할 수 있어요. 리포트를 공개하기 전에만 할 수 있어요.'}
               </Text>
               {releaseMode ? (
                 <>
+                  <RedactionBoxChips
+                    candidates={releaseCandidates}
+                    onToggle={togglePick}
+                    picks={releasePicks}
+                  />
                   <Pressable
                     accessibilityRole="button"
                     accessibilityState={{ disabled: releasePicks.length === 0 || busy }}
@@ -504,7 +495,7 @@ export default function ReportPhotoRedactionScreen() {
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.primaryButtonText}>고른 곳 가리기 풀기</Text>
+                    <Text style={styles.primaryButtonText}>선택한 곳 보이게 하기</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -530,7 +521,7 @@ export default function ReportPhotoRedactionScreen() {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text style={styles.secondaryButtonText}>가린 곳 골라서 풀기</Text>
+                  <Text style={styles.secondaryButtonText}>가림 조정</Text>
                 </Pressable>
               )}
             </View>
@@ -604,17 +595,6 @@ const styles = StyleSheet.create({
     borderColor: SOFT_GREEN_COLOR,
   },
   liveBox: { backgroundColor: 'rgba(0, 0, 0, 0.45)', borderStyle: 'dashed' },
-  releaseBox: {
-    position: 'absolute',
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: '#FFFFFF',
-  },
-  releaseBoxPicked: {
-    borderStyle: 'solid',
-    borderColor: SOFT_GREEN_COLOR,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-  },
   row: { flexDirection: 'row', gap: 8 },
   primaryButton: {
     minHeight: 46,
