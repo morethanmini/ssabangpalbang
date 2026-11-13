@@ -54,7 +54,7 @@ INSUFFICIENT_CATEGORY_SUMMARY = (
 INSUFFICIENT_REPORT_TITLE = "스터디 임장 통합 리포트"
 INSUFFICIENT_REPORT_SUMMARY = (
     "현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. "
-    "체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다."
+    "체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 메모·음성 기록이 필요합니다."
 )
 
 # Soft guardrails. AI-004 already validates TEXT <= 2000; STT may be longer.

@@ -719,7 +719,9 @@ export default function StudyDetailScreen() {
                   tint="#FFFFFF"
                   tintOpacity={0.16}
                 />
-                <Text style={styles.scheduleBubbleLabel}>다음 임장</Text>
+                <Text style={styles.scheduleBubbleLabel}>
+                  {study.fieldVisitStatus === 'ENDED' ? '임장 완료' : '다음 임장'}
+                </Text>
                 {study.nextSchedule && dateParts ? (
                   <>
                     <Text style={styles.scheduleBubbleDate}>
@@ -748,7 +750,7 @@ export default function StudyDetailScreen() {
                     <Text style={styles.scheduleEmptyText}>등록되면 알려드릴게요</Text>
                   </View>
                 )}
-                {study.permissions.canManageSchedule && (
+                {study.permissions.canManageSchedule && study.fieldVisitStatus !== 'ENDED' && (
                   <Pressable
                     onPress={handleOpenScheduleManagement}
                     style={({ pressed }) => [
