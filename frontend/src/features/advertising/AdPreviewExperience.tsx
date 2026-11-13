@@ -210,6 +210,7 @@ const DETAIL: ApartmentDetail = {
   latestTransactionAvailable: false,
   recruitingStudyCount: 2,
   completedReportCount: 5,
+  publishedReportCount: 0,
   favoritedByMe: false,
 };
 export type AdPreviewScreen = 'map' | 'list' | 'detail';

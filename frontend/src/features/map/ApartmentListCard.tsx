@@ -19,6 +19,8 @@ export interface ApartmentListRow {
   priceDetailLabel: string;
   dongName: string | null;
   distanceLabel: string | null;
+  /** 공개 리포트 수(MENTOR-05). 검색 결과처럼 모르면 생략하고, 1 이상일 때만 표시한다. */
+  publishedReportCount?: number;
 }
 /** 지도 실제 목록과 개발 미리보기가 같은 행을 렌더링한다. 가상화 목록의 memo 경계 유지. */
 export const ApartmentListCard = memo(function ApartmentListCard({
@@ -52,6 +54,11 @@ export const ApartmentListCard = memo(function ApartmentListCard({
             .join(' · ')}
         </Text>
         <Text style={styles.price}>{apartment.priceDetailLabel}</Text>
+        {(apartment.publishedReportCount ?? 0) > 0 ? (
+          <Text style={styles.publishedReports}>
+            {`공개 리포트 ${apartment.publishedReportCount}개`}
+          </Text>
+        ) : null}
       </View>
       <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={20} />
     </Pressable>
@@ -74,5 +81,6 @@ const styles = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '700', color: '#011D4E' },
   description: { marginTop: 4, fontSize: 12, color: '#5E6A72' },
   price: { marginTop: 2, fontSize: 15, fontWeight: '700', color: DARK_GREEN_COLOR },
+  publishedReports: { marginTop: 2, fontSize: 12, fontWeight: '700', color: PRIMARY_COLOR },
   pressed: { opacity: 0.6 },
 });

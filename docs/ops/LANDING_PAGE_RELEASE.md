@@ -19,7 +19,7 @@
 
 | 파일 | 역할 |
 | --- | --- |
-| `infra/nginx/www/landing/` | 페이지 파일. `index.html`, `landing.css`, `landing.js`, `symbol.png`, `img/*.png`(16개). 약 2.2MB |
+| `infra/nginx/www/landing/` | HTML·CSS·JS, 심볼과 이미지, `fonts/`(글꼴 두 개와 OFL 라이선스). 외부 글꼴 서버에 요청하지 않는다. |
 | `infra/nginx/snippets/ssabangpalbang-landing.conf` | location 2개(`= /`, `^~ /landing/`). 전역 이름 정의 없음. 운영 위치 `/etc/nginx/snippets/ssabangpalbang-landing.conf` |
 | `infra/nginx/install-landing.sh` | `check`·`install`·`rollback`·`status`. 릴리즈 디렉터리 원자 교체(`install-admin-web.sh`와 같은 구조) |
 | `infra/nginx/tests/landing-nginx.test.sh` | 운영 사이트 파일 구조(`tests/fixtures/live-site.conf`) + include로 nginx 리허설(nginx:stable 컨테이너) |
@@ -32,13 +32,13 @@
 설치 레이아웃(`LANDING_ROOT` 기본 `/var/www/ssabangpalbang/landing`, 끝이 `/landing`이 아니면 거부):
 
 ```
-landing/releases/<UTC yyyymmddThhmmssZ>-<sha12>/landing/{index.html,landing.css,landing.js,symbol.png,img/}
+landing/releases/<UTC yyyymmddThhmmssZ>-<sha12>/landing/{index.html,landing.css,landing.js,symbol.png,img/,fonts/}
 landing/releases/<id>/RELEASE        # revision, installed_at, release_id, sha256 목록 (/landing/ 밖이라 서빙 안 됨)
 landing/current  -> releases/<id>
 landing/previous -> releases/<id 이전>
 ```
 
-응답 헤더: `/`는 `Cache-Control: no-cache`, `X-Frame-Options: DENY`, CSP(`script-src 'self'`, 스타일과 글꼴은 Google Fonts만 추가 허용).
+응답 헤더: `/`는 `Cache-Control: no-cache`, `X-Frame-Options: DENY`, CSP(`script-src 'self'`, `font-src 'self'`). 큰 제목(h1·h2)은 Gmarket Sans Bold, 나머지 텍스트는 Wanted Sans Variable을 쓴다. 파일 출처와 저작권 표기는 `fonts/OFL.txt`에 있다.
 그래서 `index.html`에는 인라인 `<script>`·`<style>`·`on*=` 속성을 둘 수 없고, `install-landing.sh check`가 이를 막는다.
 `/landing/*`는 `Cache-Control: public, max-age=3600, must-revalidate`.
 
@@ -47,7 +47,9 @@ landing/previous -> releases/<id 이전>
 1. `infra/nginx/www/landing/` 파일을 고친다. 새 이미지는 `img/` 아래 PNG로 넣고 `/landing/img/<이름>.png`로 참조한다.
 2. `sh infra/nginx/install-landing.sh check` → `LANDING_RESULT=PASS`.
 3. 5절 리허설을 돌린다.
-4. MR 병합 뒤 3-2만 다시 실행한다(nginx 변경·reload 없음).
+4. 스니펫이 그대로인 콘텐츠 갱신은 MR 병합 뒤 3-2만 다시 실행한다(nginx reload 없음).
+
+**이미 공개된 랜딩에 자체 호스팅 글꼴을 처음 적용할 때:** 기존 스니펫의 `font-src`는 Google Fonts만 허용한다. 운영 담당자가 기존 스니펫을 백업하고, 병합된 동일 커밋에서 3-2로 콘텐츠를 설치한 뒤 `infra/nginx/snippets/ssabangpalbang-landing.conf`로 설치된 스니펫을 교체한다(root:root 0644). 기존 include는 그대로 두고 `sudo nginx -t && sudo systemctl reload nginx`를 실행한다. 검사·reload 실패 또는 글꼴 검증 실패 시 이전 스니펫을 복원하고 3-4의 콘텐츠 롤백 후 다시 검사·reload한다. 운영 확인은 4절을 따른다.
 
 ## 3. 운영 적용 절차 (EC2 키 보유자 실행, 담당자 승인)
 
@@ -123,6 +125,7 @@ diff는 include 한 줄과 빈 줄 하나만 보여야 한다. 다르면 reload 
 | --- | --- | --- |
 | `GET https://ssabangpalbang.kr/` | 401 | 200, `<title>싸방팔방</title>` |
 | `GET https://ssabangpalbang.kr/landing/landing.css` | 401 | 200 `text/css` |
+| `GET /landing/fonts/{gmarket-sans-bold,wanted-sans}.woff2` (각각) | (기록) | 둘 다 200 `font/woff2`; 랜딩 HTML의 CSP는 `font-src 'self'` |
 | `GET https://ssabangpalbang.kr/landing/img/palbang.png` | 401 | 200 `image/png` |
 | `GET https://k15f104.p.ssafy.io/` | 401 | 308 → `https://ssabangpalbang.kr/` |
 | `GET /actuator/health` | (기록) | 같음 |

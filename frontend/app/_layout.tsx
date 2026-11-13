@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { CommunityRulesConsentModal } from '@/features/communityRules/CommunityRules';
 import { CommunicationRestrictionNotice } from '@/features/sanction/CommunicationRestrictionNotice';
 import { AppDialogProvider } from '@/components/AppDialog';
+import { PalbangiNoticeHost } from '@/features/palbangi/PalbangiNoticeHost';
 import { PermissionNoticeModal } from '@/components/PermissionNoticeModal';
 import { NotificationResponseHandler } from '@/features/notification/NotificationResponseHandler';
 import { initMapbox } from '@/lib/mapbox';
@@ -111,6 +112,7 @@ export default function RootLayout() {
                 </Stack>
               </>
             ) : null}
+            <PalbangiNoticeHost />
             <StatusBar style="dark" />
           </AppDialogProvider>
         </QueryClientProvider>

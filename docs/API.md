@@ -3454,7 +3454,7 @@ URI: /api/v1/members/me
 
 탈퇴 후 14일 유예 기간 안에는 로그인해서 복구할 수 있다(`restoreWithdrawal`, 일반·간편 로그인 참고). 유예 기간이 지나면 파기 스케줄러가 개인정보를 지우고 이메일·닉네임을 익명화한다.
 
-회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 기본으로 보존한다. 게시글·댓글·아파트 리뷰는 작성자를 `탈퇴한 회원`으로 표시하고, 채팅·보낸 쪽지의 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 표시한다(파기 전 유예 기간에는 원래 닉네임). 스터디원 평가는 원래 작성자를 보여 주지 않는다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제하고 게시글은 제목·본문, 댓글·아파트 리뷰는 본문까지 DB에서 비운다. 챗봇 대화·임장 기록(메모·사진·음성)·받은 스터디원 평가·내가 보낸 팔로우·스터디 신청 알림·스터디 신청 소개글은 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남긴다. 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워진다.
+회원이 작성한 게시글·댓글·채팅·스터디원 평가·아파트 리뷰와 보낸 쪽지는 기본으로 보존한다. 게시글·댓글·아파트 리뷰는 작성자를 `탈퇴한 회원`으로 표시하고, 채팅·보낸 쪽지의 작성자는 파기 뒤 익명화된 닉네임(`탈퇴회원#…`)으로 표시한다(파기 전 유예 기간에는 원래 닉네임). 스터디원 평가는 원래 작성자를 보여 주지 않는다. 탈퇴할 때 `deleteContents = true`를 고르면 파기 시점에 이것들도 삭제하고 게시글은 제목·본문, 댓글·아파트 리뷰는 본문까지 DB에서 비운다. 챗봇 대화·임장 기록(메모·사진·음성)·리포트 음성 파일·받은 스터디원 평가·내가 보낸 팔로우·스터디 신청 알림·스터디 신청 소개글은 선택과 관계없이 파기 때 지운다. 이미 생성된 임장 리포트와 스터디장이 쓴 스터디 제목·소개·공지·모임 장소는 스터디원과 함께 쓴 공동 기록이라 남긴다. 운영 백업에는 파기한 정보가 최대 30일(복구용 최신 백업 1개는 다음 백업이 생길 때까지) 남았다가 지워진다.
 
 ### Request
 
@@ -3502,10 +3502,10 @@ Authorization: Bearer {accessToken}
     - `social_account`, `member_preference`, `apartment_favorite`, `report_favorite`, `follow`(양방향), `member_block`(양방향), 수신 `notification`, `fcm_token`을 삭제한다. `content_report`는 신고자 연결(`reporter_id`)만 끊고 남긴다.
     - 다른 회원이 받은 알림 중 탈퇴 회원이 `actor_id`인 `MEMBER_FOLLOWED`·`STUDY_APPLICATION_SUBMITTED`를 삭제한다. 본문에 탈퇴 회원 닉네임이 들어 있기 때문이다.
     - 탈퇴 회원의 `study_application.intro`(신청 소개글)를 `NULL`로 비운다. 신청 행과 `status`·`decidedAt`은 스터디 이력이라 남긴다.
-    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
+    - `chatbot_conversation`·`chatbot_message`, `field_visit_start_request`(시작 위치 해시), `location_consent_event`(위치 동의 이력, BE-032), 받은 `member_review`, 작성 `field_record`의 전사 구간, 내가 요청한 리포트 음성 작업(`tts_job`)을 삭제한다. 작성 `field_record`는 리포트 근거·STT·사진 작업이 참조해 행을 남기고 `text_content`를 비운 뒤 소프트 삭제한다. 소유 `file_meta`의 `original_name`을 지운다.
     - `deleteContents = true`였으면 작성 게시글(자동 리포트 게시글 제외)을 소프트 삭제하고 `title`을 고정 문구 `삭제된 글`, `content`를 고정 문구 `탈퇴한 회원이 삭제한 글입니다.`로 바꾸고(`ck_post_title_not_blank`·`ck_post_content_length`가 빈 값을 막는다), 작성 댓글을 소프트 삭제하고 `content`를 빈 문자열로 비운다(이미 소프트 삭제된 글·댓글도 제목·본문을 비운다). 작성 `apartment_review`는 `status=DELETED`(`deleted_reason=WITHDRAWAL`, 이미 삭제된 리뷰는 기존 사유 유지)로 바꾸고 `content`를 `NULL`로 비운다. 보낸 `chat_message`의 본문을 지워 삭제 상태로 바꾸고, 작성 `member_review`와 보낸 쪽지(`notification.type=MESSAGE`, `actor_id`=탈퇴 회원)를 삭제한다. 신고 대응에 필요한 내용은 `content_report.snapshot`이 따로 보관한다.
     - `deleteContents = false`면 보낸 쪽지는 받은 회원의 알림 목록에 남는다. 발신자(`actor`)는 파기로 익명화된 닉네임(`탈퇴회원#…`)으로 보인다(채팅과 같은 규칙, `탈퇴한 회원` 문구로 바꾸지 않는다).
-    - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
+    - 저장소 원본: `FIELD_PHOTO`·`STT_AUDIO`·`TTS_AUDIO`(항상)와 `CHAT_IMAGE`·`POST_ATTACHMENT`(`deleteContents = true`일 때)의 `file_meta.expires_at`을 파기 시각으로 당긴다. 같은 스케줄러가 파기 트랜잭션 뒤에 원장이 `COMPLETED`인 회원의 만료 파일을 미디어 게이트웨이에서 지운다(한 번에 100개, 실패하면 다음 실행에서 다시 시도).
     - 스터디장인 `RECRUITING`, `CLOSED`, `IN_PROGRESS` 스터디를 `CANCELED`로 바꾸고, 스터디원·대기 신청자에게 `STUDY_CANCELED` 알림을 보낸다.
     - 그 스터디 중 진행 중인 임장 세션이 있으면 이번 파기를 건너뛰고 다음 실행(매시)에 다시 시도한다. 스터디만 취소되고 임장 세션이 진행 중으로 남지 않게 하려는 것이다.
 - 위치정보 이용 기록 원장(`location_usage_ledger`, BE-032)은 탈퇴 파기에서 지우지 않는다. 좌표 없이 시각·목적·결과만 담고, 보존 기간(미정 Q9, 설정 기본 180일은 144 결과 전 잠정값)이 지나면 원장 파기 작업이 지운다. 회원 행이 익명화돼도 원장은 회원 ID로 남는다.
@@ -19294,7 +19294,12 @@ URI: /api/v1/apartments/{apartmentId}/reports
 
 ```
 GET /api/v1/apartments/15/reports?page=0&size=20
+GET /api/v1/apartments/15/reports?page=0&size=20&publishedOnly=true
 ```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `publishedOnly` | Boolean | N | `true`면 살아 있는 공개본이 있는 리포트만 반환한다(MENTOR-05, S15P31F104-246). 생략·`false`면 기존과 같다 |
 
 #### Request Header
 
@@ -19319,6 +19324,7 @@ GET /api/v1/apartments/25/reports
 - 동일 `reportId`는 한 번만 반환한다.
 - `publicationId`는 그 리포트의 살아 있는 공개본(BE-011, `report_publication.status = PUBLISHED`) ID다. 공개본이 없거나 철회됐거나 운영자가 숨겼으면(BE-027) `null`이다. 공개본(승인된 사진·공개 분석문)은 `GET /api/v1/report-publications/{publicationId}`로 연다(S15P31F104-146).
 - 목록·건수는 공개본 유무로 거르지 않는다. 기존 완료 리포트의 공개 요약·분석은 활성 로그인 회원이 계속 본다(PM-001 기존 정책 2·권한표, BE-013).
+- `publishedOnly=true`일 때만 공개본으로 거른다. 조건은 공개본 조회(`GET /api/v1/report-publications/{publicationId}`)와 같다: 공개본 `PUBLISHED`·운영자 숨김 아님, 리포트 `DONE`, 스터디 미삭제·미취소(`canceled_at` 포함). `totalElements`는 아파트 상세·지도의 `publishedReportCount`와 일치한다. 철회·숨김·스터디 삭제는 다음 조회부터 바로 빠진다(서버 캐시 없음).
 
 ### 추가 상세 처리 기준
 
@@ -22622,6 +22628,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
         "latestTransactionAvailable": true,
         "recruitingStudyCount": 2,
         "completedReportCount": 1,
+        "publishedReportCount": 1,
         "favoritedByMe": true
       },
       {
@@ -22634,6 +22641,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
         "latestTransactionAvailable": false,
         "recruitingStudyCount": 0,
         "completedReportCount": 0,
+        "publishedReportCount": 0,
         "favoritedByMe": false
       }
     ],
@@ -22661,6 +22669,7 @@ AND apartment.longitude BETWEEN :southWestLng AND :northEastLng
 | `apartments[].latestTransactionAvailable` | Boolean | 최근 정상 실거래 존재 여부 |
 | `apartments[].recruitingStudyCount` | Integer | 모집 중인 스터디 수 |
 | `apartments[].completedReportCount` | Integer | 완료된 완료 리포트 수 |
+| `apartments[].publishedReportCount` | Integer | 살아 있는 공개본이 있는 리포트 수(MENTOR-05). 조건은 `GET /api/v1/apartments/{apartmentId}/reports?publishedOnly=true`와 같다 |
 | `apartments[].favoritedByMe` | Boolean | 로그인 회원의 아파트 찜 여부 |
 | `count` | Integer | 반환된 아파트 수 |
 
@@ -23586,6 +23595,7 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
 
 - `recruitingStudyCount`는 실제 아파트별 모집 스터디 목록의 개수와 일치해야 한다.
 - `completedReportCount`는 실제 공개 완료 리포트 목록의 개수와 일치해야 한다.
+- `publishedReportCount`(MENTOR-05, S15P31F104-246)는 살아 있는 공개본이 있는 리포트 수로, `GET /api/v1/apartments/{apartmentId}/reports?publishedOnly=true`의 `totalElements`와 일치해야 한다. 공개본이 없는 완료 리포트, 철회·운영자 숨김 공개본, 삭제·취소된 스터디의 리포트는 세지 않는다.
 - `favoritedByMe`는 현재 로그인한 회원의 찜 관계와 일치해야 한다.
 - 리포트 개수와 챗봇의 `basisType`은 같은 트랜잭션 시점 또는 일관된 조회 시점을 기준으로 계산한다.
 - 각 집계값을 별도 반복 조회하지 않고 집계 쿼리 또는 배치 조회를 사용한다.
@@ -23669,6 +23679,7 @@ DELETE /api/v1/apartments/{apartmentId}/favorite
     "latestTransactionAvailable": true,
     "recruitingStudyCount": 3,
     "completedReportCount": 5,
+    "publishedReportCount": 2,
     "favoritedByMe": true,
     "transactionDataStatus": {
       "status": "UP_TO_DATE",
@@ -37368,6 +37379,7 @@ POST 요청:
 원본 리포트(`reportId`)와 공개 버전(`publicationId`)을 분리한다. 공개본은 공개 시점에 검사를 통과한 텍스트와 승인된 비식별 사진 사본만 담은 스냅샷이다.
 기존 `GET /api/v1/reports/{reportId}`·자동 게시물·RAG는 바뀌지 않는다(기존 요약 공개 정책 유지, 연동은 BE-013).
 단지별 공개본은 `GET /api/v1/apartments/{apartmentId}/reports` 항목의 `publicationId`로 찾는다(공개본이 없거나 철회·운영자 숨김이면 `null`, S15P31F104-146).
+단지별 공개본 수는 아파트 상세·지도 가시 영역 응답의 `publishedReportCount`, 공개본만 모은 목록은 같은 API의 `publishedOnly=true`다(MENTOR-05, S15P31F104-246).
 운영자가 신고 판정으로 숨긴 공개본(PM-001 D7, BE-027)은 철회와 같이 공개 경로(공개본 조회, 리포트 상세의 공개본, 단지별 `publicationId`, 챗봇 공개 사진)에서 빠지고 새 사본 URL도 발급하지 않는다. 숨김은 `status`를 바꾸지 않는다.
 모든 API는 앱 로그인이 필요하다(미인증 `401`, 탈퇴·비활성 회원은 공통 필터가 `403 AUTH_MEMBER_WITHDRAWN`). 없는 리포트·공개본은 `404 REPORT_NOT_FOUND`. 공개본 조회 응답은 사본 서명 URL이 있어 `Cache-Control: no-store`다.
 
@@ -37375,19 +37387,23 @@ POST 요청:
 | --- | --- | --- | --- |
 | GET | `/api/v1/reports/{reportId}/publication/preview` | 임장 참여자·스터디장 | 공개 전 점검(저장 안 함) |
 | PUT | `/api/v1/reports/{reportId}/publication/consent` | 기록 작성자 본인 | 내 기록 공개 동의 |
-| PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 비식별 사본 승인 |
+| PUT | `/api/v1/reports/{reportId}/publication/photo-visibility` | 스터디장 | 사진 공개 예/아니오(S15P31F104-289). 끄면 사진이 든 공개본을 내림 |
+| PUT | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 승인. 공개 기준 아님 |
 | POST | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 만들기 |
 | GET | `/api/v1/report-publications/{publicationId}` | 로그인 회원 누구나 | 공개본 조회 |
 | DELETE | `/api/v1/reports/{reportId}/publication` | 스터디장 | 공개본 철회 |
 | DELETE | `/api/v1/reports/{reportId}/publication/consent` | 임장 참여자 본인 | 내 기록 공개 동의 철회 |
-| DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 사진 작성자 본인 | 내 사진 사본 승인 철회 |
-| GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 사진 작성자 본인 | 원본·최신 사본 비교(FE-004) |
-| POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 사진 작성자 본인 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
+| DELETE | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 승인 철회 |
+| GET | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/review` | 스터디장 | 최신 사본 확인(원본은 스터디장 본인 사진만, FE-004) |
+| POST | `/api/v1/reports/{reportId}/publication/photos/{fieldRecordId}/redactions` | 스터디장 | 사본 추가 가림·확인 필요 사본 확인(FE-004) |
 | PUT | `/api/v1/reports/{reportId}/publication/text-overrides` | 스터디장 | 개인정보 확인이 필요한 공개 문장 가리기(BE-010) |
 | DELETE | `/api/v1/reports/{reportId}/publication/text-overrides?fieldKey=` | 스터디장 | 문장 가리기 되돌리기(BE-010) |
-| GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 본인 | 리포트 생성 전 내 사진·공개 승인 상태 |
-| PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 사진 공개 미리 승인 |
-| DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 사진 작성자 본인 | 리포트 생성 전 미리 승인 철회 |
+| GET | `/api/v1/studies/{studyId}/field-visit/publication-photos` | 진행 중인 임장 참여자 | 리포트 생성 전 사진 목록(스터디장에게만, 스터디원은 빈 목록)·`photosPublic` |
+| PUT | `/api/v1/studies/{studyId}/field-visit/photo-publication` | 스터디장 | 리포트 생성 전 사진 공개 예/아니오 `{"photosPublic": true}`(S15P31F104-289) |
+| PUT | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 스터디장 | (사용 중단) 사진 한 장 미리 승인 |
+| DELETE | `/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}` | 스터디장 | (사용 중단) 미리 승인 철회 |
+
+사진 공개 방식(2026-11-12, S15P31F104-289 진우 님 결정): 사진은 스터디장이 임장마다 **예/아니오 하나**(`field_session.photos_public`, V117)로 정한다. 예면 스터디장이 리포트를 공개하는 순간 가리기가 끝난(READY) 최신 사본이 모두 공개본에 들어가고, 가리는 중·확인 필요·실패 사진은 빠진다. 사진별 승인 기록은 공개 기준이 아니다. 사진 목록·가림 확인·조정은 스터디장만 하고, 다른 사람 사진의 원본 URL은 주지 않는다(`originalUrl: null`). 기록(글) 공개 동의는 지금처럼 작성자마다 한다.
 
 리포트 생성 전 사진 공개 미리 승인(2026-11-09, 박진우 님 요청 "리포트 생성 전에 사진 공개 여부 결정"):
 

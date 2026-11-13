@@ -77,8 +77,9 @@ class ReportPhotoRedactionServiceTest {
         Member active = mock(Member.class);
         when(active.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(members.findById(anyLong())).thenReturn(Optional.of(active));
+        // 사진 공개·가림 조정은 스터디장이 한다(S15P31F104-289). 이 시험의 사진 작성자가 스터디장이다.
         SourceRow source = new SourceRow(REPORT, SESSION, ReportStatus.DONE, "COMPLETED",
-                OffsetDateTime.parse("2026-11-04T10:00:00+09:00"), "{}", 1L, true);
+                OffsetDateTime.parse("2026-11-04T10:00:00+09:00"), "{}", AUTHOR, true);
         when(publications.findSource(REPORT)).thenReturn(Optional.of(source));
         when(publications.findSourceForUpdate(REPORT)).thenReturn(Optional.of(source));
         when(files.findByIdForUpdate(PHOTO)).thenReturn(Optional.of(mock(FileMeta.class)));
@@ -90,10 +91,10 @@ class ReportPhotoRedactionServiceTest {
     }
 
     @Test
-    void 작성자가_아니면_403이고_URL을_발급하지_않는다() {
+    void 스터디장이_아니면_403이고_URL을_발급하지_않는다() {
         target(target(AUTHOR + 1, FileDerivativeStatus.READY));
 
-        assertThatThrownBy(() -> service.review(AUTHOR, REPORT, RECORD))
+        assertThatThrownBy(() -> service.review(AUTHOR + 1, REPORT, RECORD))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
         verifyNoInteractions(urls);
@@ -112,6 +113,11 @@ class ReportPhotoRedactionServiceTest {
         assertThat(pending.originalUrl()).isNotNull();
         assertThat(pending.copyUrl()).isNull();
         assertThat(pending.redactable()).isFalse();
+        // 스터디장이 다른 사람 사진을 보면 가린 사본만 주고 원본은 주지 않는다.
+        target(target(AUTHOR + 1, FileDerivativeStatus.READY));
+        ReportPhotoReviewResponse others = service.review(AUTHOR, REPORT, RECORD);
+        assertThat(others.originalUrl()).isNull();
+        assertThat(others.copyUrl()).isEqualTo("https://media.test/" + BASE_FILE);
     }
 
     @Test

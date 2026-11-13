@@ -17,7 +17,8 @@ export interface PhotoReview {
   derivativeId: number | null;
   derivativeVersion: number | null;
   derivativeStatus: DerivativeStatus | string | null;
-  originalUrl: string;
+  /** 스터디장 본인이 찍은 사진일 때만 있다(다른 사람 사진은 null, S15P31F104-289). */
+  originalUrl: string | null;
   originalUrlExpiresAt: string | null;
   /** READY·REVIEW_REQUIRED 사본일 때만 있다. */
   copyUrl: string | null;
@@ -145,32 +146,72 @@ export function imageBoxToView(box: ImageBox, frame: ImageFrame): ImageBox | nul
 export function toImageBox(box: readonly number[]): ImageBox | null {
   const [x, y, width, height] = box;
   if (box.length !== 4 || !box.every(Number.isFinite)) return null;
-  if (x === undefined || y === undefined || width === undefined || height === undefined) return null;
+  if (x === undefined || y === undefined || width === undefined || height === undefined)
+    return null;
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
-/** 가리기 취소를 요청할 수 있는 상자. 사본을 볼 수 있을 때만. */
+/** 가리기 취소를 요청할 수 있는 상자. 사본을 볼 수 있고, 아직 조정하지 않은 사본일 때만(서버 adjustable과 같은 기준). */
 export function releasableBoxes(review: PhotoReview): DetectedBox[] {
-  if (!review.redactable || review.copyUrl === null) return [];
+  if (!review.redactable || review.copyUrl === null || review.release) return [];
   return (review.detectedBoxes ?? []).filter((box) => box.releasable && toImageBox(box.box));
 }
 
 export const boxKey = (box: BoxRef) => `${box.kind}:${box.index}`;
+
+/** 화면에 그린 상자를 누르기 쉽게 가운데를 그대로 두고 최소 크기(기본 44)까지 넓힌 터치 영역. */
+export function touchTarget(rect: ImageBox, min = 44): ImageBox {
+  const width = Math.max(rect.width, min);
+  const height = Math.max(rect.height, min);
+  return {
+    x: rect.x - (width - rect.width) / 2,
+    y: rect.y - (height - rect.height) / 2,
+    width,
+    height,
+  };
+}
+
+/**
+ * 가림 조정 화면의 주 버튼. 고른 곳이 있으면 "보이게 하기", 없고 잘 가려진 사본을 다 불러와 봤으면
+ * "잘 가려졌어요"(확인하고 닫기), 그 밖에는 누를 수 없음.
+ */
+export function releaseSheetAction(input: {
+  picks: number;
+  review: Pick<PhotoReview, 'derivativeId' | 'derivativeStatus' | 'copyUrl'> | null | undefined;
+  copyLoaded: boolean;
+  canApprove: boolean;
+}): 'release' | 'approve' | 'none' {
+  const { picks, review, copyLoaded, canApprove } = input;
+  if (picks > 0) return 'release';
+  if (
+    canApprove &&
+    copyLoaded &&
+    review?.derivativeStatus === 'READY' &&
+    review.derivativeId !== null &&
+    Boolean(review.copyUrl)
+  ) {
+    return 'approve';
+  }
+  return 'none';
+}
+
+export const boxKindLabel = (kind: string) => (kind === 'PLATE' ? '번호판' : '얼굴');
 
 /** 가리기 취소 결과 안내. 보여 줄 게 없으면 null. */
 export function releaseResultMessage(release: ReleaseState | null | undefined): string | null {
   if (!release) return null;
   if (release.failed) {
     return release.pending
-      ? '가리기 취소를 처리하지 못해 원래대로 다시 가리는 중이에요.'
-      : '가리기 취소를 처리하지 못해 원래대로 다시 가렸어요.';
+      ? '변경하지 못해서 원래대로 가리는 중이에요.'
+      : '변경하지 못해서 원래대로 가려 두었어요.';
   }
-  if (release.pending) return '고른 곳의 가리기를 푸는 중이에요. 잠시만 기다려 주세요.';
+  if (release.pending) return '선택한 부분을 다시 보이게 하는 중이에요. 잠시만 기다려 주세요.';
   const released = release.results.filter((result) => result.released).length;
   const kept = release.results.length - released;
-  if (released > 0 && kept === 0) return `${released}곳의 가리기를 풀었어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
-  if (released === 0) return '사람 얼굴·번호판으로 보여서 가리기를 풀 수 없었어요.';
-  return `${released}곳은 풀었고, ${kept}곳은 사람 얼굴·번호판으로 보여 계속 가렸어요. 공개하려면 새 사본을 다시 승인해 주세요.`;
+  if (released > 0 && kept === 0)
+    return `${released}곳을 다시 보이게 했어요. 리포트를 공개하면 새 사본이 들어가요.`;
+  if (released === 0) return '얼굴이나 번호판일 수 있어서 그대로 가려 두었어요.';
+  return `${released}곳은 다시 보이게 했고, ${kept}곳은 얼굴·번호판일 수 있어 그대로 두었어요. 리포트를 공개하면 새 사본이 들어가요.`;
 }
 
 /** 영역을 더 그릴 수 있는지(서버 최대 개수). */
@@ -201,8 +242,8 @@ export function reviewStatusMessage(review: PhotoReview): string {
 
 /** 추가 가림 결과 안내. */
 export function redactionResultMessage(result: RedactionResult, confirmedOnly: boolean): string {
-  if (confirmedOnly) return '확인했어요. 공개하려면 사진을 승인해 주세요.';
+  if (confirmedOnly) return '확인했어요. 사진 공개가 켜져 있으면 리포트를 공개할 때 함께 들어가요.';
   return result.publicationWithdrawn
-    ? '더 가린 사본을 만들었어요. 이전 사본이 공개 중이라 공개를 내렸어요. 새 사본을 승인한 뒤 스터디장이 다시 공개할 수 있어요.'
-    : '더 가린 사본을 만들었어요. 공개하려면 새 사본을 다시 승인해 주세요.';
+    ? '더 가린 사본을 만들었어요. 이전 사본이 공개 중이라 공개를 내렸어요. 스터디장이 다시 공개하면 새 사본이 들어가요.'
+    : '더 가린 사본을 만들었어요. 리포트를 공개하면 새 사본이 들어가요.';
 }

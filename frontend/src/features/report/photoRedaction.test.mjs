@@ -10,6 +10,8 @@ import {
   MAX_REDACTION_BOXES,
   redactionResultMessage,
   releasableBoxes,
+  releaseSheetAction,
+  touchTarget,
   releaseResultMessage,
   reviewStatusMessage,
   toImageBox,
@@ -72,7 +74,7 @@ test('사본 상태와 결과 안내 문구', () => {
   assert.match(reviewStatusMessage({ derivativeStatus: 'FAILED' }), /공개 리포트에서 빠져요/);
   assert.match(reviewStatusMessage({ derivativeStatus: null }), /사본이 없어요/);
   assert.match(redactionResultMessage({ publicationWithdrawn: true }, false), /공개를 내렸어요/);
-  assert.match(redactionResultMessage({ publicationWithdrawn: false }, false), /다시 승인/);
+  assert.match(redactionResultMessage({ publicationWithdrawn: false }, false), /새 사본이 들어가요/);
   assert.match(redactionResultMessage({ publicationWithdrawn: false }, true), /확인했어요/);
 });
 
@@ -102,13 +104,13 @@ test('가리기 취소 시트 사진은 줄여 불러오지 않아 점선 상자
 test('가리기 취소 결과 문구', () => {
   const result = (released) => ({ kind: 'FACE', box: [0, 0, 1, 1], released, reason: null });
   assert.equal(releaseResultMessage(null), null);
-  assert.match(releaseResultMessage({ pending: true, failed: false, results: [] }), /푸는 중/);
-  assert.match(releaseResultMessage({ pending: false, failed: true, results: [] }), /다시 가렸어요/);
-  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(true)] }), /1곳의 가리기를 풀었어요/);
-  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(false)] }), /풀 수 없었어요/);
+  assert.match(releaseResultMessage({ pending: true, failed: false, results: [] }), /다시 보이게 하는 중/);
+  assert.match(releaseResultMessage({ pending: false, failed: true, results: [] }), /원래대로 가려 두었어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(true)] }), /1곳을 다시 보이게 했어요/);
+  assert.match(releaseResultMessage({ pending: false, failed: false, results: [result(false)] }), /그대로 가려 두었어요/);
   assert.match(
     releaseResultMessage({ pending: false, failed: false, results: [result(true), result(false)] }),
-    /1곳은 풀었고, 1곳은/,
+    /1곳은 다시 보이게 했고, 1곳은/,
   );
 });
 
@@ -122,4 +124,22 @@ test('가림 편집 사진은 줄여 불러오지 않아 onLoad 크기가 사본
   );
   assert.match(source, /allowDownscaling=\{false\}/);
   assert.match(source, /setNatural\(\{ width: event\.source\.width, height: event\.source\.height \}\)/);
+});
+
+test('작은 상자는 가운데를 두고 누르기 쉬운 크기까지 넓힌다', () => {
+  assert.deepEqual(touchTarget({ x: 100, y: 50, width: 10, height: 20 }), { x: 83, y: 38, width: 44, height: 44 });
+  assert.deepEqual(touchTarget({ x: 0, y: 0, width: 80, height: 60 }), { x: 0, y: 0, width: 80, height: 60 });
+});
+
+test('가림 조정 주 버튼: 고른 곳이 있으면 보이게 하기, 없으면 확인한 사본을 그대로 승인', () => {
+  const review = { derivativeId: 7, derivativeStatus: 'READY', copyUrl: 'https://copy' };
+  const base = { picks: 0, review, copyLoaded: true, canApprove: true };
+  assert.equal(releaseSheetAction({ ...base, picks: 2 }), 'release');
+  assert.equal(releaseSheetAction(base), 'approve');
+  // 사본을 다 불러와 보기 전, 승인할 수 없는 화면, 확인 필요·처리 중 사본은 승인하지 않는다.
+  assert.equal(releaseSheetAction({ ...base, copyLoaded: false }), 'none');
+  assert.equal(releaseSheetAction({ ...base, canApprove: false }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: { ...review, derivativeStatus: 'REVIEW_REQUIRED' } }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: { ...review, copyUrl: null } }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: null }), 'none');
 });

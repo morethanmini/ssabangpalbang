@@ -41,6 +41,8 @@ export interface ApartmentDetail {
   latestTransactionAvailable: boolean;
   recruitingStudyCount: number | null;
   completedReportCount: number | null;
+  /** 살아 있는 공개본이 있는 리포트 수(MENTOR-05). 철회·숨김·삭제된 스터디는 빠진다. */
+  publishedReportCount: number | null;
   favoritedByMe: boolean;
 }
 
@@ -266,8 +268,10 @@ export function getApartmentReports(
   apartmentId: number,
   page = 0,
   size = 20,
+  publishedOnly = false,
 ): Promise<PageData<ApartmentReport>> {
   const query = new URLSearchParams({ page: String(page), size: String(size) });
+  if (publishedOnly) query.set('publishedOnly', 'true');
 
   return get<PageData<ApartmentReport>>(
     `/api/v1/apartments/${apartmentId}/reports?${query.toString()}`,
