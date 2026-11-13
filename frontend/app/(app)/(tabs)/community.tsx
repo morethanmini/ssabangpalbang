@@ -25,7 +25,6 @@ import Animated, {
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -62,10 +61,6 @@ import { SanctionBanner } from '@/features/sanction/SanctionBanner';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
-const SWIPE_DISTANCE_THRESHOLD = 80;
-const SWIPE_VELOCITY_THRESHOLD = 700;
-const SWIPE_FAST_DISTANCE_THRESHOLD = 36;
-const SWIPE_DIRECTION_RATIO = 1.2;
 
 // 카테고리 필터 pill. 전체는 UI 상 분류, 자유게시판/정보게시판은 게시판(boardType)에 대응.
 // 리포트는 별도 boardType이 아니라 INFORMATION 게시판의 자동 생성 글(isAutoReport)이라,
@@ -715,10 +710,8 @@ export default function CommunityScreen() {
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const isNavigatingRef = useRef(false);
-  const searchInputRef = useRef<TextInput>(null);
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryKey>('ALL');
-  const [shouldOpenPostComposer, setShouldOpenPostComposer] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -914,7 +907,6 @@ export default function CommunityScreen() {
         setSearchQuery('');
         return false;
       }
-      requestAnimationFrame(() => searchInputRef.current?.focus());
       return true;
     });
   }, []);
@@ -1009,7 +1001,6 @@ export default function CommunityScreen() {
   useFocusEffect(
     useCallback(() => {
       isNavigatingRef.current = false;
-      setShouldOpenPostComposer(false);
       // 탭 복귀 시 최신 목록 재조회(새 글/좋아요·댓글 수 반영).
       // 20초 이내 재방문은 생략해 불필요한 네트워크·이미지 깜빡임을 줄입니다.
       refetchOnFocusIfStale(
@@ -1020,38 +1011,7 @@ export default function CommunityScreen() {
     }, [queryClient, sessionVersion]),
   );
 
-  useEffect(() => {
-    if (!shouldOpenPostComposer) {
-      return;
-    }
-
-    openPostComposer();
-  }, [openPostComposer, shouldOpenPostComposer]);
-
-  const composeSwipeGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX(-22)
-        .failOffsetX(20)
-        .failOffsetY([-18, 18])
-        .runOnJS(true)
-        .onEnd(({ translationX, translationY, velocityX }) => {
-          const isClearlyHorizontal =
-            Math.abs(translationX) > Math.abs(translationY) * SWIPE_DIRECTION_RATIO;
-          const meetsDistance = translationX <= -SWIPE_DISTANCE_THRESHOLD;
-          const meetsVelocity =
-            translationX <= -SWIPE_FAST_DISTANCE_THRESHOLD &&
-            velocityX <= -SWIPE_VELOCITY_THRESHOLD;
-
-          if (isClearlyHorizontal && (meetsDistance || meetsVelocity)) {
-            setShouldOpenPostComposer(true);
-          }
-        }),
-    [],
-  );
-
   return (
-    <GestureDetector gesture={composeSwipeGesture}>
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         {/* 커뮤니티 배경 글로우는 라임(노란) 톤 유지 — 공용 컴포넌트 기본(민트) 대신 색 지정. */}
         <ScreenGlowBackground color="#EBF593" />
@@ -1077,7 +1037,7 @@ export default function CommunityScreen() {
                   onChangeText={setSearchQuery}
                   placeholder="제목·내용 검색"
                   placeholderTextColor={MUTED_TEXT_COLOR}
-                  ref={searchInputRef}
+                  autoFocus
                   returnKeyType="search"
                   style={styles.searchInput}
                   value={searchQuery}
@@ -1207,8 +1167,7 @@ export default function CommunityScreen() {
             </>
           )}
 
-          {/* ⑤ "이야기 남기기" 버튼 — 지금 뜨는 이야기 아래(콘텐츠 흐름 안). */}
-          <Pressable
+          {(!isError || selectedCategory === 'RECRUIT') && <Pressable
             accessibilityRole="button"
             accessibilityLabel="이야기 남기기"
             onPress={openPostComposer}
@@ -1216,10 +1175,9 @@ export default function CommunityScreen() {
           >
             <Feather color="#FFFFFF" name="plus" size={18} />
             <Text style={styles.composeButtonText}>이야기 남기기</Text>
-          </Pressable>
+          </Pressable>}
         </ScrollView>
       </SafeAreaView>
-    </GestureDetector>
   );
 }
 
