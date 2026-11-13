@@ -67,6 +67,8 @@ import {
   type ReviewTagSummary,
 } from '@/features/member/api/myPage';
 import { myPageQueryKeys, refetchOnFocusIfStale } from '@/features/member/api/myPageQueryKeys';
+import { visitCalendarState } from '@/features/member/visitCalendarState';
+import { confirmedReviewSummary } from '@/features/member/confirmedReviewSummary';
 import {
   getCenteredCalendarRailOffset,
   type CalendarRailItemLayout,
@@ -102,7 +104,7 @@ type MyPageSectionKey = 'studies' | 'reports' | 'following';
 
 type MyPageSection = {
   key: MyPageSectionKey;
-  count: number;
+  count: number | null;
   label: string;
 };
 
@@ -349,7 +351,7 @@ function CalendarScheduleContent({
     );
   }
 
-  if (isPending) {
+  if (isPending && !calendar) {
     return (
       <View style={styles.calendarStateRow}>
         <ActivityIndicator color={PRIMARY_COLOR} size="small" />
@@ -358,7 +360,7 @@ function CalendarScheduleContent({
     );
   }
 
-  if (isError) {
+  if (isError && !calendar) {
     return (
       <View style={styles.calendarStateRow}>
         <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={18} />
@@ -375,7 +377,7 @@ function CalendarScheduleContent({
     );
   }
 
-  if (!calendar || calendar.monthlyVisitCount === 0) {
+  if (calendar?.monthlyVisitCount === 0) {
     return (
       <View style={styles.calendarStateRow}>
         <Ionicons color={MUTED_TEXT_COLOR} name="calendar-clear-outline" size={18} />
@@ -492,6 +494,7 @@ function CalendarCard({
       );
     }, [enabled, queryClient, sessionVersion, visibleMonth.month, visibleMonth.year]),
   );
+  const scheduleState = visitCalendarState(enabled, calendarQuery.data?.monthlyVisitCount, calendarQuery.isError);
   const calendarCells = getCalendarCells(visibleMonth);
   const eventDates = new Map(calendarQuery.data?.dates.map((item) => [item.date, item.visits]));
   const visitDates = (calendarQuery.data?.dates ?? [])
@@ -598,13 +601,31 @@ function CalendarCard({
         </View>
       </View>
 
+      {scheduleState === 'stale' ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="마지막으로 확인한 일정입니다. 새로고침 다시 시도"
+          onPress={() => void calendarQuery.refetch()}
+          style={styles.scheduleVisitState}
+        >
+          <Text style={styles.scheduleVisitStateText}>마지막으로 확인한 일정이에요. 다시 시도</Text>
+        </Pressable>
+      ) : null}
       {!isExpanded &&
-        (calendarQuery.isPending && enabled ? (
+        (scheduleState === 'disabled' ? (
+        <View style={styles.scheduleVisitState}>
+          <Text style={styles.scheduleVisitStateText}>로그인하면 임장 일정을 확인할 수 있어요.</Text>
+        </View>
+      ) : scheduleState === 'loading' ? (
         <View style={styles.scheduleVisitState}>
           <ActivityIndicator color={PRIMARY_COLOR} size="small" />
           <Text style={styles.scheduleVisitStateText}>다가오는 임장을 찾고 있어요.</Text>
         </View>
-      ) : activeVisits.length > 0 ? (
+      ) : scheduleState === 'error' ? (
+          <Pressable accessibilityRole="button" onPress={() => void calendarQuery.refetch()} style={styles.scheduleVisitState}>
+            <Text style={styles.scheduleVisitStateText}>일정을 불러오지 못했어요. 다시 시도</Text>
+          </Pressable>
+        ) : activeVisits.length > 0 ? (
         <View>
           {activeVisits.map((visit) => (
             <Pressable
@@ -733,7 +754,9 @@ function CalendarCard({
               );
             })
           ) : (
-            <Text style={styles.scheduleRailEmpty}>임장일 없음</Text>
+            <Text style={styles.scheduleRailEmpty}>
+              {scheduleState === 'disabled' ? '로그인 필요' : scheduleState === 'error' ? '일정 미확인' : scheduleState === 'loading' ? '조회 중' : '임장일 없음'}
+            </Text>
           )}
         </ScrollView>
         <Text
@@ -771,9 +794,9 @@ function CalendarCard({
               >
                 {!enabled
                   ? '로그인 필요'
-                  : calendarQuery.isError
-                    ? '조회 실패'
-                    : `임장 ${calendarQuery.data?.monthlyVisitCount ?? 0}건`}
+                  : calendarQuery.data
+                    ? `임장 ${calendarQuery.data.monthlyVisitCount}건`
+                    : calendarQuery.isError ? '조회 실패' : '조회 중'}
               </Text>
             </View>
           </View>
@@ -914,7 +937,7 @@ function SectionSelector({
 
           return (
             <Pressable
-              accessibilityLabel={`${section.label} ${section.count}개`}
+              accessibilityLabel={`${section.label} ${section.count === null ? '건수 미확인' : `${section.count}개`}`}
               accessibilityRole="tab"
               accessibilityState={{ selected: isSelected }}
               key={section.key}
@@ -931,7 +954,7 @@ function SectionSelector({
                   <Text
                     style={[styles.sectionCountText, isSelected && styles.sectionCountTextActive]}
                   >
-                    {section.count}
+                    {section.count ?? '—'}
                   </Text>
                 </View>
               </View>
@@ -1402,9 +1425,11 @@ function FollowingList({
 }
 
 function ProfileReputation({
+  reviewCount,
   topTags,
   onOpenReviews,
 }: {
+  reviewCount: number;
   topTags: ReviewTagSummary[];
   /** 있으면 배지를 눌러 받은 평가 목록(신고 진입점, FE-009)으로 간다. */
   onOpenReviews?: () => void;
@@ -1412,7 +1437,7 @@ function ProfileReputation({
   // 상위 1~2개만 배지로 노출해 프로필 요약이 길어지지 않게 한다.
   const badges = topTags.slice(0, 2);
 
-  if (badges.length === 0) {
+  if (reviewCount === 0) {
     return (
       <View accessibilityLabel="아직 받은 리뷰가 없어요" style={styles.reputationLine}>
         <Text style={styles.reputationHint}>아직 받은 리뷰가 없어요</Text>
@@ -1420,8 +1445,9 @@ function ProfileReputation({
     );
   }
 
-  const accessibilityLabel = `대표 태그 ${badges.map((tag) => tag.label).join(', ')}`;
-  const tags = badges.map((tag) => (
+  const countLabel = `받은 리뷰 ${reviewCount}개`;
+  const accessibilityLabel = badges.length ? `${countLabel}, 대표 태그 ${badges.map((tag) => tag.label).join(', ')}` : countLabel;
+  const tags = badges.length === 0 ? <Text style={styles.reputationHint}>{countLabel}</Text> : badges.map((tag) => (
     <View key={tag.code} style={styles.reputationTag}>
       <Text style={styles.reputationTagEmoji}>{tag.emoji}</Text>
       <Text numberOfLines={1} style={styles.reputationTagLabel}>
@@ -2054,12 +2080,10 @@ export default function MyScreen() {
         likeReceivedCount: 11,
         reviewCount: 12,
       }
-    : (memberReviewsQuery.data?.summary ??
-      profile?.reviewSummary ?? {
-        topTags: [] as ReviewTagSummary[],
-        likeReceivedCount: 0,
-        reviewCount: 0,
-      });
+    : confirmedReviewSummary(
+        { data: memberReviewsQuery.data?.summary, isSuccess: memberReviewsQuery.isSuccess, dataUpdatedAt: memberReviewsQuery.dataUpdatedAt },
+        { data: profile?.reviewSummary, isSuccess: profileQuery.isSuccess, dataUpdatedAt: profileQuery.dataUpdatedAt },
+      );
   const studies = studiesQuery.data?.pages.flatMap((page) => page.content) ?? [];
   const reports = reportsQuery.data?.pages.flatMap((page) => page.content) ?? [];
   const followings = followingsQuery.data?.pages.flatMap((page) => page.content) ?? [];
@@ -2077,10 +2101,10 @@ export default function MyScreen() {
     count: isTemporaryDevelopmentSession
       ? DEVELOPMENT_MY_PAGE_COUNTS[section.key]
       : section.key === 'studies'
-        ? (profile?.summary.studyCount ?? 0)
+        ? (profile?.summary.studyCount ?? null)
         : section.key === 'reports'
-          ? (profile?.summary.reportCount ?? 0)
-          : (profile?.summary.followingCount ?? 0),
+          ? (profile?.summary.reportCount ?? null)
+          : (profile?.summary.followingCount ?? null),
   }));
   // 원격 프로필 이미지는 Presigned 서명 쿼리가 매번 바뀌므로 쿼리 뗀 경로를 cacheKey로 고정.
   const profileImageSource: ImageProps['source'] = profile?.profileImageUrl
@@ -2285,7 +2309,7 @@ export default function MyScreen() {
   );
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
       <StatusBar style="dark" />
       <ScrollView
         contentContainerStyle={[
@@ -2303,8 +2327,8 @@ export default function MyScreen() {
           style={[
             styles.passportSection,
             {
-              minHeight: 190 + insets.top + 10,
-              paddingTop: insets.top + 10,
+              minHeight: 200,
+              paddingTop: 10,
             },
           ]}
         >
@@ -2337,7 +2361,7 @@ export default function MyScreen() {
                 )}
               </View>
               <View style={styles.profileDescription}>
-                <Text numberOfLines={1} style={styles.profileName}>
+                <Text numberOfLines={profile && !profileQuery.isError ? 1 : undefined} style={styles.profileName}>
                   {isTemporaryDevelopmentSession
                     ? '현장토끼'
                     : profileQuery.isError
@@ -2347,7 +2371,7 @@ export default function MyScreen() {
                         : '프로필 불러오는 중'}
                 </Text>
                 <View style={styles.profileMetaRow}>
-                  <Text numberOfLines={1} style={styles.profileMeta}>
+                  <Text numberOfLines={profile && !profileQuery.isError ? 1 : undefined} style={styles.profileMeta}>
                     {isTemporaryDevelopmentSession
                       ? '생활 편의와 보행을 살펴봐요'
                       : isCoreTrack
@@ -2358,7 +2382,7 @@ export default function MyScreen() {
                           ? '네트워크 연결을 확인해 주세요.'
                           : '잠시만 기다려 주세요.'}
                   </Text>
-                  {!isCoreTrack && reviewSummary.likeReceivedCount > 0 ? (
+                  {!isCoreTrack && reviewSummary && reviewSummary.likeReceivedCount > 0 ? (
                     <View
                       accessibilityLabel={`좋아요 ${reviewSummary.likeReceivedCount}`}
                       style={styles.profileMetaLike}
@@ -2370,8 +2394,9 @@ export default function MyScreen() {
                     </View>
                   ) : null}
                 </View>
-                {!isCoreTrack && (
+                {!isCoreTrack && reviewSummary && (
                   <ProfileReputation
+                    reviewCount={reviewSummary.reviewCount}
                     onOpenReviews={
                       !isTemporaryDevelopmentSession &&
                       typeof profileMemberId === 'number' &&

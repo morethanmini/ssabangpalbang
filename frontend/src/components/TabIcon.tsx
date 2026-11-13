@@ -1,10 +1,10 @@
 import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 
-// 선택된 탭: 진한 초록 글로우 위에 흰색 아이콘/라벨을 얹어 대비를 줍니다.
+// 선택된 탭: 밝은 초록 글로우 위에 짙은 초록 아이콘/라벨을 얹습니다.
 // 다른 화면(ChecklistSheet 등)에서 나브바와 글씨체·굵기·색을 맞출 때도 이 값을
 // 그대로 가져다 쓰므로 export 합니다.
-export const SELECTED_COLOR = '#FFFFFF';
+export const SELECTED_COLOR = '#103B2B';
 // 유리(블러) 탭바 위에서 기존 PLACEHOLDER(#AEBAB2)가 흐릿해 대비가 부족 →
 // 조금 더 진한 회녹색으로 조정해 비활성 아이콘/라벨 가독성 확보.
 export const INACTIVE_COLOR = '#5F6E66';
