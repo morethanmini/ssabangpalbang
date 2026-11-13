@@ -689,18 +689,22 @@ export default function SettingsScreen() {
           </>
         )}
 
-        <SectionTitle>음성 안내</SectionTitle>
-        <View style={styles.card}>
-          <NotificationRow
-            description="사진 분석과 임장 마무리 결과를 자동으로 읽어 줘요. 리포트 요약 듣기는 언제든 쓸 수 있어요."
-            icon="volume-high-outline"
-            isDisabled={!palbangiPreference.loaded}
-            isLoading={false}
-            onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
-            title="자동 음성 안내"
-            value={palbangiPreference.enabled}
-          />
-        </View>
+        {!isCoreTrack && (
+          <>
+            <SectionTitle>음성 안내</SectionTitle>
+            <View style={styles.card}>
+              <NotificationRow
+                description="사진 분석과 임장 마무리 결과를 자동으로 읽어 줘요. 리포트 요약 듣기는 언제든 쓸 수 있어요."
+                icon="volume-high-outline"
+                isDisabled={!palbangiPreference.loaded}
+                isLoading={false}
+                onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
+                title="자동 음성 안내"
+                value={palbangiPreference.enabled}
+              />
+            </View>
+          </>
+        )}
 
         <MetricsConsentSetting />
         {__DEV__ && !isCoreTrack && (
