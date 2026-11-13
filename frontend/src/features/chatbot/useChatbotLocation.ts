@@ -1,4 +1,6 @@
-import * as Location from 'expo-location';
+import { locationConsent } from '@/features/locationConsent/service';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
+import * as Location from '@/features/locationConsent/location';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { appAlert } from '@/components/AppDialog';
@@ -72,6 +74,7 @@ async function measureOnce(): Promise<MeasureResult> {
 }
 
 export function useChatbotLocation(): ChatbotLocationController {
+  const { allowed } = useLocationConsent();
   const [status, setStatus] = useState<ChatbotLocationStatus>('idle');
   const [location, setLocation] = useState<ChatbotLocation | null>(null);
   const mountedRef = useRef(true);
@@ -83,6 +86,17 @@ export function useChatbotLocation(): ChatbotLocationController {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(
+    () =>
+      locationConsent.subscribe(() => {
+        if (!locationConsent.allowed()) {
+          setLocation(null);
+          setStatus('idle');
+        }
+      }),
+    [],
+  );
 
   const apply = useCallback((result: MeasureResult) => {
     if (!mountedRef.current) return;
@@ -128,7 +142,7 @@ export function useChatbotLocation(): ChatbotLocationController {
   }, []);
 
   const resolveForSend = useCallback(async () => {
-    if (location === null) return null;
+    if (!locationConsent.allowed() || location === null) return null;
     if (!isLocationExpired(location, Date.now())) return location;
 
     // 받아 둔 위치가 만료됐으면 보내기 전에 다시 잰다. 그사이 권한을 끈 경우("이번만 허용"
@@ -149,5 +163,11 @@ export function useChatbotLocation(): ChatbotLocationController {
     }
   }, [apply, location]);
 
-  return { status, location, requestCurrentLocation, switchToApartmentCenter, resolveForSend };
+  return {
+    status: allowed ? status : 'idle',
+    location: allowed ? location : null,
+    requestCurrentLocation,
+    switchToApartmentCenter,
+    resolveForSend,
+  };
 }
