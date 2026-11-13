@@ -2,6 +2,7 @@ import { LocationConsentSetting } from '@/features/locationConsent/LocationConse
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
@@ -843,6 +844,11 @@ export default function SettingsScreen() {
 
         <Text style={styles.appInfo}>
           싸방팔방 {appVersion}
+          {Platform.OS === 'ios' && Updates.isEnabled && (
+            Updates.isEmbeddedLaunch
+              ? '\n현재 업데이트 · 기본 설치 버전'
+              : '\n현재 업데이트 · ' + (Updates.updateId?.slice(-12) ?? '확인 불가')
+          )}
           {'\n'}문의 {SUPPORT_EMAIL}
         </Text>
       </ScrollView>
