@@ -31,4 +31,6 @@ public interface MemberStudyRow {
     Long getPendingReviewCount();
 
     Boolean getHasReturnableFieldVisit();
+
+    Boolean getFieldVisitEnded();
 }

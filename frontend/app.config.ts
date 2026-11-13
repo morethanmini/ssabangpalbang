@@ -316,6 +316,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
 
   plugins: [
+    './plugins/with-mapbox-location-lifecycle',
     'expo-router',
     ['./plugins/with-installed-related-apps', { origin: APP_LINK_ORIGIN }],
     'expo-secure-store',

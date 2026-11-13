@@ -196,7 +196,7 @@ function RealPostDetailScreen({ rawPostId }: { rawPostId?: string }) {
     }
     router.replace({
       pathname: '/(app)/report/[reportId]',
-      params: { reportId: String(redirectReportId) },
+      params: { reportId: String(redirectReportId), fromTab: 'community' },
     });
   }, [redirectReportId, router]);
 
