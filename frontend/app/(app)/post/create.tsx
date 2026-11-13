@@ -7,6 +7,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   Pressable,
   ScrollView,
@@ -31,6 +32,7 @@ import {
 } from '@/constants/colors';
 import { useApartmentRegionSearch } from '@/features/apartment/api/useApartmentSearch';
 import type { CommunityBoardType } from '@/features/community/api/types';
+import { EMPTY_POST_DRAFT, hasPostDraftChanges, type PostDraftValues } from '@/features/community/postDraftChanges';
 import { useCommunityPost } from '@/features/community/api/useCommunityPost';
 import {
   useCreateCommunityPost,
@@ -111,6 +113,7 @@ export default function CreatePostScreen() {
   // 아예 보내지 않아(백엔드는 fileIds 미포함 시 기존 첨부를 그대로 유지) 불필요한
   // 삭제·재생성을 피합니다.
   const initialFileIdsRef = useRef<number[]>([]);
+  const initialDraftRef = useRef<PostDraftValues>(EMPTY_POST_DRAFT);
   const postQuery = useCommunityPost(
     isEditRequested ? editPostId : undefined,
   );
@@ -124,7 +127,8 @@ export default function CreatePostScreen() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
-  const [shouldGoBack, setShouldGoBack] = useState(false);
+  const [swipeExitRequest, setSwipeExitRequest] = useState(0);
+  const handledSwipeExit = useRef(0);
   // 정보게시판 글에만 붙이는 연결 아파트(선택). 자유게시판으로 바꾸면 초기화한다.
   const [selectedApartment, setSelectedApartment] = useState<{
     apartmentId: number;
@@ -135,6 +139,8 @@ export default function CreatePostScreen() {
   const isInformationBoard = category === '정보게시판';
   const apartmentSearch = useApartmentRegionSearch({ keyword: apartmentQuery });
   const apartmentResults = apartmentSearch.data?.content ?? [];
+  const showApartmentRetry = apartmentQuery.trim().length > 0 && apartmentSearch.isError &&
+    !apartmentSearch.isFetching && apartmentResults.length === 0;
 
   // edge-to-edge + New Arch에선 adjustResize가 창을 줄여주지 않아 키보드가 하단 바를 덮음.
   // reanimated useAnimatedKeyboard로 키보드 높이를 UI 스레드에서 구독 → 화면 전체를 그만큼 위로
@@ -211,6 +217,8 @@ export default function CreatePostScreen() {
       })),
     );
     initialFileIdsRef.current = existing.map((item) => item.fileId);
+    initialDraftRef.current = { title: editPost.title, body: editPost.content, category: categoryForBoard(editPost.boardType),
+      apartmentId: editPost.apartment?.apartmentId, photoIds: initialFileIdsRef.current };
   }, [editPost, editPostId]);
 
   const uploadPhoto = useCallback(
@@ -308,7 +316,7 @@ export default function CreatePostScreen() {
     setPhotos((current) => current.filter((photo) => photo.key !== key));
   }, []);
 
-  const goBack = useCallback(() => {
+  const leaveEditor = useCallback(() => {
     if (isNavigatingRef.current) {
       return;
     }
@@ -323,20 +331,37 @@ export default function CreatePostScreen() {
     router.replace('/(app)/(tabs)/community');
   }, [router]);
 
+  const goBack = useCallback(() => {
+    if (isSubmittingRef.current) return;
+    const dirty = hasPostDraftChanges(initialDraftRef.current, {
+      category, title, body, apartmentId: selectedApartment?.apartmentId,
+      photoIds: photos.map(p => p.status === 'ready' ? p.fileId : null),
+    });
+    if (!dirty) return leaveEditor();
+    appAlert('작성 중인 글을 닫을까요?', '나가면 저장하지 않은 내용이 사라져요.', [
+      { text: '계속 작성', style: 'cancel' },
+      { text: '나가기', style: 'destructive', onPress: leaveEditor },
+    ]);
+  }, [body, category, leaveEditor, photos, selectedApartment, title]);
+
+  useFocusEffect(useCallback(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
+    return () => sub.remove();
+  }, [goBack]));
+
   useFocusEffect(
     useCallback(() => {
       isNavigatingRef.current = false;
-      setShouldGoBack(false);
     }, []),
   );
 
-  useEffect(() => {
-    if (!shouldGoBack) {
-      return;
-    }
 
+  // Gesture 팩토리에서는 이탈 이벤트만 발행하고, 최신 폼 검사는 이벤트마다 한 번만 한다.
+  useEffect(() => {
+    if (swipeExitRequest === handledSwipeExit.current) return;
+    handledSwipeExit.current = swipeExitRequest;
     goBack();
-  }, [goBack, shouldGoBack]);
+  }, [swipeExitRequest, goBack]);
 
   const communitySwipeGesture = useMemo(
     () =>
@@ -353,7 +378,7 @@ export default function CreatePostScreen() {
             translationX >= SWIPE_FAST_DISTANCE_THRESHOLD && velocityX >= SWIPE_VELOCITY_THRESHOLD;
 
           if (isClearlyHorizontal && (meetsDistance || meetsVelocity)) {
-            setShouldGoBack(true);
+            setSwipeExitRequest((request) => request + 1);
           }
         }),
     [],
@@ -593,25 +618,35 @@ export default function CreatePostScreen() {
                       </View>
                     ) : (
                       <>
-                        <TextInput
-                          accessibilityLabel="아파트 검색"
-                          onBlur={() => {
-                            setIsInputFocused(false);
-                          }}
-                          onChangeText={setApartmentQuery}
-                          onFocus={() => {
-                            setIsInputFocused(true);
-                          }}
-                          placeholder="아파트 이름으로 검색"
-                          placeholderTextColor={MUTED_TEXT_COLOR}
-                          returnKeyType="search"
-                          style={styles.titleInput}
-                          value={apartmentQuery}
-                        />
+                        <View style={styles.aptSearchField}>
+                          <TextInput
+                            accessibilityLabel="아파트 검색"
+                            onBlur={() => setIsInputFocused(false)}
+                            onChangeText={setApartmentQuery}
+                            onFocus={() => setIsInputFocused(true)}
+                            placeholder="아파트 이름으로 검색"
+                            placeholderTextColor={MUTED_TEXT_COLOR}
+                            returnKeyType="search"
+                            style={[styles.titleInput, styles.aptSearchInput]}
+                            value={apartmentQuery}
+                          />
+                          {showApartmentRetry && (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="단지 검색 다시 시도"
+                              onPress={() => void apartmentSearch.refetch()}
+                              style={({ pressed }) => [styles.aptRetry, pressed && styles.pressed]}
+                            >
+                              <Text style={styles.aptRetryLabel}>다시 시도</Text>
+                            </Pressable>
+                          )}
+                        </View>
                         {apartmentQuery.trim().length > 0 ? (
                           <View style={styles.aptResults}>
                             {apartmentSearch.isFetching && apartmentResults.length === 0 ? (
                               <Text style={styles.aptHint}>검색 중…</Text>
+                            ) : showApartmentRetry ? (
+                              <Text accessibilityLiveRegion="polite" style={styles.aptHint}>단지를 불러오지 못했어요.</Text>
                             ) : apartmentResults.length === 0 ? (
                               <Text style={styles.aptHint}>검색 결과가 없어요.</Text>
                             ) : (
@@ -996,6 +1031,21 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     backgroundColor: SOFT_INPUT_BG,
   },
+  aptSearchField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: SOFT_INPUT_BG,
+    borderRadius: 16,
+  },
+  aptSearchInput: { flex: 1, minWidth: 0 },
+  aptRetry: {
+    minHeight: 48,
+    minWidth: 48,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  aptRetryLabel: { color: INK_COLOR, fontSize: 14, fontFamily: 'IBMPlexSansKR_600SemiBold' },
   aptSelected: {
     flexDirection: 'row',
     alignItems: 'center',

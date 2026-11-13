@@ -477,8 +477,8 @@ export default function WishlistScreen() {
   const placeCards: CardVM[] = apartments.map((item, index) => apartmentToCard(item, index));
   const reportCards: CardVM[] = reports.map((item, index) => reportToCard(item, index));
 
-  const placeCount = apartmentsQuery.data?.pages[0]?.totalElements ?? apartments.length;
-  const reportCount = reportsQuery.data?.pages[0]?.totalElements ?? reports.length;
+  const placeCount = apartmentsQuery.data?.pages[0]?.totalElements ?? '—';
+  const reportCount = reportsQuery.data?.pages[0]?.totalElements ?? '—';
 
   const isPlaces = activeTab === 'PLACES';
   const cards = isPlaces ? placeCards : reportCards;
