@@ -405,15 +405,17 @@ export default function FieldSessionScreen() {
    * 임장 이동 궤적 기록 시작(FE-018). 수집기는 이 화면이 아니라 모듈이 들고 있어서,
    * 채팅·스터디 상세 등으로 잠깐 빠져나가도 기록이 끊기지 않습니다. 그래서 여기서
    * 정리(stop)하지 않고, 임장을 실제로 끝낼 때(ChecklistSheet) 한 번만 멈춥니다.
-   * 여러 번 호출돼도 러너가 같은 세션·같은 모드면 구독을 새로 만들지 않습니다.
+   * 재진입할 때는 경로를 유지한 채 GPS 서비스를 복구합니다. blur에서는 중지하지 않습니다.
    */
-  useEffect(() => {
-    const sessionId = params.sessionId;
-    if (!sessionId) return;
-    if (!isDeveloperMode && !hasLocationPermission) return;
+  useFocusEffect(
+    useCallback(() => {
+      const sessionId = params.sessionId;
+      if (!sessionId) return;
+      if (!isDeveloperMode && !hasLocationPermission) return;
 
-    void startFieldTrackRunner(sessionId, { useDeveloperLocation: isDeveloperMode });
-  }, [hasLocationPermission, isDeveloperMode, params.sessionId]);
+      void startFieldTrackRunner(sessionId, { useDeveloperLocation: isDeveloperMode });
+    }, [hasLocationPermission, isDeveloperMode, params.sessionId]),
+  );
 
   // 모션 축소 설정이 켜져 있으면 걷기 애니메이션을 정지 프레임으로 대체합니다 (FE-014 예외 처리).
   useEffect(() => {
