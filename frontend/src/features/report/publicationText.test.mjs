@@ -146,28 +146,20 @@ test('가리기 전용 오류만 문구를 정하고 나머지는 공통 문구�
   assert.equal(textOverrideErrorMessage(undefined), null);
 });
 
-/** AI 서버의 고정 요약 원문(두 줄 문자열 이어 붙이기)을 읽는다. 상수가 바뀌면 이 테스트가 알린다. */
-function staticReportSummaryFromAiService() {
-  const source = readFileSync(
-    new URL('../../../../ai/app/services/report_generation.py', import.meta.url),
-    'utf8',
-  );
-  const block = source.match(/INSUFFICIENT_REPORT_SUMMARY = \(([\s\S]*?)\n\)/);
-  assert.ok(block, 'INSUFFICIENT_REPORT_SUMMARY 를 찾지 못함');
-  return [...block[1].matchAll(/"([^"]*)"/g)].map((part) => part[1]).join('');
-}
-
 test('공개 리포트 요약 아래에는 리포트 상세와 같은 AI 요약 안내가 한 번 붙는다', () => {
   assert.equal(PUBLICATION_AI_CAPTION, '스터디원의 임장 기록을 AI가 요약했어요.');
-  assert.equal(
-    publicationSummaryCaption('주차가 편하고 소음은 적다는 의견이 많았어요.'),
-    PUBLICATION_AI_CAPTION,
-  );
+  for (const source of ['AI', 'UNKNOWN', null, undefined]) {
+    assert.equal(
+      publicationSummaryCaption('주차가 편하고 소음은 적다는 의견이 많았어요.', source),
+      PUBLICATION_AI_CAPTION,
+      String(source),
+    );
+  }
 });
 
 test('요약이 없거나 가려졌으면 안내를 붙이지 않는다', () => {
   for (const summary of [null, undefined, '', '   ', '[비공개 처리됨]', ' [비공개 처리됨] ']) {
-    assert.equal(publicationSummaryCaption(summary), null);
+    assert.equal(publicationSummaryCaption(summary, 'AI'), null);
   }
 });
 
@@ -186,22 +178,22 @@ function hiddenTextFromBackend() {
 }
 
 test('서버가 가린 요약 고정 문구 아래에는 AI 요약 안내를 붙이지 않는다', () => {
-  assert.equal(publicationSummaryCaption(hiddenTextFromBackend()), null);
+  const hidden = hiddenTextFromBackend();
+  assert.equal(publicationSummaryCaption(hidden, 'AI'), null);
+  // 고정 요약 리포트를 가렸어도 가린 문구 그대로 둔다.
+  assert.equal(publicationSummaryText(hidden, 'STATIC'), hidden);
 });
 
-test('AI 없이 만든 고정 요약 리포트에는 AI가 요약했다고 쓰지 않는다', () => {
-  const staticSummary = staticReportSummaryFromAiService();
-  assert.ok(staticSummary.length > 20);
-  assert.equal(publicationSummaryCaption(staticSummary), null);
-  assert.equal(publicationSummaryCaption(`  ${staticSummary}  `), null);
-});
-
-test('공개 리포트 요약: AI 없이 만든 고정 요약은 짧은 문구로 바꾸고 AI 안내는 붙이지 않는다', () => {
-  const staticSummary = staticReportSummaryFromAiService();
+test('공개 리포트 요약: 서버가 STATIC이라고 알려 주면 짧은 문구로 바꾸고 AI 안내는 붙이지 않는다', () => {
+  const staticSummary =
+    '현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. ' +
+    '체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.';
   assert.equal(PUBLICATION_FALLBACK_SUMMARY, '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.');
-  assert.equal(publicationSummaryText(staticSummary), PUBLICATION_FALLBACK_SUMMARY);
-  assert.equal(publicationSummaryText(`  ${staticSummary}  `), PUBLICATION_FALLBACK_SUMMARY);
-  assert.equal(publicationSummaryCaption(staticSummary), null);
+  assert.equal(publicationSummaryText(staticSummary, 'STATIC'), PUBLICATION_FALLBACK_SUMMARY);
+  assert.equal(publicationSummaryCaption(staticSummary, 'STATIC'), null);
+  // 판단은 서버 값으로만 한다(문장을 비교하지 않는다).
+  assert.equal(publicationSummaryText('아무 문장', 'STATIC'), PUBLICATION_FALLBACK_SUMMARY);
+  assert.equal(publicationSummaryText(staticSummary, 'AI'), staticSummary);
   for (const word of ['TEXT', 'STT', '분석 가능한', '체크리스트 통계']) {
     assert.ok(!PUBLICATION_FALLBACK_SUMMARY.includes(word), word);
   }
@@ -209,10 +201,12 @@ test('공개 리포트 요약: AI 없이 만든 고정 요약은 짧은 문구�
 
 test('공개 리포트 요약: 일반 요약과 가린 요약은 그대로 두고, 요약이 없으면 보이지 않는다', () => {
   const summary = '주차가 편하고 소음은 적다는 의견이 많았어요.';
-  assert.equal(publicationSummaryText(summary), summary);
-  assert.equal(publicationSummaryText('[비공개 처리됨]'), '[비공개 처리됨]');
+  for (const source of ['AI', 'UNKNOWN', null, undefined]) {
+    assert.equal(publicationSummaryText(summary, source), summary);
+  }
+  assert.equal(publicationSummaryText('[비공개 처리됨]', 'AI'), '[비공개 처리됨]');
   for (const empty of [null, undefined, '', '   ']) {
-    assert.equal(publicationSummaryText(empty), null);
+    assert.equal(publicationSummaryText(empty, 'STATIC'), null);
   }
 });
 

@@ -118,8 +118,8 @@ function PublicationBody({ publication }: { publication: ReportPublication }) {
   const viewablePhotos = photos.filter((photo) => photo.url);
   const viewableUrls = viewablePhotos.map((photo) => photo.url as string);
   const visitedOn = formatKoreanDate(publication.visitedOn);
-  const summaryCaption = publicationSummaryCaption(content.summary);
-  const summaryText = publicationSummaryText(content.summary);
+  const summaryCaption = publicationSummaryCaption(content.summary, publication.summarySource);
+  const summaryText = publicationSummaryText(content.summary, publication.summarySource);
   const visibleCategories = visiblePublicationCategories(content.categories);
   const excludedLines = excludedPhotoLines(publication.excludedPhotos);
 

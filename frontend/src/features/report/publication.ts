@@ -90,6 +90,8 @@ export interface ReportPublication {
   };
   photos: PublicationPhoto[];
   excludedPhotos: ExcludedPhotoCount[];
+  /** 원본 리포트 요약을 쓴 주체(AI-014). STATIC이면 요약 원문 대신 안내 문구. 옛 서버는 없음. */
+  summarySource?: 'AI' | 'STATIC' | 'UNKNOWN' | null;
 }
 
 /** 리포트 상세(GET /api/v1/reports/{id})에 붙는 살아 있는 공개본. 비참여자에게도 같은 값이 온다. */

@@ -180,37 +180,42 @@ export function textOverrideFailureCode(ok: boolean, body: unknown): string | nu
 export const PUBLICATION_AI_CAPTION = '스터디원의 임장 기록을 AI가 요약했어요.';
 
 /**
- * 쓸 만한 기록이 없어 AI를 부르지 않고 만든 리포트의 고정 요약.
- * ai/app/services/report_generation.py INSUFFICIENT_REPORT_SUMMARY 와 같아야 한다.
- */
-const STATIC_REPORT_SUMMARY =
-  '현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. ' +
-  '체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다.';
-
-/**
  * 스터디장이 가린 문장이 공개본에서 바뀌는 고정 문구.
  * backend ReportPublicationTextFields.HIDDEN_TEXT 와 같아야 한다.
  */
 const HIDDEN_PUBLICATION_TEXT = '[비공개 처리됨]';
 
-/** 공개 리포트 요약에 붙일 안내. 요약이 없거나 가렸거나 AI 없이 만든 고정 요약이면 null. */
-export function publicationSummaryCaption(summary: string | null | undefined): string | null {
+/**
+ * 원본 리포트 요약을 쓴 주체(공개본 응답 `summarySource`, AI-014). 서버가 생성 방식 기록으로 정한다.
+ * STATIC = 쓸 만한 의견이 없어 AI 없이 만든 고정 요약(원문은 기술 문구). 화면은 요약 문장을 비교하지 않는다.
+ */
+export type PublicationSummarySource = 'AI' | 'STATIC' | 'UNKNOWN';
+
+/** 공개 리포트 요약에 붙일 안내. 요약이 없거나 가렸거나 서버가 고정 요약(STATIC)이라고 알려 주면 null. */
+export function publicationSummaryCaption(
+  summary: string | null | undefined,
+  summarySource: PublicationSummarySource | null | undefined,
+): string | null {
   const text = typeof summary === 'string' ? summary.trim() : '';
   if (!text || text === HIDDEN_PUBLICATION_TEXT) return null;
-  return text === STATIC_REPORT_SUMMARY ? null : PUBLICATION_AI_CAPTION;
+  return summarySource === 'STATIC' ? null : PUBLICATION_AI_CAPTION;
 }
 
 /** AI 요약 없이 만든 리포트의 요약 자리 문구(리포트 상세와 같음, 2026-11-11 사용자 확정). */
 export const PUBLICATION_FALLBACK_SUMMARY = '아직 의견이 충분하지 않아 요약은 제공하지 않았어요.';
 
 /**
- * 공개 리포트 요약 자리에 보일 문장. 공개본 응답에는 생성 방식 값이 없어, AI 없이 만든 고정 요약은
- * 위 STATIC_REPORT_SUMMARY(AI 서버 상수와 같은 값)로 알아보고 짧은 문구로 바꾼다. 요약이 없으면 null.
+ * 공개 리포트 요약 자리에 보일 문장. 서버가 고정 요약(STATIC)이라고 알려 주면 짧은 문구로 바꾼다
+ * (가린 요약은 그대로 [비공개 처리됨]). 요약이 없으면 null.
  */
-export function publicationSummaryText(summary: string | null | undefined): string | null {
+export function publicationSummaryText(
+  summary: string | null | undefined,
+  summarySource: PublicationSummarySource | null | undefined,
+): string | null {
   const text = typeof summary === 'string' ? summary.trim() : '';
   if (!text) return null;
-  return text === STATIC_REPORT_SUMMARY ? PUBLICATION_FALLBACK_SUMMARY : summary ?? null;
+  if (text === HIDDEN_PUBLICATION_TEXT) return summary ?? null;
+  return summarySource === 'STATIC' ? PUBLICATION_FALLBACK_SUMMARY : (summary ?? null);
 }
 
 /** 공개 리포트 분야별 카드 판단에 필요한 공개본 값. */
