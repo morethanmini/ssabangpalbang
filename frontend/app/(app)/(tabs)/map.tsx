@@ -1503,6 +1503,8 @@ export default function MapScreen() {
             ? '불러오지 못했습니다'
             : `현재 영역 ${visibleApartments.length}개 단지`;
 
+  const ornamentTop = insets.top + TOP_OVERLAY_TOP_GAP + TOP_OVERLAY_HEIGHT + 8;
+
   return (
     <View style={styles.container}>
       <Mapbox.MapView
@@ -1513,6 +1515,9 @@ export default function MapScreen() {
         // 위에서 내려다보는 모양은 평면 폴리곤과 시각적으로 동일합니다.
         styleJSON={MAP_STYLE_JSON}
         scaleBarEnabled={false}
+        // 기본 위치(왼쪽·오른쪽 아래)는 하단 시트와 탭바에 가려져, 검색창 아래로 올린다.
+        logoPosition={{ top: ornamentTop, left: 16 }}
+        attributionPosition={{ top: ornamentTop, left: 108 }}
         zoomEnabled
         scrollEnabled
         rotateEnabled
