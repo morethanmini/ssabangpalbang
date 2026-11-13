@@ -18,11 +18,20 @@ function setup() {
   const calls = { start: 0, stop: 0, track: 0, persist: 0, subscribe: 0, finish: 0, clear: 0 };
   let registered = false;
   let granted = true;
+  let consented = true;
+  let consentChanged = () => {};
   let permission = async () => ({ granted });
   let failStart = false;
   const track = { sessionId: '42', points: [[127, 37]], totalDistanceMeters: 100 };
   const context = {
     exports: {},
+    locationConsent: {
+      allowed: () => consented,
+      subscribe: (listener) => {
+        consentChanged = listener;
+        return () => {};
+      },
+    },
     Location: {
       Accuracy: { High: 4 },
       getForegroundPermissionsAsync: () => permission(),
@@ -77,6 +86,10 @@ function setup() {
     ...context.exports,
     calls,
     track,
+    setConsented(value) {
+      consented = value;
+      consentChanged();
+    },
     setGranted(value) {
       granted = value;
     },
@@ -188,6 +201,15 @@ test('재진입으로 복구한 뒤 로그아웃은 서비스를 중지하고 �
   await run.startFieldTrackRunner('42', gps);
   await run.startFieldTrackRunner('42', gps);
   run.discardFieldTrack();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(run.isRegistered(), false);
+  assert.equal(run.calls.clear, 1);
+});
+
+test('서비스 동의 철회 즉시 OS 허용 상태에서도 서비스와 임시 경로를 중지·파기한다', async () => {
+  const run = setup();
+  await run.startFieldTrackRunner('42', gps);
+  run.setConsented(false);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(run.isRegistered(), false);
   assert.equal(run.calls.clear, 1);

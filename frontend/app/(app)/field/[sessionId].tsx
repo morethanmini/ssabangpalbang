@@ -1,7 +1,9 @@
+import { locationConsent } from '@/features/locationConsent/service';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox, { type MapState, type StandardStyleConfig } from '@rnmapbox/maps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import * as Location from 'expo-location';
+import * as Location from '@/features/locationConsent/location';
 import { File, Paths } from 'expo-file-system';
 import fieldStandardSessionMapStyle from '@/assets/mapStyles/fieldStandardSessionMapStyle.json';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -242,7 +244,9 @@ export default function FieldSessionScreen() {
   const initializeDeveloperSession = useDeveloperLocationStore((state) => state.initializeSession);
   const moveDeveloperLocationBy = useDeveloperLocationStore((state) => state.moveBy);
   const isDeveloperMode = isDeveloperLocationAvailable && developerLocationEnabled;
-  const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  const [osLocationPermission, setHasLocationPermission] = useState(false);
+  const { allowed: serviceLocationAllowed } = useLocationConsent();
+  const hasLocationPermission = osLocationPermission && serviceLocationAllowed;
   const [currentCoordinate, setCurrentCoordinate] = useState<Coordinate | null>(null);
   const [isReduceMotionEnabled, setIsReduceMotionEnabled] = useState(false);
   const [is3dEnabled, setIs3dEnabled] = useState(true);
@@ -577,6 +581,17 @@ export default function FieldSessionScreen() {
     [],
   );
 
+  useEffect(
+    () =>
+      locationConsent.subscribe(() => {
+        if (!locationConsent.allowed()) {
+          setCurrentCoordinate(null);
+          currentCoordinateRef.current = null;
+        }
+      }),
+    [],
+  );
+
   const isCharacterLocated =
     (isDeveloperMode || hasLocationPermission) && currentCoordinate !== null;
   // buildPoiFilter 가 의료를 보여주는 조건과 맞춥니다: 전체 보기, 명시적으로 '의료'를
@@ -779,6 +794,7 @@ export default function FieldSessionScreen() {
             visible={false}
             minDisplacement={0}
             onUpdate={({ coords, timestamp }) => {
+              if (!locationConsent.allowed()) return;
               // iOS 는 첫 위치를 잡기 전에 좌표가 비어 있는(null) 갱신을 먼저 보냅니다. 그대로
               // 넘기면 카메라·캐릭터에 [null, null] 이 들어가 예외가 나고 지도 도형이 거부됩니다.
               if (!Number.isFinite(coords.longitude) || !Number.isFinite(coords.latitude)) return;
@@ -1109,12 +1125,8 @@ export default function FieldSessionScreen() {
         useFieldVisitParticipantCounts 가 5초마다 갱신합니다. 세션에 참여자가 한 명도
         없으면(아직 아무도 시작 안 함) 굳이 0/0 을 보여 주지 않도록 감춥니다.
       */}
-      {participantCounts !== null &&
-      participantCounts.active + participantCounts.ended > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[styles.participantPill, { top: insets.top + 8 }]}
-        >
+      {participantCounts !== null && participantCounts.active + participantCounts.ended > 0 ? (
+        <View pointerEvents="none" style={[styles.participantPill, { top: insets.top + 8 }]}>
           <View style={styles.participantActiveDot} />
           <Text style={styles.participantText}>참여 {participantCounts.active}</Text>
           <Text style={styles.participantDivider}>·</Text>
