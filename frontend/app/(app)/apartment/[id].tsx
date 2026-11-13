@@ -270,7 +270,7 @@ export default function ApartmentDetailScreen() {
     setActivePanel(null);
     router.push({
       pathname: '/(app)/report/[reportId]',
-      params: { reportId: String(reportId) },
+      params: { reportId: String(reportId), fromTab: 'map' },
     });
   };
 
