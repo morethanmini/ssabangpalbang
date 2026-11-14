@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type Href, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { appAlert } from '@/components/AppDialog';
 import {
@@ -96,6 +97,11 @@ export function ApartmentReviewFormSheet({
   const [initializedKey, setInitializedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const [trackingRating, setTrackingRating] = useState(false);
+  const onRatingChange = useCallback((rating: number) => {
+    setError(null);
+    setForm(previous => previous.rating === rating ? previous : { ...previous, rating });
+  }, []);
   const submittedRef = useRef(false);
 
   const myReviewQuery = useQuery({
@@ -120,6 +126,7 @@ export function ApartmentReviewFormSheet({
   if (!visible && initializedKey !== null) {
     setInitializedKey(null);
   }
+  if (!visible && trackingRating) setTrackingRating(false);
 
   // 다시 열면 이전 제출 표시를 지운다.
   useEffect(() => {
@@ -210,6 +217,7 @@ export function ApartmentReviewFormSheet({
       transparent
       visible={visible}
     >
+      <GestureHandlerRootView style={styles.gestureRoot}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.modalRoot}
@@ -217,7 +225,7 @@ export function ApartmentReviewFormSheet({
         <Pressable accessibilityLabel="리뷰 작성 닫기" onPress={close} style={styles.scrim} />
         <View
           accessibilityViewIsModal
-          style={[styles.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}
+          style={[styles.sheet, { paddingBottom: Math.max(8, insets.bottom) }]}
         >
           <View style={styles.handle} />
           <View style={styles.heading}>
@@ -245,106 +253,107 @@ export function ApartmentReviewFormSheet({
               <ActivityIndicator color={PRIMARY_COLOR} />
             </View>
           ) : (
-            <ScrollView
-              contentContainerStyle={styles.content}
-              keyboardShouldPersistTaps="handled"
-              style={styles.scroll}
-            >
-              <Text style={styles.description}>{description}</Text>
-              {restoredDraft ? <Text style={styles.notice}>쓰던 내용을 불러왔어요.</Text> : null}
-              {isHidden ? (
-                <Text style={[styles.notice, styles.noticeError]}>
-                  운영 정책에 따라 숨겨진 리뷰라 수정할 수 없어요. 궁금한 점은 설정의 문의하기로
-                  알려 주세요.
-                </Text>
-              ) : null}
+            <>
+              <ScrollView
+                scrollEnabled={!trackingRating}
+                contentContainerStyle={styles.content}
+                keyboardShouldPersistTaps="handled"
+                style={styles.scroll}
+              >
+                <Text style={styles.description}>{description}</Text>
+                {restoredDraft ? <Text style={styles.notice}>쓰던 내용을 불러왔어요.</Text> : null}
+                {isHidden ? (
+                  <Text style={[styles.notice, styles.noticeError]}>
+                    운영 정책에 따라 숨겨진 리뷰라 수정할 수 없어요. 궁금한 점은 설정의 문의하기로
+                    알려 주세요.
+                  </Text>
+                ) : null}
 
-              <Text style={styles.label}>별점</Text>
-              <View style={styles.ratingRow}>
+                <View style={styles.ratingHeader}>
+                  <Text style={styles.ratingLabel}>별점</Text>
+                  <Text style={styles.ratingValue}>
+                    {form.rating === null ? '선택 전' : `${formatReviewRating(form.rating)}점`}
+                  </Text>
+                </View>
                 <ReviewStarInput
                   disabled={pending || isHidden}
-                  onChange={(rating) => update({ rating })}
+                  onChange={onRatingChange}
+                  onTrackingChange={setTrackingRating}
                   rating={form.rating}
                 />
-                <Text style={styles.ratingValue}>
-                  {form.rating === null
-                    ? '별을 눌러 주세요'
-                    : `${formatReviewRating(form.rating)}점`}
-                </Text>
-              </View>
-              <Text style={styles.hint}>별의 왼쪽을 누르면 반 개, 오른쪽을 누르면 한 개예요.</Text>
-
-              <Text style={styles.label}>어떤 경험인가요?</Text>
-              <View style={styles.experienceRow}>
-                {APARTMENT_REVIEW_EXPERIENCE_OPTIONS.map((option) => {
-                  const selected = form.experienceType === option.value;
-                  return (
-                    <Pressable
-                      key={option.value}
-                      accessibilityHint={option.description}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled: pending || isHidden }}
-                      disabled={pending || isHidden}
-                      onPress={() => update({ experienceType: option.value })}
-                      style={[styles.experience, selected && styles.experienceSelected]}
-                    >
-                      <Text style={[styles.experienceTitle, selected && styles.experienceTitleOn]}>
-                        {option.label}
-                      </Text>
-                      <Text style={styles.experienceDescription}>{option.description}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.hint}>
-                본인이 고르는 값이에요. 실제 거주·임장 인증 배지는 따로 표시돼요.
-              </Text>
-              {form.experienceType === 'RESIDENT' && !isCoreTrack ? (
-                <Pressable
-                  accessibilityHint="리뷰 작성을 닫고 거주 인증 화면으로 가요. 쓰던 내용은 남아요."
-                  accessibilityRole="link"
-                  disabled={pending}
-                  onPress={() => {
-                    close();
-                    router.push(
-                      `/(app)/residence-verification?${new URLSearchParams({
-                        apartmentId: String(apartmentId),
-                        ...(apartmentName ? { apartmentName } : {}),
-                      }).toString()}` as Href,
+                <Text style={styles.label}>어떤 경험인가요?</Text>
+                <View style={styles.experienceRow}>
+                  {APARTMENT_REVIEW_EXPERIENCE_OPTIONS.map((option) => {
+                    const selected = form.experienceType === option.value;
+                    return (
+                      <Pressable
+                        key={option.value}
+                        accessibilityHint={option.description}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected, disabled: pending || isHidden }}
+                        disabled={pending || isHidden}
+                        onPress={() => update({ experienceType: option.value })}
+                        style={[styles.experience, selected && styles.experienceSelected]}
+                      >
+                        <Text
+                          style={[styles.experienceTitle, selected && styles.experienceTitleOn]}
+                        >
+                          {option.label}
+                        </Text>
+                        <Text style={styles.experienceDescription}>{option.description}</Text>
+                      </Pressable>
                     );
-                  }}
-                  style={styles.residenceLink}
-                >
-                  <Ionicons color={DARK_GREEN_COLOR} name="shield-checkmark-outline" size={16} />
-                  <Text style={styles.residenceLinkText}>
-                    거주 인증 받기 (선택) · 인증 없이도 리뷰는 남길 수 있어요
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              <Text style={styles.label}>후기 (선택)</Text>
-              <TextInput
-                accessibilityLabel="리뷰 내용(선택)"
-                editable={!pending && !isHidden}
-                maxLength={APARTMENT_REVIEW_CONTENT_MAX_LENGTH}
-                multiline
-                onChangeText={(content) => update({ content })}
-                placeholder="교통·소음·주변 시설처럼 직접 보고 느낀 점을 적어 주세요."
-                placeholderTextColor={PLACEHOLDER_COLOR}
-                style={styles.input}
-                textAlignVertical="top"
-                value={form.content}
-              />
-              <Text style={styles.counter}>
-                {`${form.content.length}/${APARTMENT_REVIEW_CONTENT_MAX_LENGTH}`}
-              </Text>
-
-              {error ? (
-                <Text accessibilityLiveRegion="polite" style={styles.error}>
-                  {error}
+                  })}
+                </View>
+                <Text style={styles.hint}>
+                  본인이 고르는 값이에요. 실제 거주·임장 인증 배지는 따로 표시돼요.
                 </Text>
-              ) : null}
+                {form.experienceType === 'RESIDENT' && !isCoreTrack ? (
+                  <Pressable
+                    accessibilityHint="리뷰 작성을 닫고 거주 인증 화면으로 가요. 쓰던 내용은 남아요."
+                    accessibilityRole="link"
+                    disabled={pending}
+                    onPress={() => {
+                      close();
+                      router.push(
+                        `/(app)/residence-verification?${new URLSearchParams({
+                          apartmentId: String(apartmentId),
+                          ...(apartmentName ? { apartmentName } : {}),
+                        }).toString()}` as Href,
+                      );
+                    }}
+                    style={styles.residenceLink}
+                  >
+                    <Ionicons color={DARK_GREEN_COLOR} name="shield-checkmark-outline" size={16} />
+                    <Text style={styles.residenceLinkText}>
+                      거주 인증 받기 (선택) · 인증 없이도 리뷰는 남길 수 있어요
+                    </Text>
+                  </Pressable>
+                ) : null}
 
+                <Text style={styles.label}>후기 (선택)</Text>
+                <TextInput
+                  accessibilityLabel="리뷰 내용(선택)"
+                  editable={!pending && !isHidden}
+                  maxLength={APARTMENT_REVIEW_CONTENT_MAX_LENGTH}
+                  multiline
+                  onChangeText={(content) => update({ content })}
+                  placeholder="교통·소음·주변 시설처럼 직접 보고 느낀 점을 적어 주세요."
+                  placeholderTextColor={PLACEHOLDER_COLOR}
+                  style={styles.input}
+                  textAlignVertical="top"
+                  value={form.content}
+                />
+                <Text style={styles.counter}>
+                  {`${form.content.length}/${APARTMENT_REVIEW_CONTENT_MAX_LENGTH}`}
+                </Text>
+
+                {error ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.error}>
+                    {error}
+                  </Text>
+                ) : null}
+              </ScrollView>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !canSubmit }}
@@ -371,15 +380,17 @@ export function ApartmentReviewFormSheet({
               >
                 <Text style={styles.laterText}>나중에 쓸게요</Text>
               </Pressable>
-            </ScrollView>
+            </>
           )}
         </View>
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  gestureRoot: { flex: 1 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   scrim: {
     position: 'absolute',
@@ -431,8 +442,20 @@ const styles = StyleSheet.create({
   },
   noticeError: { backgroundColor: ERROR_BACKGROUND_COLOR, color: ERROR_COLOR },
   label: { color: TEXT_COLOR, fontSize: 15, fontWeight: '800', marginTop: 20 },
-  ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 },
-  ratingValue: { color: LABEL_COLOR, fontSize: 14, fontWeight: '700' },
+  ratingHeader: {
+    marginTop: 20,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  ratingLabel: { color: TEXT_COLOR, fontSize: 15, fontWeight: '800' },
+  ratingValue: {
+    color: DARK_GREEN_COLOR,
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   hint: { color: MUTED_TEXT_COLOR, fontSize: 12, lineHeight: 18, marginTop: 6 },
   residenceLink: {
     marginTop: 10,

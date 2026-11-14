@@ -193,13 +193,22 @@ export function isValidReviewRating(rating: number | null): rating is number {
   return Number.isInteger(rating / APARTMENT_REVIEW_RATING_STEP);
 }
 
-/**
- * 별 하나를 눌렀을 때의 별점. 별의 왼쪽 반을 누르면 0.5 점, 오른쪽 반이면 1 점이 더해진다.
- * 첫 번째 별의 왼쪽 반(0.5점)은 서버 최소값보다 작아 1점으로 올린다.
- */
-export function ratingFromStarPress(starIndex: number, leftHalf: boolean): number {
-  const rating = starIndex + (leftHalf ? APARTMENT_REVIEW_RATING_STEP : 1);
-  return Math.min(APARTMENT_REVIEW_MAX_RATING, Math.max(APARTMENT_REVIEW_MIN_RATING, rating));
+/** 별 전체가 하나의 터치 영역이다. 같은 별은 정수 ↔ 반 점으로 전환한다. */
+export function ratingFromStarPress(starIndex: number, current: number | null): number {
+  const whole = Math.min(APARTMENT_REVIEW_MAX_RATING, Math.max(APARTMENT_REVIEW_MIN_RATING, starIndex + 1));
+  return current === whole ? Math.max(APARTMENT_REVIEW_MIN_RATING, whole - APARTMENT_REVIEW_RATING_STEP) : whole;
+}
+
+export function adjustReviewRating(current: number | null, direction: 'increment' | 'decrement') {
+  if (current === null) return APARTMENT_REVIEW_MIN_RATING;
+  const step = direction === 'increment' ? APARTMENT_REVIEW_RATING_STEP : -APARTMENT_REVIEW_RATING_STEP;
+  return Math.max(APARTMENT_REVIEW_MIN_RATING, Math.min(APARTMENT_REVIEW_MAX_RATING, current + step));
+}
+
+/** Five equal cells: left half selects half a star, right half selects a whole star. */
+export function ratingAtPosition(x: number, width: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(width) || width <= 0) return null;
+  return Math.min(5, Math.max(1, (Math.floor(x / width * 10) + 1) / 2));
 }
 
 export type StarFill = 'full' | 'half' | 'empty';

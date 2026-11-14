@@ -328,6 +328,7 @@ export default function ApartmentDetailScreen() {
     content = (
       <>
         <ApartmentDetailScene
+          motionActive={isAdvertisingFocused && isAdvertisingForeground && !activePanel && !isChatOpen && !isTransactionSheetOpen && !isReviewSheetOpen && !isReviewFormOpen}
           listingFeed={listingFeed}
           detail={detail}
           favoritePending={favoriteMutation.isPending}
@@ -335,9 +336,6 @@ export default function ApartmentDetailScreen() {
           // core 빌드는 AI 챗봇·스터디·리포트가 없어 해당 진입점을 넘기지 않습니다.
           onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
           onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
-          onOpenPublishedReports={
-            isCoreTrack ? undefined : () => setActivePanel('publishedReports')
-          }
           onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
           onOpenTransactions={() => {
             setTransactionLinkFilter(null);
@@ -387,6 +385,7 @@ export default function ApartmentDetailScreen() {
           items={activeItems}
           onClose={() => setActivePanel(null)}
           onPublicationPress={handlePublicationPress}
+          onReportFilterChange={setActivePanel}
           onReportPress={handleReportPress}
           onRetry={() => void activeQuery.refetch()}
           onStudyPress={handleStudyPress}
