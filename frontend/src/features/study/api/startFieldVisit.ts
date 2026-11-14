@@ -1,3 +1,8 @@
+import { locationConsent } from '@/features/locationConsent/service';
+import {
+  useDeveloperLocationStore,
+  isDeveloperLocationAvailable,
+} from '@/store/developerLocationStore';
 import * as Crypto from 'expo-crypto';
 
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
@@ -53,15 +58,22 @@ export async function startFieldVisit(
   try {
     response = await authenticatedFetch(
       `/api/v1/studies/${studyId}/field-visit/start`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          latitude,
-          longitude,
-          clientRequestId: Crypto.randomUUID(),
-          scheduleOverrideConfirmed,
-        }),
+      () => {
+        if (
+          !locationConsent.allowed() &&
+          !(isDeveloperLocationAvailable && useDeveloperLocationStore.getState().isEnabled)
+        )
+          throw Error('위치 이용 동의를 확인해 주세요.');
+        return {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            latitude,
+            longitude,
+            clientRequestId: Crypto.randomUUID(),
+            scheduleOverrideConfirmed,
+          }),
+        };
       },
       { expectedSessionVersion: sessionVersion, fallbackAccessToken: accessToken ?? undefined },
     );

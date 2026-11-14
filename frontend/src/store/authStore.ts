@@ -1,3 +1,5 @@
+import { setLocationConsentSession } from '@/features/locationConsent/session';
+import { decodeMemberIdFromAccessToken } from '@/lib/jwt';
 import { create } from 'zustand';
 
 import { discardApartmentReviewDrafts } from '@/features/apartmentReview/apartmentReviewDraftStorage';
@@ -115,15 +117,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     }),
 
-  expireSession: (expectedSessionVersion) =>
-    get().signOut(expectedSessionVersion),
+  expireSession: (expectedSessionVersion) => get().signOut(expectedSessionVersion),
 
   signOut: (expectedSessionVersion) =>
     queueTokenMutation(async () => {
-      if (
-        expectedSessionVersion !== undefined &&
-        get().sessionVersion !== expectedSessionVersion
-      ) {
+      if (expectedSessionVersion !== undefined && get().sessionVersion !== expectedSessionVersion) {
         return false;
       }
 
@@ -154,3 +152,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     }),
 }));
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.sessionVersion === previous.sessionVersion) return;
+  const memberId = state.accessToken ? decodeMemberIdFromAccessToken(state.accessToken) : null;
+  setLocationConsentSession(
+    state.status === 'authenticated' && memberId !== null
+      ? `${memberId}:${state.sessionVersion}`
+      : null,
+  );
+});
