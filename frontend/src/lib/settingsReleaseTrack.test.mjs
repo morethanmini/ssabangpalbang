@@ -150,9 +150,9 @@ function notificationCard(query) {
 }
 
 for (const [name, query, message, canRetry] of [
-  ['최초 조회', { isFetching: true }, '설정을 불러오는 중이에요', false],
-  ['조회 실패', { isError: true }, '설정을 불러오지 못했어요', true],
-  ['재조회 중', { isError: true, isFetching: true }, '설정을 불러오는 중이에요', false],
+  ['최초 조회', { isFetching: true }, '알림 설정을 불러오는 중이에요', false],
+  ['조회 실패', { isError: true }, '알림 설정을 불러오지 못했어요', true],
+  ['재조회 중', { isError: true, isFetching: true }, '알림 설정을 불러오는 중이에요', false],
   ['오프라인 대기', { fetchStatus: 'paused' }, '인터넷 연결을 확인해 주세요', false],
 ]) {
   test(name + '에는 항목 이름만 유지하고 스위치나 잘못된 꺼짐 상태를 제공하지 않는다', () => {

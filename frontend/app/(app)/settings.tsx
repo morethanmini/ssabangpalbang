@@ -633,10 +633,10 @@ export default function SettingsScreen() {
                     {notificationLookupState === 'loading' && (
                       <ActivityIndicator color={DARK_GREEN_COLOR} size="small" importantForAccessibility="no" />
                     )}
-                    <Text style={styles.lookupText}>
-                      {notificationLookupState === 'loading' ? '설정을 불러오는 중이에요'
+                    <Text style={[styles.settingCaption, styles.lookupText]}>
+                      {notificationLookupState === 'loading' ? '알림 설정을 불러오는 중이에요'
                         : notificationLookupState === 'offline' ? '인터넷 연결을 확인해 주세요'
-                        : '설정을 불러오지 못했어요'}
+                        : '알림 설정을 불러오지 못했어요'}
                     </Text>
                   </View>
                   {notificationLookupState === 'error' && (
@@ -1215,15 +1215,19 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: BORDER_COLOR,
   },
   lookupMessage: {
-    flexGrow: 1, flexShrink: 1, flexBasis: 160, flexDirection: 'row', alignItems: 'center',
+    flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 0, flexDirection: 'row', alignItems: 'center',
     gap: 8, paddingVertical: 12,
   },
-  lookupText: { flexShrink: 1, color: LABEL_COLOR, fontSize: 13, lineHeight: 20 },
+  lookupText: {
+    marginTop: 0, flexShrink: 1, color: LABEL_COLOR, fontSize: 14, lineHeight: 21,
+  },
   lookupRetry: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48,
     paddingHorizontal: 8, gap: 4, marginLeft: 'auto',
   },
-  lookupRetryText: { color: DARK_GREEN_COLOR, fontSize: 13, fontWeight: '700' },
+  lookupRetryText: {
+    color: DARK_GREEN_COLOR, fontSize: 14, lineHeight: 21, fontWeight: '700',
+  },
   inlineNotice: {
     minHeight: 42,
     marginTop: 9,
