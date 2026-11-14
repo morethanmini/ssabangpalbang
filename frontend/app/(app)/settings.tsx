@@ -231,6 +231,8 @@ export default function SettingsScreen() {
   const [pendingNotificationField, setPendingNotificationField] =
     useState<NotificationField | null>(null);
   const [notificationNotice, setNotificationNotice] = useState<NotificationNotice | null>(null);
+  // iOS 첫 버전은 푸시를 보내지 않고 알림 권한도 요청하지 않아, 켤 수 없는 알림 설정을 숨긴다.
+  const showNotificationSettings = !isCoreTrack && Platform.OS !== 'ios';
   const [isDeviceNotificationPermissionGranted, setIsDeviceNotificationPermissionGranted] =
     useState<boolean | null>(null);
   const withdrawalRequestInFlight = useRef(false);
@@ -582,14 +584,14 @@ export default function SettingsScreen() {
           <View style={styles.introTextArea}>
             <Text style={styles.introTitle}>필요한 설정만 간단하게</Text>
             <Text style={styles.introDescription}>
-              {isCoreTrack
+              {!showNotificationSettings
                 ? '문의·약관과 계정 상태를 여기서 관리할 수 있어요.'
                 : '알림과 계정 상태를 여기서 관리할 수 있어요.'}
             </Text>
           </View>
         </View>
 
-        {!isCoreTrack && (
+        {showNotificationSettings && (
           <>
             <SectionTitle>알림</SectionTitle>
             <View style={styles.card}>

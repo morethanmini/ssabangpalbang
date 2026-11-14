@@ -206,7 +206,7 @@ function reportToCard(item: FavoriteReport, imageIndex: number): CardVM {
     title: item.title,
     left: {
       label: '임장 포인트',
-      value: tags.length > 0 ? tags.join(' · ') : '—',
+      value: tags.length > 0 ? tags.join(' · ') : '아직 없어요',
     },
     right: {
       label: '생성 완료일',
