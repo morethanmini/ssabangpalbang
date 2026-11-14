@@ -2,6 +2,8 @@ import { appAlert } from '@/components/AppDialog';
 import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
 import BottomSheet, {
   BottomSheetFlatList,
+  BottomSheetHandle,
+  type BottomSheetHandleProps,
   type BottomSheetFlatListMethods,
 } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -12,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Keyboard,
+  BackHandler,
   Linking,
   type ListRenderItem,
   Pressable,
@@ -447,6 +449,11 @@ function apartmentRowKeyExtractor(item: ApartmentListRow | SponsoredContent): st
   return `${typeof item.id === 'string' ? 'ad' : 'apartment'}-${item.id}`;
 }
 
+function ApartmentSheetGrip(props: BottomSheetHandleProps) {
+  return <BottomSheetHandle {...props} accessible={false} accessibilityLabel="" accessibilityHint=""
+    style={styles.sheetHandleArea} indicatorStyle={styles.sheetGrip} />;
+}
+
 export default function MapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -556,6 +563,14 @@ export default function MapScreen() {
   // 임장 지도와 같은 3버튼 구성: 2D/3D · 내 위치 · 시설 필터.
   const [is3dEnabled, setIs3dEnabled] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  useFocusEffect(useCallback(() => {
+    if (!isFilterOpen) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      setIsFilterOpen(false);
+      return true;
+    });
+    return () => listener.remove();
+  }, [isFilterOpen]));
   /**
    * 지도의 현재 방위(도, 0=정북). 회전이 멈춘 onMapIdle 에서만 갱신합니다. 0 이 아니면
    * 나침반 버튼을 띄우고, 누르면 정북으로 되돌립니다.
@@ -577,6 +592,7 @@ export default function MapScreen() {
   // 검색(FE-040 / BE-041). 입력값과 실제 조회어를 분리해 두어야 디바운스 중에도
   // 입력창이 즉시 반응합니다.
   const [searchInput, setSearchInput] = useState('');
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchResults, setSearchResults] = useState<ApartmentListRow[]>([]);
   /** 검색 결과 중 좌표가 있는 것들. 지도 마커로 그립니다. */
@@ -901,17 +917,19 @@ export default function MapScreen() {
    * 2D/3D 전환. 기울기를 주면 fill-extrusion 건물이 입체로 보입니다.
    * 임장 지도와 같은 35도를 씁니다.
    */
-  const toggleMapDimension = useCallback(() => {
-    const nextIs3dEnabled = !is3dEnabled;
-    setIs3dEnabled(nextIs3dEnabled);
-    moveCamera(() =>
-      cameraRef.current?.setCamera({
-        pitch: nextIs3dEnabled ? 35 : 0,
-        animationDuration: 450,
-        animationMode: 'easeTo',
-      }),
-    );
-  }, [is3dEnabled, moveCamera]);
+  const dimensionPitch = is3dEnabled ? 35 : 0;
+  const lastDimensionPitch = useRef(dimensionPitch);
+  const toggleMapDimension = useCallback(() => setIs3dEnabled(enabled => !enabled), []);
+  useEffect(() => {
+    // 최초 진입·추적 해제 때는 위치 검색이나 fitBounds가 예약한 이동을 방해하지 않는다.
+    if (lastDimensionPitch.current === dimensionPitch) return;
+    lastDimensionPitch.current = dimensionPitch;
+    // 추적 중에는 SDK가 setCamera를 무시하므로 아래 Camera의 followPitch로 적용한다.
+    // 자유 탐색에서는 중심·줌을 다시 지정하지 않고 기울기만 변경한다.
+    if (!isFollowingUser) {
+      cameraRef.current?.setCamera({ pitch: dimensionPitch, animationDuration: 450, animationMode: 'easeTo' });
+    }
+  }, [dimensionPitch, isFollowingUser]);
 
   /**
    * 나침반. 지도를 돌려 둔 상태에서 누르면 정북(heading=0)으로 되돌립니다. 추적 중이면
@@ -1000,7 +1018,6 @@ export default function MapScreen() {
 
   const clearSearch = useCallback(() => {
     handleSearchInputChange('');
-    Keyboard.dismiss();
   }, [handleSearchInputChange]);
 
   const handleSearchFocus = useCallback(() => {
@@ -1068,7 +1085,7 @@ export default function MapScreen() {
     void runSearch();
 
     return () => controller.abort();
-  }, [fitCameraToApartments, listScope, nearbyOrigin, searchKeyword]);
+  }, [fitCameraToApartments, listScope, nearbyOrigin, searchKeyword, searchAttempt]);
 
   // 검색·내 주변으로 전환하면 결과가 가려지지 않게 시트를 펼칩니다.
   useEffect(() => {
@@ -1404,6 +1421,15 @@ export default function MapScreen() {
 
   // 로딩·에러·빈 상태 문구. 세 상태 중 하나면 목록 대신 이 문구를 보여 줍니다
   // (BottomSheetFlatList 의 ListEmptyComponent).
+  const retryList = useCallback(() => {
+    if (isRemoteList) {
+      setSearchState('loading');
+      setSearchAttempt(n => n + 1);
+    } else if (latestViewportBoundsRef.current) {
+      lastBoundsSignatureRef.current = null;
+      scheduleViewportQuery(latestViewportBoundsRef.current);
+    }
+  }, [isRemoteList, scheduleViewportQuery]);
   const listPlaceholder = useMemo(() => {
     if (isDistrictMode) {
       return <Text style={styles.sheetPlaceholder}>지도를 확대하면 단지 목록이 보입니다</Text>;
@@ -1413,12 +1439,12 @@ export default function MapScreen() {
     }
     if (listState === 'error') {
       return (
-        <Text style={styles.sheetPlaceholder}>
-          {listErrorMessage ??
-            (isRemoteList
-              ? '아파트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
-              : '아파트를 불러오지 못했습니다. 지도를 다시 움직여 주세요.')}
-        </Text>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.sheetPlaceholder}>{listErrorMessage ?? '아파트를 불러오지 못했어요. 연결 상태를 확인해 주세요.'}</Text>
+          <Pressable accessibilityRole="button" onPress={retryList} style={{ padding: 12 }}>
+            <Text style={{ color: '#205C42', fontWeight: '700' }}>다시 시도</Text>
+          </Pressable>
+        </View>
       );
     }
     if (listRows.length === 0) {
@@ -1436,8 +1462,8 @@ export default function MapScreen() {
   }, [
     isNearby,
     isDistrictMode,
-    isRemoteList,
     isSearching,
+    retryList,
     listErrorMessage,
     listRows.length,
     listState,
@@ -1510,9 +1536,7 @@ export default function MapScreen() {
       <Mapbox.MapView
         ref={mapViewRef}
         style={styles.map}
-        // 임장 지도(field/[sessionId].tsx)와 같은 커스텀 스타일 재사용 — 한글 라벨
-        // 우선순위 + 3D 건물. 이 지도는 pitch 가 항상 0 이라 건물이 압출돼 있어도
-        // 위에서 내려다보는 모양은 평면 폴리곤과 시각적으로 동일합니다.
+        // 임장 지도와 같은 한글 라벨·건물 스타일. 수동 기울이기 대신 2D/3D 컨트롤을 쓴다.
         styleJSON={MAP_STYLE_JSON}
         scaleBarEnabled={false}
         // 기본 위치(왼쪽·오른쪽 아래)는 하단 시트와 탭바에 가려져, 검색창 아래로 올린다.
@@ -1542,7 +1566,6 @@ export default function MapScreen() {
           zoomLevel={initialCameraZoomLevel}
           minZoomLevel={MAP_TAB_MIN_ZOOM_LEVEL}
           maxBounds={MAP_TAB_CAMERA_BOUNDS}
-          pitch={0}
           // heading 은 선언적으로 고정하지 않습니다. 여기에 heading={0} 을 두면 rnmapbox 가
           // 카메라 방위를 계속 0 으로 되돌려, rotateEnabled 로 돌려도 onMapIdle 이 항상
           // heading≈0 을 보고합니다(나침반이 돌지 않던 원인). 정북 복귀는 나침반 버튼의
@@ -1551,7 +1574,7 @@ export default function MapScreen() {
           followUserLocation={isFollowingUser && hasLocationPermission}
           followUserMode={Mapbox.UserTrackingMode.Follow}
           followZoomLevel={FOLLOW_ZOOM_LEVEL}
-          followPitch={0}
+          followPitch={dimensionPitch}
         />
 
         {hasLocationPermission && isLocationServiceEnabled && (
@@ -1935,6 +1958,8 @@ export default function MapScreen() {
       >
         <BottomSheet
           ref={sheetRef}
+          accessible={false}
+          accessibilityLabel="아파트 목록"
           animatedIndex={sheetAnimatedIndex}
           // 접힘(헤더만) → 35% → 65% → 창 전체. 끌다 놓으면 가장 가까운 단계로 붙습니다.
           snapPoints={SHEET_SNAP_POINTS}
@@ -1948,7 +1973,7 @@ export default function MapScreen() {
           // 배경은 backgroundComponent(유리→그라디언트)가 직접 그리므로, backgroundStyle 은
           // 안 넘깁니다 — 둘 다 넘기면 같은 borderRadius·테두리를 두 번 적용하게 됩니다.
           backgroundComponent={MapSheetBackground}
-          handleIndicatorStyle={styles.sheetGrip}
+          handleComponent={ApartmentSheetGrip}
           // 시트를 끌어 올리고 내리는 손잡이 영역을 넉넉히 잡아 드래그로 잡기 쉽게 합니다.
           handleStyle={styles.sheetHandleArea}
           onChange={(index) => {
@@ -1959,6 +1984,7 @@ export default function MapScreen() {
         >
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={isSheetExpanded ? '아파트 목록 접기' : '아파트 목록 펼치기'}
             accessibilityState={{ expanded: isSheetExpanded }}
             onPress={() =>
               sheetRef.current?.snapToIndex(isSheetExpanded ? 0 : SHEET_EXPANDED_INDEX)
@@ -2171,7 +2197,8 @@ const styles = StyleSheet.create({
   filterPanel: {
     position: 'absolute',
     right: 16 + GLASS_ICON_BUTTON_SIZE + 10,
-    zIndex: 26,
+    // 열린 패널만 목록 위로 올린다. 닫았을 때 지도·목록의 터치 순서는 그대로다.
+    zIndex: SHEET_LAYER_Z_INDEX + 1,
   },
   // 시트를 잘라 내는 창. top/bottom 은 노치·탭 바에 맞춰 인라인으로 줍니다.
   sheetWindow: {
