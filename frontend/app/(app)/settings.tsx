@@ -105,13 +105,28 @@ function NotificationRow({
   isLoading: boolean;
   onPress: () => void;
   title: string;
-  value: boolean;
+  value: boolean | undefined;
 }) {
+  const label = (
+    <>
+      <View style={styles.settingIcon} importantForAccessibility="no-hide-descendants">
+        <Ionicons color={DARK_GREEN_COLOR} name={icon} size={20} />
+      </View>
+      <View style={styles.settingDescription}>
+        <Text style={styles.settingTitle}>{title}</Text>
+        <Text style={styles.settingCaption}>{description}</Text>
+      </View>
+    </>
+  );
+  if (value === undefined) {
+    // Unknown is not an unchecked (or disabled) switch. Keep the labels in place.
+    return <View style={styles.settingRow}>{label}</View>;
+  }
   return (
     <Pressable
-      accessibilityLabel={`${title} ${value ? '켜짐' : '꺼짐'}`}
+      accessibilityLabel={title}
       accessibilityRole="switch"
-      accessibilityState={{ checked: value, disabled: isDisabled }}
+      accessibilityState={{ checked: value, disabled: isDisabled, busy: isLoading }}
       disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -120,17 +135,15 @@ function NotificationRow({
         pressed && !isDisabled && styles.pressed,
       ]}
     >
-      <View style={styles.settingIcon}>
-        <Ionicons color={DARK_GREEN_COLOR} name={icon} size={20} />
-      </View>
-      <View style={styles.settingDescription}>
-        <Text style={styles.settingTitle}>{title}</Text>
-        <Text style={styles.settingCaption}>{description}</Text>
-      </View>
+      {label}
       {isLoading ? (
         <ActivityIndicator color={PRIMARY_COLOR} size="small" />
       ) : (
-        <View pointerEvents="none">
+        <View
+          pointerEvents="none"
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+        >
           <Switch
             ios_backgroundColor={BORDER_COLOR}
             thumbColor={SURFACE_COLOR}
@@ -253,10 +266,10 @@ export default function SettingsScreen() {
   const notificationSettings = isTemporaryDevelopmentSession
     ? DEVELOPMENT_NOTIFICATION_SETTINGS
     : notificationSettingsQuery.data;
-  const serviceNotificationAgreed = notificationSettings?.serviceNotificationAgreed ?? false;
-  const adNotificationAgreed = notificationSettings?.adNotificationAgreed ?? false;
-  const isNotificationQueryLoading =
-    notificationSettingsQuery.isPending && !isTemporaryDevelopmentSession;
+  const notificationLookupState = notificationSettings ? 'ready'
+    : notificationSettingsQuery.fetchStatus === 'paused' ? 'offline'
+    : notificationSettingsQuery.isError && !notificationSettingsQuery.isFetching ? 'error'
+    : 'loading';
   const isWithdrawalConfirmationValid = withdrawalText.trim() === '회원탈퇴';
   const canSubmitWithdrawal = isWithdrawalConfirmationValid && !isWithdrawing;
 
@@ -559,7 +572,7 @@ export default function SettingsScreen() {
       <StatusBar style="dark" />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <Pressable
-          accessibilityLabel="마이페이지로 돌아가기"
+          accessibilityLabel="이전 화면으로 돌아가기"
           accessibilityRole="button"
           onPress={() => router.back()}
           style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
@@ -598,50 +611,45 @@ export default function SettingsScreen() {
               <NotificationRow
                 description="스터디 일정과 활동 소식을 받아요."
                 icon="notifications-outline"
-                isDisabled={
-                  isNotificationQueryLoading ||
-                  notificationSettingsMutation.isPending ||
-                  !notificationSettings
-                }
-                isLoading={
-                  isNotificationQueryLoading ||
-                  pendingNotificationField === 'serviceNotificationAgreed'
-                }
+                isDisabled={notificationSettingsMutation.isPending}
+                isLoading={pendingNotificationField === 'serviceNotificationAgreed'}
                 onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
                 title="서비스 알림"
-                value={serviceNotificationAgreed}
+                value={notificationSettings?.serviceNotificationAgreed}
               />
               <View style={styles.divider} />
               <NotificationRow
                 description="이벤트와 혜택 소식을 받아요."
                 icon="gift-outline"
-                isDisabled={
-                  isNotificationQueryLoading ||
-                  notificationSettingsMutation.isPending ||
-                  !notificationSettings
-                }
-                isLoading={
-                  isNotificationQueryLoading || pendingNotificationField === 'adNotificationAgreed'
-                }
+                isDisabled={notificationSettingsMutation.isPending}
+                isLoading={pendingNotificationField === 'adNotificationAgreed'}
                 onPress={() => toggleNotificationSetting('adNotificationAgreed')}
                 title="혜택·광고성 알림"
-                value={adNotificationAgreed}
+                value={notificationSettings?.adNotificationAgreed}
               />
+              {notificationLookupState !== 'ready' && (
+                <View style={styles.lookupStatus}>
+                  <View style={styles.lookupMessage} accessibilityLiveRegion="polite">
+                    {notificationLookupState === 'loading' && (
+                      <ActivityIndicator color={DARK_GREEN_COLOR} size="small" importantForAccessibility="no" />
+                    )}
+                    <Text style={[styles.settingCaption, styles.lookupText]}>
+                      {notificationLookupState === 'loading' ? '알림 설정을 불러오는 중이에요'
+                        : notificationLookupState === 'offline' ? '인터넷 연결을 확인해 주세요'
+                        : '알림 설정을 불러오지 못했어요'}
+                    </Text>
+                  </View>
+                  {notificationLookupState === 'error' && (
+                    <Pressable accessibilityRole="button" accessibilityLabel="알림 설정 다시 불러오기"
+                      onPress={() => void notificationSettingsQuery.refetch({ cancelRefetch: false })}
+                      style={({ pressed }) => [styles.lookupRetry, pressed && styles.pressed]}>
+                      <Ionicons name="refresh-outline" size={16} color={DARK_GREEN_COLOR} importantForAccessibility="no" />
+                      <Text style={styles.lookupRetryText}>다시 시도</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
             </View>
-
-            {notificationSettingsQuery.isError &&
-            !notificationSettingsQuery.data &&
-            !isTemporaryDevelopmentSession ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void notificationSettingsQuery.refetch()}
-                style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
-              >
-                <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
-                <Text style={styles.inlineNoticeText}>알림 상태를 불러오지 못했어요.</Text>
-                <Text style={styles.inlineNoticeAction}>다시 시도</Text>
-              </Pressable>
-            ) : null}
 
             {notificationNotice?.tone === 'success' ? (
               <View
@@ -672,7 +680,7 @@ export default function SettingsScreen() {
               </Pressable>
             ) : null}
 
-            {serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
+            {notificationSettings?.serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={openDeviceNotificationSettings}
@@ -1200,6 +1208,25 @@ const styles = StyleSheet.create({
     height: 1,
     marginLeft: 71,
     backgroundColor: BORDER_COLOR,
+  },
+  lookupStatus: {
+    minHeight: 48, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
+    paddingHorizontal: 16, columnGap: 8, backgroundColor: SOFT_BACKGROUND_COLOR,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: BORDER_COLOR,
+  },
+  lookupMessage: {
+    flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 0, flexDirection: 'row', alignItems: 'center',
+    gap: 8, paddingVertical: 12,
+  },
+  lookupText: {
+    marginTop: 0, flexShrink: 1, color: LABEL_COLOR, fontSize: 14, lineHeight: 21,
+  },
+  lookupRetry: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48,
+    paddingHorizontal: 8, gap: 4, marginLeft: 'auto',
+  },
+  lookupRetryText: {
+    color: DARK_GREEN_COLOR, fontSize: 14, lineHeight: 21, fontWeight: '700',
   },
   inlineNotice: {
     minHeight: 42,
