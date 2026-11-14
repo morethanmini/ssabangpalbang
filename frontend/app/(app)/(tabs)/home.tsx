@@ -3,14 +3,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { openMenu } from 'expo-dev-menu';
 import { LinearGradient } from 'expo-linear-gradient';
 import { type Href, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  useReducedMotion,
   withRepeat,
   withSequence,
   withTiming,
@@ -156,6 +157,17 @@ function HomeDdaySkeleton() {
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [isFocused, setIsFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setIsFocused(true);
+    return () => setIsFocused(false);
+  }, []));
+  const reduceMotion = useReducedMotion();
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => sub.remove();
+  }, []);
   const location = useHomeLocation();
   const { data, error, isLoading, refetch } = useHomeSummary(location);
   const queryClient = useQueryClient();
@@ -256,7 +268,6 @@ export default function HomeScreen() {
   const visitDateText = nextVisit?.startAt ? formatVisitDateBadge(nextVisit.startAt) : null;
   // "오늘" 아래 현재 날씨(기온·미세먼지). 오늘 기준이라 현재 관측 날씨를 그대로 사용. 없으면 미표시.
   const currentWeather = data?.weather?.available ? data.weather : null;
-  const hasUnread = (data?.unreadNotificationCount ?? 0) > 0;
 
   // 흔들기가 개발자 메뉴를 여는 것(dev 빌드 기본 동작, JS로 못 끔)과 겹쳐서, 대신
   // 배경 빈 곳을 0.6초 길게 누르면 개발자 메뉴가 뜨게 합니다. dev 빌드에서만 동작.
@@ -283,7 +294,7 @@ export default function HomeScreen() {
           <View style={StyleSheet.absoluteFill} />
         </GestureDetector>
       ) : null}
-      <HomeBackgroundIcons weather={data?.weather} />
+      {isFocused && foreground && !reduceMotion && <HomeBackgroundIcons weather={data?.weather} />}
       {/* 예전엔 ScrollView였음 — 콘텐츠(헤더 + D-Day 또는 빈 상태 문구)가 스크롤이
           필요할 만큼 길지 않고, 안드로이드에서 ScrollView는 pointerEvents="box-none"을
           줘도 스크롤 제스처 감지 때문에 빈 여백 터치를 가로채 뒤에 깔린 배경 아이콘이
@@ -339,9 +350,6 @@ export default function HomeScreen() {
             </GlassIconButton>
           </View>
         </View>
-
-        {/* 임장을 마치고 아직 안 쓴 단지 리뷰가 있으면 다시 알려 줍니다(FE-037). */}
-        <ApartmentReviewPendingPrompt />
 
         {/* 보여 줄 데이터가 아직 하나도 없을 때만 스켈레톤. 위치가 늦게 잡혀 queryKey가
             바뀌는 등으로 재조회가 시작돼도, 이미 그린 내용이 스켈레톤으로 되돌아가지
@@ -453,6 +461,7 @@ export default function HomeScreen() {
           { paddingBottom: Math.max(18, insets.bottom + 8) + 70 + 18 },
         ]}
       >
+        <ApartmentReviewPendingPrompt />
         <View style={styles.buttonRow}>
           {/* 스터디 찾기 → 지도 탭. */}
           <Pressable
@@ -499,6 +508,9 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 12,
     gap: 0,
   },
   dateRow: {

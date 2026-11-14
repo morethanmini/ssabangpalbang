@@ -12,7 +12,9 @@ export function RulesBody() {
     <ScrollView contentContainerStyle={{ padding: 24 }}>
       <Text style={{ fontSize: 22, fontWeight: '700', marginBottom: 12 }}>커뮤니티 이용 규칙</Text>
       <Text style={{ marginBottom: 16 }}>버전 {COMMUNITY_RULES_VERSION}</Text>
-      <Text style={{ fontSize: 16, lineHeight: 26 }}>{COMMUNITY_RULES_BODY}</Text>
+      {COMMUNITY_RULES_BODY.split('\n\n').map(paragraph => (
+          <Text key={paragraph} style={{ fontSize: 16, lineHeight: 26, marginBottom: 12 }}>{paragraph}</Text>
+        ))}
     </ScrollView>
   );
 }
