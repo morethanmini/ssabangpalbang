@@ -1,9 +1,10 @@
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   Pressable,
   ScrollView,
@@ -42,6 +43,7 @@ const INTRO_MAX_LENGTH = 1000;
 const GOAL_MAX_LENGTH = 300;
 const MIN_CAPACITY = 1;
 const MAX_CAPACITY = 20;
+const DEFAULT_CAPACITY = 4;
 const INITIAL_APARTMENT_DISPLAY_COUNT = 3;
 const PURPOSES: readonly StudyPurpose[] = ['RESIDENCE', 'INVESTMENT', 'STUDY'];
 const INVISIBLE_TEXT_PATTERN = /[\s\p{Cf}]/gu;
@@ -165,7 +167,7 @@ export default function StudyCreateScreen() {
   const [title, setTitle] = useState('');
   const [intro, setIntro] = useState('');
   const [goal, setGoal] = useState('');
-  const [capacity, setCapacity] = useState(4);
+  const [capacity, setCapacity] = useState(DEFAULT_CAPACITY);
   const [purpose, setPurpose] = useState<StudyPurpose | null>(null);
 
   const isSubmittingRef = useRef(false);
@@ -183,28 +185,23 @@ export default function StudyCreateScreen() {
     (district) => district.districtCode === districtCode,
   );
   const selectedDong = dongsQuery.data?.dongs.find((dong) => dong.dongCode === dongCode);
-  const selectedApartment = apartmentsQuery.data?.content.find(
-    (apartment) => apartment.apartmentId === apartmentId,
-  );
-
-  const filteredApartments = useMemo(() => {
-    const apartments = apartmentsQuery.data?.content ?? [];
-    const query = apartmentQuery.trim();
-
-    if (!query) {
-      return apartments;
-    }
-
-    return apartments.filter((apartment) => apartment.name.includes(query));
-  }, [apartmentQuery, apartmentsQuery.data?.content]);
-  const visibleApartments = filteredApartments.slice(0, visibleApartmentCount);
-  const hasMoreApartments = visibleApartmentCount < filteredApartments.length;
+  const keyword = apartmentQuery.trim();
+  const hasSearch = Boolean(keyword || districtCode || dongCode);
+  // 서버는 이름뿐 아니라 동·주소 및 영문 대소문자를 고려해 검색한다.
+  const results =
+    hasSearch && apartmentsQuery.isSuccess && !apartmentsQuery.isPlaceholderData
+      ? apartmentsQuery.data
+      : undefined;
+  const apartments = results?.content ?? [];
+  const selectedApartment = apartments.find((apartment) => apartment.apartmentId === apartmentId);
+  const visibleApartments = apartments.slice(0, visibleApartmentCount);
+  const hasMoreApartments = visibleApartmentCount < apartments.length;
 
   const trimmedTitle = title.trim();
   const trimmedGoal = goal.trim();
   const trimmedIntro = intro.trim();
   const fieldsAreValid =
-    apartmentId !== null &&
+    selectedApartment !== undefined &&
     hasVisibleText(trimmedTitle) &&
     trimmedTitle.length <= TITLE_MAX_LENGTH &&
     trimmedIntro.length <= INTRO_MAX_LENGTH &&
@@ -214,6 +211,38 @@ export default function StudyCreateScreen() {
     capacity <= MAX_CAPACITY &&
     purpose !== null;
   const canSubmit = fieldsAreValid && !createMutation.isPending;
+  const hasDraft = Boolean(
+    trimmedTitle ||
+      trimmedIntro ||
+      trimmedGoal ||
+      hasSearch ||
+      apartmentId !== null ||
+      purpose !== null ||
+      capacity !== DEFAULT_CAPACITY,
+  );
+  const leaveEditor = useCallback(() => {
+    if (isNavigatingRef.current || isSubmittingRef.current) return;
+    isNavigatingRef.current = true;
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/home');
+  }, [router]);
+  const requestExit = useCallback(() => {
+    if (isNavigatingRef.current || isSubmittingRef.current) return;
+    if (!hasDraft) return leaveEditor();
+    appAlert('스터디 작성을 그만둘까요?', '나가면 입력한 내용이 사라져요.', [
+      { text: '계속 작성', style: 'cancel' },
+      { text: '나가기', style: 'destructive', onPress: leaveEditor },
+    ]);
+  }, [hasDraft, leaveEditor]);
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        requestExit();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [requestExit]),
+  );
 
   const resetApartmentSelection = () => {
     setApartmentId(null);
@@ -222,6 +251,7 @@ export default function StudyCreateScreen() {
   };
 
   const handleDistrictPress = (nextDistrictCode: string) => {
+    if (districtCode === nextDistrictCode) return;
     setHasSelectedDistrict(true);
     setDistrictCode(nextDistrictCode);
     setDongCode(null);
@@ -229,6 +259,7 @@ export default function StudyCreateScreen() {
   };
 
   const handleAllDistrictsPress = () => {
+    if (districtCode === null) return;
     setHasSelectedDistrict(true);
     setDistrictCode(null);
     setDongCode(null);
@@ -236,17 +267,25 @@ export default function StudyCreateScreen() {
   };
 
   const handleDongPress = (nextDongCode: string) => {
+    if (dongCode === nextDongCode) return;
     setDongCode(nextDongCode);
     resetApartmentSelection();
   };
 
   const handleAllDongsPress = () => {
+    if (dongCode === null) return;
     setDongCode(null);
     resetApartmentSelection();
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit || apartmentId === null || purpose === null || isSubmittingRef.current) {
+    if (
+      !canSubmit ||
+      !selectedApartment ||
+      purpose === null ||
+      isSubmittingRef.current ||
+      isNavigatingRef.current
+    ) {
       return;
     }
 
@@ -254,7 +293,7 @@ export default function StudyCreateScreen() {
 
     try {
       const result = await createMutation.mutateAsync({
-        apartmentId,
+        apartmentId: selectedApartment.apartmentId,
         title: trimmedTitle,
         ...(trimmedIntro ? { intro: trimmedIntro } : {}),
         goal: trimmedGoal,
@@ -310,7 +349,7 @@ export default function StudyCreateScreen() {
           <Pressable
             accessibilityLabel="뒤로 가기"
             accessibilityRole="button"
-            onPress={() => router.back()}
+            onPress={requestExit}
             style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
           >
             <Feather color={TEXT_COLOR} name="chevron-left" size={24} />
@@ -402,9 +441,8 @@ export default function StudyCreateScreen() {
                 <View style={styles.labelRow}>
                   <Text style={styles.fieldLabel}>동</Text>
                   <Text style={styles.fieldHint}>
-                    {districtCode === null
-                      ? '서울 전체'
-                      : `${selectedDistrict?.districtName ?? ''} 전체`}
+                    {selectedDong?.dongName ??
+                      (districtCode === null ? '서울 전체' : `${selectedDistrict?.districtName ?? ''} 전체`)}
                   </Text>
                 </View>
                 {districtCode !== null ? (
@@ -490,7 +528,10 @@ export default function StudyCreateScreen() {
                     accessibilityLabel="아파트 이름 검색"
                     onChangeText={(value) => {
                       setApartmentQuery(value);
-                      setVisibleApartmentCount(INITIAL_APARTMENT_DISPLAY_COUNT);
+                      if (value.trim() !== keyword) {
+                        setApartmentId(null);
+                        setVisibleApartmentCount(INITIAL_APARTMENT_DISPLAY_COUNT);
+                      }
                     }}
                     onBlur={() => {
                       apartmentFocusedRef.current = false;
@@ -531,17 +572,11 @@ export default function StudyCreateScreen() {
                   </View>
                 ) : null}
 
-                {apartmentsQuery.data && apartmentsQuery.data.content.length === 0 ? (
+                {results?.content.length === 0 && !apartmentsQuery.isFetching ? (
                   <Text accessibilityLiveRegion="polite" style={styles.emptyText}>
-                    선택한 지역에 등록된 단지가 없어요. 다른 지역을 선택해 주세요.
-                  </Text>
-                ) : null}
-
-                {apartmentsQuery.data &&
-                apartmentsQuery.data.content.length > 0 &&
-                filteredApartments.length === 0 ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.emptyText}>
-                    검색 결과가 없어요.
+                    {keyword
+                      ? '검색 결과가 없어요. 다른 검색어로 찾아보세요.'
+                      : '선택한 지역에 등록된 단지가 없어요. 다른 지역을 선택해 주세요.'}
                   </Text>
                 ) : null}
 
@@ -585,7 +620,7 @@ export default function StudyCreateScreen() {
                 {hasMoreApartments ? (
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => setVisibleApartmentCount(filteredApartments.length)}
+                    onPress={() => setVisibleApartmentCount(apartments.length)}
                     style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}
                   >
                     <Text style={styles.moreButtonText}>더보기</Text>
@@ -593,7 +628,7 @@ export default function StudyCreateScreen() {
                   </Pressable>
                 ) : null}
 
-                {apartmentsQuery.data?.totalElements && apartmentsQuery.data.totalElements > 100 ? (
+                {results && results.totalElements > 100 ? (
                   <Text accessibilityLiveRegion="polite" style={styles.helperText}>
                     단지가 100개를 넘어 일부만 표시됩니다. 이름으로 검색해 주세요.
                   </Text>
