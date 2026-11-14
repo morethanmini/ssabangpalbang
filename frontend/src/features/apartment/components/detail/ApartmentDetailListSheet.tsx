@@ -31,6 +31,10 @@ import { hasPublication } from '@/features/report/publication';
 
 /** 'publishedReports'는 살아 있는 공개본이 있는 리포트만 보여 준다(MENTOR-05). */
 export type ApartmentDetailPanel = 'studies' | 'reports' | 'publishedReports';
+const reportFilters = [
+  { panel: 'reports', label: '전체 리포트' },
+  { panel: 'publishedReports', label: '공개 리포트' },
+] as const;
 
 type ApartmentDetailListSheetProps = {
   apartmentName: string;
@@ -42,6 +46,7 @@ type ApartmentDetailListSheetProps = {
   onClose: () => void;
   /** 공개본이 있는 리포트의 '공개본 보기'(FE-005). 없으면 버튼을 그리지 않는다. */
   onPublicationPress?: (publicationId: number) => void;
+  onReportFilterChange: (panel: (typeof reportFilters)[number]['panel']) => void;
   onReportPress: (reportId: number) => void;
   onRetry: () => void;
   onStudyPress: (studyId: number) => void;
@@ -112,19 +117,22 @@ function StudyCard({ onPress, study }: { onPress: () => void; study: ApartmentSt
 function ReportCard({
   onPress,
   onPublicationPress,
+  publicOnly,
   report,
 }: {
   onPress: () => void;
   onPublicationPress?: (publicationId: number) => void;
+  publicOnly: boolean;
   report: ApartmentReport;
 }) {
   const publicationId = hasPublication(report.publicationId) ? report.publicationId : null;
 
   return (
     <Pressable
-      accessibilityLabel={`${report.title ?? '임장 리포트'} 상세 보기`}
+      accessibilityLabel={`${report.title ?? '임장 리포트'} ${publicOnly ? '공개본' : '상세'} 보기`}
       accessibilityRole="button"
-      onPress={onPress}
+      onPress={publicOnly ? () => { if (publicationId !== null) onPublicationPress?.(publicationId); } : onPress}
+      disabled={publicOnly && (publicationId === null || !onPublicationPress)}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       <View style={styles.cardHeader}>
@@ -161,7 +169,7 @@ function ReportCard({
       ) : (
         <Text style={styles.cardBody}>공개된 요약 정보가 없습니다.</Text>
       )}
-      {publicationId !== null && onPublicationPress ? (
+      {!publicOnly && publicationId !== null && onPublicationPress ? (
         <Pressable
           accessibilityHint="참여자가 공개에 동의한 분석과 승인된 사진을 봐요"
           accessibilityLabel={`${report.title ?? '임장 리포트'} 공개본 보기`}
@@ -239,6 +247,7 @@ export function ApartmentDetailListSheet({
   items,
   onClose,
   onPublicationPress,
+  onReportFilterChange,
   onReportPress,
   onRetry,
   onStudyPress,
@@ -250,14 +259,12 @@ export function ApartmentDetailListSheet({
   const isPublishedReports = panel === 'publishedReports';
   const title = isStudies
     ? '함께 임장할 스터디'
-    : isPublishedReports
-      ? '공개 리포트'
-      : '완료된 현장 리포트';
+    : '현장 기록';
   const emptyMessage = isStudies
     ? '현재 모집 중인 임장 스터디가 없습니다.'
     : isPublishedReports
       ? '지금 볼 수 있는 공개 리포트가 없습니다.'
-      : '아직 공개된 완료 리포트가 없습니다.';
+      : '아직 완료된 현장 리포트가 없습니다.';
 
   return (
     <Modal
@@ -271,7 +278,7 @@ export function ApartmentDetailListSheet({
         <Pressable accessibilityLabel="목록 닫기" onPress={onClose} style={styles.scrim} />
         <View
           accessibilityViewIsModal
-          style={[styles.sheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
+          style={[styles.sheet, !isStudies && styles.reportSheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
         >
           <View style={styles.handle} />
           <View style={styles.sheetHeader}>
@@ -297,6 +304,21 @@ export function ApartmentDetailListSheet({
             </Pressable>
           </View>
 
+          {!isStudies && panel !== null && (
+            <View accessibilityRole="tablist" style={styles.reportFilters}>
+              {reportFilters.map((filter) => {
+                const selected = panel === filter.panel;
+                return (
+                  <Pressable key={filter.panel} accessibilityRole="tab"
+                    accessibilityState={{ selected }} onPress={() => onReportFilterChange(filter.panel)}
+                    style={({ pressed }) => [styles.reportFilter, pressed && styles.cardPressed]}>
+                    <Text style={[styles.filterLabel, selected && styles.selectedLabel]}>{filter.label}</Text>
+                    {selected && <View style={styles.filterIndicator} />}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           {isPending ? (
             <View style={styles.stateArea}>
               <ActivityIndicator color={PRIMARY_COLOR} />
@@ -340,6 +362,7 @@ export function ApartmentDetailListSheet({
                 : (items as ApartmentReport[]).map((report) => (
                     <ReportCard
                       key={report.reportId}
+                      publicOnly={isPublishedReports}
                       onPress={() => onReportPress(report.reportId)}
                       onPublicationPress={onPublicationPress}
                       report={report}
@@ -392,6 +415,8 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: BORDER_COLOR,
   },
+  // Keep the filter under the user's finger when switching between a short and an empty list.
+  reportSheet: { height: '58%', minHeight: 0 },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -483,6 +508,11 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   cardPressed: { opacity: 0.68 },
+  reportFilters: { flexDirection: 'row', gap: 16, paddingHorizontal: 20 },
+  reportFilter: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 2 },
+  filterLabel: { fontSize: 14, fontWeight: '600', color: LABEL_COLOR },
+  selectedLabel: { color: DARK_GREEN_COLOR, fontWeight: '800' },
+  filterIndicator: { position: 'absolute', bottom: 2, left: 2, right: 2, height: 2, backgroundColor: DARK_GREEN_COLOR },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',

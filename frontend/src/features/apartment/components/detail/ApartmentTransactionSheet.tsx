@@ -189,7 +189,7 @@ export function ApartmentTransactionSheet({
   });
 
   const items = transactionsQuery.data?.content ?? [];
-  const totalElements = transactionsQuery.data?.totalElements ?? 0;
+  const totalElements = transactionsQuery.data?.totalElements;
   // 고른 면적(챗봇 조건 면적 포함)은 결과가 0건이어도 칩으로 남고, 그 칩의 대표 값이 됩니다.
   const areaChips = buildAreaChips(
     latestArea,
@@ -225,7 +225,7 @@ export function ApartmentTransactionSheet({
               <View style={styles.sheetTitleRow}>
                 <Text style={styles.sheetTitle}>실거래 내역</Text>
                 <View style={styles.countBadge}>
-                  <Text style={styles.countBadgeText}>{totalElements}</Text>
+                  <Text style={styles.countBadgeText}>{totalElements ?? '—'}</Text>
                 </View>
               </View>
             </View>
@@ -262,7 +262,9 @@ export function ApartmentTransactionSheet({
                 onPress={() => selectArea(null)}
                 selected={chatbotFromDate === null && area === null}
               />
-              {areaChips.map((chipArea) => (
+              {areaSourceQuery.isPending && !areaSourceQuery.data ? (
+                <ActivityIndicator accessibilityLabel="면적 불러오는 중" size="small" color={PRIMARY_COLOR} />
+              ) : areaChips.map((chipArea) => (
                 <Chip
                   key={chipArea}
                   accessibilityLabel={`전용면적 ${chipArea}제곱미터`}
@@ -335,7 +337,7 @@ export function ApartmentTransactionSheet({
               {items.map((transaction) => (
                 <TransactionRow key={transaction.transactionId} transaction={transaction} />
               ))}
-              {totalElements > items.length ? (
+              {totalElements !== undefined && totalElements > items.length ? (
                 <Text style={styles.limitNoticeText}>
                   {`전체 ${totalElements}건 중 ${items.length}건을 표시하고 있어요.`}
                 </Text>
