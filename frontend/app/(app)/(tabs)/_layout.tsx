@@ -47,6 +47,9 @@ function renderTabButton(label: string, renderIcon: (color: string) => React.Rea
     return (
       <Pressable
         onPress={onPress}
+        accessibilityRole="tab"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: !!focused }}
         onLongPress={onLongPress}
         testID={testID}
         android_ripple={{ color: 'transparent' }}

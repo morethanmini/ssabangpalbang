@@ -143,13 +143,11 @@ export function NotificationButton({
           return;
         }
         router.push(navigation.href);
-      } catch (error) {
+      } catch {
         if (isFocusedRef.current) {
           appAlert(
             '알림 처리 실패',
-            error instanceof Error
-              ? error.message
-              : '알림을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+            '알림을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.',
           );
         }
       } finally {
@@ -316,24 +314,20 @@ export function NotificationButton({
           <View style={[styles.dropdownPosition, { left: anchor.left, top: anchor.top }]}>
             <NotificationDropdown
               errorMessage={
-                !notificationsQuery.data && notificationsQuery.error instanceof Error
-                  ? notificationsQuery.error.message
+                !notificationsQuery.data && notificationsQuery.isError
+                  ? '알림을 불러오지 못했어요. 연결 상태를 확인해 주세요.'
                   : undefined
               }
               appendErrorMessage={
                 notificationsQuery.data && notificationsQuery.isFetchNextPageError
-                  ? notificationsQuery.error instanceof Error
-                    ? notificationsQuery.error.message
-                    : '알림을 더 불러오지 못했습니다.'
+                  ? '알림을 더 불러오지 못했어요.'
                   : undefined
               }
               refreshErrorMessage={
                 notificationsQuery.data &&
                 notificationsQuery.isRefetchError &&
                 !notificationsQuery.isFetchNextPageError
-                  ? notificationsQuery.error instanceof Error
-                    ? notificationsQuery.error.message
-                    : '알림 목록을 새로고침하지 못했습니다.'
+                  ? '알림 목록을 새로고침하지 못했어요.'
                   : undefined
               }
               hasNext={notificationsQuery.hasNextPage}

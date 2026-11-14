@@ -206,7 +206,7 @@ function reportToCard(item: FavoriteReport, imageIndex: number): CardVM {
     title: item.title,
     left: {
       label: '임장 포인트',
-      value: tags.length > 0 ? tags.join(' · ') : '—',
+      value: tags.length > 0 ? tags.join(' · ') : '아직 없어요',
     },
     right: {
       label: '생성 완료일',
@@ -459,7 +459,7 @@ export default function WishlistScreen() {
     } else {
       router.push({
         pathname: '/(app)/report/[reportId]',
-        params: { reportId: String(card.favorite.id) },
+        params: { reportId: String(card.favorite.id), fromTab: 'wishlist' },
       });
     }
   };
@@ -477,8 +477,8 @@ export default function WishlistScreen() {
   const placeCards: CardVM[] = apartments.map((item, index) => apartmentToCard(item, index));
   const reportCards: CardVM[] = reports.map((item, index) => reportToCard(item, index));
 
-  const placeCount = apartmentsQuery.data?.pages[0]?.totalElements ?? apartments.length;
-  const reportCount = reportsQuery.data?.pages[0]?.totalElements ?? reports.length;
+  const placeCount = apartmentsQuery.data?.pages[0]?.totalElements ?? '—';
+  const reportCount = reportsQuery.data?.pages[0]?.totalElements ?? '—';
 
   const isPlaces = activeTab === 'PLACES';
   const cards = isPlaces ? placeCards : reportCards;
@@ -814,7 +814,7 @@ function EmptyWishlist({
       </View>
       <Text style={styles.emptyTitle}>아직 찜한 {isPlaces ? '장소' : '리포트'}가 없어요</Text>
       <Text style={styles.emptyDescription}>
-        마음에 드는 곳을 저장해 한곳에서 이어보세요.
+        {isPlaces ? '마음에 드는 곳을 저장해 한곳에서 이어보세요.' : '관심 있는 리포트를 저장해 보세요.'}
       </Text>
       <View style={styles.emptyActions}>
         <Pressable

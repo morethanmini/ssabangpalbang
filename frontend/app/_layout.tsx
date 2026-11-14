@@ -7,6 +7,8 @@ import { NotoSansKR_900Black, useFonts } from '@expo-google-fonts/noto-sans-kr';
 import { QueryClientProvider } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
 import { Stack } from 'expo-router';
+import { channel } from 'expo-updates';
+import { TeamUpdateBanner } from '@/components/TeamUpdateBanner';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -113,6 +115,7 @@ export default function RootLayout() {
               </>
             ) : null}
             <PalbangiNoticeHost />
+            {channel === 'ios-team-test' && <TeamUpdateBanner />}
             <StatusBar style="dark" />
           </AppDialogProvider>
         </QueryClientProvider>

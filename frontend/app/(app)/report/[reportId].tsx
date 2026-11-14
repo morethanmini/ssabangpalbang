@@ -484,7 +484,7 @@ function ScreenState({
 }
 
 export default function ReportDetailScreen() {
-  const { reportId: rawReportId } = useLocalSearchParams<{ reportId: string }>();
+  const { reportId: rawReportId, fromTab } = useLocalSearchParams<{ reportId: string; fromTab?: string }>();
   const reportId = Number(rawReportId);
   const isValidReportId = Number.isSafeInteger(reportId) && reportId >= 1;
   const router = useRouter();
@@ -1032,7 +1032,7 @@ export default function ReportDetailScreen() {
           </Pressable>
         </View>
       </LinearGradient>
-      <FloatingTabBar activeTab="my" />
+      <FloatingTabBar activeTab={fromTab === 'community' || fromTab === 'wishlist' || fromTab === 'map' ? fromTab : 'my'} />
       {CONTENT_REPORT_ENABLED ? (
         <ContentReportSheet
           onClose={() => setReportTarget(null)}
