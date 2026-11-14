@@ -942,7 +942,10 @@ export default function StudyDetailScreen() {
         visible={isMoreMenuOpen}
       >
         <Pressable style={styles.menuScrim} onPress={() => setIsMoreMenuOpen(false)}>
-          <Pressable style={styles.menuSheet} onPress={(event) => event.stopPropagation()}>
+          <Pressable
+            style={[styles.menuSheet, { paddingBottom: Math.max(26, insets.bottom + 8) }]}
+            onPress={(event) => event.stopPropagation()}
+          >
             <View style={styles.menuHandle} />
             <Text style={styles.menuTitle}>스터디 메뉴</Text>
             <View style={styles.menuItemList}>
@@ -1418,7 +1421,6 @@ const styles = StyleSheet.create({
   menuSheet: {
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 26,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     backgroundColor: SURFACE_COLOR,
