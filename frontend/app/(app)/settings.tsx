@@ -253,8 +253,6 @@ export default function SettingsScreen() {
   const notificationSettings = isTemporaryDevelopmentSession
     ? DEVELOPMENT_NOTIFICATION_SETTINGS
     : notificationSettingsQuery.data;
-  const serviceNotificationAgreed = notificationSettings?.serviceNotificationAgreed ?? false;
-  const adNotificationAgreed = notificationSettings?.adNotificationAgreed ?? false;
   const isNotificationQueryLoading =
     notificationSettingsQuery.isPending && !isTemporaryDevelopmentSession;
   const isWithdrawalConfirmationValid = withdrawalText.trim() === '회원탈퇴';
@@ -559,7 +557,7 @@ export default function SettingsScreen() {
       <StatusBar style="dark" />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <Pressable
-          accessibilityLabel="마이페이지로 돌아가기"
+          accessibilityLabel="이전 화면으로 돌아가기"
           accessibilityRole="button"
           onPress={() => router.back()}
           style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
@@ -594,7 +592,7 @@ export default function SettingsScreen() {
         {showNotificationSettings && (
           <>
             <SectionTitle>알림</SectionTitle>
-            <View style={styles.card}>
+            {notificationSettings ? <View style={styles.card}>
               <NotificationRow
                 description="스터디 일정과 활동 소식을 받아요."
                 icon="notifications-outline"
@@ -609,7 +607,7 @@ export default function SettingsScreen() {
                 }
                 onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
                 title="서비스 알림"
-                value={serviceNotificationAgreed}
+                value={notificationSettings.serviceNotificationAgreed}
               />
               <View style={styles.divider} />
               <NotificationRow
@@ -625,9 +623,14 @@ export default function SettingsScreen() {
                 }
                 onPress={() => toggleNotificationSetting('adNotificationAgreed')}
                 title="혜택·광고성 알림"
-                value={adNotificationAgreed}
+                value={notificationSettings.adNotificationAgreed}
               />
-            </View>
+            </View> : isNotificationQueryLoading ? (
+              <View style={styles.inlineNotice} accessibilityLiveRegion="polite">
+                <ActivityIndicator color={PRIMARY_COLOR} size="small" />
+                <Text style={styles.inlineNoticeText}>알림 설정을 불러오는 중이에요.</Text>
+              </View>
+            ) : null}
 
             {notificationSettingsQuery.isError &&
             !notificationSettingsQuery.data &&
@@ -672,7 +675,7 @@ export default function SettingsScreen() {
               </Pressable>
             ) : null}
 
-            {serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
+            {notificationSettings?.serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={openDeviceNotificationSettings}
