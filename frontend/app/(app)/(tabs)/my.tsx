@@ -997,6 +997,8 @@ function StudyList({
   onOpen,
   onReview,
   onRetry,
+  studyFilter,
+  onFilterChange,
   studies,
 }: {
   isError: boolean;
@@ -1007,54 +1009,10 @@ function StudyList({
   onOpen: (studyId: number) => void;
   onReview: (study: MyStudy) => void;
   onRetry: () => void;
+  studyFilter: StudyFilter;
+  onFilterChange: (value: StudyFilter) => void;
   studies: MyStudy[];
 }) {
-  const [studyFilter, setStudyFilter] = useState<StudyFilter>('ALL');
-
-  if (isPending) {
-    return (
-      <View style={[styles.listCard, styles.queryStateCard]}>
-        <ActivityIndicator color={PRIMARY_COLOR} />
-        <Text style={styles.queryStateText}>스터디를 불러오는 중이에요.</Text>
-      </View>
-    );
-  }
-
-  if (isError) {
-    return (
-      <View style={[styles.listCard, styles.queryStateCard]}>
-        <Text style={styles.emptyTitle}>스터디를 불러오지 못했어요</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onRetry}
-          style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.retryButtonText}>다시 시도</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (studies.length === 0) {
-    return (
-      <View style={[styles.listCard, styles.emptyCard]}>
-        <View style={styles.emptyIcon}>
-          <Ionicons color={DARK_GREEN_COLOR} name="people-outline" size={24} />
-        </View>
-        <Text style={styles.emptyTitle}>아직 참여한 스터디가 없어요</Text>
-        <Text style={styles.emptyDescription}>
-          관심 있는 임장 스터디에 참여하면 이곳에서 확인할 수 있어요.
-        </Text>
-      </View>
-    );
-  }
-
-  const filteredStudies = studies.filter((study) => {
-    if (studyFilter === 'ACTIVE') return study.status !== 'COMPLETED';
-    if (studyFilter === 'COMPLETED') return study.status === 'COMPLETED';
-    return true;
-  });
-
   return (
     <View style={styles.list}>
       <View accessibilityRole="tablist" style={styles.studyFilterRow}>
@@ -1067,7 +1025,7 @@ function StudyList({
               accessibilityRole="tab"
               accessibilityState={{ selected: isSelected }}
               key={filter.key}
-              onPress={() => setStudyFilter(filter.key)}
+              onPress={() => onFilterChange(filter.key)}
               style={({ pressed }) => [
                 styles.studyFilterChip,
                 isSelected && styles.studyFilterChipActive,
@@ -1086,16 +1044,29 @@ function StudyList({
           );
         })}
       </View>
-      {filteredStudies.length === 0 ? (
+      {isPending ? (
+        <View style={[styles.listCard, styles.queryStateCard]}>
+          <ActivityIndicator color={PRIMARY_COLOR} />
+          <Text style={styles.queryStateText}>스터디를 불러오는 중이에요.</Text>
+        </View>
+      ) : isError ? (
+        <View style={[styles.listCard, styles.queryStateCard]}>
+          <Text style={styles.emptyTitle}>스터디를 불러오지 못했어요</Text>
+          <Pressable accessibilityRole="button" onPress={onRetry}
+            style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}>
+            <Text style={styles.retryButtonText}>다시 시도</Text>
+          </Pressable>
+        </View>
+      ) : studies.length === 0 ? (
         <View style={[styles.listCard, styles.emptyCard]}>
           <View style={styles.emptyIcon}>
-            <Ionicons color={DARK_GREEN_COLOR} name="funnel-outline" size={22} />
+            <Ionicons color={DARK_GREEN_COLOR} name={studyFilter === 'ALL' ? 'people-outline' : 'funnel-outline'} size={22} />
           </View>
-          <Text style={styles.emptyTitle}>해당 상태의 스터디가 없어요</Text>
-          <Text style={styles.emptyDescription}>다른 상태 필터를 눌러 확인해 보세요.</Text>
+          <Text style={styles.emptyTitle}>{studyFilter === 'ALL' ? '아직 참여한 스터디가 없어요' : '해당 상태의 스터디가 없어요'}</Text>
+          <Text style={styles.emptyDescription}>{studyFilter === 'ALL' ? '관심 있는 임장 스터디에 참여하면 이곳에서 확인할 수 있어요.' : '다른 상태 필터를 눌러 확인해 보세요.'}</Text>
         </View>
       ) : null}
-      {filteredStudies.map((study) => {
+      {studies.map((study) => {
         const completed = study.status === 'COMPLETED';
         const reviewsComplete = completed && study.pendingReviewCount === 0;
         const isAwaitingFieldVisit =
@@ -1936,6 +1907,7 @@ export default function MyScreen() {
   const carouselRef = useRef<ScrollView>(null);
   const isNavigatingRef = useRef(false);
   const [selectedSection, setSelectedSection] = useState<MyPageSectionKey>('studies');
+  const [studyFilter, setStudyFilter] = useState<StudyFilter>('ALL');
   const [reviewStudy, setReviewStudy] = useState<ReviewSheetStudy | null>(null);
   const [editStudy, setEditStudy] = useState<StudyQuickEditTarget | null>(null);
   const cancelStudyMutation = useCancelStudy();
@@ -2019,11 +1991,11 @@ export default function MyScreen() {
       profileMemberId > 0,
   });
   const studiesQuery = useInfiniteQuery({
-    queryKey: myPageQueryKeys.studies(sessionVersion, myPageDataSource),
+    queryKey: myPageQueryKeys.studies(sessionVersion, myPageDataSource, studyFilter),
     queryFn: ({ pageParam }) =>
       isTemporaryDevelopmentSession
-        ? getDevelopmentMyStudies(pageParam, 20)
-        : getMyStudies(pageParam, 20),
+        ? getDevelopmentMyStudies(pageParam, 20, studyFilter)
+        : getMyStudies(pageParam, 20, studyFilter),
     // core 빌드는 스터디·리포트·팔로잉 섹션이 없어 조회하지 않습니다.
     enabled: !isCoreTrack,
     initialPageParam: 0,
@@ -2131,7 +2103,7 @@ export default function MyScreen() {
     const now = Date.now();
     const selectedQueryKey =
       selectedSection === 'studies'
-        ? myPageQueryKeys.studies(sessionVersion, myPageDataSource)
+        ? myPageQueryKeys.studies(sessionVersion, myPageDataSource, studyFilter)
         : selectedSection === 'reports'
           ? myPageQueryKeys.reports(sessionVersion, myPageDataSource)
           : myPageQueryKeys.followings(sessionVersion, myPageDataSource);
@@ -2168,6 +2140,7 @@ export default function MyScreen() {
     queryClient,
     selectedSection,
     sessionVersion,
+    studyFilter,
   ]);
 
   useFocusEffect(
@@ -2469,6 +2442,8 @@ export default function MyScreen() {
                 style={[styles.carouselPage, { width: pageWidth }]}
               >
                 <StudyList
+                  studyFilter={studyFilter}
+                  onFilterChange={setStudyFilter}
                   isError={studiesQuery.isError}
                   isFetchingNextPage={studiesQuery.isFetchingNextPage}
                   isPending={studiesQuery.isPending}
@@ -2477,7 +2452,7 @@ export default function MyScreen() {
                     navigateOnce({ pathname: '/(app)/study/[id]', params: { id: String(studyId) } })
                   }
                   onReview={setReviewStudy}
-                  onRetry={() => void studiesQuery.refetch()}
+                  onRetry={() => void (studiesQuery.isFetchNextPageError ? studiesQuery.fetchNextPage() : studiesQuery.refetch())}
                   studies={studies}
                 />
               </View>
