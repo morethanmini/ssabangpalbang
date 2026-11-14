@@ -39,6 +39,36 @@ class ApartmentSearchQueryRepositoryLocalIntegrationTest {
     @Autowired
     private EntityManager entityManager;
 
+    @Autowired private ApartmentBoundsQueryRepository bounds;
+    @Autowired private ApartmentDistrictSummaryQueryRepository districts;
+    @Autowired private com.ssafy.ssabangpalbang.region.repository.RegionDongQueryRepository dongs;
+
+    @Test
+    @Transactional
+    void historicalExclusionsAreHiddenFromKeywordAndNearbyCountsEvenWhenAlreadyStored() {
+        String keyword = "catalog" + UUID.randomUUID().toString().replace("-", "");
+        long id = insertApartment(keyword + "Hidden", 37.5, 127.0);
+        entityManager.createNativeQuery("UPDATE apartment SET complex_code=:code WHERE id=:id")
+                .setParameter("code", "A10019992").setParameter("id", id).executeUpdate();
+        long visible = insertApartment(keyword + "Visible", 37.5, 127.0);
+        entityManager.createNativeQuery("UPDATE apartment SET district_code='99998', legal_dong_code='9999800000' "
+                        + "WHERE id IN (:ids)").setParameter("ids", java.util.List.of(id, visible)).executeUpdate();
+        var markers = bounds.findApartments(new com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentBoundsCondition(
+                37.49999, 126.99999, 37.50001, 127.00001));
+        assertThat(markers).extracting(ApartmentBoundsRow::apartmentId).contains(visible).doesNotContain(id);
+        assertThat(districts.findDistrictSummaries()).filteredOn(r -> "99998".equals(r.districtCode()))
+                .singleElement().satisfies(r -> assertThat(r.apartmentCount()).isOne());
+        assertThat(dongs.findByDistrictCode("99998")).singleElement()
+                .satisfies(r -> assertThat(r.apartmentCount()).isOne());
+        for (var condition : java.util.List.of(
+                ApartmentSearchCondition.of(keyword, null, null, null, null, null, 0, 1),
+                ApartmentSearchCondition.of(keyword, null, null, 37.5, 127.0, 500, 0, 1))) {
+            var page = repository.search(condition);
+            assertThat(page.getTotalElements()).isEqualTo(1);
+            assertThat(page.getContent()).extracting(ApartmentSearchRow::name).containsExactly(keyword + "Visible");
+        }
+    }
+
     private static void registerPostgresProperties(
             DynamicPropertyRegistry registry,
             PostgreSQLContainer<?> postgres

@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.repository;
 
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
+import com.ssafy.ssabangpalbang.apartment.catalog.ReviewedApartmentImages;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,28 +19,34 @@ public interface ApartmentRepository extends JpaRepository<Apartment, Long> {
 
     Optional<Apartment> findByComplexCode(String complexCode);
 
+    boolean existsByIdAndComplexCodeNotIn(Long id, java.util.Collection<String> excludedCodes);
+
     List<Apartment> findByDistrictCode(String districtCode);
 
     boolean existsByDistrictCode(String districtCode);
 
     boolean existsByLegalDongCode(String legalDongCode);
 
-    @Query(value = """
-            SELECT apartment_image.object_key
-            FROM apartment_image
-            WHERE apartment_image.apartment_id = :apartmentId
-            """, nativeQuery = true)
-    Optional<String> findImageObjectKeyByApartmentId(
-            @Param("apartmentId") Long apartmentId
-    );
+    default Optional<String> findImageObjectKeyByApartmentId(Long apartmentId) {
+        return findImageObjectKeysByApartmentIds(List.of(apartmentId)).stream()
+                .findFirst().map(ApartmentImageKeyRow::getObjectKey);
+    }
+
+    default List<ApartmentImageKeyRow> findImageObjectKeysByApartmentIds(List<Long> apartmentIds) {
+        return apartmentIds.isEmpty() ? List.of() : findAvailableImageKeys(
+                apartmentIds, ReviewedApartmentImages.CODES, ReviewedApartmentImages.PREFIX);
+    }
 
     @Query(value = """
-            SELECT apartment_image.apartment_id AS apartmentId,
-                   apartment_image.object_key AS objectKey
-            FROM apartment_image
-            WHERE apartment_image.apartment_id IN (:apartmentIds)
+            SELECT a.id AS apartmentId,
+                   COALESCE(i.object_key, CONCAT(:prefix, a.complex_code, '.webp')) AS objectKey
+            FROM apartment a LEFT JOIN apartment_image i ON i.apartment_id = a.id
+            WHERE a.id IN (:apartmentIds)
+              AND (i.object_key IS NOT NULL OR a.complex_code IN (:reviewedCodes))
             """, nativeQuery = true)
-    List<ApartmentImageKeyRow> findImageObjectKeysByApartmentIds(
-            @Param("apartmentIds") List<Long> apartmentIds
+    List<ApartmentImageKeyRow> findAvailableImageKeys(
+            @Param("apartmentIds") List<Long> apartmentIds,
+            @Param("reviewedCodes") java.util.Set<String> reviewedCodes,
+            @Param("prefix") String prefix
     );
 }

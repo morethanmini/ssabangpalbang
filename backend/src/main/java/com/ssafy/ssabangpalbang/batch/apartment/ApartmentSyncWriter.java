@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.batch.apartment;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.batch.gap.IngestGapRepository;
@@ -174,11 +176,11 @@ public class ApartmentSyncWriter implements ItemWriter<ApartmentSyncItem> {
         List<ApartmentSyncItem.Gap> gaps = new ArrayList<>();
         for (ApartmentSyncItem item : items) {
             if (item instanceof ApartmentSyncItem.Upsert upsert) {
-                upserts.add(upsert);
+                if (!KaptCatalogExclusions.contains(upsert.complexCode())) upserts.add(upsert);
             } else if (item instanceof ApartmentSyncItem.AliasUpdate aliasUpdate) {
-                aliasUpdates.add(aliasUpdate);
+                if (!KaptCatalogExclusions.contains(aliasUpdate.kaptCode())) aliasUpdates.add(aliasUpdate);
             } else if (item instanceof ApartmentSyncItem.Gap gap) {
-                gaps.add(gap);
+                if (!KaptCatalogExclusions.contains(gap.gapKey())) gaps.add(gap);
             }
         }
 
