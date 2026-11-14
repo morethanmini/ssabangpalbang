@@ -65,6 +65,8 @@ function SocialLoginButtonImage({ source, aspectRatio }: { source: number; aspec
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {width > 0 && (
         <Image
+          accessible={false}
+          importantForAccessibility="no"
           source={source}
           style={{ width, height: width / aspectRatio }}
           resizeMode="contain"
@@ -297,6 +299,9 @@ export default function LoginScreen() {
 
                 <View style={styles.socialButtons}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="카카오로 로그인"
+                    accessibilityState={{ disabled: !!socialLoadingProvider || isSubmitting, busy: socialLoadingProvider === 'KAKAO' }}
                     onPress={() => handleSocialLogin('KAKAO')}
                     disabled={!!socialLoadingProvider || isSubmitting}
                     style={socialLoadingProvider === 'KAKAO' && styles.socialButtonLoading}
@@ -307,6 +312,9 @@ export default function LoginScreen() {
                     />
                   </Pressable>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="네이버로 로그인"
+                    accessibilityState={{ disabled: !!socialLoadingProvider || isSubmitting, busy: socialLoadingProvider === 'NAVER' }}
                     onPress={() => handleSocialLogin('NAVER')}
                     disabled={!!socialLoadingProvider || isSubmitting}
                     style={socialLoadingProvider === 'NAVER' && styles.socialButtonLoading}
