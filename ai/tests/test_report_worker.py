@@ -261,7 +261,7 @@ def _alter_canonical_insufficient(
     ],
 )
 @pytest.mark.asyncio
-async def test_altered_insufficient_result_fails_before_evidence(
+async def test_altered_insufficient_result_completes_as_canonical(
     altered_field: str,
 ) -> None:
     normalized = sufficient_normalized()
@@ -276,16 +276,19 @@ async def test_altered_insufficient_result_fails_before_evidence(
 
     result = await worker.process(sample_payload())
 
-    assert result.outcome == WorkerOutcome.TERMINAL_FAILED
-    assert result.error_code == WorkerErrorCode.GENERATION_RESULT_INVALID.value
+    assert result.outcome == WorkerOutcome.COMPLETED
     assert evidence.calls == 0
-    assert backend.complete_calls == []
-    assert backend.fail_calls[0].retryable is False
+    assert backend.fail_calls == []
+    assert (
+        backend.complete_calls[0].generation_result.model_dump_json()
+        == insufficient_generation(normalized).model_dump_json()
+    )
+    assert backend.complete_calls[0].evidence_result == EvidenceLinkResult(claims=[])
     assert commit_decision_for(result.outcome) == CommitDecision.COMMIT
 
 
 @pytest.mark.asyncio
-async def test_abnormal_empty_claims_with_usable_sources_fails() -> None:
+async def test_abnormal_empty_claims_with_usable_sources_completes_as_insufficient() -> None:
     normalized = sufficient_normalized()
     generation = FakeGenerationService(
         results=[empty_claims_with_usable_sources(normalized)]
@@ -297,12 +300,14 @@ async def test_abnormal_empty_claims_with_usable_sources_fails() -> None:
         evidence=evidence,
     )
     result = await worker.process(sample_payload())
-    assert result.outcome == WorkerOutcome.TERMINAL_FAILED
-    assert result.error_code == WorkerErrorCode.GENERATION_RESULT_INVALID.value
+    assert result.outcome == WorkerOutcome.COMPLETED
     assert evidence.calls == 0
-    assert backend.complete_calls == []
-    assert backend.fail_calls
-    assert backend.fail_calls[0].retryable is False
+    assert backend.fail_calls == []
+    assert (
+        backend.complete_calls[0].generation_result.model_dump_json()
+        == insufficient_generation(normalized).model_dump_json()
+    )
+    assert backend.complete_calls[0].generation.mode == "STATIC"
     assert commit_decision_for(result.outcome) == CommitDecision.COMMIT
 
 

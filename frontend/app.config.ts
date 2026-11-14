@@ -78,6 +78,8 @@ const CORE_BLOCKED_PERMISSIONS = [
 ] as const;
 const PLACEHOLDER_PATTERN = /(change_?me|replace_?with|placeholder)/i;
 const ANDROID_PACKAGE = 'com.ssafy.ssabangpalbang';
+// App Store 번들 ID. 한 번 등록하면 바꿀 수 없어 Android 패키지명과 같게 둡니다.
+const IOS_BUNDLE_IDENTIFIER = ANDROID_PACKAGE;
 const REQUIRED_RELEASE_PUBLIC_VALUES = [
   'EXPO_PUBLIC_MAPBOX_TOKEN',
   'EXPO_PUBLIC_KAKAO_APP_KEY',
@@ -242,6 +244,7 @@ const GOOGLE_SERVICES_JSON = validateReleaseEnvironment();
 const KAKAO_APP_KEY = process.env.EXPO_PUBLIC_KAKAO_APP_KEY ?? '';
 // 공유 링크·앱 링크 도메인. 단일 지점은 appLinkOrigin.js 입니다 (FE-018).
 const APP_LINK_ORIGIN = resolveAppLinkOrigin(process.env.EXPO_PUBLIC_APP_LINK_ORIGIN);
+const IOS_TEAM_UPDATE = process.env.IOS_TEAM_UPDATE === '1';
 const EAS_PROJECT_ID = 'e93e1e1c-53c8-4005-a7f3-a881fd1efad5';
 const ANDROID_NOTIFICATION_CHANNEL_ID = 'ssabangpalbang-alerts';
 
@@ -256,6 +259,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'light',
   // newArchEnabled 는 SDK 57 의 ExpoConfig 타입에 더 이상 없습니다.
   // RN 0.82 부터 New Architecture 비활성화 옵션이 제거되어 항상 켜져 있습니다 (§8.1).
+
+  ios: {
+    bundleIdentifier: IOS_BUNDLE_IDENTIFIER,
+    ...(IOS_TEAM_UPDATE ? { runtimeVersion: 'ios-team-1' } : {}),
+    // 아이패드 전용 화면을 만들지 않았습니다. 켜면 심사에서 아이패드 화면도 봅니다.
+    supportsTablet: false,
+    // HTTPS·표준 암호화만 써서 수출 규정 신고 대상이 아닙니다(제출 때마다 묻는 질문 생략).
+    config: { usesNonExemptEncryption: false },
+  },
 
   android: {
     package: ANDROID_PACKAGE,
@@ -304,6 +316,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
 
   plugins: [
+    './plugins/with-mapbox-location-lifecycle',
     'expo-router',
     ['./plugins/with-installed-related-apps', { origin: APP_LINK_ORIGIN }],
     'expo-secure-store',
@@ -339,6 +352,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         // 알림이 떠 있는 동안에만 위치가 들어오므로 백그라운드 위치 권한은 계속 쓰지
         // 않습니다 — blockedPermissions 의 ACCESS_BACKGROUND_LOCATION 은 그대로 둡니다.
         isAndroidBackgroundLocationEnabled: false,
+        // iOS 에는 포그라운드 서비스가 없어 화면을 끈 구간을 이으려면 백그라운드 모드
+        // (UIBackgroundModes=location)가 필요합니다. 권한은 Android 와 같이 "앱 사용 중"만
+        // 요청하고, 수집 중에는 상태 표시줄 표시(showsBackgroundLocationIndicator)가 뜹니다.
+        // "항상 허용" 문구는 이 옵션을 켜면 Info.plist 에 반드시 들어가서 같은 취지로 적습니다.
+        isIosBackgroundLocationEnabled: !IS_CORE_TRACK,
+        locationAlwaysAndWhenInUsePermission:
+          '주변 아파트를 지도에 표시하고, 임장 중 이동 경로를 기록하기 위해 위치 정보를 사용합니다.',
         // core 는 임장 궤적 수집이 없어 위치 포그라운드 서비스를 켜지 않습니다.
         isAndroidForegroundServiceEnabled: !IS_CORE_TRACK,
       },
@@ -397,6 +417,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           // android/는 prebuild로 재생성되므로 이 설정을 단일 설정 지점에 둡니다.
           extraMavenRepos: ['https://devrepo.kakao.com/nexus/content/groups/public/'],
         },
+        ios: {
+          // iOS 27 SDK(Xcode 27)로 빌드한 앱은 UIScene 생명주기를 쓰지 않으면 실행 직후
+          // 종료됩니다. SDK 57 은 선택 사항이라 직접 켭니다(expo 57.0.23+, SDK 58 부터는 기본).
+          enableSceneSupport: true,
+        },
       },
     ],
 
@@ -428,6 +453,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   updates: {
     url: `https://u.expo.dev/${EAS_PROJECT_ID}`,
     ...(IS_INTERNAL_TEST_BUILD ? { enabled: false } : {}),
+    ...(IOS_TEAM_UPDATE ? { requestHeaders: { 'expo-channel-name': 'ios-team-test' } } : {}),
   },
   // 원격 secret Firebase 파일로 로컬/원격 fingerprint가 달라지는 것을 피한다.
   // OTA 미수신 테스트 변형만 고정 런타임을 쓰며 일반/운영 fingerprint는 유지한다.

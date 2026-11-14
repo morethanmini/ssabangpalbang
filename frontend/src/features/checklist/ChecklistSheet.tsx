@@ -3,8 +3,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   runOnJS,
   useAnimatedKeyboard,
@@ -118,7 +118,7 @@ export function ChecklistSheet({
   const [isInputFocused, setIsInputFocused] = useState(false);
   const keyboardAwareSheetStyle = useAnimatedStyle(() => ({
     bottom:
-      isInputFocused && keyboard.height.value > 0
+      Platform.OS === 'android' && isInputFocused && keyboard.height.value > 0
         ? keyboard.height.value + SHEET_KEYBOARD_GAP
         : windowBottom,
   }));
@@ -622,7 +622,7 @@ export function ChecklistSheet({
             }
           }}
         >
-          <SheetScrollArea>
+          <SheetScrollArea showingList={!photoDraft && !openItem}>
             {loadState === 'loading' ? (
               <ActivityIndicator color={PRIMARY_COLOR} style={styles.loader} />
             ) : loadState === 'error' ? (
@@ -721,9 +721,29 @@ export function ChecklistSheet({
  * 그래서 뷰포트를 줄이는 대신, 화면 밖으로 잘려 나간 만큼을 콘텐츠 아래 여백으로 더해
  * 스크롤 여지를 만듭니다. contentContainerStyle 은 정상적으로 반영됩니다.
  */
-function SheetScrollArea({ children }: { children: React.ReactNode }) {
+function SheetScrollArea({
+  children,
+  showingList,
+}: {
+  children: React.ReactNode;
+  /** 체크리스트 목록을 보여 주는 중인지. 기록·사진 화면에서 돌아오면 목록의 스크롤 위치를 되살린다. */
+  showingList: boolean;
+}) {
   const { animatedPosition } = useBottomSheetInternal();
   const [hiddenBottom, setHiddenBottom] = useState(0);
+  // 목록과 기록 화면이 같은 스크롤 영역을 써서, 짧은 기록 화면으로 바뀌면 위치가 0으로 줄어든다.
+  // 목록에서의 마지막 위치를 기억했다가, 목록이 다시 그려져 그 높이가 되면 되돌린다.
+  const scrollRef = useRef<React.ElementRef<typeof BottomSheetScrollView>>(null);
+  const listOffset = useRef(0);
+  const restoreTo = useRef<number | null>(null);
+  const wasShowingList = useRef(showingList);
+
+  // 화면을 그리기 전에 처리해, 기록 화면으로 바뀌며 위치가 줄어드는 스크롤 이벤트가 목록 위치를 덮어쓰지 않게 한다.
+  useLayoutEffect(() => {
+    if (showingList && !wasShowingList.current) restoreTo.current = listOffset.current;
+    if (!showingList && wasShowingList.current) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    wasShowingList.current = showingList;
+  }, [showingList]);
 
   // 시트는 100% 높이 그대로 있고 position 만큼 아래로 밀려 있으므로, 화면 밖으로
   // 잘려 나간 양이 곧 position 입니다. 그만큼을 콘텐츠 아래 여백으로 더해 주면
@@ -745,8 +765,21 @@ function SheetScrollArea({ children }: { children: React.ReactNode }) {
 
   return (
     <BottomSheetScrollView
+      ref={scrollRef}
       contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
+      onContentSizeChange={(_width, height) => {
+        const y = restoreTo.current;
+        if (y === null || height < y) return;
+        restoreTo.current = null;
+        scrollRef.current?.scrollTo({ y, animated: false });
+      }}
+      onScroll={(event) => {
+        // gorhom이 이 함수를 처음 것으로 붙잡아 둘 수 있어, 화면 상태는 ref로 읽는다.
+        if (wasShowingList.current && restoreTo.current === null) {
+          listOffset.current = event.nativeEvent.contentOffset.y;
+        }
+      }}
     >
       {children}
     </BottomSheetScrollView>

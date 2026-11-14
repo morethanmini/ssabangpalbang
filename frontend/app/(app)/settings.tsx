@@ -1,6 +1,8 @@
+import { LocationConsentSetting } from '@/features/locationConsent/LocationConsentSetting';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
@@ -229,6 +231,8 @@ export default function SettingsScreen() {
   const [pendingNotificationField, setPendingNotificationField] =
     useState<NotificationField | null>(null);
   const [notificationNotice, setNotificationNotice] = useState<NotificationNotice | null>(null);
+  // iOS 첫 버전은 푸시를 보내지 않고 알림 권한도 요청하지 않아, 켤 수 없는 알림 설정을 숨긴다.
+  const showNotificationSettings = !isCoreTrack && Platform.OS !== 'ios';
   const [isDeviceNotificationPermissionGranted, setIsDeviceNotificationPermissionGranted] =
     useState<boolean | null>(null);
   const withdrawalRequestInFlight = useRef(false);
@@ -580,14 +584,14 @@ export default function SettingsScreen() {
           <View style={styles.introTextArea}>
             <Text style={styles.introTitle}>필요한 설정만 간단하게</Text>
             <Text style={styles.introDescription}>
-              {isCoreTrack
+              {!showNotificationSettings
                 ? '문의·약관과 계정 상태를 여기서 관리할 수 있어요.'
                 : '알림과 계정 상태를 여기서 관리할 수 있어요.'}
             </Text>
           </View>
         </View>
 
-        {!isCoreTrack && (
+        {showNotificationSettings && (
           <>
             <SectionTitle>알림</SectionTitle>
             <View style={styles.card}>
@@ -689,19 +693,24 @@ export default function SettingsScreen() {
           </>
         )}
 
-        <SectionTitle>음성 안내</SectionTitle>
-        <View style={styles.card}>
-          <NotificationRow
-            description="사진 분석과 임장 마무리 결과를 자동으로 읽어 줘요. 리포트 요약 듣기는 언제든 쓸 수 있어요."
-            icon="volume-high-outline"
-            isDisabled={!palbangiPreference.loaded}
-            isLoading={false}
-            onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
-            title="자동 음성 안내"
-            value={palbangiPreference.enabled}
-          />
-        </View>
+        {!isCoreTrack && (
+          <>
+            <SectionTitle>음성 안내</SectionTitle>
+            <View style={styles.card}>
+              <NotificationRow
+                description="사진 분석과 임장 마무리 결과를 자동으로 읽어 줘요. 리포트 요약 듣기는 언제든 쓸 수 있어요."
+                icon="volume-high-outline"
+                isDisabled={!palbangiPreference.loaded}
+                isLoading={false}
+                onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
+                title="자동 음성 안내"
+                value={palbangiPreference.enabled}
+              />
+            </View>
+          </>
+        )}
 
+        {!isCoreTrack && <LocationConsentSetting />}
         <MetricsConsentSetting />
         {__DEV__ && !isCoreTrack && (
           <Pressable
@@ -837,6 +846,11 @@ export default function SettingsScreen() {
 
         <Text style={styles.appInfo}>
           싸방팔방 {appVersion}
+          {Platform.OS === 'ios' && Updates.isEnabled && (
+            Updates.isEmbeddedLaunch
+              ? '\n현재 업데이트 · 기본 설치 버전'
+              : '\n현재 업데이트 · ' + (Updates.updateId?.slice(-12) ?? '확인 불가')
+          )}
           {'\n'}문의 {SUPPORT_EMAIL}
         </Text>
       </ScrollView>
@@ -920,8 +934,8 @@ export default function SettingsScreen() {
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        챗봇 대화, 임장 기록(메모·사진·음성), 리포트 음성 파일, 받은 스터디원 평가는 지워요.
-                        게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
+                        챗봇 대화, 임장 기록(메모·사진·음성), 리포트 음성 파일, 받은 스터디원 평가는
+                        지워요. 게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
                         회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>
                     </View>
