@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.auth.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssafy.ssabangpalbang.apartment.catalog.ReviewedApartmentImages;
 import com.ssafy.ssabangpalbang.auth.security.JwtAuthenticationEntryPoint;
 import com.ssafy.ssabangpalbang.auth.security.JwtAuthenticationFilter;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
@@ -85,6 +86,8 @@ public class AuthSecurityConfiguration {
                         SessionCreationPolicy.STATELESS
                 ))
                 .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.GET, ReviewedApartmentImages.WEB_PATH).permitAll()
+                        .requestMatchers(HttpMethod.HEAD, ReviewedApartmentImages.WEB_PATH).permitAll()
                         .dispatcherTypeMatchers(
                                 DispatcherType.ERROR,
                                 DispatcherType.FORWARD

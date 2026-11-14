@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.service;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.domain.ApartmentFavorite;
 import com.ssafy.ssabangpalbang.apartment.domain.ApartmentTransaction;
@@ -190,7 +192,7 @@ public class ApartmentService {
         memberRepository.findById(memberId)
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
-        if (!apartmentRepository.existsById(condition.apartmentId())) {
+        if (!catalogContains(condition.apartmentId())) {
             throw new BusinessException(
                     ErrorCode.APARTMENT_NOT_FOUND,
                     Map.of("apartmentId", condition.apartmentId())
@@ -316,6 +318,7 @@ public class ApartmentService {
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         Apartment apartment = apartmentRepository.findById(apartmentId)
+                .filter(row -> !KaptCatalogExclusions.contains(row.getComplexCode()))
                 .orElseThrow(() ->
                         new BusinessException(
                                 ErrorCode.APARTMENT_NOT_FOUND,
@@ -366,7 +369,7 @@ public class ApartmentService {
             int page,
             int size
     ) {
-        if (!apartmentRepository.existsById(apartmentId)) {
+        if (!catalogContains(apartmentId)) {
             throw new BusinessException(
                     ErrorCode.APARTMENT_NOT_FOUND,
                     java.util.Map.of("apartmentId", apartmentId)
@@ -390,7 +393,7 @@ public class ApartmentService {
             Long memberId,
             Long apartmentId
     ) {
-        validateFavoriteTarget(memberId, apartmentId);
+        validateFavoriteTarget(memberId, apartmentId, true);
 
         if (apartmentFavoriteRepository.existsByMemberIdAndApartmentId(
                 memberId,
@@ -425,7 +428,7 @@ public class ApartmentService {
             Long memberId,
             Long apartmentId
     ) {
-        validateFavoriteTarget(memberId, apartmentId);
+        validateFavoriteTarget(memberId, apartmentId, false);
 
         long deleted = apartmentFavoriteRepository
                 .deleteByMemberIdAndApartmentId(memberId, apartmentId);
@@ -440,14 +443,18 @@ public class ApartmentService {
         );
     }
 
-    private void validateFavoriteTarget(Long memberId, Long apartmentId) {
+    private boolean catalogContains(Long id) {
+        return apartmentRepository.existsByIdAndComplexCodeNotIn(id, KaptCatalogExclusions.codes());
+    }
+
+    private void validateFavoriteTarget(Long memberId, Long apartmentId, boolean adding) {
         memberRepository.findById(memberId)
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .filter(member -> member.getDeletedAt() == null)
                 .orElseThrow(() ->
                         new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
 
-        if (!apartmentRepository.existsById(apartmentId)) {
+        if (!(adding ? catalogContains(apartmentId) : apartmentRepository.existsById(apartmentId))) {
             throw new BusinessException(ErrorCode.APARTMENT_NOT_FOUND);
         }
     }

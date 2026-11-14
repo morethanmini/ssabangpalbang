@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.repository;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.querydsl.core.BooleanBuilder;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.Projections;
@@ -28,7 +30,7 @@ public class ApartmentSearchQueryRepository {
             return searchNearby(condition);
         }
         QApartment apartment = QApartment.apartment;
-        BooleanBuilder where = new BooleanBuilder();
+        BooleanBuilder where = new BooleanBuilder(apartment.complexCode.notIn(KaptCatalogExclusions.codes()));
         if (condition.keyword() != null) {
             String keywordPattern = "%" + condition.keyword() + "%";
             where.and(Expressions.booleanTemplate(
@@ -62,7 +64,8 @@ public class ApartmentSearchQueryRepository {
     private Page<ApartmentSearchRow> searchNearby(ApartmentSearchCondition condition) {
         String filters = """
                 FROM apartment a
-                WHERE ST_DWithin(
+                WHERE a.complex_code NOT IN (:excludedCodes)
+                AND ST_DWithin(
                   (ST_SetSRID(ST_MakePoint(a.longitude, a.latitude), 4326))::geography,
                   (ST_SetSRID(ST_MakePoint(:lng, :lat), 4326))::geography, :radius)
                 AND (CAST(:keyword AS text) IS NULL
@@ -106,7 +109,8 @@ public class ApartmentSearchQueryRepository {
     }
 
     private Query bind(Query query, ApartmentSearchCondition condition) {
-        return query.setParameter("lng", condition.longitude())
+        return query.setParameter("excludedCodes", KaptCatalogExclusions.codes())
+                .setParameter("lng", condition.longitude())
                 .setParameter("lat", condition.latitude())
                 .setParameter("radius", condition.radiusMeters())
                 .setParameter("keyword", condition.keyword())

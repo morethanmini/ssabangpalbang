@@ -46,6 +46,17 @@ class ApartmentSyncWriterPostgresTest {
 
     private long taskId;
 
+    @Test
+    void historicalExclusionsDoNotReturnOnRepeatedSync() {
+        String excluded = "A10019992";
+        var items = List.of(upsert(excluded, 101), upsert("T158-visible", 100));
+        write(items);
+        write(items);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM apartment WHERE complex_code = ?",
+                Integer.class, excluded)).isZero();
+        assertThat(apartmentRow("T158-visible")).isNotNull();
+    }
+
     @BeforeAll
     static void migrate() {
         Flyway.configure()

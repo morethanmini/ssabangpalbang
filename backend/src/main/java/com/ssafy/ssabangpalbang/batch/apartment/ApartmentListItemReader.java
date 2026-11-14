@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.batch.apartment;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.ssafy.ssabangpalbang.apartment.dataload.client.AptListClient;
 import com.ssafy.ssabangpalbang.apartment.dataload.dto.AptListItem;
 import org.slf4j.Logger;
@@ -66,6 +68,7 @@ public class ApartmentListItemReader implements ItemStreamReader<AptListItem> {
         Set<String> seen = new HashSet<>();
         int duplicated = 0;
         for (AptListItem item : items) {
+            if (KaptCatalogExclusions.contains(item.kaptCode())) continue;
             if (item.kaptCode() != null && !seen.add(item.kaptCode())) {
                 duplicated++;
                 continue;
