@@ -591,6 +591,7 @@ export default function StudyDetailScreen() {
   }
 
   const dateParts = study.nextSchedule ? getScheduleDateParts(study.nextSchedule.startAt) : null;
+  const applicantPending = !study.isMember && study.myParticipationStatus === 'PENDING';
   const startButtonLabel =
     study.fieldVisitStatus === 'IN_PROGRESS' ? '임장 참여하기' : '임장 시작하기';
   const canAttemptFieldVisit =
@@ -641,9 +642,33 @@ export default function StudyDetailScreen() {
         overScrollMode="never"
         showsVerticalScrollIndicator={false}
       >
+        {applicantPending && (
+          <View style={styles.pendingPanel}>
+            <Image accessible={false} resizeMode="contain"
+              source={require('../../../assets/images/characters/palbang_rabbit.png')}
+              style={styles.pendingMascot} />
+            <Text accessibilityRole="header" style={styles.pendingTitle}>참여 신청을 보냈어요</Text>
+            <Text style={styles.pendingMessage}>{'스터디장의 승인을 기다리고 있어요.\n승인되면 대화방에 참여할 수 있어요.'}</Text>
+          </View>
+        )}
+        <View style={applicantPending ? styles.pendingVisit : undefined}>
+        {applicantPending && (
+          <View style={styles.pendingDateRow}>
+            <Ionicons name="calendar-outline" size={18} color={DARK_GREEN_COLOR} />
+            <View style={styles.pendingDateCopy}>
+              <Text style={styles.pendingDateLabel}>임장 일정</Text>
+              <Text style={styles.pendingSchedule}>
+                {study.nextSchedule && dateParts
+                  ? `${dateParts.month}월 ${dateParts.day}일 (${dateParts.weekdayKo}) · ${formatScheduleTime(study.nextSchedule.startAt)}`
+                  : '아직 정해지지 않았어요'}
+              </Text>
+            </View>
+          </View>
+        )}
         <Pressable
           onPress={handleGoToApartment}
-          style={({ pressed }) => [styles.apartmentCard, pressed && styles.pressedOpacity]}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.apartmentCard, applicantPending && styles.pendingApartment, pressed && styles.pressedOpacity]}
         >
           <View style={styles.apartmentCardIcon}>
             <Ionicons name="business" size={18} color={PRIMARY_COLOR} />
@@ -662,6 +687,7 @@ export default function StudyDetailScreen() {
             <Ionicons name="chevron-forward" size={15} color={PRIMARY_COLOR} />
           </View>
         </Pressable>
+        </View>
 
         {study.isMember && (
           <Pressable
@@ -687,7 +713,7 @@ export default function StudyDetailScreen() {
           </Pressable>
         )}
 
-        <View style={styles.heroStage}>
+        {!applicantPending && <View style={styles.heroStage}>
           <ExpoImage
             onError={hasServerImage ? () => setFailedServerImagePath(serverImagePath) : undefined}
             contentFit="contain"
@@ -798,7 +824,7 @@ export default function StudyDetailScreen() {
               {unreadChatCount > 0 && <View style={styles.chatUnreadPin} />}
             </Pressable>
           )}
-        </View>
+        </View>}
 
         {study.isMember ? (
           <View style={styles.overviewNavigation}>
@@ -828,16 +854,9 @@ export default function StudyDetailScreen() {
               <Text style={styles.overviewButtonText}>멤버 {study.currentMemberCount}</Text>
             </Pressable>
           </View>
-        ) : (
+        ) : !applicantPending ? (
           <View style={styles.applicationCard}>
-            {study.myParticipationStatus === 'PENDING' ? (
-              <>
-                <View style={styles.pendingBadge}>
-                  <Text style={styles.pendingBadgeText}>승인 대기 중</Text>
-                </View>
-                <Text style={styles.applicationText}>스터디장의 승인을 기다리고 있어요.</Text>
-              </>
-            ) : study.canApply ? (
+            {study.canApply ? (
               <>
                 <Text style={styles.applicationTitle}>이 단지를 함께 둘러볼까요?</Text>
                 <Text style={styles.applicationText}>
@@ -858,7 +877,7 @@ export default function StudyDetailScreen() {
               <Text style={styles.applicationText}>모집이 마감된 스터디예요.</Text>
             )}
           </View>
-        )}
+        ) : null}
       </ScrollView>
 
       <View style={[styles.appbar, { paddingTop: insets.top }]}>
@@ -1335,14 +1354,16 @@ const styles = StyleSheet.create({
   },
   applicationTitle: { fontSize: 17, fontWeight: '900', color: TEXT_COLOR },
   applicationText: { fontSize: 13, lineHeight: 20, color: MUTED_TEXT_COLOR },
-  pendingBadge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: SOFT_GREEN_COLOR,
-  },
-  pendingBadgeText: { fontSize: 11, fontWeight: '800', color: PRIMARY_COLOR },
+  pendingPanel: { alignItems: 'center', paddingTop: 16, paddingBottom: 22, paddingHorizontal: 16 },
+  pendingMascot: { width: 108, height: 108, marginBottom: 12 },
+  pendingTitle: { fontSize: 24, lineHeight: 32, fontWeight: '800', color: DARK_GREEN_COLOR, letterSpacing: -0.6, textAlign: 'center' },
+  pendingMessage: { marginTop: 8, fontSize: 14, lineHeight: 22, color: LABEL_COLOR, textAlign: 'center' },
+  pendingVisit: { backgroundColor: SURFACE_COLOR, borderRadius: 20, paddingHorizontal: 16 },
+  pendingDateRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16, paddingHorizontal: 8 },
+  pendingDateCopy: { flex: 1, gap: 3 },
+  pendingDateLabel: { fontSize: 12, color: LABEL_COLOR },
+  pendingSchedule: { color: TEXT_COLOR, fontSize: 15, fontWeight: '700' },
+  pendingApartment: { paddingHorizontal: 0, borderRadius: 0, borderWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderColor: BORDER_COLOR, backgroundColor: 'transparent' },
   applyButton: {
     height: 50,
     borderRadius: 18,
