@@ -1,4 +1,5 @@
-import * as Location from 'expo-location';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
+import * as Location from '@/features/locationConsent/location';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -46,7 +47,12 @@ function distanceKm(from: Coord, to: Coord): number {
  * 폰을 어느 방향으로 돌려도 화살표가 항상 임장지 쪽을 실시간으로 가리킵니다.
  * (화살표 위(↑) = 지금 향한 방향이 곧 임장지 방향 = 목적지 정면)
  */
-export function NextVisitCompass({ target = MOCK_TARGET }: { target?: Coord & { label?: string } }) {
+export function NextVisitCompass({
+  target = MOCK_TARGET,
+}: {
+  target?: Coord & { label?: string };
+}) {
+  const { allowed } = useLocationConsent();
   const gps = useHomeLocation();
   const origin = gps ?? FALLBACK_ORIGIN;
 
@@ -71,12 +77,12 @@ export function NextVisitCompass({ target = MOCK_TARGET }: { target?: Coord & { 
       });
     }
 
-    void subscribe();
+    void subscribe().catch(() => undefined);
     return () => {
       cancelled = true;
       sub?.remove();
     };
-  }, []);
+  }, [allowed]);
 
   useEffect(() => {
     if (heading == null) {
@@ -90,7 +96,7 @@ export function NextVisitCompass({ target = MOCK_TARGET }: { target?: Coord & { 
 
   const arrowStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
 
-  const ready = heading != null;
+  const ready = allowed && heading != null;
   const distText = dist < 1 ? `${Math.round(dist * 1000)}m` : `${dist.toFixed(1)}km`;
 
   return (

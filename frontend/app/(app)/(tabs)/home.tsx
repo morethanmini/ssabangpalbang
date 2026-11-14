@@ -4,7 +4,7 @@ import { openMenu } from 'expo-dev-menu';
 import { LinearGradient } from 'expo-linear-gradient';
 import { type Href, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -561,7 +561,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     position: 'relative',
     // 큰 디스플레이 폰트의 상단 내부 여백 때문에 라벨과 떠 보여서 위로 당겨 붙임.
-    marginTop: -16,
+    marginTop: Platform.OS === 'ios' ? 0 : -16,
     marginBottom: 6,
   },
   ddayValue: {

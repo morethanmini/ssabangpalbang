@@ -1,4 +1,5 @@
-import * as Location from 'expo-location';
+import { locationConsent } from '@/features/locationConsent/service';
+import * as Location from '@/features/locationConsent/location';
 import * as TaskManager from 'expo-task-manager';
 
 import { PRIMARY_COLOR } from '@/constants/colors';
@@ -44,6 +45,7 @@ type RunnerMode = 'gps' | 'developer';
  */
 const FIELD_TRACK_LOCATION_TASK = 'ssabangpalbang-field-track-location';
 
+let consentSubscriptionBound = false;
 let runningSessionId: string | null = null;
 let runningMode: RunnerMode | null = null;
 let developerUnsubscribe: (() => void) | null = null;
@@ -154,7 +156,7 @@ TaskManager.defineTask<{ locations?: Location.LocationObject[] }>(
     if (error !== null) return;
 
     const sessionId = runningSessionId;
-    if (sessionId === null || runningMode !== 'gps') {
+    if (sessionId === null || runningMode !== 'gps' || !locationConsent.allowed()) {
       // 러너는 멈췄는데 위치가 들어온다 = 앱이 내려간 뒤 서비스만 남은 상태입니다.
       // 알림과 배터리 소모를 남기지 않도록 여기서 정리합니다.
       await stopLocationService();
@@ -200,6 +202,12 @@ export async function startFieldTrackRunner(
   sessionId: string,
   { useDeveloperLocation }: { useDeveloperLocation: boolean },
 ): Promise<void> {
+  if (!consentSubscriptionBound) {
+    consentSubscriptionBound = true;
+    locationConsent.subscribe(() => {
+      if (!locationConsent.allowed()) discardFieldTrack();
+    });
+  }
   if (sessionId.length === 0) return;
 
   const mode: RunnerMode = useDeveloperLocation ? 'developer' : 'gps';

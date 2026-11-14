@@ -20,7 +20,8 @@ public record MemberStudyResponse(
         int unreadChatCount,
         int pendingReviewCount,
         boolean readOnly,
-        boolean hasReturnableFieldVisit
+        boolean hasReturnableFieldVisit,
+        boolean fieldVisitEnded
 ) {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -42,7 +43,8 @@ public record MemberStudyResponse(
                 Math.toIntExact(row.getUnreadChatCount()),
                 Math.toIntExact(row.getPendingReviewCount()),
                 status == StudyStatus.COMPLETED,
-                Boolean.TRUE.equals(row.getHasReturnableFieldVisit())
+                Boolean.TRUE.equals(row.getHasReturnableFieldVisit()),
+                Boolean.TRUE.equals(row.getFieldVisitEnded())
         );
     }
 
