@@ -10,18 +10,7 @@ export default function OpenReportLinkScreen() {
     ? parsePendingReportId(`/open/report/${rawReportId}`)
     : null;
 
-  if (!reportId) {
-    return (
-      <View style={styles.invalidContainer}>
-        <Stack.Screen options={{ title: '잘못된 리포트 링크' }} />
-        <Text style={styles.invalidTitle}>리포트 링크가 올바르지 않아요</Text>
-        <Text style={styles.invalidDescription}>공유받은 주소를 다시 확인해 주세요.</Text>
-        <Link href="/(app)/(tabs)/home" style={styles.homeLink}>
-          홈으로 이동
-        </Link>
-      </View>
-    );
-  }
+  if (!reportId) return <InvalidReportLink />;
 
   return (
     <Redirect
@@ -30,6 +19,17 @@ export default function OpenReportLinkScreen() {
         params: { reportId },
       }}
     />
+  );
+}
+
+export function InvalidReportLink() {
+  return (
+    <View style={styles.invalidContainer}>
+      <Stack.Screen options={{ title: '잘못된 리포트 링크' }} />
+      <Text style={styles.invalidTitle}>리포트 링크가 올바르지 않아요</Text>
+      <Text style={styles.invalidDescription}>공유받은 주소를 다시 확인해 주세요.</Text>
+      <Link href="/(app)/(tabs)/home" style={styles.homeLink}>홈으로 이동</Link>
+    </View>
   );
 }
 
