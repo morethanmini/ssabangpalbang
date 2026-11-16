@@ -121,8 +121,8 @@ export function PhotoPublicationPreapprovalModal({
           <ScrollView nestedScrollEnabled style={styles.content}>
             <Text style={styles.title}>임장을 끝내기 전에{`\n`}사진 공개를 정해 주세요</Text>
             <Text style={styles.body}>
-              임장을 끝내면 리포트가 만들어져요. 사진 공개를 켜 두면, 리포트를 다른 회원에게 공개할
-              때 얼굴·차량 번호판을 가린 사진이 모두 함께 보여요.
+              임장을 끝내면 리포트가 만들어지고, 참여자가 모두 기록 공개에 동의하면 바로 공개돼요.
+              사진 공개를 켜 두면 얼굴·차량 번호판을 가린 사진이 모두 함께 공개돼요.
             </Text>
             <PhotoPrivacyNotice style={styles.privacyNotice} />
 

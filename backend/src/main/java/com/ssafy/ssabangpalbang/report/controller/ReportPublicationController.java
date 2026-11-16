@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.report.controller;
 
 import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import com.ssafy.ssabangpalbang.report.dto.request.PhotosPublicRequest;
@@ -54,12 +55,19 @@ public class ReportPublicationController {
     @PutMapping("/api/v1/reports/{reportId}/publication/consent")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "내 기록 공개 동의",
-            description = "임장 참여자 본인만. 기록을 남긴 작성자 전원이 동의해야 공개할 수 있습니다. 다시 보내도 같습니다.")
+            description = "임장 참여자 본인만. 기록을 남긴 작성자 전원이 동의하면 그 자리에서 바로 공개됩니다"
+                    + "(S15P31F104-289, 스터디장이 사진 공개를 켰으면 사진 포함). 문장 확인이 필요하면 공개하지 않고 "
+                    + "스터디장이 publication으로 공개합니다. 다시 보내도 같습니다.")
     public ApiResponse<Void> consent(
             @AuthenticationPrincipal AuthenticatedMember member,
             @PathVariable @Positive Long reportId
     ) {
         service.consent(member.memberId(), reportId);
+        try {
+            service.publishIfAllConsented(reportId);
+        } catch (BusinessException exception) {
+            // 동의는 이미 저장됐다. 스터디장이 지금 공개할 수 없는 상태면 나중에 스터디장이 직접 공개한다.
+        }
         return ApiResponse.success(Code.CONSENT_SUCCESS);
     }
 
