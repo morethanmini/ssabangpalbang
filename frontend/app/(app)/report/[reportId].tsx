@@ -953,9 +953,7 @@ export default function ReportDetailScreen() {
             <Ionicons color="#0A3D2B" name="globe-outline" size={22} />
             <View style={styles.publicationCardBody}>
               <Text style={styles.publicationCardTitle}>다른 회원에게 공개</Text>
-              <Text style={styles.publicationCardText}>
-                참여자 모두 동의하면 스터디장이 공개할 수 있어요
-              </Text>
+              <Text style={styles.publicationCardText}>참여자 모두 동의하면 바로 공개돼요</Text>
             </View>
             <Ionicons color={MUTED} name="chevron-forward" size={18} />
           </Pressable>

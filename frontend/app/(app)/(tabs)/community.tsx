@@ -1167,7 +1167,7 @@ export default function CommunityScreen() {
             </>
           )}
 
-          {(!isError || selectedCategory === 'RECRUIT') && <Pressable
+          {((!isError && !isLoading) || selectedCategory === 'RECRUIT') && <Pressable
             accessibilityRole="button"
             accessibilityLabel="이야기 남기기"
             onPress={openPostComposer}

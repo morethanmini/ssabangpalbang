@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.service;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentReportSearchCondition;
 import com.ssafy.ssabangpalbang.apartment.repository.*;
@@ -49,7 +51,7 @@ class ApartmentReportServiceTest {
         Member member = mock(Member.class);
         when(member.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
-        when(apartmentRepository.existsById(10L)).thenReturn(true);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(10L, KaptCatalogExclusions.codes())).thenReturn(true);
     }
 
     @Test
@@ -116,7 +118,7 @@ class ApartmentReportServiceTest {
         Member member = mock(Member.class);
         when(member.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
-        when(apartmentRepository.existsById(10L)).thenReturn(false);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(10L, KaptCatalogExclusions.codes())).thenReturn(false);
         assertError(ErrorCode.APARTMENT_NOT_FOUND);
         verify(reportRepository, never())
                 .findPublicReports(anyLong(), anyLong(), anyInt(), anyInt());

@@ -146,6 +146,44 @@ public class ReportPublicationRepository {
                 .update();
     }
 
+    /** S15P31F104-289 리포트 생성 전 내 기록 공개 미리 동의(끄면 지운다). */
+    public void updatePublicationPreConsent(Long sessionId, Long memberId, boolean consented) {
+        jdbc.sql("""
+                        UPDATE field_participant
+                        SET publication_consented_at = CASE WHEN :consented THEN now() ELSE NULL END
+                        WHERE session_id = :sessionId AND member_id = :memberId
+                        """)
+                .param("consented", consented)
+                .param("sessionId", sessionId)
+                .param("memberId", memberId)
+                .update();
+    }
+
+    public boolean publicationPreConsented(Long sessionId, Long memberId) {
+        return jdbc.sql("""
+                        SELECT publication_consented_at IS NOT NULL FROM field_participant
+                        WHERE session_id = :sessionId AND member_id = :memberId
+                        """)
+                .param("sessionId", sessionId)
+                .param("memberId", memberId)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
+
+    /** 미리 받은 동의를 리포트 동의로 옮긴다. 이미 있으면 그대로 둔다. */
+    public void copyPreConsents(Long reportId, Long sessionId) {
+        jdbc.sql("""
+                        INSERT INTO report_publication_consent (report_id, member_id)
+                        SELECT :reportId, member_id FROM field_participant
+                        WHERE session_id = :sessionId AND publication_consented_at IS NOT NULL
+                        ON CONFLICT DO NOTHING
+                        """)
+                .param("reportId", reportId)
+                .param("sessionId", sessionId)
+                .update();
+    }
+
     public List<PhotoRow> findSessionPhotos(Long sessionId) {
         return jdbc.sql("""
                         SELECT fr.id AS field_record_id,

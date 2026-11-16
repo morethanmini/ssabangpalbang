@@ -10,8 +10,8 @@ export const myPageQueryKeys = {
   reviewSummary: (memberId: number, sessionVersion: number) =>
     ['member', 'reviews', memberId, sessionVersion, { size: 1 }] as const,
   studiesRoot: ['member', 'me', 'studies'] as const,
-  studies: (sessionVersion: number, source: 'api' | 'mock') =>
-    ['member', 'me', 'studies', sessionVersion, { status: 'ALL', size: 20, source }] as const,
+  studies: (sessionVersion: number, source: 'api' | 'mock', status: 'ALL' | 'ACTIVE' | 'COMPLETED' = 'ALL') =>
+    ['member', 'me', 'studies', sessionVersion, { status, size: 20, source }] as const,
   reports: (sessionVersion: number, source: 'api' | 'mock') =>
     ['member', 'me', 'reports', sessionVersion, { size: 20, source }] as const,
   followings: (sessionVersion: number, source: 'api' | 'mock') =>

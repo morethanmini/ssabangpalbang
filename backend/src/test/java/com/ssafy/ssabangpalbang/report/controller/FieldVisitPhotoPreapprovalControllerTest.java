@@ -5,7 +5,9 @@ import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.media.domain.FileDerivativeStatus;
 import com.ssafy.ssabangpalbang.report.dto.response.FieldVisitPhotoPreapprovalResponse;
+import com.ssafy.ssabangpalbang.report.dto.response.ReportPhotoRedactionResponse;
 import com.ssafy.ssabangpalbang.report.service.FieldVisitPhotoPreapprovalService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -49,7 +52,7 @@ class FieldVisitPhotoPreapprovalControllerTest {
 
     @Test
     void 진행_중_세션의_사진_목록과_사진_공개_여부를_반환한다() throws Exception {
-        when(service.myPhotos(7L, 31L)).thenReturn(new FieldVisitPhotoPreapprovalResponse(16L, List.of(), true));
+        when(service.myPhotos(7L, 31L)).thenReturn(new FieldVisitPhotoPreapprovalResponse(16L, List.of(), true, false));
         mvc.perform(get(BASE).header("Authorization", "Bearer photo-test"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.sessionId").value(16))
@@ -100,5 +103,36 @@ class FieldVisitPhotoPreapprovalControllerTest {
         mvc.perform(put(BASE + "/12").header("Authorization", "Bearer photo-test")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":112}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 기록_공개_미리_동의는_값이_필수이고_인증된_회원_ID로_처리한다() throws Exception {
+        String url = "/api/v1/studies/31/field-visit/publication-consent";
+        mvc.perform(put(url).header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+
+        mvc.perform(put(url).header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"consented\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("FIELD_VISIT_PUBLICATION_CONSENT_SET_SUCCESS"));
+        verify(service).setPublicationConsent(7L, 31L, true);
+    }
+
+    @Test
+    void 잘_가려졌다는_확인은_사본_ID가_필수이고_인증된_회원_ID로_처리한다() throws Exception {
+        mvc.perform(post(BASE + "/12/confirm").header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+
+        when(service.confirm(7L, 31L, 12L, 112L)).thenReturn(
+                new ReportPhotoRedactionResponse(112L, 1, FileDerivativeStatus.READY, false));
+        mvc.perform(post(BASE + "/12/confirm").header("Authorization", "Bearer photo-test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":112}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("FIELD_VISIT_PHOTO_PREAPPROVAL_CONFIRM_SUCCESS"))
+                .andExpect(jsonPath("$.data.derivativeStatus").value("READY"));
     }
 }

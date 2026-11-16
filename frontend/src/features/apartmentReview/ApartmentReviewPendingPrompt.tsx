@@ -10,7 +10,6 @@ import {
   apartmentReviewQueryKeys,
   getApartmentReviewPendings,
 } from '@/features/apartmentReview/api/apartmentReviewApi';
-import { REVIEW_STAR_COLOR } from '@/features/apartmentReview/ReviewStars';
 import { isCoreTrack } from '@/lib/releaseTrack';
 
 /**
@@ -29,29 +28,27 @@ export function ApartmentReviewPendingPrompt() {
 
   if (isCoreTrack) return null;
 
-  const pendings = pendingsQuery.data ?? [];
-  const first = pendings.find((pending) => pending.apartmentName !== null) ?? null;
+  const pendings = (pendingsQuery.data ?? []).filter((p) => p.apartmentName?.trim());
+  const first = pendings[0] ?? null;
 
   return (
     <>
       {first !== null ? (
         <Pressable
+          accessibilityLabel={`지난 임장, ${first.apartmentName}, 리뷰 남기기`}
           accessibilityHint="리뷰 작성 화면을 열어요"
           accessibilityRole="button"
+          hitSlop={{ top: 6, bottom: 10, left: 4, right: 4 }}
           onPress={() => setTarget(first)}
           style={({ pressed }) => [styles.prompt, pressed && styles.pressed]}
         >
-          <Ionicons color={REVIEW_STAR_COLOR} name="star" size={16} />
-          <Text numberOfLines={1} style={styles.text}>
-            {pendings.length > 1
-              ? `${first.apartmentName} 외 ${pendings.length - 1}곳 리뷰를 남겨 주세요`
-              : `${first.apartmentName} 임장은 어땠나요? 리뷰 남기기`}
-          </Text>
-          <Ionicons color={DARK_GREEN_COLOR} name="chevron-forward" size={15} />
+          <Ionicons color="#97630A" name="star" size={14} />
+          <Text numberOfLines={1} style={styles.text}>{first.apartmentName}{pendings.length > 1 ? ` 외 ${pendings.length - 1}곳` : ''}</Text>
+          <Text style={styles.action}>리뷰 남기기</Text>
+          <Ionicons color={DARK_GREEN_COLOR} name="chevron-forward" size={13} />
         </Pressable>
       ) : null}
       <ApartmentReviewFormSheet
-        afterFieldVisit
         apartmentId={target?.apartmentId ?? 0}
         apartmentName={target?.apartmentName ?? null}
         onClose={() => setTarget(null)}
@@ -65,15 +62,16 @@ const styles = StyleSheet.create({
   prompt: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
-    minHeight: 40,
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 14,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    gap: 5,
+    marginBottom: 12,
+    paddingHorizontal: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.72)',
   },
-  text: { flexShrink: 1, color: DARK_GREEN_COLOR, fontSize: 13, fontWeight: '800' },
+  text: { flexShrink: 1, color: DARK_GREEN_COLOR, fontSize: 13, fontWeight: '600' },
+  action: { color: DARK_GREEN_COLOR, fontSize: 13, fontWeight: '700' },
   pressed: { opacity: 0.68 },
 });

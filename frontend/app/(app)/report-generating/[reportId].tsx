@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { canShowReportRetry, reportFailureAction } from '@/features/aiGeneration/aiGeneration';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
@@ -14,6 +14,9 @@ import {
 } from '@/features/report/api/reportStatus';
 import { requestReportRetry, ReportRetryApiError } from '@/features/report/api/reportRetry';
 
+/** 리포트가 끝난 뒤 마무리 안내를 기다리는 최대 시간. 안내는 30초 안쪽이다. */
+const WRAP_UP_WAIT_LIMIT_MS = 30_000;
+
 const FALLBACK_STAGE_MESSAGES: Record<string, string> = {
   RECORD_COLLECTION: '임장 기록을 수집하는 중…',
   STT_VALIDATION: '음성 기록을 확인하는 중…',
@@ -25,16 +28,22 @@ const FALLBACK_STAGE_MESSAGES: Record<string, string> = {
 };
 
 export default function ReportGeneratingScreen() {
-  const { reportId: rawReportId, wrapUp } = useLocalSearchParams<{ reportId: string; wrapUp?: string }>();
+  const { reportId: rawReportId, wrapUp } = useLocalSearchParams<{
+    reportId: string;
+    wrapUp?: string;
+  }>();
   const reportId = Number(rawReportId);
   const isValidReportId = Number.isSafeInteger(reportId) && reportId >= 1;
   const router = useRouter();
   const queryClient = useQueryClient();
   // AI-019: 임장을 마치고 리포트를 만드는 동안 팔방이가 오늘 기록을 짧게 정리해 읽어 줍니다.
-  usePalbangiSpeech(isValidReportId ? palbangiPaths.visitWrapUp(reportId) : null, {
-    enabled: wrapUp === '1',
-    autoPlay: true,
-  });
+  const wrapUpVoice = usePalbangiSpeech(
+    isValidReportId ? palbangiPaths.visitWrapUp(reportId) : null,
+    { enabled: wrapUp === '1', autoPlay: true },
+  );
+  // 리포트가 음성보다 먼저 끝나도 마무리 안내를 다 듣고 넘어간다(준비는 최대 10초, 재생 중이면 끝날 때까지).
+  const voiceBusy = wrapUpVoice.holding || wrapUpVoice.playback.owner !== null;
+  const [voiceWaitOver, setVoiceWaitOver] = useState(false);
 
   const statusQuery = useQuery({
     queryKey: reportStatusQueryKey(reportId),
@@ -47,13 +56,21 @@ export default function ReportGeneratingScreen() {
     retry: 2,
   });
 
+  const reportReady = statusQuery.data?.status === 'DONE' && statusQuery.data.detailAvailable;
+
+  // 재생이 멈추지 않는 경우에도 화면에 갇히지 않게 상한을 둔다.
   useEffect(() => {
-    const status = statusQuery.data;
-    if (status?.status === 'DONE' && status.detailAvailable) {
+    if (!reportReady) return;
+    const timer = setTimeout(() => setVoiceWaitOver(true), WRAP_UP_WAIT_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [reportReady]);
+
+  useEffect(() => {
+    if (reportReady && (!voiceBusy || voiceWaitOver)) {
       void queryClient.invalidateQueries({ queryKey: homeSummaryQueryRoot });
       router.replace(`/report/${reportId}`);
     }
-  }, [queryClient, reportId, router, statusQuery.data]);
+  }, [queryClient, reportId, reportReady, router, voiceBusy, voiceWaitOver]);
 
   // AI-014 P11-D1: 재시도 가능한 실패면 스터디장이 다시 만들 수 있다(횟수 상한 없음, 서버가 기록).
   const retryMutation = useMutation({

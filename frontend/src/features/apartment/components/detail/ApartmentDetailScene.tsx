@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image } from 'expo-image';
+import { Image, type ImageProps } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -12,10 +12,13 @@ import {
   View,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,22 +45,16 @@ import type {
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { GlassSurface } from '@/components/GlassSurface';
 import { ApartmentFactBubbles } from '@/features/apartment/components/detail/ApartmentFactBubbles';
+import { DETAIL_ART_REST_Y, detailArtStage, detailArtTravel, detailArtZoom } from '@/features/apartment/detailFactLayout';
 import { formatCompletionYearMonth } from '@/features/apartment/format';
 import { apartmentImageSource } from '@/lib/apartmentImage';
-import { REVIEW_STAR_COLOR } from '@/features/apartmentReview/ReviewStars';
 import { ChatbotFab } from '@/features/chatbot/ChatbotFab';
 import { ContextualDetailAds } from '@/features/advertising/AdPlacements';
 import type { ListingLivePresentation } from '@/features/advertising/useListingFeedStatus';
 
 const KNOWN_RAEMIAN_LAYOUT = require('../../../../../assets/images/apartments/raemian-oksu-riverzen-layout.png');
 
-// 배경 이미지를 아주 천천히 위아래로 패닝한다(아파트마다 이미지 크기·초점 차이를 부드럽게 눅임).
-// layoutStage가 overflow:hidden이라, 살짝 확대(SCALE)로 여백을 만든 뒤 그 안에서만 움직여
-// 가장자리에 빈 공간이 드러나지 않게 한다.
-const BG_PAN_UP = 32; // 위로 움직이는 최대 px (화면상으론 단지 하단이 드러나 '아래로 내려가는' 연출)
-const BG_PAN_DOWN = 4; // 아래로 움직이는 최대 px
-const BG_PAN_DURATION_MS = 4000; // 한 방향에 걸리는 시간(작을수록 빠름)
-const BG_PAN_SCALE = 1.26; // 패닝 여백 확보용 확대(위로 크게 움직이므로 더 키움)
+const BG_PAN_DURATION_MS = 4800;
 
 const SCENE_COLORS = {
   background: '#E7EBE6',
@@ -69,6 +66,7 @@ const SCENE_COLORS = {
 } as const;
 
 type ApartmentDetailSceneProps = {
+  motionActive?: boolean;
   listingFeed?: ListingLivePresentation;
   detail: ApartmentDetail;
   favoritePending: boolean;
@@ -78,8 +76,6 @@ type ApartmentDetailSceneProps = {
   /** 둘 다 없으면 스터디·리포트 버튼 줄 대신 실거래 출처를 보여 줍니다 (core 빌드). */
   onOpenReports?: () => void;
   onOpenStudies?: () => void;
-  /** 공개 리포트만 모은 목록을 엽니다(MENTOR-05). 없으면 진입 버튼을 그리지 않습니다. */
-  onOpenPublishedReports?: () => void;
   /** 실거래 목록 시트를 엽니다. 없으면 진입 버튼을 그리지 않습니다(광고 미리보기 등). */
   onOpenTransactions?: () => void;
   /** 단지 리뷰 시트를 엽니다(FE-037). 없으면 진입 버튼을 그리지 않습니다(core 빌드). */
@@ -180,7 +176,46 @@ function TopControl({
   );
 }
 
+function DetailIllustration({ source, stage, isLayout, motionActive, onError }: {
+  source: ImageProps['source'];
+  stage: ReturnType<typeof detailArtStage>;
+  isLayout: boolean;
+  motionActive: boolean;
+  onError?: () => void;
+}) {
+  const [ratio, setRatio] = useState<number | null>(null);
+  const reducedMotion = useReducedMotion();
+  const travel = detailArtTravel(ratio ?? 0, stage.width * 0.9, stage.height, isLayout && motionActive && !reducedMotion);
+  const offset = useSharedValue(0);
+  useEffect(() => {
+    offset.value = 0;
+    if (travel > 0) {
+      const ease = Easing.inOut(Easing.sin);
+      offset.value = withSequence(
+        withTiming(travel / 2, { duration: BG_PAN_DURATION_MS / 2, easing: ease }),
+        withRepeat(withTiming(-travel / 2, { duration: BG_PAN_DURATION_MS, easing: ease }), -1, true),
+      );
+    }
+    return () => cancelAnimation(offset);
+  }, [offset, travel]);
+  const position = useAnimatedStyle(() => ({
+    transform: [{ translateY: DETAIL_ART_REST_Y + offset.value }],
+  }));
+  return (
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, position]}>
+      <View style={[StyleSheet.absoluteFill, { opacity: ratio === null ? 0 : 1, transform: [{ scale: detailArtZoom(ratio ?? 1) }] }]}>
+        <Image accessible={false} accessibilityIgnoresInvertColors autoplay={false}
+          source={source} contentFit="contain" cachePolicy="memory-disk" onError={onError}
+          onLoad={({ source: loaded }) => setRatio(loaded.width > 0 && loaded.height > 0 ? loaded.width / loaded.height : 1)}
+          style={[styles.layoutImage, isLayout ? styles.knownLayoutImage : styles.fallbackLayoutImage]}
+        />
+      </View>
+    </Animated.View>
+  );
+}
+
 export function ApartmentDetailScene({
+  motionActive = true,
   listingFeed,
   detail,
   favoritePending,
@@ -188,7 +223,6 @@ export function ApartmentDetailScene({
   onOpenChatbot,
   onOpenReports,
   onOpenStudies,
-  onOpenPublishedReports,
   onOpenTransactions,
   onOpenReviews,
   reviewSummary = null,
@@ -215,71 +249,37 @@ export function ApartmentDetailScene({
     : hasKnownLayout
       ? KNOWN_RAEMIAN_LAYOUT
       : apartmentImageSource(detail.apartmentId);
-
-  // 아주 느린 상하 패닝(위로 더 많이 치우친 왕복).
-  const bgPan = useSharedValue(0);
-  useEffect(() => {
-    bgPan.value = withRepeat(
-      withTiming(1, { duration: BG_PAN_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true,
-    );
-  }, [bgPan]);
-  // bgPan 0→1: 아래 끝(+DOWN) → 위 끝(-UP).
-  const bgPanStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: BG_PAN_DOWN - bgPan.value * (BG_PAN_UP + BG_PAN_DOWN) },
-      { scale: BG_PAN_SCALE },
-    ],
-  }));
+  const imageKey = hasServerImage ? serverImagePath : `local:${detail.apartmentId}`;
   const completionLabel =
     detail.completionYearMonth === null
       ? '준공 정보 없음'
       : `${formatCompletionYearMonth(detail.completionYearMonth)} 준공`;
   const compactScene = height < 840 || width < 390;
-  const layoutStageTop = Math.max(insets.top + (compactScene ? 146 : 160), height * 0.2);
-  const layoutStageWidth = width + 18;
+  const [actionHeight, setActionHeight] = useState(72);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const headerTop = insets.top + 60;
+  const actionBottom = Math.max(98, insets.bottom + 88);
+  const showEntryRow = transactionsFailed && onRetryTransactions !== undefined;
+  const reviewLabel = reviewSummary === null ? '단지 리뷰'
+    : [reviewSummary.reviewCount > 0 && reviewSummary.averageRating != null ? reviewSummary.averageRating.toFixed(1) : '', `리뷰 ${reviewSummary.reviewCount}개`].filter(Boolean).join(' · ');
+  const actionsInset = actionBottom + actionHeight + 8;
+  const artStage = detailArtStage(width, height, insets.top, insets.bottom);
   const transactionBubbleWidth = Math.min(
     compactScene ? 198 : 220,
     Math.max(compactScene ? 184 : 208, width * 0.51),
   );
-  const rightFadeWidth = transactionBubbleWidth + 6;
-  const layoutStageHeight = Math.max(
-    compactScene ? 620 : 680,
-    height - layoutStageTop - Math.max(insets.bottom + 18, 24),
-  );
+  const rightFadeWidth = transactionBubbleWidth + 10;
 
   return (
     <View style={styles.container}>
       <View
         pointerEvents="none"
-        style={[
-          styles.layoutStage,
-          {
-            top: layoutStageTop,
-            width: layoutStageWidth,
-            height: layoutStageHeight,
-          },
-        ]}
+        style={[styles.layoutStage, artStage]}
       >
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, bgPanStyle]}>
-          <Image
-            accessible={false}
-            accessibilityIgnoresInvertColors
-            onError={
-              hasServerImage && serverImagePath !== null
-                ? () => setFailedServerImagePath(serverImagePath)
-                : undefined
-            }
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            source={backgroundSource}
-            style={[
-              styles.layoutImage,
-              hasApartmentLayout ? styles.knownLayoutImage : styles.fallbackLayoutImage,
-            ]}
-          />
-        </Animated.View>
+        <DetailIllustration key={imageKey} source={backgroundSource}
+          stage={artStage} isLayout={hasApartmentLayout} motionActive={motionActive}
+          onError={hasServerImage && serverImagePath !== null ? () => setFailedServerImagePath(serverImagePath) : undefined}
+        />
         <LinearGradient
           colors={[
             'rgba(231,235,230,1)',
@@ -341,7 +341,15 @@ export function ApartmentDetailScene({
         end={{ x: 1, y: 0 }}
         pointerEvents="none"
         start={{ x: 0, y: 0 }}
-        style={[styles.factRailHaze, { top: layoutStageTop - 24 }]}
+        style={[styles.factRailHaze, { top: headerTop }]}
+      />
+
+      {/* Fade behind the action strip, not above it; the road can still be seen through the buttons. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(231,235,230,0)', 'rgba(231,235,230,0.25)', SCENE_COLORS.background, SCENE_COLORS.background]}
+        locations={[0, 0.32, 0.65, 1]}
+        style={[styles.actionFloor, { bottom: 0, height: actionBottom + actionHeight }]}
       />
 
       <View style={[styles.topControls, { top: insets.top + 8 }]}>
@@ -371,7 +379,7 @@ export function ApartmentDetailScene({
         </View>
       </View>
 
-      <View style={[styles.titleArea, { top: insets.top + 60 }]}>
+      <View pointerEvents="box-none" onLayout={e => setHeaderHeight(e.nativeEvent.layout.height)} style={[styles.titleArea, { top: headerTop }]}>
         <TitleMetaVeil />
         <View style={styles.titleVeil}>
           <Text
@@ -391,84 +399,45 @@ export function ApartmentDetailScene({
               {detail.address?.trim() || '주소 정보 없음'}
             </Text>
           </View>
-          <View style={[styles.metaItem, styles.completionMetaItem]}>
+          <View style={styles.completionRow}>
+          <View style={styles.metaItem}>
             <Ionicons color="rgba(21,35,27,0.68)" name="calendar-outline" size={12} />
             <Text numberOfLines={1} style={styles.metaText}>
               {completionLabel}
             </Text>
           </View>
+          {onOpenReviews && (
+            <Pressable accessibilityRole="button" accessibilityLabel={`${reviewLabel}, 전체 리뷰 보기`}
+              hitSlop={{ top: 10, bottom: 10, left: 3, right: 7 }}
+              onPress={onOpenReviews} style={({pressed}) => [styles.reviewEntry, pressed && styles.actionPressed]}>
+              <Ionicons color="#966204" name="star" size={15} />
+              <Text style={styles.transactionEntryText}>{reviewLabel}</Text>
+              <Ionicons color={DARK_GREEN_COLOR} name="chevron-forward" size={14} />
+            </Pressable>
+          )}
+          </View>
         </View>
       </View>
 
-      <ApartmentFactBubbles detail={detail} transactions={transactions} />
+      <ApartmentFactBubbles detail={detail} transactions={transactions} actionsInset={actionsInset} headerBottom={headerTop + headerHeight} onOpenTransactions={onOpenTransactions} />
       <ContextualDetailAds
         key={listingFeed?.scopeKey ?? detail.apartmentId}
         liveListings={listingFeed}
         apartmentId={detail.apartmentId}
         districtCode={detail.districtCode}
         reserveChatbotSpace={onOpenChatbot !== undefined}
-        reserveEntryRowSpace={onOpenTransactions !== undefined || onOpenReviews !== undefined}
+        reserveEntryRowSpace={showEntryRow}
       />
 
-      {onOpenTransactions !== undefined || onOpenReviews !== undefined ? (
+      {showEntryRow ? (
         <View
           style={[
             styles.transactionEntryRow,
-            { bottom: Math.max(98, insets.bottom + 88) + 76 },
-            // 버튼이 셋이면 줄이 오른쪽 끝까지 차서 챗봇 FAB에 가린다. FAB 자리만큼 비워 다음 줄로 넘긴다.
+            { bottom: actionsInset + 4 },
+            // 오류일 때만 다시 시도 행을 노출하고, 오른쪽 챗봇은 가리지 않는다.
             onOpenChatbot !== undefined && styles.transactionEntryRowBesideFab,
           ]}
         >
-          {onOpenTransactions !== undefined ? (
-            <Pressable
-              accessibilityLabel="실거래 전체 보기"
-              accessibilityRole="button"
-              onPress={onOpenTransactions}
-              style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
-            >
-              <Ionicons color={DARK_GREEN_COLOR} name="receipt-outline" size={15} />
-              <Text style={styles.transactionEntryText}>실거래 전체 보기</Text>
-            </Pressable>
-          ) : null}
-          {onOpenReviews !== undefined ? (
-            <Pressable
-              accessibilityLabel={
-                reviewSummary === null || reviewSummary.reviewCount === 0
-                  ? '단지 리뷰 보기, 아직 리뷰 없음'
-                  : `단지 리뷰 보기, 평균 ${reviewSummary.averageRating ?? '-'}점, ${reviewSummary.reviewCount}개`
-              }
-              accessibilityRole="button"
-              onPress={onOpenReviews}
-              style={({ pressed }) => [styles.transactionEntry, pressed && styles.actionPressed]}
-            >
-              <Ionicons color={REVIEW_STAR_COLOR} name="star" size={15} />
-              <Text style={styles.transactionEntryText}>
-                {reviewSummary === null || reviewSummary.reviewCount === 0
-                  ? '리뷰 남기기'
-                  : `${(reviewSummary.averageRating ?? 0).toFixed(1)} · 리뷰 ${reviewSummary.reviewCount}`}
-              </Text>
-            </Pressable>
-          ) : null}
-          {onOpenPublishedReports !== undefined ? (
-            <Pressable
-              accessibilityLabel={`공개 리포트 보기, ${detail.publishedReportCount ?? 0}개`}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: (detail.publishedReportCount ?? 0) === 0 }}
-              disabled={(detail.publishedReportCount ?? 0) === 0}
-              onPress={onOpenPublishedReports}
-              style={({ pressed }) => [
-                styles.transactionEntry,
-                (detail.publishedReportCount ?? 0) === 0 && styles.entryDisabled,
-                pressed && styles.actionPressed,
-              ]}
-            >
-              <Ionicons color={SCENE_COLORS.report} name="images-outline" size={15} />
-              <Text style={styles.transactionEntryText}>
-                {`공개 리포트 ${detail.publishedReportCount ?? 0}개`}
-              </Text>
-            </Pressable>
-          ) : null}
-          {transactionsFailed && onRetryTransactions !== undefined ? (
             <Pressable
               accessibilityLabel="실거래 추이를 불러오지 못했어요. 다시 시도"
               accessibilityRole="button"
@@ -480,7 +449,6 @@ export function ApartmentDetailScene({
                 추이 불러오기 실패 · 다시 시도
               </Text>
             </Pressable>
-          ) : null}
         </View>
       ) : null}
 
@@ -503,7 +471,7 @@ export function ApartmentDetailScene({
           </Text>
         </View>
       ) : (
-        <View style={[styles.actionsRow, { bottom: Math.max(98, insets.bottom + 88) }]}>
+        <View onLayout={e => setActionHeight(e.nativeEvent.layout.height)} style={[styles.actionsRow, { bottom: actionBottom }]}>
           <Pressable
             accessibilityLabel={`함께 임장하기, 모집 스터디 ${detail.recruitingStudyCount ?? 0}개`}
             accessibilityRole="button"
@@ -608,6 +576,7 @@ const styles = StyleSheet.create({
     left: 0,
     height: 72,
   },
+  actionFloor: { position: 'absolute', left: 0, right: 0 },
   factRailHaze: {
     position: 'absolute',
     right: 0,
@@ -684,7 +653,8 @@ const styles = StyleSheet.create({
     maxWidth: '92%',
     flexShrink: 1,
   },
-  completionMetaItem: { flexShrink: 0 },
+  completionRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 10 },
+  reviewEntry: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 4 },
   metaText: {
     flexShrink: 1,
     fontSize: 12,
@@ -734,7 +704,6 @@ const styles = StyleSheet.create({
   },
   transactionEntryText: { fontSize: 12, fontWeight: '800', color: DARK_GREEN_COLOR },
   transactionErrorText: { color: ERROR_COLOR },
-  entryDisabled: { opacity: 0.55 },
   actionsRow: {
     position: 'absolute',
     left: 14,
