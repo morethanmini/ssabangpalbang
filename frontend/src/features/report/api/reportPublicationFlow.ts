@@ -147,6 +147,18 @@ export function setPreapprovalPhotosPublic(studyId: number, photosPublic: boolea
   );
 }
 
+/** S15P31F104-289 리포트 생성 전 내 기록 공개 미리 동의(스터디원 포함). */
+export function setPreapprovalPublicationConsent(
+  studyId: number,
+  consented: boolean,
+): Promise<void> {
+  return request<void>(
+    `/api/v1/studies/${studyId}/field-visit/publication-consent`,
+    { method: 'PUT', body: JSON.stringify({ consented }) },
+    false,
+  );
+}
+
 export const preapprovalPhotoReviewQueryKey = (studyId: number, fieldRecordId: number) =>
   ['field-visit', studyId, 'publication-photo', fieldRecordId] as const;
 

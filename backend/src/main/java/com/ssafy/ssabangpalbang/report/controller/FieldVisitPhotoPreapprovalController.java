@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.response.ApiResponse;
 import com.ssafy.ssabangpalbang.global.response.ResponseCode;
 import com.ssafy.ssabangpalbang.report.dto.request.PhotosPublicRequest;
+import com.ssafy.ssabangpalbang.report.dto.request.PublicationConsentRequest;
 import com.ssafy.ssabangpalbang.report.dto.request.ReportPublicationPhotoApprovalRequest;
 import com.ssafy.ssabangpalbang.report.dto.response.FieldVisitPhotoPreapprovalResponse;
 import com.ssafy.ssabangpalbang.report.service.FieldVisitPhotoPreapprovalService;
@@ -63,6 +64,20 @@ public class FieldVisitPhotoPreapprovalController {
     ) {
         service.setPhotosPublic(member.memberId(), studyId, request.photosPublic());
         return ApiResponse.success(Code.VISIBILITY_SUCCESS);
+    }
+
+    @PutMapping("/api/v1/studies/{studyId}/field-visit/publication-consent")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "리포트 생성 전 내 기록 공개 미리 동의",
+            description = "S15P31F104-289 임장 참여자 본인(스터디원 포함). 리포트가 만들어지면 리포트 공개 동의로 옮겨지고, "
+                    + "기록 작성자 전원이 동의했으면 바로 공개됩니다(사진 공개를 켰으면 사진 포함). 진행 중인 임장에서만 됩니다.")
+    public ApiResponse<Void> setPublicationConsent(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @PathVariable @Positive Long studyId,
+            @Valid @RequestBody PublicationConsentRequest request
+    ) {
+        service.setPublicationConsent(member.memberId(), studyId, request.consented());
+        return ApiResponse.success(Code.CONSENT_SET_SUCCESS);
     }
 
     @PutMapping("/api/v1/studies/{studyId}/field-visit/publication-photos/{fieldRecordId}")
@@ -149,6 +164,7 @@ public class FieldVisitPhotoPreapprovalController {
         REVIEW_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_REVIEW_SUCCESS", "사진 원본과 가린 사본을 조회했습니다."),
         RELEASE_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_RELEASE_REQUESTED", "가리기 취소를 요청했습니다."),
         CONFIRM_SUCCESS("FIELD_VISIT_PHOTO_PREAPPROVAL_CONFIRM_SUCCESS", "가린 사본을 확인했습니다."),
+        CONSENT_SET_SUCCESS("FIELD_VISIT_PUBLICATION_CONSENT_SET_SUCCESS", "내 기록 공개 동의를 정했습니다."),
         VISIBILITY_SUCCESS("FIELD_VISIT_PHOTO_PUBLICATION_SET_SUCCESS", "사진 공개 여부를 정했습니다.");
 
         private final String code;

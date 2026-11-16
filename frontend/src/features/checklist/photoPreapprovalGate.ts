@@ -19,6 +19,7 @@ export async function checkPhotosBeforeContinue({
     review();
     return;
   }
-  if (photos.photos.length > 0) review();
+  // S15P31F104-289 정할 사진이 있거나(스터디장) 아직 내 기록 공개에 동의하지 않았으면 화면을 연다.
+  if (photos.photos.length > 0 || photos.publicationConsented !== true) review();
   else continueVisit();
 }

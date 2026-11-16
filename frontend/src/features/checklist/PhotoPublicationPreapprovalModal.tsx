@@ -34,6 +34,7 @@ import {
   releasePreapprovalPhoto,
   ReportPublicationFlowError,
   setPreapprovalPhotosPublic,
+  setPreapprovalPublicationConsent,
 } from '@/features/report/api/reportPublicationFlow';
 import { PhotoPrivacyNotice } from '@/features/report/PhotoPrivacyNotice';
 import { PhotoReleaseSheet } from '@/features/report/PhotoReleaseSheet';
@@ -49,9 +50,9 @@ import {
 import { useLoadedPhotoPreviews } from '@/features/report/useLoadedPhotoPreviews';
 
 /**
- * 임장을 끝내기 직전(리포트 생성 전)에 스터디장이 사진 공개를 예/아니오로 정한다(S15P31F104-289).
- * 서버가 스터디원에게는 사진 목록을 주지 않아, 스터디원은 이 화면 없이 바로 종료한다.
- * 켜 두면 리포트를 공개하는 순간 가리기가 끝난 사진이 모두 들어간다. 공개 자체는 기록 동의와 스터디장 공개가 따로 필요하다.
+ * 임장을 끝내기 직전(리포트 생성 전)에 정한다(S15P31F104-289).
+ * - 참여자 모두: 내 기록 공개 동의. 리포트가 만들어질 때 작성자 전원이 동의했으면 바로 공개된다.
+ * - 스터디장: 사진 공개 예/아니오(서버가 스터디원에게는 사진 목록을 주지 않는다).
  */
 export function PhotoPublicationPreapprovalModal({
   onCancel,
@@ -98,10 +99,23 @@ export function PhotoPublicationPreapprovalModal({
       ),
   });
 
+  const consentMutation = useMutation({
+    mutationFn: (consented: boolean) => setPreapprovalPublicationConsent(studyId, consented),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) }),
+    onError: (error) =>
+      appAlert(
+        '기록 공개 동의',
+        error instanceof ReportPublicationFlowError
+          ? error.message
+          : publicationFlowErrorMessage(undefined),
+      ),
+  });
+
   const photos = query.data?.photos ?? [];
+  const consented = query.data?.publicationConsented === true;
   const viewablePhotos = photos.filter((photo) => photo.previewUrl);
   const viewableUrls = viewablePhotos.map((photo) => photo.previewUrl as string);
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || consentMutation.isPending;
   const photosPublic = query.data?.photosPublic === true;
   const canContinue = !query.isPending && !query.isFetching && !busy;
 
@@ -119,12 +133,12 @@ export function PhotoPublicationPreapprovalModal({
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           {/* 설명·안내는 시트 안에서 스크롤하고, 취소/계속 버튼은 아래에 고정한다. */}
           <ScrollView nestedScrollEnabled style={styles.content}>
-            <Text style={styles.title}>임장을 끝내기 전에{`\n`}사진 공개를 정해 주세요</Text>
+            <Text style={styles.title}>임장을 끝내기 전에{`\n`}공개를 정해 주세요</Text>
             <Text style={styles.body}>
-              임장을 끝내면 리포트가 만들어지고, 참여자가 모두 기록 공개에 동의하면 바로 공개돼요.
-              사진 공개를 켜 두면 얼굴·차량 번호판을 가린 사진이 모두 함께 공개돼요.
+              임장을 끝내면 리포트가 만들어져요. 참여자가 모두 기록 공개에 동의했으면 리포트가 바로
+              공개되고, 사진 공개가 켜져 있으면 얼굴·차량 번호판을 가린 사진도 함께 공개돼요.
             </Text>
-            <PhotoPrivacyNotice style={styles.privacyNotice} />
+            {photos.length > 0 ? <PhotoPrivacyNotice style={styles.privacyNotice} /> : null}
 
             {query.isPending ? (
               <ActivityIndicator color={PRIMARY_COLOR} style={styles.loading} />
@@ -143,10 +157,19 @@ export function PhotoPublicationPreapprovalModal({
             ) : (
               <>
                 <PhotosPublicSwitch
+                  caption="켜면 리포트가 만들어질 때 내 기록 공개에 동의한 것으로 봐요. 모두 동의하면 바로 공개돼요."
                   disabled={busy}
-                  onChange={(next) => mutation.mutate(next)}
-                  value={photosPublic}
+                  onChange={(next) => consentMutation.mutate(next)}
+                  title="내 기록 공개 동의"
+                  value={consented}
                 />
+                {photos.length > 0 ? (
+                  <PhotosPublicSwitch
+                    disabled={busy}
+                    onChange={(next) => mutation.mutate(next)}
+                    value={photosPublic}
+                  />
+                ) : null}
                 <ScrollView
                   contentContainerStyle={styles.list}
                   nestedScrollEnabled
@@ -225,25 +248,28 @@ export function PhotoPublicationPreapprovalModal({
               <Text style={styles.summary}>{photoPublicationSummary(photosPublic, photos)}</Text>
             ) : null}
             <Text style={styles.hint}>
-              기록(글) 공개 동의는 참여자마다 따로 하고, 공개는 리포트가 만들어진 뒤 스터디장이
-              해요.
+              기록 공개 동의는 참여자마다 따로 해요. 리포트가 만들어진 뒤에도 공개 설정에서 바꿀 수
+              있어요.
             </Text>
-            <Text style={styles.hint}>
-              사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요. 리포트
-              생성 뒤에도 공개 설정에서 바꿀 수 있어요.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy || query.isFetching}
-              onPress={() => {
-                void query.refetch();
-              }}
-              style={styles.retryButton}
-            >
-              <Text style={styles.secondaryButtonText}>
-                {query.isFetching ? '확인 중…' : '사진 상태 다시 확인'}
-              </Text>
-            </Pressable>
+            {photos.length > 0 ? (
+              <>
+                <Text style={styles.hint}>
+                  사진 상태는 잠시 자동 갱신해요. 이후에는 사진 상태 다시 확인을 눌러 주세요.
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy || query.isFetching}
+                  onPress={() => {
+                    void query.refetch();
+                  }}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.secondaryButtonText}>
+                    {query.isFetching ? '확인 중…' : '사진 상태 다시 확인'}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
           </ScrollView>
 
           <View style={styles.actions}>
