@@ -65,6 +65,19 @@ class ReportPublicationControllerTest {
     }
 
     @Test
+    void 동의하면_바로_공개를_시도하고_스터디장이_지금_공개할_수_없어도_동의는_성공한다() throws Exception {
+        mockMvc.perform(put("/api/v1/reports/5/publication/consent").header("Authorization", "Bearer tok"))
+                .andExpect(status().isOk());
+        verify(service).consent(7L, 5L);
+        verify(service).publishIfAllConsented(5L);
+
+        doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
+                .when(service).publishIfAllConsented(6L);
+        mockMvc.perform(put("/api/v1/reports/6/publication/consent").header("Authorization", "Bearer tok"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void 사본_승인은_경로와_본문의_ID를_그대로_넘긴다() throws Exception {
         mockMvc.perform(put("/api/v1/reports/5/publication/photos/9").header("Authorization", "Bearer tok")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"derivativeId\":11}"))

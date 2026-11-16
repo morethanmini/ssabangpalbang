@@ -203,6 +203,23 @@ public class ReportPublicationService {
         }
     }
 
+    /**
+     * S15P31F104-289 기록 작성자 전원이 동의하면 스터디장이 따로 누르지 않아도 바로 공개한다(사진 공개를 켰으면 사진 포함).
+     * 동의가 남았거나 문장 확인이 필요하거나 이미 공개 중이면 아무것도 하지 않는다. 스터디장이 쓸 수 없는 상태(규칙 미동의·제한)면
+     * 예외를 던지므로, 동의 저장과 다른 트랜잭션에서 불러야 한다.
+     */
+    @Transactional
+    public Optional<ReportPublicationResponse> publishIfAllConsented(Long reportId) {
+        SourceRow source = lockedSource(reportId);
+        if (!source.sourceValid()
+                || repository.hasHiddenPublication(reportId)
+                || repository.findLivePublicationId(reportId).isPresent()
+                || !assess(source).blockers().isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(publish(source.leaderId(), reportId));
+    }
+
     /** 스터디장의 공개 요청. 검사를 통과하면 새 공개 버전을 만들고, 이미 공개 중이면 그 공개본을 돌려준다. */
     @Transactional
     public ReportPublicationResponse publish(Long memberId, Long reportId) {

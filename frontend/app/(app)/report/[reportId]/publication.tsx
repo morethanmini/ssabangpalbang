@@ -75,7 +75,8 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 /**
  * 리포트 공개 설정(FE-004 공개 전 흐름). 리포트 상세에서 임장 참여자만 들어온다.
  * 기록 작성자는 내 기록 공개에 동의하고, 사진 공개는 스터디장이 예/아니오로 정한다(S15P31F104-289).
- * 작성자 전원이 동의하면 스터디장이 공개하거나 내린다. 공개하는 순간 가리기가 끝난 사진이 들어간다. 판정은 서버가 한다.
+ * 작성자 전원이 동의하면 서버가 바로 공개한다(문장 확인이 필요하면 스터디장이 공개). 스터디장은 내릴 수 있다.
+ * 공개하는 순간 가리기가 끝난 사진이 들어간다. 판정은 서버가 한다.
  */
 export default function ReportPublicationSettingsScreen() {
   const router = useRouter();
@@ -118,7 +119,13 @@ export default function ReportPublicationSettingsScreen() {
       if (Number.isSafeInteger(apartmentId) && apartmentId > 0) {
         await queryClient.invalidateQueries({ queryKey: ['apartment', apartmentId, 'reports'] });
       }
-      if (action.kind === 'publish')
+      // 마지막 작성자가 동의하면 서버가 그 자리에서 공개한다(S15P31F104-289).
+      const publishedByConsent =
+        action.kind === 'consent' &&
+        queryClient.getQueryData<{ publicationId: number | null }>(
+          publicationPreviewQueryKey(reportId),
+        )?.publicationId != null;
+      if (action.kind === 'publish' || publishedByConsent)
         appAlert('공개했어요', '다른 회원이 단지 상세에서 볼 수 있어요.');
       if (action.kind === 'withdraw')
         appAlert('공개를 내렸어요', '다른 회원에게 더 이상 보이지 않아요.');
@@ -210,8 +217,9 @@ export default function ReportPublicationSettingsScreen() {
               </View>
             ))}
             <Text style={styles.mutedText}>
-              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 얼굴·번호판을 가린 사진(사진 공개를 켠 경우)을 볼 수 있어요.
-              참여자는 ‘참여자 N’으로만 보이고 원본 메모·녹음·사진은 공개되지 않아요.
+              공개하면 로그인한 다른 회원이 단지 상세에서 분석문과 얼굴·번호판을 가린 사진(사진
+              공개를 켠 경우)을 볼 수 있어요. 참여자는 ‘참여자 N’으로만 보이고 원본 메모·녹음·사진은
+              공개되지 않아요.
             </Text>
             {preview.publicationId !== null ? (
               <Pressable
@@ -271,6 +279,15 @@ export default function ReportPublicationSettingsScreen() {
             ) : (
               <Text style={styles.bodyText}>이 임장에 남긴 기록이 없어 동의할 필요가 없어요.</Text>
             )}
+            {preview.consent.requiredOfMe &&
+            !preview.consent.consentedByMe &&
+            preview.publicationId === null ? (
+              <Text style={styles.mutedText}>
+                {photosPublic
+                  ? '모든 참여자가 동의하면 리포트와 사진이 바로 공개돼요.'
+                  : '모든 참여자가 동의하면 리포트가 바로 공개돼요.'}
+              </Text>
+            ) : null}
           </View>
 
           <View style={styles.card}>
@@ -394,8 +411,8 @@ export default function ReportPublicationSettingsScreen() {
               ) : null}
               {preview.publicationId !== null ? (
                 <Text style={styles.mutedText}>
-                  공개한 뒤에 바뀐 사진은 지금 공개본에 들어가지 않아요. 공개를 내리고 다시
-                  공개하면 그때의 사진으로 새 버전이 올라가요.
+                  공개한 뒤에 바뀐 사진은 지금 공개본에 들어가지 않아요. 공개를 내리고 다시 공개하면
+                  그때의 사진으로 새 버전이 올라가요.
                 </Text>
               ) : (
                 <>
