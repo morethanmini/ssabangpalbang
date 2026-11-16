@@ -26,6 +26,7 @@ import {
 } from '@/constants/colors';
 import { FullscreenImageViewer } from '@/features/community/PostImageGallery';
 import {
+  confirmPreapprovalPhoto,
   getPhotoPreapproval,
   getPreapprovalPhotoReview,
   photoPreapprovalQueryKey,
@@ -294,9 +295,11 @@ export function PhotoPublicationPreapprovalModal({
         <PhotoReleaseSheet
           category={releaseTarget.category}
           load={() => getPreapprovalPhotoReview(studyId, releaseTarget.fieldRecordId)}
-          onApprove={() => {
+          onApprove={async (derivativeId) => {
+            await confirmPreapprovalPhoto(studyId, releaseTarget.fieldRecordId, derivativeId);
             setConfirmedIds((current) => new Set(current).add(releaseTarget.fieldRecordId));
             setReleaseTarget(null);
+            void queryClient.invalidateQueries({ queryKey: photoPreapprovalQueryKey(studyId) });
           }}
           onClose={() => {
             setReleaseTarget(null);

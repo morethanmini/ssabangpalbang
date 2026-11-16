@@ -136,10 +136,15 @@ test('가림 조정 주 버튼: 고른 곳이 있으면 보이게 하기, 없으
   const base = { picks: 0, review, copyLoaded: true, canApprove: true };
   assert.equal(releaseSheetAction({ ...base, picks: 2 }), 'release');
   assert.equal(releaseSheetAction(base), 'approve');
-  // 사본을 다 불러와 보기 전, 승인할 수 없는 화면, 확인 필요·처리 중 사본은 승인하지 않는다.
+  // 확인 필요 사본도 스터디장이 보고 잘 가려졌다고 확인할 수 있다.
+  assert.equal(
+    releaseSheetAction({ ...base, review: { ...review, derivativeStatus: 'REVIEW_REQUIRED' } }),
+    'approve',
+  );
+  // 사본을 다 불러와 보기 전, 승인할 수 없는 화면, 처리 중 사본은 승인하지 않는다.
   assert.equal(releaseSheetAction({ ...base, copyLoaded: false }), 'none');
   assert.equal(releaseSheetAction({ ...base, canApprove: false }), 'none');
-  assert.equal(releaseSheetAction({ ...base, review: { ...review, derivativeStatus: 'REVIEW_REQUIRED' } }), 'none');
+  assert.equal(releaseSheetAction({ ...base, review: { ...review, derivativeStatus: 'PENDING' } }), 'none');
   assert.equal(releaseSheetAction({ ...base, review: { ...review, copyUrl: null } }), 'none');
   assert.equal(releaseSheetAction({ ...base, review: null }), 'none');
 });
