@@ -142,6 +142,14 @@ public class FieldVisitPhotoPreapprovalService {
         );
     }
 
+    /** 리포트 생성 전 스터디장이 사본이 잘 가려졌다고 확인한다. 확인 필요 사본은 READY가 되어 사진 공개에 들어간다. */
+    public ReportPhotoRedactionResponse confirm(Long memberId, Long studyId, Long fieldRecordId, Long derivativeId) {
+        return redactionService.confirmTarget(
+                () -> leaderTarget(memberId, studyId, fieldRecordId, true),
+                derivativeId
+        );
+    }
+
     private ReportPhotoRedactionRepository.PhotoTarget leaderTarget(
             Long memberId,
             Long studyId,

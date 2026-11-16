@@ -176,6 +176,19 @@ export function releasePreapprovalPhoto(
   );
 }
 
+/** 리포트 생성 전 스터디장이 가린 사본을 잘 가려졌다고 확인한다. 확인 필요 사본은 READY가 되어 공개에 들어간다. */
+export function confirmPreapprovalPhoto(
+  studyId: number,
+  fieldRecordId: number,
+  derivativeId: number,
+): Promise<RedactionResult> {
+  return request<RedactionResult>(
+    `${preapprovalBase(studyId)}/${fieldRecordId}/confirm`,
+    { method: 'POST', body: JSON.stringify({ derivativeId }) },
+    true,
+  );
+}
+
 /** 공개본 내리기(스터디장). 없어도 성공. */
 export function withdrawReportPublication(reportId: number): Promise<void> {
   return request<void>(base(reportId), { method: 'DELETE' }, false);

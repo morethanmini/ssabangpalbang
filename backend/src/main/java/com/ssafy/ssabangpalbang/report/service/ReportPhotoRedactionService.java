@@ -229,6 +229,24 @@ public class ReportPhotoRedactionService {
     }
 
     /**
+     * 스터디장이 사본을 보고 잘 가려졌다고 확인한다. 확인 필요(REVIEW_REQUIRED) 사본은 READY가 되어 공개에 들어가고,
+     * 이미 READY면 그대로 둔다. lockedTarget은 트랜잭션 안에서 권한 확인까지 마친 사진을 돌려준다.
+     */
+    public ReportPhotoRedactionResponse confirmTarget(Supplier<PhotoTarget> lockedTarget, Long baseDerivativeId) {
+        return writable.execute(status -> {
+            PhotoTarget locked = lockedTarget.get();
+            requireBase(locked, baseDerivativeId);
+            FileDerivative confirmed = derivativeService.approve(locked.derivativeId());
+            return new ReportPhotoRedactionResponse(
+                    confirmed.getId(),
+                    confirmed.getVersion(),
+                    confirmed.getStatus(),
+                    false
+            );
+        });
+    }
+
+    /**
      * 가리기 취소를 처리하는 동안에는 새 사본이 없으므로, 요청할 때 보던 1차 가린 사본을 계속 보여 준다
      * (원본이나 빈 화면이 나오지 않게). 그 외 처리 중·실패면 null.
      */
@@ -245,11 +263,14 @@ public class ReportPhotoRedactionService {
     }
 
     /**
-     * 목록에서 "가림 조정" 버튼을 보여 줄지. 조정할 수 있는 사본(READY·확인 필요) 중 자동으로 가린 곳에
-     * 다시 보이게 할 수 있는 곳이 있고, 아직 조정하지 않은 사본일 때만 true.
+     * 목록에서 "가림 조정" 버튼을 보여 줄지. 확인 필요 사본은 스터디장이 확인해야 공개되므로 항상 true.
+     * READY 사본은 자동으로 가린 곳에 다시 보이게 할 수 있는 곳이 있고, 아직 조정하지 않았을 때만 true.
      */
     public boolean adjustable(Long derivativeId, FileDerivativeStatus status) {
-        if (status != FileDerivativeStatus.READY && status != FileDerivativeStatus.REVIEW_REQUIRED) {
+        if (status == FileDerivativeStatus.REVIEW_REQUIRED) {
+            return true;
+        }
+        if (status != FileDerivativeStatus.READY) {
             return false;
         }
         DerivativeDetections detections = redactionRepository.findDetections(derivativeId).orElse(null);
