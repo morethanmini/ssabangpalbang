@@ -229,6 +229,38 @@ class FieldVisitPhotoPreapprovalPostgresTest {
         assertThat(published.excludedPhotos().stream().mapToInt(photo -> photo.count()).sum()).isEqualTo(5);
     }
 
+    /** S15P31F104-289 임장을 끝내기 전에 각자 기록 공개에 동의하면, 리포트가 생길 때 동의로 옮겨져 바로 공개된다. */
+    @Test
+    void 임장을_끝내기_전에_모두_기록_공개에_미리_동의하면_리포트가_생기자마자_사진과_함께_공개된다() {
+        long leadersPhoto = photo(leader, "READY");
+        preapproval.setPhotosPublic(leader, studyId, true);
+        preapproval.setPublicationConsent(leader, studyId, true);
+        preapproval.setPublicationConsent(participant, studyId, true);
+        preapproval.setPublicationConsent(participant, studyId, false);
+        assertThat(preapproval.myPhotos(participant, studyId).publicationConsented()).isFalse();
+        preapproval.setPublicationConsent(participant, studyId, true);
+        assertThat(preapproval.myPhotos(participant, studyId).publicationConsented()).isTrue();
+
+        long reportId = endAndCreateReport();
+        publication.applyPreConsents(reportId);
+        ReportPublicationResponse published = publication.publishIfAllConsented(reportId).orElseThrow();
+
+        assertThat(published.photos()).extracting(ReportPublicationResponse.PhotoView::photoId)
+                .containsExactly(latestDerivative(leadersPhoto));
+        assertThat(publication.preview(participant, reportId).consent().consentedCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 미리_동의하지_않은_작성자가_있으면_리포트가_생겨도_공개하지_않는다() {
+        preapproval.setPublicationConsent(leader, studyId, true);
+
+        long reportId = endAndCreateReport();
+        publication.applyPreConsents(reportId);
+
+        assertThat(publication.publishIfAllConsented(reportId)).isEmpty();
+        assertThat(publication.preview(leader, reportId).blockers()).contains(ReportPublicationPreviewResponse.Blocker.CONSENT_MISSING);
+    }
+
     @Test
     void 사진_공개를_켰다가_끄면_리포트에서도_비공개다() {
         photo(participant, "READY");

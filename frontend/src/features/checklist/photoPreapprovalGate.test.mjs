@@ -2,14 +2,24 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkPhotosBeforeContinue } from './photoPreapprovalGate.ts';
 
-test('사진 없음이 확인된 경우에만 선택 화면을 생략한다', async () => {
+test('정할 사진이 없고 기록 공개에 이미 동의했을 때만 선택 화면을 생략한다', async () => {
   const calls = [];
   await checkPhotosBeforeContinue({
-    load: async () => ({ sessionId: 1, photos: [] }),
+    load: async () => ({ sessionId: 1, photos: [], publicationConsented: true }),
     review: () => calls.push('review'),
     continueVisit: () => calls.push('finish'),
   });
   assert.deepEqual(calls, ['finish']);
+});
+
+test('사진이 없어도 기록 공개에 아직 동의하지 않았으면 선택 화면을 연다', async () => {
+  const calls = [];
+  await checkPhotosBeforeContinue({
+    load: async () => ({ sessionId: 1, photos: [], publicationConsented: false }),
+    review: () => calls.push('review'),
+    continueVisit: () => calls.push('finish'),
+  });
+  assert.deepEqual(calls, ['review']);
 });
 
 test('사진이 있으면 종료 API를 진행하지 않고 선택 화면을 연다', async () => {
@@ -48,7 +58,7 @@ test('조회가 끝나기 전에는 종료도 선택 확정도 하지 않는다'
     continueVisit: () => calls.push('finish'),
   });
   assert.deepEqual(calls, []);
-  resolve({ sessionId: 1, photos: [] });
+  resolve({ sessionId: 1, photos: [], publicationConsented: true });
   await checking;
   assert.deepEqual(calls, ['finish']);
 });

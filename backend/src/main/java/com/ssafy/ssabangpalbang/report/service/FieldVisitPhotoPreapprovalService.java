@@ -50,8 +50,9 @@ public class FieldVisitPhotoPreapprovalService {
         Long sessionId = participation(memberId, studyId, false).session().getId();
         // 사진 공개는 스터디장이 스터디 전체 사진을 한 번에 정한다. 스터디원에게는 정할 사진이 없다.
         boolean photosPublic = repository.photosPublic(sessionId);
+        boolean consented = repository.publicationPreConsented(sessionId, memberId);
         if (!isLeader(studyId, memberId)) {
-            return new FieldVisitPhotoPreapprovalResponse(sessionId, List.of(), photosPublic);
+            return new FieldVisitPhotoPreapprovalResponse(sessionId, List.of(), photosPublic, consented);
         }
         // 사진 한 장을 여러 항목에 적용했어도 승인은 사진 단위라 한 번만 보여 준다.
         List<PhotoRow> photos = ReportPublicationRepository.onePerPhoto(repository.findSessionPhotos(sessionId));
@@ -87,8 +88,19 @@ public class FieldVisitPhotoPreapprovalService {
                             );
                         })
                         .toList(),
-                photosPublic
+                photosPublic,
+                consented
         );
+    }
+
+    /**
+     * S15P31F104-289 참여자가 임장을 끝내기 전에 내 기록 공개에 미리 동의한다(스터디원도 가능). 리포트가 만들어지면
+     * 리포트 동의로 옮겨지고, 작성자 전원이 동의했으면 바로 공개된다.
+     */
+    @Transactional
+    public void setPublicationConsent(Long memberId, Long studyId, boolean consented) {
+        Long sessionId = participation(memberId, studyId, true).session().getId();
+        repository.updatePublicationPreConsent(sessionId, memberId, consented);
     }
 
     /** S15P31F104-289 리포트 생성 전 스터디장이 사진 공개 여부를 정한다. 공개는 리포트가 생긴 뒤 스터디장이 한다. */

@@ -13,17 +13,21 @@ import {
  * 리포트 공개 설정에서 같이 쓴다. 켜면 리포트를 공개할 때 가리기가 끝난 사진이 모두 함께 공개된다.
  */
 export function PhotosPublicSwitch({
+  caption = '켜면 리포트를 공개할 때 얼굴·번호판을 가린 사진이 모두 함께 공개돼요.',
   disabled,
   onChange,
+  title = '사진 공개',
   value,
 }: {
+  caption?: string;
   disabled: boolean;
   onChange: (next: boolean) => void;
+  title?: string;
   value: boolean;
 }) {
   return (
     <Pressable
-      accessibilityLabel={`사진 공개 ${value ? '켜짐' : '꺼짐'}`}
+      accessibilityLabel={`${title} ${value ? '켜짐' : '꺼짐'}`}
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
@@ -31,10 +35,8 @@ export function PhotosPublicSwitch({
       style={({ pressed }) => [styles.row, disabled && styles.disabled, pressed && styles.pressed]}
     >
       <View style={styles.text}>
-        <Text style={styles.title}>사진 공개</Text>
-        <Text style={styles.caption}>
-          켜면 리포트를 공개할 때 얼굴·번호판을 가린 사진이 모두 함께 공개돼요.
-        </Text>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.caption}>{caption}</Text>
       </View>
       <View pointerEvents="none">
         <Switch
