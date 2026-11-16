@@ -61,6 +61,8 @@ export interface PhotoPreapproval {
   photos: PublicationMyPhoto[];
   /** S15P31F104-289 스터디장이 정한 사진 공개 여부. */
   photosPublic?: boolean;
+  /** S15P31F104-289 내가 내 기록 공개에 미리 동의했는지. */
+  publicationConsented?: boolean;
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   APARTMENT_REVIEW_CONTENT_MAX_LENGTH,
   APARTMENT_REVIEW_DRAFT_MAX_AGE_MS,
   EMPTY_APARTMENT_REVIEW_FORM,
+  adjustReviewRating,
   apartmentReviewErrorMessage,
   buildApartmentReviewRequest,
   canSubmitApartmentReview,
@@ -17,6 +18,7 @@ import {
   pendingForFieldSession,
   ratingDistribution,
   ratingFromStarPress,
+  ratingAtPosition,
   reviewCertificationBadges,
   starFills,
   upsertApartmentReviewDraft,
@@ -29,11 +31,33 @@ test('별점은 1.0~5.0, 0.5 단위만 받는다', () => {
   }
 });
 
-test('별 왼쪽 반은 0.5점, 오른쪽 반은 1점을 더하고 최소 1점이다', () => {
-  assert.equal(ratingFromStarPress(0, true), 1);
-  assert.equal(ratingFromStarPress(0, false), 1);
-  assert.equal(ratingFromStarPress(3, true), 3.5);
-  assert.equal(ratingFromStarPress(4, false), 5);
+test('별 전체를 한 번 누르면 정수, 같은 별을 다시 누르면 반 점. 1점 미만은 만들지 않는다', () => {
+  for (let index = 0; index < 5; index += 1) {
+    const whole = ratingFromStarPress(index, null);
+    const half = ratingFromStarPress(index, whole);
+    assert.equal(whole, index + 1);
+    assert.equal(half, Math.max(1, whole - 0.5));
+    assert.equal(ratingFromStarPress(index, half), whole);
+  }
+  assert.equal(ratingFromStarPress(1, 4.5), 2);
+  assert.equal(ratingFromStarPress(4, 1), 5);
+});
+
+test('별 위 탭과 왕복 드래그는 같은 좌표에서 같은 점수를 반환한다', () => {
+  const points = [-50, 0, 21, 41, 61, 81, 101, 121, 141, 161, 181, 251];
+  const values = [1, 1, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5];
+  assert.deepEqual(points.map(x => ratingAtPosition(x, 200)), values);
+  assert.deepEqual(points.reverse().map(x => ratingAtPosition(x, 200)), values.reverse());
+  assert.equal(ratingAtPosition(1, 0), null);
+});
+
+test('스크린리더 증감은 같은 9개 값만 만들고 양 끝을 넘지 않는다', () => {
+  assert.equal(adjustReviewRating(null, 'increment'), 1);
+  assert.equal(adjustReviewRating(null, 'decrement'), 1);
+  for (let value = 1; value <= 5; value += 0.5) {
+    assert.equal(adjustReviewRating(value, 'increment'), Math.min(5, value + 0.5));
+    assert.equal(adjustReviewRating(value, 'decrement'), Math.max(1, value - 0.5));
+  }
 });
 
 test('별 채움: 처음엔 모두 비고, 4.5점은 별 4개와 반 개다', () => {

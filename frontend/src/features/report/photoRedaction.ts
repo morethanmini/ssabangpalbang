@@ -172,8 +172,8 @@ export function touchTarget(rect: ImageBox, min = 44): ImageBox {
 }
 
 /**
- * 가림 조정 화면의 주 버튼. 고른 곳이 있으면 "보이게 하기", 없고 잘 가려진 사본을 다 불러와 봤으면
- * "잘 가려졌어요"(확인하고 닫기), 그 밖에는 누를 수 없음.
+ * 가림 조정 화면의 주 버튼. 고른 곳이 있으면 "보이게 하기", 없고 사본(READY·확인 필요)을 다 불러와 봤으면
+ * "잘 가려졌어요"(서버에 확인 → 확인 필요 사본은 READY), 그 밖에는 누를 수 없음.
  */
 export function releaseSheetAction(input: {
   picks: number;
@@ -186,7 +186,7 @@ export function releaseSheetAction(input: {
   if (
     canApprove &&
     copyLoaded &&
-    review?.derivativeStatus === 'READY' &&
+    (review?.derivativeStatus === 'READY' || review?.derivativeStatus === 'REVIEW_REQUIRED') &&
     review.derivativeId !== null &&
     Boolean(review.copyUrl)
   ) {

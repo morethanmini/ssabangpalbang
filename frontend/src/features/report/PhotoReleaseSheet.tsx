@@ -13,8 +13,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { appAlert } from '@/components/AppDialog';
 import {
+  ERROR_COLOR,
   MODAL_SCRIM_COLOR,
   MUTED_TEXT_COLOR,
   PRIMARY_COLOR,
@@ -44,7 +44,6 @@ export function PhotoReleaseSheet({
   category,
   load,
   onApprove,
-  approving = false,
   onClose,
   onReleased,
   queryKey,
@@ -53,9 +52,8 @@ export function PhotoReleaseSheet({
 }: {
   category: string;
   load: () => Promise<PhotoReview>;
-  /** 있으면, 고른 곳 없이 잘 가려졌다고 확인하고 넘어갈 수 있다(사진 공개는 스터디장 설정이 정한다). */
-  onApprove?: (derivativeId: number) => void;
-  approving?: boolean;
+  /** 있으면, 고른 곳 없이 잘 가려졌다고 서버에 확인할 수 있다(확인 필요 사본은 READY가 된다). */
+  onApprove?: (derivativeId: number) => Promise<unknown>;
   onClose: () => void;
   onReleased: () => void;
   queryKey: readonly unknown[];
@@ -67,6 +65,9 @@ export function PhotoReleaseSheet({
   const [picks, setPicks] = useState<BoxRef[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
   const [natural, setNatural] = useState({ width: 0, height: 0 });
+  // 확인·오류는 시트 안에 보여 준다. 시트(Modal) 위에 앱 공통 팝업을 띄우면 시트 뒤에 가려질 수 있다.
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey,
@@ -91,13 +92,21 @@ export function PhotoReleaseSheet({
     mutationFn: (selected: BoxRef[]) => release(review?.derivativeId as number, selected),
     onSuccess: async () => {
       setPicks([]);
+      setConfirming(false);
       onReleased();
       await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => {
-      const code = error instanceof ReportPublicationFlowError ? error.code : undefined;
-      appAlert('처리하지 못했어요', publicationFlowErrorMessage(code));
+    onError: (failure) => {
+      setError(errorMessage(failure));
       setPicks([]);
+      setConfirming(false);
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+  const approveMutation = useMutation({
+    mutationFn: (derivativeId: number) => (onApprove ? onApprove(derivativeId) : Promise.resolve()),
+    onError: (failure) => {
+      setError(errorMessage(failure));
       void queryClient.invalidateQueries({ queryKey });
     },
   });
@@ -109,27 +118,22 @@ export function PhotoReleaseSheet({
     copyLoaded: natural.width > 0,
     canApprove: onApprove !== undefined,
   });
-  const busy = mutation.isPending || approving;
-  const toggle = (pick: BoxRef) =>
+  const busy = mutation.isPending || approveMutation.isPending;
+  const toggle = (pick: BoxRef) => {
+    setError(null);
+    setConfirming(false);
     setPicks((current) =>
       current.some((item) => boxKey(item) === boxKey(pick))
         ? current.filter((item) => boxKey(item) !== boxKey(pick))
         : [...current, { kind: pick.kind, index: pick.index }],
     );
-
-  const submit = () =>
-    appAlert(
-      '선택한 부분을 다시 보이게 할까요?',
-      `선택한 ${picks.length}곳을 원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로 가려 둬요. 사진 공개가 켜져 있으면 새 사본이 공개돼요.`,
-      [
-        { text: '취소', style: 'cancel' },
-        { text: '보이게 하기', onPress: () => mutation.mutate(picks) },
-      ],
-    );
+  };
 
   const close = () => {
-    if (mutation.isPending) return;
+    if (busy) return;
     setPicks([]);
+    setConfirming(false);
+    setError(null);
     onClose();
   };
 
@@ -163,6 +167,11 @@ export function PhotoReleaseSheet({
                       : '조정할 수 있는 부분이 없어요.'}
                 </Text>
                 {message ? <Text style={styles.result}>{message}</Text> : null}
+                {error ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.error}>
+                    {error}
+                  </Text>
+                ) : null}
                 <View
                   onLayout={(event: LayoutChangeEvent) => {
                     const { width, height } = event.nativeEvent.layout;
@@ -194,23 +203,36 @@ export function PhotoReleaseSheet({
               </>
             )}
           </ScrollView>
+          {confirming ? (
+            <View accessibilityLiveRegion="polite" style={styles.confirm}>
+              <Text style={styles.confirmTitle}>선택한 {picks.length}곳을 다시 보이게 할까요?</Text>
+              <Text style={styles.body}>
+                원본에서 다시 확인해 그 부분만 보이게 할게요. 얼굴이나 번호판일 수 있으면 그대로
+                가려 둬요.
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
-              disabled={mutation.isPending}
-              onPress={close}
+              disabled={busy}
+              onPress={() => (confirming ? setConfirming(false) : close())}
               style={({ pressed }) => [styles.button, styles.cancel, pressed && styles.pressed]}
             >
-              <Text style={styles.cancelText}>닫기</Text>
+              <Text style={styles.cancelText}>{confirming ? '취소' : '닫기'}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ disabled: action === 'none' || busy }}
               disabled={action === 'none' || busy}
               onPress={() => {
-                if (action === 'release') submit();
-                else if (action === 'approve' && review?.derivativeId != null)
-                  onApprove?.(review.derivativeId);
+                setError(null);
+                if (action === 'release') {
+                  if (confirming) mutation.mutate(picks);
+                  else setConfirming(true);
+                } else if (action === 'approve' && review?.derivativeId != null) {
+                  approveMutation.mutate(review.derivativeId);
+                }
               }}
               style={({ pressed }) => [
                 styles.button,
@@ -223,7 +245,9 @@ export function PhotoReleaseSheet({
                 {busy
                   ? '요청 중…'
                   : action === 'release'
-                    ? `선택한 ${picks.length}곳 보이게 하기`
+                    ? confirming
+                      ? '보이게 하기'
+                      : `선택한 ${picks.length}곳 보이게 하기`
                     : onApprove
                       ? '잘 가려졌어요'
                       : '보이게 할 곳을 선택해 주세요'}
@@ -234,6 +258,11 @@ export function PhotoReleaseSheet({
       </View>
     </Modal>
   );
+}
+
+function errorMessage(failure: unknown): string {
+  const code = failure instanceof ReportPublicationFlowError ? failure.code : undefined;
+  return `처리하지 못했어요. ${publicationFlowErrorMessage(code)}`;
 }
 
 const styles = StyleSheet.create({
@@ -251,6 +280,15 @@ const styles = StyleSheet.create({
   loading: { marginVertical: 32 },
   body: { color: MUTED_TEXT_COLOR, fontSize: 13, lineHeight: 20 },
   result: { color: TEXT_COLOR, fontSize: 13, fontWeight: '700', lineHeight: 20 },
+  error: { color: ERROR_COLOR, fontSize: 13, fontWeight: '700', lineHeight: 20 },
+  confirm: {
+    gap: 4,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: SOFT_BACKGROUND_COLOR,
+  },
+  confirmTitle: { color: TEXT_COLOR, fontSize: 15, fontWeight: '800' },
   frame: {
     width: '100%',
     aspectRatio: 1,

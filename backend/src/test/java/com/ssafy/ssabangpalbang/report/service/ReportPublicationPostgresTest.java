@@ -173,6 +173,25 @@ class ReportPublicationPostgresTest {
     }
 
     @Test
+    void 마지막_작성자가_동의하면_스터디장이_누르지_않아도_바로_공개되고_문장_확인이_필요하면_기다린다() {
+        service.consent(leader, reportId);
+        assertThat(service.publishIfAllConsented(reportId)).as("동의가 남음").isEmpty();
+
+        service.consent(participant, reportId);
+        ReportPublicationResponse published = service.publishIfAllConsented(reportId).orElseThrow();
+        assertThat(published.reportId()).isEqualTo(reportId);
+        assertThat(service.publishIfAllConsented(reportId)).as("이미 공개 중").isEmpty();
+        assertThat(jdbc.queryForObject("SELECT published_by FROM report_publication WHERE id = ?",
+                Long.class, published.publicationId())).isEqualTo(leader);
+
+        seed("임장 리포트", "관리실 010-1234-5678로 연락");
+        consentAll();
+        assertThat(service.publishIfAllConsented(reportId)).as("문장 확인 필요").isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM report_publication WHERE report_id = ?",
+                Long.class, reportId)).isZero();
+    }
+
+    @Test
     void 다시_요청해도_공개본은_하나고_같은_공개본을_돌려준다() {
         consentAll();
 

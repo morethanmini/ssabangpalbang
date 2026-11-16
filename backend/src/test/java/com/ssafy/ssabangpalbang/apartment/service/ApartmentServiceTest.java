@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.service;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.ssafy.ssabangpalbang.apartment.config.ApartmentImageProperties;
 import com.ssafy.ssabangpalbang.apartment.dto.response.ApartmentDetailResponse;
 import com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentTransactionSearchCondition;
@@ -164,7 +166,7 @@ class ApartmentServiceTest {
 
     @Test
     void throwsNotFoundWithApartmentIdBeforeSearchingTransactions() {
-        when(apartmentRepository.existsById(25L)).thenReturn(false);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(25L, KaptCatalogExclusions.codes())).thenReturn(false);
 
         assertThatThrownBy(() -> apartmentService.getTransactions(
                 25L, condition(), 0, 20))
@@ -178,7 +180,7 @@ class ApartmentServiceTest {
 
     @Test
     void returnsEmptyTransactionPageWithoutException() {
-        when(apartmentRepository.existsById(1L)).thenReturn(true);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(1L, KaptCatalogExclusions.codes())).thenReturn(true);
         when(apartmentTransactionRepository.search(
                 eq(1L), any(), any(), any(), any(), any(Pageable.class)))
                 .thenAnswer(invocation -> new PageImpl<>(
@@ -196,7 +198,7 @@ class ApartmentServiceTest {
     @Test
     void returnsTransactionDtoPageWithMetadataAndConvertedFields() {
         ApartmentTransaction transaction = transaction();
-        when(apartmentRepository.existsById(1L)).thenReturn(true);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(1L, KaptCatalogExclusions.codes())).thenReturn(true);
         when(apartmentTransactionRepository.search(
                 eq(1L), any(), any(), any(), any(), any(Pageable.class)))
                 .thenAnswer(invocation -> {

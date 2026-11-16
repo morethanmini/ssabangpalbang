@@ -224,6 +224,37 @@ class ReportPhotoRedactionPostgresTest {
                  "plates":[],"reviewReasons":[]}
                 """, baseDerivativeId);
         assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.READY)).as("모두 제대로 가린 사본").isFalse();
+        assertThat(service.adjustable(baseDerivativeId, FileDerivativeStatus.REVIEW_REQUIRED))
+                .as("확인 필요 사본은 스터디장이 확인해야 하므로 항상").isTrue();
+    }
+
+    @Test
+    void 리포트_생성_전에_확인_필요_사본을_잘_가려졌다고_확인하면_READY가_된다() {
+        autoRedactedBase();
+        jdbc.update("UPDATE file_derivative SET status = 'REVIEW_REQUIRED' WHERE id = ?", baseDerivativeId);
+        jdbc.update("DELETE FROM report_publication WHERE report_id = ?", reportId);
+        jdbc.update("DELETE FROM report WHERE id = ?", reportId);
+        FieldSession session = mock(FieldSession.class);
+        when(session.getId()).thenReturn(sessionId);
+        when(fieldVisitAccess.requirePhotoPreapprovalParticipation(eq(studyId), anyLong(), anyBoolean()))
+                .thenReturn(new FieldVisitParticipation(session, null));
+
+        assertThatThrownBy(() -> preapproval.confirm(other, studyId, recordId, baseDerivativeId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+        assertThatThrownBy(() -> preapproval.confirm(author, studyId, recordId, baseDerivativeId + 999))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.MEDIA_DERIVATIVE_STATE_CONFLICT);
+
+        ReportPhotoRedactionResponse response = preapproval.confirm(author, studyId, recordId, baseDerivativeId);
+
+        assertThat(response.derivativeId()).isEqualTo(baseDerivativeId);
+        assertThat(response.derivativeStatus()).isEqualTo(FileDerivativeStatus.READY);
+        // 다시 눌러도 그대로 READY이고 새 사본은 없다.
+        assertThat(preapproval.confirm(author, studyId, recordId, baseDerivativeId).derivativeStatus())
+                .isEqualTo(FileDerivativeStatus.READY);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_derivative WHERE source_file_id = ?",
+                Long.class, sourceFileId)).isOne();
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.region.repository;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.ssafy.ssabangpalbang.apartment.domain.QApartment;
@@ -25,6 +27,7 @@ public class RegionDongQueryRepository {
                 ))
                 .from(apartment)
                 .where(
+                        apartment.complexCode.notIn(KaptCatalogExclusions.codes()),
                         apartment.districtCode.eq(districtCode),
                         apartment.legalDongCode.isNotNull(),
                         apartment.dongName.isNotNull()
