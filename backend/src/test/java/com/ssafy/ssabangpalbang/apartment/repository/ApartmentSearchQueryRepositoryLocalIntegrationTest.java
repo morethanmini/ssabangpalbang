@@ -51,6 +51,9 @@ class ApartmentSearchQueryRepositoryLocalIntegrationTest {
         entityManager.createNativeQuery("UPDATE apartment SET complex_code=:code WHERE id=:id")
                 .setParameter("code", "A10019992").setParameter("id", id).executeUpdate();
         long visible = insertApartment(keyword + "Visible", 37.5, 127.0);
+        // Restored by stable K-apt code, independent of the fixture/production database ID.
+        entityManager.createNativeQuery("UPDATE apartment SET complex_code=:code WHERE id=:id")
+                .setParameter("code", "A10022891").setParameter("id", visible).executeUpdate();
         entityManager.createNativeQuery("UPDATE apartment SET district_code='99998', legal_dong_code='9999800000' "
                         + "WHERE id IN (:ids)").setParameter("ids", java.util.List.of(id, visible)).executeUpdate();
         var markers = bounds.findApartments(new com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentBoundsCondition(
