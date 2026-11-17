@@ -1,77 +1,90 @@
 # 싸방팔방 포팅 매뉴얼
 
-> 작성 기준: 2026-08-10 · 원격 Git `origin/develop` · commit `d9c6de874fc5ed9310c9618b2550b62702d678af`  
-> 프로젝트명: 싸방팔방(아파트 임장 스터디·현장 기록·AI 리포트 Android 앱)
+> 작성 기준: 2026-11-17 · `origin/develop` commit `f4f34f693ea91add403e818d19bb9498667cef3d`(운영 서버에 배포된 버전)
+> 프로젝트: 싸방팔방 — 아파트 임장 스터디·현장 기록·AI 리포트 Android 앱
 
-이 문서는 GitLab에서 프로젝트를 clone한 뒤 로컬에서 빌드·실행하거나 Ubuntu EC2에 운영 배포하기 위한 절차를 정리한다. 실제 비밀번호, 토큰, 인증서 개인키, Firebase 서비스 계정 JSON은 이 폴더와 Git에 포함하지 않는다.
+이 문서는 GitLab에서 저장소를 clone한 뒤 로컬에서 빌드·실행하거나 Ubuntu 서버에 배포하는 절차를 정리한다. 비밀번호, 토큰, 인증서 개인키, Firebase 서비스 계정 JSON 같은 실제 비밀값은 이 폴더와 Git에 넣지 않는다. 문서에는 키 이름과 발급 방법만 적는다.
 
 ## 0. 제출 파일 구성
 
 ```text
 exec/
-├─ README.md                 # 포팅 매뉴얼 본문
-├─ DEMO_SCENARIO.md          # 최종 발표 시연 순서
+├─ README.md                 # 포팅 매뉴얼(이 문서): 빌드·배포, 버전, 환경변수, 설정 파일 목록
+├─ EXTERNAL_SERVICES.md      # 외부 서비스 가입·키 발급·설정 정보
+├─ DEMO_SCENARIO.md          # 시연 시나리오(화면별·클릭별)
 └─ database/
-   ├─ README.md              # 최신 DB 구성·덤프·복원 절차
-   ├─ ssabangpalbang_schema_v34.sql
-   └─ ssabangpalbang_schema_v34.sql.sha256
+   ├─ README.md              # DB 덤프 설명과 복원 방법
+   ├─ ssabangpalbang_prod_20261117.sql.gz         # 운영 DB 전체 덤프(Flyway V118)
+   └─ ssabangpalbang_prod_20261117.sql.gz.sha256
 ```
 
-설계 산출물은 저장소 루트에 함께 둔다.
+| 요구 항목 | 위치 |
+|---|---|
+| 1. 빌드·배포 문서(버전, 환경변수, 배포 특이사항, 계정·프로퍼티 파일 목록) | 이 문서 1~7절 |
+| 2. 외부 서비스 정보 | [`EXTERNAL_SERVICES.md`](EXTERNAL_SERVICES.md) |
+| 3. DB 덤프 최신본 | [`database/`](database/README.md) |
+| 4. 시연 시나리오 | [`DEMO_SCENARIO.md`](DEMO_SCENARIO.md) |
+
+설계 산출물은 저장소 루트에 있다: `Architecture.png`(시스템 구성도), `ERD/`(도메인별 ERD 이미지 5장), `docs/ERD.md`, `docs/API.md`.
+
+## 1. 시스템 구성과 버전
+
+### 1.1 구성
 
 ```text
-Architecture.png             # 시스템 아키텍처 다이어그램
-ERD/
-├─ drawsql-1-member-community.jpg
-├─ drawsql-2-apartment-chatbot.jpg
-├─ drawsql-3-study-chat.jpg
-├─ drawsql-4-field-visit-checklist.jpg
-└─ drawsql-5-file-report-stt.jpg
+Android 앱 ──HTTPS /api/*, WSS /ws──┐
+관리자 웹(브라우저) ──HTTPS /admin/──┤
+                                     ▼
+                     Nginx (80/443, TLS, 정적 파일)
+                                     │ 127.0.0.1:8080
+                                     ▼
+                           Spring Boot (app)
+        ┌──────────────┬────────────┼────────────┬───────────────┐
+        ▼              ▼            ▼            ▼               ▼
+  PostgreSQL 17     Redis 7      Kafka 4     FastAPI AI     Media Gateway
+  (pgvector,                                  (ai, 8000)     (8090) ──► AWS S3
+   PostGIS)                                       │
+                                                  ▼
+                                    SSAFY GMS(LLM), 로컬 STT·임베딩 모델
+
+  GPU 워커(별도 GPU 서버) ──폴링──► Spring Boot /internal/v1/deidentification/**
+   사진 가리기·사진 관찰(VLM)·음성 처리
 ```
 
-ERD 이미지는 도메인별로 5장으로 나뉘어 있으며, 테이블·컬럼 정의의 정본은 `docs/ERD.md`와
-`backend/src/main/resources/db/migration/`이다.
+- 외부에 여는 포트는 80과 443뿐이다. Spring Boot는 호스트 `127.0.0.1:8080`에만 묶이고, AI·Media Gateway·PostgreSQL·Redis·Kafka는 Docker 내부 네트워크에서만 접근한다.
+- Nginx는 `/internal/**`를 프록시하지 않는다. GPU 워커는 별도 터널로 백엔드를 폴링한다.
+- 저장소는 모노레포다: `frontend/`(Android 앱), `backend/`(Spring Boot), `ai/`(FastAPI), `media-gateway/`(FastAPI), `admin/`(관리자 웹), `infra/`(Compose·Nginx·CI/CD·백업).
 
-소스코드는 저장소의 `frontend/`, `backend/`, `ai/`, `infra/`를 그대로 사용한다.
+### 1.2 제품과 버전
 
-## 1. 시스템 구성
-
-```text
-Android 앱
-  ├─ HTTPS /api/* ───────────────┐
-  └─ WSS /ws ────────────────────┤
-                                  ▼
-Internet → Nginx(80/443, TLS) → Spring Boot(8080)
-                                      ├─ PostgreSQL 17
-                                      ├─ Redis 7.4.9
-                                      ├─ Kafka 4.3.1
-                                      ├─ FastAPI AI(8000, Docker 내부)
-                                      └─ 외부 인증·지도·미디어·AI 서비스
-```
-
-운영 환경에서 외부에 공개하는 포트는 80과 443뿐이다. Spring Boot는 호스트 `127.0.0.1:8080`에만 바인딩되고 FastAPI, PostgreSQL, Redis, Kafka는 Docker 내부 네트워크에서만 접근한다.
-
-### 1.1 기술 스택과 버전
-
-| 영역 | 제품·버전 | 설정 근거 |
+| 영역 | 제품·버전 | 근거 |
 |---|---|---|
-| Android | Android SDK Platform 36, Build-Tools 36.0.0 | `frontend/README.md` |
-| Frontend | Node.js 22.13.0 이상, Expo SDK 57.0.11, React Native 0.86.2, React 19.2.3, TypeScript 6.0.3 | `frontend/package.json` |
-| Backend JVM | Java 17 | `backend/build.gradle`, `backend/Dockerfile` |
-| Backend | Spring Boot 3.5.16, Gradle Wrapper 8.14.3 | `backend/build.gradle`, Wrapper |
-| WAS | Spring Boot 내장 Servlet Container, 포트 8080 | 별도 외장 WAS 없음 |
-| AI | Python 3.12, FastAPI 0.115 이상, Uvicorn 0.32 이상 | `ai/Dockerfile`, `ai/requirements.txt` |
-| DB | PostgreSQL 17 + pgvector 0.8.5 + PostGIS 3 | `infra/postgres/Dockerfile` |
-| Cache | Redis 7.4.9 Alpine | Compose |
-| Message broker | Apache Kafka 4.3.1, KRaft 단일 노드 | Compose |
-| Reverse proxy | Nginx, Let's Encrypt Certbot | EC2 호스트 패키지 |
-| Container | Docker Engine, Docker Compose v2 | `docker compose` 명령 사용 |
-| CI/CD | GitLab Webhook + Jenkins Pipeline | `Jenkinsfile`, `Jenkinsfile.verify` |
-| 공통 기준 | UTF-8, LF, `Asia/Seoul` | 애플리케이션·Compose 설정 |
+| JVM | Java 17 (빌드 `eclipse-temurin:17-jdk-jammy`, 실행 `eclipse-temurin:17-jre-jammy`) | `backend/build.gradle`, `backend/Dockerfile` |
+| Backend | Spring Boot 3.5.16, Gradle Wrapper 8.14.3 | `backend/build.gradle`, `backend/gradle/wrapper/gradle-wrapper.properties` |
+| Backend 주요 라이브러리 | Spring Data JPA, QueryDSL 5.1.0, Flyway, Spring Batch, Spring Kafka, WebSocket(STOMP), springdoc 2.8.17, firebase-admin 9.4.3, jjwt 0.13.0 | `backend/build.gradle` |
+| WAS | Spring Boot 내장 Tomcat, 포트 8080. 별도 외장 WAS 없음 | `application.yaml` |
+| 웹서버 | Nginx 1.24.0 (Ubuntu 패키지), Certbot 2.9.0 (Let's Encrypt) | 운영 서버 |
+| AI 서버 | Python 3.12, FastAPI 0.115 이상, Uvicorn 0.32 이상, sentence-transformers 3.3 이상, faster-whisper 1.1 이상, aiokafka 0.12 이상 | `ai/Dockerfile`, `ai/requirements.txt` |
+| Media Gateway | Python 3.12, FastAPI 0.115 이상, boto3 1.35 이상, 포트 8090 | `media-gateway/Dockerfile`, `requirements.txt` |
+| Android 앱 | Node.js 22.13.0 이상, Expo SDK 57(`~57.0.32`), React Native 0.86.3, React 19.2.3, TypeScript 6.0.3, expo-router 57, `@rnmapbox/maps` 10.3.5 | `frontend/package.json` |
+| Android SDK | compileSdk 36, targetSdk 36, minSdk 24, Build-Tools 36.0.0, NDK 27.1.12297006, AGP 8.12.0, Kotlin 2.1.20 | React Native 0.86 버전 카탈로그, `frontend/app.config.ts` |
+| 관리자 웹 | Vite 7, React 19.2.3, Ant Design 6, TypeScript 6.0.3 | `admin/package.json` |
+| DB | PostgreSQL 17.10 + pgvector 0.8.5 + PostGIS 3.6 (이미지 `pgvector/pgvector:0.8.5-pg17-trixie` + `postgresql-17-postgis-3`) | `infra/postgres/Dockerfile` |
+| 캐시 | Redis 7.4.9 (`redis:7.4.9-alpine`) | Compose |
+| 메시지 브로커 | Apache Kafka 4.3.1, KRaft 단일 노드 | Compose |
+| 컨테이너 | Docker Engine 29.9, Docker Compose v5.6 | 운영 서버 |
+| 서버 OS | Ubuntu 24.04 LTS (AWS EC2, 4 vCPU, 메모리 16GB, 디스크 310GB) | 운영 서버 |
+| CI/CD | GitLab(lab.ssafy.com) + Jenkins(Docker 컨테이너) + 서버 systemd 타이머 | 4.6절 |
+| 공통 | UTF-8, LF, 시간대 `Asia/Seoul` | Compose, 애플리케이션 설정 |
 
-Android application ID는 `com.ssafy.ssabangpalbang`, 딥링크 scheme은 `ssabangpalbang`, Expo EAS project ID는 `e93e1e1c-53c8-4005-a7f3-a881fd1efad5`다.
+### 1.3 개발 도구(IDE)
 
-Nginx, Docker Engine, Git, IntelliJ IDEA는 특정 패치 버전에 고정되어 있지 않다. Ubuntu 배포 시 배포 시점의 지원 안정 버전을 사용한다.
+| 도구 | 버전 | 용도 |
+|---|---|---|
+| Visual Studio Code | 1.146.0 | Frontend·Backend·AI·Infra 전체 편집 |
+| Android Studio | 2026.1.2 (빌드 AI-261.25134.95) | Android SDK·에뮬레이터 관리, 네이티브 빌드 확인 |
+
+Android 식별자: application ID `com.ssafy.ssabangpalbang`, 딥링크 scheme `ssabangpalbang`, 앱 버전 1.0.1.
 
 ## 2. 저장소 clone 후 로컬 실행
 
@@ -80,17 +93,14 @@ Nginx, Docker Engine, Git, IntelliJ IDEA는 특정 패치 버전에 고정되어
 - Git
 - JDK 17
 - Node.js 22.13.0 이상
-- Docker Engine 및 Docker Compose v2
+- Docker Engine(또는 Docker Desktop)과 Docker Compose v2 이상
 - Android SDK Platform 36, Build-Tools 36.0.0, Platform-Tools, Emulator
-- Android 에뮬레이터 또는 USB 디버깅을 허용한 실제 Android 기기
-
-확인:
+- Android 에뮬레이터 또는 USB 디버깅을 켠 실제 기기
 
 ```bash
 git --version
 java -version
 node -v
-npm -v
 docker version
 docker compose version
 adb devices
@@ -99,128 +109,70 @@ adb devices
 ### 2.2 clone
 
 ```bash
-git clone https://lab.ssafy.com/s15-webmobile4-sub1/S15P11A701.git
-cd S15P11A701
-git fetch origin develop
+git clone https://lab.ssafy.com/s15-final/S15P31F104.git
+cd S15P31F104
 git switch develop
-git pull --ff-only origin develop
-git rev-parse HEAD
 ```
-
-이 매뉴얼과 동봉 DB는 `origin/develop`의 `d9c6de874fc5ed9310c9618b2550b62702d678af`를 기준으로 검증했다. 동일 결과를 재현하려면 마지막 출력이 이 SHA인지 확인한다. 이후 develop이 갱신됐다면 팀에서 지정한 제출·시연 commit을 우선한다.
 
 ### 2.3 로컬 환경변수
 
-Linux/macOS:
-
 ```bash
-cp infra/.env.example infra/.env.local
+cp infra/.env.example infra/.env.local          # Linux/macOS
 ```
-
-Windows PowerShell:
 
 ```powershell
-Copy-Item infra\.env.example infra\.env.local
+Copy-Item infra\.env.example infra\.env.local   # Windows PowerShell
 ```
 
-다음 값은 최소 기동에 필요하다.
+최소 기동에 필요한 값:
 
-| 변수 | 설명 | 로컬 예시·주의 |
+| 변수 | 설명 | 로컬 값 |
 |---|---|---|
-| `POSTGRES_HOST` | PostgreSQL 호스트 | Backend 직접 실행 시 `localhost` |
-| `POSTGRES_DB` | DB 이름 | `ssabangpalbang` |
-| `POSTGRES_USER` | DB 계정 | 로컬 전용 계정 |
-| `POSTGRES_PASSWORD` | DB 비밀번호 | 예시값 변경 권장 |
-| `POSTGRES_PORT` | 호스트 공개 포트 | 기본 `5432` |
-| `REDIS_HOST`, `REDIS_PORT` | Redis 접속 | 기본 `localhost:6379` |
-| `REDIS_PASSWORD` | Redis 비밀번호 | Compose와 Backend에서 같은 값 |
-| `KAFKA_BOOTSTRAP_SERVERS` | Backend Kafka 주소 | `localhost:9092` |
-| `KAFKA_PORT` | Kafka 호스트 포트 | 기본 `9092` |
-| `KAFKA_CLUSTER_ID` | KRaft cluster ID | 예시 파일 값 사용 가능 |
-| `JWT_SECRET` | JWT 서명키 | 32바이트 이상 Base64, 반드시 직접 생성 |
-
-JWT 키 생성:
+| `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL 주소 | `localhost`, `5432` |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | DB 이름·계정 | 예시 파일 값 사용 가능 |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis | `localhost`, `6379`, 임의 비밀번호 |
+| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_PORT`, `KAFKA_CLUSTER_ID` | Kafka | `localhost:9092`, `9092`, 예시 파일 값 |
+| `JWT_SECRET` | JWT 서명키. **필수**(없으면 Backend가 기동하지 않는다) | 아래 명령으로 만든 값 |
 
 ```bash
 openssl rand -base64 32
 ```
 
-Windows PowerShell:
-
-```powershell
-$bytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$rng.Dispose()
-[Convert]::ToBase64String($bytes)
-```
-
-출력값을 `infra/.env.local`의 `JWT_SECRET`에 넣는다. 출력값을 Git이나 채팅에 남기지 않는다.
+AI 기능(체크리스트 생성, 리포트, 챗봇)까지 쓰려면 `GMS_KEY`를, 지오코딩·경로를 쓰려면 `KAKAO_REST_API_KEY`를 추가로 넣는다. 넣지 않아도 앱은 뜨고, 체크리스트는 기본 양식으로 제공된다. 전체 변수는 5절에 있다.
 
 ### 2.4 PostgreSQL·Redis·Kafka·AI 실행
 
 저장소 루트에서 실행한다.
 
 ```bash
-docker compose \
-  --env-file infra/.env.local \
-  -f infra/docker-compose.local.yml \
-  up -d --build
+docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml up -d --build
+docker compose --env-file infra/.env.local -f infra/docker-compose.local.yml ps
 ```
 
-상태 확인:
+- `postgres`, `redis`, `kafka`, `ai`가 `healthy`가 되어야 한다. AI는 처음에 모델을 내려받느라 몇 분 걸릴 수 있다.
+- `kafka-report-topic-init`은 토픽을 만들고 끝나는 서비스라 `Exited (0)`이 정상이다.
+- Media Gateway(사진·음성 저장)는 `--profile media`를 붙였을 때만 뜬다. S3 버킷과 자격증명이 필요하다(`EXTERNAL_SERVICES.md` 3.4절).
+- 운영 데이터를 넣고 시작하려면 **Backend를 띄우기 전에** `database/README.md` 2.1절대로 덤프를 복원한다.
 
-```bash
-docker compose \
-  --env-file infra/.env.local \
-  -f infra/docker-compose.local.yml \
-  ps
-```
-
-`postgres`, `redis`, `kafka`, `ai`가 `healthy`여야 한다. AI는 첫 모델 준비 시 시간이 더 걸릴 수 있다. `kafka-report-topic-init`은 리포트용 Kafka Topic을 만든 뒤 종료되는 one-shot 서비스이므로 `Exited (0)`이면 정상이다.
-
-종료:
-
-```bash
-docker compose \
-  --env-file infra/.env.local \
-  -f infra/docker-compose.local.yml \
-  down
-```
-
-`down -v`는 PostgreSQL·Redis·Kafka·AI 모델 캐시 볼륨까지 지우므로 일반 종료나 시연 직전에는 사용하지 않는다.
+종료는 `down`이다. `down -v`는 DB·모델 캐시 볼륨까지 지운다.
 
 ### 2.5 Backend 실행
 
-Linux/macOS:
-
 ```bash
 cd backend
-set -a
-source ../infra/.env.local
-set +a
-export SPRING_PROFILES_ACTIVE=local
-./gradlew bootRun
+SPRING_PROFILES_ACTIVE=local ./gradlew bootRun        # Linux/macOS
 ```
-
-Windows PowerShell:
 
 ```powershell
-Set-Location backend
-Get-Content ..\infra\.env.local | ForEach-Object {
-    if ($_ -match '^\s*([^#][^=]*)=(.*)$') {
-        [Environment]::SetEnvironmentVariable(
-            $matches[1].Trim(), $matches[2].Trim(), 'Process'
-        )
-    }
-}
+cd backend
 $env:SPRING_PROFILES_ACTIVE = 'local'
-.\gradlew.bat bootRun
+.\gradlew.bat bootRun                                  # Windows
 ```
 
-Spring Boot가 시작될 때 Flyway가 `V1`부터 최신 `V34`까지 자동 적용한다. Hibernate `ddl-auto`는 `none`이므로 Flyway 실패를 무시하고 실행하지 않는다.
+- `local` 프로필은 `../infra/.env.local`을 자동으로 읽는다. 그래서 반드시 `backend/` 폴더에서 실행한다.
+- 시작할 때 Flyway가 `V1`부터 `V118`까지 적용한다. Hibernate `ddl-auto`는 `none`이다.
 
-확인:
+확인 주소:
 
 ```text
 Health       http://localhost:8080/actuator/health
@@ -228,72 +180,51 @@ Swagger UI   http://localhost:8080/swagger-ui/index.html
 AI Health    http://localhost:8000/health
 ```
 
-### 2.6 Frontend 환경변수
+### 2.6 Android 앱 실행
 
 ```bash
 cd frontend
 npm ci
-```
-
-Linux/macOS:
-
-```bash
 cp .env.example .env.local
 ```
 
-Windows PowerShell:
-
-```powershell
-Copy-Item .env.example .env.local
-```
-
-Android Emulator에서 Backend로 연결할 때:
+`frontend/.env.local`:
 
 ```dotenv
 EXPO_PUBLIC_API_BASE_URL=http://10.0.2.2:8080
 EXPO_PUBLIC_WS_URL=ws://10.0.2.2:8080/ws
-EXPO_PUBLIC_MAPBOX_TOKEN=pk.<Mapbox에서 발급한 제한된 Public Token>
-EXPO_PUBLIC_KAKAO_APP_KEY=<카카오 Native App Key>
-EXPO_PUBLIC_KAKAO_REST_API_KEY=<카카오 REST API Key>
+EXPO_PUBLIC_MAPBOX_TOKEN=pk.<Mapbox 공개 토큰>
+EXPO_PUBLIC_KAKAO_APP_KEY=<카카오 네이티브 앱 키>
+EXPO_PUBLIC_KAKAO_REST_API_KEY=<카카오 REST API 키>
 EXPO_PUBLIC_NAVER_CLIENT_ID=<네이버 Client ID>
 EXPO_PUBLIC_DEMO_MODE_ENABLED=false
 ```
 
-실제 기기는 `10.0.2.2` 대신 개발 PC의 동일 LAN IP를 사용한다. `EXPO_PUBLIC_*` 값은 앱 번들에 포함되므로 서버 비밀번호나 Secret을 넣으면 안 된다.
+- `10.0.2.2`는 에뮬레이터에서 개발 PC를 가리키는 주소다. 실제 기기는 개발 PC의 같은 네트워크 IP를 쓴다.
+- `EXPO_PUBLIC_*` 값은 앱 안에 그대로 들어가므로 서버 비밀값을 넣으면 안 된다.
+- 푸시 알림을 쓸 때만 `GOOGLE_SERVICES_JSON=./app/google-services.json`을 추가하고 Firebase에서 받은 파일을 그 경로에 둔다.
 
-FCM을 사용할 때만 Firebase Android 설정 파일을 안전한 경로에 두고 다음 경로 변수를 설정한다.
-
-```dotenv
-GOOGLE_SERVICES_JSON=./app/google-services.json
-```
-
-로컬 개발에서는 원본 파일을 `frontend/app/google-services.json`에 두므로 위 경로를 사용한다. `frontend/.env.production.example`의 `./google-services.json`은 release/EAS 빌드 환경에서 빌드 러너가 주입한 파일을 `frontend` 프로젝트 루트 기준으로 참조하는 예시다. EAS Secret File을 사용하면 실제 주입된 파일 경로를 `GOOGLE_SERVICES_JSON`으로 전달하며, 두 환경의 경로를 임의로 같게 만들 필요는 없다.
-
-### 2.7 Android 개발 빌드
-
-이 앱은 Mapbox와 카카오 로그인 등 네이티브 모듈을 사용하므로 Expo Go가 아니라 Development Build가 필요하다.
+이 앱은 Mapbox·카카오 로그인 같은 네이티브 모듈을 쓰므로 Expo Go로는 실행되지 않는다. 개발 빌드를 만든다.
 
 ```bash
-cd frontend
-npm run prebuild
-npx expo run:android
+npm run prebuild          # android/ 폴더 생성
+npx expo run:android      # 빌드 후 에뮬레이터·기기에 설치
 ```
 
-Windows에서 에뮬레이터 ABI만 빌드해 시간을 단축하려면:
+네이티브 설정을 바꾸지 않았다면 이후에는 `npm start`만으로 된다.
 
-```powershell
-$env:EXPO_DEV_ABI = 'x86_64'
-npm run prebuild
-npx expo run:android
-```
-
-JS/TS만 변경한 이후에는 네이티브 재빌드 대신 다음 명령을 사용한다.
+### 2.7 관리자 웹 실행(선택)
 
 ```bash
-npm start
+cd admin
+npm install
+cp .env.example .env.local
+npm run dev               # http://localhost:5174/admin/
 ```
 
-## 3. 빌드 및 테스트
+`/api` 요청은 `VITE_DEV_API_TARGET`(기본 `http://localhost:8080`)으로 프록시된다.
+
+## 3. 빌드
 
 ### 3.1 Backend
 
@@ -302,44 +233,32 @@ cd backend
 ./gradlew clean test bootJar
 ```
 
-Windows:
-
-```powershell
-cd backend
-.\gradlew.bat clean test bootJar
-```
-
-JAR 출력:
-
-```text
-backend/build/libs/ssabangpalbang-0.0.1-SNAPSHOT.jar
-```
-
-실제 PostgreSQL Testcontainers 테스트는 Docker가 켜진 환경에서 별도로 실행한다.
+결과물은 `backend/build/libs/`의 JAR이다. 실제 PostgreSQL을 쓰는 테스트는 Docker가 켜진 상태에서 `./gradlew postgresTest`로 따로 돌린다. 운영 이미지는 다음으로 만든다.
 
 ```bash
-./gradlew postgresTest
+docker build -t ssabangpalbang-backend:prod backend
 ```
 
-### 3.2 AI
+### 3.2 AI·Media Gateway
 
-Python 3.12 환경에서:
+```bash
+docker build -t ssabangpalbang-ai:prod ai
+docker build -t ssabangpalbang-media-gateway:prod media-gateway
+```
+
+AI를 컨테이너 없이 돌릴 때:
 
 ```bash
 cd ai
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 python -m pytest -q
+uvicorn app.main:app --port 8000
 ```
 
-Windows의 활성화 명령은 `.venv\Scripts\Activate.ps1`이다. 운영과 동일한 이미지를 검증하려면 다음을 사용한다.
+### 3.3 Android 앱
 
-```bash
-docker build -t ssabangpalbang-ai:verify ai
-```
-
-### 3.3 Frontend
+검사:
 
 ```bash
 cd frontend
@@ -347,346 +266,395 @@ npm ci
 npm run lint
 npm run typecheck
 npm test
-npx expo export --platform android
 ```
 
-### 3.4 Android APK/AAB
-
-EAS CLI 인증과 프로젝트 연결을 완료한 뒤 실행한다.
+APK·AAB는 Expo EAS로 만든다(`npx eas-cli login` 후).
 
 ```bash
-cd frontend
-npx eas-cli build --platform android --profile demo       # 내부 시연 APK
-npx eas-cli build --platform android --profile preview    # 내부 배포 APK
-npx eas-cli build --platform android --profile production # 스토어 AAB
+npx eas-cli build --platform android --profile <프로필>
 ```
 
-`production` 프로필은 HTTPS/WSS URL, FCM 설정 파일, 공개 클라이언트 키가 없거나 `EXPO_PUBLIC_DEMO_MODE_ENABLED`가 `false`가 아니면 빌드를 중단한다. 운영용 서명키와 `google-services.json`은 EAS Credential/Secret으로 관리한다.
+| 프로필(`frontend/eas.json`) | 결과물 | 용도 |
+|---|---|---|
+| `development` | 개발용 APK | 개발 빌드 |
+| `preview`, `preview-gps` | 내부 배포 APK | 운영 서버에 붙는 내부 테스트 |
+| `preview-gps-developer` | 내부 배포 APK | **시연용.** 가상 GPS(`EXPO_PUBLIC_DEMO_MODE_ENABLED=true`)가 켜진 유일한 프로필 |
+| `preview-core`, `verify-core-aab` | APK / AAB | 위치 기능을 뺀 `core` 트랙 |
+| `production` | 스토어용 AAB | 출시 |
+| `demo` | 내부 APK | 이전 시연용 |
+
+빌드할 때 `frontend/app.config.ts`가 값을 검사한다. 개발 빌드가 아닌 프로필은 API 주소가 `https`, WebSocket 주소가 `wss`여야 하고, Mapbox 토큰(`pk.` 형식)·카카오 키·네이버 Client ID가 있어야 하며, `EXPO_PUBLIC_DEMO_MODE_ENABLED`는 `false`여야 한다(`preview-gps-developer`만 `true` 허용). 하나라도 어긋나면 빌드가 멈춘다. `google-services.json`은 EAS 파일 비밀로 등록하고, `core` 트랙에서는 필요 없다.
+
+### 3.4 관리자 웹
+
+```bash
+cd admin
+npm install
+npm run build             # 결과물 admin/dist/
+```
 
 ## 4. 운영 배포
 
-### 4.1 서버 요구사항
+### 4.1 운영 환경
 
-- Ubuntu EC2
-- DNS A 레코드가 EC2 Public IP 또는 Elastic IP를 가리킴
-- Security Group 인바운드 80/443 허용
-- SSH 22는 승인된 IP 범위로 제한
-- Docker Engine, Docker Compose v2, Nginx, Certbot 설치
-- 운영 환경파일을 복원하는 승인된 Secret 저장소
-- Docker socket을 사용할 수 있는 Jenkins Agent
+| 항목 | 값 |
+|---|---|
+| 서버 | AWS EC2, Ubuntu 24.04 LTS |
+| 주소 | `k15f104.p.ssafy.io`(SSAFY 제공), `ssabangpalbang.kr`(자체 도메인). 같은 Nginx 서버 블록이 두 이름을 모두 받는다 |
+| 앱이 쓰는 API 주소 | `https://k15f104.p.ssafy.io`, WebSocket `wss://k15f104.p.ssafy.io/ws` |
+| 공유 링크·계정 삭제 페이지·관리자 웹 | `https://ssabangpalbang.kr`, 관리자 웹은 `/admin/` |
+| 저장소 위치 | `/home/ubuntu/apps/S15P31F104` |
+| 운영 환경파일 | `/home/ubuntu/apps/S15P31F104/infra/.env.prod` |
+| 추가 설정 | `/home/ubuntu/.config/ssabangpalbang-f104/` (Compose override, Firebase 키, CD 상태) |
+| Compose 프로젝트 | `ssabangpalbang-prod` |
 
-현재 운영 주소는 `https://i15a701.p.ssafy.io`이며 다른 서버로 포팅할 때 다음 항목을 새 도메인으로 바꾼다.
+실행 중인 컨테이너: `ssabangpalbang-prod-postgres-1`, `-redis-1`, `-kafka-1`, `-app-1`, `-ai-1`, `-media-gateway-1`, 그리고 `f104-jenkins-v2`.
 
-- DNS와 TLS 인증서
-- `infra/nginx/*.conf`의 `server_name`
-- Jenkinsfile의 `HTTP_BASE_URL`, `HTTPS_BASE_URL`
-- Frontend의 `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_WS_URL`
-- 카카오·네이버 Callback URL
-- Android App Link `assetlinks.json`과 서명 SHA-256
+새 서버에 필요한 것:
 
-### 4.2 Nginx와 HTTPS 최초 설정
+- Docker Engine, Docker Compose, Nginx, Certbot
+- 도메인의 DNS A 레코드가 서버 공인 IP를 가리킴
+- 방화벽 인바운드 80·443 허용, SSH 22는 허용된 IP만
+
+### 4.2 Nginx와 HTTPS
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y nginx snapd util-linux
+sudo apt-get update && sudo apt-get install -y nginx
 sudo snap install --classic certbot
-sudo ln -s /snap/bin/certbot /usr/local/bin/certbot
 
-sudo install -d -o root -g root -m 0755 /var/www/certbot
-sudo install -o root -g root -m 0644 \
-  infra/nginx/ssabangpalbang-bootstrap.conf \
-  /etc/nginx/conf.d/ssabangpalbang.conf
-sudo nginx -t
-sudo systemctl enable --now nginx
-sudo systemctl reload nginx
+# 1) 인증서 발급 전용 임시 설정
+sudo install -d -m 0755 /var/www/certbot
+sudo install -m 0644 infra/nginx/ssabangpalbang-bootstrap.conf /etc/nginx/conf.d/ssabangpalbang.conf
+sudo nginx -t && sudo systemctl reload nginx
+
+# 2) 인증서 발급
+sudo certbot certonly --webroot -w /var/www/certbot -d <도메인>
+
+# 3) 최종 설정으로 교체
+sudo install -m 0644 infra/nginx/ssabangpalbang.conf /etc/nginx/conf.d/ssabangpalbang.conf
+sudo install -d /etc/nginx/snippets
+sudo install -m 0644 infra/nginx/snippets/*.conf /etc/nginx/snippets/
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-이후 인증서를 Webroot 방식으로 발급하고 최종 설정 `infra/nginx/ssabangpalbang.conf`를 설치한다. 정확한 인증서 명령, App Link 자산 설치, 갱신 검증은 `docs/INF-006_DEPLOYMENT_RUNBOOK.md`를 따른다. 기존 동일 `server_name` 설정은 임의 삭제하지 않는다.
+`infra/nginx/ssabangpalbang.conf`의 요점:
+
+| 항목 | 내용 |
+|---|---|
+| 80 | HTTPS로 308 전환(인증서 갱신 경로 `/.well-known/acme-challenge/` 제외) |
+| 443 | TLS 1.2·1.3, 인증서 `/etc/letsencrypt/live/<도메인>/` |
+| upstream | `127.0.0.1:8080`(Spring Boot), keepalive 32 |
+| 프록시 경로 | `/api/`, `/ws`(WebSocket, 읽기·쓰기 3600초), `/oauth/(kakao\|naver)/callback`, `/account/delete`, `/community-rules`, `/actuator/health` |
+| 정적 파일 | `/.well-known/assetlinks.json`(앱 링크), `/share/*`, `/report/{id}`, `/apartment-images/`, `/admin/`, `/`(랜딩) |
+| 그 외 경로 | 404. `/internal/**`는 밖에서 접근할 수 없다 |
+| 업로드 크기 | 따로 늘리지 않았다(기본 1MB). 사진·음성은 서명 URL로 S3에 직접 올리기 때문이다 |
+
+도메인을 바꾸면 `server_name`과 인증서 경로를 함께 바꾼다. 정적 파일 설치 스크립트는 `infra/nginx/install-app-link-assets.sh`, `install-admin-web.sh`, `install-landing.sh`다.
 
 ### 4.3 운영 환경파일
 
 ```bash
-sudo install -d -o root -g root -m 0750 /run/secrets
-sudo install -o root -g jenkins -m 0640 /secure/source/ssabangpalbang.env \
-  /run/secrets/ssabangpalbang.env
+cp infra/.env.prod.example infra/.env.prod
+chmod 600 infra/.env.prod
 ```
 
-`/run`은 재부팅 시 초기화되므로 실제 서버에서는 승인된 영구 Secret 저장소에서 위 파일을 복원하는 systemd unit을 사용한다. 운영 환경파일을 저장소나 Jenkins Console에 출력하지 않는다.
-
-운영 필수값:
+반드시 채워야 하는 값:
 
 | 변수 | 설명 |
 |---|---|
 | `JWT_SECRET` | 32바이트 이상 JWT 서명키 |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | 운영 DB |
-| `REDIS_PASSWORD` | Redis 인증 |
-| `KAFKA_CLUSTER_ID` | Kafka KRaft cluster ID |
-| `MEDIA_GATEWAY_BASE_URL`, `MEDIA_GATEWAY_INTERNAL_TOKEN` | 사진·음성 저장 Gateway를 활성화할 때 필수 |
-| `REPORT_INTERNAL_TOKEN` | Backend와 AI Worker 간 동일한 내부 토큰 |
-| `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | AI 리포트·챗봇 활성화 시 필수 |
-| `STT_PROVIDER`, `STT_MODEL` | 운영에서는 각각 `openai`, `whisper-1` 고정 |
-| `STT_OPENAI_API_KEY` | STT 전용 OpenAI 키. `AI_API_KEY`·`GMS_KEY`와 공유 금지 |
-| `STT_OPENAI_BASE_URL` | 공식 OpenAI API `https://api.openai.com/v1` |
+| `REDIS_PASSWORD` | Redis 비밀번호 |
+| `KAFKA_CLUSTER_ID` | Kafka KRaft 클러스터 ID |
+| `GMS_KEY` | SSAFY GMS 키. AI 서버가 `AI_API_KEY`로 받아 쓴다 |
+| `REPORT_INTERNAL_TOKEN` | Backend와 AI가 서로 호출할 때 쓰는 토큰(양쪽 같은 값) |
+| `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 소셜 로그인, 지오코딩 |
+| `PUBLIC_DATA_SERVICE_KEY` | 공공데이터포털 키(아파트·실거래 적재) |
+| `BATCH_INTERNAL_TOKEN` | 적재 배치 내부 API 토큰 |
+| `MEDIA_GATEWAY_ENABLED`, `MEDIA_GATEWAY_BASE_URL`, `MEDIA_GATEWAY_INTERNAL_TOKEN` | 사진·음성 저장. 토큰은 32자 이상 |
+| `MEDIA_S3_BUCKET`, `MEDIA_AWS_REGION`, `MEDIA_AWS_ACCESS_KEY_ID`, `MEDIA_AWS_SECRET_ACCESS_KEY` | Media Gateway가 쓰는 S3 |
+| `RAG_DB_USER`, `RAG_DB_PASSWORD`, `RAG_INDEX_DB_USER`, `RAG_INDEX_DB_PASSWORD`, `AI_REPORT_DB_USER`, `AI_REPORT_DB_PASSWORD` | AI 서버가 DB를 읽을 때 쓰는 전용 계정 |
+| `DEIDENTIFICATION_INTERNAL_TOKEN` | GPU 워커 인증 토큰(32자 이상) |
 
-운영 Compose에 주입되는 변수명과 기본값은 `infra/.env.prod.example` 및 `infra/docker-compose.prod.yml`이 정본이다. 로컬 전용 변수와 별도 실행 profile용 변수는 `infra/.env.example` 및 `backend/src/main/resources/application*.yaml`을 함께 확인한다.
+변수 이름과 기본값의 정본은 `infra/.env.prod.example`과 `infra/docker-compose.prod.yml`이다.
 
-### 4.4 Jenkins Credential
+### 4.4 Compose 배포
 
-| Credential ID | 종류 | 용도 |
-|---|---|---|
-| `ssabangpalbang-media-gateway-base-url` | Secret Text | AWS Media Gateway URL |
-| `ssabangpalbang-media-gateway-internal-token` | Secret Text | Backend·AI·Lambda 내부 인증 |
-| `ssabangpalbang-firebase-service-account-json` | Secret Text | FCM 서비스 계정 JSON 전체 |
-| GitLab SCM credential | Username/Token 또는 SSH | 저장소 clone, 최소 `read_repository` |
-| GitLab API credential | API Token | Commit status 갱신, SCM credential과 분리 |
-| GitLab Webhook Secret | Secret Text | Webhook 검증 |
-
-### 4.5 수동 Compose 배포
-
-Jenkins를 사용하지 않을 때 승인된 운영자가 저장소 루트에서 실행한다.
+저장소 루트에서 실행한다.
 
 ```bash
-export BACKEND_IMAGE="ssabangpalbang-backend:$(git rev-parse HEAD)-manual"
-unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY STT_OPENAI_BASE_URL
+# 이미지 빌드
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml build postgres app ai
 
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  config --quiet
+# 설정 검증 후 기동
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml config --quiet
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml up -d
 
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  build postgres app ai
+# 사진·음성 저장까지 쓰려면 media 프로필을 함께
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml --profile media up -d --build
 
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  up -d --no-build
+# 상태와 로그
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml ps --all
+docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml logs --tail=200 app ai
 ```
 
-실제 OpenAI 전사 검증은 유료 외부 API를 호출하므로 자동 배포 게이트에서 실행하지
-않는다. 승인된 운영자가 키·쿼터·외부 통신까지 별도로 확인해야 할 때만 다음 명령을
-명시적으로 실행한다.
+Backend가 처음 뜰 때 Flyway가 스키마를 만든다. 운영 데이터를 옮기려면 Backend를 띄우기 전에 `postgres`만 먼저 올리고 덤프를 복원한다(`database/README.md`).
+
+### 4.5 배포 확인
 
 ```bash
-unset STT_PROVIDER STT_MODEL STT_OPENAI_API_KEY STT_OPENAI_BASE_URL
-
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  run --rm --no-deps -T --entrypoint python ai \
-  -m app.diagnostics.verify_openai_stt
-```
-
-이 수동 검증은 API 사용량이 발생하며 일반 배포 성공 조건에는 포함하지 않는다.
-
-상태와 로그:
-
-```bash
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  ps --all
-
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  logs --tail=200 app ai
-```
-
-환경변수 전체나 인증 Header가 로그에 노출되지 않도록 한다.
-
-### 4.6 Jenkins 배포 흐름
-
-`Jenkinsfile`은 다음을 자동 수행한다.
-
-1. checkout SHA 확정
-2. 필수 환경변수와 placeholder 검증
-3. Compose 설정 검증
-4. PostgreSQL·Backend·AI 이미지 빌드 및 테스트
-5. `docker compose up -d --no-build`
-6. PostgreSQL·Redis·Kafka·Spring Boot·FastAPI Health 대기
-7. 외부 HTTPS/REST/WebSocket Smoke Test
-8. 성공한 경우에만 `last-success.env` 갱신
-9. 최근 Backend 이미지 5개 보존
-
-AI 이미지 빌드 후에는 네트워크가 차단된 일회성 컨테이너에서 OpenAI STT
-설정·Provider·실연동 검증기의 오프라인 단위 테스트를 수행한다. 실제 OpenAI 전사는
-외부 장애와 유료 사용량을 배포 가용성에서 분리하기 위해 §4.5의 명시적 수동
-검증으로만 수행한다.
-
-`Jenkinsfile.verify`는 `develop` 전용 비배포 검증 Job이다. 운영 배포 Job과 Trigger를 분리한다.
-
-### 4.7 배포 검증
-
-```bash
-curl -fsS https://i15a701.p.ssafy.io/actuator/health
+curl -fsS https://<도메인>/actuator/health
 bash infra/scripts/prod-smoke-test.sh
 ```
 
-정상 기준:
+- HTTP 요청이 HTTPS로 308 전환된다.
+- Health가 `UP`이다.
+- 인증 없이 보호된 API를 부르면 401이다.
+- `/ws` WebSocket 연결이 101로 맺어진다.
+- 앱에서 로그인이 되고 지도에 아파트가 보인다.
 
-- HTTP 요청은 HTTPS로 308 전환
-- HTTPS Health가 `UP`
-- 무인증 보호 API는 401
-- `/ws` WebSocket Handshake는 101
-- App Link 공개 자산은 200
-- 앱에서 로그인 후 STOMP 연결·구독·메시지 송수신 성공
+### 4.6 CI/CD 흐름
 
-## 5. 환경변수 상세
-
-### 5.1 기능별 환경변수
-
-| 기능 | 환경변수 | 비고 |
+| 단계 | 동작 | 위치 |
 |---|---|---|
-| 기본 인증 | `JWT_SECRET` | 필수 |
-| 이메일 재설정 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | 미설정 시 메일 기능만 실패 |
-| 카카오 로그인·지도 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | Client Secret 기능을 켠 경우에만 Secret 필요 |
-| 네이버 로그인 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 둘을 함께 설정 |
-| 아파트 공공데이터 | `PUBLIC_DATA_SERVICE_KEY` | **운영 필수.** 아파트·실거래 적재 배치(`app` 컨테이너 안에서 실행)가 쓴다. 운영 Compose `app`에 주입된다. 비어 있으면 적재 파이프라인의 아파트 Partition이 모두 실패하고 실거래 Job은 실행되지 않는다(내부 API `/status`에서 `apartmentStatus=FAILED`, `transactionStatus=null`). 키를 채워 재배포한 뒤 재시작(`restart`) 없이 새 파이프라인만 실행한다(`docs/BATCH_INGEST.md` 13.3·13.6. 아파트 Job을 재시작한 뒤 새 파이프라인을 또 돌리면 아파트 Job이 두 번 돌아 공공데이터 일 한도를 넘을 수 있다) |
-| 공공데이터 API 주소 | `DATALOAD_KAPT_LIST_URL`, `DATALOAD_KAPT_BASIC_INFO_URL`, `DATALOAD_KAPT_DETAIL_INFO_URL`, `DATALOAD_APT_TRADE_URL` | 선택. 비우면 기본값(K-apt `AptListService4/getSigunguAptList4`, `AptBasisInfoServiceV5/getAphusBassInfoV5`·`getAphusDtlInfoV5`, 실거래 `RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev`, operation까지 포함한 전체 URL). 공공데이터포털이 옛 버전을 폐기하면(적재 Partition이 HTTP 400) 응답 필드가 같을 때 이 값만 바꿔 재배포한다. 운영 Compose `app`에는 아직 전달하지 않으므로 운영에서 바꾸려면 Compose에 추가해야 한다(`docs/BATCH_INGEST.md` 8.2) |
-| K-apt 호출 간격 | `DATALOAD_KAPT_REQUEST_DELAY_MS` | 선택. 기본 `2000`(ms). K-apt 단지목록·기본정보·상세정보 호출 사이 간격이며 실거래 API 간격(`dataload.request-delay-ms`, 120ms)과 별개다. 짧으면 공급자가 HTTP 200 + `returnReasonCode=04`를 준다(2026-10-27 실측: 약 1초 약 70% 성공, 3초 전부 성공). 서울 전체 아파트 동기화가 2초 기준 약 3~4시간 걸린다. 숫자만 넣는다(빈 값 불가). 운영 Compose `app`에는 아직 전달하지 않아 기본값을 쓴다(`docs/BATCH_INGEST.md` 8.2) |
-| 적재 배치 내부 API | `BATCH_INTERNAL_TOKEN` | **운영 필수.** `/internal/v1/batch/**`(수동 실행·재시작·상태 조회) Bearer Token. 충분히 긴 임의 값. 비어 있으면 앱은 기동하지만 내부 배치 API가 모두 401이다 |
-| 적재 배치 정기 실행 | `BATCH_SCHEDULE_ENABLED`, `BATCH_SCHEDULE_CRON`, `BATCH_SCHEDULE_RECENT_MONTHS` | 기본 꺼짐(`false`), cron 기본 매일 04:00(Asia/Seoul, 빈 값이면 기본값), 최근 개월 수 기본 3. 재적재 runbook(`docs/BATCH_INGEST.md` 13.7)을 마친 뒤 `BATCH_SCHEDULE_ENABLED=true`로 켠다 |
-| 기상청 특보 | `KMA_WEATHER_ALERT_SERVICE_KEY` | Backend 설정은 지원하지만 현재 운영 Compose에는 주입되지 않아 운영에서는 특보가 unavailable로 처리됨 |
-| FCM(로컬 Backend 직접 실행) | `FCM_ENABLED`, `FCM_SERVICE_ACCOUNT_PATH` | 서비스 계정 JSON의 로컬 파일 경로 |
-| FCM(운영) | `FCM_ENABLED`, `FCM_SERVICE_ACCOUNT_JSON` | Jenkins Secret Text로 JSON을 주입하며 컨테이너 내부 PATH는 `/run/secrets/firebase-service-account.json`으로 고정 |
-| Media | `MEDIA_GATEWAY_ENABLED`, `MEDIA_GATEWAY_BASE_URL`, `MEDIA_GATEWAY_INTERNAL_TOKEN` | S3 직접 키는 앱에 넣지 않음 |
-| AI | `AI_PROVIDER`, `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | 현재 GMS Gemini 사용 |
-| Report Worker | `REPORT_KAFKA_ENABLED`, `REPORT_WORKER_ENABLED`, `REPORT_INTERNAL_TOKEN` | Backend와 AI가 같은 토큰 사용 |
-| RAG | `RAG_ENABLED`, `AI_REPORT_DB_USER`, `AI_REPORT_DB_PASSWORD` | 운영 DB 관리자 계정 재사용 금지 |
-| STT | `STT_ENABLED`, `STT_PROVIDER`, `STT_MODEL`, `STT_OPENAI_API_KEY`, `STT_OPENAI_BASE_URL`, Kafka·Redis·Media 변수 | 운영은 `openai`/`whisper-1`/공식 OpenAI URL만 허용한다. 자동 배포는 설정·오프라인 테스트를 검증하고 실제 전사는 승인된 수동 점검에서만 수행 |
-| Web 검색 | `WEB_SEARCH_PROVIDER`, `WEB_SEARCH_API_KEY`, `WEB_SEARCH_BASE_URL` | 기본 `none` |
+| MR 검증 | Jenkins 잡 `F104-mr-verify`가 5분마다 열린 MR을 찾아 develop과 합친 결과를 일회용 컨테이너에서 검사하고, 결과를 GitLab 커밋 상태로 남긴다 | `infra/ci/mr-verify/` |
+| 마이그레이션 검사 | Jenkins 잡 `F104-flyway-guard`가 MR에 든 Flyway SQL을 검사한다(위험한 변경은 사람 검토 필요) | `infra/cd/Jenkinsfile.migration-guard`, `infra/cd/*.py` |
+| develop 빌드 | Jenkins 잡 `F104-backend-ci`가 develop을 빌드·테스트한다 | 서버 Jenkins |
+| 자동 배포 | 서버의 systemd 타이머 `f104-auto-deploy`가 1분마다 CI를 통과한 최신 develop 커밋을 확인해 `app`·`ai` 이미지를 새로 만들고 교체한다. 새 마이그레이션이 있으면 백업 → 격리 DB 복원 → Flyway 적용 → 행 수 확인을 거친 뒤 운영에 적용한다. 기동에 실패하면 이전 이미지로 되돌린다 | 서버 `/usr/local/sbin/f104-*`, `infra/cd/ops/` |
+| TLS 갱신 | `certbot.timer` | 서버 |
+| 장애 알림 | cron `f104-health-alert`가 Health·디스크·백업 상태를 보고 Mattermost로 알린다 | `infra/monitoring/` |
+| DB 백업 | `f104-daily-backup`, `f104-backup-retention` | `infra/backup/` |
 
-### 5.2 설정 파일 목록
+Jenkins는 외부에 열려 있지 않다. SSH 터널(`ssh -L 18081:127.0.0.1:8081 …`)로 접속한다.
 
-| 파일 | 역할 | Git 포함 |
+### 4.7 배포 시 특이사항
+
+1. **자동 배포는 `app`과 `ai` 이미지만 바꾼다.** 서버의 `infra/docker-compose.prod.yml`과 `.env.prod`는 자동으로 갱신되지 않는다. 새 환경변수가 생기면 서버에서 직접 넣어야 한다.
+2. **운영 Compose는 파일 5개를 겹쳐 쓴다.** 저장소의 `docker-compose.prod.yml`에 서버 전용 override 4개가 더해진다. 서버에서 `docker compose`를 직접 돌릴 때는 5개를 모두 `-f`로 넘겨야 한다. 빠뜨리면 소셜 로그인·푸시 설정이 사라지고 10월의 `:prod` 이미지로 떠 버린다.
+
+   | 파일(`/home/ubuntu/.config/ssabangpalbang-f104/`) | 역할 |
+   |---|---|
+   | `firebase.override.yml` | Firebase 서비스 계정 파일(`firebase-adminsdk.json`)을 `app`에 연결 |
+   | `oauth.override.yml` | 카카오·네이버 등 `app` 추가 환경변수 |
+   | `stt-paused.override.yml` | `ai`의 STT·시간 제한 등 추가 환경변수(`AI_READ_TIMEOUT=45` 포함) |
+   | `cd/f104-image-pins.compose.yml` | 현재 배포된 이미지 태그 고정 |
+
+3. **Media Gateway, 관리자 웹, 랜딩 페이지는 자동 배포 대상이 아니다.**
+   - Media Gateway: `--profile media`로 직접 올린다.
+   - 관리자 웹: 빌드한 뒤 `infra/nginx/install-admin-web.sh`로 `/var/www/ssabangpalbang/admin-web`에 설치한다(`docs/ops/ADMIN_WEB_RELEASE.md`).
+   - 랜딩 페이지: `infra/nginx/install-landing.sh`(`docs/ops/LANDING_PAGE_RELEASE.md`).
+4. **DB는 자동으로 되돌려지지 않는다.** 이미지는 실패 시 이전 버전으로 돌아가지만, 적용된 마이그레이션은 그대로 남는다. 이전 이미지와 새 스키마가 맞는지 확인한 뒤 되돌린다.
+5. **AI 컨테이너가 리포트를 만드는 도중 재시작되면** 그 리포트에 30분짜리 처리 잠금(`report.processing_lease_expires_at`)이 남아 뒤 리포트가 밀린다. 잠금 만료 시각을 현재로 바꾸면 풀린다.
+6. **적재 배치는 `app` 컨테이너 안에서 돈다.** 매일 04:00에 최근 3개월 실거래를 다시 받는다(`BATCH_SCHEDULE_ENABLED=true`). 배치가 도는 중에 `app`을 재시작하면 배치가 끊긴다. 대량 재적재를 할 때는 자동 배포 타이머를 잠시 멈춘다(`docs/BATCH_INGEST.md`).
+7. **AI 서버는 처음 뜰 때 모델을 내려받는다.** 임베딩 모델과 STT 모델(`large-v3-turbo`)을 Hugging Face에서 받아 볼륨에 저장하므로 첫 기동은 몇 분 걸리고 외부 통신이 필요하다.
+8. **GPU 워커는 이 저장소에 없다.** 사진 가리기·사진 관찰(VLM)·음성 처리를 맡는 워커는 별도 GPU 서버에서 돌며 백엔드의 `/internal/v1/deidentification/**`를 폴링한다. 워커가 없으면 사진 AI 분석과 공개용 사진 가리기가 `대기` 상태로 남는다. 나머지 기능은 영향이 없다.
+9. **운영 DB·볼륨에 `down -v`, `docker volume rm`, 전체 prune을 쓰지 않는다.** DB 복원은 별도 컨테이너에서 먼저 검증한다(`infra/scripts/restore-postgres-isolated.sh`).
+10. **도메인을 바꿀 때 함께 바꿔야 하는 곳**: DNS와 인증서, Nginx `server_name`, 앱의 `EXPO_PUBLIC_API_BASE_URL`·`EXPO_PUBLIC_WS_URL`·`EXPO_PUBLIC_APP_LINK_ORIGIN`(앱 재빌드 필요), 카카오·네이버 콘솔의 Redirect URI, `SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL`, `APARTMENT_IMAGE_PUBLIC_BASE_URL`, 앱 링크 파일 `assetlinks.json`.
+
+## 5. 환경변수
+
+(S)는 비밀값이다. 괄호 안은 기본값이다.
+
+### 5.1 Backend
+
+정의: `backend/src/main/resources/application.yaml`, `application-local.yaml`, `application-prod.yaml`. 운영 주입: `infra/docker-compose.prod.yml`의 `app`.
+
+| 묶음 | 변수 | 비고 |
 |---|---|---|
-| `infra/.env.example` | 로컬 환경변수 템플릿 | Yes |
-| `infra/.env.local` | 개발자의 실제 로컬 값 | No |
-| `infra/.env.prod.example` | 운영 변수 템플릿 | Yes |
-| `/run/secrets/ssabangpalbang.env` | 운영 실제 값 | No |
-| `frontend/.env.example` | Android 개발 공개 설정 | Yes |
-| `frontend/.env.local` | 개발 앱 설정 | No |
-| `frontend/.env.production.example` | EAS 운영 설정 템플릿 | Yes |
-| `frontend/app.config.ts` | Android package·권한·딥링크·빌드 검증 | Yes |
-| `frontend/eas.json` | APK/AAB 빌드 프로필 | Yes |
-| `backend/src/main/resources/application*.yaml` | Spring profile 설정 | Yes |
-| `ai/.env.example` | FastAPI 단독 실행 템플릿 | Yes |
-| `infra/docker-compose.local.yml` | 로컬 인프라·AI | Yes |
-| `infra/docker-compose.prod.yml` | 운영 전체 스택 | Yes |
+| 기동 | `SPRING_PROFILES_ACTIVE`(`local`, 운영 `prod`), `SERVER_PORT`(8080), `TZ`(`Asia/Seoul`) | |
+| 인증 | `JWT_SECRET`(S) | 필수 |
+| PostgreSQL | `POSTGRES_HOST`, `POSTGRES_PORT`(5432), `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`(S) | 운영 필수 |
+| Redis | `REDIS_HOST`, `REDIS_PORT`(6379), `REDIS_PASSWORD`(S) | 운영 필수 |
+| Kafka | `KAFKA_BOOTSTRAP_SERVERS`(로컬 `localhost:9092`, 운영 `kafka:19092`) | 운영 필수 |
+| 소셜 로그인·카카오 API | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`(S), `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`(S) | 비면 해당 기능만 실패 |
+| 푸시 | `FCM_ENABLED`(false), `FCM_SERVICE_ACCOUNT_PATH` | 운영은 `/run/secrets/firebase-service-account.json` 고정 |
+| 메일 | `MAIL_HOST`, `MAIL_PORT`(587), `MAIL_USERNAME`, `MAIL_PASSWORD`(S) | 비면 비밀번호 재설정 메일을 보내지 않는다(운영 현재 미설정) |
+| 공공데이터 | `PUBLIC_DATA_SERVICE_KEY`(S), `KMA_WEATHER_ALERT_SERVICE_KEY`(S), `DATALOAD_KAPT_REQUEST_DELAY_MS`(2000), `DATALOAD_KAPT_LIST_URL`, `DATALOAD_KAPT_BASIC_INFO_URL`, `DATALOAD_KAPT_DETAIL_INFO_URL`, `DATALOAD_APT_TRADE_URL`, `DATALOAD_CONNECT_TIMEOUT`(5s), `DATALOAD_READ_TIMEOUT`(15s) | 서비스 키가 없으면 적재만 실패. `KMA_*`·`DATALOAD_*`는 운영 Compose에 전달하지 않아 기본값을 쓴다 |
+| 적재 배치 | `BATCH_INTERNAL_TOKEN`(S), `BATCH_SCHEDULE_ENABLED`(false, 운영 true), `BATCH_SCHEDULE_CRON`(`0 0 4 * * *`), `BATCH_SCHEDULE_RECENT_MONTHS`(3), `BATCH_INGEST_APARTMENT_CHUNK_SIZE`(1000), `BATCH_INGEST_TRANSACTION_CHUNK_SIZE`(1000), `BATCH_INGEST_*_RETRY_LIMIT`(3), `BATCH_INGEST_*_RETRY_BACKOFF_MS`(1000), `BATCH_INGEST_TRANSACTION_MAX_MONTHS`(240) | 토큰이 비면 내부 배치 API가 401 |
+| 미디어 | `MEDIA_GATEWAY_ENABLED`(false, 운영 true), `MEDIA_GATEWAY_BASE_URL`(운영 `http://media-gateway:8090`), `MEDIA_GATEWAY_INTERNAL_TOKEN`(S), `MEDIA_GATEWAY_CONNECT_TIMEOUT`(3s), `MEDIA_GATEWAY_READ_TIMEOUT`(10s), `MEDIA_STT_RETENTION`(24h), `APARTMENT_IMAGE_PUBLIC_BASE_URL`, `SSABANGPALBANG_BM_PHOTOS_ENABLED`(false), `SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS` | 켜면 주소·토큰 필수 |
+| GPU 워커 창구 | `DEIDENTIFICATION_ENABLED`(false, 운영 true), `DEIDENTIFICATION_INTERNAL_TOKEN`(S), `DEIDENTIFICATION_LEASE_DURATION`(10m), `DEIDENTIFICATION_MAX_ATTEMPTS`(3), `STT_GPU_WORKER_ENABLED`(false, 운영 true), `TTS_GPU_WORKER_ENABLED`(false, 운영 true), `TTS_LEASE_DURATION`(2m), `TTS_MAX_ATTEMPTS`(3) | |
+| 사진 작업 | `PHOTO_JOB_ENABLED`(false, 운영 true), `PHOTO_DRAFT_ANALYSIS_ENABLED`(false, 운영 true), `PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED`(false, 운영 true), `PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES`(200), `PHOTO_DRAFT_MAX_CATALOG_CANDIDATES`(300), `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `PHOTO_JOB_RESULT_DLT_TOPIC`, `PHOTO_JOB_BACKEND_CONSUMER_GROUP`, 그 외 `PHOTO_JOB_*` 재시도·시간 제한 | `app`과 `ai`의 `PHOTO_JOB_ENABLED`가 같아야 한다 |
+| AI 서버 연결 | `CHATBOT_AI_BASE_URL`(운영 `http://ai:8000`), `CHATBOT_AI_READ_TIMEOUT`(60s), `CHATBOT_ANSWER_*`(복구 주기·시간 제한), `FIELD_VISIT_AI_BASE_URL`, `FIELD_VISIT_AI_GENERATE_PATH`, `FIELD_VISIT_AI_SELECT_PATH`, `FIELD_VISIT_AI_DISTRIBUTION_PATH`, `FIELD_VISIT_AI_DISTRIBUTION_READ_TIMEOUT`(60s), `CHECKLIST_CATALOG_SELECTION_ENABLED`(true), `CHECKLIST_CATALOG_SHORTLIST_SIZE`(50), `CHECKLIST_CATALOG_TARGET_ITEM_COUNT`(25) | |
+| 임장 | `FIELD_VISIT_START_ALLOWED_RADIUS_METERS`(1000) | 임장 시작 허용 반경 |
+| 리포트 | `REPORT_INTERNAL_TOKEN`(S), `REPORT_KAFKA_ENABLED`(false, 운영 true), `REPORT_KAFKA_TOPIC`, `REPORT_KAFKA_PARTITIONS`(1), `REPORT_KAFKA_REPLICATION_FACTOR`(1), `REPORT_KAFKA_RETENTION_MS`, `REPORT_KAFKA_PUBLISH_TIMEOUT`(10s), `REPORT_PROCESSING_LEASE_DURATION`(30m), `REPORT_RAG_INDEX_ENABLED`(true), `REPORT_RAG_BASE_URL`, `REPORT_RAG_INDEX_PATH`, `REPORT_RAG_CONNECT_TIMEOUT`, `REPORT_RAG_READ_TIMEOUT` | 토큰은 AI와 같은 값 |
+| 음성(STT) | `STT_KAFKA_ENABLED`(false, 운영 true), `STT_KAFKA_REQUEST_TOPIC`, `STT_KAFKA_RESULT_TOPIC`, `STT_KAFKA_DLQ_TOPIC`, `STT_KAFKA_RESULT_DLT_TOPIC`, `STT_KAFKA_BACKEND_CONSUMER_GROUP`, `STT_RELIABILITY_ENABLED`, `STT_PENDING_TIMEOUT`(5m), `STT_PROCESSING_TIMEOUT`(15m), 그 외 `STT_*` 재시도·정리 주기 | |
+| 개인정보·운영 정책 | `SSABANGPALBANG_ACCOUNT_DELETION_PUBLIC_BASE_URL`, `SSABANGPALBANG_ACCOUNT_DELETION_CONTACT_EMAIL`, `SSABANGPALBANG_MEMBER_PURGE_ENABLED`(false), `SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS`(180), `SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED`(false), `SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS` | |
+| 관리자 첫 계정 | `SSABANGPALBANG_ADMIN_BOOTSTRAP_LOGIN_ID`, `SSABANGPALBANG_ADMIN_BOOTSTRAP_PASSWORD`(S, 12자 이상), `SSABANGPALBANG_ADMIN_BOOTSTRAP_NAME` | 관리자 계정이 하나도 없을 때 첫 계정을 만든다 |
 
-## 6. 외부 서비스
+### 5.2 AI 서버
 
-실제 키·비밀번호는 담당자가 각 콘솔에서 발급하고 Secret 저장소에 주입한다.
+정의: `ai/app/config.py`, `ai/app/providers/llm_provider.py`, `ai/app/rag/`. 예시: `ai/.env.example`. 운영 주입: Compose의 `ai`.
 
-| 서비스 | 사용 기능 | 준비 사항 |
+| 묶음 | 변수 | 비고 |
 |---|---|---|
-| SSAFY GMS Gemini | 체크리스트, AI 리포트, 챗봇 | GMS API Key 발급, `AI_API_BASE_URL`, `AI_MODEL` 설정 |
-| Kakao Developers | 카카오 로그인, 주소·좌표, POI·도보 경로, 선택적 웹검색 | 앱 생성, Native/REST Key 등록, Android package·키 해시 및 OAuth Redirect URI 등록 |
-| Naver Developers | 네이버 로그인 | 애플리케이션 생성, Android package와 Callback URL 등록 |
-| Mapbox | Android 지도 | Public Token(`pk.`) 발급 후 앱 제한 설정 |
-| Firebase Cloud Messaging | Android Push | Firebase Android 앱 등록, `google-services.json`, Admin SDK 서비스 계정 생성 |
-| 공공데이터포털 | 공동주택·실거래 데이터, 기상청 특보 | 해당 API 활용신청 후 일반 인증키 발급 |
-| Open-Meteo | 날씨·대기질 | 별도 키 없이 사용, 외부 통신 필요 |
-| AWS S3/API Gateway/Lambda | 이미지·STT 음성 업로드·검증·다운로드 | Media Gateway 배포 후 Invoke URL과 32바이트 이상 내부 토큰 설정 |
-| SMTP Provider | 비밀번호 재설정 메일 | SMTP 계정, TLS 587 설정 |
-| Expo EAS | APK/AAB와 Android 서명 | Expo 계정·프로젝트 연결, EAS 환경변수·Credential 등록 |
-| GitLab | 소스·Webhook | 프로젝트 접근권한, Protected branch, Webhook Secret |
-| Jenkins | CI/CD | Docker socket, 운영 Secret read 권한, GitLab Plugin/credential |
-| Let's Encrypt | HTTPS | DNS 연결 후 Certbot으로 인증서 발급·갱신 |
+| LLM | `GMS_KEY`(S), `AI_PROVIDER`(`gms-gemini`), `AI_API_BASE_URL`, `AI_API_KEY`(S, Compose가 `GMS_KEY`를 넘긴다), `AI_MODEL`(운영 `gemini-3.5-flash`), `AI_TEMPERATURE`, `AI_THINKING_LEVEL`, `AI_JSON_RETRY_COUNT`(2), `AI_STRUCTURED_OUTPUT`(true), `AI_CONNECT_TIMEOUT`(3), `AI_READ_TIMEOUT`(20, 운영 45) | |
+| 용도별 모델 | `CHATBOT_AI_PROVIDER`, `CHATBOT_AI_API_BASE_URL`, `CHATBOT_AI_API_KEY`(S), `CHATBOT_AI_MODEL`, `PHOTO_SUGGESTION_AI_PROVIDER`, `PHOTO_SUGGESTION_AI_API_BASE_URL`, `PHOTO_SUGGESTION_AI_API_KEY`(S), `PHOTO_SUGGESTION_AI_MODEL` | 비우면 위 `AI_*`를 쓴다 |
+| 모델 비교 평가 | `GMS_GEMINI_ENDPOINT_URL`, `GMS_GEMINI_MODEL`, `GMS_OPENAI_ENDPOINT_URL`, `GMS_OPENAI_MODEL`, `GMS_ANTHROPIC_ENDPOINT_URL`, `GMS_ANTHROPIC_MODEL`, `GMS_ANTHROPIC_VERSION`, `GMS_ANTHROPIC_MAX_TOKENS` | 평가 스크립트 전용. 서비스 동작과 무관 |
+| 리포트 워커 | `REPORT_WORKER_ENABLED`(false, 운영 true), `REPORT_KAFKA_BOOTSTRAP_SERVERS`, `REPORT_KAFKA_TOPIC`, `REPORT_KAFKA_GROUP_ID`, `REPORT_KAFKA_DLT_TOPIC`, `REPORT_KAFKA_REJECTION_POLICY`, `REPORT_KAFKA_DLT_RETENTION_MS`, `REPORT_KAFKA_AUTO_OFFSET_RESET`, `REPORT_KAFKA_MAX_POLL_INTERVAL_MS`, `REPORT_RETRY_BACKOFF_SECONDS`, `REPORT_BACKEND_BASE_URL`, `REPORT_BACKEND_TIMEOUT_SECONDS`, `REPORT_INTERNAL_TOKEN`(S) | 켜면 필수값이 없을 때 기동 실패 |
+| 리포트 입력 DB | `AI_REPORT_DB_ENABLED`(false, 운영 true), `AI_REPORT_DB_HOST`, `AI_REPORT_DB_PORT`, `AI_REPORT_DB_NAME`, `AI_REPORT_DB_USER`, `AI_REPORT_DB_PASSWORD`(S), `AI_REPORT_DB_CONNECT_TIMEOUT_SECONDS`, `AI_REPORT_DB_STATEMENT_TIMEOUT_MS` | 읽기 전용 계정 사용 |
+| RAG·임베딩 | `RAG_ENABLED`(false, 운영 true), `RAG_DB_HOST`, `RAG_DB_PORT`, `RAG_DB_NAME`, `RAG_DB_USER`, `RAG_DB_PASSWORD`(S), `RAG_INDEX_DB_USER`, `RAG_INDEX_DB_PASSWORD`(S), `RAG_EMBEDDING_MODEL`(`dragonkue/multilingual-e5-small-ko-v2`), `RAG_EMBEDDING_DEVICE`(cpu), `RAG_EMBEDDING_BATCH_SIZE`(16), `VOICE_DISTRIBUTION_MIN_SCORE`, `VOICE_DISTRIBUTION_MIN_MARGIN`, `VOICE_DISTRIBUTION_MAX_CANDIDATES` | 켜면 DB 값이 없을 때 기동 실패 |
+| 챗봇 | `CHATBOT_TOP_K`, `CHATBOT_MAX_CONTEXT_CHARS`, `CHATBOT_SEARCH_REWRITE_ENABLED`, `CHATBOT_WEB_RESULT_FILTER_ENABLED`, `CHATBOT_LAZY_WEB_ENABLED`, `CHATBOT_ANSWER_TIMEOUT_SECONDS`, `WEB_SEARCH_PROVIDER`(`none`), `WEB_SEARCH_API_KEY`(S), `WEB_SEARCH_BASE_URL`, `WEB_SEARCH_TOP_K`, `WEB_SEARCH_TIMEOUT_SECONDS`, `WEB_SEARCH_COLLECTIONS`, `WEB_SEARCH_MAX_AGE_DAYS` | 웹 검색은 운영에서 꺼져 있다 |
+| 음성(STT) | `STT_ENABLED`(운영 true), `STT_PROVIDER`(운영 `faster-whisper`. `openai`·`fake`도 가능), `STT_MODEL`(운영 `large-v3-turbo`), `STT_DEVICE`(cpu), `STT_COMPUTE_TYPE`(int8), `STT_MODEL_CACHE_DIR`, `STT_OPENAI_API_KEY`(S), `STT_OPENAI_BASE_URL`, `STT_OPENAI_TIMEOUT_SECONDS`, `STT_MAX_CONCURRENCY`(1), `STT_TIMEOUT_SECONDS`(600), `STT_CHUNK_SECONDS`(600), `STT_CHUNK_OVERLAP_SECONDS`(10), `STT_MAX_AUDIO_SECONDS`(0), `STT_WARMUP_TIMEOUT_SECONDS`(300), `STT_KAFKA_*`, `STT_REDIS_*`, `STT_FFMPEG_*`, `AUDIO_STORE_PROVIDER`(`media-gateway`) | `openai`를 고르면 `STT_OPENAI_API_KEY` 필수 |
+| 사진 작업 | `PHOTO_JOB_ENABLED`(false, 운영 true), `PHOTO_JOB_REQUEST_TOPIC`, `PHOTO_JOB_RESULT_TOPIC`, `PHOTO_JOB_REQUEST_DLQ_TOPIC`, `PHOTO_JOB_CONSUMER_GROUP`, `PHOTO_JOB_MAX_CONCURRENCY`(1), `PHOTO_JOB_MAX_DELIVERIES`(3), `PHOTO_JOB_TIMEOUT_SECONDS`(60), 그 외 `PHOTO_JOB_*` | |
+| 공통 | `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`(S), `MEDIA_GATEWAY_BASE_URL`, `MEDIA_GATEWAY_INTERNAL_TOKEN`(S), `MEDIA_GATEWAY_TIMEOUT_SECONDS`(15), `MEDIA_DOWNLOAD_TIMEOUT_SECONDS`(120), `LOG_LEVEL`(INFO), `HF_HOME`, `TZ` | |
 
-### 6.1 OAuth Redirect URI
+### 5.3 Media Gateway
 
-현재 운영 기준:
+정의: `media-gateway/app/config.py`.
 
-```text
-Kakao  https://i15a701.p.ssafy.io/oauth/kakao/callback
-Naver  https://i15a701.p.ssafy.io/oauth/naver/callback
-```
+| 변수 | 설명 | 기본값 |
+|---|---|---|
+| `MEDIA_GATEWAY_INTERNAL_TOKEN`(S) | 내부 호출 인증 토큰. 필수, 32자 이상 | |
+| `MEDIA_S3_BUCKET` | S3 버킷 이름. 필수 | |
+| `AWS_REGION` | 리전(Compose가 `MEDIA_AWS_REGION`에서 넘긴다) | `ap-northeast-2` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`(S) | S3 자격증명(Compose가 `MEDIA_AWS_ACCESS_KEY_ID`, `MEDIA_AWS_SECRET_ACCESS_KEY`에서 넘긴다) | |
+| `MEDIA_UPLOAD_URL_TTL_SECONDS` | 업로드 주소 유효 시간 | 900 |
+| `MEDIA_DOWNLOAD_URL_TTL_SECONDS` | 다운로드 주소 유효 시간 | 300 |
+| `MEDIA_S3_ENDPOINT_URL`, `MEDIA_S3_PUBLIC_ENDPOINT_URL`, `MEDIA_S3_CREATE_BUCKET` | S3 호환 저장소(MinIO 등)를 쓸 때. 로컬 전용 | 비움 |
 
-도메인을 바꾸면 Backend·Frontend 환경변수와 각 개발자 콘솔의 URI를 함께 변경한다.
+### 5.4 Android 앱(빌드할 때 쓰는 값)
 
-카카오·네이버·Firebase·Mapbox 콘솔의 Android application ID에는 `com.ssafy.ssabangpalbang`을 사용한다. 카카오 로그인은 배포 서명 인증서의 key hash도 함께 등록한다.
+정의: `frontend/app.config.ts`, `frontend/src/lib/env.ts`, `frontend/eas.json`. 예시: `frontend/.env.example`, `.env.production.example`.
 
-### 6.2 Firebase
+| 변수 | 설명 | 필수 |
+|---|---|---|
+| `EXPO_PUBLIC_API_BASE_URL` | Backend 주소 | 배포 빌드는 `https` 필수 |
+| `EXPO_PUBLIC_WS_URL` | WebSocket 주소 | 배포 빌드는 `wss` 필수 |
+| `EXPO_PUBLIC_MAPBOX_TOKEN` | Mapbox 공개 토큰(`pk.`) | 배포 빌드 필수 |
+| `EXPO_PUBLIC_KAKAO_APP_KEY` | 카카오 네이티브 앱 키 | 배포 빌드 필수 |
+| `EXPO_PUBLIC_KAKAO_REST_API_KEY` | 카카오 REST API 키(로그인 인가 요청) | 배포 빌드 필수 |
+| `EXPO_PUBLIC_NAVER_CLIENT_ID` | 네이버 Client ID | 배포 빌드 필수 |
+| `EXPO_PUBLIC_DEMO_MODE_ENABLED` | 시연용 가상 GPS 허용 | 배포 빌드는 `false`(`preview-gps-developer`만 `true`) |
+| `EXPO_PUBLIC_RELEASE_TRACK` | `gps`(전체 기능) 또는 `core`(위치 기능 제외). 비우면 `gps` | 선택 |
+| `EXPO_PUBLIC_APP_LINK_ORIGIN` | 공유 링크 도메인(기본 `https://ssabangpalbang.kr`) | 선택 |
+| `GOOGLE_SERVICES_JSON` | `google-services.json` 파일 경로 | `gps` 트랙의 EAS 빌드에서 필수 |
+| `APP_ENV`, `APP_VARIANT` | 빌드 프로필 구분(`eas.json`이 넣는다) | 자동 |
 
-- Client용 `google-services.json`: EAS Secret/Credential에서 Android 빌드에 제공한다.
-- Server용 Admin SDK JSON: Jenkins Secret Text `ssabangpalbang-firebase-service-account-json`으로 제공한다.
-- 두 파일의 Firebase `project_id`가 같아야 한다.
-- JSON 원문은 Git, 환경파일, Jenkins Console에 기록하지 않는다.
+### 5.5 관리자 웹
 
-## 7. DB 구성과 덤프
+정의: `admin/.env.example`.
 
-DB 상세는 [`database/README.md`](database/README.md)를 따른다.
+| 변수 | 설명 | 기본값 |
+|---|---|---|
+| `VITE_ADMIN_AUTH_MODE` | `server`(실제 로그인) 또는 `mock`(개발 서버 전용 가짜 로그인) | `server` |
+| `VITE_DEV_API_TARGET` | 개발 서버의 `/api` 프록시 대상 | `http://localhost:8080` |
+| `VITE_KAKAO_MAP_APP_KEY` | 카카오 JavaScript 키. 비우면 OpenStreetMap 지도로 동작 | 비움 |
 
-- 최신 Flyway: `V34__restyle_apartment_images_v4.sql`
-- 초기 스키마: `backend/src/main/resources/db/migration/V1__init_schema.sql`
-- 확장: `vector`, `postgis`, `pgcrypto`, `pg_trgm`
-- 최신 DB는 빈 PostgreSQL 17에서 Backend `prod` 또는 `local` 프로필을 한 번 기동하면 재현된다.
-- `exec/database/ssabangpalbang_schema_v34.sql`은 애플리케이션 데이터 없이 스키마와 Flyway 이력만 포함한 제출용 포터블 dump다.
-- 운영 데이터 dump는 개인정보를 포함할 수 있으므로 Git에 저장하지 않는다.
+### 5.6 인프라 전용
 
-## 8. 시연 시나리오
+| 묶음 | 변수 | 위치 |
+|---|---|---|
+| 이미지 | `BACKEND_IMAGE`(`ssabangpalbang-backend:prod`), `MEDIA_GATEWAY_IMAGE`(`ssabangpalbang-media-gateway:prod`) | `infra/docker-compose.prod.yml` |
+| 포트(로컬) | `POSTGRES_PORT`, `REDIS_PORT`, `KAFKA_PORT`, `MEDIA_GATEWAY_PORT` | `infra/docker-compose.local.yml` |
+| Firebase 비밀 | `FCM_SERVICE_ACCOUNT_JSON`(S) — Compose secret으로 `/run/secrets/firebase-service-account.json`에 놓인다 | `infra/docker-compose.prod.yml` |
+| 백업·복원 | `BACKUP_DIR`, `ISOLATED_RESTORE_*`, `PRODUCTION_POSTGRES_DB`, `PRODUCTION_POSTGRES_VOLUME`, `CONFIRM_*` | `infra/scripts/backup-postgres.sh`, `restore-postgres-isolated.sh` |
+| 장애 알림 | `F104_PUBLIC_URL`, `F104_ALERT_*` | `infra/monitoring/f104-health-alert` |
+| 배포 스크립트 | `F104_SOURCE_DIR`, `F104_CONFIG_DIR`, `F104_JENKINS_CONTAINER` 등 `F104_*` | `infra/cd/ops/lib.sh` |
 
-화면별 실행 순서와 발표 동선은 별도 문서인 [`DEMO_SCENARIO.md`](DEMO_SCENARIO.md)를 따른다.
+## 6. 계정·프로퍼티가 정의된 파일 목록
 
-## 9. 장애 진단과 복구
+### 6.1 저장소에 있는 파일(비밀값 없음)
 
-### 9.1 점검 순서
+| 파일 | 내용 |
+|---|---|
+| `backend/src/main/resources/application.yaml` | Backend 공통 설정. 모든 환경변수 이름과 기본값 |
+| `backend/src/main/resources/application-local.yaml` | 로컬 프로필. DB·Redis·Kafka 접속, `../infra/.env.local` 자동 읽기 |
+| `backend/src/main/resources/application-prod.yaml` | 운영 프로필. DB·Redis·Kafka·메일 접속(전부 환경변수 참조) |
+| `backend/src/main/resources/application-test.yaml` | 테스트 프로필 |
+| `backend/src/main/resources/db/migration/V*.sql` | DB 스키마(Flyway, V1~V118) |
+| `infra/.env.example` | 로컬 환경변수 템플릿 |
+| `infra/.env.prod.example` | 운영 환경변수 템플릿 |
+| `infra/docker-compose.local.yml` | 로컬 인프라·AI 구성 |
+| `infra/docker-compose.prod.yml` | 운영 전체 구성. 컨테이너별 환경변수 주입 |
+| `infra/postgres/Dockerfile` | DB 이미지(pgvector + PostGIS) |
+| `infra/nginx/ssabangpalbang.conf`, `ssabangpalbang-bootstrap.conf`, `snippets/*.conf` | Nginx 설정 |
+| `ai/.env.example`, `ai/app/config.py` | AI 서버 설정 |
+| `media-gateway/app/config.py` | Media Gateway 설정 |
+| `frontend/.env.example`, `frontend/.env.production.example` | 앱 환경변수 템플릿 |
+| `frontend/app.config.ts` | 앱 ID·권한·딥링크·빌드 값 검사 |
+| `frontend/eas.json` | 빌드 프로필 |
+| `admin/.env.example`, `admin/vite.config.ts` | 관리자 웹 설정 |
 
-1. 실패한 Jenkins Stage
-2. Compose 서비스 Health
-3. Spring Boot·FastAPI 최근 로그
-4. Nginx 설정과 TLS 인증서 만료일
-5. 누락된 환경변수의 이름
-6. 최근 성공 commit과 Backend 이미지
+### 6.2 Git에 넣지 않는 파일(실제 값이 들어 있음)
 
-```bash
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  ps --all
+| 파일 | 내용 | 위치 |
+|---|---|---|
+| `infra/.env.local` | 로컬 DB·Redis 비밀번호, JWT 키, API 키 | 개발자 PC |
+| `backend/src/main/resources/application-local-secret.yaml` | 로컬 추가 비밀값(있을 때만 읽는다) | 개발자 PC |
+| `frontend/.env.local`, `admin/.env.local` | 로컬 앱·관리자 웹 설정 | 개발자 PC |
+| `frontend/app/google-services.json` | Firebase Android 설정 | 개발자 PC, EAS 파일 비밀 |
+| `infra/.env.prod` | **운영 DB 계정·비밀번호**, Redis 비밀번호, JWT 키, GMS 키, 카카오·네이버 키, 공공데이터 키, S3 자격증명, 내부 토큰 | 운영 서버 `/home/ubuntu/apps/S15P31F104/infra/` |
+| `firebase-adminsdk.json` | Firebase 서버용 서비스 계정 키 | 운영 서버 `/home/ubuntu/.config/ssabangpalbang-f104/` |
+| `firebase.override.yml`, `oauth.override.yml`, `stt-paused.override.yml` | 운영 Compose 추가 설정 | 같은 폴더 |
+| `cd/f104-image-pins.compose.yml` | 배포된 이미지 태그 | 같은 폴더의 `cd/` |
+| `/etc/f104-health-alert/webhook.url` | Mattermost 알림 주소 | 운영 서버 |
+| `/etc/letsencrypt/live/ssabangpalbang.kr/` | TLS 인증서와 개인키 | 운영 서버 |
+| SSH 접속 키(PEM) | 운영 서버 접속 | 팀 비공개 보관 |
 
-docker compose \
-  --env-file /run/secrets/ssabangpalbang.env \
-  -f infra/docker-compose.prod.yml \
-  logs --tail=200 app ai
-```
+### 6.3 DB 계정
 
-### 9.2 복구 주의사항
+| 계정 | 쓰는 곳 | 정의 키 |
+|---|---|---|
+| 애플리케이션 계정(DB 소유자) | Backend, Flyway | `POSTGRES_USER`, `POSTGRES_PASSWORD` |
+| RAG 조회 계정 | AI 챗봇 검색 | `RAG_DB_USER`, `RAG_DB_PASSWORD` |
+| RAG 색인 계정 | AI 문서 색인 | `RAG_INDEX_DB_USER`, `RAG_INDEX_DB_PASSWORD` |
+| 리포트 조회 계정(읽기 전용) | AI 리포트 워커 | `AI_REPORT_DB_USER`, `AI_REPORT_DB_PASSWORD` |
 
-- Pipeline은 자동 rollback하지 않는다.
-- 최근 정상 이미지로 되돌리기 전에 새 Flyway Migration과 구 이미지의 호환성을 확인한다.
-- `postgres-prod-data`를 삭제하거나 복원 대상으로 사용하지 않는다.
-- `docker compose down -v`, `docker volume rm`, 전역 prune을 운영 복구에 사용하지 않는다.
-- DB 복원은 별도 PostgreSQL 인스턴스·별도 DB·별도 Volume에서 검증한 뒤 승인된 절차로 수행한다.
+DB 이름은 `ssabangpalbang`, 포트는 5432(컨테이너 내부)다. 값은 모두 `infra/.env.prod`(운영)와 `infra/.env.local`(로컬)에 있다. 관리자 웹 로그인 계정은 DB의 `admin_account` 테이블에 있고, 첫 계정은 `SSABANGPALBANG_ADMIN_BOOTSTRAP_*`로 만든다.
 
-## 10. 최종 체크리스트
+## 7. DB
 
-- [ ] JDK 17, Node 22.13 이상, Docker Compose v2 확인
-- [ ] 실제 Secret이 Git에 포함되지 않음
-- [ ] PostgreSQL·Redis·Kafka·AI Health 정상
-- [ ] 외부 STT 실연동 확인이 필요한 경우에만 승인 후 OpenAI `whisper-1` 수동 전사 smoke 통과
-- [ ] `STT_OPENAI_API_KEY`가 AI/GMS 키와 분리되어 있고 Secret 파일 권한이 `root:jenkins 0640`
-- [ ] Backend `/actuator/health` 정상
-- [ ] Flyway가 `V34`까지 적용됨
-- [ ] Frontend lint·typecheck·test 통과
-- [ ] Android APK 설치 및 로그인 성공
-- [ ] HTTPS·WSS 운영 주소 적용
-- [ ] OAuth Callback URI와 Android package 등록
-- [ ] FCM Client/Server 프로젝트 일치
-- [ ] `DEMO_SCENARIO.md` 순서대로 실제 기기 리허설 완료
-- [ ] 운영 DB·볼륨 백업 및 복원 검증
+- DBMS: PostgreSQL 17 + `vector`, `postgis`, `pgcrypto`, `pg_trgm` 확장
+- 스키마 정본: `backend/src/main/resources/db/migration/` (Flyway `V1`~`V118`)
+- 덤프: `exec/database/ssabangpalbang_prod_20261117.sql.gz` — 2026-11-17 운영 DB 전체(스키마 + 데이터)
+- 복원 방법과 검증 결과: [`database/README.md`](database/README.md)
 
-## 11. 정본 문서
+## 8. 장애 진단
 
-- 로컬 실행: `docs/LOCAL_DEVELOPMENT.md`
-- 운영 배포·복구: `docs/INF-006_DEPLOYMENT_RUNBOOK.md`
-- Android 개발: `frontend/README.md`
-- API 계약: `docs/API.md`
-- ERD: `docs/ERD.md`
-- ERD 다이어그램(이미지): `ERD/`
-- 시스템 아키텍처 다이어그램: `Architecture.png`
-- DB Migration: `backend/src/main/resources/db/migration/`
+점검 순서:
+
+1. `curl https://<도메인>/actuator/health`
+2. `docker compose … ps --all`로 컨테이너 상태 확인
+3. `docker compose … logs --tail=200 app ai`
+4. `sudo nginx -t`, 인증서 만료일(`sudo certbot certificates`)
+5. 빠진 환경변수 이름(로그의 `Could not resolve placeholder`, `missing required … settings`)
+6. Jenkins에서 실패한 단계
+
+자주 나오는 증상:
+
+| 증상 | 원인 |
+|---|---|
+| Backend가 바로 죽는다 | `JWT_SECRET` 또는 DB·Redis·Kafka 접속 값이 없다. Flyway 검증 실패도 여기서 드러난다 |
+| AI가 `unhealthy` | `RAG_ENABLED=true`인데 DB 계정 값이 없거나, STT를 `openai`로 두고 키가 없거나, 모델을 내려받는 중이다 |
+| 체크리스트가 `기본 양식으로 제공됨`으로만 나온다 | `GMS_KEY`가 없거나 GMS 응답이 실패했다 |
+| 리포트가 계속 생성 중이다 | AI 재시작으로 처리 잠금이 남았다(4.7절 5번) |
+| 사진 분석이 끝나지 않는다 | GPU 워커가 꺼져 있거나 Media Gateway가 내려가 있다 |
+| 소셜 로그인만 실패한다 | 카카오·네이버 콘솔의 Redirect URI가 현재 도메인과 다르다 |
+
+## 9. 최종 확인 목록
+
+- [ ] JDK 17, Node.js 22.13 이상, Docker Compose 확인
+- [ ] 실제 비밀값이 Git에 들어가지 않았다
+- [ ] PostgreSQL·Redis·Kafka·AI가 `healthy`
+- [ ] Backend `/actuator/health`가 `UP`
+- [ ] Flyway가 `V118`까지 적용됐다
+- [ ] (데이터 이전 시) 덤프 복원 후 `apartment` 3,419행, `apartment_transaction` 217,449행
+- [ ] Frontend `lint`·`typecheck`·`test` 통과
+- [ ] APK 설치 후 로그인, 지도, 임장 시작이 된다
+- [ ] HTTPS·WSS 주소가 앱에 반영됐다
+- [ ] 카카오·네이버 Redirect URI와 Android 패키지명·키 해시가 등록됐다
+- [ ] Firebase 앱 설정(`google-services.json`)과 서버 키가 같은 프로젝트다
+
+## 10. 참고 문서
+
+| 주제 | 문서 |
+|---|---|
+| 로컬 개발 | `docs/LOCAL_DEVELOPMENT.md`, `frontend/README.md`, `admin/README.md` |
+| API | `docs/API.md` |
+| ERD | `docs/ERD.md`, `ERD/` |
+| 운영 배포·복구 | `docs/ops/F104_CD_RECOVERY_STATUS.md`, `docs/ops/F104_BACKUP_RESTORE_RUNBOOK.md` |
+| 계정·키 관리 | `docs/ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md` |
+| MR 검증·마이그레이션 검사 | `docs/ops/F104_MR_VERIFY.md`, `docs/ops/FLYWAY_MIGRATION_GUARD.md` |
+| 관리자 웹·랜딩 배포 | `docs/ops/ADMIN_WEB_RELEASE.md`, `docs/ops/LANDING_PAGE_RELEASE.md` |
+| 적재 배치 | `docs/BATCH_INGEST.md` |
+| 사진 작업·가리기 워커 | `docs/PHOTO_JOB_QUEUE.md`, `docs/DEIDENTIFICATION_WORKER_API.md` |
