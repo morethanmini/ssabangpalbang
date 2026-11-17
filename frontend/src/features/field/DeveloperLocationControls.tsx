@@ -189,7 +189,9 @@ export function DeveloperLocationControls({
 
   return (
     <View pointerEvents="box-none" style={[styles.container, style]}>
-      <View style={styles.badge}>
+      {/* 시연 브랜치: 배지·패드·노브를 투명하게 둡니다. 배지는 자리만 차지해 터치 영역이
+          원래 조이스틱 위치에 그대로 남습니다. */}
+      <View pointerEvents="none" style={[styles.badge, styles.hidden]}>
         <View style={styles.badgeDot} />
         <Text style={styles.badgeText}>DEMO GPS</Text>
       </View>
@@ -239,16 +241,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
   },
+  hidden: {
+    opacity: 0,
+  },
   pad: {
     alignItems: 'center',
-    backgroundColor: 'rgba(43, 47, 47, 0.76)',
+    backgroundColor: 'transparent',
     borderRadius: PAD_SIZE / 2,
     height: PAD_SIZE,
     justifyContent: 'center',
     width: PAD_SIZE,
   },
   knob: {
-    backgroundColor: 'rgba(224, 228, 227, 0.84)',
+    backgroundColor: 'transparent',
     borderRadius: KNOB_SIZE / 2,
     height: KNOB_SIZE,
     width: KNOB_SIZE,

@@ -308,11 +308,6 @@ export default function HomeScreen() {
           <View style={styles.headerLeft}>
             <View style={styles.dateRow}>
               <Text style={styles.dateText}>{data ? `오늘 ${formatTodayLabel(data.today)}` : '오늘'}</Text>
-              {isDeveloperLocationEnabled ? (
-                <View style={styles.demoGpsBadge}>
-                  <Text style={styles.demoGpsBadgeText}>DEMO GPS</Text>
-                </View>
-              ) : null}
             </View>
             {/* 오늘(현재) 기온 + 미세먼지. 미래 임장일 예보가 아니라 현재 관측값이라 여기 표시가 적절. */}
             {currentWeather && currentWeather.temperatureCelsius !== null ? (
@@ -522,18 +517,6 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontFamily: 'IBMPlexSansKR_700Bold',
     color: TEXT_COLOR,
-  },
-  demoGpsBadge: {
-    backgroundColor: DARK_GREEN_COLOR,
-    borderRadius: 9,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  demoGpsBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.4,
   },
   todayWeatherRow: {
     flexDirection: 'row',
