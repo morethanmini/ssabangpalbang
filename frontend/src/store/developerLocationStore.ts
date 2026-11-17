@@ -19,7 +19,8 @@ interface DeveloperLocationState {
 }
 
 export const useDeveloperLocationStore = create<DeveloperLocationState>((set) => ({
-  isEnabled: false,
+  // 시연 브랜치: 시연 빌드에서는 앱을 켜자마자 가상 위치 모드로 시작합니다(홈 설정 3번 누르기 불필요).
+  isEnabled: isDeveloperLocationAvailable,
   currentCoordinate: null,
   destinationCoordinate: null,
   enable: () => {
