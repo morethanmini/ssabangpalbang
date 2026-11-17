@@ -26,6 +26,10 @@ public final class KaptCatalogExclusions {
         Set<String> codes = new HashSet<>();
         append(codes, "/catalog/kapt-exclusions-20260805.txt", 507);
         append(codes, "/catalog/kapt-exclusions-20261114.txt", 15);
+        // Keep the original audit lists intact. Restore only Brighton Yeouido, not similarly named complexes.
+        if (!codes.remove("A10022891")) {
+            throw new IllegalStateException("Restored Brighton Yeouido code missing from the historical exclusions");
+        }
         return Set.copyOf(codes);
     }
 
