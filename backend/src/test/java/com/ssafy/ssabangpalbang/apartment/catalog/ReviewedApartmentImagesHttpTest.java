@@ -23,13 +23,20 @@ class ReviewedApartmentImagesHttpTest {
     private static final String PATH = "/" + ReviewedApartmentImages.PREFIX;
 
     @Test void everyReviewedImageIsServedWithoutCredentialsAndExcludedCodesCannotOverlap() throws Exception {
-        assertThat(ReviewedApartmentImages.CODES).hasSize(20).doesNotContainAnyElementsOf(KaptCatalogExclusions.codes());
+        assertThat(ReviewedApartmentImages.CODES).hasSize(21).doesNotContainAnyElementsOf(KaptCatalogExclusions.codes());
         for (String code : ReviewedApartmentImages.CODES) {
             byte[] body = http.perform(get(PATH + code + ".webp")).andExpect(status().isOk())
                     .andExpect(content().contentType("image/webp")).andReturn().getResponse().getContentAsByteArray();
             assertThat(new String(body, 8, 4, java.nio.charset.StandardCharsets.US_ASCII)).isEqualTo("WEBP");
         }
         http.perform(head(PATH + "A10019837.webp")).andExpect(status().isOk());
+    }
+
+    @Test void brightonServesThePreviouslyReviewedV2Illustration() throws Exception {
+        byte[] body = http.perform(get(PATH + "A10022891.webp")).andExpect(status().isOk())
+                .andExpect(content().contentType("image/webp")).andReturn().getResponse().getContentAsByteArray();
+        assertThat(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(body)))
+                .isEqualTo("8be06975e09220fab0ec58f07d7f7975eda536f480686b5a1aea535f1ebdd332");
     }
 
     @Test void unverifiedImagesAreNotPublishedAndOtherRoutesStayProtected() throws Exception {
