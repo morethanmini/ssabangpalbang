@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 
 import { appAlert } from '@/components/AppDialog';
 import { GlossyFill } from '@/components/GlossyFill';
+import { KeyboardDoneBar } from '@/components/KeyboardDoneBar';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
   BORDER_COLOR,
@@ -54,6 +55,7 @@ type LoadState =
   | { kind: 'error'; message: string; canRetry: boolean };
 
 const SAVE_BUTTON_TEXT_COLOR = '#AEFBCF';
+const VOICE_REVIEW_KEYBOARD_DONE_ID = 'voice-review-keyboard-done';
 const newId = () => Crypto.randomUUID();
 
 /**
@@ -220,6 +222,7 @@ export function VoiceDistributionReviewView({
 
                 <BottomSheetTextInput
                   accessibilityLabel={`${index + 1}번째 문장`}
+                  inputAccessoryViewID={VOICE_REVIEW_KEYBOARD_DONE_ID}
                   multiline
                   onBlur={() => onInputFocusChange(false)}
                   onChangeText={(text) => setDrafts((current) => editText(current, draft.key, text, newId))}
@@ -282,6 +285,7 @@ export function VoiceDistributionReviewView({
             );
           })}
 
+          <KeyboardDoneBar nativeID={VOICE_REVIEW_KEYBOARD_DONE_ID} />
           {applyError && <Text style={styles.errorText}>{applyError}</Text>}
 
           <Pressable
