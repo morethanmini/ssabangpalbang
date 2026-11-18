@@ -1,0 +1,14 @@
+JENKINS_TOKEN="s3cr3tA"
+export DB_PASSWORD='s3cr3tB'
+"password": "s3cr3tC",
+<authToken>s3cr3tD</authToken>
+curl -fsS -u admin:s3cr3tE https://jenkins.local/api
+git clone https://oauth2:s3cr3tF@gitlab.local/group/repo.git
+JWT_SIGNING_KEY=s3cr3tG
+PASSWORD = s3cr3tH
+-----BEGIN RSA PRIVATE KEY-----
+s3cr3tI
+-----END RSA PRIVATE KEY-----
+contact someone@example.org now
+<password>{AQAAABAAAAAQs3cr3tJ=}</password>
+BACKEND_IMAGE=ssabangpalbang-backend:f104-abc

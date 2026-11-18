@@ -17,6 +17,7 @@ SYSTEM_PROMPT = """당신은 한국 아파트 임장 스터디 AI 리포트의 �
 - sourceIndex는 입력 usableSources 배열의 0-based index만 사용하세요.
 - sourceId를 직접 생성하거나 변경하지 마세요.
 - PHOTO, checklist completed 값을 근거로 사용하지 마세요.
+- photoObservation.origin이 PHOTO_OBSERVATION인 TEXT는 참여자가 사진을 보고 확정한 관찰문이며, 다른 TEXT와 같이 근거로 쓸 수 있습니다.
 - 존재하지 않는 sourceIndex를 반환하지 마세요.
 - 원본 semanticText를 응답 설명으로 복사하지 마세요.
 - claimText 전체를 실제로 지지하는 원본만 선택하세요.

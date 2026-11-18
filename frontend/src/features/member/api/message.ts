@@ -1,7 +1,9 @@
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 import { useAuthStore } from '@/store/authStore';
 
-export const MEMBER_MESSAGE_MAX_LENGTH = 500;
+import { memberMessageErrorMessage, type MemberMessageErrorData } from '../memberMessageErrors';
+
+export { MEMBER_MESSAGE_MAX_LENGTH } from '../memberMessageErrors';
 
 export interface MemberMessageSendRequest {
   content: string;
@@ -26,13 +28,7 @@ interface ApiEnvelope<T> {
   success: boolean;
   code: string;
   message: string;
-  data: T | ErrorData | null;
-}
-
-interface ErrorData {
-  field?: string;
-  reason?: string;
-  maxLength?: number;
+  data: T | MemberMessageErrorData | null;
 }
 
 export class MemberMessageApiError extends Error {
@@ -47,29 +43,8 @@ export class MemberMessageApiError extends Error {
   }
 }
 
-function isErrorData(data: unknown): data is ErrorData {
+function isErrorData(data: unknown): data is MemberMessageErrorData {
   return typeof data === 'object' && data !== null;
-}
-
-function errorMessage(code: string, serverMessage: string | undefined, data: unknown): string {
-  if (isErrorData(data) && typeof data.reason === 'string' && data.reason.trim()) {
-    return data.reason;
-  }
-
-  switch (code) {
-    case 'MEMBER_MESSAGE_SELF_NOT_ALLOWED':
-      return '내게는 쪽지를 보낼 수 없어요.';
-    case 'MEMBER_MESSAGE_CONTENT_REQUIRED':
-      return '보낼 내용을 입력해 주세요.';
-    case 'MEMBER_MESSAGE_CONTENT_TOO_LONG':
-      return `쪽지는 ${MEMBER_MESSAGE_MAX_LENGTH}자까지 입력할 수 있어요.`;
-    case 'MEMBER_MESSAGE_FOLLOW_REQUIRED':
-      return '현재 팔로잉 중인 사용자에게만 쪽지를 보낼 수 있어요.';
-    case 'MEMBER_NOT_FOUND':
-      return '쪽지를 받을 사용자를 찾을 수 없어요.';
-    default:
-      return serverMessage?.trim() || '쪽지를 보내지 못했어요. 잠시 후 다시 시도해 주세요.';
-  }
 }
 
 export async function sendMemberMessage(
@@ -117,7 +92,7 @@ export async function sendMemberMessage(
     const data = body?.data;
     throw new MemberMessageApiError(
       code,
-      errorMessage(code, body?.message, data),
+      memberMessageErrorMessage(code, body?.message, data),
       isErrorData(data) && typeof data.field === 'string' ? data.field : undefined,
     );
   }

@@ -64,6 +64,9 @@ public class FileMeta {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Column(name = "content_etag", length = 200)
+    private String contentEtag;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -96,12 +99,16 @@ public class FileMeta {
             String finalKey,
             String verifiedContentType,
             long verifiedSizeBytes,
-            Instant finalExpiresAt
+            Instant finalExpiresAt,
+            String verifiedEtag
     ) {
         this.s3Key = finalKey;
         this.contentType = verifiedContentType;
         this.sizeBytes = verifiedSizeBytes;
         this.expiresAt = finalExpiresAt;
+        this.contentEtag = verifiedEtag == null || verifiedEtag.isBlank()
+                ? null
+                : verifiedEtag;
         this.uploadStatus = UploadStatus.COMPLETED;
     }
 

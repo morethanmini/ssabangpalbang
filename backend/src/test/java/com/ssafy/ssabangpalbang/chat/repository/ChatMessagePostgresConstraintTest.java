@@ -171,12 +171,12 @@ class ChatMessagePostgresConstraintTest {
         );
 
         List<ChatMessageHistoryRow> firstPage =
-                chatMessageRepository.findHistoryPage(studyId, null, 2);
+                chatMessageRepository.findHistoryPage(studyId, senderId, null, 2);
         assertThat(firstPage).extracting(ChatMessageHistoryRow::getMessageId)
                 .containsExactly(m3.getId(), m2.getId());
 
         List<ChatMessageHistoryRow> secondPage =
-                chatMessageRepository.findHistoryPage(studyId, m2.getId(), 2);
+                chatMessageRepository.findHistoryPage(studyId, senderId, m2.getId(), 2);
         assertThat(secondPage).extracting(ChatMessageHistoryRow::getMessageId)
                 .containsExactly(m1.getId());
 
@@ -223,6 +223,70 @@ class ChatMessagePostgresConstraintTest {
         );
 
         assertThat(unreadCount).isEqualTo(1L);
+    }
+
+    @Test
+    void 차단한_회원의_TEXT_IMAGE_메시지는_이력과_안읽은수에서_빠지고_SYSTEM은_남는다() {
+        ChatMessage text = chatMessageRepository.saveAndFlush(
+                ChatMessage.createText(studyId, otherSenderId, "차단 대상 글", "b1")
+        );
+        ChatMessage image = chatMessageRepository.saveAndFlush(
+                ChatMessage.createImage(studyId, otherSenderId, imageFileId, "b2")
+        );
+        ChatMessage system = chatMessageRepository.saveAndFlush(
+                ChatMessage.createSystem(studyId, "시스템 메시지")
+        );
+        jdbcTemplate.update(
+                "INSERT INTO member_block (blocker_id, blocked_id) VALUES (?, ?)",
+                senderId, otherSenderId
+        );
+
+        List<ChatMessageHistoryRow> blockerView =
+                chatMessageRepository.findHistoryPage(studyId, senderId, null, 10);
+        assertThat(blockerView).extracting(ChatMessageHistoryRow::getMessageId)
+                .containsExactly(system.getId());
+        assertThat(chatMessageRepository.countUnreadExcludingSender(studyId, senderId, null))
+                .isEqualTo(1L);
+
+        // 차단한 사람 시점의 숨김만 적용된다. 차단당한 쪽·제3자에게는 그대로 보인다.
+        List<ChatMessageHistoryRow> blockedView =
+                chatMessageRepository.findHistoryPage(studyId, otherSenderId, null, 10);
+        assertThat(blockedView).extracting(ChatMessageHistoryRow::getMessageId)
+                .containsExactly(system.getId(), image.getId(), text.getId());
+
+        // 해제하면 바로 다시 보인다.
+        jdbcTemplate.update("DELETE FROM member_block WHERE blocker_id = ?", senderId);
+        assertThat(chatMessageRepository.findHistoryPage(studyId, senderId, null, 10))
+                .hasSize(3);
+        assertThat(chatMessageRepository.countUnreadExcludingSender(studyId, senderId, null))
+                .isEqualTo(3L);
+    }
+
+    @Test
+    void 차단된_메시지가_섞여도_커서_페이지_경계가_유지된다() {
+        ChatMessage m1 = chatMessageRepository.saveAndFlush(
+                ChatMessage.createSystem(studyId, "시스템1")
+        );
+        chatMessageRepository.saveAndFlush(
+                ChatMessage.createText(studyId, otherSenderId, "숨김1", "c1")
+        );
+        ChatMessage m3 = chatMessageRepository.saveAndFlush(
+                ChatMessage.createSystem(studyId, "시스템2")
+        );
+        chatMessageRepository.saveAndFlush(
+                ChatMessage.createText(studyId, otherSenderId, "숨김2", "c2")
+        );
+        jdbcTemplate.update(
+                "INSERT INTO member_block (blocker_id, blocked_id) VALUES (?, ?)",
+                senderId, otherSenderId
+        );
+
+        List<ChatMessageHistoryRow> firstPage =
+                chatMessageRepository.findHistoryPage(studyId, senderId, null, 2);
+        assertThat(firstPage).extracting(ChatMessageHistoryRow::getMessageId)
+                .containsExactly(m3.getId(), m1.getId());
+        assertThat(chatMessageRepository.findHistoryPage(studyId, senderId, m1.getId(), 2))
+                .isEmpty();
     }
 
     private void sleepBriefly() {

@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Modal,
   type NativeScrollEvent,
@@ -103,10 +103,7 @@ export function PostImageGallery({ images, labelPrefix, bleed = 22 }: PostImageG
         {total > 1 && (
           <View pointerEvents="none" style={styles.dots}>
             {images.map((_, index) => (
-              <View
-                key={index}
-                style={[styles.dot, index === inlineIndex && styles.dotActive]}
-              />
+              <View key={index} style={[styles.dot, index === inlineIndex && styles.dotActive]} />
             ))}
           </View>
         )}
@@ -125,7 +122,11 @@ export function PostImageGallery({ images, labelPrefix, bleed = 22 }: PostImageG
   );
 }
 
-function FullscreenImageViewer({
+/**
+ * 검은 배경 전체보기 모달. startIndex 가 null 이면 닫혀 있고, 숫자면 그 이미지부터 보여 준다.
+ * 리포트 공개 사진(FE-047)도 같은 뷰어를 쓴다.
+ */
+export function FullscreenImageViewer({
   images,
   labelPrefix,
   startIndex,
@@ -138,6 +139,8 @@ function FullscreenImageViewer({
 }) {
   const insets = useSafeAreaInsets();
   const [viewerWidth, setViewerWidth] = useState(0);
+  const [viewerHeight, setViewerHeight] = useState(0);
+  const viewerScroll = useRef<ScrollView>(null);
   const initialIndex = startIndex ?? 0;
   const [index, setIndex] = useState(initialIndex);
 
@@ -155,10 +158,14 @@ function FullscreenImageViewer({
       <View style={styles.viewerRoot}>
         <View
           style={styles.viewerBody}
-          onLayout={(event) => setViewerWidth(event.nativeEvent.layout.width)}
+          onLayout={(event) => {
+            setViewerWidth(event.nativeEvent.layout.width);
+            setViewerHeight(event.nativeEvent.layout.height);
+          }}
         >
-          {viewerWidth > 0 && (
+          {viewerWidth > 0 && viewerHeight > 0 && (
             <ScrollView
+              ref={viewerScroll}
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
@@ -166,13 +173,19 @@ function FullscreenImageViewer({
               scrollEventThrottle={16}
               // 열릴 때 탭한 이미지부터 보이도록 초기 오프셋 지정(마운트 시 1회 적용).
               contentOffset={{ x: initialIndex * viewerWidth, y: 0 }}
-              onMomentumScrollEnd={(event) => {
+              onContentSizeChange={() => {
+                viewerScroll.current?.scrollTo({ x: index * viewerWidth, animated: false });
+              }}
+              onScroll={(event) => {
                 const next = pageIndexFromScroll(event, viewerWidth);
                 setIndex((current) => (next === current ? current : next));
               }}
             >
               {images.map((uri, imageIndex) => (
-                <View key={`${imageIndex}:${uri}`} style={{ width: viewerWidth }}>
+                <View
+                  key={`${imageIndex}:${uri}`}
+                  style={{ width: viewerWidth, height: viewerHeight }}
+                >
                   <Image
                     accessibilityLabel={`${labelPrefix} ${imageIndex + 1} / ${total}`}
                     source={{ uri, cacheKey: uri.split('?')[0] }}

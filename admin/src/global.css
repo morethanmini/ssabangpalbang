@@ -1,0 +1,55 @@
+/* 전역 스타일은 최소로만 둡니다. 색·모서리 등은 theme.ts 토큰을 먼저 고치세요. */
+body {
+  margin: 0;
+  background: #f7f8f7;
+  letter-spacing: -0.2px; /* 앱 본문과 같은 좁은 자간 */
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * 큰 제목용 글꼴. 앱도 IBM Plex(최대 700)보다 굵은 제목에 Noto Sans KR Black(900)을 씁니다.
+ * PageHeader·홈 인사말 등에서 사용합니다.
+ */
+.display-title {
+  font-family: 'Noto Sans KR', 'IBM Plex Sans KR', sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.6px;
+  word-break: keep-all; /* 한글 단어 중간에서 줄바꿈하지 않게 */
+  color: #17211c;
+}
+
+/* 홈 화면 메뉴 바로가기 줄 (앱 리스트 행처럼 누르면 연한 그린) */
+.home-menu-link {
+  color: #374151;
+  font-weight: 600;
+  transition: background 0.15s;
+}
+.home-menu-link:hover {
+  background: #edf7f0;
+  color: #13b26e;
+}
+
+.admin-mobile-menu {
+  display: none;
+}
+@media (max-width: 767px) {
+  .admin-sidebar {
+    display: none !important;
+  }
+  .admin-mobile-menu {
+    display: inline-flex;
+  }
+  .admin-header {
+    padding-inline: 12px !important;
+    height: auto !important;
+    min-height: 64px;
+    flex-wrap: wrap;
+    line-height: 1.5 !important;
+  }
+  .admin-user-name {
+    display: none !important;
+  }
+  .admin-content {
+    padding: 16px !important;
+  }
+}

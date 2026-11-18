@@ -1,5 +1,6 @@
 import { Redirect, Stack, useSegments } from 'expo-router';
 
+import { APP_HOME_ROUTE } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 
 export default function AuthLayout() {
@@ -17,7 +18,7 @@ export default function AuthLayout() {
         return <Redirect href="/(auth)/onboarding" />;
       }
     } else {
-      return <Redirect href="/(app)/(tabs)/home" />;
+      return <Redirect href={APP_HOME_ROUTE} />;
     }
   }
 

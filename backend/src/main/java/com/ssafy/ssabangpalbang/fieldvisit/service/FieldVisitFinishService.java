@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.service;
 
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
@@ -41,6 +42,7 @@ public class FieldVisitFinishService {
     private final FieldVisitSessionCloser sessionCloser;
     private final ReportRepository reportRepository;
     private final Clock clock;
+    private final ApartmentReviewPendingRecorder reviewPending;
 
     @Transactional
     public FinishResult finish(
@@ -73,10 +75,13 @@ public class FieldVisitFinishService {
                 ));
 
         if (participant.getStatus() == FieldParticipantStatus.ENDED) {
+            // 재요청·앱 재진입에서도 리뷰 작성 대기가 빠지지 않도록 같은 기록을 다시 시도한다(멱등).
+            recordReviewPending(study, session, participant);
             return alreadyEnded(studyId, session, participant);
         }
         if (session.getStatus() == FieldSessionStatus.ENDED) {
             alignParticipantWithEndedSession(session, participant);
+            recordReviewPending(study, session, participant);
             return alreadyEnded(studyId, session, participant);
         }
 
@@ -85,6 +90,8 @@ public class FieldVisitFinishService {
                 endedAt,
                 calculateStayDuration(participant.getStartedAt(), endedAt)
         );
+
+        recordReviewPending(study, session, participant);
 
         long remaining = fieldParticipantRepository.countBySessionIdAndStatus(
                 session.getId(),
@@ -106,6 +113,23 @@ public class FieldVisitFinishService {
                         sessionEnded,
                         findReportId(studyId)
                 )
+        );
+    }
+
+    private void recordReviewPending(
+            Study study,
+            FieldSession session,
+            FieldParticipant participant
+    ) {
+        Instant endedAt = participant.getEndedAt() == null
+                ? clock.instant()
+                : participant.getEndedAt();
+        reviewPending.ended(
+                study.getApartmentId(),
+                study.getId(),
+                session.getId(),
+                participant.getMemberId(),
+                endedAt
         );
     }
 

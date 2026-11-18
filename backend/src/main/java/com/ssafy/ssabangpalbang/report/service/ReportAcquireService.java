@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSessionStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldSessionRepository;
@@ -34,6 +35,7 @@ public class ReportAcquireService {
     private final ReportProcessingTokenIssuer tokenIssuer;
     private final ReportInternalProperties properties;
     private final Clock clock;
+    private final AiExecutionRecorder executionRecorder;
 
     @Transactional
     public ReportAcquireResponse acquire(ReportAcquireRequest request) {
@@ -96,10 +98,14 @@ public class ReportAcquireService {
     }
 
     private ReportAcquireResponse claimAndSave(Report report, Instant now) {
+        boolean leaseReclaim = report.getStatus() == ReportStatus.IN_PROGRESS
+                && report.getProcessingAttempt() > 0;
         ReportProcessingToken token = tokenIssuer.issue();
         Instant leaseExpiresAt = now.plus(properties.leaseDuration());
         report.acquire(token.sha256Hash(), leaseExpiresAt);
         Report saved = reportRepository.saveAndFlush(report);
+        executionRecorder.reportAcquired(saved.getStudyId(), saved.getFieldSessionId(),
+                saved.getId(), saved.getProcessingAttempt(), leaseReclaim);
         return ReportAcquireResponse.acquired(
                 saved.getId(),
                 token.rawValue(),

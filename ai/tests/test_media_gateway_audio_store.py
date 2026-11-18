@@ -7,6 +7,7 @@ import pytest
 
 from app.providers.audio_store import (
     AudioNotFoundError,
+    AudioStoreError,
     MediaGatewayAudioStore,
 )
 
@@ -52,6 +53,32 @@ def test_download_uses_fresh_gateway_url_and_streams_file(
         "/media/download-url",
         "/audio",
     ]
+
+
+def test_internal_signed_url_is_refused(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "fileUsage": "STT_AUDIO",
+                "s3Key": "stt/2026/07/test.m4a",
+                "downloadUrl": "https://169.254.169.254/latest/meta-data",
+                "expiresAt": "2099-07-30T03:10:00Z",
+            },
+        )
+
+    store = MediaGatewayAudioStore(
+        base_url="https://gateway.example",
+        internal_token="test-token",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(AudioStoreError):
+        store.download("stt/2026/07/test.m4a", tmp_path / "source.audio")
+    assert [request.url.path for request in requests] == ["/media/download-url"]
 
 
 def test_gateway_not_found_is_not_retryable_download_error(

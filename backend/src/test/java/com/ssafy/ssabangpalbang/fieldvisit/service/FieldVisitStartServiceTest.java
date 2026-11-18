@@ -22,6 +22,10 @@ import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldSessionRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldVisitStartRequestRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.study.domain.Schedule;
@@ -57,8 +61,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -86,6 +95,7 @@ class FieldVisitStartServiceTest {
     @Mock private FieldVisitStartProperties startProperties;
     @Mock private Clock clock;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private LocationUsageRecorder locationUsageRecorder;
 
     @InjectMocks
     private FieldVisitStartService service;
@@ -154,6 +164,16 @@ class FieldVisitStartServiceTest {
         assertThat(eventCaptor.getValue().starterId()).isEqualTo(MEMBER_ID);
         assertThat(eventCaptor.getValue().recipientIds())
                 .containsExactly(OTHER_MEMBER_ID);
+        // 최초 시작은 판정이 세션 생성보다 먼저라 fieldSessionId가 비어 있다(D4).
+        var order = inOrder(locationUsageRecorder, fieldSessionRepository);
+        order.verify(locationUsageRecorder).record(
+                MEMBER_ID,
+                LocationUsagePurpose.FIELD_VISIT_START_CHECK,
+                LocationUsageOutcome.WITHIN_RANGE,
+                STUDY_ID,
+                null
+        );
+        order.verify(fieldSessionRepository).save(any());
     }
 
     @Test
@@ -185,6 +205,105 @@ class FieldVisitStartServiceTest {
         verify(fieldSessionRepository, never()).save(any());
         verify(fieldParticipantRepository, never()).save(any());
         verify(startRequestRepository, never()).saveAndFlush(any());
+        verify(locationUsageRecorder).record(
+                MEMBER_ID,
+                LocationUsagePurpose.FIELD_VISIT_START_CHECK,
+                LocationUsageOutcome.OUT_OF_RANGE,
+                STUDY_ID,
+                null
+        );
+    }
+
+    @Test
+    void 원장_기록에_실패하면_503이고_세션_참여_멱등_이력을_만들지_않는다() {
+        stubFirstStartRequest();
+        stubScheduleReached();
+        when(apartmentRepository.findById(APARTMENT_ID)).thenReturn(Optional.of(apartment));
+        doThrow(new LocationLedgerUnavailableException(
+                LocationUsagePurpose.FIELD_VISIT_START_CHECK, new IllegalStateException()
+        )).when(locationUsageRecorder).record(
+                eq(MEMBER_ID), eq(LocationUsagePurpose.FIELD_VISIT_START_CHECK),
+                eq(LocationUsageOutcome.WITHIN_RANGE), eq(STUDY_ID), isNull()
+        );
+
+        assertThatThrownBy(() -> service.start(
+                STUDY_ID, MEMBER_ID, body(37.5133, 127.0842)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException businessException = (BusinessException) ex;
+                    assertThat(businessException.getErrorCode())
+                            .isEqualTo(ErrorCode.LOCATION_LEDGER_UNAVAILABLE);
+                    assertThat(businessException.getErrorCode().getStatus())
+                            .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(businessException.getMessage()).isEqualTo(
+                            "위치 이용 기록을 남기지 못해 지금은 임장을 시작할 수 없어요. 잠시 후 다시 시도해 주세요."
+                    );
+                });
+
+        assertThat(study.getStatus()).isEqualTo(StudyStatus.CLOSED);
+        verify(fieldSessionRepository, never()).save(any());
+        verify(fieldParticipantRepository, never()).save(any());
+        verify(startRequestRepository, never()).saveAndFlush(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void 스터디원이_아니면_403이고_원장에_남기지_않는다() {
+        when(studyRepository.findForNoKeyUpdateByIdAndDeletedAtIsNull(STUDY_ID))
+                .thenReturn(Optional.of(study));
+        when(fieldSessionRepository.findByStudyIdForUpdate(STUDY_ID))
+                .thenReturn(Optional.empty());
+        when(studyMemberRepository.findByStudyIdAndStatus(
+                STUDY_ID, StudyMemberStatus.ACTIVE
+        )).thenReturn(List.of(activeStudyMember(OTHER_MEMBER_ID)));
+
+        assertThatThrownBy(() -> service.start(
+                STUDY_ID, MEMBER_ID, body(37.5133, 127.0842)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FIELD_VISIT_START_FORBIDDEN);
+        verifyNoInteractions(locationUsageRecorder);
+    }
+
+    @Test
+    void 같은_clientRequestId_재요청은_200이고_ALREADY_STARTED를_남긴다() {
+        ReflectionTestUtils.setField(study, "status", StudyStatus.IN_PROGRESS);
+        stubMemberActive();
+        when(studyRepository.findForNoKeyUpdateByIdAndDeletedAtIsNull(STUDY_ID))
+                .thenReturn(Optional.of(study));
+        FieldSession session = FieldSession.start(STUDY_ID, NOW);
+        ReflectionTestUtils.setField(session, "id", 100L);
+        when(fieldSessionRepository.findByStudyIdForUpdate(STUDY_ID))
+                .thenReturn(Optional.of(session));
+        FieldVisitStartRequest history = FieldVisitStartRequest.create(
+                MEMBER_ID, STUDY_ID, 100L, 301L, CLIENT_REQUEST_ID,
+                FieldVisitStartFingerprint.of(STUDY_ID, 37.5133, 127.0842), NOW
+        );
+        when(startRequestRepository.findByMemberIdAndClientRequestId(MEMBER_ID, CLIENT_REQUEST_ID))
+                .thenReturn(Optional.of(history));
+        FieldParticipant participant = FieldParticipant.start(100L, MEMBER_ID, NOW);
+        ReflectionTestUtils.setField(participant, "id", 301L);
+        when(fieldParticipantRepository.findBySessionIdAndMemberIdForUpdate(100L, MEMBER_ID))
+                .thenReturn(Optional.of(participant));
+        when(apartmentRepository.findById(APARTMENT_ID)).thenReturn(Optional.of(apartment));
+        when(checklistRepository.findBySessionIdAndMemberId(100L, MEMBER_ID))
+                .thenReturn(Optional.empty());
+
+        FieldVisitStartService.StartResult result = service.start(
+                STUDY_ID, MEMBER_ID, body(37.5133, 127.0842)
+        );
+
+        assertThat(result.responseCode())
+                .isEqualTo(FieldVisitResponseCode.FIELD_VISIT_ALREADY_STARTED);
+        verify(locationUsageRecorder).record(
+                MEMBER_ID,
+                LocationUsagePurpose.FIELD_VISIT_START_CHECK,
+                LocationUsageOutcome.ALREADY_STARTED,
+                STUDY_ID,
+                100L
+        );
     }
 
     @Test
@@ -568,6 +687,13 @@ class FieldVisitStartServiceTest {
                 ArgumentCaptor.forClass(FieldVisitStartRequest.class);
         verify(startRequestRepository).saveAndFlush(captor.capture());
         assertThat(captor.getValue().getClientRequestId()).isEqualTo(newClientId);
+        verify(locationUsageRecorder).record(
+                MEMBER_ID,
+                LocationUsagePurpose.FIELD_VISIT_START_CHECK,
+                LocationUsageOutcome.ALREADY_STARTED,
+                STUDY_ID,
+                100L
+        );
     }
 
     @Test
@@ -619,6 +745,8 @@ class FieldVisitStartServiceTest {
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.FIELD_VISIT_START_IDEMPOTENCY_MISMATCH);
         assertThat(fingerprint).isNotEqualTo("different-fingerprint");
+        // 거리 계산 전에 거부되므로 원장에 남기지 않는다.
+        verifyNoInteractions(locationUsageRecorder);
     }
 
     @Test

@@ -3,26 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
+import contextvars
 import logging
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 import jsonschema
 from pydantic import ValidationError
 
 from app.prompts.chatbot_prompt import (
+    ANSWER_PROMPT_VERSION,
+    ANSWER_SYSTEM_PROMPT,
     SEARCH_QUERY_SYSTEM_PROMPT,
-    SYSTEM_PROMPT,
+    build_answer_prompt,
     build_search_query,
     build_search_query_prompt,
-    build_user_prompt,
+    current_kst_date,
 )
-from app.providers.llm_provider import LlmProvider, LlmProviderError
+from app.providers.llm_provider import LlmJsonResult, LlmProvider, LlmProviderError
 from app.providers.web_search_provider import (
     WebSearchProvider,
     WebSearchResult,
+    WebSearchStatus,
     create_web_search_provider,
+    is_timeout,
     strip_html,
 )
 from app.rag.search import (
@@ -34,18 +41,34 @@ from app.rag.search import (
     truncate_to_char_limit,
 )
 from app.rag.settings_chatbot import ChatbotSettings, WebSearchSettings
+from app.repositories.transaction_evidence_repository import (
+    TransactionCondition,
+    TransactionQuery,
+    TransactionSummary,
+    detail_area_window,
+    is_transaction_question,
+    parse_transaction_query,
+    resolve_exclusive_area,
+    summarize_transactions,
+)
 from app.schemas.chatbot import (
     INSUFFICIENT_EVIDENCE_ANSWER,
     NONE_BASIS_TYPE,
+    PUBLIC_DATA_BASIS_LABEL,
+    PUBLIC_DATA_BASIS_TYPE,
     REPORT_BASIS_LABEL,
     REPORT_BASIS_TYPE,
+    TRANSACTION_SOURCE_TYPE,
     WEB_BASIS_LABEL,
     WEB_BASIS_TYPE,
     ChatbotAnswerRequest,
     ChatbotAnswerResponse,
     ChatbotAnswerSource,
+    ChatbotGeneration,
+    ChatbotRetrieval,
     LlmAnswerPayload,
     SearchQueryPayload,
+    TransactionFilter,
     llm_answer_json_schema,
 )
 
@@ -53,6 +76,52 @@ from app.schemas.chatbot import (
 logger = logging.getLogger(__name__)
 
 _WEB_FILTER_CANDIDATE_LIMIT = 50
+
+
+class _AnswerTrace:
+    """Per-request record of evidence lookups (BE-001 stage 5).
+
+    Kept in a ContextVar so concurrent requests on the shared service never mix,
+    and so helpers that tests replace (``_retrieve``/``_search_web``) need no
+    extra parameters.
+    """
+
+    def __init__(self) -> None:
+        self.report: str | None = None
+        self.transaction: str | None = None
+        self.web_raw: list[str] = []
+        self.web_usable = False
+        self.profile_used = False
+
+    def web_status(self) -> str | None:
+        if self.web_usable:
+            return WebSearchStatus.OK
+        if WebSearchStatus.TIMEOUT in self.web_raw:
+            return WebSearchStatus.TIMEOUT
+        if WebSearchStatus.ERROR in self.web_raw:
+            return WebSearchStatus.ERROR
+        if any(status in (WebSearchStatus.OK, WebSearchStatus.EMPTY) for status in self.web_raw):
+            return WebSearchStatus.EMPTY
+        return None  # not attempted, or the provider is switched off
+
+    def retrievals(self) -> list[ChatbotRetrieval]:
+        found = [("REPORT", self.report), ("WEB", self.web_status()), ("TRANSACTION", self.transaction)]
+        return [ChatbotRetrieval(kind=kind, status=status) for kind, status in found if status is not None]
+
+
+_TRACE: contextvars.ContextVar[_AnswerTrace | None] = contextvars.ContextVar(
+    "chatbot_answer_trace", default=None
+)
+
+
+def _trace() -> _AnswerTrace:
+    trace = _TRACE.get()
+    # Direct calls to helpers (tests) run without answer(); give them a scratch trace.
+    return trace if trace is not None else _AnswerTrace()
+
+
+def _found(items: Sequence[Any]) -> str:
+    return WebSearchStatus.OK if items else WebSearchStatus.EMPTY
 
 
 class ChatbotAnswerError(Exception):
@@ -89,14 +158,85 @@ class ChatbotAnswerService:
     async def answer(
         self, request: ChatbotAnswerRequest
     ) -> ChatbotAnswerResponse:
+        trace = _AnswerTrace()
+        token = _TRACE.set(trace)
+        try:
+            response = await self._answer(request)
+        finally:
+            _TRACE.reset(token)
+        return _finish(response, trace)
+
+    async def _answer(
+        self, request: ChatbotAnswerRequest
+    ) -> ChatbotAnswerResponse:
         profile, has_report_documents = await asyncio.to_thread(
             self._fetch_profile, request
         )
+        if is_transaction_question(request.question):
+            return await self._answer_transaction(request, profile)
         if not self.settings.lazy_web_enabled:
             return await self._answer_eager(request, profile)
         return await self._answer_lazy(
             request, profile, has_report_documents
         )
+
+    async def _answer_transaction(
+        self,
+        request: ChatbotAnswerRequest,
+        profile: ApartmentProfile | None,
+    ) -> ChatbotAnswerResponse:
+        """Deterministic 실거래 answer built only from queried rows.
+
+        No LLM text is involved, so no price or date can be invented. A DB
+        failure raises (fallback), which stays distinct from "no rows".
+        """
+        query = parse_transaction_query(request.question)
+        now = datetime.now(timezone.utc)
+        condition, summary = await asyncio.to_thread(
+            self._summarize_transactions, request, query, now
+        )
+        _trace().transaction = _found(range(summary.count))
+        name = profile.name if profile is not None else request.apartmentName
+        return build_transaction_response(
+            name, query, condition, summary, now
+        )
+
+    def _summarize_transactions(
+        self,
+        request: ChatbotAnswerRequest,
+        query: TransactionQuery,
+        now: datetime,
+    ) -> tuple[TransactionCondition, TransactionSummary]:
+        # The detail API counts days in Asia/Seoul and ends at today by
+        # default (no toDate), so the period does the same.
+        today = now.astimezone(_KST).date()
+        since = _months_ago(today, query.period_months)
+        connection = None
+        try:
+            connection = self.connection_factory()
+            area = None
+            if query.area_center is not None:
+                area = resolve_exclusive_area(
+                    connection, request.apartmentId, since, today, query
+                )
+                if area is None:
+                    return (
+                        TransactionCondition(since, None),
+                        TransactionSummary(0, None, None, None, None, None),
+                    )
+            area_min, area_max = (
+                (None, None) if area is None else detail_area_window(area)
+            )
+            summary = summarize_transactions(
+                connection, request.apartmentId, since, today,
+                area_min, area_max,
+            )
+            return TransactionCondition(since, area), summary
+        except Exception as exc:
+            raise ChatbotAnswerError("RAG_DB_FAILED", str(exc)) from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     async def _answer_eager(
         self,
@@ -114,6 +254,7 @@ class ChatbotAnswerService:
             request, profile, fallback_query
         )
         hits, web_results = await asyncio.gather(report_task, web_task)
+        _trace().report = _found(hits)
 
         top_similarity = hits[0].similarity if hits else None
         used_hits = truncate_to_char_limit(
@@ -149,6 +290,7 @@ class ChatbotAnswerService:
             request.question,
         )
         if not has_report_documents:
+            _trace().report = WebSearchStatus.EMPTY
             web_results = await self._rewrite_search_and_filter(
                 request, profile, fallback_query
             )
@@ -168,6 +310,7 @@ class ChatbotAnswerService:
             )
 
         hits = await asyncio.to_thread(self._retrieve, request)
+        _trace().report = _found(hits)
         top_similarity = hits[0].similarity if hits else None
         used_hits = truncate_to_char_limit(
             hits, self.settings.max_context_chars
@@ -188,6 +331,8 @@ class ChatbotAnswerService:
         used_profile = _valid_unique_profile_fields(
             first_payload.usedProfile, profile
         )
+        if used_profile:
+            _trace().profile_used = True
         if used_profile:
             logger.info(
                 "Chatbot answer used profile fields: %s",
@@ -237,7 +382,8 @@ class ChatbotAnswerService:
         fallback_query: str,
     ) -> list[WebSearchResult]:
         query = await self._rewrite_query(request, profile, fallback_query)
-        logger.info("Chatbot web search query: %s", query)
+        # 검색어는 질문에서 나오므로(재작성 실패 시 질문 원문) 길이만 남긴다.
+        logger.info("Chatbot web search query length=%d", len(query))
         filter_enabled = (
             self.rewrite_provider is not None
             and self.settings.web_result_filter_enabled
@@ -252,7 +398,9 @@ class ChatbotAnswerService:
             len(results) - len(recent_results),
         )
         if not filter_enabled:
-            return recent_results[: self.web_settings.top_k]
+            usable = recent_results[: self.web_settings.top_k]
+            _trace().web_usable = _trace().web_usable or bool(usable)
+            return usable
 
         apartment_name = (
             profile.name if profile is not None else request.apartmentName
@@ -267,7 +415,9 @@ class ChatbotAnswerService:
             "Chatbot web results filtered: %d",
             len(recent_results) - len(filtered),
         )
-        return filtered[: self.web_settings.top_k]
+        usable = filtered[: self.web_settings.top_k]
+        _trace().web_usable = _trace().web_usable or bool(usable)
+        return usable
 
     async def _rewrite_query(
         self,
@@ -305,14 +455,31 @@ class ChatbotAnswerService:
     async def _search_web(
         self, query: str, top_k: int | None = None
     ) -> list[WebSearchResult]:
+        limit = _WEB_FILTER_CANDIDATE_LIMIT if top_k is None else top_k
+        with_status = getattr(self.web_search_provider, "search_with_status", None)
         try:
-            return await self.web_search_provider.search(
-                query,
-                _WEB_FILTER_CANDIDATE_LIMIT if top_k is None else top_k,
-            )
+            partial_failure = None
+            if with_status is not None:
+                outcome = await with_status(query, limit)
+                results, status = outcome.results, outcome.status
+                partial_failure = getattr(outcome, "partial_failure", None)
+            else:  # adapters that only implement search()
+                results = await self.web_search_provider.search(query, limit)
+                status = _found(results)
         except Exception as exc:
             logger.warning("Web search failed: %s", type(exc).__name__)
-            return []
+            results = []
+            partial_failure = None
+            status = WebSearchStatus.TIMEOUT if is_timeout(exc) else WebSearchStatus.ERROR
+        if status != WebSearchStatus.DISABLED:
+            _trace().web_raw.append(status)
+        if partial_failure in WebSearchStatus.FAILURES:
+            # Results came from another collection; if filtering drops them all,
+            # web_status() reports this failure instead of EMPTY.
+            _trace().web_raw.append(partial_failure)
+        if status in WebSearchStatus.FAILURES:
+            logger.warning("Chatbot web search could not be completed: %s", status)
+        return results
 
     def _fetch_profile(
         self, request: ChatbotAnswerRequest
@@ -370,16 +537,24 @@ class ChatbotAnswerService:
         hits: Sequence[ReportChunkHit],
         web_results: Sequence[WebSearchResult],
     ) -> LlmAnswerPayload:
-        user_prompt = build_user_prompt(
-            question, profile, hits, web_results
+        user_prompt = build_answer_prompt(
+            question, profile, hits, web_results, today=current_kst_date()
         )
         try:
             raw = await self.provider.complete_json(
-                SYSTEM_PROMPT, user_prompt
+                ANSWER_SYSTEM_PROMPT, user_prompt
             )
         except LlmProviderError as exc:
             raise ChatbotAnswerError("PROVIDER_FAILED", str(exc)) from exc
-        return self._validate_payload(raw)
+        payload = self._validate_payload(raw)
+        payload._generation = ChatbotGeneration(
+            mode="LLM",
+            provider=raw.provider if isinstance(raw, LlmJsonResult) else None,
+            modelName=raw.model_name if isinstance(raw, LlmJsonResult) else None,
+            modelVersion=raw.model_version if isinstance(raw, LlmJsonResult) else None,
+            promptVersion=ANSWER_PROMPT_VERSION,
+        )
+        return payload
 
     def _validate_payload(self, raw: dict[str, Any]) -> LlmAnswerPayload:
         try:
@@ -433,6 +608,7 @@ class ChatbotAnswerService:
                 basisType=REPORT_BASIS_TYPE,
                 basisLabel=REPORT_BASIS_LABEL,
                 answer=payload.answer,
+                generation=payload._generation,
                 sources=_to_sources(report_hits, title),
                 topSimilarity=top_similarity,
                 fallbackToWeb=False,
@@ -443,15 +619,19 @@ class ChatbotAnswerService:
                 basisType=WEB_BASIS_TYPE,
                 basisLabel=WEB_BASIS_LABEL,
                 answer=payload.answer,
+                generation=payload._generation,
                 sources=[_to_web_source(result) for result in web_sources],
                 topSimilarity=top_similarity,
                 fallbackToWeb=False,
             )
 
+        if _valid_unique_profile_fields(payload.usedProfile, profile):
+            _trace().profile_used = True
         return ChatbotAnswerResponse(
             basisType=NONE_BASIS_TYPE,
             basisLabel=None,
             answer=payload.answer,
+            generation=payload._generation,
             sources=[],
             topSimilarity=top_similarity,
             fallbackToWeb=False,
@@ -472,10 +652,44 @@ class ChatbotAnswerService:
             basisType=NONE_BASIS_TYPE,
             basisLabel=None,
             answer=INSUFFICIENT_EVIDENCE_ANSWER,
+            generation=ChatbotGeneration(mode="STATIC"),
             sources=[],
             topSimilarity=top_similarity,
             fallbackToWeb=False,
         )
+
+
+WEB_SEARCH_TIMEOUT = "WEB_SEARCH_TIMEOUT"
+WEB_SEARCH_UNAVAILABLE = "WEB_SEARCH_UNAVAILABLE"
+
+
+def _finish(
+    response: ChatbotAnswerResponse, trace: _AnswerTrace
+) -> ChatbotAnswerResponse:
+    """Attach lookup outcomes and refuse to call an outage "no evidence".
+
+    A ``NONE`` answer that cites nothing and used no apartment profile only says
+    "we found nothing". When the web lookup itself failed we do not know that,
+    so it becomes a retryable failure (Spring stores FAILED, evidenceStatus
+    UPSTREAM_ERROR) instead of a misleading NO_EVIDENCE answer. Grounded or
+    profile-based answers are kept; the failed lookup is listed in retrievals.
+    """
+    web = trace.web_status()
+    if (
+        response.basisType == NONE_BASIS_TYPE
+        and not response.sources
+        and not trace.profile_used
+        and web in WebSearchStatus.FAILURES
+    ):
+        code = WEB_SEARCH_TIMEOUT if web == WebSearchStatus.TIMEOUT else WEB_SEARCH_UNAVAILABLE
+        raise ChatbotAnswerError(code, f"web search {web.lower()} and no other evidence")
+    retrievals = trace.retrievals()
+    if any(item.status in WebSearchStatus.FAILURES for item in retrievals):
+        logger.warning(
+            "Chatbot answer kept with a failed lookup: %s",
+            ",".join(f"{item.kind}={item.status}" for item in retrievals),
+        )
+    return response.model_copy(update={"retrievals": retrievals})
 
 
 def _valid_unique_numbers(numbers: Sequence[int], maximum: int) -> list[int]:
@@ -551,7 +765,11 @@ def _to_web_source(result: WebSearchResult) -> ChatbotAnswerSource:
         title=result.title,
         sectionLabel=None,
         url=result.url,
-        sourceAt=(result.published_at or result.retrieved_at).isoformat(),
+        # Basis time only: an unknown publish date stays null instead of
+        # pretending the retrieval time is the data date (BE-001).
+        sourceAt=(
+            None if result.published_at is None else result.published_at.isoformat()
+        ),
     )
 
 
@@ -603,6 +821,120 @@ def _filter_web_results_by_age(
         if published_at >= cutoff:
             filtered.append(result)
     return filtered
+
+
+_KST = timezone(timedelta(hours=9))
+_TRANSACTION_STALE_DAYS = 7
+_TRANSACTION_DISCLAIMER = (
+    "실거래가는 신고된 과거 거래 금액이며 현재 호가·시세나 담보 평가액이 아닙니다."
+)
+
+
+def _months_ago(today: date, months: int) -> date:
+    index = today.year * 12 + (today.month - 1) - months
+    year, month0 = divmod(index, 12)
+    month = month0 + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _won(price_man: int) -> str:
+    eok, man = divmod(price_man, 10000)
+    if eok and man:
+        return f"{eok}억 {man:,}만원"
+    if eok:
+        return f"{eok}억원"
+    return f"{man:,}만원"
+
+
+def _area_text(area: Decimal) -> str:
+    """84.9700 → 84.97, 85.00 → 85 (detail screen chip format)."""
+    return format(area.normalize(), "f")
+
+
+def build_transaction_response(
+    apartment_name: str | None,
+    query: TransactionQuery,
+    filter_: TransactionCondition,
+    summary: TransactionSummary,
+    now: datetime,
+) -> ChatbotAnswerResponse:
+    condition = (
+        f"최근 {query.period_months}개월"
+        f"({filter_.from_date.isoformat()} 이후)"
+    )
+    if filter_.exclusive_area is not None:
+        condition += f" · 전용 {_area_text(filter_.exclusive_area)}㎡"
+    elif query.area_label:
+        condition += f" · {query.area_label}"
+    if summary.count == 0:
+        return ChatbotAnswerResponse(
+            basisType=NONE_BASIS_TYPE,
+            basisLabel=None,
+            answer=(
+                f"조건({condition})에 맞는 실거래 내역이 없습니다. "
+                "면적이나 기간을 바꿔 다시 질문해 주세요."
+            ),
+            sources=[],
+            generation=ChatbotGeneration(mode="TRANSACTION"),
+            topSimilarity=None,
+            fallbackToWeb=False,
+        )
+    label = apartment_name or "이 단지"
+    latest = (
+        f"보유 데이터 중 가장 최근 거래일은 "
+        f"{summary.latest_deal_date.isoformat()}"
+    )
+    if summary.min_price is None:
+        # Rows without a reported price still count; no price is made up.
+        price_line = f"{latest}이고, 신고 금액이 있는 거래는 없습니다."
+    else:
+        price_line = (
+            f"{latest}이고, 거래가는 최저 {_won(summary.min_price)}, "
+            f"최고 {_won(summary.max_price)}, "
+            f"평균 {_won(summary.avg_price)}입니다."
+        )
+    lines = [
+        f"{label}의 {condition} 실거래는 {summary.count}건입니다.",
+        price_line,
+    ]
+    collected = summary.collected_at
+    if collected is not None:
+        if collected.tzinfo is None:
+            collected = collected.replace(tzinfo=timezone.utc)
+        if now - collected > timedelta(days=_TRANSACTION_STALE_DAYS):
+            lines.append(
+                f"수집 기준 시점이 {collected.date().isoformat()}로 "
+                "오래되어 최근 거래가 반영되지 않았을 수 있습니다."
+            )
+    lines.append(_TRANSACTION_DISCLAIMER)
+    return ChatbotAnswerResponse(
+        basisType=PUBLIC_DATA_BASIS_TYPE,
+        basisLabel=PUBLIC_DATA_BASIS_LABEL,
+        answer=" ".join(lines),
+        generation=ChatbotGeneration(mode="TRANSACTION"),
+        sources=[
+            ChatbotAnswerSource(
+                sourceType=TRANSACTION_SOURCE_TYPE,
+                sourceId=None,
+                reportId=None,
+                title=f"{label} 실거래가 ({condition}, {summary.count}건)",
+                sectionLabel=condition,
+                url=None,
+                sourceAt=summary.latest_deal_date.isoformat(),
+                transactionFilter=TransactionFilter(
+                    exclusiveArea=(
+                        None
+                        if filter_.exclusive_area is None
+                        else float(filter_.exclusive_area)
+                    ),
+                    fromDate=filter_.from_date.isoformat(),
+                ),
+            )
+        ],
+        topSimilarity=None,
+        fallbackToWeb=False,
+    )
 
 
 def _compact(value: str | None) -> str:

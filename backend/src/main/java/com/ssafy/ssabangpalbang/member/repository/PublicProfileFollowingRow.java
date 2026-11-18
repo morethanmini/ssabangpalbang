@@ -24,5 +24,8 @@ public interface PublicProfileFollowingRow {
 
     Boolean getIsFollowing();
 
+    /** 목록 회원이 뷰어를 차단했는지. 응답 필드로 내보내지 않고 canFollow·canSendMessage에만 쓴다. */
+    Boolean getBlockedViewer();
+
     Instant getFollowedAt();
 }

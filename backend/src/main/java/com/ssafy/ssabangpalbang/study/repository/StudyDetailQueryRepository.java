@@ -21,6 +21,10 @@ public class StudyDetailQueryRepository {
                     (SELECT crs.last_read_at FROM chat_read_status crs
                      WHERE crs.study_id = :studyId AND crs.member_id = :memberId),
                     TIMESTAMPTZ '-infinity')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM member_block mb
+                    WHERE mb.blocker_id = :memberId
+                      AND mb.blocked_id = cm.sender_id)
                 """)
                 .setParameter("studyId", studyId)
                 .setParameter("memberId", memberId)

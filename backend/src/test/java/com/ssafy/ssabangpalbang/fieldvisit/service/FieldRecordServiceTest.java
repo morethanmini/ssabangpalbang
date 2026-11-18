@@ -6,9 +6,11 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecord;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.FieldRecordResponseCode;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.request.FieldRecordCreateRequest;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -82,7 +84,9 @@ class FieldRecordServiceTest {
                 fieldRecordCountRepository,
                 mock(FileMetaRepository.class),
                 mediaAccessUrlProvider,
-                memberRepository
+                memberRepository,
+                mock(PhotoJobEnqueuer.class),
+                mock(FieldRecordTranscriptSegmentRepository.class)
         );
 
         FieldSession session = mock(FieldSession.class);

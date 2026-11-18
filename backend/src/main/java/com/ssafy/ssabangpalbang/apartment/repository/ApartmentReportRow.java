@@ -6,6 +6,7 @@ public record ApartmentReportRow(
         Long reportId,
         String resultJson,
         Instant completedAt,
-        boolean favoritedByMe
+        boolean favoritedByMe,
+        Long publicationId
 ) {
 }

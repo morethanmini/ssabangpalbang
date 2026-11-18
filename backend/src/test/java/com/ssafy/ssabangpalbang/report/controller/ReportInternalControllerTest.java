@@ -30,6 +30,8 @@ import java.util.List;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -194,6 +196,9 @@ class ReportInternalControllerTest {
                         .value(201L))
                 .andExpect(jsonPath("$.data.fieldRecords[0].sourceType")
                         .value("TEXT"))
+                // AI-006: 직접 쓴 기록에는 사진 관찰 출처 필드 자체를 보내지 않는다(이전 AI 스키마 호환).
+                .andExpect(jsonPath("$.data.fieldRecords[0].photoObservation")
+                        .doesNotExist())
                 .andExpect(jsonPath("$.data.incompleteSttJobs[0].status")
                         .value("PENDING"))
                 .andExpect(jsonPath("$.timestamp").exists());
@@ -320,6 +325,31 @@ class ReportInternalControllerTest {
                 .andExpect(content().string(""));
 
         verify(reportCompleteService).complete(any(), any());
+    }
+
+    @Test
+    void 완료_요청의_생성_정보를_받고_모르는_생성_필드는_400을_반환한다() throws Exception {
+        String withGeneration = validCompleteRequest().replace(
+                "\"evidenceResult\"",
+                "\"generation\": {\"mode\": \"LLM\", \"provider\": \"gms-gemini\", "
+                        + "\"modelName\": \"alias\", \"modelVersion\": null, "
+                        + "\"promptVersion\": \"sha256-prompt\"}, \"evidenceResult\""
+        );
+        mockMvc.perform(put("/internal/v1/reports/{reportId}/complete", 48L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withGeneration))
+                .andExpect(status().isNoContent());
+        verify(reportCompleteService).complete(
+                eq(48L),
+                argThat(request -> request.generation() != null
+                        && "sha256-prompt".equals(request.generation().promptVersion()))
+        );
+
+        mockMvc.perform(put("/internal/v1/reports/{reportId}/complete", 48L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withGeneration.replace("\"mode\": \"LLM\"",
+                                "\"mode\": \"LLM\", \"temperature\": 0")))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -724,7 +754,8 @@ class ReportInternalControllerTest {
                         null,
                         null,
                         dateTime(14, 30),
-                        dateTime(14, 31)
+                        dateTime(14, 31),
+                        null
                 )),
                 List.of(new ReportInputResponse.IncompleteSttJob(
                         "stt-pending-1",

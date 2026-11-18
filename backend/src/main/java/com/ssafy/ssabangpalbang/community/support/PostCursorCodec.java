@@ -84,11 +84,22 @@ public class PostCursorCodec {
             PostSort sort,
             String keyword
     ) {
+        return filterHash(boardType, sort, keyword, "");
+    }
+
+    /** extra는 지역·단지·모집 상태 같은 덧붙은 필터. 비어 있으면 예전 해시와 같다. */
+    public String filterHash(
+            BoardType boardType,
+            PostSort sort,
+            String keyword,
+            String extra
+    ) {
         String source = (boardType == null ? "*" : boardType.name())
                 + '\u001f'
                 + sort.name()
                 + '\u001f'
-                + (keyword == null ? "" : keyword);
+                + (keyword == null ? "" : keyword)
+                + (extra.isEmpty() ? "" : '\u001f' + extra);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(source.getBytes(StandardCharsets.UTF_8));

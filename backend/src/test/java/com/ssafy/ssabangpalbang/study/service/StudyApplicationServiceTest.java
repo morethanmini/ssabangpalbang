@@ -6,6 +6,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplication;
 import com.ssafy.ssabangpalbang.study.domain.StudyApplicationStatus;
@@ -53,6 +54,7 @@ class StudyApplicationServiceTest {
     @Mock private ScheduleRepository scheduleRepository;
     @Mock private StudyDetailQueryRepository detailQueryRepository;
     @Mock private StudyNotificationPort studyNotificationPort;
+    @Mock private UgcRulesAgreementService ugcRulesAgreementService;
 
     private StudyService service;
 
@@ -68,7 +70,8 @@ class StudyApplicationServiceTest {
                 scheduleRepository,
                 detailQueryRepository,
                 studyNotificationPort,
-                java.time.Clock.systemUTC()
+                java.time.Clock.systemUTC(),
+                ugcRulesAgreementService
         );
     }
 
@@ -217,6 +220,18 @@ class StudyApplicationServiceTest {
 
         verify(studyMemberRepository, never())
                 .countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE);
+    }
+
+    @Test
+    void rejectsWhenLeaderWithdrawalIsPending() {
+        stubEligibleApplicantAndStudy();
+        Member withdrawnLeader = leader();
+        ReflectionTestUtils.setField(withdrawnLeader, "status", MemberStatus.WITHDRAWN);
+        when(memberRepository.findById(99L)).thenReturn(Optional.of(withdrawnLeader));
+
+        assertError(ErrorCode.STUDY_APPLICATION_NOT_ALLOWED, () -> service.applyToStudy(
+                10L, 7L, request("RESIDENCE")));
+        verify(applicationRepository, never()).saveAndFlush(any());
     }
 
     @Test

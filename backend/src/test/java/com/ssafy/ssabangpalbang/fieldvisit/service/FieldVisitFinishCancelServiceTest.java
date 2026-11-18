@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
 import org.junit.jupiter.api.BeforeEach;
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -38,16 +39,19 @@ class FieldVisitFinishCancelServiceTest {
     private FieldSessionRepository sessionRepository;
     private FieldParticipantRepository participantRepository;
     private FieldVisitFinishCancelService service;
+    private ApartmentReviewPendingRecorder reviewPending;
 
     @BeforeEach
     void setUp() {
         accessService = mock(FieldVisitAccessService.class);
         sessionRepository = mock(FieldSessionRepository.class);
         participantRepository = mock(FieldParticipantRepository.class);
+        reviewPending = mock(ApartmentReviewPendingRecorder.class);
         service = new FieldVisitFinishCancelService(
                 accessService,
                 sessionRepository,
-                participantRepository
+                participantRepository,
+                reviewPending
         );
         when(accessService.requireStudy(STUDY_ID)).thenReturn(study());
     }
@@ -72,6 +76,7 @@ class FieldVisitFinishCancelServiceTest {
         assertThat(result.body().participant().endedAt()).isNull();
         assertThat(result.body().sessionId()).isEqualTo(SESSION_ID);
         verify(participantRepository).save(participant);
+        verify(reviewPending).reopened(SESSION_ID, MEMBER_ID);
     }
 
     @Test

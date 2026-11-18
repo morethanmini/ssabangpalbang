@@ -6,6 +6,9 @@ import com.ssafy.ssabangpalbang.community.repository.CommentQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentPostMetricsRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.CommentSnapshot;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -66,6 +69,7 @@ import static org.mockito.Mockito.when;
                 + "is_auto_report BOOLEAN NOT NULL, "
                 + "report_id BIGINT, "
                 + "apartment_id BIGINT, "
+                + "study_id BIGINT, "
                 + "view_count BIGINT NOT NULL, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL "
@@ -103,6 +107,9 @@ class CommentDeleteTransactionTest {
     private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
+    private CommunityTextModerationService textModerationService;
+
+    @MockitoBean
     private PostQueryRepository postQueryRepository;
 
     @MockitoBean
@@ -110,6 +117,12 @@ class CommentDeleteTransactionTest {
 
     @MockitoBean
     private Clock clock;
+
+    @MockitoBean
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @MockitoBean
+    private MemberBlockRepository memberBlockRepository;
 
     @Test
     void updatesOnlyDeleteTimestampsAndPreservesCommentData() {
@@ -128,7 +141,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenReturn(Optional.of(new CommentPostMetricsRow(
                         true,
                         0L,
@@ -171,7 +184,7 @@ class CommentDeleteTransactionTest {
                         memberId,
                         null
                 )));
-        when(commentQueryRepository.findPostMetrics(postId))
+        when(commentQueryRepository.findPostMetrics(postId, memberId))
                 .thenThrow(new IllegalStateException(
                         "metrics query failed"
                 ));

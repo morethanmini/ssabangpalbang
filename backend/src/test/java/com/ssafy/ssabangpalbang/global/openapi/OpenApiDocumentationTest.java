@@ -27,6 +27,100 @@ class OpenApiDocumentationTest {
     private ObjectMapper objectMapper;
 
     @Test
+    void AiGenerationDisplayExposesOnlyStateAndAiCall() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        JsonNode aiGeneration = schemas.at("/AiGeneration/properties");
+        List<String> names = new java.util.ArrayList<>();
+        aiGeneration.fieldNames().forEachRemaining(names::add);
+        assertThat(names).containsExactlyInAnyOrder("state", "aiCall");
+        assertThat(aiGeneration.toString())
+                .doesNotContain("modelName", "modelVersion", "prompt", "cost",
+                        "reasonCode", "runKey");
+
+        List<String> holders = new java.util.ArrayList<>();
+        schemas.fields().forEachRemaining(schema -> {
+            JsonNode property = schema.getValue().at("/properties/aiGeneration");
+            if (!property.isMissingNode()
+                    && property.toString().contains("#/components/schemas/AiGeneration")) {
+                holders.add(schema.getKey());
+            }
+        });
+        assertThat(holders).contains("ReportDetailResponse", "ChecklistDetailBody");
+        // 챗봇 대화 이력의 메시지(AI-014 3단계)도 같은 AiGeneration 스키마만 참조한다.
+        // 질문 전송 응답의 MessageBody와 이름이 겹쳐 이력 메시지 스키마가 가려지지 않게 따로 이름을 둔다.
+        assertThat(holders).contains("ChatbotHistoryMessage");
+        assertThat(schemas.at("/ChatbotHistoryMessage/properties/placeSearch").isMissingNode()).isFalse();
+        assertThat(schemas.at("/MessageBody/properties/aiGeneration").isMissingNode()).isTrue();
+        // 이력 메시지는 저장된 생성 정보(모델·provider·프롬프트)를 그대로 내보내지 않는다.
+        List<String> historyFields = new java.util.ArrayList<>();
+        schemas.at("/ChatbotHistoryMessage/properties").fieldNames().forEachRemaining(historyFields::add);
+        assertThat(historyFields).isNotEmpty();
+        assertThat(String.join(",", historyFields).toLowerCase())
+                .doesNotContain("generationjson", "model", "provider", "prompt");
+        assertThat(historyFields).doesNotContain("generation", "generationJson");
+    }
+
+    @Test
+    void Ai014Ac2FieldsExposeOnlyDisplayValues() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        // 금칙어 점검 결과의 내부 값(원래 생성 방식·사유)은 챗봇 이력 메시지에 나가지 않는다.
+        List<String> historyFields = new java.util.ArrayList<>();
+        schemas.at("/ChatbotHistoryMessage/properties").fieldNames().forEachRemaining(historyFields::add);
+        assertThat(historyFields).isNotEmpty();
+        assertThat(String.join(",", historyFields).toLowerCase())
+                .doesNotContain("filteredfrom", "reasons", "harmful");
+
+        // 재생성 요청 가능 여부는 boolean 하나다.
+        assertThat(schemas.at("/ReportStatusResponse/properties/canRequestRetry/type").asText()).isEqualTo("boolean");
+
+        // 체크리스트 항목 출처는 정해진 enum 값만 나간다.
+        for (String holder : List.of("DetailItemResponse", "GenerateItemResponse", "ChecklistItemAddResponse")) {
+            JsonNode itemSource = schemas.at("/" + holder + "/properties/itemSource");
+            assertThat(itemSource.isMissingNode()).as(holder).isFalse();
+            List<String> values = new java.util.ArrayList<>();
+            itemSource.path("enum").forEach(value -> values.add(value.asText()));
+            assertThat(values).as(holder).containsExactlyInAnyOrder("AI_SELECTED", "DEFAULT_TEMPLATE", "USER_ADDED");
+        }
+    }
+
+    @Test
+    void ReportPublicationPreviewExposesTextFieldKeysWithoutTextOrHashes() throws Exception {
+        String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode schemas = objectMapper.readTree(openApiDocument).at("/components/schemas");
+
+        JsonNode preview = schemas.at("/ReportPublicationPreviewResponse/properties");
+        assertThat(preview.has("textRisks")).isTrue();
+        assertThat(preview.at("/hiddenTextFieldKeys/type").asText()).isEqualTo("array");
+        assertThat(preview.at("/hiddenTextFieldKeys/items/type").asText()).isEqualTo("string");
+
+        JsonNode textRisk = schemas.at("/TextRisk/properties");
+        List<String> riskFields = new java.util.ArrayList<>();
+        textRisk.fieldNames().forEachRemaining(riskFields::add);
+        assertThat(riskFields).containsExactlyInAnyOrder("fieldKey", "reasons");
+
+        // BE-010: 공개 전 점검은 필드 키·사유만 준다. 원문·치환문·원본 해시는 응답 스키마에 없어야 한다.
+        assertThat(preview.toString() + textRisk)
+                .doesNotContain("resolvedText", "originalHash", "sourceTextSha256",
+                        "replacementText", "originalText");
+    }
+
+    @Test
     void FcmTokenOperationsArePublished() throws Exception {
         String openApiDocument = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
@@ -284,7 +378,14 @@ class OpenApiDocumentationTest {
                 .contains("effectiveAt")
                 .contains("nextVisit");
         assertThat(openApiDocument).doesNotContain("ultraFineDustValue");
-        assertThat(openApiDocument).doesNotContain("\"warning\"");
+        // 홈 응답 스키마에만 옛 warning 필드가 없어야 한다. 관리자 검수 API의 warning 조회 파라미터는 무관하다.
+        document.at("/components/schemas").fields().forEachRemaining(schema -> {
+            if (schema.getKey().startsWith("Home")) {
+                assertThat(schema.getValue().toString())
+                        .as(schema.getKey())
+                        .doesNotContain("\"warning\"");
+            }
+        });
     }
 
     @Test
@@ -1785,7 +1886,7 @@ class OpenApiDocumentationTest {
                 document,
                 response.at("/fieldRecords/items")
         ).path("properties");
-        assertThat(fieldRecord.size()).isEqualTo(11);
+        assertThat(fieldRecord.size()).isEqualTo(12);
         for (String property : List.of(
                 "sourceId",
                 "sessionId",
@@ -1797,9 +1898,26 @@ class OpenApiDocumentationTest {
                 "photoFile",
                 "deletedAt",
                 "recordedAt",
-                "updatedAt"
+                "updatedAt",
+                "photoObservation"
         )) {
             assertThat(fieldRecord.has(property)).isTrue();
+        }
+
+        // AI-006: 사진 초안 적용 기록의 출처. AI 관찰 원문은 싣지 않는다.
+        JsonNode photoObservation = resolveReferencedSchema(
+                document,
+                fieldRecord.path("photoObservation")
+        ).path("properties");
+        assertThat(photoObservation.size()).isEqualTo(5);
+        for (String property : List.of(
+                "draftId",
+                "observationId",
+                "suggestionVersion",
+                "photoFileId",
+                "userEdited"
+        )) {
+            assertThat(photoObservation.has(property)).isTrue();
         }
 
         JsonNode photoFile = resolveReferencedSchema(

@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.community.repository;
 import com.ssafy.ssabangpalbang.community.dto.request.PostSort;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostDetailRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionRow;
+import com.ssafy.ssabangpalbang.community.repository.projection.PostListCardRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostListKeyRow;
 import com.ssafy.ssabangpalbang.community.support.PostCursor;
 import org.junit.jupiter.api.Test;
@@ -24,10 +25,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(PostQueryRepository.class)
 @Sql(statements = {
         "DROP TABLE IF EXISTS post_like",
+        "DROP TABLE IF EXISTS member_block",
         "DROP TABLE IF EXISTS post_comment",
         "DROP TABLE IF EXISTS post_hot_metric",
         "DROP TABLE IF EXISTS post",
         "DROP TABLE IF EXISTS report",
+        "DROP TABLE IF EXISTS study",
         "DROP TABLE IF EXISTS apartment",
         "DROP TABLE IF EXISTS member",
         "CREATE TABLE member ("
@@ -43,7 +46,13 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "address VARCHAR(300))",
         "CREATE TABLE report ("
                 + "id BIGINT PRIMARY KEY, "
+                + "study_id BIGINT, "
                 + "status VARCHAR(20) NOT NULL)",
+        "CREATE TABLE study ("
+                + "id BIGINT PRIMARY KEY, "
+                + "status VARCHAR(20) NOT NULL, "
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "canceled_at TIMESTAMP WITH TIME ZONE)",
         "CREATE TABLE post ("
                 + "id BIGINT PRIMARY KEY, "
                 + "board_type VARCHAR(20) NOT NULL, "
@@ -54,6 +63,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "is_auto_report BOOLEAN NOT NULL, "
                 + "report_id BIGINT, "
                 + "apartment_id BIGINT, "
+                + "study_id BIGINT, "
                 + "view_count BIGINT NOT NULL DEFAULT 0, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "
@@ -70,17 +80,22 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "created_at TIMESTAMP WITH TIME ZONE "
                 + "NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE post_like (post_id BIGINT, member_id BIGINT)",
+        "CREATE TABLE member_block (blocker_id BIGINT, blocked_id BIGINT)",
         "CREATE TABLE post_comment ("
                 + "post_id BIGINT, "
-                + "deleted_at TIMESTAMP WITH TIME ZONE)"
+                + "author_id BIGINT, "
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "hidden_at TIMESTAMP WITH TIME ZONE)"
 })
 @Sql(
         statements = {
                 "DROP TABLE IF EXISTS post_like",
+                "DROP TABLE IF EXISTS member_block",
                 "DROP TABLE IF EXISTS post_comment",
                 "DROP TABLE IF EXISTS post_hot_metric",
                 "DROP TABLE IF EXISTS post",
                 "DROP TABLE IF EXISTS report",
+                "DROP TABLE IF EXISTS study",
                 "DROP TABLE IF EXISTS apartment",
                 "DROP TABLE IF EXISTS member"
         },
@@ -182,6 +197,41 @@ class PostQueryRepositoryTest {
     }
 
     @Test
+    void 원본_스터디가_삭제되거나_취소된_자동_리포트_글은_목록과_상세에서_숨긴다() {
+        jdbcTemplate.update("""
+                INSERT INTO study (id, status, deleted_at, canceled_at) VALUES
+                    (1, 'COMPLETED', NULL, NULL),
+                    (2, 'COMPLETED', CURRENT_TIMESTAMP, NULL),
+                    (3, 'CANCELED', NULL, CURRENT_TIMESTAMP)
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO report (id, study_id, status) VALUES
+                    (81, 1, 'DONE'), (82, 2, 'DONE'), (83, 3, 'DONE')
+                """);
+        for (long[] row : new long[][]{{301L, 81L}, {302L, 82L}, {303L, 83L}}) {
+            jdbcTemplate.update("""
+                    INSERT INTO post (
+                        id, board_type, title, content, status,
+                        is_auto_report, report_id, created_at, updated_at
+                    ) VALUES (?, 'INFORMATION', '자동 리포트', '요약', 'ACTIVE',
+                              TRUE, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """, row[0], row[1]);
+        }
+        insertListPost(304L, "FREE", "회원 글", "본문", "ACTIVE", null, "2026-07-29T07:30:00Z");
+
+        assertThat(postQueryRepository.findVisibleDetail(301L)).isPresent();
+        assertThat(postQueryRepository.findVisibleDetail(302L)).isEmpty();
+        assertThat(postQueryRepository.findVisibleDetail(303L)).isEmpty();
+        assertThat(postQueryRepository.isVisible(301L)).isTrue();
+        assertThat(postQueryRepository.isVisible(302L)).isFalse();
+        assertThat(postQueryRepository.isVisible(303L)).isFalse();
+        assertThat(postQueryRepository.isVisible(304L)).isTrue();
+        assertThat(postQueryRepository.findListCards(List.of(301L, 302L, 303L, 304L)))
+                .extracting(PostListCardRow::postId)
+                .containsExactlyInAnyOrder(301L, 304L);
+    }
+
+    @Test
     void searchesTitleAndContentWithLiteralLikeCharacters() {
         insertListPost(
                 201L,
@@ -235,7 +285,8 @@ class PostQueryRepositoryTest {
                         PostSort.LATEST,
                         "%_",
                         null,
-                        10
+                        10,
+                        List.of()
                 );
 
         assertThat(result)
@@ -246,7 +297,8 @@ class PostQueryRepositoryTest {
                 PostSort.LATEST,
                 "C:\\temp",
                 null,
-                10
+                10,
+                List.of()
         )).extracting(PostListKeyRow::postId)
                 .containsExactly(205L);
     }
@@ -278,7 +330,8 @@ class PostQueryRepositoryTest {
                         PostSort.LATEST,
                         null,
                         cursor,
-                        10
+                        10,
+                        List.of()
                 );
 
         assertThat(result)
@@ -311,7 +364,8 @@ class PostQueryRepositoryTest {
                         PostSort.HOT,
                         null,
                         null,
-                        10
+                        10,
+                        List.of()
                 );
         assertThat(firstPage)
                 .extracting(PostListKeyRow::postId)
@@ -328,11 +382,40 @@ class PostQueryRepositoryTest {
                                 221L,
                                 "hash"
                         ),
-                        10
+                        10,
+                        List.of()
                 );
         assertThat(secondPage)
                 .extracting(PostListKeyRow::postId)
                 .containsExactly(220L);
+    }
+
+    @Test
+    void excludesPostsOfBlockedAuthorsButKeepsAuthorlessPosts() {
+        insertListPost(
+                303L, "FREE", "작성자 7", "본문",
+                "ACTIVE", null, "2026-07-29T07:33:00Z"
+        );
+        insertListPost(
+                302L, "FREE", "차단한 작성자", "본문",
+                "ACTIVE", null, "2026-07-29T07:32:00Z"
+        );
+        insertListPost(
+                301L, "FREE", "작성자 없는 자동 리포트", "본문",
+                "ACTIVE", null, "2026-07-29T07:31:00Z"
+        );
+        jdbcTemplate.update("UPDATE post SET author_id = 7 WHERE id = 303");
+        jdbcTemplate.update("UPDATE post SET author_id = 8 WHERE id = 302");
+
+        assertThat(postQueryRepository.findListKeys(
+                null,
+                PostSort.LATEST,
+                null,
+                null,
+                10,
+                List.of(8L)
+        )).extracting(PostListKeyRow::postId)
+                .containsExactly(303L, 301L);
     }
 
     private void insertListPost(

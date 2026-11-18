@@ -1,7 +1,9 @@
 package com.ssafy.ssabangpalbang.member.repository;
 
 import com.ssafy.ssabangpalbang.member.domain.Follow;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.domain.Pageable;
@@ -15,6 +17,17 @@ public interface FollowRepository extends JpaRepository<Follow, Long> {
     Optional<Follow> findByFollowerIdAndFollowingId(
             Long followerId,
             Long followingId
+    );
+
+    /**
+     * 쪽지 저장 트랜잭션 안에서 팔로우 행을 공유 잠금(PostgreSQL {@code FOR SHARE})으로 다시 읽는다.
+     * 차단은 같은 행을 DELETE하므로, 먼저 커밋된 차단이면 빈 결과를, 아니면 쪽지 커밋 뒤로 차단을 미룬다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT f FROM Follow f WHERE f.followerId = :followerId AND f.followingId = :followingId")
+    Optional<Follow> findForShare(
+            @Param("followerId") Long followerId,
+            @Param("followingId") Long followingId
     );
 
     @Modifying(flushAutomatically = true)

@@ -56,6 +56,9 @@ public class PostController {
             description = """
                     공개 게시글을 게시판과 키워드로 조회하고
                     LATEST 또는 HOT 커서 순서로 반환합니다.
+                    boardType을 생략하면 모집글(RECRUIT)은 빠집니다.
+                    cityCode·districtCode·apartmentId로 단지 지역을 거르고,
+                    RECRUIT에서는 recruitmentStatus(RECRUITING 기본, ALL)를 씁니다.
                     """
     )
     @SecurityRequirement(name = "bearerAuth")
@@ -99,7 +102,8 @@ public class PostController {
     @PostMapping
     @Operation(
             summary = "게시글 작성",
-            description = "로그인한 회원이 정보 또는 자유 게시글을 작성합니다."
+            description = "로그인한 회원이 정보·자유 게시글을 작성합니다. "
+                    + "모집글(RECRUIT)은 studyId가 필요하고 그 스터디의 스터디장만 올립니다."
     )
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({

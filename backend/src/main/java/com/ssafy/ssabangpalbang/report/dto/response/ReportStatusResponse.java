@@ -31,6 +31,18 @@ public record ReportStatusResponse(
         OffsetDateTime createdAt,
         @Schema(nullable = true)
         OffsetDateTime completedAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        @Schema(description = "AI-014: 이 회원이 지금 재생성을 요청할 수 있으면 true(retryAvailable이고 스터디장). "
+                + "재요청 횟수 상한은 없고 모두 기록된다.", example = "false")
+        boolean canRequestRetry
 ) {
+
+    /** 재생성 요청 가능 여부를 정하지 않는 기존 호출부와 호환한다(false). */
+    public ReportStatusResponse(Long reportId, ReportStatus status, int progressRate, String progressStage,
+                                String progressMessage, boolean detailAvailable, boolean retryAvailable,
+                                String failReason, OffsetDateTime createdAt, OffsetDateTime completedAt,
+                                OffsetDateTime updatedAt) {
+        this(reportId, status, progressRate, progressStage, progressMessage, detailAvailable, retryAvailable,
+                failReason, createdAt, completedAt, updatedAt, false);
+    }
 }

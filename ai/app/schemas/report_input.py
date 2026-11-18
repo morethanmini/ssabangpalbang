@@ -106,6 +106,20 @@ class PhotoFileSource(_ContractModel):
         return _require_timezone(value, info.field_name)
 
 
+class PhotoObservationSource(_ContractModel):
+    """AI-006: 사진 초안을 적용해 만든 기록의 출처(백엔드 field_record.source_photo_draft_id 등).
+
+    같은 draftId·observationId는 한 관찰을 여러 항목에 적용한 것이라 근거 하나로 본다.
+    observationId가 없으면 사용자가 추천 없이 직접 고른 항목이다. AI 관찰 원문은 받지 않는다.
+    """
+
+    draftId: int = Field(ge=1)
+    observationId: str | None = Field(default=None, min_length=1, max_length=50)
+    suggestionVersion: str | None = Field(default=None, max_length=64)
+    photoFileId: int | None = Field(default=None, ge=1)
+    userEdited: bool | None = None
+
+
 class FieldRecordSource(_ContractModel):
     sourceId: int = Field(ge=1)
     sessionId: int = Field(ge=1)
@@ -118,6 +132,7 @@ class FieldRecordSource(_ContractModel):
     deletedAt: datetime | None = None
     recordedAt: datetime
     updatedAt: datetime
+    photoObservation: PhotoObservationSource | None = None
 
     @field_validator("deletedAt", "recordedAt", "updatedAt")
     @classmethod
@@ -136,7 +151,7 @@ class FieldRecordSource(_ContractModel):
             if self.textContent is not None and len(self.textContent) > 2000:
                 raise ValueError("TEXT textContent must be at most 2000 characters")
         elif self.sourceType == ReportSourceType.STT:
-            if self.photoFile is not None:
+            if self.photoFile is not None or self.photoObservation is not None:
                 raise ValueError("STT must not contain photo metadata")
         elif self.textContent is not None or self.sttStatus is not None:
             raise ValueError("PHOTO must not contain textContent or sttStatus")
@@ -287,9 +302,18 @@ class _NormalizedSourceBase(_ContractModel):
         return _require_timezone(value, "recordedAt")
 
 
+class NormalizedPhotoObservation(_ContractModel):
+    """AI-006: 사용자가 확정해 적용한 사진 관찰문의 출처. 메모와 구분하고 중복 근거를 묶는 데 쓴다."""
+
+    draftId: int = Field(ge=1)
+    observationId: str | None = Field(default=None, min_length=1, max_length=50)
+    userEdited: bool | None = None
+
+
 class NormalizedTextSource(_NormalizedSourceBase):
     sourceType: Literal[ReportSourceType.TEXT] = ReportSourceType.TEXT
     semanticText: str = Field(min_length=1, max_length=2000)
+    photoObservation: NormalizedPhotoObservation | None = None
 
     @field_validator("semanticText")
     @classmethod

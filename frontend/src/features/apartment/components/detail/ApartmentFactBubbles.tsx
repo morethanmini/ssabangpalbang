@@ -1,8 +1,10 @@
+import { detailRailGap } from '../../detailFactLayout';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ComponentProps, ReactNode } from 'react';
 import {
+  Pressable,
   StyleSheet,
   Text,
   type StyleProp,
@@ -74,6 +76,9 @@ const PLOT_BOTTOM = 44;
 type TrendTransaction = ApartmentTransaction & { price: number };
 
 type ApartmentFactBubblesProps = {
+  actionsInset: number;
+  headerBottom: number;
+  onOpenTransactions?: () => void;
   detail: ApartmentDetail;
   transactions: ApartmentTransaction[];
 };
@@ -175,7 +180,7 @@ function TransactionTrendChart({ points }: { points: TrendTransaction[] }) {
 
   return (
     <View style={styles.transactionTrend}>
-      <Svg height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} width="100%">
+      <Svg height={54} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} width="100%">
         <Defs>
           <SvgLinearGradient id="transaction-area" x1="0" x2="0" y1="0" y2="1">
             <Stop offset="0" stopColor="#F28A4B" stopOpacity="0.28" />
@@ -313,6 +318,7 @@ function FactIcon({
 }
 
 function BubbleFrame({
+  onPress,
   accessibilityLabel,
   children,
   innerStyle,
@@ -320,35 +326,38 @@ function BubbleFrame({
   tone,
 }: {
   accessibilityLabel: string;
+  onPress?: () => void;
   children: ReactNode;
   innerStyle: StyleProp<ViewStyle>;
   style: StyleProp<ViewStyle>;
   tone: BubbleTone;
 }) {
   return (
-    <View accessible accessibilityLabel={accessibilityLabel} style={[styles.bubbleWrapper, style]}>
+    <View accessible={!onPress} accessibilityLabel={onPress ? undefined : accessibilityLabel} style={[styles.bubbleWrapper, style]}>
       <View pointerEvents="none" style={[styles.edgeGlowFar, innerStyle]} />
       <View pointerEvents="none" style={[styles.edgeGlowNear, innerStyle]} />
       <View style={[styles.bubbleInner, innerStyle]}>
         <GlassBubbleBackdrop tone={tone} />
         {children}
       </View>
+      {onPress && <Pressable accessibilityRole="button" accessibilityLabel={`${accessibilityLabel}, 실거래 전체 보기`}
+        onPress={onPress} style={({pressed}) => [StyleSheet.absoluteFill, {zIndex: 2, borderRadius: 32, backgroundColor: pressed ? 'rgba(0,0,0,0.05)' : 'transparent'}]} />}
     </View>
   );
 }
 
-export function ApartmentFactBubbles({ detail, transactions }: ApartmentFactBubblesProps) {
+export function ApartmentFactBubbles({ detail, transactions, onOpenTransactions, actionsInset, headerBottom }: ApartmentFactBubblesProps) {
   const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = height < 840 || width < 390;
-  const factsTop = Math.max(insets.top + (compact ? 128 : 142), height * 0.174);
+  const factsTop = Math.max(headerBottom + 6, insets.top + (compact ? 128 : 142), height * 0.174);
   const transactionWidth = clamp(width * 0.51, compact ? 184 : 208, compact ? 198 : 220);
   const householdWidth = clamp(width * 0.39, compact ? 150 : 158, compact ? 166 : 176);
   const parkingWidth = clamp(width * 0.43, compact ? 160 : 170, compact ? 176 : 188);
   const transactionHeight = compact ? 180 : 194;
   const householdHeight = compact ? 72 : 78;
   const parkingHeight = compact ? 80 : 86;
-  const bubbleGap = compact ? 24 : 28;
+  const bubbleGap = detailRailGap(height - actionsInset - factsTop, transactionHeight + householdHeight + parkingHeight, compact ? 24 : 28);
   const transactionTop = factsTop;
   const householdTop = transactionTop + transactionHeight + bubbleGap;
   const parkingTop = householdTop + householdHeight + bubbleGap;
@@ -375,8 +384,9 @@ export function ApartmentFactBubbles({ detail, transactions }: ApartmentFactBubb
     detail.parkingSpaceCount === null ? null : `총 ${detail.parkingSpaceCount.toLocaleString()}대`;
 
   return (
-    <View pointerEvents="none" style={styles.bubbleLayer}>
+    <View pointerEvents="box-none" style={styles.bubbleLayer}>
       <BubbleFrame
+        onPress={onOpenTransactions}
         accessibilityLabel={
           transaction === null
             ? '최근 실거래 정보 없음'
@@ -393,10 +403,18 @@ export function ApartmentFactBubbles({ detail, transactions }: ApartmentFactBubb
         ]}
         tone="coral"
       >
+        <View style={styles.transactionHeading}>
+          <Text style={[styles.eyebrow, { color: BUBBLE_TONES.coral.label }]}>최근 실거래</Text>
+          {onOpenTransactions && (
+            <View style={styles.more}>
+              <Text style={styles.moreText}>전체 내역</Text>
+              <Ionicons name="chevron-forward" size={13} color={TEXT_COLORS.secondary} />
+            </View>
+          )}
+        </View>
         <View style={styles.transactionTopRow}>
           <FactIcon glyphSize={23} size={40} symbol="₩" tone="coral" />
           <View style={styles.transactionCopy}>
-            <Text style={[styles.eyebrow, { color: BUBBLE_TONES.coral.label }]}>최근 실거래</Text>
             <Text
               adjustsFontSizeToFit
               minimumFontScale={0.7}
@@ -667,6 +685,9 @@ const styles = StyleSheet.create({
     gap: 9,
   },
   transactionCopy: { minWidth: 0, flex: 1 },
+  transactionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 },
+  more: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 22 },
+  moreText: { color: TEXT_COLORS.secondary, fontSize: 12, fontWeight: '600' },
   transactionTrend: {
     flex: 1,
     alignItems: 'center',

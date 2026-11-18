@@ -19,6 +19,13 @@ spring:
         size: ${SCHEDULING_POOL_SIZE:4}
       thread-name-prefix: scheduler-
 
+  # 적재 Job은 명시적으로 실행한다. BATCH_* 메타 스키마는 Flyway(V39)만 관리한다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+
   kafka:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -59,6 +66,48 @@ logging:
   level:
     root: INFO
 
+# 공공데이터·카카오 적재 클라이언트 공용(ApartmentSyncJob, TransactionSyncJob). 키는 환경변수로만 주입한다.
+dataload:
+  connect-timeout: ${DATALOAD_CONNECT_TIMEOUT:5s}
+  read-timeout: ${DATALOAD_READ_TIMEOUT:15s}
+  # K-apt 단지목록·기본정보·상세정보 호출 간격(ms). 실거래·카카오 간격(request-delay-ms, 기본 120)과 따로 둔다.
+  # K-apt V4·V5는 빠르게 연속 호출하면 HTTP 200 + returnReasonCode=04를 준다(2026-10-27 실측 3초 전부 성공, 약 1초 약 70%).
+  kapt-request-delay-ms: ${DATALOAD_KAPT_REQUEST_DELAY_MS:2000}
+  # 공공데이터 API 전체 URL(operation 포함). 포털이 버전을 올려 옛 operation을 폐기하면(예: 2026-10 AptListService3·
+  # AptBasisInfoServiceV4 폐기) 응답 필드가 같을 때 환경변수만 바꾼다. 빈 값이면 DataLoadProperties 기본값을 쓴다.
+  kapt-list-url: ${DATALOAD_KAPT_LIST_URL:https://apis.data.go.kr/1613000/AptListService4/getSigunguAptList4}
+  kapt-basic-info-url: ${DATALOAD_KAPT_BASIC_INFO_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5}
+  kapt-detail-info-url: ${DATALOAD_KAPT_DETAIL_INFO_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5}
+  apt-trade-url: ${DATALOAD_APT_TRADE_URL:https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev}
+
+# 적재 Job(S15P31F104-158~). lawd-codes 기본값은 서울 25개 구(BatchIngestProperties.SEOUL_LAWD_CODES).
+batch:
+  ingest:
+    apartment:
+      chunk-size: ${BATCH_INGEST_APARTMENT_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_APARTMENT_RETRY_LIMIT:3}
+      # 재시도 전 대기(ms). 시도마다 2배(1s → 2s). 429·일시 장애가 곧바로 재발하지 않게 한다.
+      retry-backoff-ms: ${BATCH_INGEST_APARTMENT_RETRY_BACKOFF_MS:1000}
+    transaction:
+      # 서울은 구·월당 수백~2천 건이라 Partition 1개가 Chunk 1~2개다.
+      chunk-size: ${BATCH_INGEST_TRANSACTION_CHUNK_SIZE:1000}
+      # 외부 API 최대 시도 횟수(첫 호출 포함). 타임아웃·5xx·429·네트워크 오류에만 적용한다.
+      retry-limit: ${BATCH_INGEST_TRANSACTION_RETRY_LIMIT:3}
+      retry-backoff-ms: ${BATCH_INGEST_TRANSACTION_RETRY_BACKOFF_MS:1000}
+      # fromYm~toYm 최대 개월 수(포함). 20년.
+      max-months: ${BATCH_INGEST_TRANSACTION_MAX_MONTHS:240}
+  # 적재 파이프라인(S15P31F104-163). 아파트 → 실거래를 app 컨테이너 안에서 실행한다(인스턴스 1개 전제).
+  # 정기 실행은 기본 꺼짐. 운영은 재적재 runbook(docs/BATCH_INGEST.md 13절)을 마친 뒤 BATCH_SCHEDULE_ENABLED=true로 켠다.
+  schedule:
+    enabled: ${BATCH_SCHEDULE_ENABLED:false}
+    # Asia/Seoul 기준. 기본 매일 04:00.
+    cron: "${BATCH_SCHEDULE_CRON:0 0 4 * * *}"
+    # 실거래 수집 개월 수(이번 달 포함). 3이면 이번 달 - 2개월 ~ 이번 달.
+    recent-months: ${BATCH_SCHEDULE_RECENT_MONTHS:3}
+  # /internal/v1/batch/** Bearer Token. 비어 있으면 내부 배치 API는 모든 요청을 401로 거절한다.
+  internal-token: ${BATCH_INTERNAL_TOKEN:}
+
 jwt:
   secret: ${JWT_SECRET}
   access-token-expiration: 30m
@@ -86,6 +135,17 @@ ssabangpalbang:
   apartment:
     image:
       public-base-url: ${APARTMENT_IMAGE_PUBLIC_BASE_URL:}
+  # AI-002 GPU 비식별화 처리기 폴링 창구(/internal/v1/deidentification). 꺼져 있으면 모두 거절.
+  deidentification:
+    enabled: ${DEIDENTIFICATION_ENABLED:false}
+    token: ${DEIDENTIFICATION_INTERNAL_TOKEN:}
+    lease-duration: ${DEIDENTIFICATION_LEASE_DURATION:10m}
+    max-attempts: ${DEIDENTIFICATION_MAX_ATTEMPTS:3}
+  # AI-019 팔방이 음성. 켜면 GPU 워커가 /internal/v1/deidentification/tts-tasks로 가져간다(가리기 창구 토큰 공유).
+  tts:
+    enabled: ${TTS_GPU_WORKER_ENABLED:false}
+    lease-duration: ${TTS_LEASE_DURATION:2m}
+    max-attempts: ${TTS_MAX_ATTEMPTS:3}
   report:
     internal:
       token: ${REPORT_INTERNAL_TOKEN:}
@@ -147,6 +207,9 @@ ssabangpalbang:
       catalog-classpath: classpath:data/checklist/ssabang_field_visit_checklist_raw_v3_300.json
       catalog-shortlist-size: ${CHECKLIST_CATALOG_SHORTLIST_SIZE:50}
       catalog-target-item-count: ${CHECKLIST_CATALOG_TARGET_ITEM_COUNT:25}
+      # AI-008 음성 체크리스트 분배 제안. 긴 녹음·첫 모델 로딩이 있어 체크리스트 호출보다 길게 둔다.
+      distribution-path: ${FIELD_VISIT_AI_DISTRIBUTION_PATH:/internal/v1/stt/distribution}
+      distribution-read-timeout: ${FIELD_VISIT_AI_DISTRIBUTION_READ_TIMEOUT:60s}
     report:
       kafka:
         # AI-007 Consumer 배포와 E2E 준비 후 별도 승인으로만 true로 전환한다.
@@ -168,6 +231,10 @@ ssabangpalbang:
         publish-timeout: ${STT_KAFKA_PUBLISH_TIMEOUT:10s}
         result-retry-backoff: ${STT_KAFKA_RESULT_RETRY_BACKOFF:1s}
         result-max-retries: ${STT_KAFKA_RESULT_MAX_RETRIES:2}
+      # AI-015 GPU 워커 모드: 켜면 요청을 Kafka로 보내지 않고 GPU 워커가 /internal/v1/deidentification/stt-tasks로 가져간다.
+      # Kafka를 켠 채로 켜면 전환 중 EC2 결과도 받는다. Kafka 없이 쓰면 STT_RELIABILITY_ENABLED=true가 필요하다.
+      gpu-worker:
+        enabled: ${STT_GPU_WORKER_ENABLED:false}
       reliability:
         enabled: ${STT_RELIABILITY_ENABLED:${STT_KAFKA_ENABLED:false}}
         outbox-poll-interval: ${STT_OUTBOX_POLL_INTERVAL:1s}
@@ -182,6 +249,65 @@ ssabangpalbang:
         cleanup-max-attempts: ${STT_CLEANUP_MAX_ATTEMPTS:10}
         cleanup-retry-initial-delay: ${STT_CLEANUP_RETRY_INITIAL_DELAY:30s}
         cleanup-retry-max-delay: ${STT_CLEANUP_RETRY_MAX_DELAY:1h}
+    # BE-015 사진 작업 큐(AI-003 품질 점검). 꺼져 있으면 작업을 만들지 않는다.
+    photo-job:
+      enabled: ${PHOTO_JOB_ENABLED:false}
+      request-topic: ${PHOTO_JOB_REQUEST_TOPIC:field-visit.photo-job.request.v1}
+      result-topic: ${PHOTO_JOB_RESULT_TOPIC:field-visit.photo-job.result.v1}
+      result-dlt-topic: ${PHOTO_JOB_RESULT_DLT_TOPIC:field-visit.photo-job.result.dlt.v1}
+      consumer-group: ${PHOTO_JOB_BACKEND_CONSUMER_GROUP:ssabangpalbang-backend-photo-job-v1}
+      publish-timeout: ${PHOTO_JOB_PUBLISH_TIMEOUT:10s}
+      result-retry-backoff: ${PHOTO_JOB_RESULT_RETRY_BACKOFF:2s}
+      result-max-retries: ${PHOTO_JOB_RESULT_MAX_RETRIES:5}
+      outbox-poll-interval: ${PHOTO_JOB_OUTBOX_POLL_INTERVAL:1s}
+      batch-size: ${PHOTO_JOB_BATCH_SIZE:50}
+      dispatch-max-attempts: ${PHOTO_JOB_DISPATCH_MAX_ATTEMPTS:10}
+      dispatch-retry-initial-delay: ${PHOTO_JOB_DISPATCH_RETRY_INITIAL_DELAY:1s}
+      dispatch-retry-max-delay: ${PHOTO_JOB_DISPATCH_RETRY_MAX_DELAY:1m}
+      watchdog-interval: ${PHOTO_JOB_WATCHDOG_INTERVAL:30s}
+      pending-timeout: ${PHOTO_JOB_PENDING_TIMEOUT:5m}
+      processing-timeout: ${PHOTO_JOB_PROCESSING_TIMEOUT:5m}
+      max-user-retries: ${PHOTO_JOB_MAX_USER_RETRIES:3}
+    # BE-076 사진 초안 AI 분석(AI-004 관찰 → AI-005 항목 추천). AI 서버가 schemaVersion 2를 받게 배포된 뒤에 켠다.
+    photo-draft-analysis:
+      enabled: ${PHOTO_DRAFT_ANALYSIS_ENABLED:false}
+      max-candidates: ${PHOTO_DRAFT_ANALYSIS_MAX_CANDIDATES:200}
+      # 전체 목록 추천(schemaVersion 3). AI가 3을 받게 배포된 뒤 켠다.
+      catalog-suggestion-enabled: ${PHOTO_DRAFT_CATALOG_SUGGESTION_ENABLED:false}
+      max-catalog-candidates: ${PHOTO_DRAFT_MAX_CATALOG_CANDIDATES:300}
+  # INF-007(221) 거주 증빙 저장·열람·파기. 기본 꺼짐이며 운영 Compose에는 키를 두지 않는다(코드 기본값으로 꺼 둔다).
+  # 토큰은 MEDIA_GATEWAY_INTERNAL_TOKEN과 달라야 기동된다. 정책값 근거: PM-010:39(5분), #3(30일).
+  residence-evidence:
+    enabled: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_ENABLED:false}
+    gateway:
+      base-url: ${RESIDENCE_EVIDENCE_GATEWAY_BASE_URL:}
+      token: ${RESIDENCE_EVIDENCE_GATEWAY_TOKEN:}
+      connect-timeout: 3s
+      read-timeout: 10s
+    storage-hosts: ${RESIDENCE_EVIDENCE_STORAGE_HOSTS:}
+    reviewer-admin-ids: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_REVIEWER_ADMIN_IDS:}
+    view-url-max-ttl: 5m
+    upload-url-max-ttl: 15m
+    abandoned-upload-grace: 24h
+    retention-after-decision: 30d
+    allowed-content-types: image/jpeg,image/png
+    max-size-bytes: 10485760
+    destruction:
+      enabled: ${SSABANGPALBANG_RESIDENCE_EVIDENCE_DESTRUCTION_ENABLED:false}
+      poll-interval: 10m
+      batch-size: 100
+  # BE-032(S15P31F104-127) 위치정보 이용 기록 원장. 원장 기록은 끄는 설정이 없고 파기 스케줄러만 기본 꺼짐이다.
+  location-ledger:
+    # 미정(Q9): 144(사업자 지위) 결과 전 잠정값. 법정 기간으로 단정하지 않는다. 1~3650, 밖이면 기동 실패.
+    retention-days: ${SSABANGPALBANG_LOCATION_LEDGER_RETENTION_DAYS:180}
+    # 비면 관리자 열람 전원 거부(REVIEW 권한 + 이 목록).
+    viewer-admin-ids: ${SSABANGPALBANG_LOCATION_LEDGER_VIEWER_ADMIN_IDS:}
+    # 세션 종료 후 이 기간이 지난 임장 시작 위치 해시(field_visit_start_request)를 같은 파기 작업이 지운다(Q8).
+    start-fingerprint-retention-days: 30
+    purge:
+      enabled: ${SSABANGPALBANG_LOCATION_LEDGER_PURGE_ENABLED:false}
+      cron: "0 30 * * * *"   # Asia/Seoul, 회원 파기(정각)와 겹치지 않게
+      batch-size: 1000
   home:
     weather:
       forecast-base-url: https://api.open-meteo.com

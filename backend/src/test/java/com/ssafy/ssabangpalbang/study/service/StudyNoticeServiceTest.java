@@ -5,6 +5,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyNotice;
@@ -41,6 +42,7 @@ class StudyNoticeServiceTest {
     @Mock StudyMemberRepository studyMemberRepository;
     @Mock StudyNoticeRepository noticeRepository;
     @Mock StudyNoticeNotificationWriter notificationWriter;
+    @Mock UgcRulesAgreementService ugcRulesAgreementService;
     StudyNoticeService service;
 
     @BeforeEach
@@ -48,7 +50,8 @@ class StudyNoticeServiceTest {
         MockitoAnnotations.openMocks(this);
         service = new StudyNoticeService(
                 studyRepository, memberRepository, studyMemberRepository, noticeRepository,
-                notificationWriter);
+                notificationWriter,
+                ugcRulesAgreementService);
         when(memberRepository.findById(any())).thenAnswer(invocation -> {
             Long memberId = invocation.getArgument(0);
             return Optional.of(member(memberId, MemberStatus.ACTIVE, null));

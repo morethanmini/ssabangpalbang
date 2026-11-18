@@ -18,6 +18,8 @@ public interface FieldSessionRepository extends Repository<FieldSession, Long> {
 
     Optional<FieldSession> findByStudyId(Long studyId);
 
+    Optional<FieldSession> findById(Long id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT s

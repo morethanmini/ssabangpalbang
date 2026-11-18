@@ -6,13 +6,16 @@ import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistGenerationProgressSta
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistGenerationStage;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItem;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldRecord;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.VoiceSourceSpan;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -101,6 +104,12 @@ class FieldVisitChecklistPostgresConstraintTest {
     @Autowired
     private ChecklistGenerationProgressRepository generationProgressRepository;
 
+    @Autowired
+    private FieldRecordRepository fieldRecordRepository;
+
+    @Autowired
+    private TestEntityManager entityManager;
+
     private Long studyId;
     private Long memberId;
 
@@ -124,6 +133,110 @@ class FieldVisitChecklistPostgresConstraintTest {
         studyId = jdbcTemplate.queryForObject(
                 "SELECT id FROM study WHERE leader_id = ?", Long.class, memberId
         );
+    }
+
+    @Test
+    void 분배_후보는_그_세션의_본인_항목만_순서대로_조회한다() {
+        Long sessionId = insertFieldSession(studyId);
+        Long otherMemberId = insertMember("fieldvisit-other@example.com", "fv-other");
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        Checklist others = checklistRepository.saveAndFlush(Checklist.create(sessionId, otherMemberId, false));
+        ChecklistItem second = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "주차", "주차장 진입로", null, 2, null)
+        );
+        ChecklistItem first = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "놀이터", "놀이터 바닥", null, 1, null)
+        );
+        checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(others.getId(), "놀이터", "다른 사람 항목", null, 1, null)
+        );
+
+        assertThat(checklistItemRepository.findOwnedBySession(sessionId, memberId))
+                .extracting(ChecklistItem::getId)
+                .containsExactly(first.getId(), second.getId());
+    }
+
+    @Test
+    void 음성_분배_기록은_출처_범위를_JSON으로_저장하고_다시_읽는다() {
+        Long sessionId = insertFieldSession(studyId);
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        ChecklistItem item = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "놀이터", "놀이터 바닥", null, 1, null)
+        );
+        FieldRecord stt = fieldRecordRepository.saveAndFlush(FieldRecord.reconstructStt(
+                sessionId, item.getId(), memberId, "놀이터 바닥이 푹신해요.", FieldRecord.STT_STATUS_DONE,
+                "99999999-9999-4999-8999-999999999999", Instant.now()
+        ));
+        FieldRecord voice = fieldRecordRepository.saveAndFlush(FieldRecord.createFromVoice(
+                sessionId, item.getId(), memberId, "놀이터 바닥 푹신함", stt.getId(), "a".repeat(64),
+                List.of(new VoiceSourceSpan(0, 0, 13, 0, 4000), new VoiceSourceSpan(1, 2, 5, null, null)),
+                "88888888-8888-4888-8888-888888888888", "fp", Instant.now()
+        ));
+        entityManager.clear();
+
+        FieldRecord reloaded = fieldRecordRepository.findById(voice.getId()).orElseThrow();
+        assertThat(reloaded.getSourceRecordId()).isEqualTo(stt.getId());
+        assertThat(reloaded.getSourceSpans()).containsExactly(
+                new VoiceSourceSpan(0, 0, 13, 0, 4000), new VoiceSourceSpan(1, 2, 5, null, null)
+        );
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT jsonb_array_length(source_spans) FROM field_record WHERE id = ?", Integer.class, voice.getId()
+        )).isEqualTo(2);
+    }
+
+    @Test
+    void 출처는_TEXT_기록에만_넣을_수_있다() {
+        Long sessionId = insertFieldSession(studyId);
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        ChecklistItem item = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "놀이터", "놀이터 바닥", null, 1, null)
+        );
+        FieldRecord stt = fieldRecordRepository.saveAndFlush(FieldRecord.reconstructStt(
+                sessionId, item.getId(), memberId, "문장", FieldRecord.STT_STATUS_DONE,
+                "77777777-7777-4777-8777-777777777777", Instant.now()
+        ));
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE field_record SET source_record_id = id, source_version = 'v', source_spans = '[]'::jsonb "
+                        + "WHERE id = ?", stt.getId()
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void 출처_값은_일부만_넣을_수_없다() {
+        Long sessionId = insertFieldSession(studyId);
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        ChecklistItem item = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "놀이터", "놀이터 바닥", null, 1, null)
+        );
+        FieldRecord stt = fieldRecordRepository.saveAndFlush(FieldRecord.reconstructStt(
+                sessionId, item.getId(), memberId, "문장", FieldRecord.STT_STATUS_DONE,
+                "55555555-5555-4555-8555-555555555555", Instant.now()
+        ));
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO field_record (session_id, checklist_item_id, author_id, source_type, text_content, "
+                        + "client_request_id, source_record_id, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, 'TEXT', '글', '66666666-6666-4666-8666-666666666666', ?, now(), now())",
+                sessionId, item.getId(), memberId, stt.getId()
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void 체크리스트_항목의_선택_이유를_저장하고_다시_읽는다() {
+        Long sessionId = insertFieldSession(studyId);
+        Checklist mine = checklistRepository.saveAndFlush(Checklist.create(sessionId, memberId, false));
+        ChecklistItem withReason = checklistItemRepository.saveAndFlush(ChecklistItem.create(
+                mine.getId(), "관리", "외벽 상태", null, 1, null, "준공 30년이 넘은 단지라 관리 상태를 한 번 더 확인해요"
+        ));
+        ChecklistItem plain = checklistItemRepository.saveAndFlush(
+                ChecklistItem.create(mine.getId(), "교통", "역까지 거리", null, 2, null)
+        );
+        entityManager.clear();
+
+        assertThat(checklistItemRepository.findById(withReason.getId()).orElseThrow().getSelectionReason())
+                .isEqualTo("준공 30년이 넘은 단지라 관리 상태를 한 번 더 확인해요");
+        assertThat(checklistItemRepository.findById(plain.getId()).orElseThrow().getSelectionReason()).isNull();
     }
 
     private Long insertMember(String email, String nickname) {

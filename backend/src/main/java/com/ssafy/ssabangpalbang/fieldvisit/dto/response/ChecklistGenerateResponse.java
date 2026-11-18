@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.fieldvisit.dto.response;
 
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -31,7 +32,17 @@ public record ChecklistGenerateResponse(
             int displayOrder,
             boolean isCompleted,
             OffsetDateTime completedAt,
-            int recordCount
+            int recordCount,
+            String selectionReason,
+            ChecklistItemSource itemSource
     ) {
+
+        /** 출처를 모르는 기존 호출부와 호환한다. */
+        public GenerateItemResponse(Long checklistItemId, String title, String subtitle, int displayOrder,
+                                    boolean isCompleted, OffsetDateTime completedAt, int recordCount,
+                                    String selectionReason) {
+            this(checklistItemId, title, subtitle, displayOrder, isCompleted, completedAt, recordCount,
+                    selectionReason, null);
+        }
     }
 }

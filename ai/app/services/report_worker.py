@@ -11,7 +11,7 @@ from app.exceptions.report_evidence import ReportEvidenceLinkError
 from app.exceptions.report_generation import ReportGenerationError
 from app.exceptions.report_worker import ReportInputError
 from app.schemas.report_evidence import EvidenceLinkRequest, EvidenceLinkResult
-from app.schemas.report_generation import ReportGenerationResult
+from app.schemas.report_generation import ReportGeneration, ReportGenerationResult
 from app.schemas.report_input import NormalizedReportInput
 from app.schemas.report_request import ReportRequestedPayload
 from app.schemas.report_worker import (
@@ -611,15 +611,14 @@ class ReportWorker:
                     )
                 assert evidence_result is not None
             else:
-                return await self._fail(
-                    report_id=report_id,
-                    token=token,
-                    processing_attempt=processing_attempt,
-                    failed_stage=WorkerStage.REPORT_GENERATION,
-                    error_code=WorkerErrorCode.GENERATION_RESULT_INVALID,
-                    retryable=False,
-                    tracker=tracker,
+                # 근거로 연결할 의견이 하나도 없는 응답은 저장하지 않는다. 실패로 끝내면
+                # 사용자는 리포트를 영영 받지 못하므로, 데이터 부족 기본 리포트로 완료한다.
+                generation_result = build_insufficient_result(
+                    metrics=compute_metrics(normalized),
+                    categories=ordered_categories(normalized),
                 )
+                generation_result._generation = ReportGeneration(mode="STATIC")
+                evidence_result = EvidenceLinkResult(claims=[])
 
             await self._progress(
                 report_id,
@@ -636,6 +635,7 @@ class ReportWorker:
                         processing_attempt=processing_attempt,
                         generation_result=generation_result,
                         evidence_result=evidence_result,
+                        generation=generation_result._generation,
                     )
                 )
             except ReportBackendError as error:

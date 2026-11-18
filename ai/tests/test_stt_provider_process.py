@@ -111,3 +111,48 @@ async def test_hung_inference_is_killed_and_next_process_is_new() -> None:
         assert provider._process.pid != first_process.pid
     finally:
         service.close()
+
+
+def _segment_child(connection, _config) -> None:
+    from app.providers.stt_provider import TranscriptSegment, TranscriptWord, Transcription
+
+    try:
+        connection.send(("ready", None))
+        while True:
+            command = connection.recv()
+            if command[0] == "stop":
+                return
+            if command[0] == "transcribe":
+                word = TranscriptWord(0.1, 0.6, "구간")
+                connection.send(("result", Transcription(
+                    text="구간",
+                    segments=(TranscriptSegment(0.1, 0.6, "구간", (word,)),),
+                )))
+    except EOFError:
+        return
+    finally:
+        connection.close()
+
+
+def test_process_passes_segments_and_words_over_the_pipe(tmp_path: Path) -> None:
+    from app.providers.stt_provider import TranscriptSegment, TranscriptWord
+
+    provider = ProcessIsolatedSttProvider(
+        model="unused",
+        device="cpu",
+        compute_type="int8",
+        warmup_timeout_seconds=5,
+        _process_target=_segment_child,
+    )
+    audio_path = tmp_path / "audio.wav"
+    audio_path.touch()
+    try:
+        provider.warmup()
+        result = provider.transcribe(audio_path, "ko")
+    finally:
+        provider.close()
+
+    assert provider.supports_timestamps is True
+    assert result.segments == (
+        TranscriptSegment(0.1, 0.6, "구간", (TranscriptWord(0.1, 0.6, "구간"),)),
+    )

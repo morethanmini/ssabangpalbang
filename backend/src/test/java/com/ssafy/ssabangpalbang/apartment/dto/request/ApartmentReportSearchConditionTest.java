@@ -12,7 +12,9 @@ class ApartmentReportSearchConditionTest {
     @Test
     void 기본값과_경계값을_적용한다() {
         assertThat(ApartmentReportSearchCondition.of(1L, null, null))
-                .isEqualTo(new ApartmentReportSearchCondition(1L, 0, 20));
+                .isEqualTo(new ApartmentReportSearchCondition(1L, 0, 20, false));
+        assertThat(ApartmentReportSearchCondition.of(1L, null, null, true).publishedOnly())
+                .isTrue();
         assertThat(ApartmentReportSearchCondition.of(1L, 0, 1).size())
                 .isEqualTo(1);
         assertThat(ApartmentReportSearchCondition.of(1L, 0, 100).size())

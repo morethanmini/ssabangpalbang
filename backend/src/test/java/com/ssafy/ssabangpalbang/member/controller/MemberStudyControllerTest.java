@@ -263,7 +263,8 @@ class MemberStudyControllerTest {
                 3,
                 2,
                 false,
-                true
+                true,
+                false
         );
         return new PageResponse<>(List.of(response), 1, 0, 20, 1);
     }

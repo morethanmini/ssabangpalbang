@@ -23,9 +23,14 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
             @Param("recipientId") Long recipientId
     );
 
+    // BE-034 숨김 조건은 NotificationVisibility를 거쳐서만 쓴다(빈 차단 목록 대신 [0]을 넘긴다).
+    // actorId IS NULL을 먼저 두는 이유: NULL NOT IN (...)은 UNKNOWN이라 시스템 알림이 빠진다.
     @Query("SELECT n FROM Notification n "
             + "WHERE n.recipientId = :recipientId "
             + "AND n.id <= :snapshotMaxId "
+            + "AND (n.actorId IS NULL "
+            + "OR n.type NOT IN ('MESSAGE', 'MEMBER_FOLLOWED') "
+            + "OR n.actorId NOT IN :hiddenActorIds) "
             + "AND (:unreadOnly = false "
             + "OR n.isRead = false OR n.readAt > :snapshotAt) "
             + "AND (:lastNotificationId IS NULL "
@@ -49,7 +54,19 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
             @Param("lastUnreadGroup") Boolean lastUnreadGroup,
             @Param("lastSentAt") OffsetDateTime lastSentAt,
             @Param("lastNotificationId") Long lastNotificationId,
+            @Param("hiddenActorIds") List<Long> hiddenActorIds,
             Pageable pageable
+    );
+
+    @Query("SELECT COUNT(n) FROM Notification n "
+            + "WHERE n.recipientId = :recipientId "
+            + "AND n.isRead = false "
+            + "AND (n.actorId IS NULL "
+            + "OR n.type NOT IN ('MESSAGE', 'MEMBER_FOLLOWED') "
+            + "OR n.actorId NOT IN :hiddenActorIds)")
+    long countVisibleUnread(
+            @Param("recipientId") Long recipientId,
+            @Param("hiddenActorIds") List<Long> hiddenActorIds
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

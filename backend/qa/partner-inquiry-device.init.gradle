@@ -1,0 +1,18 @@
+// Explicit manual-device QA only. Use a new output directory for every run.
+// This does not change the normal test/postgresTest configuration unless loaded
+// with Gradle's -I option. No production endpoint, secret or data is used.
+def qaOutput = System.getProperty('fe025.device.dir')
+if (qaOutput == null || qaOutput.isBlank()) {
+    throw new GradleException('Set -Dfe025.device.dir to a fresh, local QA output directory')
+}
+allprojects {
+    plugins.withId('java') {
+        project.extensions.getByName('sourceSets').getByName('test').java.srcDir(project.file('qa/java'))
+    }
+    tasks.withType(Test).configureEach {
+        if (name == 'postgresTest') {
+            systemProperty 'fe025.device', 'true'
+            systemProperty 'fe025.device.dir', qaOutput
+        }
+    }
+}

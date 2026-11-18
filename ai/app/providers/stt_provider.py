@@ -32,8 +32,32 @@ class SttProviderError(Exception):
 
 
 @dataclass(frozen=True)
+class TranscriptWord:
+    """One recognized word; seconds from the start of the transcribed file."""
+
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(frozen=True)
+class TranscriptSegment:
+    """One recognized utterance; seconds from the start of the transcribed file.
+
+    ``words`` is filled only by providers with word timestamps; long-audio
+    chunking uses it to drop overlap copies word by word.
+    """
+
+    start: float
+    end: float
+    text: str
+    words: tuple[TranscriptWord, ...] = ()
+
+
+@dataclass(frozen=True)
 class Transcription:
     text: str
+    segments: tuple[TranscriptSegment, ...] = ()
 
 
 class SttProvider(ABC):
@@ -53,6 +77,15 @@ class SttProvider(ABC):
     def is_ready(self) -> bool:
         """Return whether this provider can accept inference work."""
         return True
+
+    @property
+    def supports_timestamps(self) -> bool:
+        """Whether transcriptions carry segment and word timestamps.
+
+        Long audio is split with overlap only when this is true; otherwise the
+        overlap text could not be told apart and would be stored twice.
+        """
+        return False
 
 
 class FasterWhisperProvider(SttProvider):
@@ -92,6 +125,10 @@ class FasterWhisperProvider(SttProvider):
     def warmup(self) -> None:
         self._get_model()
 
+    @property
+    def supports_timestamps(self) -> bool:
+        return True
+
     def transcribe(self, audio_path: Path, language: str) -> Transcription:
         model = self._get_model()
         try:
@@ -99,11 +136,30 @@ class FasterWhisperProvider(SttProvider):
                 str(audio_path),
                 language=language,
                 vad_filter=True,
+                word_timestamps=True,
             )
-            text = " ".join(segment.text.strip() for segment in segments if segment.text)
+            recognized = tuple(
+                TranscriptSegment(
+                    start=float(segment.start),
+                    end=float(segment.end),
+                    text=segment.text.strip(),
+                    words=tuple(
+                        TranscriptWord(
+                            start=float(word.start),
+                            end=float(word.end),
+                            text=word.word.strip(),
+                        )
+                        for word in (segment.words or ())
+                        if word.word and word.word.strip()
+                    ),
+                )
+                for segment in segments
+                if segment.text and segment.text.strip()
+            )
         except Exception as exc:
             raise SttProviderError("STT transcription failed") from exc
-        return Transcription(text=text.strip())
+        text = " ".join(segment.text for segment in recognized)
+        return Transcription(text=text.strip(), segments=recognized)
 
 
 class OpenAIWhisperProvider(SttProvider):
@@ -311,7 +367,7 @@ def _stt_provider_process_main(
                     Path(audio_path),
                     language,
                 )
-                connection.send(("result", transcription.text))
+                connection.send(("result", transcription))
             except SttProviderError:
                 connection.send(("error", "STT transcription failed"))
             except Exception:
@@ -426,7 +482,14 @@ class ProcessIsolatedSttProvider(SttProvider):
                 raise SttProviderError("STT model process exited") from exc
             if response != "result":
                 raise SttProviderError(detail or "STT transcription failed")
+            if isinstance(detail, Transcription):
+                return detail
             return Transcription(text=detail)
+
+    @property
+    def supports_timestamps(self) -> bool:
+        # The child process always runs FasterWhisperProvider.
+        return True
 
     def abort(self) -> None:
         self._dispose(graceful=False)

@@ -1,5 +1,6 @@
 package com.ssafy.ssabangpalbang.report.service;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.report.domain.Report;
@@ -23,6 +24,7 @@ public class ReportFailService {
     private final ReportProcessingTokenIssuer tokenIssuer;
     private final ReportFailurePayloadHasher payloadHasher;
     private final Clock clock;
+    private final AiExecutionRecorder executionRecorder;
 
     @Transactional
     public void fail(Long reportId, ReportFailRequest request) {
@@ -54,6 +56,8 @@ public class ReportFailService {
                 payloadHash,
                 now
         );
+        executionRecorder.reportFailed(reportId, request.processingAttempt(),
+                request.failedStage().name(), request.errorCode().name(), request.retryable());
     }
 
     private void requireSafeMessage(ReportFailRequest request) {

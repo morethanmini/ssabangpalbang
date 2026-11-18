@@ -1,14 +1,20 @@
-import BottomSheet, { BottomSheetFlatList } from '@gorhom/bottom-sheet';
+import { appAlert } from '@/components/AppDialog';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
+import BottomSheet, {
+  BottomSheetFlatList,
+  BottomSheetHandle,
+  type BottomSheetHandleProps,
+  type BottomSheetFlatListMethods,
+} from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
-import * as Location from 'expo-location';
-import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Location from '@/features/locationConsent/location';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Image,
-  Keyboard,
+  BackHandler,
   Linking,
   type ListRenderItem,
   Pressable,
@@ -41,20 +47,16 @@ import {
   DARK_GREEN_COLOR,
   MUTED_TEXT_COLOR,
   PRIMARY_COLOR,
-  SOFT_GREEN_COLOR,
-  SURFACE_COLOR,
 } from '@/constants/colors';
 import {
   searchApartments,
   type ApartmentSearchItem,
 } from '@/features/apartment/api/searchApartments';
-import { apartmentImageSource } from '@/features/apartment/apartmentImage';
 import {
   formatAreaLabel,
   formatDistance,
   formatPriceDetail,
   formatPriceLabel,
-  formatShortAddress,
 } from '@/features/apartment/format';
 import {
   getApartmentsInBounds,
@@ -69,13 +71,25 @@ import {
 } from '@/features/map/districtCluster';
 import { DistrictCountCard } from '@/features/map/DistrictCountCard';
 import { POI_LABEL_STYLE_OVERRIDE, useFacilityFilters } from '@/features/map/facilityFilters';
+import { toListErrorMessage } from '@/features/map/listErrorMessage';
 import { isMapSheetExpanded } from '@/features/map/mapSheetControls';
+import { ApartmentListCard as ApartmentRowItem } from '@/features/map/ApartmentListCard';
+import { useSponsoredAds, useAdvertisingSource } from '@/features/advertising/AdPlacements';
+import { usePresaleAdvertising } from '@/features/advertising/usePresaleAdvertising';
+import {
+  createAdViewportScheduler,
+  insertSponsoredRows,
+  type AdBounds,
+  type SponsoredContent,
+} from '@/features/advertising/adModel';
+import { SponsoredCard, SponsoredMarker } from '@/features/advertising/SponsoredCard';
 import {
   DISTRICT_MODE_MAX_ZOOM,
   MAP_TAB_CAMERA_BOUNDS,
   MAP_TAB_MIN_ZOOM_LEVEL,
 } from '@/lib/mapBounds';
 import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 type Coordinate = [number, number];
 
@@ -92,6 +106,8 @@ interface ApartmentMapItem {
   priceDetailLabel: string;
   /** 최근 정상 실거래가 있는지. 마커 라벨을 짧게 줄일지 판단하는 데 씁니다. */
   hasTransaction: boolean;
+  /** 공개 리포트 수(MENTOR-05). 검색 결과에는 없습니다. */
+  publishedReportCount?: number;
 }
 
 /**
@@ -111,6 +127,8 @@ interface ApartmentListRow {
   dongName: string | null;
   /** 검색 시 현재 위치를 함께 보냈을 때만. 예: 320m */
   distanceLabel: string | null;
+  /** 공개 리포트 수(MENTOR-05). 가시 영역 조회에만 있습니다. */
+  publishedReportCount?: number;
 }
 
 interface ViewportBounds {
@@ -212,10 +230,7 @@ function metersPerLongitudeDegree(latitude: number): number {
  * 단지들을 모두 담는 사각형. minSpanMeters 보다 좁으면 중심을 유지한 채 넓힙니다.
  * 단지가 없으면 null.
  */
-function boundingBoxOf(
-  apartments: ApartmentMapItem[],
-  minSpanMeters: number,
-): BoundingBox | null {
+function boundingBoxOf(apartments: ApartmentMapItem[], minSpanMeters: number): BoundingBox | null {
   if (apartments.length === 0) return null;
 
   const longitudes = apartments.map((apartment) => apartment.longitude);
@@ -292,6 +307,8 @@ const SHEET_SNAP_POINTS: (string | number)[] = [96, '35%', '65%', '100%'];
 
 /** 헤더를 눌렀을 때 펼쳐지는 높이. */
 const SHEET_EXPANDED_INDEX = SHEET_SNAP_POINTS.length - 1;
+/** 선택 광고의 설명·동작까지 볼 수 있도록 최소 65%까지 연다. */
+const SHEET_AD_SELECTION_INDEX = 2;
 
 /** 창(sheetWindow)·카드(sheetBackground)·유리 배경이 다 같은 모서리를 쓰도록 한곳에. */
 const SHEET_RADIUS = 28;
@@ -339,6 +356,7 @@ function toApartmentMapItem(item: ApartmentBoundsItem): ApartmentMapItem {
     recentPriceLabel: transaction ? formatPriceLabel(transaction.price) : '최근 거래 없음',
     priceDetailLabel: transaction ? formatPriceDetail(transaction.price) : '최근 실거래 정보 없음',
     hasTransaction: transaction !== null,
+    publishedReportCount: item.publishedReportCount,
   };
 }
 
@@ -350,6 +368,7 @@ function toListRowFromMapItem(apartment: ApartmentMapItem): ApartmentListRow {
     priceDetailLabel: apartment.priceDetailLabel,
     dongName: null,
     distanceLabel: null,
+    publishedReportCount: apartment.publishedReportCount,
   };
 }
 
@@ -392,9 +411,7 @@ function toListRowFromSearchItem(item: ApartmentSearchItem): ApartmentListRow {
     id: item.apartmentId,
     name: item.name,
     address: item.address,
-    priceDetailLabel: transaction
-      ? formatPriceDetail(transaction.price)
-      : '최근 실거래 정보 없음',
+    priceDetailLabel: transaction ? formatPriceDetail(transaction.price) : '최근 실거래 정보 없음',
     dongName: item.dongName,
     distanceLabel: formatDistance(item.distanceMeters),
   };
@@ -404,9 +421,7 @@ function deduplicateApartments(apartments: ApartmentMapItem[]): ApartmentMapItem
   return [...new Map(apartments.map((apartment) => [apartment.id, apartment])).values()];
 }
 
-function toApartmentFeatureCollection(
-  apartments: ApartmentMapItem[],
-): ApartmentFeatureCollection {
+function toApartmentFeatureCollection(apartments: ApartmentMapItem[]): ApartmentFeatureCollection {
   return {
     type: 'FeatureCollection',
     features: apartments.map((apartment) => ({
@@ -430,60 +445,44 @@ function toApartmentFeatureCollection(
 /** 빈 배열도 매 렌더 같은 참조를 유지해 FlatList 가 불필요하게 다시 그리지 않도록 합니다. */
 const EMPTY_LIST_ROWS: ApartmentListRow[] = [];
 
-function apartmentRowKeyExtractor(item: ApartmentListRow): string {
-  return String(item.id);
+function apartmentRowKeyExtractor(item: ApartmentListRow | SponsoredContent): string {
+  return `${typeof item.id === 'string' ? 'ad' : 'apartment'}-${item.id}`;
 }
 
-interface ApartmentRowItemProps {
-  apartment: ApartmentListRow;
-  isSelected: boolean;
-  onPress: (apartmentId: number) => void;
+function ApartmentSheetGrip(props: BottomSheetHandleProps) {
+  return <BottomSheetHandle {...props} accessible={false} accessibilityLabel="" accessibilityHint=""
+    style={styles.sheetHandleArea} indicatorStyle={styles.sheetGrip} />;
 }
-
-/**
- * 뷰포트 조회는 최대 500건까지 옵니다(실제로 강남 근처는 401건). BottomSheetScrollView
- * 안에서 .map() 으로 한 번에 마운트하면 화면에 6행 정도만 보여도 401개 Pressable/Image가
- * 전부 인스턴스화됐습니다. BottomSheetFlatList(가상화) + memo 로 실제로 보이는 행만
- * 마운트되게 합니다.
- */
-const ApartmentRowItem = memo(function ApartmentRowItem({
-  apartment,
-  isSelected,
-  onPress,
-}: ApartmentRowItemProps) {
-  return (
-    <Pressable
-      accessibilityLabel={`${apartment.name} 상세 보기`}
-      accessibilityRole="button"
-      onPress={() => onPress(apartment.id)}
-      style={({ pressed }) => [
-        styles.apartmentRow,
-        isSelected && styles.apartmentRowSelected,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Image source={apartmentImageSource(apartment.id)} style={styles.apartmentThumb} />
-      <View style={styles.apartmentRowMain}>
-        <Text numberOfLines={1} style={styles.apartmentName}>
-          {apartment.name}
-        </Text>
-        <Text numberOfLines={1} style={styles.apartmentDescription}>
-          {[apartment.distanceLabel, apartment.dongName, formatShortAddress(apartment.address)]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        <Text style={styles.apartmentPrice}>{apartment.priceDetailLabel}</Text>
-      </View>
-      <Ionicons color={MUTED_TEXT_COLOR} name="chevron-forward" size={20} />
-    </Pressable>
-  );
-});
 
 export default function MapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [adViewport, setAdViewport] = useState<AdBounds | null>(null);
+  const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
+  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(
+    AppState.currentState === 'active',
+  );
+  const [selectedAdId, setSelectedAdId] = useState<string | null>(null);
+  const inheritedAdvertisingSource = useAdvertisingSource();
+  const adViewportScheduler = useMemo(
+    () => createAdViewportScheduler(setAdViewport, VIEWPORT_DEBOUNCE_MS),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setIsAdvertisingFocused(true);
+      return () => setIsAdvertisingFocused(false);
+    }, []),
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setIsAdvertisingForeground(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
   const districtSummaryQuery = useDistrictSummary();
   const sheetRef = useRef<BottomSheet>(null);
+  const apartmentListRef = useRef<BottomSheetFlatListMethods>(null);
   const cameraRef = useRef<Mapbox.Camera>(null);
   const mapViewRef = useRef<Mapbox.MapView>(null);
   const apartmentSourceRef = useRef<Mapbox.ShapeSource>(null);
@@ -514,14 +513,18 @@ export default function MapScreen() {
   /** 최신 조회어. 입력 핸들러가 state 를 의존성으로 잡지 않고 비교하기 위한 값입니다. */
   const searchKeywordRef = useRef('');
 
-
   const [visibleApartments, setVisibleApartments] = useState<ApartmentMapItem[]>([]);
   // 마커·목록 탭이 모두 상세 화면으로 이동하도록 바뀌면서 선택 상태를 세팅하는 곳이 없어졌습니다.
   // 목록 행의 선택 하이라이트 배선은 남겨 두되(다시 필요해질 수 있음) 값은 항상 null 입니다.
   const [selectedApartment] = useState<ApartmentMapItem | null>(null);
-  const [hasLocationPermission, setHasLocationPermission] = useState(false);
-  const [locationPermissionState, setLocationPermissionState] =
-    useState<LocationPermissionState>('checking');
+  const [osLocationPermission, setHasLocationPermission] = useState(false);
+  const { allowed: serviceLocationAllowed } = useLocationConsent();
+  const hasLocationPermission = osLocationPermission && serviceLocationAllowed;
+  // core 빌드는 위치를 쓰지 않습니다. 확인 단계 없이 '권한 없음'으로 시작해 서울 기본
+  // 카메라에서 바로 조회하고, 권한 요청·내 위치 버튼·위치 안내 카드는 띄우지 않습니다.
+  const [locationPermissionState, setLocationPermissionState] = useState<LocationPermissionState>(
+    isCoreTrack ? 'denied' : 'checking',
+  );
   const [canAskLocationPermissionAgain, setCanAskLocationPermissionAgain] = useState(true);
   const [isLocationServiceEnabled, setIsLocationServiceEnabled] = useState<boolean | null>(null);
   const [isFollowingUser, setIsFollowingUser] = useState(false);
@@ -560,6 +563,14 @@ export default function MapScreen() {
   // 임장 지도와 같은 3버튼 구성: 2D/3D · 내 위치 · 시설 필터.
   const [is3dEnabled, setIs3dEnabled] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  useFocusEffect(useCallback(() => {
+    if (!isFilterOpen) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      setIsFilterOpen(false);
+      return true;
+    });
+    return () => listener.remove();
+  }, [isFilterOpen]));
   /**
    * 지도의 현재 방위(도, 0=정북). 회전이 멈춘 onMapIdle 에서만 갱신합니다. 0 이 아니면
    * 나침반 버튼을 띄우고, 누르면 정북으로 되돌립니다.
@@ -581,6 +592,7 @@ export default function MapScreen() {
   // 검색(FE-040 / BE-041). 입력값과 실제 조회어를 분리해 두어야 디바운스 중에도
   // 입력창이 즉시 반응합니다.
   const [searchInput, setSearchInput] = useState('');
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchResults, setSearchResults] = useState<ApartmentListRow[]>([]);
   /** 검색 결과 중 좌표가 있는 것들. 지도 마커로 그립니다. */
@@ -615,9 +627,7 @@ export default function MapScreen() {
   const restingSheetBottom =
     FLOATING_TAB_BAR_HEIGHT + Math.max(18, insets.bottom + 8) + SHEET_BOTTOM_GAP;
   const sheetWindowBottom =
-    isSearchFocused && keyboardHeight > 0
-      ? keyboardHeight + SHEET_BOTTOM_GAP
-      : restingSheetBottom;
+    isSearchFocused && keyboardHeight > 0 ? keyboardHeight + SHEET_BOTTOM_GAP : restingSheetBottom;
 
   /**
    * 키보드 높이를 '리액트 상태'로 받습니다. useAnimatedStyle 로 bottom 을 UI 스레드에서
@@ -644,9 +654,41 @@ export default function MapScreen() {
   const isNearby = listScope === 'nearby';
   /** 목록을 검색 API(BE-041)로 채우는 상태. 아니면 지도 영역 조회(BE-004)를 씁니다. */
   const isRemoteList = isSearching || isNearby;
-  const mapMode: MapMode =
-    isRemoteList || districtSummaryQuery.isError ? 'apartment' : zoomMode;
+  const mapMode: MapMode = isRemoteList || districtSummaryQuery.isError ? 'apartment' : zoomMode;
   const isDistrictMode = mapMode === 'district';
+  const advertisingContextActive =
+    isAdvertisingFocused &&
+    isAdvertisingForeground &&
+    !isSearchFocused &&
+    searchInput.trim().length === 0 &&
+    !isRemoteList &&
+    !isDistrictMode;
+  const appFeedEnabled = advertisingContextActive && inheritedAdvertisingSource === null;
+  const liveAdvertising = usePresaleAdvertising(adViewport, appFeedEnabled);
+  const effectiveAdvertisingSource = inheritedAdvertisingSource ?? liveAdvertising.source;
+  const { ads: mapAds, source: advertisingSource } = useSponsoredAds(
+    { placement: 'map', bounds: adViewport },
+    effectiveAdvertisingSource,
+  );
+  const { ads: listAds } = useSponsoredAds(
+    { placement: 'list', bounds: adViewport },
+    effectiveAdvertisingSource,
+  );
+  // 첫 bounds 요청은 source.ready에 의존하지 않는다.
+  const advertisingReady =
+    advertisingContextActive &&
+    (inheritedAdvertisingSource?.ready === true || liveAdvertising.requestEnabled);
+  useEffect(() => {
+    if (!advertisingReady) {
+      adViewportScheduler.cancel();
+      return;
+    }
+    const bounds = latestViewportBoundsRef.current;
+    if (bounds) adViewportScheduler.update(bounds, advertisingReady);
+    return () => adViewportScheduler.cancel();
+  }, [adViewportScheduler, advertisingReady]);
+  const selectedAd =
+    !isRemoteList && !isDistrictMode ? mapAds.find((ad) => ad.id === selectedAdId) : undefined;
 
   // 지도에 그릴 단지. 검색·내 주변일 때는 그 결과를, 아니면 가시 영역 조회 결과를 씁니다.
   const mapItems = isRemoteList ? searchMapItems : visibleApartments;
@@ -728,6 +770,8 @@ export default function MapScreen() {
   }, [handleLocationPermissionPress, hasLocationPermission, isLocationServiceEnabled]);
 
   useEffect(() => {
+    if (isCoreTrack) return;
+
     const requestInitialLocationPermission = async () => {
       const current = await Location.getForegroundPermissionsAsync();
       let result = current;
@@ -768,10 +812,13 @@ export default function MapScreen() {
         setInitialCameraZoomLevel(FOLLOW_ZOOM_LEVEL);
         setPendingFollowActivation(true);
       } catch (error) {
-        // 좌표를 못 구했으면 서울 기본값에서 추적을 켜서, 기존처럼 followUserLocation 이
-        // 알아서 내 위치로 옮겨가도록 둡니다.
-        console.warn('초기 위치를 가져오지 못했습니다.', error);
-        setIsFollowingUser(true);
+        // 오래됐거나 부정확한 위치를 현재 위치처럼 쓰지 않고 직접 검색을 유지합니다.
+        void error;
+        setIsFollowingUser(false);
+        appAlert(
+          '위치를 확인하지 못했어요',
+          '정확한 최신 위치를 확인한 뒤 내 위치 버튼으로 다시 시도해 주세요. 직접 단지 검색은 계속 이용할 수 있어요.',
+        );
       }
     };
 
@@ -790,6 +837,8 @@ export default function MapScreen() {
   }, [pendingFollowActivation]);
 
   useEffect(() => {
+    if (isCoreTrack) return;
+
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') return;
 
@@ -868,17 +917,19 @@ export default function MapScreen() {
    * 2D/3D 전환. 기울기를 주면 fill-extrusion 건물이 입체로 보입니다.
    * 임장 지도와 같은 35도를 씁니다.
    */
-  const toggleMapDimension = useCallback(() => {
-    const nextIs3dEnabled = !is3dEnabled;
-    setIs3dEnabled(nextIs3dEnabled);
-    moveCamera(() =>
-      cameraRef.current?.setCamera({
-        pitch: nextIs3dEnabled ? 35 : 0,
-        animationDuration: 450,
-        animationMode: 'easeTo',
-      }),
-    );
-  }, [is3dEnabled, moveCamera]);
+  const dimensionPitch = is3dEnabled ? 35 : 0;
+  const lastDimensionPitch = useRef(dimensionPitch);
+  const toggleMapDimension = useCallback(() => setIs3dEnabled(enabled => !enabled), []);
+  useEffect(() => {
+    // 최초 진입·추적 해제 때는 위치 검색이나 fitBounds가 예약한 이동을 방해하지 않는다.
+    if (lastDimensionPitch.current === dimensionPitch) return;
+    lastDimensionPitch.current = dimensionPitch;
+    // 추적 중에는 SDK가 setCamera를 무시하므로 아래 Camera의 followPitch로 적용한다.
+    // 자유 탐색에서는 중심·줌을 다시 지정하지 않고 기울기만 변경한다.
+    if (!isFollowingUser) {
+      cameraRef.current?.setCamera({ pitch: dimensionPitch, animationDuration: 450, animationMode: 'easeTo' });
+    }
+  }, [dimensionPitch, isFollowingUser]);
 
   /**
    * 나침반. 지도를 돌려 둔 상태에서 누르면 정북(heading=0)으로 되돌립니다. 추적 중이면
@@ -897,9 +948,7 @@ export default function MapScreen() {
   /** 위경도 사각형이 모두 들어오도록 맞춥니다. */
   const fitCameraToBox = useCallback(
     (box: BoundingBox) => {
-      moveCamera(() =>
-        cameraRef.current?.fitBounds(box.ne, box.sw, CAMERA_FIT_PADDING, 600),
-      );
+      moveCamera(() => cameraRef.current?.fitBounds(box.ne, box.sw, CAMERA_FIT_PADDING, 600));
     },
     [moveCamera],
   );
@@ -969,10 +1018,10 @@ export default function MapScreen() {
 
   const clearSearch = useCallback(() => {
     handleSearchInputChange('');
-    Keyboard.dismiss();
   }, [handleSearchInputChange]);
 
   const handleSearchFocus = useCallback(() => {
+    setSelectedAdId(null);
     isSearchFocusedRef.current = true;
     setIsSearchFocused(true);
     sheetIndexBeforeSearchFocusRef.current = currentSheetIndexRef.current;
@@ -1028,9 +1077,7 @@ export default function MapScreen() {
       } catch (error) {
         if (controller.signal.aborted) return;
         console.warn('아파트를 검색하지 못했습니다.', error);
-        setSearchErrorMessage(
-          error instanceof Error && error.message.length > 0 ? error.message : null,
-        );
+        setSearchErrorMessage(toListErrorMessage(error));
         setSearchState('error');
       }
     };
@@ -1038,7 +1085,7 @@ export default function MapScreen() {
     void runSearch();
 
     return () => controller.abort();
-  }, [fitCameraToApartments, listScope, nearbyOrigin, searchKeyword]);
+  }, [fitCameraToApartments, listScope, nearbyOrigin, searchKeyword, searchAttempt]);
 
   // 검색·내 주변으로 전환하면 결과가 가려지지 않게 시트를 펼칩니다.
   useEffect(() => {
@@ -1117,9 +1164,8 @@ export default function MapScreen() {
             console.warn('지도 영역의 아파트를 불러오지 못했습니다.', error);
             // 서버 메시지를 그대로 보여 줍니다. 조회 영역이 너무 넓을 때처럼
             // (APARTMENT_BOUNDS_TOO_LARGE) 사용자가 할 수 있는 행동이 담겨 있습니다.
-            setViewportErrorMessage(
-              error instanceof Error && error.message.length > 0 ? error.message : null,
-            );
+            // 네트워크 실패 원문(fetch failed ...)은 연결 안내로 바꿉니다.
+            setViewportErrorMessage(toListErrorMessage(error));
             setViewportState('error');
           } finally {
             if (viewportAbortControllerRef.current === controller) {
@@ -1163,10 +1209,7 @@ export default function MapScreen() {
 
   useEffect(() => {
     if (!districtSummaryQuery.isError) return;
-    console.warn(
-      '자치구별 아파트 집계를 불러오지 못했습니다.',
-      districtSummaryQuery.error,
-    );
+    console.warn('자치구별 아파트 집계를 불러오지 못했습니다.', districtSummaryQuery.error);
   }, [districtSummaryQuery.error, districtSummaryQuery.isError]);
 
   const handleMapIdle = useCallback(
@@ -1183,9 +1226,9 @@ export default function MapScreen() {
         sw: [...bounds.sw],
       };
       latestViewportBoundsRef.current = latestBounds;
+      adViewportScheduler.update(latestBounds, advertisingReady);
 
-      const nextZoomMode: MapMode =
-        zoom < DISTRICT_MODE_MAX_ZOOM ? 'district' : 'apartment';
+      const nextZoomMode: MapMode = zoom < DISTRICT_MODE_MAX_ZOOM ? 'district' : 'apartment';
       setZoomMode(nextZoomMode);
 
       if (isRemoteList) {
@@ -1205,6 +1248,8 @@ export default function MapScreen() {
       }
     },
     [
+      adViewportScheduler,
+      advertisingReady,
       cancelViewportQuery,
       districtSummaryQuery.isError,
       isRemoteList,
@@ -1272,6 +1317,7 @@ export default function MapScreen() {
 
   const handleApartmentSourcePress = useCallback(
     async (feature: PressedMapFeature | undefined) => {
+      setSelectedAdId(null);
       const properties = feature?.properties;
       const coordinates = feature?.geometry?.coordinates;
 
@@ -1308,6 +1354,7 @@ export default function MapScreen() {
 
   const handleDistrictCardPress = useCallback(
     (card: DistrictCard) => {
+      setSelectedAdId(null);
       moveCamera(() =>
         cameraRef.current?.setCamera({
           centerCoordinate: [card.longitude, card.latitude],
@@ -1340,53 +1387,74 @@ export default function MapScreen() {
   const isDistrictZoom = !isRemoteList && zoomMode === 'district';
 
   const handleRowPress = useCallback(
-    (apartmentId: number) => router.push(`/(app)/apartment/${apartmentId}`),
+    (apartmentId: number) => {
+      setSelectedAdId(null);
+      router.push(`/(app)/apartment/${apartmentId}`);
+    },
     [router],
   );
 
   const selectedApartmentId = selectedApartment?.id;
-  const renderApartmentRow = useCallback<ListRenderItem<ApartmentListRow>>(
-    ({ item }: { item: ApartmentListRow }) => (
-      <ApartmentRowItem
-        apartment={item}
-        isSelected={selectedApartmentId === item.id}
-        onPress={handleRowPress}
-      />
-    ),
-    [handleRowPress, selectedApartmentId],
+  const renderApartmentRow = useCallback<ListRenderItem<ApartmentListRow | SponsoredContent>>(
+    ({ item }) =>
+      'advertiserName' in item ? (
+        advertisingSource ? (
+          <SponsoredCard
+            key={item.id}
+            metricPlacement="LIST"
+            ad={item}
+            compact
+            onOpen={() => advertisingSource.open(item)}
+            onHide={() => advertisingSource.hide(item.id)}
+            onReport={advertisingSource.report}
+          />
+        ) : null
+      ) : (
+        <ApartmentRowItem
+          apartment={item}
+          isSelected={selectedApartmentId === item.id}
+          onPress={handleRowPress}
+        />
+      ),
+    [handleRowPress, selectedApartmentId, advertisingSource],
   );
 
   // 로딩·에러·빈 상태 문구. 세 상태 중 하나면 목록 대신 이 문구를 보여 줍니다
   // (BottomSheetFlatList 의 ListEmptyComponent).
+  const retryList = useCallback(() => {
+    if (isRemoteList) {
+      setSearchState('loading');
+      setSearchAttempt(n => n + 1);
+    } else if (latestViewportBoundsRef.current) {
+      lastBoundsSignatureRef.current = null;
+      scheduleViewportQuery(latestViewportBoundsRef.current);
+    }
+  }, [isRemoteList, scheduleViewportQuery]);
   const listPlaceholder = useMemo(() => {
     if (isDistrictMode) {
-      return (
-        <Text style={styles.sheetPlaceholder}>
-          지도를 확대하면 단지 목록이 보입니다
-        </Text>
-      );
+      return <Text style={styles.sheetPlaceholder}>지도를 확대하면 단지 목록이 보입니다</Text>;
     }
     if (listState === 'loading' && listRows.length === 0) {
       return <ActivityIndicator color={PRIMARY_COLOR} style={styles.sheetLoader} />;
     }
     if (listState === 'error') {
       return (
-        <Text style={styles.sheetPlaceholder}>
-          {listErrorMessage ??
-            (isRemoteList
-              ? '아파트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
-              : '아파트를 불러오지 못했습니다. 지도를 다시 움직여 주세요.')}
-        </Text>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.sheetPlaceholder}>{listErrorMessage ?? '아파트를 불러오지 못했어요. 연결 상태를 확인해 주세요.'}</Text>
+          <Pressable accessibilityRole="button" onPress={retryList} style={{ padding: 12 }}>
+            <Text style={{ color: '#205C42', fontWeight: '700' }}>다시 시도</Text>
+          </Pressable>
+        </View>
       );
     }
     if (listRows.length === 0) {
       return (
         <Text style={styles.sheetPlaceholder}>
           {isSearching
-            ? `'${searchKeyword}'와 일치하는 아파트가 없습니다. 다른 검색어를 입력해 보세요.`
+            ? `'${searchKeyword}'와 일치하는 아파트가 없습니다. 현재는 서울 지역만 지원해요. 다른 검색어를 입력해 보세요.`
             : isNearby
               ? `${nearbyPrefix} 안에 등록된 아파트가 없습니다. '지도 영역'으로 넓혀 보세요.`
-              : '현재 영역에 표시할 아파트가 없습니다. 지도를 옮기거나 확대해 보세요.'}
+              : '현재 영역에 표시할 아파트가 없습니다. 현재는 서울 지역만 지원해요. 지도를 옮기거나 확대해 보세요.'}
         </Text>
       );
     }
@@ -1394,8 +1462,8 @@ export default function MapScreen() {
   }, [
     isNearby,
     isDistrictMode,
-    isRemoteList,
     isSearching,
+    retryList,
     listErrorMessage,
     listRows.length,
     listState,
@@ -1403,7 +1471,35 @@ export default function MapScreen() {
     searchKeyword,
   ]);
 
-  const listData = isDistrictMode || listPlaceholder ? EMPTY_LIST_ROWS : listRows;
+  const organicListData = isDistrictMode || listPlaceholder ? EMPTY_LIST_ROWS : listRows;
+  const listData = insertSponsoredRows(
+    organicListData,
+    listAds,
+    isRemoteList ? null : (advertisingSource?.listGap ?? null),
+    {
+      headerId: selectedAd?.id,
+      maxCount:
+        (advertisingSource?.placements?.list?.policy ?? advertisingSource?.policy)?.maxCount ??
+        null,
+    },
+  );
+  // 실제 지도 마커/삽입된 카드만 기기 내 재노출 기록에 포함한다. 과금 노출은 아니다.
+  const presentedAdIds = [
+    ...new Set([
+      ...mapAds.map((ad) => ad.id),
+      ...listData
+        .filter((row): row is SponsoredContent => typeof row.id === 'string')
+        .map((ad) => ad.id),
+      ...(selectedAd ? [selectedAd.id] : []),
+    ]),
+  ]
+    .sort()
+    .join(',');
+  const presentPresaleAds = liveAdvertising.present;
+  useEffect(() => {
+    if (!inheritedAdvertisingSource)
+      presentPresaleAds(presentedAdIds ? presentedAdIds.split(',') : []);
+  }, [inheritedAdvertisingSource, presentPresaleAds, presentedAdIds]);
 
   const sheetSubtitle = isDistrictZoom
     ? districtSummaryQuery.isLoading
@@ -1413,18 +1509,18 @@ export default function MapScreen() {
         : `서울 전체 ${districtSummaryQuery.data.totalApartmentCount.toLocaleString('ko-KR')}개 단지`
     : isRemoteList
       ? searchState === 'loading'
-      ? isSearching
-        ? '검색 중...'
-        : '내 주변을 찾는 중...'
-      : searchState === 'error'
-        ? '불러오지 못했습니다'
-        : searchState === 'empty'
-          ? isNearby
-            ? `${nearbyPrefix} · 단지가 없습니다`
-            : '검색 결과가 없습니다'
-          : isNearby
-            ? `${nearbyPrefix} · ${countLabel}`
-            : countLabel
+        ? isSearching
+          ? '검색 중...'
+          : '내 주변을 찾는 중...'
+        : searchState === 'error'
+          ? '불러오지 못했습니다'
+          : searchState === 'empty'
+            ? isNearby
+              ? `${nearbyPrefix} · 단지가 없습니다`
+              : '검색 결과가 없습니다'
+            : isNearby
+              ? `${nearbyPrefix} · ${countLabel}`
+              : countLabel
       : viewportState === 'loading'
         ? '불러오는 중...'
         : viewportState === 'empty'
@@ -1433,16 +1529,19 @@ export default function MapScreen() {
             ? '불러오지 못했습니다'
             : `현재 영역 ${visibleApartments.length}개 단지`;
 
+  const ornamentTop = insets.top + TOP_OVERLAY_TOP_GAP + TOP_OVERLAY_HEIGHT + 8;
+
   return (
     <View style={styles.container}>
       <Mapbox.MapView
         ref={mapViewRef}
         style={styles.map}
-        // 임장 지도(field/[sessionId].tsx)와 같은 커스텀 스타일 재사용 — 한글 라벨
-        // 우선순위 + 3D 건물. 이 지도는 pitch 가 항상 0 이라 건물이 압출돼 있어도
-        // 위에서 내려다보는 모양은 평면 폴리곤과 시각적으로 동일합니다.
+        // 임장 지도와 같은 한글 라벨·건물 스타일. 수동 기울이기 대신 2D/3D 컨트롤을 쓴다.
         styleJSON={MAP_STYLE_JSON}
         scaleBarEnabled={false}
+        // 기본 위치(왼쪽·오른쪽 아래)는 하단 시트와 탭바에 가려져, 검색창 아래로 올린다.
+        logoPosition={{ top: ornamentTop, left: 16 }}
+        attributionPosition={{ top: ornamentTop, left: 108 }}
         zoomEnabled
         scrollEnabled
         rotateEnabled
@@ -1467,16 +1566,15 @@ export default function MapScreen() {
           zoomLevel={initialCameraZoomLevel}
           minZoomLevel={MAP_TAB_MIN_ZOOM_LEVEL}
           maxBounds={MAP_TAB_CAMERA_BOUNDS}
-          pitch={0}
           // heading 은 선언적으로 고정하지 않습니다. 여기에 heading={0} 을 두면 rnmapbox 가
           // 카메라 방위를 계속 0 으로 되돌려, rotateEnabled 로 돌려도 onMapIdle 이 항상
           // heading≈0 을 보고합니다(나침반이 돌지 않던 원인). 정북 복귀는 나침반 버튼의
           // resetMapHeading 이 명령형(setCamera)으로 처리합니다.
           animationMode="none"
-          followUserLocation={isFollowingUser}
+          followUserLocation={isFollowingUser && hasLocationPermission}
           followUserMode={Mapbox.UserTrackingMode.Follow}
           followZoomLevel={FOLLOW_ZOOM_LEVEL}
-          followPitch={0}
+          followPitch={dimensionPitch}
         />
 
         {hasLocationPermission && isLocationServiceEnabled && (
@@ -1517,6 +1615,28 @@ export default function MapScreen() {
           style={{ visibility: layerVisibility }}
         />
 
+        {!isDistrictMode &&
+          !isRemoteList &&
+          mapAds.map((ad) =>
+            ad.location ? (
+              <Mapbox.MarkerView
+                key={`ad-${ad.id}`}
+                coordinate={[ad.location.longitude, ad.location.latitude]}
+              >
+                <SponsoredMarker
+                  ad={ad}
+                  selected={ad.id === selectedAdId}
+                  onPress={() => {
+                    setSelectedAdId(ad.id);
+                    apartmentListRef.current?.scrollToOffset({ offset: 0, animated: false });
+                    sheetRef.current?.snapToIndex(
+                      Math.max(currentSheetIndexRef.current, SHEET_AD_SELECTION_INDEX),
+                    );
+                  }}
+                />
+              </Mapbox.MarkerView>
+            ) : null,
+          )}
         <Mapbox.Images
           images={{
             'apartment-price-marker': {
@@ -1561,7 +1681,7 @@ export default function MapScreen() {
             filter={['has', 'point_count']}
             style={{
               circleColor: '#D5F7D8',
-              circleOpacity: 0.70,
+              circleOpacity: 0.7,
               circleRadius: [
                 'interpolate',
                 ['linear'],
@@ -1691,39 +1811,47 @@ export default function MapScreen() {
           )}
         </View>
 
-
-        {(locationPermissionState === 'denied' || isLocationServiceEnabled === false) && (
-          <View style={styles.locationPermissionCard}>
-            <View style={styles.locationPermissionCopy}>
-              <Text style={styles.locationPermissionTitle}>
-                {isLocationServiceEnabled === false
-                  ? '휴대폰 위치 기능이 꺼져 있어요'
-                  : '현재 위치를 표시할 수 없어요'}
-              </Text>
-              <Text style={styles.locationPermissionDescription}>
-                {isLocationServiceEnabled === false
-                  ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
-                  : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
-              </Text>
+        {!isCoreTrack &&
+          (locationPermissionState === 'denied' ||
+            !serviceLocationAllowed ||
+            isLocationServiceEnabled === false) && (
+            <View style={styles.locationPermissionCard}>
+              <View style={styles.locationPermissionCopy}>
+                <Text style={styles.locationPermissionTitle}>
+                  {isLocationServiceEnabled === false
+                    ? '휴대폰 위치 기능이 꺼져 있어요'
+                    : !serviceLocationAllowed
+                      ? '위치 이용 동의를 확인해 주세요'
+                      : '현재 위치를 표시할 수 없어요'}
+                </Text>
+                <Text style={styles.locationPermissionDescription}>
+                  {isLocationServiceEnabled === false
+                    ? '내 위치와 주변 아파트를 보려면 휴대폰 위치 기능을 켜 주세요.'
+                    : !serviceLocationAllowed
+                      ? '위치정보 이용에 동의하면 내 위치를 표시해요. 직접 단지 검색은 동의 없이 이용할 수 있어요.'
+                      : '내 위치와 주변 아파트를 보려면 위치 권한을 허용해 주세요.'}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleLocationPermissionPress}
+                style={({ pressed }) => [
+                  styles.locationPermissionButton,
+                  pressed && styles.locationPermissionButtonPressed,
+                ]}
+              >
+                <Text style={styles.locationPermissionButtonText}>
+                  {isLocationServiceEnabled === false
+                    ? '위치 켜기'
+                    : !serviceLocationAllowed
+                      ? '동의 확인'
+                      : canAskLocationPermissionAgain
+                        ? '다시 요청'
+                        : '설정 열기'}
+                </Text>
+              </Pressable>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleLocationPermissionPress}
-              style={({ pressed }) => [
-                styles.locationPermissionButton,
-                pressed && styles.locationPermissionButtonPressed,
-              ]}
-            >
-              <Text style={styles.locationPermissionButtonText}>
-                {isLocationServiceEnabled === false
-                  ? '위치 켜기'
-                  : canAskLocationPermissionAgain
-                    ? '다시 요청'
-                    : '설정 열기'}
-              </Text>
-            </Pressable>
-          </View>
-        )}
+          )}
       </View>
 
       {/*
@@ -1752,16 +1880,18 @@ export default function MapScreen() {
           <Text style={styles.dimensionLabel}>{is3dEnabled ? '3D' : '2D'}</Text>
         </GlassIconButton>
 
-        <GlassIconButton
-          accessibilityLabel={isFollowingUser ? '위치 추적 끄기' : '내 위치로 이동'}
-          onPress={handleLocateMePress}
-        >
-          <Ionicons
-            color={CONTROL_ICON_COLOR}
-            name="locate-outline"
-            size={GLASS_ICON_BUTTON_ICON_SIZE}
-          />
-        </GlassIconButton>
+        {!isCoreTrack && (
+          <GlassIconButton
+            accessibilityLabel={isFollowingUser ? '위치 추적 끄기' : '내 위치로 이동'}
+            onPress={handleLocateMePress}
+          >
+            <Ionicons
+              color={CONTROL_ICON_COLOR}
+              name="locate-outline"
+              size={GLASS_ICON_BUTTON_ICON_SIZE}
+            />
+          </GlassIconButton>
+        )}
 
         <GlassIconButton
           accessibilityLabel="지도 시설 필터 열기"
@@ -1828,6 +1958,8 @@ export default function MapScreen() {
       >
         <BottomSheet
           ref={sheetRef}
+          accessible={false}
+          accessibilityLabel="아파트 목록"
           animatedIndex={sheetAnimatedIndex}
           // 접힘(헤더만) → 35% → 65% → 창 전체. 끌다 놓으면 가장 가까운 단계로 붙습니다.
           snapPoints={SHEET_SNAP_POINTS}
@@ -1841,16 +1973,18 @@ export default function MapScreen() {
           // 배경은 backgroundComponent(유리→그라디언트)가 직접 그리므로, backgroundStyle 은
           // 안 넘깁니다 — 둘 다 넘기면 같은 borderRadius·테두리를 두 번 적용하게 됩니다.
           backgroundComponent={MapSheetBackground}
-          handleIndicatorStyle={styles.sheetGrip}
+          handleComponent={ApartmentSheetGrip}
           // 시트를 끌어 올리고 내리는 손잡이 영역을 넉넉히 잡아 드래그로 잡기 쉽게 합니다.
           handleStyle={styles.sheetHandleArea}
           onChange={(index) => {
             currentSheetIndexRef.current = index;
             setIsSheetExpanded(isMapSheetExpanded(index));
+            if (index === 0) setSelectedAdId(null);
           }}
         >
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={isSheetExpanded ? '아파트 목록 접기' : '아파트 목록 펼치기'}
             accessibilityState={{ expanded: isSheetExpanded }}
             onPress={() =>
               sheetRef.current?.snapToIndex(isSheetExpanded ? 0 : SHEET_EXPANDED_INDEX)
@@ -1865,7 +1999,9 @@ export default function MapScreen() {
           >
             <SheetHandleIconBadge iconName="business" />
             <View style={styles.sheetHeading}>
-              <Text style={styles.sheetTitle}>{isSearching ? '검색 결과' : '내 주변 아파트'}</Text>
+              <Text style={styles.sheetTitle}>
+                {isSearching ? '검색 결과' : isCoreTrack ? '지도 속 아파트' : '내 주변 아파트'}
+              </Text>
               <Text style={styles.sheetSubtitle}>{sheetSubtitle}</Text>
             </View>
             <Ionicons
@@ -1877,6 +2013,7 @@ export default function MapScreen() {
           </Pressable>
 
           <BottomSheetFlatList
+            ref={apartmentListRef}
             contentContainerStyle={styles.sheetListContent}
             data={listData}
             extraData={selectedApartmentId}
@@ -1884,6 +2021,20 @@ export default function MapScreen() {
             keyExtractor={apartmentRowKeyExtractor}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={listPlaceholder}
+            ListHeaderComponent={
+              selectedAd && advertisingSource ? (
+                <SponsoredCard
+                  key={selectedAd.id}
+                  metricPlacement="MAP"
+                  ad={selectedAd}
+                  compact
+                  onDismiss={() => setSelectedAdId(null)}
+                  onOpen={() => advertisingSource.open(selectedAd)}
+                  onHide={() => advertisingSource.hide(selectedAd.id)}
+                  onReport={advertisingSource.report}
+                />
+              ) : null
+            }
             maxToRenderPerBatch={12}
             renderItem={renderApartmentRow}
             windowSize={7}
@@ -2026,16 +2177,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  apartmentName: {
-    color: '#011D4E',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  apartmentDescription: {
-    marginTop: 4,
-    color: '#5E6A72',
-    fontSize: 12,
-  },
   // 뷰포트 아파트 목록 시트(FE-007). @gorhom/bottom-sheet 의존성을 새로 넣지 않고
   // 하단 고정 패널 + 접기/펼치기로 처리합니다.
   // 지도 컨트롤 세로 묶음. top 은 검색바 높이에 맞춰 인라인으로 줍니다.
@@ -2056,7 +2197,8 @@ const styles = StyleSheet.create({
   filterPanel: {
     position: 'absolute',
     right: 16 + GLASS_ICON_BUTTON_SIZE + 10,
-    zIndex: 26,
+    // 열린 패널만 목록 위로 올린다. 닫았을 때 지도·목록의 터치 순서는 그대로다.
+    zIndex: SHEET_LAYER_Z_INDEX + 1,
   },
   // 시트를 잘라 내는 창. top/bottom 은 노치·탭 바에 맞춰 인라인으로 줍니다.
   sheetWindow: {
@@ -2117,33 +2259,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
     color: MUTED_TEXT_COLOR,
-  },
-  apartmentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: BORDER_COLOR,
-    backgroundColor: SURFACE_COLOR,
-  },
-  apartmentRowSelected: {
-    borderColor: PRIMARY_COLOR,
-    backgroundColor: SOFT_GREEN_COLOR,
-  },
-  apartmentRowMain: { flex: 1, gap: 2 },
-  apartmentThumb: {
-    width: 56,
-    height: 56,
-    borderRadius: 12,
-    resizeMode: 'cover',
-  },
-  apartmentPrice: {
-    marginTop: 2,
-    fontSize: 15,
-    fontWeight: '700',
-    color: DARK_GREEN_COLOR,
   },
   pressed: { opacity: 0.6 },
 });

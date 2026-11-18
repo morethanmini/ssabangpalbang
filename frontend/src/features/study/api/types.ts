@@ -163,6 +163,8 @@ export interface UpdateStudyDetailsInput {
   title?: string;
   goal?: string;
   intro?: string;
+  /** 최대 참여 인원(스터디장 포함) 1~20. 현재 참여 인원보다 적게 줄일 수 없습니다. */
+  capacity?: number;
 }
 
 export interface UpdateStudyDetailsResult {
@@ -170,6 +172,13 @@ export interface UpdateStudyDetailsResult {
   title: string;
   goal: string;
   intro: string | null;
+  capacity: number;
+}
+
+export interface CancelStudyResult {
+  studyId: number;
+  status: 'CANCELED';
+  canceledAt: string;
 }
 
 export interface RecruitmentCloseResult {

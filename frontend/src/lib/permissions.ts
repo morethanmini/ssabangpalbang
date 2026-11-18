@@ -1,14 +1,16 @@
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { appAlert } from '@/components/AppDialog';
+import { locationConsent } from '@/features/locationConsent/service';
+import { locationPermissionMessage } from '@/lib/locationPermissionCopy';
+import { releaseTrack } from '@/lib/releaseTrack';
 
 export type PermissionKind = 'location' | 'camera' | 'photo' | 'notification' | 'microphone';
 
 const BEFORE_REQUEST_COPY: Record<PermissionKind, { title: string; message: string }> = {
   location: {
     title: '위치 권한이 필요해요',
-    message:
-      '주변 아파트를 지도에 표시하고, 임장 시작 시 대상 아파트 근처인지 확인하기 위해 위치 정보를 사용해요. 위치는 확인 목적으로만 사용하고 저장하지 않아요.',
+    message: locationPermissionMessage(releaseTrack, Platform.OS),
   },
   camera: {
     title: '카메라 권한이 필요해요',
@@ -53,7 +55,22 @@ const PERMANENTLY_DENIED_COPY: Record<PermissionKind, { title: string; message: 
   },
 };
 
-export function explainBeforeRequest(kind: PermissionKind): Promise<boolean> {
+export async function explainBeforeRequest(kind: PermissionKind): Promise<boolean> {
+  if (kind === 'location') {
+    if (releaseTrack === 'core') return false;
+    if (!locationConsent.allowed()) {
+      // OS 권한이 이미 허용돼 있어도 서비스 동의가 없으면 이 고지를 먼저 보여 준다.
+      try {
+        return await locationConsent.ensure();
+      } catch {
+        appAlert(
+          '위치 이용을 시작하지 못했어요',
+          '서비스 동의 상태를 확인하지 못했어요. 설정에서 다시 시도해 주세요. 직접 단지 검색은 계속 이용할 수 있어요.',
+        );
+        return false;
+      }
+    }
+  }
   const copy = BEFORE_REQUEST_COPY[kind];
 
   return new Promise((resolve) => {

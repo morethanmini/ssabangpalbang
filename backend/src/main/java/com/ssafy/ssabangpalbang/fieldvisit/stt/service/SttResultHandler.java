@@ -80,6 +80,11 @@ public class SttResultHandler {
                 result.textContent(),
                 result.completedAt()
         );
+        persistenceRepository.insertTranscriptSegments(
+                fieldRecordId,
+                result.segments(),
+                result.completedAt()
+        );
         String objectKey = persistenceRepository.markAudioDeleted(
                 job.getAudioFileId(),
                 result.completedAt()

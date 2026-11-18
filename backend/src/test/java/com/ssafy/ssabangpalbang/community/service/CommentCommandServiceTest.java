@@ -17,6 +17,9 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,6 +69,15 @@ class CommentCommandServiceTest {
     private CommentQueryRepository commentQueryRepository;
     @Mock
     private Clock clock;
+
+    @Mock
+    private CommunityTextModerationService textModerationService;
+
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
 
     @InjectMocks
     private CommentCommandService commentCommandService;
@@ -229,6 +241,7 @@ class CommentCommandServiceTest {
         ReflectionTestUtils.setField(post, "authorId", null);
         ReflectionTestUtils.setField(post, "autoReport", true);
         ReflectionTestUtils.setField(post, "reportId", 81L);
+        when(postQueryRepository.isVisible(POST_ID)).thenReturn(true);
         stubSavedComment();
         when(postQueryRepository.findInteractions(POST_ID, MEMBER_ID))
                 .thenReturn(Optional.of(new PostInteractionRow(
@@ -247,6 +260,26 @@ class CommentCommandServiceTest {
         );
 
         assertThat(response.comment().isPostAuthor()).isFalse();
+    }
+
+    @Test
+    void 내가_차단한_작성자의_글에는_댓글을_달_수_없다() {
+        ReflectionTestUtils.setField(post, "authorId", 99L);
+        when(memberBlockRepository.exists(MEMBER_ID, 99L)).thenReturn(true);
+
+        assertPostNotFound();
+        verifyNoInteractions(postCommentRepository, ugcRulesAgreementService);
+    }
+
+    @Test
+    void 원본_스터디가_삭제_취소된_자동_리포트_글에는_댓글을_달_수_없다() {
+        ReflectionTestUtils.setField(post, "authorId", null);
+        ReflectionTestUtils.setField(post, "autoReport", true);
+        ReflectionTestUtils.setField(post, "reportId", 81L);
+        when(postQueryRepository.isVisible(POST_ID)).thenReturn(false);
+
+        assertPostNotFound();
+        verifyNoInteractions(postCommentRepository);
     }
 
     @Test

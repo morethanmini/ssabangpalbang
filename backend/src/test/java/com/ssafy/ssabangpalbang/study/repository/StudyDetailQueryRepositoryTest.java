@@ -32,6 +32,8 @@ class StudyDetailQueryRepositoryTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(entityManager).createNativeQuery(sql.capture());
         assertThat(sql.getValue()).contains("cm.sender_id IS DISTINCT FROM :memberId");
+        // BE-035: 채팅방 unread-count와 같은 개인 차단 기준(실제 집계는 StudyUnreadChatBlockPostgresTest)
+        assertThat(sql.getValue()).contains("mb.blocker_id = :memberId", "mb.blocked_id = cm.sender_id");
         verify(query).setParameter("memberId", 42L);
     }
 }

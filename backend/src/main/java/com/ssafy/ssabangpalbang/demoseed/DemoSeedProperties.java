@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
  * 유저 테스트(시연)용 데이터 시더 설정.
  *
  * <p>{@code demoseed} 프로파일에서만 로드된다. 프로파일이 없으면 빈으로도 등록되지 않아
- * 평소 기동에 영향이 없다({@code ApartmentDataLoadRunner}와 같은 방식).</p>
+ * 평소 기동에 영향이 없다.</p>
  */
 @ConfigurationProperties(prefix = "demoseed")
 public class DemoSeedProperties {

@@ -41,7 +41,7 @@ public class RestChecklistAiClient implements ChecklistAiClient {
                         "FastAPI returned an empty body"
                 );
             }
-            return response;
+            return withoutSelectionReasons(response);
         } catch (RestClientResponseException exception) {
             int status = exception.getStatusCode().value();
             if (status >= 500) {
@@ -86,5 +86,16 @@ public class RestChecklistAiClient implements ChecklistAiClient {
             current = current.getCause();
         }
         return false;
+    }
+
+    /** AI-009 선택 이유는 서버가 단지 특성으로만 붙인다. AI 생성 응답에 섞여 와도 버린다. */
+    private static ChecklistAiGenerateResponse withoutSelectionReasons(ChecklistAiGenerateResponse response) {
+        if (response.items() == null) {
+            return response;
+        }
+        return new ChecklistAiGenerateResponse(response.items().stream()
+                .map(item -> item == null ? null : new ChecklistAiGenerateResponse.Item(
+                        item.category(), item.title(), item.subtitle(), item.displayOrder(), item.example()))
+                .toList());
     }
 }

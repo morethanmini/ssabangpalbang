@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,6 +53,8 @@ class ReportAcquireServiceTest {
     @Mock
     private ReportProcessingTokenIssuer tokenIssuer;
 
+    private final com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder executionRecorder =
+            org.mockito.Mockito.mock(com.ssafy.ssabangpalbang.aiexecution.AiExecutionRecorder.class);
     private ReportAcquireService service;
 
     @BeforeEach
@@ -62,8 +65,43 @@ class ReportAcquireServiceTest {
                 reportRepository,
                 tokenIssuer,
                 new ReportInternalProperties("internal", Duration.ofMinutes(30)),
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                executionRecorder
         );
+    }
+
+    @Test
+    void 처리권_획득은_시도_번호와_리스_재선점_여부로_기록한다() {
+        stubValidSource();
+        when(reportRepository.findByStudyIdForUpdate(STUDY_ID))
+                .thenReturn(Optional.empty());
+        when(tokenIssuer.issue())
+                .thenReturn(new ReportProcessingToken(RAW_TOKEN, TOKEN_HASH));
+        when(reportRepository.saveAndFlush(any(Report.class)))
+                .thenAnswer(invocation -> withId(invocation.getArgument(0), REPORT_ID));
+
+        service.acquire(request());
+
+        verify(executionRecorder).reportAcquired(STUDY_ID, SESSION_ID, REPORT_ID, 1, false);
+    }
+
+    @Test
+    void 만료된_Lease_재선점은_재선점으로_기록하고_유효한_Lease는_기록하지_않는다() {
+        stubValidSource();
+        Report report = report(ReportStatus.IN_PROGRESS, 2);
+        ReflectionTestUtils.setField(report, "processingLeaseExpiresAt", NOW.plusSeconds(120));
+        when(reportRepository.findByStudyIdForUpdate(STUDY_ID))
+                .thenReturn(Optional.of(report));
+        service.acquire(request());
+        verifyNoInteractions(executionRecorder);
+
+        ReflectionTestUtils.setField(report, "processingLeaseExpiresAt", NOW.minusSeconds(1));
+        when(tokenIssuer.issue())
+                .thenReturn(new ReportProcessingToken(RAW_TOKEN, TOKEN_HASH));
+        when(reportRepository.saveAndFlush(report)).thenReturn(report);
+        service.acquire(request());
+
+        verify(executionRecorder).reportAcquired(STUDY_ID, SESSION_ID, REPORT_ID, 3, true);
     }
 
     @Test

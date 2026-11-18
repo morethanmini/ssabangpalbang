@@ -425,7 +425,8 @@ class ReportRetryServiceTest {
                 null,
                 null,
                 OFFSET_NOW.minusMinutes(70),
-                OFFSET_NOW.minusMinutes(70)
+                OFFSET_NOW.minusMinutes(70),
+                null
         );
     }
 

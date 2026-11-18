@@ -107,7 +107,8 @@ class MemberControllerTest {
                 any(MemberWithdrawalRequest.class)
         )).thenReturn(new MemberWithdrawalResponse(
                 1L,
-                OffsetDateTime.parse("2026-07-30T15:45:00+09:00")
+                OffsetDateTime.parse("2026-07-30T15:45:00+09:00"),
+                OffsetDateTime.parse("2026-08-13T15:45:00+09:00")
         ));
 
         mockMvc.perform(delete("/api/v1/members/me")
@@ -128,6 +129,8 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.data.memberId").value(1L))
                 .andExpect(jsonPath("$.data.withdrawnAt")
                         .value("2026-07-30T15:45:00+09:00"))
+                .andExpect(jsonPath("$.data.purgeScheduledAt")
+                        .value("2026-08-13T15:45:00+09:00"))
                 .andExpect(jsonPath("$.timestamp").exists());
     }
 
@@ -321,6 +324,7 @@ class MemberControllerTest {
                         .value(12L))
                 .andExpect(jsonPath("$.data.isMe").value(false))
                 .andExpect(jsonPath("$.data.isFollowing").value(true))
+                .andExpect(jsonPath("$.data.isBlocked").value(false))
                 .andExpect(jsonPath("$.data.canFollow").value(false))
                 .andExpect(jsonPath("$.data.canSendMessage").value(true))
                 .andExpect(jsonPath("$.data.section").value("STUDIES"))
@@ -523,6 +527,51 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.message")
                         .value("쪽지 내용을 입력해 주세요."))
                 .andExpect(jsonPath("$.data.field").value("content"));
+    }
+
+    @Test
+    void 다른_수신자에_쓴_clientMessageId면_검증_오류_형식의_400을_반환한다()
+            throws Exception {
+        authenticate("access-token", 1L);
+        when(memberMessageService.send(
+                eq(1L),
+                eq(12L),
+                any(MemberMessageSendRequest.class)
+        )).thenThrow(new BusinessException(
+                ErrorCode.INVALID_INPUT_VALUE,
+                Map.of(
+                        "field", "clientMessageId",
+                        "reason", "다른 회원에게 이미 사용한 clientMessageId입니다."
+                )
+        ));
+
+        mockMvc.perform(post("/api/v1/members/12/messages")
+                        .header("Authorization", "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(messageSendRequest()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"))
+                .andExpect(jsonPath("$.data.field").value("clientMessageId"))
+                .andExpect(jsonPath("$.data.reason")
+                        .value("다른 회원에게 이미 사용한 clientMessageId입니다."));
+    }
+
+    @Test
+    void 저장_직전_차단이_확인되면_MEMBER_BLOCKED_RELATION_403을_반환한다()
+            throws Exception {
+        authenticate("access-token", 1L);
+        when(memberMessageService.send(
+                eq(1L),
+                eq(12L),
+                any(MemberMessageSendRequest.class)
+        )).thenThrow(new BusinessException(ErrorCode.MEMBER_BLOCKED_RELATION));
+
+        mockMvc.perform(post("/api/v1/members/12/messages")
+                        .header("Authorization", "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(messageSendRequest()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MEMBER_BLOCKED_RELATION"));
     }
 
     @Test
@@ -1435,6 +1484,7 @@ class MemberControllerTest {
                 reviewSummaryFixture(),
                 false,
                 true,
+                false,
                 false,
                 true,
                 MemberPublicProfileSection.STUDIES,

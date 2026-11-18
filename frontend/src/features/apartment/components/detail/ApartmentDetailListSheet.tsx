@@ -25,16 +25,28 @@ import {
   TEXT_COLOR,
 } from '@/constants/colors';
 import type { ApartmentReport, ApartmentStudy } from '@/features/apartment/api/apartmentDetail';
+import type { CumulativeHighlights } from '@/features/apartment/cumulativeReport';
 import { formatDate, formatDDay, formatDateTime, formatPurpose } from '@/features/apartment/format';
+import { hasPublication } from '@/features/report/publication';
 
-export type ApartmentDetailPanel = 'studies' | 'reports';
+/** 'publishedReports'는 살아 있는 공개본이 있는 리포트만 보여 준다(MENTOR-05). */
+export type ApartmentDetailPanel = 'studies' | 'reports' | 'publishedReports';
+const reportFilters = [
+  { panel: 'reports', label: '전체 리포트' },
+  { panel: 'publishedReports', label: '공개 리포트' },
+] as const;
 
 type ApartmentDetailListSheetProps = {
   apartmentName: string;
+  /** 리포트 패널에서만 쓰는 같은 단지 누적 요약(AI-011). 없으면 카드를 그리지 않는다. */
+  cumulative?: CumulativeHighlights | null;
   isError: boolean;
   isPending: boolean;
   items: ApartmentStudy[] | ApartmentReport[];
   onClose: () => void;
+  /** 공개본이 있는 리포트의 '공개본 보기'(FE-005). 없으면 버튼을 그리지 않는다. */
+  onPublicationPress?: (publicationId: number) => void;
+  onReportFilterChange: (panel: (typeof reportFilters)[number]['panel']) => void;
   onReportPress: (reportId: number) => void;
   onRetry: () => void;
   onStudyPress: (studyId: number) => void;
@@ -102,16 +114,34 @@ function StudyCard({ onPress, study }: { onPress: () => void; study: ApartmentSt
   );
 }
 
-function ReportCard({ onPress, report }: { onPress: () => void; report: ApartmentReport }) {
+function ReportCard({
+  onPress,
+  onPublicationPress,
+  publicOnly,
+  report,
+}: {
+  onPress: () => void;
+  onPublicationPress?: (publicationId: number) => void;
+  publicOnly: boolean;
+  report: ApartmentReport;
+}) {
+  const publicationId = hasPublication(report.publicationId) ? report.publicationId : null;
+
   return (
     <Pressable
-      accessibilityLabel={`${report.title ?? '임장 리포트'} 상세 보기`}
+      accessibilityLabel={`${report.title ?? '임장 리포트'} ${publicOnly ? '공개본' : '상세'} 보기`}
       accessibilityRole="button"
-      onPress={onPress}
+      onPress={publicOnly ? () => { if (publicationId !== null) onPublicationPress?.(publicationId); } : onPress}
+      disabled={publicOnly && (publicationId === null || !onPublicationPress)}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       <View style={styles.cardHeader}>
         <View style={styles.badgeRow}>
+          {publicationId !== null ? (
+            <View style={[styles.badge, styles.greenBadge]}>
+              <Text style={[styles.badgeText, styles.greenBadgeText]}>공개본</Text>
+            </View>
+          ) : null}
           {report.isAiGenerated ? (
             <View style={[styles.badge, styles.greenBadge]}>
               <Text style={[styles.badgeText, styles.greenBadgeText]}>AI 생성</Text>
@@ -139,16 +169,85 @@ function ReportCard({ onPress, report }: { onPress: () => void; report: Apartmen
       ) : (
         <Text style={styles.cardBody}>공개된 요약 정보가 없습니다.</Text>
       )}
+      {!publicOnly && publicationId !== null && onPublicationPress ? (
+        <Pressable
+          accessibilityHint="참여자가 공개에 동의한 분석과 승인된 사진을 봐요"
+          accessibilityLabel={`${report.title ?? '임장 리포트'} 공개본 보기`}
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={() => onPublicationPress(publicationId)}
+          style={({ pressed }) => [styles.publicationLink, pressed && styles.cardPressed]}
+        >
+          <Ionicons color={PRIMARY_COLOR} name="images-outline" size={15} />
+          <Text style={styles.publicationLinkText}>공개본 보기</Text>
+          <Ionicons color={PRIMARY_COLOR} name="chevron-forward" size={15} />
+        </Pressable>
+      ) : null}
     </Pressable>
+  );
+}
+
+function CumulativeCard({
+  cumulative,
+  onReportPress,
+}: {
+  cumulative: CumulativeHighlights;
+  onReportPress: (reportId: number) => void;
+}) {
+  return (
+    <View style={[styles.card, styles.cumulativeCard]}>
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardTitle}>{cumulative.title}</Text>
+        <Text style={styles.cardMeta}>{cumulative.periodLabel}</Text>
+      </View>
+      <Text style={styles.cardMeta}>여러 스터디의 방문 리포트를 방문일별로 모았어요.</Text>
+      {cumulative.refreshingNotice !== null ? (
+        <Text style={styles.cardMeta}>{cumulative.refreshingNotice}</Text>
+      ) : null}
+      {cumulative.items.map((item) => (
+        <View key={item.category} style={styles.cumulativeItem}>
+          <View style={styles.badgeRow}>
+            <Text style={styles.cumulativeCategory}>{item.category}</Text>
+            {item.badge !== null ? (
+              <View style={[styles.badge, styles.greenBadge]}>
+                <Text style={[styles.badgeText, styles.greenBadgeText]}>{item.badge}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.cardBody}>{item.note}</Text>
+          {item.entries.map((entry) => (
+            <Pressable
+              accessibilityLabel={`${item.category} ${entry.dateLabel} 방문, ${entry.countLabel}. 리포트 보기`}
+              accessibilityRole="button"
+              key={entry.key}
+              onPress={() => onReportPress(entry.reportId)}
+              style={({ pressed }) => [styles.cumulativeEntry, pressed && styles.cardPressed]}
+            >
+              <Text style={styles.cumulativeEntryMeta}>
+                {`${entry.dateLabel} · ${entry.countLabel}`}
+              </Text>
+              {entry.summary !== null && entry.summary.length > 0 ? (
+                <Text numberOfLines={1} style={styles.cumulativeEntrySummary}>
+                  {entry.summary}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </View>
   );
 }
 
 export function ApartmentDetailListSheet({
   apartmentName,
+  cumulative = null,
   isError,
   isPending,
   items,
   onClose,
+  onPublicationPress,
+  onReportFilterChange,
   onReportPress,
   onRetry,
   onStudyPress,
@@ -157,10 +256,15 @@ export function ApartmentDetailListSheet({
 }: ApartmentDetailListSheetProps) {
   const insets = useSafeAreaInsets();
   const isStudies = panel === 'studies';
-  const title = isStudies ? '함께 임장할 스터디' : '완료된 현장 리포트';
+  const isPublishedReports = panel === 'publishedReports';
+  const title = isStudies
+    ? '함께 임장할 스터디'
+    : '현장 기록';
   const emptyMessage = isStudies
     ? '현재 모집 중인 임장 스터디가 없습니다.'
-    : '아직 공개된 완료 리포트가 없습니다.';
+    : isPublishedReports
+      ? '지금 볼 수 있는 공개 리포트가 없습니다.'
+      : '아직 완료된 현장 리포트가 없습니다.';
 
   return (
     <Modal
@@ -174,7 +278,7 @@ export function ApartmentDetailListSheet({
         <Pressable accessibilityLabel="목록 닫기" onPress={onClose} style={styles.scrim} />
         <View
           accessibilityViewIsModal
-          style={[styles.sheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
+          style={[styles.sheet, !isStudies && styles.reportSheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
         >
           <View style={styles.handle} />
           <View style={styles.sheetHeader}>
@@ -200,6 +304,21 @@ export function ApartmentDetailListSheet({
             </Pressable>
           </View>
 
+          {!isStudies && panel !== null && (
+            <View accessibilityRole="tablist" style={styles.reportFilters}>
+              {reportFilters.map((filter) => {
+                const selected = panel === filter.panel;
+                return (
+                  <Pressable key={filter.panel} accessibilityRole="tab"
+                    accessibilityState={{ selected }} onPress={() => onReportFilterChange(filter.panel)}
+                    style={({ pressed }) => [styles.reportFilter, pressed && styles.cardPressed]}>
+                    <Text style={[styles.filterLabel, selected && styles.selectedLabel]}>{filter.label}</Text>
+                    {selected && <View style={styles.filterIndicator} />}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           {isPending ? (
             <View style={styles.stateArea}>
               <ActivityIndicator color={PRIMARY_COLOR} />
@@ -229,6 +348,9 @@ export function ApartmentDetailListSheet({
               showsVerticalScrollIndicator={false}
               style={styles.list}
             >
+              {panel === 'reports' && cumulative !== null ? (
+                <CumulativeCard cumulative={cumulative} onReportPress={onReportPress} />
+              ) : null}
               {isStudies
                 ? (items as ApartmentStudy[]).map((study) => (
                     <StudyCard
@@ -240,7 +362,9 @@ export function ApartmentDetailListSheet({
                 : (items as ApartmentReport[]).map((report) => (
                     <ReportCard
                       key={report.reportId}
+                      publicOnly={isPublishedReports}
                       onPress={() => onReportPress(report.reportId)}
+                      onPublicationPress={onPublicationPress}
                       report={report}
                     />
                   ))}
@@ -291,6 +415,8 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: BORDER_COLOR,
   },
+  // Keep the filter under the user's finger when switching between a short and an empty list.
+  reportSheet: { height: '58%', minHeight: 0 },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -382,6 +508,11 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   cardPressed: { opacity: 0.68 },
+  reportFilters: { flexDirection: 'row', gap: 16, paddingHorizontal: 20 },
+  reportFilter: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 2 },
+  filterLabel: { fontSize: 14, fontWeight: '600', color: LABEL_COLOR },
+  selectedLabel: { color: DARK_GREEN_COLOR, fontWeight: '800' },
+  filterIndicator: { position: 'absolute', bottom: 2, left: 2, right: 2, height: 2, backgroundColor: DARK_GREEN_COLOR },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -413,6 +544,17 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   cardBody: { fontSize: 13, lineHeight: 19, color: LABEL_COLOR },
+  publicationLink: {
+    minHeight: 36,
+    marginTop: 2,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: SOFT_GREEN_COLOR,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  publicationLinkText: { flex: 1, fontSize: 13, fontWeight: '800', color: PRIMARY_COLOR },
   cardFooter: {
     minWidth: 0,
     flexDirection: 'row',
@@ -429,4 +571,15 @@ const styles = StyleSheet.create({
   },
   cardMeta: { flexShrink: 1, fontSize: 11, lineHeight: 15, color: MUTED_TEXT_COLOR },
   dDay: { fontSize: 11, fontWeight: '800', color: PRIMARY_COLOR },
+  cumulativeCard: { backgroundColor: SOFT_BACKGROUND_COLOR },
+  cumulativeItem: {
+    gap: 5,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: BORDER_COLOR,
+  },
+  cumulativeCategory: { fontSize: 14, lineHeight: 20, fontWeight: '800', color: DARK_GREEN_COLOR },
+  cumulativeEntry: { minHeight: 44, justifyContent: 'center', gap: 1 },
+  cumulativeEntryMeta: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: PRIMARY_COLOR },
+  cumulativeEntrySummary: { fontSize: 12, lineHeight: 17, color: LABEL_COLOR },
 });

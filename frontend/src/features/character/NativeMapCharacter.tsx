@@ -1,5 +1,6 @@
 import Mapbox, { type ImageEntry } from '@rnmapbox/maps';
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { distanceInMeters, type Coordinate } from '@/lib/geo';
 import { SEOUL_MIN_ZOOM_LEVEL } from '@/lib/mapBounds';
@@ -20,6 +21,13 @@ interface NativeMapCharacterProps {
 }
 
 const IMAGE_SCALE = SPRITE_FRAME_SIZE / CHARACTER_DISPLAY_SIZE;
+/**
+ * iOS Release 빌드는 앱에 묶인 그림을 읽을 때 Images 의 scale 옵션을 무시해서 원본 크기
+ * (256) 그대로 등록합니다(개발 빌드는 적용됨). 빌드 종류에 따라 캐릭터가 2배로 커지지
+ * 않도록, iOS 는 scale 을 넘기지 않고 같은 비율을 iconSize 에 곱해 줄입니다.
+ */
+const SCALES_WITH_ICON_SIZE = Platform.OS === 'ios';
+const ICON_SIZE_FACTOR = SCALES_WITH_ICON_SIZE ? 1 / IMAGE_SCALE : 1;
 const MAX_POSITION_TWEEN_DISTANCE_METERS = 100;
 
 /**
@@ -39,7 +47,15 @@ function characterSymbolStyle(iconImage: string): SymbolLayerStyle {
     iconRotationAlignment: 'viewport',
     iconAllowOverlap: true,
     iconIgnorePlacement: true,
-    iconSize: ['interpolate', ['linear'], ['zoom'], SEOUL_MIN_ZOOM_LEVEL, 0.65, 18, 1.15],
+    iconSize: [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      SEOUL_MIN_ZOOM_LEVEL,
+      0.65 * ICON_SIZE_FACTOR,
+      18,
+      1.15 * ICON_SIZE_FACTOR,
+    ],
   };
 }
 
@@ -93,7 +109,10 @@ export function NativeMapCharacter({
   const images = useMemo<Record<string, ImageEntry>>(
     () =>
       Object.fromEntries(
-        sprite.frames.map(({ id, source }) => [id, { image: source, scale: IMAGE_SCALE }]),
+        sprite.frames.map(({ id, source }) => [
+          id,
+          SCALES_WITH_ICON_SIZE ? { image: source } : { image: source, scale: IMAGE_SCALE },
+        ]),
       ),
     [sprite],
   );

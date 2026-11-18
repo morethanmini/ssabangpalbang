@@ -82,7 +82,7 @@ class CommentDeleteServiceTest {
                 MEMBER_ID,
                 DELETED_AT
         )).thenReturn(1);
-        when(commentQueryRepository.findPostMetrics(POST_ID))
+        when(commentQueryRepository.findPostMetrics(POST_ID, MEMBER_ID))
                 .thenReturn(Optional.of(new CommentPostMetricsRow(
                         true,
                         0L,
@@ -123,7 +123,7 @@ class CommentDeleteServiceTest {
                 DELETED_AT
         );
         order.verify(commentQueryRepository)
-                .findPostMetrics(POST_ID);
+                .findPostMetrics(POST_ID, MEMBER_ID);
         verify(clock).instant();
         verifyNoInteractions(
                 postRepository,
@@ -142,7 +142,7 @@ class CommentDeleteServiceTest {
                 MEMBER_ID,
                 DELETED_AT
         )).thenReturn(1);
-        when(commentQueryRepository.findPostMetrics(POST_ID))
+        when(commentQueryRepository.findPostMetrics(POST_ID, MEMBER_ID))
                 .thenReturn(Optional.of(new CommentPostMetricsRow(
                         false,
                         0L,
@@ -252,7 +252,7 @@ class CommentDeleteServiceTest {
         );
 
         verify(commentQueryRepository, never())
-                .findPostMetrics(POST_ID);
+                .findPostMetrics(POST_ID, MEMBER_ID);
     }
 
     @Test
@@ -291,7 +291,7 @@ class CommentDeleteServiceTest {
                 MEMBER_ID,
                 DELETED_AT
         )).thenReturn(1);
-        when(commentQueryRepository.findPostMetrics(POST_ID))
+        when(commentQueryRepository.findPostMetrics(POST_ID, MEMBER_ID))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> commentCommandService.delete(

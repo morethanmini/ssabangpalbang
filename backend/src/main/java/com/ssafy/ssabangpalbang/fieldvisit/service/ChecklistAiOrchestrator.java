@@ -16,6 +16,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.dto.ChecklistPersonalizationInput;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import java.util.List;
 
 /**
  * FastAPI 호출과 fallback 선택을 담당한다. 사용자 응답에는 내부 원인을
@@ -117,7 +118,10 @@ public class ChecklistAiOrchestrator {
         }
         return GeneratedChecklistContent.fallback(
                 fallbackChecklistProvider.create(input),
-                reason
+                reason,
+                !reason.isPersonalizationInputCause(),
+                reason.isPersonalizationInputCause() ? "DETERMINISTIC" : "HARDCODED",
+                List.of(new GeneratedChecklistContent.FallbackStep("HARDCODED", reason))
         );
     }
 }

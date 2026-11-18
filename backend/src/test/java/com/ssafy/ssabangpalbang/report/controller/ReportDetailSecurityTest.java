@@ -146,7 +146,8 @@ class ReportDetailSecurityTest {
                 0,
                 null,
                 OffsetDateTime.parse("2026-07-25T15:01:30+09:00"),
-                OffsetDateTime.parse("2026-07-25T15:01:31+09:00")
+                OffsetDateTime.parse("2026-07-25T15:01:31+09:00"),
+                null
         );
     }
 }

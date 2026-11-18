@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { appAlert } from '@/components/AppDialog';
+import { APP_HOME_ROUTE, isCoreTrack } from '@/lib/releaseTrack';
 import { useAuthStore } from '@/store/authStore';
 import { useSocialSignupStore } from '@/store/socialSignupStore';
 import {
@@ -135,7 +136,8 @@ export default function SocialSignupScreen() {
       // 신규 가입 직후라 온보딩은 항상 미완료 → onboardingRequired=true 로 설정
       await signIn(data.accessToken, data.refreshToken, false);
       clearSocialSignup();
-      router.replace('/(auth)/onboarding');
+      // core 빌드는 온보딩이 없어 첫 화면(지도)으로 바로 보냅니다.
+      router.replace(isCoreTrack ? APP_HOME_ROUTE : '/(auth)/onboarding');
     } catch (err) {
       if (err instanceof SocialSignupError && err.redirectToLogin) {
         clearSocialSignup();

@@ -20,7 +20,13 @@ public record ChecklistAiGenerateResponse(
             String subtitle,
             Integer displayOrder,
             // 항목별 예시 메모. FastAPI가 채워 보내며, 누락 시 null 이어도 계약을 깨지 않는다.
-            String example
+            String example,
+            // AI-009: 단지 특성 때문에 넣은 항목의 이유. 서버가 카탈로그 태그로 채우며 AI 응답에는 없다.
+            String selectionReason
     ) {
+
+        public Item(String category, String title, String subtitle, Integer displayOrder, String example) {
+            this(category, title, subtitle, displayOrder, example, null);
+        }
     }
 }

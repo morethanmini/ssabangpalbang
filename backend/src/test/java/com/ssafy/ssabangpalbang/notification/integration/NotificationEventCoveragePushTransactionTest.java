@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.member.event.MemberFollowPushListener;
 import com.ssafy.ssabangpalbang.member.event.MemberFollowPushRequestedEvent;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.fcm.FcmPushGateway;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
@@ -67,7 +68,9 @@ class NotificationEventCoveragePushTransactionTest {
         context.registerBean(
                 MemberFollowPushListener.class,
                 () -> new MemberFollowPushListener(
-                        fcmTokenRepository, fcmPushGateway
+                        fcmTokenRepository,
+                        fcmPushGateway,
+                        mock(MemberBlockRepository.class)
                 )
         );
         context.registerBean(

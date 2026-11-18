@@ -39,6 +39,8 @@ import {
   type FieldVisitParticipantStatus,
 } from '@/features/checklist/api/fieldVisit';
 import { useCloseVote } from '@/features/checklist/useCloseVote';
+import { PhotoPublicationPreapprovalModal } from '@/features/checklist/PhotoPublicationPreapprovalModal';
+import { usePhotoPreapprovalGate } from '@/features/checklist/usePhotoPreapprovalGate';
 import { useFieldVisitParticipants } from '@/features/checklist/useFieldVisitParticipants';
 import { useFieldVisitWaitingReport } from '@/features/checklist/useFieldVisitWaitingReport';
 import { useMembers } from '@/features/study/useStudyManagement';
@@ -128,15 +130,15 @@ export function FieldVisitWaitingScreen({ studyId }: FieldVisitWaitingScreenProp
   // 강제 종료는 표를 한 장 던지는 것이고, 취소 API가 없어 되돌릴 수 없습니다.
   // 과반에 도달하면 그 순간 모두의 임장이 함께 끝나므로 미리 알리고 확인받습니다.
   // (checklist/ChecklistSheet.tsx 에 있던 같은 로직을 이 화면으로 옮겼습니다.)
-  const handleForceClose = () => {
+  const confirmForceClose = () => {
     const remaining =
       closeVote === null ? 0 : Math.max(0, closeVote.requiredVoteCount - closeVote.voteCount);
 
     appAlert(
       '전체 임장을 종료할까요?',
       remaining <= 1
-        ? '내 동의로 과반이 채워져 모든 참여자의 임장이 함께 종료됩니다. 되돌릴 수 없어요.'
-        : `동의가 ${remaining}명 더 모이면 모든 참여자의 임장이 함께 종료됩니다. 한 번 낸 동의는 취소할 수 없어요.`,
+        ? '내 동의로 과반이 채워져 모든 참여자의 임장이 함께 종료됩니다. 되돌릴 수 없어요. 아직 승인하지 않은 사진은 비공개로 유지돼요.'
+        : `동의가 ${remaining}명 더 모이면 모든 참여자의 임장이 함께 종료됩니다. 한 번 낸 동의는 취소할 수 없어요. 아직 승인하지 않은 사진은 비공개로 유지돼요.`,
       [
         { text: '취소', style: 'cancel' },
         {
@@ -182,6 +184,9 @@ export function FieldVisitWaitingScreen({ studyId }: FieldVisitWaitingScreenProp
     );
   };
 
+  const photoPreapproval = usePhotoPreapprovalGate(studyId, confirmForceClose);
+  const handleForceClose = () => { void photoPreapproval.reviewPhotos(); };
+
   // 참여자 API(useFieldVisitParticipants)가 아직 응답을 못 주면(연동 전·폴링 대기)
   // status 는 null 로 두고 캐릭터는 그냥 흔들리기만 하는 기본 모습으로 보여줍니다.
   // 응답이 오면 다음 렌더부터 완료 배지·인원수가 자동으로 채워집니다.
@@ -203,6 +208,12 @@ export function FieldVisitWaitingScreen({ studyId }: FieldVisitWaitingScreenProp
 
   return (
     <View style={styles.screen}>
+      <PhotoPublicationPreapprovalModal
+        studyId={studyId}
+        visible={photoPreapproval.visible}
+        onCancel={photoPreapproval.cancel}
+        onContinue={photoPreapproval.continueVisit}
+      />
       <ScreenGlowBackground color="#D8F6E5" />
 
       {/* 이 화면은 router.replace 로 진입해 뒤로 갈 스택이 없습니다. 팀원이 아무도
@@ -265,8 +276,8 @@ export function FieldVisitWaitingScreen({ studyId }: FieldVisitWaitingScreenProp
             <Pressable
               accessibilityLabel="임장 강제 종료 요청"
               accessibilityRole="button"
-              accessibilityState={{ disabled: !closeVote.canVote || isVotingClose }}
-              disabled={!closeVote.canVote || isVotingClose}
+              accessibilityState={{ disabled: !closeVote.canVote || isVotingClose || photoPreapproval.isChecking }}
+              disabled={!closeVote.canVote || isVotingClose || photoPreapproval.isChecking}
               onPress={handleForceClose}
               style={({ pressed }) => [
                 styles.forceCloseButton,
@@ -286,7 +297,7 @@ export function FieldVisitWaitingScreen({ studyId }: FieldVisitWaitingScreenProp
                   />
                 </>
               )}
-              {isVotingClose ? (
+              {isVotingClose || photoPreapproval.isChecking ? (
                 <ActivityIndicator
                   color={closeVote.hasVoted ? MUTED_TEXT_COLOR : ERROR_COLOR}
                   size="small"

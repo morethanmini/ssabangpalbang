@@ -45,13 +45,15 @@ def test_age_filter_handles_naive_and_aware_datetimes() -> None:
     assert _filter_web_results_by_age([naive, aware], 30, NOW) == [naive, aware]
 
 
-def test_web_source_uses_published_at_then_retrieved_at() -> None:
+def test_web_source_basis_time_is_publish_date_only() -> None:
+    # BE-001: sourceAt is the basis (data) time. An unknown publish date stays
+    # null; the retrieval time is recorded separately by the backend (retrievedAt).
     published_at = NOW - timedelta(days=10)
     published = _to_web_source(_result("published", published_at=published_at))
     unknown = _to_web_source(_result("unknown"))
 
     assert published.sourceAt == published_at.isoformat()
-    assert unknown.sourceAt == NOW.isoformat()
+    assert unknown.sourceAt is None
 
 
 @pytest.mark.parametrize(

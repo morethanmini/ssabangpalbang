@@ -197,8 +197,11 @@ async function getDevelopmentPage<T>(
   };
 }
 
-export function getDevelopmentMyStudies(page = 0, size = 20): Promise<PageData<MyStudy>> {
-  return getDevelopmentPage(DEVELOPMENT_STUDIES, page, size);
+export function getDevelopmentMyStudies(page = 0, size = 20, status: 'ALL' | 'ACTIVE' | 'COMPLETED' = 'ALL'): Promise<PageData<MyStudy>> {
+  const matching = status === 'ALL' ? DEVELOPMENT_STUDIES : DEVELOPMENT_STUDIES.filter(
+    study => status === 'COMPLETED' ? study.status === 'COMPLETED' : study.status !== 'COMPLETED',
+  );
+  return getDevelopmentPage(matching, page, size);
 }
 
 export function getDevelopmentMyReports(page = 0, size = 20): Promise<PageData<MyReport>> {

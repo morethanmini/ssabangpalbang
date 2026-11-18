@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.service;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.apartment.domain.ApartmentFavorite;
 import com.ssafy.ssabangpalbang.apartment.domain.ApartmentTransaction;
@@ -36,6 +38,10 @@ import com.ssafy.ssabangpalbang.apartment.support.ReportResultJsonParser;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.response.PageResponse;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsageOutcome;
+import com.ssafy.ssabangpalbang.locationledger.domain.LocationUsagePurpose;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationLedgerUnavailableException;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.region.domain.SeoulDistrict;
@@ -80,6 +86,10 @@ public class ApartmentService {
     private StudyRepository studyRepository;
     @Autowired(required = false)
     private ApartmentImageUrlResolver apartmentImageUrlResolver;
+    @Autowired(required = false)
+    private TransactionDataStatusService transactionDataStatusService;
+    @Autowired(required = false)
+    private LocationUsageRecorder locationUsageRecorder;
 
     @Autowired
     public ApartmentService(
@@ -123,6 +133,9 @@ public class ApartmentService {
                 && !apartmentRepository.existsByLegalDongCode(condition.dongCode())) {
             throw new BusinessException(ErrorCode.REGION_NOT_FOUND);
         }
+        if (condition.mode() == ApartmentSearchMode.NEARBY) {
+            recordNearbyLocationUse(memberId);
+        }
         Page<ApartmentSearchRow> page = apartmentSearchQueryRepository.search(condition);
         List<Long> ids = page.getContent().stream()
                 .map(ApartmentSearchRow::apartmentId).toList();
@@ -146,6 +159,24 @@ public class ApartmentService {
         );
     }
 
+    /** 주변 검색은 사용자 좌표로 반경 조회를 하므로 먼저 원장에 남긴다. 남기지 못하면 503(fail-closed). */
+    private void recordNearbyLocationUse(Long memberId) {
+        if (locationUsageRecorder == null) {
+            throw new BusinessException(ErrorCode.LOCATION_LEDGER_UNAVAILABLE);
+        }
+        try {
+            locationUsageRecorder.record(
+                    memberId,
+                    LocationUsagePurpose.APARTMENT_NEARBY_SEARCH,
+                    LocationUsageOutcome.USED,
+                    null,
+                    null
+            );
+        } catch (LocationLedgerUnavailableException exception) {
+            throw new BusinessException(ErrorCode.LOCATION_LEDGER_UNAVAILABLE);
+        }
+    }
+
     private String locationName(List<ApartmentSearchRow> rows) {
         if (rows.isEmpty()) return null;
         ApartmentSearchRow nearest = rows.get(0);
@@ -161,19 +192,25 @@ public class ApartmentService {
         memberRepository.findById(memberId)
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
-        if (!apartmentRepository.existsById(condition.apartmentId())) {
+        if (!catalogContains(condition.apartmentId())) {
             throw new BusinessException(
                     ErrorCode.APARTMENT_NOT_FOUND,
                     Map.of("apartmentId", condition.apartmentId())
             );
         }
-        Page<ApartmentReportItem> reports = apartmentReportQueryRepository
-                .findPublicReports(
+        Page<ApartmentReportItem> reports = (condition.publishedOnly()
+                ? apartmentReportQueryRepository.findPublishedReports(
                         condition.apartmentId(),
                         memberId,
                         condition.page(),
                         condition.size()
                 )
+                : apartmentReportQueryRepository.findPublicReports(
+                        condition.apartmentId(),
+                        memberId,
+                        condition.page(),
+                        condition.size()
+                ))
                 .map(row -> ApartmentReportItem.from(
                         row,
                         reportResultJsonParser.parse(
@@ -211,6 +248,9 @@ public class ApartmentService {
         Map<Long, Long> completedReportCounts = toCountMap(
                 apartmentReportQueryRepository.countByApartmentIds(apartmentIds)
         );
+        Map<Long, Long> publishedReportCounts = toCountMap(
+                apartmentReportQueryRepository.countPublishedByApartmentIds(apartmentIds)
+        );
         Set<Long> favorites = Set.copyOf(
                 apartmentFavoriteRepository.findFavoritedApartmentIds(memberId, apartmentIds)
         );
@@ -225,6 +265,7 @@ public class ApartmentService {
                                 ),
                         Math.toIntExact(recruitingStudyCounts.getOrDefault(row.apartmentId(), 0L)),
                         Math.toIntExact(completedReportCounts.getOrDefault(row.apartmentId(), 0L)),
+                        Math.toIntExact(publishedReportCounts.getOrDefault(row.apartmentId(), 0L)),
                         favorites.contains(row.apartmentId())
                 ))
                 .toList();
@@ -277,6 +318,7 @@ public class ApartmentService {
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         Apartment apartment = apartmentRepository.findById(apartmentId)
+                .filter(row -> !KaptCatalogExclusions.contains(row.getComplexCode()))
                 .orElseThrow(() ->
                         new BusinessException(
                                 ErrorCode.APARTMENT_NOT_FOUND,
@@ -300,7 +342,13 @@ public class ApartmentService {
                 ),
                 apartmentFavoriteRepository
                         .existsByMemberIdAndApartmentId(memberId, apartmentId),
-                resolveImageUrl(apartmentId)
+                resolveImageUrl(apartmentId),
+                transactionDataStatusService == null
+                        ? null
+                        : transactionDataStatusService.getStatus(apartment.getDistrictCode()),
+                Math.toIntExact(
+                        apartmentReportQueryRepository.countPublishedByApartmentId(apartmentId)
+                )
         );
     }
 
@@ -321,7 +369,7 @@ public class ApartmentService {
             int page,
             int size
     ) {
-        if (!apartmentRepository.existsById(apartmentId)) {
+        if (!catalogContains(apartmentId)) {
             throw new BusinessException(
                     ErrorCode.APARTMENT_NOT_FOUND,
                     java.util.Map.of("apartmentId", apartmentId)
@@ -345,7 +393,7 @@ public class ApartmentService {
             Long memberId,
             Long apartmentId
     ) {
-        validateFavoriteTarget(memberId, apartmentId);
+        validateFavoriteTarget(memberId, apartmentId, true);
 
         if (apartmentFavoriteRepository.existsByMemberIdAndApartmentId(
                 memberId,
@@ -380,7 +428,7 @@ public class ApartmentService {
             Long memberId,
             Long apartmentId
     ) {
-        validateFavoriteTarget(memberId, apartmentId);
+        validateFavoriteTarget(memberId, apartmentId, false);
 
         long deleted = apartmentFavoriteRepository
                 .deleteByMemberIdAndApartmentId(memberId, apartmentId);
@@ -395,14 +443,18 @@ public class ApartmentService {
         );
     }
 
-    private void validateFavoriteTarget(Long memberId, Long apartmentId) {
+    private boolean catalogContains(Long id) {
+        return apartmentRepository.existsByIdAndComplexCodeNotIn(id, KaptCatalogExclusions.codes());
+    }
+
+    private void validateFavoriteTarget(Long memberId, Long apartmentId, boolean adding) {
         memberRepository.findById(memberId)
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .filter(member -> member.getDeletedAt() == null)
                 .orElseThrow(() ->
                         new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
 
-        if (!apartmentRepository.existsById(apartmentId)) {
+        if (!(adding ? catalogContains(apartmentId) : apartmentRepository.existsById(apartmentId))) {
             throw new BusinessException(ErrorCode.APARTMENT_NOT_FOUND);
         }
     }

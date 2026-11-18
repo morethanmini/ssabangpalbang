@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { File, Paths } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
@@ -42,6 +43,20 @@ import {
 import { uploadMedia } from '@/features/media/api/mediaUpload';
 import { GlassSurface } from '@/components/GlassSurface';
 import { useAuthStore } from '@/store/authStore';
+import {
+  CONTENT_REPORT_ENABLED,
+  contentReportReceivedAlert,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
+import { getMyBlocks } from '@/features/member/api/myPage';
+import {
+  MEMBER_BLOCK_ENABLED,
+  MY_BLOCKS_QUERY_KEY,
+  countBlockedMembers,
+  hideBlockedSenders,
+} from '@/features/member/memberBlock';
+import { useMembers } from '@/features/study/useStudyManagement';
 
 // 헤더와 메시지 영역 그라데이션 상단 색을 통일해서 경계가 안 보이게 이어지게 합니다.
 
@@ -196,6 +211,8 @@ export default function ChatRoomScreen() {
     isConnected,
     isStudyCompleted,
     fatalError,
+    blockedSend,
+    clearBlockedSend,
     sendText,
     sendImage,
     deleteMessage,
@@ -204,6 +221,22 @@ export default function ChatRoomScreen() {
 
   const accessToken = useAuthStore((s) => s.accessToken);
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
+  // 차단 반영(FE-010). 지난 이력은 서버가 차단한 회원 메시지를 빼서 주지만, 실시간 메시지는 방 전체에
+  // 한 번에 오므로 앱이 내 차단 목록으로 거른다. 차단은 최대 100명까지만 받아 둔다(그 이상은 드묾).
+  const blocksQuery = useQuery({
+    queryKey: [...MY_BLOCKS_QUERY_KEY, sessionVersion, { size: 100 }],
+    queryFn: () => getMyBlocks(undefined, 100),
+    enabled: MEMBER_BLOCK_ENABLED,
+  });
+  const blockedMemberIds = useMemo(
+    () => new Set(blocksQuery.data?.content.map((member) => member.memberId) ?? []),
+    [blocksQuery.data],
+  );
+  const roomMembersQuery = useMembers(studyId);
+  const blockedMemberCount = countBlockedMembers(
+    roomMembersQuery.data?.members.map((member) => member.memberId) ?? [],
+    blockedMemberIds,
+  );
   // 첨부한 사진: 선택 즉시 미리보기(uploading)로 올려두고, 업로드 끝나면 ready.
   // 실제 전송은 사용자가 보내기 버튼을 눌러야 일어난다.
   const [pendingImage, setPendingImage] = useState<{
@@ -219,6 +252,8 @@ export default function ChatRoomScreen() {
     messageId: number;
     originalContent: string;
   } | null>(null);
+  // 남의 메시지 신고(FE-009). CONTENT_REPORT_ENABLED 가 false 면 메뉴가 안 뜬다.
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
 
   const startEditing = (message: ChatMessage) => {
     setEditingMessage({
@@ -264,7 +299,24 @@ export default function ChatRoomScreen() {
   /** 내 메시지 길게 누르기 → TEXT는 수정/삭제, IMAGE는 삭제만. 완료 스터디는 진입 자체가 막혀 있다. */
   const handleLongPressMessage = (message: ChatMessage) => {
     if (message.deleted) return;
-    if (message.sender?.memberId !== currentMemberId) return;
+    if (message.sender?.memberId !== currentMemberId) {
+      // 시스템 메시지(sender 없음)는 신고 대상이 아니다.
+      if (!CONTENT_REPORT_ENABLED || message.sender === null) return;
+      appAlert('메시지', undefined, [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '신고하기',
+          style: 'destructive',
+          onPress: () =>
+            setReportTarget({
+              targetType: 'CHAT_MESSAGE',
+              targetId: message.messageId,
+              targetPart: null,
+            }),
+        },
+      ]);
+      return;
+    }
 
     if (message.messageType !== 'TEXT') {
       confirmDelete(message);
@@ -336,7 +388,28 @@ export default function ChatRoomScreen() {
     appAlert('채팅방 오류', message, [{ text: '확인', onPress: goBackOrHome }]);
   }, [fatalError]);
 
-  const renderItems = useMemo(() => buildRenderItems(messages), [messages]);
+  // BE-028: 주민등록번호·불법 홍보처럼 막힌 메시지는 저장되지 않으므로 알리고, 입력칸이 비었으면 글을 되돌린다.
+  useEffect(() => {
+    if (!blockedSend) return;
+    const { message, text, image } = blockedSend;
+    // cancel 스타일이라 뒤로가기·배경 탭으로 닫아도 같은 동작을 한다.
+    appAlert('보내지 못했어요', message, [
+      {
+        text: '확인',
+        style: 'cancel',
+        onPress: () => {
+          if (text) setInputText((current) => (current.length === 0 ? text : current));
+          if (image) setPendingImage((current) => current ?? image);
+          clearBlockedSend();
+        },
+      },
+    ]);
+  }, [blockedSend, clearBlockedSend]);
+
+  const renderItems = useMemo(
+    () => buildRenderItems(hideBlockedSenders(messages, blockedMemberIds)),
+    [messages, blockedMemberIds],
+  );
 
   const hasOutgoingPayload =
     inputText.trim().length > 0 || pendingImage?.status === 'ready';
@@ -380,7 +453,7 @@ export default function ChatRoomScreen() {
     // 첨부 사진이 업로드 완료(ready)됐으면 먼저 이미지 메시지로 전송한다.
     // 이미지·텍스트 결과는 독립적으로 처리해 한쪽 실패가 다른 쪽을 지우지 않습니다.
     if (pendingImage?.status === 'ready' && pendingImage.fileId !== undefined) {
-      if (sendImage(pendingImage.fileId)) {
+      if (sendImage(pendingImage.fileId, pendingImage.uri)) {
         setPendingImage(null);
       }
     }
@@ -571,8 +644,10 @@ export default function ChatRoomScreen() {
               <Pressable
                 onLongPress={() => handleLongPressMessage(message)}
                 delayLongPress={350}
-                // 내 메시지가 아니면 길게 눌러도 아무 일도 없으므로 터치 피드백도 주지 않는다.
-                style={({ pressed }) => pressed && isMine && styles.bubblePressed}
+                // 남의 메시지는 신고가 켜져 있을 때만 길게 누르기에 반응하므로 그때만 터치 피드백을 준다.
+                style={({ pressed }) =>
+                  pressed && (isMine || CONTENT_REPORT_ENABLED) && styles.bubblePressed
+                }
               >
                 <LinearGradient
                   colors={isMine ? BUBBLE_MINE_GRADIENT : BUBBLE_OTHER_GRADIENT}
@@ -650,6 +725,14 @@ export default function ChatRoomScreen() {
           <MembersIcon />
         </Pressable>
       </View>
+
+      {MEMBER_BLOCK_ENABLED && blockedMemberCount > 0 && (
+        <View accessibilityLiveRegion="polite" style={styles.blockedNotice}>
+          <Text style={styles.blockedNoticeText}>
+            차단한 회원 {blockedMemberCount}명의 메시지는 보이지 않아요
+          </Text>
+        </View>
+      )}
 
       <View style={styles.flex}>
         <FlatList
@@ -807,6 +890,18 @@ export default function ChatRoomScreen() {
           ) : null}
         </Pressable>
       </Modal>
+
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(_target, { duplicate }) => {
+            setReportTarget(null);
+            const alert = contentReportReceivedAlert(duplicate);
+            appAlert(alert.title, alert.message);
+          }}
+          target={reportTarget}
+        />
+      )}
     </Animated.View>
   );
 }
@@ -848,6 +943,19 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 12,
     color: PLACEHOLDER_COLOR,
+  },
+  blockedNotice: {
+    alignSelf: 'center',
+    marginTop: 4,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+  },
+  blockedNoticeText: {
+    fontSize: 12,
+    color: MUTED_TEXT_COLOR,
   },
 
   listContent: {

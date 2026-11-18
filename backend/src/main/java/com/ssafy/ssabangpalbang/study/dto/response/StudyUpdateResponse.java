@@ -6,14 +6,16 @@ public record StudyUpdateResponse(
         Long studyId,
         String title,
         String intro,
-        String goal
+        String goal,
+        Integer capacity
 ) {
     public static StudyUpdateResponse from(Study study) {
         return new StudyUpdateResponse(
                 study.getId(),
                 study.getTitle(),
                 study.getIntro(),
-                study.getGoal()
+                study.getGoal(),
+                study.getCapacity()
         );
     }
 }

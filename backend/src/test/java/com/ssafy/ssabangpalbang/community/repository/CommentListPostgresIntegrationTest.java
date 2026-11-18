@@ -3,6 +3,7 @@ package com.ssafy.ssabangpalbang.community.repository;
 import com.ssafy.ssabangpalbang.community.dto.request.CommentListCondition;
 import com.ssafy.ssabangpalbang.community.dto.response.CommentListResponse;
 import com.ssafy.ssabangpalbang.community.service.CommentQueryService;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,7 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @Import({
         CommentQueryService.class,
-        CommentQueryRepository.class
+        CommentQueryRepository.class,
+        MemberBlockRepository.class
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class CommentListPostgresIntegrationTest {

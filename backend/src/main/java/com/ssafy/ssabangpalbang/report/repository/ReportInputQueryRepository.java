@@ -97,9 +97,18 @@ public class ReportInputQueryRepository {
                    fm.size_bytes AS photo_size_bytes,
                    fm.upload_status AS photo_upload_status,
                    fm.expires_at AS photo_expires_at,
-                   fm.deleted_at AS photo_deleted_at
+                   fm.deleted_at AS photo_deleted_at,
+                   fr.source_photo_draft_id,
+                   fr.source_observation_id,
+                   fpd.suggestion_version AS photo_draft_suggestion_version,
+                   fpd.photo_file_id AS photo_draft_photo_file_id,
+                   fpo.observation_text AS photo_draft_observation_text
             FROM field_record fr
             LEFT JOIN file_meta fm ON fm.id = fr.photo_file_id
+            LEFT JOIN field_photo_draft fpd ON fpd.id = fr.source_photo_draft_id
+            LEFT JOIN field_photo_draft_observation fpo
+              ON fpo.draft_id = fr.source_photo_draft_id
+             AND fpo.observation_id = fr.source_observation_id
             WHERE fr.session_id = :sessionId
             ORDER BY fr.id ASC
             """;
@@ -242,7 +251,36 @@ public class ReportInputQueryRepository {
                 photoFile,
                 offsetDateTime(resultSet, "deleted_at"),
                 offsetDateTime(resultSet, "recorded_at"),
-                offsetDateTime(resultSet, "updated_at")
+                offsetDateTime(resultSet, "updated_at"),
+                mapPhotoObservation(resultSet, sourceType)
+        );
+    }
+
+    /**
+     * AI-006: 사진 초안을 적용해 만든 기록의 출처. 직접 쓴 기록은 null.
+     * AI 관찰 원문은 내보내지 않고, TEXT 기록이 원문과 다른지(사용자 수정 여부)만 계산한다.
+     */
+    private PhotoObservationRow mapPhotoObservation(
+            ResultSet resultSet,
+            FieldRecordSourceType sourceType
+    ) throws SQLException {
+        Long draftId = nullableLong(resultSet, "source_photo_draft_id");
+        if (draftId == null) {
+            return null;
+        }
+        String observationId = resultSet.getString("source_observation_id");
+        String originalText = resultSet.getString("photo_draft_observation_text");
+        Boolean userEdited = null;
+        if (sourceType == FieldRecordSourceType.TEXT && observationId != null && originalText != null) {
+            String finalText = resultSet.getString("text_content");
+            userEdited = finalText == null || !finalText.strip().equals(originalText.strip());
+        }
+        return new PhotoObservationRow(
+                draftId,
+                observationId,
+                resultSet.getString("photo_draft_suggestion_version"),
+                nullableLong(resultSet, "photo_draft_photo_file_id"),
+                userEdited
         );
     }
 
@@ -376,7 +414,17 @@ public class ReportInputQueryRepository {
             PhotoFileRow photoFile,
             OffsetDateTime deletedAt,
             OffsetDateTime recordedAt,
-            OffsetDateTime updatedAt
+            OffsetDateTime updatedAt,
+            PhotoObservationRow photoObservation
+    ) {
+    }
+
+    public record PhotoObservationRow(
+            Long draftId,
+            String observationId,
+            String suggestionVersion,
+            Long photoFileId,
+            Boolean userEdited
     ) {
     }
 

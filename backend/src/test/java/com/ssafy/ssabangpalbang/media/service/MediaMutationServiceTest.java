@@ -39,6 +39,7 @@ class MediaMutationServiceTest {
 
     private FileMetaRepository repository;
     private MediaGatewayClient client;
+    private FileDerivativeService derivativeService;
     private MediaMutationService service;
 
     @BeforeEach
@@ -49,6 +50,7 @@ class MediaMutationServiceTest {
         StudyMemberRepository memberRepository =
                 mock(StudyMemberRepository.class);
         client = mock(MediaGatewayClient.class);
+        derivativeService = mock(FileDerivativeService.class);
         ObjectProvider<MediaGatewayClient> clientProvider =
                 mock(ObjectProvider.class);
         when(clientProvider.getIfAvailable()).thenReturn(client);
@@ -70,7 +72,8 @@ class MediaMutationServiceTest {
                         Duration.ofSeconds(10),
                         Duration.ofHours(24)
                 ),
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                derivativeService
         );
     }
 
@@ -141,6 +144,7 @@ class MediaMutationServiceTest {
                 .isEqualTo(UploadStatus.COMPLETED);
         assertThat(file.getS3Key())
                 .isEqualTo("post-attachment/2026/07/final.jpg");
+        assertThat(file.getContentEtag()).isEqualTo("\"etag\"");
     }
 
     @Test
@@ -195,6 +199,59 @@ class MediaMutationServiceTest {
                 );
         assertThat(file.getUploadStatus())
                 .isEqualTo(UploadStatus.FAILED);
+    }
+
+    @Test
+    void deletingFieldPhotoRetiresItsPublicCopies() {
+        FileMeta photo = completedFile(FileUsage.FIELD_PHOTO, 7L);
+        when(repository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(photo));
+        when(client.delete(FileUsage.FIELD_PHOTO, "photo/final.jpg"))
+                .thenReturn(new MediaGatewayClient.DeleteResponse(
+                        true,
+                        FileUsage.FIELD_PHOTO,
+                        "photo/final.jpg"
+                ));
+
+        service.delete(10L, 99L);
+
+        assertThat(photo.getUploadStatus()).isEqualTo(UploadStatus.DELETED);
+        org.mockito.Mockito.verify(derivativeService)
+                .retireForDeletedSource(99L);
+    }
+
+    @Test
+    void deletingOtherFilesDoesNotTouchDerivatives() {
+        FileMeta attachment = completedFile(FileUsage.POST_ATTACHMENT, null);
+        when(repository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(attachment));
+        when(client.delete(FileUsage.POST_ATTACHMENT, "photo/final.jpg"))
+                .thenReturn(new MediaGatewayClient.DeleteResponse(
+                        true,
+                        FileUsage.POST_ATTACHMENT,
+                        "photo/final.jpg"
+                ));
+
+        service.delete(10L, 99L);
+
+        org.mockito.Mockito.verifyNoInteractions(derivativeService);
+    }
+
+    private FileMeta completedFile(FileUsage usage, Long studyId) {
+        FileMeta file = FileMeta.pending(
+                10L,
+                studyId,
+                usage,
+                "photo.jpg",
+                "pending/temp.jpg",
+                "image/jpeg",
+                100L,
+                null,
+                NOW
+        );
+        file.complete("photo/final.jpg", "image/jpeg", 100L, null, "\"e\"");
+        ReflectionTestUtils.setField(file, "id", 99L);
+        return file;
     }
 
     private FileMeta pendingFile() {

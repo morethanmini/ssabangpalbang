@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 
 def utc_now() -> datetime:
@@ -51,10 +58,35 @@ class SttProcessingResult(_SttResult):
         return value
 
 
+class SttSegment(_ContractModel):
+    """AI-007 timestamped utterance, milliseconds from the start of the recording."""
+
+    startMs: int = Field(ge=0)
+    endMs: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def segment_text_is_not_blank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("segment text must not be blank")
+        return normalized
+
+    @model_validator(mode="after")
+    def end_not_before_start(self) -> "SttSegment":
+        if self.endMs < self.startMs:
+            raise ValueError("endMs must not be before startMs")
+        return self
+
+
 class SttDoneResult(_SttResult):
     status: Literal["DONE"] = "DONE"
     textContent: str = Field(min_length=1)
     completedAt: datetime
+    # Optional so results stay readable by a backend that predates AI-007; the
+    # worker only sends it when STT_EMIT_SEGMENTS is on.
+    segments: list[SttSegment] | None = Field(default=None, max_length=5000)
 
     @field_validator("textContent")
     @classmethod

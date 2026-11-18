@@ -22,6 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -58,6 +59,7 @@ class FieldVisitCloseVoteServiceTest {
     @Mock private FieldVisitSessionCloser sessionCloser;
     @Mock private ReportRepository reportRepository;
     @Mock private Clock clock;
+    @Mock private ApartmentReviewPendingRecorder reviewPending;
 
     @InjectMocks
     private FieldVisitCloseVoteService service;

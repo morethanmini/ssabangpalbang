@@ -29,6 +29,17 @@ public record PostDetailResponse(
         Long hotRank,
         PostPermissionsResponse permissions,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        PostRecruitStudyResponse study
 ) {
+
+    public PostDetailResponse withStudy(PostRecruitStudyResponse study) {
+        return new PostDetailResponse(
+                postId, boardType, title, content, status,
+                originalAvailable, author, isAutoReport, apartment, report,
+                attachments, viewCount, likeCount, commentCount, likedByMe,
+                isMine, isHot, hotScore, hotRank, permissions,
+                createdAt, updatedAt, study
+        );
+    }
 }

@@ -1,10 +1,13 @@
+import { locationConsent } from '@/features/locationConsent/service';
+import { useLocationConsent } from '@/features/locationConsent/useLocationConsent';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox, { type MapState, type StandardStyleConfig } from '@rnmapbox/maps';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import * as Location from 'expo-location';
+import * as Location from '@/features/locationConsent/location';
+import { File, Paths } from 'expo-file-system';
 import fieldStandardSessionMapStyle from '@/assets/mapStyles/fieldStandardSessionMapStyle.json';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
@@ -85,6 +88,25 @@ function goBackOrHome() {
 
 /** 렌더마다 재직렬화되지 않도록 모듈 스코프에서 한 번만 만듭니다 (map.tsx와 같은 이유). */
 const FIELD_MAP_STYLE_JSON = JSON.stringify(fieldStandardSessionMapStyle);
+
+/**
+ * iOS Mapbox SDK 는 JSON 문자열로 받은 스타일의 imports 를 불러오지 않습니다. 이 스타일은
+ * Standard 를 basemap 으로 import 하므로 문자열로 넘기면 바닥이 검게 나오고 라벨만 남습니다
+ * ("Import 'basemap' does not exist"). 같은 JSON 을 파일로 써서 file:// 주소로 넘기면
+ * import 까지 정상 처리됩니다. Android 는 문자열 그대로 잘 되므로 건드리지 않습니다.
+ * 쓰기에 실패하면 null 을 돌려 문자열 방식으로 내려갑니다.
+ */
+function writeFieldMapStyleFile(): string | null {
+  try {
+    const file = new File(Paths.cache, 'field-standard-session-map-style.json');
+    if (!file.exists) file.create({ intermediates: true, overwrite: true });
+    file.write(FIELD_MAP_STYLE_JSON);
+    return file.uri;
+  } catch {
+    return null;
+  }
+}
+const FIELD_MAP_STYLE_FILE_URL = Platform.OS === 'ios' ? writeFieldMapStyleFile() : null;
 
 // Metro가 GLB를 바이너리 에셋 ID로 등록하므로 React Native 정적 에셋 방식인 require를 사용합니다.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -222,7 +244,9 @@ export default function FieldSessionScreen() {
   const initializeDeveloperSession = useDeveloperLocationStore((state) => state.initializeSession);
   const moveDeveloperLocationBy = useDeveloperLocationStore((state) => state.moveBy);
   const isDeveloperMode = isDeveloperLocationAvailable && developerLocationEnabled;
-  const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  const [osLocationPermission, setHasLocationPermission] = useState(false);
+  const { allowed: serviceLocationAllowed } = useLocationConsent();
+  const hasLocationPermission = osLocationPermission && serviceLocationAllowed;
   const [currentCoordinate, setCurrentCoordinate] = useState<Coordinate | null>(null);
   const [isReduceMotionEnabled, setIsReduceMotionEnabled] = useState(false);
   const [is3dEnabled, setIs3dEnabled] = useState(true);
@@ -385,15 +409,17 @@ export default function FieldSessionScreen() {
    * 임장 이동 궤적 기록 시작(FE-018). 수집기는 이 화면이 아니라 모듈이 들고 있어서,
    * 채팅·스터디 상세 등으로 잠깐 빠져나가도 기록이 끊기지 않습니다. 그래서 여기서
    * 정리(stop)하지 않고, 임장을 실제로 끝낼 때(ChecklistSheet) 한 번만 멈춥니다.
-   * 여러 번 호출돼도 러너가 같은 세션·같은 모드면 구독을 새로 만들지 않습니다.
+   * 재진입할 때는 경로를 유지한 채 GPS 서비스를 복구합니다. blur에서는 중지하지 않습니다.
    */
-  useEffect(() => {
-    const sessionId = params.sessionId;
-    if (!sessionId) return;
-    if (!isDeveloperMode && !hasLocationPermission) return;
+  useFocusEffect(
+    useCallback(() => {
+      const sessionId = params.sessionId;
+      if (!sessionId) return;
+      if (!isDeveloperMode && !hasLocationPermission) return;
 
-    void startFieldTrackRunner(sessionId, { useDeveloperLocation: isDeveloperMode });
-  }, [hasLocationPermission, isDeveloperMode, params.sessionId]);
+      void startFieldTrackRunner(sessionId, { useDeveloperLocation: isDeveloperMode });
+    }, [hasLocationPermission, isDeveloperMode, params.sessionId]),
+  );
 
   // 모션 축소 설정이 켜져 있으면 걷기 애니메이션을 정지 프레임으로 대체합니다 (FE-014 예외 처리).
   useEffect(() => {
@@ -555,6 +581,17 @@ export default function FieldSessionScreen() {
     [],
   );
 
+  useEffect(
+    () =>
+      locationConsent.subscribe(() => {
+        if (!locationConsent.allowed()) {
+          setCurrentCoordinate(null);
+          currentCoordinateRef.current = null;
+        }
+      }),
+    [],
+  );
+
   const isCharacterLocated =
     (isDeveloperMode || hasLocationPermission) && currentCoordinate !== null;
   // buildPoiFilter 가 의료를 보여주는 조건과 맞춥니다: 전체 보기, 명시적으로 '의료'를
@@ -674,7 +711,9 @@ export default function FieldSessionScreen() {
         style={styles.map}
         // Standard가 3D 건물·나무·조명을 그리고, 별도 Streets 레이어가 한글 라벨만
         // top 슬롯에 표시합니다. 생성 규칙은 scripts/build_field_map_style.py에 있습니다.
-        styleJSON={FIELD_MAP_STYLE_JSON}
+        {...(FIELD_MAP_STYLE_FILE_URL
+          ? { styleURL: FIELD_MAP_STYLE_FILE_URL }
+          : { styleJSON: FIELD_MAP_STYLE_JSON })}
         scaleBarEnabled={false}
         zoomEnabled
         scrollEnabled
@@ -755,6 +794,10 @@ export default function FieldSessionScreen() {
             visible={false}
             minDisplacement={0}
             onUpdate={({ coords, timestamp }) => {
+              if (!locationConsent.allowed()) return;
+              // iOS 는 첫 위치를 잡기 전에 좌표가 비어 있는(null) 갱신을 먼저 보냅니다. 그대로
+              // 넘기면 카메라·캐릭터에 [null, null] 이 들어가 예외가 나고 지도 도형이 거부됩니다.
+              if (!Number.isFinite(coords.longitude) || !Number.isFinite(coords.latitude)) return;
               handleLocationSample({
                 coordinate: [coords.longitude, coords.latitude],
                 speed: coords.speed ?? null,
@@ -1082,12 +1125,8 @@ export default function FieldSessionScreen() {
         useFieldVisitParticipantCounts 가 5초마다 갱신합니다. 세션에 참여자가 한 명도
         없으면(아직 아무도 시작 안 함) 굳이 0/0 을 보여 주지 않도록 감춥니다.
       */}
-      {participantCounts !== null &&
-      participantCounts.active + participantCounts.ended > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[styles.participantPill, { top: insets.top + 8 }]}
-        >
+      {participantCounts !== null && participantCounts.active + participantCounts.ended > 0 ? (
+        <View pointerEvents="none" style={[styles.participantPill, { top: insets.top + 8 }]}>
           <View style={styles.participantActiveDot} />
           <Text style={styles.participantText}>참여 {participantCounts.active}</Text>
           <Text style={styles.participantDivider}>·</Text>

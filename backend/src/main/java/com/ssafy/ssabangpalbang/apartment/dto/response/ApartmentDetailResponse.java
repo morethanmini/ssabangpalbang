@@ -24,8 +24,25 @@ public record ApartmentDetailResponse(
         boolean latestTransactionAvailable,
         Integer recruitingStudyCount,
         Integer completedReportCount,
-        boolean favoritedByMe
+        boolean favoritedByMe,
+        TransactionDataStatus transactionDataStatus,
+        Integer publishedReportCount
 ) {
+
+    /** 실거래 자료 상태(BE-005)가 없던 기존 형태. {@code transactionDataStatus}는 null이다. */
+    public ApartmentDetailResponse(
+            Long apartmentId, String name, String address, String districtCode, String districtName,
+            String dongName, Double latitude, Double longitude, Integer householdCount,
+            String completionYearMonth, String imageUrl, Integer parkingSpaceCount,
+            BigDecimal parkingSpacesPerHousehold, ApartmentDetailLatestTransaction latestTransaction,
+            boolean latestTransactionAvailable, Integer recruitingStudyCount, Integer completedReportCount,
+            boolean favoritedByMe
+    ) {
+        this(apartmentId, name, address, districtCode, districtName, dongName, latitude, longitude,
+                householdCount, completionYearMonth, imageUrl, parkingSpaceCount, parkingSpacesPerHousehold,
+                latestTransaction, latestTransactionAvailable, recruitingStudyCount, completedReportCount,
+                favoritedByMe, null, 0);
+    }
 
     public static ApartmentDetailResponse of(
             Apartment apartment,
@@ -52,6 +69,48 @@ public record ApartmentDetailResponse(
             boolean favoritedByMe,
             String imageUrl
     ) {
+        return of(
+                apartment,
+                latestTransaction,
+                recruitingStudyCount,
+                completedReportCount,
+                favoritedByMe,
+                imageUrl,
+                null
+        );
+    }
+
+    public static ApartmentDetailResponse of(
+            Apartment apartment,
+            ApartmentTransaction latestTransaction,
+            int recruitingStudyCount,
+            int completedReportCount,
+            boolean favoritedByMe,
+            String imageUrl,
+            TransactionDataStatus transactionDataStatus
+    ) {
+        return of(
+                apartment,
+                latestTransaction,
+                recruitingStudyCount,
+                completedReportCount,
+                favoritedByMe,
+                imageUrl,
+                transactionDataStatus,
+                0
+        );
+    }
+
+    public static ApartmentDetailResponse of(
+            Apartment apartment,
+            ApartmentTransaction latestTransaction,
+            int recruitingStudyCount,
+            int completedReportCount,
+            boolean favoritedByMe,
+            String imageUrl,
+            TransactionDataStatus transactionDataStatus,
+            int publishedReportCount
+    ) {
         ApartmentDetailLatestTransaction transaction =
                 latestTransaction == null
                         ? null
@@ -74,7 +133,9 @@ public record ApartmentDetailResponse(
                 transaction != null,
                 recruitingStudyCount,
                 completedReportCount,
-                favoritedByMe
+                favoritedByMe,
+                transactionDataStatus,
+                publishedReportCount
         );
     }
 

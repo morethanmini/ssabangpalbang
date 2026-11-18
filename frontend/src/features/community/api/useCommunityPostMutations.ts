@@ -3,13 +3,13 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { useAuthStore } from '@/store/authStore';
 
 import { createCommunityPost } from './createCommunityPost';
+import { patchCommunityPostListCache } from './communityPostListCache';
 import { deleteCommunityPost } from './deleteCommunityPost';
 import { likeCommunityPost } from './likeCommunityPost';
 import type {
   CommunityApiError,
   CommunityPostDetail,
   CommunityPostLikeResult,
-  CommunityPostList,
   CommunityPostUnlikeResult,
   CreateCommunityPostInput,
   UpdateCommunityPostInput,
@@ -41,30 +41,20 @@ function updatePostInteractionCaches(
             hotRank: result.hotRank,
           },
   );
-  queryClient.setQueriesData<CommunityPostList>(
+  queryClient.setQueriesData(
     {
       queryKey: communityPostsQueryRoot(sessionVersion),
     },
-    (current) =>
-      current === undefined
-        ? current
-        : {
-            ...current,
-            content: current.content.map((post) =>
-              post.postId === result.postId
-                ? {
-                    ...post,
-                    likedByMe: result.likedByMe,
-                    likeCount: result.likeCount,
-                    commentCount: result.commentCount,
-                    viewCount: result.viewCount,
-                    isHot: result.isHot,
-                    hotScore: result.hotScore,
-                    hotRank: result.hotRank,
-                  }
-                : post,
-            ),
-          },
+    (current: Parameters<typeof patchCommunityPostListCache>[0]) =>
+      patchCommunityPostListCache(current, result.postId, {
+        likedByMe: result.likedByMe,
+        likeCount: result.likeCount,
+        commentCount: result.commentCount,
+        viewCount: result.viewCount,
+        isHot: result.isHot,
+        hotScore: result.hotScore,
+        hotRank: result.hotRank,
+      }),
   );
 }
 

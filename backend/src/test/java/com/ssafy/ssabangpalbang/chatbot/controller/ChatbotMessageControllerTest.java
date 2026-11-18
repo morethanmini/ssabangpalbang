@@ -1,5 +1,8 @@
 package com.ssafy.ssabangpalbang.chatbot.controller;
 
+import com.ssafy.ssabangpalbang.aiexecution.AiCallDisclosure;
+import com.ssafy.ssabangpalbang.aiexecution.AiGenerationDisplayState;
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
 import com.ssafy.ssabangpalbang.auth.config.AuthSecurityConfiguration;
 import com.ssafy.ssabangpalbang.auth.token.JwtTokenProvider;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
@@ -8,6 +11,7 @@ import com.ssafy.ssabangpalbang.chatbot.service.ChatbotMessageService;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.locationledger.service.LocationUsageRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +54,10 @@ class ChatbotMessageControllerTest {
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
 
+    /** 질문 전송이 위치를 받으면 원장에 남긴다(BE-032). 조회 API는 쓰지 않는다. */
+    @MockitoBean
+    private LocationUsageRecorder locationUsageRecorder;
+
     @BeforeEach
     void setUp() {
         when(jwtTokenProvider.parseAccessToken(TOKEN)).thenReturn(7L);
@@ -64,6 +72,31 @@ class ChatbotMessageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code")
                         .value("CHATBOT_MESSAGE_LIST_SUCCESS"));
+    }
+
+    @Test
+    void assistant_메시지는_AI_생성_표시를_state와_aiCall만으로_내보내고_사용자_질문은_null이다() throws Exception {
+        OffsetDateTime now = OffsetDateTime.parse("2026-07-25T16:05:00+09:00");
+        ChatbotMessageListResponse.MessageBody question = new ChatbotMessageListResponse.MessageBody(
+                51L, "USER", "교통 어때요?", "COMPLETED", "NONE", null, "NO_EVIDENCE", null,
+                List.of(), null, false, now, now, List.of(), null, null);
+        ChatbotMessageListResponse.MessageBody answer = new ChatbotMessageListResponse.MessageBody(
+                52L, "ASSISTANT", "버스가 많아요.", "COMPLETED", "NONE", null, "NO_EVIDENCE", "2",
+                List.of(), null, false, now, now, List.of(), null,
+                new AiGenerationResponse(AiGenerationDisplayState.AI_GENERATED, AiCallDisclosure.CALLED));
+        when(messageService.getMessages(15L, 41L, 7L, null, 20))
+                .thenReturn(new ChatbotMessageListResponse(
+                        41L, new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
+                        List.of(question, answer), null, false, now, false));
+
+        mockMvc.perform(authenticatedGet(URI))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].aiGeneration").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.state").value("AI_GENERATED"))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.aiCall").value("CALLED"))
+                .andExpect(jsonPath("$.data.content[1].aiGeneration.length()").value(2))
+                .andExpect(jsonPath("$.data.content[1].generation").doesNotExist())
+                .andExpect(jsonPath("$.data.content[1].generationJson").doesNotExist());
     }
 
     @Test
@@ -169,6 +202,37 @@ class ChatbotMessageControllerTest {
         return get(uri).header("Authorization", "Bearer " + TOKEN);
     }
 
+    @Test
+    void 근거는_기준_시점을_observedAt으로_내보내고_sourceAt은_내보내지_않는다() throws Exception {
+        OffsetDateTime now = OffsetDateTime.parse("2026-07-25T16:05:00+09:00");
+        when(messageService.getMessages(15L, 41L, 7L, null, 20))
+                .thenReturn(new ChatbotMessageListResponse(
+                        41L,
+                        new ChatbotMessageListResponse.ApartmentBody(15L, "래미안"),
+                        List.of(new ChatbotMessageListResponse.MessageBody(
+                                52L, "ASSISTANT", "답변", "COMPLETED", "WEB", "웹 기반", "GROUNDED", "2",
+                                List.of(new ChatbotMessageListResponse.SourceBody(
+                                        "WEB", null, null, "공개 자료", null,
+                                        "https://example.com/a", "2026-10-01", "2026-10-23T09:00:00+09:00", 15L, null, null
+                                )),
+                                null, false, now, now
+                        )),
+                        null, false, now, false
+                ));
+
+        mockMvc.perform(authenticatedGet(URI))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].sources[0].observedAt")
+                        .value("2026-10-01"))
+                .andExpect(jsonPath("$.data.content[0].contractVersion").value("2"))
+                .andExpect(jsonPath("$.data.content[0].sources[0].retrievedAt")
+                        .value("2026-10-23T09:00:00+09:00"))
+                .andExpect(jsonPath("$.data.content[0].sources[0].sourceAt")
+                        .doesNotExist())
+                .andExpect(jsonPath("$.data.content[0].sources[0].title")
+                        .value("공개 자료"));
+    }
+
     private ChatbotMessageListResponse response() {
         OffsetDateTime now = OffsetDateTime.parse(
                 "2026-07-25T16:05:00+09:00"
@@ -182,6 +246,8 @@ class ChatbotMessageControllerTest {
                         "교통 어때요?",
                         "COMPLETED",
                         "NONE",
+                        null,
+                        "NO_EVIDENCE",
                         null,
                         List.of(),
                         null,

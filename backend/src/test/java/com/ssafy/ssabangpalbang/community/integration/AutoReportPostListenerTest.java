@@ -17,6 +17,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,7 +36,7 @@ class AutoReportPostListenerTest {
         when(autoReportPostRepository.findCompletedReportSource(REPORT_ID))
                 .thenReturn(Optional.of(source()));
 
-        listener.createBeforeCommit(new ReportCompletedEvent(REPORT_ID, 7L));
+        listener.createBeforeCommit(new ReportCompletedEvent(REPORT_ID, 7L, false));
 
         ArgumentCaptor<Post> postCaptor = ArgumentCaptor.forClass(Post.class);
         verify(postRepository).flush();
@@ -56,13 +57,24 @@ class AutoReportPostListenerTest {
     }
 
     @Test
+    void 공개_텍스트가_보류된_리포트는_자동_게시물을_만들지_않는다() {
+        AutoReportPostListener listener = listener();
+
+        listener.createBeforeCommit(
+                new ReportCompletedEvent(REPORT_ID, 7L, true)
+        );
+
+        verifyNoInteractions(postRepository, autoReportPostRepository);
+    }
+
+    @Test
     void 원본을_구성할_수_없으면_예외를_전파해_완료_트랜잭션을_롤백한다() {
         AutoReportPostListener listener = listener();
         when(autoReportPostRepository.findCompletedReportSource(REPORT_ID))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> listener.createBeforeCommit(
-                new ReportCompletedEvent(REPORT_ID, 7L)
+                new ReportCompletedEvent(REPORT_ID, 7L, false)
         )).isInstanceOf(IllegalStateException.class);
 
         verify(postRepository).flush();

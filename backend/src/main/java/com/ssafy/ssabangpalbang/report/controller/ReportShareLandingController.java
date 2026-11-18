@@ -38,8 +38,8 @@ public class ReportShareLandingController {
                 <meta property="og:title" content="싸방팔방 임장 리포트" />
                 <meta property="og:description"
                       content="싸방팔방 앱에서 함께 만든 임장 리포트를 확인해 보세요." />
-                <meta property="og:url" content="https://i15a701.p.ssafy.io/report/%1$d" />
-                <link rel="canonical" href="https://i15a701.p.ssafy.io/report/%1$d" />
+                <meta property="og:url" content="https://ssabangpalbang.kr/report/%1$d" />
+                <link rel="canonical" href="https://ssabangpalbang.kr/report/%1$d" />
                 <style>
                   :root { color-scheme: light; font-family: sans-serif; color: #111827; }
                   body { display: grid; min-height: 100vh; margin: 0; padding: 24px;
@@ -64,7 +64,7 @@ public class ReportShareLandingController {
                   <div class="mark" aria-hidden="true">8</div>
                   <h1>임장 리포트가 도착했어요</h1>
                   <p>리포트 내용은 로그인한 싸방팔방 앱에서 안전하게 확인할 수 있어요.</p>
-                  <a href="intent://i15a701.p.ssafy.io/open/report/%1$d#Intent;scheme=https;package=com.ssafy.ssabangpalbang;end">
+                  <a href="intent://ssabangpalbang.kr/open/report/%1$d#Intent;scheme=https;package=com.ssafy.ssabangpalbang;end">
                     싸방팔방 앱에서 열기
                   </a>
                 </main>

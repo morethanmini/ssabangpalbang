@@ -15,6 +15,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Set;
+
 /**
  * 채팅 메시지 저장 전용 Bean이다.
  *
@@ -93,7 +95,7 @@ public class ChatMessageWriter {
                 sender,
                 image
         );
-        eventPublisher.publishEvent(new ChatMessageBroadcastEvent(payload));
+        eventPublisher.publishEvent(new ChatMessageBroadcastEvent(payload, hiddenFrom(sender)));
         if (sender != null) {
             eventPublisher.publishEvent(new ChatMessagePushRequestedEvent(
                     payload.messageId(),
@@ -104,5 +106,17 @@ public class ChatMessageWriter {
                     payload.content()
             ));
         }
+    }
+
+    /**
+     * BE-035: 발신자를 개인 차단한 회원에게는 실시간 프레임을 보내지 않는다.
+     * 저장과 같은 트랜잭션에서 조회해 이벤트에 담으므로 리스너는 DB를 다시 조회하지 않는다.
+     * SYSTEM 메시지(sender 없음)는 모두에게 보낸다.
+     */
+    private Set<Long> hiddenFrom(ChatSenderResponse sender) {
+        if (sender == null || sender.memberId() == null) {
+            return Set.of();
+        }
+        return Set.copyOf(chatMessageRepository.findBlockerIdsOfSender(sender.memberId()));
     }
 }

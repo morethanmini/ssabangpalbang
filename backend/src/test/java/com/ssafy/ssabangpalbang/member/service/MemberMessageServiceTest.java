@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.member.dto.response.MemberMessageSendResult;
 import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.response.MemberResponseCode;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +39,7 @@ class MemberMessageServiceTest {
 
     private static final Long SENDER_ID = 1L;
     private static final Long RECIPIENT_ID = 12L;
+    private static final Long OTHER_RECIPIENT_ID = 13L;
     private static final Long NOTIFICATION_ID = 81L;
     private static final String CLIENT_MESSAGE_ID =
             "8e70e108-7c81-477a-bb55-a9f334fb5e67";
@@ -65,6 +68,9 @@ class MemberMessageServiceTest {
     @Mock
     private MemberMessageWriter memberMessageWriter;
 
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
     private MemberMessageService memberMessageService;
     private Member sender;
     private Member recipient;
@@ -75,7 +81,8 @@ class MemberMessageServiceTest {
                 memberRepository,
                 followRepository,
                 notificationRepository,
-                memberMessageWriter
+                memberMessageWriter,
+                ugcRulesAgreementService
         );
         sender = member(SENDER_ID, "sender@example.com", "보내는사람");
         recipient = member(
@@ -192,6 +199,130 @@ class MemberMessageServiceTest {
         assertThat(result.created()).isFalse();
         assertThat(result.response().notificationId())
                 .isEqualTo(NOTIFICATION_ID);
+    }
+
+    @Test
+    void 차단_뒤_같은_clientMessageId로_재전송하면_기존_결과를_반환하고_새로_저장하지_않는다() {
+        // 차단 전에 저장된 쪽지. 차단으로 팔로우가 지워졌어도 멱등 재응답은 새 발송이 아니다(D1).
+        Notification existing = notification("차단 전에 보낸 쪽지");
+        when(memberRepository.findById(SENDER_ID))
+                .thenReturn(Optional.of(sender));
+        when(notificationRepository.findByIdempotencyKey(IDEMPOTENCY_KEY))
+                .thenReturn(Optional.of(existing));
+        when(memberRepository.findById(RECIPIENT_ID))
+                .thenReturn(Optional.of(recipient));
+
+        MemberMessageSendResult result = memberMessageService.send(
+                SENDER_ID,
+                RECIPIENT_ID,
+                request("차단 뒤 재전송")
+        );
+
+        assertThat(result.responseCode())
+                .isEqualTo(MemberResponseCode.MESSAGE_ALREADY_SENT);
+        assertThat(result.created()).isFalse();
+        assertThat(result.response().notificationId())
+                .isEqualTo(NOTIFICATION_ID);
+        verify(followRepository, never())
+                .findByFollowerIdAndFollowingId(any(), any());
+        verify(ugcRulesAgreementService, never()).requireWritable(any());
+        verifyNoInteractions(memberMessageWriter);
+    }
+
+    @Test
+    void 다른_수신자에게_같은_clientMessageId를_쓰면_400을_던진다() {
+        Notification existing = notification("B에게 보낸 쪽지");
+        when(memberRepository.findById(SENDER_ID))
+                .thenReturn(Optional.of(sender));
+        when(notificationRepository.findByIdempotencyKey(IDEMPOTENCY_KEY))
+                .thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> memberMessageService.send(
+                SENDER_ID,
+                OTHER_RECIPIENT_ID,
+                request("C에게 보내는 쪽지")
+        )).isInstanceOfSatisfying(
+                BusinessException.class,
+                exception -> {
+                    assertThat(exception.getErrorCode())
+                            .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+                    assertThat(exception.getData())
+                            .containsEntry("field", "clientMessageId")
+                            .containsEntry(
+                                    "reason",
+                                    "다른 회원에게 이미 사용한 clientMessageId입니다."
+                            );
+                }
+        );
+        verify(memberRepository, never()).findById(OTHER_RECIPIENT_ID);
+        verifyNoInteractions(memberMessageWriter);
+    }
+
+    @Test
+    void 동시_중복_저장의_기존_행이_다른_수신자면_400을_던진다() {
+        Notification existing = notification("B에게 동시에 저장된 쪽지");
+        Member other = member(OTHER_RECIPIENT_ID, "other@example.com", "다른수신자");
+        when(memberRepository.findById(SENDER_ID))
+                .thenReturn(Optional.of(sender));
+        when(notificationRepository.findByIdempotencyKey(IDEMPOTENCY_KEY))
+                .thenReturn(Optional.empty(), Optional.of(existing));
+        when(memberRepository.findById(OTHER_RECIPIENT_ID))
+                .thenReturn(Optional.of(other));
+        when(followRepository.findByFollowerIdAndFollowingId(
+                SENDER_ID,
+                OTHER_RECIPIENT_ID
+        )).thenReturn(Optional.of(Follow.of(SENDER_ID, OTHER_RECIPIENT_ID)));
+        when(memberMessageWriter.save(
+                eq(SENDER_ID),
+                eq(OTHER_RECIPIENT_ID),
+                eq(true),
+                any(),
+                any(),
+                eq(IDEMPOTENCY_KEY),
+                any(OffsetDateTime.class)
+        )).thenThrow(new DataIntegrityViolationException("duplicate"));
+
+        assertThatThrownBy(() -> memberMessageService.send(
+                SENDER_ID,
+                OTHER_RECIPIENT_ID,
+                request("동시 요청")
+        )).isInstanceOfSatisfying(
+                BusinessException.class,
+                exception -> {
+                    assertThat(exception.getErrorCode())
+                            .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+                    assertThat(exception.getData())
+                            .containsEntry("field", "clientMessageId");
+                }
+        );
+    }
+
+    @Test
+    void 저장_직전_재확인에서_차단이면_writer의_403을_그대로_던진다() {
+        prepareActiveMembers();
+        when(followRepository.findByFollowerIdAndFollowingId(
+                SENDER_ID,
+                RECIPIENT_ID
+        )).thenReturn(Optional.of(Follow.of(SENDER_ID, RECIPIENT_ID)));
+        when(memberMessageWriter.save(
+                eq(SENDER_ID),
+                eq(RECIPIENT_ID),
+                eq(true),
+                any(),
+                any(),
+                eq(IDEMPOTENCY_KEY),
+                any(OffsetDateTime.class)
+        )).thenThrow(new BusinessException(ErrorCode.MEMBER_BLOCKED_RELATION));
+
+        assertThatThrownBy(() -> memberMessageService.send(
+                SENDER_ID,
+                RECIPIENT_ID,
+                request("경합 중 전송")
+        )).isInstanceOfSatisfying(
+                BusinessException.class,
+                exception -> assertThat(exception.getErrorCode())
+                        .isEqualTo(ErrorCode.MEMBER_BLOCKED_RELATION)
+        );
     }
 
     @Test

@@ -12,8 +12,8 @@ class TransactionSortTest {
 
     @Test
     void createsSortForEveryAllowedValueWithIdTieBreaker() {
-        assertSort("DEAL_DATE_DESC", "dealDate", Sort.Direction.DESC);
-        assertSort("DEAL_DATE_ASC", "dealDate", Sort.Direction.ASC);
+        assertDealDateSort("DEAL_DATE_DESC", Sort.Direction.DESC);
+        assertDealDateSort("DEAL_DATE_ASC", Sort.Direction.ASC);
         assertSort("PRICE_DESC", "price", Sort.Direction.DESC);
         assertSort("PRICE_ASC", "price", Sort.Direction.ASC);
         assertSort("AREA_DESC", "exclusiveArea", Sort.Direction.DESC);
@@ -38,6 +38,15 @@ class TransactionSortTest {
                 .containsExactly(property, "id");
         assertThat(sort.getOrderFor(property).getDirection()).isEqualTo(direction);
         assertThat(sort.getOrderFor("id").getDirection()).isEqualTo(direction);
+    }
+
+    // BE-004: 같은 거래일은 최신 거래 요약 쿼리와 같은 순서(수집 시각 → id)로 정렬한다.
+    private void assertDealDateSort(String value, Sort.Direction direction) {
+        Sort sort = TransactionSort.from(value).toSort();
+        assertThat(sort.stream()).extracting(Sort.Order::getProperty)
+                .containsExactly("dealDate", "collectedAt", "id");
+        assertThat(sort.stream()).extracting(Sort.Order::getDirection)
+                .containsOnly(direction);
     }
 
     private void assertInvalid(String value) {

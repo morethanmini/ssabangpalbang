@@ -1,4 +1,5 @@
 import { env } from '@/lib/env';
+import { readPurgeScheduledAt } from '@/features/auth/api/login';
 import type { SocialProvider } from '@/features/auth/oauth';
 
 export interface SocialLoginRequest {
@@ -6,6 +7,8 @@ export interface SocialLoginRequest {
   authorizationCode: string;
   redirectUri?: string; // KAKAO일 때 필수
   state?: string; // NAVER일 때 필수
+  /** 탈퇴 유예(14일) 중인 계정을 복구하고 로그인할지 */
+  restoreWithdrawal?: boolean;
 }
 
 export interface SocialLoginExistingMemberData {
@@ -42,10 +45,13 @@ interface ApiEnvelope<T> {
 /** 필드 구분 없이 폼 하단 공통 에러로만 표시합니다 (일반 로그인의 AUTH_LOGIN_FAILED와 동일한 방식). */
 export class SocialLoginError extends Error {
   code: string;
+  /** AUTH_MEMBER_WITHDRAWAL_PENDING일 때 개인정보 파기 예정 시각(ISO) */
+  purgeScheduledAt?: string;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, purgeScheduledAt?: string) {
     super(message);
     this.code = code;
+    this.purgeScheduledAt = purgeScheduledAt;
   }
 }
 
@@ -75,6 +81,13 @@ export async function socialLogin(
     }
     if (code === 'AUTH_MEMBER_WITHDRAWN') {
       throw new SocialLoginError(code, body?.message || '탈퇴 처리된 회원입니다.');
+    }
+    if (code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+      throw new SocialLoginError(
+        code,
+        body?.message || '탈퇴 처리 중인 계정입니다. 복구하면 다시 이용할 수 있습니다.',
+        readPurgeScheduledAt(body?.data),
+      );
     }
     if (code === 'AUTH_SOCIAL_PROVIDER_UNAVAILABLE') {
       throw new SocialLoginError(

@@ -53,6 +53,18 @@ public interface SttJobRepository extends JpaRepository<SttJob, Long> {
             Pageable pageable
     );
 
+    /** GPU 워커 모드에서 큐에 올라간(dispatch된) 대기 작업 하나. 다른 워커가 잡은 행은 건너뛴다. */
+    @Query(value = """
+            SELECT *
+            FROM stt_job
+            WHERE status = 'PENDING'
+              AND last_dispatched_at IS NOT NULL
+            ORDER BY last_dispatched_at, id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<SttJob> findNextDispatchedPendingForUpdate();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select job from SttJob job where job.id = :id")
     Optional<SttJob> findByIdForUpdate(@Param("id") Long id);

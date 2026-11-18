@@ -9,6 +9,7 @@ import { createChatbotConversation } from './api/createChatbotConversation';
 import { getChatbotMessages } from './api/getChatbotMessages';
 import { sendChatbotMessage } from './api/sendChatbotMessage';
 import { ChatbotApiError, type ChatbotMessage } from './api/types';
+import type { ChatbotLocation } from './chatbotLocation';
 
 /** 폴링 기본 간격(서버 recommendedIntervalMs가 오면 그 값으로 교체). */
 const DEFAULT_POLL_INTERVAL_MS = 2500;
@@ -30,8 +31,13 @@ export interface ChatbotConversationController {
   isResponding: boolean;
   /** 표시할 오류 메시지(없으면 null). */
   error: string | null;
-  /** 질문 전송(내부에서 필요 시 대화 생성까지 처리). */
-  send: (content: string) => void;
+  /** 질문 전송(내부에서 필요 시 대화 생성까지 처리). location 은 내 위치 기준일 때만. */
+  send: (content: string, location?: ChatbotLocation | null) => void;
+  /**
+   * 이번 세션에 보낸 질문의 기준점(messageId → 내 위치 기준 여부). 서버가 기준점을 아직
+   * 저장하지 않아 이전 대화 이력에는 표시하지 않는다.
+   */
+  locationBasisByMessageId: Record<number, 'apartment' | 'current'>;
   dismissError: () => void;
 }
 
@@ -60,6 +66,9 @@ export function useChatbotConversation(
   const [isCreating, setIsCreating] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locationBasisByMessageId, setLocationBasisByMessageId] = useState<
+    Record<number, 'apartment' | 'current'>
+  >({});
 
   const conversationIdRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -143,7 +152,7 @@ export function useChatbotConversation(
   }, [poll]);
 
   const send = useCallback(
-    (raw: string) => {
+    (raw: string, location: ChatbotLocation | null = null) => {
       const content = raw.trim();
       if (content.length === 0) return;
       if (isSendingRef.current || respondingRef.current) return;
@@ -168,8 +177,14 @@ export function useChatbotConversation(
             apartmentId,
             conversationId,
             content,
+            location,
           );
           if (!mountedRef.current) return;
+
+          setLocationBasisByMessageId((previous) => ({
+            ...previous,
+            [result.userMessage.messageId]: location === null ? 'apartment' : 'current',
+          }));
 
           pollIntervalMsRef.current =
             result.polling.recommendedIntervalMs > 0
@@ -239,6 +254,7 @@ export function useChatbotConversation(
     isResponding,
     error,
     send,
+    locationBasisByMessageId,
     dismissError,
   };
 }

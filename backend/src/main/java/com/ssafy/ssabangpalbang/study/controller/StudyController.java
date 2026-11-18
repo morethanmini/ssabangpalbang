@@ -128,13 +128,14 @@ public class StudyController {
 
     @PatchMapping("/{studyId}")
     @Operation(
-            summary = "스터디 제목·목표·소개 수정",
-            description = "스터디장이 제목, 목표, 소개를 수정합니다. 전달하지 않은 필드는 유지됩니다."
+            summary = "스터디 제목·목표·소개·정원 수정",
+            description = "스터디장이 제목, 목표, 소개, 정원(capacity, 1~20)을 수정합니다. "
+                    + "전달하지 않은 필드는 유지되며, 정원은 현재 참여 인원보다 적게 줄일 수 없습니다."
     )
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "수정 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "수정할 필드가 없거나 입력값이 올바르지 않음"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "수정할 필드가 없거나 입력값이 올바르지 않음, 정원이 현재 참여 인원보다 적음"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 오류"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "스터디장이 아님"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "회원 또는 스터디를 찾을 수 없음"),

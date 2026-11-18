@@ -212,7 +212,7 @@ class StudyManagementContractTest {
     void 스터디장은_제목과_목표와_소개를_수정할_수_있다() throws Exception {
         when(studyService.updateDetails(
                 eq(7L), eq(10L), any(StudyUpdateRequest.class)))
-                .thenReturn(new StudyUpdateResponse(10L, "새 제목", "새 소개", "새 목표"));
+                .thenReturn(new StudyUpdateResponse(10L, "새 제목", "새 소개", "새 목표", 6));
 
         mockMvc.perform(patch("/api/v1/studies/10")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -231,14 +231,14 @@ class StudyManagementContractTest {
                 .andExpect(jsonPath("$.data.intro").value("새 소개"));
 
         verify(studyService).updateDetails(
-                7L, 10L, new StudyUpdateRequest("새 제목", "새 목표", "새 소개"));
+                7L, 10L, new StudyUpdateRequest("새 제목", "새 목표", "새 소개", null));
     }
 
     @Test
     void 스터디장은_제목만_수정할_수_있다() throws Exception {
         when(studyService.updateDetails(
                 eq(7L), eq(10L), any(StudyUpdateRequest.class)))
-                .thenReturn(new StudyUpdateResponse(10L, "새 제목", "기존 소개", "기존 목표"));
+                .thenReturn(new StudyUpdateResponse(10L, "새 제목", "기존 소개", "기존 목표", 6));
 
         mockMvc.perform(patch("/api/v1/studies/10")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -250,7 +250,48 @@ class StudyManagementContractTest {
                 .andExpect(jsonPath("$.data.title").value("새 제목"));
 
         verify(studyService).updateDetails(
-                7L, 10L, new StudyUpdateRequest("새 제목", null, null));
+                7L, 10L, new StudyUpdateRequest("새 제목", null, null, null));
+    }
+
+    @Test
+    void 스터디장은_제목과_정원을_수정할_수_있다() throws Exception {
+        when(studyService.updateDetails(
+                eq(7L), eq(10L), any(StudyUpdateRequest.class)))
+                .thenReturn(new StudyUpdateResponse(10L, "새 제목", "기존 소개", "기존 목표", 8));
+
+        mockMvc.perform(patch("/api/v1/studies/10")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title": "새 제목", "capacity": 8}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("STUDY_UPDATE_SUCCESS"))
+                .andExpect(jsonPath("$.data.title").value("새 제목"))
+                .andExpect(jsonPath("$.data.capacity").value(8));
+
+        verify(studyService).updateDetails(
+                7L, 10L, new StudyUpdateRequest("새 제목", null, null, 8));
+    }
+
+    @Test
+    void 범위를_벗어난_정원은_서비스_호출_전에_400으로_거부한다() throws Exception {
+        mockMvc.perform(patch("/api/v1/studies/10")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"capacity": 0}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
+        mockMvc.perform(patch("/api/v1/studies/10")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"capacity": 21}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_REQUEST"));
+
+        verify(studyService, never()).updateDetails(
+                eq(7L), eq(10L), any(StudyUpdateRequest.class));
     }
 
     @Test

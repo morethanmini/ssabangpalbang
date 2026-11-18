@@ -1,5 +1,8 @@
+import { LocationConsentSetting } from '@/features/locationConsent/LocationConsentSetting';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
@@ -38,7 +41,7 @@ import {
   SURFACE_COLOR,
   TEXT_COLOR,
 } from '@/constants/colors';
-import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
+import { PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_OF_SERVICE_URL } from '@/constants/legal';
 import { logoutSession } from '@/features/auth/logoutSession';
 import {
   getNotificationSettings,
@@ -48,7 +51,12 @@ import {
   updateNotificationSettings,
 } from '@/features/member/api/notificationSettings';
 import type { MyProfile } from '@/features/member/api/myPage';
-import { MemberWithdrawalError, withdrawMember } from '@/features/member/api/withdrawal';
+import { MEMBER_BLOCK_ENABLED } from '@/features/member/memberBlock';
+import {
+  formatPurgeDate,
+  MemberWithdrawalError,
+  withdrawMember,
+} from '@/features/member/api/withdrawal';
 import {
   isNotificationPermissionGranted,
   requestNotificationPermission,
@@ -56,8 +64,16 @@ import {
 } from '@/features/notification/fcmToken';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
 import { queryClient } from '@/lib/queryClient';
+import { openSupportMail } from '@/lib/openSupportMail';
+import { isCoreTrack } from '@/lib/releaseTrack';
+import { ACCOUNT_DELETION_URL } from '@/lib/support';
 import { useAuthStore } from '@/store/authStore';
 import { useMemberStore } from '@/store/memberStore';
+import { MetricsConsentSetting } from '@/features/metrics/MetricsConsentSetting';
+import { usePalbangiPreference } from '@/features/palbangi/palbangiPreference';
+
+// 문의 메일과 화면 하단 앱 정보에 쓰는 버전(app.config.ts version)
+const appVersion = Constants.expoConfig?.version ?? '';
 
 type ConfirmationSheet = 'logout' | 'withdrawal' | null;
 type NotificationField = keyof NotificationSettings;
@@ -84,18 +100,33 @@ function NotificationRow({
   value,
 }: {
   description: string;
-  icon: 'notifications-outline' | 'gift-outline';
+  icon: 'notifications-outline' | 'gift-outline' | 'volume-high-outline';
   isDisabled: boolean;
   isLoading: boolean;
   onPress: () => void;
   title: string;
-  value: boolean;
+  value: boolean | undefined;
 }) {
+  const label = (
+    <>
+      <View style={styles.settingIcon} importantForAccessibility="no-hide-descendants">
+        <Ionicons color={DARK_GREEN_COLOR} name={icon} size={20} />
+      </View>
+      <View style={styles.settingDescription}>
+        <Text style={styles.settingTitle}>{title}</Text>
+        <Text style={styles.settingCaption}>{description}</Text>
+      </View>
+    </>
+  );
+  if (value === undefined) {
+    // Unknown is not an unchecked (or disabled) switch. Keep the labels in place.
+    return <View style={styles.settingRow}>{label}</View>;
+  }
   return (
     <Pressable
-      accessibilityLabel={`${title} ${value ? '켜짐' : '꺼짐'}`}
+      accessibilityLabel={title}
       accessibilityRole="switch"
-      accessibilityState={{ checked: value, disabled: isDisabled }}
+      accessibilityState={{ checked: value, disabled: isDisabled, busy: isLoading }}
       disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -104,17 +135,15 @@ function NotificationRow({
         pressed && !isDisabled && styles.pressed,
       ]}
     >
-      <View style={styles.settingIcon}>
-        <Ionicons color={DARK_GREEN_COLOR} name={icon} size={20} />
-      </View>
-      <View style={styles.settingDescription}>
-        <Text style={styles.settingTitle}>{title}</Text>
-        <Text style={styles.settingCaption}>{description}</Text>
-      </View>
+      {label}
       {isLoading ? (
         <ActivityIndicator color={PRIMARY_COLOR} size="small" />
       ) : (
-        <View pointerEvents="none">
+        <View
+          pointerEvents="none"
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+        >
           <Switch
             ios_backgroundColor={BORDER_COLOR}
             thumbColor={SURFACE_COLOR}
@@ -135,7 +164,17 @@ function AccountRow({
   tone = 'default',
 }: {
   description: string;
-  icon: 'document-text-outline' | 'log-out-outline' | 'person-remove-outline' | 'reader-outline';
+  icon:
+    | 'document-text-outline'
+    | 'globe-outline'
+    | 'log-out-outline'
+    | 'mail-outline'
+    | 'person-remove-outline'
+    | 'people-outline'
+    | 'reader-outline'
+    | 'ban-outline'
+    | 'alert-circle-outline'
+    | 'shield-checkmark-outline';
   onPress: () => void;
   title: string;
   tone?: 'default' | 'danger';
@@ -191,17 +230,22 @@ function SheetHeader({
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const palbangiPreference = usePalbangiPreference();
   const insets = useSafeAreaInsets();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const accessToken = useAuthStore((state) => state.accessToken);
   const [activeSheet, setActiveSheet] = useState<ConfirmationSheet>(null);
   const [withdrawalText, setWithdrawalText] = useState('');
+  // 작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 파기 시점에 함께 지울지(기본은 남기고 작성자만 "탈퇴한 회원"으로)
+  const [deleteContents, setDeleteContents] = useState(false);
   const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [pendingNotificationField, setPendingNotificationField] =
     useState<NotificationField | null>(null);
   const [notificationNotice, setNotificationNotice] = useState<NotificationNotice | null>(null);
+  // iOS 첫 버전은 푸시를 보내지 않고 알림 권한도 요청하지 않아, 켤 수 없는 알림 설정을 숨긴다.
+  const showNotificationSettings = !isCoreTrack && Platform.OS !== 'ios';
   const [isDeviceNotificationPermissionGranted, setIsDeviceNotificationPermissionGranted] =
     useState<boolean | null>(null);
   const withdrawalRequestInFlight = useRef(false);
@@ -216,15 +260,16 @@ export default function SettingsScreen() {
   const notificationSettingsQuery = useQuery({
     queryKey: notificationSettingsQueryKey,
     queryFn: ({ signal }) => getNotificationSettings(sessionVersion, signal),
-    enabled: Boolean(accessToken) && !isTemporaryDevelopmentSession,
+    // core 빌드는 푸시 알림을 쓰지 않아 알림 설정을 조회·표시하지 않습니다.
+    enabled: Boolean(accessToken) && !isTemporaryDevelopmentSession && !isCoreTrack,
   });
   const notificationSettings = isTemporaryDevelopmentSession
     ? DEVELOPMENT_NOTIFICATION_SETTINGS
     : notificationSettingsQuery.data;
-  const serviceNotificationAgreed = notificationSettings?.serviceNotificationAgreed ?? false;
-  const adNotificationAgreed = notificationSettings?.adNotificationAgreed ?? false;
-  const isNotificationQueryLoading =
-    notificationSettingsQuery.isPending && !isTemporaryDevelopmentSession;
+  const notificationLookupState = notificationSettings ? 'ready'
+    : notificationSettingsQuery.fetchStatus === 'paused' ? 'offline'
+    : notificationSettingsQuery.isError && !notificationSettingsQuery.isFetching ? 'error'
+    : 'loading';
   const isWithdrawalConfirmationValid = withdrawalText.trim() === '회원탈퇴';
   const canSubmitWithdrawal = isWithdrawalConfirmationValid && !isWithdrawing;
 
@@ -247,6 +292,14 @@ export default function SettingsScreen() {
       await WebBrowser.openBrowserAsync(TERMS_OF_SERVICE_URL);
     } catch {
       appAlert('안내', '이용약관을 열지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+  };
+
+  const openWebAccountDeletion = async () => {
+    try {
+      await WebBrowser.openBrowserAsync(ACCOUNT_DELETION_URL);
+    } catch {
+      appAlert('안내', '계정 삭제 안내 페이지를 열지 못했어요. 잠시 후 다시 시도해 주세요.');
     }
   };
 
@@ -434,6 +487,7 @@ export default function SettingsScreen() {
     if (isLoggingOut || isWithdrawing || withdrawalRequestInFlight.current) return;
     setActiveSheet(null);
     setWithdrawalText('');
+    setDeleteContents(false);
     setWithdrawalError(null);
   };
 
@@ -474,10 +528,14 @@ export default function SettingsScreen() {
     setWithdrawalError(null);
 
     try {
-      await withdrawMember(withdrawalText.trim());
+      const result = await withdrawMember(withdrawalText.trim(), deleteContents);
       const signedOut = await clearLocalMemberSession();
       if (signedOut) {
-        appAlert('회원 탈퇴 완료', '회원 탈퇴가 완료되었습니다.');
+        const purgeDate = formatPurgeDate(result.purgeScheduledAt);
+        appAlert(
+          '탈퇴 요청 완료',
+          `${purgeDate ? `${purgeDate}에` : '14일 뒤에'} 개인정보를 파기해요.\n그 전에 다시 로그인하면 계정을 복구할 수 있어요.`,
+        );
       }
     } catch (error) {
       if (error instanceof AuthSessionExpiredError) {
@@ -514,7 +572,7 @@ export default function SettingsScreen() {
       <StatusBar style="dark" />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <Pressable
-          accessibilityLabel="마이페이지로 돌아가기"
+          accessibilityLabel="이전 화면으로 돌아가기"
           accessibilityRole="button"
           onPress={() => router.back()}
           style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
@@ -538,109 +596,196 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.introTextArea}>
             <Text style={styles.introTitle}>필요한 설정만 간단하게</Text>
-            <Text style={styles.introDescription}>알림과 계정 상태를 여기서 관리할 수 있어요.</Text>
-          </View>
-        </View>
-
-        <SectionTitle>알림</SectionTitle>
-        <View style={styles.card}>
-          <NotificationRow
-            description="스터디 일정과 활동 소식을 받아요."
-            icon="notifications-outline"
-            isDisabled={
-              isNotificationQueryLoading ||
-              notificationSettingsMutation.isPending ||
-              !notificationSettings
-            }
-            isLoading={
-              isNotificationQueryLoading || pendingNotificationField === 'serviceNotificationAgreed'
-            }
-            onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
-            title="서비스 알림"
-            value={serviceNotificationAgreed}
-          />
-          <View style={styles.divider} />
-          <NotificationRow
-            description="이벤트와 혜택 소식을 받아요."
-            icon="gift-outline"
-            isDisabled={
-              isNotificationQueryLoading ||
-              notificationSettingsMutation.isPending ||
-              !notificationSettings
-            }
-            isLoading={
-              isNotificationQueryLoading || pendingNotificationField === 'adNotificationAgreed'
-            }
-            onPress={() => toggleNotificationSetting('adNotificationAgreed')}
-            title="혜택·광고성 알림"
-            value={adNotificationAgreed}
-          />
-        </View>
-
-        {notificationSettingsQuery.isError &&
-        !notificationSettingsQuery.data &&
-        !isTemporaryDevelopmentSession ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void notificationSettingsQuery.refetch()}
-            style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
-          >
-            <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
-            <Text style={styles.inlineNoticeText}>알림 상태를 불러오지 못했어요.</Text>
-            <Text style={styles.inlineNoticeAction}>다시 시도</Text>
-          </Pressable>
-        ) : null}
-
-        {notificationNotice?.tone === 'success' ? (
-          <View
-            accessibilityLiveRegion="polite"
-            style={[styles.inlineNotice, styles.successNotice]}
-          >
-            <Ionicons color={DARK_GREEN_COLOR} name="checkmark-circle-outline" size={17} />
-            <Text style={[styles.inlineNoticeText, styles.successNoticeText]}>
-              {notificationNotice.message}
+            <Text style={styles.introDescription}>
+              {!showNotificationSettings
+                ? '문의·약관과 계정 상태를 여기서 관리할 수 있어요.'
+                : '알림과 계정 상태를 여기서 관리할 수 있어요.'}
             </Text>
           </View>
-        ) : notificationNotice?.tone === 'error' ? (
+        </View>
+
+        {showNotificationSettings && (
+          <>
+            <SectionTitle>알림</SectionTitle>
+            <View style={styles.card}>
+              <NotificationRow
+                description="스터디 일정과 활동 소식을 받아요."
+                icon="notifications-outline"
+                isDisabled={notificationSettingsMutation.isPending}
+                isLoading={pendingNotificationField === 'serviceNotificationAgreed'}
+                onPress={() => toggleNotificationSetting('serviceNotificationAgreed')}
+                title="서비스 알림"
+                value={notificationSettings?.serviceNotificationAgreed}
+              />
+              <View style={styles.divider} />
+              <NotificationRow
+                description="이벤트와 혜택 소식을 받아요."
+                icon="gift-outline"
+                isDisabled={notificationSettingsMutation.isPending}
+                isLoading={pendingNotificationField === 'adNotificationAgreed'}
+                onPress={() => toggleNotificationSetting('adNotificationAgreed')}
+                title="혜택·광고성 알림"
+                value={notificationSettings?.adNotificationAgreed}
+              />
+              {notificationLookupState !== 'ready' && (
+                <View style={styles.lookupStatus}>
+                  <View style={styles.lookupMessage} accessibilityLiveRegion="polite">
+                    {notificationLookupState === 'loading' && (
+                      <ActivityIndicator color={DARK_GREEN_COLOR} size="small" importantForAccessibility="no" />
+                    )}
+                    <Text style={[styles.settingCaption, styles.lookupText]}>
+                      {notificationLookupState === 'loading' ? '알림 설정을 불러오는 중이에요'
+                        : notificationLookupState === 'offline' ? '인터넷 연결을 확인해 주세요'
+                        : '알림 설정을 불러오지 못했어요'}
+                    </Text>
+                  </View>
+                  {notificationLookupState === 'error' && (
+                    <Pressable accessibilityRole="button" accessibilityLabel="알림 설정 다시 불러오기"
+                      onPress={() => void notificationSettingsQuery.refetch({ cancelRefetch: false })}
+                      style={({ pressed }) => [styles.lookupRetry, pressed && styles.pressed]}>
+                      <Ionicons name="refresh-outline" size={16} color={DARK_GREEN_COLOR} importantForAccessibility="no" />
+                      <Text style={styles.lookupRetryText}>다시 시도</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+            </View>
+
+            {notificationNotice?.tone === 'success' ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={[styles.inlineNotice, styles.successNotice]}
+              >
+                <Ionicons color={DARK_GREEN_COLOR} name="checkmark-circle-outline" size={17} />
+                <Text style={[styles.inlineNoticeText, styles.successNoticeText]}>
+                  {notificationNotice.message}
+                </Text>
+              </View>
+            ) : notificationNotice?.tone === 'error' ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  submitNotificationUpdate(
+                    'serviceNotificationAgreed' in notificationNotice.retryRequest
+                      ? 'serviceNotificationAgreed'
+                      : 'adNotificationAgreed',
+                    notificationNotice.retryRequest,
+                  )
+                }
+                style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
+              >
+                <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
+                <Text style={styles.inlineNoticeText}>{notificationNotice.message}</Text>
+                <Text style={styles.inlineNoticeAction}>다시 시도</Text>
+              </Pressable>
+            ) : null}
+
+            {notificationSettings?.serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={openDeviceNotificationSettings}
+                style={({ pressed }) => [styles.permissionNotice, pressed && styles.pressed]}
+              >
+                <View style={styles.permissionNoticeIcon}>
+                  <Ionicons color={DARK_GREEN_COLOR} name="notifications-off-outline" size={18} />
+                </View>
+                <View style={styles.permissionNoticeContent}>
+                  <Text style={styles.permissionNoticeTitle}>기기 알림 권한이 꺼져 있어요</Text>
+                  <Text style={styles.permissionNoticeText}>
+                    권한을 허용해야 알림을 받을 수 있어요.
+                  </Text>
+                </View>
+                <Text style={styles.permissionNoticeAction}>기기 설정</Text>
+              </Pressable>
+            ) : null}
+          </>
+        )}
+
+        {!isCoreTrack && (
+          <>
+            <SectionTitle>음성 안내</SectionTitle>
+            <View style={styles.card}>
+              <NotificationRow
+                description="사진 분석과 임장 마무리 결과를 자동으로 읽어 줘요. 리포트 요약 듣기는 언제든 쓸 수 있어요."
+                icon="volume-high-outline"
+                isDisabled={!palbangiPreference.loaded}
+                isLoading={false}
+                onPress={() => palbangiPreference.setEnabled(!palbangiPreference.enabled)}
+                title="자동 음성 안내"
+                value={palbangiPreference.enabled}
+              />
+            </View>
+          </>
+        )}
+
+        {!isCoreTrack && <LocationConsentSetting />}
+        <MetricsConsentSetting />
+        {__DEV__ && !isCoreTrack && (
           <Pressable
             accessibilityRole="button"
-            onPress={() =>
-              submitNotificationUpdate(
-                'serviceNotificationAgreed' in notificationNotice.retryRequest
-                  ? 'serviceNotificationAgreed'
-                  : 'adNotificationAgreed',
-                notificationNotice.retryRequest,
-              )
-            }
+            onPress={() => router.push('/(app)/ads-preview')}
             style={({ pressed }) => [styles.inlineNotice, pressed && styles.pressed]}
           >
-            <Ionicons color={ERROR_COLOR} name="alert-circle-outline" size={17} />
-            <Text style={styles.inlineNoticeText}>{notificationNotice.message}</Text>
-            <Text style={styles.inlineNoticeAction}>다시 시도</Text>
+            <Ionicons color={PRIMARY_COLOR} name="color-palette-outline" size={18} />
+            <Text style={styles.inlineNoticeAction}>광고 UI 개발 미리보기</Text>
           </Pressable>
-        ) : null}
+        )}
 
-        {serviceNotificationAgreed && isDeviceNotificationPermissionGranted === false ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={openDeviceNotificationSettings}
-            style={({ pressed }) => [styles.permissionNotice, pressed && styles.pressed]}
-          >
-            <View style={styles.permissionNoticeIcon}>
-              <Ionicons color={DARK_GREEN_COLOR} name="notifications-off-outline" size={18} />
+        {!isCoreTrack ? (
+          <>
+            <SectionTitle>상담 요청</SectionTitle>
+            <View style={styles.card}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="내 제휴 상담 요청 보기"
+                onPress={() => router.push('/(app)/partner-inquiries')}
+                style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              >
+                <View style={styles.settingIcon}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={20} color={DARK_GREEN_COLOR} />
+                </View>
+                <View style={styles.settingDescription}>
+                  <Text style={styles.settingTitle}>내 제휴 상담 요청</Text>
+                  <Text style={styles.settingCaption}>
+                    이사·인테리어 상담 상태와 정보 제공 동의를 관리해요.
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={LABEL_COLOR} />
+              </Pressable>
             </View>
-            <View style={styles.permissionNoticeContent}>
-              <Text style={styles.permissionNoticeTitle}>기기 알림 권한이 꺼져 있어요</Text>
-              <Text style={styles.permissionNoticeText}>
-                권한을 허용해야 알림을 받을 수 있어요.
-              </Text>
-            </View>
-            <Text style={styles.permissionNoticeAction}>기기 설정</Text>
-          </Pressable>
+          </>
         ) : null}
+        <SectionTitle>고객 지원</SectionTitle>
+        <View style={styles.card}>
+          <AccountRow
+            description="불편한 점을 메일로 보내 주세요."
+            icon="mail-outline"
+            onPress={() => void openSupportMail()}
+            title="문의하기"
+          />
+          <View style={styles.divider} />
+          <AccountRow
+            description="앱 없이도 브라우저에서 삭제를 요청해요."
+            icon="globe-outline"
+            onPress={() => void openWebAccountDeletion()}
+            title="웹에서 계정 삭제 요청"
+          />
+        </View>
 
         <SectionTitle>약관 및 정책</SectionTitle>
         <View style={styles.card}>
+          {/* core 에는 글·채팅·쪽지가 없어 커뮤니티 규칙 진입점을 두지 않습니다. */}
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="글·채팅·쪽지를 쓸 때 지킬 규칙을 확인해요."
+                icon="people-outline"
+                onPress={() => router.push('/community-rules' as import('expo-router').Href)}
+                title="커뮤니티 이용 규칙"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
           <AccountRow
             description="서비스 이용 규칙을 확인해요."
             icon="reader-outline"
@@ -658,6 +803,39 @@ export default function SettingsScreen() {
 
         <SectionTitle>계정</SectionTitle>
         <View style={styles.card}>
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="리뷰에 붙는 거주 인증 상태를 확인해요. 선택 사항이에요."
+                icon="shield-checkmark-outline"
+                onPress={() => router.push('/(app)/residence-verification')}
+                title="거주 인증"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
+          {MEMBER_BLOCK_ENABLED && !isCoreTrack && (
+            <>
+              <AccountRow
+                description="차단한 회원을 확인하고 해제해요."
+                icon="ban-outline"
+                onPress={() => router.push('/(app)/blocked-members')}
+                title="차단한 사용자"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
+          {!isCoreTrack && (
+            <>
+              <AccountRow
+                description="운영자가 내린 경고·소통 제한과 이의제기 방법을 확인해요."
+                icon="alert-circle-outline"
+                onPress={() => router.push('/(app)/sanctions')}
+                title="내 제재"
+              />
+              <View style={styles.divider} />
+            </>
+          )}
           <AccountRow
             description="현재 기기에서 안전하게 로그아웃해요."
             icon="log-out-outline"
@@ -673,6 +851,16 @@ export default function SettingsScreen() {
             tone="danger"
           />
         </View>
+
+        <Text style={styles.appInfo}>
+          싸방팔방 {appVersion}
+          {Platform.OS === 'ios' && Updates.isEnabled && (
+            Updates.isEmbeddedLaunch
+              ? '\n현재 업데이트 · 기본 설치 버전'
+              : '\n현재 업데이트 · ' + (Updates.updateId?.slice(-12) ?? '확인 불가')
+          )}
+          {'\n'}문의 {SUPPORT_EMAIL}
+        </Text>
       </ScrollView>
 
       <Modal
@@ -744,20 +932,66 @@ export default function SettingsScreen() {
                   <View style={styles.warningBox}>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
-                      <Text style={styles.warningText}>탈퇴한 계정은 다시 사용할 수 없어요.</Text>
-                    </View>
-                    <View style={styles.warningRow}>
-                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        작성한 기록은 관계 유지를 위해 보존되고 작성자는 비식별화돼요.
+                        탈퇴 후 14일 동안은 다시 로그인하면 복구할 수 있고, 그 뒤에는 개인정보를
+                        파기해요. 상담 문의의 연락처 열람·추가 전달도 중지하며, 원본 연락처는 14일
+                        뒤 파기해요. 이미 전달한 업체 사본의 삭제 필요·요청·확인과 고지된 기간의
+                        동의 증빙은 별도로 관리해요.
                       </Text>
                     </View>
                     <View style={styles.warningRow}>
                       <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
                       <Text style={styles.warningText}>
-                        운영 중인 스터디나 임장이 있으면 탈퇴가 제한될 수 있어요.
+                        챗봇 대화, 임장 기록(메모·사진·음성), 리포트 음성 파일, 받은 스터디원 평가는
+                        지워요. 게시글·댓글·채팅·쪽지와 쓴 스터디원 평가·아파트 리뷰는 &quot;탈퇴한
+                        회원&quot;으로 남고, 이미 만든 임장 리포트도 남아요.
                       </Text>
                     </View>
+                    <View style={styles.warningRow}>
+                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                      <Text style={styles.warningText}>
+                        차단 목록도 함께 지워요. 신고 기록은 처리 후 1년 동안 보관하고, 신고한
+                        사람과의 연결은 끊어요. 지운 정보도 운영 백업에는 최대 30일(복구용 최신 백업
+                        1개는 다음 백업이 생길 때까지) 남았다가 지워져요.
+                      </Text>
+                    </View>
+                    {!isCoreTrack && (
+                      <View style={styles.warningRow}>
+                        <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                        <Text style={styles.warningText}>
+                          위치정보 이용 기록(시각·목적, 좌표 없음)은 정해진 보존 기간 동안 남았다가
+                          지워져요.
+                        </Text>
+                      </View>
+                    )}
+                    <View style={styles.warningRow}>
+                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                      <Text style={styles.warningText}>
+                        스터디장으로 운영 중인 스터디는 14일 안에 복구하지 않으면 종료되고
+                        스터디원에게 알림이 가요.
+                      </Text>
+                    </View>
+                    <View style={styles.warningRow}>
+                      <Ionicons color={ERROR_COLOR} name="remove-circle-outline" size={17} />
+                      <Text style={styles.warningText}>
+                        진행 중인 임장이 있으면 임장을 마친 뒤 탈퇴할 수 있어요.
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.deleteContentsRow}>
+                    <Text style={styles.deleteContentsText}>
+                      작성한 게시글·댓글·채팅·쪽지·스터디원 평가·아파트 리뷰도 함께 삭제
+                    </Text>
+                    <Switch
+                      accessibilityLabel="작성한 게시글, 댓글, 채팅, 쪽지, 스터디원 평가, 아파트 리뷰도 함께 삭제"
+                      disabled={isWithdrawing}
+                      ios_backgroundColor={BORDER_COLOR}
+                      onValueChange={setDeleteContents}
+                      thumbColor={SURFACE_COLOR}
+                      trackColor={{ false: BORDER_COLOR, true: ERROR_COLOR }}
+                      value={deleteContents}
+                    />
                   </View>
 
                   <Text style={styles.withdrawalLabel}>
@@ -962,10 +1196,37 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: 17,
   },
+  appInfo: {
+    marginTop: 24,
+    color: MUTED_TEXT_COLOR,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 18,
+    textAlign: 'center',
+  },
   divider: {
     height: 1,
     marginLeft: 71,
     backgroundColor: BORDER_COLOR,
+  },
+  lookupStatus: {
+    minHeight: 48, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
+    paddingHorizontal: 16, columnGap: 8, backgroundColor: SOFT_BACKGROUND_COLOR,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: BORDER_COLOR,
+  },
+  lookupMessage: {
+    flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 0, flexDirection: 'row', alignItems: 'center',
+    gap: 8, paddingVertical: 12,
+  },
+  lookupText: {
+    marginTop: 0, flexShrink: 1, color: LABEL_COLOR, fontSize: 14, lineHeight: 21,
+  },
+  lookupRetry: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48,
+    paddingHorizontal: 8, gap: 4, marginLeft: 'auto',
+  },
+  lookupRetryText: {
+    color: DARK_GREEN_COLOR, fontSize: 14, lineHeight: 21, fontWeight: '700',
   },
   inlineNotice: {
     minHeight: 42,
@@ -1106,6 +1367,18 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: ERROR_BACKGROUND_COLOR,
     gap: 10,
+  },
+  deleteContentsRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
+  },
+  deleteContentsText: {
+    color: TEXT_COLOR,
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
   },
   warningRow: {
     flexDirection: 'row',

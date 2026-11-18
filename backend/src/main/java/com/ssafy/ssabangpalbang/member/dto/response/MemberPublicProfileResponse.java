@@ -20,6 +20,7 @@ public record MemberPublicProfileResponse(
         MemberReviewSummaryResponse reviewSummary,
         boolean isMe,
         boolean isFollowing,
+        boolean isBlocked,
         boolean canFollow,
         boolean canSendMessage,
         MemberPublicProfileSection section,
@@ -38,6 +39,8 @@ public record MemberPublicProfileResponse(
             MemberReviewSummaryResponse reviewSummary,
             boolean isMe,
             boolean isFollowing,
+            boolean isBlocked,
+            boolean blockedByTarget,
             MemberPublicProfileSection section,
             PageResponse<PublicProfileStudyResponse> studies,
             PageResponse<PublicProfileReportResponse> reports,
@@ -51,6 +54,8 @@ public record MemberPublicProfileResponse(
                 ? preference.getInterestRegion()
                 : null;
 
+        // 어느 쪽이든 차단했으면 팔로우·쪽지를 막는다. 상대가 나를 차단한 사실은 응답에 드러내지 않는다.
+        boolean interactionBlocked = isBlocked || blockedByTarget;
         return new MemberPublicProfileResponse(
                 member.getId(),
                 member.getNickname(),
@@ -65,8 +70,9 @@ public record MemberPublicProfileResponse(
                 reviewSummary,
                 isMe,
                 isFollowing,
-                !isMe && !isFollowing,
-                !isMe && isFollowing,
+                isBlocked,
+                !isMe && !isFollowing && !interactionBlocked,
+                !isMe && isFollowing && !interactionBlocked,
                 section,
                 studies,
                 reports,

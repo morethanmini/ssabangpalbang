@@ -19,6 +19,14 @@ import {
   GLASS_ICON_BUTTON_SIZE,
 } from '@/components/GlassIconButton';
 import { DARK_GREEN_COLOR, ERROR_COLOR, SURFACE_COLOR } from '@/constants/colors';
+import {
+  CONTENT_REPORT_ENABLED,
+  contentReportReceivedAlert,
+  isReportableMessageNotification,
+  messageNotificationTarget,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
@@ -69,6 +77,7 @@ export function NotificationButton({
     maxHeight: DROPDOWN_MAX_HEIGHT,
   }));
   const [processingNotificationId, setProcessingNotificationId] = useState<number | null>(null);
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const notificationsQuery = useNotifications();
@@ -134,13 +143,11 @@ export function NotificationButton({
           return;
         }
         router.push(navigation.href);
-      } catch (error) {
+      } catch {
         if (isFocusedRef.current) {
           appAlert(
             '알림 처리 실패',
-            error instanceof Error
-              ? error.message
-              : '알림을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+            '알림을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.',
           );
         }
       } finally {
@@ -149,6 +156,29 @@ export function NotificationButton({
       }
     },
     [close, markNotificationAsRead, router],
+  );
+
+  /** 받은 쪽지 길게 누르기 → 드롭다운을 닫고 신고 메뉴. 신고 시트는 드롭다운 Modal 밖에 띄운다. */
+  const handleNotificationLongPress = useCallback(
+    async (notification: NotificationItem) => {
+      if (isSelectionInFlightRef.current || !isReportableMessageNotification(notification)) {
+        return;
+      }
+      close();
+      await waitForNextFrame();
+      if (!isFocusedRef.current) {
+        return;
+      }
+      appAlert('쪽지', undefined, [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '신고하기',
+          style: 'destructive',
+          onPress: () => setReportTarget(messageNotificationTarget(notification.notificationId)),
+        },
+      ]);
+    },
+    [close],
   );
 
   useFocusEffect(
@@ -284,24 +314,20 @@ export function NotificationButton({
           <View style={[styles.dropdownPosition, { left: anchor.left, top: anchor.top }]}>
             <NotificationDropdown
               errorMessage={
-                !notificationsQuery.data && notificationsQuery.error instanceof Error
-                  ? notificationsQuery.error.message
+                !notificationsQuery.data && notificationsQuery.isError
+                  ? '알림을 불러오지 못했어요. 연결 상태를 확인해 주세요.'
                   : undefined
               }
               appendErrorMessage={
                 notificationsQuery.data && notificationsQuery.isFetchNextPageError
-                  ? notificationsQuery.error instanceof Error
-                    ? notificationsQuery.error.message
-                    : '알림을 더 불러오지 못했습니다.'
+                  ? '알림을 더 불러오지 못했어요.'
                   : undefined
               }
               refreshErrorMessage={
                 notificationsQuery.data &&
                 notificationsQuery.isRefetchError &&
                 !notificationsQuery.isFetchNextPageError
-                  ? notificationsQuery.error instanceof Error
-                    ? notificationsQuery.error.message
-                    : '알림 목록을 새로고침하지 못했습니다.'
+                  ? '알림 목록을 새로고침하지 못했어요.'
                   : undefined
               }
               hasNext={notificationsQuery.hasNextPage}
@@ -312,6 +338,14 @@ export function NotificationButton({
               isLoading={notificationsQuery.isPending}
               maxHeight={anchor.maxHeight}
               notifications={notifications}
+              isLongPressable={
+                CONTENT_REPORT_ENABLED ? isReportableMessageNotification : undefined
+              }
+              onNotificationLongPress={
+                CONTENT_REPORT_ENABLED
+                  ? (notification) => void handleNotificationLongPress(notification)
+                  : undefined
+              }
               onLoadMore={async () => {
                 if (
                   notificationsQuery.hasNextPage &&
@@ -339,6 +373,18 @@ export function NotificationButton({
           </View>
         </View>
       </Modal>
+
+      {CONTENT_REPORT_ENABLED && (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={(_target, { duplicate }) => {
+            setReportTarget(null);
+            const alert = contentReportReceivedAlert(duplicate);
+            appAlert(alert.title, alert.message);
+          }}
+          target={reportTarget}
+        />
+      )}
     </View>
   );
 }

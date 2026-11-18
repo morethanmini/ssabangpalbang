@@ -9,6 +9,7 @@ import { useRef } from 'react';
 import { useAuthStore } from '@/store/authStore';
 
 import type { CommunityCommentDeleteResult } from './commentDeleteTypes';
+import { patchCommunityPostListCache } from './communityPostListCache';
 import { createCommunityComment } from './createCommunityComment';
 import { deleteCommunityComment } from './deleteCommunityComment';
 import {
@@ -17,7 +18,6 @@ import {
   type CommunityCommentCreateResult,
   type CommunityCommentList,
   type CommunityPostDetail,
-  type CommunityPostList,
   type CommunityPostMetrics,
 } from './types';
 import { updateCommunityComment } from './updateCommunityComment';
@@ -48,29 +48,19 @@ function updatePostMetrics(
             hotRank: null,
           },
   );
-  queryClient.setQueriesData<CommunityPostList>(
+  queryClient.setQueriesData(
     {
       queryKey: communityPostsQueryRoot(sessionVersion),
     },
-    (current) =>
-      current === undefined
-        ? current
-        : {
-            ...current,
-            content: current.content.map((post) =>
-              post.postId === postId
-                ? {
-                    ...post,
-                    commentCount: metrics.commentCount,
-                    likeCount: metrics.likeCount,
-                    viewCount: metrics.viewCount,
-                    isHot: metrics.isHot,
-                    hotScore: metrics.hotScore,
-                    hotRank: null,
-                  }
-                : post,
-            ),
-          },
+    (current: Parameters<typeof patchCommunityPostListCache>[0]) =>
+      patchCommunityPostListCache(current, postId, {
+        commentCount: metrics.commentCount,
+        likeCount: metrics.likeCount,
+        viewCount: metrics.viewCount,
+        isHot: metrics.isHot,
+        hotScore: metrics.hotScore,
+        hotRank: null,
+      }),
   );
 }
 

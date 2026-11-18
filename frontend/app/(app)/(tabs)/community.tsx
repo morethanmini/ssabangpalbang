@@ -25,7 +25,6 @@ import Animated, {
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -49,19 +48,19 @@ import {
   communityPostsQueryKey,
   useCommunityPostsInfinite,
 } from '@/features/community/api/useCommunityPosts';
+import { PostTextRow } from '@/features/community/PostTextRow';
 import { avatarColorFromNickname } from '@/features/community/avatarColor';
 import { getFavoriteReports } from '@/features/member/api/favorites';
 import {
   favoriteReport as favoriteReportApi,
   unfavoriteReport as unfavoriteReportApi,
 } from '@/features/report/api/reportFavorite';
+import { RecruitBoardSection } from '@/features/community/RecruitBoardSection';
+import { ReportRankingSection } from '@/features/report/ReportRankingSection';
+import { SanctionBanner } from '@/features/sanction/SanctionBanner';
 import { refetchOnFocusIfStale } from '@/lib/refetchOnFocusIfStale';
 import { useAuthStore } from '@/store/authStore';
 
-const SWIPE_DISTANCE_THRESHOLD = 80;
-const SWIPE_VELOCITY_THRESHOLD = 700;
-const SWIPE_FAST_DISTANCE_THRESHOLD = 36;
-const SWIPE_DIRECTION_RATIO = 1.2;
 
 // 카테고리 필터 pill. 전체는 UI 상 분류, 자유게시판/정보게시판은 게시판(boardType)에 대응.
 // 리포트는 별도 boardType이 아니라 INFORMATION 게시판의 자동 생성 글(isAutoReport)이라,
@@ -71,6 +70,8 @@ const CATEGORIES = [
   { key: 'FREE', label: '자유게시판' },
   { key: 'INFORMATION', label: '정보게시판' },
   { key: 'REPORT', label: '리포트' },
+  // MENTOR-06: 모집글은 전체 목록에 섞이지 않고 이 탭에서만 따로 받아온다(RecruitBoardSection).
+  { key: 'RECRUIT', label: '스터디 모집' },
 ] as const;
 type CategoryKey = (typeof CATEGORIES)[number]['key'];
 
@@ -709,10 +710,8 @@ export default function CommunityScreen() {
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const isNavigatingRef = useRef(false);
-  const searchInputRef = useRef<TextInput>(null);
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryKey>('ALL');
-  const [shouldOpenPostComposer, setShouldOpenPostComposer] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -773,9 +772,12 @@ export default function CommunityScreen() {
     // 그것이 실제 1위일 때만 "지금 1위" 뱃지를 단다.
     isTopRanked: index === 0 && source.hotRank === 1,
   }));
-  const trending = visiblePosts
-    .filter((post) => !featuredIds.has(post.postId))
-    .map(toTrending);
+  // 자유·정보 게시판은 텍스트 목록형, 전체·리포트는 카드형. 리포트 글은 어느 경우에도 카드형이다.
+  const useTextList = selectedCategory === 'FREE' || selectedCategory === 'INFORMATION';
+  const textListPosts = useTextList ? visiblePosts.filter((post) => !isReportPost(post)) : [];
+  const trending = useTextList
+    ? []
+    : visiblePosts.filter((post) => !featuredIds.has(post.postId)).map(toTrending);
 
   const refetchAll = useCallback(() => {
     void postsQuery.refetch();
@@ -905,7 +907,6 @@ export default function CommunityScreen() {
         setSearchQuery('');
         return false;
       }
-      requestAnimationFrame(() => searchInputRef.current?.focus());
       return true;
     });
   }, []);
@@ -929,6 +930,32 @@ export default function CommunityScreen() {
       router.push({
         pathname: '/(app)/post/[id]',
         params: { id: String(postId) },
+      });
+    },
+    [router],
+  );
+
+  const openStudy = useCallback(
+    (studyId: number) => {
+      if (isNavigatingRef.current) return;
+
+      isNavigatingRef.current = true;
+      router.push({
+        pathname: '/(app)/study/[id]',
+        params: { id: String(studyId) },
+      });
+    },
+    [router],
+  );
+
+  const openPublication = useCallback(
+    (publicationId: number) => {
+      if (isNavigatingRef.current) return;
+
+      isNavigatingRef.current = true;
+      router.push({
+        pathname: '/(app)/report-publication/[publicationId]',
+        params: { publicationId: String(publicationId) },
       });
     },
     [router],
@@ -974,7 +1001,6 @@ export default function CommunityScreen() {
   useFocusEffect(
     useCallback(() => {
       isNavigatingRef.current = false;
-      setShouldOpenPostComposer(false);
       // 탭 복귀 시 최신 목록 재조회(새 글/좋아요·댓글 수 반영).
       // 20초 이내 재방문은 생략해 불필요한 네트워크·이미지 깜빡임을 줄입니다.
       refetchOnFocusIfStale(
@@ -985,38 +1011,7 @@ export default function CommunityScreen() {
     }, [queryClient, sessionVersion]),
   );
 
-  useEffect(() => {
-    if (!shouldOpenPostComposer) {
-      return;
-    }
-
-    openPostComposer();
-  }, [openPostComposer, shouldOpenPostComposer]);
-
-  const composeSwipeGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX(-22)
-        .failOffsetX(20)
-        .failOffsetY([-18, 18])
-        .runOnJS(true)
-        .onEnd(({ translationX, translationY, velocityX }) => {
-          const isClearlyHorizontal =
-            Math.abs(translationX) > Math.abs(translationY) * SWIPE_DIRECTION_RATIO;
-          const meetsDistance = translationX <= -SWIPE_DISTANCE_THRESHOLD;
-          const meetsVelocity =
-            translationX <= -SWIPE_FAST_DISTANCE_THRESHOLD &&
-            velocityX <= -SWIPE_VELOCITY_THRESHOLD;
-
-          if (isClearlyHorizontal && (meetsDistance || meetsVelocity)) {
-            setShouldOpenPostComposer(true);
-          }
-        }),
-    [],
-  );
-
   return (
-    <GestureDetector gesture={composeSwipeGesture}>
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         {/* 커뮤니티 배경 글로우는 라임(노란) 톤 유지 — 공용 컴포넌트 기본(민트) 대신 색 지정. */}
         <ScreenGlowBackground color="#EBF593" />
@@ -1029,6 +1024,8 @@ export default function CommunityScreen() {
           scrollEventThrottle={100}
           showsVerticalScrollIndicator={false}
         >
+          {/* FE-011: 소통 제한 중일 때만 보인다. 글·댓글을 쓰기 전에 남은 시간을 알 수 있게. */}
+          <SanctionBanner style={styles.sanctionBanner} />
           {/* 검색·글쓰기 버튼은 상단에, 타이틀은 그 아래로 내림. 검색 열면 왼쪽에 입력칸 확장. */}
           <View style={styles.headerActions}>
             {searchOpen && (
@@ -1040,7 +1037,7 @@ export default function CommunityScreen() {
                   onChangeText={setSearchQuery}
                   placeholder="제목·내용 검색"
                   placeholderTextColor={MUTED_TEXT_COLOR}
-                  ref={searchInputRef}
+                  autoFocus
                   returnKeyType="search"
                   style={styles.searchInput}
                   value={searchQuery}
@@ -1084,7 +1081,13 @@ export default function CommunityScreen() {
             ))}
           </ScrollView>
 
-          {isLoading ? (
+          {selectedCategory === 'REPORT' && (
+            <ReportRankingSection onOpenPublication={openPublication} />
+          )}
+
+          {selectedCategory === 'RECRUIT' ? (
+            <RecruitBoardSection onOpenPost={openPost} onOpenStudy={openStudy} />
+          ) : isLoading ? (
             <View style={styles.loadingState}>
               <ActivityIndicator color={PRIMARY_COLOR} size="small" />
             </View>
@@ -1121,6 +1124,22 @@ export default function CommunityScreen() {
                 />
               )}
 
+              {textListPosts.length > 0 && (
+                <View>
+                  {textListPosts.map((post) => (
+                    <PostTextRow
+                      key={post.postId}
+                      title={post.title}
+                      authorNickname={post.author.nickname}
+                      timeLabel={formatRelativeTime(post.createdAt)}
+                      commentCount={post.commentCount}
+                      likeCount={post.likeCount}
+                      onPress={() => openPost(post.postId)}
+                    />
+                  ))}
+                </View>
+              )}
+
               {/* ④ 지금 뜨는 이야기 — 메인 카드 외 다른 글이 있을 때만. */}
               {trending.length > 0 && (
                 <>
@@ -1148,8 +1167,7 @@ export default function CommunityScreen() {
             </>
           )}
 
-          {/* ⑤ "이야기 남기기" 버튼 — 지금 뜨는 이야기 아래(콘텐츠 흐름 안). */}
-          <Pressable
+          {((!isError && !isLoading) || selectedCategory === 'RECRUIT') && <Pressable
             accessibilityRole="button"
             accessibilityLabel="이야기 남기기"
             onPress={openPostComposer}
@@ -1157,14 +1175,14 @@ export default function CommunityScreen() {
           >
             <Feather color="#FFFFFF" name="plus" size={18} />
             <Text style={styles.composeButtonText}>이야기 남기기</Text>
-          </Pressable>
+          </Pressable>}
         </ScrollView>
       </SafeAreaView>
-    </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
+  sanctionBanner: { marginBottom: 10 },
   safeArea: {
     flex: 1,
     backgroundColor: '#FFFFFF',
@@ -1252,7 +1270,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   emptyStateText: {
-    color: MUTED_TEXT_COLOR,
+    color: '#47584E',
     fontSize: 14,
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     letterSpacing: -0.3,
@@ -1266,7 +1284,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF7F0',
   },
   retryButtonText: {
-    color: PRIMARY_COLOR,
+    color: '#205B40',
     fontSize: 13,
     fontFamily: 'IBMPlexSansKR_700Bold',
   },

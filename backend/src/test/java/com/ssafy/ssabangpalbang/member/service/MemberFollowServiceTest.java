@@ -13,6 +13,7 @@ import com.ssafy.ssabangpalbang.member.repository.FollowRepository;
 import com.ssafy.ssabangpalbang.member.repository.FollowingMemberRow;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.response.MemberResponseCode;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.entity.Notification;
 import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,7 @@ class MemberFollowServiceTest {
     private FollowRepository followRepository;
     private NotificationRepository notificationRepository;
     private ApplicationEventPublisher eventPublisher;
+    private MemberBlockRepository memberBlockRepository;
     private MemberFollowService memberFollowService;
 
     @BeforeEach
@@ -54,6 +56,7 @@ class MemberFollowServiceTest {
         followRepository = mock(FollowRepository.class);
         notificationRepository = mock(NotificationRepository.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
+        memberBlockRepository = mock(MemberBlockRepository.class);
         PlatformTransactionManager transactionManager = mock(
                 PlatformTransactionManager.class
         );
@@ -64,8 +67,21 @@ class MemberFollowServiceTest {
                 followRepository,
                 notificationRepository,
                 eventPublisher,
-                transactionManager
+                transactionManager,
+                memberBlockRepository
         );
+    }
+
+    @Test
+    void 어느_쪽이든_차단_관계면_팔로우를_거부한다() {
+        stubActiveMembers();
+        when(memberBlockRepository.existsEither(1L, 15L)).thenReturn(true);
+
+        assertThatThrownBy(() -> memberFollowService.follow(1L, 15L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.MEMBER_BLOCKED_RELATION);
+        verify(followRepository, never()).saveAndFlush(any());
     }
 
     @Test

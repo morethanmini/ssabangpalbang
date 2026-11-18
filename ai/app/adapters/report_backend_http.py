@@ -103,6 +103,7 @@ class ReportBackendHttpAdapter:
             processingAttempt=command.processing_attempt,
             generationResult=command.generation_result,
             evidenceResult=command.evidence_result,
+            generation=command.generation,
         )
         await self._request(
             "PUT",

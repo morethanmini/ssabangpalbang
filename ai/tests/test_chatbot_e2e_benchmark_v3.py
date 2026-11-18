@@ -9,14 +9,20 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from app.evaluation import chatbot_e2e_benchmark_v3 as target
-from app.prompts.chatbot_prompt import SYSTEM_PROMPT, build_user_prompt
+from app.prompts.chatbot_prompt import (
+    ANSWER_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    build_answer_prompt,
+    build_user_prompt,
+    current_kst_date,
+)
 from app.providers.web_search_provider import (
     NullWebSearchProvider,
     WebSearchProvider,
@@ -188,14 +194,44 @@ def test_scripted_provider_validates_real_prompt_and_uses_prompt_rank() -> None:
         prompt_hits=prompt_hits,
     )
     provider = target.ScriptedPromptProvider(state, target.StageClock())
-    prompt = build_user_prompt(case.question, None, prompt_hits, [])
+    prompt = build_answer_prompt(
+        case.question, None, prompt_hits, [], today=current_kst_date()
+    )
 
-    raw = asyncio.run(provider.complete_json(SYSTEM_PROMPT, prompt))
+    raw = asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, prompt))
 
     assert raw["usedSources"] == [3]
     assert target._raw_report_rank(case, state, 60) == 1
     with pytest.raises(RuntimeError, match="question or numbered"):
-        asyncio.run(provider.complete_json(SYSTEM_PROMPT, prompt + "tampered"))
+        asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, prompt + "tampered"))
+
+
+def _rag_state():
+    dataset, _, _, _ = _configuration()
+    case = next(item for item in dataset.cases if item.id == "rag-subway-walk")
+    prompt_hits = [ReportChunkHit(111, "other", None, 0.99)]
+    state = target.RuntimeState(case=case, prompt_hits=prompt_hits)
+    return case, prompt_hits, target.ScriptedPromptProvider(state, target.StageClock())
+
+
+def test_legacy_v3_prompt_is_not_the_production_prompt() -> None:
+    case, hits, provider = _rag_state()
+    legacy = build_user_prompt(case.question, None, hits, [])
+
+    with pytest.raises(RuntimeError, match="system prompt differs"):
+        asyncio.run(provider.complete_json(SYSTEM_PROMPT, legacy))
+    with pytest.raises(RuntimeError, match="오늘 날짜"):
+        asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, legacy))
+
+
+def test_prompt_date_must_be_the_current_kst_day() -> None:
+    case, hits, provider = _rag_state()
+    stale = build_answer_prompt(
+        case.question, None, hits, [], today=current_kst_date() - timedelta(days=3)
+    )
+
+    with pytest.raises(RuntimeError, match="current KST date"):
+        asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, stale))
 
 
 def test_web_number_uses_prompt_offset_and_hostname_boundary() -> None:
@@ -222,9 +258,11 @@ def test_web_number_uses_prompt_offset_and_hostname_boundary() -> None:
         web_results=web_results,
     )
     provider = target.ScriptedPromptProvider(state, target.StageClock())
-    prompt = build_user_prompt(case.question, None, prompt_hits, web_results)
+    prompt = build_answer_prompt(
+        case.question, None, prompt_hits, web_results, today=current_kst_date()
+    )
 
-    raw = asyncio.run(provider.complete_json(SYSTEM_PROMPT, prompt))
+    raw = asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, prompt))
 
     assert raw["usedSources"] == [4]
     assert target._hostname_matches("m.new.land.naver.com", "new.land.naver.com")
@@ -238,10 +276,10 @@ def test_empty_live_web_is_classified_as_availability_failure() -> None:
     case = next(item for item in dataset.cases if item.category == "web")
     state = target.RuntimeState(case=case)
     provider = target.ScriptedPromptProvider(state, target.StageClock())
-    prompt = build_user_prompt(case.question, None, [], [])
+    prompt = build_answer_prompt(case.question, None, [], [], today=current_kst_date())
 
     with pytest.raises(target.WebAvailabilityError):
-        asyncio.run(provider.complete_json(SYSTEM_PROMPT, prompt))
+        asyncio.run(provider.complete_json(ANSWER_SYSTEM_PROMPT, prompt))
     assert target._failure_stage(target.WebAvailabilityError("empty")) == "web_availability"
 
 

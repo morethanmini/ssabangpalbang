@@ -85,6 +85,8 @@ class ApartmentBoundsServiceTest {
                 .thenReturn(List.of(studyCount));
         when(reportRepository.countByApartmentIds(ids))
                 .thenReturn(List.of(new ApartmentCountRow(1L, 1)));
+        when(reportRepository.countPublishedByApartmentIds(ids))
+                .thenReturn(List.of(new ApartmentCountRow(2L, 3)));
         when(favoriteRepository.findFavoritedApartmentIds(1L, ids))
                 .thenReturn(List.of(1L));
 
@@ -101,6 +103,8 @@ class ApartmentBoundsServiceTest {
         assertThat(response.apartments().get(1).latestTransactionAvailable()).isTrue();
         assertThat(response.apartments().get(1).recruitingStudyCount()).isZero();
         assertThat(response.apartments().get(1).completedReportCount()).isZero();
+        assertThat(response.apartments().get(0).publishedReportCount()).isZero();
+        assertThat(response.apartments().get(1).publishedReportCount()).isEqualTo(3);
         assertThat(response.apartments().get(1).favoritedByMe()).isFalse();
         verify(studyRepository).countRecruitingByApartmentIds(ids);
         verify(reportRepository).countByApartmentIds(ids);

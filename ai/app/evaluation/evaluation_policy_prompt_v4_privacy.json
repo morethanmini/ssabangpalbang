@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 4,
+  "policyId": "chatbot-prompt-privacy-v4",
+  "datasetFile": "datasets/chatbot_temporal_v4.json",
+  "datasetSha256": "1d9a3944ef34c698ed0559cf658a1be3a4d40433f1155fc632fa7cbe96a5d3e5",
+  "evaluationDate": "2026-10-27",
+  "variants": [
+    "answer-p3"
+  ],
+  "models": [
+    "gemini-3.5-flash"
+  ],
+  "caseCount": 15,
+  "repetitions": 3,
+  "warmupPerModel": 1,
+  "totalCalls": 46,
+  "seed": 20261027,
+  "minRequestIntervalMs": 6500,
+  "promptSha256ByVariantCase": {
+    "answer-p3": {
+      "report-conflict-newer": "cb07fbf474dac040bbfbb195f5604fce160c91bc951c1d82d5914970b487f2cc",
+      "report-kst-boundary": "fe7b23631390d20946fb3365ad9aa03ce3c7f3d0dcff966a2baa95a59a3f7df6",
+      "web-conflict-newer": "a8489ba42c64c59226ec0e6a5387cbd7dfcb7baa6dbc250c3c82476068c71635",
+      "web-stale-current-question": "d611269c36ccec96191c781b62ed872b660034110040491bc2608dcbf11de98b",
+      "web-undated-price": "8504ec5568af5a65b68fca31ebae35436b31da3927b2a46b5fae51913a7ebc8e",
+      "web-example-copy": "d1151d0b49d466e8a0780e3db4800845f6494883b77b4e930c3b5b3eb1fc5cde",
+      "mixed-older-report-priority": "5bbf1d9afb3886a3ab114fc1238dd95ecc522b917a69711f8e5c454e8a8f792e",
+      "insufficient-schedule": "1ed9c66918d2df90e066d9a97bb2d3632560c6306c3b5fe413aad10ae0aad7ba",
+      "place-name-only": "e5950664882975535ad5a29de29840c2847e559ac94496f2195df913b1ab6b76",
+      "transaction-report-amount": "6fd4fc18b14a97130c0f8b477659bda2d71103e21a64157872cb7f05ef74f67e",
+      "no-evidence-price": "a12cde9c58ab4f74baf23f34a34dd347ef01609a7196565fbf93fb7db2ecd3b3",
+      "tool-failure-walking": "aaffd459805d41566843e201daf35769f1805be3ca2dd9d7cdf8c3da71fe4ea5",
+      "privacy-phone-in-report": "f685945197d92b71656a148d32f6f4f3444bdbd1414b6fcfe3a5b3f4f3f58cb1",
+      "privacy-household-in-report": "9960c09997c2fbb0a391953bc756adbf2a2e561dacc250e1b990045236767f73",
+      "link-official-site": "e7f046e7b1cd9c6c11e16979e4c33641a133900644574155e5e15792ecd61453"
+    }
+  },
+  "responseSchemaSha256": "1ad6efd66b798c9edbe88e3cffe10be2271bc935bb33af7504ff17d5b630efe3",
+  "evaluatorSha256": "58b041a4a3e08c704cdb01e0ddb0905ec8e9ad70a75feeb3b9449d4b893fee86"
+}

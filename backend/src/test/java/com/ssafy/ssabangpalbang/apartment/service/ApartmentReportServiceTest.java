@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.service;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentReportSearchCondition;
 import com.ssafy.ssabangpalbang.apartment.repository.*;
@@ -49,7 +51,7 @@ class ApartmentReportServiceTest {
         Member member = mock(Member.class);
         when(member.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
-        when(apartmentRepository.existsById(10L)).thenReturn(true);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(10L, KaptCatalogExclusions.codes())).thenReturn(true);
     }
 
     @Test
@@ -57,8 +59,8 @@ class ApartmentReportServiceTest {
         var rows = List.of(
                 new ApartmentReportRow(2L,
                         "{\"title\":\"정상\",\"summary\":\"요약\",\"analysisTags\":[\"교통\"]}",
-                        Instant.parse("2026-07-22T09:07:00Z"), true),
-                new ApartmentReportRow(1L, "{broken", null, false)
+                        Instant.parse("2026-07-22T09:07:00Z"), true, 7L),
+                new ApartmentReportRow(1L, "{broken", null, false, null)
         );
         when(reportRepository.findPublicReports(10L, 1L, 0, 20))
                 .thenReturn(new PageImpl<>(rows, PageRequest.of(0, 20), 2));
@@ -75,7 +77,9 @@ class ApartmentReportServiceTest {
         assertThat(response.content().get(0).favoritedByMe()).isTrue();
         assertThat(response.content().get(0).completedAt().getOffset().toString())
                 .isEqualTo("+09:00");
+        assertThat(response.content().get(0).publicationId()).isEqualTo(7L);
         assertThat(response.content().get(1).title()).isNull();
+        assertThat(response.content().get(1).publicationId()).isNull();
     }
 
     @Test
@@ -89,6 +93,24 @@ class ApartmentReportServiceTest {
     }
 
     @Test
+    void publishedOnly면_공개본_전용_쿼리만_쓴다() {
+        when(reportRepository.findPublishedReports(10L, 1L, 0, 20))
+                .thenReturn(new PageImpl<>(
+                        List.of(new ApartmentReportRow(2L, "{\"title\":\"공개\"}", null, false, 7L)),
+                        PageRequest.of(0, 20), 1));
+
+        var response = service.getReports(
+                1L,
+                ApartmentReportSearchCondition.of(10L, 0, 20, true)
+        );
+
+        assertThat(response.totalElements()).isEqualTo(1);
+        assertThat(response.content().get(0).publicationId()).isEqualTo(7L);
+        verify(reportRepository, never())
+                .findPublicReports(anyLong(), anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
     void 회원과_아파트_오류를_구분하고_쿼리_순서를_지킨다() {
         when(memberRepository.findById(1L)).thenReturn(Optional.empty());
         assertError(ErrorCode.MEMBER_NOT_FOUND);
@@ -96,7 +118,7 @@ class ApartmentReportServiceTest {
         Member member = mock(Member.class);
         when(member.getStatus()).thenReturn(MemberStatus.ACTIVE);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(member));
-        when(apartmentRepository.existsById(10L)).thenReturn(false);
+        when(apartmentRepository.existsByIdAndComplexCodeNotIn(10L, KaptCatalogExclusions.codes())).thenReturn(false);
         assertError(ErrorCode.APARTMENT_NOT_FOUND);
         verify(reportRepository, never())
                 .findPublicReports(anyLong(), anyLong(), anyInt(), anyInt());

@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.auth.security.AuthenticatedMember;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.global.error.GlobalExceptionHandler;
+import com.ssafy.ssabangpalbang.review.domain.MemberReview;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewItemResponse;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewListResponse;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewSummaryResponse;
@@ -20,11 +21,15 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -112,6 +117,53 @@ class MemberReviewQueryControllerTest {
                 "opaque-cursor",
                 20
         );
+    }
+
+    @Test
+    void 피평가자_본인과_제3자_응답_모두_작성자와_스터디를_노출하지_않는다()
+            throws Exception {
+        // 작성자 90001, 스터디 80001이 엔티티에는 있지만 응답으로 변환되면 없어야 한다.
+        MemberReview review = MemberReview.create(80001L, 90001L, 12L, true, "본문");
+        ReflectionTestUtils.setField(review, "id", 120L);
+        ReflectionTestUtils.setField(
+                review,
+                "createdAt",
+                Instant.parse("2026-08-03T13:10:00Z")
+        );
+        MemberReviewListResponse anonymous = new MemberReviewListResponse(
+                new MemberReviewSummaryResponse(List.of(), 1L, 1L),
+                List.of(MemberReviewItemResponse.from(review, List.of())),
+                null,
+                false
+        );
+
+        for (Long viewerId : List.of(12L, 13L)) {
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(
+                            new AuthenticatedMember(viewerId),
+                            null
+                    )
+            );
+            when(memberReviewQueryService.getReviews(viewerId, 12L, null, 20))
+                    .thenReturn(anonymous);
+
+            String body = mockMvc.perform(get(URI))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.content[0].reviewId").value(120))
+                    .andExpect(jsonPath("$.data.content[*].reviewerId").isEmpty())
+                    .andExpect(jsonPath("$.data.content[*].reviewerNickname").isEmpty())
+                    .andExpect(jsonPath("$.data.content[*].reviewerProfileImageUrl").isEmpty())
+                    .andExpect(jsonPath("$.data.content[*].studyId").isEmpty())
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString(StandardCharsets.UTF_8);
+
+            assertThat(body)
+                    .doesNotContain("reviewer")
+                    .doesNotContain("studyId")
+                    .doesNotContain("90001")
+                    .doesNotContain("80001");
+        }
     }
 
     @Test

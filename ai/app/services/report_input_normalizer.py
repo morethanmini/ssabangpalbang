@@ -19,6 +19,7 @@ from app.schemas.report_input import (
     NormalizedChecklistItem,
     NormalizedParticipant,
     NormalizedPhotoMetadata,
+    NormalizedPhotoObservation,
     NormalizedPhotoSource,
     NormalizedReportInput,
     NormalizedReportSource,
@@ -516,9 +517,19 @@ def _normalize_record(
         "recordedAt": record.recordedAt,
     }
     if record.sourceType == ReportSourceType.TEXT:
+        observation = record.photoObservation
         return NormalizedTextSource(
             **common,
             semanticText=_normalize_semantic_text(record.textContent),
+            photoObservation=(
+                None
+                if observation is None
+                else NormalizedPhotoObservation(
+                    draftId=observation.draftId,
+                    observationId=observation.observationId,
+                    userEdited=observation.userEdited,
+                )
+            ),
         )
     if record.sourceType == ReportSourceType.STT:
         return NormalizedSttSource(

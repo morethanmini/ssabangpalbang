@@ -16,6 +16,8 @@ export async function getCommunityPosts(
   expectedSessionVersion?: number,
   // 서버 발급 불투명 커서. 목록 무한스크롤의 다음 페이지 조회에 사용한다.
   cursor?: string | null,
+  // MENTOR-06 지역 필터. 시도 2자리 또는 시군구 5자리 중 하나만 준다.
+  region?: { cityCode: string | null; districtCode: string | null },
 ): Promise<CommunityPostList> {
   const params = new URLSearchParams({
     sort,
@@ -26,6 +28,12 @@ export async function getCommunityPosts(
   }
   if (cursor) {
     params.set('cursor', cursor);
+  }
+  if (region?.cityCode) {
+    params.set('cityCode', region.cityCode);
+  }
+  if (region?.districtCode) {
+    params.set('districtCode', region.districtCode);
   }
   const response = await authenticatedFetch(
     `/api/v1/posts?${params.toString()}`,

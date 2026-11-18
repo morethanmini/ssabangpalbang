@@ -29,6 +29,14 @@ public enum ChecklistResponseCode implements ResponseCode {
     CHECKLIST_GENERATION_STATUS_SUCCESS(
             "CHECKLIST_GENERATION_STATUS_SUCCESS",
             "체크리스트 생성 상태 조회에 성공했습니다."
+    ),
+    CHECKLIST_ITEM_ADD_SUCCESS(
+            "CHECKLIST_ITEM_ADD_SUCCESS",
+            "체크리스트에 항목을 추가했습니다."
+    ),
+    CHECKLIST_ITEM_ALREADY_EXISTS(
+            "CHECKLIST_ITEM_ALREADY_EXISTS",
+            "이미 체크리스트에 있는 항목입니다."
     );
 
     private final String code;

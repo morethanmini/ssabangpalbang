@@ -9,7 +9,8 @@ public record HomeResponse(
         long unreadNotificationCount,
         NextVisit nextVisit,
         Weather weather,
-        WeatherAlerts weatherAlerts
+        WeatherAlerts weatherAlerts,
+        EndedVisit todayEndedVisit
 ) {
 
     public record NextVisit(
@@ -20,8 +21,12 @@ public record HomeResponse(
             String meetingPlace,
             OffsetDateTime startAt,
             Long currentMemberCount,
-            Integer capacity
+            Integer capacity,
+            String visitStatus
     ) {
+        public static final String SCHEDULED = "SCHEDULED";
+        public static final String IN_PROGRESS = "IN_PROGRESS";
+
         public static NextVisit empty() {
             return new NextVisit(
                     false,
@@ -31,9 +36,18 @@ public record HomeResponse(
                     null,
                     null,
                     null,
+                    null,
                     null
             );
         }
+    }
+
+    /** 오늘 본인이 마친 임장. 없으면 응답에서 null. */
+    public record EndedVisit(
+            Long studyId,
+            String apartmentName,
+            OffsetDateTime endedAt
+    ) {
     }
 
     public record Weather(

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 유저 테스트(시연)용 데이터 시더 진입점.
  *
  * <p>{@code demoseed} 프로파일 단발 실행이다. 프로파일이 없으면 이 빈은 등록조차 되지 않아
- * 평소 기동에 영향이 없다 — {@code ApartmentDataLoadRunner}와 같은 방식(CLAUDE.md §6).</p>
+ * 평소 기동에 영향이 없다.</p>
  *
  * <pre>
  * # 시딩(멱등 — 여러 번 돌려도 같은 상태). 계정 비밀번호는 반드시 외부에서 주입한다.

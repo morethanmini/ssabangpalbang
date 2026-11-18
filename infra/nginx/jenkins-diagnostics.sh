@@ -1,7 +1,7 @@
 #!/bin/sh
 set -u
 
-DOMAIN="i15a701.p.ssafy.io"
+DOMAIN="ssabangpalbang.kr"
 CERTIFICATE="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
 ACCESS_LOG="/var/log/nginx/ssabangpalbang-access.log"
 ERROR_LOG="/var/log/nginx/ssabangpalbang-error.log"

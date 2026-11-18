@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 from app.schemas.report_input import NormalizedReportInput
 
+
+# 프롬프트·렌더링 규칙이 바뀌면 자동으로 달라지는 배포 소스 식별값이다(FE-013). 기록 원문은 저장하지 않는다.
+REPORT_PROMPT_VERSION = "sha256-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 SYSTEM_PROMPT = """당신은 한국 아파트 임장(현장 방문) 스터디의 통합 리포트 분석가입니다.
 제공된 TEXT·STT 현장 기록만으로 스토리형 리포트 초안 JSON을 생성하세요.
@@ -17,6 +22,9 @@ SYSTEM_PROMPT = """당신은 한국 아파트 임장(현장 방문) 스터디의
 - 제공된 내용 밖의 사실, 거리, 시간, 수치를 만들지 마세요.
 - checklist completed 값을 POSITIVE/CAUTION으로 추론하지 마세요.
 - PHOTO 내용을 추론하거나 사진에 무엇이 보였는지 쓰지 마세요.
+- photoObservation.origin이 PHOTO_OBSERVATION인 TEXT는 참여자가 사진을 보고 직접 확정한 관찰문입니다.
+  다른 기록과 같은 현장 기록으로 쓰되, 그 문장에 적힌 내용만 쓰고 사진에 다른 것이 보였다고 덧붙이지 마세요.
+  메모·음성 기록과 내용이 엇갈리면 한쪽으로 단정하지 말고 엇갈린다고 쓰세요.
 - 존재하는 participantRef와 category만 사용하세요.
 - 과도하게 단정하지 마세요. 데이터 부족이면 부족하다고 표현하세요.
 - 의미상 같은 특징은 가능한 동일한 짧은 label로 정규화하세요.

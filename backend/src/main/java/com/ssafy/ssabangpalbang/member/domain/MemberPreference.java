@@ -71,6 +71,9 @@ public class MemberPreference {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "onboarding_completed_at")
+    private Instant onboardingCompletedAt;
+
     public MemberPreference(Long memberId) {
         this.memberId = Objects.requireNonNull(memberId);
     }
@@ -104,6 +107,7 @@ public class MemberPreference {
             Boolean hasChildren,
             List<String> priorities
     ) {
+        if (onboardingCompletedAt == null) onboardingCompletedAt = Instant.now();
         this.purpose = purpose;
         this.householdType = householdTypeFor(maritalStatus);
         this.maritalStatus = maritalStatus;

@@ -16,6 +16,7 @@ import {
   WishlistIcon,
   MyIcon,
 } from '@/components/icons/NavIcons';
+import { isCoreTrack } from '@/lib/releaseTrack';
 
 export type FloatingTabBarKey = 'map' | 'community' | 'home' | 'wishlist' | 'my';
 
@@ -51,6 +52,10 @@ const TABS: readonly {
   { key: 'my', label: '마이', href: '/(app)/(tabs)/my', renderIcon: (c) => <MyIcon color={c} /> },
 ];
 
+/** core 빌드에는 홈·커뮤니티 탭이 없습니다 ((tabs)/_layout.tsx 와 같은 기준). */
+const CORE_HIDDEN_TABS: readonly FloatingTabBarKey[] = ['community', 'home'];
+const VISIBLE_TABS = isCoreTrack ? TABS.filter((tab) => !CORE_HIDDEN_TABS.includes(tab.key)) : TABS;
+
 interface FloatingTabBarProps {
   activeTab: FloatingTabBarKey;
 }
@@ -63,7 +68,7 @@ export function FloatingTabBar({ activeTab }: FloatingTabBarProps) {
     <View style={[styles.tabBar, { marginBottom: getFloatingTabBarBottomMargin(insets.bottom) }]}>
       <GlassTabBarBackground />
       <View style={styles.row}>
-        {TABS.map((tab) => (
+        {VISIBLE_TABS.map((tab) => (
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: tab.key === activeTab }}

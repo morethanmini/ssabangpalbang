@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,13 +40,17 @@ class CommentQueryServiceTest {
     @Mock
     private CommentQueryRepository commentQueryRepository;
 
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
+
     private CommentQueryService commentQueryService;
 
     @BeforeEach
     void setUp() {
         commentQueryService = new CommentQueryService(
                 memberRepository,
-                commentQueryRepository
+                commentQueryRepository,
+                memberBlockRepository
         );
     }
 
@@ -65,9 +70,9 @@ class CommentQueryServiceTest {
                         null
                 ))
                 .toList();
-        when(commentQueryRepository.findComments(154L, null, 21))
+        when(commentQueryRepository.findComments(154L, 12L, null, 21))
                 .thenReturn(fetched);
-        when(commentQueryRepository.countActiveComments(154L))
+        when(commentQueryRepository.countActiveComments(154L, 12L))
                 .thenReturn(25L);
 
         CommentListResponse response =
@@ -99,9 +104,9 @@ class CommentQueryServiceTest {
                 ));
         when(commentQueryRepository.findCursor(154L, 36L))
                 .thenReturn(Optional.of(cursor));
-        when(commentQueryRepository.findComments(154L, cursor, 11))
+        when(commentQueryRepository.findComments(154L, 12L, cursor, 11))
                 .thenReturn(List.of());
-        when(commentQueryRepository.countActiveComments(154L))
+        when(commentQueryRepository.countActiveComments(154L, 12L))
                 .thenReturn(2L);
 
         CommentListResponse response =
@@ -136,9 +141,9 @@ class CommentQueryServiceTest {
                 MemberStatus.WITHDRAWN,
                 Instant.parse("2026-07-25T07:00:00Z")
         );
-        when(commentQueryRepository.findComments(154L, null, 21))
+        when(commentQueryRepository.findComments(154L, 12L, null, 21))
                 .thenReturn(List.of(postAuthor, withdrawn));
-        when(commentQueryRepository.countActiveComments(154L))
+        when(commentQueryRepository.countActiveComments(154L, 12L))
                 .thenReturn(2L);
 
         CommentListResponse response =
@@ -167,14 +172,14 @@ class CommentQueryServiceTest {
                 .thenReturn(Optional.of(
                         new CommentPostContextRow(154L, 7L)
                 ));
-        when(commentQueryRepository.findComments(154L, null, 21))
+        when(commentQueryRepository.findComments(154L, 12L, null, 21))
                 .thenReturn(List.of(row(
                         36L,
                         7L,
                         MemberStatus.WITHDRAWN,
                         Instant.parse("2026-07-25T07:00:00Z")
                 )));
-        when(commentQueryRepository.countActiveComments(154L))
+        when(commentQueryRepository.countActiveComments(154L, 12L))
                 .thenReturn(1L);
 
         CommentListResponse response =
@@ -228,9 +233,27 @@ class CommentQueryServiceTest {
         verify(commentQueryRepository, never())
                 .findComments(
                         org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.anyInt()
                 );
+    }
+
+    @Test
+    void 차단한_작성자의_글이면_댓글_목록도_없는_글로_다룬다() {
+        stubActiveMember(12L);
+        when(commentQueryRepository.findVisiblePostContext(154L))
+                .thenReturn(Optional.of(new CommentPostContextRow(154L, 7L)));
+        when(memberBlockRepository.exists(12L, 7L)).thenReturn(true);
+
+        assertThatThrownBy(() -> commentQueryService.getComments(
+                12L,
+                154L,
+                new CommentListCondition(null, null)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.POST_NOT_FOUND);
     }
 
     @Test

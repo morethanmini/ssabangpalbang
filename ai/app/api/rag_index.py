@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path
@@ -16,6 +17,7 @@ from app.rag.report_indexer import (
 
 
 router = APIRouter(prefix="/internal/v1/rag", tags=["rag"])
+logger = logging.getLogger(__name__)
 
 
 class ReportRagIndexResponse(BaseModel):
@@ -44,7 +46,7 @@ def index_completed_report(
         )
 
     try:
-        settings = RagSettings.from_env()
+        settings = RagSettings.from_env(for_indexing=True)
     except Exception as exc:
         raise _database_failure(exc) from exc
 
@@ -65,7 +67,15 @@ def index_completed_report(
 
 
 def _database_failure(exc: Exception) -> HTTPException:
+    # The exception text can carry DB accounts or row values; log its type only.
+    logger.warning(
+        "report rag index failed code=RAG_DB_FAILED cause=%s",
+        type(exc.__cause__ or exc).__name__,
+    )
     return HTTPException(
         status_code=502,
-        detail={"code": "RAG_DB_FAILED", "message": str(exc)},
+        detail={
+            "code": "RAG_DB_FAILED",
+            "message": "Report RAG indexing failed",
+        },
     )

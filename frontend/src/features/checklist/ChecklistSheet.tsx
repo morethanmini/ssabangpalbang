@@ -1,9 +1,10 @@
 import BottomSheet, { BottomSheetScrollView, useBottomSheetInternal } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
+import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   runOnJS,
   useAnimatedKeyboard,
@@ -24,6 +25,11 @@ import {
 import { ChecklistListView } from '@/features/checklist/ChecklistListView';
 import { finishFieldVisit, FieldVisitApiError } from '@/features/checklist/api/fieldVisit';
 import { RecordComposerView } from '@/features/checklist/RecordComposerView';
+import { PhotoDraftReviewView } from '@/features/checklist/PhotoDraftReviewView';
+import { createPhotoDraft, PhotoDraftApiError } from '@/features/checklist/api/photoDrafts';
+import { PhotoPublicationPreapprovalModal } from '@/features/checklist/PhotoPublicationPreapprovalModal';
+import { usePhotoPreapprovalGate } from '@/features/checklist/usePhotoPreapprovalGate';
+import { uploadFieldPhoto } from '@/features/checklist/fieldPhotoUpload';
 import { createTextRecord, FieldRecordApiError } from '@/features/checklist/api/fieldRecords';
 import { savePendingTextDrafts } from '@/features/checklist/savePendingTextDrafts';
 import { useChecklist } from '@/features/checklist/useChecklist';
@@ -32,6 +38,8 @@ import { useFieldVisitWaitingReport } from '@/features/checklist/useFieldVisitWa
 import type { FieldVisitRoute } from '@/features/checklist/api/fieldVisitRoute';
 import { stopAndFinishFieldTrack } from '@/features/field/fieldTrackRunner';
 import { GenerationSpinnerScreen } from '@/features/generation/GenerationSpinnerScreen';
+import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
+import { useAuthStore } from '@/store/authStore';
 
 /**
  * 시트가 멈추는 지점(창 높이 기준). 지도 탭(map.tsx)과 같은 3단계 구성입니다.
@@ -110,7 +118,7 @@ export function ChecklistSheet({
   const [isInputFocused, setIsInputFocused] = useState(false);
   const keyboardAwareSheetStyle = useAnimatedStyle(() => ({
     bottom:
-      isInputFocused && keyboard.height.value > 0
+      Platform.OS === 'android' && isInputFocused && keyboard.height.value > 0
         ? keyboard.height.value + SHEET_KEYBOARD_GAP
         : windowBottom,
   }));
@@ -141,6 +149,7 @@ export function ChecklistSheet({
     totalCount,
     readOnly,
     pendingItemIds,
+    aiGeneration,
     reload,
     refreshItemRecordCount,
     toggleItem,
@@ -205,6 +214,14 @@ export function ChecklistSheet({
     if (focusedWaypointId !== null && openItemId !== null) setOpenItemId(null);
   }
 
+  const distributionItems = useMemo(
+    () =>
+      categories
+        .flatMap((category) => category.items)
+        .map((item) => ({ checklistItemId: item.checklistItemId, title: item.title })),
+    [categories],
+  );
+
   const openItem = useMemo(
     () =>
       categories
@@ -258,6 +275,133 @@ export function ChecklistSheet({
     [refreshItemRecordCount],
   );
 
+  const photoDraftItems = useMemo(
+    () =>
+      categories
+        .flatMap((category) => category.items)
+        .map((item) => ({
+          checklistItemId: item.checklistItemId,
+          title: item.title,
+          isCompleted: item.isCompleted,
+        })),
+    [categories],
+  );
+
+  // FE-006: 사진 한 장 여러 항목 기록. 사진을 올리고 초안을 만든 뒤 검토 화면으로 갑니다.
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const sessionVersion = useAuthStore((s) => s.sessionVersion);
+  const [photoDraft, setPhotoDraft] = useState<{ draftId: number; photoUri: string } | null>(null);
+  const [isPreparingPhotoDraft, setIsPreparingPhotoDraft] = useState(false);
+  const preparingPhotoDraftRef = useRef(false);
+
+  /**
+   * 올린 사진으로 초안을 만듭니다. 실패하면 사진을 다시 올리지 않고 같은 요청 키로 다시 시도할 수 있게 합니다
+   * (응답만 끊긴 경우 서버가 같은 초안을 돌려줌).
+   */
+  const createDraftFor = useCallback(
+    async (uploaded: { fileId: number; localUri: string }, clientRequestId: string): Promise<void> => {
+      const attempt = async (): Promise<void> => {
+        preparingPhotoDraftRef.current = true;
+        setIsPreparingPhotoDraft(true);
+        try {
+          const draft = await createPhotoDraft(studyId, uploaded.fileId, clientRequestId);
+          setOpenItemId(null);
+          setPhotoDraft({ draftId: draft.draftId, photoUri: uploaded.localUri });
+          sheetRef.current?.snapToIndex(SHEET_EXPANDED_INDEX);
+        } catch (error) {
+          if (error instanceof PhotoDraftApiError && error.code !== 'NETWORK_ERROR') {
+            appAlert('사진을 기록할 수 없어요', error.message);
+            return;
+          }
+          appAlert(
+            '사진을 준비하지 못했어요',
+            '네트워크를 확인한 뒤 다시 시도해 주세요. 사진은 다시 올리지 않아요.',
+            [
+              { text: '다시 시도', onPress: () => void attempt() },
+              { text: '닫기', style: 'cancel' },
+            ],
+          );
+        } finally {
+          preparingPhotoDraftRef.current = false;
+          setIsPreparingPhotoDraft(false);
+        }
+      };
+      await attempt();
+    },
+    [studyId],
+  );
+
+  const startPhotoDraftFrom = useCallback(
+    async (source: 'camera' | 'library') => {
+      if (preparingPhotoDraftRef.current || readOnly) return;
+      if (!accessToken) {
+        appAlert('오류', '로그인 상태를 확인해 주세요.');
+        return;
+      }
+      // 권한·카메라 단계부터 막아 두 번 들어오지 않게 합니다.
+      preparingPhotoDraftRef.current = true;
+      Keyboard.dismiss();
+      setIsInputFocused(false);
+      let uploaded: { fileId: number; localUri: string } | null = null;
+      try {
+        if (source === 'camera') {
+          let permission = await ImagePicker.getCameraPermissionsAsync();
+          if (!permission.granted) {
+            if (!(await explainBeforeRequest('camera'))) return;
+            permission = await ImagePicker.requestCameraPermissionsAsync();
+          }
+          if (!permission.granted) {
+            if (permission.canAskAgain) {
+              appAlert('카메라 권한 필요', '사진을 찍으려면 카메라 권한을 허용해 주세요.');
+            } else {
+              showPermanentlyDeniedAlert('camera');
+            }
+            return;
+          }
+        }
+        const result = source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+        const asset = result.canceled ? undefined : result.assets[0];
+        if (!asset) return;
+
+        setIsPreparingPhotoDraft(true);
+        uploaded = await uploadFieldPhoto(asset, { accessToken, sessionVersion, studyId });
+      } catch (error) {
+        console.warn('사진을 올리지 못했습니다.', error);
+        appAlert('사진을 올리지 못했어요', '네트워크를 확인한 뒤 다시 시도해 주세요.');
+        return;
+      } finally {
+        preparingPhotoDraftRef.current = false;
+        setIsPreparingPhotoDraft(false);
+      }
+      if (uploaded) await createDraftFor(uploaded, Crypto.randomUUID());
+    },
+    [accessToken, createDraftFor, readOnly, sessionVersion, studyId],
+  );
+
+  const handleStartPhotoDraft = useCallback(() => {
+    appAlert('사진 한 장으로 여러 항목 기록', '사진을 어떻게 가져올까요?', [
+      { text: '카메라로 찍기', onPress: () => void startPhotoDraftFrom('camera') },
+      { text: '앨범에서 고르기', onPress: () => void startPhotoDraftFrom('library') },
+      { text: '취소', style: 'cancel' },
+    ]);
+  }, [startPhotoDraftFrom]);
+
+  const handlePhotoDraftApplied = useCallback(
+    (checklistItemIds: number[]) => {
+      // 기록 수 배지는 서버 값을 다시 읽고, 완료 상태는 목록을 새로 불러와 맞춥니다.
+      setRecordCountOverrides((current) => {
+        const next = { ...current };
+        for (const id of checklistItemIds) delete next[id];
+        return next;
+      });
+      void reload();
+      onItemCompletionChange();
+    },
+    [onItemCompletionChange, reload],
+  );
+
   const saveDraftsBeforeFinish = useCallback(async () => {
     await savePendingTextDrafts({
       recordDrafts,
@@ -283,7 +427,7 @@ export function ChecklistSheet({
 
   // 종료는 되돌리기 어려운 동작이라(개인 종료 후 쓰기 차단) 먼저 확인을 받습니다.
   // 성공하면 오늘 걸은 경로 요약(FE-018)을 거쳐 리포트 또는 대기 화면으로 이어집니다.
-  const handleFinishVisit = useCallback(() => {
+  const confirmFinishVisit = useCallback(() => {
     appAlert(
       '임장을 종료할까요?',
       totalCount > 0
@@ -359,6 +503,9 @@ export function ChecklistSheet({
     );
   }, [apartmentName, completedCount, router, saveDraftsBeforeFinish, studyId, totalCount]);
 
+  const photoPreapproval = usePhotoPreapprovalGate(studyId, confirmFinishVisit);
+  const handleFinishVisit = () => { void photoPreapproval.reviewPhotos(); };
+
   // 시트 손잡이(드래그 핸들). 그립뿐 아니라 '팔방이가 추천하는 체크리스트' 헤더까지 이 안에
   // 넣어, 헤더 아무 곳이나 잡고 시트를 올리고 내릴 수 있게 한다(handleComponent는
   // enableContentPanningGesture 와 무관하게 항상 드래그된다). 탭하면 스냅을 토글한다.
@@ -397,6 +544,12 @@ export function ChecklistSheet({
       style={[styles.sheetWindow, { top: windowTop }, keyboardAwareSheetStyle]}
     >
       <View pointerEvents="box-none" style={styles.sheetWindowClip}>
+        <PhotoPublicationPreapprovalModal
+          onCancel={photoPreapproval.cancel}
+          onContinue={photoPreapproval.continueVisit}
+          studyId={studyId}
+          visible={photoPreapproval.visible}
+        />
         <Modal
           animationType="fade"
           onRequestClose={() => router.back()}
@@ -469,7 +622,7 @@ export function ChecklistSheet({
             }
           }}
         >
-          <SheetScrollArea>
+          <SheetScrollArea showingList={!photoDraft && !openItem}>
             {loadState === 'loading' ? (
               <ActivityIndicator color={PRIMARY_COLOR} style={styles.loader} />
             ) : loadState === 'error' ? (
@@ -487,6 +640,19 @@ export function ChecklistSheet({
                   </Pressable>
                 ) : null}
               </View>
+            ) : photoDraft ? (
+              <PhotoDraftReviewView
+                draftId={photoDraft.draftId}
+                items={photoDraftItems}
+                onApplied={handlePhotoDraftApplied}
+                onClose={() => {
+                  setIsInputFocused(false);
+                  setPhotoDraft(null);
+                }}
+                onInputFocusChange={setIsInputFocused}
+                photoUri={photoDraft.photoUri}
+                studyId={studyId}
+              />
             ) : openItem ? (
               <RecordComposerView
                 checklistItemId={openItem.checklistItemId}
@@ -501,6 +667,7 @@ export function ChecklistSheet({
                 onInputFocusChange={setIsInputFocused}
                 onRecordCountChange={handleRecordCountChange}
                 onSttRecordCountRefresh={handleSttRecordCountRefresh}
+                distributionItems={distributionItems}
                 readOnly={readOnly}
                 studyId={studyId}
                 subtitle={openItem.subtitle}
@@ -508,6 +675,7 @@ export function ChecklistSheet({
               />
             ) : (
               <ChecklistListView
+                aiGeneration={aiGeneration}
                 categories={categoriesWithOverrides}
                 closeVote={closeVote}
                 completedCount={completedCount}
@@ -515,8 +683,11 @@ export function ChecklistSheet({
                 isGeneratingRoute={isGeneratingRoute}
                 onCloseFocusedWaypoint={() => onFocusedWaypointChange(null)}
                 onFinishVisit={handleFinishVisit}
+                isCheckingPhotos={photoPreapproval.isChecking}
                 onGenerateRoute={onGenerateRoute}
                 onOpenRecord={handleOpenRecord}
+                onStartPhotoDraft={handleStartPhotoDraft}
+                isPreparingPhotoDraft={isPreparingPhotoDraft}
                 onToggleItem={handleToggleItem}
                 pendingItemIds={pendingItemIds}
                 readOnly={readOnly}
@@ -550,9 +721,29 @@ export function ChecklistSheet({
  * 그래서 뷰포트를 줄이는 대신, 화면 밖으로 잘려 나간 만큼을 콘텐츠 아래 여백으로 더해
  * 스크롤 여지를 만듭니다. contentContainerStyle 은 정상적으로 반영됩니다.
  */
-function SheetScrollArea({ children }: { children: React.ReactNode }) {
+function SheetScrollArea({
+  children,
+  showingList,
+}: {
+  children: React.ReactNode;
+  /** 체크리스트 목록을 보여 주는 중인지. 기록·사진 화면에서 돌아오면 목록의 스크롤 위치를 되살린다. */
+  showingList: boolean;
+}) {
   const { animatedPosition } = useBottomSheetInternal();
   const [hiddenBottom, setHiddenBottom] = useState(0);
+  // 목록과 기록 화면이 같은 스크롤 영역을 써서, 짧은 기록 화면으로 바뀌면 위치가 0으로 줄어든다.
+  // 목록에서의 마지막 위치를 기억했다가, 목록이 다시 그려져 그 높이가 되면 되돌린다.
+  const scrollRef = useRef<React.ElementRef<typeof BottomSheetScrollView>>(null);
+  const listOffset = useRef(0);
+  const restoreTo = useRef<number | null>(null);
+  const wasShowingList = useRef(showingList);
+
+  // 화면을 그리기 전에 처리해, 기록 화면으로 바뀌며 위치가 줄어드는 스크롤 이벤트가 목록 위치를 덮어쓰지 않게 한다.
+  useLayoutEffect(() => {
+    if (showingList && !wasShowingList.current) restoreTo.current = listOffset.current;
+    if (!showingList && wasShowingList.current) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    wasShowingList.current = showingList;
+  }, [showingList]);
 
   // 시트는 100% 높이 그대로 있고 position 만큼 아래로 밀려 있으므로, 화면 밖으로
   // 잘려 나간 양이 곧 position 입니다. 그만큼을 콘텐츠 아래 여백으로 더해 주면
@@ -574,8 +765,21 @@ function SheetScrollArea({ children }: { children: React.ReactNode }) {
 
   return (
     <BottomSheetScrollView
+      ref={scrollRef}
       contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
+      onContentSizeChange={(_width, height) => {
+        const y = restoreTo.current;
+        if (y === null || height < y) return;
+        restoreTo.current = null;
+        scrollRef.current?.scrollTo({ y, animated: false });
+      }}
+      onScroll={(event) => {
+        // gorhom이 이 함수를 처음 것으로 붙잡아 둘 수 있어, 화면 상태는 ref로 읽는다.
+        if (wasShowingList.current && restoreTo.current === null) {
+          listOffset.current = event.nativeEvent.contentOffset.y;
+        }
+      }}
     >
       {children}
     </BottomSheetScrollView>

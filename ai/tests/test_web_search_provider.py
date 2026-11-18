@@ -263,6 +263,20 @@ async def test_documents_without_url_are_dropped() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x", "ftp://a.example/x"],
+)
+async def test_documents_with_non_http_url_are_dropped(url: str) -> None:
+    payload = {"documents": [{"title": "제목", "contents": "요약", "url": url}]}
+    provider = KakaoWebSearchProvider(
+        _settings(), client_factory=_factory(FakeResponse(200, payload))
+    )
+
+    assert await provider.search("래미안 교통", 5) == []
+
+
+@pytest.mark.asyncio
 async def test_top_k_is_sent_as_size_and_caps_results() -> None:
     factory = _factory(FakeResponse(200, _documents(10)))
     provider = KakaoWebSearchProvider(_settings(), client_factory=factory)

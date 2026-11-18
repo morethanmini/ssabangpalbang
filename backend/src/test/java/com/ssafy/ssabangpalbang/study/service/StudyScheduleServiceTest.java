@@ -4,6 +4,7 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Schedule;
 import com.ssafy.ssabangpalbang.study.domain.ScheduleStatus;
 import com.ssafy.ssabangpalbang.study.domain.Study;
@@ -68,6 +69,8 @@ class StudyScheduleServiceTest {
     private ScheduleRepository scheduleRepository;
     @Mock
     private StudyNotificationPort notificationPort;
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
     @InjectMocks
     private StudyScheduleService service;
 

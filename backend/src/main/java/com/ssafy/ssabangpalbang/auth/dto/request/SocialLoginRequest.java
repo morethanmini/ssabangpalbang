@@ -15,6 +15,13 @@ public record SocialLoginRequest(
         String redirectUri,
 
         @Size(max = 500, message = "OAuth state가 너무 깁니다.")
-        String state
+        String state,
+
+        // 탈퇴 유예 중인 계정을 복구하고 로그인할지 여부. 생략하면 false.
+        Boolean restoreWithdrawal
 ) {
+
+    public boolean restoreWithdrawalOrDefault() {
+        return Boolean.TRUE.equals(restoreWithdrawal);
+    }
 }

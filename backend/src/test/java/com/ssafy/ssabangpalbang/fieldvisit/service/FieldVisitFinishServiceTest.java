@@ -18,6 +18,7 @@ import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import com.ssafy.ssabangpalbang.visitreview.ApartmentReviewPendingRecorder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -46,6 +47,7 @@ class FieldVisitFinishServiceTest {
     private ChecklistProgressCounter checklistProgressCounter;
     private ReportRepository reportRepository;
     private ApplicationEventPublisher eventPublisher;
+    private ApartmentReviewPendingRecorder reviewPending;
     private FieldVisitFinishService service;
     private Study study;
 
@@ -57,6 +59,7 @@ class FieldVisitFinishServiceTest {
         checklistProgressCounter = mock(ChecklistProgressCounter.class);
         reportRepository = mock(ReportRepository.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
+        reviewPending = mock(ApartmentReviewPendingRecorder.class);
         service = new FieldVisitFinishService(
                 accessService,
                 sessionRepository,
@@ -64,7 +67,8 @@ class FieldVisitFinishServiceTest {
                 checklistProgressCounter,
                 new FieldVisitSessionCloser(eventPublisher, reportRepository),
                 reportRepository,
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                reviewPending
         );
         study = study();
         when(accessService.requireStudy(STUDY_ID)).thenReturn(study);
@@ -90,6 +94,34 @@ class FieldVisitFinishServiceTest {
                 .isEqualTo(FieldVisitResponseCode.FIELD_VISIT_FINISH_SUCCESS);
         assertThat(result.body().sessionEnded()).isFalse();
         verify(eventPublisher, never()).publishEvent(any());
+        // 종료와 같은 요청에서 리뷰 작성 대기를 기록한다(단지·스터디·세션·회원·종료 시각).
+        verify(reviewPending).ended(
+                org.mockito.ArgumentMatchers.eq(study.getApartmentId()),
+                org.mockito.ArgumentMatchers.eq(STUDY_ID),
+                org.mockito.ArgumentMatchers.eq(100L),
+                org.mockito.ArgumentMatchers.eq(MEMBER_ID),
+                org.mockito.ArgumentMatchers.eq(NOW)
+        );
+    }
+
+    @Test
+    void 이미_종료된_참여자의_재요청도_대기_기록을_다시_시도한다() {
+        FieldSession session = session();
+        FieldParticipant participant = participant(MEMBER_ID);
+        participant.endBySelf(NOW.minusSeconds(30), 3570);
+        stubParticipation(session, participant);
+
+        var result = service.finish(STUDY_ID, MEMBER_ID, request(true));
+
+        assertThat(result.responseCode())
+                .isEqualTo(FieldVisitResponseCode.FIELD_PARTICIPANT_ALREADY_ENDED);
+        verify(reviewPending).ended(
+                org.mockito.ArgumentMatchers.eq(study.getApartmentId()),
+                org.mockito.ArgumentMatchers.eq(STUDY_ID),
+                org.mockito.ArgumentMatchers.eq(100L),
+                org.mockito.ArgumentMatchers.eq(MEMBER_ID),
+                org.mockito.ArgumentMatchers.eq(NOW.minusSeconds(30))
+        );
     }
 
     @Test

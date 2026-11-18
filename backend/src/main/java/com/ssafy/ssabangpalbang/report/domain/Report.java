@@ -50,6 +50,10 @@ public class Report {
     @Column(name = "result_json", columnDefinition = "jsonb")
     private JsonNode resultJson;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "generation_json", columnDefinition = "jsonb")
+    private JsonNode generationJson;
+
     @Column(name = "fail_reason", length = 255)
     private String failReason;
 
@@ -176,10 +180,12 @@ public class Report {
 
     public void complete(
             JsonNode generationResult,
+            JsonNode generation,
             String payloadHash,
             Instant completedAt
     ) {
         this.resultJson = Objects.requireNonNull(generationResult);
+        this.generationJson = generation;
         this.completePayloadHash = Objects.requireNonNull(payloadHash);
         this.status = ReportStatus.DONE;
         this.progressStage = ReportProgressStage.COMPLETED.name();
@@ -221,6 +227,7 @@ public class Report {
         this.status = ReportStatus.PENDING;
         this.progressStage = ReportProgressStage.RECORD_COLLECTION.name();
         this.resultJson = null;
+        this.generationJson = null;
         this.failReason = null;
         this.failCode = null;
         this.retryable = false;

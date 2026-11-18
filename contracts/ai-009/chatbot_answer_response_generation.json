@@ -1,0 +1,15 @@
+{
+  "basisType": "WEB",
+  "basisLabel": "웹 기반",
+  "answer": "공개 자료 기준 답변입니다.",
+  "sources": [],
+  "topSimilarity": null,
+  "fallbackToWeb": false,
+  "generation": {
+    "mode": "LLM",
+    "provider": "gms-gemini",
+    "modelName": "requested-alias",
+    "modelVersion": "resolved-model-snapshot",
+    "promptVersion": "sha256-0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

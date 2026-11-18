@@ -8,12 +8,22 @@ import java.util.Map;
 public record ApartmentReportSearchCondition(
         Long apartmentId,
         int page,
-        int size
+        int size,
+        boolean publishedOnly
 ) {
     public static ApartmentReportSearchCondition of(
             Long apartmentId,
             Integer page,
             Integer size
+    ) {
+        return of(apartmentId, page, size, null);
+    }
+
+    public static ApartmentReportSearchCondition of(
+            Long apartmentId,
+            Integer page,
+            Integer size,
+            Boolean publishedOnly
     ) {
         if (apartmentId == null || apartmentId < 1) {
             throw new BusinessException(
@@ -41,7 +51,8 @@ public record ApartmentReportSearchCondition(
         return new ApartmentReportSearchCondition(
                 apartmentId,
                 normalizedPage,
-                normalizedSize
+                normalizedSize,
+                Boolean.TRUE.equals(publishedOnly)
         );
     }
 }

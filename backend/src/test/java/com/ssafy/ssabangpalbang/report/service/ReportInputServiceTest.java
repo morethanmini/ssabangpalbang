@@ -15,6 +15,7 @@ import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.Fie
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.IncompleteSttJobRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.ParticipantRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.PhotoFileRow;
+import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.PhotoObservationRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.Snapshot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,6 +105,9 @@ class ReportInputServiceTest {
                 .containsExactly(4L, 9L, 12L);
         assertThat(response.fieldRecords()).hasSize(3);
         assertThat(response.fieldRecords().get(0).deletedAt()).isNotNull();
+        assertThat(response.fieldRecords().get(0).photoObservation()).isNull();
+        assertThat(response.fieldRecords().get(2).photoObservation())
+                .isEqualTo(new ReportInputResponse.PhotoObservation(5L, "obs-1", "v-now", 77L, null));
         assertThat(response.fieldRecords().get(1).sttStatus())
                 .isEqualTo(SttStatus.DONE);
         assertThat(response.fieldRecords().get(2).photoFile())
@@ -211,7 +215,8 @@ class ReportInputServiceTest {
                         null,
                         UTC_TIME.plusMinutes(4),
                         UTC_TIME.plusMinutes(1),
-                        UTC_TIME.plusMinutes(4)
+                        UTC_TIME.plusMinutes(4),
+                        null
                 ),
                 new FieldRecordRow(
                         4L,
@@ -224,7 +229,8 @@ class ReportInputServiceTest {
                         null,
                         null,
                         UTC_TIME.plusMinutes(2),
-                        UTC_TIME.plusMinutes(3)
+                        UTC_TIME.plusMinutes(3),
+                        null
                 ),
                 new FieldRecordRow(
                         9L,
@@ -244,7 +250,8 @@ class ReportInputServiceTest {
                         ),
                         null,
                         UTC_TIME.plusMinutes(4),
-                        UTC_TIME.plusMinutes(4)
+                        UTC_TIME.plusMinutes(4),
+                        new PhotoObservationRow(5L, "obs-1", "v-now", 77L, null)
                 )
         );
         List<IncompleteSttJobRow> incompleteSttJobs = List.of(

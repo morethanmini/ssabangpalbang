@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Mapbox from '@rnmapbox/maps';
+import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as MediaLibrary from 'expo-media-library';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,6 +20,13 @@ import {
   SOFT_GREEN_COLOR,
   SURFACE_COLOR,
 } from '@/constants/colors';
+import { pendingForFieldSession } from '@/features/apartmentReview/apartmentReview';
+import { ApartmentReviewFormSheet } from '@/features/apartmentReview/ApartmentReviewFormSheet';
+import {
+  apartmentReviewQueryKeys,
+  getApartmentReviewPendings,
+} from '@/features/apartmentReview/api/apartmentReviewApi';
+import { REVIEW_STAR_COLOR } from '@/features/apartmentReview/ReviewStars';
 import {
   fieldTrackDurationMs,
   useFieldTrack,
@@ -260,6 +268,23 @@ export default function FieldSummaryScreen() {
     })();
   }, [isSavingImage]);
 
+  // 임장을 마치면 서버가 이 단지의 리뷰 작성 대기를 만든다(BE-073). 있으면 리뷰 폼을 한 번 띄운다
+  // (FE-037). 닫아도 리포트·대기 화면 이동은 막지 않고, 홈에서 다시 안내한다.
+  const fieldSessionId = Number(params.sessionId);
+  const pendingsQuery = useQuery({
+    queryKey: apartmentReviewQueryKeys.pendings,
+    enabled: Number.isSafeInteger(fieldSessionId) && fieldSessionId > 0,
+    queryFn: getApartmentReviewPendings,
+  });
+  const reviewPending = pendingForFieldSession(pendingsQuery.data ?? [], fieldSessionId);
+  const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
+  const reviewPromptShownRef = useRef(false);
+  useEffect(() => {
+    if (reviewPending === null || reviewPromptShownRef.current) return;
+    reviewPromptShownRef.current = true;
+    setIsReviewFormOpen(true);
+  }, [reviewPending]);
+
   const reportId = params.reportId?.trim();
   const studyId = params.studyId?.trim();
   const isWaitingForTeammates = params.waiting === '1' || !reportId;
@@ -268,7 +293,8 @@ export default function FieldSummaryScreen() {
     if (reportId) {
       router.replace({
         pathname: '/(app)/report-generating/[reportId]',
-        params: { reportId },
+        // AI-019: "리포트 보러가기"로 들어갈 때만 팔방이가 임장 마무리 요약을 읽습니다.
+        params: { reportId, wrapUp: '1' },
       } as never);
       return;
     }
@@ -396,6 +422,18 @@ export default function FieldSummaryScreen() {
           />
         </View>
 
+        {reviewPending !== null ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setIsReviewFormOpen(true)}
+            style={({ pressed }) => [styles.reviewButton, pressed && styles.pressed]}
+          >
+            <Ionicons color={REVIEW_STAR_COLOR} name="star" size={16} />
+            <Text style={styles.reviewButtonText}>이 단지 리뷰 남기기</Text>
+            <Ionicons color={DARK_GREEN_COLOR} name="chevron-forward" size={15} />
+          </Pressable>
+        ) : null}
+
         <View style={styles.actionRow}>
           <Pressable
             accessibilityLabel="임장 경로 이미지를 갤러리에 저장"
@@ -432,6 +470,16 @@ export default function FieldSummaryScreen() {
           </Pressable>
         </View>
       </View>
+
+      {reviewPending !== null ? (
+        <ApartmentReviewFormSheet
+          afterFieldVisit
+          apartmentId={reviewPending.apartmentId}
+          apartmentName={reviewPending.apartmentName ?? params.apartmentName ?? null}
+          onClose={() => setIsReviewFormOpen(false)}
+          visible={isReviewFormOpen}
+        />
+      ) : null}
     </View>
   );
 }
@@ -505,6 +553,17 @@ const styles = StyleSheet.create({
   },
   statLabel: { fontSize: 11, fontWeight: '600', color: MUTED_TEXT_COLOR },
   actionRow: { marginTop: 16, flexDirection: 'row', gap: 10 },
+  reviewButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 14,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: SOFT_GREEN_COLOR,
+  },
+  reviewButtonText: { flex: 1, color: DARK_GREEN_COLOR, fontSize: 14, fontWeight: '800' },
   saveButton: {
     height: 52,
     flexDirection: 'row',

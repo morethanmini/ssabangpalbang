@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.repository;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -19,9 +21,10 @@ public class ApartmentDistrictSummaryQueryRepository {
                                AVG(latitude)  AS center_latitude,
                                AVG(longitude) AS center_longitude
                         FROM apartment
-                        WHERE district_code IS NOT NULL
+                        WHERE district_code IS NOT NULL AND complex_code NOT IN (:excludedCodes)
                         GROUP BY district_code
                         """)
+                .setParameter("excludedCodes", KaptCatalogExclusions.codes())
                 .getResultList();
 
         return rows.stream()

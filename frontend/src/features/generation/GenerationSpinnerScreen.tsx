@@ -35,6 +35,8 @@ interface GenerationSpinnerScreenProps {
   errorMessage?: string | null;
   actionLabel?: string;
   onAction?: () => void;
+  /** 동작을 처리하는 동안 버튼을 비활성화한다(라벨은 그대로). */
+  actionDisabled?: boolean;
   onBack: () => void;
 }
 
@@ -45,6 +47,7 @@ export function GenerationSpinnerScreen({
   errorMessage,
   actionLabel = '다시 시도',
   onAction,
+  actionDisabled = false,
   onBack,
 }: GenerationSpinnerScreenProps) {
   const insets = useSafeAreaInsets();
@@ -184,8 +187,14 @@ export function GenerationSpinnerScreen({
           {errorMessage && onAction ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: actionDisabled }}
+              disabled={actionDisabled}
               onPress={onAction}
-              style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.actionButton,
+                pressed && styles.pressed,
+                actionDisabled && styles.actionButtonDisabled,
+              ]}
             >
               <Text style={styles.actionButtonText}>{actionLabel}</Text>
             </Pressable>
@@ -400,6 +409,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     color: '#00B583',
   },
+  actionButtonDisabled: { opacity: 0.55 },
   actionButton: {
     alignSelf: 'center',
     minWidth: 132,

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Protocol
 
 from app.schemas.report_evidence import EvidenceLinkResult
-from app.schemas.report_generation import ReportGenerationResult
+from app.schemas.report_generation import ReportGeneration, ReportGenerationResult
 from app.schemas.report_worker import AcquireStatus, WorkerStage
 
 
@@ -116,6 +116,7 @@ class CompleteCommand:
         "processing_attempt",
         "generation_result",
         "evidence_result",
+        "generation",
     )
 
     def __init__(
@@ -126,12 +127,14 @@ class CompleteCommand:
         processing_attempt: int,
         generation_result: ReportGenerationResult,
         evidence_result: EvidenceLinkResult,
+        generation: ReportGeneration | None = None,
     ) -> None:
         self.report_id = report_id
         self.processing_token = processing_token
         self.processing_attempt = processing_attempt
         self.generation_result = generation_result
         self.evidence_result = evidence_result
+        self.generation = generation
 
 
 class FailCommand:

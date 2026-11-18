@@ -394,7 +394,8 @@ class ReportCompleteValidatorTest {
                 null,
                 deletedAt,
                 recordedAt,
-                recordedAt
+                recordedAt,
+                null
         );
     }
 
@@ -417,7 +418,8 @@ class ReportCompleteValidatorTest {
                 ),
                 null,
                 RECORDED_AT.plusMinutes(3),
-                RECORDED_AT.plusMinutes(3)
+                RECORDED_AT.plusMinutes(3),
+                null
         );
     }
 }

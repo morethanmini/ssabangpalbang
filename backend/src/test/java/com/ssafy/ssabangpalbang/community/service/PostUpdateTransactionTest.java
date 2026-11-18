@@ -11,6 +11,9 @@ import com.ssafy.ssabangpalbang.media.domain.FileUsage;
 import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +76,7 @@ import static org.mockito.Mockito.when;
                 + "is_auto_report BOOLEAN NOT NULL, "
                 + "report_id BIGINT, "
                 + "apartment_id BIGINT, "
+                + "study_id BIGINT, "
                 + "view_count BIGINT NOT NULL, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL "
@@ -115,6 +119,9 @@ class PostUpdateTransactionTest {
     private PostAttachmentRepository postAttachmentRepository;
 
     @MockitoBean
+    private CommunityTextModerationService textModerationService;
+
+    @MockitoBean
     private PostQueryRepository postQueryRepository;
 
     @MockitoBean
@@ -128,6 +135,12 @@ class PostUpdateTransactionTest {
 
     @MockitoBean
     private Clock clock;
+
+    @MockitoBean
+    private UgcRulesAgreementService ugcRulesAgreementService;
+
+    @MockitoBean
+    private MemberBlockRepository memberBlockRepository;
 
     @Test
     void rollsBackPostFieldsWhenAttachmentFlushFails() {

@@ -7,5 +7,7 @@ public enum FileUsage {
     FIELD_PHOTO,
     STT_AUDIO,
     CHAT_IMAGE,
-    POST_ATTACHMENT
+    POST_ATTACHMENT,
+    /** AI-019 팔방이 음성. 서버(GPU 워커)만 올린다. */
+    TTS_AUDIO
 }

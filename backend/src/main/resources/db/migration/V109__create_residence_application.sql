@@ -1,0 +1,106 @@
+-- S15P31F104-218(BE-075) 거주 인증 신청·심사·배지. 정책은 docs/requirements/PM-010.md, PM-025.md.
+-- 증빙 원본은 residence_evidence_file(V88), 검증 이름은 identity_verification_request(V106)에만 있다.
+-- 이 테이블에는 이름·주소 원문을 두지 않고 대조 결과(일치 여부)만 남긴다(PM-010 "실명: 일치 여부만").
+-- identity_request_id는 FK를 두지 않는다. 본인확인 요청 행은 DB 백업에서 빠지므로 복원 뒤 없을 수 있다
+-- (docs/contracts/identity-residence-binding.md 백업·복원 계약). 테이블 생성만 한다. 11-06 develop 최신 V108.
+CREATE TABLE residence_application (
+    id                  UUID         PRIMARY KEY,
+    member_id           BIGINT       NOT NULL REFERENCES member(id),
+    apartment_id        BIGINT       NOT NULL REFERENCES apartment(id),
+    document_type       VARCHAR(20)  NOT NULL,
+    status              VARCHAR(25)  NOT NULL,
+    round               SMALLINT     NOT NULL DEFAULT 1,
+    identity_request_id UUID,
+    reviewer_admin_id   BIGINT       REFERENCES admin_account(id),
+    name_matched        BOOLEAN,
+    address_matched     BOOLEAN,
+    recent_issued       BOOLEAN,
+    issuer_verified     BOOLEAN,
+    reason_code         VARCHAR(30),
+    reason_message      VARCHAR(200),
+    supplement_due_at   TIMESTAMPTZ,
+    submitted_at        TIMESTAMPTZ  NOT NULL,
+    decided_at          TIMESTAMPTZ,
+    approved_at         TIMESTAMPTZ,
+    valid_until         TIMESTAMPTZ,
+    ended_at            TIMESTAMPTZ,
+    end_reason          VARCHAR(20),
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_residence_application_document_type
+        CHECK (document_type IN ('MAIL', 'BILL_CAPTURE')),
+    CONSTRAINT ck_residence_application_status
+        CHECK (status IN ('SUBMITTED', 'IN_REVIEW', 'SUPPLEMENT_REQUESTED', 'APPROVED', 'REJECTED',
+                          'EXPIRED', 'REVOKED', 'CANCELED')),
+    CONSTRAINT ck_residence_application_round
+        CHECK (round >= 1),
+    CONSTRAINT ck_residence_application_supplement
+        CHECK ((status = 'SUPPLEMENT_REQUESTED') = (supplement_due_at IS NOT NULL)),
+    CONSTRAINT ck_residence_application_decided
+        CHECK (status NOT IN ('APPROVED', 'REJECTED', 'EXPIRED', 'REVOKED') OR decided_at IS NOT NULL),
+    -- 승인은 네 항목이 모두 일치할 때만(PM-010 "하나라도 없으면 승인하지 않는다")
+    CONSTRAINT ck_residence_application_approved
+        CHECK (approved_at IS NULL OR (valid_until > approved_at AND name_matched IS TRUE AND address_matched IS TRUE
+            AND recent_issued IS TRUE AND issuer_verified IS TRUE)),
+    CONSTRAINT ck_residence_application_badge
+        CHECK (status NOT IN ('APPROVED', 'EXPIRED', 'REVOKED') OR approved_at IS NOT NULL),
+    CONSTRAINT ck_residence_application_ended
+        CHECK ((status IN ('EXPIRED', 'REVOKED')) = (ended_at IS NOT NULL AND end_reason IS NOT NULL)),
+    CONSTRAINT ck_residence_application_end_reason
+        CHECK (end_reason IS NULL OR end_reason IN ('EXPIRED', 'MOVED_OUT', 'REPLACED', 'ADMIN_REVOKED')),
+    CONSTRAINT ck_residence_application_reason
+        CHECK (reason_code IS NULL OR reason_code IN (
+            'UNREADABLE', 'UNMASKED_SENSITIVE', 'MISSING_INFO', 'IDENTITY_REVERIFY',
+            'NAME_MISMATCH', 'NAME_MISSING', 'FAMILY_NAME', 'ADDRESS_MISMATCH', 'OUTDATED', 'ISSUER_INVALID',
+            'REUSE_SUSPECTED', 'OTHER'
+        ))
+);
+
+-- 회원당 열린 신청 1개, 유효한 거주 인증 1개(PM-025 #3)
+CREATE UNIQUE INDEX uq_residence_application_open_member
+    ON residence_application (member_id) WHERE status IN ('SUBMITTED', 'IN_REVIEW', 'SUPPLEMENT_REQUESTED');
+CREATE UNIQUE INDEX uq_residence_application_approved_member
+    ON residence_application (member_id) WHERE status = 'APPROVED';
+-- 리뷰의 "작성 당시·지금" 거주 인증 계산
+CREATE INDEX idx_residence_application_apartment_member
+    ON residence_application (apartment_id, member_id) WHERE approved_at IS NOT NULL;
+CREATE INDEX idx_residence_application_status
+    ON residence_application (status, submitted_at);
+-- 내 거주 인증 상태(가장 최근 신청)
+CREATE INDEX idx_residence_application_member
+    ON residence_application (member_id, created_at);
+
+COMMENT ON TABLE residence_application IS
+    'BE-075 거주 인증 신청·심사·배지. 이름·주소 원문 없이 대조 결과만. 배지 기간은 approved_at부터 COALESCE(ended_at, valid_until) 전까지';
+COMMENT ON COLUMN residence_application.end_reason IS
+    'EXPIRED(유효 기간 끝), MOVED_OUT(회원 이사), REPLACED(다른 신청 승인), ADMIN_REVOKED(심사자 회수, 작성 당시 표시도 없앰)';
+
+-- 신청에 낸 증빙 파일. 파일 하나는 신청 하나에만 쓸 수 있다(재사용 방지). 증빙 행은 파기돼도 DESTROYED로 남는다.
+CREATE TABLE residence_application_evidence (
+    evidence_file_id BIGINT   PRIMARY KEY REFERENCES residence_evidence_file(id),
+    application_id   UUID     NOT NULL REFERENCES residence_application(id) ON DELETE CASCADE,
+    round            SMALLINT NOT NULL,
+    CONSTRAINT ck_residence_application_evidence_round CHECK (round >= 1)
+);
+
+CREATE INDEX idx_residence_application_evidence_application
+    ON residence_application_evidence (application_id, round);
+
+-- 상태 변경 이력. admin_id가 있으면 심사자 처리 기록이다(admin_audit_log CHECK는 V88 방침대로 바꾸지 않는다).
+CREATE TABLE residence_application_event (
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    application_id UUID        NOT NULL REFERENCES residence_application(id) ON DELETE CASCADE,
+    action         VARCHAR(30) NOT NULL,
+    admin_id       BIGINT      REFERENCES admin_account(id),
+    reason_code    VARCHAR(30),
+    created_at     TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_residence_application_event_action
+        CHECK (action IN ('SUBMITTED', 'RESUBMITTED', 'REVIEW_STARTED', 'SUPPLEMENT_REQUESTED', 'APPROVED',
+                          'REJECTED', 'CANCELED', 'REVOKED', 'EXPIRED'))
+);
+
+CREATE INDEX idx_residence_application_event_application
+    ON residence_application_event (application_id, id);
+
+COMMENT ON TABLE residence_application_event IS
+    'BE-075 거주 인증 신청 이력(처리자·사유·시각). 신청 행과 함께 탈퇴 파기 때 지운다';

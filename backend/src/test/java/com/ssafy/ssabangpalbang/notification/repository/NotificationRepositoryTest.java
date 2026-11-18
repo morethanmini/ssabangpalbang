@@ -21,6 +21,8 @@ class NotificationRepositoryTest {
 
     private static final Long RECIPIENT_ID = 1L;
     private static final Long OTHER_RECIPIENT_ID = 2L;
+    private static final Long BLOCKED_ACTOR_ID = 7L;
+    private static final Long OTHER_ACTOR_ID = 8L;
 
     @Autowired
     private NotificationRepository notificationRepository;
@@ -101,6 +103,7 @@ class NotificationRepositoryTest {
                 null,
                 null,
                 null,
+                List.of(0L),
                 PageRequest.of(0, 3)
         );
         Notification lastFirstPage = firstPage.get(firstPage.size() - 1);
@@ -112,6 +115,7 @@ class NotificationRepositoryTest {
                 true,
                 lastFirstPage.getSentAt(),
                 lastFirstPage.getId(),
+                List.of(0L),
                 PageRequest.of(0, 10)
         );
 
@@ -234,6 +238,104 @@ class NotificationRepositoryTest {
         assertThat(found.getTargetSubId()).isNull();
         assertThat(found.getBody()).isEqualTo("다음 임장도 같이 참여해요!");
         assertThat(found.getSentAt()).isEqualTo(sentAt);
+    }
+
+    @Test
+    void 차단한_발신자의_쪽지와_팔로우_알림을_목록과_미읽음_수에서_뺀다() {
+        HiddenFixture fixture = persistHiddenFixture();
+
+        List<Notification> page = snapshotPage(List.of(BLOCKED_ACTOR_ID));
+
+        assertThat(page).extracting(Notification::getId).containsExactlyInAnyOrder(
+                fixture.systemUnread().getId(),
+                fixture.studyFromBlocked().getId(),
+                fixture.messageFromOther().getId()
+        );
+        assertThat(notificationRepository.countVisibleUnread(
+                RECIPIENT_ID,
+                List.of(BLOCKED_ACTOR_ID)
+        )).isEqualTo(1L);
+    }
+
+    @Test
+    void 차단_목록이_비면_기존_결과와_같다() {
+        persistHiddenFixture();
+
+        assertThat(snapshotPage(List.of(0L))).hasSize(6);
+        assertThat(notificationRepository.countVisibleUnread(RECIPIENT_ID, List.of(0L)))
+                .isEqualTo(notificationRepository.countByRecipientIdAndIsReadFalse(RECIPIENT_ID))
+                .isEqualTo(3L);
+    }
+
+    @Test
+    void actor가_없는_알림과_스터디_알림은_차단과_무관하게_보인다() {
+        HiddenFixture fixture = persistHiddenFixture();
+
+        List<Notification> page = snapshotPage(List.of(BLOCKED_ACTOR_ID, 99L));
+
+        assertThat(page).extracting(Notification::getId).contains(
+                fixture.systemUnread().getId(),
+                fixture.studyFromBlocked().getId()
+        );
+    }
+
+    private List<Notification> snapshotPage(List<Long> hiddenActorIds) {
+        return notificationRepository.findSnapshotPage(
+                RECIPIENT_ID,
+                Long.MAX_VALUE,
+                OffsetDateTime.parse("2026-08-03T10:00:00+09:00"),
+                false,
+                null,
+                null,
+                null,
+                hiddenActorIds,
+                PageRequest.of(0, 20)
+        );
+    }
+
+    /** 스펙 Matrix "기존 알림 숨김": 차단한 회원의 MESSAGE 2(1 미읽음)·MEMBER_FOLLOWED 1(미읽음), 다른 알림 3(1 미읽음). */
+    private HiddenFixture persistHiddenFixture() {
+        persistTyped(BLOCKED_ACTOR_ID, NotificationCategory.MESSAGE, "MESSAGE", false, "hidden-message-unread");
+        persistTyped(BLOCKED_ACTOR_ID, NotificationCategory.MESSAGE, "MESSAGE", true, "hidden-message-read");
+        persistTyped(BLOCKED_ACTOR_ID, NotificationCategory.SYSTEM, "MEMBER_FOLLOWED", false, "hidden-follow");
+        Notification systemUnread = persistTyped(
+                null, NotificationCategory.SYSTEM, "SYSTEM_NOTICE", false, "system-unread"
+        );
+        Notification studyFromBlocked = persistTyped(
+                BLOCKED_ACTOR_ID, NotificationCategory.STUDY, "STUDY_APPLICATION_SUBMITTED", true, "study-from-blocked"
+        );
+        Notification messageFromOther = persistTyped(
+                OTHER_ACTOR_ID, NotificationCategory.MESSAGE, "MESSAGE", true, "message-from-other"
+        );
+        entityManager.flush();
+        return new HiddenFixture(systemUnread, studyFromBlocked, messageFromOther);
+    }
+
+    private Notification persistTyped(
+            Long actorId,
+            NotificationCategory category,
+            String type,
+            boolean isRead,
+            String idempotencyKey
+    ) {
+        Notification notification = persistNotification(
+                RECIPIENT_ID,
+                isRead,
+                isRead ? OffsetDateTime.parse("2026-08-01T10:00:00+09:00") : null,
+                idempotencyKey,
+                OffsetDateTime.parse("2026-08-01T09:00:00+09:00")
+        );
+        ReflectionTestUtils.setField(notification, "actorId", actorId);
+        ReflectionTestUtils.setField(notification, "category", category);
+        ReflectionTestUtils.setField(notification, "type", type);
+        return notification;
+    }
+
+    private record HiddenFixture(
+            Notification systemUnread,
+            Notification studyFromBlocked,
+            Notification messageFromOther
+    ) {
     }
 
     private Notification persistNotification(

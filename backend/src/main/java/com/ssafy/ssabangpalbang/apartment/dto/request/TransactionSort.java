@@ -27,7 +27,19 @@ public enum TransactionSort {
         this.direction = direction;
     }
 
+    /**
+     * 같은 값끼리는 같은 방향의 id로 정렬한다. 거래일 정렬은 최신 거래 조회
+     * ({@code ApartmentTransactionRepository.findLatestNormalByApartmentIds})와 같도록
+     * 거래일 → 수집 시각 → id 순으로 정한다.
+     */
     public Sort toSort() {
+        if ("dealDate".equals(property)) {
+            return Sort.by(
+                    new Sort.Order(direction, property),
+                    new Sort.Order(direction, "collectedAt"),
+                    new Sort.Order(direction, "id")
+            );
+        }
         return Sort.by(
                 new Sort.Order(direction, property),
                 new Sort.Order(direction, "id")

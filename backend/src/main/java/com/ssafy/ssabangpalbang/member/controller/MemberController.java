@@ -586,7 +586,8 @@ public class MemberController {
     @DeleteMapping("/me")
     @Operation(
             summary = "회원 탈퇴",
-            description = "로그인 회원을 소프트 탈퇴 처리하고 인증·알림 수신 수단을 폐기합니다."
+            description = "로그인 회원을 탈퇴 처리하고 인증·알림 수신 수단을 폐기합니다. "
+                    + "14일 유예 기간 안에 로그인하면 복구할 수 있고, 기간이 지나면 개인정보를 파기합니다."
     )
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({

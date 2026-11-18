@@ -18,9 +18,13 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
     Optional<ChatMessage> findByIdAndStudyId(Long id, Long studyId);
 
+    // ponytail: image_file_id에 인덱스가 없어 스터디 채팅이 아주 커지면 느려진다. 그때 부분 인덱스를 추가한다.
+    boolean existsByImageFileIdAndDeletedAtIsNotNull(Long imageFileId);
+
     /**
      * cursor가 없으면 최신 메시지부터, 있으면 해당 id보다 작은(더 과거) 메시지를
-     * id DESC로 조회한다. hasNext 판단을 위해 size보다 1 많은 limit을 넘겨 호출한다.
+     * id DESC로 조회한다. 조회자(viewerId)가 차단한 회원의 메시지는 제외하고 SYSTEM 메시지
+     * (sender_id NULL)는 유지한다. hasNext 판단을 위해 size보다 1 많은 limit을 넘겨 호출한다.
      */
     @Query(
             value = """
@@ -38,6 +42,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
                     LEFT JOIN member m ON m.id = cm.sender_id
                     WHERE cm.study_id = :studyId
                       AND (:cursor IS NULL OR cm.id < :cursor)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM member_block mb
+                          WHERE mb.blocker_id = :viewerId
+                            AND mb.blocked_id = cm.sender_id
+                      )
                     ORDER BY cm.id DESC
                     LIMIT :limit
                     """,
@@ -45,6 +54,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     )
     List<ChatMessageHistoryRow> findHistoryPage(
             @Param("studyId") Long studyId,
+            @Param("viewerId") Long viewerId,
             @Param("cursor") Long cursor,
             @Param("limit") int limit
     );
@@ -60,6 +70,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
                     WHERE cm.study_id = :studyId
                       AND cm.sender_id IS DISTINCT FROM :memberId
                       AND cm.created_at > COALESCE(:lastReadAt, TIMESTAMPTZ '-infinity')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM member_block mb
+                          WHERE mb.blocker_id = :memberId
+                            AND mb.blocked_id = cm.sender_id
+                      )
                     """,
             nativeQuery = true
     )
@@ -68,4 +83,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             @Param("memberId") Long memberId,
             @Param("lastReadAt") Instant lastReadAt
     );
+
+    /** 발신자를 차단한 회원 id. 차단한 수신자에게 채팅 푸시를 보내지 않기 위해 쓴다. */
+    @Query(
+            value = "SELECT mb.blocker_id FROM member_block mb WHERE mb.blocked_id = :senderId",
+            nativeQuery = true
+    )
+    List<Long> findBlockerIdsOfSender(@Param("senderId") Long senderId);
 }

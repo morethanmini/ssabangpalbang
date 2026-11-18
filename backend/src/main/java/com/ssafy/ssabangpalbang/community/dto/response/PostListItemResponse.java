@@ -24,8 +24,19 @@ public record PostListItemResponse(
         BigDecimal hotScore,
         Long hotRank,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        PostRecruitStudyResponse study
 ) {
+
+    public PostListItemResponse withStudy(PostRecruitStudyResponse study) {
+        return new PostListItemResponse(
+                postId, boardType, title, contentPreview, author,
+                thumbnailUrl, isAutoReport, apartment, report, viewCount,
+                likeCount, commentCount, likedByMe, isMine, isHot,
+                hotScore, hotRank, createdAt, updatedAt, study
+        );
+    }
+
 
     public record Apartment(
             Long apartmentId,

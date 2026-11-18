@@ -23,6 +23,8 @@ import com.ssafy.ssabangpalbang.member.dto.response.PublicProfileReportResponse;
 import com.ssafy.ssabangpalbang.member.dto.response.PublicProfileStudyResponse;
 import com.ssafy.ssabangpalbang.member.repository.MemberPreferenceRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldParticipantRepository;
@@ -89,6 +91,8 @@ public class MemberService {
     private final ReportRepository reportRepository;
     private final MemberReviewSummaryReader memberReviewSummaryReader;
     private final FieldParticipantRepository fieldParticipantRepository;
+    private final MemberBlockRepository memberBlockRepository;
+    private final MemberSanctionService memberSanctionService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -173,6 +177,14 @@ public class MemberService {
                 viewerId,
                 targetMemberId
         );
+        boolean isBlocked = !isMe && memberBlockRepository.exists(
+                viewerId,
+                targetMemberId
+        );
+        boolean blockedByTarget = !isMe && memberBlockRepository.exists(
+                targetMemberId,
+                viewerId
+        );
 
         PageResponse<PublicProfileStudyResponse> studies = null;
         PageResponse<PublicProfileReportResponse> reports = null;
@@ -227,6 +239,8 @@ public class MemberService {
                 reviewSummary,
                 isMe,
                 isFollowing,
+                isBlocked,
+                blockedByTarget,
                 section,
                 studies,
                 reports,
@@ -337,14 +351,17 @@ public class MemberService {
                         "닉네임은 1자 이상 50자 이하로 입력해 주세요."
                 );
             }
-            if (!nickname.equals(member.getNickname())
-                    && memberRepository.existsByNicknameAndIdNot(
-                            nickname,
-                            member.getId()
-                    )) {
-                throw new BusinessException(
-                        ErrorCode.AUTH_NICKNAME_DUPLICATED
-                );
+            if (!nickname.equals(member.getNickname())) {
+                // BE-025: 닉네임은 남에게 보이므로 7일 소통 제한 중엔 바꿀 수 없다(PM-009 #3). 같은 값이면 통과.
+                memberSanctionService.requireNotRestricted(member.getId());
+                if (memberRepository.existsByNicknameAndIdNot(
+                        nickname,
+                        member.getId()
+                )) {
+                    throw new BusinessException(
+                            ErrorCode.AUTH_NICKNAME_DUPLICATED
+                    );
+                }
             }
         }
 

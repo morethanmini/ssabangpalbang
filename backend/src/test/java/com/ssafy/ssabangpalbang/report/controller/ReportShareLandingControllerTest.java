@@ -45,10 +45,10 @@ class ReportShareLandingControllerTest {
                         "noindex, nofollow, noarchive"
                 ))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
-                        "<meta property=\"og:url\" content=\"https://i15a701.p.ssafy.io/report/48\""
+                        "<meta property=\"og:url\" content=\"https://ssabangpalbang.kr/report/48\""
                 )))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
-                        "intent://i15a701.p.ssafy.io/open/report/48"
+                        "intent://ssabangpalbang.kr/open/report/48"
                                 + "#Intent;scheme=https;"
                                 + "package=com.ssafy.ssabangpalbang;end"
                 )))

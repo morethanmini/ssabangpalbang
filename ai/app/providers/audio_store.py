@@ -6,11 +6,10 @@ import subprocess
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
-
 import httpx
 
 from app.config import SttSettings
+from app.providers.safe_url import is_public_https_url
 
 
 class AudioStoreError(Exception):
@@ -73,6 +72,8 @@ class MediaGatewayAudioStore(AudioStore):
                 "GET",
                 download_url,
                 timeout=self._download_timeout_seconds,
+                # A redirect would skip the URL check below.
+                follow_redirects=False,
             ) as response:
                 if response.status_code == 404:
                     raise AudioNotFoundError("Audio object was not found")
@@ -162,8 +163,7 @@ class MediaGatewayAudioStore(AudioStore):
                 raise AudioDownloadError(
                     "Media gateway returned no download URL"
                 )
-            parsed_url = urlparse(download_url)
-            if parsed_url.scheme != "https" or not parsed_url.hostname:
+            if not is_public_https_url(download_url):
                 raise AudioDownloadError(
                     "Media gateway returned an unsafe download URL"
                 )

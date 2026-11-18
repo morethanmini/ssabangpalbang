@@ -465,6 +465,7 @@ class BackupGuardsTest(ScriptTestCase):
         result = self.run_bash(BACKUP_SCRIPT, self.backup_env())
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("pg_dump", self.fake_calls())
+        self.assertIn("--exclude-table-data=public.identity_verification_request", self.fake_calls())
         expected = (
             self.backup_dir / "ssabangpalbang_ssabangpalbang_20990101T000000Z.dump"
         )

@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "code": "WEB_SEARCH_TIMEOUT",
+    "message": "Chatbot answer generation failed"
+  }
+}

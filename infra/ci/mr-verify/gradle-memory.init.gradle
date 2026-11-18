@@ -1,0 +1,14 @@
+// S15P31F104-278: test memory limits inside the MR verify container, the same values as the develop CI's
+// Jenkins init script (docs/ops/F104_CD_RECOVERY_STATUS.md "Jenkins CI 메모리"). Applied after the build script
+// so it overrides backend/build.gradle's maxHeapSize = '2g'; backend/build.gradle itself is not changed.
+gradle.projectsEvaluated {
+    rootProject.allprojects {
+        tasks.withType(Test).configureEach {
+            maxHeapSize = '1024m'
+            jvmArgs '-XX:MaxMetaspaceSize=256m'
+            forkEvery = 40
+            maxParallelForks = 1
+        }
+    }
+    println 'F104_MR_VERIFY_MEMORY_INIT_APPLIED=YES'
+}

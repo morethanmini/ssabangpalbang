@@ -2,16 +2,19 @@ package com.ssafy.ssabangpalbang.fieldvisit.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.ssafy.ssabangpalbang.fieldvisit.config.FieldVisitRouteProperties;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FacilityType;
 import com.ssafy.ssabangpalbang.fieldvisit.geo.GeoDistanceCalculator;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -24,6 +27,11 @@ public class KakaoLocalPoiClient {
     private final RestClient restClient;
     private final FieldVisitRouteProperties properties;
     private final Cache<RoutePoiCacheKey, List<KakaoLocalPoi>> cache;
+    private final Cache<PlaceSearchCacheKey, List<KakaoLocalPoi>> searchCache =
+            Caffeine.newBuilder()
+                    .maximumSize(1_000)
+                    .expireAfterWrite(Duration.ofMinutes(10))
+                    .build();
 
     public KakaoLocalPoiClient(
             @Qualifier("fieldVisitRouteRestClient") RestClient restClient,
@@ -71,6 +79,38 @@ public class KakaoLocalPoiClient {
                         .thenComparing(KakaoLocalPoi::id));
     }
 
+    /**
+     * 기준 좌표 주변의 장소를 거리순으로 최대 limit개 읽는다. 결과가 없으면 빈 목록이고,
+     * 쿼터 초과·장애는 {@link KakaoLocalPoiUnavailableException}의 reason으로 구분한다.
+     */
+    public List<KakaoLocalPoi> search(
+            FacilityType facilityType,
+            double latitude,
+            double longitude,
+            int radiusMeters,
+            int limit
+    ) {
+        PlaceSearchCacheKey key = PlaceSearchCacheKey.of(
+                facilityType.categoryGroupCode(), latitude, longitude, radiusMeters, limit
+        );
+        List<KakaoLocalPoi> pois;
+        try {
+            pois = searchCache.get(key, ignored -> fetchCategory(
+                    facilityType.categoryGroupCode(), radiusMeters, latitude, longitude
+            ));
+        } catch (KakaoLocalPoiUnavailableException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new KakaoLocalPoiUnavailableException(
+                    "카카오 주변 장소 조회에 실패했습니다.", exception
+            );
+        }
+        return pois.stream()
+                .filter(poi -> matchesType(facilityType, poi))
+                .limit(limit)
+                .toList();
+    }
+
     private List<KakaoLocalPoi> fetchCategory(
             String categoryGroupCode,
             int radiusMeters,
@@ -106,6 +146,12 @@ public class KakaoLocalPoiClient {
             return List.copyOf(pois);
         } catch (KakaoLocalPoiUnavailableException exception) {
             throw exception;
+        } catch (HttpClientErrorException.TooManyRequests exception) {
+            throw new KakaoLocalPoiUnavailableException(
+                    "카카오 로컬 API 호출 한도를 초과했습니다.",
+                    KakaoLocalPoiUnavailableException.Reason.QUOTA_EXCEEDED,
+                    exception
+            );
         } catch (RuntimeException exception) {
             throw new KakaoLocalPoiUnavailableException(
                     "카카오 주변 시설 조회에 실패했습니다.", exception
@@ -155,6 +201,7 @@ public class KakaoLocalPoiClient {
             String address = roadAddress.isBlank()
                     ? document.path("address_name").asText().trim()
                     : roadAddress;
+            String placeUrl = document.path("place_url").asText().trim();
             return Optional.of(new KakaoLocalPoi(
                     id,
                     name,
@@ -162,7 +209,8 @@ public class KakaoLocalPoiClient {
                     address.isBlank() ? null : address,
                     latitude,
                     longitude,
-                    distance
+                    distance,
+                    placeUrl.isBlank() ? null : placeUrl
             ));
         } catch (NumberFormatException exception) {
             return Optional.empty();

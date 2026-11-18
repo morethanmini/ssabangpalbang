@@ -16,8 +16,12 @@ import jsonschema
 from pydantic import ValidationError
 
 from app.exceptions.report_generation import ReportGenerationError
-from app.prompts.report_generation import SYSTEM_PROMPT, build_user_prompt
-from app.providers.llm_provider import LlmProvider, LlmProviderError
+from app.prompts.report_generation import (
+    REPORT_PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    build_user_prompt,
+)
+from app.providers.llm_provider import LlmJsonResult, LlmProvider, LlmProviderError
 from app.schemas.report_generation import (
     CommonOpinion,
     ConflictingOpinion,
@@ -27,6 +31,7 @@ from app.schemas.report_generation import (
     ParticipantOpinion,
     ReportCategory,
     ReportFeature,
+    ReportGeneration,
     ReportGenerationResult,
     ReportMetrics,
     llm_report_draft_json_schema,
@@ -35,6 +40,10 @@ from app.schemas.report_input import (
     NormalizedReportInput,
     NormalizedReportSource,
     ReportSourceType,
+)
+from app.services.report_photo_evidence import (
+    is_duplicate_photo_observation,
+    photo_observation_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,7 +54,7 @@ INSUFFICIENT_CATEGORY_SUMMARY = (
 INSUFFICIENT_REPORT_TITLE = "스터디 임장 통합 리포트"
 INSUFFICIENT_REPORT_SUMMARY = (
     "현장 기록에서 분석 가능한 의견이 부족하여 스터디원 의견을 충분히 분석하지 못했습니다. "
-    "체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 TEXT·STT 기록이 필요합니다."
+    "체크리스트 통계만 반영했으며, 구체적인 의견이 포함된 추가 메모·음성 기록이 필요합니다."
 )
 
 # Soft guardrails. AI-004 already validates TEXT <= 2000; STT may be longer.
@@ -66,6 +75,7 @@ class _UsableSource:
     category: str
     source_type: ReportSourceType
     semantic_text: str
+    photo_observation: dict[str, Any] | None = None
 
 
 @dataclass
@@ -121,13 +131,15 @@ class ReportGenerationService:
                 "report generation insufficient data reportId=%s usableSources=0",
                 normalized_input.reportId,
             )
-            return build_insufficient_result(
+            result = build_insufficient_result(
                 metrics=metrics,
                 categories=categories,
             )
+            result._generation = ReportGeneration(mode="STATIC")
+            return result
 
         self._guard_input_size(usable)
-        draft = await self._call_llm(
+        draft, generation = await self._call_llm(
             normalized_input=normalized_input,
             usable=usable,
             categories=categories,
@@ -139,7 +151,7 @@ class ReportGenerationService:
             usable=usable,
             report_id=normalized_input.reportId,
         )
-        return assemble_result(
+        result = assemble_result(
             draft=draft,
             metrics=metrics,
             categories=categories,
@@ -148,6 +160,8 @@ class ReportGenerationService:
                 item.participantRef for item in normalized_input.participants
             ],
         )
+        result._generation = generation
+        return result
 
     def _guard_input_size(self, usable: list[_UsableSource]) -> None:
         if len(usable) > MAX_USABLE_SOURCES:
@@ -169,7 +183,7 @@ class ReportGenerationService:
         usable: list[_UsableSource],
         categories: list[str],
         participant_labels: dict[str, str],
-    ) -> LlmReportDraft:
+    ) -> tuple[LlmReportDraft, ReportGeneration]:
         usable_payload = [
             {
                 "sourceIndex": item.index,
@@ -178,6 +192,11 @@ class ReportGenerationService:
                 "checklistItemId": item.checklist_item_id,
                 "category": item.category,
                 "semanticText": item.semantic_text,
+                **(
+                    {"photoObservation": item.photo_observation}
+                    if item.photo_observation is not None
+                    else {}
+                ),
             }
             for item in usable
         ]
@@ -203,7 +222,15 @@ class ReportGenerationService:
                 retryable=True,
             ) from None
 
-        return self._validate_draft_payload(raw)
+        meta = raw if isinstance(raw, LlmJsonResult) else None
+        generation = ReportGeneration(
+            mode="LLM",
+            provider=meta.provider if meta else None,
+            modelName=meta.model_name if meta else None,
+            modelVersion=meta.model_version if meta else None,
+            promptVersion=REPORT_PROMPT_VERSION,
+        )
+        return self._validate_draft_payload(raw), generation
 
     def _validate_draft_payload(self, raw: dict[str, Any]) -> LlmReportDraft:
         schema = llm_report_draft_json_schema()
@@ -406,6 +433,7 @@ def collect_usable_sources(
         item.checklistItemId: item.category for item in normalized_input.checklistItems
     }
     usable: list[_UsableSource] = []
+    seen_observations: set[tuple[int, str, str]] = set()
     index = 0
     for source in normalized_input.sources:
         if not _is_opinion_source(source):
@@ -413,15 +441,20 @@ def collect_usable_sources(
         semantic = getattr(source, "semanticText", None)
         if not isinstance(semantic, str) or not semantic.strip():
             continue
+        category = checklist_category[source.checklistItemId]
+        # AI-006: 같은 사진 관찰을 같은 category의 여러 항목에 적용했으면 근거는 하나다.
+        if is_duplicate_photo_observation(source, category, seen_observations):
+            continue
         usable.append(
             _UsableSource(
                 index=index,
                 source_id=source.sourceId,
                 participant_ref=source.participantRef,
                 checklist_item_id=source.checklistItemId,
-                category=checklist_category[source.checklistItemId],
+                category=category,
                 source_type=source.sourceType,
                 semantic_text=semantic.strip(),
+                photo_observation=photo_observation_payload(source),
             )
         )
         index += 1

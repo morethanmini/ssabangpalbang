@@ -21,4 +21,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @Query("SELECT post.viewCount FROM Post post WHERE post.id = :postId")
     Optional<Long> findViewCountById(@Param("postId") Long postId);
+
+    boolean existsByStudyIdAndDeletedAtIsNull(Long studyId);
 }

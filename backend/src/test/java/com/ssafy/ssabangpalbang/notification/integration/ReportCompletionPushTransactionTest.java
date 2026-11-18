@@ -98,7 +98,7 @@ class ReportCompletionPushTransactionTest {
         prepareSuccessfulDelivery();
 
         transactionTemplate.executeWithoutResult(status -> {
-            context.publishEvent(new ReportCompletedEvent(REPORT_ID, STUDY_ID));
+            context.publishEvent(new ReportCompletedEvent(REPORT_ID, STUDY_ID, false));
 
             verify(fcmPushGateway, never()).sendNotification(
                     anyString(), anyString(), anyString(), anyMap()
@@ -121,7 +121,7 @@ class ReportCompletionPushTransactionTest {
     @Test
     void 원본_트랜잭션이_롤백되면_알림과_FCM을_처리하지_않는다() {
         transactionTemplate.executeWithoutResult(status -> {
-            context.publishEvent(new ReportCompletedEvent(REPORT_ID, STUDY_ID));
+            context.publishEvent(new ReportCompletedEvent(REPORT_ID, STUDY_ID, false));
             status.setRollbackOnly();
         });
 

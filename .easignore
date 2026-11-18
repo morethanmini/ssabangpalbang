@@ -1,0 +1,51 @@
+# EAS runs from frontend/, but this monorepo's upload boundary is the Git root.
+# Keep the standalone Expo app and shared contracts, not Git history or other services.
+/*
+!/frontend/
+!/contracts/
+
+# Dependencies and generated native/build output are recreated on the EAS runner.
+**/node_modules/
+**/build/
+**/out/
+/frontend/android/
+/frontend/ios/
+**/.expo/
+**/dist/
+**/web-build/
+**/coverage/
+
+# Never upload local credentials or environment files.
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+**/google-services*.json*
+**/credentials*.json*
+**/eas-credentials*.json*
+**/firebase-service-account*.json
+**/.secrets/
+**/application-secret.yml
+**/application-secret.yaml
+**/application-local-secret.yml
+**/application-local-secret.yaml
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/*.pem
+**/*.key
+
+# Preserve applicable local-only exclusions: .easignore replaces .gitignore on upload.
+**/tmp_*/
+**/tmp_*.json
+**/tmp_*.token
+**/tmp/
+**/public-data-sync-kit/
+
+# Logs and installable artifacts are not source inputs.
+**/*.log
+**/*.hprof
+**/*.apk
+**/*.aab
+**/npm-debug.log*

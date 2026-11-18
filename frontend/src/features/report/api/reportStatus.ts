@@ -10,6 +10,8 @@ export interface ReportStatusResult {
   progressMessage: string;
   detailAvailable: boolean;
   retryAvailable: boolean;
+  /** AI-014: 이 회원이 지금 재생성을 요청할 수 있으면 true(재시도 가능 실패이고 스터디장). 구버전 서버는 없음. */
+  canRequestRetry?: boolean;
   failReason: string | null;
   createdAt: string;
   completedAt: string | null;

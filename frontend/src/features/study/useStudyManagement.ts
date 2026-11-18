@@ -10,6 +10,7 @@ import { useAuthStore } from '@/store/authStore';
 import { homeSummaryQueryRoot } from '@/features/home/useHomeSummary';
 import { myPageQueryKeys } from '@/features/member/api/myPageQueryKeys';
 
+import { cancelStudy } from './api/cancelStudy';
 import { approveApplication, rejectApplication } from './api/decideApplication';
 import { closeRecruitment } from './api/closeRecruitment';
 import { reopenRecruitment } from './api/reopenRecruitment';
@@ -387,9 +388,39 @@ export function useUpdateStudyDetails(studyId: number) {
       queryClient.setQueryData<StudyDetail>(studyDetailQueryKey(studyId), (detail) =>
         detail === undefined
           ? detail
-          : { ...detail, title: result.title, goal: result.goal, intro: result.intro ?? '' },
+          : {
+              ...detail,
+              title: result.title,
+              goal: result.goal,
+              intro: result.intro ?? '',
+              capacity: result.capacity,
+            },
       );
       void invalidate({ studies: true });
+    },
+  });
+}
+
+/**
+ * 스터디장의 스터디 취소(DELETE /studies/{studyId}). 화면에서는 "삭제"로 부릅니다.
+ * 마이 탭 목록처럼 여러 스터디 중 하나를 고르는 화면에서 쓰도록 studyId를 mutate 인자로 받습니다.
+ * 취소된 스터디는 목록·홈·임장 달력·프로필 집계에서 모두 빠지므로 전부 다시 조회합니다.
+ */
+export function useCancelStudy() {
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const sessionVersion = useAuthStore((state) => state.sessionVersion);
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (studyId: number) =>
+      cancelStudy(studyId, accessToken ?? undefined, sessionVersion),
+    onSuccess: (_result, studyId) => {
+      invalidateStudyCaches(queryClient, studyId);
+      void queryClient.invalidateQueries({
+        queryKey: myPageQueryKeys.profile(sessionVersion),
+        exact: true,
+      });
+      void queryClient.invalidateQueries({ queryKey: myPageQueryKeys.visitCalendarRoot });
     },
   });
 }

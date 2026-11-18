@@ -3,14 +3,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { openMenu } from 'expo-dev-menu';
 import { LinearGradient } from 'expo-linear-gradient';
 import { type Href, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  useReducedMotion,
   withRepeat,
   withSequence,
   withTiming,
@@ -33,6 +34,12 @@ import {
 import { GlossyFill } from '@/components/GlossyFill';
 import { formatTodayLabel, formatVisitDateBadge, formatVisitTime } from '@/features/home/formatHomeDate';
 import { HomeBackgroundIcons } from '@/features/home/HomeBackgroundIcons';
+import { ApartmentReviewPendingPrompt } from '@/features/apartmentReview/ApartmentReviewPendingPrompt';
+import {
+  HOME_VISIT_COPY,
+  endedVisitSubtitle,
+  resolveHomeVisitState,
+} from '@/features/home/homeVisitState';
 import { HomeApiError, type FineDustGrade } from '@/features/home/types';
 import { useHomeLocation } from '@/features/home/useHomeLocation';
 import { homeSummaryQueryKey, useHomeSummary } from '@/features/home/useHomeSummary';
@@ -150,8 +157,19 @@ function HomeDdaySkeleton() {
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [isFocused, setIsFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setIsFocused(true);
+    return () => setIsFocused(false);
+  }, []));
+  const reduceMotion = useReducedMotion();
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => sub.remove();
+  }, []);
   const location = useHomeLocation();
-  const { data, error, isLoading } = useHomeSummary(location);
+  const { data, error, isLoading, refetch } = useHomeSummary(location);
   const queryClient = useQueryClient();
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const isDeveloperLocationEnabled = useDeveloperLocationStore((state) => state.isEnabled);
@@ -236,12 +254,20 @@ export default function HomeScreen() {
   }, [disableDeveloperLocation, enableDeveloperLocation, isDeveloperLocationEnabled, navigateOnce]);
 
   const nextVisit = data?.nextVisit;
+  // 조회 실패·시작 전을 "예정된 임장이 없어요"로 보여 주지 않도록, 없음은 서버가 없다고 답했을 때만 씁니다.
+  const visitState = resolveHomeVisitState({
+    isLoading,
+    hasData: data !== undefined,
+    exists: nextVisit?.exists === true,
+    hasError: error !== null,
+    visitStatus: nextVisit?.visitStatus,
+    endedToday: data?.todayEndedVisit != null,
+  });
   // 임장일 날짜 배지. (임장 날짜·시간의 예보는 백엔드 예보 필드가 붙으면 여기에 추가 예정 —
   // 현재 API의 weather는 '오늘 현재 날씨'라 미래 임장일에 붙이면 오해 소지가 있어 표시하지 않음.)
   const visitDateText = nextVisit?.startAt ? formatVisitDateBadge(nextVisit.startAt) : null;
   // "오늘" 아래 현재 날씨(기온·미세먼지). 오늘 기준이라 현재 관측 날씨를 그대로 사용. 없으면 미표시.
   const currentWeather = data?.weather?.available ? data.weather : null;
-  const hasUnread = (data?.unreadNotificationCount ?? 0) > 0;
 
   // 흔들기가 개발자 메뉴를 여는 것(dev 빌드 기본 동작, JS로 못 끔)과 겹쳐서, 대신
   // 배경 빈 곳을 0.6초 길게 누르면 개발자 메뉴가 뜨게 합니다. dev 빌드에서만 동작.
@@ -268,7 +294,7 @@ export default function HomeScreen() {
           <View style={StyleSheet.absoluteFill} />
         </GestureDetector>
       ) : null}
-      <HomeBackgroundIcons weather={data?.weather} />
+      {isFocused && foreground && !reduceMotion && <HomeBackgroundIcons weather={data?.weather} />}
       {/* 예전엔 ScrollView였음 — 콘텐츠(헤더 + D-Day 또는 빈 상태 문구)가 스크롤이
           필요할 만큼 길지 않고, 안드로이드에서 ScrollView는 pointerEvents="box-none"을
           줘도 스크롤 제스처 감지 때문에 빈 여백 터치를 가로채 뒤에 깔린 배경 아이콘이
@@ -328,11 +354,15 @@ export default function HomeScreen() {
         {/* 보여 줄 데이터가 아직 하나도 없을 때만 스켈레톤. 위치가 늦게 잡혀 queryKey가
             바뀌는 등으로 재조회가 시작돼도, 이미 그린 내용이 스켈레톤으로 되돌아가지
             않게 합니다(useHomeSummary의 placeholderData와 짝). */}
-        {isLoading && data === undefined ? (
+        {visitState === 'LOADING' ? (
           <HomeDdaySkeleton />
         ) : nextVisit?.exists ? (
           <>
-            <Text style={styles.ddayLabel}>다음 임장까지</Text>
+            <Text style={styles.ddayLabel}>
+              {visitState === 'IN_PROGRESS'
+                ? HOME_VISIT_COPY.inProgressLabel
+                : HOME_VISIT_COPY.scheduledLabel}
+            </Text>
             <View style={styles.ddayRow}>
               <Image
                 resizeMode="contain"
@@ -394,10 +424,29 @@ export default function HomeScreen() {
               </View>
             </Pressable>
           </>
+        ) : visitState === 'ENDED_TODAY' ? (
+          <View style={styles.emptyVisit}>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.endedTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>
+              {endedVisitSubtitle(data?.todayEndedVisit?.apartmentName)}
+            </Text>
+          </View>
+        ) : visitState === 'ERROR' ? (
+          <View style={styles.emptyVisit}>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.errorTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>{HOME_VISIT_COPY.errorSubtitle}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void refetch()}
+              style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.retryText}>{HOME_VISIT_COPY.retry}</Text>
+            </Pressable>
+          </View>
         ) : (
           <View style={styles.emptyVisit}>
-            <Text style={styles.emptyVisitTitle}>예정된 임장이 없어요</Text>
-            <Text style={styles.emptyVisitSubtitle}>스터디를 찾아 다음 임장을 계획해보세요.</Text>
+            <Text style={styles.emptyVisitTitle}>{HOME_VISIT_COPY.emptyTitle}</Text>
+            <Text style={styles.emptyVisitSubtitle}>{HOME_VISIT_COPY.emptySubtitle}</Text>
           </View>
         )}
       </View>
@@ -412,6 +461,7 @@ export default function HomeScreen() {
           { paddingBottom: Math.max(18, insets.bottom + 8) + 70 + 18 },
         ]}
       >
+        <ApartmentReviewPendingPrompt />
         <View style={styles.buttonRow}>
           {/* 스터디 찾기 → 지도 탭. */}
           <Pressable
@@ -458,6 +508,9 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 12,
     gap: 0,
   },
   dateRow: {
@@ -508,7 +561,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     position: 'relative',
     // 큰 디스플레이 폰트의 상단 내부 여백 때문에 라벨과 떠 보여서 위로 당겨 붙임.
-    marginTop: -16,
+    marginTop: Platform.OS === 'ios' ? 0 : -16,
     marginBottom: 6,
   },
   ddayValue: {
@@ -652,6 +705,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: 'IBMPlexSansKR_400Regular',
     color: '#17211C',
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(166, 240, 196, 0.9)',
+  },
+  retryText: {
+    fontSize: 14,
+    fontFamily: 'IBMPlexSansKR_700Bold',
+    color: DARK_GREEN_COLOR,
   },
 
   visitCard: {

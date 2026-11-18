@@ -1,3 +1,4 @@
+import { locationConsent } from '@/features/locationConsent/service';
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 import { useAuthStore } from '@/store/authStore';
 import { HomeApiError, type HomeSummary } from '@/features/home/types';
@@ -36,7 +37,7 @@ async function requestHomeSummary(location: HomeLocation | null): Promise<HomeSu
     const { accessToken, sessionVersion } = useAuthStore.getState();
 
     const query = new URLSearchParams();
-    if (location !== null) {
+    if (location !== null && locationConsent.allowed()) {
       query.set('latitude', String(location.latitude));
       query.set('longitude', String(location.longitude));
     }
@@ -46,7 +47,10 @@ async function requestHomeSummary(location: HomeLocation | null): Promise<HomeSu
     try {
       response = await authenticatedFetch(
         `/api/v1/home${queryString ? `?${queryString}` : ''}`,
-        { method: 'GET' },
+        () => {
+          if (queryString && !locationConsent.allowed()) throw Error('위치 이용이 중지됐어요.');
+          return { method: 'GET' };
+        },
         { expectedSessionVersion: sessionVersion, fallbackAccessToken: accessToken ?? undefined },
       );
     } catch (error) {
@@ -92,7 +96,11 @@ export async function getHomeSummary(location: HomeLocation | null): Promise<Hom
   try {
     return await requestHomeSummary(location);
   } catch (error) {
-    if (location !== null && error instanceof HomeApiError && LOCATION_ERROR_CODES.has(error.code)) {
+    if (
+      location !== null &&
+      error instanceof HomeApiError &&
+      LOCATION_ERROR_CODES.has(error.code)
+    ) {
       return requestHomeSummary(null);
     }
     throw error;

@@ -41,6 +41,7 @@ import {
   type MemberMessageSendResponse,
 } from '@/features/member/api/message';
 import type { CharacterId } from '@/features/member/api/myPage';
+import { memberMessageFailureAction } from '@/features/member/memberMessageErrors';
 
 const CHARACTER_IMAGES: Record<CharacterId, ImageSourcePropType> = {
   PALBANG: require('../../../assets/images/characters/palbang.png'),
@@ -108,11 +109,14 @@ export default function MemberMessageScreen() {
     onError: (error) => {
       if (error instanceof MemberMessageApiError) {
         setErrorMessage(error.message);
-        if (
-          error.code === 'MEMBER_MESSAGE_FOLLOW_REQUIRED' ||
-          error.code === 'MEMBER_MESSAGE_SELF_NOT_ALLOWED' ||
-          error.code === 'MEMBER_NOT_FOUND'
-        ) {
+        const action = memberMessageFailureAction(error.code, error.field);
+        if (action === 'NEW_CLIENT_MESSAGE_ID') {
+          // 이 clientMessageId 는 다른 회원에게 이미 쓰였다. 다음 전송은 새 id 로 보낸다.
+          pendingMessageRef.current = null;
+          return;
+        }
+        if (action === 'UNAVAILABLE') {
+          // 팔로우가 없거나 차단 관계(MEMBER_BLOCKED_RELATION)면 더 보낼 수 없다.
           setSendUnavailable(true);
           void Promise.all([
             queryClient.invalidateQueries({ queryKey: ['member', 'me'] }),

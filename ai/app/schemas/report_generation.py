@@ -10,7 +10,14 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 
 class OpinionType(StrEnum):
@@ -163,7 +170,28 @@ class ReportCategory(_StrictModel):
         return stripped
 
 
+class ReportGeneration(_StrictModel):
+    """Server-owned trace of how the report text was generated; nulls mean unknown."""
+
+    mode: Literal["LLM", "STATIC"]
+    provider: str | None = Field(default=None, max_length=200)
+    modelName: str | None = Field(default=None, max_length=200)
+    modelVersion: str | None = Field(default=None, max_length=200)
+    promptVersion: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def static_has_no_model(self) -> "ReportGeneration":
+        if self.mode == "STATIC" and any(
+            (self.provider, self.modelName, self.modelVersion, self.promptVersion)
+        ):
+            raise ValueError("static reports cannot claim a model or prompt")
+        return self
+
+
 class ReportGenerationResult(_StrictModel):
+    # Sent beside generationResult, not inside it: result_json stays model-free.
+    _generation: ReportGeneration | None = PrivateAttr(default=None)
+
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=2000)
     metrics: ReportMetrics

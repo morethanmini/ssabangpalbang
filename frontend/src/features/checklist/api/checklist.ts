@@ -1,3 +1,4 @@
+import type { AiGeneration, ChecklistItemSource } from '@/features/aiGeneration/aiGeneration';
 import { authenticatedFetch, rethrowSessionFailure } from '@/lib/authenticatedFetch';
 
 /**
@@ -15,6 +16,10 @@ export interface ChecklistItem {
   isCompleted: boolean;
   completedAt: string | null;
   recordCount: number;
+  /** AI-009: 단지 특성(준공 30년 이상·세대당 주차 1대 미만) 때문에 넣은 항목이면 그 이유. */
+  selectionReason?: string | null;
+  /** AI-014: 항목 출처(AI 선택 / 기본 양식 / 직접 추가). 기록 이전 항목·구버전 서버는 null 또는 없음. */
+  itemSource?: ChecklistItemSource | null;
 }
 
 export interface ChecklistCategory {
@@ -28,6 +33,8 @@ export interface ChecklistBody {
   checklistId: number;
   /** AI 생성이 실패해 기본 체크리스트로 대체됐는지. */
   isFallback: boolean;
+  /** AI-014: 실행 기록으로 정한 AI 생성 표시(조회 응답만). 생성 응답·구버전 서버는 없음. */
+  aiGeneration?: AiGeneration | null;
   generatedAt: string;
   completedCount: number;
   totalCount: number;
@@ -103,6 +110,10 @@ export interface ChecklistGenerateItem {
   isCompleted: boolean;
   completedAt: string | null;
   recordCount: number;
+  /** AI-009: 단지 특성(준공 30년 이상·세대당 주차 1대 미만) 때문에 넣은 항목이면 그 이유. */
+  selectionReason?: string | null;
+  /** AI-014: 항목 출처(AI 선택 / 기본 양식 / 직접 추가). 기록 이전 항목·구버전 서버는 null 또는 없음. */
+  itemSource?: ChecklistItemSource | null;
 }
 
 export interface ChecklistGenerateCategory {

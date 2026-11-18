@@ -6,8 +6,10 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
+import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyPurpose;
 import com.ssafy.ssabangpalbang.study.domain.StudyStatus;
 import com.ssafy.ssabangpalbang.study.dto.request.StudyUpdateRequest;
@@ -45,6 +47,7 @@ class StudyUpdateServiceTest {
     @Mock StudyDetailQueryRepository studyDetailQueryRepository;
     @Mock StudyNotificationPort studyNotificationPort;
     @Mock Clock clock;
+    @Mock UgcRulesAgreementService ugcRulesAgreementService;
 
     @InjectMocks StudyService service;
 
@@ -58,7 +61,7 @@ class StudyUpdateServiceTest {
         var response = service.updateDetails(
                 7L,
                 10L,
-                new StudyUpdateRequest(null, "  새 목표  ", "  새 소개  ")
+                new StudyUpdateRequest(null, "  새 목표  ", "  새 소개  ", null)
         );
 
         assertThat(study.getTitle()).isEqualTo("스터디");
@@ -79,7 +82,7 @@ class StudyUpdateServiceTest {
         var response = service.updateDetails(
                 7L,
                 10L,
-                new StudyUpdateRequest("  새 제목  ", null, null)
+                new StudyUpdateRequest("  새 제목  ", null, null, null)
         );
 
         assertThat(study.getTitle()).isEqualTo("새 제목");
@@ -98,7 +101,7 @@ class StudyUpdateServiceTest {
         var response = service.updateDetails(
                 7L,
                 10L,
-                new StudyUpdateRequest("새 제목", "새 목표", "새 소개")
+                new StudyUpdateRequest("새 제목", "새 목표", "새 소개", null)
         );
 
         assertThat(study.getTitle()).isEqualTo("새 제목");
@@ -116,7 +119,7 @@ class StudyUpdateServiceTest {
         when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
                 .thenReturn(Optional.of(study));
 
-        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, "새 목표", null));
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, "새 목표", null, null));
 
         assertThat(study.getTitle()).isEqualTo("스터디");
         assertThat(study.getGoal()).isEqualTo("새 목표");
@@ -129,7 +132,7 @@ class StudyUpdateServiceTest {
         when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
                 .thenReturn(Optional.of(study));
 
-        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, "   "));
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, "   ", null));
 
         assertThat(study.getGoal()).isEqualTo("기존 목표");
         assertThat(study.getIntro()).isEmpty();
@@ -144,7 +147,7 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        8L, 10L, new StudyUpdateRequest(null, "새 목표", "새 소개")),
+                        8L, 10L, new StudyUpdateRequest(null, "새 목표", "새 소개", null)),
                 ErrorCode.STUDY_UPDATE_FORBIDDEN
         );
 
@@ -160,7 +163,7 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null)),
+                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null, null)),
                 ErrorCode.STUDY_UPDATE_NOT_ALLOWED
         );
     }
@@ -173,7 +176,7 @@ class StudyUpdateServiceTest {
                 .thenReturn(Optional.of(study));
 
         assertError(
-                () -> service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null)),
+                () -> service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, null)),
                 ErrorCode.STUDY_UPDATE_EMPTY
         );
     }
@@ -187,12 +190,12 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, "   ", null)),
+                        7L, 10L, new StudyUpdateRequest(null, "   ", null, null)),
                 ErrorCode.INVALID_INPUT_VALUE
         );
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, null, "가".repeat(1001))),
+                        7L, 10L, new StudyUpdateRequest(null, null, "가".repeat(1001), null)),
                 ErrorCode.INVALID_INPUT_VALUE
         );
 
@@ -209,12 +212,12 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest("   ", null, null)),
+                        7L, 10L, new StudyUpdateRequest("   ", null, null, null)),
                 ErrorCode.INVALID_INPUT_VALUE
         );
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest("가".repeat(201), null, null)),
+                        7L, 10L, new StudyUpdateRequest("가".repeat(201), null, null, null)),
                 ErrorCode.INVALID_INPUT_VALUE
         );
 
@@ -231,7 +234,7 @@ class StudyUpdateServiceTest {
         service.updateDetails(
                 7L,
                 10L,
-                new StudyUpdateRequest(null, "가".repeat(300), "나".repeat(1000))
+                new StudyUpdateRequest(null, "가".repeat(300), "나".repeat(1000), null)
         );
 
         assertThat(study.getGoal()).hasSize(300);
@@ -248,7 +251,7 @@ class StudyUpdateServiceTest {
         service.updateDetails(
                 7L,
                 10L,
-                new StudyUpdateRequest("가".repeat(200), null, null)
+                new StudyUpdateRequest("가".repeat(200), null, null, null)
         );
 
         assertThat(study.getTitle()).hasSize(200);
@@ -263,7 +266,7 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, " ​", null)),
+                        7L, 10L, new StudyUpdateRequest(null, " ​", null, null)),
                 ErrorCode.INVALID_INPUT_VALUE
         );
     }
@@ -277,7 +280,7 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null)),
+                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null, null)),
                 ErrorCode.STUDY_UPDATE_NOT_ALLOWED
         );
     }
@@ -293,7 +296,7 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null)),
+                        7L, 10L, new StudyUpdateRequest(null, "새 목표", null, null)),
                 ErrorCode.STUDY_UPDATE_FORBIDDEN
         );
     }
@@ -306,11 +309,114 @@ class StudyUpdateServiceTest {
 
         assertError(
                 () -> service.updateDetails(
-                        7L, 10L, new StudyUpdateRequest(null, "새 목표", "새 소개")),
+                        7L, 10L, new StudyUpdateRequest(null, "새 목표", "새 소개", null)),
                 ErrorCode.MEMBER_NOT_FOUND
         );
 
         verify(studyRepository, never()).findForUpdateByIdAndDeletedAtIsNull(10L);
+    }
+
+    @Test
+    void 스터디장은_정원만_수정할_수_있다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        var response = service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 10));
+
+        assertThat(study.getCapacity()).isEqualTo(10);
+        assertThat(study.getTitle()).isEqualTo("스터디");
+        assertThat(response.capacity()).isEqualTo(10);
+    }
+
+    @Test
+    void 스터디장은_제목과_정원을_함께_수정할_수_있다() {
+        Study study = study(7L, StudyStatus.CLOSED);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        var response = service.updateDetails(7L, 10L, new StudyUpdateRequest("새 제목", null, null, 3));
+
+        assertThat(study.getTitle()).isEqualTo("새 제목");
+        assertThat(study.getCapacity()).isEqualTo(3);
+        assertThat(response.title()).isEqualTo("새 제목");
+        assertThat(response.capacity()).isEqualTo(3);
+    }
+
+    @Test
+    void 모집_중에_정원을_현재_인원까지_줄이면_모집을_마감한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 3));
+
+        assertThat(study.getCapacity()).isEqualTo(3);
+        assertThat(study.getStatus()).isEqualTo(StudyStatus.CLOSED);
+        assertThat(study.getRecruitmentClosedAt()).isNotNull();
+    }
+
+    @Test
+    void 모집_중에_정원에_여유가_남으면_모집_상태를_유지한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(3L);
+
+        service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 4));
+
+        assertThat(study.getStatus()).isEqualTo(StudyStatus.RECRUITING);
+        assertThat(study.getRecruitmentClosedAt()).isNull();
+    }
+
+    @Test
+    void 정원을_현재_참여_인원보다_적게_줄이면_거부한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+        when(studyMemberRepository.countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE))
+                .thenReturn(4L);
+
+        assertError(
+                () -> service.updateDetails(7L, 10L, new StudyUpdateRequest("새 제목", null, null, 3)),
+                ErrorCode.STUDY_CAPACITY_INVALID
+        );
+
+        assertThat(study.getCapacity()).isEqualTo(6);
+        assertThat(study.getTitle()).isEqualTo("스터디");
+    }
+
+    @Test
+    void 범위를_벗어난_정원은_인원_조회_전에_거부한다() {
+        Study study = study(7L, StudyStatus.RECRUITING);
+        arrangeActiveLeader();
+        when(studyRepository.findForUpdateByIdAndDeletedAtIsNull(10L))
+                .thenReturn(Optional.of(study));
+
+        assertError(
+                () -> service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 0)),
+                ErrorCode.STUDY_CAPACITY_INVALID
+        );
+        assertError(
+                () -> service.updateDetails(7L, 10L, new StudyUpdateRequest(null, null, null, 21)),
+                ErrorCode.STUDY_CAPACITY_INVALID
+        );
+
+        assertThat(study.getCapacity()).isEqualTo(6);
+        verify(studyMemberRepository, never())
+                .countByStudyIdAndStatus(10L, StudyMemberStatus.ACTIVE);
     }
 
     private void arrangeActiveMember(Long memberId) {

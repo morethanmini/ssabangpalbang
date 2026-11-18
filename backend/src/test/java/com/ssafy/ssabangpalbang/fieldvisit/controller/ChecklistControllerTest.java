@@ -197,7 +197,8 @@ class ChecklistControllerTest {
                                 1,
                                 false,
                                 null,
-                                0
+                                0,
+                                null
                         ))
                 ))
         );

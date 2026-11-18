@@ -31,6 +31,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.service.MemberWithdrawalRecoveryService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -85,6 +88,9 @@ class AuthServiceTest {
     @Mock
     private SocialSignupTokenStore socialSignupTokenStore;
 
+    @Mock
+    private MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
+
     private AuthService authService;
 
     @BeforeEach
@@ -97,7 +103,8 @@ class AuthServiceTest {
                 socialAccountRepository,
                 socialOAuthClientRegistry,
                 socialSignupTokenStore,
-                VALIDATOR
+                VALIDATOR,
+                memberWithdrawalRecoveryService
         );
     }
 
@@ -305,7 +312,8 @@ class AuthServiceTest {
     void 로그인_정보를_검증하고_온보딩_상태와_토큰을_반환한다() {
         LoginRequest request = new LoginRequest(
                 " Dain@Example.COM ",
-                "Ssafy1234"
+                "Ssafy1234",
+                null
         );
         Member member = member(
                 1L,
@@ -342,13 +350,15 @@ class AuthServiceTest {
         assertThat(response.onboardingCompleted()).isTrue();
         assertThat(response.accessToken()).isEqualTo("access-token");
         assertThat(response.refreshToken()).isEqualTo("refresh-token");
+        verifyNoInteractions(memberWithdrawalRecoveryService);
     }
 
     @Test
     void 회원이_없으면_이메일과_비밀번호를_구분하지_않고_로그인을_거절한다() {
         LoginRequest request = new LoginRequest(
                 "unknown@example.com",
-                "Ssafy1234"
+                "Ssafy1234",
+                null
         );
         when(memberRepository.findByEmail("unknown@example.com"))
                 .thenReturn(Optional.empty());
@@ -369,7 +379,8 @@ class AuthServiceTest {
     void 비밀번호가_일치하지_않으면_토큰을_발급하지_않는다() {
         LoginRequest request = new LoginRequest(
                 "dain@example.com",
-                "Wrong1234"
+                "Wrong1234",
+                null
         );
         Member member = member(1L, "encoded-password");
 
@@ -394,7 +405,8 @@ class AuthServiceTest {
     void 탈퇴_회원은_비밀번호가_일치해도_로그인을_거절한다() {
         LoginRequest request = new LoginRequest(
                 "dain@example.com",
-                "Ssafy1234"
+                "Ssafy1234",
+                null
         );
         Member member = member(1L, "encoded-password");
         ReflectionTestUtils.setField(
@@ -409,6 +421,9 @@ class AuthServiceTest {
                 "Ssafy1234",
                 "encoded-password"
         )).thenReturn(true);
+        doThrow(new BusinessException(ErrorCode.AUTH_MEMBER_WITHDRAWN))
+                .when(memberWithdrawalRecoveryService)
+                .restoreOrReject(1L, false);
 
         assertThatThrownBy(() -> authService.login(request))
                 .isInstanceOf(BusinessException.class)
@@ -421,10 +436,46 @@ class AuthServiceTest {
     }
 
     @Test
+    void 탈퇴_유예_중_복구를_선택하면_비밀번호_확인_후_복구하고_로그인한다() {
+        LoginRequest request = new LoginRequest(
+                "dain@example.com",
+                "Ssafy1234",
+                true
+        );
+        Member member = member(1L, "encoded-password");
+        ReflectionTestUtils.setField(
+                member,
+                "status",
+                MemberStatus.WITHDRAWN
+        );
+        IssuedTokens tokens = new IssuedTokens(
+                "access-token",
+                "refresh-token",
+                Duration.ofDays(30)
+        );
+
+        when(memberRepository.findByEmail("dain@example.com"))
+                .thenReturn(Optional.of(member));
+        when(passwordEncoder.matches(
+                "Ssafy1234",
+                "encoded-password"
+        )).thenReturn(true);
+        when(jwtTokenProvider.issue(1L)).thenReturn(tokens);
+
+        LoginResponse response = authService.login(request);
+
+        var order = inOrder(passwordEncoder, memberWithdrawalRecoveryService);
+        order.verify(passwordEncoder).matches("Ssafy1234", "encoded-password");
+        order.verify(memberWithdrawalRecoveryService).restoreOrReject(1L, true);
+        assertThat(response.accessToken()).isEqualTo("access-token");
+    }
+
+    @Test
     void 비밀번호가_없는_소셜_전용_계정은_일반_로그인을_거절한다() {
         LoginRequest request = new LoginRequest(
                 "social@example.com",
-                "Ssafy1234"
+                "Ssafy1234",
+                null
         );
         Member member = member(1L, null);
 
@@ -450,6 +501,7 @@ class AuthServiceTest {
                 "KAKAO",
                 "authorization-code",
                 "ssabangpalbang://oauth/kakao",
+                null,
                 null
         );
         SocialMemberSnapshot member = new SocialMemberSnapshot(
@@ -508,7 +560,8 @@ class AuthServiceTest {
                 "NAVER",
                 "authorization-code",
                 null,
-                "verified-oauth-state"
+                "verified-oauth-state",
+                null
         );
 
         when(socialOAuthClientRegistry.authenticate(
@@ -828,6 +881,7 @@ class AuthServiceTest {
                 "KAKAO",
                 "authorization-code",
                 null,
+                null,
                 null
         );
 
@@ -848,7 +902,8 @@ class AuthServiceTest {
                 "NAVER",
                 "authorization-code",
                 null,
-                " "
+                " ",
+                null
         );
 
         assertThatThrownBy(() -> authService.socialLogin(request))
@@ -867,6 +922,7 @@ class AuthServiceTest {
         SocialLoginRequest request = new SocialLoginRequest(
                 "GOOGLE",
                 "authorization-code",
+                null,
                 null,
                 null
         );
@@ -888,6 +944,7 @@ class AuthServiceTest {
                 "KAKAO",
                 "authorization-code",
                 "ssabangpalbang://oauth/kakao",
+                null,
                 null
         );
         SocialMemberSnapshot withdrawnMember = new SocialMemberSnapshot(
@@ -910,6 +967,9 @@ class AuthServiceTest {
                 SocialProvider.KAKAO,
                 "withdrawn-kakao-user"
         )).thenReturn(Optional.of(withdrawnMember));
+        doThrow(new BusinessException(ErrorCode.AUTH_MEMBER_WITHDRAWN))
+                .when(memberWithdrawalRecoveryService)
+                .restoreOrReject(1L, false);
 
         assertThatThrownBy(() -> authService.socialLogin(request))
                 .isInstanceOf(BusinessException.class)
@@ -994,6 +1054,26 @@ class AuthServiceTest {
 
         verify(memberRepository, never()).saveAndFlush(any(Member.class));
         verify(jwtTokenProvider, never()).issue(any());
+    }
+
+    @Test
+    void 탈퇴_유예_중인_계정의_이메일이면_복구_안내_오류로_거절한다() {
+        SignupRequest request = new SignupRequest(
+                "dain@example.com",
+                "Ssafy1234",
+                "루돌푸"
+        );
+        when(memberRepository.existsByEmail("dain@example.com"))
+                .thenReturn(true);
+        when(memberWithdrawalRecoveryService.isPendingEmail("dain@example.com"))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> authService.signup(request))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.AUTH_EMAIL_WITHDRAWAL_PENDING);
+
+        verify(memberRepository, never()).saveAndFlush(any(Member.class));
     }
 
     @Test

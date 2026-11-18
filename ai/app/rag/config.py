@@ -36,14 +36,31 @@ class RagSettings:
     embedding_batch_size: int = 16
 
     @classmethod
-    def from_env(cls) -> "RagSettings":
+    def from_env(cls, *, for_indexing: bool = False) -> "RagSettings":
+        """Read settings; for_indexing swaps in RAG_INDEX_DB_* when set.
+
+        Chatbot search stays on the read-only RAG_DB_* account. Report indexing
+        writes apartment_rag_document, so production gives it its own account;
+        without RAG_INDEX_DB_USER it keeps using RAG_DB_* (local development).
+        """
         load_ai_env()
+        user = os.getenv("RAG_DB_USER", "").strip()
+        password = os.getenv("RAG_DB_PASSWORD", "")
+        if for_indexing:
+            index_user = os.getenv("RAG_INDEX_DB_USER", "").strip()
+            if index_user:
+                user = index_user
+                password = os.getenv("RAG_INDEX_DB_PASSWORD", "")
+                if not password:
+                    raise ValueError(
+                        "missing required RAG settings: RAG_INDEX_DB_PASSWORD"
+                    )
         settings = cls(
             host=os.getenv("RAG_DB_HOST", "").strip(),
             port=_positive_int("RAG_DB_PORT", 5432),
             database=os.getenv("RAG_DB_NAME", "").strip(),
-            user=os.getenv("RAG_DB_USER", "").strip(),
-            password=os.getenv("RAG_DB_PASSWORD", ""),
+            user=user,
+            password=password,
             embedding_model=os.getenv(
                 "RAG_EMBEDDING_MODEL",
                 "dragonkue/multilingual-e5-small-ko-v2",

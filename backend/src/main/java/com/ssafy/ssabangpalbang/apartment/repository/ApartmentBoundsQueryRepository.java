@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.apartment.repository;
 
+import com.ssafy.ssabangpalbang.apartment.catalog.KaptCatalogExclusions;
+
 import com.ssafy.ssabangpalbang.apartment.dto.request.ApartmentBoundsCondition;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +30,8 @@ public class ApartmentBoundsQueryRepository {
                         FROM (
                             SELECT id, name, address, latitude, longitude
                             FROM apartment
-                            WHERE latitude BETWEEN :southWestLat AND :northEastLat
+                            WHERE complex_code NOT IN (:excludedCodes)
+                              AND latitude BETWEEN :southWestLat AND :northEastLat
                               AND longitude BETWEEN :southWestLng AND :northEastLng
                             ORDER BY
                                 (latitude - :centerLat) * (latitude - :centerLat)
@@ -47,6 +50,7 @@ public class ApartmentBoundsQueryRepository {
                         ) t ON TRUE
                         ORDER BY a.id ASC
                         """)
+                .setParameter("excludedCodes", KaptCatalogExclusions.codes())
                 .setParameter("southWestLat", condition.southWestLat())
                 .setParameter("southWestLng", condition.southWestLng())
                 .setParameter("northEastLat", condition.northEastLat())

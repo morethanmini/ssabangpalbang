@@ -179,7 +179,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Object>> handleUnexpectedException(
             Exception exception
     ) {
-        log.error("처리되지 않은 서버 오류가 발생했습니다.", exception);
+        if (!DatabaseFailureLogging.logIfDatabaseFailure(
+                log,
+                "처리되지 않은 DB 오류가 발생했습니다.",
+                exception
+        )) {
+            log.error("처리되지 않은 서버 오류가 발생했습니다.", exception);
+        }
 
         ErrorCode errorCode = ErrorCode.INTERNAL_SERVER_ERROR;
 

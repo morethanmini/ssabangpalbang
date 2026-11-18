@@ -17,7 +17,8 @@ import java.time.OffsetDateTime;
 @RequiredArgsConstructor
 @ConditionalOnExpression(
         "${ssabangpalbang.fieldvisit.stt.reliability.enabled:false} "
-                + "and ${ssabangpalbang.fieldvisit.stt.kafka.enabled:false}"
+                + "and (${ssabangpalbang.fieldvisit.stt.kafka.enabled:false} "
+                + "or ${ssabangpalbang.fieldvisit.stt.gpu-worker.enabled:false})"
 )
 public class SttDispatchOutboxScheduler {
 

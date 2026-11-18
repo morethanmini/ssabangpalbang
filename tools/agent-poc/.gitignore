@@ -1,0 +1,5 @@
+# local measurements and secrets never leave this PC
+data/
+observability/.env
+__pycache__/
+data-*/

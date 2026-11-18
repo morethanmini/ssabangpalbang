@@ -11,6 +11,8 @@ import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionR
 import com.ssafy.ssabangpalbang.community.repository.projection.PostListCardRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostListKeyRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostReactionCountRow;
+import com.ssafy.ssabangpalbang.global.error.BusinessException;
+import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileUsage;
 import com.ssafy.ssabangpalbang.media.domain.UploadStatus;
 import com.ssafy.ssabangpalbang.media.service.MediaAccessUrl;
@@ -208,6 +210,39 @@ class PostResponseAssemblerTest {
                     assertThat(item.expiresAt().getOffset())
                             .isEqualTo(ZoneOffset.ofHours(9));
                 });
+    }
+
+    @Test
+    void 파일_저장소에_연결할_수_없어도_글은_열고_그_첨부만_볼_수_없음으로_둔다() {
+        PostAttachment broken = PostAttachment.create(154L, 401L, 0);
+        PostAttachment fine = PostAttachment.create(154L, 402L, 1);
+        MediaFileSnapshot brokenFile = new MediaFileSnapshot(
+                401L, 7L, FileUsage.POST_ATTACHMENT, "old.jpg", "image/jpeg",
+                UploadStatus.COMPLETED, null, null
+        );
+        MediaFileSnapshot fineFile = new MediaFileSnapshot(
+                402L, 7L, FileUsage.POST_ATTACHMENT, "new.jpg", "image/jpeg",
+                UploadStatus.COMPLETED, null, null
+        );
+        when(mediaAccessUrlProvider.issue(401L))
+                .thenThrow(new BusinessException(ErrorCode.MEDIA_GATEWAY_UNAVAILABLE));
+        when(mediaAccessUrlProvider.issue(402L))
+                .thenReturn(new MediaAccessUrl("https://example.com/402", NOW.plusSeconds(300)));
+
+        PostDetailResponse response = assembler.assembleDetail(
+                memberRow(),
+                7L,
+                25L,
+                new PostInteractionRow(2L, 1L, true, new BigDecimal("17.70"), false, 9L),
+                List.of(broken, fine),
+                List.of(brokenFile, fineFile)
+        );
+
+        assertThat(response.attachments()).hasSize(2);
+        assertThat(response.attachments().get(0).available()).isFalse();
+        assertThat(response.attachments().get(0).fileUrl()).isNull();
+        assertThat(response.attachments().get(1).available()).isTrue();
+        assertThat(response.attachments().get(1).fileUrl()).isEqualTo("https://example.com/402");
     }
 
     @Test

@@ -21,8 +21,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @Import(CommentQueryRepository.class)
 @Sql(statements = {
+        "DROP TABLE IF EXISTS member_block",
         "DROP TABLE IF EXISTS post_comment",
         "DROP TABLE IF EXISTS post",
+        "DROP TABLE IF EXISTS report",
+        "DROP TABLE IF EXISTS study",
         "DROP TABLE IF EXISTS member",
         "CREATE TABLE member ("
                 + "id BIGINT PRIMARY KEY, "
@@ -35,20 +38,35 @@ import static org.assertj.core.api.Assertions.assertThat;
                 + "id BIGINT PRIMARY KEY, "
                 + "author_id BIGINT, "
                 + "status VARCHAR(20) NOT NULL, "
+                + "is_auto_report BOOLEAN NOT NULL DEFAULT FALSE, "
+                + "report_id BIGINT, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE)",
+        "CREATE TABLE report (id BIGINT PRIMARY KEY, study_id BIGINT)",
+        "CREATE TABLE study ("
+                + "id BIGINT PRIMARY KEY, "
+                + "status VARCHAR(20) NOT NULL, "
+                + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "canceled_at TIMESTAMP WITH TIME ZONE)",
         "CREATE TABLE post_comment ("
                 + "id BIGINT PRIMARY KEY, "
                 + "post_id BIGINT NOT NULL, "
                 + "author_id BIGINT NOT NULL, "
                 + "content TEXT NOT NULL, "
                 + "deleted_at TIMESTAMP WITH TIME ZONE, "
+                + "hidden_at TIMESTAMP WITH TIME ZONE, "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "
-                + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL)"
+                + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL)",
+        "CREATE TABLE member_block ("
+                + "blocker_id BIGINT NOT NULL, "
+                + "blocked_id BIGINT NOT NULL)"
 })
 @Sql(
         statements = {
+                "DROP TABLE IF EXISTS member_block",
                 "DROP TABLE IF EXISTS post_comment",
                 "DROP TABLE IF EXISTS post",
+                "DROP TABLE IF EXISTS report",
+                "DROP TABLE IF EXISTS study",
                 "DROP TABLE IF EXISTS member"
         },
         executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD
@@ -101,6 +119,7 @@ class CommentQueryRepositoryTest {
         List<CommentListRow> firstPage =
                 commentQueryRepository.findComments(
                         154L,
+                        12L,
                         null,
                         10
                 );
@@ -110,6 +129,7 @@ class CommentQueryRepositoryTest {
         List<CommentListRow> nextPage =
                 commentQueryRepository.findComments(
                         154L,
+                        12L,
                         cursor,
                         10
                 );
@@ -120,7 +140,7 @@ class CommentQueryRepositoryTest {
         assertThat(nextPage)
                 .extracting(CommentListRow::commentId)
                 .containsExactly(10L);
-        assertThat(commentQueryRepository.countActiveComments(154L))
+        assertThat(commentQueryRepository.countActiveComments(154L, 12L))
                 .isEqualTo(2L);
     }
 
@@ -144,13 +164,34 @@ class CommentQueryRepositoryTest {
         );
 
         CommentListRow row = commentQueryRepository
-                .findComments(154L, null, 2)
+                .findComments(154L, 12L, null, 2)
                 .get(0);
 
         assertThat(row.authorStatus())
                 .isEqualTo(MemberStatus.WITHDRAWN);
         assertThat(row.authorDeletedAt()).isEqualTo(withdrawnAt);
         assertThat(row.authorNickname()).isEqualTo("탈퇴 전 닉네임");
+    }
+
+    @Test
+    void excludesCommentsOfAuthorsBlockedByViewerFromPageAndCount() {
+        insertMember(7L, "작성자", "ACTIVE", null);
+        insertMember(8L, "차단된 회원", "ACTIVE", null);
+        insertPost(154L, 7L, "ACTIVE", null);
+        insertComment(1L, 154L, 7L, Instant.parse("2026-07-25T07:00:00Z"), null);
+        insertComment(2L, 154L, 8L, Instant.parse("2026-07-25T08:00:00Z"), null);
+        jdbcTemplate.update(
+                "INSERT INTO member_block (blocker_id, blocked_id) VALUES (12, 8)"
+        );
+
+        assertThat(commentQueryRepository.findComments(154L, 12L, null, 10))
+                .extracting(CommentListRow::commentId)
+                .containsExactly(1L);
+        assertThat(commentQueryRepository.countActiveComments(154L, 12L))
+                .isEqualTo(1L);
+        assertThat(commentQueryRepository.findComments(154L, 7L, null, 10))
+                .extracting(CommentListRow::commentId)
+                .containsExactly(1L, 2L);
     }
 
     private void insertMember(

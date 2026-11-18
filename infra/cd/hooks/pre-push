@@ -1,0 +1,15 @@
+#!/bin/sh
+# Optional convenience hook. CI uses an independent protected installation.
+# Do not overwrite an existing hook; install/chain explicitly after the guard MR merges.
+set -eu
+repo=$(git rev-parse --show-toplevel)
+if command -v python3 >/dev/null 2>&1; then
+    python=python3
+elif command -v python >/dev/null 2>&1; then
+    python=python
+else
+    echo 'Flyway guard needs Python 3.10+. Run the documented CLI/CI check; no automatic bypass.' >&2
+    exit 1
+fi
+# Caller fetches develop first. No network/auth mutations in this hook.
+"$python" "$repo/infra/cd/migration_guard.py" --repo "$repo" --base origin/develop --head HEAD

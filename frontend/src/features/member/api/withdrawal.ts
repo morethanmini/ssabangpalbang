@@ -16,6 +16,8 @@ interface ApiEnvelope<T> {
 export interface MemberWithdrawalResult {
   memberId: number;
   withdrawnAt: string;
+  /** 개인정보 파기 예정 시각. 이 전에 다시 로그인하면 복구할 수 있다 */
+  purgeScheduledAt: string;
 }
 
 export class MemberWithdrawalError extends Error {
@@ -28,13 +30,24 @@ export class MemberWithdrawalError extends Error {
   }
 }
 
+/** 파기 예정 시각(ISO)을 "2026년 11월 5일"로. 읽을 수 없으면 null */
+export function formatPurgeDate(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일`;
+}
+
 function assertCurrentSession(expectedSessionVersion: number): void {
   if (useAuthStore.getState().sessionVersion !== expectedSessionVersion) {
     throw new AuthSessionChangedError();
   }
 }
 
-export async function withdrawMember(confirmationText: string): Promise<MemberWithdrawalResult> {
+export async function withdrawMember(
+  confirmationText: string,
+  deleteContents = false,
+): Promise<MemberWithdrawalResult> {
   const { accessToken, sessionVersion } = useAuthStore.getState();
 
   let response: Response;
@@ -62,6 +75,7 @@ export async function withdrawMember(confirmationText: string): Promise<MemberWi
           body: JSON.stringify({
             refreshToken,
             confirmationText,
+            deleteContents,
           }),
         };
       },

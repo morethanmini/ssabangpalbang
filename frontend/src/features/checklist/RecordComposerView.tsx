@@ -2,13 +2,13 @@ import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
-import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { appAlert } from '@/components/AppDialog';
 import { GlossyFill } from '@/components/GlossyFill';
+import { KeyboardDoneBar } from '@/components/KeyboardDoneBar';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
   BORDER_COLOR,
@@ -28,8 +28,12 @@ import {
   listFieldRecords,
   type FieldRecord,
 } from '@/features/checklist/api/fieldRecords';
+import { uploadFieldPhoto } from '@/features/checklist/fieldPhotoUpload';
 import { useChecklistItemStt } from '@/features/checklist/useChecklistItemStt';
-import { uploadMedia } from '@/features/media/api/mediaUpload';
+import {
+  type DistributionItemOption,
+  VoiceDistributionReviewView,
+} from '@/features/checklist/VoiceDistributionReviewView';
 import { explainBeforeRequest, showPermanentlyDeniedAlert } from '@/lib/permissions';
 import { useAuthStore } from '@/store/authStore';
 
@@ -55,12 +59,17 @@ interface RecordComposerViewProps {
   onRecordCountChange: (checklistItemId: number, recordCount: number) => void;
   /** STT 완료 후 페이지 크기와 무관한 서버의 실제 recordCount를 새로 조회합니다. */
   onSttRecordCountRefresh: (checklistItemId: number) => Promise<void>;
+  /** 음성 메모를 항목별로 나눌 때(FE-007) 고를 수 있는 본인 체크리스트 항목. */
+  distributionItems?: DistributionItemOption[];
 }
 
 type RecordsState = 'loading' | 'success' | 'error';
 
+const NO_DISTRIBUTION_ITEMS: DistributionItemOption[] = [];
+
 // 홈 화면 "내 스터디 만들기"(진초록 배경) 버튼과 같은 조합 — 그 버튼의 아이콘·글씨 색.
 const SAVE_BUTTON_TEXT_COLOR = '#AEFBCF';
+const RECORD_KEYBOARD_DONE_ID = 'record-composer-keyboard-done';
 
 export function RecordComposerView({
   studyId,
@@ -75,6 +84,7 @@ export function RecordComposerView({
   onBack,
   onRecordCountChange,
   onSttRecordCountRefresh,
+  distributionItems = NO_DISTRIBUTION_ITEMS,
 }: RecordComposerViewProps) {
   const accessToken = useAuthStore((s) => s.accessToken);
   const sessionVersion = useAuthStore((s) => s.sessionVersion);
@@ -83,6 +93,7 @@ export function RecordComposerView({
   const [recordsState, setRecordsState] = useState<RecordsState>('loading');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [distributionRecordId, setDistributionRecordId] = useState<number | null>(null);
   const recordsRequestRef = useRef(0);
 
   const loadRecords = useCallback(
@@ -193,29 +204,7 @@ export function RecordComposerView({
       setIsSaving(true);
       setErrorMessage(null);
       try {
-        const shouldResize = typeof asset.width === 'number' && asset.width > 1600;
-        const processed = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          shouldResize ? [{ resize: { width: 1600 } }] : [],
-          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG },
-        );
-        const contentType = 'image/jpeg';
-        // 발급 요청의 크기와 실제 S3 업로드 크기가 같아야 하므로 변환 결과를 기준으로
-        // 계산합니다. asset.fileSize를 쓰면 변환 전 원본 크기라 완료 검증에 실패합니다.
-        const sizeBytes = (await (await fetch(processed.uri)).blob()).size;
-
-        const uploaded = await uploadMedia(
-          accessToken,
-          {
-            fileUsage: 'FIELD_PHOTO',
-            contentType,
-            sizeBytes,
-            studyId,
-            localUri: processed.uri,
-            originalName: asset.fileName ?? undefined,
-          },
-          sessionVersion,
-        );
+        const uploaded = await uploadFieldPhoto(asset, { accessToken, sessionVersion, studyId });
         const record = await createPhotoRecord(
           studyId,
           checklistItemId,
@@ -303,6 +292,33 @@ export function RecordComposerView({
     [checklistItemId, onRecordCountChange, readOnly, studyId],
   );
 
+  const handleDistributionApplied = useCallback(
+    (appliedItemIds: number[]) => {
+      // 다른 항목에 생긴 메모 수도 목록 배지에 반영하고, 지금 항목의 메모 목록을 새로 읽습니다.
+      for (const appliedItemId of appliedItemIds) {
+        void onSttRecordCountRefresh(appliedItemId).catch(() => undefined);
+      }
+      void loadRecords(false);
+    },
+    [loadRecords, onSttRecordCountRefresh],
+  );
+
+  if (distributionRecordId !== null) {
+    return (
+      <VoiceDistributionReviewView
+        items={distributionItems}
+        onApplied={handleDistributionApplied}
+        onClose={() => {
+          onInputFocusChange(false);
+          setDistributionRecordId(null);
+        }}
+        onInputFocusChange={onInputFocusChange}
+        recordId={distributionRecordId}
+        studyId={studyId}
+      />
+    );
+  }
+
   return (
     <View style={styles.container}>
       <Pressable
@@ -362,6 +378,7 @@ export function RecordComposerView({
         <View style={styles.textInputShell}>
           <BottomSheetTextInput
             editable={!readOnly}
+            inputAccessoryViewID={RECORD_KEYBOARD_DONE_ID}
             multiline
             onBlur={() => onInputFocusChange(false)}
             onChangeText={onDraftTextChange}
@@ -402,6 +419,7 @@ export function RecordComposerView({
           </Pressable>
         </View>
       )}
+      {!readOnly && <KeyboardDoneBar nativeID={RECORD_KEYBOARD_DONE_ID} />}
 
       {!readOnly && stt.phase !== 'idle' && stt.phase !== 'failed' && (
         <Text accessibilityLiveRegion="polite" style={styles.sttStatusText}>
@@ -484,11 +502,42 @@ export function RecordComposerView({
                 )}
               </View>
               <RecordContent record={record} />
+              {canDistribute(record, readOnly) && (
+                <Pressable
+                  accessibilityLabel="음성 메모를 항목별로 나누기"
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: isSttOperationActive }}
+                  disabled={isSttOperationActive}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    onInputFocusChange(false);
+                    setDistributionRecordId(record.sourceId);
+                  }}
+                  style={({ pressed }) => [
+                    styles.distributeButton,
+                    isSttOperationActive && styles.actionIconDisabled,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons color={DARK_GREEN_COLOR} name="git-branch-outline" size={14} />
+                  <Text style={styles.distributeButtonText}>항목별로 나누기</Text>
+                </Pressable>
+              )}
             </View>
           ))}
         </View>
       ) : null}
     </View>
+  );
+}
+
+function canDistribute(record: FieldRecord, readOnly: boolean): boolean {
+  return (
+    !readOnly &&
+    record.isMine &&
+    record.sourceType === 'STT' &&
+    record.sttStatus === 'DONE' &&
+    (record.textContent?.trim().length ?? 0) > 0
   );
 }
 
@@ -523,6 +572,17 @@ function RecordContent({ record }: { record: FieldRecord }) {
               ? '음성 변환에 실패한 기록입니다.'
               : '음성 내용을 변환하고 있습니다.')}
         </Text>
+      </View>
+    );
+  }
+
+  if (record.voiceSource) {
+    return (
+      <View style={styles.sttRecordBody}>
+        <Text style={styles.recordTypeLabel}>
+          {record.voiceSource.sourceChanged ? '음성 메모에서 옮김 · 원문이 바뀜' : '음성 메모에서 옮김'}
+        </Text>
+        <Text style={styles.savedContent}>{record.textContent ?? ''}</Text>
       </View>
     );
   }
@@ -709,6 +769,17 @@ const styles = StyleSheet.create({
   },
   unavailableRecord: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sttRecordBody: { gap: 4 },
+  distributeButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E4FFF0',
+  },
+  distributeButtonText: { fontSize: 12, fontWeight: '700', color: DARK_GREEN_COLOR },
   recordTypeLabel: { fontSize: 11, fontWeight: '700', color: PRIMARY_COLOR },
   savedPhoto: {
     width: '100%',

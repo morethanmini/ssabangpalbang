@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.review.repository;
 
 import com.ssafy.ssabangpalbang.review.domain.MemberReview;
+import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
 import com.ssafy.ssabangpalbang.review.repository.projection.MemberReviewTagCountRow;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,10 +12,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 @DataJpaTest
 @ActiveProfiles("test")
@@ -30,6 +33,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
                 + "liked BOOLEAN NOT NULL DEFAULT FALSE, "
                 + "content VARCHAR(500), "
                 + "created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                + "status VARCHAR(20) NOT NULL DEFAULT 'PUBLISHED', "
+                + "CONSTRAINT ck_member_review_status "
+                + "CHECK (status IN ('PUBLISHED', 'HIDDEN')), "
                 + "CONSTRAINT ck_member_review_not_self "
                 + "CHECK (reviewer_id <> reviewee_id), "
                 + "CONSTRAINT uq_member_review_study_reviewer_reviewee "
@@ -49,6 +55,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD
 )
 class MemberReviewRepositoryTest {
+
+    private static final MemberReviewStatus PUBLISHED =
+            MemberReviewStatus.PUBLISHED;
 
     @Autowired MemberReviewRepository memberReviewRepository;
     @Autowired MemberReviewTagRepository memberReviewTagRepository;
@@ -84,13 +93,16 @@ class MemberReviewRepositoryTest {
         insertTag(30L, "GOOD_RECORDS");
         insertTag(20L, "PUNCTUAL");
 
-        assertThat(memberReviewRepository.countByRevieweeId(9L))
-                .isEqualTo(3L);
-        assertThat(memberReviewRepository.countByRevieweeIdAndLikedTrue(9L))
+        assertThat(memberReviewRepository.countByRevieweeIdAndStatus(
+                9L,
+                PUBLISHED
+        )).isEqualTo(3L);
+        assertThat(memberReviewRepository
+                .countByRevieweeIdAndStatusAndLikedTrue(9L, PUBLISHED))
                 .isEqualTo(2L);
 
-        List<MemberReviewTagCountRow> tagCounts =
-                memberReviewRepository.aggregateTagCountsByRevieweeId(9L);
+        List<MemberReviewTagCountRow> tagCounts = memberReviewRepository
+                .aggregateTagCountsByRevieweeIdAndStatus(9L, PUBLISHED);
         assertThat(tagCounts).extracting(MemberReviewTagCountRow::getTagCode)
                 .containsExactly("PUNCTUAL", "GOOD_RECORDS");
         assertThat(tagCounts.get(0).getTagCount()).isEqualTo(2L);
@@ -105,12 +117,14 @@ class MemberReviewRepositoryTest {
         insertReview(40L, 13L, 10L, 9L, false, "2026-08-03T13:10:00Z");
         insertTag(30L, "PUNCTUAL");
 
-        var first = memberReviewRepository.findFirstPageByRevieweeId(
+        var first = memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
                 9L,
+                PUBLISHED,
                 PageRequest.of(0, 3)
         );
-        var next = memberReviewRepository.findNextPageByRevieweeId(
+        var next = memberReviewRepository.findNextPageByRevieweeIdAndStatus(
                 9L,
+                PUBLISHED,
                 first.get(1).getCreatedAt(),
                 first.get(1).getId(),
                 PageRequest.of(0, 3)
@@ -136,6 +150,131 @@ class MemberReviewRepositoryTest {
         assertThat(memberReviewRepository
                 .findRevieweeIdsByStudyIdAndReviewerId(31L, 7L))
                 .containsExactlyInAnyOrder(9L, 12L);
+    }
+
+    @Test
+    void 새_평가는_PUBLISHED로_저장된다() {
+        MemberReview saved = memberReviewRepository.saveAndFlush(
+                MemberReview.create(10L, 7L, 9L, true, null)
+        );
+
+        assertThat(saved.getStatus()).isEqualTo(PUBLISHED);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM member_review WHERE id = ?",
+                String.class,
+                saved.getId()
+        )).isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void 숨긴_평가는_목록과_세_요약값에서_빠진다() {
+        insertMatrixReviews();
+
+        assertPublishedSummary(2L, 1L, 2L, 1L);
+        assertThat(memberReviewRepository.findFirstPageByRevieweeIdAndStatus(
+                9L,
+                PUBLISHED,
+                PageRequest.of(0, 10)
+        )).extracting(MemberReview::getId).containsExactly(30L, 20L);
+        assertThat(memberReviewRepository.findNextPageByRevieweeIdAndStatus(
+                9L,
+                PUBLISHED,
+                Instant.parse("2026-08-03T13:30:00Z"),
+                30L,
+                PageRequest.of(0, 10)
+        )).extracting(MemberReview::getId).containsExactly(20L);
+    }
+
+    @Test
+    void 복구하면_다음_조회부터_다시_센다() {
+        insertMatrixReviews();
+        jdbcTemplate.update(
+                "UPDATE member_review SET status = 'PUBLISHED' WHERE id = 10"
+        );
+
+        assertThat(memberReviewRepository.countByRevieweeIdAndStatus(
+                9L,
+                PUBLISHED
+        )).isEqualTo(3L);
+        assertThat(memberReviewRepository
+                .countByRevieweeIdAndStatusAndLikedTrue(9L, PUBLISHED))
+                .isEqualTo(2L);
+        assertThat(memberReviewRepository
+                .aggregateTagCountsByRevieweeIdAndStatus(9L, PUBLISHED))
+                .extracting(
+                        MemberReviewTagCountRow::getTagCode,
+                        MemberReviewTagCountRow::getTagCount
+                )
+                .containsExactly(
+                        tuple("PUNCTUAL", 3L),
+                        tuple("SHARES_INFO", 1L)
+                );
+    }
+
+    @Test
+    void 숨긴_평가도_중복_검사와_내가_평가한_대상에는_남는다() {
+        insertMatrixReviews();
+
+        assertThat(memberReviewRepository
+                .existsByStudyIdAndReviewerIdAndRevieweeId(12L, 11L, 9L))
+                .isTrue();
+        assertThat(memberReviewRepository
+                .findRevieweeIdsByStudyIdAndReviewerId(12L, 11L))
+                .containsExactly(9L);
+        assertThatThrownBy(() -> memberReviewRepository.saveAndFlush(
+                MemberReview.create(12L, 11L, 9L, true, "다시 쓰기")
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void 공개_상태_CHECK가_다른_값을_거절한다() {
+        insertReview(10L, 12L, 11L, 9L, true, "2026-08-03T13:20:00Z");
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE member_review SET status = 'DELETED' WHERE id = 10"
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /**
+     * 피평가자 9가 받은 평가 3건. 30·20은 공개(좋아요 1, PUNCTUAL×2·SHARES_INFO×1),
+     * 10은 숨김(좋아요, PUNCTUAL).
+     */
+    private void insertMatrixReviews() {
+        insertReview(30L, 10L, 7L, 9L, true, "2026-08-03T13:30:00Z");
+        insertReview(20L, 11L, 8L, 9L, false, "2026-08-03T13:20:00Z");
+        insertReview(10L, 12L, 11L, 9L, true, "2026-08-03T13:25:00Z");
+        insertTag(30L, "PUNCTUAL");
+        insertTag(30L, "SHARES_INFO");
+        insertTag(20L, "PUNCTUAL");
+        insertTag(10L, "PUNCTUAL");
+        jdbcTemplate.update(
+                "UPDATE member_review SET status = 'HIDDEN' WHERE id = 10"
+        );
+    }
+
+    private void assertPublishedSummary(
+            long reviewCount,
+            long likedCount,
+            long punctualCount,
+            long sharesInfoCount
+    ) {
+        assertThat(memberReviewRepository.countByRevieweeIdAndStatus(
+                9L,
+                PUBLISHED
+        )).isEqualTo(reviewCount);
+        assertThat(memberReviewRepository
+                .countByRevieweeIdAndStatusAndLikedTrue(9L, PUBLISHED))
+                .isEqualTo(likedCount);
+        assertThat(memberReviewRepository
+                .aggregateTagCountsByRevieweeIdAndStatus(9L, PUBLISHED))
+                .extracting(
+                        MemberReviewTagCountRow::getTagCode,
+                        MemberReviewTagCountRow::getTagCount
+                )
+                .containsExactly(
+                        tuple("PUNCTUAL", punctualCount),
+                        tuple("SHARES_INFO", sharesInfoCount)
+                );
     }
 
     private void insertReview(

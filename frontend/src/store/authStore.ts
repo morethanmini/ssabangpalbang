@@ -1,6 +1,10 @@
+import { setLocationConsentSession } from '@/features/locationConsent/session';
+import { decodeMemberIdFromAccessToken } from '@/lib/jwt';
 import { create } from 'zustand';
 
+import { discardApartmentReviewDrafts } from '@/features/apartmentReview/apartmentReviewDraftStorage';
 import { discardFieldTrack } from '@/features/field/fieldTrackRunner';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import { tokenStorage } from '@/lib/tokenStorage';
 
 /**
@@ -87,10 +91,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await tokenStorage.save(accessToken, refreshToken);
       // status 와 onboardingRequired 를 같은 set() 으로 원자적으로 바꿔, authenticated
       // 로 바뀌는 렌더에서 플래그가 이미 확정돼 있게 합니다 (레이스 방지).
+      // core 빌드는 온보딩 답변을 쓰는 기능(AI 체크리스트·임장 캐릭터)이 없어 건너뜁니다.
       set((state) => ({
         accessToken,
         status: 'authenticated',
-        onboardingRequired: !onboardingCompleted,
+        onboardingRequired: !onboardingCompleted && !isCoreTrack,
         sessionVersion: state.sessionVersion + 1,
       }));
     }),
@@ -112,15 +117,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     }),
 
-  expireSession: (expectedSessionVersion) =>
-    get().signOut(expectedSessionVersion),
+  expireSession: (expectedSessionVersion) => get().signOut(expectedSessionVersion),
 
   signOut: (expectedSessionVersion) =>
     queueTokenMutation(async () => {
-      if (
-        expectedSessionVersion !== undefined &&
-        get().sessionVersion !== expectedSessionVersion
-      ) {
+      if (expectedSessionVersion !== undefined && get().sessionVersion !== expectedSessionVersion) {
         return false;
       }
 
@@ -137,8 +138,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ) {
           // 세션이 끝나면 임장 궤적 수집도 함께 끊고 메모리에 남은 좌표를 버립니다.
           // 로그아웃 뒤에도 위치를 계속 모으거나, 다음 사용자에게 이전 사용자의
-          // 경로가 남아 보이면 안 됩니다.
+          // 경로가 남아 보이면 안 됩니다. 쓰다 만 아파트 리뷰도 같은 이유로 지웁니다.
           discardFieldTrack();
+          discardApartmentReviewDrafts();
           set((state) => ({
             accessToken: null,
             status: 'unauthenticated',
@@ -150,3 +152,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     }),
 }));
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.sessionVersion === previous.sessionVersion) return;
+  const memberId = state.accessToken ? decodeMemberIdFromAccessToken(state.accessToken) : null;
+  setLocationConsentSession(
+    state.status === 'authenticated' && memberId !== null
+      ? `${memberId}:${state.sessionVersion}`
+      : null,
+  );
+});

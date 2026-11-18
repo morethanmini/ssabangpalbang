@@ -8,7 +8,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.report_evidence import EvidenceLinkResult
-from app.schemas.report_generation import ReportGenerationResult
+from app.schemas.report_generation import ReportGeneration, ReportGenerationResult
 from app.schemas.report_worker import AcquireStatus, WorkerStage
 
 
@@ -145,6 +145,7 @@ class CompleteHttpRequest(_HttpModel):
     processingAttempt: int = Field(ge=1)
     generationResult: ReportGenerationResult
     evidenceResult: EvidenceLinkResult
+    generation: ReportGeneration | None = None
 
     @field_validator("processingToken")
     @classmethod

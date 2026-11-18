@@ -1,0 +1,733 @@
+{
+ "uid": "agentpoc-compare",
+ "title": "Agent Harness POC · Before/After",
+ "description": "같은 과제·모델·조건에서 단일 에이전트(Before)와 하네스(After) 비교. 품질 우선 판정",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": false,
+ "tags": [
+  "agentpoc",
+  "S15P31F104-277"
+ ],
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "refresh": "30s",
+ "panels": [
+  {
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 4
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**Before = 지금 재현한 비교군(하네스 도입 전 과거 기록 아님)** · 품질(숨긴 테스트·AC·회귀)을 먼저 보고, 품질이 같거나 나을 때만 시간·토큰·비용을 해석한다. 표본 수(n)가 과제·조건별 2 미만이면 비교 불가. LLM 없이 채점 경로만 확인한 실행(`purpose=scoring-check`)은 이 화면에서 뺀다."
+   },
+   "id": 1
+  },
+  {
+   "type": "table",
+   "title": "표본 수 n(채점 완료 실행)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm, task_id) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\"})",
+     "legendFormat": "{{arm}} {{task_id}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 2
+  },
+  {
+   "type": "bargauge",
+   "title": "숨긴 채점 테스트 통과율",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",result=\"SUCCEEDED\"}) / (sum by (arm) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\"}) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 3
+  },
+  {
+   "type": "bargauge",
+   "title": "인수 조건 충족률(사람 블라인드 채점)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_ac_met_total{experiment=~\"$experiment\"}) / (sum by (arm) (agentpoc_ac_total{experiment=~\"$experiment\"}) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 4
+  },
+  {
+   "type": "bargauge",
+   "title": "회귀 건수",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_regressions_total{experiment=~\"$experiment\"})",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 5
+  },
+  {
+   "type": "bargauge",
+   "title": "작업 시간 p50(실행 단위)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le, arm) (agentpoc_run_duration_seconds_bucket{experiment=~\"$experiment\",purpose=\"experiment\"}))",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 6
+  },
+  {
+   "type": "bargauge",
+   "title": "사람 개입 시간 평균(분)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_human_minutes_total{experiment=~\"$experiment\"}) / (sum by (arm) (agentpoc_human_evaluated_runs_total{experiment=~\"$experiment\"}) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 7
+  },
+  {
+   "type": "bargauge",
+   "title": "사람 개입 횟수 평균(실행당)",
+   "description": "블라인드 채점 때 사람이 기록한 개입 횟수(파일 직접 수정·재지시·막힘 해소). 기록한 실행만 분모",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 12,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_human_interventions_total{experiment=~\"$experiment\"}) / (sum by (arm) (agentpoc_human_interventions_recorded_runs_total{experiment=~\"$experiment\"}) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 8
+  },
+  {
+   "type": "bargauge",
+   "title": "재시도 합계",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_retries_total{experiment=~\"$experiment\"})",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 9
+  },
+  {
+   "type": "bargauge",
+   "title": "입력·출력 토큰 합계(측정분)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm, kind) (agentpoc_tokens_total{experiment=~\"$experiment\",kind=~\"input|output\"})",
+     "legendFormat": "{{arm}} {{kind}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 10
+  },
+  {
+   "type": "bargauge",
+   "title": "추정 비용 USD(CLI)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "currencyUSD"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) (agentpoc_cost_usd_estimate_total{experiment=~\"$experiment\"})",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 11
+  },
+  {
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 24,
+    "h": 3
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**기간·하네스 버전·모델 비교** · 화면 위 `하네스 버전`·`모델` 필터는 **이 아래 패널에만** 적용된다(위쪽 패널은 실험 필터만 적용). 기간은 Grafana 시간 범위로 고르며, 실행 날짜를 라벨로 두지 않고 Prometheus가 그 실행을 처음 수집한 시각을 쓴다(관측 스택이 꺼져 있던 동안의 실행은 다음 수집 시각에 잡힌다. Prometheus 보존 30일을 넘는 범위는 전체 누적과 같다). 모델이 섞이거나 After의 하네스 버전이 섞인 과제는 `agentpoc compare`에서 비교 불가로 표시된다."
+   },
+   "id": 12
+  },
+  {
+   "type": "table",
+   "title": "하네스 버전·모델별 채점 표본(n)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 39,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (harness_version, model, arm) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"})",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 13
+  },
+  {
+   "type": "bargauge",
+   "title": "하네스 버전·모델별 숨긴 테스트 통과율",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 39,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (harness_version, model, arm) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\",result=\"SUCCEEDED\"}) / (sum by (harness_version, model, arm) (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"}) > 0)",
+     "legendFormat": "{{arm}} {{harness_version}} {{model}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 14
+  },
+  {
+   "type": "bargauge",
+   "title": "선택 기간 채점 표본(조건별)",
+   "description": "Grafana 시간 범위 안에 처음 수집된 채점 완료 실행 수",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 47,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) ((agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"} - (last_over_time(agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"}[30d] offset $__range) or (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"} * 0))))",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 15
+  },
+  {
+   "type": "bargauge",
+   "title": "선택 기간 숨긴 테스트 통과율(조건별)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 47,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "미측정 / 데이터 없음",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5B8DEF"
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "showValue": "always",
+    "displayMode": "basic"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (arm) ((agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\",result=\"SUCCEEDED\"} - (last_over_time(agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\",result=\"SUCCEEDED\"}[30d] offset $__range) or (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\",result=\"SUCCEEDED\"} * 0)))) / (sum by (arm) ((agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"} - (last_over_time(agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"}[30d] offset $__range) or (agentpoc_eval_total{experiment=~\"$experiment\",purpose=\"experiment\",harness_version=~\"$harness_version\",model=~\"$model\"} * 0)))) > 0)",
+     "legendFormat": "{{arm}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "id": 16
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "experiment",
+    "label": "실험",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "definition": "label_values(agentpoc_runs_total, experiment)",
+    "query": {
+     "query": "label_values(agentpoc_runs_total, experiment)",
+     "refId": "v"
+    },
+    "includeAll": true,
+    "multi": true,
+    "allValue": ".*",
+    "refresh": 2,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "name": "harness_version",
+    "label": "하네스 버전",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "definition": "label_values(agentpoc_runs_total, harness_version)",
+    "query": {
+     "query": "label_values(agentpoc_runs_total, harness_version)",
+     "refId": "v"
+    },
+    "includeAll": true,
+    "multi": true,
+    "allValue": ".*",
+    "refresh": 2,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "name": "model",
+    "label": "모델",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "definition": "label_values(agentpoc_runs_total, model)",
+    "query": {
+     "query": "label_values(agentpoc_runs_total, model)",
+     "refId": "v"
+    },
+    "includeAll": true,
+    "multi": true,
+    "allValue": ".*",
+    "refresh": 2,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   }
+  ]
+ }
+}
