@@ -9,6 +9,7 @@ import { appAlert } from '@/components/AppDialog';
 import { palbangiPaths } from '@/features/palbangi/palbangiSpeechModel';
 import { usePalbangiSpeech } from '@/features/palbangi/usePalbangiSpeech';
 import { GlossyFill } from '@/components/GlossyFill';
+import { KeyboardDoneBar } from '@/components/KeyboardDoneBar';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
   BORDER_COLOR,
@@ -67,6 +68,7 @@ type LoadState =
   | { kind: 'error'; message: string };
 
 const SAVE_BUTTON_TEXT_COLOR = '#AEFBCF';
+const PHOTO_DRAFT_KEYBOARD_DONE_ID = 'photo-draft-keyboard-done';
 const newKey = () => Crypto.randomUUID();
 
 /**
@@ -418,6 +420,7 @@ export function PhotoDraftReviewView({
                   <>
                     <BottomSheetTextInput
                       accessibilityLabel={`${title} 관찰문`}
+                      inputAccessoryViewID={PHOTO_DRAFT_KEYBOARD_DONE_ID}
                       multiline
                       onBlur={() => onInputFocusChange(false)}
                       onChangeText={(text) =>
@@ -516,6 +519,7 @@ export function PhotoDraftReviewView({
             </Text>
           )}
 
+          <KeyboardDoneBar nativeID={PHOTO_DRAFT_KEYBOARD_DONE_ID} />
           {applyError && <Text style={styles.errorText}>{applyError}</Text>}
 
           <Pressable

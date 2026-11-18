@@ -8,6 +8,7 @@ import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from '
 
 import { appAlert } from '@/components/AppDialog';
 import { GlossyFill } from '@/components/GlossyFill';
+import { KeyboardDoneBar } from '@/components/KeyboardDoneBar';
 import { TAB_LABEL_FONT_BOLD } from '@/components/TabIcon';
 import {
   BORDER_COLOR,
@@ -68,6 +69,7 @@ const NO_DISTRIBUTION_ITEMS: DistributionItemOption[] = [];
 
 // 홈 화면 "내 스터디 만들기"(진초록 배경) 버튼과 같은 조합 — 그 버튼의 아이콘·글씨 색.
 const SAVE_BUTTON_TEXT_COLOR = '#AEFBCF';
+const RECORD_KEYBOARD_DONE_ID = 'record-composer-keyboard-done';
 
 export function RecordComposerView({
   studyId,
@@ -376,6 +378,7 @@ export function RecordComposerView({
         <View style={styles.textInputShell}>
           <BottomSheetTextInput
             editable={!readOnly}
+            inputAccessoryViewID={RECORD_KEYBOARD_DONE_ID}
             multiline
             onBlur={() => onInputFocusChange(false)}
             onChangeText={onDraftTextChange}
@@ -416,6 +419,7 @@ export function RecordComposerView({
           </Pressable>
         </View>
       )}
+      {!readOnly && <KeyboardDoneBar nativeID={RECORD_KEYBOARD_DONE_ID} />}
 
       {!readOnly && stt.phase !== 'idle' && stt.phase !== 'failed' && (
         <Text accessibilityLiveRegion="polite" style={styles.sttStatusText}>
