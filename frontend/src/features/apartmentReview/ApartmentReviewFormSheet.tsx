@@ -4,6 +4,7 @@ import { type Href, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -18,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { appAlert } from '@/components/AppDialog';
+import { KeyboardDoneBar } from '@/components/KeyboardDoneBar';
 import {
   BORDER_COLOR,
   DARK_GREEN_COLOR,
@@ -62,6 +64,7 @@ import { isCoreTrack } from '@/lib/releaseTrack';
 
 /** 입력이 멈춘 뒤 이만큼 지나면 임시 입력을 기기에 쓴다. */
 const DRAFT_SAVE_DELAY_MS = 600;
+const REVIEW_KEYBOARD_DONE_ID = 'apartment-review-keyboard-done';
 
 interface ApartmentReviewFormSheetProps {
   visible: boolean;
@@ -222,7 +225,12 @@ export function ApartmentReviewFormSheet({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.modalRoot}
       >
-        <Pressable accessibilityLabel="리뷰 작성 닫기" onPress={close} style={styles.scrim} />
+        {/* 키보드가 떠 있을 때 바깥을 누르면 쓰던 리뷰 창을 닫지 않고 키보드만 내립니다(iOS는 키보드를 내릴 다른 방법이 없음). */}
+        <Pressable
+          accessibilityLabel="리뷰 작성 닫기"
+          onPress={() => (Keyboard.isVisible() ? Keyboard.dismiss() : close())}
+          style={styles.scrim}
+        />
         <View
           accessibilityViewIsModal
           style={[styles.sheet, { paddingBottom: Math.max(8, insets.bottom) }]}
@@ -335,6 +343,7 @@ export function ApartmentReviewFormSheet({
                 <TextInput
                   accessibilityLabel="리뷰 내용(선택)"
                   editable={!pending && !isHidden}
+                  inputAccessoryViewID={REVIEW_KEYBOARD_DONE_ID}
                   maxLength={APARTMENT_REVIEW_CONTENT_MAX_LENGTH}
                   multiline
                   onChangeText={(content) => update({ content })}
@@ -344,6 +353,7 @@ export function ApartmentReviewFormSheet({
                   textAlignVertical="top"
                   value={form.content}
                 />
+                <KeyboardDoneBar nativeID={REVIEW_KEYBOARD_DONE_ID} />
                 <Text style={styles.counter}>
                   {`${form.content.length}/${APARTMENT_REVIEW_CONTENT_MAX_LENGTH}`}
                 </Text>
