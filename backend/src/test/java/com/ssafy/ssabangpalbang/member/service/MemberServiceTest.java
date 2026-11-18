@@ -17,12 +17,16 @@ import com.ssafy.ssabangpalbang.member.dto.response.OnboardingResponse;
 import com.ssafy.ssabangpalbang.member.repository.MemberPreferenceRepository;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
 import com.ssafy.ssabangpalbang.member.repository.PublicProfileFollowingRow;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipantStatus;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldParticipantRepository;
+import com.ssafy.ssabangpalbang.moderation.service.MemberSanctionService;
 import com.ssafy.ssabangpalbang.report.repository.PublicProfileReportRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportRepository;
+import com.ssafy.ssabangpalbang.review.domain.MemberReviewStatus;
 import com.ssafy.ssabangpalbang.review.dto.response.MemberReviewSummaryResponse;
 import com.ssafy.ssabangpalbang.review.dto.response.ReviewTagCountView;
+import com.ssafy.ssabangpalbang.review.repository.MemberReviewRepository;
 import com.ssafy.ssabangpalbang.review.service.MemberReviewSummaryReader;
 import com.ssafy.ssabangpalbang.study.repository.PublicProfileStudyRow;
 import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
@@ -82,6 +86,12 @@ class MemberServiceTest {
     @Mock
     private FieldParticipantRepository fieldParticipantRepository;
 
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
+
+    @Mock
+    private MemberSanctionService memberSanctionService;
+
     private MemberService memberService;
 
     @BeforeEach
@@ -93,6 +103,8 @@ class MemberServiceTest {
                 reportRepository,
                 memberReviewSummaryReader,
                 fieldParticipantRepository,
+                memberBlockRepository,
+                memberSanctionService,
                 new ObjectMapper(),
                 CLOCK
         );
@@ -194,6 +206,73 @@ class MemberServiceTest {
                 .isEqualTo(ZoneOffset.ofHours(9));
         assertThat(response.updatedAt().getOffset())
                 .isEqualTo(ZoneOffset.ofHours(9));
+    }
+
+    @Test
+    void 요약은_공개_평가_기준_리더를_쓰고_프로필과_목록이_같은_값을_준다() {
+        MemberReviewRepository memberReviewRepository =
+                mock(MemberReviewRepository.class);
+        MemberReviewSummaryReader realReader =
+                new MemberReviewSummaryReader(memberReviewRepository);
+        MemberService serviceWithRealReader = new MemberService(
+                memberRepository,
+                memberPreferenceRepository,
+                studyRepository,
+                reportRepository,
+                realReader,
+                fieldParticipantRepository,
+                memberBlockRepository,
+                memberSanctionService,
+                new ObjectMapper(),
+                CLOCK
+        );
+        Member reviewee = activeMember(2L);
+        ReflectionTestUtils.setField(reviewee, "createdAt", NOW);
+        ReflectionTestUtils.setField(reviewee, "updatedAt", NOW);
+        Member viewer = activeMember(3L);
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(reviewee));
+        when(memberRepository.findById(3L)).thenReturn(Optional.of(viewer));
+        when(studyRepository.findPublicProfileStudies(
+                2L,
+                "ACTIVE",
+                PageRequest.of(0, 20)
+        )).thenReturn(Page.empty(PageRequest.of(0, 20)));
+        when(memberReviewRepository.countByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(2L);
+        when(memberReviewRepository.countByRevieweeIdAndStatusAndLikedTrue(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(1L);
+        when(memberReviewRepository.aggregateTagCountsByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.PUBLISHED
+        )).thenReturn(List.of());
+
+        MemberReviewSummaryResponse mine = serviceWithRealReader
+                .getMyProfile(2L)
+                .reviewSummary();
+        MemberReviewSummaryResponse others = serviceWithRealReader
+                .getPublicProfile(
+                        3L,
+                        2L,
+                        MemberPublicProfileSection.STUDIES,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                )
+                .reviewSummary();
+
+        assertThat(mine.reviewCount()).isEqualTo(2L);
+        assertThat(mine.likeReceivedCount()).isEqualTo(1L);
+        assertThat(others).isEqualTo(mine);
+        // 평가 목록(MemberReviewQueryService)도 같은 리더로 같은 요약을 만든다.
+        assertThat(realReader.read(2L)).isEqualTo(mine);
+        verify(memberReviewRepository, never()).countByRevieweeIdAndStatus(
+                2L,
+                MemberReviewStatus.HIDDEN
+        );
     }
 
     @Test
@@ -349,6 +428,7 @@ class MemberServiceTest {
         assertThat(response.reviewSummary().reviewCount()).isEqualTo(4L);
         assertThat(response.isMe()).isFalse();
         assertThat(response.isFollowing()).isTrue();
+        assertThat(response.isBlocked()).isFalse();
         assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isTrue();
         assertThat(response.section())
@@ -488,6 +568,54 @@ class MemberServiceTest {
     }
 
     @Test
+    void 나를_차단한_회원은_팔로잉_목록에서_팔로우와_쪽지가_불가로_보인다() {
+        Member viewer = activeMember(1L);
+        Member target = activeMember(2L);
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(target));
+        when(memberPreferenceRepository.findByMemberId(2L))
+                .thenReturn(Optional.empty());
+
+        PublicProfileFollowingRow blockedMe = mock(PublicProfileFollowingRow.class);
+        when(blockedMe.getMemberId()).thenReturn(3L);
+        when(blockedMe.getIsFollowing()).thenReturn(false);
+        when(blockedMe.getBlockedViewer()).thenReturn(true);
+        when(blockedMe.getParticipatingStudyCount()).thenReturn(0L);
+        PublicProfileFollowingRow normal = mock(PublicProfileFollowingRow.class);
+        when(normal.getMemberId()).thenReturn(4L);
+        when(normal.getIsFollowing()).thenReturn(false);
+        when(normal.getBlockedViewer()).thenReturn(false);
+        when(normal.getParticipatingStudyCount()).thenReturn(0L);
+        when(memberRepository.findPublicProfileFollowings(
+                1L,
+                2L,
+                PageRequest.of(0, 20)
+        )).thenReturn(new PageImpl<>(
+                List.of(blockedMe, normal),
+                PageRequest.of(0, 20),
+                2
+        ));
+
+        MemberPublicProfileResponse response = memberService
+                .getPublicProfile(
+                        1L,
+                        2L,
+                        MemberPublicProfileSection.FOLLOWINGS,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                );
+
+        // 목록에서 빼지 않는다(빼면 나를 차단한 사실이 드러난다). 버튼만 막는다.
+        assertThat(response.followings().content()).hasSize(2);
+        assertThat(response.followings().content().get(0).isFollowing()).isFalse();
+        assertThat(response.followings().content().get(0).canFollow()).isFalse();
+        assertThat(response.followings().content().get(0).canSendMessage()).isFalse();
+        assertThat(response.followings().content().get(1).canFollow()).isTrue();
+        assertThat(response.followings().content().get(1).canSendMessage()).isFalse();
+    }
+
+    @Test
     void 공개_동의가_없으면_연령대와_관심지역을_숨긴다() {
         Member viewer = activeMember(1L);
         Member target = activeMember(2L);
@@ -525,6 +653,35 @@ class MemberServiceTest {
     }
 
     @Test
+    void 상대가_나를_차단했으면_차단_사실은_숨기고_팔로우와_쪽지만_막는다() {
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(activeMember(1L)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(activeMember(2L)));
+        when(memberPreferenceRepository.findByMemberId(2L))
+                .thenReturn(Optional.empty());
+        when(studyRepository.findPublicProfileStudies(
+                2L,
+                "ACTIVE",
+                PageRequest.of(0, 20)
+        )).thenReturn(Page.empty(PageRequest.of(0, 20)));
+        when(memberBlockRepository.exists(1L, 2L)).thenReturn(false);
+        when(memberBlockRepository.exists(2L, 1L)).thenReturn(true);
+
+        MemberPublicProfileResponse response = memberService
+                .getPublicProfile(
+                        1L,
+                        2L,
+                        MemberPublicProfileSection.STUDIES,
+                        MemberPublicStudyStatus.ACTIVE,
+                        0,
+                        20
+                );
+
+        assertThat(response.isBlocked()).isFalse();
+        assertThat(response.canFollow()).isFalse();
+        assertThat(response.canSendMessage()).isFalse();
+    }
+
+    @Test
     void 자기_프로필이면_팔로우와_쪽지를_모두_비활성화한다() {
         Member viewer = activeMember(1L);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
@@ -551,6 +708,7 @@ class MemberServiceTest {
         assertThat(response.canFollow()).isFalse();
         assertThat(response.canSendMessage()).isFalse();
         verify(memberRepository, never()).existsFollow(any(), any());
+        verify(memberBlockRepository, never()).exists(any(), any());
     }
 
     @Test
@@ -682,6 +840,7 @@ class MemberServiceTest {
         assertThat(response.nickname()).isEqualTo("루돌푸");
         verify(memberRepository, never())
                 .existsByNicknameAndIdNot(any(), any());
+        verify(memberSanctionService, never()).requireNotRestricted(any());
         verify(memberPreferenceRepository, never()).save(any());
     }
 
@@ -743,6 +902,25 @@ class MemberServiceTest {
                 ErrorCode.INVALID_INPUT_VALUE
         );
         assertThat(exception.getData()).containsEntry("field", "nickname");
+    }
+
+    @Test
+    void 소통_제한_중에는_닉네임을_바꿀_수_없다() {
+        mockActiveMember(1L);
+        doThrow(new BusinessException(ErrorCode.COMMUNICATION_RESTRICTED))
+                .when(memberSanctionService).requireNotRestricted(1L);
+        MemberProfileUpdateRequest request = new MemberProfileUpdateRequest();
+        request.setNickname("새닉네임");
+
+        BusinessException exception = catchThrowableOfType(
+                BusinessException.class,
+                () -> memberService.updateMyProfile(1L, request)
+        );
+
+        assertThat(exception.getErrorCode()).isEqualTo(
+                ErrorCode.COMMUNICATION_RESTRICTED
+        );
+        verify(memberRepository, never()).flush();
     }
 
     @Test

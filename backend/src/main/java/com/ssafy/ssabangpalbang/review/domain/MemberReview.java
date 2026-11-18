@@ -2,6 +2,8 @@ package com.ssafy.ssabangpalbang.review.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -45,6 +47,11 @@ public class MemberReview {
     @Column(length = 500)
     private String content;
 
+    /** 공개 상태. 새 평가는 PUBLISHED이고, 숨김·복구는 운영 조치(BE-022·BE-027)가 바꾼다. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private MemberReviewStatus status;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -62,6 +69,7 @@ public class MemberReview {
         this.rating = null;
         this.liked = liked;
         this.content = content;
+        this.status = MemberReviewStatus.PUBLISHED;
     }
 
     public static MemberReview create(

@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useReportMetric } from '@/features/metrics/useAdMetrics';
 import { useQuery } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -15,6 +16,7 @@ import {
   StyleSheet,
   Text,
   type TextStyle,
+  type ViewStyle,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -23,13 +25,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '@/components/AppDialog';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import {
+  CONTENT_REPORT_ENABLED,
+  aiReportContentTarget,
+  contentReportReceivedAlert,
+  type AiReportContentPart,
+  type ContentReportTarget,
+} from '@/features/contentReport/contentReport';
+import { AiGenerationBadge } from '@/features/aiGeneration/AiGenerationBadge';
+import { PalbangiListenButton } from '@/features/palbangi/PalbangiListenButton';
+import { ContentReportSheet } from '@/features/contentReport/ContentReportSheet';
+import type { ContentReportResult } from '@/features/contentReport/api/createContentReport';
+import {
   getReportDetail,
   ReportDetailApiError,
   reportDetailQueryKey,
   type ReportCategory,
   type ReportFeature,
 } from '@/features/report/api/reportDetail';
+import { checklistChipNote, checklistTotalNote } from '@/features/report/checklistCountLabel';
 import { ReportMascotSprite } from '@/features/report/ReportMascotSprite';
+import { ReportPublicPhotos } from '@/features/report/ReportPublicPhotos';
+import { detailPublicPhotos } from '@/features/report/publication';
 import { createReportShareUrl } from '@/features/report/reportShareLink';
 import { useToggleReportFavorite } from '@/features/report/api/useReportFavorite';
 import { useAuthStore } from '@/store/authStore';
@@ -304,7 +320,46 @@ function ExpandableSummary({ summary }: { summary: string }) {
   );
 }
 
-function CategoryCard({ category }: { category: ReportCategory }) {
+/**
+ * 작은 신고 버튼. AI가 만든 문구 아래(FE-013)와 리포트 맨 아래 전체 신고(FE-009)에 쓴다.
+ * 신고를 보낸 뒤에는 다시 누를 수 없다.
+ */
+function AiContentReportLink({
+  label = 'AI 내용 신고',
+  onReport,
+  reported,
+  style,
+}: {
+  label?: string;
+  onReport: () => void;
+  reported: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={reported ? `${label}함` : `${label}하기`}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: reported }}
+      disabled={reported}
+      hitSlop={8}
+      onPress={onReport}
+      style={({ pressed }) => [styles.aiReportLink, style, pressed && styles.pressed]}
+    >
+      <Ionicons color={MUTED} name={reported ? 'checkmark' : 'flag-outline'} size={13} />
+      <Text style={styles.aiReportLinkText}>{reported ? '신고했어요' : label}</Text>
+    </Pressable>
+  );
+}
+
+function CategoryCard({
+  category,
+  onReport,
+  reported = false,
+}: {
+  category: ReportCategory;
+  onReport?: () => void;
+  reported?: boolean;
+}) {
   return (
     <View style={styles.categoryCard}>
       <View style={styles.categoryHeader}>
@@ -363,6 +418,7 @@ function CategoryCard({ category }: { category: ReportCategory }) {
       ) : (
         <Text style={styles.noOpinionText}>이 카테고리에는 익명 의견 요약이 없어요.</Text>
       )}
+      {onReport ? <AiContentReportLink onReport={onReport} reported={reported} /> : null}
     </View>
   );
 }
@@ -428,7 +484,7 @@ function ScreenState({
 }
 
 export default function ReportDetailScreen() {
-  const { reportId: rawReportId } = useLocalSearchParams<{ reportId: string }>();
+  const { reportId: rawReportId, fromTab } = useLocalSearchParams<{ reportId: string; fromTab?: string }>();
   const reportId = Number(rawReportId);
   const isValidReportId = Number.isSafeInteger(reportId) && reportId >= 1;
   const router = useRouter();
@@ -441,6 +497,8 @@ export default function ReportDetailScreen() {
     bottom: number;
   } | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ContentReportTarget | null>(null);
+  const [reportedParts, setReportedParts] = useState<ReadonlySet<string>>(() => new Set());
   const sessionVersion = useAuthStore((state) => state.sessionVersion);
   const favoriteMutation = useToggleReportFavorite(reportId);
 
@@ -454,6 +512,7 @@ export default function ReportDetailScreen() {
         : failureCount < 3,
   });
   const report = reportQuery.data;
+  useReportMetric(!!report&&!reportQuery.isError);
   const participantLabels = useMemo(() => {
     const labels = new Set<string>();
     report?.categories.forEach((category) =>
@@ -511,7 +570,12 @@ export default function ReportDetailScreen() {
   const hasNoOpinions = !hasPositiveOpinions && !hasCautionOpinions;
   const positiveLead = report.topPositiveFeatures[0]?.label ?? '';
   const cautionLead = report.topCautionFeatures[0]?.label ?? '';
+  const publicPhotos = detailPublicPhotos(report.publication);
   const completionRate = clampPercent(report.metrics.averageCompletionRate);
+  const totalChecklistNote = checklistTotalNote(
+    report.metrics.totalChecklistItemCount,
+    report.study.participantCount,
+  );
   const mascotSize = Math.min(172, Math.max(138, width * 0.44));
   const heroTitleBottom =
     heroTitleLayout?.reportId === report.reportId
@@ -545,6 +609,24 @@ export default function ReportDetailScreen() {
         );
       },
     });
+  };
+
+  const contentReportProps = (part: AiReportContentPart) => {
+    const target = aiReportContentTarget(report.reportId, part);
+    return {
+      onReport: () => setReportTarget(target),
+      reported: reportedParts.has(target.targetPart ?? ''),
+    };
+  };
+
+  const handleContentReported = (
+    target: ContentReportTarget,
+    { duplicate }: ContentReportResult,
+  ) => {
+    setReportTarget(null);
+    setReportedParts((current) => new Set(current).add(target.targetPart ?? ''));
+    const alert = contentReportReceivedAlert(duplicate);
+    appAlert(alert.title, alert.message);
   };
 
   const handleShare = async () => {
@@ -617,6 +699,11 @@ export default function ReportDetailScreen() {
           </Text>
           <View style={[styles.heroSummaryContainer, { marginTop: heroSummaryMarginTop }]}>
             <ExpandableSummary key={report.reportId} summary={report.summary} />
+            <PalbangiListenButton key={`listen-${report.reportId}`} reportId={report.reportId} />
+            {CONTENT_REPORT_ENABLED ? (
+              <AiContentReportLink {...contentReportProps({ kind: 'SUMMARY' })} />
+            ) : null}
+            <AiGenerationBadge showNotice value={report.aiGeneration} />
           </View>
         </LinearGradient>
 
@@ -678,6 +765,21 @@ export default function ReportDetailScreen() {
           )}
         </View>
 
+        {publicPhotos !== null ? (
+          <>
+            <View style={styles.divider} />
+            <ReportPublicPhotos
+              onOpenPublication={(publicationId) =>
+                router.push({
+                  pathname: '/(app)/report-publication/[publicationId]',
+                  params: { publicationId: String(publicationId) },
+                })
+              }
+              publication={publicPhotos}
+            />
+          </>
+        ) : null}
+
         <View style={styles.divider} />
 
         <View style={styles.storySectionCompact}>
@@ -701,9 +803,28 @@ export default function ReportDetailScreen() {
               size={23}
             />
           </Pressable>
+          {totalChecklistNote !== null ? (
+            <View style={styles.checkNoteBox}>
+              {totalChecklistNote.map((line, lineIndex) => (
+                <Text key={lineIndex} style={styles.checkNote}>
+                  {line.map((segment, segmentIndex) => (
+                    <Text
+                      key={segmentIndex}
+                      style={segment.emphasis ? styles.checkNoteEmphasis : undefined}
+                    >
+                      {segment.text}
+                    </Text>
+                  ))}
+                </Text>
+              ))}
+            </View>
+          ) : null}
           {checklistOpen ? (
             report.categories.length > 0 ? (
               <View style={styles.checkGrid}>
+                <Text style={styles.checkChipNote}>
+                  {checklistChipNote(report.study.participantCount)}
+                </Text>
                 {report.categories.map((category) => (
                   <View key={category.category} style={styles.checkChip}>
                     <View style={styles.checkCountBadge}>
@@ -756,7 +877,13 @@ export default function ReportDetailScreen() {
             report.categories.length > 0 ? (
               <View style={styles.categoryList}>
                 {report.categories.map((category) => (
-                  <CategoryCard category={category} key={category.category} />
+                  <CategoryCard
+                    category={category}
+                    key={category.category}
+                    {...(CONTENT_REPORT_ENABLED
+                      ? contentReportProps({ kind: 'CATEGORY', category: category.category })
+                      : {})}
+                  />
                 ))}
               </View>
             ) : (
@@ -806,10 +933,43 @@ export default function ReportDetailScreen() {
           </View>
         </View>
 
+        {report.viewer.isParticipant ? (
+          <Pressable
+            accessibilityHint="공개 동의, 사진 승인, 공개하기를 관리해요"
+            accessibilityLabel="다른 회원에게 공개 설정"
+            accessibilityRole="button"
+            onPress={() =>
+              router.push({
+                pathname: '/(app)/report/[reportId]/publication',
+                params: {
+                  reportId: String(reportId),
+                  studyId: String(report.study.studyId),
+                  apartmentId: String(report.apartment.apartmentId),
+                },
+              })
+            }
+            style={({ pressed }) => [styles.publicationCard, pressed && styles.publicationCardPressed]}
+          >
+            <Ionicons color="#0A3D2B" name="globe-outline" size={22} />
+            <View style={styles.publicationCardBody}>
+              <Text style={styles.publicationCardTitle}>다른 회원에게 공개</Text>
+              <Text style={styles.publicationCardText}>참여자 모두 동의하면 바로 공개돼요</Text>
+            </View>
+            <Ionicons color={MUTED} name="chevron-forward" size={18} />
+          </Pressable>
+        ) : null}
+
         <View style={styles.closing}>
           <Image source={SUN_IMAGE} style={styles.sunImage} />
           <Text style={styles.closingDescription}>임장 여정을 함께해줘서 고마워요</Text>
           <Text style={styles.closingTitle}>다음은 어디로 가볼까요?</Text>
+          {CONTENT_REPORT_ENABLED ? (
+            <AiContentReportLink
+              label="리포트 신고"
+              style={styles.wholeReportLink}
+              {...contentReportProps({ kind: 'REPORT' })}
+            />
+          ) : null}
         </View>
       </ScrollView>
 
@@ -870,7 +1030,14 @@ export default function ReportDetailScreen() {
           </Pressable>
         </View>
       </LinearGradient>
-      <FloatingTabBar activeTab="my" />
+      <FloatingTabBar activeTab={fromTab === 'community' || fromTab === 'wishlist' || fromTab === 'map' ? fromTab : 'my'} />
+      {CONTENT_REPORT_ENABLED ? (
+        <ContentReportSheet
+          onClose={() => setReportTarget(null)}
+          onReported={handleContentReported}
+          target={reportTarget}
+        />
+      ) : null}
     </View>
   );
 }
@@ -978,6 +1145,20 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_700Bold',
     fontSize: 14,
   },
+  aiReportLink: {
+    minHeight: 32,
+    marginTop: 8,
+    alignSelf: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  wholeReportLink: { marginTop: 18, alignSelf: 'center' },
+  aiReportLinkText: {
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 12,
+  },
   storySection: { paddingHorizontal: 26, paddingTop: 34 },
   storySectionCompact: { paddingHorizontal: 26, paddingTop: 32 },
   storyTitleRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -10 },
@@ -1028,6 +1209,21 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  checkNoteBox: { marginTop: 8, gap: 2 },
+  checkNote: {
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  checkNoteEmphasis: { color: DEEP_MINT, fontFamily: 'IBMPlexSansKR_700Bold' },
+  checkChipNote: {
+    width: '100%',
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 13,
+    lineHeight: 18,
   },
   checkGrid: { marginTop: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   checkChip: {
@@ -1209,6 +1405,31 @@ const styles = StyleSheet.create({
     color: MUTED,
     fontFamily: 'IBMPlexSansKR_700Bold',
     fontSize: 15,
+  },
+  publicationCard: {
+    marginTop: 30,
+    marginHorizontal: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    borderRadius: 20,
+    backgroundColor: '#F1F7F4',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  publicationCardPressed: { opacity: 0.7 },
+  publicationCardBody: { flex: 1, minWidth: 0, gap: 3 },
+  publicationCardTitle: {
+    color: '#0A3D2B',
+    fontFamily: 'IBMPlexSansKR_700Bold',
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  publicationCardText: {
+    color: MUTED,
+    fontFamily: 'IBMPlexSansKR_600SemiBold',
+    fontSize: 13,
+    lineHeight: 19,
   },
   closing: { paddingHorizontal: 26, paddingTop: 46, alignItems: 'center' },
   sunImage: { width: 52, height: 52 },

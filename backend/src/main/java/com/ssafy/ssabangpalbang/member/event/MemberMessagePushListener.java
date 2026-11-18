@@ -2,6 +2,7 @@ package com.ssafy.ssabangpalbang.member.event;
 
 import com.ssafy.ssabangpalbang.member.entity.FcmToken;
 import com.ssafy.ssabangpalbang.member.repository.FcmTokenRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import com.ssafy.ssabangpalbang.notification.fcm.FcmPushGateway;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -23,7 +24,9 @@ public class MemberMessagePushListener {
 
     private final FcmTokenRepository fcmTokenRepository;
     private final FcmPushGateway fcmPushGateway;
+    private final MemberBlockRepository memberBlockRepository;
 
+    /** BE-034: 쪽지 커밋 뒤 푸시 전에 어느 쪽이든 차단했으면 FCM을 보내지 않는다(쪽지 행은 남는다). */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void sendAfterCommit(MemberMessagePushRequestedEvent event) {
         if (!event.serviceNotificationAgreed() || !fcmPushGateway.isReady()) {
@@ -31,6 +34,17 @@ public class MemberMessagePushListener {
         }
 
         try {
+            if (memberBlockRepository.existsEither(
+                    event.recipientId(),
+                    event.senderId()
+            )) {
+                log.info(
+                        "차단 관계라 쪽지 FCM을 건너뜁니다. "
+                                + "notificationId={}, reason=blocked_relation",
+                        event.notificationId()
+                );
+                return;
+            }
             List<FcmToken> tokens = fcmTokenRepository.findAllByMemberId(
                     event.recipientId()
             );

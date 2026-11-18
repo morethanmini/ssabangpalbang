@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.chatbot.domain.ChatbotMessageStatus;
 import com.ssafy.ssabangpalbang.chatbot.dto.response.ChatbotMessageListResponse;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotConversationRepository;
 import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotMessageRepository;
+import com.ssafy.ssabangpalbang.chatbot.repository.ChatbotSourceReferenceRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -52,6 +55,11 @@ class ChatbotMessageServiceTest {
     private ChatbotMessageRepository messageRepository;
     @Mock
     private ApartmentRepository apartmentRepository;
+    @Mock
+    private ChatbotPublicPhotoService publicPhotoService;
+
+    @Mock
+    private ChatbotSourceReferenceRepository sourceReferenceRepository;
 
     private ChatbotMessageService service;
 
@@ -61,8 +69,171 @@ class ChatbotMessageServiceTest {
                 conversationRepository,
                 messageRepository,
                 apartmentRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                publicPhotoService,
+                sourceReferenceRepository,
+                new ChatbotPlaceAnswerService(null, null, apartmentRepository, new ObjectMapper(), null, null, null),
+                new ChatbotAiGenerationResolver(new ObjectMapper())
         );
+        // 기본: 단지 15에서 지금 볼 수 있는 완료 리포트는 48뿐이다.
+        lenient().when(sourceReferenceRepository.findDoneReportIds(any(), any())).thenAnswer(invocation -> {
+            java.util.Collection<Long> ids = invocation.getArgument(1);
+            return ids.contains(48L) ? Set.of(48L) : Set.of();
+        });
+    }
+
+    @Test
+    void 저장_뒤_볼_수_없게_된_리포트_출처와_안전하지_않은_옛_웹_주소는_이력에서_뺀다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REPORT","sourceId":77,"reportId":77,"title":"삭제된 스터디 리포트"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"임장 리포트"},
+                 {"sourceType":"WEB","title":"옛 행","url":"javascript:alert(1)"},
+                 {"sourceType":"WEB","title":"정상","url":"https://example.com/s?q=a|b"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","title":"실거래","sourceAt":"2026-10-01"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("임장 리포트", "정상", "실거래");
+        // 답변 본문과 근거 판정은 저장된 그대로다.
+        assertThat(getMessages(null, 20).content().get(0).basisType()).isEqualTo("REPORT");
+    }
+
+    @Test
+    void 이력의_assistant_메시지에는_저장된_생성_방식으로_AI_생성_표시를_싣고_사용자_질문에는_싣지_않는다() {
+        ChatbotMessage question = message(
+                1L, ChatbotMessageRole.USER,
+                ChatbotMessageStatus.COMPLETED, "질문", null
+        );
+        ChatbotMessage answer = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "NONE"
+        );
+        ReflectionTestUtils.setField(answer, "generationJson",
+                "{\"mode\":\"LLM\",\"provider\":\"p\",\"modelName\":\"m\",\"promptVersion\":\"v\"}");
+        givenPage(List.of(question, answer), false, null);
+
+        List<ChatbotMessageListResponse.MessageBody> content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).aiGeneration()).isNull();
+        assertThat(content.get(1).aiGeneration().state().name()).isEqualTo("AI_GENERATED");
+        assertThat(content.get(1).aiGeneration().aiCall().name()).isEqualTo("CALLED");
+    }
+
+    @Test
+    void 이력의_옛_행도_저장_규칙으로_다시_거르고_유형에_맞지_않는_필드는_비운다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"report","sourceId":48,"reportId":48,"title":"소문자 유형"},
+                 {"sourceType":"ARTICLE","title":"모르는 유형","url":"javascript:alert(1)"},
+                 {"sourceType":"REPORT","sourceId":99,"reportId":48,"title":"ID 불일치"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"숨은\\u202E문자"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"정상 리포트","url":"https://evil.example.com"},
+                 {"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":7,"reportId":48,"title":"실거래",
+                  "url":"https://example.com","transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        // 숨은 문자(U+202E)는 지우고 출처는 남긴다.
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::title)
+                .containsExactly("숨은문자", "정상 리포트", "실거래");
+        assertThat(sources.get(1).url()).isNull();
+        assertThat(sources.get(1).referenceId()).isEqualTo("48");
+        assertThat(sources.get(2).sourceId()).isNull();
+        assertThat(sources.get(2).reportId()).isNull();
+        assertThat(sources.get(2).url()).isNull();
+        assertThat(sources.get(2).transactionFilter().exclusiveArea()).isEqualTo(84.97);
+    }
+
+    @Test
+    void 장소_질문_답변은_저장된_카카오_장소와_기준점을_그대로_돌려주고_지도_주소는_카카오맵만_남긴다() {
+        ChatbotMessage answer = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(answer, "placesJson", """
+                {"status":"FOUND","reason":null,"retryable":false,"facilityType":"CONVENIENCE_STORE",
+                 "facilityLabel":"편의점","locationBasis":"CURRENT_LOCATION","radiusMeters":2000,
+                 "provider":"KAKAO_LOCAL","retrievedAt":"2026-11-09T16:00:00+09:00","notice":null,
+                 "places":[{"placeId":"26338954","name":"GS25 옥수점","category":"가정,생활 > 편의점 > GS25",
+                   "address":"서울 성동구 독서당로 1","latitude":37.54,"longitude":127.01,"distanceMeters":120,
+                   "placeUrl":"http://place.map.kakao.com/26338954"},
+                  {"placeId":"2","name":"다른 곳","category":"편의점","address":null,"latitude":37.5,
+                   "longitude":127.0,"distanceMeters":300,"placeUrl":"https://evil.example.com/2"}]}
+                """);
+        ChatbotMessage failed = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.FAILED, null, null
+        );
+        ReflectionTestUtils.setField(failed, "placesJson", "{\"status\":\"FOUND\",\"places\":[]}");
+        ChatbotMessage broken = message(
+                3L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(broken, "placesJson", "{not json");
+        givenPage(List.of(answer, failed, broken), false, null);
+
+        List<ChatbotMessageListResponse.MessageBody> content = getMessages(null, 20).content();
+        ChatbotMessageListResponse.PlaceSearchBody places = content.get(0).placeSearch();
+
+        assertThat(places.status()).isEqualTo("FOUND");
+        assertThat(places.locationBasis()).isEqualTo("CURRENT_LOCATION");
+        assertThat(places.retrievedAt()).isEqualTo("2026-11-09T16:00:00+09:00");
+        assertThat(places.places()).extracting(ChatbotMessageListResponse.PlaceBody::placeId)
+                .containsExactly("26338954", "2");
+        assertThat(places.places().get(0).name()).isEqualTo("GS25 옥수점");
+        assertThat(places.places().get(0).latitude()).isEqualTo(37.54);
+        assertThat(places.places().get(0).placeUrl()).isEqualTo("https://place.map.kakao.com/26338954");
+        assertThat(places.places().get(1).placeUrl()).isNull();
+        assertThat(content.get(1).placeSearch()).isNull();
+        assertThat(content.get(2).placeSearch()).isNull();
+    }
+
+    @Test
+    void 검증_이전에_저장된_긴_출처_목록은_20건까지만_본다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < 30; i++) {
+            json.append(i == 0 ? "" : ",")
+                    .append("{\"sourceType\":\"WEB\",\"title\":\"t").append(i)
+                    .append("\",\"url\":\"https://example.com/").append(i).append("\"}");
+        }
+        ReflectionTestUtils.setField(message, "sourcesJson", json.append("]").toString());
+        givenPage(List.of(message), false, null);
+
+        assertThat(getMessages(null, 20).content().get(0).sources()).hasSize(20);
+    }
+
+    @Test
+    void 이력_한_페이지의_리포트_출처는_한_번에_확인한다() {
+        ChatbotMessage first = message(1L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답1", "REPORT");
+        ChatbotMessage second = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답2", "REPORT");
+        ReflectionTestUtils.setField(first, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"a\"}]");
+        ReflectionTestUtils.setField(second, "sourcesJson",
+                "[{\"sourceType\":\"REPORT\",\"sourceId\":49,\"reportId\":49,\"title\":\"b\"},"
+                        + "{\"sourceType\":\"REPORT\",\"sourceId\":48,\"reportId\":48,\"title\":\"c\"}]");
+        givenPage(List.of(first, second), false, null);
+
+        getMessages(null, 20);
+
+        verify(sourceReferenceRepository, times(1)).findDoneReportIds(eq(APARTMENT_ID), any());
     }
 
     @Test
@@ -153,6 +324,28 @@ class ChatbotMessageServiceTest {
         assertThat(response.content())
                 .extracting(ChatbotMessageListResponse.MessageBody::messageId)
                 .containsExactly(6L, 7L, 8L);
+    }
+
+    /** S15P31F104-51: 사진 참조가 있는 답변만 확인을 요청하고, 확인된 사진은 그 답변에만 붙는다. */
+    @Test
+    void 사진_참조가_있는_답변에만_조회_시점에_확인된_사진을_붙인다() {
+        ChatbotMessage question = message(1L, ChatbotMessageRole.USER, ChatbotMessageStatus.COMPLETED, "주차장 사진", null);
+        ChatbotMessage withPhoto = message(2L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답변", null);
+        ChatbotMessage revoked = message(3L, ChatbotMessageRole.ASSISTANT, ChatbotMessageStatus.COMPLETED, "답변", null);
+        withPhoto.attachPhotoRefs("[{\"derivativeId\":31,\"category\":\"주차\"}]");
+        revoked.attachPhotoRefs("[{\"derivativeId\":32,\"category\":\"주차\"}]");
+        givenPage(List.of(question, withPhoto, revoked), false, null);
+        ChatbotMessageListResponse.PhotoBody body = new ChatbotMessageListResponse.PhotoBody(
+                31L, "https://media.test/copy/9", NOW, "주차", 5L, APARTMENT_ID, null, "주차 임장 사진");
+        when(publicPhotoService.resolveAll(APARTMENT_ID, java.util.Map.of(
+                2L, "[{\"derivativeId\":31,\"category\":\"주차\"}]",
+                3L, "[{\"derivativeId\":32,\"category\":\"주차\"}]"
+        ))).thenReturn(java.util.Map.of(2L, List.of(body), 3L, List.of()));
+
+        ChatbotMessageListResponse response = getMessages(null, 20);
+
+        assertThat(response.content()).extracting(ChatbotMessageListResponse.MessageBody::photos)
+                .containsExactly(List.of(), List.of(body), List.of());
     }
 
     @Test
@@ -246,6 +439,25 @@ class ChatbotMessageServiceTest {
     }
 
     @Test
+    void 근거_상태는_완료_근거유형_실패에서_파생한다() {
+        givenPage(List.of(
+                message(3L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.COMPLETED, "a", "MIXED"),
+                message(2L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.COMPLETED, "b", "NONE"),
+                message(1L, ChatbotMessageRole.ASSISTANT,
+                        ChatbotMessageStatus.FAILED, null, null)
+        ), false, null);
+
+        var content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).evidenceStatus()).isEqualTo("GROUNDED");
+        assertThat(content.get(0).basisType()).isEqualTo("MIXED");
+        assertThat(content.get(1).evidenceStatus()).isEqualTo("NO_EVIDENCE");
+        assertThat(content.get(2).evidenceStatus()).isEqualTo("UPSTREAM_ERROR");
+    }
+
+    @Test
     void sourcesJson이_null이면_빈_배열이다() {
         givenPage(messages(1, 1), false, null);
 
@@ -271,6 +483,106 @@ class ChatbotMessageServiceTest {
         assertThat(source.sourceType()).isEqualTo("REPORT");
         assertThat(source.sourceId()).isEqualTo(48L);
         assertThat(source.sectionLabel()).isEqualTo("교통");
+    }
+
+    @Test
+    void sourcesJson의_sourceAt을_기준_시점_observedAt으로_돌려준다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"WEB","sourceId":null,"reportId":null,
+                  "title":"공개 자료","sectionLabel":null,"url":"https://example.com/a",
+                  "sourceAt":"2026-10-01"},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,
+                  "title":"임장 리포트","sectionLabel":"교통","url":null,
+                  "sourceAt":"2026-09-30T10:15:00+09:00"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::observedAt)
+                .containsExactly("2026-10-01", "2026-09-30T10:15:00+09:00");
+        // 기존 필드 값은 그대로다.
+        assertThat(sources.get(0).sourceType()).isEqualTo("WEB");
+        assertThat(sources.get(0).url()).isEqualTo("https://example.com/a");
+        assertThat(sources.get(1).sourceId()).isEqualTo(48L);
+        assertThat(sources.get(1).sectionLabel()).isEqualTo("교통");
+    }
+
+    @Test
+    void contractVersion은_assistant에만_있고_retrievedAt은_sourcesJson_값을_그대로_준다() {
+        ChatbotMessage assistant = message(
+                2L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "WEB"
+        );
+        ReflectionTestUtils.setField(assistant, "sourcesJson", """
+                [{"sourceType":"WEB","title":"공개 자료","url":"https://example.com/a",
+                  "retrievedAt":"2026-10-23T09:00:00+09:00"},
+                 {"sourceType":"WEB","title":"이전 행","url":"https://example.com/b"}]
+                """);
+        ChatbotMessage user = message(
+                1L, ChatbotMessageRole.USER,
+                ChatbotMessageStatus.COMPLETED, "질문", null
+        );
+        givenPage(List.of(assistant, user), false, null);
+
+        var content = getMessages(null, 20).content();
+
+        assertThat(content.get(0).contractVersion()).isEqualTo("2");
+        assertThat(content.get(1).contractVersion()).isNull();
+        assertThat(content.get(0).sources())
+                .extracting(ChatbotMessageListResponse.SourceBody::retrievedAt)
+                .containsExactly("2026-10-23T09:00:00+09:00", null);
+    }
+
+    @Test
+    void 실거래_출처는_상세_화면_조건_transactionFilter를_그대로_준다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "PUBLIC_DATA"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REAL_ESTATE_TRANSACTION","sourceId":null,"reportId":null,
+                  "title":"실거래가","sectionLabel":"최근 6개월","url":null,
+                  "sourceAt":"2026-10-01",
+                  "transactionFilter":{"exclusiveArea":84.97,"fromDate":"2026-04-30"}},
+                 {"sourceType":"REPORT","sourceId":48,"reportId":48,"title":"임장 리포트"}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources.get(0).transactionFilter())
+                .isEqualTo(new ChatbotMessageListResponse.TransactionFilterBody(84.97, "2026-04-30"));
+        assertThat(sources.get(0).referenceId()).isNull();
+        assertThat(sources.get(1).transactionFilter()).isNull();
+    }
+
+    @Test
+    void sourceAt이_없거나_이전에_저장된_행은_observedAt이_null이다() {
+        ChatbotMessage message = message(
+                1L, ChatbotMessageRole.ASSISTANT,
+                ChatbotMessageStatus.COMPLETED, "답변", "REPORT"
+        );
+        ReflectionTestUtils.setField(message, "sourcesJson", """
+                [{"sourceType":"REPORT","sourceId":48,"reportId":48,
+                  "title":"임장 리포트","sectionLabel":"교통","url":null},
+                 {"sourceType":"WEB","title":"공개 자료","url":"https://example.com/b",
+                  "sourceAt":null}]
+                """);
+        givenPage(List.of(message), false, null);
+
+        List<ChatbotMessageListResponse.SourceBody> sources =
+                getMessages(null, 20).content().get(0).sources();
+
+        assertThat(sources).hasSize(2);
+        assertThat(sources).extracting(ChatbotMessageListResponse.SourceBody::observedAt)
+                .containsOnlyNulls();
     }
 
     @Test

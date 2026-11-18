@@ -1,0 +1,38 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318   # published only as 127.0.0.1:4318 on the host
+
+processors:
+  batch: {}
+  # Defense in depth: drop attributes that could carry text even though the runner never sends them.
+  attributes/strip:
+    actions:
+      - {key: prompt, action: delete}
+      - {key: user.email, action: delete}
+      - {key: gen_ai.prompt, action: delete}
+      - {key: gen_ai.completion, action: delete}
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889       # Claude Code native OTel metrics, if enabled for a POC run
+    metric_expiration: 720h
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [attributes/strip, batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]

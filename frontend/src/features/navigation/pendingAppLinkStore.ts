@@ -22,18 +22,41 @@ export function parsePendingReportId(pathname: string): string | null {
   return String(reportId);
 }
 
+export function parsePendingPresaleId(pathname: string): string | null {
+  const match = /^(?:\/\(app\))?\/presale\/([1-9]\d*)$/.exec(pathname);
+  if (!match || !Number.isSafeInteger(Number(match[1]))) return null;
+  return match[1]!;
+}
+export function pendingLoginPath(params: {
+  returnToReportId?: unknown;
+  returnToPresaleId?: unknown;
+}): string | null {
+  const report = Array.isArray(params.returnToReportId)
+    ? params.returnToReportId[0]
+    : params.returnToReportId;
+  if (typeof report === 'string' && parsePendingReportId(`/open/report/${report}`))
+    return `/open/report/${report}`;
+  const presale = params.returnToPresaleId;
+  return typeof presale === 'string' && parsePendingPresaleId(`/presale/${presale}`)
+    ? `/presale/${presale}`
+    : null;
+}
+
 export const usePendingAppLinkStore = create<PendingAppLinkState>((set, get) => ({
   pendingRoute: null,
 
   capturePath: (pathname) => {
     const reportId = parsePendingReportId(pathname);
-    if (!reportId) return false;
+    const presaleId = parsePendingPresaleId(pathname);
+    if (!reportId && !presaleId) return false;
 
     set({
-      pendingRoute: {
-        pathname: '/(app)/report/[reportId]',
-        params: { reportId },
-      },
+      pendingRoute: reportId
+        ? {
+            pathname: '/(app)/report/[reportId]',
+            params: { reportId },
+          }
+        : { pathname: '/(app)/presale/[id]', params: { id: presaleId! } },
     });
     return true;
   },

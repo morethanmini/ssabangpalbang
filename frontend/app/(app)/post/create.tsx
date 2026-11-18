@@ -7,6 +7,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   Pressable,
   ScrollView,
@@ -31,6 +32,7 @@ import {
 } from '@/constants/colors';
 import { useApartmentRegionSearch } from '@/features/apartment/api/useApartmentSearch';
 import type { CommunityBoardType } from '@/features/community/api/types';
+import { EMPTY_POST_DRAFT, hasPostDraftChanges, type PostDraftValues } from '@/features/community/postDraftChanges';
 import { useCommunityPost } from '@/features/community/api/useCommunityPost';
 import {
   useCreateCommunityPost,
@@ -81,9 +83,16 @@ function categoryForBoard(boardType: CommunityBoardType): Category {
 }
 
 export default function CreatePostScreen() {
-  const { postId: postIdParam } = useLocalSearchParams<{
+  const { postId: postIdParam, recruitStudyId: recruitStudyIdParam } = useLocalSearchParams<{
     postId?: string | string[];
+    recruitStudyId?: string | string[];
   }>();
+  // MENTOR-06: 스터디 관리 화면에서 넘어오면 그 스터디의 모집글을 쓴다. 게시판·단지는 고르지 않는다.
+  const rawRecruitStudyId = Array.isArray(recruitStudyIdParam)
+    ? recruitStudyIdParam[0]
+    : recruitStudyIdParam;
+  const recruitStudyId =
+    rawRecruitStudyId && /^\d+$/.test(rawRecruitStudyId) ? Number(rawRecruitStudyId) : undefined;
   const rawPostId = Array.isArray(postIdParam) ? postIdParam[0] : postIdParam;
   const parsedPostId =
     rawPostId && /^\d+$/.test(rawPostId) ? Number(rawPostId) : undefined;
@@ -104,6 +113,7 @@ export default function CreatePostScreen() {
   // 아예 보내지 않아(백엔드는 fileIds 미포함 시 기존 첨부를 그대로 유지) 불필요한
   // 삭제·재생성을 피합니다.
   const initialFileIdsRef = useRef<number[]>([]);
+  const initialDraftRef = useRef<PostDraftValues>(EMPTY_POST_DRAFT);
   const postQuery = useCommunityPost(
     isEditRequested ? editPostId : undefined,
   );
@@ -117,7 +127,8 @@ export default function CreatePostScreen() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
-  const [shouldGoBack, setShouldGoBack] = useState(false);
+  const [swipeExitRequest, setSwipeExitRequest] = useState(0);
+  const handledSwipeExit = useRef(0);
   // 정보게시판 글에만 붙이는 연결 아파트(선택). 자유게시판으로 바꾸면 초기화한다.
   const [selectedApartment, setSelectedApartment] = useState<{
     apartmentId: number;
@@ -128,6 +139,8 @@ export default function CreatePostScreen() {
   const isInformationBoard = category === '정보게시판';
   const apartmentSearch = useApartmentRegionSearch({ keyword: apartmentQuery });
   const apartmentResults = apartmentSearch.data?.content ?? [];
+  const showApartmentRetry = apartmentQuery.trim().length > 0 && apartmentSearch.isError &&
+    !apartmentSearch.isFetching && apartmentResults.length === 0;
 
   // edge-to-edge + New Arch에선 adjustResize가 창을 줄여주지 않아 키보드가 하단 바를 덮음.
   // reanimated useAnimatedKeyboard로 키보드 높이를 UI 스레드에서 구독 → 화면 전체를 그만큼 위로
@@ -154,10 +167,12 @@ export default function CreatePostScreen() {
   const canRenderEditor =
     !isEditRequested ||
     (editPost !== undefined && editPost.permissions.canEdit);
+  // 모집글은 새로 쓸 때도 고칠 때도 게시판·단지가 스터디에 묶여 있다.
+  const isRecruit = recruitStudyId !== undefined || editPost?.boardType === 'RECRUIT';
   const isUploadingPhoto = photos.some((photo) => photo.status === 'uploading');
   const canSubmit = Boolean(
     canRenderEditor &&
-      category &&
+      (category || isRecruit) &&
       hasVisibleText(title) &&
       hasVisibleText(body) &&
       !isUploadingPhoto &&
@@ -202,6 +217,8 @@ export default function CreatePostScreen() {
       })),
     );
     initialFileIdsRef.current = existing.map((item) => item.fileId);
+    initialDraftRef.current = { title: editPost.title, body: editPost.content, category: categoryForBoard(editPost.boardType),
+      apartmentId: editPost.apartment?.apartmentId, photoIds: initialFileIdsRef.current };
   }, [editPost, editPostId]);
 
   const uploadPhoto = useCallback(
@@ -299,7 +316,7 @@ export default function CreatePostScreen() {
     setPhotos((current) => current.filter((photo) => photo.key !== key));
   }, []);
 
-  const goBack = useCallback(() => {
+  const leaveEditor = useCallback(() => {
     if (isNavigatingRef.current) {
       return;
     }
@@ -314,20 +331,37 @@ export default function CreatePostScreen() {
     router.replace('/(app)/(tabs)/community');
   }, [router]);
 
+  const goBack = useCallback(() => {
+    if (isSubmittingRef.current) return;
+    const dirty = hasPostDraftChanges(initialDraftRef.current, {
+      category, title, body, apartmentId: selectedApartment?.apartmentId,
+      photoIds: photos.map(p => p.status === 'ready' ? p.fileId : null),
+    });
+    if (!dirty) return leaveEditor();
+    appAlert('작성 중인 글을 닫을까요?', '나가면 저장하지 않은 내용이 사라져요.', [
+      { text: '계속 작성', style: 'cancel' },
+      { text: '나가기', style: 'destructive', onPress: leaveEditor },
+    ]);
+  }, [body, category, leaveEditor, photos, selectedApartment, title]);
+
+  useFocusEffect(useCallback(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
+    return () => sub.remove();
+  }, [goBack]));
+
   useFocusEffect(
     useCallback(() => {
       isNavigatingRef.current = false;
-      setShouldGoBack(false);
     }, []),
   );
 
-  useEffect(() => {
-    if (!shouldGoBack) {
-      return;
-    }
 
+  // Gesture 팩토리에서는 이탈 이벤트만 발행하고, 최신 폼 검사는 이벤트마다 한 번만 한다.
+  useEffect(() => {
+    if (swipeExitRequest === handledSwipeExit.current) return;
+    handledSwipeExit.current = swipeExitRequest;
     goBack();
-  }, [goBack, shouldGoBack]);
+  }, [swipeExitRequest, goBack]);
 
   const communitySwipeGesture = useMemo(
     () =>
@@ -344,7 +378,7 @@ export default function CreatePostScreen() {
             translationX >= SWIPE_FAST_DISTANCE_THRESHOLD && velocityX >= SWIPE_VELOCITY_THRESHOLD;
 
           if (isClearlyHorizontal && (meetsDistance || meetsVelocity)) {
-            setShouldGoBack(true);
+            setSwipeExitRequest((request) => request + 1);
           }
         }),
     [],
@@ -365,7 +399,7 @@ export default function CreatePostScreen() {
     const selectedCategory = CATEGORIES.find(
       (item) => item.label === category,
     );
-    if (!selectedCategory) {
+    if (!selectedCategory && !isRecruit) {
       isSubmittingRef.current = false;
       return;
     }
@@ -376,7 +410,29 @@ export default function CreatePostScreen() {
 
     try {
       let result;
-      if (isEditRequested && editPostId !== undefined) {
+      if (isRecruit) {
+        // 모집글은 제목·본문·사진만 보낸다. 게시판·단지를 보내면 서버가 거절한다.
+        const initial = initialFileIdsRef.current;
+        const unchanged =
+          readyFileIds.length === initial.length &&
+          readyFileIds.every((id, index) => id === initial[index]);
+        result =
+          isEditRequested && editPostId !== undefined
+            ? await updateMutation.mutateAsync({
+                title: title.trim(),
+                content: body.trim(),
+                ...(unchanged ? {} : { fileIds: readyFileIds }),
+              })
+            : await createMutation.mutateAsync({
+                boardType: 'RECRUIT',
+                studyId: recruitStudyId,
+                title: title.trim(),
+                content: body.trim(),
+                ...(readyFileIds.length > 0 ? { fileIds: readyFileIds } : {}),
+              });
+      } else if (!selectedCategory) {
+        return;
+      } else if (isEditRequested && editPostId !== undefined) {
         // 사진을 하나도 안 바꿨으면 fileIds를 생략해 기존 첨부를 그대로 유지시킵니다.
         const initial = initialFileIdsRef.current;
         const unchanged =
@@ -502,6 +558,9 @@ export default function CreatePostScreen() {
 
                 <View style={styles.section}>
                   <Text style={styles.label}>카테고리</Text>
+                  {isRecruit ? (
+                    <Text style={styles.label}>스터디 모집글 (단지는 스터디를 따라가요)</Text>
+                  ) : (
                   <View style={styles.categoryList}>
                     {CATEGORIES.map((item) => {
                       const isSelected = category === item.label;
@@ -536,9 +595,10 @@ export default function CreatePostScreen() {
                       );
                     })}
                   </View>
+                  )}
                 </View>
 
-                {isInformationBoard ? (
+                {isInformationBoard && !isRecruit ? (
                   <View style={styles.section}>
                     <Text style={styles.label}>어떤 단지 이야기예요? (선택)</Text>
                     {selectedApartment ? (
@@ -558,25 +618,35 @@ export default function CreatePostScreen() {
                       </View>
                     ) : (
                       <>
-                        <TextInput
-                          accessibilityLabel="아파트 검색"
-                          onBlur={() => {
-                            setIsInputFocused(false);
-                          }}
-                          onChangeText={setApartmentQuery}
-                          onFocus={() => {
-                            setIsInputFocused(true);
-                          }}
-                          placeholder="아파트 이름으로 검색"
-                          placeholderTextColor={MUTED_TEXT_COLOR}
-                          returnKeyType="search"
-                          style={styles.titleInput}
-                          value={apartmentQuery}
-                        />
+                        <View style={styles.aptSearchField}>
+                          <TextInput
+                            accessibilityLabel="아파트 검색"
+                            onBlur={() => setIsInputFocused(false)}
+                            onChangeText={setApartmentQuery}
+                            onFocus={() => setIsInputFocused(true)}
+                            placeholder="아파트 이름으로 검색"
+                            placeholderTextColor={MUTED_TEXT_COLOR}
+                            returnKeyType="search"
+                            style={[styles.titleInput, styles.aptSearchInput]}
+                            value={apartmentQuery}
+                          />
+                          {showApartmentRetry && (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="단지 검색 다시 시도"
+                              onPress={() => void apartmentSearch.refetch()}
+                              style={({ pressed }) => [styles.aptRetry, pressed && styles.pressed]}
+                            >
+                              <Text style={styles.aptRetryLabel}>다시 시도</Text>
+                            </Pressable>
+                          )}
+                        </View>
                         {apartmentQuery.trim().length > 0 ? (
                           <View style={styles.aptResults}>
                             {apartmentSearch.isFetching && apartmentResults.length === 0 ? (
                               <Text style={styles.aptHint}>검색 중…</Text>
+                            ) : showApartmentRetry ? (
+                              <Text accessibilityLiveRegion="polite" style={styles.aptHint}>단지를 불러오지 못했어요.</Text>
                             ) : apartmentResults.length === 0 ? (
                               <Text style={styles.aptHint}>검색 결과가 없어요.</Text>
                             ) : (
@@ -961,6 +1031,21 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSansKR_600SemiBold',
     backgroundColor: SOFT_INPUT_BG,
   },
+  aptSearchField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: SOFT_INPUT_BG,
+    borderRadius: 16,
+  },
+  aptSearchInput: { flex: 1, minWidth: 0 },
+  aptRetry: {
+    minHeight: 48,
+    minWidth: 48,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  aptRetryLabel: { color: INK_COLOR, fontSize: 14, fontFamily: 'IBMPlexSansKR_600SemiBold' },
   aptSelected: {
     flexDirection: 'row',
     alignItems: 'center',

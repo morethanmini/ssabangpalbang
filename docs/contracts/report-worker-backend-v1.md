@@ -152,6 +152,19 @@ AI-004 `ReportNormalizationSource` 전체. TEXT/STT 원문 **로그 금지**.
   Worker는 terminal fail 저장 후 Kafka offset을 COMMIT한다.
 - 권위 관계가 유효하면 삭제 기록, 빈 TEXT, 미완료 STT, 사용할 수 없는 PHOTO도
   `200` 원본에 포함한다. AI-004가 제외 사유와 품질 이슈를 판정한다.
+- AI-006(2026-11-10): 사진 초안을 적용해 만든 TEXT·PHOTO 기록에만
+  `fieldRecords[].photoObservation`을 붙인다. 직접 쓴 기록에는 **필드 자체가 없다**(null로 보내지 않음).
+  - `{ draftId, observationId, suggestionVersion, photoFileId, userEdited }`
+  - `observationId`: 적용할 때 쓴 추천 관찰 ID. 사용자가 추천 없이 직접 고른 항목이면 `null`
+  - `userEdited`: TEXT 기록이 AI 관찰 원문과 다르면 `true`. PHOTO 기록·직접 고른 항목은 `null`.
+    AI 관찰 원문 자체는 보내지 않는다.
+  - 고르지 않은 추천, 취소한 초안, 적용하지 않은 초안은 `field_record`가 되지 않으므로 입력에 나오지 않는다.
+    분석이 대체 결과(`FALLBACK`)로 끝난 초안도 적용하지 않으면 나오지 않는다. 사용자가 직접 문장을 써서
+    적용하면 사용자가 확정한 문장이므로 `observationId`가 `null`인 기록으로 나온다.
+  - AI는 같은 `draftId`+`observationId`를 한 관찰로 보고, 같은 category에서 근거 하나로만 쓴다.
+    결과 evidence는 지금처럼 TEXT `sourceId`로 돌아오므로 `sourceId`→`field_record`→초안으로 역추적한다.
+  - `schemaVersion`은 1 그대로(선택 필드 추가). AI 입력 스키마가 모르는 필드를 거절하므로
+    **AI를 백엔드와 같이 또는 먼저 배포**해야 한다. 예시: `contracts/ai-004/report_normalization_photo_observation_*.json`.
 
 ### PATCH `/internal/v1/reports/{reportId}/progress`
 
@@ -171,6 +184,11 @@ AI-004 `ReportNormalizationSource` 전체. TEXT/STT 원문 **로그 금지**.
 ### PUT `/internal/v1/reports/{reportId}/complete`
 
 - `generationResult` / `evidenceResult` 전체 전달 (축약 금지)
+- 선택 필드 `generation`(FE-013): 결과 문구의 생성 정보. `generationResult` 안이 아니라 옆에 둔다(공개 `result_json`에 모델 정보를 넣지 않으려고).
+  `{"mode": "LLM", "provider": "gms-gemini", "modelName": "요청 모델명", "modelVersion": "응답 모델 버전 또는 null", "promptVersion": "sha256-프롬프트 모듈 해시"}`.
+  의견 부족 고정 문구는 `{"mode": "STATIC"}`이며 모델·프롬프트 값을 가질 수 없다. 문자열은 200자 이하, 모르는 필드는 `400`.
+  Backend는 `report.generation_json`에 저장하고 멱등 판정(payload hash)에는 넣지 않는다. 구버전 Worker의 `null`·누락을 허용한다.
+  배포 순서: Backend가 모르는 필드를 거부하므로 Backend를 먼저(또는 함께) 배포한다.
 - 결과와 근거 저장, `status=DONE`, `progressStage=COMPLETED`, 완료 시각을
   한 트랜잭션에서 원자적으로 반영한다.
 - 응답: body 없는 정확한 `204`

@@ -9,6 +9,7 @@ import com.ssafy.ssabangpalbang.community.dto.response.PostListItemResponse;
 import com.ssafy.ssabangpalbang.community.dto.response.PostListResponse;
 import com.ssafy.ssabangpalbang.community.repository.PostAttachmentRepository;
 import com.ssafy.ssabangpalbang.community.repository.PostCommandRepository;
+import com.ssafy.ssabangpalbang.community.repository.PostListFilter;
 import com.ssafy.ssabangpalbang.community.repository.PostQueryRepository;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostDetailRow;
 import com.ssafy.ssabangpalbang.community.repository.projection.PostInteractionRow;
@@ -22,6 +23,7 @@ import com.ssafy.ssabangpalbang.media.service.MediaFileQueryPort;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -69,6 +71,9 @@ class PostQueryServiceTest {
     @Mock
     private PostCursorCodec postCursorCodec;
 
+    @Mock
+    private MemberBlockRepository memberBlockRepository;
+
     private PostQueryService postQueryService;
 
     @BeforeEach
@@ -80,7 +85,8 @@ class PostQueryServiceTest {
                 postAttachmentRepository,
                 mediaFileQueryPort,
                 postResponseAssembler,
-                postCursorCodec
+                postCursorCodec,
+                memberBlockRepository
         );
     }
 
@@ -92,7 +98,8 @@ class PostQueryServiceTest {
         when(postCursorCodec.filterHash(
                 null,
                 PostSort.LATEST,
-                null
+                null,
+                ""
         )).thenReturn("filter-hash");
         Instant createdAt = Instant.parse("2026-07-29T07:30:00Z");
         List<PostListKeyRow> fetchedKeys = IntStream.range(0, 21)
@@ -107,7 +114,9 @@ class PostQueryServiceTest {
                 PostSort.LATEST,
                 null,
                 null,
-                21
+                21,
+                List.of(),
+                PostListFilter.NONE
         )).thenReturn(fetchedKeys);
         List<PostListKeyRow> pageKeys =
                 fetchedKeys.subList(0, 20);
@@ -174,14 +183,17 @@ class PostQueryServiceTest {
         when(postCursorCodec.filterHash(
                 BoardType.FREE,
                 PostSort.LATEST,
-                "없는 검색어"
+                "없는 검색어",
+                ""
         )).thenReturn("filter-hash");
         when(postQueryRepository.findListKeys(
                 BoardType.FREE,
                 PostSort.LATEST,
                 "없는 검색어",
                 null,
-                21
+                21,
+                List.of(),
+                PostListFilter.NONE
         )).thenReturn(List.of());
         when(postQueryRepository.findListCards(List.of()))
                 .thenReturn(List.of());
@@ -369,6 +381,28 @@ class PostQueryServiceTest {
                 postQueryRepository,
                 postResponseAssembler
         );
+    }
+
+    @Test
+    void 차단한_작성자의_글_상세는_없는_글로_다룬다() {
+        Member member = activeMember();
+        when(memberRepository.findById(7L))
+                .thenReturn(Optional.of(member));
+        when(postCommandRepository.incrementViewCountIfVisible(154L))
+                .thenReturn(OptionalLong.of(25L));
+        PostDetailRow row = mock(PostDetailRow.class);
+        when(row.authorId()).thenReturn(9L);
+        when(postQueryRepository.findVisibleDetail(154L))
+                .thenReturn(Optional.of(row));
+        when(memberBlockRepository.exists(7L, 9L)).thenReturn(true);
+
+        assertThatThrownBy(() ->
+                postQueryService.getDetail(7L, 154L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception ->
+                        ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.POST_NOT_FOUND);
+        verifyNoInteractions(postResponseAssembler);
     }
 
     private Member activeMember() {

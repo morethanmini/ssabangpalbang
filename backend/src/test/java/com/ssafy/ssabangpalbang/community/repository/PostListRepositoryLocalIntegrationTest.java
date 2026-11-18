@@ -96,7 +96,8 @@ class PostListRepositoryLocalIntegrationTest {
                         PostSort.LATEST,
                         marker + " 100%_",
                         null,
-                        2
+                        2,
+                        List.of()
                 );
         assertThat(firstPage)
                 .extracting(PostListKeyRow::postId)
@@ -112,7 +113,8 @@ class PostListRepositoryLocalIntegrationTest {
                                 lowerTieId,
                                 "hash"
                         ),
-                        2
+                        2,
+                        List.of()
                 );
         assertThat(secondPage)
                 .extracting(PostListKeyRow::postId)
@@ -142,7 +144,8 @@ class PostListRepositoryLocalIntegrationTest {
                         PostSort.HOT,
                         marker,
                         null,
-                        10
+                        10,
+                        List.of()
                 );
 
         assertThat(result)

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Harness POC</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e7ec;--ok:#12805c;--fail:#c4320a;
+--warn:#b54708;--plan:#3e63dd;--off:#98a2b3;--accent:#3e63dd}
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--card:#1a1d24;--ink:#e6e8ec;--muted:#98a2b3;--line:#2c313c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,"Segoe UI","Malgun Gothic",sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:16px;margin:0}header .tag{font-size:12px;color:var(--muted)}
+nav button{background:none;border:0;color:var(--muted);padding:6px 10px;cursor:pointer;font:inherit}
+nav button.on{color:var(--ink);border-bottom:2px solid var(--accent)}
+main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px 20px;max-width:1400px;margin:auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+select,input{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+.modes{display:flex;gap:6px}.modes label{flex:1;margin:0;padding:8px;border:1px solid var(--line);border-radius:6px;text-align:center;cursor:pointer;color:var(--ink)}
+.modes input{display:none}.modes input:checked+span{font-weight:600;color:var(--accent)}
+button.run{margin-top:14px;width:100%;padding:10px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button.run:disabled{opacity:.5;cursor:not-allowed}
+.note{font-size:12px;color:var(--muted);margin-top:8px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.phase{flex:1 1 150px;border:1px solid var(--line);border-radius:8px;padding:10px;position:relative;background:var(--bg)}
+.phase h3{margin:0 0 4px;font-size:13px}.phase .st{font-size:12px;font-weight:600}
+.phase .kv{font-size:12px;color:var(--muted)}
+.SUCCEEDED .st{color:var(--ok)}.FAILED .st{color:var(--fail)}.BLOCKED .st{color:var(--warn)}
+.PLANNED .st{color:var(--plan)}.NOT_IMPLEMENTED{opacity:.55;border-style:dashed}.NOT_IMPLEMENTED .st{color:var(--off)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500}tr.sel{background:var(--bg)}tbody tr{cursor:pointer}
+.row{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px}.stat{min-width:120px}.stat b{display:block;font-size:18px}
+.stat span{font-size:12px;color:var(--muted)}a{color:var(--accent)}
+.hidden{display:none}pre{white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:6px;overflow:auto}
+</style>
+</head>
+<body>
+<header><h1>Agent Harness POC</h1><span class="tag">S15P31F104-277 · 개발팀 전용 · 127.0.0.1</span>
+<nav><button data-tab="pipeline" class="on">Pipeline</button><button data-tab="compare">Before/After</button></nav>
+<span style="margin-left:auto" class="tag" id="links"></span></header>
+<main id="pipeline">
+  <section class="card">
+    <label>과제(작업 명세)</label><select id="task"></select>
+    <div class="note" id="taskInfo"></div>
+    <label>조건</label>
+    <select id="arm"><option value="after">After · 하네스</option><option value="before">Before · 단일 에이전트</option></select>
+    <label>모드</label>
+    <div class="modes" id="modes"></div>
+    <button class="run" id="run">Run Pipeline</button>
+    <div class="note" id="runNote"></div>
+    <div class="note">이 패널에는 push·MR·병합·배포·DB·reset·작업 폴더 삭제 기능이 없습니다.</div>
+  </section>
+  <section>
+    <div class="card"><div class="row" id="summary"></div><div class="flow" id="flow"></div>
+      <div class="note" id="actions"></div></div>
+    <div class="card" style="margin-top:16px"><table><thead><tr><th>실행</th><th>과제</th><th>조건</th><th>모드</th><th>상태</th><th>시간</th></tr></thead><tbody id="runs"></tbody></table></div>
+  </section>
+</main>
+<main id="compare" class="hidden" style="grid-template-columns:1fr">
+  <section class="card"><div class="note" id="cmpNote"></div><div id="cmp"></div></section>
+</main>
+<script>
+const TOKEN="__TOKEN__";let CFG=null,SEL=null;
+const $=s=>document.querySelector(s);
+const fmt=v=>v==null?'미측정':esc(v);
+const sec=ms=>typeof ms!=='number'?'미측정':(ms/1000).toFixed(1)+'s';
+const STATES=['SUCCEEDED','FAILED','BLOCKED','PLANNED','NOT_IMPLEMENTED','RUNNING','VERIFIED'];
+const cls=s=>STATES.includes(s)?s:'';
+async function api(p,o={}){const r=await fetch(p,{...o,headers:{'Content-Type':'application/json','X-AgentPoc-Token':TOKEN}});return [r.status,await r.json()];}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function init(){
+  [,CFG]=await api('/api/config');
+  $('#modes').innerHTML=['verify','execute'].map(m=>`<label><input type="radio" name="mode" value="${m}" ${m==='verify'?'checked':''} ${CFG.modes.includes(m)?'':'disabled'}><span>${m==='verify'?'검증 모드':'실행 모드'}${CFG.modes.includes(m)?'':' (꺼짐)'}</span></label>`).join('');
+  $('#links').innerHTML=`<a href="${CFG.grafana.overview}" target="_blank" rel="noopener">Grafana 개요</a> · <a href="${CFG.grafana.compare}" target="_blank" rel="noopener">비교</a> · <a href="${CFG.grafana.history}" target="_blank" rel="noopener">하네스 이력</a>`;
+  $('#runNote').textContent=CFG.allow_llm?'LLM 호출 허용됨(유료).':'LLM 호출 꺼짐: 실행 모드에서 에이전트 단계는 BLOCKED(LLM_NOT_APPROVED)로 기록됩니다.';
+  const [,tasks]=await api('/api/tasks');
+  $('#task').innerHTML=tasks.map(t=>`<option value="${esc(t.task_id)}">${esc(t.task_id)} · ${esc(t.title)}</option>`).join('');
+  const info=()=>{const t=tasks.find(x=>x.task_id===$('#task').value);$('#taskInfo').textContent=t?`${t.area} · 난이도 ${t.difficulty} · 상태 ${t.status} · 원본 ${t.source_mr||'-'}`:''};
+  $('#task').onchange=info;info();
+  // Deep link from Grafana: the root span carries agentpoc.run_id -> /#run=<run_id>
+  const h=location.hash.match(/^#run=([ab]\d{10}-[0-9a-f]{6})$/);if(h)SEL=h[1];
+  drawFlow(null);refresh();setInterval(refresh,4000);
+}
+const PURPOSE={experiment:'실험 실행',['scoring-check']:'채점 경로 검증(LLM 없음, 실험 표본 아님)'};
+function drawFlow(run){
+  const arm=run?run.arm:$('#arm').value;const roles=CFG.roles[arm];
+  const phases=run?run.phases:roles.map(r=>({...r,attempts:[]}));
+  $('#flow').innerHTML=phases.map(p=>{const a=p.attempts[p.attempts.length-1];const st=p.implemented?(a?a.status:'대기'):'NOT_IMPLEMENTED';
+    const t=a&&a.tokens||{};const tests=a&&a.tests;
+    return `<div class="phase ${cls(st)}"><h3>${esc(p.label)}</h3><div class="st">${st==='NOT_IMPLEMENTED'?'미구현':esc(st)}</div>
+    ${a?`<div class="kv">시간 ${sec(a.duration_ms)} · 시도 ${p.attempts.length}</div><div class="kv">토큰 in ${fmt(t.input)} / out ${fmt(t.output)}</div>
+    ${typeof a.cost_usd_estimate==='number'?`<div class="kv">비용 $${a.cost_usd_estimate.toFixed(4)}(추정)</div>`:''}
+    ${tests?`<div class="kv">테스트 ${fmt(tests.passed)}/${fmt(tests.failed)} 실패</div>`:''}
+    ${a.error_class?`<div class="kv">원인 ${esc(a.error_class)}</div>`:''}`:`<div class="kv">${esc(p.note||'')}</div>`}</div>`}).join('');
+  if(!run){$('#summary').innerHTML='';$('#actions').innerHTML='';return}
+  const tok=run.phases.flatMap(p=>p.attempts).map(a=>a.tokens&&a.tokens.input).filter(v=>typeof v==='number');
+  $('#summary').innerHTML=`<div class="stat"><b>${esc(run.status)}</b><span>${esc(run.run_id)}</span></div>
+  <div class="stat"><b>${sec(run.duration_ms)}</b><span>전체 시간</span></div>
+  <div class="stat"><b>${tok.length?tok.reduce((a,b)=>a+b,0):'미측정'}</b><span>입력 토큰(측정분)</span></div>
+  <div class="stat"><b>${run.phases.reduce((n,p)=>n+Math.max(0,p.attempts.length-1),0)}</b><span>재시도</span></div>
+  <div class="stat"><b>${fmt(run.guard_violations)}</b><span>가드 거부</span></div>
+  <div class="stat"><b>${esc(run.mode==='verify'?'정의 점검(실행 없음)':(PURPOSE[run.purpose||'experiment']||'-'))}</b><span>실행 목적 · ${esc(run.experiment_id||'-')}</span></div>
+  <div class="stat"><b style="font-size:12px">${esc(run.trace_id||'-')}</b><span>trace_id(Tempo·Grafana와 같은 값)</span></div>`;
+  const failed=run.mode==='execute'&&['FAILED','BLOCKED'].includes(run.status)&&CFG.modes.includes('execute');
+  const tid=/^[0-9a-f]{32}$/.test(run.trace_id)?run.trace_id:'';
+  $('#actions').innerHTML=(tid?`<a href="${esc(CFG.grafana.trace.replace('TRACE_ID',tid))}" target="_blank" rel="noopener">trace 보기</a>`:'')+
+   (failed?` · <button id="resume">실패 단계부터 재개</button>`:'')+(run.mode==='execute'?` · 작업 폴더는 러너 실행 폴더 아래에 남습니다(삭제는 직접).`:'');
+  if(failed)$('#resume').onclick=async()=>{const [s,b]=await api(`/api/runs/${encodeURIComponent(run.run_id)}/resume`,{method:'POST',body:'{}'});if(s!==200)alert(b.error);refresh()};
+}
+let LAST='';
+async function refresh(){
+  const [,runs]=await api('/api/runs');
+  const sig=JSON.stringify(runs)+SEL;if(sig===LAST)return;LAST=sig;  // redraw only on change
+  $('#runs').innerHTML=runs.map(r=>`<tr data-id="${esc(r.run_id)}" class="${SEL===r.run_id?'sel':''}"><td>${esc(r.run_id)}</td><td>${esc(r.task_id)}</td><td>${esc(r.arm)}</td><td>${r.mode==='verify'?'검증':'실행'}</td><td>${esc(r.status)}</td><td>${sec(r.duration_ms)}</td></tr>`).join('');
+  document.querySelectorAll('#runs tr').forEach(tr=>tr.onclick=()=>{SEL=tr.dataset.id;history.replaceState(null,'','#run='+SEL);show()});
+  if(SEL)show();
+}
+async function show(){const [s,run]=await api('/api/runs/'+encodeURIComponent(SEL));if(s===200)drawFlow(run)}
+$('#arm').onchange=()=>{SEL=null;drawFlow(null)};
+$('#run').onclick=async()=>{
+  const mode=document.querySelector('input[name=mode]:checked').value;$('#run').disabled=true;
+  const [s,b]=await api('/api/runs',{method:'POST',body:JSON.stringify({task_id:$('#task').value,arm:$('#arm').value,mode})});
+  $('#run').disabled=false;if(s>=400){alert(b.error);return}if(b.run_id){SEL=b.run_id}refresh();
+};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=async()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  $('#pipeline').classList.toggle('hidden',b.dataset.tab!=='pipeline');$('#compare').classList.toggle('hidden',b.dataset.tab!=='compare');
+  if(b.dataset.tab==='compare'){const [,c]=await api('/api/compare');
+    $('#cmpNote').textContent=`채점 완료 표본 ${c.samples}건 · 과제·조건별 최소 ${c.min_samples}건 · Before = ${c.before_label} · 비용은 CLI 추정`;
+    $('#cmp').innerHTML='<pre>'+esc(c.markdown)+'</pre>';}
+});
+init();
+</script>
+</body>
+</html>

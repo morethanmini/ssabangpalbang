@@ -11,6 +11,13 @@ const landing = require(fileURLToPath(landingScriptUrl));
 const readAsset = (relativePath) =>
   readFileSync(new URL(`../../../../${relativePath}`, import.meta.url), 'utf8');
 
+test('ID 없는 앱 내 공유 경로는 잘못된 ID와 같은 복구 화면을 연다', () => {
+  const index = readAsset('frontend/app/(app)/open/report/index.tsx');
+  const detail = readAsset('frontend/app/(app)/open/report/[reportId].tsx');
+  assert.match(index, /InvalidReportLink as default/);
+  assert.match(detail, /<InvalidReportLink\s*\/>/);
+});
+
 test('대상 Android 앱만 설치된 관련 앱으로 판정한다', () => {
   assert.equal(
     landing.isTargetAppInstalled([
@@ -120,5 +127,5 @@ test('정적 랜딩은 공유 URL과 앱 진입 URL을 분리한다', () => {
   ]);
   assert.doesNotMatch(manifest, /example\.com\/apps\/ssabangpalbang/);
   assert.match(manifest, /"id": "com\.ssafy\.ssabangpalbang"/);
-  assert.match(nginx, /return 302 https:\/\/i15a701\.p\.ssafy\.io\/report\/\$report_id\?install=1;/);
+  assert.match(nginx, /return 302 https:\/\/ssabangpalbang\.kr\/report\/\$report_id\?install=1;/);
 });

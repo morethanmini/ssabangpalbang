@@ -10,6 +10,7 @@ import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.Fie
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.IncompleteSttJobRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.ParticipantRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.PhotoFileRow;
+import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.PhotoObservationRow;
 import com.ssafy.ssabangpalbang.report.repository.ReportInputQueryRepository.Snapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -121,7 +122,21 @@ public class ReportInputService {
                 toPhotoFile(row.photoFile()),
                 toSeoul(row.deletedAt()),
                 toSeoul(row.recordedAt()),
-                toSeoul(row.updatedAt())
+                toSeoul(row.updatedAt()),
+                toPhotoObservation(row.photoObservation())
+        );
+    }
+
+    private ReportInputResponse.PhotoObservation toPhotoObservation(PhotoObservationRow row) {
+        if (row == null) {
+            return null;
+        }
+        return new ReportInputResponse.PhotoObservation(
+                row.draftId(),
+                row.observationId(),
+                row.suggestionVersion(),
+                row.photoFileId(),
+                row.userEdited()
         );
     }
 

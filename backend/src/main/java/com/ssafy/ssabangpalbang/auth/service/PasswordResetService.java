@@ -11,6 +11,7 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.member.service.MemberWithdrawalRecoveryService;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -49,6 +50,7 @@ public class PasswordResetService {
     private final PasswordResetCodeStore passwordResetCodeStore;
     private final ApplicationEventPublisher eventPublisher;
     private final Validator validator;
+    private final MemberWithdrawalRecoveryService memberWithdrawalRecoveryService;
 
     /**
      * 재설정 코드 발송을 요청한다. 계정 존재 여부를 노출하지 않기 위해 대상이 없거나
@@ -110,7 +112,7 @@ public class PasswordResetService {
                     ErrorCode.AUTH_PASSWORD_LOGIN_NOT_AVAILABLE
             );
         }
-        if (member.getStatus() != MemberStatus.ACTIVE) {
+        if (!isActiveOrRestorable(member)) {
             throw new BusinessException(ErrorCode.AUTH_MEMBER_WITHDRAWN);
         }
 
@@ -156,8 +158,15 @@ public class PasswordResetService {
     }
 
     private boolean canResetPassword(Member member) {
-        return member.getPasswordHash() != null
-                && member.getStatus() == MemberStatus.ACTIVE;
+        return member.getPasswordHash() != null && isActiveOrRestorable(member);
+    }
+
+    /**
+     * 탈퇴 유예 중인 회원도 재설정할 수 있어야 비밀번호를 잊었을 때 로그인으로 복구할 수 있다.
+     */
+    private boolean isActiveOrRestorable(Member member) {
+        return member.getStatus() == MemberStatus.ACTIVE
+                || memberWithdrawalRecoveryService.isRestorable(member.getId());
     }
 
     private String generateCode() {

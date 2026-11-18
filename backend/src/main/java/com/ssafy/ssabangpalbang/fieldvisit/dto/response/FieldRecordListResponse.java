@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.fieldvisit.dto.response;
 
+import com.ssafy.ssabangpalbang.fieldvisit.domain.VoiceSourceSpan;
+
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -32,7 +34,21 @@ public record FieldRecordListResponse(
             boolean canEdit,
             boolean canDelete,
             OffsetDateTime createdAt,
-            OffsetDateTime updatedAt
+            OffsetDateTime updatedAt,
+            VoiceSource voiceSource
+    ) {
+    }
+
+    /**
+     * FE-007 음성 분배로 만든 기록의 출처. 직접 쓴 기록은 null.
+     *
+     * @param recordId      출처 STT 기록 id
+     * @param sourceChanged 반영한 뒤 출처 STT 문장이 고쳐졌거나 지워졌으면 true(범위가 더는 맞지 않을 수 있다)
+     */
+    public record VoiceSource(
+            Long recordId,
+            boolean sourceChanged,
+            List<VoiceSourceSpan> spans
     ) {
     }
 

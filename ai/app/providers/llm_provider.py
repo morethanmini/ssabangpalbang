@@ -18,6 +18,10 @@ from app.config import env_bool
 logger = logging.getLogger(__name__)
 
 _MAX_BRACE_REPAIR = 3
+# generationConfig.thinkingConfig.thinkingLevel. Only "low" was checked against GMS
+# (gemini-3.5-flash, 2026-11-06): thinking tokens 0, answers unchanged in the AI-005 runs.
+GEMINI_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
+
 _NON_RETRYABLE_FINISH_REASONS = {
     "SAFETY",
     "RECITATION",
@@ -36,6 +40,22 @@ class LlmProviderError(Exception):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class LlmJsonResult(dict[str, Any]):
+    """JSON payload plus per-call provider metadata, never model-authored fields.
+
+    Behaves as the existing dict contract. Metadata stays off the payload keys
+    and on this result rather than a shared provider's mutable last-response state.
+    """
+
+    def __init__(self, payload: dict[str, Any], *, provider: str, model: str, version: Any):
+        super().__init__(payload)
+        self.provider = provider
+        self.model_name = model
+        self.model_version = (
+            version.strip() if isinstance(version, str) and 0 < len(version.strip()) <= 200 else None
+        )
 
 
 class LlmProvider(ABC):
@@ -388,7 +408,10 @@ class OpenAiCompatibleProvider(LlmProvider):
                     LlmProviderError("LLM returned empty content")
                 )
             try:
-                return _extract_json_object(str(content))
+                return LlmJsonResult(
+                    _extract_json_object(str(content)), provider="openai-compatible",
+                    model=self.model, version=payload.get("model"),
+                )
             except LlmProviderError as exc:
                 raise _RetryableOpenAiError(
                     LlmProviderError("LLM returned invalid JSON")
@@ -420,11 +443,18 @@ class GmsGeminiProvider(LlmProvider):
         json_mode: bool = True,
         structured_output: bool | None = None,
         json_retry_count: int | None = None,
+        thinking_level: str | None = None,
     ) -> None:
         self.base_url = (base_url or os.getenv("AI_API_BASE_URL", "")).rstrip("/")
         self.api_key = api_key or os.getenv("AI_API_KEY", "")
         self.model = model or os.getenv("AI_MODEL", "")
         self.endpoint_url = endpoint_url.strip() if endpoint_url is not None else None
+        if thinking_level is not None and thinking_level not in GEMINI_THINKING_LEVELS:
+            raise LlmProviderError(
+                f"Unsupported Gemini thinking level: {thinking_level}"
+            )
+        # None sends no thinkingConfig, so the model uses its own default.
+        self.thinking_level = thinking_level
         self.response_schema = response_schema
         self.json_mode = json_mode
         if structured_output is None:
@@ -514,10 +544,15 @@ class GmsGeminiProvider(LlmProvider):
             body["generationConfig"]["responseMimeType"] = "application/json"
         if self.response_schema is not None and self.structured_output:
             body["generationConfig"]["responseSchema"] = self.response_schema
+        if self.thinking_level is not None:
+            body["generationConfig"]["thinkingConfig"] = {
+                "thinkingLevel": self.thinking_level
+            }
 
         logger.info(
-            "Calling GMS Gemini generateContent model=%s",
+            "Calling GMS Gemini generateContent model=%s thinking_level=%s",
             self.model,
+            self.thinking_level or "default",
         )
         try:
             async with httpx.AsyncClient(timeout=_timeouts()) as client:
@@ -621,7 +656,10 @@ class GmsGeminiProvider(LlmProvider):
 
         try:
             parsed, _ = _parse_with_brace_repair(answer_text)
-            return parsed
+            return LlmJsonResult(
+                parsed, provider="gms-gemini", model=self.model,
+                version=payload.get("modelVersion"),
+            )
         except LlmProviderError as exc:
             decode_error = _decode_error_from(exc)
             raise _RetryableJsonError(
@@ -768,7 +806,10 @@ class AnthropicMessagesProvider(LlmProvider):
         if not answer_text.strip():
             raise LlmProviderError("GMS Anthropic returned empty content")
         try:
-            return _extract_json_object(answer_text)
+            return LlmJsonResult(
+                _extract_json_object(answer_text), provider="anthropic-messages",
+                model=self.model, version=payload.get("model"),
+            )
         except LlmProviderError as exc:
             raise LlmProviderError(
                 "GMS Anthropic returned invalid JSON"
@@ -798,8 +839,13 @@ def create_llm_provider(
     response_schema: dict[str, Any] | None = None,
     *,
     purpose: str | None = None,
+    thinking_level: str | None = None,
 ) -> LlmProvider:
-    """Select provider from {purpose}_AI_PROVIDER, falling back to AI_PROVIDER."""
+    """Select provider from {purpose}_AI_PROVIDER, falling back to AI_PROVIDER.
+
+    thinking_level is the caller's Gemini default; {purpose}_AI_THINKING_LEVEL (or
+    AI_THINKING_LEVEL) overrides it, and "default" sends none. Other providers ignore it.
+    """
     name = (_purpose_env("AI_PROVIDER", purpose) or "gms-gemini").lower()
     provider_args = {
         "base_url": _purpose_env("AI_API_BASE_URL", purpose),
@@ -807,9 +853,17 @@ def create_llm_provider(
         "model": _purpose_env("AI_MODEL", purpose),
         "response_schema": response_schema,
     }
+    level = (_purpose_env("AI_THINKING_LEVEL", purpose) or thinking_level or "").lower()
     if name in {"gms-gemini", "gemini", "gms"}:
-        provider = GmsGeminiProvider(**provider_args)
-        logger.info("Selected LLM provider=gms-gemini configured=%s", provider.is_configured())
+        provider = GmsGeminiProvider(
+            **provider_args,
+            thinking_level=None if level in {"", "default"} else level,
+        )
+        logger.info(
+            "Selected LLM provider=gms-gemini configured=%s thinking_level=%s",
+            provider.is_configured(),
+            provider.thinking_level or "default",
+        )
         return provider
     if name in {"openai-compatible", "openai"}:
         provider = OpenAiCompatibleProvider(**provider_args)

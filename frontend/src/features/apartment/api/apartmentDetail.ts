@@ -41,6 +41,8 @@ export interface ApartmentDetail {
   latestTransactionAvailable: boolean;
   recruitingStudyCount: number | null;
   completedReportCount: number | null;
+  /** 살아 있는 공개본이 있는 리포트 수(MENTOR-05). 철회·숨김·삭제된 스터디는 빠진다. */
+  publishedReportCount: number | null;
   favoritedByMe: boolean;
 }
 
@@ -53,6 +55,29 @@ export interface ApartmentTransaction {
   /** ㎡ */
   exclusiveArea: number | null;
   floor: number | null;
+  /** 현재는 매매만 제공합니다. */
+  dealType: 'SALE';
+  areaUnit: 'SQUARE_METER';
+}
+
+/** 서버가 실제로 적용한 조회 조건. 조건을 주지 않은 값은 null입니다. */
+export interface ApartmentTransactionCriteria {
+  /** 요청 면적 -0.05㎡ */
+  areaMin: number | null;
+  /** 요청 면적 +0.05㎡ */
+  areaMax: number | null;
+  /** 'YYYY-MM-DD', 양 끝 포함 */
+  fromDate: string | null;
+  toDate: string | null;
+  dealType: 'SALE';
+  supportedDealTypes: 'SALE'[];
+  priceUnit: 'TEN_THOUSAND_KRW';
+  areaUnit: 'SQUARE_METER';
+  sort: ApartmentTransactionSort;
+}
+
+export interface ApartmentTransactionPage extends PageData<ApartmentTransaction> {
+  criteria: ApartmentTransactionCriteria;
 }
 
 export type ApartmentTransactionSort =
@@ -60,7 +85,11 @@ export type ApartmentTransactionSort =
 
 export interface ApartmentTransactionQuery {
   exclusiveArea?: number;
+  /** fromDate·toDate와 함께 쓸 수 없습니다. */
   year?: number;
+  /** 'YYYY-MM-DD', 양 끝 포함. 한쪽만 주면 서버가 1988-01-01 또는 오늘로 채웁니다. */
+  fromDate?: string;
+  toDate?: string;
   sort?: ApartmentTransactionSort;
   page?: number;
   size?: number;
@@ -108,6 +137,49 @@ export interface ApartmentReport {
   completedAt: string | null;
   isAiGenerated: boolean;
   favoritedByMe: boolean;
+  /** 살아 있는 공개본 ID(BE-011). 공개본이 없거나 철회됐으면 null. */
+  publicationId: number | null;
+}
+
+/** AI-011 같은 단지 누적 리포트(GET /api/v1/apartments/{id}/reports/cumulative). */
+export interface CumulativeReportEntry {
+  reportId: number;
+  /** 'YYYY-MM-DD' */
+  visitedOn: string;
+  summary: string | null;
+  positiveOpinionCount: number;
+  cautionOpinionCount: number;
+}
+
+export interface CumulativeReportCategory {
+  category: string;
+  signals: string[];
+  recentChange: 'IMPROVED' | 'WORSENED' | null;
+  note: string | null;
+  entries: CumulativeReportEntry[];
+}
+
+export interface CumulativeReport {
+  apartmentId: number;
+  visitCount: number;
+  firstVisitedOn: string | null;
+  lastVisitedOn: string | null;
+  visits: {
+    reportId: number;
+    visitedOn: string;
+    title: string | null;
+    summary: string | null;
+    /** 출처 리포트 생성 완료 시각(출처 버전) */
+    completedAt: string | null;
+  }[];
+  categories: CumulativeReportCategory[];
+  /** BE-014: 조회할 때마다 새로 만든 시각 */
+  generatedAt: string;
+  /** 출처 리포트 ID·완료 시각으로 만든 버전. 리포트가 없으면 null */
+  sourceVersion: string | null;
+  accessScope: 'ACTIVE_MEMBER';
+  /** 다시 만들거나 처음 만드는 중이라 아직 반영되지 않은 같은 단지 리포트 수 */
+  refreshingSourceCount: number;
 }
 
 export interface PageData<T> {
@@ -166,14 +238,14 @@ export function getApartmentDetail(apartmentId: number): Promise<ApartmentDetail
 export function getApartmentTransactions(
   apartmentId: number,
   params: ApartmentTransactionQuery = {},
-): Promise<PageData<ApartmentTransaction>> {
+): Promise<ApartmentTransactionPage> {
   const query = new URLSearchParams();
 
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) query.set(key, String(value));
   }
 
-  return get<PageData<ApartmentTransaction>>(
+  return get<ApartmentTransactionPage>(
     `/api/v1/apartments/${apartmentId}/transactions?${query.toString()}`,
     '최근 실거래 추이를 불러오지 못했습니다.',
   );
@@ -196,11 +268,20 @@ export function getApartmentReports(
   apartmentId: number,
   page = 0,
   size = 20,
+  publishedOnly = false,
 ): Promise<PageData<ApartmentReport>> {
   const query = new URLSearchParams({ page: String(page), size: String(size) });
+  if (publishedOnly) query.set('publishedOnly', 'true');
 
   return get<PageData<ApartmentReport>>(
     `/api/v1/apartments/${apartmentId}/reports?${query.toString()}`,
     '공개 리포트를 불러오지 못했습니다.',
+  );
+}
+
+export function getApartmentCumulativeReport(apartmentId: number): Promise<CumulativeReport> {
+  return get<CumulativeReport>(
+    `/api/v1/apartments/${apartmentId}/reports/cumulative`,
+    '누적 리포트를 불러오지 못했습니다.',
   );
 }

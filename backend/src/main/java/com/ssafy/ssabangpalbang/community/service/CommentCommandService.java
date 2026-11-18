@@ -24,6 +24,11 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -52,6 +57,9 @@ public class CommentCommandService {
     private final CommentCommandRepository commentCommandRepository;
     private final CommentQueryRepository commentQueryRepository;
     private final Clock clock;
+    private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional
     public CommentCreateResponse create(
@@ -62,11 +70,21 @@ public class CommentCommandService {
         String content = normalizeContent(request.content());
         Member member = findActiveMember(memberId);
         Post post = findCommentablePost(postId);
+        // BE-024: 내가 차단한 작성자의 글은 상세·댓글 목록처럼 없는 글로 본다.
+        if (memberBlockRepository.exists(memberId, post.getAuthorId())) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        ugcRulesAgreementService.requireWritable(memberId);
+        TextModerationResult moderation = textModerationService.inspect(content);
+        textModerationService.rejectIfBlocked(moderation);
 
         PostComment comment = postCommentRepository.save(
                 PostComment.create(postId, memberId, content)
         );
         postCommentRepository.flush();
+        textModerationService.reportIfNeeded(
+                moderation, ContentReportTargetType.COMMENT, comment.getId(), memberId, content
+        );
 
         PostInteractionRow interactions = postQueryRepository
                 .findInteractions(postId, memberId)
@@ -109,6 +127,9 @@ public class CommentCommandService {
                 lockedSnapshot,
                 memberId
         );
+        ugcRulesAgreementService.requireWritable(memberId);
+        TextModerationResult moderation = textModerationService.inspect(content);
+        textModerationService.rejectIfBlocked(moderation);
 
         Instant updatedAt = clock.instant().truncatedTo(
                 ChronoUnit.MICROS
@@ -124,6 +145,9 @@ public class CommentCommandService {
                         commentId,
                         memberId
                 ));
+        textModerationService.reportIfNeeded(
+                moderation, ContentReportTargetType.COMMENT, updateRow.commentId(), memberId, updateRow.content()
+        );
 
         return assembleCommentResponse(
                 memberId,
@@ -159,7 +183,7 @@ public class CommentCommandService {
         }
 
         CommentPostMetricsRow metricRow = commentQueryRepository
-                .findPostMetrics(snapshot.postId())
+                .findPostMetrics(snapshot.postId(), memberId)
                 .orElseThrow(() -> new IllegalStateException(
                         "댓글 원문 게시글 지표를 조회할 수 없습니다."
                 ));
@@ -290,6 +314,8 @@ public class CommentCommandService {
         return postRepository.findByIdForShare(postId)
                 .filter(post -> post.getStatus() == PostStatus.ACTIVE)
                 .filter(post -> !post.isDeleted())
+                // BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 목록·상세처럼 없는 글로 본다.
+                .filter(post -> !post.isAutoReport() || postQueryRepository.isVisible(post.getId()))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));

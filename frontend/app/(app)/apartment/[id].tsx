@@ -1,14 +1,23 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { appAlert } from '@/components/AppDialog';
 import { GlassIconButton } from '@/components/GlassIconButton';
 import { ChatbotModal } from '@/features/chatbot/ChatbotModal';
+import type { TransactionLinkFilter } from '@/features/chatbot/chatbotTransactionLink';
 
 import {
   DARK_GREEN_COLOR,
@@ -19,6 +28,7 @@ import {
 } from '@/constants/colors';
 import { FloatingTabBar } from '@/components/FloatingTabBar';
 import {
+  getApartmentCumulativeReport,
   getApartmentDetail,
   getApartmentReports,
   getApartmentStudies,
@@ -30,8 +40,19 @@ import {
   type ApartmentDetailPanel,
 } from '@/features/apartment/components/detail/ApartmentDetailListSheet';
 import { ApartmentDetailScene } from '@/features/apartment/components/detail/ApartmentDetailScene';
+import { ApartmentTransactionSheet } from '@/features/apartment/components/detail/ApartmentTransactionSheet';
+import { buildCumulativeHighlights } from '@/features/apartment/cumulativeReport';
+import { ApartmentReviewFormSheet } from '@/features/apartmentReview/ApartmentReviewFormSheet';
+import { ApartmentReviewSheet } from '@/features/apartmentReview/ApartmentReviewSheet';
+import {
+  apartmentReviewQueryKeys,
+  getApartmentReviewSummary,
+} from '@/features/apartmentReview/api/apartmentReviewApi';
 import { favoriteApartment, unfavoriteApartment } from '@/features/member/api/favorites';
 import { AuthSessionChangedError, AuthSessionExpiredError } from '@/lib/authenticatedFetch';
+import { isCoreTrack } from '@/lib/releaseTrack';
+import { usePartnerFeedStatus } from '@/features/advertising/usePartnerFeedStatus';
+import { useListingFeedStatus } from '@/features/advertising/useListingFeedStatus';
 
 /** 화면 내 목록 시트에서 한 번에 노출할 최대 건수. API 허용 범위(1~100) 안입니다. */
 const LIST_SIZE = 100;
@@ -95,6 +116,28 @@ export default function ApartmentDetailScreen() {
   const queryClient = useQueryClient();
   const [activePanel, setActivePanel] = useState<ApartmentDetailPanel | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isTransactionSheetOpen, setIsTransactionSheetOpen] = useState(false);
+  // 챗봇 실거래 답변의 '실거래 보기'로 열 때만 값이 있다(AI-001).
+  const [transactionLinkFilter, setTransactionLinkFilter] =
+    useState<TransactionLinkFilter | null>(null);
+  const [isReviewSheetOpen, setIsReviewSheetOpen] = useState(false);
+  const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
+  const [isAdvertisingFocused, setIsAdvertisingFocused] = useState(false);
+  const [isAdvertisingForeground, setIsAdvertisingForeground] = useState(
+    AppState.currentState === 'active',
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setIsAdvertisingFocused(true);
+      return () => setIsAdvertisingFocused(false);
+    }, []),
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) =>
+      setIsAdvertisingForeground(state === 'active'),
+    );
+    return () => subscription.remove();
+  }, []);
 
   const detailQuery = useQuery({
     queryKey: apartmentDetailQueryKey(apartmentId),
@@ -127,7 +170,59 @@ export default function ApartmentDetailScreen() {
     queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE),
   });
 
+  // MENTOR-05: 살아 있는 공개본이 있는 리포트만. 총 건수는 상세의 publishedReportCount와 같은 조건이다.
+  const publishedReportsQuery = useQuery({
+    queryKey: ['apartment', apartmentId, 'reports', 'published', LIST_SIZE] as const,
+    enabled: isValidId && activePanel === 'publishedReports',
+    queryFn: () => getApartmentReports(apartmentId, 0, LIST_SIZE, true),
+  });
+
+  // 공개본·리포트 화면에서 돌아오면 철회·숨김·삭제가 개수와 목록에 바로 보이게 다시 읽는다.
+  const hasFocusedOnce = useRef(false);
+  const refetchDetail = detailQuery.refetch;
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnce.current) {
+        hasFocusedOnce.current = true;
+        return;
+      }
+      void refetchDetail();
+      void queryClient.invalidateQueries({ queryKey: ['apartment', apartmentId, 'reports'] });
+    }, [apartmentId, queryClient, refetchDetail]),
+  );
+
+  // AI-011: 방문 리포트가 2개 이상일 때만 누적 요약을 읽는다. 실패하면 카드만 숨기고 목록은 그대로 보인다.
+  const cumulativeQuery = useQuery({
+    queryKey: ['apartment', apartmentId, 'reports', 'cumulative'] as const,
+    enabled:
+      isValidId && activePanel === 'reports' && (detailQuery.data?.completedReportCount ?? 0) >= 2,
+    queryFn: () => getApartmentCumulativeReport(apartmentId),
+  });
+
+  // 단지 리뷰(FE-037)는 공개 UGC 라 gps 빌드에만 있습니다(core 범위 제외).
+  const reviewSummaryQuery = useQuery({
+    queryKey: apartmentReviewQueryKeys.summary(apartmentId, null),
+    enabled: isValidId && !isCoreTrack,
+    queryFn: () => getApartmentReviewSummary(apartmentId, null),
+  });
+
   const detail = detailQuery.data;
+  const listingFeed = useListingFeedStatus(
+    { placement: 'DETAIL', apartmentId },
+    {},
+    isValidId &&
+      detail?.apartmentId === apartmentId &&
+      isAdvertisingFocused &&
+      isAdvertisingForeground,
+  );
+  usePartnerFeedStatus(
+    apartmentId,
+    null,
+    isValidId &&
+      detail?.apartmentId === apartmentId &&
+      isAdvertisingFocused &&
+      isAdvertisingForeground,
+  );
 
   const favoriteMutation = useMutation({
     mutationFn: () =>
@@ -175,7 +270,15 @@ export default function ApartmentDetailScreen() {
     setActivePanel(null);
     router.push({
       pathname: '/(app)/report/[reportId]',
-      params: { reportId: String(reportId) },
+      params: { reportId: String(reportId), fromTab: 'map' },
+    });
+  };
+
+  const handlePublicationPress = (publicationId: number) => {
+    setActivePanel(null);
+    router.push({
+      pathname: '/(app)/report-publication/[publicationId]',
+      params: { publicationId: String(publicationId) },
     });
   };
 
@@ -207,32 +310,82 @@ export default function ApartmentDetailScreen() {
     );
   } else {
     const isStudiesPanel = activePanel === 'studies';
-    const activeQuery = isStudiesPanel ? studiesQuery : reportsQuery;
+    const isPublishedPanel = activePanel === 'publishedReports';
+    const activeQuery = isStudiesPanel
+      ? studiesQuery
+      : isPublishedPanel
+        ? publishedReportsQuery
+        : reportsQuery;
     const activeItems = activeQuery.data?.content ?? [];
     const totalElements =
       activeQuery.data?.totalElements ??
-      (isStudiesPanel ? (detail.recruitingStudyCount ?? 0) : (detail.completedReportCount ?? 0));
+      (isStudiesPanel
+        ? (detail.recruitingStudyCount ?? 0)
+        : isPublishedPanel
+          ? (detail.publishedReportCount ?? 0)
+          : (detail.completedReportCount ?? 0));
 
     content = (
       <>
         <ApartmentDetailScene
+          motionActive={isAdvertisingFocused && isAdvertisingForeground && !activePanel && !isChatOpen && !isTransactionSheetOpen && !isReviewSheetOpen && !isReviewFormOpen}
+          listingFeed={listingFeed}
           detail={detail}
           favoritePending={favoriteMutation.isPending}
           onBack={() => router.back()}
-          onOpenChatbot={() => setIsChatOpen(true)}
-          onOpenReports={() => setActivePanel('reports')}
-          onOpenStudies={() => setActivePanel('studies')}
+          // core 빌드는 AI 챗봇·스터디·리포트가 없어 해당 진입점을 넘기지 않습니다.
+          onOpenChatbot={isCoreTrack ? undefined : () => setIsChatOpen(true)}
+          onOpenReports={isCoreTrack ? undefined : () => setActivePanel('reports')}
+          onOpenStudies={isCoreTrack ? undefined : () => setActivePanel('studies')}
+          onOpenTransactions={() => {
+            setTransactionLinkFilter(null);
+            setIsTransactionSheetOpen(true);
+          }}
+          onOpenReviews={isCoreTrack ? undefined : () => setIsReviewSheetOpen(true)}
+          reviewSummary={reviewSummaryQuery.data ?? null}
+          onRetryTransactions={() => void transactionsQuery.refetch()}
           onShare={() => void handleShare()}
           onToggleFavorite={() => favoriteMutation.mutate()}
           transactions={transactionsQuery.data?.content ?? []}
+          transactionsFailed={transactionsQuery.isError}
         />
+
+        <ApartmentTransactionSheet
+          apartmentId={apartmentId}
+          apartmentName={detail.name}
+          initialFilter={transactionLinkFilter}
+          latestArea={transactionArea ?? null}
+          onClose={() => setIsTransactionSheetOpen(false)}
+          visible={isTransactionSheetOpen}
+        />
+
+        {!isCoreTrack && (
+          <>
+            <ApartmentReviewSheet
+              apartmentId={apartmentId}
+              apartmentName={detail.name}
+              onClose={() => setIsReviewSheetOpen(false)}
+              onWrite={() => setIsReviewFormOpen(true)}
+              visible={isReviewSheetOpen}
+            />
+            <ApartmentReviewFormSheet
+              apartmentId={apartmentId}
+              apartmentName={detail.name}
+              onClose={() => setIsReviewFormOpen(false)}
+              visible={isReviewFormOpen}
+            />
+          </>
+        )}
 
         <ApartmentDetailListSheet
           apartmentName={detail.name}
+          cumulative={buildCumulativeHighlights(cumulativeQuery.data)}
           isError={activeQuery.isError}
           isPending={activeQuery.isPending}
           items={activeItems}
           onClose={() => setActivePanel(null)}
+          onPublicationPress={handlePublicationPress}
+          onReportFilterChange={setActivePanel}
           onReportPress={handleReportPress}
           onRetry={() => void activeQuery.refetch()}
           onStudyPress={handleStudyPress}
@@ -250,12 +403,19 @@ export default function ApartmentDetailScreen() {
       {content}
       <FloatingTabBar activeTab="map" />
 
-      <ChatbotModal
-        apartmentId={apartmentId}
-        apartmentName={detail?.name}
-        onClose={() => setIsChatOpen(false)}
-        open={isChatOpen}
-      />
+      {!isCoreTrack && (
+        <ChatbotModal
+          apartmentId={apartmentId}
+          apartmentName={detail?.name}
+          onClose={() => setIsChatOpen(false)}
+          onOpenTransactions={(filter) => {
+            setIsChatOpen(false);
+            setTransactionLinkFilter(filter);
+            setIsTransactionSheetOpen(true);
+          }}
+          open={isChatOpen}
+        />
+      )}
     </View>
   );
 }

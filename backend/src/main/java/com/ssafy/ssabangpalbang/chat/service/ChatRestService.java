@@ -23,6 +23,8 @@ import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
 import com.ssafy.ssabangpalbang.study.domain.StudyStatus;
@@ -38,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * BE-012 채팅 REST API(이력 조회·읽음 처리·안 읽은 수 조회)의 서비스 계층이다.
@@ -57,6 +60,8 @@ public class ChatRestService {
     private final ChatReadStatusRepository chatReadStatusRepository;
     private final MediaPresignedUrlProvider mediaPresignedUrlProvider;
     private final ApplicationEventPublisher eventPublisher;
+    private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
 
     @Transactional(readOnly = true)
     public ChatMessageListResponse getHistory(
@@ -70,7 +75,7 @@ public class ChatRestService {
         requireActiveStudyMember(studyId, memberId);
 
         List<ChatMessageHistoryRow> rows =
-                chatMessageRepository.findHistoryPage(studyId, cursor, pageSize + 1);
+                chatMessageRepository.findHistoryPage(studyId, memberId, cursor, pageSize + 1);
         boolean hasNext = rows.size() > pageSize;
         List<ChatMessageHistoryRow> page = hasNext ? rows.subList(0, pageSize) : rows;
 
@@ -202,7 +207,8 @@ public class ChatRestService {
                     .map(ChatSenderResponse::from)
                     .orElse(null);
             eventPublisher.publishEvent(new ChatMessageBroadcastEvent(
-                    ChatMessageBroadcastResponse.deleted(message, sender)
+                    ChatMessageBroadcastResponse.deleted(message, sender),
+                    hiddenFrom(memberId)
             ));
         }
 
@@ -243,13 +249,17 @@ public class ChatRestService {
             throw new BusinessException(ErrorCode.CHAT_MESSAGE_TYPE_INVALID);
         }
 
-        message.editContent(request.content().strip(), Instant.now());
+        ugcRulesAgreementService.requireWritable(memberId);
+        String content = request.content().strip();
+        textModerationService.rejectIfBlockedInStudyChat(content);
+        message.editContent(content, Instant.now());
 
         ChatSenderResponse sender = memberRepository.findById(memberId)
                 .map(ChatSenderResponse::from)
                 .orElse(null);
         eventPublisher.publishEvent(new ChatMessageBroadcastEvent(
-                ChatMessageBroadcastResponse.edited(message, sender)
+                ChatMessageBroadcastResponse.edited(message, sender),
+                hiddenFrom(memberId)
         ));
 
         return new ChatMessageEditResponse(
@@ -258,6 +268,11 @@ public class ChatRestService {
                 message.getContent(),
                 OffsetDateTime.ofInstant(message.getEditedAt(), SEOUL)
         );
+    }
+
+    /** BE-035: 수정·삭제 실시간 프레임도 작성자를 차단한 회원에게는 보내지 않는다(이력 필터와 같은 기준). */
+    private Set<Long> hiddenFrom(Long senderId) {
+        return Set.copyOf(chatMessageRepository.findBlockerIdsOfSender(senderId));
     }
 
     /** COMPLETED·CANCELED 스터디는 읽기 전용이다. SEND 차단(isStudyOpenForSend)과 같은 기준. */

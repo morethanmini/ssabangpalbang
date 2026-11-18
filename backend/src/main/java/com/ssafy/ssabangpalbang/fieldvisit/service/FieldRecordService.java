@@ -11,7 +11,9 @@ import com.ssafy.ssabangpalbang.fieldvisit.dto.response.FieldRecordListResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.dto.response.FieldRecordMutationResponse;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.ChecklistItemRepository;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordCountRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.photojob.service.PhotoJobEnqueuer;
 import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordRepository;
+import com.ssafy.ssabangpalbang.fieldvisit.repository.FieldRecordTranscriptSegmentRepository;
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.media.domain.FileMeta;
@@ -59,6 +61,8 @@ public class FieldRecordService {
     private final FileMetaRepository fileMetaRepository;
     private final MediaAccessUrlProvider mediaAccessUrlProvider;
     private final MemberRepository memberRepository;
+    private final PhotoJobEnqueuer photoJobEnqueuer;
+    private final FieldRecordTranscriptSegmentRepository transcriptSegmentRepository;
 
     public CreateResult create(
             Long studyId,
@@ -217,6 +221,7 @@ public class FieldRecordService {
         Map<Long, FileMeta> photos = loadPhotos(page);
         Map<Long, MediaAccessUrl> urls = mediaAccessUrlProvider.issueAll(photos.keySet());
         Map<Long, Member> authors = loadAuthors(page);
+        Map<Long, FieldRecord> voiceSources = loadVoiceSources(page);
         boolean writable = isWritable(readStatus);
 
         List<FieldRecordListResponse.RecordItem> content = new ArrayList<>();
@@ -235,7 +240,8 @@ public class FieldRecordService {
                     permissions.canEdit(),
                     permissions.canDelete(),
                     toOffset(record.getCreatedAt()),
-                    toOffset(record.getUpdatedAt())
+                    toOffset(record.getUpdatedAt()),
+                    toVoiceSource(record, voiceSources)
             ));
         }
 
@@ -288,6 +294,7 @@ public class FieldRecordService {
         assertEditable(record);
 
         Instant now = Instant.now();
+        Long previousPhotoFileId = record.getPhotoFileId();
         if (request.checklistItemId() != null
                 && !request.checklistItemId().equals(record.getChecklistItemId())) {
             validateOwnedItem(
@@ -325,12 +332,20 @@ public class FieldRecordService {
                     throw new BusinessException(ErrorCode.FIELD_RECORD_UPDATE_FIELD_INVALID);
                 }
                 if (request.textContent() != null) {
+                    String previousText = record.getTextContent();
                     record.updateTextContent(requireNonBlankText(request.textContent()), now);
+                    if (!Objects.equals(previousText, record.getTextContent())) {
+                        // 고친 문장과 받아쓰기 구간(AI-007)이 더는 맞지 않는다.
+                        transcriptSegmentRepository.deleteByFieldRecordId(record.getId());
+                    }
                 }
             }
         }
 
         FieldRecord saved = fieldRecordRepository.save(record);
+        if (!Objects.equals(previousPhotoFileId, saved.getPhotoFileId())) {
+            photoJobEnqueuer.onPhotoReplaced(saved);
+        }
         return toMutationResponse(studyId, memberId, saved, true);
     }
 
@@ -369,6 +384,10 @@ public class FieldRecordService {
 
         record.softDelete(Instant.now());
         FieldRecord saved = fieldRecordRepository.save(record);
+        photoJobEnqueuer.onRecordDeleted(saved.getId());
+        if (saved.getSourceType() == FieldRecordSourceType.STT) {
+            transcriptSegmentRepository.deleteByFieldRecordId(saved.getId());
+        }
         return new MutationResult(
                 HttpStatus.OK,
                 FieldRecordResponseCode.FIELD_RECORD_DELETE_SUCCESS,
@@ -578,6 +597,37 @@ public class FieldRecordService {
         }
         return fileMetaRepository.findAllById(ids).stream()
                 .collect(Collectors.toMap(FileMeta::getId, Function.identity()));
+    }
+
+    private Map<Long, FieldRecord> loadVoiceSources(List<FieldRecord> records) {
+        Set<Long> ids = records.stream()
+                .map(FieldRecord::getSourceRecordId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return fieldRecordRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(FieldRecord::getId, Function.identity()));
+    }
+
+    private static FieldRecordListResponse.VoiceSource toVoiceSource(
+            FieldRecord record,
+            Map<Long, FieldRecord> voiceSources
+    ) {
+        if (record.getSourceRecordId() == null) {
+            return null;
+        }
+        FieldRecord source = voiceSources.get(record.getSourceRecordId());
+        boolean changed = source == null
+                || source.isDeleted()
+                || source.getTextContent() == null
+                || !FieldRecordFingerprint.ofSourceText(source.getTextContent()).equals(record.getSourceVersion());
+        return new FieldRecordListResponse.VoiceSource(
+                record.getSourceRecordId(),
+                changed,
+                record.getSourceSpans() == null ? List.of() : record.getSourceSpans()
+        );
     }
 
     private Map<Long, Member> loadAuthors(List<FieldRecord> records) {

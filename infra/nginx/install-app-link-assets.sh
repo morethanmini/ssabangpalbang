@@ -58,7 +58,7 @@ for REQUIRED_HTML_FRAGMENT in \
     '__REPORT_URL__' \
     '__REPORT_OPEN_URL__' \
     '<meta property="og:title" content="싸방팔방 임장 리포트"' \
-    'https://i15a701.p.ssafy.io/share/report-card.png' \
+    'https://ssabangpalbang.kr/share/report-card.png' \
     'id="install-app"' \
     'href="__REPORT_OPEN_URL__"' \
     'src="/share/report-open.js"'

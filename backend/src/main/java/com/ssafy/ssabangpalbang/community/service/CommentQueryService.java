@@ -12,6 +12,7 @@ import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -39,6 +40,7 @@ public class CommentQueryService {
 
     private final MemberRepository memberRepository;
     private final CommentQueryRepository commentQueryRepository;
+    private final MemberBlockRepository memberBlockRepository;
 
     @Transactional(
             readOnly = true,
@@ -57,8 +59,13 @@ public class CommentQueryService {
                 : condition.normalize();
         validateCondition(normalized);
 
+        // 차단한 작성자의 글은 상세와 같게 없는 글로 다룬다.
         CommentPostContextRow post =
                 commentQueryRepository.findVisiblePostContext(postId)
+                        .filter(context -> !memberBlockRepository.exists(
+                                memberId,
+                                context.authorId()
+                        ))
                         .orElseThrow(() -> new BusinessException(
                                 ErrorCode.POST_NOT_FOUND
                         ));
@@ -72,6 +79,7 @@ public class CommentQueryService {
         List<CommentListRow> fetched =
                 commentQueryRepository.findComments(
                         postId,
+                        memberId,
                         cursor,
                         normalized.size() + 1
                 );
@@ -86,7 +94,7 @@ public class CommentQueryService {
                 ? content.get(content.size() - 1).commentId()
                 : null;
         long totalCount =
-                commentQueryRepository.countActiveComments(postId);
+                commentQueryRepository.countActiveComments(postId, memberId);
 
         return new CommentListResponse(
                 postId,

@@ -11,8 +11,11 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -66,6 +69,25 @@ public class FieldRecord {
     @Column(name = "request_fingerprint", length = 128)
     private String requestFingerprint;
 
+    /** FE-007: 음성 분배로 만든 TEXT 기록의 출처 STT 기록. 직접 쓴 기록은 null. */
+    @Column(name = "source_record_id", updatable = false)
+    private Long sourceRecordId;
+
+    @Column(name = "source_version", updatable = false, length = 64)
+    private String sourceVersion;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "source_spans", updatable = false, columnDefinition = "jsonb")
+    private List<VoiceSourceSpan> sourceSpans;
+
+    /** BE-076: 사진 초안 일괄 적용으로 만든 기록의 출처 초안. 직접 쓴 기록은 null. */
+    @Column(name = "source_photo_draft_id", updatable = false)
+    private Long sourcePhotoDraftId;
+
+    /** BE-076: 적용할 때 쓴 추천 관찰 ID. 사용자가 직접 고른 항목이면 null. */
+    @Column(name = "source_observation_id", updatable = false, length = 50)
+    private String sourceObservationId;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -97,6 +119,39 @@ public class FieldRecord {
         return record;
     }
 
+    /**
+     * 사용자가 확인한 음성 분배 문장을 TEXT 기록으로 만든다(FE-007). 출처는 이후 본문을 고쳐도 바뀌지 않는다.
+     */
+    public static FieldRecord createFromVoice(
+            Long sessionId,
+            Long checklistItemId,
+            Long authorId,
+            String textContent,
+            Long sourceRecordId,
+            String sourceVersion,
+            List<VoiceSourceSpan> sourceSpans,
+            String clientRequestId,
+            String requestFingerprint,
+            Instant now
+    ) {
+        FieldRecord record = createText(
+                sessionId,
+                checklistItemId,
+                authorId,
+                textContent,
+                clientRequestId,
+                requestFingerprint,
+                now
+        );
+        if (sourceSpans == null || sourceSpans.isEmpty()) {
+            throw new IllegalArgumentException("sourceSpans is required");
+        }
+        record.sourceRecordId = Objects.requireNonNull(sourceRecordId);
+        record.sourceVersion = Objects.requireNonNull(sourceVersion);
+        record.sourceSpans = List.copyOf(sourceSpans);
+        return record;
+    }
+
     public static FieldRecord createPhoto(
             Long sessionId,
             Long checklistItemId,
@@ -117,6 +172,16 @@ public class FieldRecord {
         );
         record.photoFileId = Objects.requireNonNull(photoFileId);
         return record;
+    }
+
+    /** BE-076: 저장 전 새 TEXT·PHOTO 기록에 사진 초안 출처를 붙인다. */
+    public FieldRecord withPhotoDraftSource(Long photoDraftId, String observationId) {
+        if (id != null || (sourceType != FieldRecordSourceType.TEXT && sourceType != FieldRecordSourceType.PHOTO)) {
+            throw new IllegalStateException("photo draft source is only for new TEXT/PHOTO records");
+        }
+        this.sourcePhotoDraftId = Objects.requireNonNull(photoDraftId);
+        this.sourceObservationId = observationId;
+        return this;
     }
 
     /**

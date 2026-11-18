@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 @Tag("postgres")
 @SpringBootTest
@@ -68,6 +69,106 @@ class ApartmentReportQueryRepositoryLocalIntegrationTest {
         });
         assertThat(repository.countByApartmentId(apartmentId))
                 .isEqualTo(page.getTotalElements());
+    }
+
+    @Test
+    @Transactional
+    void 살아_있는_공개본_ID만_싣고_공개본_유무로_목록과_카운트를_거르지_않는다() {
+        long apartmentId = insertApartment();
+        long memberId = insertMember();
+        long republished = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-30T00:00:00Z"));
+        long withdrawn = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-29T00:00:00Z"));
+        long unpublished = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-28T00:00:00Z"));
+        publication(republished, 1, memberId, true);
+        long live = publication(republished, 2, memberId, false);
+        publication(withdrawn, 1, memberId, true);
+
+        var page = repository.findPublicReports(apartmentId, memberId, 0, 20);
+
+        assertThat(page.getContent())
+                .extracting(ApartmentReportRow::reportId, ApartmentReportRow::publicationId)
+                .containsExactly(
+                        tuple(republished, live),
+                        tuple(withdrawn, null),
+                        tuple(unpublished, null));
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(repository.countByApartmentId(apartmentId)).isEqualTo(3);
+    }
+
+    @Test
+    @Transactional
+    void 공개본_전용_목록과_개수는_살아_있는_공개본만_세고_서로_일치한다() {
+        long apartmentId = insertApartment();
+        long otherApartmentId = insertApartment();
+        long memberId = insertMember();
+        long live = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-30T00:00:00Z"));
+        long withdrawn = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-29T00:00:00Z"));
+        long hidden = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-28T00:00:00Z"));
+        long deletedStudyReport = insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", Instant.now()), "DONE",
+                Instant.parse("2026-10-27T00:00:00Z"));
+        long canceledStudy = insertStudy(apartmentId, memberId, "COMPLETED", null);
+        long canceledStudyReport = insertReport(apartmentId, canceledStudy, "DONE",
+                Instant.parse("2026-10-26T00:00:00Z"));
+        insertReport(apartmentId,
+                insertStudy(apartmentId, memberId, "COMPLETED", null), "DONE",
+                Instant.parse("2026-10-25T00:00:00Z"));
+        long livePublication = publication(live, 1, memberId, false);
+        publication(withdrawn, 1, memberId, true);
+        long hiddenPublication = publication(hidden, 1, memberId, false);
+        publication(deletedStudyReport, 1, memberId, false);
+        publication(canceledStudyReport, 1, memberId, false);
+        entityManager.createNativeQuery(
+                        "UPDATE report_publication SET hidden_at = now() WHERE id = :id")
+                .setParameter("id", hiddenPublication)
+                .executeUpdate();
+        entityManager.createNativeQuery(
+                        "UPDATE study SET canceled_at = now() WHERE id = :id")
+                .setParameter("id", canceledStudy)
+                .executeUpdate();
+
+        var page = repository.findPublishedReports(apartmentId, memberId, 0, 20);
+
+        assertThat(page.getContent())
+                .extracting(ApartmentReportRow::reportId, ApartmentReportRow::publicationId)
+                .containsExactly(tuple(live, livePublication));
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(repository.countPublishedByApartmentId(apartmentId)).isEqualTo(1);
+        assertThat(repository.countPublishedByApartmentIds(
+                java.util.List.of(apartmentId, otherApartmentId)))
+                .containsExactly(new ApartmentCountRow(apartmentId, 1));
+        assertThat(repository.countPublishedByApartmentId(otherApartmentId)).isZero();
+    }
+
+    private long publication(long reportId, int version, long memberId, boolean withdrawn) {
+        return ((Number) entityManager.createNativeQuery("""
+                INSERT INTO report_publication (
+                    report_id, version, status, content_json, published_by,
+                    withdrawn_at, withdrawn_by, withdraw_reason
+                ) VALUES (
+                    :reportId, :version, :status, CAST('{}' AS jsonb), :memberId,
+                    CASE WHEN :withdrawn THEN now() END,
+                    CASE WHEN :withdrawn THEN :memberId END,
+                    CASE WHEN :withdrawn THEN 'LEADER' END
+                ) RETURNING id
+                """).setParameter("reportId", reportId)
+                .setParameter("version", version)
+                .setParameter("status", withdrawn ? "WITHDRAWN" : "PUBLISHED")
+                .setParameter("memberId", memberId)
+                .setParameter("withdrawn", withdrawn)
+                .getSingleResult()).longValue();
     }
 
     private long insertApartment() {

@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 선택된 itemCode를 기존 generate 응답 형태(category/title/subtitle/displayOrder)로 조립한다.
@@ -16,6 +17,15 @@ public class ChecklistCatalogSnapshotAssembler {
     public ChecklistAiGenerateResponse toGenerateResponse(
             List<String> itemCodes,
             ChecklistCatalog catalog
+    ) {
+        return toGenerateResponse(itemCodes, catalog, item -> null);
+    }
+
+    /** {@code reasonFor}: 항목별 선택 이유(AI-009 단지 특성). 없으면 null. */
+    public ChecklistAiGenerateResponse toGenerateResponse(
+            List<String> itemCodes,
+            ChecklistCatalog catalog,
+            Function<ChecklistCatalogItem, String> reasonFor
     ) {
         List<ChecklistAiGenerateResponse.Item> items = new ArrayList<>();
         int order = 1;
@@ -38,7 +48,8 @@ public class ChecklistCatalogSnapshotAssembler {
                     catalogItem.title(),
                     catalogItem.subtitle(),
                     order++,
-                    catalogItem.example()
+                    catalogItem.example(),
+                    reasonFor.apply(catalogItem)
             ));
         }
         return new ChecklistAiGenerateResponse(List.copyOf(items));

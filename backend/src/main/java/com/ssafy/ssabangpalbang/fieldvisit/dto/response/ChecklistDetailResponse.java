@@ -1,5 +1,7 @@
 package com.ssafy.ssabangpalbang.fieldvisit.dto.response;
 
+import com.ssafy.ssabangpalbang.aiexecution.dto.AiGenerationResponse;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.ChecklistItemSource;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -24,8 +26,19 @@ public record ChecklistDetailResponse(
             OffsetDateTime generatedAt,
             int completedCount,
             int totalCount,
-            List<DetailCategoryResponse> categories
+            List<DetailCategoryResponse> categories,
+            @Schema(description = "AI 생성 표시 상태(AI-014). 이 체크리스트를 만든 실행 기록이 없거나 "
+                    + "isFallback과 맞지 않으면 state=UNKNOWN")
+            AiGenerationResponse aiGeneration
     ) {
+
+        /** AI 표시 상태 없이 만드는 기존 생성자(호환용). aiGeneration은 null이다. */
+        public ChecklistBody(Long checklistId, boolean isFallback, OffsetDateTime generatedAt,
+                             int completedCount, int totalCount,
+                             List<DetailCategoryResponse> categories) {
+            this(checklistId, isFallback, generatedAt, completedCount, totalCount, categories,
+                    null);
+        }
     }
 
     public record DetailCategoryResponse(
@@ -45,8 +58,18 @@ public record ChecklistDetailResponse(
             boolean isCompleted,
             OffsetDateTime completedAt,
             int recordCount,
-            RecordSummaryResponse recordSummary
+            RecordSummaryResponse recordSummary,
+            String selectionReason,
+            ChecklistItemSource itemSource
     ) {
+
+        /** 출처를 모르는 기존 호출부와 호환한다. */
+        public DetailItemResponse(Long checklistItemId, String title, String subtitle, String example,
+                                  int displayOrder, boolean isCompleted, OffsetDateTime completedAt,
+                                  int recordCount, RecordSummaryResponse recordSummary, String selectionReason) {
+            this(checklistItemId, title, subtitle, example, displayOrder, isCompleted, completedAt,
+                    recordCount, recordSummary, selectionReason, null);
+        }
     }
 
     public record RecordSummaryResponse(

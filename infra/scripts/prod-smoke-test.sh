@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-HTTP_BASE_URL="${HTTP_BASE_URL:-http://i15a701.p.ssafy.io}"
-HTTPS_BASE_URL="${HTTPS_BASE_URL:-https://i15a701.p.ssafy.io}"
+HTTP_BASE_URL="${HTTP_BASE_URL:-http://ssabangpalbang.kr}"
+HTTPS_BASE_URL="${HTTPS_BASE_URL:-https://ssabangpalbang.kr}"
 EXPECTED_REST_STATUS="${EXPECTED_REST_STATUS:-401}"
 EXPECTED_REPORT_STATUS="${EXPECTED_REPORT_STATUS:-200}"
 EXPECTED_APP_LINK_SHA256="${EXPECTED_APP_LINK_SHA256:-}"
@@ -139,7 +139,7 @@ if [ "$REPORT_DELIVERY" = "backend-fallback" ]; then
         "$TEMP_DIR/report.body" || fail 'report fallback page is missing the public OG title'
     grep -Fq "<meta property=\"og:url\" content=\"$HTTPS_BASE_URL/report/1\"" \
         "$TEMP_DIR/report.body" || fail 'report fallback page has an unexpected OG URL'
-    grep -Fq 'href="intent://i15a701.p.ssafy.io/open/report/1#Intent;scheme=https;package=com.ssafy.ssabangpalbang;end"' \
+    grep -Fq 'href="intent://ssabangpalbang.kr/open/report/1#Intent;scheme=https;package=com.ssafy.ssabangpalbang;end"' \
         "$TEMP_DIR/report.body" || fail 'report fallback page is missing the explicit Android app intent'
     if grep -Fq '/api/v1/reports/1' "$TEMP_DIR/report.body"; then
         fail 'report fallback page must not fetch or expose report data'
@@ -177,7 +177,7 @@ else
 
 grep -Fq '<meta property="og:title" content="싸방팔방 임장 리포트"' \
     "$TEMP_DIR/report.body" || fail 'report share page is missing the public OG title'
-grep -Fq 'content="https://i15a701.p.ssafy.io/share/report-card.png"' \
+grep -Fq 'content="https://ssabangpalbang.kr/share/report-card.png"' \
     "$TEMP_DIR/report.body" || fail 'report share page is missing the absolute OG image'
 grep -Fq "<meta property=\"og:url\" content=\"$HTTPS_BASE_URL/report/1\"" \
     "$TEMP_DIR/report.body" || fail 'report share page has an unexpected OG URL'

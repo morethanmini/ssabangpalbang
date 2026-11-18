@@ -1,4 +1,7 @@
+import type { AiGeneration } from '@/features/aiGeneration/aiGeneration';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
+
+import type { ReportDetailPublication } from '../publication';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -106,6 +109,13 @@ export interface ReportDetail {
   postId: number | null;
   completedAt: string;
   updatedAt: string;
+  /**
+   * 살아 있는 공개본의 비식별 사진(참여자 전원 동의·사진 승인·스터디장 공개 뒤). 없으면 null.
+   * 스터디 비참여자에게도 같은 값이 온다. 원본 사진은 없다.
+   */
+  publication?: ReportDetailPublication | null;
+  /** AI-014: 실행 기록으로 정한 AI 생성 표시. 구버전 서버는 없음. */
+  aiGeneration?: AiGeneration | null;
 }
 
 export class ReportDetailApiError extends Error {

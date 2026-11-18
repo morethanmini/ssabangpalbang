@@ -19,6 +19,8 @@ import { useAuthStore } from '@/store/authStore';
 import { useSocialSignupStore } from '@/store/socialSignupStore';
 import { login, LoginError, type LoginErrorField } from '@/features/auth/api/login';
 import { socialLogin, SocialLoginError } from '@/features/auth/api/socialLogin';
+import { formatPurgeDate } from '@/features/member/api/withdrawal';
+import { appAlert } from '@/components/AppDialog';
 import {
   authorizeWithProvider,
   OAuthCancelledError,
@@ -28,8 +30,11 @@ import {
 import {
   takePostAuthRoute,
   usePendingAppLinkStore,
+  pendingLoginPath,
 } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { openSupportMail } from '@/lib/openSupportMail';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   BUTTON_BACKGROUND_COLOR,
   ERROR_BACKGROUND_COLOR,
@@ -53,19 +58,15 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** RN의 style aspectRatio + width:'100%' 조합이 일부 환경에서 레이아웃 전에 이미지 원본
  * 픽셀 크기를 그대로 써버리는 경우가 있어서, 실제 측정된 너비로 높이를 직접 계산합니다. */
-function SocialLoginButtonImage({
-  source,
-  aspectRatio,
-}: {
-  source: number;
-  aspectRatio: number;
-}) {
+function SocialLoginButtonImage({ source, aspectRatio }: { source: number; aspectRatio: number }) {
   const [width, setWidth] = useState(0);
 
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {width > 0 && (
         <Image
+          accessible={false}
+          importantForAccessibility="no"
           source={source}
           style={{ width, height: width / aspectRatio }}
           resizeMode="contain"
@@ -92,8 +93,15 @@ function validate(email: string): FieldErrors {
 }
 
 /** 로그인 화면. POST /api/v1/auth/login 호출 후 온보딩 완료 여부로 분기 */
+// iOS 는 다른 회사 계정 로그인을 넣으면 Apple 로그인도 함께 제공해야 합니다(App Store
+// 심사 지침 4.8). Apple 로그인을 붙이기 전까지 iOS 에서는 이메일 로그인만 보여 줍니다.
+const SOCIAL_LOGIN_AVAILABLE = Platform.OS !== 'ios';
+
 export default function LoginScreen() {
-  const params = useLocalSearchParams<{ returnToReportId?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    returnToReportId?: string | string[];
+    returnToPresaleId?: string | string[];
+  }>();
   const signIn = useAuthStore((s) => s.signIn);
   const setSocialSignupData = useSocialSignupStore((s) => s.set);
   const capturePendingPath = usePendingAppLinkStore((s) => s.capturePath);
@@ -115,12 +123,27 @@ export default function LoginScreen() {
   const [socialLoadingProvider, setSocialLoadingProvider] = useState<SocialProvider | null>(null);
 
   useEffect(() => {
-    const rawReportId = params.returnToReportId;
-    const reportId = Array.isArray(rawReportId) ? rawReportId[0] : rawReportId;
-    if (reportId) capturePendingPath(`/open/report/${reportId}`);
-  }, [capturePendingPath, params.returnToReportId]);
+    const path = pendingLoginPath({
+      returnToReportId: params.returnToReportId,
+      returnToPresaleId: params.returnToPresaleId,
+    });
+    if (path) capturePendingPath(path);
+  }, [capturePendingPath, params.returnToReportId, params.returnToPresaleId]);
 
-  const handleSocialLogin = async (provider: SocialProvider) => {
+  // 탈퇴 유예(14일) 중인 계정이면 복구할지 묻고, 복구를 고르면 같은 로그인을 restoreWithdrawal로 다시 보낸다.
+  const askRestoreWithdrawal = (purgeScheduledAt: string | undefined, onRestore: () => void) => {
+    const purgeDate = formatPurgeDate(purgeScheduledAt);
+    appAlert(
+      '탈퇴 처리 중인 계정이에요',
+      `${purgeDate ? `${purgeDate}에 개인정보가 파기될 예정이에요.\n` : ''}지금 복구하고 로그인할까요?`,
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '복구하고 로그인', onPress: onRestore },
+      ],
+    );
+  };
+
+  const handleSocialLogin = async (provider: SocialProvider, restoreWithdrawal = false) => {
     if (isSubmitting || socialLoadingProvider) return;
 
     setFormError(undefined);
@@ -133,12 +156,15 @@ export default function LoginScreen() {
         authorizationCode,
         redirectUri: provider === 'KAKAO' ? redirectUri : undefined,
         state: provider === 'NAVER' ? state : undefined,
+        restoreWithdrawal,
       });
 
       if (!data.signupRequired) {
         // 일반 로그인 성공 처리와 동일: 토큰 저장 후 온보딩 완료 여부로 분기
         await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-        router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+        router.replace(
+          data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+        );
         return;
       }
 
@@ -153,7 +179,13 @@ export default function LoginScreen() {
       if (err instanceof OAuthCancelledError) {
         return; // 사용자가 직접 취소한 경우는 에러로 취급하지 않습니다.
       }
-      if (err instanceof OAuthProviderNotConfiguredError || err instanceof SocialLoginError) {
+      if (err instanceof SocialLoginError && err.code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+        // 인가 코드는 한 번만 쓸 수 있어서, 복구할 때는 간편 로그인부터 다시 받는다.
+        askRestoreWithdrawal(err.purgeScheduledAt, () => void handleSocialLogin(provider, true));
+      } else if (
+        err instanceof OAuthProviderNotConfiguredError ||
+        err instanceof SocialLoginError
+      ) {
         setFormError(err.message);
       } else {
         setFormError('간편 로그인에 실패했습니다. 잠시 후 다시 시도해주세요.');
@@ -163,7 +195,7 @@ export default function LoginScreen() {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (restoreWithdrawal = false) => {
     if (isSubmitting || socialLoadingProvider) return;
 
     const validationErrors = validate(email);
@@ -174,11 +206,15 @@ export default function LoginScreen() {
 
     setIsSubmitting(true);
     try {
-      const data = await login({ email, password });
+      const data = await login({ email, password, restoreWithdrawal });
       await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-      router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+      router.replace(
+        data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+      );
     } catch (err) {
-      if (err instanceof LoginError && err.field) {
+      if (err instanceof LoginError && err.code === 'AUTH_MEMBER_WITHDRAWAL_PENDING') {
+        askRestoreWithdrawal(err.purgeScheduledAt, () => void handleSubmit(true));
+      } else if (err instanceof LoginError && err.field) {
         setFieldErrors((prev) => ({ ...prev, [err.field as LoginErrorField]: err.message }));
       } else if (err instanceof LoginError) {
         setFormError(err.message);
@@ -205,7 +241,11 @@ export default function LoginScreen() {
           <View style={styles.headerRow}>
             <View>
               <Text style={styles.title}>로그인</Text>
-              <Text style={styles.subtitle}>싸방팔방에서 임장을 이어가보세요.</Text>
+              <Text style={styles.subtitle}>
+                {isCoreTrack
+                  ? '관심 단지와 실거래를 확인해 보세요.'
+                  : '싸방팔방에서 임장을 이어가보세요.'}
+              </Text>
             </View>
           </View>
 
@@ -234,7 +274,7 @@ export default function LoginScreen() {
               autoComplete="password"
               textContentType="password"
               returnKeyType="done"
-              onSubmitEditing={handleSubmit}
+              onSubmitEditing={() => void handleSubmit()}
             />
 
             <Link href="/(auth)/signup" style={styles.signupLink}>
@@ -249,51 +289,73 @@ export default function LoginScreen() {
               </Text>
             </Link>
 
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>간편 로그인</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {SOCIAL_LOGIN_AVAILABLE && (
+              <>
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>간편 로그인</Text>
+                  <View style={styles.dividerLine} />
+                </View>
 
-            <View style={styles.socialButtons}>
-              <Pressable
-                onPress={() => handleSocialLogin('KAKAO')}
-                disabled={!!socialLoadingProvider || isSubmitting}
-                style={socialLoadingProvider === 'KAKAO' && styles.socialButtonLoading}
-              >
-                <SocialLoginButtonImage
-                  source={require('../../assets/images/login/kakao_login_large_wide.png')}
-                  aspectRatio={KAKAO_BUTTON_ASPECT_RATIO}
-                />
-              </Pressable>
-              <Pressable
-                onPress={() => handleSocialLogin('NAVER')}
-                disabled={!!socialLoadingProvider || isSubmitting}
-                style={socialLoadingProvider === 'NAVER' && styles.socialButtonLoading}
-              >
-                <SocialLoginButtonImage
-                  source={require('../../assets/images/login/NAVER_login_Light_KR_green_wide_H56.png')}
-                  aspectRatio={NAVER_BUTTON_ASPECT_RATIO}
-                />
-              </Pressable>
-            </View>
+                <View style={styles.socialButtons}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="카카오로 로그인"
+                    accessibilityState={{ disabled: !!socialLoadingProvider || isSubmitting, busy: socialLoadingProvider === 'KAKAO' }}
+                    onPress={() => handleSocialLogin('KAKAO')}
+                    disabled={!!socialLoadingProvider || isSubmitting}
+                    style={socialLoadingProvider === 'KAKAO' && styles.socialButtonLoading}
+                  >
+                    <SocialLoginButtonImage
+                      source={require('../../assets/images/login/kakao_login_large_wide.png')}
+                      aspectRatio={KAKAO_BUTTON_ASPECT_RATIO}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="네이버로 로그인"
+                    accessibilityState={{ disabled: !!socialLoadingProvider || isSubmitting, busy: socialLoadingProvider === 'NAVER' }}
+                    onPress={() => handleSocialLogin('NAVER')}
+                    disabled={!!socialLoadingProvider || isSubmitting}
+                    style={socialLoadingProvider === 'NAVER' && styles.socialButtonLoading}
+                  >
+                    <SocialLoginButtonImage
+                      source={require('../../assets/images/login/NAVER_login_Light_KR_green_wide_H56.png')}
+                      aspectRatio={NAVER_BUTTON_ASPECT_RATIO}
+                    />
+                  </Pressable>
+                </View>
+              </>
+            )}
 
             {!!formError && (
               <View style={styles.formErrorBox}>
                 <Text style={styles.formErrorText}>{formError}</Text>
                 {showSocialLoginHint && (
                   <Text style={styles.formErrorHint}>
-                    네이버 또는 카카오 계정으로 가입한 회원일 수 있어요. 간편 로그인을 이용해 주세요.
+                    네이버 또는 카카오 계정으로 가입한 회원일 수 있어요. 간편 로그인을 이용해
+                    주세요.
                   </Text>
                 )}
               </View>
             )}
+
+            {/* 로그인하지 못해도 운영자에게 연락할 수 있어야 합니다 (FE-012) */}
+            <Pressable
+              onPress={() => void openSupportMail()}
+              accessibilityRole="link"
+              style={styles.supportLink}
+            >
+              <Text style={styles.signupLinkText}>
+                로그인에 문제가 있나요? <Text style={styles.signupLinkAccent}>문의하기</Text>
+              </Text>
+            </Pressable>
           </View>
         </ScrollView>
 
         <View style={[styles.bottomBar, { paddingBottom: Math.max(24, insets.bottom + 8) }]}>
           <Pressable
-            onPress={handleSubmit}
+            onPress={() => void handleSubmit()}
             disabled={isSubmitting || !!socialLoadingProvider}
             style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
           >
@@ -385,6 +447,10 @@ const styles = StyleSheet.create({
   signupLinkAccent: {
     color: PRIMARY_COLOR,
     fontWeight: '700',
+  },
+  supportLink: {
+    alignSelf: 'center',
+    paddingVertical: 8,
   },
 
   dividerRow: {

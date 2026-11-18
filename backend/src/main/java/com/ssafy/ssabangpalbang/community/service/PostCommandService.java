@@ -32,6 +32,15 @@ import com.ssafy.ssabangpalbang.media.service.MediaFileSnapshot;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.domain.ContentReportTargetType;
+import com.ssafy.ssabangpalbang.moderation.repository.MemberBlockRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.TextModerationResult;
+import com.ssafy.ssabangpalbang.study.domain.Study;
+import com.ssafy.ssabangpalbang.study.domain.StudyStatus;
+import com.ssafy.ssabangpalbang.study.repository.StudyRepository;
+import com.ssafy.ssabangpalbang.study.service.StudyAccessPolicy;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -66,6 +75,10 @@ public class PostCommandService {
     private final MediaFileQueryPort mediaFileQueryPort;
     private final PostResponseAssembler postResponseAssembler;
     private final Clock clock;
+    private final CommunityTextModerationService textModerationService;
+    private final UgcRulesAgreementService ugcRulesAgreementService;
+    private final MemberBlockRepository memberBlockRepository;
+    private final StudyRepository studyRepository;
 
     @Transactional
     public PostCreateResponse create(
@@ -84,25 +97,51 @@ public class PostCommandService {
                 "content",
                 MAX_CONTENT_LENGTH
         );
+        TextModerationResult moderation = textModerationService.inspect(title, content);
+        textModerationService.rejectIfBlocked(moderation);
         List<Long> fileIds = normalizeAndValidateFileIds(request.fileIds());
-        Apartment apartment = findApartment(request.apartmentId());
+        Study recruitStudy = findRecruitStudy(
+                boardType,
+                memberId,
+                request.studyId()
+        );
+        // 모집글의 단지는 스터디의 단지다. 요청 apartmentId는 쓰지 않는다.
+        Apartment apartment = findApartment(recruitStudy == null
+                ? request.apartmentId()
+                : recruitStudy.getApartmentId());
         List<MediaFileSnapshot> files =
                 lockAndValidateFiles(memberId, fileIds);
         validateFilesAreUnused(fileIds);
 
-        Post post = postRepository.save(Post.createMemberPost(
-                member.getId(),
-                boardType,
-                title,
-                content,
-                apartment == null ? null : apartment.getId()
-        ));
+        ugcRulesAgreementService.requireWritable(memberId);
+        Post post = postRepository.save(recruitStudy == null
+                ? Post.createMemberPost(
+                        member.getId(),
+                        boardType,
+                        title,
+                        content,
+                        apartment == null ? null : apartment.getId()
+                )
+                : Post.createRecruitPost(
+                        member.getId(),
+                        recruitStudy.getId(),
+                        title,
+                        content,
+                        apartment.getId()
+                ));
         List<PostAttachment> attachments = createAttachments(
                 post.getId(),
                 fileIds
         );
 
         flushPostAndAttachments(attachments);
+        textModerationService.reportIfNeeded(
+                moderation,
+                ContentReportTargetType.POST,
+                post.getId(),
+                member.getId(),
+                snapshotOf(title, content)
+        );
 
         return postResponseAssembler.assembleCreatedPost(
                 post,
@@ -125,6 +164,7 @@ public class PostCommandService {
                         ErrorCode.POST_NOT_FOUND
                 ));
         validateEditablePost(post, memberId);
+        validateRecruitPatch(post, patch);
 
         List<PostAttachment> currentAttachments =
                 patch.fileIdsPresent()
@@ -147,9 +187,24 @@ public class PostCommandService {
             );
         }
 
+        ugcRulesAgreementService.requireWritable(memberId);
+        // 고친 뒤의 제목·본문 전체를 점검한다. 거부되면 엔티티를 바꾸기 전에 끝낸다.
+        String nextTitle = patch.titlePresent() ? patch.title() : post.getTitle();
+        String nextContent = patch.contentPresent() ? patch.content() : post.getContent();
+        TextModerationResult moderation = patch.titlePresent() || patch.contentPresent()
+                ? textModerationService.inspect(nextTitle, nextContent)
+                : TextModerationResult.CLEAN;
+        textModerationService.rejectIfBlocked(moderation);
         applyPatch(post, patch);
         post.markUpdated(clock.instant());
         flushUpdatedPost(postId, patch);
+        textModerationService.reportIfNeeded(
+                moderation,
+                ContentReportTargetType.POST,
+                postId,
+                memberId,
+                snapshotOf(post.getTitle(), post.getContent())
+        );
 
         return assembleUpdatedPost(memberId, postId);
     }
@@ -179,6 +234,14 @@ public class PostCommandService {
                 .filter(candidate ->
                         candidate.getStatus() == PostStatus.ACTIVE)
                 .filter(candidate -> candidate.getDeletedAt() == null)
+                // BE-013: 원본 스터디가 삭제·취소된 자동 리포트 글은 목록·상세처럼 없는 글로 본다.
+                .filter(candidate -> !candidate.isAutoReport()
+                        || postQueryRepository.isVisible(candidate.getId()))
+                // BE-024: 내가 차단한 작성자의 글은 상세처럼 없는 글로 본다.
+                .filter(candidate -> !memberBlockRepository.exists(
+                        memberId,
+                        candidate.getAuthorId()
+                ))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));
@@ -215,6 +278,9 @@ public class PostCommandService {
                 .filter(candidate ->
                         candidate.getStatus() == PostStatus.ACTIVE)
                 .filter(candidate -> candidate.getDeletedAt() == null)
+                // BE-013: 좋아요와 같이 숨긴 자동 리포트 글은 없는 글로 본다.
+                .filter(candidate -> !candidate.isAutoReport()
+                        || postQueryRepository.isVisible(candidate.getId()))
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.POST_NOT_FOUND
                 ));
@@ -255,6 +321,71 @@ public class PostCommandService {
             return BoardType.valueOf(value);
         } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.POST_BOARD_TYPE_INVALID);
+        }
+    }
+
+    /**
+     * MENTOR-06: 모집글은 자기가 스터디장인 모집 중 스터디에만, 스터디당 하나만 올린다.
+     * 스터디 행을 잠가 취소·마감과 겹치지 않게 하고, 같은 스터디의 동시 등록도 여기서 줄을 세운다.
+     * 모집글이 아니면 null.
+     */
+    private Study findRecruitStudy(
+            BoardType boardType,
+            Long memberId,
+            Long studyId
+    ) {
+        if (boardType != BoardType.RECRUIT) {
+            if (studyId != null) {
+                throw invalidField(
+                        "studyId",
+                        "studyId는 모집 게시판(RECRUIT)에서만 쓸 수 있습니다."
+                );
+            }
+            return null;
+        }
+        if (studyId == null) {
+            throw invalidField(
+                    "studyId",
+                    "모집글에는 studyId가 필요합니다."
+            );
+        }
+        Study study = studyRepository
+                .findForUpdateByIdAndDeletedAtIsNull(studyId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.STUDY_NOT_FOUND
+                ));
+        if (!StudyAccessPolicy.isLeader(study, memberId)) {
+            throw new BusinessException(ErrorCode.POST_RECRUIT_FORBIDDEN);
+        }
+        if (study.getStatus() != StudyStatus.RECRUITING) {
+            throw new BusinessException(
+                    ErrorCode.POST_RECRUIT_STUDY_NOT_RECRUITING,
+                    Map.of("status", study.getStatus().name())
+            );
+        }
+        if (postRepository.existsByStudyIdAndDeletedAtIsNull(studyId)) {
+            throw new BusinessException(
+                    ErrorCode.POST_RECRUIT_ALREADY_EXISTS
+            );
+        }
+        return study;
+    }
+
+    /** 모집글은 게시판·단지를 바꿀 수 없고(스터디에 묶임), 일반 글을 모집글로 바꿀 수도 없다. */
+    private void validateRecruitPatch(Post post, ValidatedPostUpdate patch) {
+        boolean recruit = post.getBoardType() == BoardType.RECRUIT;
+        if (patch.boardTypePresent()
+                && (patch.boardType() == BoardType.RECRUIT) != recruit) {
+            throw invalidField(
+                    "boardType",
+                    "모집 게시판(RECRUIT)과 다른 게시판 사이로는 옮길 수 없습니다."
+            );
+        }
+        if (recruit && patch.apartmentIdPresent()) {
+            throw invalidField(
+                    "apartmentId",
+                    "모집글의 단지는 스터디를 따르므로 바꿀 수 없습니다."
+            );
         }
     }
 
@@ -636,6 +767,11 @@ public class PostCommandService {
                     Map.of("status", post.getStatus().name())
             );
         }
+    }
+
+    /** 신고 대상 조회(ContentReportTargetReader)와 같은 모양: 제목, 빈 줄, 본문. */
+    private static String snapshotOf(String title, String content) {
+        return content == null ? title : title + "\n\n" + content;
     }
 
     private void applyPatch(Post post, ValidatedPostUpdate patch) {

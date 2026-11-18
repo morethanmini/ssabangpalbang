@@ -1,7 +1,6 @@
-"""Load the shared local environment file for the AI service.
+"""Load local environment files for the AI service.
 
-Order: process env > infra/.env.local.
-Containers receive their environment from Compose instead of reading a file.
+Order: process env > ai/.env.local > ai/.env
 Never log secret values.
 """
 
@@ -14,12 +13,13 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-LOCAL_ENV_FILE = Path(__file__).resolve().parents[2] / "infra" / ".env.local"
+_AI_ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_ai_env() -> None:
-    """Load only infra/.env.local if present. Existing process env wins."""
-    load_dotenv(LOCAL_ENV_FILE, override=False)
+    """Load dotenv files if present. Existing process env wins."""
+    load_dotenv(_AI_ROOT / ".env.local", override=False)
+    load_dotenv(_AI_ROOT / ".env", override=False)
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -139,6 +139,11 @@ class SttSettings:
     redis_lease_seconds: int
     redis_result_ttl_seconds: int
     retry_delay_seconds: int
+    chunk_seconds: int = 600
+    chunk_overlap_seconds: int = 10
+    chunk_max_attempts: int = 2
+    emit_segments: bool = False
+    max_audio_seconds: int = 0
 
     @classmethod
     def from_env(cls) -> "SttSettings":
@@ -217,11 +222,30 @@ class SttSettings:
                 "STT_REDIS_RESULT_TTL_SECONDS", 604_800
             ),
             retry_delay_seconds=_env_int("STT_RETRY_DELAY_SECONDS", 2),
+            chunk_seconds=_env_int("STT_CHUNK_SECONDS", 600),
+            chunk_overlap_seconds=_env_int("STT_CHUNK_OVERLAP_SECONDS", 10),
+            chunk_max_attempts=_env_int("STT_CHUNK_MAX_ATTEMPTS", 2),
+            emit_segments=env_bool("STT_EMIT_SEGMENTS", False),
+            max_audio_seconds=_env_int("STT_MAX_AUDIO_SECONDS", 0),
         )
         settings.validate()
         return settings
 
     def validate(self) -> None:
+        if self.chunk_seconds < 30:
+            raise ValueError("STT_CHUNK_SECONDS must be at least 30")
+        if (
+            self.chunk_overlap_seconds < 0
+            or self.chunk_overlap_seconds * 2 >= self.chunk_seconds
+        ):
+            raise ValueError(
+                "STT_CHUNK_OVERLAP_SECONDS must be >= 0 and less than half of "
+                "STT_CHUNK_SECONDS"
+            )
+        if self.max_audio_seconds < 0:
+            raise ValueError("STT_MAX_AUDIO_SECONDS must be 0 (no limit) or positive")
+        if self.chunk_max_attempts < 1:
+            raise ValueError("STT_CHUNK_MAX_ATTEMPTS must be at least 1")
         if self.provider not in {"openai", "faster-whisper", "fake"}:
             raise ValueError(
                 "STT_PROVIDER must be one of: openai, faster-whisper, fake"
@@ -261,6 +285,117 @@ class SttSettings:
                     "STT_OPENAI_TIMEOUT_SECONDS must be less than "
                     "STT_TIMEOUT_SECONDS"
                 )
+
+
+@dataclass(frozen=True)
+class PhotoJobSettings:
+    """Runtime settings for the BE-015 photo job worker (AI-003 quality stage)."""
+
+    enabled: bool
+    kafka_bootstrap_servers: str
+    request_topic: str
+    result_topic: str
+    dlq_topic: str
+    consumer_group: str
+    kafka_client_id: str
+    max_poll_interval_ms: int
+    max_concurrency: int
+    timeout_seconds: int
+    media_gateway_base_url: str
+    media_gateway_internal_token: str = field(repr=False)
+    media_gateway_timeout_seconds: int
+    media_download_timeout_seconds: int
+    redis_host: str
+    redis_port: int
+    redis_password: str | None = field(repr=False)
+    redis_key_prefix: str
+    redis_lease_seconds: int
+    redis_result_ttl_seconds: int
+    max_deliveries: int
+    retry_delay_seconds: int
+
+    @classmethod
+    def from_env(cls) -> "PhotoJobSettings":
+        settings = cls(
+            enabled=env_bool("PHOTO_JOB_ENABLED", False),
+            kafka_bootstrap_servers=os.getenv(
+                "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
+            ),
+            request_topic=os.getenv(
+                "PHOTO_JOB_REQUEST_TOPIC", "field-visit.photo-job.request.v1"
+            ),
+            result_topic=os.getenv(
+                "PHOTO_JOB_RESULT_TOPIC", "field-visit.photo-job.result.v1"
+            ),
+            dlq_topic=os.getenv(
+                "PHOTO_JOB_REQUEST_DLQ_TOPIC",
+                "field-visit.photo-job.request.dlq.v1",
+            ),
+            consumer_group=os.getenv(
+                "PHOTO_JOB_CONSUMER_GROUP", "ssabangpalbang-ai-photo-job-v1"
+            ),
+            kafka_client_id=os.getenv(
+                "PHOTO_JOB_KAFKA_CLIENT_ID", "ssabangpalbang-ai-photo-job"
+            ),
+            max_poll_interval_ms=_env_int(
+                "PHOTO_JOB_KAFKA_MAX_POLL_INTERVAL_MS", 300_000
+            ),
+            max_concurrency=_env_int("PHOTO_JOB_MAX_CONCURRENCY", 1),
+            timeout_seconds=_env_int("PHOTO_JOB_TIMEOUT_SECONDS", 60),
+            media_gateway_base_url=os.getenv(
+                "MEDIA_GATEWAY_BASE_URL", ""
+            ).strip().rstrip("/"),
+            media_gateway_internal_token=os.getenv(
+                "MEDIA_GATEWAY_INTERNAL_TOKEN", ""
+            ).strip(),
+            media_gateway_timeout_seconds=_env_int(
+                "MEDIA_GATEWAY_TIMEOUT_SECONDS", 15
+            ),
+            media_download_timeout_seconds=_env_int(
+                "PHOTO_JOB_DOWNLOAD_TIMEOUT_SECONDS", 30
+            ),
+            redis_host=os.getenv("REDIS_HOST", "localhost").strip(),
+            redis_port=_env_int("REDIS_PORT", 6379),
+            redis_password=os.getenv("REDIS_PASSWORD") or None,
+            redis_key_prefix=os.getenv(
+                "PHOTO_JOB_REDIS_KEY_PREFIX", "photo-job:attempt"
+            ).strip(),
+            redis_lease_seconds=_env_int("PHOTO_JOB_REDIS_LEASE_SECONDS", 180),
+            redis_result_ttl_seconds=_env_int(
+                "PHOTO_JOB_REDIS_RESULT_TTL_SECONDS", 604_800
+            ),
+            max_deliveries=_env_int("PHOTO_JOB_MAX_DELIVERIES", 3),
+            retry_delay_seconds=_env_int("PHOTO_JOB_RETRY_DELAY_SECONDS", 2),
+        )
+        settings.validate()
+        return settings
+
+    def validate(self) -> None:
+        if self.max_concurrency != 1:
+            raise ValueError(
+                "PHOTO_JOB_MAX_CONCURRENCY must be 1; scale with Kafka partitions "
+                "and consumers"
+            )
+        if len({self.request_topic, self.result_topic, self.dlq_topic}) != 3:
+            raise ValueError(
+                "Photo job Kafka request, result, and DLQ topics must differ"
+            )
+        if self.timeout_seconds * 1000 >= self.max_poll_interval_ms:
+            raise ValueError(
+                "PHOTO_JOB_KAFKA_MAX_POLL_INTERVAL_MS must exceed "
+                "PHOTO_JOB_TIMEOUT_SECONDS"
+            )
+        if self.redis_lease_seconds <= self.timeout_seconds:
+            raise ValueError(
+                "PHOTO_JOB_REDIS_LEASE_SECONDS must exceed PHOTO_JOB_TIMEOUT_SECONDS"
+            )
+        if self.enabled and (
+            not self.media_gateway_base_url or not self.media_gateway_internal_token
+        ):
+            raise ValueError(
+                "MEDIA_GATEWAY_BASE_URL and MEDIA_GATEWAY_INTERNAL_TOKEN are "
+                "required when PHOTO_JOB_ENABLED is true"
+            )
 
 
 @dataclass(frozen=True)

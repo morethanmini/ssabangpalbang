@@ -2,12 +2,14 @@ package com.ssafy.ssabangpalbang.home.service;
 
 import com.ssafy.ssabangpalbang.global.error.BusinessException;
 import com.ssafy.ssabangpalbang.global.error.ErrorCode;
+import com.ssafy.ssabangpalbang.home.dto.response.HomeResponse;
+import com.ssafy.ssabangpalbang.home.repository.HomeEndedVisitRow;
 import com.ssafy.ssabangpalbang.home.repository.HomeNextVisitRow;
 import com.ssafy.ssabangpalbang.home.repository.HomeQueryRepository;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
-import com.ssafy.ssabangpalbang.notification.repository.NotificationRepository;
+import com.ssafy.ssabangpalbang.notification.service.NotificationVisibility;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
 
@@ -41,18 +43,19 @@ class HomeCoreServiceTest {
     private final HomeQueryRepository homeQueryRepository = mock(
             HomeQueryRepository.class
     );
-    private final NotificationRepository notificationRepository = mock(
-            NotificationRepository.class
+    private final NotificationVisibility notificationVisibility = mock(
+            NotificationVisibility.class
     );
     private final HomeCoreService service = new HomeCoreService(
             memberRepository,
             homeQueryRepository,
-            notificationRepository,
+            notificationVisibility,
             Clock.fixed(NOW, ZoneOffset.UTC)
     );
 
     @Test
     void 홈_핵심_데이터를_정렬된_집계_결과로_변환한다() {
+        // 홈 미읽음 알림 수는 알림함과 같은 숨김 기준(BE-034)을 쓴다.
         mockActiveMember();
 
         HomeNextVisitRow nextVisit = nextVisit();
@@ -61,7 +64,7 @@ class HomeCoreServiceTest {
                 eq(START_OF_TODAY),
                 any(Pageable.class)
         )).thenReturn(List.of(nextVisit));
-        when(notificationRepository.countByRecipientIdAndIsReadFalse(1L))
+        when(notificationVisibility.countVisibleUnread(1L))
                 .thenReturn(2L);
 
         HomeCoreData result = service.load(1L);
@@ -79,6 +82,60 @@ class HomeCoreServiceTest {
         assertThat(result.unreadNotificationCount()).isEqualTo(2L);
         assertThat(result.nextVisitWeatherLocation().name())
                 .isEqualTo("성동구");
+        // 세션이 아직 없으면 시작 전이다.
+        assertThat(result.nextVisit().visitStatus())
+                .isEqualTo(HomeResponse.NextVisit.SCHEDULED);
+        assertThat(result.todayEndedVisit()).isNull();
+    }
+
+    @Test
+    void 세션이_진행_중이면_진행_중_상태로_내려준다() {
+        mockActiveMember();
+        HomeNextVisitRow nextVisit = nextVisit();
+        when(nextVisit.getFieldSessionStatus()).thenReturn("IN_PROGRESS");
+        when(homeQueryRepository.findNextVisit(
+                eq(1L),
+                eq(START_OF_TODAY),
+                any(Pageable.class)
+        )).thenReturn(List.of(nextVisit));
+
+        HomeCoreData result = service.load(1L);
+
+        assertThat(result.nextVisit().visitStatus())
+                .isEqualTo(HomeResponse.NextVisit.IN_PROGRESS);
+    }
+
+    @Test
+    void 다음_임장이_없으면_상태도_없다() {
+        mockActiveMember();
+
+        HomeCoreData result = service.load(1L);
+
+        assertThat(result.nextVisit().exists()).isFalse();
+        assertThat(result.nextVisit().visitStatus()).isNull();
+    }
+
+    @Test
+    void 오늘_마친_임장을_서울_시간으로_내려준다() {
+        mockActiveMember();
+        HomeEndedVisitRow ended = mock(HomeEndedVisitRow.class);
+        when(ended.getStudyId()).thenReturn(11L);
+        when(ended.getApartmentName()).thenReturn("금호 아파트");
+        when(ended.getEndedAt())
+                .thenReturn(Instant.parse("2026-07-24T00:30:00Z"));
+        when(homeQueryRepository.findTodayEndedVisit(
+                eq(1L),
+                eq(START_OF_TODAY),
+                any(Pageable.class)
+        )).thenReturn(List.of(ended));
+
+        HomeCoreData result = service.load(1L);
+
+        assertThat(result.todayEndedVisit().studyId()).isEqualTo(11L);
+        assertThat(result.todayEndedVisit().apartmentName())
+                .isEqualTo("금호 아파트");
+        assertThat(result.todayEndedVisit().endedAt().toString())
+                .isEqualTo("2026-07-24T09:30+09:00");
     }
 
     @Test

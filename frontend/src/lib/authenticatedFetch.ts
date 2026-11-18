@@ -1,4 +1,11 @@
 import { env } from '@/lib/env';
+import { promptRulesConsent } from '@/features/communityRules/consentPrompt';
+import { RULES_AGREEMENT_REQUIRED } from '@/features/communityRules/agreement';
+import {
+  readRestrictedUntil,
+  reportCommunicationRestricted,
+} from '@/features/sanction/restrictionNotice';
+import { COMMUNICATION_RESTRICTED } from '@/features/sanction/sanction';
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
   fetchWithTimeout,
@@ -76,7 +83,8 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
 async function readAuthenticationFailure(
   response: Response,
 ): Promise<ApiEnvelope<unknown> | null> {
-  if (response.status !== 401) {
+  // 403은 탈퇴 회원 토큰(AUTH_MEMBER_WITHDRAWN)을 가려내려고 함께 읽습니다.
+  if (response.status !== 401 && response.status !== 403) {
     return null;
   }
   return readEnvelope<unknown>(response.clone());
@@ -222,14 +230,32 @@ export async function authenticatedFetch(
     return response;
   };
 
+  // 403 거절 처리: 소통 제한(FE-011)은 공통 안내, 이용 규칙 동의 필요(FE-012)는 규칙을 보여 주고 동의하면 같은 요청을 한 번 더 보낸다.
+  const handleForbidden = async (response: Response, token: string): Promise<Response> => {
+    if (response.status !== 403) return response;
+    const payload = await readEnvelope<unknown>(response.clone());
+    // 소통 제한 거절(FE-011)은 어느 화면에서 났든 같은 안내를 띄운다. 응답은 그대로 돌려줘 화면 흐름은 바꾸지 않는다.
+    if (payload?.code === COMMUNICATION_RESTRICTED) {
+      reportCommunicationRestricted(readRestrictedUntil(payload.data));
+      return response;
+    }
+    if (payload?.code !== RULES_AGREEMENT_REQUIRED) return response;
+    if (!(await promptRulesConsent(expectedSessionVersion))) return response;
+    assertCurrentSession(expectedSessionVersion);
+    return send(useAuthStore.getState().accessToken ?? token);
+  };
+
   const firstResponse = await send(accessToken);
   const authenticationFailure = await readAuthenticationFailure(firstResponse);
   assertCurrentSession(expectedSessionVersion);
-  if (authenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID') {
+  if (
+    authenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID' ||
+    authenticationFailure?.code === 'AUTH_MEMBER_WITHDRAWN'
+  ) {
     return expireSession(expectedSessionVersion, authenticationFailure.message);
   }
   if (authenticationFailure?.code !== 'AUTH_ACCESS_TOKEN_EXPIRED') {
-    return firstResponse;
+    return handleForbidden(firstResponse, accessToken);
   }
 
   const latestAccessToken = useAuthStore.getState().accessToken;
@@ -248,12 +274,13 @@ export async function authenticatedFetch(
   assertCurrentSession(expectedSessionVersion);
   if (
     retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_INVALID' ||
-    retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_EXPIRED'
+    retryAuthenticationFailure?.code === 'AUTH_ACCESS_TOKEN_EXPIRED' ||
+    retryAuthenticationFailure?.code === 'AUTH_MEMBER_WITHDRAWN'
   ) {
     return expireSession(
       expectedSessionVersion,
       retryAuthenticationFailure.message,
     );
   }
-  return retryResponse;
+  return handleForbidden(retryResponse, retryAccessToken);
 }

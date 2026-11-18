@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy.ssabangpalbang.apartment.domain.Apartment;
 import com.ssafy.ssabangpalbang.community.domain.Post;
+import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldParticipant;
 import com.ssafy.ssabangpalbang.fieldvisit.domain.FieldSession;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberPreference;
@@ -369,6 +370,8 @@ public class DemoSeedService {
 
             Report report = findReportByStudyId(study.getId());
             if (report != null) {
+                // 예전 시딩은 참가 기록 없이 리포트를 만들어 상세가 열리지 않았다. 다시 돌리면 채운다.
+                seedFieldParticipants(report.getFieldSessionId(), members);
                 log.info("[demoseed] 리포트 재사용: studyId={} reportId={}", study.getId(), report.getId());
                 reportIds.add(report.getId());
                 continue;
@@ -376,6 +379,7 @@ public class DemoSeedService {
 
             advanceStudyToCompleted(study, visitedAt);
             Long fieldSessionId = seedEndedFieldSession(study.getId(), leaderId, visitedAt);
+            seedFieldParticipants(fieldSessionId, members);
 
             report = Report.create(study.getId(), fieldSessionId, apartmentId);
             entityManager.persist(report);
@@ -385,6 +389,7 @@ public class DemoSeedService {
             );
             report.complete(
                     resultJson,
+                    null,
                     sha256(resultJson.toString()),
                     visitedAt.plus(Duration.ofHours(2))
             );
@@ -413,6 +418,36 @@ public class DemoSeedService {
         entityManager.persist(session);
         entityManager.flush();
         return session.getId();
+    }
+
+    /**
+     * 리포트 상세는 본문의 의견 수를 임장 참가자 수와 대조하고 참가자에게만 공유·공개 권한을 주므로,
+     * 본문 참가자(P1~Pn, 시연 계정 수)만큼 끝난 참가 기록을 둔다.
+     */
+    private void seedFieldParticipants(Long sessionId, List<Member> members) {
+        FieldSession session = entityManager.find(FieldSession.class, sessionId);
+        int stayDurationSec = Math.toIntExact(
+                Duration.between(session.getStartedAt(), session.getEndedAt()).toSeconds()
+        );
+        for (Member member : members) {
+            boolean exists = !entityManager
+                    .createQuery("""
+                            select fp from FieldParticipant fp
+                            where fp.sessionId = :sessionId and fp.memberId = :memberId
+                            """, FieldParticipant.class)
+                    .setParameter("sessionId", sessionId)
+                    .setParameter("memberId", member.getId())
+                    .getResultList()
+                    .isEmpty();
+            if (exists) {
+                continue;
+            }
+            FieldParticipant participant =
+                    FieldParticipant.start(sessionId, member.getId(), session.getStartedAt());
+            participant.endByLeader(session.getEndedAt(), stayDurationSec);
+            entityManager.persist(participant);
+        }
+        entityManager.flush();
     }
 
     private Report findReportByStudyId(Long studyId) {

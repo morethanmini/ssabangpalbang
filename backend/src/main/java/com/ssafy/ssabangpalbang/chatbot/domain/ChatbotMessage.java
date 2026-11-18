@@ -55,6 +55,24 @@ public class ChatbotMessage {
     @Column(name = "sources_json", columnDefinition = "jsonb")
     private String sourcesJson;
 
+    /** 답변에 붙인 공개 사진 참조(사본 ID·범주). URL은 저장하지 않고 조회할 때 다시 확인한다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "photo_refs_json", columnDefinition = "jsonb")
+    private String photoRefsJson;
+
+    /**
+     * 장소 질문 답변에 붙인 주변 장소 검색 결과(BE-002). 카카오 Local 원본 값과 검색 상태·기준점 종류만 담고
+     * 사용자 좌표는 저장하지 않는다. 장소 질문이 아니면 null이다.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "places_json", columnDefinition = "jsonb")
+    private String placesJson;
+
+    /** 답변 생성 당시 모델·프롬프트 정보. 과거 답변을 현재 설정으로 추정하지 않는다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "generation_json", columnDefinition = "jsonb")
+    private String generationJson;
+
     @Column(name = "fail_reason", length = 500)
     private String failReason;
 
@@ -127,6 +145,9 @@ public class ChatbotMessage {
         this.basisType = null;
         this.basisLabel = null;
         this.sourcesJson = null;
+        this.photoRefsJson = null;
+        this.placesJson = null;
+        this.generationJson = null;
         this.failReason = null;
         this.completedAt = null;
     }
@@ -146,8 +167,23 @@ public class ChatbotMessage {
         this.basisType = basisType;
         this.basisLabel = basisLabel;
         this.sourcesJson = sourcesJson;
+        this.generationJson = null;
         this.failReason = null;
         this.completedAt = completedAt;
+    }
+
+    /** 완료된 답변에 공개 사진 참조를 붙인다. 참조가 없으면(null) 사진 없는 답변이다. */
+    public void attachPhotoRefs(String photoRefsJson) {
+        this.photoRefsJson = photoRefsJson;
+    }
+
+    /** 완료된 답변에 주변 장소 검색 결과를 붙인다. 장소 질문이 아니면(null) 붙이지 않는다. */
+    public void attachPlaces(String placesJson) {
+        this.placesJson = placesJson;
+    }
+
+    public void attachGeneration(String generationJson) {
+        this.generationJson = generationJson;
     }
 
     /** V1 CHECK 제약: FAILED면 failReason이 반드시 있어야 한다. */

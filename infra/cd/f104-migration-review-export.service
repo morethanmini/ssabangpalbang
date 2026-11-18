@@ -1,0 +1,19 @@
+[Unit]
+Description=F104 protected public Flyway review snapshot publisher
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/f104-migration-guard/current/export_migration_reviews.py
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
+TimeoutStartSec=15
+MemoryMax=96M
+CPUQuota=25%
+TasksMax=32
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX

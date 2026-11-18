@@ -80,7 +80,8 @@ public class ChatChannelInterceptor implements ChannelInterceptor {
                     .orElseThrow(() -> new BusinessException(
                             ErrorCode.CHAT_CONNECTION_UNAUTHORIZED
                     ));
-            if (member.getStatus() != MemberStatus.ACTIVE) {
+            // REST의 WithdrawnMemberAccessFilter와 같은 기준(ACTIVE이면서 deleted_at 없음)이다.
+            if (member.getStatus() != MemberStatus.ACTIVE || member.getDeletedAt() != null) {
                 throw new BusinessException(ErrorCode.CHAT_CONNECTION_UNAUTHORIZED);
             }
 
@@ -187,7 +188,13 @@ public class ChatChannelInterceptor implements ChannelInterceptor {
                 || !(authentication.getPrincipal() instanceof AuthenticatedMember authenticatedMember)) {
             throw new BusinessException(ErrorCode.CHAT_FORBIDDEN);
         }
-        return authenticatedMember.memberId();
+        Long memberId = authenticatedMember.memberId();
+        // CONNECT 뒤에 탈퇴해도 세션은 열려 있다. 탈퇴한 스터디장은 유예 동안 멤버십이 ACTIVE로 남으므로
+        // 멤버십 검사만으로는 막히지 않는다. 이미 받은 구독의 브로드캐스트는 세션이 끊길 때까지 남는다.
+        if (!memberRepository.existsByIdAndStatusAndDeletedAtIsNull(memberId, MemberStatus.ACTIVE)) {
+            throw new BusinessException(ErrorCode.CHAT_CONNECTION_UNAUTHORIZED);
+        }
+        return memberId;
     }
 
     private String extractAccessToken(String authorization) {

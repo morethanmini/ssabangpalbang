@@ -484,6 +484,13 @@ export async function syncFcmToken(
     return null;
   }
 
+  // iOS 는 아직 APNs 토큰을 FCM 토큰으로 바꾸는 경로가 없어 토큰을 받지 못합니다.
+  // 오지도 않을 알림의 권한을 묻지 않도록 여기서 끝냅니다.
+  // ponytail: iOS 푸시를 붙일 때 이 가드를 지웁니다.
+  if (Platform.OS === 'ios') {
+    return null;
+  }
+
   const notificationPermissionGranted = await requestNotificationPermission();
   if (!shouldRunRegistration(sessionVersion, shouldContinue)) {
     return null;

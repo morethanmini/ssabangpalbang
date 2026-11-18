@@ -1,0 +1,194 @@
+#!/bin/sh
+# S15P31F104-98 (Q1): 운영 장애 알림. 호스트 cron이 5분마다 root로 실행한다(설치: README.md).
+# 보는 것(읽기 전용):
+#   public_health  공개 /actuator/health HTTP 200 (실패 시 F104_ALERT_RETRY_SECONDS 뒤 한 번 더)
+#   app, ai        컨테이너 Docker health = healthy
+#   disk           루트 디스크 사용률 < F104_ALERT_DISK_PERCENT(85)
+#   backup         가장 최신 DB 덤프 나이 <= F104_ALERT_MAX_DUMP_AGE_HOURS(26 = RPO 24시간 + cron 시각 여유 2시간)
+#                  (retentioncheck와 같은 네 종류: CD 자동 배포, 수동 리허설 2종, f104-daily-backup.
+#                   ops 리허설 덤프는 .sha256이 있는 것만 = pg_dump가 끝난 것만)
+# 상태 파일과 비교해 OK→FAIL(장애), FAIL→OK(회복)로 바뀐 항목이 있을 때만 웹훅을 한 번 보낸다. 보내기에
+# 실패하면 상태 파일을 그대로 두므로 다음 주기에 다시 보낸다. CD 컨트롤러가 배포 중이면 public_health·app·ai는
+# 이전 상태를 유지한다(재생성 중 잠깐의 비정상으로 알림이 가지 않게). 배포가 끝난 뒤에도 비정상이면 그때 보낸다.
+# 웹훅 URL은 root 소유 mode 600 파일(F104_ALERT_WEBHOOK_FILE)에서만 읽고 출력·로그·명령 인자에 넣지 않는다
+# (curl에는 표준 입력 설정으로 넘김). 채널과 무관하게 JSON {"<F104_ALERT_PAYLOAD_KEY>": "<메시지>"}를 보낸다
+# (text: Mattermost·Slack 등, content: Discord).
+# 사용: f104-health-alert            점검하고 바뀐 것이 있으면 보낸다
+#       f104-health-alert --dry-run  점검·판정만 출력한다(보내지 않고 상태 파일도 바꾸지 않음)
+#       f104-health-alert --test     테스트 메시지를 한 번 보낸다(상태 파일은 그대로)
+set -u
+umask 077
+export LC_ALL=C
+PUBLIC_URL=${F104_PUBLIC_URL:-https://k15f104.p.ssafy.io}
+APP=${F104_APP_CONTAINER:-ssabangpalbang-prod-app-1}
+AI=${F104_AI_CONTAINER:-ssabangpalbang-prod-ai-1}
+CD=${F104_CD_DIR:-/home/ubuntu/.config/ssabangpalbang-f104/cd}
+WEBHOOK_FILE=${F104_ALERT_WEBHOOK_FILE:-/etc/f104-health-alert/webhook.url}
+SECRET_OWNER=${F104_ALERT_SECRET_OWNER:-root}
+PAYLOAD_KEY=${F104_ALERT_PAYLOAD_KEY:-text}
+STATE_DIR=${F104_ALERT_STATE_DIR:-/var/lib/f104-health-alert}
+LOG=${F104_ALERT_LOG:-/var/log/f104-health-alert.log}
+DISK_PATH=${F104_ALERT_DISK_PATH:-/}
+DISK_PERCENT=${F104_ALERT_DISK_PERCENT:-85}
+MAX_DUMP_AGE_HOURS=${F104_ALERT_MAX_DUMP_AGE_HOURS:-26}
+RETRY_SECONDS=${F104_ALERT_RETRY_SECONDS:-15}
+LABEL=${F104_ALERT_LABEL:-F104 운영}
+RUNBOOK=docs/ops/F104_BACKUP_RESTORE_RUNBOOK.md
+STATE=$STATE_DIR/state
+ITEMS="public_health app ai disk backup"
+NOW=$(date +%s)
+STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+case "${1:-}" in
+  '') MODE='run' ;;
+  --dry-run) MODE='dry' ;;
+  --test) MODE='test' ;;
+  *) echo "usage: $0 [--dry-run|--test]" >&2; exit 2 ;;
+esac
+
+kv() { echo "$1=$2"; }
+# 호스트 로그: 보냄·보내기 실패·설정 오류만 남긴다(평소 점검은 남기지 않음). URL은 들어가지 않는다.
+log() {
+  echo "$STAMP $*" >> "$LOG" 2>/dev/null
+  echo "$STAMP $*"
+  command -v logger >/dev/null 2>&1 && logger -t f104-health-alert "$*"
+  return 0
+}
+
+# 웹훅 URL: 파일이 SECRET_OWNER 소유 mode 600이고 https URL 한 줄일 때만 WEBHOOK_URL에 둔다.
+read_webhook() {
+  WEBHOOK_URL=
+  if [ ! -f "$WEBHOOK_FILE" ]; then log "CONFIG_ERROR WEBHOOK_FILE_MISSING $WEBHOOK_FILE"; return 1; fi
+  perm=$(stat -c '%U %a' "$WEBHOOK_FILE" 2>/dev/null)
+  if [ "$perm" != "$SECRET_OWNER 600" ]; then
+    log "CONFIG_ERROR WEBHOOK_FILE_INSECURE $WEBHOOK_FILE (need $SECRET_OWNER 600, got ${perm:-unknown})"; return 1
+  fi
+  WEBHOOK_URL=$(head -n 1 "$WEBHOOK_FILE" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  if ! printf '%s' "$WEBHOOK_URL" | grep -q -E '^https://[^"\\[:space:]]+$'; then
+    WEBHOOK_URL=; log "CONFIG_ERROR WEBHOOK_URL_INVALID $WEBHOOK_FILE (must be one https URL line)"; return 1
+  fi
+  case "$PAYLOAD_KEY" in
+    *[!a-z_]*|'') log "CONFIG_ERROR PAYLOAD_KEY_INVALID"; return 1 ;;
+  esac
+}
+
+# send MESSAGE: JSON 한 건을 보낸다. 2xx면 0. SEND_HTTP에 응답 코드를 남긴다(실패 원인 기록용).
+send() {
+  body=$(mktemp)
+  esc=$(printf '%s\n' "$1" | tr '\t' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
+  printf '{"%s":"%s"}' "$PAYLOAD_KEY" "$esc" > "$body"
+  SEND_HTTP=$(printf 'url = "%s"\n' "$WEBHOOK_URL" \
+    | curl -s -o /dev/null -w '%{http_code}' -m 10 -K - -H 'Content-Type: application/json' --data-binary @"$body" 2>/dev/null)
+  SEND_RC=$?
+  rm -f "$body"
+  SEND_HTTP=${SEND_HTTP:-000}
+  case "$SEND_HTTP" in 2[0-9][0-9]) [ "$SEND_RC" = 0 ] ;; *) return 1 ;; esac
+}
+
+if [ "$MODE" = test ]; then
+  read_webhook || exit 1
+  if send "[$LABEL] 알림 테스트(f104-health-alert --test, $STAMP). 장애·회복 알림이 이 채널로 옵니다."; then
+    log "SENT test http=$SEND_HTTP"; exit 0
+  fi
+  log "SEND_FAILED test http=$SEND_HTTP curl_rc=$SEND_RC"; exit 1
+fi
+
+# 이전 상태(상태 파일이 없거나 항목이 없으면 OK로 본다: 첫 실행에 정상이면 아무것도 보내지 않음)
+prev() {
+  [ -f "$STATE" ] || { echo OK; return; }
+  awk -v i="$1" '$1 == i { s = $2 } END { print (s == "" ? "OK" : s) }' "$STATE"
+}
+
+# 배포 중이면 health 항목은 이전 상태 유지
+DEPLOYING=
+case "$(systemctl is-active f104-auto-deploy.service 2>/dev/null)" in
+  active|activating|reloading) DEPLOYING=1 ;;
+esac
+if [ -n "$DEPLOYING" ]; then kv DEPLOY_RUNNING yes; else kv DEPLOY_RUNNING no; fi
+
+NEW=$(mktemp)
+set_item() {  # item status detail
+  echo "$1 $2 $3" >> "$NEW"
+  kv "CHECK $1" "$2 $3"
+}
+hold_or() {  # item status detail: during a deploy keep the previous status
+  if [ -n "$DEPLOYING" ]; then set_item "$1" "$(prev "$1")" "held_during_deploy"; else set_item "$1" "$2" "$3"; fi
+}
+
+health_code() { c=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$PUBLIC_URL/actuator/health" 2>/dev/null); echo "${c:-000}"; }
+code=$(health_code)
+if [ "$code" != 200 ] && [ "$RETRY_SECONDS" -gt 0 ]; then sleep "$RETRY_SECONDS"; code=$(health_code); fi
+case "$code" in [0-9][0-9][0-9]) ;; *) code=000 ;; esac
+if [ "$code" = 200 ]; then hold_or public_health OK "http=$code"; else hold_or public_health FAIL "http=$code"; fi
+
+for pair in "app:$APP" "ai:$AI"; do
+  item=${pair%%:*}; c=${pair#*:}
+  h=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null)
+  case "$h" in ''|*[!a-z]*) h=inspect_failed ;; esac
+  if [ "$h" = healthy ]; then hold_or "$item" OK "health=$h"; else hold_or "$item" FAIL "health=$h"; fi
+done
+
+used=$(df -P "$DISK_PATH" 2>/dev/null | awk 'NR == 2 { sub("%", "", $5); print $5 }')
+case "$used" in
+  ''|*[!0-9]*) set_item disk FAIL "used=unknown" ;;
+  *) if [ "$used" -lt "$DISK_PERCENT" ]; then set_item disk OK "used=${used}%"; else set_item disk FAIL "used=${used}% limit=${DISK_PERCENT}%"; fi ;;
+esac
+
+# 리허설 덤프(ops-228/rehearsal-*/prod-*.dump)는 옆에 <덤프>.sha256이 있을 때만 센다. rehearsal.sh는 pg_dump가
+# 성공하고 파일이 비어 있지 않을 때만 .sha256을 쓰므로, pg_dump가 실패해 남은 조각은 최신 백업으로 치지 않는다.
+newest=$(find "$CD" -maxdepth 3 -type f \( -path "$CD/db-auto-bootstrap-*/pre-migration.dump" \
+           -o -path "$CD/db-rehearsal-*/production.dump" -o -path "$CD/ops-228/rehearsal-*/prod-*.dump" \
+           -o -path "$CD/daily-backup-*/prod.dump" \) -printf '%T@ %p\n' 2>/dev/null \
+         | while read -r t p; do
+             case "$p" in "$CD"/ops-228/rehearsal-*/prod-*.dump) [ -f "$p.sha256" ] || continue ;; esac
+             echo "$t"
+           done | sort -rn | head -1)
+if [ -z "$newest" ]; then
+  set_item backup FAIL "newest_dump=none"
+else
+  age=$(( (NOW - ${newest%.*}) / 3600 ))
+  if [ "$age" -le "$MAX_DUMP_AGE_HOURS" ]; then set_item backup OK "newest_dump_age_h=$age"
+  else set_item backup FAIL "newest_dump_age_h=$age limit_h=$MAX_DUMP_AGE_HOURS"; fi
+fi
+
+# 바뀐 항목
+CHANGES=; DOWN=0; UP=0; SUMMARY=
+for item in $ITEMS; do
+  old=$(prev "$item")
+  line=$(awk -v i="$item" '$1 == i' "$NEW" | tail -1)
+  new=$(echo "$line" | awk '{ print $2 }'); detail=$(echo "$line" | cut -d' ' -f3-)
+  SUMMARY="$SUMMARY $item=$new"
+  [ "$old" = "$new" ] && continue
+  if [ "$new" = FAIL ]; then DOWN=$((DOWN + 1)); CHANGES="$CHANGES
+- 장애 $item: $detail"
+  else UP=$((UP + 1)); CHANGES="$CHANGES
+- 회복 $item: $detail"; fi
+done
+N=$((DOWN + UP))
+kv CHANGES "$N (down=$DOWN up=$UP)"
+kv CURRENT "${SUMMARY# }"
+
+if [ "$MODE" = dry ]; then
+  [ "$N" -gt 0 ] && printf '%s\n' "$CHANGES" | sed '/^$/d; s/^- /WOULD_SEND /'
+  kv RESULT "DRY_RUN (nothing sent, state unchanged)"
+  rm -f "$NEW"; exit 0
+fi
+
+mkdir -p "$STATE_DIR" 2>/dev/null
+if [ "$N" = 0 ]; then
+  mv -f "$NEW" "$STATE"; kv RESULT NO_CHANGE; exit 0
+fi
+
+MSG="[$LABEL] 장애 ${DOWN}건, 회복 ${UP}건 ($STAMP)$CHANGES
+현재:$SUMMARY
+점검·대응: $RUNBOOK"
+if ! read_webhook; then rm -f "$NEW"; kv RESULT CONFIG_ERROR; exit 1; fi
+if send "$MSG"; then
+  mv -f "$NEW" "$STATE"
+  log "SENT changes=$N down=$DOWN up=$UP current=${SUMMARY# } http=$SEND_HTTP"
+  kv RESULT SENT; exit 0
+fi
+# 상태 파일을 바꾸지 않았으므로 다음 주기에 같은 변화를 다시 보낸다.
+rm -f "$NEW"
+log "SEND_FAILED changes=$N http=$SEND_HTTP curl_rc=$SEND_RC (retry next run)"
+kv RESULT SEND_FAILED; exit 1

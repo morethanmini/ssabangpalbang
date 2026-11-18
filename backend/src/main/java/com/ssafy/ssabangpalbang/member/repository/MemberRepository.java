@@ -1,6 +1,7 @@
 package com.ssafy.ssabangpalbang.member.repository;
 
 import com.ssafy.ssabangpalbang.member.domain.Member;
+import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -54,6 +55,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 
     boolean existsByEmail(String email);
 
+    boolean existsByIdAndStatusAndDeletedAtIsNull(Long id, MemberStatus status);
+
     boolean existsByNickname(String nickname);
 
     boolean existsByNicknameAndIdNot(String nickname, Long id);
@@ -85,6 +88,7 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                     JOIN study s ON s.id = r.study_id
                     WHERE r.status = 'DONE'
                       AND s.deleted_at IS NULL
+                      AND s.status <> 'CANCELED'
                       AND (
                           s.leader_id = :memberId
                           OR EXISTS (
@@ -175,6 +179,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                            CASE WHEN vf.id IS NULL
                                THEN FALSE ELSE TRUE
                            END AS isFollowing,
+                           EXISTS (
+                               SELECT 1
+                               FROM member_block mb2
+                               WHERE mb2.blocker_id = m.id
+                                 AND mb2.blocked_id = :viewerId
+                           ) AS blockedViewer,
                            f.created_at AS followedAt
                     FROM follow f
                     JOIN member m ON m.id = f.following_id
@@ -185,6 +195,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                     WHERE f.follower_id = :profileMemberId
                       AND m.status = 'ACTIVE'
                       AND m.deleted_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM member_block mb
+                          WHERE mb.blocker_id = :viewerId
+                            AND mb.blocked_id = m.id
+                      )
                     ORDER BY f.id DESC
                     """,
             countQuery = """
@@ -194,6 +210,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
                     WHERE f.follower_id = :profileMemberId
                       AND m.status = 'ACTIVE'
                       AND m.deleted_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM member_block mb
+                          WHERE mb.blocker_id = :viewerId
+                            AND mb.blocked_id = m.id
+                      )
                     """,
             nativeQuery = true
     )

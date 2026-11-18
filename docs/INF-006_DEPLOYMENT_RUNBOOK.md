@@ -1,5 +1,8 @@
 # INF-006 Nginx HTTPS 배포·복구 Runbook
 
+> 이 문서의 INF-006은 예전 요구사항 번호다. 현재 Jira INF-006(S15P31F104-138, 운영 계정·비밀키·업로드 키 관리)은
+> [ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md](./ops/INF-006_ACCOUNT_KEY_OWNERSHIP.md)를 본다.
+
 이 문서는 `i15a701.p.ssafy.io`의 EC2 호스트 Nginx가 Spring Boot 운영
 컨테이너를 HTTPS로 공개하는 절차를 설명한다. 모든 명령은 별도 표시가
 없으면 저장소 루트에서 실행한다.
@@ -598,7 +601,28 @@ EXPO_PUBLIC_API_BASE_URL=https://i15a701.p.ssafy.io
 EXPO_PUBLIC_WS_URL=wss://i15a701.p.ssafy.io/ws
 ```
 
+### Media Gateway (INF-008)
+
+자동 배포 대상이 아니며 `media` 프로파일로 따로 올린다. 머지만으로는 운영에 뜨지 않는다.
+`/run/secrets/ssabangpalbang.env`에 `MEDIA_S3_BUCKET`, `MEDIA_AWS_REGION`, `MEDIA_AWS_ACCESS_KEY_ID`,
+`MEDIA_AWS_SECRET_ACCESS_KEY`, `MEDIA_GATEWAY_INTERNAL_TOKEN`(32자 이상)을 넣은 뒤 실행한다.
+
+```bash
+docker compose   --env-file /run/secrets/ssabangpalbang.env   -f infra/docker-compose.prod.yml   --profile media up -d --build media-gateway
+```
+
+컨테이너가 `healthy`가 되면 `MEDIA_GATEWAY_BASE_URL=http://media-gateway:8090`,
+`SSABANGPALBANG_BM_PHOTOS_ENABLED=true`, `SSABANGPALBANG_BM_PHOTOS_STORAGE_HOSTS=<버킷>.s3.ap-northeast-2.amazonaws.com`로
+바꾸고 `app`, `ai`를 다시 올린다. `BASE_URL`과 토큰은 백엔드와 AI 서버가 함께 쓰므로 바꾸기 전에 기존 값을 기록해 둔다.
+S3 CORS에는 운영 관리자 웹 주소의 `PUT`을 허용한다. 되돌릴 때는 기록한 값으로 복원하고 `app`, `ai`를 다시 올린다.
+
 ## 6. 배포·검증
+
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 이 절은 이전 Jenkins 직접 배포 경로
+> (`last-success.env`, `/run/secrets/…`, 옛 호스트) 기준이다. 현행 CD는 Jenkins CI 성공 →
+> `f104-auto-deploy.timer` 컨트롤러 → `f104-compose` 경로이며 절차는
+> [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) §3~§5, 백업·복원·장애 대응은
+> [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md)를 따른다. 아래 본문은 기록으로 남긴다.
 
 Jenkins Pipeline은 다음 순서로 동작한다.
 
@@ -669,6 +693,12 @@ Android Chrome에서 설치됨·미설치·API 미지원 또는 인앱 브라우
 
 ## 7. 실패 진단
 
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 현행 CD의 실패 진단은
+> `Invoke-F104Ops.ps1 -Step snapshot`·`diagnose`와
+> [F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md) §4 원인표(`F104_OPS_FAIL_REASON`)를 먼저 본다.
+> 장애 판정·대응 순서는 [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ②③.
+> 아래 명령은 이전 Jenkins 직접 배포 경로 기준이다.
+
 Pipeline 실패 시 자동 롤백하지 않는다. 먼저 다음을 확인한다.
 
 1. 실패한 Jenkins Stage와 Console Output
@@ -701,6 +731,12 @@ docker exec "$JENKINS_CONTAINER" sed -n \
 인증서 개인키는 진단 결과로 출력하지 않는다.
 
 ## 8. 최근 정상 이미지로 수동 복구
+
+> **현행 CD 경로 안내(S15P31F104-98, 2026-11-02):** 이 절은 이전 Jenkins 직접 배포 경로 기준이며,
+> 현행 CD는 `docs/ops/F104_CD_RECOVERY_STATUS.md` §3~§5를 따른다
+> ([F104_CD_RECOVERY_STATUS.md](ops/F104_CD_RECOVERY_STATUS.md)). 현행 앱 롤백은 §5(`f104-rollback-<UTC>` 태그 +
+> `f104-compose`), DB 복구 결정은 [F104_BACKUP_RESTORE_RUNBOOK.md](ops/F104_BACKUP_RESTORE_RUNBOOK.md) ④를 본다.
+> 아래 명령 블록은 기록으로 남기며 현행 호스트에서 그대로 실행하지 않는다.
 
 먼저 최근 성공 이미지와 Flyway Migration 호환성을 확인한다. 실패한 새
 애플리케이션이 이미 전진 Migration을 적용했다면 이전 이미지가 현재

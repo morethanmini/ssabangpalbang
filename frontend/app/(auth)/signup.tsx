@@ -19,6 +19,7 @@ import { useAuthStore } from '@/store/authStore';
 import { signup, SignupError, type SignupErrorField } from '@/features/auth/api/signup';
 import { takePostAuthRoute } from '@/features/navigation/pendingAppLinkStore';
 import { FormField } from '@/components/FormField';
+import { isCoreTrack } from '@/lib/releaseTrack';
 import {
   SignupConsentFields,
   type SignupConsents,
@@ -175,7 +176,9 @@ export default function SignupScreen() {
     try {
       const data = await signup({ email, password, nickname });
       await signIn(data.accessToken, data.refreshToken, data.onboardingCompleted);
-      router.replace(data.onboardingCompleted ? takePostAuthRoute() : '/(auth)/onboarding');
+      router.replace(
+        data.onboardingCompleted || isCoreTrack ? takePostAuthRoute() : '/(auth)/onboarding',
+      );
     } catch (err) {
       if (err instanceof SignupError && err.field) {
         setFieldErrors((prev) => ({ ...prev, [err.field as SignupErrorField]: err.message }));
@@ -204,7 +207,11 @@ export default function SignupScreen() {
           <BackButton />
 
           <Text style={styles.title}>회원가입</Text>
-          <Text style={styles.subtitle}>싸방팔방에서 임장을 시작해보세요.</Text>
+          <Text style={styles.subtitle}>
+            {isCoreTrack
+              ? '관심 단지와 실거래를 확인해 보세요.'
+              : '싸방팔방에서 임장을 시작해보세요.'}
+          </Text>
 
           {/* 입력 폼: 이메일 → 비밀번호 → 닉네임 순.
               textContentType="username"은 오타 아님 — 이메일 필드라도 iOS에서

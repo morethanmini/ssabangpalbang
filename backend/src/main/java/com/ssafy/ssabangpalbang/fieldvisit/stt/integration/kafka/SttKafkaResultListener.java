@@ -7,6 +7,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttFailureResult;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttProcessingResult;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttResultHandler;
 import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttSuccessResult;
+import com.ssafy.ssabangpalbang.fieldvisit.stt.service.SttTranscriptSegment;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +17,9 @@ import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -32,6 +36,8 @@ public class SttKafkaResultListener {
     private static final int MAX_STT_ID_LENGTH = 50;
     private static final int MAX_FAIL_CODE_LENGTH = 100;
     private static final int MAX_FAIL_REASON_LENGTH = 500;
+    private static final int MAX_SEGMENT_COUNT = 5000;
+    private static final int MAX_SEGMENT_TEXT_LENGTH = 2000;
 
     private final ObjectMapper objectMapper;
     private final SttResultHandler resultHandler;
@@ -95,8 +101,49 @@ public class SttKafkaResultListener {
                 message.sttId(),
                 message.attemptNo(),
                 message.textContent(),
-                message.completedAt()
+                message.completedAt(),
+                segments(message.segments())
         ));
+    }
+
+    private List<SttTranscriptSegment> segments(
+            List<SttResultMessage.Segment> segments
+    ) {
+        if (segments == null) {
+            return List.of();
+        }
+        require(segments.size() <= MAX_SEGMENT_COUNT, "segments");
+        List<SttTranscriptSegment> result = new ArrayList<>(segments.size());
+        int previousStart = 0;
+        for (SttResultMessage.Segment segment : segments) {
+            require(segment != null, "segments");
+            require(
+                    segment.startMs() != null && segment.startMs() >= 0,
+                    "segments.startMs"
+            );
+            require(
+                    segment.endMs() != null
+                            && segment.endMs() >= segment.startMs(),
+                    "segments.endMs"
+            );
+            require(segment.startMs() >= previousStart, "segments order");
+            // AI·PostgreSQL VARCHAR와 같게 코드 포인트(글자)로 센다.
+            require(
+                    segment.text() != null
+                            && !segment.text().isBlank()
+                            && segment.text().strip().codePointCount(
+                                    0, segment.text().strip().length()
+                            ) <= MAX_SEGMENT_TEXT_LENGTH,
+                    "segments.text"
+            );
+            previousStart = segment.startMs();
+            result.add(new SttTranscriptSegment(
+                    segment.startMs(),
+                    segment.endMs(),
+                    segment.text().strip()
+            ));
+        }
+        return result;
     }
 
     private SttResultHandler.HandlingOutcome handleFailed(
@@ -158,6 +205,7 @@ public class SttKafkaResultListener {
     }
 
     private void requireAbsentForProcessing(SttResultMessage message) {
+        require(message.segments() == null, "segments");
         require(message.textContent() == null, "textContent");
         require(message.completedAt() == null, "completedAt");
         require(message.failCode() == null, "failCode");
@@ -175,6 +223,7 @@ public class SttKafkaResultListener {
     }
 
     private void requireAbsentForFailed(SttResultMessage message) {
+        require(message.segments() == null, "segments");
         require(message.startedAt() == null, "startedAt");
         require(message.textContent() == null, "textContent");
         require(message.completedAt() == null, "completedAt");

@@ -24,6 +24,41 @@ class ChatbotAiContractFixtureTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Test
+    void 생성_정보는_AI_서버와_같은_필드로_역직렬화되고_이전_응답은_null이다() throws IOException {
+        ChatbotAiAnswerResponse response = read("chatbot_answer_response_generation.json", ChatbotAiAnswerResponse.class);
+        assertThat(response.generation().modelName()).isEqualTo("requested-alias");
+        assertThat(response.generation().modelVersion()).isEqualTo("resolved-model-snapshot");
+        assertThat(response.generation().promptVersion()).isEqualTo("sha256-" + "0".repeat(64));
+        assertThat(read("chatbot_answer_response_web.json", ChatbotAiAnswerResponse.class).generation()).isNull();
+    }
+
+    @Test
+    void 근거_조회_결과는_추가형이고_이전_응답에는_없다() throws IOException {
+        ChatbotAiAnswerResponse response = read("chatbot_answer_response_retrievals.json", ChatbotAiAnswerResponse.class);
+
+        assertThat(response.retrievalsOrEmpty())
+                .extracting(ChatbotAiAnswerResponse.Retrieval::kind, ChatbotAiAnswerResponse.Retrieval::status)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("REPORT", "OK"),
+                        org.assertj.core.groups.Tuple.tuple("WEB", "TIMEOUT")
+                );
+        assertThat(response.retrievalsOrEmpty().get(1).failed()).isTrue();
+        assertThat(response.sourcesOrEmpty()).hasSize(1);
+        // 이전 AI 응답(필드 없음)은 빈 목록으로 읽는다.
+        assertThat(read("chatbot_answer_response_report.json", ChatbotAiAnswerResponse.class).retrievalsOrEmpty())
+                .isEmpty();
+    }
+
+    @Test
+    void 웹_검색_장애_오류_본문의_코드가_백엔드_상수와_같다() throws IOException {
+        com.fasterxml.jackson.databind.JsonNode error =
+                read("chatbot_answer_error_web_search_timeout.json", com.fasterxml.jackson.databind.JsonNode.class);
+
+        assertThat(error.path("detail").path("code").asText())
+                .isEqualTo(com.ssafy.ssabangpalbang.chatbot.client.ChatbotAiException.WEB_SEARCH_TIMEOUT);
+    }
+
     private <T> T read(String name, Class<T> type) throws IOException {
         String location = CONTRACTS + name;
         ClassPathResource resource = new ClassPathResource(location);

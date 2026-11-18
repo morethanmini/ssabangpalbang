@@ -70,6 +70,10 @@ def create_stt_runtime(settings: SttSettings) -> SttRuntime:
         provider=create_stt_provider(settings),
         timeout_seconds=settings.timeout_seconds,
         max_concurrency=settings.max_concurrency,
+        chunk_seconds=settings.chunk_seconds,
+        chunk_overlap_seconds=settings.chunk_overlap_seconds,
+        chunk_max_attempts=settings.chunk_max_attempts,
+        max_audio_seconds=settings.max_audio_seconds,
     )
     idempotency = create_idempotency_store(settings)
     consumer, producer = create_kafka_clients(settings)
@@ -86,6 +90,7 @@ def create_stt_runtime(settings: SttSettings) -> SttRuntime:
         lease_seconds=settings.redis_lease_seconds,
         result_ttl_seconds=settings.redis_result_ttl_seconds,
         retry_delay_seconds=settings.retry_delay_seconds,
+        emit_segments=settings.emit_segments,
     )
     return SttRuntime(
         worker=worker,

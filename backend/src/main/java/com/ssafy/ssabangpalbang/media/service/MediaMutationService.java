@@ -35,12 +35,17 @@ public class MediaMutationService {
     private final ObjectProvider<MediaGatewayClient> clientProvider;
     private final MediaGatewayProperties properties;
     private final Clock clock;
+    private final FileDerivativeService derivativeService;
 
     @Transactional
     public MediaPrepareResponse prepare(
             Long memberId,
             MediaPrepareRequest request
     ) {
+        if (request.fileUsage() == FileUsage.TTS_AUDIO) {
+            // 팔방이 음성은 GPU 워커만 서버 경로(prepareSystemUpload)로 올린다.
+            throw new BusinessException(ErrorCode.MEDIA_FILE_USAGE_INVALID);
+        }
         String contentType = request.contentType()
                 .trim()
                 .toLowerCase();
@@ -54,31 +59,80 @@ public class MediaMutationService {
                 request.fileUsage(),
                 request.studyId()
         );
+        return issueUpload(
+                memberId,
+                request.studyId(),
+                request.fileUsage(),
+                normalizeOriginalName(request.originalName()),
+                contentType,
+                request.sizeBytes()
+        );
+    }
 
+    /**
+     * 사용자 요청 없이 서버가 대신 올리는 파일(AI-002 비식별 사본 등)의 업로드 URL을
+     * 발급한다. 소유자·스터디 접근 검사는 호출자가 책임진다.
+     */
+    @Transactional
+    public MediaPrepareResponse prepareSystemUpload(
+            Long ownerId,
+            Long studyId,
+            FileUsage fileUsage,
+            String contentType,
+            long sizeBytes
+    ) {
+        String normalizedType = contentType == null
+                ? null
+                : contentType.trim().toLowerCase();
+        MediaFilePolicy.validate(fileUsage, normalizedType, sizeBytes);
+        return issueUpload(
+                ownerId,
+                studyId,
+                fileUsage,
+                null,
+                normalizedType,
+                sizeBytes
+        );
+    }
+
+    private MediaPrepareResponse issueUpload(
+            Long ownerId,
+            Long studyId,
+            FileUsage fileUsage,
+            String originalName,
+            String contentType,
+            long sizeBytes
+    ) {
         MediaGatewayClient.UploadUrlResponse gatewayResponse;
         try {
             gatewayResponse = requiredClient().createUploadUrl(
-                    request.fileUsage(),
+                    fileUsage,
                     contentType,
-                    request.sizeBytes()
+                    sizeBytes
             );
         } catch (MediaGatewayException exception) {
             throw gatewayUnavailable();
         }
         Instant now = clock.instant();
-        validateUploadResponse(request, gatewayResponse, now);
+        validateUploadResponse(
+                fileUsage,
+                contentType,
+                sizeBytes,
+                gatewayResponse,
+                now
+        );
         Instant finalFileExpiresAt =
-                request.fileUsage() == FileUsage.STT_AUDIO
+                fileUsage == FileUsage.STT_AUDIO
                         ? now.plus(properties.sttRetention())
                         : null;
         FileMeta file = fileMetaRepository.save(FileMeta.pending(
-                memberId,
-                request.studyId(),
-                request.fileUsage(),
-                normalizeOriginalName(request.originalName()),
+                ownerId,
+                studyId,
+                fileUsage,
+                originalName,
                 gatewayResponse.uploadKey(),
                 contentType,
-                request.sizeBytes(),
+                sizeBytes,
                 gatewayResponse.expiresAt(),
                 now
         ));
@@ -101,6 +155,26 @@ public class MediaMutationService {
     public CompletionResult complete(Long memberId, Long fileId) {
         FileMeta file = locked(fileId);
         validateOwner(file, memberId);
+        return completeVerified(file, () -> validateStudyAccess(
+                memberId,
+                file.getFileUsage(),
+                file.getStudyId()
+        ));
+    }
+
+    /**
+     * {@link #prepareSystemUpload}로 발급한 파일의 업로드를 검증한다.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public CompletionResult completeSystemUpload(Long fileId) {
+        return completeVerified(locked(fileId), () -> {
+        });
+    }
+
+    private CompletionResult completeVerified(
+            FileMeta file,
+            Runnable accessCheck
+    ) {
         if (file.getDeletedAt() != null
                 || file.getUploadStatus() == UploadStatus.DELETED) {
             throw new BusinessException(ErrorCode.MEDIA_ACCESS_DENIED);
@@ -120,11 +194,7 @@ public class MediaMutationService {
             file.fail();
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_EXPIRED);
         }
-        validateStudyAccess(
-                memberId,
-                file.getFileUsage(),
-                file.getStudyId()
-        );
+        accessCheck.run();
         validatePendingMetadata(file);
 
         MediaGatewayClient.VerifyResponse verification;
@@ -182,7 +252,8 @@ public class MediaMutationService {
                         ? file.getCreatedAt().plus(
                                 properties.sttRetention()
                         )
-                        : null
+                        : null,
+                verification.etag()
         );
         return new CompletionResult(file.getId(), false);
     }
@@ -219,6 +290,9 @@ public class MediaMutationService {
 
         Instant now = clock.instant();
         file.markDeleted(now);
+        if (file.getFileUsage() == FileUsage.FIELD_PHOTO) {
+            derivativeService.retireForDeletedSource(file.getId());
+        }
         return new MediaDeleteResponse(
                 file.getId(),
                 file.getUploadStatus(),
@@ -227,13 +301,15 @@ public class MediaMutationService {
     }
 
     private void validateUploadResponse(
-            MediaPrepareRequest request,
+            FileUsage fileUsage,
+            String contentType,
+            long sizeBytes,
             MediaGatewayClient.UploadUrlResponse response,
             Instant now
     ) {
-        if (response.fileUsage() != request.fileUsage()
+        if (response.fileUsage() != fileUsage
                 || response.expectedSizeBytes()
-                != request.sizeBytes()
+                != sizeBytes
                 || response.uploadKey() == null
                 || response.uploadKey().isBlank()
                 || response.uploadUrl() == null
@@ -245,7 +321,7 @@ public class MediaMutationService {
             throw gatewayUnavailable();
         }
         validateRequiredHeaders(
-                request.contentType().trim(),
+                contentType,
                 response.requiredHeaders()
         );
     }

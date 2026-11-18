@@ -8,6 +8,7 @@ import com.ssafy.ssabangpalbang.fieldvisit.config.FieldVisitRouteProperties;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -15,7 +16,12 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 선택된 시설 순서를 카카오 보행 경로 한 번으로 확정한다. */
+/**
+ * 선택된 시설 순서를 카카오 보행 경로 한 번으로 확정한다.
+ *
+ * <p>실패는 {@link KakaoWalkingRouteUnavailableException}으로 던진다. 그 cause(RestClient 예외)에는 요청 URL의
+ * 출발·도착 좌표와 응답 본문이 담길 수 있으므로 호출처는 예외 객체·스택을 로그에 남기지 말고 {@code reason}만 쓴다.</p>
+ */
 @Component
 public class KakaoWalkingRouteClient {
 
@@ -43,8 +49,24 @@ public class KakaoWalkingRouteClient {
                     "카카오 보행 경로의 경유지 수가 유효하지 않습니다."
             );
         }
-        validatePoint(origin);
         orderedWaypoints.forEach(KakaoWalkingRouteClient::validatePoint);
+        return fetch(origin, orderedWaypoints);
+    }
+
+    /** 경유지 없이 출발지에서 목적지까지 한 구간의 보행 경로를 조회한다. */
+    public KakaoWalkingRoute findSingleRoute(
+            WalkingRoutePoint origin,
+            WalkingRoutePoint destination
+    ) {
+        validatePoint(destination);
+        return fetch(origin, List.of(destination));
+    }
+
+    private KakaoWalkingRoute fetch(
+            WalkingRoutePoint origin,
+            List<WalkingRoutePoint> orderedWaypoints
+    ) {
+        validatePoint(origin);
         String apiKey = properties.getPoi().getRestApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw new KakaoWalkingRouteUnavailableException(
@@ -60,6 +82,15 @@ public class KakaoWalkingRouteClient {
             return parse(response, orderedWaypoints.size());
         } catch (KakaoWalkingRouteUnavailableException exception) {
             throw exception;
+        } catch (HttpStatusCodeException exception) {
+            boolean quota = exception.getStatusCode().value() == 429;
+            throw new KakaoWalkingRouteUnavailableException(
+                    quota ? "카카오 보행 경로 쿼터를 초과했습니다."
+                            : "카카오 보행 경로 조회에 실패했습니다.",
+                    quota ? KakaoWalkingRouteUnavailableException.Reason.QUOTA_EXCEEDED
+                            : KakaoWalkingRouteUnavailableException.Reason.UNAVAILABLE,
+                    exception
+            );
         } catch (RuntimeException exception) {
             throw new KakaoWalkingRouteUnavailableException(
                     "카카오 보행 경로 조회에 실패했습니다.", exception
@@ -102,8 +133,20 @@ public class KakaoWalkingRouteClient {
     }
 
     private static KakaoWalkingRoute parse(JsonNode response, int expectedLegCount) {
-        if (response == null || !"OK".equals(response.path("status").asText())) {
+        if (response == null) {
             throw unavailable();
+        }
+        String status = response.path("status").asText("");
+        if (!"OK".equals(status)) {
+            // 공식 계약: SAME_POINT·START/END_LINK_NOT_FOUND·TOO_MANY_SEARCH_LINK·
+            // TOO_FAR_AWAY·ROUTE_RESULT_NOT_FOUND는 경로가 없다는 응답이다. 빈 값은 계약 위반이다.
+            if (status.isBlank()) {
+                throw unavailable();
+            }
+            throw new KakaoWalkingRouteUnavailableException(
+                    "카카오 보행 경로를 찾지 못했습니다.",
+                    KakaoWalkingRouteUnavailableException.Reason.NO_ROUTE
+            );
         }
         JsonNode route = response.path("route");
         JsonNode routeProperties = route.path("properties");

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "sttId": "stt-4c7186fb",
+  "attemptNo": 1,
+  "status": "DONE",
+  "textContent": "현관에서 지하철역 입구까지 걸어서 약 8분이 걸립니다. 단지 안 경사가 완만합니다.",
+  "completedAt": "2026-07-30T12:30:00Z",
+  "segments": [
+    {
+      "startMs": 1200,
+      "endMs": 5400,
+      "text": "현관에서 지하철역 입구까지 걸어서 약 8분이 걸립니다."
+    },
+    {
+      "startMs": 6100,
+      "endMs": 8300,
+      "text": "단지 안 경사가 완만합니다."
+    }
+  ]
+}

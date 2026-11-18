@@ -27,6 +27,64 @@ import static org.mockito.Mockito.when;
 
 class FieldVisitAccessServiceTest {
 
+    @Test
+    void 개인_종료_후에도_리포트_생성_전_사진_공개_선택은_허용한다() {
+        FieldSession session = inProgressSession();
+        FieldParticipant participant = mock(FieldParticipant.class);
+        when(participant.getStatus()).thenReturn(FieldParticipantStatus.ENDED);
+        when(fieldSessionRepository.findByStudyId(STUDY_ID)).thenReturn(Optional.of(session));
+        when(fieldParticipantRepository.findBySessionIdAndMemberId(SESSION_ID, MEMBER_ID))
+                .thenReturn(Optional.of(participant));
+
+        FieldVisitParticipation result = accessService.requirePhotoPreapprovalParticipation(STUDY_ID, MEMBER_ID, false);
+        assertThat(result.participant()).isSameAs(participant);
+        assertThat(result.session()).isSameAs(session);
+    }
+
+    @Test
+    void 사진_승인_변경은_세션_종료와_같은_행을_잠근다() {
+        FieldSession session = inProgressSession();
+        when(fieldSessionRepository.findByStudyIdForUpdate(STUDY_ID)).thenReturn(Optional.of(session));
+        when(fieldParticipantRepository.findBySessionIdAndMemberId(SESSION_ID, MEMBER_ID))
+                .thenReturn(Optional.of(mock(FieldParticipant.class)));
+
+        assertThat(accessService.requirePhotoPreapprovalParticipation(STUDY_ID, MEMBER_ID, true).session())
+                .isSameAs(session);
+        org.mockito.Mockito.verify(fieldSessionRepository).findByStudyIdForUpdate(STUDY_ID);
+        org.mockito.Mockito.verify(fieldSessionRepository, org.mockito.Mockito.never()).findByStudyId(STUDY_ID);
+    }
+
+    @Test
+    void 세션이_끝났으면_사전_사진_공개_선택은_막힌다() {
+        FieldSession session = mock(FieldSession.class);
+        when(session.getStatus()).thenReturn(FieldSessionStatus.ENDED);
+        when(fieldSessionRepository.findByStudyId(STUDY_ID)).thenReturn(Optional.of(session));
+        assertThatThrownBy(() -> accessService.requirePhotoPreapprovalParticipation(STUDY_ID, MEMBER_ID, false))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.FIELD_VISIT_ALREADY_ENDED);
+    }
+
+    @Test
+    void 리포트가_있으면_사전_사진_공개_선택은_막힌다() {
+        FieldSession session = inProgressSession();
+        when(fieldSessionRepository.findByStudyId(STUDY_ID)).thenReturn(Optional.of(session));
+        when(fieldParticipantRepository.findBySessionIdAndMemberId(SESSION_ID, MEMBER_ID))
+                .thenReturn(Optional.of(mock(FieldParticipant.class)));
+        when(reportRepository.existsByStudyId(STUDY_ID)).thenReturn(true);
+        assertThatThrownBy(() -> accessService.requirePhotoPreapprovalParticipation(STUDY_ID, MEMBER_ID, false))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.FIELD_VISIT_REPORT_LOCKED);
+    }
+
+    @Test
+    void 임장_비참여자는_사전_사진_공개_선택을_할_수_없다() {
+        FieldSession session = inProgressSession();
+        when(fieldSessionRepository.findByStudyId(STUDY_ID)).thenReturn(Optional.of(session));
+        assertThatThrownBy(() -> accessService.requirePhotoPreapprovalParticipation(STUDY_ID, MEMBER_ID, false))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.REPORT_PUBLICATION_FORBIDDEN);
+    }
+
     private static final Long STUDY_ID = 7L;
     private static final Long MEMBER_ID = 42L;
     private static final Long SESSION_ID = 100L;

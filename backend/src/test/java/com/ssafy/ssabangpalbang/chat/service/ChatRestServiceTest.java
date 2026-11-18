@@ -20,6 +20,11 @@ import com.ssafy.ssabangpalbang.media.service.MediaPresignedUrlProvider;
 import com.ssafy.ssabangpalbang.member.domain.Member;
 import com.ssafy.ssabangpalbang.member.domain.MemberStatus;
 import com.ssafy.ssabangpalbang.member.repository.MemberRepository;
+import com.ssafy.ssabangpalbang.moderation.service.UgcRulesAgreementService;
+import com.ssafy.ssabangpalbang.moderation.text.AutoModerationReportRepository;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerationService;
+import com.ssafy.ssabangpalbang.moderation.text.CommunityTextModerator;
+import com.ssafy.ssabangpalbang.privacy.PublicTextPrivacyInspector;
 import com.ssafy.ssabangpalbang.study.domain.Study;
 import com.ssafy.ssabangpalbang.study.domain.StudyMember;
 import com.ssafy.ssabangpalbang.study.domain.StudyMemberStatus;
@@ -46,7 +51,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +78,8 @@ class ChatRestServiceTest {
     private MediaPresignedUrlProvider mediaPresignedUrlProvider;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private UgcRulesAgreementService ugcRulesAgreementService;
 
     private ChatRestService chatRestService;
 
@@ -79,7 +88,12 @@ class ChatRestServiceTest {
         chatRestService = new ChatRestService(
                 memberRepository, studyRepository, studyMemberRepository,
                 chatMessageRepository, chatReadStatusRepository,
-                mediaPresignedUrlProvider, eventPublisher
+                mediaPresignedUrlProvider, eventPublisher,
+                new CommunityTextModerationService(
+                        new CommunityTextModerator(new PublicTextPrivacyInspector()),
+                        mock(AutoModerationReportRepository.class)
+                ),
+                ugcRulesAgreementService
         );
         lenient().when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(activeMember()));
         lenient().when(studyRepository.findByIdAndDeletedAtIsNull(STUDY_ID))
@@ -116,7 +130,7 @@ class ChatRestServiceTest {
                 row(1075L, "IMAGE", null, 91L, 51L),
                 row(1074L, "SYSTEM", "일정이 변경되었습니다.", null, null)
         );
-        when(chatMessageRepository.findHistoryPage(STUDY_ID, null, 31)).thenReturn(rows);
+        when(chatMessageRepository.findHistoryPage(STUDY_ID, MEMBER_ID, null, 31)).thenReturn(rows);
         when(mediaPresignedUrlProvider.isEnabled()).thenReturn(true);
         when(mediaPresignedUrlProvider.generateGetUrls(
                 List.of(91L)
@@ -141,6 +155,7 @@ class ChatRestServiceTest {
         );
         when(chatMessageRepository.findHistoryPage(
                 STUDY_ID,
+                MEMBER_ID,
                 null,
                 31
         )).thenReturn(rows);
@@ -169,7 +184,7 @@ class ChatRestServiceTest {
                 row(1079L, "TEXT", "메시지2", null, MEMBER_ID),
                 row(1078L, "TEXT", "메시지3(다음 페이지 존재 판단용)", null, MEMBER_ID)
         );
-        when(chatMessageRepository.findHistoryPage(STUDY_ID, null, 3)).thenReturn(rows);
+        when(chatMessageRepository.findHistoryPage(STUDY_ID, MEMBER_ID, null, 3)).thenReturn(rows);
 
         ChatMessageListResponse response = chatRestService.getHistory(STUDY_ID, MEMBER_ID, null, 2);
 
@@ -328,6 +343,7 @@ class ChatRestServiceTest {
         ReflectionTestUtils.setField(message, "createdAt", Instant.parse("2026-08-12T00:00:00Z"));
         when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
                 .thenReturn(Optional.of(message));
+        when(chatMessageRepository.findBlockerIdsOfSender(MEMBER_ID)).thenReturn(List.of(77L));
 
         ChatMessageDeleteResponse response =
                 chatRestService.deleteMessage(STUDY_ID, MEMBER_ID, 11L);
@@ -342,6 +358,8 @@ class ChatRestServiceTest {
         assertThat(captor.getValue().payload().deleted()).isTrue();
         assertThat(captor.getValue().payload().content()).isNull();
         assertThat(captor.getValue().payload().image()).isNull();
+        // BE-035: 작성자를 차단한 회원에게는 삭제 프레임도 보내지 않는다.
+        assertThat(captor.getValue().hiddenFromMemberIds()).containsExactly(77L);
     }
 
     @Test
@@ -414,7 +432,7 @@ class ChatRestServiceTest {
     @Test
     void 삭제된_메시지는_이력에서_deleted_true이고_내용과_이미지를_숨긴다() {
         Instant deletedAt = Instant.parse("2026-08-12T01:00:00Z");
-        when(chatMessageRepository.findHistoryPage(eq(STUDY_ID), any(), eq(31)))
+        when(chatMessageRepository.findHistoryPage(eq(STUDY_ID), eq(MEMBER_ID), any(), eq(31)))
                 .thenReturn(List.of(
                         row(12L, "IMAGE", null, 77L, MEMBER_ID, deletedAt),
                         row(11L, "TEXT", "남은 메시지", null, MEMBER_ID)
@@ -440,6 +458,8 @@ class ChatRestServiceTest {
         when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
                 .thenReturn(Optional.of(message));
 
+        when(chatMessageRepository.findBlockerIdsOfSender(MEMBER_ID)).thenReturn(List.of(77L));
+
         ChatMessageEditResponse response = chatRestService.editMessage(
                 STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("고친 내용 ")
         );
@@ -455,6 +475,45 @@ class ChatRestServiceTest {
         assertThat(captor.getValue().payload().deleted()).isFalse();
         assertThat(captor.getValue().payload().content()).isEqualTo("고친 내용");
         assertThat(captor.getValue().payload().editedAt()).isNotNull();
+        assertThat(captor.getValue().hiddenFromMemberIds()).containsExactly(77L);
+    }
+
+    @Test
+    void 이용_규칙에_동의하지_않으면_수정을_거절하고_원문을_유지한다() {
+        ChatMessage message = ChatMessage.createText(STUDY_ID, MEMBER_ID, "원래 내용", null);
+        when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
+                .thenReturn(Optional.of(message));
+        doThrow(new BusinessException(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED))
+                .when(ugcRulesAgreementService).requireWritable(MEMBER_ID);
+
+        assertThatThrownBy(() -> chatRestService.editMessage(
+                STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("고친 내용")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode()
+                ).isEqualTo(ErrorCode.UGC_RULES_AGREEMENT_REQUIRED));
+        assertThat(message.getContent()).isEqualTo("원래 내용");
+        assertThat(message.getEditedAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void 막아야_하는_내용으로_수정하면_CONTENT_MODERATION_BLOCKED를_던지고_원문을_유지한다() {
+        ChatMessage message = ChatMessage.createText(STUDY_ID, MEMBER_ID, "원래 내용", null);
+        when(chatMessageRepository.findByIdAndStudyId(11L, STUDY_ID))
+                .thenReturn(Optional.of(message));
+
+        assertThatThrownBy(() -> chatRestService.editMessage(
+                STUDY_ID, MEMBER_ID, 11L, new ChatMessageEditRequest("제 번호 900101-1234567 확인용")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(
+                        ((BusinessException) exception).getErrorCode()
+                ).isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED));
+        assertThat(message.getContent()).isEqualTo("원래 내용");
+        assertThat(message.getEditedAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
